@@ -65,6 +65,14 @@ AsterDrive 的文件版本历史是产品能力，不构成 RFC 3253 core versio
 
 回归测试还覆盖 Finder 常见的 `PUT` 形态、特殊文件名、Range、条件请求、锁和属性操作。这表示已经有固定的兼容性检查，不表示所有操作系统、客户端和版本组合都已完整认证。
 
+## macOS 客户端的 AppleDouble 探测请求
+
+macOS 的 Finder / WebDAVFS 在挂载后会探测 `._` 前缀的 AppleDouble 元数据伴生文件（用于存放 resource fork、Finder 标签等 Mac 专有元数据），包括挂载根对应的 `._.`，例如访问日志里的 `PROPFIND /webdav/._.`。这类名字在 AsterDrive 中不存在，服务端返回 `404` 空响应体。这是协议上正确的响应：资源确实不存在。
+
+部分 macOS 版本的 WebDAVFS 在拿不到元数据时会按固定间隔（例如每秒一次）反复发送同一探测请求，表现为日志刷屏。这是客户端行为，不是服务端故障；单次探测只花一次认证加一次元数据查询，服务端无需处理。不要通过创建这类文件来"消除" 404——系统文件拦截本来就会拒绝写入 `._*`、`.DS_Store` 之类的名字，见 [WebDAV（系统设置）](/reference/config/runtime/webdav/)。
+
+要减少这类日志，卸载不使用的 WebDAV 卷或关闭对应的 Finder 窗口即可。
+
 ## 限制速查
 
 | 场景 | 当前结果 | 建议 |
@@ -76,3 +84,4 @@ AsterDrive 的文件版本历史是产品能力，不构成 RFC 3253 core versio
 | 跨服务器 `COPY` / `MOVE` | 目标被拒绝 | 先下载再上传，或用客户端同步 |
 | 目录级递归锁 | `Depth: infinity` 锁覆盖后代，后代操作可提交父文件夹锁 token | 确认客户端会在 `If` 头里继续携带锁 token |
 | RFC 3253 DeltaV | 当前不声明 `version-control`，不开放标准 `REPORT` / `VERSION-CONTROL` | 使用 AsterDrive 网页/API 管理版本历史 |
+| macOS `._*` AppleDouble 探测（如 `PROPFIND /webdav/._.`） | `404`（资源不存在，属正常响应） | 客户端行为，可忽略；不要创建这类系统文件 |

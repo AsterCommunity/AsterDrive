@@ -65,6 +65,14 @@ The repository uses three layers of WebDAV checks:
 
 Regression coverage also includes common Finder-style `PUT` shapes, special filenames, ranges, conditional requests, locks, and property operations. This means compatibility behavior has repeatable checks; it does not mean every operating system, client, and version combination has been fully certified.
 
+## macOS Client AppleDouble Probe Requests
+
+macOS Finder / WebDAVFS probes `._`-prefixed AppleDouble metadata sidecars (which store Mac-specific metadata such as resource forks and Finder tags) after mounting, including the `._.` entry that corresponds to the mount root — for example `PROPFIND /webdav/._.` in access logs. These names do not exist in AsterDrive, so the server answers with an empty `404` body. That is the protocol-correct response: the resource genuinely does not exist.
+
+Some macOS WebDAVFS versions keep re-sending the same probe at a fixed interval (for example once per second) when the metadata probe keeps failing, which shows up as repeated log lines. This is client behavior, not a server fault; each probe costs one authentication plus one metadata lookup, and no server-side action is needed. Do not "fix" the 404 by creating such files: system-file blocking already rejects writes to names like `._*` and `.DS_Store`, see [WebDAV (System Settings)](/en/reference/config/runtime/webdav/).
+
+To reduce this log noise, unmount WebDAV volumes you are not using or close the corresponding Finder window.
+
 ## Limits at a Glance
 
 | Scenario | Current result | Recommendation |
@@ -76,3 +84,4 @@ Regression coverage also includes common Finder-style `PUT` shapes, special file
 | Cross-server `COPY` / `MOVE` | Destination is rejected | Download/upload or use client-side synchronization |
 | Recursive collection locks | A `Depth: infinity` lock covers descendants, and descendant operations may submit the parent collection lock token | Confirm that the client keeps sending the lock token in the `If` header |
 | RFC 3253 DeltaV | `version-control` is not advertised; standard `REPORT` / `VERSION-CONTROL` are not exposed | Manage version history in the AsterDrive web UI/API |
+| macOS `._*` AppleDouble probes (e.g. `PROPFIND /webdav/._.`) | `404` (resource does not exist; expected) | Client behavior; safe to ignore; never create these system files |

@@ -173,6 +173,12 @@ Check the error code:
 
 If moving, copying, or deleting a folder fails, a child file or subfolder in that tree may have a conflicting lock. AsterDrive checks these locks recursively so clients cannot bypass a lock by modifying a parent folder. Close other WebDAV clients or online editors first, then wait for expiration. If the lock is clearly stale, clean it under `Admin -> Locks`.
 
+### Log Keeps Showing `PROPFIND /webdav/._.` 404
+
+This is macOS Finder (WebDAVFS) probing AppleDouble metadata sidecars, not a server fault. `._`-prefixed names (including the `._.` entry that corresponds to the mount root) do not exist in AsterDrive, and `404` is the protocol-correct response. Some macOS versions keep re-sending the same probe at a fixed interval (for example once per second), which shows up as repeated log lines.
+
+Each probe costs one authentication plus one metadata lookup; no server-side action is needed, and you should not silence the 404 by creating such files: system-file blocking rejects writes to these names anyway. To stop the noise, unmount unused WebDAV volumes or close the corresponding Finder window. The protocol-level explanation is in [WebDAV Protocol Compatibility](/en/reference/webdav-compat/).
+
 ## Office / WOPI
 
 ### Collabora / OnlyOffice Loads a Blank Screen
