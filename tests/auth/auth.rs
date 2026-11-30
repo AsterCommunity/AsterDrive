@@ -333,6 +333,27 @@ where
     B: MessageBody,
     E: std::fmt::Debug,
 {
+    let (softpasskey, status, body) =
+        register_test_passkey_with_status(app, access_token, name).await;
+    assert_eq!(status, 200, "{body}");
+    (softpasskey, body["data"].clone())
+}
+
+/// Runs a full soft-passkey registration and returns the finish response status and body.
+async fn register_test_passkey_with_status<S, B, E>(
+    app: &S,
+    access_token: &str,
+    name: &str,
+) -> (SoftPasskey, actix_web::http::StatusCode, Value)
+where
+    S: actix_web::dev::Service<
+            actix_http::Request,
+            Response = actix_web::dev::ServiceResponse<B>,
+            Error = E,
+        >,
+    B: MessageBody,
+    E: std::fmt::Debug,
+{
     let origin = Url::parse(TEST_BROWSER_ORIGIN).unwrap();
 
     let req = test::TestRequest::post()
@@ -386,10 +407,10 @@ where
         }))
         .to_request();
     let resp = test::call_service(app, req).await;
-    assert_eq!(resp.status(), 200);
+    let status = resp.status();
     let passkey_body: Value = test::read_body_json(resp).await;
 
-    (softpasskey, passkey_body["data"].clone())
+    (softpasskey, status, passkey_body)
 }
 
 async fn passkey_login_start<S, B, E>(app: &S, payload: Value) -> (String, RequestChallengeResponse)
@@ -6284,6 +6305,51 @@ async fn test_avatar_switch_to_none_deletes_uploaded_objects() {
         .to_request();
     let resp = test::call_service(&app, req).await;
     assert_eq!(resp.status(), 404);
+}
+
+/// A unique conflict at INSERT time (stood in for by an extra unique index the credential-id
+/// pre-check does not know about) is a client error, not a database error, and stores nothing.
+#[actix_web::test]
+async fn test_passkey_registration_insert_conflict_is_a_validation_error() {
+    use sea_orm::{ColumnTrait, ConnectionTrait, EntityTrait, PaginatorTrait, QueryFilter};
+
+    let state = common::setup_with_memory_cache().await;
+    configure_passkey_public_site_url(&state);
+    let app = create_test_app!(state.clone());
+    let (access, _) = register_and_login!(app);
+    let user_id = testuser_id(state.writer_db()).await;
+    let db = state.writer_db();
+
+    register_test_passkey(&app, &access, "Laptop").await;
+    db.execute_unprepared("CREATE UNIQUE INDEX test_passkeys_unique_user ON passkeys (user_id)")
+        .await
+        .unwrap();
+
+    let (_, status, body) = register_test_passkey_with_status(&app, &access, "Phone").await;
+    assert_eq!(status, 400, "{body}");
+    assert_eq!(body["code"], ApiErrorCode::BadRequest.as_str(), "{body}");
+
+    common::install_row_trigger(
+        db,
+        "fail_passkey_insert",
+        "BEFORE INSERT",
+        "passkeys",
+        "NEW.name = 'Tablet'",
+        common::injected_trigger_failure(db),
+    )
+    .await;
+    let (_, status, body) = register_test_passkey_with_status(&app, &access, "Tablet").await;
+    assert_eq!(status, 500, "{body}");
+    assert_eq!(body["code"], ApiErrorCode::DatabaseError.as_str(), "{body}");
+
+    assert_eq!(
+        passkey::Entity::find()
+            .filter(passkey::Column::UserId.eq(user_id))
+            .count(db)
+            .await
+            .unwrap(),
+        1
+    );
 }
 
 #[actix_web::test]
