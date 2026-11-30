@@ -344,6 +344,19 @@ impl AsterError {
         }
     }
 
+    /// API error code disclosed to clients. Account identity conflicts collapse into
+    /// [`ApiErrorCode::AuthIdentifierExists`], so a response never reveals whether a
+    /// username or an email address is registered. Internal callers keep the precise code
+    /// through [`Self::api_error_code`] (external sign-up retries a colliding username).
+    pub fn client_api_error_code(&self) -> ApiErrorCode {
+        match self.api_error_code() {
+            ApiErrorCode::AuthUsernameExists | ApiErrorCode::AuthEmailExists => {
+                ApiErrorCode::AuthIdentifierExists
+            }
+            code => code,
+        }
+    }
+
     /// Stable API error code for the response envelope: the structured
     /// override when one was attached, otherwise the variant's default mapping.
     pub fn api_error_code(&self) -> ApiErrorCode {
@@ -779,6 +792,10 @@ impl AsterError {
     }
 
     fn client_message(&self) -> String {
+        if self.client_api_error_code() != self.api_error_code() {
+            // The precise message names the colliding field.
+            return "username or email already exists".to_string();
+        }
         if matches!(self, Self::StorageDriverError(_)) {
             return self.error_type().to_string();
         }
@@ -1034,7 +1051,7 @@ impl actix_web::ResponseError for AsterError {
             ResponseLogLevel::Skip => {}
         }
 
-        let error_code = self.api_error_code();
+        let error_code = self.client_api_error_code();
         let mut response = actix_web::HttpResponse::build(status);
         if self.share_error_should_disable_cache() {
             response.insert_header(("Cache-Control", "no-store, max-age=0"));
@@ -1989,8 +2006,38 @@ mod tests {
     }
 
     #[actix_web::test]
+    async fn identity_conflict_responses_do_not_reveal_the_colliding_field() {
+        for (code, message) in [
+            (ApiErrorCode::AuthUsernameExists, "username already exists"),
+            (ApiErrorCode::AuthEmailExists, "email already exists"),
+            (
+                ApiErrorCode::AuthIdentifierExists,
+                "username or email already exists",
+            ),
+        ] {
+            let err = validation_error_with_code(code, message);
+            // Internal callers still see the precise code.
+            assert_eq!(err.api_error_code(), code);
+            assert_eq!(
+                err.client_api_error_code(),
+                ApiErrorCode::AuthIdentifierExists
+            );
+
+            let response = actix_web::ResponseError::error_response(&err);
+            assert_eq!(response.status(), StatusCode::BAD_REQUEST);
+            let body = body::to_bytes(response.into_body())
+                .await
+                .expect("response body should read");
+            let payload: serde_json::Value =
+                serde_json::from_slice(&body).expect("response body should be valid json");
+            assert_eq!(payload["code"], "auth.identifier_exists");
+            assert_eq!(payload["msg"], "username or email already exists");
+        }
+    }
+
+    #[actix_web::test]
     async fn validation_response_uses_structured_code_and_preserves_message() {
-        let err = validation_error_with_code(ApiErrorCode::AuthEmailExists, "email already exists");
+        let err = validation_error_with_code(ApiErrorCode::AuthAdminRequired, "admin required");
         let response = actix_web::ResponseError::error_response(&err);
 
         assert_eq!(response.status(), StatusCode::BAD_REQUEST);
@@ -2001,8 +2048,8 @@ mod tests {
         let payload: serde_json::Value =
             serde_json::from_slice(&body).expect("response body should be valid json");
 
-        assert_eq!(payload["code"], "auth.email_exists");
-        assert_eq!(payload["msg"], "email already exists");
+        assert_eq!(payload["code"], "auth.admin_required");
+        assert_eq!(payload["msg"], "admin required");
         assert_eq!(payload["error"]["retryable"], false);
         assert!(payload["error"].get("code").is_none());
         assert!(payload["error"].get("internal_code").is_none());

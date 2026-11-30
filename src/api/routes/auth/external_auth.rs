@@ -701,7 +701,7 @@ fn external_auth_error_redirect_response(
     } else {
         format!(
             "/login?external_auth=error&code={}",
-            error.api_error_code().as_str()
+            error.client_api_error_code().as_str()
         )
     };
     let redirect_url = site_url::public_app_url_or_path(state.runtime_config(), &path);

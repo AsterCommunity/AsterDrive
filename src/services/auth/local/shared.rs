@@ -60,30 +60,19 @@ async fn map_user_create_conflict<C: ConnectionTrait>(
     username: &str,
     email: &str,
 ) -> AsterError {
-    if user_repo::find_by_username(db, username)
-        .await
-        .ok()
-        .flatten()
-        .is_some()
-    {
-        return username_exists_error();
+    // The precise code stays internal (external sign-up retries a colliding username);
+    // responses collapse it, see `AsterError::client_api_error_code`. A failed lookup still
+    // reports the conflict, just without naming the field.
+    let conflict = user_repo::find_identity_conflict(db, username, email).await;
+    tracing::debug!(
+        ?conflict,
+        "account creation collided with an existing identity"
+    );
+    match conflict {
+        Ok(Some(user_repo::IdentityConflict::Username)) => username_exists_error(),
+        Ok(Some(user_repo::IdentityConflict::Email)) => email_exists_error(),
+        Ok(None) | Err(_) => identifier_exists_error(),
     }
-
-    if user_repo::find_by_email(db, email)
-        .await
-        .ok()
-        .flatten()
-        .is_some()
-        || user_repo::find_by_pending_email(db, email)
-            .await
-            .ok()
-            .flatten()
-            .is_some()
-    {
-        return email_exists_error();
-    }
-
-    identifier_exists_error()
 }
 
 async fn insert_user_with_conflict_marker<C: ConnectionTrait>(

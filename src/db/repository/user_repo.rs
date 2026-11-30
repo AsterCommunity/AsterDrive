@@ -212,6 +212,52 @@ pub async fn find_by_pending_email<C: ConnectionTrait>(
         .map_err(AsterError::from)
 }
 
+/// The existing identity a new account collided with.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum IdentityConflict {
+    /// Another account already uses the username.
+    Username,
+    /// Another account uses the email as its address or pending address.
+    Email,
+}
+
+/// Finds the committed account that a new `username`/`email` collides with.
+///
+/// Called after an account insert was rejected, inside the caller's transaction. On MySQL the
+/// transaction's REPEATABLE READ snapshot predates a concurrently committed winner, so plain
+/// reads would not see it; a locking read (`FOR SHARE`) on PostgreSQL and MySQL reads the
+/// latest committed version. SQLite serializes writers and has no row locks.
+pub async fn find_identity_conflict<C: ConnectionTrait>(
+    db: &C,
+    username: &str,
+    email: &str,
+) -> Result<Option<IdentityConflict>> {
+    let current = |query: Select<User>| match db.get_database_backend() {
+        DbBackend::Postgres | DbBackend::MySql => query.lock_shared(),
+        _ => query,
+    };
+    if current(User::find().filter(user::Column::Username.eq(username)))
+        .one(db)
+        .await
+        .map_err(AsterError::from)?
+        .is_some()
+    {
+        return Ok(Some(IdentityConflict::Username));
+    }
+    let email_taken = current(
+        User::find().filter(
+            Condition::any()
+                .add(user::Column::Email.eq(email))
+                .add(user::Column::PendingEmail.eq(email)),
+        ),
+    )
+    .one(db)
+    .await
+    .map_err(AsterError::from)?
+    .is_some();
+    Ok(email_taken.then_some(IdentityConflict::Email))
+}
+
 /// Lists every user, ordered by id ascending.
 pub async fn find_all<C: ConnectionTrait>(db: &C) -> Result<Vec<user::Model>> {
     User::find()
