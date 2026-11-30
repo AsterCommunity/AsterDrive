@@ -616,3 +616,69 @@ async fn register_activation_resend_losing_the_active_token_reports_cooldown() {
     );
     assert_eq!(token_hashes(&state, alice.id).await, ["seed-token-hash"]);
 }
+
+/// Another account takes the address as its pending email between the availability check and
+/// this account's pending-email write.
+#[actix_web::test]
+async fn email_change_request_losing_the_pending_email_reports_the_email() {
+    let state = identity_fixture().await;
+    if !same_table_triggers_supported(&state) {
+        return;
+    }
+    let alice = user_repo::find_by_username(state.writer_db(), "alice")
+        .await
+        .unwrap()
+        .unwrap();
+    // `OLD.username` keeps the trigger from firing again for the update it issues.
+    common::install_row_trigger(
+        state.writer_db(),
+        "take_pending_email",
+        "BEFORE UPDATE",
+        "users",
+        "OLD.username = 'alice' AND NEW.pending_email = 'contested@example.com'",
+        "UPDATE users SET pending_email = NEW.pending_email WHERE username = 'bobby'",
+    )
+    .await;
+
+    let error = local::request_email_change(&state, alice.id, "contested@example.com")
+        .await
+        .expect_err("the pending email was taken before the write");
+    assert_identity_conflict(&error, ApiErrorCode::AuthEmailExists);
+}
+
+/// Another account takes the address as its email between the confirmation's availability
+/// check and the email write.
+#[actix_web::test]
+async fn email_change_confirmation_losing_the_email_reports_the_email() {
+    let state = identity_fixture().await;
+    if !same_table_triggers_supported(&state) {
+        return;
+    }
+    let alice = user_repo::find_by_username(state.writer_db(), "alice")
+        .await
+        .unwrap()
+        .unwrap();
+    local::request_email_change(&state, alice.id, "alice-next@example.com")
+        .await
+        .unwrap();
+    let token = common::extract_verification_token_from_mail_sender_or_outbox(
+        state.writer_db(),
+        &state.mail_sender,
+    )
+    .await
+    .expect("the email change confirmation should be queued");
+    common::install_row_trigger(
+        state.writer_db(),
+        "take_email",
+        "BEFORE UPDATE",
+        "users",
+        "OLD.username = 'alice' AND NEW.email = 'alice-next@example.com'",
+        "UPDATE users SET email = NEW.email WHERE username = 'bobby'",
+    )
+    .await;
+
+    let error = local::confirm_contact_verification(&state, &token)
+        .await
+        .expect_err("the email was taken before the write");
+    assert_identity_conflict(&error, ApiErrorCode::AuthEmailExists);
+}
