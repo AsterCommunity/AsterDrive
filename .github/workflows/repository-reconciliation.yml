@@ -34,15 +34,42 @@ jobs:
           permission-pull-requests: write
 
       - name: Reconcile open pull requests and CI incidents
-        uses: AsterCommunity/aster-automation@aaec041f76c345e4486b91b5a7f2bee4f8f2baa8 # v0.1.0 candidate
+        uses: AsterCommunity/aster-automation@e4289c0af6355af72bab748b4aae413a518cee92 # v0.1.0 candidate
         with:
           mode: reconcile-repository
           token: ${{ steps.app-token.outputs.token }}
           config-path: .github/aster-automation.json
 
       - name: Update release readiness dashboard
-        uses: AsterCommunity/aster-automation@aaec041f76c345e4486b91b5a7f2bee4f8f2baa8 # v0.1.0 candidate
+        uses: AsterCommunity/aster-automation@e4289c0af6355af72bab748b4aae413a518cee92 # v0.1.0 candidate
         with:
           mode: milestone-dashboard
+          token: ${{ steps.app-token.outputs.token }}
+          config-path: .github/aster-automation.json
+
+  clippy-contract:
+    name: Synchronize the clippy contract
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          persist-credentials: false
+
+      # Writes go through the API (branch ref, contents, pull request); the
+      # checkout never holds credentials.
+      - name: Create AsterCommunity Automation token
+        id: app-token
+        uses: actions/create-github-app-token@fee1f7d63c2ff003460e3d139729b119787bc349 # v2.2.2
+        with:
+          app-id: ${{ vars.ASTER_AUTOMATION_APP_ID }}
+          private-key: ${{ secrets.ASTER_AUTOMATION_PRIVATE_KEY }}
+          permission-contents: write
+          permission-issues: write
+          permission-pull-requests: write
+
+      - name: Open or refresh the clippy contract pull request
+        uses: AsterCommunity/aster-automation@e4289c0af6355af72bab748b4aae413a518cee92 # v0.1.0 candidate
+        with:
+          mode: sync-clippy-contract
           token: ${{ steps.app-token.outputs.token }}
           config-path: .github/aster-automation.json

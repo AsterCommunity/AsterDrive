@@ -7,6 +7,8 @@ on:
       - '.nvmrc'
       - '.github/workflows/**'
       - '.github/aster-automation.json'
+      - 'clippy.toml'
+      - 'Cargo.lock'
       - 'scripts/github/**'
       - 'developer-docs/zh-CN/contributing/github-automation.md'
   pull_request:
@@ -15,6 +17,8 @@ on:
       - '.nvmrc'
       - '.github/workflows/**'
       - '.github/aster-automation.json'
+      - 'clippy.toml'
+      - 'Cargo.lock'
       - 'scripts/github/**'
       - 'developer-docs/zh-CN/contributing/github-automation.md'
 
@@ -40,13 +44,13 @@ jobs:
           node-version-file: .nvmrc
 
       - name: Validate repository automation configuration
-        uses: AsterCommunity/aster-automation@aaec041f76c345e4486b91b5a7f2bee4f8f2baa8 # v0.1.0 candidate
+        uses: AsterCommunity/aster-automation@e4289c0af6355af72bab748b4aae413a518cee92 # v0.1.0 candidate
         with:
           mode: validate-config
           config-path: .github/aster-automation.json
 
       - name: Validate repository automation contract
-        uses: AsterCommunity/aster-automation@aaec041f76c345e4486b91b5a7f2bee4f8f2baa8 # v0.1.0 candidate
+        uses: AsterCommunity/aster-automation@e4289c0af6355af72bab748b4aae413a518cee92 # v0.1.0 candidate
         with:
           mode: validate-repository
           config-path: .github/aster-automation.json
