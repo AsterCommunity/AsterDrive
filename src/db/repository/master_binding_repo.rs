@@ -3,7 +3,7 @@
 use crate::errors::{AsterError, Result};
 use aster_drive_model::entities::master_binding::{self, Entity as MasterBinding};
 use sea_orm::{
-    ActiveModelTrait, ColumnTrait, ConnectionTrait, EntityTrait, QueryFilter, QueryOrder, SqlErr,
+    ActiveModelTrait, ColumnTrait, ConnectionTrait, EntityTrait, QueryFilter, QueryOrder,
     TryInsertResult,
 };
 
@@ -81,7 +81,12 @@ pub async fn create_ignoring_storage_namespace_conflict<C: ConnectionTrait>(
         Ok(TryInsertResult::Empty) => Err(AsterError::internal_error(
             "master binding insert produced empty result",
         )),
-        Err(err) if matches!(err.sql_err(), Some(SqlErr::UniqueConstraintViolation(_))) => Ok(None),
+        Err(err)
+            if aster_forge_db::database_error_kind(&err)
+                == Some(aster_forge_db::DatabaseErrorKind::UniqueConstraint) =>
+        {
+            Ok(None)
+        }
         Err(err) => Err(AsterError::from(err)),
     }
 }

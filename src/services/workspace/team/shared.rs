@@ -9,7 +9,7 @@ use aster_forge_db::transaction;
 use std::collections::{HashMap, HashSet};
 
 use chrono::Utc;
-use sea_orm::{ConnectionTrait, DbErr, IntoActiveModel, Set, SqlErr};
+use sea_orm::{ConnectionTrait, DbErr, IntoActiveModel, Set};
 
 use crate::api::api_error_code::ApiErrorCode;
 use crate::config::operations;
@@ -29,7 +29,9 @@ use super::{
 };
 
 fn map_team_member_create_db_err(err: DbErr) -> AsterError {
-    if matches!(err.sql_err(), Some(SqlErr::UniqueConstraintViolation(_))) {
+    if aster_forge_db::database_error_kind(&err)
+        == Some(aster_forge_db::DatabaseErrorKind::UniqueConstraint)
+    {
         existing_team_member_error()
     } else {
         AsterError::from(err)

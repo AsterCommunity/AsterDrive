@@ -9708,3 +9708,74 @@ async fn native_numbered_resumable_pipeline_verifies_publication_quota_recovery_
         );
     }
 }
+
+/// An id conflict inside the caller's transaction is still reported as `Ok(false)`, and the
+/// transaction stays usable. On PostgreSQL the failed INSERT would abort the transaction and
+/// make the follow-up id lookup fail.
+#[actix_web::test]
+async fn test_upload_session_try_create_reports_id_conflict_inside_a_transaction() {
+    use aster_drive::db::repository::{policy_repo, upload_session_repo};
+    use sea_orm::Set;
+
+    let state = common::setup().await;
+    let user = common::create_test_account(
+        &state,
+        "trycreatetxn",
+        "trycreatetxn@test.com",
+        "password123",
+    )
+    .await
+    .unwrap();
+    let policy = policy_repo::find_default(state.writer_db())
+        .await
+        .unwrap()
+        .expect("default policy should exist");
+    let upload_id = new_test_upload_id();
+    let now = chrono::Utc::now();
+    let build_model = || aster_drive_model::entities::upload_session::ActiveModel {
+        id: Set(upload_id.clone()),
+        user_id: Set(user.id),
+        team_id: Set(None),
+        frontend_client_id: Set(None),
+        filename: Set("try-create-txn.bin".to_string()),
+        mime_type: Set("application/octet-stream".to_string()),
+        total_size: Set(1),
+        chunk_size: Set(1),
+        total_chunks: Set(1),
+        received_count: Set(0),
+        folder_id: Set(None),
+        policy_id: Set(policy.id),
+        placement_profile_id: Set(1),
+        placement_rule_id: Set(None),
+        placement_revision: Set(1),
+        placement_execution_preference: Set("automatic".to_string()),
+        status: Set(aster_drive_model::types::UploadSessionStatus::Uploading),
+        session_kind: Set(aster_drive_model::types::UploadSessionKind::OffsetStaging),
+        object_temp_key: Set(None),
+        object_multipart_id: Set(None),
+        provider_session_ciphertext: Set(None),
+        file_id: Set(None),
+        created_at: Set(now),
+        expires_at: Set(now + chrono::Duration::hours(1)),
+        updated_at: Set(now),
+    };
+    assert!(
+        upload_session_repo::try_create(state.writer_db(), build_model())
+            .await
+            .unwrap()
+    );
+
+    let txn = aster_forge_db::transaction::begin(state.writer_db())
+        .await
+        .unwrap();
+    assert!(
+        !upload_session_repo::try_create(&txn, build_model())
+            .await
+            .expect("an id conflict inside a transaction is idempotence, not an error")
+    );
+    // The transaction is still usable after the conflict.
+    upload_session_repo::find_by_id(&txn, &upload_id)
+        .await
+        .expect("the transaction must stay usable");
+    aster_forge_db::transaction::commit(txn).await.unwrap();
+}

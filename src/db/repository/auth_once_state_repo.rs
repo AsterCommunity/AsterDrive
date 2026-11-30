@@ -3,7 +3,7 @@ use crate::errors::{AsterError, Result};
 use aster_drive_model::entities::auth_once_state::{self, Entity};
 use chrono::{DateTime, Utc};
 use sea_orm::{
-    ColumnTrait, ConnectionTrait, EntityTrait, QueryFilter, QueryOrder, QuerySelect, Set, SqlErr,
+    ColumnTrait, ConnectionTrait, EntityTrait, QueryFilter, QueryOrder, QuerySelect, Set,
 };
 use sha2::{Digest, Sha256};
 
@@ -53,7 +53,10 @@ pub async fn reserve<C: ConnectionTrait>(
         Ok(_) => Ok(true),
         // Do not infer uniqueness from ON DUPLICATE KEY affected-row counts:
         // MySQL CLIENT_FOUND_ROWS can report success for its no-op update.
-        Err(error) if matches!(error.sql_err(), Some(SqlErr::UniqueConstraintViolation(_))) => {
+        Err(error)
+            if aster_forge_db::database_error_kind(&error)
+                == Some(aster_forge_db::DatabaseErrorKind::UniqueConstraint) =>
+        {
             Ok(false)
         }
         Err(error) => Err(AsterError::from(error)),

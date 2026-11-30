@@ -1,6 +1,6 @@
 //! `file_repo` 仓储子模块：`common`。
 
-use sea_orm::{ColumnTrait, Condition, DbErr, SqlErr};
+use sea_orm::{ColumnTrait, Condition, DbErr};
 
 use crate::api::api_error_code::ApiErrorCode;
 use crate::errors::{AsterError, validation_error_with_code};
@@ -17,16 +17,12 @@ pub fn duplicate_name_error(name: &str) -> AsterError {
     validation_error_with_code(ApiErrorCode::FileNameConflict, duplicate_name_message(name))
 }
 
-/// Returns true when the database rejected the write on the live-name unique index,
-/// i.e. `err` is a unique-constraint violation.
-pub fn is_name_conflict_db_err(err: &DbErr) -> bool {
-    matches!(err.sql_err(), Some(SqlErr::UniqueConstraintViolation(_)))
-}
-
 /// Maps a single-row write error: unique-constraint violations become the duplicate-name
 /// validation error for `name`; every other error passes through unchanged.
 pub fn map_name_db_err(err: DbErr, name: &str) -> AsterError {
-    if is_name_conflict_db_err(&err) {
+    if aster_forge_db::database_error_kind(&err)
+        == Some(aster_forge_db::DatabaseErrorKind::UniqueConstraint)
+    {
         duplicate_name_error(name)
     } else {
         AsterError::from(err)
@@ -36,7 +32,9 @@ pub fn map_name_db_err(err: DbErr, name: &str) -> AsterError {
 /// Like [`map_name_db_err`], but for bulk writes the caller supplies the aggregate
 /// `message` because the conflicting row cannot be identified.
 pub fn map_bulk_name_db_err(err: DbErr, message: &str) -> AsterError {
-    if is_name_conflict_db_err(&err) {
+    if aster_forge_db::database_error_kind(&err)
+        == Some(aster_forge_db::DatabaseErrorKind::UniqueConstraint)
+    {
         AsterError::validation_error(message)
     } else {
         AsterError::from(err)

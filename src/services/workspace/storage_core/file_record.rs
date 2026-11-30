@@ -131,7 +131,10 @@ pub(crate) async fn create_file_from_blob<C: ConnectionTrait>(
                 .await?;
                 return Ok(created);
             }
-            Err(err) if file_repo::is_name_conflict_db_err(&err) => {
+            Err(err)
+                if aster_forge_db::database_error_kind(&err)
+                    == Some(aster_forge_db::DatabaseErrorKind::UniqueConstraint) =>
+            {
                 if matches!(name_mode, NewFileNameMode::Exact) {
                     return Err(file_repo::map_name_db_err(err, &final_name));
                 }

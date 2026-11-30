@@ -569,3 +569,159 @@ async fn test_cannot_delete_admin_role() {
         resp.status()
     );
 }
+
+/// A registration that loses a concurrent race for its username still reports which field
+/// collided. The pre-check cannot see the uncommitted winner, so the conflict surfaces at
+/// INSERT. The user insert uses `ON CONFLICT DO NOTHING`, so the conflict does not abort the
+/// registration transaction and the re-query that identifies the field can run in it; this
+/// test keeps that property covered on every backend.
+#[actix_web::test]
+async fn concurrent_registration_reports_the_colliding_username() {
+    use aster_drive::db::repository::user_repo;
+    use aster_drive_model::entities::user;
+    use aster_drive_model::types::{UserRole, UserStatus};
+    use sea_orm::Set;
+
+    // The winner, the registration and the lock-wait probe each need a connection.
+    let state = common::setup_with_pool_size(4).await;
+    common::create_test_account(&state, "raceadmin", "raceadmin@test.com", "password123")
+        .await
+        .unwrap();
+
+    let winner = aster_forge_db::transaction::begin(state.writer_db())
+        .await
+        .unwrap();
+    let now = chrono::Utc::now();
+    user_repo::create(
+        &winner,
+        user::ActiveModel {
+            username: Set("racer".to_string()),
+            email: Set("racer-winner@test.com".to_string()),
+            password_hash: Set("x".to_string()),
+            role: Set(UserRole::User),
+            status: Set(UserStatus::Active),
+            must_change_password: Set(false),
+            session_version: Set(1),
+            email_verified_at: Set(Some(now)),
+            pending_email: Set(None),
+            storage_used: Set(0),
+            storage_quota: Set(0),
+            policy_group_id: Set(None),
+            created_at: Set(now),
+            updated_at: Set(now),
+            ..Default::default()
+        },
+    )
+    .await
+    .unwrap();
+
+    let (loser, ()) = tokio::join!(
+        aster_drive::services::auth::local::register(
+            &state,
+            "racer",
+            "racer-loser@test.com",
+            "password123",
+        ),
+        async {
+            // Commit only once the registration passed its pre-check and is blocked on the
+            // unique index, so the conflict surfaces at INSERT.
+            wait_for_lock_wait(&state).await;
+            aster_forge_db::transaction::commit(winner).await.unwrap();
+        },
+    );
+
+    let error = loser.expect_err("the second registration of a username must fail");
+    assert_eq!(
+        error.api_error_code(),
+        aster_drive::api::api_error_code::ApiErrorCode::AuthUsernameExists,
+        "{error:?}"
+    );
+}
+
+/// A password reset request that loses a race for the single active token reports the
+/// cooldown outcome, not a database error. On PostgreSQL the losing INSERT aborts the
+/// request's transaction, so the lookup that recognizes the active request must not run
+/// inside it.
+#[actix_web::test]
+async fn concurrent_password_reset_request_reports_the_active_request() {
+    use aster_drive_model::entities::contact_verification_token;
+    use aster_drive_model::types::{VerificationChannel, VerificationPurpose};
+    use sea_orm::{ActiveModelTrait, Set};
+
+    let state = common::setup_with_pool_size(4).await;
+    let account =
+        common::create_test_account(&state, "resetracer", "resetracer@test.com", "password123")
+            .await
+            .unwrap();
+
+    let winner = aster_forge_db::transaction::begin(state.writer_db())
+        .await
+        .unwrap();
+    let now = chrono::Utc::now();
+    contact_verification_token::ActiveModel {
+        user_id: Set(account.id),
+        channel: Set(VerificationChannel::Email),
+        purpose: Set(VerificationPurpose::PasswordReset),
+        target: Set("resetracer@test.com".to_string()),
+        token_hash: Set("winner-token-hash".to_string()),
+        expires_at: Set(now + chrono::Duration::hours(1)),
+        consumed_at: Set(None),
+        created_at: Set(now),
+        ..Default::default()
+    }
+    .insert(&winner)
+    .await
+    .unwrap();
+
+    let (loser, ()) = tokio::join!(
+        aster_drive::services::auth::local::request_password_reset(&state, "resetracer@test.com"),
+        async {
+            wait_for_lock_wait(&state).await;
+            aster_forge_db::transaction::commit(winner).await.unwrap();
+        },
+    );
+
+    let result = loser.expect("a concurrent active request is the cooldown outcome, not an error");
+    assert_eq!(result.user.map(|user| user.id), Some(account.id));
+}
+
+/// Waits until another session is blocked behind the uncommitted winner. SQLite has a single writer
+/// connection, so the registration waits for the pool instead and only a short pause is
+/// needed for it to queue.
+async fn wait_for_lock_wait(state: &aster_drive::runtime::PrimaryAppState) {
+    use sea_orm::{ConnectionTrait, DbBackend, Statement};
+
+    let db = state.writer_db();
+    let probe = match db.get_database_backend() {
+        DbBackend::Postgres => {
+            "SELECT COUNT(*) FROM pg_stat_activity WHERE wait_event_type = 'Lock' AND datname = current_database()"
+        }
+        // InnoDB does not report this wait as `LOCK WAIT` in `innodb_trx`; the blocked
+        // statement shows up as an INSERT still executing on another connection.
+        DbBackend::MySql => {
+            "SELECT COUNT(*) FROM information_schema.processlist WHERE db = DATABASE() \
+             AND id <> CONNECTION_ID() AND command = 'Execute' AND info LIKE 'INSERT%'"
+        }
+        _ => {
+            tokio::time::sleep(std::time::Duration::from_millis(200)).await;
+            return;
+        }
+    };
+    let deadline = tokio::time::Instant::now() + std::time::Duration::from_secs(30);
+    loop {
+        let row = db
+            .query_one_raw(Statement::from_string(db.get_database_backend(), probe))
+            .await
+            .unwrap()
+            .expect("count query returns one row");
+        let waiting: i64 = row.try_get_by_index(0).unwrap();
+        if waiting > 0 {
+            return;
+        }
+        assert!(
+            tokio::time::Instant::now() < deadline,
+            "the registration never blocked on the username's unique index"
+        );
+        tokio::time::sleep(std::time::Duration::from_millis(20)).await;
+    }
+}

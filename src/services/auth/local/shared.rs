@@ -2,8 +2,8 @@
 
 use chrono::{Duration, Utc};
 use sea_orm::{
-    ActiveModelTrait, ConnectionTrait, DbErr, EntityTrait, IntoActiveModel, Iterable, Set, SqlErr,
-    TryInsertResult, sea_query::OnConflict,
+    ActiveModelTrait, ConnectionTrait, DbErr, EntityTrait, IntoActiveModel, Iterable, Set,
+    TransactionTrait, TryInsertResult, sea_query::OnConflict,
 };
 
 use crate::api::api_error_code::ApiErrorCode;
@@ -24,10 +24,6 @@ use super::validation::{normalize_email, normalize_username, validate_password};
 /// password" indistinguishable. Must never match a real credential.
 pub(crate) const DUMMY_PASSWORD_HASH: &str = "$argon2id$v=19$m=65536,t=3,p=4$n0vXvx9kNno+7WMn3NjzQQ$HbceuAm7HxAF4IsSxoy8kD0+IYUK3T6broR+SRLVjrc";
 use super::{ACTIVE_VERIFICATION_REQUEST_MESSAGE, INITIAL_SESSION_VERSION};
-
-fn is_unique_conflict_db_err(err: &DbErr) -> bool {
-    matches!(err.sql_err(), Some(SqlErr::UniqueConstraintViolation(_)))
-}
 
 fn username_exists_error() -> AsterError {
     validation_error_with_code(ApiErrorCode::AuthUsernameExists, "username already exists")
@@ -50,7 +46,9 @@ async fn map_user_create_db_err<C: ConnectionTrait>(
     username: &str,
     email: &str,
 ) -> AsterError {
-    if !is_unique_conflict_db_err(&err) {
+    if aster_forge_db::database_error_kind(&err)
+        != Some(aster_forge_db::DatabaseErrorKind::UniqueConstraint)
+    {
         return AsterError::from(err);
     }
 
@@ -119,21 +117,23 @@ async fn insert_user_with_conflict_marker<C: ConnectionTrait>(
 }
 
 pub(super) fn map_user_email_db_err(err: DbErr) -> AsterError {
-    if is_unique_conflict_db_err(&err) {
+    if aster_forge_db::database_error_kind(&err)
+        == Some(aster_forge_db::DatabaseErrorKind::UniqueConstraint)
+    {
         email_exists_error()
     } else {
         AsterError::from(err)
     }
 }
 
-async fn map_contact_token_create_db_err<C: ConnectionTrait>(
+async fn map_contact_token_create_err<C: ConnectionTrait>(
     db: &C,
-    err: DbErr,
+    err: AsterError,
     user_id: i64,
     purpose: VerificationPurpose,
 ) -> AsterError {
-    if !is_unique_conflict_db_err(&err) {
-        return AsterError::from(err);
+    if err.database_error_kind() != Some(aster_forge_db::DatabaseErrorKind::UniqueConstraint) {
+        return err;
     }
 
     if contact_verification_token_repo::find_latest_active_for_user(
@@ -150,7 +150,7 @@ async fn map_contact_token_create_db_err<C: ConnectionTrait>(
         return AsterError::rate_limited(ACTIVE_VERIFICATION_REQUEST_MESSAGE);
     }
 
-    AsterError::from(err)
+    err
 }
 
 pub(super) fn is_active_verification_request_error(err: &AsterError) -> bool {
@@ -309,7 +309,7 @@ pub(super) async fn create_first_admin<C: ConnectionTrait>(
     .await
 }
 
-pub(super) async fn issue_contact_verification_token<C: ConnectionTrait>(
+pub(super) async fn issue_contact_verification_token<C: ConnectionTrait + TransactionTrait>(
     db: &C,
     user_id: i64,
     purpose: VerificationPurpose,
@@ -335,24 +335,28 @@ pub(super) async fn issue_contact_verification_token<C: ConnectionTrait>(
     )
     .await?;
 
-    match (contact_verification_token::ActiveModel {
-        user_id: Set(user_id),
-        channel: Set(VerificationChannel::Email),
-        purpose: Set(purpose),
-        target: Set(target.to_string()),
-        token_hash: Set(token_hash),
-        expires_at: Set(expires_at),
-        consumed_at: Set(None),
-        created_at: Set(now),
-        ..Default::default()
-    })
-    .insert(db)
-    .await
-    {
-        Ok(_) => {}
-        Err(err) => {
-            return Err(map_contact_token_create_db_err(db, err, user_id, purpose).await);
+    // A concurrent request can win the single-active-token index. The insert runs in its own
+    // savepoint: a failed INSERT aborts a PostgreSQL transaction, and the lookup that turns the
+    // conflict into the active-request outcome must still run in the caller's transaction.
+    let inserted = aster_forge_db::transaction::with_transaction(db, async |savepoint| {
+        contact_verification_token::ActiveModel {
+            user_id: Set(user_id),
+            channel: Set(VerificationChannel::Email),
+            purpose: Set(purpose),
+            target: Set(target.to_string()),
+            token_hash: Set(token_hash),
+            expires_at: Set(expires_at),
+            consumed_at: Set(None),
+            created_at: Set(now),
+            ..Default::default()
         }
+        .insert(savepoint)
+        .await
+        .map_err(AsterError::from)
+    })
+    .await;
+    if let Err(err) = inserted {
+        return Err(map_contact_token_create_err(db, err, user_id, purpose).await);
     }
 
     Ok(token)

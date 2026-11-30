@@ -5,7 +5,7 @@ use aster_drive_model::entities::upload_session::{self, Entity as UploadSession}
 use aster_drive_model::types::{UploadSessionKind, UploadSessionStatus};
 use sea_orm::{
     ActiveModelTrait, ColumnTrait, ConnectionTrait, DbBackend, EntityTrait, ExprTrait,
-    PaginatorTrait, QueryFilter, QueryOrder, QuerySelect, SqlErr, sea_query::Expr,
+    PaginatorTrait, QueryFilter, QueryOrder, QuerySelect, TransactionTrait, sea_query::Expr,
 };
 
 /// Finds an upload session by id.
@@ -46,7 +46,11 @@ pub async fn create<C: ConnectionTrait>(
 ///
 /// Returns `false` when a session with the same id already exists; the model must carry
 /// its id before calling.
-pub async fn try_create<C: ConnectionTrait>(
+///
+/// The insert runs in its own savepoint when `db` is a transaction: a failed INSERT aborts a
+/// PostgreSQL transaction, so the id lookup that tells an id conflict from any other unique
+/// conflict could not run in the caller's transaction otherwise.
+pub async fn try_create<C: ConnectionTrait + TransactionTrait>(
     db: &C,
     model: upload_session::ActiveModel,
 ) -> Result<bool> {
@@ -55,26 +59,27 @@ pub async fn try_create<C: ConnectionTrait>(
             AsterError::internal_error("upload session id must be set before insert")
         })?;
 
-    match UploadSession::insert(model)
-        .exec_without_returning(db)
-        .await
-    {
+    let inserted = aster_forge_db::transaction::with_transaction(db, async |savepoint| {
+        UploadSession::insert(model)
+            .exec_without_returning(savepoint)
+            .await
+            .map_err(AsterError::from)
+    })
+    .await;
+    match inserted {
         Ok(1) => Ok(true),
         Ok(rows) => Err(AsterError::internal_error(format!(
             "upload session insert affected {rows} rows"
         ))),
-        Err(err) => {
-            if is_unique_conflict_db_err(&err) && upload_session_id_exists(db, &id).await? {
-                Ok(false)
-            } else {
-                Err(AsterError::from(err))
-            }
+        Err(err)
+            if err.database_error_kind()
+                == Some(aster_forge_db::DatabaseErrorKind::UniqueConstraint)
+                && upload_session_id_exists(db, &id).await? =>
+        {
+            Ok(false)
         }
+        Err(err) => Err(err),
     }
-}
-
-fn is_unique_conflict_db_err(err: &sea_orm::DbErr) -> bool {
-    matches!(err.sql_err(), Some(SqlErr::UniqueConstraintViolation(_)))
 }
 
 async fn upload_session_id_exists<C: ConnectionTrait>(db: &C, id: &str) -> Result<bool> {
