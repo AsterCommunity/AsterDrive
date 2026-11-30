@@ -2036,6 +2036,54 @@ mod tests {
     }
 
     #[actix_web::test]
+    async fn client_api_error_code_only_collapses_identity_conflicts() {
+        let collapsed = [
+            ApiErrorCode::AuthUsernameExists,
+            ApiErrorCode::AuthEmailExists,
+        ];
+        for &code in ApiErrorCode::ALL {
+            // The collapse keys on the code, not on the variant carrying it.
+            for err in [
+                validation_error_with_code(code, "precise detail"),
+                auth_forbidden_with_code(code, "precise detail"),
+            ] {
+                assert_eq!(err.api_error_code(), code);
+                let expected = if collapsed.contains(&code) {
+                    ApiErrorCode::AuthIdentifierExists
+                } else {
+                    code
+                };
+                assert_eq!(err.client_api_error_code(), expected, "{code:?}");
+                if code == ApiErrorCode::Success {
+                    // Only a success envelope carries `Success`; a failure response rejects it.
+                    continue;
+                }
+
+                let response = actix_web::ResponseError::error_response(&err);
+                let body = body::to_bytes(response.into_body())
+                    .await
+                    .expect("response body should read");
+                let payload: serde_json::Value =
+                    serde_json::from_slice(&body).expect("response body should be valid json");
+                assert_eq!(payload["code"], expected.as_str(), "{code:?}");
+                if collapsed.contains(&code) {
+                    assert_eq!(payload["msg"], "username or email already exists");
+                    let raw = String::from_utf8(body.to_vec()).expect("body should be utf-8");
+                    for leaked in [
+                        "auth.username_exists",
+                        "auth.email_exists",
+                        "precise detail",
+                    ] {
+                        assert!(!raw.contains(leaked), "{code:?} leaked {leaked}: {raw}");
+                    }
+                } else {
+                    assert_eq!(payload["msg"], "precise detail", "{code:?}");
+                }
+            }
+        }
+    }
+
+    #[actix_web::test]
     async fn validation_response_uses_structured_code_and_preserves_message() {
         let err = validation_error_with_code(ApiErrorCode::AuthAdminRequired, "admin required");
         let response = actix_web::ResponseError::error_response(&err);
