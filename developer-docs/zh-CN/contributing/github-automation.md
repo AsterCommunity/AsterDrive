@@ -33,6 +33,8 @@ PR 使用 GitHub 原生 closing keyword（例如 `Fixes #123`）关联 Issue 后
 
 `.github/workflows/repository-reconciliation.yml` 每小时运行一次，同时保留手动入口。它枚举 open PR 重新计算 Gate、Readiness、tracking Issue 和当前 incident 状态，作为漏事件、fork PR association 缺失或 App 身份切换后的最终一致性修复路径。事件 workflow 负责低延迟，scheduled sweep 负责自愈。
 
+`clippy.toml` 中 `disallowed-methods` 的 managed block 以 `AsterCommunity/aster-automation` 的 `contracts/clippy-disallowed-methods.json` 为唯一事实源，按 `Cargo.lock` 中锁定的 `aster_forge_db` 版本决定需要哪些条目。`Repository Automation` 的 `validate-repository` 会在 block 漏同步或被手改时失败；`Repository Reconciliation` 的 `clippy-contract` job 每小时检查默认分支，不一致时打开或刷新 `aster-automation/clippy-contract` PR，一致后自动关闭它。不要手改 managed block；确需调用被禁止的入口时，在调用点使用 `#[expect(clippy::disallowed_methods, reason = "...")]`。
+
 PR 打开或更新时，PR automation 会立即为当前 HEAD 创建初始 Gate，并在 `synchronize` 事件中以 `cancelled` 终结被新 HEAD 取代但尚未完成的 Gate。没有任何 path-filtered CI 的变更直接成功；其余变更保持 pending，直到 CI diagnostics 根据 workflow 完成事件更新。`Repository Automation` workflow 负责验证本仓配置、固定 Action revision 和所有 Actions YAML，防止接入层成为盲区。
 
 历史 workflow 已结束但 Gate 未收敛时，可从 Actions 页面手动运行 `CI Diagnostics`，并传入源 workflow 的 run ID。该入口只重新读取 GitHub API 状态并更新 Gate、标签和诊断评论，不重新执行源 workflow。

@@ -128,5 +128,8 @@
     { "pattern": "postgres|mysql|database|migration", "message": "数据库检查失败；若多个后端同时失败，优先检查共享查询、migration 与 fixture 契约。" },
     { "pattern": "playwright|e2e|browser", "message": "用户流程检查失败，请从 Playwright artifact 和首个失败步骤开始定位。" },
     { "pattern": "docker|runner|disk|network|timeout|rate limit|connection reset", "message": "日志包含 runner 或外部基础设施信号，先区分环境故障与代码回归再重跑。" }
-  ]
+  ],
+  "clippyContract": {
+    "path": "clippy.toml"
+  }
 }
