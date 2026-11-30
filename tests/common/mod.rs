@@ -506,6 +506,11 @@ pub async fn install_row_trigger(
     db.execute_unprepared(&sql).await.unwrap();
 }
 
+/// Whether [`install_row_trigger`] bodies may write the table that fired them (not on MySQL).
+pub fn supports_same_table_triggers(db: &sea_orm::DatabaseConnection) -> bool {
+    db.get_database_backend() != sea_orm::DbBackend::MySql
+}
+
 /// A trigger statement failing with an error that is not a constraint violation.
 pub fn injected_trigger_failure(db: &sea_orm::DatabaseConnection) -> &'static str {
     match db.get_database_backend() {

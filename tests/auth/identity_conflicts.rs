@@ -3,7 +3,7 @@
 //! Account identity collisions keep the precise code internally and collapse to
 //! `auth.identifier_exists` for clients, whether the pre-check or the database catches them.
 //! Row triggers stand in for a concurrent writer: they land the colliding row between the
-//! pre-check and the INSERT inside the same statement, so the conflict paths run on SQLite too.
+//! pre-check and the write inside the same statement, so the conflict paths run on SQLite too.
 
 use crate::common;
 
@@ -13,8 +13,6 @@ use aster_drive::db::repository::user_repo::{self, IdentityConflict};
 use aster_drive::errors::AsterError;
 use aster_drive::runtime::PrimaryAppState;
 use aster_drive::services::auth::local;
-use aster_drive_model::entities::{contact_verification_token, user};
-use aster_drive_model::types::{VerificationChannel, VerificationPurpose};
 use sea_orm::{ActiveModelTrait, ConnectionTrait, DbBackend, IntoActiveModel, Set};
 use serde_json::Value;
 
@@ -72,64 +70,6 @@ where
     let status = resp.status().as_u16();
     let body: Value = test::read_body_json(resp).await;
     (status, body)
-}
-
-/// Seeds an unconsumed token whose deletion re-creates it under `raced-token-hash`, the way a
-/// concurrent request lands its token between this request's DELETE and INSERT.
-async fn seed_token_recreated_on_delete(
-    state: &PrimaryAppState,
-    user_id: i64,
-    purpose: VerificationPurpose,
-    target: &str,
-    expires_at: chrono::DateTime<chrono::Utc>,
-) {
-    // Created long ago, so the cooldown pre-checks let the request through.
-    let created_at = chrono::Utc::now() - chrono::Duration::days(1);
-    contact_verification_token::ActiveModel {
-        user_id: Set(user_id),
-        channel: Set(VerificationChannel::Email),
-        purpose: Set(purpose),
-        target: Set(target.to_string()),
-        token_hash: Set("seed-token-hash".to_string()),
-        expires_at: Set(expires_at),
-        consumed_at: Set(None),
-        created_at: Set(created_at),
-        ..Default::default()
-    }
-    .insert(state.writer_db())
-    .await
-    .unwrap();
-    common::install_row_trigger(
-        state.writer_db(),
-        "recreate_contact_token",
-        "AFTER DELETE",
-        "contact_verification_tokens",
-        "OLD.token_hash = 'seed-token-hash'",
-        "INSERT INTO contact_verification_tokens \
-         (user_id, channel, purpose, target, token_hash, expires_at, consumed_at, created_at) \
-         VALUES (OLD.user_id, OLD.channel, OLD.purpose, OLD.target, 'raced-token-hash', \
-         OLD.expires_at, NULL, OLD.created_at)",
-    )
-    .await;
-}
-
-async fn token_hashes(state: &PrimaryAppState, user_id: i64) -> Vec<String> {
-    use sea_orm::{ColumnTrait, EntityTrait, QueryFilter, QueryOrder};
-
-    contact_verification_token::Entity::find()
-        .filter(contact_verification_token::Column::UserId.eq(user_id))
-        .order_by_asc(contact_verification_token::Column::Id)
-        .all(state.writer_db())
-        .await
-        .unwrap()
-        .into_iter()
-        .map(|token| token.token_hash)
-        .collect()
-}
-
-fn same_table_triggers_supported(state: &PrimaryAppState) -> bool {
-    // PostgreSQL and MySQL also cover these paths with real races in `user_management`.
-    state.writer_db().get_database_backend() != DbBackend::MySql
 }
 
 #[actix_web::test]
@@ -324,7 +264,7 @@ async fn registration_conflict_responses_do_not_reveal_the_colliding_field() {
 #[actix_web::test]
 async fn registration_losing_the_username_at_insert_reports_the_username() {
     let state = identity_fixture().await;
-    if !same_table_triggers_supported(&state) {
+    if !common::supports_same_table_triggers(state.writer_db()) {
         return;
     }
     common::install_row_trigger(
@@ -346,7 +286,7 @@ async fn registration_losing_the_username_at_insert_reports_the_username() {
 #[actix_web::test]
 async fn registration_losing_the_email_at_insert_reports_the_email() {
     let state = identity_fixture().await;
-    if !same_table_triggers_supported(&state) {
+    if !common::supports_same_table_triggers(state.writer_db()) {
         return;
     }
     common::install_row_trigger(
@@ -463,166 +403,12 @@ async fn registration_non_unique_insert_failure_is_not_an_identity_conflict() {
     );
 }
 
-/// Another request lands an active token between this request's DELETE and INSERT; the
-/// conflict is the cooldown outcome and the other request's token survives.
-#[actix_web::test]
-async fn password_reset_losing_the_active_token_reports_the_active_request() {
-    let state = identity_fixture().await;
-    if !same_table_triggers_supported(&state) {
-        return;
-    }
-    let alice = user_repo::find_by_username(state.writer_db(), "alice")
-        .await
-        .unwrap()
-        .unwrap();
-    seed_token_recreated_on_delete(
-        &state,
-        alice.id,
-        VerificationPurpose::PasswordReset,
-        &alice.email,
-        chrono::Utc::now() + chrono::Duration::hours(1),
-    )
-    .await;
-
-    let result = local::request_password_reset(&state, "alice@example.com")
-        .await
-        .expect("a concurrent active request is the cooldown outcome");
-    assert_eq!(result.user.map(|user| user.id), Some(alice.id));
-    assert_eq!(token_hashes(&state, alice.id).await, ["seed-token-hash"]);
-}
-
-/// The conflicting token is not active (it already expired), so the unique violation is not
-/// the cooldown outcome and passes through as a database error.
-#[actix_web::test]
-async fn password_reset_unique_conflict_without_an_active_token_passes_through() {
-    let state = identity_fixture().await;
-    if !same_table_triggers_supported(&state) {
-        return;
-    }
-    let alice = user_repo::find_by_username(state.writer_db(), "alice")
-        .await
-        .unwrap()
-        .unwrap();
-    seed_token_recreated_on_delete(
-        &state,
-        alice.id,
-        VerificationPurpose::PasswordReset,
-        &alice.email,
-        chrono::Utc::now() - chrono::Duration::minutes(1),
-    )
-    .await;
-
-    let error = local::request_password_reset(&state, "alice@example.com")
-        .await
-        .expect_err("an expired conflicting token is not an active request");
-    assert_eq!(
-        error.api_error_code(),
-        ApiErrorCode::DatabaseError,
-        "{error:?}"
-    );
-}
-
-#[actix_web::test]
-async fn password_reset_non_unique_token_failure_passes_through() {
-    let state = identity_fixture().await;
-    common::install_row_trigger(
-        state.writer_db(),
-        "fail_token_insert",
-        "BEFORE INSERT",
-        "contact_verification_tokens",
-        "NEW.target = 'alice@example.com'",
-        common::injected_trigger_failure(state.writer_db()),
-    )
-    .await;
-
-    let error = local::request_password_reset(&state, "alice@example.com")
-        .await
-        .expect_err("the token insert failed");
-    assert_eq!(
-        error.api_error_code(),
-        ApiErrorCode::DatabaseError,
-        "{error:?}"
-    );
-}
-
-#[actix_web::test]
-async fn email_change_losing_the_active_token_reports_the_active_request() {
-    let state = identity_fixture().await;
-    if !same_table_triggers_supported(&state) {
-        return;
-    }
-    let alice = user_repo::find_by_username(state.writer_db(), "alice")
-        .await
-        .unwrap()
-        .unwrap();
-    seed_token_recreated_on_delete(
-        &state,
-        alice.id,
-        VerificationPurpose::ContactChange,
-        "alice-next@example.com",
-        chrono::Utc::now() + chrono::Duration::hours(1),
-    )
-    .await;
-
-    // A fresh request surfaces the active request as a rate limit.
-    let error = local::request_email_change(&state, alice.id, "alice-next@example.com")
-        .await
-        .expect_err("a concurrent active request rejects the email change request");
-    assert_eq!(
-        error.api_error_code(),
-        ApiErrorCode::RateLimited,
-        "{error:?}"
-    );
-    assert_eq!(token_hashes(&state, alice.id).await, ["seed-token-hash"]);
-
-    // A resend skips silently instead.
-    let mut pending = alice.into_active_model();
-    pending.pending_email = Set(Some("alice-next@example.com".to_string()));
-    let alice = pending.update(state.writer_db()).await.unwrap();
-    assert_eq!(
-        local::resend_email_change(&state, alice.id).await.unwrap(),
-        None
-    );
-    assert_eq!(token_hashes(&state, alice.id).await, ["seed-token-hash"]);
-}
-
-#[actix_web::test]
-async fn register_activation_resend_losing_the_active_token_reports_cooldown() {
-    let state = identity_fixture().await;
-    if !same_table_triggers_supported(&state) {
-        return;
-    }
-    let alice = user_repo::find_by_username(state.writer_db(), "alice")
-        .await
-        .unwrap()
-        .unwrap();
-    let mut pending: user::ActiveModel = alice.clone().into_active_model();
-    pending.email_verified_at = Set(None);
-    pending.update(state.writer_db()).await.unwrap();
-    seed_token_recreated_on_delete(
-        &state,
-        alice.id,
-        VerificationPurpose::RegisterActivation,
-        &alice.email,
-        chrono::Utc::now() + chrono::Duration::hours(1),
-    )
-    .await;
-
-    assert_eq!(
-        local::resend_register_activation(&state, "alice")
-            .await
-            .unwrap(),
-        local::RegisterActivationResendOutcome::Cooldown
-    );
-    assert_eq!(token_hashes(&state, alice.id).await, ["seed-token-hash"]);
-}
-
 /// Another account takes the address as its pending email between the availability check and
 /// this account's pending-email write.
 #[actix_web::test]
 async fn email_change_request_losing_the_pending_email_reports_the_email() {
     let state = identity_fixture().await;
-    if !same_table_triggers_supported(&state) {
+    if !common::supports_same_table_triggers(state.writer_db()) {
         return;
     }
     let alice = user_repo::find_by_username(state.writer_db(), "alice")
@@ -651,7 +437,7 @@ async fn email_change_request_losing_the_pending_email_reports_the_email() {
 #[actix_web::test]
 async fn email_change_confirmation_losing_the_email_reports_the_email() {
     let state = identity_fixture().await;
-    if !same_table_triggers_supported(&state) {
+    if !common::supports_same_table_triggers(state.writer_db()) {
         return;
     }
     let alice = user_repo::find_by_username(state.writer_db(), "alice")

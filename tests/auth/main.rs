@@ -7,6 +7,7 @@ mod common;
 mod external_auth;
 
 mod auth;
+mod contact_verification_races;
 mod final_authority;
 mod forge;
 mod gravatar_config;
