@@ -1103,7 +1103,7 @@ async fn team_trash_blocks_soft_and_permanent_deletion() {
 async fn mysql_prior_snapshot_cannot_hide_a_committed_purge_admission() {
     use aster_drive::db::repository::{background_task_repo, lock_namespace_repo};
     use aster_drive_model::types::{BackgroundTaskKind, LockWorkspaceType};
-    use sea_orm::TransactionTrait;
+
     let state = common::setup_with_pool_size(4).await;
     if state.writer_db().get_database_backend() != sea_orm::DbBackend::MySql {
         return;
@@ -1114,7 +1114,9 @@ async fn mysql_prior_snapshot_cannot_hide_a_committed_purge_admission() {
         .await
         .unwrap()
         .unwrap();
-    let txn = state.writer_db().begin().await.unwrap();
+    let txn = aster_forge_db::transaction::begin(state.writer_db())
+        .await
+        .unwrap();
     // A protocol adapter can resolve its resource before reaching the shared delete service.
     assert!(
         background_task::Entity::find()

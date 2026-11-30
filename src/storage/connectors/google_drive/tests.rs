@@ -176,7 +176,7 @@ fn oauth_authorization_uses_offline_consent_state_and_pkce() {
 
 #[tokio::test]
 async fn encrypted_credential_info_failure_states_and_runtime_revocation() {
-    use sea_orm::{ActiveModelTrait, TransactionTrait};
+    use sea_orm::ActiveModelTrait;
     let db = sea_orm::Database::connect("sqlite::memory:").await.unwrap();
     test_support::migrate_current_storage_test_schema(&db).await;
     let policy = test_support::policy(
@@ -314,12 +314,12 @@ async fn encrypted_credential_info_failure_states_and_runtime_revocation() {
     .await
     .unwrap();
     for (secret, authorized) in [("private-secret", true), ("replacement", false)] {
-        let txn = db.begin().await.unwrap();
+        let txn = aster_forge_db::transaction::begin(&db).await.unwrap();
         GoogleDriveConnector
             .persist_credential(&txn, KEY, policy.id, &config_envelope, input(secret))
             .await
             .unwrap();
-        txn.commit().await.unwrap();
+        aster_forge_db::transaction::commit(txn).await.unwrap();
         let row = repo::find_by_policy(&db, policy.id).await.unwrap().unwrap();
         assert_eq!(
             decode(KEY, &row).unwrap().authorization.is_some(),

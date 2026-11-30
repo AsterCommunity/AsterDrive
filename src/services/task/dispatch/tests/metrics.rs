@@ -147,7 +147,6 @@ async fn handler_return_metrics_preserve_success_and_error_results() {
 
 #[tokio::test]
 async fn dropped_handler_future_releases_active_once_and_records_no_return() {
-    use sea_orm::TransactionTrait;
     let (state, provider) = state_with_metrics().await;
     let info = crate::services::task::blob_maintenance::create_blob_maintenance_task_for_admin(
         &state,
@@ -162,7 +161,9 @@ async fn dropped_handler_future_releases_active_once_and_records_no_return() {
         .unwrap();
     let (task, lease) = claimed.pop().unwrap();
     assert_eq!(task.id, info.id);
-    let transaction = state.writer_db().begin().await.unwrap();
+    let transaction = aster_forge_db::transaction::begin(state.writer_db())
+        .await
+        .unwrap();
     let store = BackgroundTaskExecutionStore::new(state.clone());
     let mut handler = store.process_task(
         &task,

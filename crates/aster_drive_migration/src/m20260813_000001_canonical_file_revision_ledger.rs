@@ -565,6 +565,11 @@ async fn ensure_all_files_have_revision_histories(
     Ok(())
 }
 
+#[expect(
+    clippy::disallowed_methods,
+    reason = "SeaORM migrations report DbErr; the applied-migration table, not the commit \
+              acknowledgement, decides whether a migration ran"
+)]
 async fn backfill_ledger(manager: &SchemaManager<'_>) -> Result<(), DbErr> {
     let db = manager.get_connection();
     let mut next_revision_id = find_next_revision_id(db).await?;

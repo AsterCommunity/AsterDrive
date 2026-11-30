@@ -5,6 +5,7 @@ use sea_orm::{
 
 use crate::errors::{AsterError, Result};
 use aster_drive_model::entities::file::{self, Entity as File};
+use aster_forge_db::lock::LockingSelect;
 
 use crate::db::repository::file_repo::common::{
     FileScope, active_scope_condition, apply_folder_condition, scope_condition,
@@ -65,16 +66,11 @@ pub async fn find_by_id<C: ConnectionTrait>(db: &C, id: i64) -> Result<file::Mod
 ///   对于 AsterDrive 的写入场景（覆盖上传等）已有 blob ref_count 原子操作兜底，
 ///   此函数在 SQLite 上的并发保护能力有限，设计上接受这一限制。
 pub async fn lock_by_id<C: ConnectionTrait>(db: &C, id: i64) -> Result<file::Model> {
-    match db.get_database_backend() {
-        DbBackend::Postgres | DbBackend::MySql => File::find_by_id(id)
-            .lock_exclusive()
-            .one(db)
-            .await
-            .map_err(AsterError::from)?
-            .ok_or_else(|| AsterError::file_not_found(format!("file #{id}"))),
-        DbBackend::Sqlite => find_by_id(db, id).await,
-        _ => find_by_id(db, id).await,
-    }
+    File::find_by_id(id)
+        .one_for_update(db)
+        .await
+        .map_err(AsterError::from)?
+        .ok_or_else(|| AsterError::file_not_found(format!("file #{id}")))
 }
 
 /// 按 id 批量查文件（含已删除），只返回实际存在的行，顺序不保证。

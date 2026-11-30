@@ -13,12 +13,13 @@ use aster_drive_model::{
     entities::background_task,
     types::{BackgroundTaskKind, BackgroundTaskStatus},
 };
+use aster_forge_db::lock::LockingSelect;
 use aster_forge_db::transaction;
 use aster_forge_tasks::TaskLease;
 use chrono::Utc;
 use sea_orm::{
-    ActiveModelTrait, ColumnTrait, ConnectionTrait, DatabaseConnection, EntityTrait,
-    IntoActiveModel, QueryFilter, QuerySelect, Set, sea_query::Expr,
+    ActiveModelTrait, ColumnTrait, DatabaseConnection, EntityTrait, IntoActiveModel, QueryFilter,
+    QuerySelect, Set, sea_query::Expr,
 };
 
 pub(crate) async fn request(
@@ -56,12 +57,8 @@ pub(crate) async fn request(
                 &crate::services::workspace::scope::WorkspaceAccessConstraints::default(),
             )
             .await?;
-            let mut query = background_task::Entity::find_by_id(id);
-            if txn.get_database_backend() != sea_orm::DbBackend::Sqlite {
-                query = query.lock_exclusive();
-            }
-            let task = query
-                .one(txn)
+            let task = background_task::Entity::find_by_id(id)
+                .one_for_update(txn)
                 .await?
                 .ok_or_else(|| AsterError::record_not_found("task not found"))?;
             super::ensure_task_in_scope(&task, scope)?;

@@ -1,3 +1,4 @@
+use aster_forge_db::lock::LockingSelect;
 use chrono::{DateTime, Utc};
 use sea_orm::{
     ColumnTrait, ConnectionTrait, DatabaseConnection, EntityTrait, ExprTrait, PaginatorTrait,
@@ -57,8 +58,7 @@ pub async fn find_by_id_for_update<C: ConnectionTrait>(
     id: i64,
 ) -> Result<Option<background_task::Model>> {
     BackgroundTask::find_by_id(id)
-        .lock_exclusive()
-        .one(db)
+        .one_for_update(db)
         .await
         .map_err(AsterError::from)
 }

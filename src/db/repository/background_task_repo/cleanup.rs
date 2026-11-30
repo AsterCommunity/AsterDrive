@@ -1,3 +1,4 @@
+use aster_forge_db::lock::LockingSelect;
 use chrono::{DateTime, Utc};
 use sea_orm::{
     ColumnTrait, ConnectionTrait, DatabaseConnection, DbBackend, EntityTrait, QueryFilter,
@@ -79,11 +80,7 @@ fn terminal_by_filters_query(
     let query = BackgroundTask::find()
         .filter(terminal_cleanup_condition(filters))
         .order_by_asc(background_task::Column::Id);
-    if backend == DbBackend::Sqlite {
-        query
-    } else {
-        query.lock_exclusive()
-    }
+    query.for_update_on(backend)
 }
 
 #[cfg(test)]

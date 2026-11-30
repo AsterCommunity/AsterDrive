@@ -11,6 +11,11 @@ const CONNECTOR: &str = "asterdrive.storage.qiniu";
 
 #[async_trait::async_trait]
 impl MigrationTrait for Migration {
+    #[expect(
+        clippy::disallowed_methods,
+        reason = "SeaORM migrations report DbErr; the applied-migration table, not the commit \
+                  acknowledgement, decides whether a migration ran"
+    )]
     async fn up(&self, manager: &SchemaManager) -> Result<(), DbErr> {
         // Product startup decrypts credentials and verifies V1 namespaces online first.
         // This schema gate never discards unverified data, even from a schema-only CLI.

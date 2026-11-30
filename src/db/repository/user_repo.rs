@@ -5,6 +5,7 @@ use crate::errors::{AsterError, Result};
 use aster_drive_model::entities::user::{self, Entity as User};
 use aster_drive_model::types::{UserRole, UserStatus};
 use aster_forge_api::SortOrder;
+use aster_forge_db::lock::LockingSelect;
 use aster_forge_db::pagination::fetch_offset_page;
 use aster_forge_db::search_query::{
     escape_like_query, lower_like_condition, mysql_boolean_mode_query, sqlite_fts_match_condition,
@@ -117,16 +118,11 @@ pub(crate) async fn find_authorization_fields<C: ConnectionTrait>(
 /// Other backends fall back to an unlocked read. Errors with `RecordNotFound` when the
 /// account does not exist.
 pub async fn lock_by_id<C: ConnectionTrait>(db: &C, id: i64) -> Result<user::Model> {
-    match db.get_database_backend() {
-        DbBackend::Postgres | DbBackend::MySql => User::find_by_id(id)
-            .lock_exclusive()
-            .one(db)
-            .await
-            .map_err(AsterError::from)?
-            .ok_or_else(|| AsterError::record_not_found(format!("user #{id}"))),
-        DbBackend::Sqlite => find_by_id(db, id).await,
-        _ => find_by_id(db, id).await,
-    }
+    User::find_by_id(id)
+        .one_for_update(db)
+        .await
+        .map_err(AsterError::from)?
+        .ok_or_else(|| AsterError::record_not_found(format!("user #{id}")))
 }
 
 /// Lists the users with the given ids; unknown ids are simply absent from the result.
@@ -682,7 +678,7 @@ mod tests {
         let sql = format!(
             "{}",
             User::find_by_id(42)
-                .lock_exclusive()
+                .for_update_on(DbBackend::Postgres)
                 .build(DbBackend::Postgres)
         );
 

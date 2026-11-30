@@ -372,6 +372,11 @@ async fn create_targets(manager: &SchemaManager<'_>) -> Result<(), DbErr> {
         .await
 }
 
+#[expect(
+    clippy::disallowed_methods,
+    reason = "SeaORM migrations report DbErr; the applied-migration table, not the commit \
+              acknowledgement, decides whether a migration ran"
+)]
 async fn materialize_legacy_items(manager: &SchemaManager<'_>) -> Result<(), DbErr> {
     let connection = manager.get_connection();
     let select = Query::select()

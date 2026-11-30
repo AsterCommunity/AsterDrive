@@ -1,9 +1,10 @@
 //! 仓储模块：`mfa_login_flow_repo`。
 
+use aster_forge_db::lock::LockingSelect;
 use chrono::Utc;
 use sea_orm::{
     ActiveModelTrait, ColumnTrait, ConnectionTrait, DatabaseConnection, DbBackend, EntityTrait,
-    ExprTrait, QueryFilter, QuerySelect, sea_query::Expr,
+    ExprTrait, QueryFilter, sea_query::Expr,
 };
 
 use crate::errors::{AsterError, Result};
@@ -40,25 +41,18 @@ pub async fn lock_for_verification<C: ConnectionTrait>(
 ) -> Result<Option<mfa_login_flow::Model>> {
     let query =
         MfaLoginFlow::find().filter(mfa_login_flow::Column::FlowTokenHash.eq(flow_token_hash));
-    match db.get_database_backend() {
-        DbBackend::Sqlite => {
-            MfaLoginFlow::update_many()
-                .col_expr(
-                    mfa_login_flow::Column::AttemptCount,
-                    Expr::col(mfa_login_flow::Column::AttemptCount),
-                )
-                .filter(mfa_login_flow::Column::FlowTokenHash.eq(flow_token_hash))
-                .exec(db)
-                .await
-                .map_err(AsterError::from)?;
-            query.one(db).await.map_err(AsterError::from)
-        }
-        _ => query
-            .lock_exclusive()
-            .one(db)
+    if db.get_database_backend() == DbBackend::Sqlite {
+        MfaLoginFlow::update_many()
+            .col_expr(
+                mfa_login_flow::Column::AttemptCount,
+                Expr::col(mfa_login_flow::Column::AttemptCount),
+            )
+            .filter(mfa_login_flow::Column::FlowTokenHash.eq(flow_token_hash))
+            .exec(db)
             .await
-            .map_err(AsterError::from),
+            .map_err(AsterError::from)?;
     }
+    query.one_for_update(db).await.map_err(AsterError::from)
 }
 
 /// Increments a flow's attempt count only from the expected value, below the

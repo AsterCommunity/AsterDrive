@@ -7304,7 +7304,7 @@ async fn test_file_upload_get_progress_uses_db_parts_for_terminal_relay_multipar
 async fn test_sqlite_reader_queries_stay_independent_but_auth_waits_for_writer_revocation() {
     use aster_drive::runtime::SharedRuntimeState;
     use aster_forge_utils::raii::TempDirGuard;
-    use sea_orm::{ConnectionTrait, TransactionTrait};
+    use sea_orm::ConnectionTrait;
 
     let temp_dir =
         std::env::temp_dir().join(format!("asterdrive-reader-routes-{}", uuid::Uuid::new_v4()));
@@ -7340,7 +7340,9 @@ async fn test_sqlite_reader_queries_stay_independent_but_auth_waits_for_writer_r
     )
     .await;
 
-    let txn = state.writer_db().begin().await.unwrap();
+    let txn = aster_forge_db::transaction::begin(state.writer_db())
+        .await
+        .unwrap();
     txn.execute_unprepared("UPDATE users SET updated_at = updated_at WHERE id = -1")
         .await
         .unwrap();
@@ -7374,7 +7376,7 @@ async fn test_sqlite_reader_queries_stay_independent_but_auth_waits_for_writer_r
     aster_drive::db::repository::user_repo::bump_session_version(&txn, user.id)
         .await
         .unwrap();
-    txn.commit().await.unwrap();
+    aster_forge_db::transaction::commit(txn).await.unwrap();
     // 三个 future 已进入同一单连接 writer 的等待队列，必须共同推进，不能让
     // 先获连接的认证 future 停在未 poll 状态、反过来饿死后面的业务授权查询。
     let (authentication, listing, progress) = timeout(Duration::from_secs(5), async {

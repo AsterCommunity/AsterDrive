@@ -1,9 +1,10 @@
 //! 仓储模块：`lock_namespace_repo`。
 
+use aster_forge_db::lock::LockingSelect;
 use chrono::Utc;
 use sea_orm::{
     ActiveModelTrait, ColumnTrait, ConnectionTrait, DbBackend, EntityTrait, IntoActiveModel,
-    QueryFilter, QuerySelect, Set,
+    QueryFilter, Set,
 };
 
 use crate::errors::{AsterError, Result};
@@ -38,8 +39,7 @@ pub async fn ensure_and_lock<C: ConnectionTrait>(
     resource_lock_namespace::Entity::find()
         .filter(resource_lock_namespace::Column::WorkspaceType.eq(workspace_type))
         .filter(resource_lock_namespace::Column::WorkspaceId.eq(workspace_id))
-        .lock_exclusive()
-        .one(db)
+        .one_for_update(db)
         .await
         .map_err(AsterError::from)?
         .ok_or_else(|| AsterError::internal_error("resource lock namespace disappeared"))
@@ -91,8 +91,7 @@ pub async fn lock_by_id<C: ConnectionTrait>(
             .map_err(AsterError::from)?;
     }
     resource_lock_namespace::Entity::find_by_id(namespace_id)
-        .lock_exclusive()
-        .one(db)
+        .one_for_update(db)
         .await
         .map_err(AsterError::from)?
         .ok_or_else(|| AsterError::record_not_found("resource lock namespace"))

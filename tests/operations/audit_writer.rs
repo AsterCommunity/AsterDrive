@@ -162,14 +162,15 @@ async fn query_export_and_cleanup_reject_incomplete_persistence_without_exposing
 
 #[tokio::test]
 async fn mandatory_audit_failure_rolls_back_the_product_transaction() {
-    use sea_orm::TransactionTrait;
     let state = common::setup().await;
     state
         .writer_db()
         .execute_unprepared("CREATE TABLE audit_atomic_probe (id BIGINT PRIMARY KEY)")
         .await
         .unwrap();
-    let transaction = state.writer_db().begin().await.unwrap();
+    let transaction = aster_forge_db::transaction::begin(state.writer_db())
+        .await
+        .unwrap();
     transaction
         .execute_unprepared("INSERT INTO audit_atomic_probe (id) VALUES (1)")
         .await
@@ -272,12 +273,13 @@ async fn direct_failure_stays_owned_and_does_not_replay_successful_batch_records
 
 #[tokio::test]
 async fn query_and_export_deadlines_leave_records_owned_and_join_before_database_release() {
-    use sea_orm::TransactionTrait;
     let state = common::setup().await;
     if state.writer_db().get_database_backend() != sea_orm::DbBackend::Sqlite {
         return; // This injection specifically holds the sole SQLite pool connection.
     }
-    let transaction = state.writer_db().begin().await.unwrap();
+    let transaction = aster_forge_db::transaction::begin(state.writer_db())
+        .await
+        .unwrap();
     record(&state).await;
     tokio::time::pause();
     let start = Instant::now();

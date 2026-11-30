@@ -1,9 +1,10 @@
 //! 仓储模块：`auth_session_repo`。
 
+use aster_forge_db::lock::LockingSelect;
 use chrono::Utc;
 use sea_orm::{
     ActiveModelTrait, ColumnTrait, ConnectionTrait, DatabaseConnection, DbBackend, EntityTrait,
-    ExprTrait, QueryFilter, QueryOrder, QuerySelect, sea_query::Expr,
+    ExprTrait, QueryFilter, QueryOrder, sea_query::Expr,
 };
 
 use crate::errors::{AsterError, Result};
@@ -46,29 +47,26 @@ pub async fn lock_by_id_for_user<C: ConnectionTrait>(
     user_id: i64,
     id: &str,
 ) -> Result<Option<auth_session::Model>> {
-    match db.get_database_backend() {
-        DbBackend::Postgres | DbBackend::MySql => AuthSession::find()
+    if db.get_database_backend() == DbBackend::Sqlite {
+        // SQLite has no row locks: a no-op UPDATE takes the writer reservation before the
+        // read, so the transaction never upgrades a stale read snapshot to a write.
+        AuthSession::update_many()
+            .col_expr(
+                auth_session::Column::Id,
+                Expr::col(auth_session::Column::Id),
+            )
             .filter(auth_session::Column::UserId.eq(user_id))
             .filter(auth_session::Column::Id.eq(id))
-            .lock_exclusive()
-            .one(db)
+            .exec(db)
             .await
-            .map_err(AsterError::from),
-        DbBackend::Sqlite => {
-            AuthSession::update_many()
-                .col_expr(
-                    auth_session::Column::Id,
-                    Expr::col(auth_session::Column::Id),
-                )
-                .filter(auth_session::Column::UserId.eq(user_id))
-                .filter(auth_session::Column::Id.eq(id))
-                .exec(db)
-                .await
-                .map_err(AsterError::from)?;
-            find_by_id_for_user(db, user_id, id).await
-        }
-        _ => find_by_id_for_user(db, user_id, id).await,
+            .map_err(AsterError::from)?;
     }
+    AuthSession::find()
+        .filter(auth_session::Column::UserId.eq(user_id))
+        .filter(auth_session::Column::Id.eq(id))
+        .one_for_update(db)
+        .await
+        .map_err(AsterError::from)
 }
 
 /// Finds the session whose current refresh JTI matches, regardless of

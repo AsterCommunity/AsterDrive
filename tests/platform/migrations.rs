@@ -3718,10 +3718,9 @@ async fn expired_storage_compat_sqlite_ddl_failure_rolls_back_rebuild_and_restor
 /// Caller-managed transactions must disable SQLite foreign keys before any rebuild begins.
 #[tokio::test]
 async fn expired_storage_compat_rejects_outer_transaction_with_foreign_keys_enabled() {
-    use sea_orm::TransactionTrait;
     let db = Database::connect("sqlite::memory:").await.unwrap();
     expired_storage_compat_fixture(&db).await;
-    let transaction = db.begin().await.unwrap();
+    let transaction = aster_forge_db::transaction::begin(&db).await.unwrap();
     let migration = CurrentMigrator::migrations()
         .into_iter()
         .find(|migration| migration.name() == EXPIRED_STORAGE_COMPAT_MIGRATION)
@@ -3771,7 +3770,6 @@ async fn expired_storage_compat_preserves_disabled_foreign_key_mode() {
 /// Existing orphan rows reject cleanup in both standalone and outer-transaction entry paths.
 #[tokio::test]
 async fn expired_storage_compat_foreign_key_violation_keeps_original_schema_and_rows() {
-    use sea_orm::TransactionTrait;
     for outer_transaction in [false, true] {
         let db = Database::connect("sqlite::memory:").await.unwrap();
         expired_storage_compat_fixture(&db).await;
@@ -3788,7 +3786,7 @@ async fn expired_storage_compat_foreign_key_violation_keeps_original_schema_and_
             .find(|migration| migration.name() == EXPIRED_STORAGE_COMPAT_MIGRATION)
             .unwrap();
         let error = if outer_transaction {
-            let transaction = db.begin().await.unwrap();
+            let transaction = aster_forge_db::transaction::begin(&db).await.unwrap();
             let error = migration
                 .up(&aster_drive_migration::SchemaManager::new(&transaction))
                 .await

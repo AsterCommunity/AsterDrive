@@ -1,12 +1,13 @@
 //! 仓储模块：`user_profile_repo`。
 
+use aster_forge_db::lock::LockingSelect;
 use std::collections::HashMap;
 
 use crate::errors::{AsterError, Result};
 use aster_drive_model::entities::user_profile::{self, Entity as UserProfile};
 use sea_orm::{
     ActiveModelTrait, ColumnTrait, ConnectionTrait, DatabaseConnection, DbBackend, EntityTrait,
-    QueryFilter, QuerySelect, Select,
+    QueryFilter, Select,
 };
 
 /// Loads a user profile by user id (the primary key). Returns `None` when the
@@ -22,11 +23,7 @@ pub async fn find_by_user_id(
 }
 
 fn find_by_id_for_update(backend: DbBackend, user_id: i64) -> Select<UserProfile> {
-    let query = UserProfile::find_by_id(user_id);
-    match backend {
-        DbBackend::Postgres | DbBackend::MySql => query.lock_exclusive(),
-        _ => query,
-    }
+    UserProfile::find_by_id(user_id).for_update_on(backend)
 }
 
 /// Loads a profile under an exclusive row lock inside the caller's transaction

@@ -9,7 +9,7 @@ use crate::{
     errors::{AsterError, Result},
 };
 use sea_orm::{
-    ConnectionTrait, DatabaseConnection, ExprTrait, TransactionTrait,
+    ConnectionTrait, DatabaseConnection, ExprTrait,
     sea_query::{Alias, Expr, Order, Query},
 };
 use serde::Deserialize;
@@ -327,7 +327,7 @@ async fn convert_with(
     if changes.is_empty() {
         return Ok(());
     }
-    let tx = db.begin().await?;
+    let tx = aster_forge_db::transaction::begin(db).await?;
     for change in changes {
         if change.credential.table != "background_tasks" {
             let current = read_string(
@@ -404,7 +404,7 @@ async fn convert_with(
             ));
         }
     }
-    tx.commit().await?;
+    aster_forge_db::transaction::commit(tx).await?;
     Ok(())
 }
 
