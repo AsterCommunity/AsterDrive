@@ -2046,3 +2046,151 @@ async fn test_deleted_folder_name_can_be_reused_and_restore_rejects_active_confl
     let resp = test::call_service(&app, req).await;
     assert_eq!(resp.status(), 400);
 }
+
+/// The live-name unique indexes back the name checks for files and folders: a single-row
+/// insert that hits them reports the duplicate-name error for that name, a bulk insert the
+/// aggregate validation error, and an unrelated failure (a missing parent or blob) keeps its
+/// database error.
+#[actix_web::test]
+async fn test_live_name_unique_conflicts_map_to_duplicate_name_errors() {
+    use aster_drive::api::api_error_code::ApiErrorCode;
+
+    let state = common::setup().await;
+    let db = state.writer_db();
+    let user =
+        common::create_test_account(&state, "liveowner", "liveowner@example.com", "password123")
+            .await
+            .unwrap();
+    let policy = policy_repo::find_default(db).await.unwrap().unwrap();
+    let now = Utc::now();
+    let folder = |name: &str, parent_id: Option<i64>| folder_entity::ActiveModel {
+        name: Set(name.to_string()),
+        parent_id: Set(parent_id),
+        team_id: Set(None),
+        owner_user_id: Set(Some(user.id)),
+        created_by_user_id: Set(Some(user.id)),
+        created_by_username: Set(user.username.clone()),
+        policy_id: Set(None),
+        created_at: Set(now),
+        updated_at: Set(now),
+        deleted_at: Set(None),
+        ..Default::default()
+    };
+
+    folder_repo::create(db, folder("Docs", None)).await.unwrap();
+    let error = folder_repo::create(db, folder("Docs", None))
+        .await
+        .expect_err("the live name is taken");
+    assert_eq!(
+        error.api_error_code(),
+        ApiErrorCode::FolderNameConflict,
+        "{error:?}"
+    );
+    assert!(
+        folder_repo::is_duplicate_name_error(&error, "Docs"),
+        "{error:?}"
+    );
+    let error = folder_repo::create_many(db, vec![folder("Batch", None), folder("Batch", None)])
+        .await
+        .expect_err("the batch repeats a live name");
+    assert_eq!(
+        error.api_error_code(),
+        ApiErrorCode::BadRequest,
+        "{error:?}"
+    );
+    let error = folder_repo::create(db, folder("Orphan", Some(i64::MAX)))
+        .await
+        .expect_err("the parent does not exist");
+    assert_eq!(
+        error.api_error_code(),
+        ApiErrorCode::DatabaseError,
+        "{error:?}"
+    );
+
+    let blob = file_blob::ActiveModel {
+        hash: Set("live-name-conflict-blob".to_string()),
+        size: Set(1),
+        policy_id: Set(policy.id),
+        storage_path: Set(Some("live-name-conflict-blob".to_string())),
+        ref_count: Set(3),
+        created_at: Set(now),
+        updated_at: Set(now),
+        ..Default::default()
+    }
+    .insert(db)
+    .await
+    .unwrap();
+    let file_input = |name: &'static str, blob_id: i64| file_repo::CreateFileWithBlobInput {
+        name,
+        folder_id: None,
+        team_id: None,
+        blob_id,
+        size: 1,
+        owner_user_id: Some(user.id),
+        created_by_user_id: Some(user.id),
+        created_by_username: &user.username,
+        mime_type: "text/plain",
+        now,
+    };
+    let file_model = |name: &str, blob_id: i64| file::ActiveModel {
+        name: Set(name.to_string()),
+        folder_id: Set(None),
+        team_id: Set(None),
+        blob_id: Set(blob_id),
+        size: Set(1),
+        owner_user_id: Set(Some(user.id)),
+        created_by_user_id: Set(Some(user.id)),
+        created_by_username: Set(user.username.clone()),
+        mime_type: Set("text/plain".to_string()),
+        extension: Set("txt".to_string()),
+        compound_extension: Set(None),
+        file_category: Set(FileCategory::Document),
+        created_at: Set(now),
+        updated_at: Set(now),
+        deleted_at: Set(None),
+        ..Default::default()
+    };
+
+    file_repo::create_with_blob(db, file_input("a.txt", blob.id))
+        .await
+        .unwrap();
+    let error = file_repo::create_with_blob(db, file_input("a.txt", blob.id))
+        .await
+        .expect_err("the live name is taken");
+    assert_eq!(
+        error.api_error_code(),
+        ApiErrorCode::FileNameConflict,
+        "{error:?}"
+    );
+    assert!(
+        file_repo::is_duplicate_name_error(&error, "a.txt"),
+        "{error:?}"
+    );
+    let error = file_repo::create_many(
+        db,
+        vec![file_model("b.txt", blob.id), file_model("b.txt", blob.id)],
+    )
+    .await
+    .expect_err("the batch repeats a live name");
+    assert_eq!(
+        error.api_error_code(),
+        ApiErrorCode::BadRequest,
+        "{error:?}"
+    );
+    let error = file_repo::create_with_blob(db, file_input("c.txt", i64::MAX))
+        .await
+        .expect_err("the blob does not exist");
+    assert_eq!(
+        error.api_error_code(),
+        ApiErrorCode::DatabaseError,
+        "{error:?}"
+    );
+    let error = file_repo::create_many(db, vec![file_model("d.txt", i64::MAX)])
+        .await
+        .expect_err("the blob does not exist");
+    assert_eq!(
+        error.api_error_code(),
+        ApiErrorCode::DatabaseError,
+        "{error:?}"
+    );
+}
