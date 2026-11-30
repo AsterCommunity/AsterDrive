@@ -616,6 +616,7 @@ pub async fn bump_session_version<C: ConnectionTrait>(db: &C, id: i64) -> Result
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::api::api_error_code::ApiErrorCode;
     use sea_orm::{DbBackend, QueryTrait};
 
     #[test]
@@ -725,5 +726,132 @@ mod tests {
             "{sql}"
         );
         assert!(sql.as_str().contains(r#"WHERE "users"."id" = 9"#), "{sql}");
+    }
+
+    fn identity_row(id: i64) -> user::Model {
+        let now = chrono::Utc::now();
+        user::Model {
+            id,
+            username: format!("user{id}"),
+            email: format!("user{id}@example.com"),
+            password_hash: "x".to_string(),
+            role: UserRole::User,
+            status: UserStatus::Active,
+            must_change_password: false,
+            session_version: 1,
+            email_verified_at: Some(now),
+            pending_email: None,
+            storage_used: 0,
+            storage_quota: 0,
+            policy_group_id: None,
+            created_at: now,
+            updated_at: now,
+            config: None,
+        }
+    }
+
+    /// Runs `find_identity_conflict` against canned lookup results and returns the outcome
+    /// with the SQL it issued.
+    async fn identity_conflict_with_results(
+        backend: DbBackend,
+        results: Vec<Vec<user::Model>>,
+    ) -> (Option<IdentityConflict>, Vec<String>) {
+        let db = sea_orm::MockDatabase::new(backend)
+            .append_query_results(results)
+            .into_connection();
+        let conflict = find_identity_conflict(&db, "alice", "alice@example.com")
+            .await
+            .expect("mock lookups should succeed");
+        let statements = db
+            .into_transaction_log()
+            .iter()
+            .flat_map(|transaction| transaction.statements())
+            .map(|statement| statement.sql.clone())
+            .collect();
+        (conflict, statements)
+    }
+
+    #[tokio::test]
+    async fn identity_conflict_prefers_username_and_skips_the_email_lookup() {
+        let (conflict, statements) =
+            identity_conflict_with_results(DbBackend::Sqlite, vec![vec![identity_row(1)]]).await;
+
+        assert_eq!(conflict, Some(IdentityConflict::Username));
+        assert_eq!(statements.len(), 1, "{statements:?}");
+        assert!(
+            statements[0].as_str().contains(r#""username" = ?"#),
+            "{statements:?}"
+        );
+    }
+
+    #[tokio::test]
+    async fn identity_conflict_matches_email_or_pending_email_in_one_lookup() {
+        let (conflict, statements) = identity_conflict_with_results(
+            DbBackend::Sqlite,
+            vec![Vec::new(), vec![identity_row(2)]],
+        )
+        .await;
+
+        assert_eq!(conflict, Some(IdentityConflict::Email));
+        assert_eq!(statements.len(), 2, "{statements:?}");
+        assert!(
+            statements[1].as_str().contains(r#""email" = ?"#),
+            "{statements:?}"
+        );
+        assert!(
+            statements[1]
+                .as_str()
+                .contains(r#" OR "users"."pending_email" = ?"#),
+            "{statements:?}"
+        );
+    }
+
+    #[tokio::test]
+    async fn identity_conflict_reports_none_when_neither_lookup_matches() {
+        let (conflict, statements) =
+            identity_conflict_with_results(DbBackend::Sqlite, vec![Vec::new(), Vec::new()]).await;
+
+        assert_eq!(conflict, None);
+        assert_eq!(statements.len(), 2, "{statements:?}");
+    }
+
+    #[tokio::test]
+    async fn identity_conflict_lookups_lock_shared_only_on_server_databases() {
+        for (backend, lock) in [
+            (DbBackend::Postgres, Some("FOR SHARE")),
+            (DbBackend::MySql, Some("LOCK IN SHARE MODE")),
+            (DbBackend::Sqlite, None),
+        ] {
+            let (_, statements) =
+                identity_conflict_with_results(backend, vec![Vec::new(), Vec::new()]).await;
+
+            assert_eq!(statements.len(), 2, "{backend:?}: {statements:?}");
+            for sql in &statements {
+                match lock {
+                    Some(lock) => assert!(sql.ends_with(lock), "{backend:?}: {sql}"),
+                    None => assert!(!sql.as_str().contains("FOR "), "{backend:?}: {sql}"),
+                }
+            }
+        }
+    }
+
+    #[tokio::test]
+    async fn identity_conflict_propagates_lookup_failures() {
+        for results in [Vec::new(), vec![Vec::<user::Model>::new()]] {
+            let lookups = results.len();
+            let db = sea_orm::MockDatabase::new(DbBackend::Sqlite)
+                .append_query_results(results)
+                .append_query_errors([sea_orm::DbErr::Custom("lookup failed".to_string())])
+                .into_connection();
+
+            let error = find_identity_conflict(&db, "alice", "alice@example.com")
+                .await
+                .expect_err("a failed lookup must not read as no conflict");
+            assert_eq!(
+                error.api_error_code(),
+                ApiErrorCode::DatabaseError,
+                "{lookups}"
+            );
+        }
     }
 }
