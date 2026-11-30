@@ -240,11 +240,14 @@ Prometheus metrics are not initialized directly in `main.rs`. `prepare_common()`
 
 ### Database handles
 
-Runtime state keeps both writer and reader handles through `DbHandles`:
+Runtime state keeps both writer and reader handles through `DbHandles`. Their consistency contract is defined by AsterForge ([AsterCommunity/AsterForge#114](https://github.com/AsterCommunity/AsterForge/issues/114)) and does not change with deployment configuration:
 
 - `state.db` / `state.writer_db()` is the writer. All transactions, writes, read-after-write paths, quota authority checks, login session issuance, current account authorization, refresh token rotation, upload init/chunk/complete/cancel, and repository helpers that rely on SQLite single-connection lock emulation must continue to use the writer.
-- `state.reader_db()` is the pure read entry point. Under SQLite file databases it opens an independent reader pool after writer-side migration and bootstrap are complete, with WAL, `mode=ro`, and `PRAGMA query_only=ON`. Under PostgreSQL / MySQL or in-memory SQLite it points to the same pool as the writer.
-- Reader queries are allowed to lag briefly at WAL snapshot level. They should only be used for lists, details, search, upload progress, recoverable sessions, presign query stages, public runtime snapshots, and admin overview statistics that do not immediately feed into authoritative write decisions.
+- `state.writer_db()` is strongly consistent. Transactions, writes, and every read that must observe the latest commit use it: authentication, sessions, authorization, write preconditions, and reads immediately after a write.
+- `state.reader_db()` may observe a state older than the latest commit. Treat it that way even though no deployment uses a replica today. Under PostgreSQL / MySQL or in-memory SQLite it is the writer pool itself; under SQLite file databases it is an independent reader pool opened after writer-side migration and bootstrap are complete, with WAL, `mode=ro`, and `PRAGMA query_only=ON`. Use it only for lists, details, search, upload progress, recoverable sessions, presign query stages, public runtime snapshots, and admin overview statistics that do not feed into authoritative write decisions.
+- Choosing a handle does not protect a write. A write's preconditions (existence, ownership, status, uniqueness, quota, pending value) are read inside the write transaction after locking the row, and re-checked there. A read outside the transaction, on either handle, is only an early rejection (time-of-check/time-of-use).
+- Multi-step mutations commit together: code that takes part in a larger operation accepts the caller's transaction (`*_on(txn)`) instead of opening its own.
+- Side effects outside the database (cache invalidation, reload broadcasts, object deletion) follow the transaction outcome; see [#782](https://github.com/AsterCommunity/AsterDrive/issues/782) and [AsterCommunity/AsterForge#105](https://github.com/AsterCommunity/AsterForge/issues/105).
 - Do not silently convert shared validation helpers to reader access unless every caller is confirmed to be read-only. Prefer choosing `reader_db()` or `writer_db()` explicitly at the service entry so the semantic choice is visible in code.
 
 ### Primary-specific startup

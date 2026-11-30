@@ -88,8 +88,8 @@ pub async fn authenticate_access_token(
     .into_claims();
     let claims = product_claims(claims)?;
 
-    // Authorization uses writer state. The retired auth cache and any old replica projection
-    // are never consulted, so a late legacy cache fill cannot restore permission.
+    // Authorization uses writer state. The retired auth cache and the reader, which may lag by
+    // contract, are never consulted, so a late legacy cache fill cannot restore permission.
     let snapshot = match super::get_current_auth_snapshot(state, claims.user_id).await {
         Ok(snapshot) => snapshot,
         Err(AsterError::RecordNotFound(_)) => {

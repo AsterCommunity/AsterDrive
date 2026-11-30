@@ -21,8 +21,8 @@ pub struct StoragePolicyCredentialValidationResult {
 ///
 /// This deliberately reads both the policy and credential rows from the writer
 /// connection. The admin flow calls it immediately after authorization or
-/// validation, and a reader replica may still contain the previous credential
-/// status at that point.
+/// validation, and the reader, which may lag behind the latest commit by
+/// contract, could still return the previous credential status at that point.
 pub async fn list_policy_credentials(
     state: &impl SharedRuntimeState,
     policy_id: i64,

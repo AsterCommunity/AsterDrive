@@ -110,7 +110,10 @@ pub trait SharedRuntimeState: StorageConnectorRuntimeState {
     /// Buffered audit writer for emitting audit events.
     fn audit_writer(&self) -> &Arc<aster_forge_audit::AuditWriter>;
 
-    /// Database connection for reads that tolerate normal replication lag.
+    /// Database connection for reads that tolerate stale data. By contract it may observe a
+    /// state older than the latest commit (AsterForge read/write handle contract), even though
+    /// today it is the writer pool or a SQLite `query_only` pool. Reads that must see the latest
+    /// commit use [`StorageConnectorRuntimeState::writer_db`].
     fn reader_db(&self) -> &DatabaseConnection;
 
     /// Snapshot of current storage policies.

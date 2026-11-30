@@ -232,7 +232,7 @@ follower 没有邮件发送器，因此不会注册假的 mail component；它�
 
 primary 的 audit assembly 使用 `aster_forge_audit::audit_component_with_writer(...)`，follower 使用 `audit_component_with_writer_after(...)` 并声明 `audit_logs -> background_tasks`。共用 startup 构造 `Arc<AuditWriter>`，state 显式持有；构造不启动后台任务，owned bundle 在产品启动审计前启动 writer，并在 producer / mail drain 和产品关闭审计之后限时 drain、取消并 join worker。database 继续通过 `database_component_after(...)` 依赖 `audit_manager`，writer 的 stop phase 不设置外层 timeout。
 
-Drive 的 action 过滤、惰性 detail 构造与 best-effort 策略留在审计 service；拒绝记录和 direct 失败显式记录安全元数据，不隐式 fallback 或自动重试。mandatory 审计继续使用 Forge DB helper，和产品更新保持同一事务。查询、导出和 retention 清理必须等待当前 state 的限时 flush；失败和超时返回产品错误，审计查询使用 writer DB，避免 flush 后读取延迟副本。
+Drive 的 action 过滤、惰性 detail 构造与 best-effort 策略留在审计 service；拒绝记录和 direct 失败显式记录安全元数据，不隐式 fallback 或自动重试。mandatory 审计继续使用 Forge DB helper，和产品更新保持同一事务。查询、导出和 retention 清理必须等待当前 state 的限时 flush；失败和超时返回产品错误，审计查询使用 writer DB，避免 flush 后从可能落后的 reader 读到旧数据。
 
 runtime 的 shutdown、startup cleanup、before-shutdown 和 service panic 错误均传播到进程退出结果。清理结束后仍有未确认记录时，Drive 在 `data/audit-recovery/audit-<UUID>.json` 保存独立恢复文件并返回失败；Unix 文件权限为 `0600`，新建恢复目录为 `0700`。文件保留原请求、batch/direct 数量和失败分类，不包含原始 driver 错误。文件写入失败也必须报错。恢复记录可能已在数据库提交，必须先人工核对，不能直接重放；恢复目录不属于临时目录清理范围。
 
@@ -250,7 +250,7 @@ runtime 的 shutdown、startup cleanup、before-shutdown 和 service panic 错�
 - `system_config` SeaORM entity 和通用 CRUD/default seed 使用 `aster_forge_db::system_config`。
 - `RuntimeConfig` 的进程内快照使用 `aster_forge_config::SyncRuntimeConfig`。
 - 跨实例 reload 通知使用 `aster_forge_config::ConfigSyncRuntime`。静态 `[config_sync]` 只描述 notification backend、endpoint 和 topic；当前 `redis-pubsub` 只传递 reload hint，配置值仍以数据库为权威存储。
-- primary 和 follower 都在 Forge `background_tasks` component 内运行订阅 worker，并复用 `AsterRuntime` 的 root shutdown token。收到其他 runtime 的通知后，从 writer DB 连接重新加载完整快照，避免 reader replica 延迟造成通知后仍读取旧值。
+- primary 和 follower 都在 Forge `background_tasks` component 内运行订阅 worker，并复用 `AsterRuntime` 的 root shutdown token。收到其他 runtime 的通知后，从 writer DB 连接重新加载完整快照，避免可能落后的 reader 造成通知后仍读取旧值。
 - 管理 API 在事务提交、本进程快照与派生缓存更新后发布 `Api` 通知；`aster_drive config set/delete/import` 在数据库提交后发布 `Cli` 通知。通知携带 changed keys，用于观测和派生缓存失效，但接收方仍全量加载权威快照。
 - 默认 backend 为 `disabled`，单实例部署不需要 Redis。启用多实例同步时使用 `backend = "redis"`、共享 Redis endpoint 和产品级 `aster_drive.config_reload` topic。
 - `ConfigDefinition` 上直接注册 normalizer 和 dependency validator，API/CLI 写入统一走 `CONFIG_REGISTRY`；不再维护 key 分发表或配置校验 facade。
@@ -310,11 +310,14 @@ Prometheus 指标不在 `main.rs` 直接初始化，而是在 `prepare_common()`
 
 ### 数据库连接句柄
 
-运行态通过 `DbHandles` 同时保存 writer 和 reader：
+运行态通过 `DbHandles` 同时保存 writer 和 reader。两者的一致性契约由 AsterForge 定义（[AsterCommunity/AsterForge#114](https://github.com/AsterCommunity/AsterForge/issues/114)），不随部署配置变化：
 
 - `state.db` / `state.writer_db()` 是 writer。所有事务、写入、读后写、配额权威判断、当前账号授权、登录签发 session、refresh token rotation、上传 init/chunk/complete/cancel、依赖 SQLite 单连接模拟锁语义的 repo helper，都必须继续走 writer。
-- `state.reader_db()` 是纯读入口。SQLite 文件数据库下它会在 writer 完成 migration 和默认数据初始化后打开独立 reader pool，使用 WAL、`mode=ro` 和 `PRAGMA query_only=ON`；PostgreSQL/MySQL 或内存 SQLite 下它和 writer 指向同一个池。
-- reader 查询允许 WAL 快照级别的短暂滞后。只能用于列表、详情、搜索、上传进度、recoverable sessions、presign 查询阶段、public runtime snapshot、admin overview 统计这类不会马上做权威写入判断的路径。
+- `state.writer_db()` 强一致。事务、写入，以及所有必须看到最新提交的读都用它：认证、会话、授权、写入的前置条件、写后立即读取。
+- `state.reader_db()` 可能读到比最新提交更旧的状态。即使目前没有任何部署使用副本，也要按这个契约对待它：PostgreSQL/MySQL 或内存 SQLite 下它就是 writer 连接池本身；SQLite 文件数据库下它是 writer 完成 migration 和默认数据初始化后打开的独立 reader pool，使用 WAL、`mode=ro` 和 `PRAGMA query_only=ON`。只能用于列表、详情、搜索、上传进度、recoverable sessions、presign 查询阶段、public runtime snapshot、admin overview 统计这类不会做权威写入判断的路径。
+- 选择句柄保护不了写入。写入的前置条件（存在性、归属、状态、唯一性、配额、待定值）在写事务内对行加锁后读取并复查；事务外的读取，无论用哪个句柄，都只是提前拒绝（检查与使用之间的时间差，TOCTOU）。
+- 多步变更在同一个事务中提交：参与更大操作的代码接收调用方的事务（`*_on(txn)`），不自己开事务。
+- 数据库之外的副作用（缓存失效、reload 广播、对象删除）按事务结局执行，见 [#782](https://github.com/AsterCommunity/AsterDrive/issues/782) 和 [AsterCommunity/AsterForge#105](https://github.com/AsterCommunity/AsterForge/issues/105)。
 - 不要把通用校验 helper 偷偷改成 reader，除非已经确认所有调用方都是纯读。更推荐在 service 入口显式选择 `reader_db()` 或 `writer_db()`，让调用语义能从代码上看出来。
 
 ### Primary 特有启动

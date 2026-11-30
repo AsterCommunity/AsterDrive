@@ -64,8 +64,8 @@ pub(crate) async fn list_authorized_versions(
     let file = file_repo::find_by_id(state.writer_db(), file_id).await?;
     access.file_on(state.writer_db(), &file).await?;
     // A successful restore must be visible to the immediate follow-up history refresh.
-    // Version history includes the authoritative current-head projection, so replica lag is not
-    // an acceptable source for this read.
+    // Version history includes the authoritative current-head projection, so the reader, which
+    // may lag by contract, is not an acceptable source for this read.
     let history = revision_repo::find_history_by_file_id(state.writer_db(), file_id).await?;
     revision_repo::find_page_by_file_id(
         state.writer_db(),

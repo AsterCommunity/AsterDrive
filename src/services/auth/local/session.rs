@@ -13,7 +13,8 @@ use super::{AuthSessionInfo, AuthSnapshot, UserAuditInfo, user_audit_info};
 
 /// Loads current account authorization from the writer. Use this for security decisions,
 /// including JWT generations, WOPI session validity and administrator permissions. Unlike the
-/// retired authorization cache, this read cannot authorize from an old cache fill or replica.
+/// retired authorization cache, this read cannot authorize from an old cache fill or from the
+/// reader, which may lag behind the latest commit by contract.
 ///
 /// # Errors
 /// Returns the product missing-account or database error without substituting cached state.
