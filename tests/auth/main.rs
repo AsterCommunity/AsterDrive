@@ -10,6 +10,7 @@ mod auth;
 mod final_authority;
 mod forge;
 mod gravatar_config;
+mod identity_conflicts;
 mod mfa;
 mod oauth2;
 mod oidc;
