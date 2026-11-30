@@ -645,10 +645,11 @@ async fn concurrent_registration_rejects_the_duplicate_as_an_account_conflict() 
     );
 }
 
-/// A password reset request that loses a race for the single active token reports the
-/// cooldown outcome, not a database error. On PostgreSQL the losing INSERT aborts the
-/// request's transaction, so the lookup that recognizes the active request must not run
-/// inside it.
+/// A password reset request that races another request for the same account reports the
+/// cooldown outcome, not a database error, and does not replace the winner's token. Both
+/// requests lock the user row before deciding the cooldown, so the loser waits for the winner
+/// to commit and then sees its token on every backend. Before #790, MySQL's locking DELETE
+/// replaced the winner's token and queued a second mail.
 #[actix_web::test]
 async fn concurrent_password_reset_request_reports_the_active_request() {
     use aster_drive_model::entities::contact_verification_token;
@@ -662,6 +663,10 @@ async fn concurrent_password_reset_request_reports_the_active_request() {
             .unwrap();
 
     let winner = aster_forge_db::transaction::begin(state.writer_db())
+        .await
+        .unwrap();
+    // A real request locks the user row before deciding the cooldown and issuing the token.
+    aster_drive::db::repository::user_repo::lock_by_id(&winner, account.id)
         .await
         .unwrap();
     let now = chrono::Utc::now();
@@ -692,8 +697,23 @@ async fn concurrent_password_reset_request_reports_the_active_request() {
     // The account identity is what the audit log records.
     assert_eq!(result.user.map(|user| user.id), Some(account.id));
 
-    // Whether the winner's token survives is not asserted here: on MySQL the loser's DELETE
-    // is a locking read that replaces it, which bypasses the cooldown (AsterDrive#790).
+    // The winner's token stays the only active one and the loser queued no reset mail: the
+    // loser decided the cooldown on the locked user row after the winner committed (#790).
+    use sea_orm::{ColumnTrait, EntityTrait, QueryFilter};
+    let tokens = contact_verification_token::Entity::find()
+        .filter(contact_verification_token::Column::UserId.eq(account.id))
+        .filter(contact_verification_token::Column::Purpose.eq(VerificationPurpose::PasswordReset))
+        .all(state.writer_db())
+        .await
+        .unwrap();
+    assert_eq!(tokens.len(), 1, "{tokens:?}");
+    assert_eq!(tokens[0].token_hash, "winner-token-hash");
+    assert!(tokens[0].consumed_at.is_none(), "{tokens:?}");
+    let queued_mail = aster_forge_db::MailOutboxDbStore::new(state.writer_db().clone())
+        .count_active()
+        .await
+        .unwrap();
+    assert_eq!(queued_mail, 0);
 }
 
 /// Waits until another session is blocked behind the uncommitted winner. SQLite has a single writer

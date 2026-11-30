@@ -57,21 +57,18 @@ pub async fn request_email_change(
 
     LocalEmailPolicy::from_runtime_config(state.runtime_config()).check(&normalized_email)?;
     ensure_email_available(state.writer_db(), &normalized_email, Some(existing.id)).await?;
-    if existing.pending_email.as_deref() == Some(normalized_email.as_str()) {
-        ensure_resend_allowed(
-            state,
-            state.writer_db(),
-            existing.id,
-            VerificationPurpose::ContactChange,
-        )
-        .await?;
-    }
 
     let policy = crate::config::auth_runtime::RuntimeContactVerificationPolicy::from_runtime_config(
         state.runtime_config(),
     );
     let site_name = branding::title_or_default(state.runtime_config());
     let txn = transaction::begin(state.writer_db()).await?;
+    // Re-requesting the same pending address is a resend: its cooldown is decided on the
+    // locked row so concurrent requests cannot both pass it.
+    let existing = user_repo::lock_by_id(&txn, existing.id).await?;
+    if existing.pending_email.as_deref() == Some(normalized_email.as_str()) {
+        ensure_resend_allowed(state, &txn, existing.id, VerificationPurpose::ContactChange).await?;
+    }
     let mut active = existing.into_active_model();
     active.pending_email = Set(Some(normalized_email.clone()));
     active.updated_at = Set(Utc::now());
@@ -130,26 +127,25 @@ pub async fn resend_email_change(
     LocalEmailPolicy::from_runtime_config(state.runtime_config())
         .check_not_blocked(&pending_email)?;
     ensure_email_available(state.writer_db(), &pending_email, Some(user.id)).await?;
-    if !resend_allowed(
-        state,
-        state.writer_db(),
-        user.id,
-        VerificationPurpose::ContactChange,
-    )
-    .await?
-    {
-        tracing::debug!(
-            user_id = user.id,
-            "email change resend skipped due to cooldown"
-        );
-        return Ok(None);
-    }
     let policy = crate::config::auth_runtime::RuntimeContactVerificationPolicy::from_runtime_config(
         state.runtime_config(),
     );
     let site_name = branding::title_or_default(state.runtime_config());
 
     let txn = transaction::begin(state.writer_db()).await?;
+    // The cooldown is decided on the locked row so concurrent resends cannot both pass it; a
+    // pending email that changed meanwhile is treated as a raced-away request.
+    let locked = user_repo::lock_by_id(&txn, user.id).await?;
+    if locked.pending_email.as_deref() != Some(pending_email.as_str()) {
+        return Ok(None);
+    }
+    if !resend_allowed(state, &txn, user.id, VerificationPurpose::ContactChange).await? {
+        tracing::debug!(
+            user_id = user.id,
+            "email change resend skipped due to cooldown"
+        );
+        return Ok(None);
+    }
     let token = match issue_contact_verification_token(
         &txn,
         user.id,
@@ -198,7 +194,23 @@ pub async fn request_password_reset(
         return Ok(PasswordResetRequestResult { user: None });
     }
 
-    if !password_reset_request_allowed(state, state.writer_db(), user.id).await? {
+    let policy = crate::config::auth_runtime::RuntimeContactVerificationPolicy::from_runtime_config(
+        state.runtime_config(),
+    );
+    let site_name = branding::title_or_default(state.runtime_config());
+    let txn = transaction::begin(state.writer_db()).await?;
+    // Eligibility and the cooldown are decided on the locked row, so two concurrent requests
+    // cannot both pass the cooldown and send two mails, and a concurrent email change cannot
+    // redirect the link to an address the account no longer owns.
+    let user = match user_repo::lock_by_id(&txn, user.id).await {
+        Ok(user) => user,
+        Err(AsterError::RecordNotFound(_)) => return Ok(PasswordResetRequestResult { user: None }),
+        Err(err) => return Err(err),
+    };
+    if !user.status.is_active() || !is_email_verified(&user) || user.email != normalized_email {
+        return Ok(PasswordResetRequestResult { user: None });
+    }
+    if !password_reset_request_allowed(state, &txn, user.id).await? {
         tracing::debug!(
             user_id = user.id,
             "password reset request skipped due to cooldown"
@@ -207,12 +219,6 @@ pub async fn request_password_reset(
             user: Some(user_audit_info(&user)),
         });
     }
-
-    let policy = crate::config::auth_runtime::RuntimeContactVerificationPolicy::from_runtime_config(
-        state.runtime_config(),
-    );
-    let site_name = branding::title_or_default(state.runtime_config());
-    let txn = transaction::begin(state.writer_db()).await?;
     let token = match issue_contact_verification_token(
         &txn,
         user.id,

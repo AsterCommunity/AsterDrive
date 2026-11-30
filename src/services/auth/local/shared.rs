@@ -309,6 +309,12 @@ pub(super) async fn issue_contact_verification_token<C: ConnectionTrait + Transa
     target: &str,
     ttl_secs: u64,
 ) -> Result<String> {
+    // Lock the user row first, inside the caller's transaction: the token insert takes a
+    // foreign-key lock on it anyway, and taking it up front keeps the user-row -> token-row
+    // order of the confirmation flow, so issuance racing a confirmation cannot deadlock.
+    user_repo::lock_by_id(db, user_id).await?;
+    // Timestamps come after the lock: a long wait must not backdate `created_at` (shortening
+    // the cooldown) or `expires_at`.
     let now = Utc::now();
     let token = sender::build_verification_token();
     let token_hash = hash::sha256_hex(token.as_bytes());
