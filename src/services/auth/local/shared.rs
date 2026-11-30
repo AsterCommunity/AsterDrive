@@ -40,21 +40,6 @@ fn identifier_exists_error() -> AsterError {
     )
 }
 
-async fn map_user_create_db_err<C: ConnectionTrait>(
-    db: &C,
-    err: DbErr,
-    username: &str,
-    email: &str,
-) -> AsterError {
-    if aster_forge_db::database_error_kind(&err)
-        != Some(aster_forge_db::DatabaseErrorKind::UniqueConstraint)
-    {
-        return AsterError::from(err);
-    }
-
-    map_user_create_conflict(db, username, email).await
-}
-
 async fn map_user_create_conflict<C: ConnectionTrait>(
     db: &C,
     username: &str,
@@ -189,7 +174,7 @@ pub(crate) async fn hash_new_password(
         .map_err(AsterError::from)
 }
 
-pub(crate) async fn create_user_with_role<C: ConnectionTrait>(
+pub(crate) async fn create_user_with_role<C: ConnectionTrait + TransactionTrait>(
     db: &C,
     state: &impl SharedRuntimeState,
     input: CreateUserWithRoleInput<'_>,
@@ -205,7 +190,7 @@ pub(crate) async fn create_user_with_role<C: ConnectionTrait>(
     create_user_with_policy_group(db, state, input, Some(policy_group_id)).await
 }
 
-async fn create_user_with_policy_group<C: ConnectionTrait>(
+async fn create_user_with_policy_group<C: ConnectionTrait + TransactionTrait>(
     db: &C,
     state: &impl SharedRuntimeState,
     input: CreateUserWithRoleInput<'_>,
@@ -258,20 +243,33 @@ async fn create_user_with_policy_group<C: ConnectionTrait>(
         updated_at: Set(now),
         ..Default::default()
     };
-    let user = match insert_user_with_conflict_marker(db, model).await {
+    // `ON CONFLICT` only covers the primary key, so a username or email collision still
+    // raises a unique violation. The savepoint keeps a caller's transaction usable for the
+    // follow-up lookup (PostgreSQL aborts the transaction on any failed statement).
+    let inserted = aster_forge_db::transaction::with_transaction(db, async |savepoint| {
+        insert_user_with_conflict_marker(savepoint, model)
+            .await
+            .map_err(AsterError::from)
+    })
+    .await;
+    let user = match inserted {
         Ok(Some(user)) => user,
         Ok(None) => {
             return Err(map_user_create_conflict(db, &username_for_err, &email_for_err).await);
         }
-        Err(err) => {
-            return Err(map_user_create_db_err(db, err, &username_for_err, &email_for_err).await);
+        Err(err)
+            if err.database_error_kind()
+                == Some(aster_forge_db::DatabaseErrorKind::UniqueConstraint) =>
+        {
+            return Err(map_user_create_conflict(db, &username_for_err, &email_for_err).await);
         }
+        Err(err) => return Err(err),
     };
 
     Ok(user)
 }
 
-pub(super) async fn create_first_admin<C: ConnectionTrait>(
+pub(super) async fn create_first_admin<C: ConnectionTrait + TransactionTrait>(
     db: &C,
     state: &impl SharedRuntimeState,
     username: &str,

@@ -570,12 +570,11 @@ async fn test_cannot_delete_admin_role() {
     );
 }
 
-/// A registration that loses a concurrent race for its username is rejected as an account
-/// conflict, never as a raw database error. The pre-check cannot see the uncommitted winner, so
-/// the conflict surfaces at INSERT. Which conflict code is returned depends on whether the
-/// transaction's snapshot can see the winner (MySQL's REPEATABLE READ cannot); the test does
-/// not pin it, because how much a conflict reveals about existing accounts is a product
-/// decision of its own.
+/// A registration that loses a concurrent race for its username still identifies the colliding
+/// field internally, and the response does not reveal it. The pre-check cannot see the
+/// uncommitted winner, so the conflict surfaces at INSERT inside the registration transaction.
+/// The insert runs in a savepoint, so on PostgreSQL the follow-up lookup still runs; external
+/// sign-up relies on the precise code to retry with another username.
 #[actix_web::test]
 async fn concurrent_registration_rejects_the_duplicate_as_an_account_conflict() {
     use aster_drive::db::repository::user_repo;
@@ -633,14 +632,15 @@ async fn concurrent_registration_rejects_the_duplicate_as_an_account_conflict() 
 
     let error = loser.expect_err("the second registration of a username must fail");
     use aster_drive::api::api_error_code::ApiErrorCode;
-    assert!(
-        matches!(
-            error.api_error_code(),
-            ApiErrorCode::AuthUsernameExists
-                | ApiErrorCode::AuthEmailExists
-                | ApiErrorCode::AuthIdentifierExists
-        ),
-        "the lost race must surface as an account conflict: {error:?}"
+    assert_eq!(
+        error.api_error_code(),
+        ApiErrorCode::AuthUsernameExists,
+        "{error:?}"
+    );
+    assert_eq!(
+        error.client_api_error_code(),
+        ApiErrorCode::AuthIdentifierExists,
+        "{error:?}"
     );
 }
 
@@ -688,7 +688,25 @@ async fn concurrent_password_reset_request_reports_the_active_request() {
     );
 
     let result = loser.expect("a concurrent active request is the cooldown outcome, not an error");
+    // The account identity is what the audit log records.
     assert_eq!(result.user.map(|user| user.id), Some(account.id));
+
+    // The winner's token stays the only active one, and the loser queued no reset mail.
+    use sea_orm::{ColumnTrait, EntityTrait, QueryFilter};
+    let tokens = contact_verification_token::Entity::find()
+        .filter(contact_verification_token::Column::UserId.eq(account.id))
+        .filter(contact_verification_token::Column::Purpose.eq(VerificationPurpose::PasswordReset))
+        .all(state.writer_db())
+        .await
+        .unwrap();
+    assert_eq!(tokens.len(), 1, "{tokens:?}");
+    assert_eq!(tokens[0].token_hash, "winner-token-hash");
+    assert!(tokens[0].consumed_at.is_none(), "{tokens:?}");
+    let queued_mail = aster_forge_db::MailOutboxDbStore::new(state.writer_db().clone())
+        .count_active()
+        .await
+        .unwrap();
+    assert_eq!(queued_mail, 0);
 }
 
 /// Waits until another session is blocked behind the uncommitted winner. SQLite has a single writer
