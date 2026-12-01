@@ -618,8 +618,8 @@ pub async fn find_or_create_blob<C: ConnectionTrait>(
         .await
         .map_err(AsterError::from)?
         {
-            TryInsertResult::Inserted(_) => true,
-            TryInsertResult::Conflicted => false,
+            TryInsertResult::Inserted(result) => Some(result.last_insert_id),
+            TryInsertResult::Conflicted => None,
             TryInsertResult::Empty => {
                 return Err(AsterError::internal_error(
                     "find_or_create_blob produced empty insert result",
@@ -627,21 +627,12 @@ pub async fn find_or_create_blob<C: ConnectionTrait>(
             }
         };
 
-        if inserted {
+        // Reload by the inserted key, never by the dedup key: a MySQL
+        // REPEATABLE READ snapshot can still show a generation that cleanup
+        // claimed meanwhile as adoptable.
+        if let Some(blob_id) = inserted {
             return Ok(FindOrCreateBlobResult {
-                model: FileBlob::find()
-                    .filter(file_blob::Column::Hash.eq(hash))
-                    .filter(file_blob::Column::PolicyId.eq(policy_id))
-                    .filter(file_blob::Column::Backing.eq(FileBlobBacking::Stored))
-                    .filter(file_blob::Column::Adoptable.eq(true))
-                    .one(db)
-                    .await
-                    .map_err(AsterError::from)?
-                    .ok_or_else(|| {
-                    AsterError::internal_error(format!(
-                        "find_or_create_blob could not reload inserted blob for hash={hash}, policy_id={policy_id}"
-                    ))
-                })?,
+                model: find_blob_by_id(db, blob_id).await?,
                 inserted: true,
             });
         }
@@ -717,21 +708,9 @@ pub async fn find_or_create_virtual_empty_blob<C: ConnectionTrait>(
             .exec(db)
             .await
             .map_err(AsterError::from)?;
-            if matches!(inserted, TryInsertResult::Inserted(_)) {
+            if let TryInsertResult::Inserted(result) = inserted {
                 return Ok(FindOrCreateBlobResult {
-                    model: FileBlob::find()
-                        .filter(file_blob::Column::Hash.eq(hash))
-                        .filter(file_blob::Column::PolicyId.eq(policy_id))
-                        .filter(file_blob::Column::Backing.eq(FileBlobBacking::VirtualEmpty))
-                        .filter(file_blob::Column::Adoptable.eq(true))
-                        .one(db)
-                        .await
-                        .map_err(AsterError::from)?
-                        .ok_or_else(|| {
-                            AsterError::internal_error(
-                                "inserted virtual empty blob could not be reloaded",
-                            )
-                        })?,
+                    model: find_blob_by_id(db, result.last_insert_id).await?,
                     inserted: true,
                 });
             }
