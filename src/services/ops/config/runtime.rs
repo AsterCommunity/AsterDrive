@@ -14,7 +14,7 @@ use crate::runtime::SharedRuntimeState;
 
 pub const CONFIG_RELOAD_NAMESPACE: &str = "aster_drive";
 pub const STORAGE_TOPOLOGY_RELOAD_KEY: &str = "__aster_drive.storage_topology";
-const USER_POLICY_GROUP_RELOAD_KEY_PREFIX: &str = "__aster_drive.user_policy_group.";
+pub(crate) const USER_POLICY_GROUP_RELOAD_KEY_PREFIX: &str = "__aster_drive.user_policy_group.";
 // Redis pub/sub is a prompt reload hint, not durable delivery. Every enabled
 // instance independently repairs missed placement/assignment hints off the hot path.
 const POLICY_SNAPSHOT_RECONCILE_INTERVAL: Duration = Duration::from_secs(30);

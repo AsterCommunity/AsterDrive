@@ -258,7 +258,11 @@ pub async fn accept_invitation(
                 return Err(current_invitation_status_error(txn, invitation.id).await);
             }
             if user.policy_group_id.is_some() {
-                effects.refresh_user_policy_group(user.id, "accept_invitation");
+                effects.publish_user_policy_group(
+                    user.id,
+                    user.policy_group_id,
+                    "accept_invitation",
+                );
             }
             Ok::<_, AsterError>(user)
         },

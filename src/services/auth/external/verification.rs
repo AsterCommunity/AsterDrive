@@ -311,7 +311,11 @@ pub async fn confirm_email_verification(
             )
             .await?;
             if resolved.auto_provisioned && resolved.user.policy_group_id.is_some() {
-                effects.refresh_user_policy_group(resolved.user.id, "external_email_verification");
+                effects.publish_user_policy_group(
+                    resolved.user.id,
+                    resolved.user.policy_group_id,
+                    "external_email_verification",
+                );
             }
             Ok::<_, AsterError>(resolved)
         },

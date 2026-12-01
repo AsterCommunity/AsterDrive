@@ -327,7 +327,7 @@ async fn update_with_audit_diff(
                 auth_session_repo::delete_all_for_user(txn, updated.id).await?;
             }
             if policy_group_changed {
-                effects.refresh_user_policy_group(updated.id, "update");
+                effects.publish_user_policy_group(updated.id, updated.policy_group_id, "update");
             }
             if status_changed {
                 effects.invalidate_webdav_auth_for_user(id);
@@ -539,7 +539,7 @@ where
     user_repo::delete(txn, target_user_id).await?;
     effects
         .shared()
-        .refresh_user_policy_group(target_user_id, "force_delete");
+        .publish_user_policy_group(target_user_id, None, "force_delete");
 
     Ok(ForceDeleteSummary {
         user_id: user.id,

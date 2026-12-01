@@ -186,7 +186,7 @@ pub async fn register(
                 .await?;
             }
             if user.policy_group_id.is_some() {
-                effects.refresh_user_policy_group(user.id, "register");
+                effects.publish_user_policy_group(user.id, user.policy_group_id, "register");
             }
             Ok::<_, AsterError>(user)
         },
@@ -326,7 +326,7 @@ pub async fn setup(
                 .await
                 .map(AuthUserInfo::from)?;
             if user.policy_group_id.is_some() {
-                effects.refresh_user_policy_group(user.id, "setup");
+                effects.publish_user_policy_group(user.id, user.policy_group_id, "setup");
             }
             Ok::<_, AsterError>(user)
         },

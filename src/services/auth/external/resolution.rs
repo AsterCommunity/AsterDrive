@@ -297,7 +297,11 @@ async fn create_external_auth_user_and_identity(
                 .await?;
                 create_identity_for_claims(txn, user.id, provider, claims, now).await?;
                 if user.policy_group_id.is_some() {
-                    effects.refresh_user_policy_group(user.id, "external_provision");
+                    effects.publish_user_policy_group(
+                        user.id,
+                        user.policy_group_id,
+                        "external_provision",
+                    );
                 }
                 Ok::<_, AsterError>(user)
             },

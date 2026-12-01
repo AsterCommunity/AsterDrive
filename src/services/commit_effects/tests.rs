@@ -15,7 +15,7 @@ use chrono::Utc;
 use sea_orm::{ActiveModelTrait, Set};
 use tokio::sync::broadcast::error::TryRecvError;
 
-use super::StorageCommitEffects;
+use super::{CommitEffects, StorageCommitEffects};
 use crate::db::repository::file_repo;
 use crate::errors::{AsterError, Result};
 use crate::runtime::{PrimaryAppState, SharedRuntimeState};
@@ -338,9 +338,10 @@ async fn force_delete_reloads_on_unknown_outcome_and_cleans_blobs_only_after_com
         // whatever the deletion itself left behind.
         let orphan = create_stored_blob(&state, &policy, 0).await;
 
+        let (observed, notifier) = with_recording_notifier(&state);
         let result = with_effects(
             state.writer_db(),
-            StorageCommitEffects::new(&*state),
+            StorageCommitEffects::new(&observed),
             async |txn, effects| {
                 crate::services::user::account::force_delete_on(txn, effects, victim.id).await?;
                 effects.cleanup_blobs_after_commit([orphan.id]);
@@ -358,6 +359,11 @@ async fn force_delete_reloads_on_unknown_outcome_and_cleans_blobs_only_after_com
             snapshot_refreshed,
             ending.may_have_committed(),
             "{ending:?}: user policy group refresh"
+        );
+        assert_eq!(
+            notifier.published(&user_policy_group_reload_key(victim.id)),
+            ending.may_have_committed(),
+            "{ending:?}: user policy group reload notification"
         );
         assert_eq!(
             !folder_path_cached(&state, target.id).await,
@@ -389,5 +395,165 @@ async fn force_delete_reloads_on_unknown_outcome_and_cleans_blobs_only_after_com
             committed,
             "{ending:?}: user row"
         );
+    }
+}
+
+/// Records the keys of every published reload notification.
+#[derive(Default)]
+struct RecordingNotifier {
+    keys: parking_lot::Mutex<Vec<String>>,
+}
+
+impl RecordingNotifier {
+    fn published(&self, key: &str) -> bool {
+        self.keys.lock().iter().any(|published| published == key)
+    }
+}
+
+#[async_trait::async_trait]
+impl aster_forge_config::ConfigChangeNotifier for RecordingNotifier {
+    async fn publish_reload(
+        &self,
+        message: aster_forge_config::ConfigReloadMessage,
+    ) -> aster_forge_config::Result<()> {
+        self.keys.lock().extend(message.keys);
+        Ok(())
+    }
+
+    async fn subscribe(
+        &self,
+    ) -> aster_forge_config::Result<aster_forge_config::ConfigNotification> {
+        Err(aster_forge_config::ConfigCoreError::notification(
+            "subscription is not used",
+        ))
+    }
+}
+
+/// A copy of `state` (sharing its database, caches and policy snapshot) whose
+/// reload notifications are recorded.
+fn with_recording_notifier(
+    state: &PrimaryAppState,
+) -> (PrimaryAppState, std::sync::Arc<RecordingNotifier>) {
+    let notifier = std::sync::Arc::new(RecordingNotifier::default());
+    let shared: aster_forge_config::SharedConfigChangeNotifier = notifier.clone();
+    let mut observed = state.clone();
+    observed.config_sync = aster_forge_config::ConfigSyncRuntime::with_notifier_for_test(
+        "aster_drive",
+        "commit-effects-test",
+        shared,
+    );
+    (observed, notifier)
+}
+
+fn user_policy_group_reload_key(user_id: i64) -> String {
+    format!(
+        "{}{user_id}",
+        crate::services::ops::config::runtime::USER_POLICY_GROUP_RELOAD_KEY_PREFIX
+    )
+}
+
+/// #795 review: a confirmed commit publishes the policy group assignment it
+/// wrote without another writer read (that read could fail and leave the
+/// snapshot without the group); an unknown outcome must not publish a value
+/// that may never have committed, so it re-reads the writer instead. The ids
+/// below have no rows, so the writer holds no assignment for them.
+#[tokio::test]
+async fn policy_group_effects_publish_committed_values_and_re_read_unknown_outcomes() {
+    let (state, _root, _policy, _user) = build_test_state().await;
+    const WRITTEN_GROUP: i64 = 7;
+    const STALE_GROUP: i64 = 3;
+    for (offset, ending) in [
+        Ending::CallbackError,
+        Ending::UnknownCommitOutcome,
+        Ending::Commit,
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        let missing_id = 9_000_000 + i64::try_from(offset).expect("small offset");
+        state
+            .policy_snapshot()
+            .set_user_policy_group(missing_id, STALE_GROUP);
+        let (observed, notifier) = with_recording_notifier(&state);
+
+        let result = with_effects(
+            state.writer_db(),
+            CommitEffects::new(&observed),
+            async |txn, effects| {
+                effects.publish_user_policy_group(missing_id, Some(WRITTEN_GROUP), "test");
+                effects.set_team_policy_group(missing_id, WRITTEN_GROUP);
+                ending.apply(txn).await
+            },
+        )
+        .await;
+
+        ending.assert_result(&result);
+        let snapshot = state.policy_snapshot();
+        let (user_group, team_group) = match ending {
+            Ending::CallbackError => (Some(STALE_GROUP), None),
+            Ending::UnknownCommitOutcome => (None, None),
+            Ending::Commit => (Some(WRITTEN_GROUP), Some(WRITTEN_GROUP)),
+        };
+        assert_eq!(
+            snapshot.resolve_default_policy_group_id(missing_id),
+            user_group,
+            "{ending:?}: user policy group"
+        );
+        assert_eq!(
+            snapshot.resolve_team_policy_group_id(missing_id),
+            team_group,
+            "{ending:?}: team policy group"
+        );
+        assert_eq!(
+            notifier.published(&user_policy_group_reload_key(missing_id)),
+            ending.may_have_committed(),
+            "{ending:?}: user policy group reload notification"
+        );
+    }
+}
+
+/// #795 review: a byte delta is only true if the commit happened. An unknown
+/// outcome asks clients to re-read their usage instead; a rollback publishes
+/// nothing.
+#[tokio::test]
+async fn storage_delta_events_refresh_quota_on_unknown_outcome() {
+    let (state, _root, _policy, user) = build_test_state().await;
+    let scope = WorkspaceStorageScope::Personal { user_id: user.id };
+    for ending in [
+        Ending::CallbackError,
+        Ending::UnknownCommitOutcome,
+        Ending::Commit,
+    ] {
+        let mut events = state.storage_change_bus.subscribe();
+        let result = with_effects(
+            state.writer_db(),
+            StorageCommitEffects::new(&*state),
+            async |txn, effects| {
+                effects.publish_storage_change(
+                    StorageChangeEvent::new(
+                        StorageChangeKind::FileUpdated,
+                        scope,
+                        vec![1],
+                        Vec::new(),
+                        vec![None],
+                    )
+                    .with_storage_delta(-100),
+                );
+                ending.apply(txn).await
+            },
+        )
+        .await;
+
+        ending.assert_result(&result);
+        let mut published = Vec::new();
+        while let Ok(event) = events.try_recv() {
+            published.push((event.affects_quota, event.storage_delta));
+        }
+        let expected = match ending {
+            Ending::CallbackError => Vec::new(),
+            Ending::UnknownCommitOutcome => vec![(true, None)],
+            Ending::Commit => vec![(true, Some(-100))],
+        };
+        assert_eq!(published, expected, "{ending:?}: storage change events");
     }
 }

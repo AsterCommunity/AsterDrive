@@ -46,6 +46,7 @@ use aster_drive_metrics::SharedMetricsRecorder;
 use sea_orm::DatabaseConnection;
 
 use crate::config::{Config, RuntimeConfig};
+use crate::errors::AsterError;
 use crate::runtime::{SharedRuntimeState, StorageChangeRuntimeState, StorageConnectorRuntimeState};
 use crate::services::events::storage_change::{self, StorageChangeBus, StorageChangeEvent};
 use crate::services::workspace::scope::WorkspaceResourceScope;
@@ -189,6 +190,8 @@ enum SharedEffect {
     AllFolderPathChains,
     UserPolicyGroup {
         user_id: i64,
+        /// The assignment the transaction wrote; `None` clears it.
+        assignment: Option<i64>,
         mutation: &'static str,
     },
     TeamPolicyGroup {
@@ -336,16 +339,27 @@ impl CommitEffects {
         self.effects.push(SharedEffect::AllFolderPathChains);
     }
 
-    /// Re-reads the user's policy group assignment into the local snapshot
-    /// and notifies other instances.
-    pub(crate) fn refresh_user_policy_group(&mut self, user_id: i64, mutation: &'static str) {
-        self.effects
-            .push(SharedEffect::UserPolicyGroup { user_id, mutation });
+    /// Publishes the user's policy group assignment (`None` clears it) to
+    /// the local snapshot and notifies other instances. A confirmed commit
+    /// publishes `assignment` as written; an unknown outcome re-reads the
+    /// writer instead, because the value may never have committed.
+    pub(crate) fn publish_user_policy_group(
+        &mut self,
+        user_id: i64,
+        assignment: Option<i64>,
+        mutation: &'static str,
+    ) {
+        self.effects.push(SharedEffect::UserPolicyGroup {
+            user_id,
+            assignment,
+            mutation,
+        });
     }
 
-    /// Publishes a new team's policy group assignment to the local snapshot.
-    /// If the creation did not commit, the entry belongs to no team and is
-    /// harmless; the periodic reconcile drops it.
+    /// Publishes a team's policy group assignment to the local snapshot. A
+    /// confirmed commit publishes `group_id` as written; an unknown outcome
+    /// re-reads the writer, so a later assignment is never overwritten by a
+    /// value that may not have committed.
     pub(crate) fn set_team_policy_group(&mut self, team_id: i64, group_id: i64) {
         self.effects
             .push(SharedEffect::TeamPolicyGroup { team_id, group_id });
@@ -357,12 +371,12 @@ impl CommitEffects {
     }
 }
 
-async fn apply_shared_effects<S>(state: &S, effects: Vec<SharedEffect>)
+async fn apply_shared_effects<S>(state: &S, effects: Vec<SharedEffect>, committed: bool)
 where
     S: SharedRuntimeState + Sync,
 {
     for effect in effects {
-        apply_shared_effect(state, effect).await;
+        apply_shared_effect(state, effect, committed).await;
     }
 }
 
@@ -371,12 +385,17 @@ impl TransactionEffects for CommitEffects {
         if outcome.may_have_committed() && !self.effects.is_empty() {
             // Boxed: the effect future is large and would otherwise be inlined
             // into the future of every transaction that uses this collector.
-            Box::pin(apply_shared_effects(&self.handles, self.effects)).await;
+            Box::pin(apply_shared_effects(
+                &self.handles,
+                self.effects,
+                outcome.is_committed(),
+            ))
+            .await;
         }
     }
 }
 
-async fn apply_shared_effect<S>(state: &S, effect: SharedEffect)
+async fn apply_shared_effect<S>(state: &S, effect: SharedEffect, committed: bool)
 where
     S: SharedRuntimeState + Sync,
 {
@@ -439,7 +458,8 @@ where
         }
         SharedEffect::ShareTokens(tokens) => {
             for token in &tokens {
-                crate::services::share::invalidate_share_token_record_cache(state, token).await;
+                crate::services::share::cache::invalidate_share_token_record_cache(state, token)
+                    .await;
             }
         }
         SharedEffect::AllShareTokens => {
@@ -451,16 +471,27 @@ where
         SharedEffect::AllFolderPathChains => {
             crate::services::files::folder::invalidate_all_folder_path_chains(state).await;
         }
-        SharedEffect::UserPolicyGroup { user_id, mutation } => {
-            if let Err(error) =
+        SharedEffect::UserPolicyGroup {
+            user_id,
+            assignment,
+            mutation,
+        } => {
+            if committed {
+                match assignment {
+                    Some(group_id) => state
+                        .policy_snapshot()
+                        .set_user_policy_group(user_id, group_id),
+                    None => state.policy_snapshot().remove_user_policy_group(user_id),
+                }
+            } else if let Err(error) =
                 crate::services::ops::config::runtime::refresh_user_policy_group(state, user_id)
                     .await
             {
-                tracing::warn!(
+                tracing::error!(
                     user_id,
                     mutation,
-                    "failed to refresh the local user policy group snapshot; \
-                     the periodic reconcile repairs it: {error}"
+                    "commit outcome unknown and the user policy group could not be re-read; \
+                     the local snapshot keeps its previous assignment until the next reload: {error}"
                 );
             }
             crate::services::ops::config::runtime::publish_user_policy_group_reload_after_commit(
@@ -469,9 +500,29 @@ where
             .await;
         }
         SharedEffect::TeamPolicyGroup { team_id, group_id } => {
-            state
-                .policy_snapshot()
-                .set_team_policy_group(team_id, group_id);
+            if committed {
+                state
+                    .policy_snapshot()
+                    .set_team_policy_group(team_id, group_id);
+            } else {
+                match crate::db::repository::team_repo::find_by_id(state.writer_db(), team_id).await
+                {
+                    Ok(team) => {
+                        if let Some(group_id) = team.policy_group_id {
+                            state
+                                .policy_snapshot()
+                                .set_team_policy_group(team_id, group_id);
+                        }
+                    }
+                    // The creation did not commit: there is no team to route.
+                    Err(AsterError::RecordNotFound(_)) => {}
+                    Err(error) => tracing::error!(
+                        team_id,
+                        "commit outcome unknown and the team policy group could not be re-read; \
+                         the local snapshot keeps its previous assignment until the next reload: {error}"
+                    ),
+                }
+            }
         }
         SharedEffect::StorageTopology(reload) => apply_storage_topology_reload(state, reload).await,
     }
@@ -496,12 +547,15 @@ where
             .reload_storage_policy_credentials(state.writer_db(), state.config())
             .await
     {
-        tracing::warn!(
+        // Nothing reloads credentials periodically: the drivers of this
+        // instance keep the previous credentials until the next credential
+        // change or a restart.
+        tracing::error!(
             mutation,
             entity_kind,
             entity_id,
-            "failed to reload storage policy credentials after commit; \
-             the periodic reconcile repairs it: {error}"
+            "committed a storage credential change but failed to reload credentials locally; \
+             this instance keeps the previous credentials until the next reload or restart: {error}"
         );
     }
     if let Some(policy_id) = invalidate_driver {
@@ -517,8 +571,8 @@ where
             mutation,
             entity_kind,
             entity_id,
-            "failed to reload the policy snapshot after commit; \
-             the periodic reconcile repairs it: {error}"
+            "failed to reload the policy snapshot after commit; it stays stale until the \
+             next snapshot reload (periodic only when config sync is enabled): {error}"
         );
     }
     if invalidate_public_media_caches {
@@ -619,11 +673,19 @@ impl StorageCommitEffects {
             .shared
             .handles
             .with_storage_change_bus(self.storage_change_bus);
-        apply_shared_effects(state, self.shared.effects).await;
+        apply_shared_effects(state, self.shared.effects, outcome.is_committed()).await;
+        let committed = outcome.is_committed();
         for event in self.storage_changes {
+            // A byte delta is only true if the commit happened; when unsure,
+            // clients re-read their usage instead of applying it.
+            let event = if !committed && event.affects_quota {
+                event.with_quota_refresh()
+            } else {
+                event
+            };
             storage_change::publish(state, event);
         }
-        if !outcome.is_committed() {
+        if !committed {
             if has_physical_cleanup {
                 tracing::warn!(
                     blob_count = self.blob_cleanups.len(),
