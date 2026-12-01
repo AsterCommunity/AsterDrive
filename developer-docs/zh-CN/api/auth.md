@@ -435,6 +435,9 @@ MFA 自助管理接口都需要已登录。当前持久化因子只支持 TOTP�
 - `GET /auth/contact-verification/confirm?token=...`：这是浏览器入口，不返回 JSON，而是消费 token 后 `302` 重定向到前端页面。注册激活和邮箱变更都复用这条确认路径
 - `POST /auth/email/change`：请求体是 `{ "new_email": "new@example.com" }`，会为当前登录用户写入待确认邮箱并发送确认邮件
 - `POST /auth/email/change/resend`：对当前登录用户尚未完成的邮箱变更请求重发确认邮件
+
+一个邮箱地址同一时间只属于一个账号：注册、管理员创建、邀请接受写入 `users.email`，邮箱变更请求写入 `users.pending_email`，两者都在同一个事务里在 `user_email_claims` 表占用该地址，由它的唯一索引裁决并发写入。注册与另一账号的邮箱变更同时争夺同一地址时只有一个成功，另一个返回通用的 `400 auth.identifier_exists`。新的变更请求会释放上一个待确认地址；确认时会重新校验当前账号仍持有该地址的待确认占用，失败同样返回 `auth.identifier_exists`，且不消费 token、不修改邮箱。
+
 - `POST /auth/password/reset/request`：请求体是 `{ "email": "alice@example.com" }`，如果地址有效会发密码重置邮件；对外仍返回“请求已接受”的统一成功响应
 - `POST /auth/password/reset/confirm`：请求体如下：
 

@@ -333,7 +333,9 @@ async fn create_external_auth_user_and_identity(
     ))
 }
 
-async fn create_external_auth_user_and_identity_in_connection<C: sea_orm::ConnectionTrait>(
+async fn create_external_auth_user_and_identity_in_connection<
+    C: sea_orm::ConnectionTrait + sea_orm::TransactionTrait,
+>(
     db: &C,
     state: &impl SharedRuntimeState,
     provider: &external_auth_provider::Model,
@@ -401,7 +403,9 @@ async fn create_external_auth_user_and_identity_in_connection<C: sea_orm::Connec
     ))
 }
 
-pub(super) async fn resolve_external_auth_user_with_verified_email<C: sea_orm::ConnectionTrait>(
+pub(super) async fn resolve_external_auth_user_with_verified_email<
+    C: sea_orm::ConnectionTrait + sea_orm::TransactionTrait,
+>(
     db: &C,
     state: &impl SharedRuntimeState,
     provider: &external_auth_provider::Model,

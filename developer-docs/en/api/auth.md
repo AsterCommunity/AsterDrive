@@ -323,6 +323,10 @@ User self-management:
 
 The `oidc` driver uses discovery, PKCE, nonce, and ID Token validation. The `generic_oauth2` driver uses manually configured endpoints, PKCE, token exchange, and UserInfo claim mapping. Dedicated `github`, `qq`, `google`, and `microsoft` providers use backend-fixed endpoints and claim semantics; callers should not send manual OAuth endpoint fields for those provider kinds. Microsoft tenant selection lives under `options.microsoft.tenant`. See [External Authentication Module](../design/external-auth.md).
 
+## Email address ownership
+
+An email address belongs to one account at a time. Registration, admin creation and invitation acceptance write `users.email`; an email change request writes `users.pending_email`. Both claim the address in `user_email_claims` inside the same transaction, and its unique index decides concurrent writers. When a registration and another account's email change race for one address, exactly one succeeds and the other gets the generic `400 auth.identifier_exists`. A new change request releases the previous pending address. Confirmation re-checks that the account still holds the pending claim on the address; if not, it also returns `auth.identifier_exists`, without consuming the token or changing the email.
+
 ## Profile, preferences, avatars, and events
 
 - `PATCH /auth/preferences` updates structured user preferences

@@ -189,6 +189,17 @@ async fn email_confirmation_rechecks_blocklist_without_reapplying_allowlist() {
         let mut active: user::ActiveModel = user.clone().into();
         active.pending_email = Set(Some(target.to_string()));
         active.update(state.writer_db()).await.unwrap();
+        // A pending change holds the claim on its address (#791).
+        assert!(
+            aster_drive::db::repository::user_email_claim_repo::insert_if_unclaimed(
+                state.writer_db(),
+                user.id,
+                target,
+                aster_drive_model::types::user::UserEmailClaimKind::PendingEmail,
+            )
+            .await
+            .unwrap()
+        );
         let record = contact_verification_token::ActiveModel {
             user_id: Set(user.id),
             channel: Set(VerificationChannel::Email),
