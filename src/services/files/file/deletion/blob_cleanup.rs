@@ -1,13 +1,13 @@
 use crate::db::repository::file_repo;
 use crate::errors::AsterError;
-use crate::runtime::{PrimaryAppState, SharedRuntimeState};
+use crate::runtime::SharedRuntimeState;
 use crate::services::media::processing;
 use aster_drive_model::entities::{file_blob, storage_policy};
 use aster_drive_storage::StorageDriver;
 use std::sync::Arc;
 
 pub(crate) async fn ensure_blob_cleanup_if_unreferenced(
-    state: &PrimaryAppState,
+    state: &impl SharedRuntimeState,
     blob_id: i64,
 ) -> bool {
     let current_blob = match file_repo::find_blob_by_id(state.writer_db(), blob_id).await {
@@ -53,7 +53,7 @@ pub(crate) async fn ensure_blob_cleanup_if_unreferenced(
 }
 
 pub(crate) async fn cleanup_unreferenced_blob(
-    state: &PrimaryAppState,
+    state: &impl SharedRuntimeState,
     blob: &file_blob::Model,
 ) -> bool {
     cleanup_unreferenced_blob_with_driver(state, blob, &mut |policy| {
@@ -63,7 +63,7 @@ pub(crate) async fn cleanup_unreferenced_blob(
 }
 
 pub(crate) async fn cleanup_unreferenced_blob_with_driver<F>(
-    state: &PrimaryAppState,
+    state: &impl SharedRuntimeState,
     blob: &file_blob::Model,
     driver_for_policy: &mut F,
 ) -> bool
@@ -141,7 +141,7 @@ enum CompletedBlobCleanup {
 }
 
 async fn cleanup_claimed_blob<F>(
-    state: &PrimaryAppState,
+    state: &impl SharedRuntimeState,
     current_blob: &file_blob::Model,
     driver_for_policy: &mut F,
 ) -> bool
@@ -166,7 +166,7 @@ where
 }
 
 async fn cleanup_claimed_blob_impl<F>(
-    state: &PrimaryAppState,
+    state: &impl SharedRuntimeState,
     current_blob: &file_blob::Model,
     driver_for_policy: &mut F,
 ) -> Option<CompletedBlobCleanup>
@@ -315,7 +315,7 @@ where
 }
 
 async fn other_blob_owns_same_object<F>(
-    state: &PrimaryAppState,
+    state: &impl SharedRuntimeState,
     blob: &file_blob::Model,
     driver: &dyn StorageDriver,
     driver_for_policy: &mut F,

@@ -27,7 +27,7 @@ pub async fn delete_thumbnail(state: &PrimaryAppState, blob: &file_blob::Model) 
 }
 
 pub(crate) async fn delete_thumbnail_with_driver(
-    state: &PrimaryAppState,
+    state: &impl SharedRuntimeState,
     blob: &file_blob::Model,
     driver: Arc<dyn StorageDriver>,
 ) -> Result<()> {

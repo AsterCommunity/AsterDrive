@@ -10,6 +10,7 @@ use crate::db::repository::policy_placement_repo;
 use crate::db::repository::{policy_group_repo, policy_repo, team_repo, user_repo};
 use crate::errors::{AsterError, MapAsterErr, Result};
 use crate::runtime::SharedRuntimeState;
+use crate::services::commit_effects::{CommitEffects, StorageTopologyReload};
 use aster_drive_model::entities::{
     storage_policy_group, storage_policy_group_rule, storage_policy_group_rule_target,
 };
@@ -180,41 +181,45 @@ pub async fn create_group(
         .as_str()
         .to_string();
 
-    let txn = transaction::begin(state.writer_db()).await?;
-    let now = Utc::now();
-    let group = policy_group_repo::create_group(
-        &txn,
-        storage_policy_group::ActiveModel {
-            name: Set(name),
-            description: Set(description.unwrap_or_default()),
-            is_enabled: Set(is_enabled),
-            is_default: Set(false),
-            admission_config: Set(admission_config),
-            upload_execution_preference: Set(execution_preference),
-            routing_revision: Set(1),
-            created_at: Set(now),
-            updated_at: Set(now),
-            ..Default::default()
+    let group = transaction::with_effects(
+        state.writer_db(),
+        CommitEffects::new(state),
+        async |txn, effects| {
+            let result: Result<storage_policy_group::Model> = async {
+                let now = Utc::now();
+                let group = policy_group_repo::create_group(
+                    txn,
+                    storage_policy_group::ActiveModel {
+                        name: Set(name),
+                        description: Set(description.unwrap_or_default()),
+                        is_enabled: Set(is_enabled),
+                        is_default: Set(false),
+                        admission_config: Set(admission_config),
+                        upload_execution_preference: Set(execution_preference),
+                        routing_revision: Set(1),
+                        created_at: Set(now),
+                        updated_at: Set(now),
+                        ..Default::default()
+                    },
+                )
+                .await?;
+                replace_placement_rules(txn, group.id, &rules).await?;
+                if is_default {
+                    lock_default_group_assignment(txn).await?;
+                    policy_group_repo::set_only_default_group(txn, group.id).await?;
+                }
+                Ok(group)
+            }
+            .await;
+            let group = result?;
+            effects.reload_storage_topology(
+                StorageTopologyReload::notify("create", "storage_policy_group", group.id)
+                    .reload_policy_snapshot(),
+            );
+            Ok::<_, AsterError>(group)
         },
     )
     .await?;
-    replace_placement_rules(&txn, group.id, &rules).await?;
-    if is_default {
-        lock_default_group_assignment(&txn).await?;
-        policy_group_repo::set_only_default_group(&txn, group.id).await?;
-    }
-    transaction::commit(txn).await?;
-    state
-        .driver_registry()
-        .reload_policy_snapshot(state.policy_snapshot(), state.writer_db())
-        .await?;
-    crate::services::ops::config::runtime::publish_storage_topology_reload_after_commit(
-        state,
-        "create",
-        "storage_policy_group",
-        group.id,
-    )
-    .await;
     let group = policy_group_repo::find_group_by_id(state.writer_db(), group.id).await?;
     Ok(build_group_info(state, &group))
 }
@@ -240,105 +245,107 @@ pub async fn update_group(
         execution_preference,
         rules,
     } = input;
-    let txn = transaction::begin(state.writer_db()).await?;
-    let existing = policy_group_repo::find_group_by_id(&txn, id).await?;
-    let next_is_enabled = is_enabled.unwrap_or(existing.is_enabled);
-    let next_is_default = is_default.unwrap_or(existing.is_default);
+    let group = transaction::with_effects(
+        state.writer_db(),
+        CommitEffects::new(state),
+        async |txn, effects| {
+            let result: Result<storage_policy_group::Model> = async {
+            let existing = policy_group_repo::find_group_by_id(txn, id).await?;
+            let next_is_enabled = is_enabled.unwrap_or(existing.is_enabled);
+            let next_is_default = is_default.unwrap_or(existing.is_default);
 
-    if let Some(false) = is_enabled {
-        if next_is_default {
-            return Err(AsterError::validation_error(
-                "cannot disable the default storage policy group; set another group as default first",
-            ));
-        }
+            if let Some(false) = is_enabled {
+                if next_is_default {
+                    return Err(AsterError::validation_error(
+                        "cannot disable the default storage policy group; set another group as default first",
+                    ));
+                }
 
-        if existing.is_enabled {
-            let user_assignment_count =
-                policy_group_repo::count_user_group_assignments(&txn, id).await?;
-            let team_assignment_count = team_repo::count_by_policy_group(&txn, id).await?;
-            if let Some(message) = format_group_assignment_blocker(
-                "disable",
-                user_assignment_count,
-                team_assignment_count,
-            ) {
-                return Err(AsterError::validation_error(message));
+                if existing.is_enabled {
+                    let user_assignment_count =
+                        policy_group_repo::count_user_group_assignments(txn, id).await?;
+                    let team_assignment_count = team_repo::count_by_policy_group(txn, id).await?;
+                    if let Some(message) = format_group_assignment_blocker(
+                        "disable",
+                        user_assignment_count,
+                        team_assignment_count,
+                    ) {
+                        return Err(AsterError::validation_error(message));
+                    }
+                }
             }
-        }
-    }
 
-    if let Some(true) = is_default
-        && !next_is_enabled
-    {
-        return Err(AsterError::validation_error(
-            "default storage policy group must be enabled",
-        ));
-    }
+            if let Some(true) = is_default
+                && !next_is_enabled
+            {
+                return Err(AsterError::validation_error(
+                    "default storage policy group must be enabled",
+                ));
+            }
 
-    if let Some(false) = is_default
-        && existing.is_default
-    {
-        let all = policy_group_repo::find_all_groups(&txn).await?;
-        let default_count = all.iter().filter(|group| group.is_default).count();
-        if default_count <= 1 {
-            return Err(AsterError::validation_error(
-                "cannot unset the only default storage policy group",
-            ));
-        }
-    }
+            if let Some(false) = is_default
+                && existing.is_default
+            {
+                let all = policy_group_repo::find_all_groups(txn).await?;
+                let default_count = all.iter().filter(|group| group.is_default).count();
+                if default_count <= 1 {
+                    return Err(AsterError::validation_error(
+                        "cannot unset the only default storage policy group",
+                    ));
+                }
+            }
 
-    if let Some(ref updated_rules) = rules {
-        validate_placement_rules(&txn, updated_rules).await?;
-    }
+            if let Some(ref updated_rules) = rules {
+                validate_placement_rules(txn, updated_rules).await?;
+            }
 
-    let mut active: storage_policy_group::ActiveModel = existing.into();
-    if let Some(value) = name {
-        active.name = Set(value);
-    }
-    if let Some(value) = description {
-        active.description = Set(value);
-    }
-    if let Some(value) = is_enabled {
-        active.is_enabled = Set(value);
-    }
-    if let Some(value) = is_default {
-        active.is_default = Set(value);
-    }
-    if let Some(value) = admission {
-        active.admission_config = Set(serialize_admission(value)?);
-    }
-    if let Some(value) = execution_preference {
-        active.upload_execution_preference = Set(value.as_str().to_string());
-    }
-    active.updated_at = Set(Utc::now());
-    // Every profile mutation invalidates compiled placement snapshot entries.
-    active.routing_revision = Set(active
-        .routing_revision
-        .take()
-        .unwrap_or(1)
-        .saturating_add(1));
-    let group = policy_group_repo::update_group(&txn, active).await?;
+            let mut active: storage_policy_group::ActiveModel = existing.into();
+            if let Some(value) = name {
+                active.name = Set(value);
+            }
+            if let Some(value) = description {
+                active.description = Set(value);
+            }
+            if let Some(value) = is_enabled {
+                active.is_enabled = Set(value);
+            }
+            if let Some(value) = is_default {
+                active.is_default = Set(value);
+            }
+            if let Some(value) = admission {
+                active.admission_config = Set(serialize_admission(value)?);
+            }
+            if let Some(value) = execution_preference {
+                active.upload_execution_preference = Set(value.as_str().to_string());
+            }
+            active.updated_at = Set(Utc::now());
+            // Every profile mutation invalidates compiled placement snapshot entries.
+            active.routing_revision = Set(active
+                .routing_revision
+                .take()
+                .unwrap_or(1)
+                .saturating_add(1));
+            let group = policy_group_repo::update_group(txn, active).await?;
 
-    if let Some(updated_rules) = rules {
-        replace_placement_rules(&txn, group.id, &updated_rules).await?;
-    }
+            if let Some(updated_rules) = rules {
+                replace_placement_rules(txn, group.id, &updated_rules).await?;
+            }
 
-    if is_default == Some(true) {
-        lock_default_group_assignment(&txn).await?;
-        policy_group_repo::set_only_default_group(&txn, group.id).await?;
-    }
-
-    transaction::commit(txn).await?;
-    state
-        .driver_registry()
-        .reload_policy_snapshot(state.policy_snapshot(), state.writer_db())
-        .await?;
-    crate::services::ops::config::runtime::publish_storage_topology_reload_after_commit(
-        state,
-        "update",
-        "storage_policy_group",
-        group.id,
+            if is_default == Some(true) {
+                lock_default_group_assignment(txn).await?;
+                policy_group_repo::set_only_default_group(txn, group.id).await?;
+            }
+                Ok(group)
+            }
+            .await;
+            let group = result?;
+            effects.reload_storage_topology(
+                StorageTopologyReload::notify("update", "storage_policy_group", group.id).reload_policy_snapshot(),
+            );
+            Ok::<_, AsterError>(group)
+        },
     )
-    .await;
+    .await?;
     let group = policy_group_repo::find_group_by_id(state.writer_db(), group.id).await?;
     Ok(build_group_info(state, &group))
 }
@@ -349,37 +356,44 @@ pub async fn update_group(
 /// or teams are still assigned to the group. Reloads the compiled policy
 /// snapshot and publishes a storage topology reload after the commit.
 pub async fn delete_group(state: &impl SharedRuntimeState, id: i64) -> Result<()> {
-    let txn = transaction::begin(state.writer_db()).await?;
-    lock_default_group_assignment(&txn).await?;
-    let group = policy_group_repo::find_group_by_id(&txn, id).await?;
-    tracing::debug!(
-        policy_group_id = id,
-        policy_group_name = %group.name,
-        is_default = group.is_default,
-        "deleting storage policy group"
-    );
+    let group = transaction::with_effects(
+        state.writer_db(),
+        CommitEffects::new(state),
+        async |txn, effects| {
+            let result: Result<storage_policy_group::Model> = async {
+                lock_default_group_assignment(txn).await?;
+                let group = policy_group_repo::find_group_by_id(txn, id).await?;
+                tracing::debug!(
+                    policy_group_id = id,
+                    policy_group_name = %group.name,
+                    is_default = group.is_default,
+                    "deleting storage policy group"
+                );
 
-    let user_assignment_count = policy_group_repo::count_user_group_assignments(&txn, id).await?;
-    let team_assignment_count = team_repo::count_by_policy_group(&txn, id).await?;
-    if let Some(message) =
-        format_group_assignment_blocker("delete", user_assignment_count, team_assignment_count)
-    {
-        return Err(AsterError::validation_error(message));
-    }
+                let user_assignment_count =
+                    policy_group_repo::count_user_group_assignments(txn, id).await?;
+                let team_assignment_count = team_repo::count_by_policy_group(txn, id).await?;
+                if let Some(message) = format_group_assignment_blocker(
+                    "delete",
+                    user_assignment_count,
+                    team_assignment_count,
+                ) {
+                    return Err(AsterError::validation_error(message));
+                }
 
-    policy_group_repo::delete_group(&txn, id).await?;
-    transaction::commit(txn).await?;
-    state
-        .driver_registry()
-        .reload_policy_snapshot(state.policy_snapshot(), state.writer_db())
-        .await?;
-    crate::services::ops::config::runtime::publish_storage_topology_reload_after_commit(
-        state,
-        "delete",
-        "storage_policy_group",
-        id,
+                policy_group_repo::delete_group(txn, id).await?;
+                Ok(group)
+            }
+            .await;
+            let group = result?;
+            effects.reload_storage_topology(
+                StorageTopologyReload::notify("delete", "storage_policy_group", id)
+                    .reload_policy_snapshot(),
+            );
+            Ok::<_, AsterError>(group)
+        },
     )
-    .await;
+    .await?;
     tracing::info!(
         policy_group_id = id,
         policy_group_name = %group.name,
@@ -423,17 +437,45 @@ pub async fn migrate_group_assignments(
     }
 
     let now = Utc::now();
-    let txn = transaction::begin(state.writer_db()).await?;
-    let affected_users =
-        user_repo::migrate_policy_group_assignments(&txn, source_group_id, target_group_id, now)
-            .await
-            .map_aster_err(AsterError::database_operation)?;
-    let affected_teams =
-        team_repo::migrate_policy_group_assignments(&txn, source_group_id, target_group_id, now)
-            .await
-            .map_aster_err(AsterError::database_operation)?;
-
-    transaction::commit(txn).await?;
+    let (affected_users, affected_teams) = transaction::with_effects(
+        state.writer_db(),
+        CommitEffects::new(state),
+        async |txn, effects| {
+            let result: Result<(u64, u64)> = async {
+                let affected_users = user_repo::migrate_policy_group_assignments(
+                    txn,
+                    source_group_id,
+                    target_group_id,
+                    now,
+                )
+                .await
+                .map_aster_err(AsterError::database_operation)?;
+                let affected_teams = team_repo::migrate_policy_group_assignments(
+                    txn,
+                    source_group_id,
+                    target_group_id,
+                    now,
+                )
+                .await
+                .map_aster_err(AsterError::database_operation)?;
+                Ok((affected_users, affected_teams))
+            }
+            .await;
+            let (affected_users, affected_teams) = result?;
+            if affected_users > 0 || affected_teams > 0 {
+                effects.reload_storage_topology(
+                    StorageTopologyReload::notify(
+                        "migrate_assignments",
+                        "storage_policy_group",
+                        source_group_id,
+                    )
+                    .reload_policy_snapshot(),
+                );
+            }
+            Ok::<_, AsterError>((affected_users, affected_teams))
+        },
+    )
+    .await?;
     let migrated_assignments = affected_users.checked_add(affected_teams).ok_or_else(|| {
         AsterError::internal_error("policy group migration assignment count overflow")
     })?;
@@ -446,18 +488,6 @@ pub async fn migrate_group_assignments(
             migrated_assignments: 0,
         });
     }
-    state
-        .driver_registry()
-        .reload_policy_snapshot(state.policy_snapshot(), state.writer_db())
-        .await?;
-    crate::services::ops::config::runtime::publish_storage_topology_reload_after_commit(
-        state,
-        "migrate_assignments",
-        "storage_policy_group",
-        source_group_id,
-    )
-    .await;
-
     Ok(PolicyGroupAssignmentMigrationResult {
         source_group_id,
         target_group_id,

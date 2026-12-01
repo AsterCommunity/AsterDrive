@@ -6,11 +6,13 @@ use sea_orm::ConnectionTrait;
 
 use crate::db::repository::{
     file_repo, folder_repo, property_repo, share_repo, team_repo, upload_session_repo,
+    webdav_account_repo,
 };
 use crate::errors::{AsterError, Result};
 use crate::runtime::{PrimaryAppState, SharedRuntimeState};
+use crate::services::commit_effects::CommitEffects;
 use crate::services::ops::audit;
-use crate::services::workspace::storage::WorkspaceStorageScope;
+use crate::services::workspace::storage::{WorkspaceResourceScope, WorkspaceStorageScope};
 use aster_drive_model::entities::{team, upload_session};
 use aster_drive_model::types::{EntityType, LockWorkspaceType, UploadSessionStatus};
 
@@ -264,30 +266,32 @@ async fn force_delete_archived_team(state: &PrimaryAppState, team: team::Model) 
     }
 
     purge_archived_team_files(state, &team).await?;
-    crate::webdav::auth::invalidate_webdav_auth_for_team(state, team_id).await?;
-
-    let txn = transaction::begin(state.writer_db()).await?;
-    clear_team_locks(&txn, team_id).await?;
-    team_repo::lock_archived_by_id(&txn, team_id).await?;
-    upload_session_repo::delete_all_by_team(&txn, team_id).await?;
-    crate::db::repository::webdav_account_repo::delete_all_by_team(&txn, team_id).await?;
-    let deleted_shares = share_repo::delete_all_by_team(&txn, team_id).await?;
-
-    delete_archived_team_folders(&txn, team_id).await?;
-    team_repo::delete(&txn, team_id).await?;
-    transaction::commit(txn).await?;
-    if deleted_shares > 0 {
-        crate::services::share::invalidate_active_share_target_cache_for_scope(
-            state,
-            crate::services::workspace::storage::WorkspaceStorageScope::Team {
-                team_id,
-                actor_user_id: team.created_by,
-            },
-        )
-        .await;
-        crate::services::share::invalidate_all_share_token_record_cache(state).await;
-    }
-    crate::services::files::folder::invalidate_all_folder_path_chains(state).await;
+    let deleted_shares = transaction::with_effects(
+        state.writer_db(),
+        CommitEffects::new(state),
+        async |txn, effects| {
+            clear_team_locks(txn, team_id).await?;
+            team_repo::lock_archived_by_id(txn, team_id).await?;
+            upload_session_repo::delete_all_by_team(txn, team_id).await?;
+            let webdav_usernames = webdav_account_repo::find_by_team(txn, team_id)
+                .await?
+                .into_iter()
+                .map(|account| account.username)
+                .collect();
+            webdav_account_repo::delete_all_by_team(txn, team_id).await?;
+            effects.invalidate_webdav_auth_for_usernames(webdav_usernames);
+            let deleted_shares = share_repo::delete_all_by_team(txn, team_id).await?;
+            if deleted_shares > 0 {
+                effects.invalidate_share_targets(WorkspaceResourceScope::Team { team_id });
+                effects.invalidate_all_share_tokens();
+            }
+            delete_archived_team_folders(txn, team_id).await?;
+            team_repo::delete(txn, team_id).await?;
+            effects.invalidate_all_folder_path_chains();
+            Ok::<_, AsterError>(deleted_shares)
+        },
+    )
+    .await?;
     tracing::info!(
         team_id,
         team_name = ?team_name,

@@ -11,6 +11,7 @@ use crate::errors::{AsterError, Result};
 use crate::runtime::{PrimaryAppState, SharedRuntimeState};
 use crate::services::files::folder::hierarchy::load_active_chain_on;
 use crate::services::{
+    commit_effects::StorageCommitEffects,
     events::storage_change,
     workspace::storage::{self, WorkspaceStorageScope},
 };
@@ -288,100 +289,102 @@ pub(crate) async fn batch_move_in_scope(
             .flat_map(|folder| [folder.parent_id, target_folder_id])
             .collect();
 
-        let txn = transaction::begin(state.writer_db()).await?;
-        let access = crate::services::workspace::scope::authorize_workspace_on(
-            &txn,
-            scope,
-            crate::services::workspace::scope::WorkspaceOperation::Move,
-            &crate::services::workspace::scope::WorkspaceAccessConstraints::default(),
-        )
-        .await?;
-        if let Some(target_folder_id) = target_folder_id {
-            let target = folder_repo::lock_by_id(&txn, target_folder_id).await?;
-            access.folder(&target).await?;
-            storage::ensure_active_folder_scope(&target, scope)?;
-        }
-        let mut locked_file_ids = file_ids_to_move.clone();
-        locked_file_ids.sort_unstable();
-        let mut before_files = Vec::with_capacity(locked_file_ids.len());
-        for file_id in locked_file_ids {
-            let snapshot = &file_map[&file_id];
-            let current = crate::services::files::lock::enforce_file_mutation_on(
-                &txn,
-                snapshot,
-                &crate::services::files::lock::SubmittedLockCredentials::none(),
-            )
-            .await?;
-            storage::ensure_active_file_scope(&current, scope)?;
-            before_files.push(current);
-        }
-        let before_folders =
-            revalidate_batch_folder_move(&txn, scope, &folder_ids_to_move, target_folder_id)
-                .await?;
-        // 成员移出集合必须以事务内锁定后的当前 parent 为准。请求前的 file_map
-        // 可能已被并发 MOVE 改变，不能让旧 parent 的校验覆盖另一个当前集合。
-        let parents: BTreeSet<_> = before_files
-            .iter()
-            .map(|file| file.folder_id)
-            .chain(before_folders.iter().map(|folder| folder.parent_id))
-            .chain(std::iter::once(target_folder_id))
-            .collect();
-        for parent in parents {
-            access
-                .collection(
-                    parent,
-                    &crate::services::files::lock::SubmittedLockCredentials::none(),
+        transaction::with_effects(
+            state.writer_db(),
+            StorageCommitEffects::new(state),
+            async |txn, effects| {
+                let access = crate::services::workspace::scope::authorize_workspace_on(
+                    txn,
+                    scope,
+                    crate::services::workspace::scope::WorkspaceOperation::Move,
+                    &crate::services::workspace::scope::WorkspaceAccessConstraints::default(),
                 )
                 .await?;
-        }
-        let activity = crate::services::workspace::activity::ActivityContext::actor(
-            &txn,
-            scope.actor_user_id(),
-            crate::services::workspace::activity::ActivitySource::Rest,
+                if let Some(target_folder_id) = target_folder_id {
+                    let target = folder_repo::lock_by_id(txn, target_folder_id).await?;
+                    access.folder(&target).await?;
+                    storage::ensure_active_folder_scope(&target, scope)?;
+                }
+                let mut locked_file_ids = file_ids_to_move.clone();
+                locked_file_ids.sort_unstable();
+                let mut before_files = Vec::with_capacity(locked_file_ids.len());
+                for file_id in locked_file_ids {
+                    let snapshot = &file_map[&file_id];
+                    let current = crate::services::files::lock::enforce_file_mutation_on(
+                        txn,
+                        snapshot,
+                        &crate::services::files::lock::SubmittedLockCredentials::none(),
+                    )
+                    .await?;
+                    storage::ensure_active_file_scope(&current, scope)?;
+                    before_files.push(current);
+                }
+                let before_folders =
+                    revalidate_batch_folder_move(txn, scope, &folder_ids_to_move, target_folder_id)
+                        .await?;
+                // 成员移出集合必须以事务内锁定后的当前 parent 为准。请求前的 file_map
+                // 可能已被并发 MOVE 改变，不能让旧 parent 的校验覆盖另一个当前集合。
+                let parents: BTreeSet<_> = before_files
+                    .iter()
+                    .map(|file| file.folder_id)
+                    .chain(before_folders.iter().map(|folder| folder.parent_id))
+                    .chain(std::iter::once(target_folder_id))
+                    .collect();
+                for parent in parents {
+                    access
+                        .collection(
+                            parent,
+                            &crate::services::files::lock::SubmittedLockCredentials::none(),
+                        )
+                        .await?;
+                }
+                let activity = crate::services::workspace::activity::ActivityContext::actor(
+                    txn,
+                    scope.actor_user_id(),
+                    crate::services::workspace::activity::ActivitySource::Rest,
+                )
+                .await?;
+                let mut batch = crate::services::workspace::activity::ActivityBatch::new(&activity);
+                for before in &before_files {
+                    if before.folder_id != target_folder_id {
+                        batch.file_moved(before, target_folder_id)?;
+                    }
+                }
+                for before in &before_folders {
+                    if before.parent_id != target_folder_id {
+                        batch.folder_moved(before, target_folder_id)?;
+                    }
+                }
+                // Capture source paths before moving selected folders. Every activity remains atomic
+                // with both the bulk metadata write and the attribution update.
+                batch.persist(txn).await?;
+                file_repo::move_many_to_folder(txn, &file_ids_to_move, target_folder_id, now)
+                    .await?;
+                folder_repo::move_many_to_parent(txn, &folder_ids_to_move, target_folder_id, now)
+                    .await?;
+
+                if !file_ids_to_move.is_empty() {
+                    effects.publish_storage_change(storage_change::StorageChangeEvent::new(
+                        storage_change::StorageChangeKind::FileUpdated,
+                        scope,
+                        file_ids_to_move,
+                        vec![],
+                        file_parent_ids,
+                    ));
+                }
+                if !folder_ids_to_move.is_empty() {
+                    effects.publish_storage_change(storage_change::StorageChangeEvent::new(
+                        storage_change::StorageChangeKind::FolderUpdated,
+                        scope,
+                        vec![],
+                        folder_ids_to_move,
+                        folder_parent_ids,
+                    ));
+                }
+                Ok::<_, AsterError>(())
+            },
         )
         .await?;
-        let mut batch = crate::services::workspace::activity::ActivityBatch::new(&activity);
-        for before in &before_files {
-            if before.folder_id != target_folder_id {
-                batch.file_moved(before, target_folder_id)?;
-            }
-        }
-        for before in &before_folders {
-            if before.parent_id != target_folder_id {
-                batch.folder_moved(before, target_folder_id)?;
-            }
-        }
-        // Capture source paths before moving selected folders. Every activity remains atomic
-        // with both the bulk metadata write and the attribution update.
-        batch.persist(&txn).await?;
-        file_repo::move_many_to_folder(&txn, &file_ids_to_move, target_folder_id, now).await?;
-        folder_repo::move_many_to_parent(&txn, &folder_ids_to_move, target_folder_id, now).await?;
-        transaction::commit(txn).await?;
-
-        if !file_ids_to_move.is_empty() {
-            storage_change::publish(
-                state,
-                storage_change::StorageChangeEvent::new(
-                    storage_change::StorageChangeKind::FileUpdated,
-                    scope,
-                    file_ids_to_move,
-                    vec![],
-                    file_parent_ids,
-                ),
-            );
-        }
-        if !folder_ids_to_move.is_empty() {
-            storage_change::publish(
-                state,
-                storage_change::StorageChangeEvent::new(
-                    storage_change::StorageChangeKind::FolderUpdated,
-                    scope,
-                    vec![],
-                    folder_ids_to_move,
-                    folder_parent_ids,
-                ),
-            );
-        }
     }
 
     Ok(result)

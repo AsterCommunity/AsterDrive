@@ -2423,3 +2423,65 @@ pub async fn admin_download_init(
     .await
     .unwrap()
 }
+
+/// Installs a trigger that makes every `event` (`UPDATE` or `DELETE`) of `table`
+/// rows matching `condition` (written against the old row as `OLD`) fail, on
+/// every supported backend. Tests use it to inject a database error at one
+/// precise statement.
+pub async fn install_failing_trigger(
+    db: &sea_orm::DatabaseConnection,
+    name: &str,
+    event: &str,
+    table: &str,
+    condition: &str,
+) {
+    use sea_orm::ConnectionTrait;
+
+    let returned = if event == "DELETE" { "OLD" } else { "NEW" };
+    let statements: Vec<String> = match db.get_database_backend() {
+        sea_orm::DbBackend::Sqlite => vec![format!(
+            "CREATE TRIGGER {name} BEFORE {event} ON {table} WHEN {condition} \
+             BEGIN SELECT RAISE(ABORT, 'injected failure'); END"
+        )],
+        sea_orm::DbBackend::Postgres => vec![
+            format!(
+                "CREATE FUNCTION {name}() RETURNS trigger LANGUAGE plpgsql AS $$ \
+                 BEGIN IF {condition} THEN RAISE EXCEPTION 'injected failure'; END IF; \
+                 RETURN {returned}; END $$"
+            ),
+            format!(
+                "CREATE TRIGGER {name} BEFORE {event} ON {table} \
+                 FOR EACH ROW EXECUTE FUNCTION {name}()"
+            ),
+        ],
+        sea_orm::DbBackend::MySql => vec![format!(
+            "CREATE TRIGGER {name} BEFORE {event} ON {table} FOR EACH ROW \
+             BEGIN IF {condition} THEN \
+             SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT = 'injected failure'; END IF; END"
+        )],
+        backend => panic!("unsupported test backend {backend:?}"),
+    };
+    for statement in statements {
+        db.execute_unprepared(&statement)
+            .await
+            .expect("failure trigger should install");
+    }
+}
+
+/// Drops a trigger installed by [`install_failing_trigger`].
+pub async fn drop_failing_trigger(db: &sea_orm::DatabaseConnection, name: &str, table: &str) {
+    use sea_orm::ConnectionTrait;
+
+    let statements = match db.get_database_backend() {
+        sea_orm::DbBackend::Postgres => vec![
+            format!("DROP TRIGGER {name} ON {table}"),
+            format!("DROP FUNCTION {name}()"),
+        ],
+        _ => vec![format!("DROP TRIGGER {name}")],
+    };
+    for statement in statements {
+        db.execute_unprepared(&statement)
+            .await
+            .expect("failure trigger should drop");
+    }
+}

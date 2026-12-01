@@ -98,7 +98,7 @@ async fn cache_share_token_lookup(
         .await;
 }
 
-pub(super) async fn invalidate_share_token_record_cache(
+pub(crate) async fn invalidate_share_token_record_cache(
     state: &impl SharedRuntimeState,
     token: &str,
 ) {

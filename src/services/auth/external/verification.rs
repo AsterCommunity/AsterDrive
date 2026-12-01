@@ -13,6 +13,7 @@ use crate::services::auth::flow::{
     AuthFlowCommand, AuthFlowState, AuthFlowTransitionError, external_recovery_snapshot,
     plan_transition,
 };
+use crate::services::commit_effects::CommitEffects;
 use crate::services::{mail::outbox, mail::sender, mail::template::MailTemplatePayload};
 use aster_drive_model::entities::{external_auth_email_verification_flow, external_auth_provider};
 use aster_forge_external_auth::normalize as external_auth_normalize;
@@ -282,54 +283,40 @@ pub async fn confirm_email_verification(
     }
     let claims = claims_with_verified_local_email(&flow, &email);
     let new_user_password_hash = hash_random_internal_password(state).await?;
-    let txn = transaction::begin(state.writer_db()).await?;
-    let result = async {
-        let provider = external_auth_provider_repo::lock_by_id(&txn, provider.id).await?;
-        if !provider.enabled {
-            return Err(AsterError::auth_forbidden(
-                "external auth provider is disabled",
-            ));
-        }
-        let consumed =
-            external_auth_email_verification_flow_repo::mark_consumed_if_unused(&txn, flow.id)
-                .await?;
-        if !consumed {
-            return Err(AsterError::contact_verification_invalid(
-                "external auth email verification link has already been used",
-            ));
-        }
-        resolve_external_auth_user_with_verified_email(
-            &txn,
-            state,
-            &provider,
-            &claims,
-            &new_user_password_hash,
-            now,
-        )
-        .await
-    }
-    .await;
-
-    let resolved = match result {
-        Ok(resolved) => {
-            transaction::commit(txn).await?;
-            if resolved.auto_provisioned
-                && let Some(policy_group_id) = resolved.user.policy_group_id
-            {
-                state
-                    .policy_snapshot()
-                    .set_user_policy_group(resolved.user.id, policy_group_id);
-                crate::services::ops::config::runtime::publish_user_policy_group_reload_after_commit(
-                    state,
-                    "external_email_verification",
-                    resolved.user.id,
-                )
-                .await;
+    let resolved = transaction::with_effects(
+        state.writer_db(),
+        CommitEffects::new(state),
+        async |txn, effects| {
+            let provider = external_auth_provider_repo::lock_by_id(txn, provider.id).await?;
+            if !provider.enabled {
+                return Err(AsterError::auth_forbidden(
+                    "external auth provider is disabled",
+                ));
             }
-            resolved
-        }
-        Err(error) => return Err(error),
-    };
+            let consumed =
+                external_auth_email_verification_flow_repo::mark_consumed_if_unused(txn, flow.id)
+                    .await?;
+            if !consumed {
+                return Err(AsterError::contact_verification_invalid(
+                    "external auth email verification link has already been used",
+                ));
+            }
+            let resolved = resolve_external_auth_user_with_verified_email(
+                txn,
+                state,
+                &provider,
+                &claims,
+                &new_user_password_hash,
+                now,
+            )
+            .await?;
+            if resolved.auto_provisioned && resolved.user.policy_group_id.is_some() {
+                effects.refresh_user_policy_group(resolved.user.id, "external_email_verification");
+            }
+            Ok::<_, AsterError>(resolved)
+        },
+    )
+    .await?;
     Ok(ExternalAuthEmailVerificationConfirmResult {
         primary_login: ExternalAuthPrimaryLogin {
             user: resolved.user,

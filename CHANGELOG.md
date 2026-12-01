@@ -17,6 +17,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 - **Build script reruns while the frontend is missing** — Without `frontend-panel/dist`, every unchanged `cargo build` reran `build.rs` and refreshed the build time. A missing dist is now watched through a link under `OUT_DIR`, so unchanged builds stay fresh while creating or replacing a real dist is still detected, without scanning `frontend-panel/node_modules` or `target/`. If the host cannot create that link (Windows without the symlink privilege), unchanged builds still rerun `build.rs`, as before. Release builds still reject a missing or fallback frontend. (#780)
 
+- **Post-commit effects on an unknown commit outcome** — When a database commit's acknowledgement is lost, cache invalidations, policy snapshot refreshes, reload broadcasts and storage change events now still run, so a change that did commit no longer leaves stale team access, WebDAV credentials, share links, folder paths or storage placement until the cache expires. Blob, upload-session and avatar objects are still deleted only after a confirmed commit, and nothing runs after a known rollback. Writes adopt Forge's `transaction::with_effects`. (#782)
+
+- **Atomic user force-deletion** — Force-deleting a user commits shares, files, folders, properties, WebDAV accounts, upload sessions, locks and the account in one transaction; a failure at any step leaves the account and its data intact instead of a partially deleted account. Blob, upload temp and avatar objects are removed after the commit; upload temp objects of the deleted sessions are now cleaned instead of orphaned. (#782)
+
 ## [v0.7.3] - 2026-11-28
 
 ### Added

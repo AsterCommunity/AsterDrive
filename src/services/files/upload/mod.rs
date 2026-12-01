@@ -10,6 +10,7 @@ mod ingest;
 pub(crate) mod plan;
 mod session;
 
+pub(crate) use cleanup::cleanup_detached_upload_session;
 pub use cleanup::{
     ForceCleanupByPolicyResult, abandon_for_disaster_policy_purge, cancel_upload,
     cancel_upload_for_team, cleanup_before_forced_policy_delete, cleanup_expired,

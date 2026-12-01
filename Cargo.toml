@@ -396,6 +396,8 @@ rustix = { workspace = true, features = ["fs", "process"] }
 [dev-dependencies]
 jsonwebtoken = { workspace = true, features = ["aws_lc_rs"] }
 aes-gcm = { workspace = true }
+# `transaction::test_support::fail_commit` injects an unknown commit outcome.
+aster_forge_db = { workspace = true, features = ["test-support"] }
 aster_forge_test = { workspace = true, features = ["mysql", "postgres", "process", "redis", "smtp", "logs"] }
 aws-smithy-http-client = { workspace = true, features = ["test-util"] }
 hkdf = { workspace = true }

@@ -67,6 +67,8 @@ pub(crate) use mutation::{
     get_info_with_storage_used_in_scope, lock_tree_for_deletion_on, set_icon_in_scope,
     set_lock_in_scope, update_in_scope,
 };
+#[cfg(test)]
+pub(crate) use mutation::{delete_tree_on, update_in_scope_on};
 pub(crate) use tree::{
     FOLDER_TREE_RESOURCE_LIMIT_MESSAGE, FolderTreeTraversalLimits, REST_FOLDER_TREE_LIMITS,
     collect_folder_forest_in_resource_scope, collect_folder_tree_in_resource_scope,

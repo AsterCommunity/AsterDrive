@@ -8,6 +8,7 @@ use crate::db::repository::{external_auth_identity_repo, user_repo};
 use crate::errors::{AsterError, Result, auth_forbidden_with_code};
 use crate::runtime::SharedRuntimeState;
 use crate::services::auth::local;
+use crate::services::commit_effects::CommitEffects;
 use aster_drive_model::entities::{
     external_auth_email_verification_flow, external_auth_identity, external_auth_provider, user,
 };
@@ -271,46 +272,40 @@ async fn create_external_auth_user_and_identity(
     for attempt in 0..UNIQUE_USERNAME_MAX_ATTEMPTS {
         let username = external_auth_username_candidate(&username_base, attempt);
 
-        let txn = transaction::begin(state.writer_db()).await?;
-        let result = async {
-            if user_repo::find_by_email(&txn, email).await?.is_some() {
-                return Err(AsterError::validation_error(
-                    "account exists; automatic linking disabled",
-                ));
-            }
-            let user = local::shared::create_user_with_role(
-                &txn,
-                state,
-                local::shared::CreateUserWithRoleInput {
-                    username: &username,
-                    email,
-                    password_hash: &password_hash,
-                    role: UserRole::User,
-                    status: UserStatus::Active,
-                    must_change_password: false,
-                    email_verified_at: claims.email_verified.then_some(now),
-                },
-            )
-            .await?;
-            create_identity_for_claims(&txn, user.id, provider, claims, now).await?;
-            Ok(user)
-        }
+        let result = transaction::with_effects(
+            state.writer_db(),
+            CommitEffects::new(state),
+            async |txn, effects| {
+                if user_repo::find_by_email(txn, email).await?.is_some() {
+                    return Err(AsterError::validation_error(
+                        "account exists; automatic linking disabled",
+                    ));
+                }
+                let user = local::shared::create_user_with_role(
+                    txn,
+                    state,
+                    local::shared::CreateUserWithRoleInput {
+                        username: &username,
+                        email,
+                        password_hash: &password_hash,
+                        role: UserRole::User,
+                        status: UserStatus::Active,
+                        must_change_password: false,
+                        email_verified_at: claims.email_verified.then_some(now),
+                    },
+                )
+                .await?;
+                create_identity_for_claims(txn, user.id, provider, claims, now).await?;
+                if user.policy_group_id.is_some() {
+                    effects.refresh_user_policy_group(user.id, "external_provision");
+                }
+                Ok::<_, AsterError>(user)
+            },
+        )
         .await;
 
         match result {
             Ok(user) => {
-                transaction::commit(txn).await?;
-                if let Some(policy_group_id) = user.policy_group_id {
-                    state
-                        .policy_snapshot()
-                        .set_user_policy_group(user.id, policy_group_id);
-                    crate::services::ops::config::runtime::publish_user_policy_group_reload_after_commit(
-                        state,
-                        "external_provision",
-                        user.id,
-                    )
-                    .await;
-                }
                 return Ok(ResolvedExternalAuthUser {
                     user,
                     linked: true,

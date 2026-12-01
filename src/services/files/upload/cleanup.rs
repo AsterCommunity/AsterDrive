@@ -581,6 +581,30 @@ fn record_upload_cancel_metric(state: &impl SharedRuntimeState, mode: &'static s
     );
 }
 
+/// Cleans the remote and local temporary state of an upload session whose row
+/// a committed transaction already deleted (account deletion).
+///
+/// The deleted row was the only durable handle, so a remote cleanup that does
+/// not complete is logged and leaves an orphan for `doctor storage_scan`.
+/// Completed sessions own no deletion right on their recorded object key: an
+/// older provider-resumable completion stored the published object there.
+pub(crate) async fn cleanup_detached_upload_session(
+    state: &impl SharedRuntimeState,
+    session: &upload_session::Model,
+) {
+    if session.status != UploadSessionStatus::Completed {
+        let outcome = cleanup_remote_upload_state(state, session, true).await;
+        if !outcome.is_complete() {
+            tracing::warn!(
+                session_id = %session.id,
+                cleanup_outcome = ?outcome,
+                "remote cleanup of a deleted upload session is incomplete; the temp object may be orphaned"
+            );
+        }
+    }
+    cleanup_upload_temp_dir(state, &session.id).await;
+}
+
 /// Strictly cleans remote and local upload state before an ordinary forced policy delete.
 pub async fn cleanup_before_forced_policy_delete(
     state: &impl SharedRuntimeState,

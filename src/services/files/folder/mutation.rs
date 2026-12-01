@@ -16,6 +16,7 @@ use crate::db::repository::{file_repo, folder_repo, policy_repo, revision_repo};
 use crate::errors::{AsterError, Result, auth_forbidden_with_code};
 use crate::runtime::{SharedRuntimeState, StorageChangeRuntimeState};
 use crate::services::{
+    commit_effects::StorageCommitEffects,
     events::storage_change,
     workspace::models::FolderInfo,
     workspace::scope::{WorkspaceResourceScope, ensure_folder_resource_scope},
@@ -218,73 +219,79 @@ pub(crate) async fn create_in_scope(
     }
 
     let now = Utc::now();
-    let created = transaction::with_transaction(state.writer_db(), async |txn| {
-        let access = crate::services::workspace::scope::authorize_workspace_on(
-            txn,
-            scope,
-            crate::services::workspace::scope::WorkspaceOperation::CreateFolder,
-            access_constraints,
-        )
-        .await?;
-        access
-            .collection(parent_id, &lock_credentials.submitted())
-            .await?;
-        let workspace = match scope {
-            WorkspaceStorageScope::Personal { user_id } => {
-                crate::services::files::lock::LockWorkspace::Personal { user_id }
+    let created = transaction::with_effects(
+        state.writer_db(),
+        StorageCommitEffects::new(state),
+        async |txn, effects| {
+            let result: Result<folder::Model> = async {
+                let access = crate::services::workspace::scope::authorize_workspace_on(
+                    txn,
+                    scope,
+                    crate::services::workspace::scope::WorkspaceOperation::CreateFolder,
+                    access_constraints,
+                )
+                .await?;
+                access
+                    .collection(parent_id, &lock_credentials.submitted())
+                    .await?;
+                let workspace = match scope {
+                    WorkspaceStorageScope::Personal { user_id } => {
+                        crate::services::files::lock::LockWorkspace::Personal { user_id }
+                    }
+                    WorkspaceStorageScope::Team { team_id, .. } => {
+                        crate::services::files::lock::LockWorkspace::Team { team_id }
+                    }
+                };
+                let submitted = lock_credentials.submitted();
+                crate::services::files::lock::enforce_collection_membership_mutation_on(
+                    txn, workspace, parent_id, &submitted,
+                )
+                .await?;
+                if let Some(pid) = parent_id {
+                    let parent = folder_repo::lock_by_id(txn, pid).await?;
+                    ensure_folder_model_in_scope(&parent, scope)?;
+                }
+
+                super::hierarchy::ensure_insertion_depth_on(txn, scope, parent_id, 1).await?;
+
+                if find_folder_by_name_in_scope(txn, scope, parent_id, &name)
+                    .await?
+                    .is_some()
+                {
+                    return Err(folder_repo::duplicate_name_error(&name));
+                }
+
+                crate::services::workspace::activity::create_folder(
+                    txn,
+                    folder::ActiveModel {
+                        name: Set(name),
+                        parent_id: Set(parent_id),
+                        team_id: Set(scope.team_id()),
+                        owner_user_id: Set(scope.owner_user_id()),
+                        created_by_user_id: Set(Some(scope.actor_user_id())),
+                        created_by_username: Set(created_by_username),
+                        policy_id: Set(None),
+                        created_at: Set(now),
+                        updated_at: Set(now),
+                        ..Default::default()
+                    },
+                    source,
+                )
+                .await
             }
-            WorkspaceStorageScope::Team { team_id, .. } => {
-                crate::services::files::lock::LockWorkspace::Team { team_id }
-            }
-        };
-        let submitted = lock_credentials.submitted();
-        crate::services::files::lock::enforce_collection_membership_mutation_on(
-            txn, workspace, parent_id, &submitted,
-        )
-        .await?;
-        if let Some(pid) = parent_id {
-            let parent = folder_repo::lock_by_id(txn, pid).await?;
-            ensure_folder_model_in_scope(&parent, scope)?;
-        }
-
-        super::hierarchy::ensure_insertion_depth_on(txn, scope, parent_id, 1).await?;
-
-        if find_folder_by_name_in_scope(txn, scope, parent_id, &name)
-            .await?
-            .is_some()
-        {
-            return Err(folder_repo::duplicate_name_error(&name));
-        }
-
-        crate::services::workspace::activity::create_folder(
-            txn,
-            folder::ActiveModel {
-                name: Set(name),
-                parent_id: Set(parent_id),
-                team_id: Set(scope.team_id()),
-                owner_user_id: Set(scope.owner_user_id()),
-                created_by_user_id: Set(Some(scope.actor_user_id())),
-                created_by_username: Set(created_by_username),
-                policy_id: Set(None),
-                created_at: Set(now),
-                updated_at: Set(now),
-                ..Default::default()
-            },
-            source,
-        )
-        .await
-    })
+            .await;
+            let created = result?;
+            effects.publish_storage_change(storage_change::StorageChangeEvent::new(
+                storage_change::StorageChangeKind::FolderCreated,
+                scope,
+                vec![],
+                vec![created.id],
+                vec![created.parent_id],
+            ));
+            Ok::<_, AsterError>(created)
+        },
+    )
     .await?;
-    storage_change::publish(
-        state,
-        storage_change::StorageChangeEvent::new(
-            storage_change::StorageChangeKind::FolderCreated,
-            scope,
-            vec![],
-            vec![created.id],
-            vec![created.parent_id],
-        ),
-    );
     tracing::debug!(
         scope = ?scope,
         folder_id = created.id,
@@ -325,39 +332,27 @@ pub(crate) async fn delete_in_scope(
     access_constraints: &crate::services::workspace::scope::WorkspaceAccessConstraints,
 ) -> Result<()> {
     tracing::debug!(scope = ?scope, folder_id, "soft deleting folder tree");
-    let now = Utc::now();
-
-    // 删除整棵树时先锁目录树，再确认树结构没有变化；否则并发移动/创建子目录
-    // 可能导致只删除到遍历时看到的一部分节点。
-    let outcome = transaction::with_transaction(state.writer_db(), async |txn| {
-        let locked = lock_tree_for_deletion_on(
-            txn,
-            scope,
-            folder_id,
-            traversal_limits,
-            &crate::services::files::lock::SubmittedLockCredentials::none(),
-            access_constraints,
-        )
-        .await?;
-        apply_locked_tree_deletion_on(txn, locked, now, source).await
-    })
-    .await?;
     let FolderTreeDeletion {
         folder,
         file_count,
         folder_count,
-    } = outcome;
-    storage_change::publish(
-        state,
-        storage_change::StorageChangeEvent::new(
-            storage_change::StorageChangeKind::FolderTrashed,
-            scope,
-            vec![],
-            vec![folder.id],
-            vec![folder.parent_id],
-        ),
-    );
-    super::invalidate_folder_path_chains(state, &[folder.id]).await;
+    } = transaction::with_effects(
+        state.writer_db(),
+        StorageCommitEffects::new(state),
+        async |txn, effects| {
+            delete_tree_on(
+                txn,
+                effects,
+                scope,
+                folder_id,
+                traversal_limits,
+                source,
+                access_constraints,
+            )
+            .await
+        },
+    )
+    .await?;
     tracing::debug!(
         scope = ?scope,
         folder_id = folder.id,
@@ -468,6 +463,46 @@ pub(crate) async fn apply_locked_tree_deletion_on<C: ConnectionTrait>(
     })
 }
 
+/// Soft-deletes a folder tree on the caller's transaction and records the
+/// `FolderTrashed` event and the path chain invalidation in `effects`.
+///
+/// The tree is locked before it is re-read, so a concurrent move or child
+/// creation cannot leave part of the tree outside the deletion.
+pub(crate) async fn delete_tree_on<C>(
+    txn: &C,
+    effects: &mut StorageCommitEffects,
+    scope: WorkspaceStorageScope,
+    folder_id: i64,
+    traversal_limits: Option<super::FolderTreeTraversalLimits>,
+    source: crate::services::workspace::activity::ActivitySource,
+    access_constraints: &crate::services::workspace::scope::WorkspaceAccessConstraints,
+) -> Result<FolderTreeDeletion>
+where
+    C: ConnectionTrait,
+{
+    let locked = lock_tree_for_deletion_on(
+        txn,
+        scope,
+        folder_id,
+        traversal_limits,
+        &crate::services::files::lock::SubmittedLockCredentials::none(),
+        access_constraints,
+    )
+    .await?;
+    let deletion = apply_locked_tree_deletion_on(txn, locked, Utc::now(), source).await?;
+    effects.publish_storage_change(storage_change::StorageChangeEvent::new(
+        storage_change::StorageChangeKind::FolderTrashed,
+        scope,
+        vec![],
+        vec![deletion.folder.id],
+        vec![deletion.folder.parent_id],
+    ));
+    effects
+        .shared()
+        .invalidate_folder_path_chains(vec![deletion.folder.id]);
+    Ok(deletion)
+}
+
 /// Soft-deletes a locked folder snapshot on the caller's transaction.
 ///
 /// Submitted credentials are validated against current canonical lock roots in
@@ -574,144 +609,14 @@ pub(crate) async fn update_in_scope(
         None => None,
     };
 
-    let (updated, previous_parent_id) = transaction::with_transaction(db, async |txn| {
-        let access = crate::services::workspace::scope::authorize_workspace_on(
-            txn,
-            scope,
-            crate::services::workspace::scope::WorkspaceOperation::Move,
-            &crate::services::workspace::scope::WorkspaceAccessConstraints::default(),
-        )
-        .await?;
-        let preview = folder_repo::find_by_id(txn, id).await?;
-        ensure_folder_model_in_scope(&preview, scope)?;
-        let preview_target_parent = match parent_id {
-            NullablePatch::Absent => preview.parent_id,
-            NullablePatch::Null => None,
-            NullablePatch::Value(pid) => Some(pid),
-        };
-        access.folder(&preview).await?;
-        let initial_target_chain = load_active_chain_on(txn, scope, preview_target_parent).await?;
-        // 固定按 id 顺序加锁，降低多个移动操作互相等待时形成死锁的概率。
-        let mut lock_ids = vec![id];
-        lock_ids.extend(initial_target_chain.iter().map(|folder| folder.id));
-        lock_folder_ids_in_order(txn, &lock_ids).await?;
-
-        let current = crate::services::files::lock::enforce_folder_mutation_on(
-            txn,
-            &preview,
-            aster_drive_model::types::LockDepth::Infinity,
-            &crate::services::files::lock::SubmittedLockCredentials::none(),
-        )
-        .await?;
-        ensure_folder_model_in_scope(&current, scope)?;
-
-        let target_parent = match parent_id {
-            NullablePatch::Absent => current.parent_id,
-            NullablePatch::Null => None,
-            NullablePatch::Value(pid) => Some(pid),
-        };
-        let target_chain = load_active_chain_on(txn, scope, target_parent).await?;
-        match target_parent != current.parent_id
-            || name.as_ref().is_some_and(|name| name != &current.name)
-        {
-            false => {}
-            true => {
-                let workspace = crate::services::files::lock::LockWorkspace::from_folder(&current)?;
-                crate::services::files::lock::enforce_collection_membership_mutation_on(
-                    txn,
-                    workspace,
-                    current.parent_id,
-                    &crate::services::files::lock::SubmittedLockCredentials::none(),
-                )
-                .await?;
-                crate::services::files::lock::enforce_collection_membership_mutation_on(
-                    txn,
-                    workspace,
-                    target_parent,
-                    &crate::services::files::lock::SubmittedLockCredentials::none(),
-                )
-                .await?;
-            }
-        }
-        // 目标父目录链里不能出现自己，否则会制造目录环。
-        if target_chain.iter().any(|folder| folder.id == id) {
-            return Err(AsterError::validation_error(
-                "cannot move folder into its own subfolder",
-            ));
-        }
-
-        if target_parent != current.parent_id {
-            super::hierarchy::ensure_subtree_placement_on(txn, scope, id, target_chain.len())
-                .await?;
-        }
-
-        let final_name = name.clone().unwrap_or_else(|| current.name.clone());
-        if let Some(existing) =
-            find_folder_by_name_in_scope(txn, scope, target_parent, &final_name).await?
-            && existing.id != id
-        {
-            return Err(folder_repo::duplicate_name_error(&final_name));
-        }
-
-        if final_name == current.name && target_parent == current.parent_id {
-            return Ok((current.clone(), current.parent_id));
-        }
-        let before = current.clone();
-        let previous_parent_id = current.parent_id;
-        let mut active: folder::ActiveModel = current.into();
-        if let Some(n) = name.clone() {
-            active.name = Set(n);
-        }
-        match parent_id {
-            NullablePatch::Absent => {}
-            NullablePatch::Null => active.parent_id = Set(None),
-            NullablePatch::Value(pid) => active.parent_id = Set(Some(pid)),
-        }
-        match policy_id {
-            NullablePatch::Absent => {}
-            NullablePatch::Null => active.policy_id = Set(None),
-            NullablePatch::Value(pid) => active.policy_id = Set(Some(pid)),
-        }
-        active.updated_at = Set(Utc::now());
-        let mut updated = active
-            .update(txn)
-            .await
-            .map_err(|err| folder_repo::map_name_db_err(err, &final_name))?;
-        let ctx = crate::services::workspace::activity::ActivityContext::actor(
-            txn,
-            scope.actor_user_id(),
-            source,
-        )
-        .await?;
-        let action = if before.parent_id != updated.parent_id {
-            aster_drive_model::types::AuditAction::FolderMove
-        } else {
-            aster_drive_model::types::AuditAction::FolderRename
-        };
-        crate::services::workspace::activity::folder_changed(
-            txn,
-            &ctx,
-            &before,
-            &mut updated,
-            action,
-        )
-        .await?;
-        Ok((updated, previous_parent_id))
-    })
+    let updated = transaction::with_effects(
+        db,
+        StorageCommitEffects::new(state),
+        async |txn, effects| {
+            update_in_scope_on(txn, effects, scope, id, name, parent_id, policy_id, source).await
+        },
+    )
     .await?;
-    storage_change::publish(
-        state,
-        storage_change::StorageChangeEvent::new(
-            storage_change::StorageChangeKind::FolderUpdated,
-            scope,
-            vec![],
-            vec![updated.id],
-            vec![previous_parent_id, updated.parent_id],
-        ),
-    );
-    if name.is_some() || parent_id.is_present() {
-        super::invalidate_folder_path_chains(state, &[updated.id]).await;
-    }
     tracing::debug!(
         scope = ?scope,
         folder_id = updated.id,
@@ -723,6 +628,170 @@ pub(crate) async fn update_in_scope(
     Ok(updated)
 }
 
+/// Renames or moves a folder on the caller's transaction and records the
+/// `FolderUpdated` event and, for a rename or move, the path chain
+/// invalidation of the folder in `effects`.
+#[expect(
+    clippy::too_many_arguments,
+    reason = "mirrors update_in_scope plus the caller's transaction and effects"
+)]
+pub(crate) async fn update_in_scope_on<C>(
+    txn: &C,
+    effects: &mut StorageCommitEffects,
+    scope: WorkspaceStorageScope,
+    id: i64,
+    name: Option<String>,
+    parent_id: NullablePatch<i64>,
+    policy_id: NullablePatch<i64>,
+    source: crate::services::workspace::activity::ActivitySource,
+) -> Result<folder::Model>
+where
+    C: ConnectionTrait,
+{
+    let renames_or_moves = name.is_some() || parent_id.is_present();
+    let (updated, previous_parent_id) =
+        update_folder_row_on(txn, scope, id, name, parent_id, policy_id, source).await?;
+    effects.publish_storage_change(storage_change::StorageChangeEvent::new(
+        storage_change::StorageChangeKind::FolderUpdated,
+        scope,
+        vec![],
+        vec![updated.id],
+        vec![previous_parent_id, updated.parent_id],
+    ));
+    if renames_or_moves {
+        effects
+            .shared()
+            .invalidate_folder_path_chains(vec![updated.id]);
+    }
+    Ok(updated)
+}
+
+async fn update_folder_row_on<C: ConnectionTrait>(
+    txn: &C,
+    scope: WorkspaceStorageScope,
+    id: i64,
+    name: Option<String>,
+    parent_id: NullablePatch<i64>,
+    policy_id: NullablePatch<i64>,
+    source: crate::services::workspace::activity::ActivitySource,
+) -> Result<(folder::Model, Option<i64>)> {
+    let access = crate::services::workspace::scope::authorize_workspace_on(
+        txn,
+        scope,
+        crate::services::workspace::scope::WorkspaceOperation::Move,
+        &crate::services::workspace::scope::WorkspaceAccessConstraints::default(),
+    )
+    .await?;
+    let preview = folder_repo::find_by_id(txn, id).await?;
+    ensure_folder_model_in_scope(&preview, scope)?;
+    let preview_target_parent = match parent_id {
+        NullablePatch::Absent => preview.parent_id,
+        NullablePatch::Null => None,
+        NullablePatch::Value(pid) => Some(pid),
+    };
+    access.folder(&preview).await?;
+    let initial_target_chain = load_active_chain_on(txn, scope, preview_target_parent).await?;
+    // 固定按 id 顺序加锁，降低多个移动操作互相等待时形成死锁的概率。
+    let mut lock_ids = vec![id];
+    lock_ids.extend(initial_target_chain.iter().map(|folder| folder.id));
+    lock_folder_ids_in_order(txn, &lock_ids).await?;
+
+    let current = crate::services::files::lock::enforce_folder_mutation_on(
+        txn,
+        &preview,
+        aster_drive_model::types::LockDepth::Infinity,
+        &crate::services::files::lock::SubmittedLockCredentials::none(),
+    )
+    .await?;
+    ensure_folder_model_in_scope(&current, scope)?;
+
+    let target_parent = match parent_id {
+        NullablePatch::Absent => current.parent_id,
+        NullablePatch::Null => None,
+        NullablePatch::Value(pid) => Some(pid),
+    };
+    let target_chain = load_active_chain_on(txn, scope, target_parent).await?;
+    match target_parent != current.parent_id
+        || name.as_ref().is_some_and(|name| name != &current.name)
+    {
+        false => {}
+        true => {
+            let workspace = crate::services::files::lock::LockWorkspace::from_folder(&current)?;
+            crate::services::files::lock::enforce_collection_membership_mutation_on(
+                txn,
+                workspace,
+                current.parent_id,
+                &crate::services::files::lock::SubmittedLockCredentials::none(),
+            )
+            .await?;
+            crate::services::files::lock::enforce_collection_membership_mutation_on(
+                txn,
+                workspace,
+                target_parent,
+                &crate::services::files::lock::SubmittedLockCredentials::none(),
+            )
+            .await?;
+        }
+    }
+    // 目标父目录链里不能出现自己，否则会制造目录环。
+    if target_chain.iter().any(|folder| folder.id == id) {
+        return Err(AsterError::validation_error(
+            "cannot move folder into its own subfolder",
+        ));
+    }
+
+    if target_parent != current.parent_id {
+        super::hierarchy::ensure_subtree_placement_on(txn, scope, id, target_chain.len()).await?;
+    }
+
+    let final_name = name.clone().unwrap_or_else(|| current.name.clone());
+    if let Some(existing) =
+        find_folder_by_name_in_scope(txn, scope, target_parent, &final_name).await?
+        && existing.id != id
+    {
+        return Err(folder_repo::duplicate_name_error(&final_name));
+    }
+
+    if final_name == current.name && target_parent == current.parent_id {
+        return Ok((current.clone(), current.parent_id));
+    }
+    let before = current.clone();
+    let previous_parent_id = current.parent_id;
+    let mut active: folder::ActiveModel = current.into();
+    if let Some(n) = name.clone() {
+        active.name = Set(n);
+    }
+    match parent_id {
+        NullablePatch::Absent => {}
+        NullablePatch::Null => active.parent_id = Set(None),
+        NullablePatch::Value(pid) => active.parent_id = Set(Some(pid)),
+    }
+    match policy_id {
+        NullablePatch::Absent => {}
+        NullablePatch::Null => active.policy_id = Set(None),
+        NullablePatch::Value(pid) => active.policy_id = Set(Some(pid)),
+    }
+    active.updated_at = Set(Utc::now());
+    let mut updated = active
+        .update(txn)
+        .await
+        .map_err(|err| folder_repo::map_name_db_err(err, &final_name))?;
+    let ctx = crate::services::workspace::activity::ActivityContext::actor(
+        txn,
+        scope.actor_user_id(),
+        source,
+    )
+    .await?;
+    let action = if before.parent_id != updated.parent_id {
+        aster_drive_model::types::AuditAction::FolderMove
+    } else {
+        aster_drive_model::types::AuditAction::FolderRename
+    };
+    crate::services::workspace::activity::folder_changed(txn, &ctx, &before, &mut updated, action)
+        .await?;
+    Ok((updated, previous_parent_id))
+}
+
 pub(crate) async fn set_icon_in_scope(
     state: &impl StorageChangeRuntimeState,
     scope: WorkspaceStorageScope,
@@ -731,67 +800,73 @@ pub(crate) async fn set_icon_in_scope(
     audit_context: Option<&crate::services::ops::audit::AuditContext>,
 ) -> Result<(folder::Model, folder::Model)> {
     let (icon_kind, icon_value) = icon.normalize()?;
-    let (previous, updated) = transaction::with_transaction(state.writer_db(), async |txn| {
-        // 资源归属只说明“这是谁的目录”，不能说明 actor 有权进入该团队。
-        // 在实际写入事务内取得授权，并与成员移除/团队归档共享团队行锁。
-        let access = crate::services::workspace::scope::authorize_workspace_on(
-            txn,
-            scope,
-            crate::services::workspace::scope::WorkspaceOperation::UpdateMetadata,
-            &crate::services::workspace::scope::WorkspaceAccessConstraints::default(),
-        )
-        .await?;
-        let preview = folder_repo::find_by_id(txn, folder_id).await?;
-        access.folder(&preview).await?;
-        let current = crate::services::files::lock::enforce_folder_mutation_on(
-            txn,
-            &preview,
-            aster_drive_model::types::LockDepth::Resource,
-            &crate::services::files::lock::SubmittedLockCredentials::none(),
-        )
-        .await?;
-        ensure_folder_model_in_scope(&current, scope)?;
-        if current.deleted_at.is_some() {
-            return Err(AsterError::folder_not_found(format!(
-                "folder #{folder_id} is in trash"
-            )));
-        }
+    let (previous, updated) = transaction::with_effects(
+        state.writer_db(),
+        StorageCommitEffects::new(state),
+        async |txn, effects| {
+            let result: Result<(folder::Model, folder::Model)> = async {
+                // 资源归属只说明“这是谁的目录”，不能说明 actor 有权进入该团队。
+                // 在实际写入事务内取得授权，并与成员移除/团队归档共享团队行锁。
+                let access = crate::services::workspace::scope::authorize_workspace_on(
+                    txn,
+                    scope,
+                    crate::services::workspace::scope::WorkspaceOperation::UpdateMetadata,
+                    &crate::services::workspace::scope::WorkspaceAccessConstraints::default(),
+                )
+                .await?;
+                let preview = folder_repo::find_by_id(txn, folder_id).await?;
+                access.folder(&preview).await?;
+                let current = crate::services::files::lock::enforce_folder_mutation_on(
+                    txn,
+                    &preview,
+                    aster_drive_model::types::LockDepth::Resource,
+                    &crate::services::files::lock::SubmittedLockCredentials::none(),
+                )
+                .await?;
+                ensure_folder_model_in_scope(&current, scope)?;
+                if current.deleted_at.is_some() {
+                    return Err(AsterError::folder_not_found(format!(
+                        "folder #{folder_id} is in trash"
+                    )));
+                }
 
-        let previous = current.clone();
-        if current.icon_kind == icon_kind && current.icon_value == icon_value {
-            return Ok((previous, current));
-        }
-        let mut updated =
-            folder_repo::update_icon(txn, current, icon_kind, icon_value, Utc::now()).await?;
-        let _ = audit_context; // Request metadata stays in the security audit boundary.
-        let ctx = crate::services::workspace::activity::ActivityContext::actor(
-            txn,
-            scope.actor_user_id(),
-            crate::services::workspace::activity::ActivitySource::Rest,
-        )
-        .await?;
-        crate::services::workspace::activity::folder_changed(
-            txn,
-            &ctx,
-            &previous,
-            &mut updated,
-            aster_drive_model::types::AuditAction::FolderIconChange,
-        )
-        .await?;
-        Ok((previous, updated))
-    })
+                let previous = current.clone();
+                if current.icon_kind == icon_kind && current.icon_value == icon_value {
+                    return Ok((previous, current));
+                }
+                let mut updated =
+                    folder_repo::update_icon(txn, current, icon_kind, icon_value, Utc::now())
+                        .await?;
+                let _ = audit_context; // Request metadata stays in the security audit boundary.
+                let ctx = crate::services::workspace::activity::ActivityContext::actor(
+                    txn,
+                    scope.actor_user_id(),
+                    crate::services::workspace::activity::ActivitySource::Rest,
+                )
+                .await?;
+                crate::services::workspace::activity::folder_changed(
+                    txn,
+                    &ctx,
+                    &previous,
+                    &mut updated,
+                    aster_drive_model::types::AuditAction::FolderIconChange,
+                )
+                .await?;
+                Ok((previous, updated))
+            }
+            .await;
+            let (previous, updated) = result?;
+            effects.publish_storage_change(storage_change::StorageChangeEvent::new(
+                storage_change::StorageChangeKind::FolderUpdated,
+                scope,
+                vec![],
+                vec![updated.id],
+                vec![updated.parent_id],
+            ));
+            Ok::<_, AsterError>((previous, updated))
+        },
+    )
     .await?;
-
-    storage_change::publish(
-        state,
-        storage_change::StorageChangeEvent::new(
-            storage_change::StorageChangeKind::FolderUpdated,
-            scope,
-            vec![],
-            vec![updated.id],
-            vec![updated.parent_id],
-        ),
-    );
     Ok((previous, updated))
 }
 
@@ -807,45 +882,52 @@ pub(crate) async fn admin_set_policy(
         "admin updating folder storage policy binding"
     );
 
-    let (updated, previous_policy_id) = transaction::with_transaction(db, async |txn| {
-        let snapshot = folder_repo::find_by_id(txn, folder_id).await?;
-        let current = crate::services::files::lock::enforce_folder_mutation_on(
-            txn,
-            &snapshot,
-            aster_drive_model::types::LockDepth::Resource,
-            &crate::services::files::lock::SubmittedLockCredentials::none(),
-        )
-        .await?;
-        if current.deleted_at.is_some() {
-            return Err(AsterError::file_not_found(format!(
-                "folder #{} is in trash",
-                current.id
-            )));
-        }
-        if let Some(policy_id) = policy_id {
-            let policy = policy_repo::find_by_id(txn, policy_id).await?;
-            storage::ensure_policy_available_for_folder_binding(state, &policy)?;
-        }
+    let (updated, previous_policy_id) = transaction::with_effects(
+        db,
+        StorageCommitEffects::new(state),
+        async |txn, effects| {
+            let result: Result<(folder::Model, Option<i64>)> = async {
+                let snapshot = folder_repo::find_by_id(txn, folder_id).await?;
+                let current = crate::services::files::lock::enforce_folder_mutation_on(
+                    txn,
+                    &snapshot,
+                    aster_drive_model::types::LockDepth::Resource,
+                    &crate::services::files::lock::SubmittedLockCredentials::none(),
+                )
+                .await?;
+                if current.deleted_at.is_some() {
+                    return Err(AsterError::file_not_found(format!(
+                        "folder #{} is in trash",
+                        current.id
+                    )));
+                }
+                if let Some(policy_id) = policy_id {
+                    let policy = policy_repo::find_by_id(txn, policy_id).await?;
+                    storage::ensure_policy_available_for_folder_binding(state, &policy)?;
+                }
 
-        let previous_policy_id = current.policy_id;
-        let mut active: folder::ActiveModel = current.into();
-        active.policy_id = Set(policy_id);
-        active.updated_at = Set(Utc::now());
-        let updated = active.update(txn).await.map_err(AsterError::from)?;
-        Ok((updated, previous_policy_id))
-    })
+                let previous_policy_id = current.policy_id;
+                let mut active: folder::ActiveModel = current.into();
+                active.policy_id = Set(policy_id);
+                active.updated_at = Set(Utc::now());
+                let updated = active.update(txn).await.map_err(AsterError::from)?;
+                Ok((updated, previous_policy_id))
+            }
+            .await;
+            let (updated, previous_policy_id) = result?;
+            effects.publish_storage_change(
+                storage_change::StorageChangeEvent::new_for_resource_scope(
+                    storage_change::StorageChangeKind::FolderUpdated,
+                    storage::WorkspaceResourceScope::from_folder_model(&updated)?,
+                    vec![],
+                    vec![updated.id],
+                    vec![updated.parent_id],
+                ),
+            );
+            Ok::<_, AsterError>((updated, previous_policy_id))
+        },
+    )
     .await?;
-
-    storage_change::publish(
-        state,
-        storage_change::StorageChangeEvent::new_for_resource_scope(
-            storage_change::StorageChangeKind::FolderUpdated,
-            storage::WorkspaceResourceScope::from_folder_model(&updated)?,
-            vec![],
-            vec![updated.id],
-            vec![updated.parent_id],
-        ),
-    );
     tracing::info!(
         folder_id = updated.id,
         policy_id = updated.policy_id,

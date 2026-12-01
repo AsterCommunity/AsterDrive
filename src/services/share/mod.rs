@@ -46,6 +46,7 @@ pub(crate) use cache::{
     find_active_folder_ids_in_resource_scope, find_active_folder_ids_in_scope,
     invalidate_active_share_target_cache_for_resource_scope,
     invalidate_active_share_target_cache_for_scope, invalidate_all_share_token_record_cache,
+    invalidate_share_token_record_cache,
 };
 pub(crate) use content::{
     download_shared_file_with_disposition_and_range_header,

@@ -12,7 +12,7 @@ mod store;
 mod stream_attempt;
 mod stream_ingest;
 #[cfg(test)]
-mod tests;
+pub(crate) mod tests;
 
 // 调用方只需要依赖 `workspace::storage`，不必同时了解 scope helper
 // 和底层核心实现分别散落在哪个文件里。
@@ -22,10 +22,9 @@ pub(crate) use crate::services::workspace::scope::{
     WorkspaceResourceScope, WorkspaceStorageScope, ensure_active_file_scope,
     ensure_active_folder_scope, ensure_file_resource_scope, ensure_file_scope,
     ensure_folder_resource_scope, ensure_folder_scope, ensure_personal_file_scope,
-    invalidate_team_access_cache_for_member, invalidate_team_access_cache_for_team,
-    list_files_in_folder, load_scope_actor_username, load_team_member_role, lock_folder_access_on,
-    verify_file_access, verify_file_access_for_read, verify_folder_access,
-    verify_folder_access_for_read,
+    invalidate_team_access_cache_for_team, list_files_in_folder, load_scope_actor_username,
+    load_team_member_role, lock_folder_access_on, verify_file_access, verify_file_access_for_read,
+    verify_folder_access, verify_folder_access_for_read,
 };
 pub(crate) use crate::services::workspace::storage_core::{
     BlobPolicyRequest, CreateFileFromBlobParams, FinalizeUploadSessionFileParams, NewFileNameMode,

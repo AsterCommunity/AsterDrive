@@ -7,6 +7,7 @@ use crate::db::repository::{file_repo, revision_repo};
 use crate::errors::{AsterError, Result};
 use crate::runtime::{SharedRuntimeState, StorageChangeRuntimeState};
 use crate::services::{
+    commit_effects::StorageCommitEffects,
     content::tag,
     events::storage_change,
     workspace::models::FileInfo,
@@ -99,129 +100,150 @@ pub(crate) async fn update_in_scope(
         "updating file metadata"
     );
     let snapshot = storage::verify_file_access(state, scope, id).await?;
-    let txn = transaction::begin(state.writer_db()).await?;
-    let access = crate::services::workspace::scope::authorize_workspace_on(
-        &txn,
-        scope,
-        crate::services::workspace::scope::WorkspaceOperation::Move,
-        &access_constraints,
-    )
-    .await?;
-    let f = crate::services::files::lock::enforce_file_mutation_on(
-        &txn,
-        &snapshot,
-        &crate::services::files::lock::SubmittedLockCredentials::none(),
-    )
-    .await?;
+    let (updated, moved_from) = transaction::with_effects(
+        state.writer_db(),
+        StorageCommitEffects::new(state),
+        async |txn, effects| {
+            let result: Result<(file::Model, Option<Option<i64>>)> = async {
+                let access = crate::services::workspace::scope::authorize_workspace_on(
+                    txn,
+                    scope,
+                    crate::services::workspace::scope::WorkspaceOperation::Move,
+                    &access_constraints,
+                )
+                .await?;
+                let f = crate::services::files::lock::enforce_file_mutation_on(
+                    txn,
+                    &snapshot,
+                    &crate::services::files::lock::SubmittedLockCredentials::none(),
+                )
+                .await?;
 
-    access.file(&f).await?;
-    let target_folder = match folder_id {
-        NullablePatch::Absent => f.folder_id,
-        NullablePatch::Null => None,
-        NullablePatch::Value(fid) => Some(fid),
-    };
-    match target_folder != f.folder_id || name.as_ref().is_some_and(|name| name != &f.name) {
-        false => {}
-        true => {
-            if let Some(target_folder_id) = target_folder {
-                storage::lock_folder_access_on(&txn, scope, target_folder_id).await?;
+                access.file(&f).await?;
+                let target_folder = match folder_id {
+                    NullablePatch::Absent => f.folder_id,
+                    NullablePatch::Null => None,
+                    NullablePatch::Value(fid) => Some(fid),
+                };
+                match target_folder != f.folder_id
+                    || name.as_ref().is_some_and(|name| name != &f.name)
+                {
+                    false => {}
+                    true => {
+                        if let Some(target_folder_id) = target_folder {
+                            storage::lock_folder_access_on(txn, scope, target_folder_id).await?;
+                        }
+                        let workspace = crate::services::files::lock::LockWorkspace::from_file(&f)?;
+                        crate::services::files::lock::enforce_collection_membership_mutation_on(
+                            txn,
+                            workspace,
+                            f.folder_id,
+                            &crate::services::files::lock::SubmittedLockCredentials::none(),
+                        )
+                        .await?;
+                        crate::services::files::lock::enforce_collection_membership_mutation_on(
+                            txn,
+                            workspace,
+                            target_folder,
+                            &crate::services::files::lock::SubmittedLockCredentials::none(),
+                        )
+                        .await?;
+                    }
+                }
+
+                let name = match name {
+                    Some(name) => Some(aster_forge_validation::filename::normalize_validate_name(
+                        &name,
+                    )?),
+                    None => None,
+                };
+
+                let final_name = name.clone().unwrap_or_else(|| f.name.clone());
+                let existing = match scope {
+                    WorkspaceStorageScope::Personal { user_id } => {
+                        file_repo::find_by_name_in_folder(txn, user_id, target_folder, &final_name)
+                            .await?
+                    }
+                    WorkspaceStorageScope::Team { team_id, .. } => {
+                        file_repo::find_by_name_in_team_folder(
+                            txn,
+                            team_id,
+                            target_folder,
+                            &final_name,
+                        )
+                        .await?
+                    }
+                };
+                if let Some(existing) = existing
+                    && existing.id != id
+                {
+                    return Err(file_repo::duplicate_name_error(&final_name));
+                }
+
+                if final_name == f.name && target_folder == f.folder_id {
+                    return Ok((f, None));
+                }
+                let before = f.clone();
+                let previous_folder_id = f.folder_id;
+                let mime_type = f.mime_type.clone();
+                let mut active: file::ActiveModel = f.into();
+                if let Some(n) = name {
+                    let classification =
+                        aster_forge_file_classification::classify_file(&n, &mime_type);
+                    active.name = Set(n);
+                    active.extension = Set(classification.extension);
+                    active.compound_extension = Set(classification.compound_extension);
+                    active.file_category = Set(classification.category);
+                }
+                match folder_id {
+                    NullablePatch::Absent => {}
+                    NullablePatch::Null => active.folder_id = Set(None),
+                    NullablePatch::Value(fid) => active.folder_id = Set(Some(fid)),
+                }
+                active.updated_at = Set(Utc::now());
+                let mut updated = active
+                    .update(txn)
+                    .await
+                    .map_err(|err| file_repo::map_name_db_err(err, &final_name))?;
+                let activity = crate::services::workspace::activity::ActivityContext::actor(
+                    txn,
+                    scope.actor_user_id(),
+                    source,
+                )
+                .await?;
+                let action = if before.folder_id != updated.folder_id {
+                    aster_drive_model::types::AuditAction::FileMove
+                } else {
+                    aster_drive_model::types::AuditAction::FileRename
+                };
+                crate::services::workspace::activity::file_changed(
+                    txn,
+                    &activity,
+                    &before,
+                    &mut updated,
+                    action,
+                )
+                .await?;
+                Ok((updated, Some(previous_folder_id)))
             }
-            let workspace = crate::services::files::lock::LockWorkspace::from_file(&f)?;
-            crate::services::files::lock::enforce_collection_membership_mutation_on(
-                &txn,
-                workspace,
-                f.folder_id,
-                &crate::services::files::lock::SubmittedLockCredentials::none(),
-            )
-            .await?;
-            crate::services::files::lock::enforce_collection_membership_mutation_on(
-                &txn,
-                workspace,
-                target_folder,
-                &crate::services::files::lock::SubmittedLockCredentials::none(),
-            )
-            .await?;
-        }
-    }
-
-    let name = match name {
-        Some(name) => Some(aster_forge_validation::filename::normalize_validate_name(
-            &name,
-        )?),
-        None => None,
-    };
-
-    let final_name = name.clone().unwrap_or_else(|| f.name.clone());
-    let existing = match scope {
-        WorkspaceStorageScope::Personal { user_id } => {
-            file_repo::find_by_name_in_folder(&txn, user_id, target_folder, &final_name).await?
-        }
-        WorkspaceStorageScope::Team { team_id, .. } => {
-            file_repo::find_by_name_in_team_folder(&txn, team_id, target_folder, &final_name)
-                .await?
-        }
-    };
-    if let Some(existing) = existing
-        && existing.id != id
-    {
-        return Err(file_repo::duplicate_name_error(&final_name));
-    }
-
-    if final_name == f.name && target_folder == f.folder_id {
-        transaction::commit(txn).await?;
-        return Ok(f);
-    }
-    let before = f.clone();
-    let previous_folder_id = f.folder_id;
-    let mime_type = f.mime_type.clone();
-    let mut active: file::ActiveModel = f.into();
-    if let Some(n) = name {
-        let classification = aster_forge_file_classification::classify_file(&n, &mime_type);
-        active.name = Set(n);
-        active.extension = Set(classification.extension);
-        active.compound_extension = Set(classification.compound_extension);
-        active.file_category = Set(classification.category);
-    }
-    match folder_id {
-        NullablePatch::Absent => {}
-        NullablePatch::Null => active.folder_id = Set(None),
-        NullablePatch::Value(fid) => active.folder_id = Set(Some(fid)),
-    }
-    active.updated_at = Set(Utc::now());
-    let mut updated = active
-        .update(&txn)
-        .await
-        .map_err(|err| file_repo::map_name_db_err(err, &final_name))?;
-    let activity = crate::services::workspace::activity::ActivityContext::actor(
-        &txn,
-        scope.actor_user_id(),
-        source,
+            .await;
+            let (updated, moved_from) = result?;
+            if let Some(previous_folder_id) = moved_from {
+                effects.publish_storage_change(storage_change::StorageChangeEvent::new(
+                    storage_change::StorageChangeKind::FileUpdated,
+                    scope,
+                    vec![updated.id],
+                    vec![],
+                    vec![previous_folder_id, updated.folder_id],
+                ));
+            }
+            Ok::<_, AsterError>((updated, moved_from))
+        },
     )
     .await?;
-    let action = if before.folder_id != updated.folder_id {
-        aster_drive_model::types::AuditAction::FileMove
-    } else {
-        aster_drive_model::types::AuditAction::FileRename
-    };
-    crate::services::workspace::activity::file_changed(
-        &txn,
-        &activity,
-        &before,
-        &mut updated,
-        action,
-    )
-    .await?;
-    transaction::commit(txn).await?;
-    storage_change::publish(
-        state,
-        storage_change::StorageChangeEvent::new(
-            storage_change::StorageChangeKind::FileUpdated,
-            scope,
-            vec![updated.id],
-            vec![],
-            vec![previous_folder_id, updated.folder_id],
-        ),
-    );
+    if moved_from.is_none() {
+        return Ok(updated);
+    }
     tracing::debug!(
         scope = ?scope,
         file_id = updated.id,

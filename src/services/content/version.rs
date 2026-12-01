@@ -8,6 +8,7 @@ use crate::db::repository::{file_repo, revision_repo};
 use crate::errors::{AsterError, MapAsterErr, Result};
 use crate::runtime::{PrimaryAppState, SharedRuntimeState};
 use crate::services::{
+    commit_effects::StorageCommitEffects,
     events::storage_change,
     ops::audit::{self, AuditContext},
     workspace::models::{FileInfo, FileVersion, FileVersionListQuery},
@@ -91,94 +92,115 @@ async fn restore_version_inner(
     revision_id: i64,
 ) -> Result<aster_drive_model::entities::file::Model> {
     let now = Utc::now();
-    let txn = transaction::begin(state.writer_db()).await?;
-    let access = crate::services::workspace::scope::authorize_workspace_on(
-        &txn,
-        scope,
-        crate::services::workspace::scope::WorkspaceOperation::Restore,
-        &crate::services::workspace::scope::WorkspaceAccessConstraints::default(),
-    )
-    .await?;
-    access.file(&file).await?;
-    let actor_username = storage::load_scope_actor_username(&txn, scope).await?;
-    let current = crate::services::files::lock::enforce_file_mutation_on(
-        &txn,
-        &file,
-        &crate::services::files::lock::SubmittedLockCredentials::none(),
-    )
-    .await?;
-    if current.blob_id != file.blob_id {
-        return Err(crate::errors::precondition_failed_with_code(
-            crate::api::api_error_code::ApiErrorCode::FileModifiedDuringWrite,
-            "file changed while the version restore was being prepared",
-        ));
-    }
-    storage::lock_storage_usage(&txn, scope).await?;
-    let history = revision_repo::lock_history_by_file_id(&txn, file.id).await?;
-    let target = load_revision_for_file(&txn, file.id, revision_id).await?;
-    let target_blob_id = target
-        .blob_id
-        .ok_or_else(|| AsterError::record_not_found("version content has been purged"))?;
-    let target_mime = target
-        .mime_type
-        .clone()
-        .unwrap_or_else(|| current.mime_type.clone());
-    let target_blob_was_changed = target_blob_id != file.blob_id;
+    let (updated, _, target_blob_was_changed) = transaction::with_effects(
+        state.writer_db(),
+        StorageCommitEffects::new(state),
+        async |txn, effects| {
+            let result: Result<(aster_drive_model::entities::file::Model, i64, bool)> = async {
+                let access = crate::services::workspace::scope::authorize_workspace_on(
+                    txn,
+                    scope,
+                    crate::services::workspace::scope::WorkspaceOperation::Restore,
+                    &crate::services::workspace::scope::WorkspaceAccessConstraints::default(),
+                )
+                .await?;
+                access.file(&file).await?;
+                let actor_username = storage::load_scope_actor_username(txn, scope).await?;
+                let current = crate::services::files::lock::enforce_file_mutation_on(
+                    txn,
+                    &file,
+                    &crate::services::files::lock::SubmittedLockCredentials::none(),
+                )
+                .await?;
+                if current.blob_id != file.blob_id {
+                    return Err(crate::errors::precondition_failed_with_code(
+                        crate::api::api_error_code::ApiErrorCode::FileModifiedDuringWrite,
+                        "file changed while the version restore was being prepared",
+                    ));
+                }
+                storage::lock_storage_usage(txn, scope).await?;
+                let history = revision_repo::lock_history_by_file_id(txn, file.id).await?;
+                let target = load_revision_for_file(txn, file.id, revision_id).await?;
+                let target_blob_id = target.blob_id.ok_or_else(|| {
+                    AsterError::record_not_found("version content has been purged")
+                })?;
+                let target_mime = target
+                    .mime_type
+                    .clone()
+                    .unwrap_or_else(|| current.mime_type.clone());
+                let target_blob_was_changed = target_blob_id != file.blob_id;
 
-    storage::update_storage_used(&txn, scope, target.logical_size).await?;
-    file_repo::increment_blob_ref_count(&txn, target_blob_id).await?;
-    revision_repo::restore_user_properties(&txn, file.id, target.id).await?;
-    revision_repo::append(
-        &txn,
-        file.id,
-        history.current_revision_id,
-        revision_repo::NewRevision {
-            blob_id: target_blob_id,
-            logical_size: target.logical_size,
-            mime_type: &target_mime,
-            content_sha256: target.content_sha256.as_deref(),
-            creator_user_id: Some(scope.actor_user_id()),
-            creator_display_name: &actor_username,
-            comment: Some("restored historical revision"),
-            reason: revision_repo::RevisionReason::Restore,
-            created_at: now,
-            etag: None,
+                storage::update_storage_used(txn, scope, target.logical_size).await?;
+                file_repo::increment_blob_ref_count(txn, target_blob_id).await?;
+                revision_repo::restore_user_properties(txn, file.id, target.id).await?;
+                revision_repo::append(
+                    txn,
+                    file.id,
+                    history.current_revision_id,
+                    revision_repo::NewRevision {
+                        blob_id: target_blob_id,
+                        logical_size: target.logical_size,
+                        mime_type: &target_mime,
+                        content_sha256: target.content_sha256.as_deref(),
+                        creator_user_id: Some(scope.actor_user_id()),
+                        creator_display_name: &actor_username,
+                        comment: Some("restored historical revision"),
+                        reason: revision_repo::RevisionReason::Restore,
+                        created_at: now,
+                        etag: None,
+                    },
+                )
+                .await
+                .map_err(super::revision::map_append_error)?;
+
+                let current_name = current.name.clone();
+                let before_activity = current.clone();
+                let mut active: aster_drive_model::entities::file::ActiveModel = current.into();
+                active.blob_id = Set(target_blob_id);
+                active.size = Set(target.logical_size);
+                active.mime_type = Set(target_mime.clone());
+                let classification =
+                    aster_forge_file_classification::classify_file(&current_name, &target_mime);
+                active.extension = Set(classification.extension);
+                active.compound_extension = Set(classification.compound_extension);
+                active.file_category = Set(classification.category);
+                active.updated_at = Set(now);
+                let mut updated = active
+                    .update(txn)
+                    .await
+                    .map_aster_err(AsterError::database_operation)?;
+                let activity = crate::services::workspace::activity::ActivityContext::actor(
+                    txn,
+                    scope.actor_user_id(),
+                    crate::services::workspace::activity::ActivitySource::Rest,
+                )
+                .await?;
+                crate::services::workspace::activity::file_changed(
+                    txn,
+                    &activity,
+                    &before_activity,
+                    &mut updated,
+                    aster_drive_model::types::AuditAction::FileVersionRestore,
+                )
+                .await?;
+                Ok((updated, target.logical_size, target_blob_was_changed))
+            }
+            .await;
+            let (updated, restored_size, target_blob_was_changed) = result?;
+            effects.publish_storage_change(
+                storage_change::StorageChangeEvent::new(
+                    storage_change::StorageChangeKind::FileVersionRestored,
+                    scope,
+                    vec![updated.id],
+                    vec![],
+                    vec![updated.folder_id],
+                )
+                .with_storage_delta(restored_size),
+            );
+            Ok::<_, AsterError>((updated, restored_size, target_blob_was_changed))
         },
     )
-    .await
-    .map_err(super::revision::map_append_error)?;
-
-    let current_name = current.name.clone();
-    let before_activity = current.clone();
-    let mut active: aster_drive_model::entities::file::ActiveModel = current.into();
-    active.blob_id = Set(target_blob_id);
-    active.size = Set(target.logical_size);
-    active.mime_type = Set(target_mime.clone());
-    let classification =
-        aster_forge_file_classification::classify_file(&current_name, &target_mime);
-    active.extension = Set(classification.extension);
-    active.compound_extension = Set(classification.compound_extension);
-    active.file_category = Set(classification.category);
-    active.updated_at = Set(now);
-    let mut updated = active
-        .update(&txn)
-        .await
-        .map_aster_err(AsterError::database_operation)?;
-    let activity = crate::services::workspace::activity::ActivityContext::actor(
-        &txn,
-        scope.actor_user_id(),
-        crate::services::workspace::activity::ActivitySource::Rest,
-    )
     .await?;
-    crate::services::workspace::activity::file_changed(
-        &txn,
-        &activity,
-        &before_activity,
-        &mut updated,
-        aster_drive_model::types::AuditAction::FileVersionRestore,
-    )
-    .await?;
-    transaction::commit(txn).await?;
 
     if target_blob_was_changed {
         let current_blob = file_repo::find_blob_by_id(state.writer_db(), file.blob_id).await?;
@@ -193,17 +215,6 @@ async fn restore_version_inner(
         }
     }
 
-    storage_change::publish(
-        state,
-        storage_change::StorageChangeEvent::new(
-            storage_change::StorageChangeKind::FileVersionRestored,
-            scope,
-            vec![updated.id],
-            vec![],
-            vec![updated.folder_id],
-        )
-        .with_storage_delta(target.logical_size),
-    );
     Ok(updated)
 }
 
@@ -213,39 +224,47 @@ async fn delete_version_inner(
     file: &aster_drive_model::entities::file::Model,
     revision_id: i64,
 ) -> Result<()> {
-    let txn = transaction::begin(state.writer_db()).await?;
-    storage::lock_storage_usage(&txn, scope).await?;
-    let history = revision_repo::lock_history_by_file_id(&txn, file.id).await?;
-    if history.current_revision_id == Some(revision_id) {
-        return Err(AsterError::validation_error(
-            "the current file revision cannot be deleted",
-        ));
-    }
-    let revision = load_revision_for_file(&txn, file.id, revision_id).await?;
-    let blob_id = revision
-        .blob_id
-        .ok_or_else(|| AsterError::record_not_found("version content has been purged"))?;
-    let reclaimed_bytes = revision.logical_size;
-    revision_repo::tombstone(&txn, revision).await?;
-    file_repo::decrement_blob_ref_count(&txn, blob_id).await?;
-    if reclaimed_bytes != 0 {
-        storage::update_storage_used(&txn, scope, -reclaimed_bytes).await?;
-    }
-    transaction::commit(txn).await?;
-
-    storage_change::publish(
-        state,
-        storage_change::StorageChangeEvent::new(
-            storage_change::StorageChangeKind::FileVersionDeleted,
-            scope,
-            vec![file.id],
-            vec![],
-            vec![file.folder_id],
-        )
-        .with_storage_delta(-reclaimed_bytes),
-    );
-    cleanup_blob_if_unreferenced(state, blob_id).await;
-    Ok(())
+    transaction::with_effects(
+        state.writer_db(),
+        StorageCommitEffects::new(state),
+        async |txn, effects| {
+            let result: Result<(i64, i64)> = async {
+                storage::lock_storage_usage(txn, scope).await?;
+                let history = revision_repo::lock_history_by_file_id(txn, file.id).await?;
+                if history.current_revision_id == Some(revision_id) {
+                    return Err(AsterError::validation_error(
+                        "the current file revision cannot be deleted",
+                    ));
+                }
+                let revision = load_revision_for_file(txn, file.id, revision_id).await?;
+                let blob_id = revision.blob_id.ok_or_else(|| {
+                    AsterError::record_not_found("version content has been purged")
+                })?;
+                let reclaimed_bytes = revision.logical_size;
+                revision_repo::tombstone(txn, revision).await?;
+                file_repo::decrement_blob_ref_count(txn, blob_id).await?;
+                if reclaimed_bytes != 0 {
+                    storage::update_storage_used(txn, scope, -reclaimed_bytes).await?;
+                }
+                Ok((blob_id, reclaimed_bytes))
+            }
+            .await;
+            let (blob_id, reclaimed_bytes) = result?;
+            effects.publish_storage_change(
+                storage_change::StorageChangeEvent::new(
+                    storage_change::StorageChangeKind::FileVersionDeleted,
+                    scope,
+                    vec![file.id],
+                    vec![],
+                    vec![file.folder_id],
+                )
+                .with_storage_delta(-reclaimed_bytes),
+            );
+            effects.cleanup_blobs_after_commit([blob_id]);
+            Ok::<_, AsterError>(())
+        },
+    )
+    .await
 }
 
 async fn restore_version_in_scope(
@@ -495,71 +514,58 @@ async fn audit_version_delete(
 }
 
 /// Trim a file's history down to the configured retention limit, one revision per
-/// transaction, reclaiming blob references and storage usage. Publishes a storage-change
-/// event when any revision was deleted.
+/// transaction, reclaiming blob references and storage usage. Each deleted revision
+/// publishes a storage-change event.
 pub async fn cleanup_excess(state: &PrimaryAppState, file_id: i64) -> Result<()> {
     let file = file_repo::find_by_id(state.writer_db(), file_id).await?;
     let scope = resource_scope_from_file(&file)?;
     let max_history = get_max_versions(state);
     let max_total = max_history.saturating_add(1);
-    let mut deleted_count = 0_u64;
-    let mut reclaimed_bytes = 0_i64;
-
+    // One revision per transaction keeps each write short; every retirement
+    // publishes its own event and releases its blob once it commits.
     loop {
-        let retired = transaction::with_transaction(state.writer_db(), async |txn| {
-            storage::lock_storage_usage_for_resource_scope(txn, scope).await?;
-            revision_repo::lock_history_by_file_id(txn, file_id).await?;
-            if revision_repo::count_by_file_id(txn, file_id).await? <= max_total {
-                return Ok::<Option<(i64, i64)>, AsterError>(None);
-            }
-            let Some(oldest) = revision_repo::find_oldest_non_current(txn, file_id).await? else {
-                return Ok(None);
-            };
-            let blob_id = oldest.blob_id.ok_or_else(|| {
-                AsterError::internal_error("active historical revision has no blob")
-            })?;
-            let size = oldest.logical_size;
-            revision_repo::tombstone(txn, oldest).await?;
-            file_repo::decrement_blob_ref_count(txn, blob_id).await?;
-            if size != 0 {
-                storage::update_storage_used_for_resource_scope(txn, scope, -size).await?;
-            }
-            Ok(Some((blob_id, size)))
-        })
+        let retired = transaction::with_effects(
+            state.writer_db(),
+            StorageCommitEffects::new(state),
+            async |txn, effects| {
+                storage::lock_storage_usage_for_resource_scope(txn, scope).await?;
+                revision_repo::lock_history_by_file_id(txn, file_id).await?;
+                if revision_repo::count_by_file_id(txn, file_id).await? <= max_total {
+                    return Ok::<bool, AsterError>(false);
+                }
+                let Some(oldest) = revision_repo::find_oldest_non_current(txn, file_id).await?
+                else {
+                    return Ok(false);
+                };
+                let blob_id = oldest.blob_id.ok_or_else(|| {
+                    AsterError::internal_error("active historical revision has no blob")
+                })?;
+                let size = oldest.logical_size;
+                revision_repo::tombstone(txn, oldest).await?;
+                file_repo::decrement_blob_ref_count(txn, blob_id).await?;
+                if size != 0 {
+                    storage::update_storage_used_for_resource_scope(txn, scope, -size).await?;
+                }
+                effects.publish_storage_change(
+                    storage_change::StorageChangeEvent::new_for_resource_scope(
+                        storage_change::StorageChangeKind::FileVersionDeleted,
+                        scope,
+                        vec![file_id],
+                        vec![],
+                        vec![file.folder_id],
+                    )
+                    .with_storage_delta(-size),
+                );
+                effects.cleanup_blobs_after_commit([blob_id]);
+                Ok::<_, AsterError>(true)
+            },
+        )
         .await?;
-        let Some((blob_id, size)) = retired else {
+        if !retired {
             break;
-        };
-        cleanup_blob_if_unreferenced(state, blob_id).await;
-        deleted_count += 1;
-        reclaimed_bytes = reclaimed_bytes
-            .checked_add(size)
-            .ok_or_else(|| AsterError::internal_error("revision cleanup byte count overflow"))?;
-    }
-
-    if deleted_count > 0 {
-        storage_change::publish(
-            state,
-            storage_change::StorageChangeEvent::new_for_resource_scope(
-                storage_change::StorageChangeKind::FileVersionDeleted,
-                scope,
-                vec![file_id],
-                vec![],
-                vec![file.folder_id],
-            )
-            .with_storage_delta(-reclaimed_bytes),
-        );
+        }
     }
     Ok(())
-}
-
-async fn cleanup_blob_if_unreferenced(state: &PrimaryAppState, blob_id: i64) {
-    if !crate::services::files::file::ensure_blob_cleanup_if_unreferenced(state, blob_id).await {
-        tracing::warn!(
-            blob_id,
-            "blob cleanup incomplete after revision retirement; blob row retained for retry"
-        );
-    }
 }
 
 fn get_max_versions(state: &PrimaryAppState) -> u64 {

@@ -13,7 +13,7 @@ use crate::api::api_error_code::ApiErrorCode;
 use crate::db::repository::{team_member_repo, team_repo, user_repo};
 use crate::errors::{AsterError, Result, auth_forbidden_with_code};
 use crate::runtime::SharedRuntimeState;
-use crate::services::workspace::storage;
+use crate::services::commit_effects::CommitEffects;
 use aster_drive_model::entities::team_member;
 use aster_drive_model::types::TeamMemberRole;
 
@@ -34,39 +34,6 @@ pub async fn list_admin_members(
 ) -> Result<TeamMemberPage> {
     team_repo::find_by_id(state.writer_db(), team_id).await?;
     load_team_member_page(state, team_id, &filters, limit, offset).await
-}
-
-async fn invalidate_webdav_auth_for_team_member_change(
-    state: &impl SharedRuntimeState,
-    team_id: i64,
-    member_user_id: i64,
-    operation: &'static str,
-) {
-    if let Err(first_error) =
-        crate::webdav::auth::invalidate_webdav_auth_for_team_member(state, team_id, member_user_id)
-            .await
-    {
-        tracing::warn!(
-            team_id,
-            member_user_id,
-            operation,
-            "failed to invalidate WebDAV auth cache after team member change, retrying: {first_error}"
-        );
-        if let Err(error) = crate::webdav::auth::invalidate_webdav_auth_for_team_member(
-            state,
-            team_id,
-            member_user_id,
-        )
-        .await
-        {
-            tracing::error!(
-                team_id,
-                member_user_id,
-                operation,
-                "failed to invalidate WebDAV auth cache after retry: {error}"
-            );
-        }
-    }
 }
 
 /// Loads one member's admin view by user ID, regardless of the member's status.
@@ -101,30 +68,36 @@ pub async fn add_admin_member(
     }
 
     let now = Utc::now();
-    let txn = transaction::begin(state.writer_db()).await?;
-    team_repo::lock_active_by_id(&txn, team_id).await?;
+    let membership = transaction::with_effects(
+        state.writer_db(),
+        CommitEffects::new(state),
+        async |txn, effects| {
+            team_repo::lock_active_by_id(txn, team_id).await?;
 
-    // 先锁团队再查 membership，避免并发添加把同一用户重复插入 team_members。
-    if team_member_repo::find_by_team_and_user(&txn, team_id, target_user.id)
-        .await?
-        .is_some()
-    {
-        return Err(existing_team_member_error());
-    }
+            // 先锁团队再查 membership，避免并发添加把同一用户重复插入 team_members。
+            if team_member_repo::find_by_team_and_user(txn, team_id, target_user.id)
+                .await?
+                .is_some()
+            {
+                return Err(existing_team_member_error());
+            }
 
-    let membership = team_member::ActiveModel {
-        team_id: Set(team_id),
-        user_id: Set(target_user.id),
-        role: Set(input.role),
-        created_at: Set(now),
-        updated_at: Set(now),
-        ..Default::default()
-    }
-    .insert(&txn)
-    .await
-    .map_err(map_member_create_error)?;
-    transaction::commit(txn).await?;
-    storage::invalidate_team_access_cache_for_member(state, team_id, target_user.id).await;
+            let membership = team_member::ActiveModel {
+                team_id: Set(team_id),
+                user_id: Set(target_user.id),
+                role: Set(input.role),
+                created_at: Set(now),
+                updated_at: Set(now),
+                ..Default::default()
+            }
+            .insert(txn)
+            .await
+            .map_err(map_member_create_error)?;
+            effects.invalidate_team_access_for_member(team_id, target_user.id);
+            Ok::<_, AsterError>(membership)
+        },
+    )
+    .await?;
 
     build_team_member_info(state, membership, target_user).await
 }
@@ -136,36 +109,41 @@ pub async fn update_admin_member_role(
     member_user_id: i64,
     role: TeamMemberRole,
 ) -> Result<TeamMemberInfo> {
-    let txn = transaction::begin(state.writer_db()).await?;
-    team_repo::lock_active_by_id(&txn, team_id).await?;
+    let (updated, target_user) = transaction::with_effects(
+        state.writer_db(),
+        CommitEffects::new(state),
+        async |txn, effects| {
+            team_repo::lock_active_by_id(txn, team_id).await?;
 
-    let target_membership = team_member_repo::find_by_team_and_user(&txn, team_id, member_user_id)
-        .await?
-        .ok_or_else(|| {
-            AsterError::record_not_found(format!("team member user #{member_user_id}"))
-        })?;
+            let target_membership =
+                team_member_repo::find_by_team_and_user(txn, team_id, member_user_id)
+                    .await?
+                    .ok_or_else(|| {
+                        AsterError::record_not_found(format!("team member user #{member_user_id}"))
+                    })?;
 
-    if target_membership.role.is_owner() && !role.is_owner() {
-        ensure_not_last_owner(&txn, team_id).await?;
-    }
-    if target_membership.role.can_manage_team() && !role.can_manage_team() {
-        ensure_not_last_manager(&txn, team_id).await?;
-    }
+            if target_membership.role.is_owner() && !role.is_owner() {
+                ensure_not_last_owner(txn, team_id).await?;
+            }
+            if target_membership.role.can_manage_team() && !role.can_manage_team() {
+                ensure_not_last_manager(txn, team_id).await?;
+            }
 
-    let mut active = target_membership.clone().into_active_model();
-    active.role = Set(role);
-    active.updated_at = Set(Utc::now());
-    let updated = team_member_repo::update(&txn, active).await?;
-    let target_user = user_repo::find_by_id(&txn, member_user_id).await?;
-    transaction::commit(txn).await?;
-    storage::invalidate_team_access_cache_for_member(state, team_id, member_user_id).await;
-    invalidate_webdav_auth_for_team_member_change(
-        state,
-        team_id,
-        member_user_id,
-        "admin_team_member_role_update",
+            let mut active = target_membership.clone().into_active_model();
+            active.role = Set(role);
+            active.updated_at = Set(Utc::now());
+            let updated = team_member_repo::update(txn, active).await?;
+            let target_user = user_repo::find_by_id(txn, member_user_id).await?;
+            effects.invalidate_team_access_for_member(team_id, member_user_id);
+            effects.invalidate_webdav_auth_for_team_member(
+                team_id,
+                member_user_id,
+                "admin_team_member_role_update",
+            );
+            Ok::<_, AsterError>((updated, target_user))
+        },
     )
-    .await;
+    .await?;
     build_team_member_info(state, updated, target_user).await
 }
 
@@ -175,32 +153,37 @@ pub async fn remove_admin_member(
     team_id: i64,
     member_user_id: i64,
 ) -> Result<()> {
-    let txn = transaction::begin(state.writer_db()).await?;
-    team_repo::lock_active_by_id(&txn, team_id).await?;
+    let target_membership = transaction::with_effects(
+        state.writer_db(),
+        CommitEffects::new(state),
+        async |txn, effects| {
+            team_repo::lock_active_by_id(txn, team_id).await?;
 
-    let target_membership = team_member_repo::find_by_team_and_user(&txn, team_id, member_user_id)
-        .await?
-        .ok_or_else(|| {
-            AsterError::record_not_found(format!("team member user #{member_user_id}"))
-        })?;
+            let target_membership =
+                team_member_repo::find_by_team_and_user(txn, team_id, member_user_id)
+                    .await?
+                    .ok_or_else(|| {
+                        AsterError::record_not_found(format!("team member user #{member_user_id}"))
+                    })?;
 
-    if target_membership.role.is_owner() {
-        ensure_not_last_owner(&txn, team_id).await?;
-    }
-    if target_membership.role.can_manage_team() {
-        ensure_not_last_manager(&txn, team_id).await?;
-    }
+            if target_membership.role.is_owner() {
+                ensure_not_last_owner(txn, team_id).await?;
+            }
+            if target_membership.role.can_manage_team() {
+                ensure_not_last_manager(txn, team_id).await?;
+            }
 
-    team_member_repo::delete(&txn, target_membership.id).await?;
-    transaction::commit(txn).await?;
-    storage::invalidate_team_access_cache_for_member(state, team_id, member_user_id).await;
-    invalidate_webdav_auth_for_team_member_change(
-        state,
-        team_id,
-        member_user_id,
-        "admin_team_member_removal",
+            team_member_repo::delete(txn, target_membership.id).await?;
+            effects.invalidate_team_access_for_member(team_id, member_user_id);
+            effects.invalidate_webdav_auth_for_team_member(
+                team_id,
+                member_user_id,
+                "admin_team_member_removal",
+            );
+            Ok::<_, AsterError>(target_membership)
+        },
     )
-    .await;
+    .await?;
     tracing::debug!(
         team_id,
         member_user_id,
@@ -258,43 +241,53 @@ pub async fn add_member(
     }
 
     let now = Utc::now();
-    let txn = transaction::begin(state.writer_db()).await?;
-    team_repo::lock_active_by_id(&txn, team_id).await?;
+    let membership = transaction::with_effects(
+        state.writer_db(),
+        CommitEffects::new(state),
+        async |txn, effects| {
+            team_repo::lock_active_by_id(txn, team_id).await?;
 
-    let actor_membership = team_member_repo::find_by_team_and_user(&txn, team_id, actor_user_id)
-        .await?
-        .ok_or_else(|| {
-            auth_forbidden_with_code(ApiErrorCode::TeamNotMember, "not a member of this team")
-        })?;
-    ensure_can_manage_team(actor_membership.role)?;
-    // admin 可以添加普通成员 / admin，但不能凭空再造 owner。
-    if !actor_membership.role.is_owner() && input.role.is_owner() {
-        return Err(auth_forbidden_with_code(
-            ApiErrorCode::TeamOwnerRequired,
-            "only a team owner can assign owner role",
-        ));
-    }
+            let actor_membership =
+                team_member_repo::find_by_team_and_user(txn, team_id, actor_user_id)
+                    .await?
+                    .ok_or_else(|| {
+                        auth_forbidden_with_code(
+                            ApiErrorCode::TeamNotMember,
+                            "not a member of this team",
+                        )
+                    })?;
+            ensure_can_manage_team(actor_membership.role)?;
+            // admin 可以添加普通成员 / admin，但不能凭空再造 owner。
+            if !actor_membership.role.is_owner() && input.role.is_owner() {
+                return Err(auth_forbidden_with_code(
+                    ApiErrorCode::TeamOwnerRequired,
+                    "only a team owner can assign owner role",
+                ));
+            }
 
-    if team_member_repo::find_by_team_and_user(&txn, team_id, target_user.id)
-        .await?
-        .is_some()
-    {
-        return Err(existing_team_member_error());
-    }
+            if team_member_repo::find_by_team_and_user(txn, team_id, target_user.id)
+                .await?
+                .is_some()
+            {
+                return Err(existing_team_member_error());
+            }
 
-    let membership = team_member::ActiveModel {
-        team_id: Set(team_id),
-        user_id: Set(target_user.id),
-        role: Set(input.role),
-        created_at: Set(now),
-        updated_at: Set(now),
-        ..Default::default()
-    }
-    .insert(&txn)
-    .await
-    .map_err(map_member_create_error)?;
-    transaction::commit(txn).await?;
-    storage::invalidate_team_access_cache_for_member(state, team_id, target_user.id).await;
+            let membership = team_member::ActiveModel {
+                team_id: Set(team_id),
+                user_id: Set(target_user.id),
+                role: Set(input.role),
+                created_at: Set(now),
+                updated_at: Set(now),
+                ..Default::default()
+            }
+            .insert(txn)
+            .await
+            .map_err(map_member_create_error)?;
+            effects.invalidate_team_access_for_member(team_id, target_user.id);
+            Ok::<_, AsterError>(membership)
+        },
+    )
+    .await?;
 
     build_team_member_info(state, membership, target_user).await
 }
@@ -308,52 +301,63 @@ pub async fn update_member_role(
     member_user_id: i64,
     role: TeamMemberRole,
 ) -> Result<TeamMemberInfo> {
-    let txn = transaction::begin(state.writer_db()).await?;
-    team_repo::lock_active_by_id(&txn, team_id).await?;
+    let (updated, target_user) = transaction::with_effects(
+        state.writer_db(),
+        CommitEffects::new(state),
+        async |txn, effects| {
+            team_repo::lock_active_by_id(txn, team_id).await?;
 
-    let actor_membership = team_member_repo::find_by_team_and_user(&txn, team_id, actor_user_id)
-        .await?
-        .ok_or_else(|| {
-            auth_forbidden_with_code(ApiErrorCode::TeamNotMember, "not a member of this team")
-        })?;
-    ensure_can_manage_team(actor_membership.role)?;
+            let actor_membership =
+                team_member_repo::find_by_team_and_user(txn, team_id, actor_user_id)
+                    .await?
+                    .ok_or_else(|| {
+                        auth_forbidden_with_code(
+                            ApiErrorCode::TeamNotMember,
+                            "not a member of this team",
+                        )
+                    })?;
+            ensure_can_manage_team(actor_membership.role)?;
 
-    let target_membership = team_member_repo::find_by_team_and_user(&txn, team_id, member_user_id)
-        .await?
-        .ok_or_else(|| {
-            AsterError::record_not_found(format!("team member user #{member_user_id}"))
-        })?;
+            let target_membership =
+                team_member_repo::find_by_team_and_user(txn, team_id, member_user_id)
+                    .await?
+                    .ok_or_else(|| {
+                        AsterError::record_not_found(format!("team member user #{member_user_id}"))
+                    })?;
 
-    // owner 相关角色变更比普通 admin 更严格：
-    // 非 owner 既不能降 owner，也不能把别人升成 owner。
-    if !actor_membership.role.is_owner() && (target_membership.role.is_owner() || role.is_owner()) {
-        return Err(auth_forbidden_with_code(
-            ApiErrorCode::TeamOwnerRequired,
-            "only a team owner can manage owner memberships",
-        ));
-    }
+            // owner 相关角色变更比普通 admin 更严格：
+            // 非 owner 既不能降 owner，也不能把别人升成 owner。
+            if !actor_membership.role.is_owner()
+                && (target_membership.role.is_owner() || role.is_owner())
+            {
+                return Err(auth_forbidden_with_code(
+                    ApiErrorCode::TeamOwnerRequired,
+                    "only a team owner can manage owner memberships",
+                ));
+            }
 
-    if target_membership.role.is_owner() && !role.is_owner() {
-        ensure_not_last_owner(&txn, team_id).await?;
-    }
-    if target_membership.role.can_manage_team() && !role.can_manage_team() {
-        ensure_not_last_manager(&txn, team_id).await?;
-    }
+            if target_membership.role.is_owner() && !role.is_owner() {
+                ensure_not_last_owner(txn, team_id).await?;
+            }
+            if target_membership.role.can_manage_team() && !role.can_manage_team() {
+                ensure_not_last_manager(txn, team_id).await?;
+            }
 
-    let mut active = target_membership.clone().into_active_model();
-    active.role = Set(role);
-    active.updated_at = Set(Utc::now());
-    let updated = team_member_repo::update(&txn, active).await?;
-    let target_user = user_repo::find_by_id(&txn, member_user_id).await?;
-    transaction::commit(txn).await?;
-    storage::invalidate_team_access_cache_for_member(state, team_id, member_user_id).await;
-    invalidate_webdav_auth_for_team_member_change(
-        state,
-        team_id,
-        member_user_id,
-        "team_member_role_update",
+            let mut active = target_membership.clone().into_active_model();
+            active.role = Set(role);
+            active.updated_at = Set(Utc::now());
+            let updated = team_member_repo::update(txn, active).await?;
+            let target_user = user_repo::find_by_id(txn, member_user_id).await?;
+            effects.invalidate_team_access_for_member(team_id, member_user_id);
+            effects.invalidate_webdav_auth_for_team_member(
+                team_id,
+                member_user_id,
+                "team_member_role_update",
+            );
+            Ok::<_, AsterError>((updated, target_user))
+        },
     )
-    .await;
+    .await?;
     build_team_member_info(state, updated, target_user).await
 }
 
@@ -365,48 +369,57 @@ pub async fn remove_member(
     actor_user_id: i64,
     member_user_id: i64,
 ) -> Result<()> {
-    let txn = transaction::begin(state.writer_db()).await?;
-    team_repo::lock_active_by_id(&txn, team_id).await?;
+    let target_membership = transaction::with_effects(
+        state.writer_db(),
+        CommitEffects::new(state),
+        async |txn, effects| {
+            team_repo::lock_active_by_id(txn, team_id).await?;
 
-    let actor_membership = team_member_repo::find_by_team_and_user(&txn, team_id, actor_user_id)
-        .await?
-        .ok_or_else(|| {
-            auth_forbidden_with_code(ApiErrorCode::TeamNotMember, "not a member of this team")
-        })?;
-    let target_membership = team_member_repo::find_by_team_and_user(&txn, team_id, member_user_id)
-        .await?
-        .ok_or_else(|| {
-            AsterError::record_not_found(format!("team member user #{member_user_id}"))
-        })?;
+            let actor_membership =
+                team_member_repo::find_by_team_and_user(txn, team_id, actor_user_id)
+                    .await?
+                    .ok_or_else(|| {
+                        auth_forbidden_with_code(
+                            ApiErrorCode::TeamNotMember,
+                            "not a member of this team",
+                        )
+                    })?;
+            let target_membership =
+                team_member_repo::find_by_team_and_user(txn, team_id, member_user_id)
+                    .await?
+                    .ok_or_else(|| {
+                        AsterError::record_not_found(format!("team member user #{member_user_id}"))
+                    })?;
 
-    // 成员可以自行退出团队；只有在“替别人移除成员”时才强制要求 manager 权限。
-    if actor_user_id != member_user_id {
-        ensure_can_manage_team(actor_membership.role)?;
-        if !actor_membership.role.is_owner() && target_membership.role.is_owner() {
-            return Err(auth_forbidden_with_code(
-                ApiErrorCode::TeamOwnerRequired,
-                "only a team owner can remove an owner",
-            ));
-        }
-    }
+            // 成员可以自行退出团队；只有在“替别人移除成员”时才强制要求 manager 权限。
+            if actor_user_id != member_user_id {
+                ensure_can_manage_team(actor_membership.role)?;
+                if !actor_membership.role.is_owner() && target_membership.role.is_owner() {
+                    return Err(auth_forbidden_with_code(
+                        ApiErrorCode::TeamOwnerRequired,
+                        "only a team owner can remove an owner",
+                    ));
+                }
+            }
 
-    if target_membership.role.is_owner() {
-        ensure_not_last_owner(&txn, team_id).await?;
-    }
-    if target_membership.role.can_manage_team() {
-        ensure_not_last_manager(&txn, team_id).await?;
-    }
+            if target_membership.role.is_owner() {
+                ensure_not_last_owner(txn, team_id).await?;
+            }
+            if target_membership.role.can_manage_team() {
+                ensure_not_last_manager(txn, team_id).await?;
+            }
 
-    team_member_repo::delete(&txn, target_membership.id).await?;
-    transaction::commit(txn).await?;
-    storage::invalidate_team_access_cache_for_member(state, team_id, member_user_id).await;
-    invalidate_webdav_auth_for_team_member_change(
-        state,
-        team_id,
-        member_user_id,
-        "team_member_removal",
+            team_member_repo::delete(txn, target_membership.id).await?;
+            effects.invalidate_team_access_for_member(team_id, member_user_id);
+            effects.invalidate_webdav_auth_for_team_member(
+                team_id,
+                member_user_id,
+                "team_member_removal",
+            );
+            Ok::<_, AsterError>(target_membership)
+        },
     )
-    .await;
+    .await?;
     tracing::debug!(
         team_id,
         actor_user_id,
