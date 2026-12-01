@@ -3,9 +3,10 @@
 use crate::errors::{AsterError, Result};
 use aster_drive_model::entities::upload_session::{self, Entity as UploadSession};
 use aster_drive_model::types::{UploadSessionKind, UploadSessionStatus};
+use aster_forge_db::lock::LockingSelect;
 use sea_orm::{
-    ActiveModelTrait, ColumnTrait, ConnectionTrait, DbBackend, EntityTrait, ExprTrait,
-    PaginatorTrait, QueryFilter, QueryOrder, QuerySelect, SqlErr, sea_query::Expr,
+    ActiveModelTrait, ColumnTrait, ConnectionTrait, EntityTrait, ExprTrait, PaginatorTrait,
+    QueryFilter, QueryOrder, QuerySelect, TransactionTrait, sea_query::Expr,
 };
 
 /// Finds an upload session by id.
@@ -23,15 +24,11 @@ pub async fn find_by_id<C: ConnectionTrait>(db: &C, id: &str) -> Result<upload_s
 ///
 /// Other backends fall back to an unlocked read.
 pub async fn lock_by_id<C: ConnectionTrait>(db: &C, id: &str) -> Result<upload_session::Model> {
-    match db.get_database_backend() {
-        DbBackend::Postgres | DbBackend::MySql => UploadSession::find_by_id(id.to_string())
-            .lock_exclusive()
-            .one(db)
-            .await
-            .map_err(AsterError::from)?
-            .ok_or_else(|| AsterError::upload_session_not_found(format!("session {id}"))),
-        _ => find_by_id(db, id).await,
-    }
+    UploadSession::find_by_id(id.to_string())
+        .one_for_update(db)
+        .await
+        .map_err(AsterError::from)?
+        .ok_or_else(|| AsterError::upload_session_not_found(format!("session {id}")))
 }
 
 /// Inserts a new upload session row.
@@ -46,7 +43,11 @@ pub async fn create<C: ConnectionTrait>(
 ///
 /// Returns `false` when a session with the same id already exists; the model must carry
 /// its id before calling.
-pub async fn try_create<C: ConnectionTrait>(
+///
+/// The insert runs in its own savepoint when `db` is a transaction: a failed INSERT aborts a
+/// PostgreSQL transaction, so the id lookup that tells an id conflict from any other unique
+/// conflict could not run in the caller's transaction otherwise.
+pub async fn try_create<C: ConnectionTrait + TransactionTrait>(
     db: &C,
     model: upload_session::ActiveModel,
 ) -> Result<bool> {
@@ -55,26 +56,27 @@ pub async fn try_create<C: ConnectionTrait>(
             AsterError::internal_error("upload session id must be set before insert")
         })?;
 
-    match UploadSession::insert(model)
-        .exec_without_returning(db)
-        .await
-    {
+    let inserted = aster_forge_db::transaction::with_transaction(db, async |savepoint| {
+        UploadSession::insert(model)
+            .exec_without_returning(savepoint)
+            .await
+            .map_err(AsterError::from)
+    })
+    .await;
+    match inserted {
         Ok(1) => Ok(true),
         Ok(rows) => Err(AsterError::internal_error(format!(
             "upload session insert affected {rows} rows"
         ))),
-        Err(err) => {
-            if is_unique_conflict_db_err(&err) && upload_session_id_exists(db, &id).await? {
-                Ok(false)
-            } else {
-                Err(AsterError::from(err))
-            }
+        Err(err)
+            if err.database_error_kind()
+                == Some(aster_forge_db::DatabaseErrorKind::UniqueConstraint)
+                && upload_session_id_exists(db, &id).await? =>
+        {
+            Ok(false)
         }
+        Err(err) => Err(err),
     }
-}
-
-fn is_unique_conflict_db_err(err: &sea_orm::DbErr) -> bool {
-    matches!(err.sql_err(), Some(SqlErr::UniqueConstraintViolation(_)))
 }
 
 async fn upload_session_id_exists<C: ConnectionTrait>(db: &C, id: &str) -> Result<bool> {
@@ -873,7 +875,6 @@ mod tests {
 
     #[tokio::test]
     async fn provider_completion_transfers_object_cleanup_authority_atomically() {
-        use sea_orm::TransactionTrait;
         let db = build_test_db().await;
         for kind in [
             UploadSessionKind::ProviderDirectResumable,
@@ -885,7 +886,7 @@ mod tests {
             row.object_temp_key = Some("files/permanent-provider-object".into());
             row.provider_session_ciphertext = Some("encrypted-protocol-state".into());
             row.into_active_model().insert(&db).await.unwrap();
-            let txn = db.begin().await.unwrap();
+            let txn = aster_forge_db::transaction::begin(&db).await.unwrap();
             assert!(complete_if_assembling(&txn, &id, 123).await.unwrap());
             assert!(
                 find_by_id(&txn, &id)

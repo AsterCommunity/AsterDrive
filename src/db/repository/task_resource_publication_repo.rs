@@ -4,10 +4,9 @@ use aster_drive_model::{
     entities::{background_task, file, folder, task_resource_publication},
     types::BackgroundTaskStatus,
 };
+use aster_forge_db::lock::LockingSelect;
 use aster_forge_tasks::TaskLease;
-use sea_orm::{
-    ActiveModelTrait, ColumnTrait, ConnectionTrait, EntityTrait, QueryFilter, QuerySelect, Set,
-};
+use sea_orm::{ActiveModelTrait, ColumnTrait, ConnectionTrait, EntityTrait, QueryFilter, Set};
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 
@@ -137,13 +136,10 @@ impl TaskResourcePublication {
 
     /// Serializes publication with task takeover. A stale producer must roll its product transaction back.
     pub async fn lock_owner<C: ConnectionTrait>(&self, db: &C) -> Result<()> {
-        let mut query = background_task::Entity::find_by_id(self.lease.task_id)
+        let query = background_task::Entity::find_by_id(self.lease.task_id)
             .filter(background_task::Column::ProcessingToken.eq(self.lease.processing_token))
             .filter(background_task::Column::Status.eq(BackgroundTaskStatus::Processing));
-        if db.get_database_backend() != sea_orm::DbBackend::Sqlite {
-            query = query.lock_exclusive();
-        }
-        if query.one(db).await?.is_none() {
+        if query.one_for_update(db).await?.is_none() {
             return Err(aster_forge_tasks::TaskCoreError::LeaseLost {
                 task_id: self.lease.task_id,
                 processing_token: self.lease.processing_token,

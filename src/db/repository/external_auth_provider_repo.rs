@@ -102,14 +102,9 @@ pub async fn lock_by_id<C: ConnectionTrait>(
     db: &C,
     id: i64,
 ) -> Result<external_auth_provider::Model> {
-    use sea_orm::{DbBackend, QuerySelect};
-    let query = ExternalAuthProvider::find_by_id(id);
-    let query = match db.get_database_backend() {
-        DbBackend::Sqlite => query,
-        _ => query.lock_exclusive(),
-    };
-    query
-        .one(db)
+    use aster_forge_db::lock::LockingSelect;
+    ExternalAuthProvider::find_by_id(id)
+        .one_for_update(db)
         .await
         .map_err(AsterError::from)?
         .ok_or_else(|| AsterError::record_not_found(format!("external auth provider #{id}")))

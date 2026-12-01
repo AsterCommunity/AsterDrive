@@ -23,6 +23,11 @@ impl MigrationTrait for Migration {
     }
 }
 
+#[expect(
+    clippy::disallowed_methods,
+    reason = "SeaORM migrations report DbErr; the applied-migration table, not the commit \
+              acknowledgement, decides whether a migration ran"
+)]
 async fn rewrite_configs(manager: &SchemaManager<'_>, upgrade: bool) -> Result<(), DbErr> {
     let transaction = manager.get_connection().begin().await?;
     for (table, column, filter_column, filter_value) in [

@@ -1,12 +1,12 @@
 //! Repository for the canonical immutable file revision ledger.
 
+use aster_forge_db::lock::LockingSelect;
 use std::collections::HashMap;
 
 use chrono::Utc;
 use sea_orm::{
     ActiveModelTrait, ColumnTrait, ConnectionTrait, DbBackend, EntityTrait, ExprTrait,
-    IsolationLevel, PaginatorTrait, QueryFilter, QueryOrder, QuerySelect, RelationTrait, Set,
-    TransactionSession, TransactionTrait,
+    PaginatorTrait, QueryFilter, QueryOrder, QuerySelect, RelationTrait, Set,
     sea_query::{CaseStatement, Expr},
 };
 
@@ -785,31 +785,26 @@ pub async fn find_current_by_file_id<C: ConnectionTrait>(
     Ok(revision)
 }
 
-/// Loads a file, its blob, and its current revision inside a fresh transaction.
-///
-/// PostgreSQL and MySQL use repeatable-read isolation so the three reads observe one
-/// consistent snapshot; other backends use the default isolation level.
-pub async fn find_file_blob_and_current_revision<C: ConnectionTrait + TransactionTrait>(
+/// Loads a file, its blob, and its current revision from one read snapshot, so the three
+/// reads observe one consistent state.
+pub async fn find_file_blob_and_current_revision<C>(
     db: &C,
     file_id: i64,
 ) -> Result<(
     file::Model,
     aster_drive_model::entities::file_blob::Model,
     file_revision::Model,
-)> {
-    let txn = match db.get_database_backend() {
-        DbBackend::Postgres | DbBackend::MySql => {
-            db.begin_with_config(Some(IsolationLevel::RepeatableRead), None)
-                .await
-        }
-        _ => db.begin().await,
-    }
-    .map_err(AsterError::from)?;
-    let file = crate::db::repository::file_repo::find_by_id(&txn, file_id).await?;
-    let blob = crate::db::repository::file_repo::find_blob_by_id(&txn, file.blob_id).await?;
-    let revision = find_current_by_file_id(&txn, file_id).await?;
-    txn.commit().await.map_err(AsterError::from)?;
-    Ok((file, blob, revision))
+)>
+where
+    C: aster_forge_db::transaction::RootConnection + ConnectionTrait,
+{
+    aster_forge_db::transaction::with_read_snapshot(db, async |txn| {
+        let file = crate::db::repository::file_repo::find_by_id(txn, file_id).await?;
+        let blob = crate::db::repository::file_repo::find_blob_by_id(txn, file.blob_id).await?;
+        let revision = find_current_by_file_id(txn, file_id).await?;
+        Ok((file, blob, revision))
+    })
+    .await
 }
 
 /// Returns the ETag of a file's current head revision.
@@ -884,11 +879,7 @@ pub async fn lock_history_by_file_id<C: ConnectionTrait>(
 ) -> Result<file_revision_history::Model> {
     let query =
         FileRevisionHistory::find().filter(file_revision_history::Column::FileId.eq(file_id));
-    let history = match db.get_database_backend() {
-        DbBackend::Postgres | DbBackend::MySql => query.lock_exclusive().one(db).await,
-        _ => query.one(db).await,
-    }
-    .map_err(AsterError::from)?;
+    let history = query.one_for_update(db).await.map_err(AsterError::from)?;
     history.ok_or_else(|| {
         AsterError::internal_error(format!("file #{file_id} has no revision history"))
     })

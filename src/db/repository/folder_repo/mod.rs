@@ -9,7 +9,7 @@ mod trash;
 pub(crate) use common::FolderScope;
 pub use common::{
     duplicate_name_error, duplicate_name_message, is_any_duplicate_name_error,
-    is_duplicate_name_error, is_name_conflict_db_err, map_bulk_name_db_err, map_name_db_err,
+    is_duplicate_name_error, map_bulk_name_db_err, map_name_db_err,
 };
 pub use mutation::{
     clear_policy_references, create, create_many, create_or_find_by_name_in_parent,

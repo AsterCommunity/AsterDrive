@@ -9,7 +9,7 @@ use crate::config::{
     branding,
     local_email_policy::LocalEmailPolicy,
 };
-use crate::db::repository::system_initialization_repo;
+use crate::db::repository::{system_initialization_repo, user_repo};
 use crate::errors::{Result, auth_forbidden_with_code, validation_error_with_code};
 use crate::runtime::SharedRuntimeState;
 use crate::services::{mail::outbox, mail::template::MailTemplatePayload};
@@ -236,9 +236,21 @@ pub async fn resend_register_activation(
         return Ok(RegisterActivationResendOutcome::EmailPolicyRejected);
     }
 
+    let policy = RuntimeContactVerificationPolicy::from_runtime_config(state.runtime_config());
+    let site_name = branding::title_or_default(state.runtime_config());
+
+    let txn = transaction::begin(state.writer_db()).await?;
+    // The cooldown is decided on the locked row so concurrent resends cannot both pass it.
+    let locked = user_repo::lock_by_id(&txn, user.id).await?;
+    if !locked.status.is_active() {
+        return Ok(RegisterActivationResendOutcome::AccountDisabled);
+    }
+    if is_email_verified(&locked) {
+        return Ok(RegisterActivationResendOutcome::AlreadyActive);
+    }
     if !resend_allowed(
         state,
-        state.writer_db(),
+        &txn,
         user.id,
         VerificationPurpose::RegisterActivation,
     )
@@ -250,10 +262,6 @@ pub async fn resend_register_activation(
         );
         return Ok(RegisterActivationResendOutcome::Cooldown);
     }
-    let policy = RuntimeContactVerificationPolicy::from_runtime_config(state.runtime_config());
-    let site_name = branding::title_or_default(state.runtime_config());
-
-    let txn = transaction::begin(state.writer_db()).await?;
     let token = match issue_contact_verification_token(
         &txn,
         user.id,

@@ -58,6 +58,11 @@ fn directed_names(
 
 /// Atomically normalize audit identifiers and the configured action selection.
 /// Leave historical payloads and actor/target snapshots untouched; reject invalid selection JSON.
+#[expect(
+    clippy::disallowed_methods,
+    reason = "SeaORM migrations report DbErr; the applied-migration table, not the commit \
+              acknowledgement, decides whether a migration ran"
+)]
 async fn rewrite_names(manager: &SchemaManager<'_>, upgrade: bool) -> Result<(), DbErr> {
     // A nested transaction is a savepoint under the product migration lock;
     // MySQL also gets an explicit DML transaction, so config/log changes agree.

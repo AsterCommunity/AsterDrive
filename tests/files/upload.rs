@@ -7304,7 +7304,7 @@ async fn test_file_upload_get_progress_uses_db_parts_for_terminal_relay_multipar
 async fn test_sqlite_reader_queries_stay_independent_but_auth_waits_for_writer_revocation() {
     use aster_drive::runtime::SharedRuntimeState;
     use aster_forge_utils::raii::TempDirGuard;
-    use sea_orm::{ConnectionTrait, TransactionTrait};
+    use sea_orm::ConnectionTrait;
 
     let temp_dir =
         std::env::temp_dir().join(format!("asterdrive-reader-routes-{}", uuid::Uuid::new_v4()));
@@ -7340,7 +7340,9 @@ async fn test_sqlite_reader_queries_stay_independent_but_auth_waits_for_writer_r
     )
     .await;
 
-    let txn = state.writer_db().begin().await.unwrap();
+    let txn = aster_forge_db::transaction::begin(state.writer_db())
+        .await
+        .unwrap();
     txn.execute_unprepared("UPDATE users SET updated_at = updated_at WHERE id = -1")
         .await
         .unwrap();
@@ -7374,7 +7376,7 @@ async fn test_sqlite_reader_queries_stay_independent_but_auth_waits_for_writer_r
     aster_drive::db::repository::user_repo::bump_session_version(&txn, user.id)
         .await
         .unwrap();
-    txn.commit().await.unwrap();
+    aster_forge_db::transaction::commit(txn).await.unwrap();
     // 三个 future 已进入同一单连接 writer 的等待队列，必须共同推进，不能让
     // 先获连接的认证 future 停在未 poll 状态、反过来饿死后面的业务授权查询。
     let (authentication, listing, progress) = timeout(Duration::from_secs(5), async {
@@ -9707,4 +9709,75 @@ async fn native_numbered_resumable_pipeline_verifies_publication_quota_recovery_
             if team_id.is_some() { 0 } else { size }
         );
     }
+}
+
+/// An id conflict inside the caller's transaction is still reported as `Ok(false)`, and the
+/// transaction stays usable. On PostgreSQL the failed INSERT would abort the transaction and
+/// make the follow-up id lookup fail.
+#[actix_web::test]
+async fn test_upload_session_try_create_reports_id_conflict_inside_a_transaction() {
+    use aster_drive::db::repository::{policy_repo, upload_session_repo};
+    use sea_orm::Set;
+
+    let state = common::setup().await;
+    let user = common::create_test_account(
+        &state,
+        "trycreatetxn",
+        "trycreatetxn@test.com",
+        "password123",
+    )
+    .await
+    .unwrap();
+    let policy = policy_repo::find_default(state.writer_db())
+        .await
+        .unwrap()
+        .expect("default policy should exist");
+    let upload_id = new_test_upload_id();
+    let now = chrono::Utc::now();
+    let build_model = || aster_drive_model::entities::upload_session::ActiveModel {
+        id: Set(upload_id.clone()),
+        user_id: Set(user.id),
+        team_id: Set(None),
+        frontend_client_id: Set(None),
+        filename: Set("try-create-txn.bin".to_string()),
+        mime_type: Set("application/octet-stream".to_string()),
+        total_size: Set(1),
+        chunk_size: Set(1),
+        total_chunks: Set(1),
+        received_count: Set(0),
+        folder_id: Set(None),
+        policy_id: Set(policy.id),
+        placement_profile_id: Set(1),
+        placement_rule_id: Set(None),
+        placement_revision: Set(1),
+        placement_execution_preference: Set("automatic".to_string()),
+        status: Set(aster_drive_model::types::UploadSessionStatus::Uploading),
+        session_kind: Set(aster_drive_model::types::UploadSessionKind::OffsetStaging),
+        object_temp_key: Set(None),
+        object_multipart_id: Set(None),
+        provider_session_ciphertext: Set(None),
+        file_id: Set(None),
+        created_at: Set(now),
+        expires_at: Set(now + chrono::Duration::hours(1)),
+        updated_at: Set(now),
+    };
+    assert!(
+        upload_session_repo::try_create(state.writer_db(), build_model())
+            .await
+            .unwrap()
+    );
+
+    let txn = aster_forge_db::transaction::begin(state.writer_db())
+        .await
+        .unwrap();
+    assert!(
+        !upload_session_repo::try_create(&txn, build_model())
+            .await
+            .expect("an id conflict inside a transaction is idempotence, not an error")
+    );
+    // The transaction is still usable after the conflict.
+    upload_session_repo::find_by_id(&txn, &upload_id)
+        .await
+        .expect("the transaction must stay usable");
+    aster_forge_db::transaction::commit(txn).await.unwrap();
 }

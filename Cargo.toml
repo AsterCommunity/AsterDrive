@@ -34,12 +34,12 @@ aster_drive_storage = { path = "crates/aster_drive_storage" }
 aster_forge_alloc = { version = "=0.1.0-alpha.2" }
 aster_forge_api = { version = "=0.1.0-alpha.2" }
 aster_forge_api_docs_macros = { version = "=0.1.0-alpha.1" }
-aster_forge_audit = { version = "=0.1.0-alpha.5" }
+aster_forge_audit = { version = "=0.1.0-alpha.6" }
 aster_forge_auth = { version = "=0.1.0-alpha.5" }
 aster_forge_cache = { version = "=0.1.0-alpha.4" }
 aster_forge_config = { version = "=0.1.0-alpha.4" }
 aster_forge_crypto = { version = "=0.1.0-alpha.4" }
-aster_forge_db = { version = "=0.1.0-alpha.5" }
+aster_forge_db = { version = "=0.1.0-alpha.6" }
 aster_forge_db_migration = { version = "=0.1.0-alpha.3" }
 aster_forge_events = { version = "=0.1.0-alpha.4" }
 aster_forge_external_auth = { version = "=0.1.0-alpha.5" }

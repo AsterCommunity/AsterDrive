@@ -2,10 +2,10 @@
 
 use crate::errors::{AsterError, Result};
 use aster_drive_model::entities::wopi_session::{self, Entity as WopiSession};
+use aster_forge_db::lock::LockingSelect;
 use chrono::Utc;
 use sea_orm::{
-    ActiveModelTrait, ColumnTrait, ConnectionTrait, DatabaseConnection, DbBackend, EntityTrait,
-    QueryFilter, QuerySelect,
+    ActiveModelTrait, ColumnTrait, ConnectionTrait, DatabaseConnection, EntityTrait, QueryFilter,
 };
 
 /// Publication reads are current reads, synchronized with session deletion/expiry updates.
@@ -15,9 +15,10 @@ pub(crate) async fn find_for_authorization<C: ConnectionTrait>(
     for_update: bool,
 ) -> Result<Option<wopi_session::Model>> {
     let query = WopiSession::find_by_id(id);
-    let query = match (for_update, db.get_database_backend()) {
-        (true, DbBackend::MySql | DbBackend::Postgres) => query.lock_exclusive(),
-        _ => query,
+    let query = if for_update {
+        query.for_update_on(db.get_database_backend())
+    } else {
+        query
     };
     query.one(db).await.map_err(AsterError::from)
 }

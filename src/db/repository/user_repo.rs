@@ -5,6 +5,7 @@ use crate::errors::{AsterError, Result};
 use aster_drive_model::entities::user::{self, Entity as User};
 use aster_drive_model::types::{UserRole, UserStatus};
 use aster_forge_api::SortOrder;
+use aster_forge_db::lock::LockingSelect;
 use aster_forge_db::pagination::fetch_offset_page;
 use aster_forge_db::search_query::{
     escape_like_query, lower_like_condition, mysql_boolean_mode_query, sqlite_fts_match_condition,
@@ -117,16 +118,11 @@ pub(crate) async fn find_authorization_fields<C: ConnectionTrait>(
 /// Other backends fall back to an unlocked read. Errors with `RecordNotFound` when the
 /// account does not exist.
 pub async fn lock_by_id<C: ConnectionTrait>(db: &C, id: i64) -> Result<user::Model> {
-    match db.get_database_backend() {
-        DbBackend::Postgres | DbBackend::MySql => User::find_by_id(id)
-            .lock_exclusive()
-            .one(db)
-            .await
-            .map_err(AsterError::from)?
-            .ok_or_else(|| AsterError::record_not_found(format!("user #{id}"))),
-        DbBackend::Sqlite => find_by_id(db, id).await,
-        _ => find_by_id(db, id).await,
-    }
+    User::find_by_id(id)
+        .one_for_update(db)
+        .await
+        .map_err(AsterError::from)?
+        .ok_or_else(|| AsterError::record_not_found(format!("user #{id}")))
 }
 
 /// Lists the users with the given ids; unknown ids are simply absent from the result.
@@ -210,6 +206,52 @@ pub async fn find_by_pending_email<C: ConnectionTrait>(
         .one(db)
         .await
         .map_err(AsterError::from)
+}
+
+/// The existing identity a new account collided with.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum IdentityConflict {
+    /// Another account already uses the username.
+    Username,
+    /// Another account uses the email as its address or pending address.
+    Email,
+}
+
+/// Finds the committed account that a new `username`/`email` collides with.
+///
+/// Called after an account insert was rejected, inside the caller's transaction. On MySQL the
+/// transaction's REPEATABLE READ snapshot predates a concurrently committed winner, so plain
+/// reads would not see it; a locking read (`FOR SHARE`) on PostgreSQL and MySQL reads the
+/// latest committed version. SQLite serializes writers and has no row locks.
+pub async fn find_identity_conflict<C: ConnectionTrait>(
+    db: &C,
+    username: &str,
+    email: &str,
+) -> Result<Option<IdentityConflict>> {
+    let current = |query: Select<User>| match db.get_database_backend() {
+        DbBackend::Postgres | DbBackend::MySql => query.lock_shared(),
+        _ => query,
+    };
+    if current(User::find().filter(user::Column::Username.eq(username)))
+        .one(db)
+        .await
+        .map_err(AsterError::from)?
+        .is_some()
+    {
+        return Ok(Some(IdentityConflict::Username));
+    }
+    let email_taken = current(
+        User::find().filter(
+            Condition::any()
+                .add(user::Column::Email.eq(email))
+                .add(user::Column::PendingEmail.eq(email)),
+        ),
+    )
+    .one(db)
+    .await
+    .map_err(AsterError::from)?
+    .is_some();
+    Ok(email_taken.then_some(IdentityConflict::Email))
 }
 
 /// Lists every user, ordered by id ascending.
@@ -574,6 +616,7 @@ pub async fn bump_session_version<C: ConnectionTrait>(db: &C, id: i64) -> Result
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::api::api_error_code::ApiErrorCode;
     use sea_orm::{DbBackend, QueryTrait};
 
     #[test]
@@ -636,7 +679,7 @@ mod tests {
         let sql = format!(
             "{}",
             User::find_by_id(42)
-                .lock_exclusive()
+                .for_update_on(DbBackend::Postgres)
                 .build(DbBackend::Postgres)
         );
 
@@ -683,5 +726,132 @@ mod tests {
             "{sql}"
         );
         assert!(sql.as_str().contains(r#"WHERE "users"."id" = 9"#), "{sql}");
+    }
+
+    fn identity_row(id: i64) -> user::Model {
+        let now = chrono::Utc::now();
+        user::Model {
+            id,
+            username: format!("user{id}"),
+            email: format!("user{id}@example.com"),
+            password_hash: "x".to_string(),
+            role: UserRole::User,
+            status: UserStatus::Active,
+            must_change_password: false,
+            session_version: 1,
+            email_verified_at: Some(now),
+            pending_email: None,
+            storage_used: 0,
+            storage_quota: 0,
+            policy_group_id: None,
+            created_at: now,
+            updated_at: now,
+            config: None,
+        }
+    }
+
+    /// Runs `find_identity_conflict` against canned lookup results and returns the outcome
+    /// with the SQL it issued.
+    async fn identity_conflict_with_results(
+        backend: DbBackend,
+        results: Vec<Vec<user::Model>>,
+    ) -> (Option<IdentityConflict>, Vec<String>) {
+        let db = sea_orm::MockDatabase::new(backend)
+            .append_query_results(results)
+            .into_connection();
+        let conflict = find_identity_conflict(&db, "alice", "alice@example.com")
+            .await
+            .expect("mock lookups should succeed");
+        let statements = db
+            .into_transaction_log()
+            .iter()
+            .flat_map(|transaction| transaction.statements())
+            .map(|statement| statement.sql.clone())
+            .collect();
+        (conflict, statements)
+    }
+
+    #[tokio::test]
+    async fn identity_conflict_prefers_username_and_skips_the_email_lookup() {
+        let (conflict, statements) =
+            identity_conflict_with_results(DbBackend::Sqlite, vec![vec![identity_row(1)]]).await;
+
+        assert_eq!(conflict, Some(IdentityConflict::Username));
+        assert_eq!(statements.len(), 1, "{statements:?}");
+        assert!(
+            statements[0].as_str().contains(r#""username" = ?"#),
+            "{statements:?}"
+        );
+    }
+
+    #[tokio::test]
+    async fn identity_conflict_matches_email_or_pending_email_in_one_lookup() {
+        let (conflict, statements) = identity_conflict_with_results(
+            DbBackend::Sqlite,
+            vec![Vec::new(), vec![identity_row(2)]],
+        )
+        .await;
+
+        assert_eq!(conflict, Some(IdentityConflict::Email));
+        assert_eq!(statements.len(), 2, "{statements:?}");
+        assert!(
+            statements[1].as_str().contains(r#""email" = ?"#),
+            "{statements:?}"
+        );
+        assert!(
+            statements[1]
+                .as_str()
+                .contains(r#" OR "users"."pending_email" = ?"#),
+            "{statements:?}"
+        );
+    }
+
+    #[tokio::test]
+    async fn identity_conflict_reports_none_when_neither_lookup_matches() {
+        let (conflict, statements) =
+            identity_conflict_with_results(DbBackend::Sqlite, vec![Vec::new(), Vec::new()]).await;
+
+        assert_eq!(conflict, None);
+        assert_eq!(statements.len(), 2, "{statements:?}");
+    }
+
+    #[tokio::test]
+    async fn identity_conflict_lookups_lock_shared_only_on_server_databases() {
+        for (backend, lock) in [
+            (DbBackend::Postgres, Some("FOR SHARE")),
+            (DbBackend::MySql, Some("LOCK IN SHARE MODE")),
+            (DbBackend::Sqlite, None),
+        ] {
+            let (_, statements) =
+                identity_conflict_with_results(backend, vec![Vec::new(), Vec::new()]).await;
+
+            assert_eq!(statements.len(), 2, "{backend:?}: {statements:?}");
+            for sql in &statements {
+                match lock {
+                    Some(lock) => assert!(sql.ends_with(lock), "{backend:?}: {sql}"),
+                    None => assert!(!sql.as_str().contains("FOR "), "{backend:?}: {sql}"),
+                }
+            }
+        }
+    }
+
+    #[tokio::test]
+    async fn identity_conflict_propagates_lookup_failures() {
+        for results in [Vec::new(), vec![Vec::<user::Model>::new()]] {
+            let lookups = results.len();
+            let db = sea_orm::MockDatabase::new(DbBackend::Sqlite)
+                .append_query_results(results)
+                .append_query_errors([sea_orm::DbErr::Custom("lookup failed".to_string())])
+                .into_connection();
+
+            let error = find_identity_conflict(&db, "alice", "alice@example.com")
+                .await
+                .expect_err("a failed lookup must not read as no conflict");
+            assert_eq!(
+                error.api_error_code(),
+                ApiErrorCode::DatabaseError,
+                "{lookups}"
+            );
+        }
     }
 }

@@ -1,3 +1,4 @@
+use aster_forge_db::lock::LockingSelect;
 use chrono::Utc;
 use sea_orm::{
     ActiveModelTrait, ActiveValue, ColumnTrait, ConnectionTrait, DatabaseConnection, DbBackend,
@@ -747,7 +748,7 @@ async fn find_adoptable_blob<C: ConnectionTrait>(
     // After a conflict, a locking read sees the winner outside the transaction's
     // repeatable-read snapshot. Sleeping and repeating a plain SELECT cannot.
     let query = match (attempt, db.get_database_backend()) {
-        (1.., DbBackend::MySql) => query.lock_exclusive(),
+        (1.., DbBackend::MySql) => query.for_update_on(DbBackend::MySql),
         _ => query,
     };
     query.one(db).await.map_err(AsterError::from)
@@ -925,29 +926,24 @@ pub async fn find_admin_blobs_paginated(
 /// to take the writer lock before the authoritative read. Fails with record-not-found
 /// when the row is missing.
 pub async fn lock_blob_by_id<C: ConnectionTrait>(db: &C, id: i64) -> Result<file_blob::Model> {
-    match db.get_database_backend() {
-        DbBackend::Postgres | DbBackend::MySql => FileBlob::find_by_id(id)
-            .lock_exclusive()
-            .one(db)
+    if db.get_database_backend() == DbBackend::Sqlite {
+        // SQLite has no SELECT FOR UPDATE. Acquire its write lock before
+        // reading reference truth, rather than upgrading a stale read snapshot.
+        FileBlob::update_many()
+            .col_expr(
+                file_blob::Column::RefCount,
+                Expr::col(file_blob::Column::RefCount),
+            )
+            .filter(file_blob::Column::Id.eq(id))
+            .exec(db)
             .await
-            .map_err(AsterError::from)?
-            .ok_or_else(|| AsterError::record_not_found(format!("file_blob #{id}"))),
-        DbBackend::Sqlite => {
-            // SQLite has no SELECT FOR UPDATE. Acquire its write lock before
-            // reading reference truth, rather than upgrading a stale read snapshot.
-            FileBlob::update_many()
-                .col_expr(
-                    file_blob::Column::RefCount,
-                    Expr::col(file_blob::Column::RefCount),
-                )
-                .filter(file_blob::Column::Id.eq(id))
-                .exec(db)
-                .await
-                .map_err(AsterError::from)?;
-            find_blob_by_id(db, id).await
-        }
-        _ => find_blob_by_id(db, id).await,
+            .map_err(AsterError::from)?;
     }
+    FileBlob::find_by_id(id)
+        .one_for_update(db)
+        .await
+        .map_err(AsterError::from)?
+        .ok_or_else(|| AsterError::record_not_found(format!("file_blob #{id}")))
 }
 
 /// 批量查询 blob，返回 id → Model 的映射

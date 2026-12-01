@@ -1,9 +1,10 @@
 //! 仓储模块：`lock_repo`。
 
+use aster_forge_db::lock::LockingSelect;
 use chrono::Utc;
 use sea_orm::{
     ActiveModelTrait, ColumnTrait, Condition, ConnectionTrait, DatabaseConnection, EntityTrait,
-    PaginatorTrait, QueryFilter, QueryOrder, QuerySelect, Select, Set, sea_query::Expr,
+    PaginatorTrait, QueryFilter, QueryOrder, Select, Set, sea_query::Expr,
 };
 
 use crate::api::pagination::AdminLockSortBy;
@@ -130,8 +131,7 @@ pub async fn find_by_token_for_update<C: ConnectionTrait>(
 ) -> Result<Option<resource_lock::Model>> {
     ResourceLock::find()
         .filter(resource_lock::Column::Token.eq(token))
-        .lock_exclusive()
-        .one(db)
+        .one_for_update(db)
         .await
         .map_err(AsterError::from)
 }
@@ -142,8 +142,7 @@ pub async fn find_by_id_for_update<C: ConnectionTrait>(
     id: i64,
 ) -> Result<Option<resource_lock::Model>> {
     ResourceLock::find_by_id(id)
-        .lock_exclusive()
-        .one(db)
+        .one_for_update(db)
         .await
         .map_err(AsterError::from)
 }
@@ -186,8 +185,7 @@ pub async fn find_all_by_entity_for_update<C: ConnectionTrait>(
 ) -> Result<Vec<resource_lock::Model>> {
     entity_query(entity_type, entity_id)
         .order_by_asc(resource_lock::Column::Id)
-        .lock_exclusive()
-        .all(db)
+        .all_for_update(db)
         .await
         .map_err(AsterError::from)
 }
@@ -475,8 +473,7 @@ pub async fn find_all_by_namespace_for_update<C: ConnectionTrait>(
     ResourceLock::find()
         .filter(resource_lock::Column::NamespaceId.eq(namespace_id))
         .order_by_asc(resource_lock::Column::Id)
-        .lock_exclusive()
-        .all(db)
+        .all_for_update(db)
         .await
         .map_err(AsterError::from)
 }

@@ -5,7 +5,7 @@
 use std::collections::BTreeMap;
 
 use sea_orm::sea_query::{Alias, Query};
-use sea_orm::{ConnectionTrait, DatabaseConnection, DbBackend, Statement, TransactionTrait, Value};
+use sea_orm::{ConnectionTrait, DatabaseConnection, DbBackend, Statement, Value};
 
 use crate::cli::common::database::{quote_ident, quote_literal, scalar_i64};
 use crate::errors::{AsterError, MapAsterErr, Result};
@@ -73,8 +73,7 @@ pub(super) async fn copy_tables_with_resume(
                 break;
             }
 
-            let txn = target
-                .begin()
+            let txn = aster_forge_db::transaction::begin(target)
                 .await
                 .map_aster_err(AsterError::database_operation)?;
             insert_batch(&txn, plan, &rows).await.map_err(|error| {
@@ -93,7 +92,7 @@ pub(super) async fn copy_tables_with_resume(
             checkpoint.updated_at_ms = now_ms();
             checkpoint.heartbeat_at_ms = checkpoint.updated_at_ms;
             update_checkpoint(&txn, checkpoint).await?;
-            txn.commit()
+            aster_forge_db::transaction::commit(txn)
                 .await
                 .map_aster_err(AsterError::database_operation)?;
 

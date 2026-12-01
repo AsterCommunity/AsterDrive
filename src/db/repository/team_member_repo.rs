@@ -1,5 +1,6 @@
 //! 仓储模块：`team_member_repo`。
 
+use aster_forge_db::lock::LockingSelect;
 use std::collections::HashMap;
 
 use crate::api::pagination::AdminTeamMemberSortBy;
@@ -222,9 +223,10 @@ pub(crate) async fn find_by_team_and_user_for_authorization<C: ConnectionTrait>(
     let query = TeamMember::find()
         .filter(team_member::Column::TeamId.eq(team_id))
         .filter(team_member::Column::UserId.eq(user_id));
-    let query = match (for_update, db.get_database_backend()) {
-        (true, DbBackend::Postgres | DbBackend::MySql) => query.lock_exclusive(),
-        _ => query,
+    let query = if for_update {
+        query.for_update_on(db.get_database_backend())
+    } else {
+        query
     };
     query.one(db).await.map_err(AsterError::from)
 }

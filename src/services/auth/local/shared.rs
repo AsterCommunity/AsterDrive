@@ -2,8 +2,8 @@
 
 use chrono::{Duration, Utc};
 use sea_orm::{
-    ActiveModelTrait, ConnectionTrait, DbErr, EntityTrait, IntoActiveModel, Iterable, Set, SqlErr,
-    TryInsertResult, sea_query::OnConflict,
+    ActiveModelTrait, ConnectionTrait, DbErr, EntityTrait, IntoActiveModel, Iterable, Set,
+    TransactionTrait, TryInsertResult, sea_query::OnConflict,
 };
 
 use crate::api::api_error_code::ApiErrorCode;
@@ -24,10 +24,6 @@ use super::validation::{normalize_email, normalize_username, validate_password};
 /// password" indistinguishable. Must never match a real credential.
 pub(crate) const DUMMY_PASSWORD_HASH: &str = "$argon2id$v=19$m=65536,t=3,p=4$n0vXvx9kNno+7WMn3NjzQQ$HbceuAm7HxAF4IsSxoy8kD0+IYUK3T6broR+SRLVjrc";
 use super::{ACTIVE_VERIFICATION_REQUEST_MESSAGE, INITIAL_SESSION_VERSION};
-
-fn is_unique_conflict_db_err(err: &DbErr) -> bool {
-    matches!(err.sql_err(), Some(SqlErr::UniqueConstraintViolation(_)))
-}
 
 fn username_exists_error() -> AsterError {
     validation_error_with_code(ApiErrorCode::AuthUsernameExists, "username already exists")
@@ -50,7 +46,9 @@ async fn map_user_create_db_err<C: ConnectionTrait>(
     username: &str,
     email: &str,
 ) -> AsterError {
-    if !is_unique_conflict_db_err(&err) {
+    if aster_forge_db::database_error_kind(&err)
+        != Some(aster_forge_db::DatabaseErrorKind::UniqueConstraint)
+    {
         return AsterError::from(err);
     }
 
@@ -62,36 +60,29 @@ async fn map_user_create_conflict<C: ConnectionTrait>(
     username: &str,
     email: &str,
 ) -> AsterError {
-    if user_repo::find_by_username(db, username)
-        .await
-        .ok()
-        .flatten()
-        .is_some()
-    {
-        return username_exists_error();
+    // The precise code stays internal (external sign-up retries a colliding username);
+    // responses collapse it, see `AsterError::client_api_error_code`. A failed lookup still
+    // reports the conflict, just without naming the field.
+    let conflict = user_repo::find_identity_conflict(db, username, email).await;
+    tracing::debug!(
+        ?conflict,
+        "account creation collided with an existing identity"
+    );
+    match conflict {
+        Ok(Some(user_repo::IdentityConflict::Username)) => username_exists_error(),
+        Ok(Some(user_repo::IdentityConflict::Email)) => email_exists_error(),
+        Ok(None) | Err(_) => identifier_exists_error(),
     }
-
-    if user_repo::find_by_email(db, email)
-        .await
-        .ok()
-        .flatten()
-        .is_some()
-        || user_repo::find_by_pending_email(db, email)
-            .await
-            .ok()
-            .flatten()
-            .is_some()
-    {
-        return email_exists_error();
-    }
-
-    identifier_exists_error()
 }
 
 async fn insert_user_with_conflict_marker<C: ConnectionTrait>(
     db: &C,
     model: user::ActiveModel,
 ) -> std::result::Result<Option<user::Model>, DbErr> {
+    // No conflict target: PostgreSQL and SQLite render `ON CONFLICT DO NOTHING`, and MySQL
+    // `ON DUPLICATE KEY UPDATE id = id` (`do_nothing_on` only names that polyfill column).
+    // Both cover every unique index, so a username or email collision is reported as
+    // `Conflicted` instead of an error and never aborts the caller's transaction.
     let mut on_conflict = OnConflict::new();
     on_conflict.do_nothing_on(user::PrimaryKey::iter());
 
@@ -119,21 +110,23 @@ async fn insert_user_with_conflict_marker<C: ConnectionTrait>(
 }
 
 pub(super) fn map_user_email_db_err(err: DbErr) -> AsterError {
-    if is_unique_conflict_db_err(&err) {
+    if aster_forge_db::database_error_kind(&err)
+        == Some(aster_forge_db::DatabaseErrorKind::UniqueConstraint)
+    {
         email_exists_error()
     } else {
         AsterError::from(err)
     }
 }
 
-async fn map_contact_token_create_db_err<C: ConnectionTrait>(
+async fn map_contact_token_create_err<C: ConnectionTrait>(
     db: &C,
-    err: DbErr,
+    err: AsterError,
     user_id: i64,
     purpose: VerificationPurpose,
 ) -> AsterError {
-    if !is_unique_conflict_db_err(&err) {
-        return AsterError::from(err);
+    if err.database_error_kind() != Some(aster_forge_db::DatabaseErrorKind::UniqueConstraint) {
+        return err;
     }
 
     if contact_verification_token_repo::find_latest_active_for_user(
@@ -150,7 +143,7 @@ async fn map_contact_token_create_db_err<C: ConnectionTrait>(
         return AsterError::rate_limited(ACTIVE_VERIFICATION_REQUEST_MESSAGE);
     }
 
-    AsterError::from(err)
+    err
 }
 
 pub(super) fn is_active_verification_request_error(err: &AsterError) -> bool {
@@ -309,13 +302,19 @@ pub(super) async fn create_first_admin<C: ConnectionTrait>(
     .await
 }
 
-pub(super) async fn issue_contact_verification_token<C: ConnectionTrait>(
+pub(super) async fn issue_contact_verification_token<C: ConnectionTrait + TransactionTrait>(
     db: &C,
     user_id: i64,
     purpose: VerificationPurpose,
     target: &str,
     ttl_secs: u64,
 ) -> Result<String> {
+    // Lock the user row first, inside the caller's transaction: the token insert takes a
+    // foreign-key lock on it anyway, and taking it up front keeps the user-row -> token-row
+    // order of the confirmation flow, so issuance racing a confirmation cannot deadlock.
+    user_repo::lock_by_id(db, user_id).await?;
+    // Timestamps come after the lock: a long wait must not backdate `created_at` (shortening
+    // the cooldown) or `expires_at`.
     let now = Utc::now();
     let token = sender::build_verification_token();
     let token_hash = hash::sha256_hex(token.as_bytes());
@@ -335,24 +334,28 @@ pub(super) async fn issue_contact_verification_token<C: ConnectionTrait>(
     )
     .await?;
 
-    match (contact_verification_token::ActiveModel {
-        user_id: Set(user_id),
-        channel: Set(VerificationChannel::Email),
-        purpose: Set(purpose),
-        target: Set(target.to_string()),
-        token_hash: Set(token_hash),
-        expires_at: Set(expires_at),
-        consumed_at: Set(None),
-        created_at: Set(now),
-        ..Default::default()
-    })
-    .insert(db)
-    .await
-    {
-        Ok(_) => {}
-        Err(err) => {
-            return Err(map_contact_token_create_db_err(db, err, user_id, purpose).await);
+    // A concurrent request can win the single-active-token index. The insert runs in its own
+    // savepoint: a failed INSERT aborts a PostgreSQL transaction, and the lookup that turns the
+    // conflict into the active-request outcome must still run in the caller's transaction.
+    let inserted = aster_forge_db::transaction::with_transaction(db, async |savepoint| {
+        contact_verification_token::ActiveModel {
+            user_id: Set(user_id),
+            channel: Set(VerificationChannel::Email),
+            purpose: Set(purpose),
+            target: Set(target.to_string()),
+            token_hash: Set(token_hash),
+            expires_at: Set(expires_at),
+            consumed_at: Set(None),
+            created_at: Set(now),
+            ..Default::default()
         }
+        .insert(savepoint)
+        .await
+        .map_err(AsterError::from)
+    })
+    .await;
+    if let Err(err) = inserted {
+        return Err(map_contact_token_create_err(db, err, user_id, purpose).await);
     }
 
     Ok(token)
@@ -452,5 +455,188 @@ pub(crate) async fn find_user_by_identifier<C: ConnectionTrait>(
         user_repo::find_by_email(db, normalized).await
     } else {
         user_repo::find_by_username(db, normalized).await
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{
+        is_active_verification_request_error, map_contact_token_create_err,
+        map_user_create_conflict,
+    };
+    use crate::api::api_error_code::ApiErrorCode;
+    use crate::config::DatabaseConfig;
+    use crate::db::repository::contact_verification_token_repo;
+    use crate::errors::AsterError;
+    use aster_drive_migration::Migrator;
+    use aster_drive_model::entities::{contact_verification_token, user};
+    use aster_drive_model::types::{
+        UserRole, UserStatus, VerificationChannel, VerificationPurpose,
+    };
+    use chrono::{Duration, Utc};
+    use sea_orm::{ActiveModelTrait, DatabaseConnection, IntoActiveModel, Set};
+
+    async fn migrated_db_with_user() -> (DatabaseConnection, user::Model) {
+        let db = crate::db::connect_with_metrics(
+            &DatabaseConfig {
+                url: "sqlite::memory:".into(),
+                pool_size: 1,
+                retry_count: 0,
+            },
+            aster_drive_metrics::NoopMetrics::arc(),
+        )
+        .await
+        .expect("test database should connect");
+        Migrator::up(&db, None)
+            .await
+            .expect("migrations should succeed");
+        let now = Utc::now();
+        let user = user::ActiveModel {
+            username: Set("alice".to_string()),
+            email: Set("alice@example.com".to_string()),
+            password_hash: Set("x".to_string()),
+            role: Set(UserRole::User),
+            status: Set(UserStatus::Active),
+            must_change_password: Set(false),
+            session_version: Set(1),
+            email_verified_at: Set(Some(now)),
+            pending_email: Set(None),
+            storage_used: Set(0),
+            storage_quota: Set(0),
+            policy_group_id: Set(None),
+            created_at: Set(now),
+            updated_at: Set(now),
+            ..Default::default()
+        }
+        .insert(&db)
+        .await
+        .expect("user should insert");
+        (db, user)
+    }
+
+    fn token(user_id: i64, hash: &str) -> contact_verification_token::ActiveModel {
+        let now = Utc::now();
+        contact_verification_token::ActiveModel {
+            user_id: Set(user_id),
+            channel: Set(VerificationChannel::Email),
+            purpose: Set(VerificationPurpose::PasswordReset),
+            target: Set("alice@example.com".to_string()),
+            token_hash: Set(hash.to_string()),
+            expires_at: Set(now + Duration::hours(1)),
+            consumed_at: Set(None),
+            created_at: Set(now),
+            ..Default::default()
+        }
+    }
+
+    #[tokio::test]
+    async fn contact_token_unique_conflict_is_the_active_request_only_while_one_is_active() {
+        let (db, user) = migrated_db_with_user().await;
+        let active = contact_verification_token_repo::create(&db, token(user.id, "first"))
+            .await
+            .expect("first active token should insert");
+        let unique = || async {
+            contact_verification_token_repo::create(&db, token(user.id, "second"))
+                .await
+                .expect_err("a second active token violates the single-active index")
+        };
+
+        let mapped = map_contact_token_create_err(
+            &db,
+            unique().await,
+            user.id,
+            VerificationPurpose::PasswordReset,
+        )
+        .await;
+        assert!(is_active_verification_request_error(&mapped), "{mapped:?}");
+
+        // Another purpose has no active request, so the conflict is not its cooldown.
+        let mapped = map_contact_token_create_err(
+            &db,
+            unique().await,
+            user.id,
+            VerificationPurpose::ContactChange,
+        )
+        .await;
+        assert_eq!(
+            mapped.api_error_code(),
+            ApiErrorCode::DatabaseError,
+            "{mapped:?}"
+        );
+
+        // An expired, unconsumed token still holds the index but is no active request.
+        let mut expired = active.into_active_model();
+        expired.expires_at = Set(Utc::now() - Duration::minutes(1));
+        expired.update(&db).await.expect("token should expire");
+        let mapped = map_contact_token_create_err(
+            &db,
+            unique().await,
+            user.id,
+            VerificationPurpose::PasswordReset,
+        )
+        .await;
+        assert_eq!(
+            mapped.api_error_code(),
+            ApiErrorCode::DatabaseError,
+            "{mapped:?}"
+        );
+    }
+
+    #[tokio::test]
+    async fn contact_token_non_unique_errors_pass_through_unchanged() {
+        let (db, user) = migrated_db_with_user().await;
+        contact_verification_token_repo::create(&db, token(user.id, "first"))
+            .await
+            .expect("active token should insert");
+
+        let mapped = map_contact_token_create_err(
+            &db,
+            AsterError::internal_error("injected failure"),
+            user.id,
+            VerificationPurpose::PasswordReset,
+        )
+        .await;
+        assert_eq!(
+            mapped.api_error_code(),
+            ApiErrorCode::InternalServerError,
+            "{mapped:?}"
+        );
+        assert!(!is_active_verification_request_error(&mapped));
+    }
+
+    #[tokio::test]
+    async fn user_create_conflict_names_the_colliding_field_or_falls_back() {
+        let (db, _) = migrated_db_with_user().await;
+        for (username, email, expected) in [
+            (
+                "alice",
+                "other@example.com",
+                ApiErrorCode::AuthUsernameExists,
+            ),
+            ("other", "alice@example.com", ApiErrorCode::AuthEmailExists),
+            (
+                "other",
+                "other@example.com",
+                ApiErrorCode::AuthIdentifierExists,
+            ),
+        ] {
+            let error = map_user_create_conflict(&db, username, email).await;
+            assert_eq!(error.api_error_code(), expected, "{username} / {email}");
+            assert_eq!(
+                error.client_api_error_code(),
+                ApiErrorCode::AuthIdentifierExists
+            );
+        }
+
+        // A failed lookup still reports a conflict, without naming a field.
+        sea_orm::ConnectionTrait::execute_unprepared(&db, "DROP TABLE users")
+            .await
+            .expect("users table should drop");
+        let error = map_user_create_conflict(&db, "alice", "alice@example.com").await;
+        assert_eq!(
+            error.api_error_code(),
+            ApiErrorCode::AuthIdentifierExists,
+            "{error:?}"
+        );
     }
 }

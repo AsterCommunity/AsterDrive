@@ -1,9 +1,7 @@
 //! 仓储模块：`mfa_totp_used_step_repo`。
 
 use chrono::{DateTime, Utc};
-use sea_orm::{
-    ColumnTrait, ConnectionTrait, EntityTrait, QueryFilter, Set, SqlErr, TryInsertResult,
-};
+use sea_orm::{ColumnTrait, ConnectionTrait, EntityTrait, QueryFilter, Set, TryInsertResult};
 
 use crate::errors::{AsterError, Result};
 use aster_drive_model::entities::mfa_totp_used_step::{self, Entity as MfaTotpUsedStep};
@@ -34,7 +32,10 @@ pub async fn record_used_step<C: ConnectionTrait>(
         Ok(TryInsertResult::Empty) => Err(AsterError::internal_error(
             "mfa totp used step insert produced empty result",
         )),
-        Err(err) if matches!(err.sql_err(), Some(SqlErr::UniqueConstraintViolation(_))) => {
+        Err(err)
+            if aster_forge_db::database_error_kind(&err)
+                == Some(aster_forge_db::DatabaseErrorKind::UniqueConstraint) =>
+        {
             Ok(false)
         }
         Err(err) => Err(AsterError::from(err)),

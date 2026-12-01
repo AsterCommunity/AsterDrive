@@ -4,11 +4,12 @@ use crate::api::pagination::AdminPolicySortBy;
 use crate::errors::{AsterError, Result};
 use aster_drive_model::entities::storage_policy::{self, Entity as StoragePolicy};
 use aster_forge_api::SortOrder;
+use aster_forge_db::lock::LockingSelect;
 use aster_forge_db::pagination::fetch_offset_page;
 use aster_forge_db::sort::{order_by_column_with_id, order_by_id};
 use sea_orm::{
-    ActiveModelTrait, ColumnTrait, ConnectionTrait, DatabaseConnection, DbBackend, EntityTrait,
-    ExprTrait, QueryFilter, QueryOrder, QuerySelect, Select, Set, sea_query::Expr,
+    ActiveModelTrait, ColumnTrait, ConnectionTrait, DatabaseConnection, EntityTrait, ExprTrait,
+    QueryFilter, QueryOrder, Select, Set, sea_query::Expr,
 };
 
 /// Loads a storage policy by id, returning the product's policy-not-found error
@@ -25,16 +26,11 @@ pub async fn find_by_id<C: ConnectionTrait>(db: &C, id: i64) -> Result<storage_p
 /// (row locking only on PostgreSQL/MySQL; SQLite relies on its single-writer
 /// semantics). Returns the policy-not-found error when absent.
 pub async fn lock_by_id<C: ConnectionTrait>(db: &C, id: i64) -> Result<storage_policy::Model> {
-    match db.get_database_backend() {
-        DbBackend::Postgres | DbBackend::MySql => StoragePolicy::find_by_id(id)
-            .lock_exclusive()
-            .one(db)
-            .await
-            .map_err(AsterError::from)?
-            .ok_or_else(|| AsterError::storage_policy_not_found(format!("policy #{id}"))),
-        DbBackend::Sqlite => find_by_id(db, id).await,
-        _ => find_by_id(db, id).await,
-    }
+    StoragePolicy::find_by_id(id)
+        .one_for_update(db)
+        .await
+        .map_err(AsterError::from)?
+        .ok_or_else(|| AsterError::storage_policy_not_found(format!("policy #{id}")))
 }
 
 /// Returns the policy flagged as default (lowest id wins if several exist), or

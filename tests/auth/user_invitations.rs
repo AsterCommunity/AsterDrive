@@ -458,14 +458,15 @@ async fn test_invitation_accept_rejects_conflicts_invalid_token_and_bad_credenti
 
     let (status, body) = create_invitation_with_status!(app, admin_token, "existing@example.com");
     assert_eq!(status, 400);
-    assert_eq!(body["code"], "auth.email_exists");
+    // Responses never say which identity field collided.
+    assert_eq!(body["code"], "auth.identifier_exists");
 
     let invitation = create_invitation!(app, admin_token, "conflict@example.com");
     let token = extract_invitation_token(&invitation);
 
     let (status, body) = accept_invitation_with_status!(app, &token, "existinguser", "password123");
     assert_eq!(status, 400);
-    assert_eq!(body["code"], "auth.username_exists");
+    assert_eq!(body["code"], "auth.identifier_exists");
 
     let (status, body) = accept_invitation_with_status!(app, &token, "ab", "password123");
     assert_eq!(status, 400);

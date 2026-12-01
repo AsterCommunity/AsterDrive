@@ -301,7 +301,6 @@ checksum = "0fca89247609239eeb6915e6991111866b92d7b31025e69302bbf430cc4d2c38"
 dependencies = [
  "cfg-if",
  "const-random",
- "getrandom 0.3.4",
  "getrandom 0.4.3",
  "once_cell",
  "version_check",
@@ -952,9 +951,9 @@ dependencies = [
 
 [[package]]
 name = "aster_forge_audit"
-version = "0.1.0-alpha.5"
+version = "0.1.0-alpha.6"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "780cf335316935d2b6d58ec4dbd1fc6296b64d7b28a1e9b09c1edae8d200f196"
+checksum = "aa67a2bf86764e7308e663d05178cb7771343a4cb4dae6d328dc2f88572dbaba"
 dependencies = [
  "aster_forge_db",
  "aster_forge_mail",
@@ -1053,9 +1052,9 @@ dependencies = [
 
 [[package]]
 name = "aster_forge_db"
-version = "0.1.0-alpha.5"
+version = "0.1.0-alpha.6"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "a283a29dc9d2a6ffd96e64a81e75b4f16b5eb42b995044d4253d73e823c9d796"
+checksum = "70f5305365b0bd640981ce99eb4126fa98f778ccb8fc965be39f2ff0657451c2"
 dependencies = [
  "aster_forge_api",
  "aster_forge_config",
@@ -8159,7 +8158,7 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "32497e9a4c7b38532efcdebeef879707aa9f794296a4f0244f6f69e9bc8574bd"
 dependencies = [
  "fastrand",
- "getrandom 0.3.4",
+ "getrandom 0.4.3",
  "once_cell",
  "rustix",
  "windows-sys 0.61.2",

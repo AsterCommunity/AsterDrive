@@ -475,6 +475,54 @@ pub async fn set_foreign_key_checks(
     db.execute_unprepared(sql).await.map(|_| ())
 }
 
+/// Installs a row trigger that runs `body` for each row matching `when` (`NEW`/`OLD` refer to
+/// the row). Tests use it to land a row between a service's pre-check and its write, the way a
+/// concurrent writer would. MySQL rejects a trigger body that writes the table that fired it.
+pub async fn install_row_trigger(
+    db: &sea_orm::DatabaseConnection,
+    name: &str,
+    event: &str,
+    table: &str,
+    when: &str,
+    body: &str,
+) {
+    use sea_orm::ConnectionTrait;
+
+    let sql = match db.get_database_backend() {
+        sea_orm::DbBackend::Sqlite => format!(
+            "CREATE TRIGGER {name} {event} ON {table} FOR EACH ROW WHEN {when} BEGIN {body}; END"
+        ),
+        sea_orm::DbBackend::Postgres => format!(
+            "CREATE FUNCTION {name}() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN \
+             IF {when} THEN {body}; END IF; RETURN NEW; END $$; \
+             CREATE TRIGGER {name} {event} ON {table} FOR EACH ROW EXECUTE FUNCTION {name}();"
+        ),
+        sea_orm::DbBackend::MySql => format!(
+            "CREATE TRIGGER {name} {event} ON {table} FOR EACH ROW BEGIN \
+             IF {when} THEN {body}; END IF; END"
+        ),
+        backend => panic!("unsupported test database backend: {backend:?}"),
+    };
+    db.execute_unprepared(&sql).await.unwrap();
+}
+
+/// Whether [`install_row_trigger`] bodies may write the table that fired them (not on MySQL).
+pub fn supports_same_table_triggers(db: &sea_orm::DatabaseConnection) -> bool {
+    db.get_database_backend() != sea_orm::DbBackend::MySql
+}
+
+/// A trigger statement failing with an error that is not a constraint violation.
+pub fn injected_trigger_failure(db: &sea_orm::DatabaseConnection) -> &'static str {
+    match db.get_database_backend() {
+        sea_orm::DbBackend::Sqlite => "SELECT RAISE(ABORT, 'injected failure')",
+        sea_orm::DbBackend::Postgres => "RAISE EXCEPTION 'injected failure'",
+        sea_orm::DbBackend::MySql => {
+            "SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT = 'injected failure'"
+        }
+        backend => panic!("unsupported test database backend: {backend:?}"),
+    }
+}
+
 pub async fn bind_policy_to_folder(
     state: &aster_drive::runtime::PrimaryAppState,
     folder_id: i64,

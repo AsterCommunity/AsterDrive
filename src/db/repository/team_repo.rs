@@ -2,6 +2,7 @@
 
 use crate::api::pagination::AdminTeamSortBy;
 use aster_forge_api::SortOrder;
+use aster_forge_db::lock::LockingSelect;
 use aster_forge_db::pagination::fetch_offset_page;
 use aster_forge_db::search_query::{
     escape_like_query, lower_like_condition, mysql_boolean_mode_query, sqlite_fts_match_condition,
@@ -87,16 +88,11 @@ pub async fn find_by_id<C: ConnectionTrait>(db: &C, id: i64) -> Result<team::Mod
 
 /// Locks a team row for quota-authoritative transaction ordering.
 pub async fn lock_by_id<C: ConnectionTrait>(db: &C, id: i64) -> Result<team::Model> {
-    match db.get_database_backend() {
-        DbBackend::Postgres | DbBackend::MySql => Team::find_by_id(id)
-            .lock_exclusive()
-            .one(db)
-            .await
-            .map_err(AsterError::from)?
-            .ok_or_else(|| AsterError::record_not_found(format!("team #{id}"))),
-        DbBackend::Sqlite => find_by_id(db, id).await,
-        _ => find_by_id(db, id).await,
-    }
+    Team::find_by_id(id)
+        .one_for_update(db)
+        .await
+        .map_err(AsterError::from)?
+        .ok_or_else(|| AsterError::record_not_found(format!("team #{id}")))
 }
 
 /// Finds a non-archived team by id.
@@ -130,18 +126,13 @@ pub async fn find_archived_by_id<C: ConnectionTrait>(db: &C, id: i64) -> Result<
 /// Other backends fall back to an unlocked read. Errors with `RecordNotFound` when the
 /// team does not exist or is archived.
 pub async fn lock_active_by_id<C: ConnectionTrait>(db: &C, id: i64) -> Result<team::Model> {
-    match db.get_database_backend() {
-        DbBackend::Postgres | DbBackend::MySql => Team::find()
-            .filter(team::Column::Id.eq(id))
-            .filter(team::Column::ArchivedAt.is_null())
-            .lock_exclusive()
-            .one(db)
-            .await
-            .map_err(AsterError::from)?
-            .ok_or_else(|| AsterError::record_not_found(format!("team #{id}"))),
-        DbBackend::Sqlite => find_active_by_id(db, id).await,
-        _ => find_active_by_id(db, id).await,
-    }
+    Team::find()
+        .filter(team::Column::Id.eq(id))
+        .filter(team::Column::ArchivedAt.is_null())
+        .one_for_update(db)
+        .await
+        .map_err(AsterError::from)?
+        .ok_or_else(|| AsterError::record_not_found(format!("team #{id}")))
 }
 
 /// Finds an archived team by id with an exclusive row lock on PostgreSQL and MySQL.
@@ -149,18 +140,13 @@ pub async fn lock_active_by_id<C: ConnectionTrait>(db: &C, id: i64) -> Result<te
 /// Other backends fall back to an unlocked read. Errors with `RecordNotFound` when the
 /// team does not exist or is not archived.
 pub async fn lock_archived_by_id<C: ConnectionTrait>(db: &C, id: i64) -> Result<team::Model> {
-    match db.get_database_backend() {
-        DbBackend::Postgres | DbBackend::MySql => Team::find()
-            .filter(team::Column::Id.eq(id))
-            .filter(team::Column::ArchivedAt.is_not_null())
-            .lock_exclusive()
-            .one(db)
-            .await
-            .map_err(AsterError::from)?
-            .ok_or_else(|| AsterError::record_not_found(format!("team #{id}"))),
-        DbBackend::Sqlite => find_archived_by_id(db, id).await,
-        _ => find_archived_by_id(db, id).await,
-    }
+    Team::find()
+        .filter(team::Column::Id.eq(id))
+        .filter(team::Column::ArchivedAt.is_not_null())
+        .one_for_update(db)
+        .await
+        .map_err(AsterError::from)?
+        .ok_or_else(|| AsterError::record_not_found(format!("team #{id}")))
 }
 
 /// Lists every team, ordered by id ascending.
@@ -510,7 +496,7 @@ mod tests {
         let sql = format!(
             "{}",
             Team::find_by_id(42)
-                .lock_exclusive()
+                .for_update_on(DbBackend::Postgres)
                 .build(DbBackend::Postgres)
         );
 

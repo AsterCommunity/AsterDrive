@@ -1,7 +1,7 @@
 //! 服务模块：`webdav::account`。
 
 use chrono::Utc;
-use sea_orm::{ActiveModelTrait, DbErr, Set, SqlErr};
+use sea_orm::{ActiveModelTrait, DbErr, Set};
 use serde::Serialize;
 #[cfg(all(debug_assertions, feature = "openapi"))]
 use utoipa::ToSchema;
@@ -59,7 +59,9 @@ fn webdav_username_exists_error() -> AsterError {
 }
 
 fn map_webdav_account_create_db_err(err: DbErr) -> AsterError {
-    if matches!(err.sql_err(), Some(SqlErr::UniqueConstraintViolation(_))) {
+    if aster_forge_db::database_error_kind(&err)
+        == Some(aster_forge_db::DatabaseErrorKind::UniqueConstraint)
+    {
         webdav_username_exists_error()
     } else {
         AsterError::from(err)

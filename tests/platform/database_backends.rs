@@ -203,7 +203,9 @@ async fn assert_revision_expected_head_serializes_concurrent_appends(
         !loser.is_finished(),
         "the competing revision append must wait for the history row lock"
     );
-    first_txn.commit().await.unwrap();
+    aster_forge_db::transaction::commit(first_txn)
+        .await
+        .unwrap();
 
     let error = timeout(Duration::from_secs(5), loser)
         .await
@@ -299,7 +301,9 @@ async fn assert_revision_expected_etag_serializes_concurrent_appends(
     });
     tokio::time::sleep(Duration::from_millis(100)).await;
     assert!(!loser.is_finished());
-    first_txn.commit().await.unwrap();
+    aster_forge_db::transaction::commit(first_txn)
+        .await
+        .unwrap();
 
     let error = timeout(Duration::from_secs(5), loser)
         .await
@@ -465,7 +469,7 @@ async fn assert_revision_property_namespace_case_sensitivity<S, B, E>(
     )
     .await
     .unwrap();
-    txn.commit().await.unwrap();
+    aster_forge_db::transaction::commit(txn).await.unwrap();
 
     let snapshot = revision_repo::find_properties(state.writer_db(), revision.id)
         .await
@@ -515,7 +519,7 @@ async fn assert_revision_property_namespace_case_sensitivity<S, B, E>(
     revision_repo::restore_user_properties(&txn, file.id, revision.id)
         .await
         .unwrap();
-    txn.commit().await.unwrap();
+    aster_forge_db::transaction::commit(txn).await.unwrap();
 
     let properties = property_repo::find_by_entity(state.writer_db(), EntityType::File, file.id)
         .await
@@ -891,8 +895,6 @@ async fn assert_folder_tree_staging_primary_key_and_task_cascade(db: &DatabaseCo
 
 #[actix_web::test]
 async fn test_sqlite_transactions_are_serialized_by_single_connection_pool() {
-    use sea_orm::TransactionTrait;
-
     let database_path = format!("/tmp/asterdrive-sqlite-lock-{}.db", uuid::Uuid::new_v4());
     let database_url = format!("sqlite://{database_path}");
     let cfg = aster_drive::config::DatabaseConfig {
@@ -904,20 +906,29 @@ async fn test_sqlite_transactions_are_serialized_by_single_connection_pool() {
         .await
         .unwrap();
 
-    let txn = db.begin().await.unwrap();
-    let second_begin = timeout(Duration::from_millis(100), db.begin()).await;
+    let txn = aster_forge_db::transaction::begin(&db).await.unwrap();
+    let second_begin = timeout(
+        Duration::from_millis(100),
+        aster_forge_db::transaction::begin(&db),
+    )
+    .await;
     assert!(
         second_begin.is_err(),
         "SQLite should serialize transactions by exposing only one pooled connection"
     );
 
-    txn.commit().await.unwrap();
+    aster_forge_db::transaction::commit(txn).await.unwrap();
 
-    let second_txn = timeout(Duration::from_secs(1), db.begin())
+    let second_txn = timeout(
+        Duration::from_secs(1),
+        aster_forge_db::transaction::begin(&db),
+    )
+    .await
+    .expect("second transaction should start after the first commit")
+    .unwrap();
+    aster_forge_db::transaction::commit(second_txn)
         .await
-        .expect("second transaction should start after the first commit")
         .unwrap();
-    second_txn.commit().await.unwrap();
 
     let _ = tokio::fs::remove_file(database_path).await;
 }
@@ -1562,6 +1573,12 @@ async fn test_mysql_blob_publication_adopts_winner_after_snapshot_is_opened() {
             FileBlobBacking::VirtualEmpty,
         ),
     ] {
+        // A writable REPEATABLE READ transaction is the subject under test; the Forge read
+        // snapshot is READ ONLY and cannot reproduce the losing writer.
+        #[expect(
+            clippy::disallowed_methods,
+            reason = "reproduces a writable repeatable-read transaction that loses the race"
+        )]
         let losing_txn = db
             .begin_with_config(Some(IsolationLevel::RepeatableRead), None)
             .await
@@ -1597,7 +1614,9 @@ async fn test_mysql_blob_publication_adopts_winner_after_snapshot_is_opened() {
         assert_eq!(adopted.model.id, winner.model.id);
         assert_eq!(adopted.model.storage_path, winner.model.storage_path);
         assert_eq!(adopted.model.ref_count, 2);
-        losing_txn.commit().await.unwrap();
+        aster_forge_db::transaction::commit(losing_txn)
+            .await
+            .unwrap();
         assert_eq!(
             file_repo::find_blob_by_id(db, winner.model.id)
                 .await

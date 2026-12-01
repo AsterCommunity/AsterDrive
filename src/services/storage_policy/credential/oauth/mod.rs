@@ -1,7 +1,7 @@
 pub(crate) mod audit;
 
 use chrono::Utc;
-use sea_orm::{ActiveValue::Set, TransactionTrait};
+use sea_orm::ActiveValue::Set;
 use serde::{Deserialize, Serialize};
 use std::fmt;
 
@@ -212,9 +212,7 @@ pub(crate) async fn finish_authorization_callback(
         )
     })?;
 
-    let txn = state
-        .writer_db()
-        .begin()
+    let txn = aster_forge_db::transaction::begin(state.writer_db())
         .await
         .map_err(|error| storage_authorization_callback_server_error(error.into()))?;
     let now = Utc::now();
@@ -258,7 +256,7 @@ pub(crate) async fn finish_authorization_callback(
             )),
         ));
     }
-    txn.commit()
+    aster_forge_db::transaction::commit(txn)
         .await
         .map_err(|error| storage_authorization_callback_server_error(error.into()))?;
 
@@ -308,9 +306,7 @@ pub(crate) async fn finish_authorization_callback(
     }
 
     let descriptor = connector.descriptor();
-    let txn = state
-        .writer_db()
-        .begin()
+    let txn = aster_forge_db::transaction::begin(state.writer_db())
         .await
         .map_err(|error| storage_authorization_callback_server_error(error.into()))?;
     let credential = crate::storage::connectors::persist_authorization_callback(
@@ -323,7 +319,7 @@ pub(crate) async fn finish_authorization_callback(
     )
     .await
     .map_err(storage_authorization_callback_server_error)?;
-    txn.commit()
+    aster_forge_db::transaction::commit(txn)
         .await
         .map_err(|error| storage_authorization_callback_server_error(error.into()))?;
 

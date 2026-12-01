@@ -380,3 +380,155 @@ async fn test_concurrent_remote_enrollment_single_winner_on_mysql() {
     assert_concurrent_remote_enrollment_single_winner(common::mysql_test_database_url().await)
         .await;
 }
+
+/// Neither the storage namespace (the conflict target) nor the access key (a concurrent
+/// enrollment of the same master) can be taken twice; both read as "not created", so the
+/// enrollment can fall back to the existing binding. Other failures still propagate.
+#[tokio::test]
+async fn test_master_binding_insert_conflicts_read_as_not_created() {
+    use aster_drive::db::repository::master_binding_repo;
+    use aster_drive_model::entities::master_binding;
+    use aster_drive_model::types::ResolvedRemoteTransport;
+
+    let state = common::setup().await;
+    let db = state.writer_db();
+    let binding = |access_key: &str, storage_namespace: &str| {
+        let now = chrono::Utc::now();
+        master_binding::ActiveModel {
+            name: Set("master".to_string()),
+            master_url: Set("https://master.example.com".to_string()),
+            access_key: Set(access_key.to_string()),
+            secret_key: Set("secret".to_string()),
+            storage_namespace: Set(storage_namespace.to_string()),
+            is_enabled: Set(true),
+            resolved_transport: Set(ResolvedRemoteTransport::Direct),
+            desired_revision: Set(1),
+            applied_revision: Set(0),
+            created_at: Set(now),
+            updated_at: Set(now),
+            ..Default::default()
+        }
+    };
+
+    let created = master_binding_repo::create_ignoring_storage_namespace_conflict(
+        db,
+        binding("ak-1", "mb_one"),
+    )
+    .await
+    .unwrap()
+    .expect("a fresh binding is created");
+    assert_eq!(created.access_key, "ak-1");
+
+    for (access_key, storage_namespace) in [("ak-2", "mb_one"), ("ak-1", "mb_two")] {
+        assert!(
+            master_binding_repo::create_ignoring_storage_namespace_conflict(
+                db,
+                binding(access_key, storage_namespace),
+            )
+            .await
+            .unwrap()
+            .is_none(),
+            "{access_key} / {storage_namespace}"
+        );
+    }
+
+    common::install_row_trigger(
+        db,
+        "fail_master_binding_insert",
+        "BEFORE INSERT",
+        "master_bindings",
+        "NEW.access_key = 'ak-3'",
+        common::injected_trigger_failure(db),
+    )
+    .await;
+    let error = master_binding_repo::create_ignoring_storage_namespace_conflict(
+        db,
+        binding("ak-3", "mb_three"),
+    )
+    .await
+    .expect_err("a non-unique failure is not a conflict");
+    assert_eq!(
+        error.api_error_code(),
+        ApiErrorCode::DatabaseError,
+        "{error:?}"
+    );
+}
+
+/// A remote node unique conflict at write time (stood in for by an extra unique index on the
+/// name) is reported as `remote_node.unique_conflict` on create and update; other write
+/// failures keep their database error.
+#[tokio::test]
+async fn test_remote_node_unique_conflicts_map_to_the_unique_conflict_code() {
+    use sea_orm::ConnectionTrait;
+
+    let state = common::setup().await;
+    let db = state.writer_db();
+    create_remote_node(&state, "node-a").await;
+    let node_b = create_remote_node(&state, "node-b").await;
+    db.execute_unprepared(
+        "CREATE UNIQUE INDEX test_managed_followers_unique_name ON managed_followers (name)",
+    )
+    .await
+    .unwrap();
+
+    let error = remote_node::create(
+        &state,
+        remote_node::CreateRemoteNodeInput {
+            name: "node-a".to_string(),
+            base_url: "https://node-a-2.example.com".to_string(),
+            transport_mode: aster_drive_model::types::RemoteNodeTransportMode::Direct,
+            is_enabled: true,
+        },
+    )
+    .await
+    .expect_err("the name is taken");
+    assert_eq!(
+        error.api_error_code(),
+        ApiErrorCode::RemoteNodeUniqueConflict,
+        "{error:?}"
+    );
+
+    let error = remote_node::update(
+        &state,
+        node_b.id,
+        remote_node::UpdateRemoteNodeInput {
+            name: Some("node-a".to_string()),
+            base_url: None,
+            transport_mode: None,
+            is_enabled: None,
+        },
+    )
+    .await
+    .expect_err("the name is taken");
+    assert_eq!(
+        error.api_error_code(),
+        ApiErrorCode::RemoteNodeUniqueConflict,
+        "{error:?}"
+    );
+
+    common::install_row_trigger(
+        db,
+        "fail_remote_node_insert",
+        "BEFORE INSERT",
+        "managed_followers",
+        "NEW.name = 'node-c'",
+        common::injected_trigger_failure(db),
+    )
+    .await;
+    let error = remote_node::create(
+        &state,
+        remote_node::CreateRemoteNodeInput {
+            name: "node-c".to_string(),
+            base_url: "https://node-c.example.com".to_string(),
+            transport_mode: aster_drive_model::types::RemoteNodeTransportMode::Direct,
+            is_enabled: true,
+        },
+    )
+    .await
+    .expect_err("the insert failed");
+    assert_eq!(
+        error.api_error_code(),
+        ApiErrorCode::DatabaseError,
+        "{error:?}"
+    );
+}

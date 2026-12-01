@@ -2068,6 +2068,50 @@ async fn test_totp_used_steps_cascade_when_factor_is_deleted() {
     );
 }
 
+/// A used step is recorded once. A unique violation on an index other than the
+/// `(factor_id, time_step)` conflict target is still a replay, never a database error; an
+/// unrelated failure (an unknown factor) is not mistaken for one.
+#[tokio::test]
+async fn test_totp_used_step_unique_conflicts_are_replays_and_other_errors_propagate() {
+    use aster_drive::api::api_error_code::ApiErrorCode;
+    use aster_drive::db::repository::mfa_totp_used_step_repo::record_used_step;
+    use sea_orm::ConnectionTrait;
+
+    let state = common::setup().await;
+    let app = create_test_app!(state.clone());
+    register_user(&app, "totpreplay", "totpreplay@example.com", "password123").await;
+    let (access, _) = login_user!(app, "totpreplay", "password123");
+    let (factor_id, _secret, _recovery_codes) = enable_totp(&app, &access).await;
+    let db = state.writer_db();
+    let now = Utc::now();
+    let step = now.timestamp() / 30;
+
+    assert!(record_used_step(db, factor_id, step, now).await.unwrap());
+    assert!(!record_used_step(db, factor_id, step, now).await.unwrap());
+
+    // An index the insert's conflict target does not name: another step of the same factor
+    // now collides there.
+    db.execute_unprepared(
+        "CREATE UNIQUE INDEX test_mfa_totp_used_steps_factor ON mfa_totp_used_steps (factor_id)",
+    )
+    .await
+    .unwrap();
+    assert!(
+        !record_used_step(db, factor_id, step + 1, now)
+            .await
+            .unwrap()
+    );
+
+    let error = record_used_step(db, factor_id + 1_000, step, now)
+        .await
+        .expect_err("an unknown factor violates the foreign key");
+    assert_eq!(
+        error.api_error_code(),
+        ApiErrorCode::DatabaseError,
+        "{error:?}"
+    );
+}
+
 /// More concurrent requests than the budget must still commit exactly five failures. The valid
 /// recovery factor remains unused when the exhausted flow is presented again.
 #[tokio::test]

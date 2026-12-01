@@ -1629,3 +1629,68 @@ async fn test_webdav_account_access_mode_read_only_protocol_enforcement() {
 
     server.stop().await;
 }
+
+/// A unique conflict at INSERT time (stood in for by an extra unique index the username
+/// pre-check does not know about) is reported as `webdav.username_exists`; other insert
+/// failures keep their database error.
+#[actix_web::test]
+async fn test_webdav_account_insert_conflict_maps_to_username_exists() {
+    use aster_drive::api::api_error_code::ApiErrorCode;
+    use aster_drive_model::types::WebdavAccessMode;
+    use sea_orm::ConnectionTrait;
+
+    let state = common::setup().await;
+    let owner = common::create_test_account(
+        &state,
+        "davconflict",
+        "davconflict@example.com",
+        "owner-password",
+    )
+    .await
+    .unwrap();
+    let db = state.writer_db();
+    let create = |username: &'static str| {
+        aster_drive::services::webdav::account::create(
+            &state,
+            owner.id,
+            username,
+            Some("webdav-password"),
+            None,
+            WebdavAccessMode::ReadWrite,
+        )
+    };
+    create("dav-first").await.unwrap();
+    db.execute_unprepared(
+        "CREATE UNIQUE INDEX test_webdav_accounts_unique_owner ON webdav_accounts (user_id)",
+    )
+    .await
+    .unwrap();
+
+    let Err(error) = create("dav-second").await else {
+        panic!("the insert collides on the extra unique index");
+    };
+    assert_eq!(
+        error.api_error_code(),
+        ApiErrorCode::WebdavUsernameExists,
+        "{error:?}"
+    );
+
+    // The BEFORE INSERT failure fires ahead of any unique check.
+    common::install_row_trigger(
+        db,
+        "fail_webdav_account_insert",
+        "BEFORE INSERT",
+        "webdav_accounts",
+        "NEW.username = 'dav-third'",
+        common::injected_trigger_failure(db),
+    )
+    .await;
+    let Err(error) = create("dav-third").await else {
+        panic!("the insert failed");
+    };
+    assert_eq!(
+        error.api_error_code(),
+        ApiErrorCode::DatabaseError,
+        "{error:?}"
+    );
+}

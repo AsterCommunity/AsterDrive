@@ -20,7 +20,7 @@ use aster_drive_storage::StorageErrorKind;
 use aster_forge_api::{OffsetPage, SortOrder};
 use chrono::Utc;
 use futures::{StreamExt, stream};
-use sea_orm::{ActiveModelTrait, DbErr, Set, SqlErr};
+use sea_orm::{ActiveModelTrait, DbErr, Set};
 use serde::Serialize;
 use std::collections::{HashMap, HashSet};
 use std::time::Duration;
@@ -902,7 +902,9 @@ async fn sync_remote_binding_config_with_timeout<S: RemoteProtocolRuntimeState>(
 }
 
 fn map_remote_node_db_err(error: DbErr) -> AsterError {
-    if matches!(error.sql_err(), Some(SqlErr::UniqueConstraintViolation(_))) {
+    if aster_forge_db::database_error_kind(&error)
+        == Some(aster_forge_db::DatabaseErrorKind::UniqueConstraint)
+    {
         validation_error_with_code(
             ApiErrorCode::RemoteNodeUniqueConflict,
             "remote node unique field conflict",

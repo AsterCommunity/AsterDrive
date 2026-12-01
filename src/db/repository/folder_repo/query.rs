@@ -1,10 +1,10 @@
 //! `folder_repo` 仓储子模块：`query`。
 
+use aster_forge_db::lock::LockingSelect;
 use std::collections::HashSet;
 
 use sea_orm::{
-    ColumnTrait, ConnectionTrait, DbBackend, EntityTrait, PaginatorTrait, QueryFilter, QueryOrder,
-    QuerySelect,
+    ColumnTrait, ConnectionTrait, EntityTrait, PaginatorTrait, QueryFilter, QueryOrder, QuerySelect,
 };
 use unicode_normalization::{UnicodeNormalization, is_nfc, is_nfd};
 
@@ -18,21 +18,11 @@ use super::common::{FolderScope, active_scope_condition, apply_parent_condition,
 /// 以排他行锁按 id 读取文件夹：PostgreSQL/MySQL 走 `SELECT ... FOR UPDATE`；SQLite 无
 /// 行级锁，依赖单写连接的连接池配置，直接普通读。不存在时报 folder-not-found。
 pub async fn lock_by_id<C: ConnectionTrait>(db: &C, id: i64) -> Result<folder::Model> {
-    match db.get_database_backend() {
-        DbBackend::Postgres | DbBackend::MySql => Folder::find_by_id(id)
-            .lock_exclusive()
-            .one(db)
-            .await
-            .map_err(AsterError::from)?
-            .ok_or_else(|| AsterError::folder_not_found(format!("folder #{id}"))),
-        DbBackend::Sqlite => {
-            // AsterDrive forces SQLite to a single pooled connection in the DB connect path,
-            // so an open transaction already serializes all writers at connection acquisition.
-            // There is no row-level lock to emulate here.
-            find_by_id(db, id).await
-        }
-        _ => find_by_id(db, id).await,
-    }
+    Folder::find_by_id(id)
+        .one_for_update(db)
+        .await
+        .map_err(AsterError::from)?
+        .ok_or_else(|| AsterError::folder_not_found(format!("folder #{id}")))
 }
 
 /// 按 id 查文件夹（含已删除），不存在时报 folder-not-found。
@@ -456,8 +446,7 @@ async fn lock_by_name_in_parent_in_scope<C: ConnectionTrait>(
             parent_id,
         ))
         .filter(folder::Column::Name.eq(name))
-        .lock_exclusive()
-        .one(db)
+        .one_for_update(db)
         .await
         .map_err(AsterError::from)
 }

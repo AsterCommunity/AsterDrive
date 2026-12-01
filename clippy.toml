@@ -1,0 +1,13 @@
+disallowed-methods = [
+  # BEGIN aster-automation managed block (sync with scripts/clippy-contract.mjs; do not edit)
+  { path = "sea_orm::TransactionTrait::begin", reason = "use aster_forge_db::transaction::{with_transaction, with_effects, begin}" },
+  { path = "sea_orm::TransactionTrait::begin_with_config", reason = "use aster_forge_db::transaction::{with_read_snapshot, begin_read_snapshot}" },
+  { path = "sea_orm::TransactionTrait::begin_with_options", reason = "use aster_forge_db::transaction::{with_transaction, with_read_snapshot}" },
+  { path = "sea_orm::TransactionTrait::transaction", reason = "use aster_forge_db::transaction::{with_transaction, with_effects}" },
+  { path = "sea_orm::TransactionTrait::transaction_with_config", reason = "use aster_forge_db::transaction::{with_transaction, with_read_snapshot}" },
+  { path = "sea_orm::TransactionSession::commit", reason = "use aster_forge_db::transaction::commit, which reports an unknown commit outcome" },
+  { path = "sea_orm::DatabaseTransaction::commit", reason = "use aster_forge_db::transaction::commit, which reports an unknown commit outcome" },
+  { path = "sea_orm::QuerySelect::lock_exclusive", reason = "use aster_forge_db::lock::LockingSelect, which adapts to SQLite" },
+  { path = "sea_orm::DbErr::sql_err", reason = "use aster_forge_db::database_error_kind" },
+  # END aster-automation managed block
+]

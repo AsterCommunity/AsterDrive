@@ -19,7 +19,6 @@ use crate::{
 };
 use actix_web::http::header::HeaderValue;
 use aster_drive_model::entities::{file as file_model, file_blob, file_revision};
-use sea_orm::{DbBackend, IsolationLevel, TransactionTrait};
 
 /// The file, revision and content must be selected from a single writer snapshot.
 async fn snapshot(
@@ -30,40 +29,34 @@ async fn snapshot(
     if revision_id.is_none() {
         return file::load_current_download_snapshot(state, file_id).await;
     }
-    let db = state.writer_db();
-    let txn = match db.get_database_backend() {
-        DbBackend::Postgres | DbBackend::MySql => {
-            db.begin_with_config(Some(IsolationLevel::RepeatableRead), None)
-                .await
+    aster_forge_db::transaction::with_read_snapshot(state.writer_db(), async |txn| {
+        let mut file = file_repo::find_by_id(txn, file_id).await?;
+        let revision = revision_repo::find_by_id_for_file(
+            txn,
+            file_id,
+            revision_id.ok_or_else(|| AsterError::file_not_found("revision unavailable"))?,
+        )
+        .await?
+        .filter(|r| r.purged_at.is_none())
+        .ok_or_else(|| AsterError::file_not_found("revision unavailable"))?;
+        let blob = file_repo::find_blob_by_id(
+            txn,
+            revision
+                .blob_id
+                .ok_or_else(|| AsterError::file_not_found("revision content unavailable"))?,
+        )
+        .await?;
+        if blob.size != revision.logical_size {
+            return Err(AsterError::internal_error("revision content size mismatch"));
         }
-        _ => db.begin().await,
-    }?;
-    let mut file = file_repo::find_by_id(&txn, file_id).await?;
-    let revision = revision_repo::find_by_id_for_file(
-        &txn,
-        file_id,
-        revision_id.ok_or_else(|| AsterError::file_not_found("revision unavailable"))?,
-    )
-    .await?
-    .filter(|r| r.purged_at.is_none())
-    .ok_or_else(|| AsterError::file_not_found("revision unavailable"))?;
-    let blob = file_repo::find_blob_by_id(
-        &txn,
-        revision
-            .blob_id
-            .ok_or_else(|| AsterError::file_not_found("revision content unavailable"))?,
-    )
-    .await?;
-    if blob.size != revision.logical_size {
-        return Err(AsterError::internal_error("revision content size mismatch"));
-    }
-    file.blob_id = blob.id;
-    file.size = revision.logical_size;
-    if let Some(mime_type) = &revision.mime_type {
-        file.mime_type = mime_type.clone();
-    }
-    txn.commit().await?;
-    Ok((file, blob, revision))
+        file.blob_id = blob.id;
+        file.size = revision.logical_size;
+        if let Some(mime_type) = &revision.mime_type {
+            file.mime_type = mime_type.clone();
+        }
+        Ok((file, blob, revision))
+    })
+    .await
 }
 
 /// Initializes an administrator download of a file or specific revision.
@@ -185,7 +178,7 @@ async fn prepare(
     // No URL or durable grant is released until authority and mandatory audit both succeed.
     authorize_admin_actor(state, claims, AdminContentOperation::Download).await?;
     require_target(state, scope).await?;
-    let txn = state.writer_db().begin().await?;
+    let txn = aster_forge_db::transaction::begin(state.writer_db()).await?;
     let grant = persist(&txn, claims, &download_payload, &grant_id).await?;
     record(
         &txn,
@@ -197,7 +190,7 @@ async fn prepare(
         "initialized",
     )
     .await?;
-    txn.commit().await?;
+    aster_forge_db::transaction::commit(txn).await?;
     if resource.lifecycle.is_none() {
         resource.lifecycle = Some(crate::api::dto::files::FileResourceLifecycleInfo {
             expires_at: grant.expires_at,

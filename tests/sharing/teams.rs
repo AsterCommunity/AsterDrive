@@ -716,3 +716,90 @@ async fn test_team_add_member_rejects_missing_target() {
     let body: Value = test::read_body_json(resp).await;
     assert_eq!(body["msg"], "user_id or identifier is required");
 }
+
+/// A membership conflict at INSERT time (stood in for by an extra unique index the
+/// membership pre-check does not know about) is reported as `team.member_exists` on both the
+/// team and the admin path; other insert failures keep their database error.
+#[actix_web::test]
+async fn test_team_member_insert_conflict_maps_to_member_exists() {
+    use aster_drive::api::api_error_code::ApiErrorCode;
+    use aster_drive::services::workspace::team;
+    use aster_drive_model::types::TeamMemberRole;
+    use sea_orm::ConnectionTrait;
+
+    let state = common::setup().await;
+    let mut users = Vec::new();
+    for name in ["teamowner", "member1", "member2", "member3", "member4"] {
+        let user = common::create_test_account(
+            &state,
+            name,
+            &format!("{name}@example.com"),
+            "password123",
+        )
+        .await
+        .unwrap();
+        users.push(user.id);
+    }
+    let [owner, member1, member2, member3, member4] = users[..] else {
+        unreachable!();
+    };
+    let created = team::create_team(
+        &state,
+        owner,
+        team::CreateTeamInput {
+            name: "Conflict Team".to_string(),
+            description: None,
+        },
+    )
+    .await
+    .unwrap();
+    let member = |user_id: i64| team::AddTeamMemberInput {
+        user_id: Some(user_id),
+        identifier: None,
+        role: TeamMemberRole::Member,
+    };
+    team::add_member(&state, created.id, owner, member(member1))
+        .await
+        .unwrap();
+    let db = state.writer_db();
+    db.execute_unprepared(
+        "CREATE UNIQUE INDEX test_team_members_unique_role ON team_members (team_id, role)",
+    )
+    .await
+    .unwrap();
+
+    let error = team::add_member(&state, created.id, owner, member(member2))
+        .await
+        .expect_err("the insert collides on the extra unique index");
+    assert_eq!(
+        error.api_error_code(),
+        ApiErrorCode::TeamMemberExists,
+        "{error:?}"
+    );
+    let error = team::add_admin_member(&state, created.id, member(member3))
+        .await
+        .expect_err("the insert collides on the extra unique index");
+    assert_eq!(
+        error.api_error_code(),
+        ApiErrorCode::TeamMemberExists,
+        "{error:?}"
+    );
+
+    common::install_row_trigger(
+        db,
+        "fail_team_member_insert",
+        "BEFORE INSERT",
+        "team_members",
+        &format!("NEW.user_id = {member4}"),
+        common::injected_trigger_failure(db),
+    )
+    .await;
+    let error = team::add_admin_member(&state, created.id, member(member4))
+        .await
+        .expect_err("the insert failed");
+    assert_eq!(
+        error.api_error_code(),
+        ApiErrorCode::DatabaseError,
+        "{error:?}"
+    );
+}

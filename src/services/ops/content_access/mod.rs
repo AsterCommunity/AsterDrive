@@ -19,7 +19,7 @@ use crate::{
 };
 use aster_drive_model::entities::admin_content_access;
 use chrono::{Duration, Utc};
-use sea_orm::{Set, TransactionTrait};
+use sea_orm::Set;
 
 use crate::config::definitions::ADMIN_WORKSPACE_CONTENT_ACCESS_ENABLED_KEY;
 const ACCESS_TTL_SECONDS: i64 = 10 * 60;
@@ -108,7 +108,7 @@ pub async fn create(
     .await?;
     let payload = validate_request(request)?;
     require_target(state, &payload.scope).await?;
-    let txn = state.writer_db().begin().await?;
+    let txn = aster_forge_db::transaction::begin(state.writer_db()).await?;
     let id = uuid::Uuid::new_v4().simple().to_string();
     let info = persist(
         &txn,
@@ -127,7 +127,7 @@ pub async fn create(
         "authorized",
     )
     .await?;
-    txn.commit().await?;
+    aster_forge_db::transaction::commit(txn).await?;
     Ok(info)
 }
 
