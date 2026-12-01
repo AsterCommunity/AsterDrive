@@ -839,3 +839,93 @@ async fn test_force_delete_failure_at_last_statement_keeps_the_account_intact() 
             .unwrap()
     );
 }
+
+/// #795 review: force-delete decides each upload session's remote cleanup
+/// from the rows it lists, so a listed session must not complete (or vanish)
+/// before the deletion commits. The listing holds row locks on PostgreSQL and
+/// MySQL; SQLite serializes writers and has nothing to check.
+#[actix_web::test]
+async fn test_force_delete_upload_session_listing_blocks_concurrent_completion() {
+    use aster_drive::db::repository::{policy_repo, upload_session_repo};
+    use aster_drive_model::entities::upload_session;
+    use aster_drive_model::types::{UploadSessionKind, UploadSessionStatus};
+    use sea_orm::{ColumnTrait, QueryFilter, Set, TransactionTrait};
+
+    let state = common::setup_with_pool_size(2).await;
+    let db = state.writer_db().clone();
+    if !aster_forge_db::lock::supports_row_locks(db.get_database_backend()) {
+        return;
+    }
+    let app = create_test_app!(state.clone());
+    let (admin_token, _) = register_and_login!(app);
+    let victim_id = admin_create_user!(
+        app,
+        admin_token,
+        "locked-sessions",
+        "locked-sessions@example.com",
+        "password123"
+    );
+    let policy = policy_repo::find_default(&db).await.unwrap().unwrap();
+    let now = chrono::Utc::now();
+    let session_id = uuid::Uuid::new_v4().to_string();
+    upload_session_repo::create(
+        &db,
+        upload_session::ActiveModel {
+            id: Set(session_id.clone()),
+            user_id: Set(victim_id),
+            team_id: Set(None),
+            frontend_client_id: Set(None),
+            filename: Set("in-flight.bin".to_string()),
+            mime_type: Set("application/octet-stream".to_string()),
+            total_size: Set(10),
+            chunk_size: Set(5),
+            total_chunks: Set(2),
+            received_count: Set(2),
+            folder_id: Set(None),
+            policy_id: Set(policy.id),
+            placement_profile_id: Set(1),
+            placement_rule_id: Set(None),
+            placement_revision: Set(1),
+            placement_execution_preference: Set("automatic".to_string()),
+            status: Set(UploadSessionStatus::Assembling),
+            session_kind: Set(UploadSessionKind::OffsetStaging),
+            object_temp_key: Set(None),
+            object_multipart_id: Set(None),
+            provider_session_ciphertext: Set(None),
+            file_id: Set(None),
+            created_at: Set(now),
+            expires_at: Set(now + chrono::Duration::hours(1)),
+            updated_at: Set(now),
+        },
+    )
+    .await
+    .unwrap();
+
+    #[expect(
+        clippy::disallowed_methods,
+        reason = "holds the force-delete listing open while a competitor tries to complete"
+    )]
+    let deletion = db.begin().await.unwrap();
+    let listed = upload_session_repo::lock_all_by_user(&deletion, victim_id)
+        .await
+        .unwrap();
+    assert_eq!(listed.len(), 1);
+    assert_eq!(listed[0].status, UploadSessionStatus::Assembling);
+
+    let completion = upload_session::Entity::update_many()
+        .col_expr(
+            upload_session::Column::Status,
+            sea_orm::sea_query::Expr::value(UploadSessionStatus::Completed),
+        )
+        .filter(upload_session::Column::Id.eq(session_id.as_str()))
+        .exec(&db);
+    assert!(
+        tokio::time::timeout(std::time::Duration::from_millis(500), completion)
+            .await
+            .is_err(),
+        "a listed session must not complete while the deletion is open"
+    );
+    aster_forge_db::transaction::rollback(deletion)
+        .await
+        .unwrap();
+}

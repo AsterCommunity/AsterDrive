@@ -412,8 +412,10 @@ fn changed_user_fields(before: UserAuditSnapshot, after: UserAuditSnapshot) -> V
 /// Force-deletes a user and everything the account owns (irreversible).
 ///
 /// Every database change commits in one transaction ([`force_delete_on`]):
-/// a failure at any step leaves the account, its files, folders, shares,
-/// WebDAV accounts and upload sessions intact. Cache invalidations and the
+/// a failure that rolls the transaction back leaves the account, its files,
+/// folders, shares, WebDAV accounts and upload sessions intact. An unknown
+/// commit outcome gives no such guarantee: the error is returned, but the
+/// account and its data may already be gone. Cache invalidations and the
 /// policy group reload run when the commit succeeded or its outcome is
 /// unknown; blob, upload-session and avatar objects are deleted only after a
 /// confirmed commit.
@@ -516,11 +518,15 @@ where
         effects.cleanup_avatar_upload(profile);
     }
 
-    let upload_sessions = upload_session_repo::find_all_by_user(txn, target_user_id).await?;
+    // The listed rows stay locked until commit, so none of them can complete
+    // or vanish before the delete, and the statuses that decide the remote
+    // cleanup below are the committed ones. Upload creation does not lock the
+    // user row, so a new session may still commit before the delete; with
+    // every listed row pinned, a count mismatch means exactly that. Its temp
+    // objects would lose their only handle, so fail and let the
+    // administrator retry.
+    let upload_sessions = upload_session_repo::lock_all_by_user(txn, target_user_id).await?;
     let upload_session_count = upload_session_repo::delete_all_by_user(txn, target_user_id).await?;
-    // Upload creation does not lock the user row, so a session may commit
-    // between the listing and the delete. Its temp objects would then lose
-    // their only handle; fail instead and let the administrator retry.
     if usize_to_u64(upload_sessions.len(), "listed upload session count")? != upload_session_count {
         return Err(AsterError::conflict(
             "an upload session was created while the account was being deleted; retry the deletion",
