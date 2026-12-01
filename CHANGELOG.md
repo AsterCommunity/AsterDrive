@@ -7,6 +7,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed
+
+- **Build script reruns while the frontend is missing** — Without `frontend-panel/dist`, every unchanged `cargo build` reran `build.rs` and refreshed the build time. A missing dist is now watched through a link under `OUT_DIR`, so unchanged builds stay fresh while creating or replacing a real dist is still detected, without scanning `frontend-panel/node_modules` or `target/`. Release builds still reject a missing or fallback frontend. (#780)
+
 ## [v0.7.3] - 2026-11-28
 
 ### Added

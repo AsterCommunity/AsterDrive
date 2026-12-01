@@ -7,6 +7,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed
+
+- **缺少前端产物时构建脚本反复执行** — 没有 `frontend-panel/dist` 时，每次未改动的 `cargo build` 都会重跑 `build.rs` 并刷新构建时间。现在通过 `OUT_DIR` 下的链接观察缺失的 dist，未改动的构建保持新鲜，同时仍能检测到真实 dist 的创建或替换，且不扫描 `frontend-panel/node_modules` 和 `target/`。release 构建仍拒绝缺失或占位的前端。(#780)
+
 ## [v0.7.3] - 2026-11-28
 
 ### Added
