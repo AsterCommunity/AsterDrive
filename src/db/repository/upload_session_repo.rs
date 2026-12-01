@@ -389,6 +389,8 @@ pub async fn find_expired<C: ConnectionTrait>(db: &C) -> Result<Vec<upload_sessi
             UploadSessionStatus::Failed,
             UploadSessionStatus::Assembling,
         ]))
+        .order_by_asc(upload_session::Column::ExpiresAt)
+        .order_by_asc(upload_session::Column::Id)
         .all(db)
         .await
         .map_err(AsterError::from)

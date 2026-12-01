@@ -7345,6 +7345,12 @@ export interface components {
             checked_objects: number;
             /**
              * Format: int64
+             * @description Number of blob rows whose recount, repair or cleanup failed with an
+             *     error; the pass continues and a later run retries them.
+             */
+            failed_blobs?: number;
+            /**
+             * Format: int64
              * @description Number of objects missing from the driver despite live metadata.
              */
             missing_objects: number;

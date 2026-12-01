@@ -665,6 +665,7 @@ pub async fn abandon_for_disaster_policy_purge(
 pub async fn cleanup_expired(state: &PrimaryAppState) -> Result<u32> {
     let expired = upload_session_repo::find_expired(state.writer_db()).await?;
     let mut cleaned = 0usize;
+    let mut failed = 0usize;
     for session in expired {
         if session.status == UploadSessionStatus::Failed
             && session.updated_at > Utc::now() - Duration::seconds(ASSEMBLY_LEASE_TIMEOUT_SECS)
@@ -685,13 +686,24 @@ pub async fn cleanup_expired(state: &PrimaryAppState) -> Result<u32> {
                 );
                 continue;
             }
-            let transitioned = upload_session_repo::try_fail_with_expiration_if_lease_stale(
+            let transitioned = match upload_session_repo::try_fail_with_expiration_if_lease_stale(
                 state.writer_db(),
                 &session.id,
                 lease_deadline,
                 Utc::now() + Duration::seconds(DEFERRED_UPLOAD_SESSION_CLEANUP_GRACE_SECS),
             )
-            .await?;
+            .await
+            {
+                Ok(transitioned) => transitioned,
+                Err(error) => {
+                    tracing::warn!(
+                        session_id = %session.id,
+                        "failed to move a stale assembling upload session to failed; continuing the sweep: {error}"
+                    );
+                    failed += 1;
+                    continue;
+                }
+            };
             if !transitioned {
                 tracing::debug!(
                     session_id = %session.id,
@@ -722,9 +734,17 @@ pub async fn cleanup_expired(state: &PrimaryAppState) -> Result<u32> {
                 "failed to delete expired upload session {}: {error}",
                 session.id
             );
+            failed += 1;
             continue;
         }
         cleaned += 1;
+    }
+    if failed > 0 {
+        // The sweep finished every other session; report the run as failed so
+        // the runtime task history shows it, and retry on the next run.
+        return Err(AsterError::database_operation(format!(
+            "expired upload session sweep cleaned {cleaned} sessions and left {failed} for the next run after database errors"
+        )));
     }
     let count = usize_to_u32(cleaned, "expired upload session cleanup count")?;
     if count > 0 {

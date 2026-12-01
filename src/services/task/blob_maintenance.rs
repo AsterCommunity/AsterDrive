@@ -16,6 +16,7 @@ use aster_drive_storage::StorageDriver;
 use aster_forge_tasks::{
     TaskStepInfo, set_task_step_active, set_task_step_skipped, set_task_step_succeeded,
 };
+use aster_forge_utils::numbers::usize_to_i64;
 
 const BLOB_MAINTENANCE_BATCH_SIZE: u64 = 1_000;
 const BLOB_MAINTENANCE_PROGRESS_INTERVAL: i64 = 1_000;
@@ -114,6 +115,7 @@ pub(super) async fn process_blob_maintenance_task(
         ref_counts_fixed: 0,
         orphan_blobs_deleted: 0,
         skipped_blobs: 0,
+        failed_blobs: 0,
     };
     let mut driver_cache = MaintenanceDriverCache::default();
 
@@ -143,7 +145,7 @@ pub(super) async fn process_blob_maintenance_task(
                 &mut steps,
                 &target_scope,
                 total,
-                &mut result,
+                &mut FailureTally::new(&mut result),
                 &mut driver_cache,
             )
             .await?;
@@ -159,13 +161,14 @@ pub(super) async fn process_blob_maintenance_task(
                 TASK_STEP_CHECK_BLOBS,
                 Some("Storage object check not requested"),
             )?;
+            let mut tally = FailureTally::new(&mut result);
             run_ref_count_reconcile(
                 state,
                 &context,
                 &mut steps,
                 &target_scope,
                 total,
-                &mut result,
+                &mut tally,
                 &mut driver_cache,
             )
             .await?;
@@ -175,7 +178,7 @@ pub(super) async fn process_blob_maintenance_task(
                 &mut steps,
                 &target_scope,
                 total,
-                &mut result,
+                &mut tally,
                 &mut driver_cache,
             )
             .await?;
@@ -283,7 +286,7 @@ async fn run_ref_count_reconcile(
     steps: &mut [TaskStepInfo],
     target_scope: &BlobTargetScope<'_>,
     total: i64,
-    result: &mut BlobMaintenanceTaskResult,
+    tally: &mut FailureTally<'_>,
     _driver_cache: &mut MaintenanceDriverCache,
 ) -> Result<()> {
     let lease_guard = context.lease_guard();
@@ -313,8 +316,37 @@ async fn run_ref_count_reconcile(
             break;
         }
         let batch_blob_ids: Vec<i64> = blobs.iter().map(|blob| blob.id).collect();
-        let actual_ref_counts =
-            integrity::actual_blob_ref_counts_for_blobs(state.writer_db(), &batch_blob_ids).await?;
+        let actual_ref_counts = match integrity::actual_blob_ref_counts_for_blobs(
+            state.writer_db(),
+            &batch_blob_ids,
+        )
+        .await
+        {
+            Ok(counts) => counts,
+            Err(error) => {
+                tracing::warn!(
+                    first_blob_id = batch_blob_ids.first(),
+                    blob_count = batch_blob_ids.len(),
+                    "failed to count blob references for a maintenance page; skipping it: {error}"
+                );
+                let page = usize_to_i64(batch_blob_ids.len(), "failed maintenance page size")?;
+                tally.record_failed(batch_blob_ids.iter().copied())?;
+                progress += page;
+                context.ensure_active()?;
+                if should_mark_blob_maintenance_progress(progress, total) {
+                    mark_task_progress(
+                        state,
+                        lease_guard,
+                        progress,
+                        total,
+                        Some("Reconciling references"),
+                        steps,
+                    )
+                    .await?;
+                }
+                continue;
+            }
+        };
 
         for blob in blobs {
             context.ensure_active()?;
@@ -337,14 +369,24 @@ async fn run_ref_count_reconcile(
                 continue;
             }
 
-            let Some(reconciled) = integrity::reconcile_blob_reference_count(
+            let reconciled = integrity::reconcile_blob_reference_count(
                 state.writer_db(),
                 blob.id,
                 integrity::BlobReconcileIntent::Repair,
             )
-            .await?
-            else {
-                result.skipped_blobs += 1;
+            .await
+            .inspect_err(|error| {
+                tracing::warn!(
+                    blob_id = blob.id,
+                    "failed to reconcile blob reference count; continuing the pass: {error}"
+                );
+            });
+            let Ok(Some(reconciled)) = reconciled else {
+                if reconciled.is_err() {
+                    tally.record_failed([blob.id])?;
+                } else {
+                    tally.result.skipped_blobs += 1;
+                }
                 if should_mark_blob_maintenance_progress(progress, total) {
                     mark_task_progress(
                         state,
@@ -359,7 +401,7 @@ async fn run_ref_count_reconcile(
                 continue;
             };
             if reconciled.ref_count_fixed {
-                result.ref_counts_fixed += 1;
+                tally.result.ref_counts_fixed += 1;
             }
             if should_mark_blob_maintenance_progress(progress, total) {
                 mark_task_progress(
@@ -390,7 +432,7 @@ async fn run_orphan_cleanup(
     steps: &mut [TaskStepInfo],
     target_scope: &BlobTargetScope<'_>,
     total: i64,
-    result: &mut BlobMaintenanceTaskResult,
+    tally: &mut FailureTally<'_>,
     driver_cache: &mut MaintenanceDriverCache,
 ) -> Result<()> {
     let lease_guard = context.lease_guard();
@@ -420,15 +462,44 @@ async fn run_orphan_cleanup(
             break;
         }
         let batch_blob_ids: Vec<i64> = blobs.iter().map(|blob| blob.id).collect();
-        let actual_ref_counts =
-            integrity::actual_blob_ref_counts_for_blobs(state.writer_db(), &batch_blob_ids).await?;
+        let actual_ref_counts = match integrity::actual_blob_ref_counts_for_blobs(
+            state.writer_db(),
+            &batch_blob_ids,
+        )
+        .await
+        {
+            Ok(counts) => counts,
+            Err(error) => {
+                tracing::warn!(
+                    first_blob_id = batch_blob_ids.first(),
+                    blob_count = batch_blob_ids.len(),
+                    "failed to count blob references for a maintenance page; skipping it: {error}"
+                );
+                let page = usize_to_i64(batch_blob_ids.len(), "failed maintenance page size")?;
+                tally.record_failed(batch_blob_ids.iter().copied())?;
+                progress += page;
+                context.ensure_active()?;
+                if should_mark_blob_maintenance_progress(progress, total) {
+                    mark_task_progress(
+                        state,
+                        lease_guard,
+                        progress,
+                        total,
+                        Some("Cleaning orphans"),
+                        steps,
+                    )
+                    .await?;
+                }
+                continue;
+            }
+        };
 
         for blob in blobs {
             context.ensure_active()?;
             progress += 1;
             let actual_refs = actual_ref_counts.get(&blob.id).copied().unwrap_or(0);
             if actual_refs != 0 {
-                result.skipped_blobs += 1;
+                tally.result.skipped_blobs += 1;
                 if should_mark_blob_maintenance_progress(progress, total) {
                     mark_task_progress(
                         state,
@@ -448,9 +519,16 @@ async fn run_orphan_cleanup(
                 blob.id,
                 integrity::BlobReconcileIntent::Repair,
             )
-            .await?
+            .await
             {
-                Some(reconciled)
+                Err(error) => {
+                    tracing::warn!(
+                        blob_id = blob.id,
+                        "failed to reconcile blob before orphan cleanup; continuing the pass: {error}"
+                    );
+                    tally.record_failed([blob.id])?;
+                }
+                Ok(Some(reconciled))
                     if reconciled.actual_refs == 0
                         && reconciled.blob.ref_count == 0
                         && crate::services::files::file::cleanup_unreferenced_blob_with_driver(
@@ -460,19 +538,19 @@ async fn run_orphan_cleanup(
                         )
                         .await =>
                 {
-                    result.orphan_blobs_deleted += 1;
+                    tally.result.orphan_blobs_deleted += 1;
                     if reconciled.ref_count_fixed {
-                        result.ref_counts_fixed += 1;
+                        tally.result.ref_counts_fixed += 1;
                     }
                 }
-                Some(reconciled) => {
-                    result.skipped_blobs += 1;
+                Ok(Some(reconciled)) => {
+                    tally.result.skipped_blobs += 1;
                     if reconciled.ref_count_fixed {
-                        result.ref_counts_fixed += 1;
+                        tally.result.ref_counts_fixed += 1;
                     }
                 }
-                None => {
-                    result.skipped_blobs += 1;
+                Ok(None) => {
+                    tally.result.skipped_blobs += 1;
                 }
             }
 
@@ -497,6 +575,28 @@ async fn run_orphan_cleanup(
         Some((total, total)),
     )?;
     Ok(())
+}
+
+/// Failed blobs of one maintenance task, counted once even when a blob fails
+/// in both the reconcile and the orphan cleanup pass.
+struct FailureTally<'a> {
+    result: &'a mut BlobMaintenanceTaskResult,
+    failed_blob_ids: HashSet<i64>,
+}
+
+impl<'a> FailureTally<'a> {
+    fn new(result: &'a mut BlobMaintenanceTaskResult) -> Self {
+        Self {
+            result,
+            failed_blob_ids: HashSet::new(),
+        }
+    }
+
+    fn record_failed(&mut self, blob_ids: impl IntoIterator<Item = i64>) -> Result<()> {
+        self.failed_blob_ids.extend(blob_ids);
+        self.result.failed_blobs = usize_to_i64(self.failed_blob_ids.len(), "failed blob count")?;
+        Ok(())
+    }
 }
 
 enum BlobObjectCheck {

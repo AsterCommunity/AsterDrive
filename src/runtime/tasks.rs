@@ -283,6 +283,21 @@ async fn run_primary_runtime_group(
                 |s| async move {
                     match crate::services::ops::maintenance::reconcile_blob_state(s.get_ref()).await
                     {
+                        Ok(stats) if stats.failed_blobs > 0 => {
+                            tracing::warn!(
+                                ref_count_fixed = stats.ref_count_fixed,
+                                orphan_blobs_deleted = stats.orphan_blobs_deleted,
+                                failed_blobs = stats.failed_blobs,
+                                "blob reconcile finished with failed blobs"
+                            );
+                            crate::services::task::RuntimeTaskRunOutcome::failed(
+                                Some("Blob reconcile finished with failed blobs".to_string()),
+                                format!(
+                                    "fixed {} ref counts, deleted {} orphan blobs, {} blobs failed and are retried next run",
+                                    stats.ref_count_fixed, stats.orphan_blobs_deleted, stats.failed_blobs
+                                ),
+                            )
+                        }
                         Ok(stats)
                             if stats.ref_count_fixed > 0 || stats.orphan_blobs_deleted > 0 =>
                         {

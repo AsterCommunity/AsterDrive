@@ -21,6 +21,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 - **Atomic user force-deletion** — Force-deleting a user commits shares, files, folders, properties, WebDAV accounts, upload sessions, locks and the account in one transaction; a failure at any step leaves the account and its data intact instead of a partially deleted account. Blob, upload temp and avatar objects are removed after the commit; upload temp objects of the deleted sessions are now cleaned instead of orphaned. (#782)
 
+- **Blob lifecycle hardening** — Releasing a reference never reopens a blob generation that cleanup already claimed, and such a release is logged as a reference-count integrity error. Cleanup claims a blob only after a locked recount of its live references, so a drifted count can no longer delete a referenced object. Claimed generations leave the deduplication key: an upload of the same content during a slow or stuck cleanup publishes its own generation instead of failing. Blob maintenance and expired upload-session sweeps log and count a failing item and continue. The migration adds `file_blobs.adoptable` and rebuilds the blob dedup index; run database migration when upgrading. (#787)
+
 ## [v0.7.3] - 2026-11-28
 
 ### Added

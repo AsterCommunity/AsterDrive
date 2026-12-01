@@ -16,7 +16,9 @@ MySQL 上 blob 发布遇到竞争冲突后，重试使用锁定读取得已提�
 
 ## 清理
 
-`ref_count = 0 -> -1` 是 writer 数据库中的原子清理认领。计数修复不把该标记恢复为可认领状态；物理删除失败也保留认领。过期认领经过锁内重新计数后，按既有十分钟窗口重试原物理代，续写尝试时间避免所有 worker 同时重试。
+清理只在锁住 blob 行、于同一事务内重新统计文件与 revision 的实际引用之后才认领（`reconcile_blob_reference_count(Cleanup)`）：存储的计数可能已经漂移，漂移为零但仍有实际引用时修正计数而不认领。认领在 writer 数据库中原子地把 `ref_count = 0 -> -1` 并把 `adoptable` 置为 NULL。计数修复、物理删除失败和引用释放都不会把该标记恢复为可认领状态：递减跳过已认领的行，并把命中已认领行的释放作为引用计数一致性错误上报。过期认领经过锁内重新计数后，按既有十分钟窗口重试原物理代，续写尝试时间避免所有 worker 同时重试。
+
+去重唯一键为 `(hash, policy_id, backing, adoptable)`。存活代的 `adoptable = TRUE`；认领时置为 NULL，SQLite、PostgreSQL 和 MySQL 的唯一索引都把 NULL 视为互不相同，所以已认领的代退出该键。清理缓慢或卡住时，同内容上传发布自己的新代，而不是在发布重试预算耗尽后失败。同一策略内仍有同 hash 的存活代时，已认领代的清理保留按 hash 存放的缩略图与预览缓存，它们此时归存活代所有。
 
 回收 metadata 的 CAS 同时比较记录 ID、`ref_count = -1` 与持久化物理路径。旧删除请求只能退休它认领的那一代，不能退休后来指向其他 key 的 metadata。
 
@@ -34,7 +36,7 @@ Provider-resumable 完成在同一 SQL CAS 中提交 Completed、file_id 并清�
 
 Doctor、自动 reconcile 和后台 blob 维护共用 `reconcile_blob_reference_count`。锁定 blob 后再读取文件与非当前 revision 的引用真相，并在同一短事务内修复。MySQL 的锁定读取先于一致性快照读取；SQLite 通过无值变化 UPDATE 先取得写锁。旧审计报告仅用于展示，不能作为之后 UPDATE 的真相。
 
-全量 repair 仍按页批量读取观察值；只有疑似漂移进入逐 blob 的锁内复核，避免健康库变成逐条 COUNT。
+全量 repair 仍按页批量读取观察值；只有疑似漂移进入逐 blob 的锁内复核，避免健康库变成逐条 COUNT。单个 blob 的复核、修复或认领失败（或某一页引用计数统计失败）会记录并计入 `failed_blobs`，清扫继续处理下一项；过期上传会话清扫在单个状态迁移失败时同样继续。
 
 ## 配额修复与当前准入
 

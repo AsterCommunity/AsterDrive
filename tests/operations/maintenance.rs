@@ -1900,3 +1900,109 @@ async fn test_integrity_storage_scan_bounds_path_batch_and_keeps_exact_totals() 
     assert_eq!(streamed.missing_blob_objects.len(), 0);
     assert_eq!(streamed.untracked_objects.len(), 0);
 }
+
+/// #787 gap 4: one blob whose reconcile fails with a database error is
+/// logged and counted; the sweep still repairs and cleans the next blob.
+#[actix_web::test]
+async fn test_reconcile_blob_state_continues_past_a_failing_blob() {
+    use aster_drive::db::repository::file_repo;
+    use aster_drive::services::ops::maintenance;
+
+    let state = common::setup().await;
+    let policy = default_policy(&state).await;
+    let driver = state.driver_registry.get_driver(&policy).unwrap();
+    let failing = create_blob(&state, &"d".repeat(64), "sweep/failing.bin", b"x", 3).await;
+    let healthy = create_blob(&state, &"e".repeat(64), "sweep/healthy.bin", b"y", 3).await;
+    assert!(failing.id < healthy.id, "the failing blob is reached first");
+    common::install_failing_trigger(
+        state.writer_db(),
+        "reject_blob_sweep_update",
+        "UPDATE",
+        "file_blobs",
+        &format!("OLD.id = {}", failing.id),
+    )
+    .await;
+
+    let stats = maintenance::reconcile_blob_state(&state)
+        .await
+        .expect("a per-blob failure must not fail the sweep");
+
+    assert_eq!(stats.failed_blobs, 1);
+    assert_eq!(stats.ref_count_fixed, 1);
+    assert_eq!(stats.orphan_blobs_deleted, 1);
+    assert_eq!(
+        file_repo::find_blob_by_id(state.writer_db(), failing.id)
+            .await
+            .unwrap()
+            .ref_count,
+        3
+    );
+    assert!(driver.exists("sweep/failing.bin").await.unwrap());
+    assert!(
+        file_repo::find_blob_by_id(state.writer_db(), healthy.id)
+            .await
+            .is_err()
+    );
+    assert!(!driver.exists("sweep/healthy.bin").await.unwrap());
+}
+
+/// #787 gap 4: the expired upload-session sweep keeps going when moving one
+/// stale assembling session to failed hits a database error.
+#[actix_web::test]
+async fn test_expired_upload_sweep_continues_past_a_failing_session() {
+    use aster_drive::db::repository::upload_session_repo;
+    use aster_drive_model::types::UploadSessionStatus;
+    use sea_orm::ConnectionTrait;
+
+    let state = common::setup().await;
+    let user = common::create_test_account(&state, "sweepuser", "sweep@test.com", "password123")
+        .await
+        .unwrap();
+    // The sweep visits sessions by expiry, so the failing one comes first.
+    for (upload_id, expired_hours) in [("a-sweep-failing", 3), ("b-sweep-healthy", 2)] {
+        create_upload_session(
+            &state,
+            user.id,
+            UploadSessionSpec::new(
+                upload_id,
+                UploadSessionStatus::Assembling,
+                Utc::now() - Duration::hours(expired_hours),
+            ),
+        )
+        .await;
+    }
+    // Both assembly leases are stale.
+    state
+        .writer_db()
+        .execute_unprepared(
+            "UPDATE upload_sessions SET updated_at = '2020-01-01 00:00:00' \
+             WHERE id IN ('a-sweep-failing', 'b-sweep-healthy')",
+        )
+        .await
+        .unwrap();
+    common::install_failing_trigger(
+        state.writer_db(),
+        "reject_upload_sweep_update",
+        "UPDATE",
+        "upload_sessions",
+        "OLD.id = 'a-sweep-failing'",
+    )
+    .await;
+
+    let error = aster_drive::services::files::upload::cleanup_expired(&state)
+        .await
+        .expect_err("the run reports the failed session after finishing the sweep");
+    assert!(
+        error.to_string().contains("cleaned 1 sessions and left 1"),
+        "{error}"
+    );
+    assert!(
+        upload_session_repo::find_by_id(state.writer_db(), "b-sweep-healthy")
+            .await
+            .is_err()
+    );
+    let kept = upload_session_repo::find_by_id(state.writer_db(), "a-sweep-failing")
+        .await
+        .expect("the failing session stays for the next run");
+    assert_eq!(kept.status, UploadSessionStatus::Assembling);
+}

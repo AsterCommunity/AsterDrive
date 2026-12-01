@@ -32,6 +32,9 @@ pub struct BlobMaintenanceStats {
     pub ref_count_fixed: u64,
     /// Blobs with zero references whose stored object was deleted.
     pub orphan_blobs_deleted: u64,
+    /// Blobs whose recount, repair or cleanup claim failed; they are retried on
+    /// the next run and do not stop the sweep.
+    pub failed_blobs: u64,
 }
 
 /// Deletes expired completed upload sessions in keyset batches.
@@ -157,8 +160,23 @@ pub async fn reconcile_blob_state(state: &PrimaryAppState) -> Result<BlobMainten
         // file/version reference count up front can spike memory on large
         // installs even though blob rows themselves are paginated.
         let actual_ref_counts =
-            super::integrity::actual_blob_ref_counts_for_blobs(state.writer_db(), &blob_ids)
-                .await?;
+            match super::integrity::actual_blob_ref_counts_for_blobs(state.writer_db(), &blob_ids)
+                .await
+            {
+                Ok(counts) => counts,
+                Err(error) => {
+                    tracing::warn!(
+                        first_blob_id = blob_ids.first(),
+                        blob_count = blob_ids.len(),
+                        "failed to count blob references for a reconcile page; skipping it: {error}"
+                    );
+                    stats.failed_blobs += aster_forge_utils::numbers::usize_to_u64(
+                        blob_ids.len(),
+                        "failed reconcile page size",
+                    )?;
+                    continue;
+                }
+            };
 
         for blob in blobs {
             if blob.ref_count == file_repo::BLOB_CLEANUP_CLAIMED_REF_COUNT {
@@ -173,14 +191,23 @@ pub async fn reconcile_blob_state(state: &PrimaryAppState) -> Result<BlobMainten
                 continue;
             }
 
-            let Some(reconciled) = super::integrity::reconcile_blob_reference_count(
+            let reconciled = match super::integrity::reconcile_blob_reference_count(
                 state.writer_db(),
                 blob.id,
                 super::integrity::BlobReconcileIntent::Repair,
             )
-            .await?
-            else {
-                continue;
+            .await
+            {
+                Ok(Some(reconciled)) => reconciled,
+                Ok(None) => continue,
+                Err(error) => {
+                    tracing::warn!(
+                        blob_id = blob.id,
+                        "failed to reconcile blob reference count; continuing the sweep: {error}"
+                    );
+                    stats.failed_blobs += 1;
+                    continue;
+                }
             };
             if reconciled.ref_count_fixed {
                 stats.ref_count_fixed += 1;
