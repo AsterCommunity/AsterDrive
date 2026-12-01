@@ -33,7 +33,6 @@ pub use maintenance::{
     sum_blob_bytes_by_policy,
 };
 pub use ref_count::{
-    decrement_blob_ref_count, decrement_blob_ref_count_by, decrement_blob_ref_counts_by,
-    find_active_blob_by_hash, increment_blob_ref_count, increment_blob_ref_count_by,
-    increment_blob_ref_counts_by,
+    decrement_blob_ref_counts_by, find_active_blob_by_hash, increment_blob_ref_count,
+    increment_blob_ref_count_by, increment_blob_ref_counts_by,
 };

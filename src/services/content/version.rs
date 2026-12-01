@@ -242,7 +242,10 @@ async fn delete_version_inner(
                 })?;
                 let reclaimed_bytes = revision.logical_size;
                 revision_repo::tombstone(txn, revision).await?;
-                file_repo::decrement_blob_ref_count(txn, blob_id).await?;
+                crate::services::files::file::report_claimed_blob_decrements(
+                    &file_repo::decrement_blob_ref_counts_by(txn, &[(blob_id, 1)]).await?,
+                    "revision retirement",
+                );
                 if reclaimed_bytes != 0 {
                     storage::update_storage_used(txn, scope, -reclaimed_bytes).await?;
                 }
@@ -542,7 +545,10 @@ pub async fn cleanup_excess(state: &PrimaryAppState, file_id: i64) -> Result<()>
                 })?;
                 let size = oldest.logical_size;
                 revision_repo::tombstone(txn, oldest).await?;
-                file_repo::decrement_blob_ref_count(txn, blob_id).await?;
+                crate::services::files::file::report_claimed_blob_decrements(
+                    &file_repo::decrement_blob_ref_counts_by(txn, &[(blob_id, 1)]).await?,
+                    "revision retirement",
+                );
                 if size != 0 {
                     storage::update_storage_used_for_resource_scope(txn, scope, -size).await?;
                 }

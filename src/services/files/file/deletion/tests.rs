@@ -99,7 +99,7 @@ async fn cleanup_pending_interval_survives_retries_and_resets_only_after_referen
     let db = state.writer_db();
     let blob = create_blob(db, policy.id, "files/pending-interval.bin", 9, 2).await;
     assert!(blob.cleanup_pending_since.is_none());
-    file_repo::decrement_blob_ref_count(db, blob.id)
+    file_repo::decrement_blob_ref_counts_by(db, &[(blob.id, 1)])
         .await
         .unwrap();
     assert!(
@@ -109,7 +109,7 @@ async fn cleanup_pending_interval_survives_retries_and_resets_only_after_referen
             .cleanup_pending_since
             .is_none()
     );
-    file_repo::decrement_blob_ref_count(db, blob.id)
+    file_repo::decrement_blob_ref_counts_by(db, &[(blob.id, 1)])
         .await
         .unwrap();
     let pending = file_repo::find_blob_by_id(db, blob.id)
@@ -119,7 +119,7 @@ async fn cleanup_pending_interval_survives_retries_and_resets_only_after_referen
         .unwrap();
     assert!(file_repo::claim_blob_cleanup(db, blob.id).await.unwrap());
     assert!(file_repo::set_blob_ref_count(db, blob.id, 0).await.unwrap());
-    file_repo::decrement_blob_ref_count(db, blob.id)
+    file_repo::decrement_blob_ref_counts_by(db, &[(blob.id, 1)])
         .await
         .unwrap();
     file_repo::set_blob_ref_count(db, blob.id, 0).await.unwrap();
@@ -147,7 +147,7 @@ async fn cleanup_pending_interval_survives_retries_and_resets_only_after_referen
     file_repo::increment_blob_ref_counts_by(db, &[(blob.id, 2)])
         .await
         .unwrap();
-    file_repo::decrement_blob_ref_count_by(db, blob.id, 4)
+    file_repo::decrement_blob_ref_counts_by(db, &[(blob.id, 4)])
         .await
         .unwrap();
     assert!(
@@ -802,6 +802,43 @@ async fn cleanup_unreferenced_blob_keeps_row_and_primary_object_when_thumbnail_d
             .iter()
             .any(|path| Some(path.as_str()) == blob.storage_path.as_deref()),
         "primary object delete must not be attempted after thumbnail cleanup fails"
+    );
+}
+
+/// #787 gap 1: with a drifted count, a cleanup claim can coexist with a live
+/// reference. Releasing that reference must not reopen the claimed generation
+/// (`-1 -> 0`), or a later upload could adopt the row while the claim's worker
+/// deletes its object.
+#[tokio::test]
+async fn purge_releasing_a_reference_to_a_claimed_blob_keeps_the_claim() {
+    let (state, user, policy, driver) = build_deletion_test_state().await;
+    let db = state.writer_db();
+    let blob = create_blob(db, policy.id, "files/claimed-live.bin", 7, 1).await;
+    driver.insert_object(blob.storage_path.as_deref().expect("stored fixture path"));
+    let file = create_file(db, user.id, blob.id, 7, "claimed-live.bin").await;
+    set_user_storage_used(db, &user, 7).await;
+    // Drift the count to zero while the file still references the blob, then
+    // let a cleanup worker claim it.
+    assert!(file_repo::set_blob_ref_count(db, blob.id, 0).await.unwrap());
+    assert!(file_repo::claim_blob_cleanup(db, blob.id).await.unwrap());
+
+    let purged = batch_purge_in_scope(
+        &state,
+        WorkspaceStorageScope::Personal { user_id: user.id },
+        vec![file.clone()],
+    )
+    .await
+    .expect("the purge itself must still succeed");
+
+    assert_eq!(purged, 1);
+    let claimed = file_repo::find_blob_by_id(db, blob.id)
+        .await
+        .expect("the claimed row stays for its cleanup worker");
+    assert_eq!(claimed.ref_count, file_repo::BLOB_CLEANUP_CLAIMED_REF_COUNT);
+    assert_eq!(
+        driver.delete_calls(),
+        0,
+        "the purge must not run the claimed generation's cleanup itself"
     );
 }
 

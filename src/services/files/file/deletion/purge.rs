@@ -159,7 +159,10 @@ where
             ));
         }
     }
-    file_repo::decrement_blob_ref_counts_by(txn, &ref_count_decrements).await?;
+    super::blob_cleanup::report_claimed_blob_decrements(
+        &file_repo::decrement_blob_ref_counts_by(txn, &ref_count_decrements).await?,
+        "file purge",
+    );
 
     storage::update_storage_used_for_resource_scope(txn, scope, -total_freed_bytes).await?;
 

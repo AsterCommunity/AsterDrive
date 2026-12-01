@@ -1,8 +1,10 @@
 use chrono::Utc;
 use sea_orm::{
-    ColumnTrait, ConnectionTrait, EntityTrait, ExprTrait, QueryFilter, sea_query::CaseStatement,
-    sea_query::Expr,
+    ColumnTrait, ConnectionTrait, EntityTrait, ExprTrait, QueryFilter, QuerySelect,
+    sea_query::CaseStatement, sea_query::Expr,
 };
+
+use super::cleanup::BLOB_CLEANUP_CLAIMED_REF_COUNT;
 
 use crate::errors::{AsterError, Result};
 use aster_drive_model::entities::file_blob::{self, Entity as FileBlob};
@@ -117,80 +119,25 @@ pub async fn increment_blob_ref_counts_by<C: ConnectionTrait>(
     Ok(())
 }
 
-/// 原子递减 blob ref_count（floor 0，防止并发丢更新）
-pub async fn decrement_blob_ref_count<C: ConnectionTrait>(db: &C, id: i64) -> Result<()> {
-    FileBlob::update_many()
-        .col_expr(
-            file_blob::Column::CleanupPendingSince,
-            cleanup_pending_since_expr(
-                Expr::case(Expr::col(file_blob::Column::RefCount).lt(1i32), 0)
-                    .finally(Expr::col(file_blob::Column::RefCount).sub(1i32))
-                    .into(),
-            ),
-        )
-        .col_expr(
-            file_blob::Column::RefCount,
-            Expr::case(Expr::col(file_blob::Column::RefCount).lt(1i32), 0)
-                .finally(Expr::col(file_blob::Column::RefCount).sub(1i32))
-                .into(),
-        )
-        .col_expr(file_blob::Column::UpdatedAt, Expr::value(Utc::now()))
-        .filter(file_blob::Column::Id.eq(id))
-        .exec(db)
-        .await
-        .map_err(AsterError::from)?;
-    Ok(())
-}
-
-/// 原子递减 blob ref_count（可变减量，floor 0）
-pub async fn decrement_blob_ref_count_by<C: ConnectionTrait>(
-    db: &C,
-    id: i64,
-    delta: i32,
-) -> Result<()> {
-    if delta < 0 {
-        return Err(AsterError::internal_error(format!(
-            "decrement_blob_ref_count_by requires positive delta, got {delta}"
-        )));
-    }
-    if delta == 0 {
-        return Ok(());
-    }
-    FileBlob::update_many()
-        .col_expr(
-            file_blob::Column::CleanupPendingSince,
-            cleanup_pending_since_expr(
-                Expr::case(Expr::col(file_blob::Column::RefCount).lt(delta), 0)
-                    .finally(Expr::col(file_blob::Column::RefCount).sub(delta))
-                    .into(),
-            ),
-        )
-        .col_expr(
-            file_blob::Column::RefCount,
-            Expr::case(Expr::col(file_blob::Column::RefCount).lt(delta), 0)
-                .finally(Expr::col(file_blob::Column::RefCount).sub(delta))
-                .into(),
-        )
-        .col_expr(file_blob::Column::UpdatedAt, Expr::value(Utc::now()))
-        .filter(file_blob::Column::Id.eq(id))
-        .exec(db)
-        .await
-        .map_err(AsterError::from)?;
-    Ok(())
-}
-
 /// 批量原子递减多个 blob 的 ref_count（每个 blob 可有不同减量，floor 0）。
+///
+/// Cleanup-claimed rows (`ref_count = -1`) are left untouched: a decrement
+/// must never reopen a generation whose object a cleanup worker may already be
+/// deleting. Returns the ids of the requested rows that were claimed and
+/// therefore skipped; a live reference to a claimed blob is a reference-count
+/// integrity violation the caller reports.
 pub async fn decrement_blob_ref_counts_by<C: ConnectionTrait>(
     db: &C,
     deltas: &[(i64, i32)],
-) -> Result<()> {
+) -> Result<Vec<i64>> {
     let deltas = normalize_blob_ref_count_deltas(deltas, "decrement_blob_ref_counts_by")?;
     if deltas.is_empty() {
-        return Ok(());
+        return Ok(Vec::new());
     }
 
     let ids: Vec<i64> = deltas.iter().map(|(id, _)| *id).collect();
-    FileBlob::update_many()
+    let expected_rows = usize_to_u64(deltas.len(), "blob ref_count decrement row count")?;
+    let result = FileBlob::update_many()
         .col_expr(
             file_blob::Column::CleanupPendingSince,
             cleanup_pending_since_expr(blob_ref_count_decrement_expr(&deltas)),
@@ -201,10 +148,22 @@ pub async fn decrement_blob_ref_counts_by<C: ConnectionTrait>(
         )
         .col_expr(file_blob::Column::UpdatedAt, Expr::value(Utc::now()))
         .filter(file_blob::Column::Id.is_in(ids.iter().copied()))
+        .filter(file_blob::Column::RefCount.gte(0))
         .exec(db)
         .await
         .map_err(AsterError::from)?;
-    Ok(())
+    if result.rows_affected == expected_rows {
+        return Ok(Vec::new());
+    }
+    FileBlob::find()
+        .select_only()
+        .column(file_blob::Column::Id)
+        .filter(file_blob::Column::Id.is_in(ids))
+        .filter(file_blob::Column::RefCount.eq(BLOB_CLEANUP_CLAIMED_REF_COUNT))
+        .into_tuple::<i64>()
+        .all(db)
+        .await
+        .map_err(AsterError::from)
 }
 
 pub(super) fn normalize_blob_ref_count_deltas(

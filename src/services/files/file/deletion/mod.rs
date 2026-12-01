@@ -6,7 +6,7 @@ mod soft_delete;
 
 pub(crate) use blob_cleanup::{
     cleanup_unreferenced_blob, cleanup_unreferenced_blob_with_driver,
-    ensure_blob_cleanup_if_unreferenced,
+    ensure_blob_cleanup_if_unreferenced, report_claimed_blob_decrements,
 };
 pub(crate) use purge::{
     BatchPurgeSummary, batch_purge_in_resource_scope, batch_purge_in_resource_scope_silent,

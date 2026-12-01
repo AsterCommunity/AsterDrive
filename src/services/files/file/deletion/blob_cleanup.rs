@@ -6,6 +6,24 @@ use aster_drive_model::entities::{file_blob, storage_policy};
 use aster_drive_storage::StorageDriver;
 use std::sync::Arc;
 
+/// Reports releases of a reference to a cleanup-claimed blob generation.
+///
+/// The decrement left the claim in place (a claimed generation is never
+/// reopened), so its object may be deleted while the released reference's
+/// sibling references still point at it. This is a reference-count integrity
+/// violation for `doctor` / blob maintenance to investigate, not a request
+/// failure: the release itself is still correct.
+pub(crate) fn report_claimed_blob_decrements(blob_ids: &[i64], operation: &'static str) {
+    for &blob_id in blob_ids {
+        tracing::error!(
+            blob_id,
+            operation,
+            integrity_violation = "reference_to_claimed_blob",
+            "released a reference to a cleanup-claimed blob generation; kept the claim and left its reference count unchanged"
+        );
+    }
+}
+
 pub(crate) async fn ensure_blob_cleanup_if_unreferenced(
     state: &impl SharedRuntimeState,
     blob_id: i64,
