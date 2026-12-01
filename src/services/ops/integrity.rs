@@ -1129,7 +1129,12 @@ pub async fn audit_blob_ref_counts_with_limit<C: ConnectionTrait>(
 /// Reconciles one blob against reference truth while excluding concurrent adoption and cleanup.
 #[derive(Clone, Copy)]
 pub(crate) enum BlobReconcileIntent {
+    /// Rewrite a drifted count; claimed rows are left alone.
     Repair,
+    /// Acquire the right to delete the generation: claim an unreferenced row
+    /// (`0 -> -1`) or renew a stale claim, both only after the locked recount
+    /// finds no live reference. Returns `Some` only when this call holds the
+    /// claim; a live reference repairs the count and returns `None`.
     Cleanup,
 }
 
@@ -1195,6 +1200,14 @@ pub(crate) async fn reconcile_blob_reference_count(
         let ref_count_fixed = blob.ref_count != actual_refs;
         if ref_count_fixed {
             file_repo::set_blob_ref_count(txn, blob_id, actual_refs).await?;
+            blob = file_repo::find_blob_by_id(txn, blob_id).await?;
+        }
+        if let BlobReconcileIntent::Cleanup = intent {
+            // Claim on the locked row, from the recount rather than the stored
+            // count: a drifted zero with a live reference must not delete it.
+            if actual_refs != 0 || !file_repo::claim_blob_cleanup(txn, blob_id).await? {
+                return Ok(None);
+            }
             blob = file_repo::find_blob_by_id(txn, blob_id).await?;
         }
         Ok(Some(ReconciledBlob {

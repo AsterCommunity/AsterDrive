@@ -6,6 +6,7 @@ use crate::api::api_error_code::ApiErrorCode;
 use crate::db::repository::{file_repo, upload_session_repo};
 use crate::errors::{Result, upload_assembly_error_with_code};
 use crate::runtime::{PrimaryAppState, SharedRuntimeState};
+use crate::services::commit_effects::StorageCommitEffects;
 use crate::services::events::storage_change;
 use crate::services::workspace::scope::WorkspaceStorageScope;
 use aster_drive_model::entities::{file, file_blob, upload_session};
@@ -117,21 +118,23 @@ async fn finalize_upload_session_file_impl(
     } = params;
     let scope = scope_from_session(session);
     let retry_on_mysql_deadlock = state.writer_db().get_database_backend() == DbBackend::MySql;
+    let fresh_effects = StorageCommitEffects::new(state);
     let transaction_session = session.clone();
     let transaction_file_hash = file_hash.to_owned();
     let transaction_storage_path = storage_path.to_owned();
     let transaction_actor_username = actor_username.map(str::to_owned);
-    let transaction_now = now;
-    let created = aster_forge_db::transaction::with_transaction_retry(
+    let created = aster_forge_db::transaction::with_effects_retry(
         state.writer_db(),
         &aster_forge_db::retry::RetryConfig::deadlock(),
-        move |txn| {
-            let session = transaction_session.clone();
-            let file_hash = transaction_file_hash.clone();
-            let storage_path = transaction_storage_path.clone();
-            let actor_username = transaction_actor_username.clone();
-            let now = transaction_now;
-            Box::pin(async move {
+        move || fresh_effects.clone(),
+        async move |txn, effects| {
+            // Boxed like the other publication transactions: the body is a large
+            // future that would otherwise be inlined into every caller's stack.
+            Box::pin(async {
+                let session = &transaction_session;
+                let file_hash = transaction_file_hash.as_str();
+                let storage_path = transaction_storage_path.as_str();
+                let actor_username = transaction_actor_username.as_deref();
                 // Namespace/权限 guard 必须先于 quota/blob 行，所有发布入口顺序一致。
                 authorize_workspace_on(
                     txn,
@@ -142,17 +145,29 @@ async fn finalize_upload_session_file_impl(
                 .await?;
                 super::quota::lock_storage_usage(txn, scope).await?;
                 let blob =
-                    file_repo::find_or_create_blob(txn, &file_hash, size, policy_id, &storage_path)
+                    file_repo::find_or_create_blob(txn, file_hash, size, policy_id, storage_path)
                         .await?;
-                finalize_upload_session_blob_with_actor_username(
+                let created = finalize_upload_session_blob_with_actor_username(
                     txn,
-                    &session,
+                    session,
                     &blob.model,
                     now,
-                    actor_username.as_deref(),
+                    actor_username,
                 )
-                .await
+                .await?;
+                effects.publish_storage_change(
+                    storage_change::StorageChangeEvent::new(
+                        storage_change::StorageChangeKind::FileCreated,
+                        scope,
+                        vec![created.id],
+                        vec![],
+                        vec![created.folder_id],
+                    )
+                    .with_storage_delta(size),
+                );
+                Ok::<_, crate::errors::AsterError>(created)
             })
+            .await
         },
         move |error: &crate::errors::AsterError| {
             retry_on_mysql_deadlock
@@ -160,17 +175,6 @@ async fn finalize_upload_session_file_impl(
         },
     )
     .await?;
-    storage_change::publish(
-        state,
-        storage_change::StorageChangeEvent::new(
-            storage_change::StorageChangeKind::FileCreated,
-            scope,
-            vec![created.id],
-            vec![],
-            vec![created.folder_id],
-        )
-        .with_storage_delta(size),
-    );
     Ok(created)
 }
 

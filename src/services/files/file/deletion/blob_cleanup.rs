@@ -1,13 +1,31 @@
 use crate::db::repository::file_repo;
 use crate::errors::AsterError;
-use crate::runtime::{PrimaryAppState, SharedRuntimeState};
+use crate::runtime::SharedRuntimeState;
 use crate::services::media::processing;
 use aster_drive_model::entities::{file_blob, storage_policy};
 use aster_drive_storage::StorageDriver;
 use std::sync::Arc;
 
+/// Reports releases of a reference to a cleanup-claimed blob generation.
+///
+/// The decrement left the claim in place (a claimed generation is never
+/// reopened), so its object may be deleted while the released reference's
+/// sibling references still point at it. This is a reference-count integrity
+/// violation for `doctor` / blob maintenance to investigate, not a request
+/// failure: the release itself is still correct.
+pub(crate) fn report_claimed_blob_decrements(blob_ids: &[i64], operation: &'static str) {
+    for &blob_id in blob_ids {
+        tracing::error!(
+            blob_id,
+            operation,
+            integrity_violation = "reference_to_claimed_blob",
+            "released a reference to a cleanup-claimed blob generation; kept the claim and left its reference count unchanged"
+        );
+    }
+}
+
 pub(crate) async fn ensure_blob_cleanup_if_unreferenced(
-    state: &PrimaryAppState,
+    state: &impl SharedRuntimeState,
     blob_id: i64,
 ) -> bool {
     let current_blob = match file_repo::find_blob_by_id(state.writer_db(), blob_id).await {
@@ -34,14 +52,24 @@ pub(crate) async fn ensure_blob_cleanup_if_unreferenced(
         return true;
     }
 
-    match file_repo::claim_blob_cleanup(state.writer_db(), current_blob.id).await {
-        Ok(true) => {
-            cleanup_claimed_blob(state, &current_blob, &mut |policy| {
+    // Claim only after a locked recount of live file and revision references:
+    // the stored count alone may have drifted. `None` means a live reference
+    // exists (the count was repaired) or another worker won the claim.
+    match crate::services::ops::integrity::reconcile_blob_reference_count(
+        state.writer_db(),
+        current_blob.id,
+        crate::services::ops::integrity::BlobReconcileIntent::Cleanup,
+    )
+    .await
+    {
+        Ok(Some(claimed)) => {
+            cleanup_claimed_blob(state, &claimed.blob, &mut |policy| {
                 state.driver_registry().get_driver(policy)
             })
             .await
+                != BlobCleanupOutcome::Failed
         }
-        Ok(false) => true,
+        Ok(None) => true,
         Err(error) => {
             tracing::warn!(
                 blob_id = current_blob.id,
@@ -52,10 +80,24 @@ pub(crate) async fn ensure_blob_cleanup_if_unreferenced(
     }
 }
 
+/// What one cleanup attempt did, so the maintenance sweeps can count a
+/// failure that must be retried apart from a blob that was rightly left alone.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum BlobCleanupOutcome {
+    /// The generation is gone: deleted now, or already absent.
+    Cleaned,
+    /// Not eligible: a live reference exists or another worker owns the
+    /// cleanup.
+    Skipped,
+    /// A read, claim or object deletion failed; the row and its claim stay
+    /// for a later retry.
+    Failed,
+}
+
 pub(crate) async fn cleanup_unreferenced_blob(
-    state: &PrimaryAppState,
+    state: &impl SharedRuntimeState,
     blob: &file_blob::Model,
-) -> bool {
+) -> BlobCleanupOutcome {
     cleanup_unreferenced_blob_with_driver(state, blob, &mut |policy| {
         state.driver_registry().get_driver(policy)
     })
@@ -63,22 +105,22 @@ pub(crate) async fn cleanup_unreferenced_blob(
 }
 
 pub(crate) async fn cleanup_unreferenced_blob_with_driver<F>(
-    state: &PrimaryAppState,
+    state: &impl SharedRuntimeState,
     blob: &file_blob::Model,
     driver_for_policy: &mut F,
-) -> bool
+) -> BlobCleanupOutcome
 where
     F: FnMut(&storage_policy::Model) -> crate::errors::Result<Arc<dyn StorageDriver>>,
 {
     let current_blob = match file_repo::find_blob_by_id(state.writer_db(), blob.id).await {
         Ok(current_blob) => current_blob,
-        Err(AsterError::RecordNotFound(_)) => return true,
+        Err(AsterError::RecordNotFound(_)) => return BlobCleanupOutcome::Cleaned,
         Err(error) => {
             tracing::warn!(
                 blob_id = blob.id,
                 "failed to reload blob before cleanup: {error}"
             );
-            return false;
+            return BlobCleanupOutcome::Failed;
         }
     };
 
@@ -93,13 +135,13 @@ where
             Ok(Some(reconciled)) => {
                 cleanup_claimed_blob(state, &reconciled.blob, driver_for_policy).await
             }
-            Ok(None) => false,
+            Ok(None) => BlobCleanupOutcome::Skipped,
             Err(error) => {
                 tracing::warn!(
                     blob_id = current_blob.id,
                     "cannot verify claimed cleanup retry: {error}"
                 );
-                false
+                BlobCleanupOutcome::Failed
             }
         };
     }
@@ -110,28 +152,35 @@ where
             ref_count = current_blob.ref_count,
             "skipping blob cleanup because blob is referenced again"
         );
-        return false;
+        return BlobCleanupOutcome::Skipped;
     }
 
-    match file_repo::claim_blob_cleanup(state.writer_db(), current_blob.id).await {
-        Ok(true) => {}
-        Ok(false) => {
+    // Claim only after a locked recount of live file and revision references:
+    // the stored count alone may have drifted. `None` means a live reference
+    // exists (the count was repaired) or another worker won the claim.
+    match crate::services::ops::integrity::reconcile_blob_reference_count(
+        state.writer_db(),
+        current_blob.id,
+        crate::services::ops::integrity::BlobReconcileIntent::Cleanup,
+    )
+    .await
+    {
+        Ok(Some(claimed)) => cleanup_claimed_blob(state, &claimed.blob, driver_for_policy).await,
+        Ok(None) => {
             tracing::warn!(
                 blob_id = current_blob.id,
-                "skipping blob cleanup because another worker already claimed it or it was revived"
+                "skipping blob cleanup because the recount found a live reference or another worker claimed it"
             );
-            return false;
+            BlobCleanupOutcome::Skipped
         }
         Err(error) => {
             tracing::warn!(
                 blob_id = current_blob.id,
                 "failed to claim blob cleanup: {error}"
             );
-            return false;
+            BlobCleanupOutcome::Failed
         }
     }
-
-    cleanup_claimed_blob(state, &current_blob, driver_for_policy).await
 }
 
 enum CompletedBlobCleanup {
@@ -141,10 +190,10 @@ enum CompletedBlobCleanup {
 }
 
 async fn cleanup_claimed_blob<F>(
-    state: &PrimaryAppState,
+    state: &impl SharedRuntimeState,
     current_blob: &file_blob::Model,
     driver_for_policy: &mut F,
-) -> bool
+) -> BlobCleanupOutcome
 where
     F: FnMut(&storage_policy::Model) -> crate::errors::Result<Arc<dyn StorageDriver>>,
 {
@@ -162,11 +211,15 @@ where
         ),
     };
     attempt.finish(outcome, bytes);
-    completed.is_some()
+    if completed.is_some() {
+        BlobCleanupOutcome::Cleaned
+    } else {
+        BlobCleanupOutcome::Failed
+    }
 }
 
 async fn cleanup_claimed_blob_impl<F>(
-    state: &PrimaryAppState,
+    state: &impl SharedRuntimeState,
     current_blob: &file_blob::Model,
     driver_for_policy: &mut F,
 ) -> Option<CompletedBlobCleanup>
@@ -247,8 +300,29 @@ where
         }
     }
 
-    if let Err(error) =
-        processing::delete_thumbnail_with_driver(state, current_blob, driver.clone()).await
+    // Thumbnail and preview caches are keyed by content hash. Once this
+    // generation was claimed it left the deduplication key, so a new upload of
+    // the same content may already own a live generation in this policy whose
+    // derived caches live at the same paths: keep them for that owner.
+    let live_sibling = match file_repo::find_active_blob_by_hash(
+        state.writer_db(),
+        &current_blob.hash,
+        current_blob.policy_id,
+    )
+    .await
+    {
+        Ok(sibling) => sibling.is_some_and(|sibling| sibling.id != current_blob.id),
+        Err(error) => {
+            tracing::warn!(
+                blob_id = current_blob.id,
+                "cannot check for a live generation sharing derived caches; retrying later: {error}"
+            );
+            return None;
+        }
+    };
+    if !live_sibling
+        && let Err(error) =
+            processing::delete_thumbnail_with_driver(state, current_blob, driver.clone()).await
     {
         tracing::warn!(
             blob_id = current_blob.id,
@@ -315,7 +389,7 @@ where
 }
 
 async fn other_blob_owns_same_object<F>(
-    state: &PrimaryAppState,
+    state: &impl SharedRuntimeState,
     blob: &file_blob::Model,
     driver: &dyn StorageDriver,
     driver_for_policy: &mut F,

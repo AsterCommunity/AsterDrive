@@ -13,6 +13,7 @@ use super::*;
 use crate::config::{Config, DatabaseConfig, RuntimeConfig};
 use crate::db::repository::file_repo;
 use crate::runtime::PrimaryAppState;
+use crate::services::files::file::deletion::blob_cleanup::BlobCleanupOutcome;
 use crate::services::mail::sender;
 use crate::services::workspace::storage::WorkspaceStorageScope;
 use crate::storage::{DriverRegistry, PolicySnapshot};
@@ -59,7 +60,10 @@ async fn cleanup_metrics_distinguish_failed_retry_and_retire_backing_bytes_once(
     let path = blob.storage_path.as_deref().unwrap();
     driver.insert_object(path);
     driver.fail_delete_for(path);
-    assert!(!cleanup_unreferenced_blob(&state, &blob).await);
+    assert_eq!(
+        cleanup_unreferenced_blob(&state, &blob).await,
+        BlobCleanupOutcome::Failed
+    );
     assert_eq!(
         crate::db::repository::observability_repo::blob_backlog(state.writer_db())
             .await
@@ -75,7 +79,10 @@ async fn cleanup_metrics_distinguish_failed_retry_and_retire_backing_bytes_once(
     retry.updated_at = Set(Utc::now() - chrono::Duration::minutes(11));
     retry.update(state.writer_db()).await.unwrap();
 
-    assert!(cleanup_unreferenced_blob(&state, &blob).await);
+    assert_eq!(
+        cleanup_unreferenced_blob(&state, &blob).await,
+        BlobCleanupOutcome::Cleaned
+    );
     assert_eq!(
         crate::db::repository::observability_repo::blob_backlog(state.writer_db())
             .await
@@ -99,7 +106,7 @@ async fn cleanup_pending_interval_survives_retries_and_resets_only_after_referen
     let db = state.writer_db();
     let blob = create_blob(db, policy.id, "files/pending-interval.bin", 9, 2).await;
     assert!(blob.cleanup_pending_since.is_none());
-    file_repo::decrement_blob_ref_count(db, blob.id)
+    file_repo::decrement_blob_ref_counts_by(db, &[(blob.id, 1)])
         .await
         .unwrap();
     assert!(
@@ -109,7 +116,7 @@ async fn cleanup_pending_interval_survives_retries_and_resets_only_after_referen
             .cleanup_pending_since
             .is_none()
     );
-    file_repo::decrement_blob_ref_count(db, blob.id)
+    file_repo::decrement_blob_ref_counts_by(db, &[(blob.id, 1)])
         .await
         .unwrap();
     let pending = file_repo::find_blob_by_id(db, blob.id)
@@ -119,7 +126,7 @@ async fn cleanup_pending_interval_survives_retries_and_resets_only_after_referen
         .unwrap();
     assert!(file_repo::claim_blob_cleanup(db, blob.id).await.unwrap());
     assert!(file_repo::set_blob_ref_count(db, blob.id, 0).await.unwrap());
-    file_repo::decrement_blob_ref_count(db, blob.id)
+    file_repo::decrement_blob_ref_counts_by(db, &[(blob.id, 1)])
         .await
         .unwrap();
     file_repo::set_blob_ref_count(db, blob.id, 0).await.unwrap();
@@ -147,7 +154,7 @@ async fn cleanup_pending_interval_survives_retries_and_resets_only_after_referen
     file_repo::increment_blob_ref_counts_by(db, &[(blob.id, 2)])
         .await
         .unwrap();
-    file_repo::decrement_blob_ref_count_by(db, blob.id, 4)
+    file_repo::decrement_blob_ref_counts_by(db, &[(blob.id, 4)])
         .await
         .unwrap();
     assert!(
@@ -381,20 +388,25 @@ async fn create_blob(
     ref_count: i32,
 ) -> file_blob::Model {
     let now = Utc::now();
-    file_blob::ActiveModel {
-        hash: Set(format!("blob-{}", uuid::Uuid::new_v4())),
-        size: Set(size),
-        policy_id: Set(policy_id),
-        storage_path: Set(Some(storage_path.to_string())),
-        thumbnail_path: Set(None),
-        thumbnail_processor: Set(None),
-        thumbnail_version: Set(None),
-        ref_count: Set(ref_count),
-        created_at: Set(now),
-        updated_at: Set(now),
-        ..Default::default()
-    }
-    .insert(db)
+    // Through the production insert, so a claimed fixture (`ref_count = -1`)
+    // leaves the dedup key (`adoptable = NULL`) exactly as a real claim does.
+    file_repo::create_blob(
+        db,
+        file_blob::ActiveModel {
+            hash: Set(format!("blob-{}", uuid::Uuid::new_v4())),
+            size: Set(size),
+            policy_id: Set(policy_id),
+            storage_path: Set(Some(storage_path.to_string())),
+            backing: Set(aster_drive_model::types::file_blob::FileBlobBacking::Stored),
+            thumbnail_path: Set(None),
+            thumbnail_processor: Set(None),
+            thumbnail_version: Set(None),
+            ref_count: Set(ref_count),
+            created_at: Set(now),
+            updated_at: Set(now),
+            ..Default::default()
+        },
+    )
     .await
     .expect("test blob should insert")
 }
@@ -462,7 +474,10 @@ async fn cleanup_retires_only_its_metadata_when_legacy_policies_share_a_physical
         .await;
         driver.insert_object("files/legacy-shared");
 
-        assert!(cleanup_unreferenced_blob(&state, &blob).await);
+        assert_eq!(
+            cleanup_unreferenced_blob(&state, &blob).await,
+            BlobCleanupOutcome::Cleaned
+        );
         assert!(
             file_repo::find_blob_by_id(state.writer_db(), blob.id)
                 .await
@@ -538,13 +553,19 @@ async fn cleanup_resolves_local_aliases_without_retaining_unrelated_roots() {
         other_driver.put(path, b"shared bytes").await.unwrap();
         let blob = create_blob(state.writer_db(), policy.id, path, 12, 0).await;
         let other = create_blob(state.writer_db(), other_policy.id, path, 12, 1).await;
-        assert!(cleanup_unreferenced_blob(&state, &blob).await);
+        assert_eq!(
+            cleanup_unreferenced_blob(&state, &blob).await,
+            BlobCleanupOutcome::Cleaned
+        );
         assert_eq!(first_driver.exists(path).await.unwrap(), shared_root);
         assert_eq!(other_driver.get(path).await.unwrap(), b"shared bytes");
         file_repo::set_blob_ref_count(state.writer_db(), other.id, 0)
             .await
             .unwrap();
-        assert!(cleanup_unreferenced_blob(&state, &other).await);
+        assert_eq!(
+            cleanup_unreferenced_blob(&state, &other).await,
+            BlobCleanupOutcome::Cleaned
+        );
         assert!(!other_driver.exists(path).await.unwrap());
     }
 }
@@ -644,6 +665,50 @@ async fn ensure_blob_cleanup_if_unreferenced_deletes_virtual_empty_metadata_only
     );
 }
 
+/// #787 gap 2: a stored count that drifted to zero while a file still
+/// references the blob must not authorize deleting the object. Both cleanup
+/// entry points claim only after the locked recount, which also repairs the
+/// count.
+#[tokio::test]
+async fn drifted_zero_count_with_a_live_reference_does_not_delete_the_object() {
+    let (state, user, policy, driver) = build_deletion_test_state().await;
+    let db = state.writer_db();
+    let blob = create_blob(db, policy.id, "files/drifted-live.bin", 9, 1).await;
+    driver.insert_object(blob.storage_path.as_deref().expect("stored fixture path"));
+    create_file(db, user.id, blob.id, 9, "drifted-live.bin").await;
+
+    assert!(file_repo::set_blob_ref_count(db, blob.id, 0).await.unwrap());
+    assert!(
+        ensure_blob_cleanup_if_unreferenced(&state, blob.id).await,
+        "a live reference means no cleanup is needed"
+    );
+    assert_eq!(driver.delete_calls(), 0, "live object must not be deleted");
+    assert_eq!(
+        file_repo::find_blob_by_id(db, blob.id)
+            .await
+            .unwrap()
+            .ref_count,
+        1,
+        "the recount repairs the drifted count"
+    );
+
+    assert!(file_repo::set_blob_ref_count(db, blob.id, 0).await.unwrap());
+    let drifted = file_repo::find_blob_by_id(db, blob.id).await.unwrap();
+    assert_eq!(
+        cleanup_unreferenced_blob(&state, &drifted).await,
+        BlobCleanupOutcome::Skipped,
+        "maintenance cleanup must refuse a referenced blob"
+    );
+    assert_eq!(driver.delete_calls(), 0, "live object must not be deleted");
+    assert_eq!(
+        file_repo::find_blob_by_id(db, blob.id)
+            .await
+            .unwrap()
+            .ref_count,
+        1
+    );
+}
+
 #[tokio::test]
 async fn ensure_blob_cleanup_if_unreferenced_skips_referenced_blob() {
     let (state, _user, policy, driver) = build_deletion_test_state().await;
@@ -721,8 +786,9 @@ async fn cleanup_unreferenced_blob_skips_cleanup_claimed_blob() {
 
     let cleaned = cleanup_unreferenced_blob(&state, &blob).await;
 
-    assert!(
-        !cleaned,
+    assert_eq!(
+        cleaned,
+        BlobCleanupOutcome::Skipped,
         "maintenance cleanup should not count a cleanup-claimed blob as deleted"
     );
     assert_eq!(
@@ -765,8 +831,9 @@ async fn cleanup_unreferenced_blob_keeps_row_and_primary_object_when_thumbnail_d
 
     let cleaned = cleanup_unreferenced_blob(&state, &blob).await;
 
-    assert!(
-        !cleaned,
+    assert_eq!(
+        cleaned,
+        BlobCleanupOutcome::Failed,
         "cleanup must report failure when a derived thumbnail object cannot be deleted"
     );
     let reloaded_blob = file_blob::Entity::find_by_id(blob.id)
@@ -802,6 +869,43 @@ async fn cleanup_unreferenced_blob_keeps_row_and_primary_object_when_thumbnail_d
             .iter()
             .any(|path| Some(path.as_str()) == blob.storage_path.as_deref()),
         "primary object delete must not be attempted after thumbnail cleanup fails"
+    );
+}
+
+/// #787 gap 1: with a drifted count, a cleanup claim can coexist with a live
+/// reference. Releasing that reference must not reopen the claimed generation
+/// (`-1 -> 0`), or a later upload could adopt the row while the claim's worker
+/// deletes its object.
+#[tokio::test]
+async fn purge_releasing_a_reference_to_a_claimed_blob_keeps_the_claim() {
+    let (state, user, policy, driver) = build_deletion_test_state().await;
+    let db = state.writer_db();
+    let blob = create_blob(db, policy.id, "files/claimed-live.bin", 7, 1).await;
+    driver.insert_object(blob.storage_path.as_deref().expect("stored fixture path"));
+    let file = create_file(db, user.id, blob.id, 7, "claimed-live.bin").await;
+    set_user_storage_used(db, &user, 7).await;
+    // Drift the count to zero while the file still references the blob, then
+    // let a cleanup worker claim it.
+    assert!(file_repo::set_blob_ref_count(db, blob.id, 0).await.unwrap());
+    assert!(file_repo::claim_blob_cleanup(db, blob.id).await.unwrap());
+
+    let purged = batch_purge_in_scope(
+        &state,
+        WorkspaceStorageScope::Personal { user_id: user.id },
+        vec![file.clone()],
+    )
+    .await
+    .expect("the purge itself must still succeed");
+
+    assert_eq!(purged, 1);
+    let claimed = file_repo::find_blob_by_id(db, blob.id)
+        .await
+        .expect("the claimed row stays for its cleanup worker");
+    assert_eq!(claimed.ref_count, file_repo::BLOB_CLEANUP_CLAIMED_REF_COUNT);
+    assert_eq!(
+        driver.delete_calls(),
+        0,
+        "the purge must not run the claimed generation's cleanup itself"
     );
 }
 

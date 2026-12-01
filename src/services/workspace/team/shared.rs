@@ -18,6 +18,7 @@ use crate::db::repository::{
 };
 use crate::errors::{AsterError, Result, auth_forbidden_with_code, validation_error_with_code};
 use crate::runtime::SharedRuntimeState;
+use crate::services::commit_effects::{CommitEffects, StorageTopologyReload};
 use crate::services::{user::account, user::profile};
 use aster_drive_model::entities::{team, team_member, user};
 use aster_drive_model::types::TeamMemberRole;
@@ -487,52 +488,49 @@ pub(super) async fn create_team_record(
     };
     let now = Utc::now();
 
-    let txn = transaction::begin(state.writer_db()).await?;
-    let created_team = team_repo::create(
-        &txn,
-        team::ActiveModel {
-            name: Set(name),
-            description: Set(description),
-            created_by: Set(created_by_user_id),
-            storage_used: Set(0),
-            storage_quota: Set(storage_quota),
-            policy_group_id: Set(Some(policy_group_id)),
-            created_at: Set(now),
-            updated_at: Set(now),
-            archived_at: Set(None),
-            ..Default::default()
+    let created_team = transaction::with_effects(
+        state.writer_db(),
+        CommitEffects::new(state),
+        async |txn, effects| {
+            let created_team = team_repo::create(
+                txn,
+                team::ActiveModel {
+                    name: Set(name),
+                    description: Set(description),
+                    created_by: Set(created_by_user_id),
+                    storage_used: Set(0),
+                    storage_quota: Set(storage_quota),
+                    policy_group_id: Set(Some(policy_group_id)),
+                    created_at: Set(now),
+                    updated_at: Set(now),
+                    archived_at: Set(None),
+                    ..Default::default()
+                },
+            )
+            .await?;
+            team_member_repo::create(
+                txn,
+                team_member::ActiveModel {
+                    team_id: Set(created_team.id),
+                    user_id: Set(initial_member_user_id),
+                    role: Set(initial_member_role),
+                    created_at: Set(now),
+                    updated_at: Set(now),
+                    ..Default::default()
+                },
+            )
+            .await?;
+            effects.set_team_policy_group(created_team.id, policy_group_id);
+            effects.invalidate_team_access_for_member(created_team.id, initial_member_user_id);
+            effects.reload_storage_topology(StorageTopologyReload::notify(
+                "create",
+                "team_storage_placement_profile",
+                created_team.id,
+            ));
+            Ok::<_, AsterError>(created_team)
         },
     )
     .await?;
-    team_member_repo::create(
-        &txn,
-        team_member::ActiveModel {
-            team_id: Set(created_team.id),
-            user_id: Set(initial_member_user_id),
-            role: Set(initial_member_role),
-            created_at: Set(now),
-            updated_at: Set(now),
-            ..Default::default()
-        },
-    )
-    .await?;
-    transaction::commit(txn).await?;
-    state
-        .policy_snapshot()
-        .set_team_policy_group(created_team.id, policy_group_id);
-    crate::services::workspace::storage::invalidate_team_access_cache_for_member(
-        state,
-        created_team.id,
-        initial_member_user_id,
-    )
-    .await;
-    crate::services::ops::config::runtime::publish_storage_topology_reload_after_commit(
-        state,
-        "create",
-        "team_storage_placement_profile",
-        created_team.id,
-    )
-    .await;
     tracing::info!(
         team_id = created_team.id,
         created_by_user_id,

@@ -8,6 +8,7 @@ use crate::db::repository::{file_repo, folder_repo, property_repo, share_repo};
 use crate::errors::{AsterError, Result};
 use crate::runtime::{PrimaryAppState, SharedRuntimeState};
 use crate::services::{
+    commit_effects::StorageCommitEffects,
     events::storage_change,
     files::{file as file_ops, folder as folder_ops},
     workspace::storage::{self, WorkspaceResourceScope, WorkspaceStorageScope},
@@ -295,72 +296,74 @@ pub(super) async fn purge_folder_forest_in_resource_scope(
         root_folder_count = folder_ids.len(),
         "purging folder forest permanently"
     );
-    let txn = aster_forge_db::transaction::begin(state.writer_db()).await?;
-    guard.enforce_on(&txn, scope).await?;
-    let root_folders: Vec<_> = folder_repo::find_by_ids(&txn, folder_ids)
-        .await?
-        .into_iter()
-        .filter(|root| root.deleted_at.is_some())
-        .collect();
-    for root in &root_folders {
-        storage::ensure_folder_resource_scope(root, scope)?;
-    }
-    let current_root_ids: Vec<i64> = root_folders.iter().map(|folder| folder.id).collect();
-    if current_root_ids.is_empty() {
-        return Ok(FolderPurgeSummary::default());
-    }
-    let folder_ids = current_root_ids.as_slice();
-    let root_parent_ids: HashMap<i64, Option<i64>> = root_folders
-        .iter()
-        .map(|folder| (folder.id, folder.parent_id))
-        .collect();
-    let parent_ids: Vec<Option<i64>> = folder_ids
-        .iter()
-        .map(|folder_id| root_parent_ids.get(folder_id).copied().flatten())
-        .collect();
-    let (all_files, all_folder_ids) =
-        folder_ops::collect_folder_forest_in_resource_scope(&txn, scope, folder_ids, true, None)
-            .await?;
-    let file_count = all_files.len();
-    let folder_count = all_folder_ids.len();
-    let purged_files = file_ops::purge_files_on(&txn, scope, all_files).await?;
-    property_repo::delete_all_for_entities(&txn, EntityType::Folder, &all_folder_ids).await?;
-    let deleted_shares = share_repo::delete_by_folder_ids(&txn, &all_folder_ids).await?;
-    folder_repo::delete_many(&txn, &all_folder_ids).await?;
-    aster_forge_db::transaction::commit(txn).await?;
-    let file_summary = file_ops::finish_purged_files(state, scope, purged_files).await;
-    if deleted_shares > 0 {
-        crate::services::share::invalidate_active_share_target_cache_for_resource_scope(
-            state, scope,
-        )
-        .await;
-        crate::services::share::invalidate_all_share_token_record_cache(state).await;
-    }
-    crate::services::files::folder::invalidate_folder_path_chains(state, &all_folder_ids).await;
-    if emit_storage_event {
-        storage_change::publish(
-            state,
-            build_folder_purged_storage_event(
+    aster_forge_db::transaction::with_effects(
+        state.writer_db(),
+        StorageCommitEffects::new(state),
+        async |txn, effects| {
+            guard.enforce_on(txn, scope).await?;
+            let root_folders: Vec<_> = folder_repo::find_by_ids(txn, folder_ids)
+                .await?
+                .into_iter()
+                .filter(|root| root.deleted_at.is_some())
+                .collect();
+            for root in &root_folders {
+                storage::ensure_folder_resource_scope(root, scope)?;
+            }
+            let current_root_ids: Vec<i64> = root_folders.iter().map(|folder| folder.id).collect();
+            if current_root_ids.is_empty() {
+                return Ok(FolderPurgeSummary::default());
+            }
+            let parent_ids: Vec<Option<i64>> =
+                root_folders.iter().map(|folder| folder.parent_id).collect();
+            let (all_files, all_folder_ids) = folder_ops::collect_folder_forest_in_resource_scope(
+                txn,
                 scope,
-                &file_summary.file_ids,
-                folder_ids.to_vec(),
-                parent_ids.clone(),
-                file_summary.freed_bytes,
-            ),
-        );
-    }
-    tracing::debug!(
-        scope = ?scope,
-        root_folder_count = folder_ids.len(),
-        file_count,
-        folder_count,
-        deleted_shares,
-        "purged folder forest permanently"
-    );
-    Ok(FolderPurgeSummary {
-        purged: aster_forge_utils::numbers::usize_to_u32(folder_ids.len(), "purged folder count")?,
-        freed_bytes: file_summary.freed_bytes,
-    })
+                &current_root_ids,
+                true,
+                None,
+            )
+            .await?;
+            let file_count = all_files.len();
+            let folder_count = all_folder_ids.len();
+            let file_summary = file_ops::purge_files_on(txn, effects, scope, all_files).await?;
+            property_repo::delete_all_for_entities(txn, EntityType::Folder, &all_folder_ids)
+                .await?;
+            let deleted_shares = share_repo::delete_by_folder_ids(txn, &all_folder_ids).await?;
+            folder_repo::delete_many(txn, &all_folder_ids).await?;
+            if deleted_shares > 0 {
+                effects.shared().invalidate_share_targets(scope);
+                effects.shared().invalidate_all_share_tokens();
+            }
+            effects
+                .shared()
+                .invalidate_folder_path_chains(all_folder_ids);
+            if emit_storage_event {
+                effects.publish_storage_change(build_folder_purged_storage_event(
+                    scope,
+                    &file_summary.file_ids,
+                    current_root_ids.clone(),
+                    parent_ids,
+                    file_summary.freed_bytes,
+                ));
+            }
+            tracing::debug!(
+                scope = ?scope,
+                root_folder_count = current_root_ids.len(),
+                file_count,
+                folder_count,
+                deleted_shares,
+                "purged folder forest permanently"
+            );
+            Ok(FolderPurgeSummary {
+                purged: aster_forge_utils::numbers::usize_to_u32(
+                    current_root_ids.len(),
+                    "purged folder count",
+                )?,
+                freed_bytes: file_summary.freed_bytes,
+            })
+        },
+    )
+    .await
 }
 
 #[cfg(test)]

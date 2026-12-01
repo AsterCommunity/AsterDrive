@@ -13,6 +13,7 @@ use crate::db::repository::{user_invitation_repo, user_repo};
 use crate::errors::{AsterError, Result, validation_error_with_code};
 use crate::runtime::{MailRuntimeState, SharedRuntimeState};
 use crate::services::auth::flow::{AuthFlowState, invitation_snapshot};
+use crate::services::commit_effects::CommitEffects;
 use crate::services::{
     auth::local::{
         ensure_password_login_enabled,
@@ -223,60 +224,50 @@ pub async fn accept_invitation(
     ensure_email_available(state.writer_db(), &invitation.email).await?;
     let password_hash = hash_new_password(state, password).await?;
 
-    let txn = transaction::begin(state.writer_db()).await?;
-    let result = async {
-        let Some(invitation) = user_invitation_repo::find_by_token_hash(&txn, &token_hash).await?
-        else {
-            return Err(invitation_invalid_error());
-        };
-        let invitation = refresh_expired_status(&txn, invitation).await?;
-        ensure_invitation_flow_active(&invitation)?;
-        ensure_invitation_not_expired(&txn, &invitation).await?;
-        LocalEmailPolicy::from_runtime_config(state.runtime_config()).check(&invitation.email)?;
-        ensure_email_available(&txn, &invitation.email).await?;
+    let user = transaction::with_effects(
+        state.writer_db(),
+        CommitEffects::new(state),
+        async |txn, effects| {
+            let Some(invitation) =
+                user_invitation_repo::find_by_token_hash(txn, &token_hash).await?
+            else {
+                return Err(invitation_invalid_error());
+            };
+            let invitation = refresh_expired_status(txn, invitation).await?;
+            ensure_invitation_flow_active(&invitation)?;
+            ensure_invitation_not_expired(txn, &invitation).await?;
+            LocalEmailPolicy::from_runtime_config(state.runtime_config())
+                .check(&invitation.email)?;
+            ensure_email_available(txn, &invitation.email).await?;
 
-        let user = create_user_with_role(
-            &txn,
-            state,
-            CreateUserWithRoleInput {
-                username,
-                email: &invitation.email,
-                password_hash: &password_hash,
-                role: UserRole::User,
-                status: UserStatus::Active,
-                must_change_password: false,
-                email_verified_at: Some(Utc::now()),
-            },
-        )
-        .await?;
-        if !user_invitation_repo::mark_accepted_if_pending(&txn, invitation.id, user.id).await? {
-            return Err(current_invitation_status_error(&txn, invitation.id).await);
-        }
-        Ok::<_, AsterError>(user)
-    }
-    .await;
-    let user = match result {
-        Ok(user) => {
-            transaction::commit(txn).await?;
-            user
-        }
-        Err(error) => {
-            transaction::rollback(txn).await?;
-            return Err(error);
-        }
-    };
-
-    if let Some(policy_group_id) = user.policy_group_id {
-        state
-            .policy_snapshot()
-            .set_user_policy_group(user.id, policy_group_id);
-        crate::services::ops::config::runtime::publish_user_policy_group_reload_after_commit(
-            state,
-            "accept_invitation",
-            user.id,
-        )
-        .await;
-    }
+            let user = create_user_with_role(
+                txn,
+                state,
+                CreateUserWithRoleInput {
+                    username,
+                    email: &invitation.email,
+                    password_hash: &password_hash,
+                    role: UserRole::User,
+                    status: UserStatus::Active,
+                    must_change_password: false,
+                    email_verified_at: Some(Utc::now()),
+                },
+            )
+            .await?;
+            if !user_invitation_repo::mark_accepted_if_pending(txn, invitation.id, user.id).await? {
+                return Err(current_invitation_status_error(txn, invitation.id).await);
+            }
+            if user.policy_group_id.is_some() {
+                effects.publish_user_policy_group(
+                    user.id,
+                    user.policy_group_id,
+                    "accept_invitation",
+                );
+            }
+            Ok::<_, AsterError>(user)
+        },
+    )
+    .await?;
     Ok(user)
 }
 

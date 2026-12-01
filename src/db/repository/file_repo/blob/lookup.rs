@@ -120,8 +120,10 @@ const FIND_OR_CREATE_BLOB_MAX_ATTEMPTS: usize = 7;
 const FIND_OR_CREATE_BLOB_INITIAL_DELAY_MS: u64 = 5;
 const FIND_OR_CREATE_BLOB_MAX_DELAY_MS: u64 = 80;
 
-/// Finds the stored (content-backed) blob for `hash` under `policy_id`; virtual-empty
-/// rows are excluded by the backing filter. Returns `None` when no row matches.
+/// Finds the live stored (content-backed) blob owning the deduplication key of
+/// `hash` under `policy_id`; virtual-empty rows are excluded by the backing
+/// filter and cleanup-claimed generations by `adoptable`. Returns `None` when no
+/// row matches.
 pub async fn find_blob_by_hash<C: ConnectionTrait>(
     db: &C,
     hash: &str,
@@ -131,6 +133,7 @@ pub async fn find_blob_by_hash<C: ConnectionTrait>(
         .filter(file_blob::Column::Hash.eq(hash))
         .filter(file_blob::Column::PolicyId.eq(policy_id))
         .filter(file_blob::Column::Backing.eq(FileBlobBacking::Stored))
+        .filter(file_blob::Column::Adoptable.eq(true))
         .one(db)
         .await
         .map_err(AsterError::from)
@@ -143,12 +146,13 @@ pub async fn find_virtual_empty_blob_by_policy<C: ConnectionTrait>(
     policy_id: i64,
 ) -> Result<Option<file_blob::Model>> {
     FileBlob::find()
-        // `idx_file_blobs_hash_policy_backing` starts with hash. The backing CHECK
+        // `idx_file_blobs_hash_policy_backing_adoptable` starts with hash. The backing CHECK
         // guarantees every virtual-empty row uses this canonical hash, so include it
         // here instead of making storage migration scan the entire blob table.
         .filter(file_blob::Column::Hash.eq(file_blob::Model::EMPTY_SHA256))
         .filter(file_blob::Column::PolicyId.eq(policy_id))
         .filter(file_blob::Column::Backing.eq(FileBlobBacking::VirtualEmpty))
+        .filter(file_blob::Column::Adoptable.eq(true))
         .one(db)
         .await
         .map_err(AsterError::from)
@@ -502,6 +506,10 @@ pub async fn create_blob<C: ConnectionTrait>(
     {
         model.cleanup_pending_since = Set(Some(Utc::now()));
     }
+    if matches!(&model.ref_count, ActiveValue::Set(value) | ActiveValue::Unchanged(value) if *value == super::BLOB_CLEANUP_CLAIMED_REF_COUNT)
+    {
+        model.adoptable = Set(None);
+    }
     model.insert(db).await.map_err(AsterError::from)
 }
 
@@ -595,6 +603,7 @@ pub async fn find_or_create_blob<C: ConnectionTrait>(
             thumbnail_processor: Set(None),
             thumbnail_version: Set(None),
             ref_count: Set(1),
+            adoptable: Set(Some(true)),
             created_at: Set(now),
             updated_at: Set(now),
             ..Default::default()
@@ -603,13 +612,14 @@ pub async fn find_or_create_blob<C: ConnectionTrait>(
             file_blob::Column::Hash,
             file_blob::Column::PolicyId,
             file_blob::Column::Backing,
+            file_blob::Column::Adoptable,
         ])
         .exec(db)
         .await
         .map_err(AsterError::from)?
         {
-            TryInsertResult::Inserted(_) => true,
-            TryInsertResult::Conflicted => false,
+            TryInsertResult::Inserted(result) => Some(result.last_insert_id),
+            TryInsertResult::Conflicted => None,
             TryInsertResult::Empty => {
                 return Err(AsterError::internal_error(
                     "find_or_create_blob produced empty insert result",
@@ -617,20 +627,12 @@ pub async fn find_or_create_blob<C: ConnectionTrait>(
             }
         };
 
-        if inserted {
+        // Reload by the inserted key, never by the dedup key: a MySQL
+        // REPEATABLE READ snapshot can still show a generation that cleanup
+        // claimed meanwhile as adoptable.
+        if let Some(blob_id) = inserted {
             return Ok(FindOrCreateBlobResult {
-                model: FileBlob::find()
-                    .filter(file_blob::Column::Hash.eq(hash))
-                    .filter(file_blob::Column::PolicyId.eq(policy_id))
-                    .filter(file_blob::Column::Backing.eq(FileBlobBacking::Stored))
-                    .one(db)
-                    .await
-                    .map_err(AsterError::from)?
-                    .ok_or_else(|| {
-                    AsterError::internal_error(format!(
-                        "find_or_create_blob could not reload inserted blob for hash={hash}, policy_id={policy_id}"
-                    ))
-                })?,
+                model: find_blob_by_id(db, blob_id).await?,
                 inserted: true,
             });
         }
@@ -692,6 +694,7 @@ pub async fn find_or_create_virtual_empty_blob<C: ConnectionTrait>(
                 thumbnail_processor: Set(None),
                 thumbnail_version: Set(None),
                 ref_count: Set(1),
+                adoptable: Set(Some(true)),
                 created_at: Set(now),
                 updated_at: Set(now),
                 ..Default::default()
@@ -700,24 +703,14 @@ pub async fn find_or_create_virtual_empty_blob<C: ConnectionTrait>(
                 file_blob::Column::Hash,
                 file_blob::Column::PolicyId,
                 file_blob::Column::Backing,
+                file_blob::Column::Adoptable,
             ])
             .exec(db)
             .await
             .map_err(AsterError::from)?;
-            if matches!(inserted, TryInsertResult::Inserted(_)) {
+            if let TryInsertResult::Inserted(result) = inserted {
                 return Ok(FindOrCreateBlobResult {
-                    model: FileBlob::find()
-                        .filter(file_blob::Column::Hash.eq(hash))
-                        .filter(file_blob::Column::PolicyId.eq(policy_id))
-                        .filter(file_blob::Column::Backing.eq(FileBlobBacking::VirtualEmpty))
-                        .one(db)
-                        .await
-                        .map_err(AsterError::from)?
-                        .ok_or_else(|| {
-                            AsterError::internal_error(
-                                "inserted virtual empty blob could not be reloaded",
-                            )
-                        })?,
+                    model: find_blob_by_id(db, result.last_insert_id).await?,
                     inserted: true,
                 });
             }
@@ -743,7 +736,7 @@ async fn find_adoptable_blob<C: ConnectionTrait>(
         .filter(file_blob::Column::Hash.eq(hash))
         .filter(file_blob::Column::PolicyId.eq(policy_id))
         .filter(file_blob::Column::Backing.eq(backing))
-        .filter(file_blob::Column::RefCount.gte(0));
+        .filter(file_blob::Column::Adoptable.eq(true));
     // The initial MySQL lookup must not gap-lock a missing key before insertion.
     // After a conflict, a locking read sees the winner outside the transaction's
     // repeatable-read snapshot. Sleeping and repeating a plain SELECT cannot.

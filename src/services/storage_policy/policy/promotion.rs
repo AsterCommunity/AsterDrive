@@ -705,6 +705,7 @@ mod tests {
         let now = chrono::Utc::now();
         aster_drive_model::entities::file_blob::Model {
             cleanup_pending_since: None,
+            adoptable: Some(true),
             id: 7,
             hash: "hash".to_string(),
             size,

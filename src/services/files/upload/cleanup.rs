@@ -581,6 +581,30 @@ fn record_upload_cancel_metric(state: &impl SharedRuntimeState, mode: &'static s
     );
 }
 
+/// Cleans the remote and local temporary state of an upload session whose row
+/// a committed transaction already deleted (account deletion).
+///
+/// The deleted row was the only durable handle, so a remote cleanup that does
+/// not complete is logged and leaves an orphan for `doctor storage_scan`.
+/// Completed sessions own no deletion right on their recorded object key: an
+/// older provider-resumable completion stored the published object there.
+pub(crate) async fn cleanup_detached_upload_session(
+    state: &impl SharedRuntimeState,
+    session: &upload_session::Model,
+) {
+    if session.status != UploadSessionStatus::Completed {
+        let outcome = cleanup_remote_upload_state(state, session, true).await;
+        if !outcome.is_complete() {
+            tracing::warn!(
+                session_id = %session.id,
+                cleanup_outcome = ?outcome,
+                "remote cleanup of a deleted upload session is incomplete; the temp object may be orphaned"
+            );
+        }
+    }
+    cleanup_upload_temp_dir(state, &session.id).await;
+}
+
 /// Strictly cleans remote and local upload state before an ordinary forced policy delete.
 pub async fn cleanup_before_forced_policy_delete(
     state: &impl SharedRuntimeState,
@@ -641,6 +665,7 @@ pub async fn abandon_for_disaster_policy_purge(
 pub async fn cleanup_expired(state: &PrimaryAppState) -> Result<u32> {
     let expired = upload_session_repo::find_expired(state.writer_db()).await?;
     let mut cleaned = 0usize;
+    let mut failed = 0usize;
     for session in expired {
         if session.status == UploadSessionStatus::Failed
             && session.updated_at > Utc::now() - Duration::seconds(ASSEMBLY_LEASE_TIMEOUT_SECS)
@@ -661,13 +686,24 @@ pub async fn cleanup_expired(state: &PrimaryAppState) -> Result<u32> {
                 );
                 continue;
             }
-            let transitioned = upload_session_repo::try_fail_with_expiration_if_lease_stale(
+            let transitioned = match upload_session_repo::try_fail_with_expiration_if_lease_stale(
                 state.writer_db(),
                 &session.id,
                 lease_deadline,
                 Utc::now() + Duration::seconds(DEFERRED_UPLOAD_SESSION_CLEANUP_GRACE_SECS),
             )
-            .await?;
+            .await
+            {
+                Ok(transitioned) => transitioned,
+                Err(error) => {
+                    tracing::warn!(
+                        session_id = %session.id,
+                        "failed to move a stale assembling upload session to failed; continuing the sweep: {error}"
+                    );
+                    failed += 1;
+                    continue;
+                }
+            };
             if !transitioned {
                 tracing::debug!(
                     session_id = %session.id,
@@ -698,9 +734,17 @@ pub async fn cleanup_expired(state: &PrimaryAppState) -> Result<u32> {
                 "failed to delete expired upload session {}: {error}",
                 session.id
             );
+            failed += 1;
             continue;
         }
         cleaned += 1;
+    }
+    if failed > 0 {
+        // The sweep finished every other session; report the run as failed so
+        // the runtime task history shows it, and retry on the next run.
+        return Err(AsterError::database_operation(format!(
+            "expired upload session sweep cleaned {cleaned} sessions and left {failed} for the next run after database errors"
+        )));
     }
     let count = usize_to_u32(cleaned, "expired upload session cleanup count")?;
     if count > 0 {

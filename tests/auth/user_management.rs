@@ -715,3 +715,217 @@ async fn concurrent_password_reset_request_reports_the_active_request() {
         .unwrap();
     assert_eq!(queued_mail, 0);
 }
+
+#[actix_web::test]
+async fn test_force_delete_failure_at_last_statement_keeps_the_account_intact() {
+    use aster_drive::db::repository::{
+        file_repo, folder_repo, share_repo, user_repo, webdav_account_repo,
+    };
+
+    let state = common::setup().await;
+    let db = state.writer_db().clone();
+    let app = create_test_app!(state.clone());
+    let (admin_token, _) = register_and_login!(app);
+    let victim_id = admin_create_user!(
+        app,
+        admin_token,
+        "atomic-victim",
+        "atomic-victim@example.com",
+        "password123"
+    );
+    let (victim_token, _) = login_user!(app, "atomic-victim", "password123");
+    let file_id = upload_test_file!(app, victim_token);
+    let req = test::TestRequest::post()
+        .uri("/api/v1/folders")
+        .insert_header(("Cookie", common::access_cookie_header(&victim_token)))
+        .insert_header(common::csrf_header_for(&victim_token))
+        .set_json(serde_json::json!({ "name": "kept" }))
+        .to_request();
+    let resp = test::call_service(&app, req).await;
+    assert_eq!(resp.status(), 201);
+    let folder_id = test::read_body_json::<Value, _>(resp).await["data"]["id"]
+        .as_i64()
+        .unwrap();
+    let req = test::TestRequest::post()
+        .uri("/api/v1/shares")
+        .insert_header(("Cookie", common::access_cookie_header(&victim_token)))
+        .insert_header(common::csrf_header_for(&victim_token))
+        .set_json(serde_json::json!({ "target": { "type": "file", "id": file_id } }))
+        .to_request();
+    let resp = test::call_service(&app, req).await;
+    assert_eq!(resp.status(), 201);
+    let share_id = test::read_body_json::<Value, _>(resp).await["data"]["id"]
+        .as_i64()
+        .unwrap();
+    let req = test::TestRequest::post()
+        .uri("/api/v1/webdav-accounts")
+        .insert_header(("Cookie", common::access_cookie_header(&victim_token)))
+        .insert_header(common::csrf_header_for(&victim_token))
+        .set_json(serde_json::json!({
+            "username": format!("atomic-{}", uuid::Uuid::new_v4().simple()),
+            "password": format!("TEST_PASSWORD_{}", uuid::Uuid::new_v4().simple()),
+        }))
+        .to_request();
+    let resp = test::call_service(&app, req).await;
+    assert_eq!(resp.status(), 201);
+    let blob_id = file_repo::find_by_id(&db, file_id).await.unwrap().blob_id;
+    let blob = file_repo::find_blob_by_id(&db, blob_id).await.unwrap();
+
+    // The user row is the force-delete transaction's last statement.
+    common::install_failing_trigger(
+        &db,
+        "reject_force_delete",
+        "DELETE",
+        "users",
+        &format!("OLD.id = {victim_id}"),
+    )
+    .await;
+    let req = test::TestRequest::delete()
+        .uri(&format!("/api/v1/admin/users/{victim_id}"))
+        .insert_header(("Cookie", common::access_cookie_header(&admin_token)))
+        .insert_header(common::csrf_header_for(&admin_token))
+        .to_request();
+    let resp = test::call_service(&app, req).await;
+    assert!(
+        resp.status().is_server_error(),
+        "an injected failure must fail the deletion, got {}",
+        resp.status()
+    );
+
+    // Nothing of the account was deleted, and no object was removed.
+    user_repo::find_by_id(&db, victim_id)
+        .await
+        .expect("user must survive the failed deletion");
+    assert!(file_repo::find_by_id(&db, file_id).await.is_ok());
+    assert!(folder_repo::find_by_id(&db, folder_id).await.is_ok());
+    assert!(share_repo::find_by_id(&db, share_id).await.is_ok());
+    assert_eq!(
+        webdav_account_repo::find_all_by_user(&db, victim_id)
+            .await
+            .unwrap()
+            .len(),
+        1
+    );
+    let kept_blob = file_repo::find_blob_by_id(&db, blob_id).await.unwrap();
+    assert_eq!(kept_blob.ref_count, blob.ref_count);
+    let policy = state
+        .policy_snapshot
+        .get_policy(blob.policy_id)
+        .expect("blob policy should be loaded");
+    let driver = state.driver_registry.get_driver(&policy).unwrap();
+    assert!(
+        driver
+            .exists(blob.storage_path.as_deref().unwrap())
+            .await
+            .unwrap(),
+        "the blob object must survive the failed deletion"
+    );
+
+    common::drop_failing_trigger(&db, "reject_force_delete", "users").await;
+    let req = test::TestRequest::delete()
+        .uri(&format!("/api/v1/admin/users/{victim_id}"))
+        .insert_header(("Cookie", common::access_cookie_header(&admin_token)))
+        .insert_header(common::csrf_header_for(&admin_token))
+        .to_request();
+    let resp = test::call_service(&app, req).await;
+    assert_eq!(resp.status(), 200);
+    assert!(user_repo::find_by_id(&db, victim_id).await.is_err());
+    assert!(file_repo::find_by_id(&db, file_id).await.is_err());
+    assert!(file_repo::find_blob_by_id(&db, blob_id).await.is_err());
+    assert!(
+        !driver
+            .exists(blob.storage_path.as_deref().unwrap())
+            .await
+            .unwrap()
+    );
+}
+
+/// #795 review: force-delete decides each upload session's remote cleanup
+/// from the rows it lists, so a listed session must not complete (or vanish)
+/// before the deletion commits. The listing holds row locks on PostgreSQL and
+/// MySQL; SQLite serializes writers and has nothing to check.
+#[actix_web::test]
+async fn test_force_delete_upload_session_listing_blocks_concurrent_completion() {
+    use aster_drive::db::repository::{policy_repo, upload_session_repo};
+    use aster_drive_model::entities::upload_session;
+    use aster_drive_model::types::{UploadSessionKind, UploadSessionStatus};
+    use sea_orm::{ColumnTrait, QueryFilter, Set, TransactionTrait};
+
+    let state = common::setup_with_pool_size(2).await;
+    let db = state.writer_db().clone();
+    if !aster_forge_db::lock::supports_row_locks(db.get_database_backend()) {
+        return;
+    }
+    let app = create_test_app!(state.clone());
+    let (admin_token, _) = register_and_login!(app);
+    let victim_id = admin_create_user!(
+        app,
+        admin_token,
+        "locked-sessions",
+        "locked-sessions@example.com",
+        "password123"
+    );
+    let policy = policy_repo::find_default(&db).await.unwrap().unwrap();
+    let now = chrono::Utc::now();
+    let session_id = uuid::Uuid::new_v4().to_string();
+    upload_session_repo::create(
+        &db,
+        upload_session::ActiveModel {
+            id: Set(session_id.clone()),
+            user_id: Set(victim_id),
+            team_id: Set(None),
+            frontend_client_id: Set(None),
+            filename: Set("in-flight.bin".to_string()),
+            mime_type: Set("application/octet-stream".to_string()),
+            total_size: Set(10),
+            chunk_size: Set(5),
+            total_chunks: Set(2),
+            received_count: Set(2),
+            folder_id: Set(None),
+            policy_id: Set(policy.id),
+            placement_profile_id: Set(1),
+            placement_rule_id: Set(None),
+            placement_revision: Set(1),
+            placement_execution_preference: Set("automatic".to_string()),
+            status: Set(UploadSessionStatus::Assembling),
+            session_kind: Set(UploadSessionKind::OffsetStaging),
+            object_temp_key: Set(None),
+            object_multipart_id: Set(None),
+            provider_session_ciphertext: Set(None),
+            file_id: Set(None),
+            created_at: Set(now),
+            expires_at: Set(now + chrono::Duration::hours(1)),
+            updated_at: Set(now),
+        },
+    )
+    .await
+    .unwrap();
+
+    #[expect(
+        clippy::disallowed_methods,
+        reason = "holds the force-delete listing open while a competitor tries to complete"
+    )]
+    let deletion = db.begin().await.unwrap();
+    let listed = upload_session_repo::lock_all_by_user(&deletion, victim_id)
+        .await
+        .unwrap();
+    assert_eq!(listed.len(), 1);
+    assert_eq!(listed[0].status, UploadSessionStatus::Assembling);
+
+    let completion = upload_session::Entity::update_many()
+        .col_expr(
+            upload_session::Column::Status,
+            sea_orm::sea_query::Expr::value(UploadSessionStatus::Completed),
+        )
+        .filter(upload_session::Column::Id.eq(session_id.as_str()))
+        .exec(&db);
+    assert!(
+        tokio::time::timeout(std::time::Duration::from_millis(500), completion)
+            .await
+            .is_err(),
+        "a listed session must not complete while the deletion is open"
+    );
+    aster_forge_db::transaction::rollback(deletion)
+        .await
+        .unwrap();
+}

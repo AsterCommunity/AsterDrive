@@ -14,7 +14,7 @@ use crate::runtime::SharedRuntimeState;
 
 pub const CONFIG_RELOAD_NAMESPACE: &str = "aster_drive";
 pub const STORAGE_TOPOLOGY_RELOAD_KEY: &str = "__aster_drive.storage_topology";
-const USER_POLICY_GROUP_RELOAD_KEY_PREFIX: &str = "__aster_drive.user_policy_group.";
+pub(crate) const USER_POLICY_GROUP_RELOAD_KEY_PREFIX: &str = "__aster_drive.user_policy_group.";
 // Redis pub/sub is a prompt reload hint, not durable delivery. Every enabled
 // instance independently repairs missed placement/assignment hints off the hot path.
 const POLICY_SNAPSHOT_RECONCILE_INTERVAL: Duration = Duration::from_secs(30);
@@ -156,18 +156,28 @@ async fn reconcile_user_policy_groups(
         else {
             continue;
         };
-        match crate::db::repository::user_repo::find_by_id(state.writer_db(), user_id).await {
-            Ok(user) => match user.policy_group_id {
-                Some(group_id) => state
-                    .policy_snapshot()
-                    .set_user_policy_group(user_id, group_id),
-                None => state.policy_snapshot().remove_user_policy_group(user_id),
-            },
-            Err(crate::errors::AsterError::RecordNotFound(_)) => {
-                state.policy_snapshot().remove_user_policy_group(user_id);
-            }
-            Err(error) => return Err(error),
+        refresh_user_policy_group(state, user_id).await?;
+    }
+    Ok(())
+}
+
+/// Re-reads one user's policy group assignment from the writer into the local
+/// policy snapshot; a deleted user or a cleared assignment removes the entry.
+pub(crate) async fn refresh_user_policy_group(
+    state: &impl SharedRuntimeState,
+    user_id: i64,
+) -> Result<()> {
+    match crate::db::repository::user_repo::find_by_id(state.writer_db(), user_id).await {
+        Ok(user) => match user.policy_group_id {
+            Some(group_id) => state
+                .policy_snapshot()
+                .set_user_policy_group(user_id, group_id),
+            None => state.policy_snapshot().remove_user_policy_group(user_id),
+        },
+        Err(crate::errors::AsterError::RecordNotFound(_)) => {
+            state.policy_snapshot().remove_user_policy_group(user_id);
         }
+        Err(error) => return Err(error),
     }
     Ok(())
 }

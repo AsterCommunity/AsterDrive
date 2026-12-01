@@ -17,6 +17,7 @@ use crate::db::repository::config_repo;
 use crate::errors::{AsterError, Result};
 use crate::services::ops::config::SystemConfig;
 use aster_forge_config::ConfigSource;
+use aster_forge_db::transaction::{TransactionEffects, TransactionOutcome};
 use aster_forge_db::{system_config, transaction};
 
 /// Executes a runtime configuration subcommand against the target database.
@@ -93,15 +94,25 @@ async fn execute_config_command_with_runtime(
             }
             interaction::confirm_preview(&preview, "Apply this configuration update?", args.yes)?;
             let config_sync = required_cli_config_sync(config_sync)?;
-            let txn = transaction::begin(&db).await.map_err(AsterError::from)?;
-            let current = config_repo::find_all(&txn).await?;
-            let normalized = normalize_entries(&current, std::slice::from_ref(&entry))?;
-            let normalized_item = normalized.into_iter().next().ok_or_else(|| {
-                AsterError::internal_error("single config entry normalization returned no item")
-            })?;
-            let saved = save_item(&txn, &normalized_item).await?;
-            transaction::commit(txn).await.map_err(AsterError::from)?;
-            publish_cli_config_reload(config_sync, [saved.key.clone()]).await?;
+            let mut reload = None;
+            let saved = transaction::with_effects(
+                &db,
+                CliConfigReload::new(config_sync, &mut reload),
+                async |txn, effects| {
+                    let current = config_repo::find_all(txn).await?;
+                    let normalized = normalize_entries(&current, std::slice::from_ref(&entry))?;
+                    let normalized_item = normalized.into_iter().next().ok_or_else(|| {
+                        AsterError::internal_error(
+                            "single config entry normalization returned no item",
+                        )
+                    })?;
+                    let saved = save_item(txn, &normalized_item).await?;
+                    effects.keys.push(saved.key.clone());
+                    Ok::<_, AsterError>(saved)
+                },
+            )
+            .await?;
+            reload.unwrap_or(Ok(()))?;
             Ok(ConfigCommandReport::config(
                 ConfigCommandKind::Set,
                 system_config_to_view(saved),
@@ -175,17 +186,24 @@ async fn execute_config_command_with_runtime(
                 )?;
             }
             let config_sync = required_cli_config_sync(config_sync)?;
-            let txn = transaction::begin(&db).await.map_err(AsterError::from)?;
-            let current = config_repo::find_all(&txn).await?;
-            let normalized = normalize_entries(&current, &entries)?;
-            let mut saved = Vec::with_capacity(normalized.len());
-            for item in normalized {
-                let model = save_item(&txn, &item).await?;
-                saved.push(system_config_to_view(model));
-            }
-            transaction::commit(txn).await.map_err(AsterError::from)?;
-            publish_cli_config_reload(config_sync, saved.iter().map(|config| config.key.clone()))
-                .await?;
+            let mut reload = None;
+            let saved = transaction::with_effects(
+                &db,
+                CliConfigReload::new(config_sync, &mut reload),
+                async |txn, effects| {
+                    let current = config_repo::find_all(txn).await?;
+                    let normalized = normalize_entries(&current, &entries)?;
+                    let mut saved = Vec::with_capacity(normalized.len());
+                    for item in normalized {
+                        let model = save_item(txn, &item).await?;
+                        effects.keys.push(model.key.clone());
+                        saved.push(system_config_to_view(model));
+                    }
+                    Ok::<_, AsterError>(saved)
+                },
+            )
+            .await?;
+            reload.unwrap_or(Ok(()))?;
             Ok(ConfigCommandReport::list(ConfigCommandKind::Import, saved))
         }
     }
@@ -242,6 +260,39 @@ fn build_cli_config_sync_runtime(
         crate::services::ops::config::runtime::CONFIG_RELOAD_NAMESPACE,
     )
     .map_err(crate::services::ops::config::runtime::map_config_core_error)
+}
+
+/// Publishes the reload notification for the keys a CLI transaction saved.
+///
+/// It runs when the commit succeeded or its outcome is unknown, so a saved
+/// value whose acknowledgement was lost still reaches running instances. The
+/// publish result is handed back through `result` because the CLI reports a
+/// failed notification as an error after the configuration was saved.
+struct CliConfigReload<'a> {
+    config_sync: &'a aster_forge_config::ConfigSyncRuntime,
+    keys: Vec<String>,
+    result: &'a mut Option<Result<()>>,
+}
+
+impl<'a> CliConfigReload<'a> {
+    fn new(
+        config_sync: &'a aster_forge_config::ConfigSyncRuntime,
+        result: &'a mut Option<Result<()>>,
+    ) -> Self {
+        Self {
+            config_sync,
+            keys: Vec::new(),
+            result,
+        }
+    }
+}
+
+impl TransactionEffects for CliConfigReload<'_> {
+    async fn finish(self, outcome: TransactionOutcome) {
+        if outcome.may_have_committed() {
+            *self.result = Some(publish_cli_config_reload(self.config_sync, self.keys).await);
+        }
+    }
 }
 
 async fn publish_cli_config_reload(

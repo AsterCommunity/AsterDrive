@@ -10,8 +10,9 @@ use crate::config::{
     local_email_policy::LocalEmailPolicy,
 };
 use crate::db::repository::{system_initialization_repo, user_repo};
-use crate::errors::{Result, auth_forbidden_with_code, validation_error_with_code};
+use crate::errors::{AsterError, Result, auth_forbidden_with_code, validation_error_with_code};
 use crate::runtime::SharedRuntimeState;
+use crate::services::commit_effects::CommitEffects;
 use crate::services::{mail::outbox, mail::template::MailTemplatePayload};
 use aster_drive_model::types::{UserRole, UserStatus, VerificationPurpose};
 
@@ -148,49 +149,49 @@ pub async fn register(
 
     let policy = RuntimeContactVerificationPolicy::from_runtime_config(state.runtime_config());
     let site_name = branding::title_or_default(state.runtime_config());
-    let txn = transaction::begin(state.writer_db()).await?;
     let email_verified_at = (!auth_policy.register_activation_enabled).then_some(Utc::now());
-    let user = create_user_with_role(
-        &txn,
-        state,
-        CreateUserWithRoleInput {
-            username,
-            email,
-            password_hash: &password_hash,
-            role: UserRole::User,
-            status: UserStatus::Active,
-            must_change_password: false,
-            email_verified_at,
+    let user = transaction::with_effects(
+        state.writer_db(),
+        CommitEffects::new(state),
+        async |txn, effects| {
+            let user = create_user_with_role(
+                txn,
+                state,
+                CreateUserWithRoleInput {
+                    username,
+                    email,
+                    password_hash: &password_hash,
+                    role: UserRole::User,
+                    status: UserStatus::Active,
+                    must_change_password: false,
+                    email_verified_at,
+                },
+            )
+            .await?;
+            if auth_policy.register_activation_enabled {
+                let token = issue_contact_verification_token(
+                    txn,
+                    user.id,
+                    VerificationPurpose::RegisterActivation,
+                    &user.email,
+                    policy.register_activation_ttl_secs,
+                )
+                .await?;
+                outbox::enqueue(
+                    txn,
+                    &user.email,
+                    Some(&user.username),
+                    MailTemplatePayload::register_activation(&user.username, &token, &site_name),
+                )
+                .await?;
+            }
+            if user.policy_group_id.is_some() {
+                effects.publish_user_policy_group(user.id, user.policy_group_id, "register");
+            }
+            Ok::<_, AsterError>(user)
         },
     )
     .await?;
-    if auth_policy.register_activation_enabled {
-        let token = issue_contact_verification_token(
-            &txn,
-            user.id,
-            VerificationPurpose::RegisterActivation,
-            &user.email,
-            policy.register_activation_ttl_secs,
-        )
-        .await?;
-        outbox::enqueue(
-            &txn,
-            &user.email,
-            Some(&user.username),
-            MailTemplatePayload::register_activation(&user.username, &token, &site_name),
-        )
-        .await?;
-    }
-    transaction::commit(txn).await?;
-    if let Some(policy_group_id) = user.policy_group_id {
-        state
-            .policy_snapshot()
-            .set_user_policy_group(user.id, policy_group_id);
-        crate::services::ops::config::runtime::publish_user_policy_group_reload_after_commit(
-            state, "register", user.id,
-        )
-        .await;
-    }
 
     tracing::debug!(
         user_id = user.id,
@@ -315,24 +316,23 @@ pub async fn setup(
     tracing::debug!("running initial setup");
     ensure_initial_admin_setup_required(state.writer_db()).await?;
     let password_hash = hash_new_password(state, password).await?;
-    let txn = transaction::begin(state.writer_db()).await?;
-    system_initialization_repo::acquire_setup_lock(&txn).await?;
-    ensure_initial_admin_setup_required(&txn).await?;
+    let user = transaction::with_effects(
+        state.writer_db(),
+        CommitEffects::new(state),
+        async |txn, effects| {
+            system_initialization_repo::acquire_setup_lock(txn).await?;
+            ensure_initial_admin_setup_required(txn).await?;
+            let user = create_first_admin(txn, state, username, email, &password_hash)
+                .await
+                .map(AuthUserInfo::from)?;
+            if user.policy_group_id.is_some() {
+                effects.publish_user_policy_group(user.id, user.policy_group_id, "setup");
+            }
+            Ok::<_, AsterError>(user)
+        },
+    )
+    .await?;
 
-    let user = create_first_admin(&txn, state, username, email, &password_hash)
-        .await
-        .map(AuthUserInfo::from)?;
-    transaction::commit(txn).await?;
-
-    if let Some(policy_group_id) = user.policy_group_id {
-        state
-            .policy_snapshot()
-            .set_user_policy_group(user.id, policy_group_id);
-        crate::services::ops::config::runtime::publish_user_policy_group_reload_after_commit(
-            state, "setup", user.id,
-        )
-        .await;
-    }
     tracing::debug!(user_id = user.id, "completed initial setup");
     Ok(user)
 }

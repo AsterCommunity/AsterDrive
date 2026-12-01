@@ -11,6 +11,7 @@ use crate::db::repository::{file_repo, folder_repo, property_repo, tag_repo};
 use crate::errors::{AsterError, Result};
 use crate::runtime::{SharedRuntimeState, StorageChangeRuntimeState};
 use crate::services::{
+    commit_effects::StorageCommitEffects,
     events::storage_change,
     workspace::storage::{
         WorkspaceResourceScope, WorkspaceStorageScope, verify_file_access_for_read,
@@ -439,26 +440,28 @@ pub(crate) async fn delete_in_scope(
     let (file_ids, folder_ids) = entity_ids_bound_to_tag(state, tag_id).await?;
     let affected_parent_ids =
         affected_parent_ids_for_entities(state, scope, &file_ids, &folder_ids).await?;
-    transaction::with_transaction(state.writer_db(), async |txn| {
-        property_repo::delete_by_namespace_and_name(
-            txn,
-            TAG_PROPERTY_NAMESPACE,
-            &tag_id.to_string(),
-        )
-        .await?;
-        tag_repo::delete(txn, tag_id).await
-    })
+    transaction::with_effects(
+        state.writer_db(),
+        StorageCommitEffects::new(state),
+        async |txn, effects| {
+            property_repo::delete_by_namespace_and_name(
+                txn,
+                TAG_PROPERTY_NAMESPACE,
+                &tag_id.to_string(),
+            )
+            .await?;
+            tag_repo::delete(txn, tag_id).await?;
+            effects.publish_storage_change(storage_change::StorageChangeEvent::new(
+                storage_change::StorageChangeKind::TagDeleted,
+                scope,
+                file_ids,
+                folder_ids,
+                affected_parent_ids,
+            ));
+            Ok::<_, AsterError>(())
+        },
+    )
     .await?;
-    storage_change::publish(
-        state,
-        storage_change::StorageChangeEvent::new(
-            storage_change::StorageChangeKind::TagDeleted,
-            scope,
-            file_ids,
-            folder_ids,
-            affected_parent_ids,
-        ),
-    );
     Ok(())
 }
 

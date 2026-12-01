@@ -8,6 +8,7 @@ use std::fmt;
 use crate::db::repository::{policy_repo, storage_policy_authorization_flow_repo};
 use crate::errors::{AsterError, Result};
 use crate::runtime::{SharedRuntimeState, StorageConnectorRuntimeState};
+use crate::services::commit_effects::{CommitEffects, StorageTopologyReload};
 use crate::services::ops::audit::{AuditContext, AuditRequestInfo};
 use crate::storage::StorageConnectorCredentialInfo;
 use aster_drive_model::entities::storage_policy_authorization_flow;
@@ -306,35 +307,28 @@ pub(crate) async fn finish_authorization_callback(
     }
 
     let descriptor = connector.descriptor();
-    let txn = aster_forge_db::transaction::begin(state.writer_db())
-        .await
-        .map_err(|error| storage_authorization_callback_server_error(error.into()))?;
-    let credential = crate::storage::connectors::persist_authorization_callback(
-        &txn,
-        &state.config().auth.storage_credential_secret_key,
-        &policy,
-        &descriptor,
-        callback.credential_payload,
-        callback.expected_credential_revision,
+    let credential = aster_forge_db::transaction::with_effects(
+        state.writer_db(),
+        CommitEffects::new(state),
+        async |txn, effects| {
+            let credential = crate::storage::connectors::persist_authorization_callback(
+                txn,
+                &state.config().auth.storage_credential_secret_key,
+                &policy,
+                &descriptor,
+                callback.credential_payload,
+                callback.expected_credential_revision,
+            )
+            .await?;
+            effects.reload_storage_topology(
+                StorageTopologyReload::notify("authorize", "storage_policy_credential", policy_id)
+                    .reload_credentials(true),
+            );
+            Ok::<_, AsterError>(credential)
+        },
     )
     .await
     .map_err(storage_authorization_callback_server_error)?;
-    aster_forge_db::transaction::commit(txn)
-        .await
-        .map_err(|error| storage_authorization_callback_server_error(error.into()))?;
-
-    state
-        .driver_registry()
-        .reload_storage_policy_credentials(state.writer_db(), state.config().as_ref())
-        .await
-        .map_err(storage_authorization_callback_server_error)?;
-    crate::services::ops::config::runtime::publish_storage_topology_reload_after_commit(
-        state,
-        "authorize",
-        "storage_policy_credential",
-        policy_id,
-    )
-    .await;
     log_storage_credential_oauth_audit(
         state,
         &AuditContext {

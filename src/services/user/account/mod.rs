@@ -5,6 +5,8 @@ mod models;
 mod preferences;
 mod queries;
 
+#[cfg(test)]
+pub(crate) use admin::force_delete_on;
 pub use admin::{
     CreateUserInput, CreateUserOutput, ForceDeleteSummary, UpdateUserInput, create,
     create_with_audit, force_delete, force_delete_with_audit, update, update_with_audit,

@@ -12,8 +12,8 @@ use sea_orm::{
 
 /// Loads a user profile by user id (the primary key). Returns `None` when the
 /// user has no profile row.
-pub async fn find_by_user_id(
-    db: &DatabaseConnection,
+pub async fn find_by_user_id<C: sea_orm::ConnectionTrait>(
+    db: &C,
     user_id: i64,
 ) -> Result<Option<user_profile::Model>> {
     UserProfile::find_by_id(user_id)

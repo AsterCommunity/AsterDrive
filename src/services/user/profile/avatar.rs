@@ -46,19 +46,19 @@ async fn write_local_avatar(path: &std::path::Path, data: &[u8]) -> Result<()> {
     Ok(())
 }
 
-/// Deletes the stored avatar upload objects for a user without changing the
-/// profile row; used e.g. before force-deleting an account.
-pub async fn cleanup_avatar_upload(state: &impl SharedRuntimeState, user_id: i64) -> Result<()> {
+/// Deletes the uploaded avatar objects a profile row points at, under the
+/// avatar publish guard. Account deletion calls it after the transaction that
+/// deleted the profile has committed.
+pub(crate) async fn delete_avatar_upload(
+    state: &impl SharedRuntimeState,
+    profile: &user_profile::Model,
+) {
     let _publish_guard = state
         .runtime_config()
         .avatar_render_runtime()
         .acquire_publish()
         .await;
-    let profile = user_profile_repo::find_by_user_id(state.writer_db(), user_id).await?;
-    if let Some(profile) = profile.as_ref() {
-        delete_upload_objects(state, profile).await;
-    }
-    Ok(())
+    delete_upload_objects(state, profile).await;
 }
 
 /// Handles a multipart avatar upload for a user: stages the source file,

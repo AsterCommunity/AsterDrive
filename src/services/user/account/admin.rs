@@ -1,22 +1,27 @@
 use aster_forge_db::transaction;
 use chrono::Utc;
 use rand::RngExt;
-use sea_orm::{ActiveModelTrait, Set};
+use sea_orm::{ActiveModelTrait, ConnectionTrait, Set};
 use serde::Serialize;
 
 use crate::db::repository::{
-    auth_session_repo, file_repo, folder_repo, share_repo, upload_session_repo, user_repo,
-    webdav_account_repo,
+    auth_session_repo, file_repo, folder_repo, share_repo, upload_session_repo, user_profile_repo,
+    user_repo, webdav_account_repo,
 };
 use crate::errors::{AsterError, MapAsterErr, Result};
 use crate::runtime::{PrimaryAppState, SharedRuntimeState};
 use crate::services::{
     auth::local,
+    commit_effects::{CommitEffects, StorageCommitEffects},
+    events::storage_change,
+    files::trash::coordination::PurgeGuard,
     ops::audit::{self, AuditContext},
     user::profile,
+    workspace::scope::WorkspaceResourceScope,
 };
 use aster_drive_model::entities::user;
 use aster_drive_model::types::{LockWorkspaceType, UserRole, UserStatus};
+use aster_forge_utils::numbers::usize_to_u64;
 
 use super::queries::{get, to_user_info};
 
@@ -307,52 +312,30 @@ async fn update_with_audit_diff(
         active.policy_group_id = Set(Some(group_id));
     }
     active.updated_at = Set(Utc::now());
-    let txn = transaction::begin(state.writer_db()).await?;
-    let result = async {
-        if status_changed || email_verified_changed || must_change_password_changed {
-            user_repo::bump_session_version(&txn, id).await?;
-        }
-        let updated = active
-            .update(&txn)
-            .await
-            .map_aster_err(AsterError::database_operation)?;
-        if status_changed || email_verified_changed || must_change_password_changed {
-            auth_session_repo::delete_all_for_user(&txn, updated.id).await?;
-        }
-        Ok::<_, AsterError>(updated)
-    }
-    .await;
-    let updated = match result {
-        Ok(updated) => {
-            transaction::commit(txn).await?;
-            updated
-        }
-        Err(error) => {
-            transaction::rollback(txn).await?;
-            return Err(error);
-        }
-    };
-    if policy_group_changed {
-        if let Some(policy_group_id) = updated.policy_group_id {
-            state
-                .policy_snapshot()
-                .set_user_policy_group(updated.id, policy_group_id);
-        } else {
-            state.policy_snapshot().remove_user_policy_group(updated.id);
-        }
-        crate::services::ops::config::runtime::publish_user_policy_group_reload_after_commit(
-            state, "update", updated.id,
-        )
-        .await;
-    }
-    if status_changed
-        && let Err(error) = crate::webdav::auth::invalidate_webdav_auth_for_user(state, id).await
-    {
-        tracing::warn!(
-            user_id = id,
-            "failed to invalidate WebDAV auth cache after user status update: {error}"
-        );
-    }
+    let updated = transaction::with_effects(
+        state.writer_db(),
+        CommitEffects::new(state),
+        async |txn, effects| {
+            if status_changed || email_verified_changed || must_change_password_changed {
+                user_repo::bump_session_version(txn, id).await?;
+            }
+            let updated = active
+                .update(txn)
+                .await
+                .map_aster_err(AsterError::database_operation)?;
+            if status_changed || email_verified_changed || must_change_password_changed {
+                auth_session_repo::delete_all_for_user(txn, updated.id).await?;
+            }
+            if policy_group_changed {
+                effects.publish_user_policy_group(updated.id, updated.policy_group_id, "update");
+            }
+            if status_changed {
+                effects.invalidate_webdav_auth_for_user(id);
+            }
+            Ok::<_, AsterError>(updated)
+        },
+    )
+    .await?;
     let user = to_user_info(state, &updated, profile::AvatarAudience::AdminUser).await?;
     let after = UserAuditSnapshot {
         email_verified: user.email_verified,
@@ -426,108 +409,143 @@ fn changed_user_fields(before: UserAuditSnapshot, after: UserAuditSnapshot) -> V
     fields
 }
 
-/// 强制删除用户及其所有数据（不可逆）
+/// Force-deletes a user and everything the account owns (irreversible).
 ///
-/// 级联清理顺序：
-/// 1. 删除所有分享链接
-/// 2. 永久删除所有文件（blob cleanup + 版本 + 缩略图 + 属性）
-/// 3. 删除所有文件夹（+ 属性）
-/// 4. 删除所有 WebDAV 账号
-/// 5. 删除头像上传对象
-/// 6. 删除用户存储策略分配
-/// 7. 清理上传 session 和临时文件
-/// 8. 清理资源锁
-/// 9. 删除用户记录
+/// Every database change commits in one transaction ([`force_delete_on`]):
+/// a failure that rolls the transaction back leaves the account, its files,
+/// folders, shares, WebDAV accounts and upload sessions intact. An unknown
+/// commit outcome gives no such guarantee: the error is returned, but the
+/// account and its data may already be gone. Cache invalidations and the
+/// policy group reload run when the commit succeeded or its outcome is
+/// unknown; blob, upload-session and avatar objects are deleted only after a
+/// confirmed commit.
 pub async fn force_delete(
     state: &PrimaryAppState,
     target_user_id: i64,
 ) -> Result<ForceDeleteSummary> {
-    let db = state.writer_db();
-    let user = user_repo::find_by_id(db, target_user_id).await?;
-
-    if target_user_id == 1 {
-        return Err(AsterError::validation_error(
-            "cannot delete the initial admin account",
-        ));
-    }
-
-    if user.role.is_admin() {
-        return Err(AsterError::validation_error(
-            "cannot force-delete an admin user, demote to user first",
-        ));
-    }
-
+    // Cheap early rejection; `force_delete_on` re-checks on the locked row.
+    let user = user_repo::find_by_id(state.writer_db(), target_user_id).await?;
+    ensure_force_deletable(&user)?;
     tracing::warn!(
         "force-deleting user #{} ({}), cascading all data",
         user.id,
         user.username
     );
+    let summary = transaction::with_effects(
+        state.writer_db(),
+        StorageCommitEffects::new(state),
+        async |txn, effects| force_delete_on(txn, effects, target_user_id).await,
+    )
+    .await?;
+    tracing::info!(
+        "force-deleted user #{} ({}) and all associated data ({} files, {} folders)",
+        summary.user_id,
+        summary.username,
+        summary.file_count,
+        summary.folder_count,
+    );
+    Ok(summary)
+}
 
-    let share_count = share_repo::delete_all_by_user(db, target_user_id).await?;
+/// Deletes the account and its personal workspace inside the caller's
+/// transaction and records the follow-up effects.
+///
+/// Lock order matches the other destructive workspace mutations: the
+/// personal workspace mutation lock (trash admission) first, then the user row
+/// (storage usage), then file, blob and remaining rows.
+pub(crate) async fn force_delete_on<C>(
+    txn: &C,
+    effects: &mut StorageCommitEffects,
+    target_user_id: i64,
+) -> Result<ForceDeleteSummary>
+where
+    C: ConnectionTrait,
+{
+    let scope = WorkspaceResourceScope::Personal {
+        user_id: target_user_id,
+    };
+    PurgeGuard::Mutation.enforce_on(txn, scope).await?;
+    let user = user_repo::lock_by_id(txn, target_user_id).await?;
+    ensure_force_deletable(&user)?;
+
+    let share_count = share_repo::delete_all_by_user(txn, target_user_id).await?;
     if share_count > 0 {
-        crate::services::share::invalidate_active_share_target_cache_for_scope(
-            state,
-            crate::services::workspace::storage::WorkspaceStorageScope::Personal {
-                user_id: target_user_id,
-            },
-        )
-        .await;
-        crate::services::share::invalidate_all_share_token_record_cache(state).await;
+        effects.shared().invalidate_share_targets(scope);
+        effects.shared().invalidate_all_share_tokens();
     }
 
-    let all_files = file_repo::find_all_by_user(db, target_user_id).await?;
+    let all_files = file_repo::find_all_by_user(txn, target_user_id).await?;
     let file_count = all_files.len();
-    crate::services::files::file::batch_purge(state, all_files, target_user_id).await?;
+    let parent_ids: Vec<Option<i64>> = all_files.iter().map(|file| file.folder_id).collect();
+    let purged =
+        crate::services::files::file::purge_files_on(txn, effects, scope, all_files).await?;
+    if purged.purged > 0 {
+        effects.publish_storage_change(
+            storage_change::StorageChangeEvent::new_for_resource_scope(
+                storage_change::StorageChangeKind::FilePurged,
+                scope,
+                purged.file_ids.clone(),
+                vec![],
+                parent_ids,
+            )
+            .with_storage_delta(-purged.freed_bytes),
+        );
+    }
 
-    let all_folders = folder_repo::find_all_by_user(db, target_user_id).await?;
+    let all_folders = folder_repo::find_all_by_user(txn, target_user_id).await?;
     let folder_count = all_folders.len();
     let folder_ids: Vec<i64> = all_folders.iter().map(|folder| folder.id).collect();
     crate::db::repository::property_repo::delete_all_for_entities(
-        db,
+        txn,
         aster_drive_model::types::EntityType::Folder,
         &folder_ids,
     )
     .await?;
-    folder_repo::delete_many(db, &folder_ids).await?;
-    crate::services::files::folder::invalidate_all_folder_path_chains(state).await;
+    folder_repo::delete_many(txn, &folder_ids).await?;
+    effects.shared().invalidate_all_folder_path_chains();
 
-    crate::webdav::auth::invalidate_webdav_auth_for_user(state, target_user_id).await?;
-    let webdav_account_count = webdav_account_repo::delete_all_by_user(db, target_user_id).await?;
+    let webdav_usernames = webdav_account_repo::find_all_by_user(txn, target_user_id)
+        .await?
+        .into_iter()
+        .map(|account| account.username)
+        .collect();
+    let webdav_account_count = webdav_account_repo::delete_all_by_user(txn, target_user_id).await?;
+    effects
+        .shared()
+        .invalidate_webdav_auth_for_usernames(webdav_usernames);
 
-    if let Err(error) = profile::cleanup_avatar_upload(state, target_user_id).await {
-        tracing::warn!("cleanup avatar upload for user #{target_user_id} failed: {error}");
+    if let Some(profile) = user_profile_repo::find_by_user_id(txn, target_user_id).await? {
+        effects.cleanup_avatar_upload(profile);
     }
 
-    let upload_session_count = upload_session_repo::delete_all_by_user(db, target_user_id).await?;
+    // The listed rows stay locked until commit, so none of them can complete
+    // or vanish before the delete, and the statuses that decide the remote
+    // cleanup below are the committed ones. Upload creation does not lock the
+    // user row, so a new session may still commit before the delete; with
+    // every listed row pinned, a count mismatch means exactly that. Its temp
+    // objects would lose their only handle, so fail and let the
+    // administrator retry.
+    let upload_sessions = upload_session_repo::lock_all_by_user(txn, target_user_id).await?;
+    let upload_session_count = upload_session_repo::delete_all_by_user(txn, target_user_id).await?;
+    if usize_to_u64(upload_sessions.len(), "listed upload session count")? != upload_session_count {
+        return Err(AsterError::conflict(
+            "an upload session was created while the account was being deleted; retry the deletion",
+        ));
+    }
+    effects.cleanup_detached_upload_sessions(upload_sessions);
 
-    let txn = transaction::begin(db).await?;
     let lock_count =
-        crate::services::files::lock::delete_all_held_by_on(&txn, target_user_id).await?;
+        crate::services::files::lock::delete_all_held_by_on(txn, target_user_id).await?;
     crate::services::files::lock::delete_workspace_namespace_on(
-        &txn,
+        txn,
         LockWorkspaceType::Personal,
         target_user_id,
     )
     .await?;
-    user_repo::delete(&txn, target_user_id).await?;
-    transaction::commit(txn).await?;
-    state
-        .policy_snapshot
-        .remove_user_policy_group(target_user_id);
-    crate::services::ops::config::runtime::publish_user_policy_group_reload_after_commit(
-        state,
-        "force_delete",
-        target_user_id,
-    )
-    .await;
-
-    tracing::info!(
-        "force-deleted user #{} ({}) and all associated data ({} files, {} folders)",
-        user.id,
-        user.username,
-        file_count,
-        folder_count,
-    );
+    user_repo::delete(txn, target_user_id).await?;
+    effects
+        .shared()
+        .publish_user_policy_group(target_user_id, None, "force_delete");
 
     Ok(ForceDeleteSummary {
         user_id: user.id,
@@ -539,6 +557,20 @@ pub async fn force_delete(
         upload_session_count,
         lock_count,
     })
+}
+
+fn ensure_force_deletable(user: &user::Model) -> Result<()> {
+    if user.id == 1 {
+        return Err(AsterError::validation_error(
+            "cannot delete the initial admin account",
+        ));
+    }
+    if user.role.is_admin() {
+        return Err(AsterError::validation_error(
+            "cannot force-delete an admin user, demote to user first",
+        ));
+    }
+    Ok(())
 }
 
 /// Same as [`force_delete`], plus an `AdminForceDeleteUser` audit entry with

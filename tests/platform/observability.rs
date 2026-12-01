@@ -60,7 +60,7 @@ async fn backlog_aggregates_cleanup_interval_and_observation_migration_round_tri
     )
     .await
     .unwrap();
-    file_repo::decrement_blob_ref_count_by(db, blob.id, 1)
+    file_repo::decrement_blob_ref_counts_by(db, &[(blob.id, 1)])
         .await
         .unwrap();
     assert!(
@@ -101,7 +101,7 @@ async fn backlog_aggregates_cleanup_interval_and_observation_migration_round_tri
             .cleanup_pending_since
             .is_none()
     );
-    file_repo::decrement_blob_ref_count(db, blob.id)
+    file_repo::decrement_blob_ref_counts_by(db, &[(blob.id, 1)])
         .await
         .unwrap();
     assert!(
@@ -111,7 +111,7 @@ async fn backlog_aggregates_cleanup_interval_and_observation_migration_round_tri
             .cleanup_pending_since
             .is_none()
     );
-    file_repo::decrement_blob_ref_count(db, blob.id)
+    file_repo::decrement_blob_ref_counts_by(db, &[(blob.id, 1)])
         .await
         .unwrap();
     assert!(

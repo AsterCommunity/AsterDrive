@@ -9,6 +9,7 @@ use crate::db::repository::{file_repo, folder_repo};
 use crate::errors::{AsterError, Result};
 use crate::runtime::PrimaryAppState;
 use crate::services::{
+    commit_effects::StorageCommitEffects,
     events::storage_change,
     files::folder,
     workspace::storage::{self, WorkspaceStorageScope},
@@ -117,145 +118,149 @@ pub(crate) async fn batch_delete_in_scope(
         let direct_file_count = direct_file_ids_deleted.len();
         let root_folder_count = root_folder_ids_to_delete.len();
 
-        let txn = transaction::begin(state.writer_db()).await?;
-        let workspace = match scope {
-            WorkspaceStorageScope::Personal { user_id } => {
-                crate::services::files::lock::LockWorkspace::Personal { user_id }
-            }
-            WorkspaceStorageScope::Team { team_id, .. } => {
-                crate::services::files::lock::LockWorkspace::Team { team_id }
-            }
-        };
-        crate::services::files::lock::lock_workspace_for_mutation_on(&txn, workspace).await?;
-        crate::services::files::trash::coordination::admit_mutation_on(&txn, scope).await?;
+        let (total_file_count, total_folder_count) = transaction::with_effects(
+            state.writer_db(),
+            StorageCommitEffects::new(state),
+            async |txn, effects| {
+                let workspace = match scope {
+                    WorkspaceStorageScope::Personal { user_id } => {
+                        crate::services::files::lock::LockWorkspace::Personal { user_id }
+                    }
+                    WorkspaceStorageScope::Team { team_id, .. } => {
+                        crate::services::files::lock::LockWorkspace::Team { team_id }
+                    }
+                };
+                crate::services::files::lock::lock_workspace_for_mutation_on(txn, workspace)
+                    .await?;
+                crate::services::files::trash::coordination::admit_mutation_on(txn, scope).await?;
 
-        let mut folder_ids_to_delete = HashSet::new();
-        for folder_id in &root_folder_ids_to_delete {
-            let locked = folder::lock_tree_for_deletion_on(
-                &txn,
-                scope,
-                *folder_id,
-                None,
-                &crate::services::files::lock::SubmittedLockCredentials::none(),
-                &crate::services::workspace::scope::WorkspaceAccessConstraints::default(),
-            )
-            .await?;
-            file_ids_to_delete.extend(locked.file_ids);
-            folder_ids_to_delete.extend(locked.folder_ids);
-        }
+                let mut folder_ids_to_delete = HashSet::new();
+                for folder_id in &root_folder_ids_to_delete {
+                    let locked = folder::lock_tree_for_deletion_on(
+                        txn,
+                        scope,
+                        *folder_id,
+                        None,
+                        &crate::services::files::lock::SubmittedLockCredentials::none(),
+                        &crate::services::workspace::scope::WorkspaceAccessConstraints::default(),
+                    )
+                    .await?;
+                    file_ids_to_delete.extend(locked.file_ids);
+                    folder_ids_to_delete.extend(locked.folder_ids);
+                }
 
-        let mut file_ids_to_delete: Vec<i64> = file_ids_to_delete.into_iter().collect();
-        file_ids_to_delete.sort_unstable();
-        let mut before_files = Vec::with_capacity(file_ids_to_delete.len());
-        for file_id in &file_ids_to_delete {
-            let snapshot = file_repo::find_by_id(&txn, *file_id).await?;
-            storage::ensure_active_file_scope(&snapshot, scope)?;
-            let current = crate::services::files::lock::enforce_file_mutation_on(
-                &txn,
-                &snapshot,
-                &crate::services::files::lock::SubmittedLockCredentials::none(),
-            )
-            .await?;
-            before_files.push(current);
-        }
+                let mut file_ids_to_delete: Vec<i64> = file_ids_to_delete.into_iter().collect();
+                let total_file_count = file_ids_to_delete.len();
+                file_ids_to_delete.sort_unstable();
+                let mut before_files = Vec::with_capacity(file_ids_to_delete.len());
+                for file_id in &file_ids_to_delete {
+                    let snapshot = file_repo::find_by_id(txn, *file_id).await?;
+                    storage::ensure_active_file_scope(&snapshot, scope)?;
+                    let current = crate::services::files::lock::enforce_file_mutation_on(
+                        txn,
+                        &snapshot,
+                        &crate::services::files::lock::SubmittedLockCredentials::none(),
+                    )
+                    .await?;
+                    before_files.push(current);
+                }
 
-        let mut folder_ids_to_delete: Vec<i64> = folder_ids_to_delete.into_iter().collect();
-        folder_ids_to_delete.sort_unstable();
-        let mut before_folders = Vec::with_capacity(folder_ids_to_delete.len());
-        for folder_id in &folder_ids_to_delete {
-            let snapshot = folder_repo::find_by_id(&txn, *folder_id).await?;
-            storage::ensure_active_folder_scope(&snapshot, scope)?;
-            let current = crate::services::files::lock::enforce_folder_mutation_on(
-                &txn,
-                &snapshot,
-                aster_drive_model::types::LockDepth::Resource,
-                &crate::services::files::lock::SubmittedLockCredentials::none(),
-            )
-            .await?;
-            before_folders.push(current);
-        }
+                let mut folder_ids_to_delete: Vec<i64> = folder_ids_to_delete.into_iter().collect();
+                let total_folder_count = folder_ids_to_delete.len();
+                folder_ids_to_delete.sort_unstable();
+                let mut before_folders = Vec::with_capacity(folder_ids_to_delete.len());
+                for folder_id in &folder_ids_to_delete {
+                    let snapshot = folder_repo::find_by_id(txn, *folder_id).await?;
+                    storage::ensure_active_folder_scope(&snapshot, scope)?;
+                    let current = crate::services::files::lock::enforce_folder_mutation_on(
+                        txn,
+                        &snapshot,
+                        aster_drive_model::types::LockDepth::Resource,
+                        &crate::services::files::lock::SubmittedLockCredentials::none(),
+                    )
+                    .await?;
+                    before_folders.push(current);
+                }
 
-        let access = crate::services::workspace::scope::authorize_workspace_on(
-            &txn,
-            scope,
-            crate::services::workspace::scope::WorkspaceOperation::Delete,
-            &crate::services::workspace::scope::WorkspaceAccessConstraints::default(),
-        )
-        .await?;
-        let mut parents: Vec<_> = before_files
-            .iter()
-            .map(|file| file.folder_id)
-            .chain(before_folders.iter().map(|folder| folder.parent_id))
-            .collect();
-        parents.sort_unstable();
-        parents.dedup();
-        for parent in parents {
-            access
-                .collection(
-                    parent,
-                    &crate::services::files::lock::SubmittedLockCredentials::none(),
+                let access = crate::services::workspace::scope::authorize_workspace_on(
+                    txn,
+                    scope,
+                    crate::services::workspace::scope::WorkspaceOperation::Delete,
+                    &crate::services::workspace::scope::WorkspaceAccessConstraints::default(),
                 )
                 .await?;
-        }
-        let total_file_count = file_ids_to_delete.len();
-        let total_folder_count = folder_ids_to_delete.len();
-        let ctx = match activity {
-            Some(context) => context.clone(),
-            None => {
-                crate::services::workspace::activity::ActivityContext::actor(
-                    &txn,
-                    scope.actor_user_id(),
-                    crate::services::workspace::activity::ActivitySource::Rest,
-                )
-                .await?
-            }
-        };
-        // Activity projections borrow the locked snapshots; never clone complete tree models.
-        for files in before_files.chunks(200) {
-            let mut batch = crate::services::workspace::activity::ActivityBatch::new(&ctx);
-            for before in files {
-                batch.file_lifecycle(before, aster_drive_model::types::AuditAction::FileDelete)?;
-            }
-            batch.persist(&txn).await?;
-        }
-        for folders in before_folders.chunks(200) {
-            let mut batch = crate::services::workspace::activity::ActivityBatch::new(&ctx);
-            for before in folders {
-                batch.folder_lifecycle(
-                    before,
-                    aster_drive_model::types::AuditAction::FolderDelete,
-                )?;
-            }
-            batch.persist(&txn).await?;
-        }
-        file_repo::soft_delete_many(&txn, &file_ids_to_delete, now).await?;
-        folder_repo::soft_delete_many(&txn, &folder_ids_to_delete, now).await?;
-        transaction::commit(txn).await?;
+                let mut parents: Vec<_> = before_files
+                    .iter()
+                    .map(|file| file.folder_id)
+                    .chain(before_folders.iter().map(|folder| folder.parent_id))
+                    .collect();
+                parents.sort_unstable();
+                parents.dedup();
+                for parent in parents {
+                    access
+                        .collection(
+                            parent,
+                            &crate::services::files::lock::SubmittedLockCredentials::none(),
+                        )
+                        .await?;
+                }
+                let ctx = match activity {
+                    Some(context) => context.clone(),
+                    None => {
+                        crate::services::workspace::activity::ActivityContext::actor(
+                            txn,
+                            scope.actor_user_id(),
+                            crate::services::workspace::activity::ActivitySource::Rest,
+                        )
+                        .await?
+                    }
+                };
+                // Activity projections borrow the locked snapshots; never clone complete tree models.
+                for files in before_files.chunks(200) {
+                    let mut batch = crate::services::workspace::activity::ActivityBatch::new(&ctx);
+                    for before in files {
+                        batch.file_lifecycle(
+                            before,
+                            aster_drive_model::types::AuditAction::FileDelete,
+                        )?;
+                    }
+                    batch.persist(txn).await?;
+                }
+                for folders in before_folders.chunks(200) {
+                    let mut batch = crate::services::workspace::activity::ActivityBatch::new(&ctx);
+                    for before in folders {
+                        batch.folder_lifecycle(
+                            before,
+                            aster_drive_model::types::AuditAction::FolderDelete,
+                        )?;
+                    }
+                    batch.persist(txn).await?;
+                }
+                file_repo::soft_delete_many(txn, &file_ids_to_delete, now).await?;
+                folder_repo::soft_delete_many(txn, &folder_ids_to_delete, now).await?;
 
-        if !direct_file_ids_deleted.is_empty() {
-            storage_change::publish(
-                state,
-                storage_change::StorageChangeEvent::new(
-                    storage_change::StorageChangeKind::FileTrashed,
-                    scope,
-                    direct_file_ids_deleted,
-                    vec![],
-                    file_parent_ids,
-                ),
-            );
-        }
-        if !root_folder_ids_to_delete.is_empty() {
-            storage_change::publish(
-                state,
-                storage_change::StorageChangeEvent::new(
-                    storage_change::StorageChangeKind::FolderTrashed,
-                    scope,
-                    vec![],
-                    root_folder_ids_to_delete,
-                    folder_parent_ids,
-                ),
-            );
-        }
+                if !direct_file_ids_deleted.is_empty() {
+                    effects.publish_storage_change(storage_change::StorageChangeEvent::new(
+                        storage_change::StorageChangeKind::FileTrashed,
+                        scope,
+                        direct_file_ids_deleted,
+                        vec![],
+                        file_parent_ids,
+                    ));
+                }
+                if !root_folder_ids_to_delete.is_empty() {
+                    effects.publish_storage_change(storage_change::StorageChangeEvent::new(
+                        storage_change::StorageChangeKind::FolderTrashed,
+                        scope,
+                        vec![],
+                        root_folder_ids_to_delete,
+                        folder_parent_ids,
+                    ));
+                }
+                Ok::<_, AsterError>((total_file_count, total_folder_count))
+            },
+        )
+        .await?;
         tracing::debug!(
             scope = ?scope,
             direct_file_count,

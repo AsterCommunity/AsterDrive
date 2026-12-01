@@ -1628,6 +1628,97 @@ async fn test_mysql_blob_publication_adopts_winner_after_snapshot_is_opened() {
     }
 }
 
+/// #795 review: a writer whose REPEATABLE READ snapshot still shows a
+/// generation as adoptable, after cleanup claimed it, must get back the
+/// generation it inserted, not the claimed one its snapshot can also see.
+#[actix_web::test]
+async fn test_mysql_blob_publication_returns_its_own_generation_after_a_claim() {
+    use aster_drive::db::repository::{file_repo, policy_repo};
+    use sea_orm::{IsolationLevel, TransactionTrait};
+
+    let database_url = common::mysql_test_database_url().await;
+    let state = common::setup_with_database_url(&database_url).await;
+    let db = state.writer_db();
+    let policy = policy_repo::find_default(db).await.unwrap().unwrap();
+    let config = aster_drive::config::DatabaseConfig {
+        url: database_url.into(),
+        pool_size: 1,
+        retry_count: 0,
+    };
+    let competitor =
+        aster_drive::db::connect_with_metrics(&config, aster_drive_metrics::NoopMetrics::arc())
+            .await
+            .unwrap();
+
+    for (hash, backing) in [
+        ("claimed-content", FileBlobBacking::Stored),
+        (
+            file_blob::Model::EMPTY_SHA256,
+            FileBlobBacking::VirtualEmpty,
+        ),
+    ] {
+        let old_generation = match backing {
+            FileBlobBacking::Stored => {
+                file_repo::find_or_create_blob(&competitor, hash, 1, policy.id, "objects/old").await
+            }
+            FileBlobBacking::VirtualEmpty => {
+                file_repo::find_or_create_virtual_empty_blob(&competitor, hash, policy.id).await
+            }
+        }
+        .unwrap()
+        .model;
+
+        #[expect(
+            clippy::disallowed_methods,
+            reason = "reproduces a writable repeatable-read transaction whose snapshot predates a claim"
+        )]
+        let publishing_txn = db
+            .begin_with_config(Some(IsolationLevel::RepeatableRead), None)
+            .await
+            .unwrap();
+        // Opens the snapshot while the old generation is still adoptable.
+        assert_eq!(
+            file_blob::Entity::find()
+                .count(&publishing_txn)
+                .await
+                .unwrap(),
+            1
+        );
+        // Cleanup claims the old generation and commits.
+        competitor
+            .execute_unprepared(&format!(
+                "UPDATE file_blobs SET ref_count = -1, adoptable = NULL WHERE id = {}",
+                old_generation.id
+            ))
+            .await
+            .unwrap();
+
+        let published = match backing {
+            FileBlobBacking::Stored => {
+                file_repo::find_or_create_blob(&publishing_txn, hash, 1, policy.id, "objects/new")
+                    .await
+            }
+            FileBlobBacking::VirtualEmpty => {
+                file_repo::find_or_create_virtual_empty_blob(&publishing_txn, hash, policy.id).await
+            }
+        }
+        .unwrap();
+        assert!(published.inserted, "{backing:?}");
+        assert_ne!(published.model.id, old_generation.id, "{backing:?}");
+        assert_eq!(published.model.ref_count, 1, "{backing:?}");
+        if backing == FileBlobBacking::Stored {
+            assert_eq!(published.model.storage_path.as_deref(), Some("objects/new"));
+        }
+        aster_forge_db::transaction::commit(publishing_txn)
+            .await
+            .unwrap();
+        file_repo::delete_blob(db, published.model.id)
+            .await
+            .unwrap();
+        file_repo::delete_blob(db, old_generation.id).await.unwrap();
+    }
+}
+
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn test_mysql_concurrent_fresh_database_migrations_are_serialized() {
     let database_url = common::mysql_test_database_url().await;

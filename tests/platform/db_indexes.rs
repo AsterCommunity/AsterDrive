@@ -103,7 +103,7 @@ async fn test_virtual_empty_and_idempotency_maintenance_queries_use_indexes() {
     .await;
     assert_uses_index(
         &virtual_empty_lookup,
-        "idx_file_blobs_hash_policy_backing",
+        "idx_file_blobs_hash_policy_backing_adoptable",
         "file_blobs",
     );
 

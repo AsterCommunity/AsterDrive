@@ -1,6 +1,7 @@
 //! 服务层模块导出。
 
 pub mod auth;
+pub(crate) mod commit_effects;
 pub mod content;
 pub mod events;
 pub mod files;

@@ -11,6 +11,7 @@ use crate::api::api_error_code::ApiErrorCode;
 use crate::db::repository::{file_create_idempotency_repo, file_repo};
 use crate::errors::{AsterError, Result, precondition_failed_with_code};
 use crate::runtime::PrimaryAppState;
+use crate::services::commit_effects::StorageCommitEffects;
 use crate::services::events::storage_change;
 use aster_drive_model::entities::file;
 
@@ -565,10 +566,17 @@ pub(crate) async fn store_preuploaded_nondedup(
     let transaction_lock_credentials = lock_credentials.clone();
     let transaction_complete_upload_id = complete_upload_id.map(str::to_owned);
     let transaction_now = now;
-    let create_result = aster_forge_db::transaction::with_transaction_retry(
+    let event_kind = if existing_file_id.is_some() {
+        storage_change::StorageChangeKind::FileUpdated
+    } else {
+        storage_change::StorageChangeKind::FileCreated
+    };
+    let fresh_effects = StorageCommitEffects::new(state);
+    let create_result = aster_forge_db::transaction::with_effects_retry(
         state.writer_db(),
         &aster_forge_db::retry::RetryConfig::deadlock(),
-        move |txn| {
+        move || fresh_effects.clone(),
+        async move |txn, effects| {
             let access_constraints = transaction_access_constraints.clone();
             let verified_blob = transaction_verified_blob.clone();
             let overwrite_ctx = transaction_overwrite_ctx.clone();
@@ -578,7 +586,9 @@ pub(crate) async fn store_preuploaded_nondedup(
             let lock_credentials = transaction_lock_credentials.clone();
             let complete_upload_id = transaction_complete_upload_id.clone();
             let now = transaction_now;
-            Box::pin(async move {
+            // Boxed: the publication body is a large future, and inlining it into
+            // every caller's future overflows test-thread stacks in debug builds.
+            let published: Result<file::Model> = Box::pin(async move {
                 let workspace = match scope {
                     WorkspaceStorageScope::Personal { user_id } => {
                         crate::services::files::lock::LockWorkspace::Personal { user_id }
@@ -724,6 +734,19 @@ pub(crate) async fn store_preuploaded_nondedup(
 
                 Ok::<file::Model, AsterError>(result)
             })
+            .await;
+            let result = published?;
+            effects.publish_storage_change(
+                storage_change::StorageChangeEvent::new(
+                    event_kind,
+                    scope,
+                    vec![result.id],
+                    vec![],
+                    vec![result.folder_id],
+                )
+                .with_storage_delta(storage_delta),
+            );
+            Ok(result)
         },
         move |error: &AsterError| {
             retry_on_mysql_deadlock
@@ -746,23 +769,6 @@ pub(crate) async fn store_preuploaded_nondedup(
             return Err(error);
         }
     };
-
-    let event_kind = if existing_file_id.is_some() {
-        storage_change::StorageChangeKind::FileUpdated
-    } else {
-        storage_change::StorageChangeKind::FileCreated
-    };
-    storage_change::publish(
-        state,
-        storage_change::StorageChangeEvent::new(
-            event_kind,
-            scope,
-            vec![result.id],
-            vec![],
-            vec![result.folder_id],
-        )
-        .with_storage_delta(storage_delta),
-    );
 
     if let Some(existing_id) = existing_file_id {
         crate::services::content::version::cleanup_excess(state, existing_id).await?;

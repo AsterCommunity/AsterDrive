@@ -92,6 +92,7 @@ mod m20261107_000002_auth_once_states;
 mod m20261107_000003_mfa_attempt_budgets;
 mod m20261127_000001_add_webdav_account_access_mode;
 mod m20261130_000001_user_email_claims;
+mod m20261130_000002_retire_claimed_blobs_from_dedup_key;
 /// Migration name of the merged baseline schema; the anchor every supported
 /// history starts from.
 pub const BASELINE_MIGRATION_NAME: &str = "m20260512_000001_baseline_schema";
@@ -288,6 +289,7 @@ impl MigratorTrait for CurrentMigrator {
             Box::new(m20261107_000003_mfa_attempt_budgets::Migration),
             Box::new(m20261127_000001_add_webdav_account_access_mode::Migration),
             Box::new(m20261130_000001_user_email_claims::Migration),
+            Box::new(m20261130_000002_retire_claimed_blobs_from_dedup_key::Migration),
         ]
     }
 }

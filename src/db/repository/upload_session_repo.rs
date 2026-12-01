@@ -389,6 +389,8 @@ pub async fn find_expired<C: ConnectionTrait>(db: &C) -> Result<Vec<upload_sessi
             UploadSessionStatus::Failed,
             UploadSessionStatus::Assembling,
         ]))
+        .order_by_asc(upload_session::Column::ExpiresAt)
+        .order_by_asc(upload_session::Column::Id)
         .all(db)
         .await
         .map_err(AsterError::from)
@@ -408,6 +410,21 @@ pub async fn find_active_staged<C: ConnectionTrait>(db: &C) -> Result<Vec<upload
             UploadSessionKind::StreamStaging,
         ]))
         .all(db)
+        .await
+        .map_err(AsterError::from)
+}
+
+/// Locks and lists every session the user created, personal and team,
+/// regardless of status or expiry; the same set [`delete_all_by_user`]
+/// removes. The row locks (PostgreSQL and MySQL) keep a listed session from
+/// completing or disappearing until the caller's transaction ends.
+pub async fn lock_all_by_user<C: ConnectionTrait>(
+    db: &C,
+    user_id: i64,
+) -> Result<Vec<upload_session::Model>> {
+    UploadSession::find()
+        .filter(upload_session::Column::UserId.eq(user_id))
+        .all_for_update(db)
         .await
         .map_err(AsterError::from)
 }

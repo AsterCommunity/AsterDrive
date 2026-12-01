@@ -14,8 +14,8 @@ use crate::db::repository::{
 };
 use crate::errors::{AsterError, Result};
 use crate::runtime::{PrimaryAppState, TaskRuntimeState};
+use crate::services::commit_effects::StorageCommitEffects;
 use crate::services::events::storage_change;
-use crate::services::files::folder;
 use crate::services::files::lock::{self, SubmittedLockCredentials};
 use crate::services::task::spec::{self, FolderTreeMutationTask, decode_payload_as};
 use crate::services::task::steps::{
@@ -537,220 +537,240 @@ async fn finalize_operation(
     context.ensure_active()?;
     let now = Utc::now();
     let marker = operation_lock_marker(task.id);
-    let result = transaction::with_transaction(state.writer_db(), async |txn| {
-        crate::services::files::trash::coordination::admit_mutation_on(txn, scope).await?;
-        let operation = match payload.operation {
-            FolderTreeMutationOperation::Delete => {
-                crate::services::workspace::scope::WorkspaceOperation::Delete
-            }
-            FolderTreeMutationOperation::Restore => {
-                crate::services::workspace::scope::WorkspaceOperation::Restore
-            }
-        };
-        let access = crate::services::workspace::scope::authorize_workspace_on(
-            txn,
-            scope,
-            operation,
-            &crate::services::workspace::scope::WorkspaceAccessConstraints::default(),
-        )
-        .await?;
-        let root = folder_repo::find_by_id(txn, payload.folder_id).await?;
-        ensure_root_scope(&root, scope)?;
-        enforce_task_root_lock(txn, &root, &lock_tokens).await?;
-        let original_parent_id = root.parent_id;
-        let mut restored_parent_id = match payload.operation {
-            FolderTreeMutationOperation::Delete => root.parent_id,
-            FolderTreeMutationOperation::Restore => match root.parent_id {
-                Some(id) => restore_parent_id(folder_repo::find_by_id(txn, id).await, scope)?,
-                None => None,
-            },
-        };
-        // task 的深度锁保护整棵树，但不涵盖其外部父集合。删除/恢复的成员变化
-        // 必须额外检查该集合；用当前任务 token 满足自己的锁，不绕过别人的锁。
-        access
-            .collection(
-                restored_parent_id,
-                &SubmittedLockCredentials {
-                    holder_user_id: None,
-                    tokens: &lock_tokens,
-                },
-            )
-            .await?;
-        if payload.operation == FolderTreeMutationOperation::Restore {
-            let parent_chain = crate::services::files::folder::hierarchy::load_active_chain_on(
-                txn,
-                scope,
-                restored_parent_id,
-            )
-            .await?;
-            crate::services::files::folder::hierarchy::ensure_subtree_placement_on(
-                txn,
-                scope,
-                root.id,
-                parent_chain.len(),
-            )
-            .await?;
-        }
-        let mut activity = crate::services::workspace::activity::ActivityContext::actor(
-            txn,
-            scope.actor_user_id(),
-            crate::services::workspace::activity::ActivitySource::Task,
-        )
-        .await?;
-        activity.operation_id = format!("folder-tree:{}", task.id);
-        let deleting = matches!(payload.operation, FolderTreeMutationOperation::Delete);
-        let mut after_id = 0;
-        loop {
-            let files = folder_tree_operation_repo::staged_files(txn, task.id, after_id).await?;
-            if files.is_empty() {
-                break;
-            }
-            let mut batch = crate::services::workspace::activity::ActivityBatch::new(&activity);
-            for before in files {
-                after_id = before.id;
-                if before.deleted_at.is_some() == deleting {
-                    continue;
-                }
-                let action = if deleting {
-                    aster_drive_model::types::AuditAction::FileDelete
-                } else {
-                    aster_drive_model::types::AuditAction::FileRestore
-                };
-                batch.file_lifecycle(&before, action)?;
-            }
-            batch.persist(txn).await?;
-        }
-        after_id = 0;
-        loop {
-            let folders =
-                folder_tree_operation_repo::staged_folders(txn, task.id, after_id).await?;
-            if folders.is_empty() {
-                break;
-            }
-            let mut batch = crate::services::workspace::activity::ActivityBatch::new(&activity);
-            for before in folders {
-                after_id = before.id;
-                if before.deleted_at.is_some() == deleting {
-                    continue;
-                }
-                let action = if deleting {
-                    aster_drive_model::types::AuditAction::FolderDelete
-                } else {
-                    aster_drive_model::types::AuditAction::FolderRestore
-                };
-                batch.folder_lifecycle(&before, action)?;
-            }
-            batch.persist(txn).await?;
-        }
-        let counts = match payload.operation {
-            FolderTreeMutationOperation::Delete => {
-                let counts = folder_tree_operation_repo::apply_delete(txn, task.id, now).await?;
-                let mut root_active: folder_entity::ActiveModel = root.clone().into();
-                root_active.updated_at = Set(now);
-                root_active.update(txn).await.map_err(AsterError::from)?;
-                counts
-            }
-            FolderTreeMutationOperation::Restore => {
-                let mut root_active: folder_entity::ActiveModel = root.clone().into();
-                restored_parent_id = match root.parent_id {
-                    Some(parent_id) => {
-                        restore_parent_id(folder_repo::find_by_id(txn, parent_id).await, scope)?
+    transaction::with_effects(
+        state.writer_db(),
+        StorageCommitEffects::new(state),
+        async |txn, effects| {
+            let result: Result<(FolderTreeMutationTaskResult, Option<i64>, Option<i64>)> = async {
+                crate::services::files::trash::coordination::admit_mutation_on(txn, scope).await?;
+                let operation = match payload.operation {
+                    FolderTreeMutationOperation::Delete => {
+                        crate::services::workspace::scope::WorkspaceOperation::Delete
                     }
-                    None => None,
+                    FolderTreeMutationOperation::Restore => {
+                        crate::services::workspace::scope::WorkspaceOperation::Restore
+                    }
                 };
-                if restored_parent_id != root.parent_id {
-                    root_active.parent_id = Set(restored_parent_id);
+                let access = crate::services::workspace::scope::authorize_workspace_on(
+                    txn,
+                    scope,
+                    operation,
+                    &crate::services::workspace::scope::WorkspaceAccessConstraints::default(),
+                )
+                .await?;
+                let root = folder_repo::find_by_id(txn, payload.folder_id).await?;
+                ensure_root_scope(&root, scope)?;
+                enforce_task_root_lock(txn, &root, &lock_tokens).await?;
+                let original_parent_id = root.parent_id;
+                let mut restored_parent_id = match payload.operation {
+                    FolderTreeMutationOperation::Delete => root.parent_id,
+                    FolderTreeMutationOperation::Restore => match root.parent_id {
+                        Some(id) => {
+                            restore_parent_id(folder_repo::find_by_id(txn, id).await, scope)?
+                        }
+                        None => None,
+                    },
+                };
+                // task 的深度锁保护整棵树，但不涵盖其外部父集合。删除/恢复的成员变化
+                // 必须额外检查该集合；用当前任务 token 满足自己的锁，不绕过别人的锁。
+                access
+                    .collection(
+                        restored_parent_id,
+                        &SubmittedLockCredentials {
+                            holder_user_id: None,
+                            tokens: &lock_tokens,
+                        },
+                    )
+                    .await?;
+                if payload.operation == FolderTreeMutationOperation::Restore {
+                    let parent_chain =
+                        crate::services::files::folder::hierarchy::load_active_chain_on(
+                            txn,
+                            scope,
+                            restored_parent_id,
+                        )
+                        .await?;
+                    crate::services::files::folder::hierarchy::ensure_subtree_placement_on(
+                        txn,
+                        scope,
+                        root.id,
+                        parent_chain.len(),
+                    )
+                    .await?;
                 }
-                root_active.deleted_at = Set(None);
-                root_active.updated_at = Set(now);
-                root_active
-                    .update(txn)
-                    .await
-                    .map_err(|error| folder_repo::map_name_db_err(error, &root.name))?;
-                // Staged restore changes only trash/update timestamps. It must not overwrite the
-                // root parent selected above, which may have been detached from an unavailable
-                // parent.
-                folder_tree_operation_repo::apply_restore(txn, task.id).await?
+                let mut activity = crate::services::workspace::activity::ActivityContext::actor(
+                    txn,
+                    scope.actor_user_id(),
+                    crate::services::workspace::activity::ActivitySource::Task,
+                )
+                .await?;
+                activity.operation_id = format!("folder-tree:{}", task.id);
+                let deleting = matches!(payload.operation, FolderTreeMutationOperation::Delete);
+                let mut after_id = 0;
+                loop {
+                    let files =
+                        folder_tree_operation_repo::staged_files(txn, task.id, after_id).await?;
+                    if files.is_empty() {
+                        break;
+                    }
+                    let mut batch =
+                        crate::services::workspace::activity::ActivityBatch::new(&activity);
+                    for before in files {
+                        after_id = before.id;
+                        if before.deleted_at.is_some() == deleting {
+                            continue;
+                        }
+                        let action = if deleting {
+                            aster_drive_model::types::AuditAction::FileDelete
+                        } else {
+                            aster_drive_model::types::AuditAction::FileRestore
+                        };
+                        batch.file_lifecycle(&before, action)?;
+                    }
+                    batch.persist(txn).await?;
+                }
+                after_id = 0;
+                loop {
+                    let folders =
+                        folder_tree_operation_repo::staged_folders(txn, task.id, after_id).await?;
+                    if folders.is_empty() {
+                        break;
+                    }
+                    let mut batch =
+                        crate::services::workspace::activity::ActivityBatch::new(&activity);
+                    for before in folders {
+                        after_id = before.id;
+                        if before.deleted_at.is_some() == deleting {
+                            continue;
+                        }
+                        let action = if deleting {
+                            aster_drive_model::types::AuditAction::FolderDelete
+                        } else {
+                            aster_drive_model::types::AuditAction::FolderRestore
+                        };
+                        batch.folder_lifecycle(&before, action)?;
+                    }
+                    batch.persist(txn).await?;
+                }
+                let counts = match payload.operation {
+                    FolderTreeMutationOperation::Delete => {
+                        let counts =
+                            folder_tree_operation_repo::apply_delete(txn, task.id, now).await?;
+                        let mut root_active: folder_entity::ActiveModel = root.clone().into();
+                        root_active.updated_at = Set(now);
+                        root_active.update(txn).await.map_err(AsterError::from)?;
+                        counts
+                    }
+                    FolderTreeMutationOperation::Restore => {
+                        let mut root_active: folder_entity::ActiveModel = root.clone().into();
+                        restored_parent_id = match root.parent_id {
+                            Some(parent_id) => restore_parent_id(
+                                folder_repo::find_by_id(txn, parent_id).await,
+                                scope,
+                            )?,
+                            None => None,
+                        };
+                        if restored_parent_id != root.parent_id {
+                            root_active.parent_id = Set(restored_parent_id);
+                        }
+                        root_active.deleted_at = Set(None);
+                        root_active.updated_at = Set(now);
+                        root_active
+                            .update(txn)
+                            .await
+                            .map_err(|error| folder_repo::map_name_db_err(error, &root.name))?;
+                        // Staged restore changes only trash/update timestamps. It must not overwrite the
+                        // root parent selected above, which may have been detached from an unavailable
+                        // parent.
+                        folder_tree_operation_repo::apply_restore(txn, task.id).await?
+                    }
+                };
+                let (file_count, folder_count) = counts;
+                let progress =
+                    i64::try_from(file_count.saturating_add(folder_count)).unwrap_or(i64::MAX);
+                set_task_step_succeeded(
+                    steps,
+                    TASK_STEP_FOLDER_TREE,
+                    Some("Folder tree mutation finished"),
+                    Some((progress, progress)),
+                )?;
+                let task_result = FolderTreeMutationTaskResult {
+                    file_count,
+                    folder_count,
+                };
+                let encoded = spec::serialize_result::<FolderTreeMutationTask>(&task_result)?;
+                let steps_json = serialize_task_steps(steps)?;
+
+                folder_tree_operation_repo::clear(txn, task.id).await?;
+                let operation_lock = lock_repo::find_by_token_for_update(txn, token)
+                    .await?
+                    .ok_or_else(|| {
+                        AsterError::resource_locked("folder-tree task lock disappeared")
+                    })?;
+                if !operation_lock_matches(&operation_lock, payload.folder_id, &marker)? {
+                    return Err(AsterError::resource_locked(
+                        "folder-tree task lock no longer matches the operation",
+                    ));
+                }
+                let namespace =
+                    lock_namespace_repo::lock_by_id(txn, operation_lock.namespace_id).await?;
+                lock_repo::delete_by_id(txn, operation_lock.id).await?;
+                lock_namespace_repo::increment_generation(txn, namespace).await?;
+
+                let lease = lease_guard.lease();
+                if !background_task_repo::mark_succeeded(
+                    txn,
+                    background_task_repo::TaskSuccessUpdate {
+                        id: lease.task_id,
+                        processing_token: lease.processing_token,
+                        result_json: Some(encoded.as_ref()),
+                        steps_json: Some(steps_json.as_ref()),
+                        current: progress,
+                        total: progress,
+                        status_text: Some("Folder tree mutation finished"),
+                        finished_at: now,
+                        expires_at: super::task_expiration_from(state, now),
+                    },
+                )
+                .await?
+                {
+                    return Err(lease_guard.mark_lost().into());
+                }
+                Ok::<(FolderTreeMutationTaskResult, Option<i64>, Option<i64>), AsterError>((
+                    task_result,
+                    original_parent_id,
+                    restored_parent_id,
+                ))
             }
-        };
-        let (file_count, folder_count) = counts;
-        let progress = i64::try_from(file_count.saturating_add(folder_count)).unwrap_or(i64::MAX);
-        set_task_step_succeeded(
-            steps,
-            TASK_STEP_FOLDER_TREE,
-            Some("Folder tree mutation finished"),
-            Some((progress, progress)),
-        )?;
-        let task_result = FolderTreeMutationTaskResult {
-            file_count,
-            folder_count,
-        };
-        let encoded = spec::serialize_result::<FolderTreeMutationTask>(&task_result)?;
-        let steps_json = serialize_task_steps(steps)?;
-
-        folder_tree_operation_repo::clear(txn, task.id).await?;
-        let operation_lock = lock_repo::find_by_token_for_update(txn, token)
-            .await?
-            .ok_or_else(|| AsterError::resource_locked("folder-tree task lock disappeared"))?;
-        if !operation_lock_matches(&operation_lock, payload.folder_id, &marker)? {
-            return Err(AsterError::resource_locked(
-                "folder-tree task lock no longer matches the operation",
+            .await;
+            let result = result?;
+            let (_, original_parent_id, restored_parent_id) = &result;
+            let affected_parent_ids = match payload.operation {
+                FolderTreeMutationOperation::Delete => vec![*original_parent_id],
+                FolderTreeMutationOperation::Restore => vec![*restored_parent_id],
+            };
+            effects.publish_storage_change(storage_change::StorageChangeEvent::new(
+                match payload.operation {
+                    FolderTreeMutationOperation::Delete => {
+                        storage_change::StorageChangeKind::FolderTrashed
+                    }
+                    FolderTreeMutationOperation::Restore => {
+                        storage_change::StorageChangeKind::FolderRestoredFromTrash
+                    }
+                },
+                scope,
+                vec![],
+                vec![payload.folder_id],
+                affected_parent_ids,
             ));
-        }
-        let namespace = lock_namespace_repo::lock_by_id(txn, operation_lock.namespace_id).await?;
-        lock_repo::delete_by_id(txn, operation_lock.id).await?;
-        lock_namespace_repo::increment_generation(txn, namespace).await?;
-
-        let lease = lease_guard.lease();
-        if !background_task_repo::mark_succeeded(
-            txn,
-            background_task_repo::TaskSuccessUpdate {
-                id: lease.task_id,
-                processing_token: lease.processing_token,
-                result_json: Some(encoded.as_ref()),
-                steps_json: Some(steps_json.as_ref()),
-                current: progress,
-                total: progress,
-                status_text: Some("Folder tree mutation finished"),
-                finished_at: now,
-                expires_at: super::task_expiration_from(state, now),
-            },
-        )
-        .await?
-        {
-            return Err(lease_guard.mark_lost().into());
-        }
-        Ok::<(FolderTreeMutationTaskResult, Option<i64>, Option<i64>), AsterError>((
-            task_result,
-            original_parent_id,
-            restored_parent_id,
-        ))
-    })
+            effects
+                .shared()
+                .invalidate_folder_path_chains(vec![payload.folder_id]);
+            Ok::<_, AsterError>(result)
+        },
+    )
     .await?;
     lease_guard.record_renewed();
-    let (_task_result, original_parent_id, restored_parent_id) = result;
-    let affected_parent_ids = match payload.operation {
-        FolderTreeMutationOperation::Delete => vec![original_parent_id],
-        FolderTreeMutationOperation::Restore => vec![restored_parent_id],
-    };
-    storage_change::publish(
-        state,
-        storage_change::StorageChangeEvent::new(
-            match payload.operation {
-                FolderTreeMutationOperation::Delete => {
-                    storage_change::StorageChangeKind::FolderTrashed
-                }
-                FolderTreeMutationOperation::Restore => {
-                    storage_change::StorageChangeKind::FolderRestoredFromTrash
-                }
-            },
-            scope,
-            vec![],
-            vec![payload.folder_id],
-            affected_parent_ids,
-        ),
-    );
-    folder::invalidate_folder_path_chains(state, &[payload.folder_id]).await;
     Ok(())
 }
 

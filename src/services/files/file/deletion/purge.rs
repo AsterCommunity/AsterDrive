@@ -1,24 +1,19 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use aster_forge_db::transaction;
-use futures::{StreamExt, stream};
 
 use crate::db::repository::{file_repo, revision_repo, share_repo};
 use crate::errors::{AsterError, Result};
 use crate::runtime::PrimaryAppState;
 use crate::services::{
+    commit_effects::StorageCommitEffects,
     events::storage_change,
-    share,
     workspace::storage::{self, WorkspaceResourceScope, WorkspaceStorageScope},
 };
 use aster_drive_model::entities::file;
 use aster_forge_utils::numbers::{i64_to_i32, usize_to_u32};
 
 use crate::services::files::trash::coordination::PurgeGuard;
-
-use super::blob_cleanup::ensure_blob_cleanup_if_unreferenced;
-
-const BLOB_CLEANUP_CONCURRENCY: usize = 8;
 
 #[derive(Debug, Default)]
 pub(crate) struct BatchPurgeSummary {
@@ -84,21 +79,22 @@ pub(crate) async fn batch_purge_in_resource_scope_silent(
     batch_purge_in_resource_scope_internal(state, scope, files, false, guard).await
 }
 
-#[derive(Debug, Default)]
-pub(crate) struct PurgedFiles {
-    pub summary: BatchPurgeSummary,
-    blob_ids: Vec<i64>,
-    deleted_shares: u64,
-}
-
 /// Caller owns the workspace lock and admission/fence for this transaction.
-pub(crate) async fn purge_files_on<C: sea_orm::ConnectionTrait>(
+///
+/// Records the share cache invalidation and the release of every blob whose
+/// reference count this purge decremented in `effects`; the blobs are cleaned
+/// only after the caller's transaction commits.
+pub(crate) async fn purge_files_on<C>(
     txn: &C,
+    effects: &mut StorageCommitEffects,
     scope: WorkspaceResourceScope,
     files: Vec<file::Model>,
-) -> Result<PurgedFiles> {
+) -> Result<BatchPurgeSummary>
+where
+    C: sea_orm::ConnectionTrait,
+{
     if files.is_empty() {
-        return Ok(PurgedFiles::default());
+        return Ok(BatchPurgeSummary::default());
     }
     for file in &files {
         storage::ensure_file_resource_scope(file, scope)?;
@@ -163,42 +159,23 @@ pub(crate) async fn purge_files_on<C: sea_orm::ConnectionTrait>(
             ));
         }
     }
-    file_repo::decrement_blob_ref_counts_by(txn, &ref_count_decrements).await?;
+    super::blob_cleanup::report_claimed_blob_decrements(
+        &file_repo::decrement_blob_ref_counts_by(txn, &ref_count_decrements).await?,
+        "file purge",
+    );
 
     storage::update_storage_used_for_resource_scope(txn, scope, -total_freed_bytes).await?;
 
-    Ok(PurgedFiles {
-        summary: BatchPurgeSummary {
-            purged: count,
-            file_ids,
-            freed_bytes: total_freed_bytes,
-        },
-        blob_ids,
-        deleted_shares,
-    })
-}
-
-/// Cache invalidation and physical cleanup run only after the owning transaction commits.
-pub(crate) async fn finish_purged_files(
-    state: &PrimaryAppState,
-    scope: WorkspaceResourceScope,
-    purged: PurgedFiles,
-) -> BatchPurgeSummary {
-    if purged.deleted_shares > 0 {
-        share::invalidate_active_share_target_cache_for_resource_scope(state, scope).await;
-        share::invalidate_all_share_token_record_cache(state).await;
+    if deleted_shares > 0 {
+        effects.shared().invalidate_share_targets(scope);
+        effects.shared().invalidate_all_share_tokens();
     }
-    stream::iter(purged.blob_ids)
-        .for_each_concurrent(BLOB_CLEANUP_CONCURRENCY, |blob_id| async move {
-            if !ensure_blob_cleanup_if_unreferenced(state, blob_id).await {
-                tracing::warn!(
-                    blob_id,
-                    "batch purge left blob row for retry because object cleanup was incomplete"
-                );
-            }
-        })
-        .await;
-    purged.summary
+    effects.cleanup_blobs_after_commit(blob_ids);
+    Ok(BatchPurgeSummary {
+        purged: count,
+        file_ids,
+        freed_bytes: total_freed_bytes,
+    })
 }
 
 async fn batch_purge_in_resource_scope_internal(
@@ -212,24 +189,28 @@ async fn batch_purge_in_resource_scope_internal(
         return Ok(BatchPurgeSummary::default());
     }
     let parent_ids: Vec<Option<i64>> = files.iter().map(|file| file.folder_id).collect();
-    let txn = transaction::begin(state.writer_db()).await?;
-    guard.enforce_on(&txn, scope).await?;
-    let purged = purge_files_on(&txn, scope, files).await?;
-    transaction::commit(txn).await?;
-    if emit_storage_event && purged.summary.purged > 0 {
-        storage_change::publish(
-            state,
-            storage_change::StorageChangeEvent::new_for_resource_scope(
-                storage_change::StorageChangeKind::FilePurged,
-                scope,
-                purged.summary.file_ids.clone(),
-                vec![],
-                parent_ids,
-            )
-            .with_storage_delta(-purged.summary.freed_bytes),
-        );
-    }
-    Ok(finish_purged_files(state, scope, purged).await)
+    transaction::with_effects(
+        state.writer_db(),
+        StorageCommitEffects::new(state),
+        async |txn, effects| {
+            guard.enforce_on(txn, scope).await?;
+            let summary = purge_files_on(txn, effects, scope, files).await?;
+            if emit_storage_event && summary.purged > 0 {
+                effects.publish_storage_change(
+                    storage_change::StorageChangeEvent::new_for_resource_scope(
+                        storage_change::StorageChangeKind::FilePurged,
+                        scope,
+                        summary.file_ids.clone(),
+                        vec![],
+                        parent_ids,
+                    )
+                    .with_storage_delta(-summary.freed_bytes),
+                );
+            }
+            Ok::<_, AsterError>(summary)
+        },
+    )
+    .await
 }
 
 /// Permanently purges files from the given user's personal workspace.

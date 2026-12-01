@@ -5,7 +5,7 @@
 //! 的状态与范围，不复用内部登录态。
 
 mod access;
-mod cache;
+pub(crate) mod cache;
 mod content;
 mod management;
 mod models;

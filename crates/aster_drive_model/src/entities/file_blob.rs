@@ -35,6 +35,12 @@ pub struct Model {
     pub ref_count: i32,
     /// First time this blob entered its current unreferenced interval; retained across cleanup retries.
     pub cleanup_pending_since: Option<DateTimeUtc>,
+    /// `Some(true)` while this generation owns its `(hash, policy_id, backing)`
+    /// deduplication key and may be adopted; `None` once cleanup claimed it.
+    /// The unique index includes this column and NULLs are distinct, so claimed
+    /// generations retire from the key and a new upload can publish the same
+    /// content while their cleanup is still running.
+    pub adoptable: Option<bool>,
     /// UTC instant the blob row was created.
     pub created_at: DateTimeUtc,
     /// UTC instant of the latest row update.

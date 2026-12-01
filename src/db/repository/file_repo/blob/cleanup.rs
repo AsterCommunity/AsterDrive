@@ -44,8 +44,10 @@ pub async fn delete_blob<C: ConnectionTrait>(db: &C, id: i64) -> Result<()> {
 /// Claims the physical deletion of a zero-reference blob in a single conditional
 /// UPDATE. The row wins the claim only if its `ref_count` is still exactly 0, guarding
 /// against a concurrent upload adopting it. On success the ref count moves to
-/// [`BLOB_CLEANUP_CLAIMED_REF_COUNT`] and `cleanup_pending_since` is stamped with the
-/// current time when still unset. Returns true when this call performed the claim.
+/// [`BLOB_CLEANUP_CLAIMED_REF_COUNT`], `adoptable` becomes NULL so the generation
+/// leaves the `(hash, policy_id, backing)` deduplication key, and
+/// `cleanup_pending_since` is stamped with the current time when still unset.
+/// Returns true when this call performed the claim.
 pub async fn claim_blob_cleanup<C: ConnectionTrait>(db: &C, id: i64) -> Result<bool> {
     let result = FileBlob::update_many()
         .col_expr(
@@ -56,6 +58,10 @@ pub async fn claim_blob_cleanup<C: ConnectionTrait>(db: &C, id: i64) -> Result<b
         .col_expr(
             file_blob::Column::RefCount,
             sea_orm::sea_query::Expr::value(BLOB_CLEANUP_CLAIMED_REF_COUNT),
+        )
+        .col_expr(
+            file_blob::Column::Adoptable,
+            sea_orm::sea_query::Expr::value(Option::<bool>::None),
         )
         .col_expr(
             file_blob::Column::UpdatedAt,

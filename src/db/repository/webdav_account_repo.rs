@@ -63,8 +63,8 @@ pub async fn find_by_user(
 
 /// Enumerates every WebDAV account owned by the user, including team-linked
 /// accounts. Unlike `find_by_user`, this intentionally does not filter `team_id`.
-pub async fn find_all_by_user(
-    db: &DatabaseConnection,
+pub async fn find_all_by_user<C: ConnectionTrait>(
+    db: &C,
     user_id: i64,
 ) -> Result<Vec<webdav_account::Model>> {
     WebdavAccount::find()
@@ -76,8 +76,8 @@ pub async fn find_all_by_user(
 }
 
 /// Lists all accounts linked to a team, ordered by id.
-pub async fn find_by_team(
-    db: &DatabaseConnection,
+pub async fn find_by_team<C: ConnectionTrait>(
+    db: &C,
     team_id: i64,
 ) -> Result<Vec<webdav_account::Model>> {
     WebdavAccount::find()

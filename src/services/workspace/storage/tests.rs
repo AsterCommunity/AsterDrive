@@ -887,7 +887,7 @@ impl LocalPathStorageDriver for CancelAfterLocalPathDriver {
     }
 }
 
-pub(super) struct StorageTestState {
+pub(crate) struct StorageTestState {
     // Field order drops runtime/database handles before directory cleanup.
     app_state: PrimaryAppState,
     _temp_dir_guard: aster_forge_utils::raii::TempDirGuard,
@@ -901,7 +901,7 @@ impl std::ops::Deref for StorageTestState {
     }
 }
 
-pub(super) async fn build_test_state() -> (
+pub(crate) async fn build_test_state() -> (
     StorageTestState,
     PathBuf,
     storage_policy::Model,

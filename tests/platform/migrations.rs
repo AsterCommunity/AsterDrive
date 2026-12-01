@@ -45,6 +45,9 @@ const VIRTUAL_EMPTY_FILE_BLOBS_MIGRATION: &str = "m20260815_000001_virtual_empty
 const STORAGE_PLACEMENT_PROFILES_MIGRATION: &str = "m20260825_000001_storage_placement_profiles";
 const EXTERNAL_AUTH_CALLBACK_MODE_MIGRATION: &str = "m20260913_000001_external_auth_callback_mode";
 const FOLDER_ICONS_MIGRATION: &str = "m20260917_000001_folder_icons";
+const RETIRE_CLAIMED_BLOBS_MIGRATION: &str = "m20261130_000002_retire_claimed_blobs_from_dedup_key";
+const RETIRE_CLAIMED_BLOBS_OLD_INDEX: &str = "idx_file_blobs_hash_policy_backing";
+const RETIRE_CLAIMED_BLOBS_NEW_INDEX: &str = "idx_file_blobs_hash_policy_backing_adoptable";
 
 async fn assert_folder_icon_upgrade_on_backend(db: &DatabaseConnection) {
     CurrentMigrator::up(db, Some(steps_before_migration(FOLDER_ICONS_MIGRATION)))
@@ -3827,4 +3830,163 @@ async fn expired_storage_compat_foreign_key_violation_keeps_original_schema_and_
             .unwrap();
         assert_eq!(row.try_get_by_index::<i64>(0).unwrap(), 999999);
     }
+}
+
+/// #787: claimed generations retire from the `(hash, policy_id, backing)`
+/// deduplication key. Existing claimed rows become `adoptable = NULL`, live
+/// rows `TRUE`; afterwards a live generation may coexist with any number of
+/// claimed ones, but two live generations still conflict. Rollback refuses
+/// while a key holds more than one row.
+async fn assert_retire_claimed_blobs_upgrade_on_backend(db: &DatabaseConnection) {
+    CurrentMigrator::up(
+        db,
+        Some(steps_before_migration(RETIRE_CLAIMED_BLOBS_MIGRATION)),
+    )
+    .await
+    .expect("schema before the dedup key migration should apply");
+    let backend = db.get_database_backend();
+    db.execute_unprepared(
+        "INSERT INTO storage_policies (\
+            name, connector_id, storage_config, max_file_size, allowed_types, \
+            is_default, chunk_size, created_at, updated_at\
+         ) VALUES ('retire-claimed-blobs-policy', 'asterdrive.storage.local', '{}', 0, '[]', \
+                   FALSE, 0, '2026-11-30 00:00:00', '2026-11-30 00:00:00')",
+    )
+    .await
+    .expect("storage policy fixture should insert");
+    let policy_id: i64 = db
+        .query_one_raw(Statement::from_string(
+            backend,
+            "SELECT id FROM storage_policies WHERE name = 'retire-claimed-blobs-policy'",
+        ))
+        .await
+        .unwrap()
+        .expect("policy should exist")
+        .try_get_by_index(0)
+        .unwrap();
+    let insert = |id: i64, hash: &str, ref_count: i32| {
+        format!(
+            "INSERT INTO file_blobs \
+             (id, hash, size, policy_id, storage_path, backing, ref_count, created_at, updated_at) \
+             VALUES ({id}, '{hash}', 1, {policy_id}, 'objects/{id}', 'stored', {ref_count}, \
+                     '2026-11-30 00:00:00', '2026-11-30 00:00:00')"
+        )
+    };
+    for statement in [
+        insert(81130, "live-hash", 1),
+        insert(81131, "claimed-hash", -1),
+    ] {
+        db.execute_unprepared(&statement)
+            .await
+            .expect("pre-migration blob should insert");
+    }
+
+    CurrentMigrator::up(db, Some(1))
+        .await
+        .expect("dedup key migration should apply");
+    let adoptable = |id: i64| async move {
+        db.query_one_raw(Statement::from_string(
+            backend,
+            format!("SELECT adoptable FROM file_blobs WHERE id = {id}"),
+        ))
+        .await
+        .unwrap()
+        .expect("blob should remain")
+        .try_get_by_index::<Option<bool>>(0)
+        .unwrap()
+    };
+    assert_eq!(adoptable(81130).await, Some(true));
+    assert_eq!(adoptable(81131).await, None);
+
+    // A new live generation next to the claimed one is accepted ...
+    db.execute_unprepared(&insert(81132, "claimed-hash", 1))
+        .await
+        .expect("a live generation must coexist with a claimed one");
+    // ... but a second live generation of a key still conflicts.
+    assert!(
+        db.execute_unprepared(&insert(81133, "live-hash", 1))
+            .await
+            .is_err()
+    );
+
+    assert!(
+        CurrentMigrator::down(db, Some(1)).await.is_err(),
+        "rollback must refuse while a key holds a claimed and a live row"
+    );
+    db.execute_unprepared("DELETE FROM file_blobs WHERE id = 81131")
+        .await
+        .unwrap();
+    CurrentMigrator::down(db, Some(1))
+        .await
+        .expect("dedup key migration should roll back");
+    let manager = aster_drive_migration::SchemaManager::new(db);
+    assert!(!manager.has_column("file_blobs", "adoptable").await.unwrap());
+
+    // MySQL commits each DDL statement, so a failed upgrade can leave the
+    // column without the index swap. Rerunning `up` must resume from there.
+    db.execute_unprepared("ALTER TABLE file_blobs ADD COLUMN adoptable BOOLEAN NULL DEFAULT TRUE")
+        .await
+        .expect("partial upgrade fixture should add the column");
+    CurrentMigrator::up(db, Some(1))
+        .await
+        .expect("dedup key migration should resume a partial upgrade");
+    assert!(
+        manager
+            .has_index("file_blobs", RETIRE_CLAIMED_BLOBS_NEW_INDEX)
+            .await
+            .unwrap()
+    );
+    assert!(
+        !manager
+            .has_index("file_blobs", RETIRE_CLAIMED_BLOBS_OLD_INDEX)
+            .await
+            .unwrap()
+    );
+
+    // Likewise a failed rollback can leave the new index already dropped.
+    manager
+        .drop_index(
+            aster_drive_migration::Index::drop()
+                .name(RETIRE_CLAIMED_BLOBS_NEW_INDEX)
+                .table(aster_drive_migration::Alias::new("file_blobs"))
+                .to_owned(),
+        )
+        .await
+        .expect("partial rollback fixture should drop the new index");
+    CurrentMigrator::down(db, Some(1))
+        .await
+        .expect("dedup key migration should resume a partial rollback");
+    assert!(!manager.has_column("file_blobs", "adoptable").await.unwrap());
+    assert!(
+        manager
+            .has_index("file_blobs", RETIRE_CLAIMED_BLOBS_OLD_INDEX)
+            .await
+            .unwrap()
+    );
+
+    CurrentMigrator::up(db, Some(1))
+        .await
+        .expect("dedup key migration should reapply");
+}
+
+#[tokio::test]
+async fn retire_claimed_blobs_upgrade_round_trips_sqlite() {
+    let db = Database::connect("sqlite::memory:").await.unwrap();
+    assert_retire_claimed_blobs_upgrade_on_backend(&db).await;
+}
+
+#[tokio::test]
+async fn retire_claimed_blobs_upgrade_round_trips_postgres() {
+    let db = Database::connect(common::postgres_empty_test_database_url().await)
+        .await
+        .unwrap();
+    assert_retire_claimed_blobs_upgrade_on_backend(&db).await;
+}
+
+#[tokio::test]
+async fn retire_claimed_blobs_upgrade_round_trips_mysql() {
+    let db = Database::connect(common::mysql_empty_test_database_url().await)
+        .await
+        .unwrap();
+    assert_retire_claimed_blobs_upgrade_on_backend(&db).await;
 }

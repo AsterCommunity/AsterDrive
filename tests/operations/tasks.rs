@@ -6273,3 +6273,159 @@ async fn test_cancel_partial_extract_retains_files_quota_and_resumes_the_same_pu
         4
     );
 }
+/// #787 gap 4: a blob whose reference reconcile fails with a database error is
+/// counted in `failed_blobs`; the maintenance pass continues with the next one.
+#[actix_web::test]
+async fn test_blob_maintenance_reconcile_continues_past_a_failing_blob() {
+    let state = common::setup().await;
+    let app = create_test_app!(state.clone());
+    let (token, _) = register_and_login!(app);
+    let policy = policy_repo::find_default(state.writer_db())
+        .await
+        .unwrap()
+        .expect("default policy");
+    let now = Utc::now();
+    let mut blob_ids = Vec::new();
+    for hash in ["failing-reconcile-hash", "healthy-reconcile-hash"] {
+        let blob = file_blob::ActiveModel {
+            hash: Set(hash.to_string()),
+            size: Set(1),
+            policy_id: Set(policy.id),
+            storage_path: Set(Some(format!("admin-maintenance/{hash}.bin"))),
+            thumbnail_path: Set(None),
+            thumbnail_processor: Set(None),
+            thumbnail_version: Set(None),
+            ref_count: Set(4),
+            created_at: Set(now),
+            updated_at: Set(now),
+            ..Default::default()
+        }
+        .insert(state.writer_db())
+        .await
+        .expect("drifted blob should insert");
+        blob_ids.push(blob.id);
+    }
+    common::install_failing_trigger(
+        state.writer_db(),
+        "reject_blob_maintenance_update",
+        "UPDATE",
+        "file_blobs",
+        &format!("OLD.id = {}", blob_ids[0]),
+    )
+    .await;
+
+    let req = test::TestRequest::post()
+        .uri("/api/v1/admin/file-blobs/maintenance")
+        .insert_header(("Cookie", common::access_cookie_header(&token)))
+        .insert_header(common::csrf_header_for(&token))
+        .set_json(serde_json::json!({
+            "action": "ref_count_reconcile",
+            "blob_ids": blob_ids,
+        }))
+        .to_request();
+    let resp = test::call_service(&app, req).await;
+    assert_eq!(resp.status(), 200);
+    let task_id = test::read_body_json::<Value, _>(resp).await["data"]["id"]
+        .as_i64()
+        .unwrap();
+
+    let stats = common::drain_task_to_terminal(&state, task_id).await;
+    assert_eq!(stats.succeeded, 1, "{stats:?}");
+    let task = background_task_repo::find_by_id(state.writer_db(), task_id)
+        .await
+        .expect("task should load");
+    let result: Value = serde_json::from_str(task.result_json.unwrap().as_ref())
+        .expect("blob maintenance result should parse");
+    assert_eq!(result["failed_blobs"], 1);
+    assert_eq!(result["ref_counts_fixed"], 1);
+    assert_eq!(
+        file_repo::find_blob_by_id(state.writer_db(), blob_ids[1])
+            .await
+            .unwrap()
+            .ref_count,
+        0
+    );
+}
+
+/// #795 review: an orphan whose object deletion fails is counted in
+/// `failed_blobs` (not `skipped_blobs`), and its row and claim stay for retry.
+#[cfg(unix)]
+#[actix_web::test]
+async fn test_blob_maintenance_orphan_cleanup_counts_storage_delete_failure() {
+    use std::os::unix::fs::PermissionsExt;
+
+    let state = common::setup().await;
+    let app = create_test_app!(state.clone());
+    let (token, _) = register_and_login!(app);
+    let policy = policy_repo::find_default(state.writer_db())
+        .await
+        .unwrap()
+        .expect("default policy");
+    let driver = state
+        .driver_registry
+        .get_driver(&policy)
+        .expect("driver should resolve");
+    let orphan_path = "admin-maintenance-readonly/orphan.txt";
+    driver
+        .put(orphan_path, b"orphan content")
+        .await
+        .expect("orphan object should be stored");
+    let now = Utc::now();
+    let orphan_blob = file_blob::ActiveModel {
+        hash: Set("orphan-delete-fails-hash".to_string()),
+        size: Set(14),
+        policy_id: Set(policy.id),
+        storage_path: Set(Some(orphan_path.to_string())),
+        thumbnail_path: Set(None),
+        thumbnail_processor: Set(None),
+        thumbnail_version: Set(None),
+        ref_count: Set(0),
+        created_at: Set(now),
+        updated_at: Set(now),
+        ..Default::default()
+    }
+    .insert(state.writer_db())
+    .await
+    .expect("orphan blob should insert");
+    let object_dir = Path::new(&common::local_policy_base_path(&policy))
+        .join(orphan_path)
+        .parent()
+        .unwrap()
+        .to_path_buf();
+    let writable = std::fs::metadata(&object_dir).unwrap().permissions();
+    std::fs::set_permissions(&object_dir, std::fs::Permissions::from_mode(0o555)).unwrap();
+
+    let req = test::TestRequest::post()
+        .uri("/api/v1/admin/file-blobs/maintenance")
+        .insert_header(("Cookie", common::access_cookie_header(&token)))
+        .insert_header(common::csrf_header_for(&token))
+        .set_json(serde_json::json!({
+            "action": "orphan_cleanup",
+            "blob_ids": [orphan_blob.id]
+        }))
+        .to_request();
+    let resp = test::call_service(&app, req).await;
+    assert_eq!(resp.status(), 200);
+    let task_id = test::read_body_json::<Value, _>(resp).await["data"]["id"]
+        .as_i64()
+        .unwrap();
+    common::drain_task_to_terminal(&state, task_id).await;
+    std::fs::set_permissions(&object_dir, writable).unwrap();
+
+    let task = background_task_repo::find_by_id(state.writer_db(), task_id)
+        .await
+        .expect("task should load");
+    let result: Value = serde_json::from_str(task.result_json.unwrap().as_ref())
+        .expect("blob maintenance result should parse");
+    assert_eq!(result["failed_blobs"], 1, "{result}");
+    assert_eq!(result["skipped_blobs"], 0, "{result}");
+    assert_eq!(result["orphan_blobs_deleted"], 0, "{result}");
+    assert_eq!(
+        file_repo::find_blob_by_id(state.writer_db(), orphan_blob.id)
+            .await
+            .expect("the blob row stays for a retry")
+            .ref_count,
+        file_repo::BLOB_CLEANUP_CLAIMED_REF_COUNT
+    );
+    assert!(driver.exists(orphan_path).await.unwrap());
+}

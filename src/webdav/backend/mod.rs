@@ -19,6 +19,7 @@ use tokio::io::{AsyncRead, AsyncReadExt};
 use crate::db::repository::{file_repo, folder_repo, property_repo, team_repo, user_repo};
 use crate::runtime::{PrimaryAppState, SharedRuntimeState};
 use crate::services::{
+    commit_effects::StorageCommitEffects,
     events::storage_change,
     files::{file as file_ops, folder},
     ops::audit::{self, AuditContext},
@@ -102,6 +103,27 @@ pub(crate) enum AsterDavMutationError {
     Conflict,
     PreconditionFailed,
     Backend,
+}
+
+impl std::fmt::Display for AsterDavMutationError {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Self::FileSystem(error) => write!(formatter, "webdav filesystem error: {error:?}"),
+            Self::Locked(path) => write!(formatter, "webdav resource locked: {path:?}"),
+            Self::Conflict => formatter.write_str("webdav mutation conflict"),
+            Self::PreconditionFailed => formatter.write_str("webdav precondition failed"),
+            Self::Backend => formatter.write_str("webdav backend error"),
+        }
+    }
+}
+
+/// A failed transaction boundary (begin, commit) surfaces as a backend error,
+/// like any other storage failure of a WebDAV mutation.
+impl From<aster_forge_db::DbError> for AsterDavMutationError {
+    fn from(error: aster_forge_db::DbError) -> Self {
+        tracing::warn!(%error, "webdav mutation transaction boundary failed");
+        Self::Backend
+    }
 }
 
 enum DeletedResource {
@@ -1779,31 +1801,30 @@ async fn delete_existing_destination_for_overwrite(
         } else {
             None
         };
-        let txn = aster_forge_db::transaction::begin(state.writer_db())
-            .await
-            .map_err(|error| to_fs_error(error.into()))?;
-        file_ops::delete_in_scope_on(
-            &txn,
-            scope,
-            existing.id,
-            &crate::services::files::lock::SubmittedLockCredentials::none(),
-            crate::services::workspace::activity::ActivitySource::Webdav,
+        aster_forge_db::transaction::with_effects(
+            state.writer_db(),
+            StorageCommitEffects::new(state),
+            async |txn, effects| {
+                file_ops::delete_in_scope_on(
+                    txn,
+                    scope,
+                    existing.id,
+                    &crate::services::files::lock::SubmittedLockCredentials::none(),
+                    crate::services::workspace::activity::ActivitySource::Webdav,
+                )
+                .await?;
+                effects.publish_storage_change(storage_change::StorageChangeEvent::new(
+                    storage_change::StorageChangeKind::FileTrashed,
+                    scope,
+                    vec![existing.id],
+                    vec![],
+                    vec![existing.folder_id],
+                ));
+                Ok::<_, crate::errors::AsterError>(())
+            },
         )
         .await
         .map_err(to_fs_error)?;
-        aster_forge_db::transaction::commit(txn)
-            .await
-            .map_err(|error| to_fs_error(error.into()))?;
-        storage_change::publish(
-            state,
-            storage_change::StorageChangeEvent::new(
-                storage_change::StorageChangeKind::FileTrashed,
-                scope,
-                vec![existing.id],
-                vec![],
-                vec![existing.folder_id],
-            ),
-        );
         audit::log_with_details(
             state,
             audit_ctx,

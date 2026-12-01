@@ -929,20 +929,23 @@ async fn test_admin_file_blob_health_states_and_reference_boundaries() {
     );
     assert_blob_ref_health(&mismatch_detail["data"], 7, 1, 0, "ref_count_mismatch");
 
-    let cleanup_claimed_blob = file_blob::ActiveModel {
-        hash: Set("cleanup-claimed-hash".to_string()),
-        size: Set(55),
-        policy_id: Set(default_policy.id),
-        storage_path: Set(Some("admin/cleanup-claimed.bin".to_string())),
-        thumbnail_path: Set(None),
-        thumbnail_processor: Set(None),
-        thumbnail_version: Set(None),
-        ref_count: Set(-1),
-        created_at: Set(now),
-        updated_at: Set(now),
-        ..Default::default()
-    }
-    .insert(state.writer_db())
+    // The production insert retires a claimed row from the dedup key.
+    let cleanup_claimed_blob = aster_drive::db::repository::file_repo::create_blob(
+        state.writer_db(),
+        file_blob::ActiveModel {
+            hash: Set("cleanup-claimed-hash".to_string()),
+            size: Set(55),
+            policy_id: Set(default_policy.id),
+            storage_path: Set(Some("admin/cleanup-claimed.bin".to_string())),
+            thumbnail_path: Set(None),
+            thumbnail_processor: Set(None),
+            thumbnail_version: Set(None),
+            ref_count: Set(-1),
+            created_at: Set(now),
+            updated_at: Set(now),
+            ..Default::default()
+        },
+    )
     .await
     .expect("cleanup-claimed blob should insert");
     let cleanup_detail: Value = admin_get_json!(

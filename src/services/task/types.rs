@@ -854,6 +854,10 @@ pub struct BlobMaintenanceTaskResult {
     /// Number of blob rows excluded from this pass, such as rows that changed
     /// owner mid-scan.
     pub skipped_blobs: i64,
+    /// Number of blob rows whose recount, repair or cleanup failed with an
+    /// error; the pass continues and a later run retries them.
+    #[serde(default)]
+    pub failed_blobs: i64,
 }
 
 #[derive(Debug, Clone, Deserialize)]
