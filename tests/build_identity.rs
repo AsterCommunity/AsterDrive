@@ -153,6 +153,43 @@ impl Fixture {
         }
     }
 
+    /// Whether this host can create the directory symlink the build script watches a missing
+    /// dist through. Without it (Windows without the symlink privilege) the script falls back to
+    /// watching the missing path, which reruns every build.
+    fn directory_links_supported(&self) -> bool {
+        let target = self.0.path().join("link-probe-target");
+        let link = self.0.path().join("link-probe");
+        #[cfg(unix)]
+        let created = std::os::unix::fs::symlink(&target, &link);
+        #[cfg(windows)]
+        let created = std::os::windows::fs::symlink_dir(&target, &link);
+        #[cfg(not(any(unix, windows)))]
+        let created: std::io::Result<()> = Err(std::io::ErrorKind::Unsupported.into());
+        let supported = created.is_ok();
+        if supported {
+            std::fs::remove_file(&link)
+                .or_else(|_| std::fs::remove_dir(&link))
+                .unwrap();
+        }
+        supported
+    }
+
+    /// An unchanged build while the dist is missing: fresh where the link exists, otherwise a
+    /// rerun that still selects the fallback.
+    fn assert_unchanged_missing_build(&self, previous: &Build, links: bool) {
+        Self::tick();
+        let build = self.build();
+        if links {
+            assert_eq!(
+                &build, previous,
+                "an unchanged missing dist must stay fresh"
+            );
+        } else {
+            assert_eq!(build.frontend, "fallback");
+            assert_ne!(build.script_invoked, previous.script_invoked);
+        }
+    }
+
     /// Lets the next filesystem change land after the last build script invocation even on
     /// filesystems with coarse timestamps.
     fn tick() {
@@ -185,6 +222,7 @@ fn assert_success(output: &Output) {
 #[test]
 fn cargo_detects_frontend_dist_transitions_and_keeps_unchanged_builds_fresh() {
     let f = Fixture::new();
+    let links = f.directory_links_supported();
     let real = f.build();
     assert_eq!(real.frontend, "real");
     Fixture::tick();
@@ -197,12 +235,7 @@ fn cargo_detects_frontend_dist_transitions_and_keeps_unchanged_builds_fresh() {
     assert_ne!(fallback.script_invoked, real.script_invoked);
     // The missing dist must not leave a permanently stale input behind (#780).
     for _ in 0..2 {
-        Fixture::tick();
-        assert_eq!(
-            f.build(),
-            fallback,
-            "an unchanged missing dist must stay fresh"
-        );
+        f.assert_unchanged_missing_build(&fallback, links);
     }
     // Neither the target directory nor frontend dependencies are build inputs.
     std::fs::create_dir_all(f.0.path().join("frontend-panel/node_modules/pkg")).unwrap();
@@ -212,8 +245,7 @@ fn cargo_detects_frontend_dist_transitions_and_keeps_unchanged_builds_fresh() {
     )
     .unwrap();
     std::fs::write(f.0.path().join("target/scratch"), "artifact").unwrap();
-    Fixture::tick();
-    assert_eq!(f.build(), fallback);
+    f.assert_unchanged_missing_build(&fallback, links);
 
     // Missing -> real is still detected without watching the missing path.
     f.write_real_frontend("rebuilt frontend");
@@ -233,8 +265,7 @@ fn cargo_detects_frontend_dist_transitions_and_keeps_unchanged_builds_fresh() {
     Fixture::tick();
     let fallback_again = f.build();
     assert_eq!(fallback_again.frontend, "fallback");
-    Fixture::tick();
-    assert_eq!(f.build(), fallback_again);
+    f.assert_unchanged_missing_build(&fallback_again, links);
 }
 
 #[test]
