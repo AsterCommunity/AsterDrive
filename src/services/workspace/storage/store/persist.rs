@@ -689,8 +689,9 @@ mod tests {
         let claimed = file_repo::find_blob_by_id(state.writer_db(), old.id)
             .await
             .unwrap();
-        assert!(
+        assert_eq!(
             crate::services::files::file::cleanup_unreferenced_blob(&*state, &claimed).await,
+            crate::services::files::file::deletion::blob_cleanup::BlobCleanupOutcome::Cleaned,
             "the claimed generation's cleanup completes"
         );
         assert!(

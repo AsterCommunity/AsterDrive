@@ -964,14 +964,36 @@ async fn test_purge_keeps_blob_row_when_storage_delete_fails_then_maintenance_re
             .unwrap()
     );
 
+    let age_claim = |blob: aster_drive_model::entities::file_blob::Model| {
+        let mut retry: aster_drive_model::entities::file_blob::ActiveModel = blob.into();
+        retry.updated_at = Set(Utc::now() - Duration::minutes(11));
+        retry
+    };
+    age_claim(blob_after_purge)
+        .update(state.writer_db())
+        .await
+        .unwrap();
+
+    // While the object still cannot be deleted, the sweep reports the blob as
+    // failed rather than silently skipping it (#795 review).
+    let stats = maintenance::reconcile_blob_state(&state).await.unwrap();
+    assert_eq!(stats.orphan_blobs_deleted, 0);
+    assert_eq!(stats.failed_blobs, 1);
+
     drop(_guard);
-    let mut retry: aster_drive_model::entities::file_blob::ActiveModel = blob_after_purge.into();
-    retry.updated_at = Set(Utc::now() - Duration::minutes(11));
-    retry.update(state.writer_db()).await.unwrap();
+    age_claim(
+        file_repo::find_blob_by_id(state.writer_db(), blob.id)
+            .await
+            .unwrap(),
+    )
+    .update(state.writer_db())
+    .await
+    .unwrap();
 
     let stats = maintenance::reconcile_blob_state(&state).await.unwrap();
 
     assert_eq!(stats.orphan_blobs_deleted, 1);
+    assert_eq!(stats.failed_blobs, 0);
     assert!(
         file_repo::find_blob_by_id(state.writer_db(), blob.id)
             .await

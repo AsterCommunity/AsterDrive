@@ -7,6 +7,7 @@ use chrono::Utc;
 use crate::db::repository::{file_create_idempotency_repo, file_repo, upload_session_repo};
 use crate::errors::Result;
 use crate::runtime::{PrimaryAppState, SharedRuntimeState};
+use crate::services::files::file::deletion::blob_cleanup::BlobCleanupOutcome;
 use aster_drive_model::entities::upload_session;
 
 const COMPLETED_SESSION_BATCH_SIZE: u64 = 1_000;
@@ -32,8 +33,8 @@ pub struct BlobMaintenanceStats {
     pub ref_count_fixed: u64,
     /// Blobs with zero references whose stored object was deleted.
     pub orphan_blobs_deleted: u64,
-    /// Blobs whose recount, repair or cleanup claim failed; they are retried on
-    /// the next run and do not stop the sweep.
+    /// Blobs whose recount, repair, cleanup claim or object deletion failed;
+    /// they are retried on the next run and do not stop the sweep.
     pub failed_blobs: u64,
 }
 
@@ -180,9 +181,10 @@ pub async fn reconcile_blob_state(state: &PrimaryAppState) -> Result<BlobMainten
 
         for blob in blobs {
             if blob.ref_count == file_repo::BLOB_CLEANUP_CLAIMED_REF_COUNT {
-                if crate::services::files::file::cleanup_unreferenced_blob(state, &blob).await {
-                    stats.orphan_blobs_deleted += 1;
-                }
+                tally_blob_cleanup(
+                    &mut stats,
+                    crate::services::files::file::cleanup_unreferenced_blob(state, &blob).await,
+                );
                 continue;
             }
             let actual_refs = actual_ref_counts.get(&blob.id).copied().unwrap_or(0);
@@ -212,16 +214,28 @@ pub async fn reconcile_blob_state(state: &PrimaryAppState) -> Result<BlobMainten
             if reconciled.ref_count_fixed {
                 stats.ref_count_fixed += 1;
             }
-            if reconciled.actual_refs == 0
-                && crate::services::files::file::cleanup_unreferenced_blob(state, &reconciled.blob)
-                    .await
-            {
-                stats.orphan_blobs_deleted += 1;
+            if reconciled.actual_refs == 0 {
+                tally_blob_cleanup(
+                    &mut stats,
+                    crate::services::files::file::cleanup_unreferenced_blob(
+                        state,
+                        &reconciled.blob,
+                    )
+                    .await,
+                );
             }
         }
     }
 
     Ok(stats)
+}
+
+fn tally_blob_cleanup(stats: &mut BlobMaintenanceStats, outcome: BlobCleanupOutcome) {
+    match outcome {
+        BlobCleanupOutcome::Cleaned => stats.orphan_blobs_deleted += 1,
+        BlobCleanupOutcome::Skipped => {}
+        BlobCleanupOutcome::Failed => stats.failed_blobs += 1,
+    }
 }
 
 async fn cleanup_completed_session_stale_temp_object(

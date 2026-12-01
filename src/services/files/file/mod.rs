@@ -2,7 +2,7 @@
 
 mod common;
 mod content;
-mod deletion;
+pub(crate) mod deletion;
 mod download;
 mod download_audit;
 mod lock;

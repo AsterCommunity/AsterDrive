@@ -9,6 +9,7 @@ use sea_orm::{ColumnTrait, EntityTrait, PaginatorTrait, QueryFilter, QueryOrder,
 use crate::db::repository::file_repo;
 use crate::errors::{AsterError, Result};
 use crate::runtime::{PrimaryAppState, SharedRuntimeState};
+use crate::services::files::file::deletion::blob_cleanup::BlobCleanupOutcome;
 use crate::services::ops::integrity;
 use crate::services::workspace::storage::WorkspaceStorageScope;
 use aster_drive_model::entities::{background_task, file_blob};
@@ -529,18 +530,21 @@ async fn run_orphan_cleanup(
                     tally.record_failed([blob.id])?;
                 }
                 Ok(Some(reconciled))
-                    if reconciled.actual_refs == 0
-                        && reconciled.blob.ref_count == 0
-                        && crate::services::files::file::cleanup_unreferenced_blob_with_driver(
-                            state,
-                            &reconciled.blob,
-                            &mut |policy| driver_cache.driver_for_policy(state, policy),
-                        )
-                        .await =>
+                    if reconciled.actual_refs == 0 && reconciled.blob.ref_count == 0 =>
                 {
-                    tally.result.orphan_blobs_deleted += 1;
                     if reconciled.ref_count_fixed {
                         tally.result.ref_counts_fixed += 1;
+                    }
+                    match crate::services::files::file::cleanup_unreferenced_blob_with_driver(
+                        state,
+                        &reconciled.blob,
+                        &mut |policy| driver_cache.driver_for_policy(state, policy),
+                    )
+                    .await
+                    {
+                        BlobCleanupOutcome::Cleaned => tally.result.orphan_blobs_deleted += 1,
+                        BlobCleanupOutcome::Skipped => tally.result.skipped_blobs += 1,
+                        BlobCleanupOutcome::Failed => tally.record_failed([blob.id])?,
                     }
                 }
                 Ok(Some(reconciled)) => {

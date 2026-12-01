@@ -1,6 +1,6 @@
 //! 文件删除子模块聚合入口。
 
-mod blob_cleanup;
+pub(crate) mod blob_cleanup;
 mod purge;
 mod soft_delete;
 

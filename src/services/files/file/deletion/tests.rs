@@ -13,6 +13,7 @@ use super::*;
 use crate::config::{Config, DatabaseConfig, RuntimeConfig};
 use crate::db::repository::file_repo;
 use crate::runtime::PrimaryAppState;
+use crate::services::files::file::deletion::blob_cleanup::BlobCleanupOutcome;
 use crate::services::mail::sender;
 use crate::services::workspace::storage::WorkspaceStorageScope;
 use crate::storage::{DriverRegistry, PolicySnapshot};
@@ -59,7 +60,10 @@ async fn cleanup_metrics_distinguish_failed_retry_and_retire_backing_bytes_once(
     let path = blob.storage_path.as_deref().unwrap();
     driver.insert_object(path);
     driver.fail_delete_for(path);
-    assert!(!cleanup_unreferenced_blob(&state, &blob).await);
+    assert_eq!(
+        cleanup_unreferenced_blob(&state, &blob).await,
+        BlobCleanupOutcome::Failed
+    );
     assert_eq!(
         crate::db::repository::observability_repo::blob_backlog(state.writer_db())
             .await
@@ -75,7 +79,10 @@ async fn cleanup_metrics_distinguish_failed_retry_and_retire_backing_bytes_once(
     retry.updated_at = Set(Utc::now() - chrono::Duration::minutes(11));
     retry.update(state.writer_db()).await.unwrap();
 
-    assert!(cleanup_unreferenced_blob(&state, &blob).await);
+    assert_eq!(
+        cleanup_unreferenced_blob(&state, &blob).await,
+        BlobCleanupOutcome::Cleaned
+    );
     assert_eq!(
         crate::db::repository::observability_repo::blob_backlog(state.writer_db())
             .await
@@ -462,7 +469,10 @@ async fn cleanup_retires_only_its_metadata_when_legacy_policies_share_a_physical
         .await;
         driver.insert_object("files/legacy-shared");
 
-        assert!(cleanup_unreferenced_blob(&state, &blob).await);
+        assert_eq!(
+            cleanup_unreferenced_blob(&state, &blob).await,
+            BlobCleanupOutcome::Cleaned
+        );
         assert!(
             file_repo::find_blob_by_id(state.writer_db(), blob.id)
                 .await
@@ -538,13 +548,19 @@ async fn cleanup_resolves_local_aliases_without_retaining_unrelated_roots() {
         other_driver.put(path, b"shared bytes").await.unwrap();
         let blob = create_blob(state.writer_db(), policy.id, path, 12, 0).await;
         let other = create_blob(state.writer_db(), other_policy.id, path, 12, 1).await;
-        assert!(cleanup_unreferenced_blob(&state, &blob).await);
+        assert_eq!(
+            cleanup_unreferenced_blob(&state, &blob).await,
+            BlobCleanupOutcome::Cleaned
+        );
         assert_eq!(first_driver.exists(path).await.unwrap(), shared_root);
         assert_eq!(other_driver.get(path).await.unwrap(), b"shared bytes");
         file_repo::set_blob_ref_count(state.writer_db(), other.id, 0)
             .await
             .unwrap();
-        assert!(cleanup_unreferenced_blob(&state, &other).await);
+        assert_eq!(
+            cleanup_unreferenced_blob(&state, &other).await,
+            BlobCleanupOutcome::Cleaned
+        );
         assert!(!other_driver.exists(path).await.unwrap());
     }
 }
@@ -673,8 +689,9 @@ async fn drifted_zero_count_with_a_live_reference_does_not_delete_the_object() {
 
     assert!(file_repo::set_blob_ref_count(db, blob.id, 0).await.unwrap());
     let drifted = file_repo::find_blob_by_id(db, blob.id).await.unwrap();
-    assert!(
-        !cleanup_unreferenced_blob(&state, &drifted).await,
+    assert_eq!(
+        cleanup_unreferenced_blob(&state, &drifted).await,
+        BlobCleanupOutcome::Skipped,
         "maintenance cleanup must refuse a referenced blob"
     );
     assert_eq!(driver.delete_calls(), 0, "live object must not be deleted");
@@ -764,8 +781,9 @@ async fn cleanup_unreferenced_blob_skips_cleanup_claimed_blob() {
 
     let cleaned = cleanup_unreferenced_blob(&state, &blob).await;
 
-    assert!(
-        !cleaned,
+    assert_eq!(
+        cleaned,
+        BlobCleanupOutcome::Skipped,
         "maintenance cleanup should not count a cleanup-claimed blob as deleted"
     );
     assert_eq!(
@@ -808,8 +826,9 @@ async fn cleanup_unreferenced_blob_keeps_row_and_primary_object_when_thumbnail_d
 
     let cleaned = cleanup_unreferenced_blob(&state, &blob).await;
 
-    assert!(
-        !cleaned,
+    assert_eq!(
+        cleaned,
+        BlobCleanupOutcome::Failed,
         "cleanup must report failure when a derived thumbnail object cannot be deleted"
     );
     let reloaded_blob = file_blob::Entity::find_by_id(blob.id)
