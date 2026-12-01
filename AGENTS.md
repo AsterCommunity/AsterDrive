@@ -40,6 +40,17 @@ AsterDrive 是面向小团队的 Rust 自托管文件基础设施项目。代码
 - 不引入全局可变单例、隐藏注册表或无法隔离测试的静态产品状态。
 - 需要破坏数据、修改公开协议、执行不可逆 migration 或改变产品长期边界时，先确认设计和验收标准。
 
+## 约束优先级：能编译器挡就编译器挡，不能再用 clippy
+
+规则能机械检查的，就放到能表达它的**最强一层**，不要只停留在文档或 review：
+
+1. **编译器**：类型和所有权（让错误状态无法表示：newtype、私有构造、typestate、`#[must_use]`、sealed trait、穷尽 match）、`cfg` + `compile_error!`、`build.rs` 检查 feature 和 profile。例：Forge 的 `aster_forge_db` 在 release profile 下开启 `test-support` 时拒绝编译。
+2. **clippy**：编译器表达不了的，用共享的 `disallowed-methods` 契约（由 aster-automation 管理）和 workspace 级 `deny` lint；例外只能写 `#[expect(..., reason = "...")]`。
+3. **CI 守卫**：需要整个仓库或依赖图才能判断的，交给 aster-automation 仓库契约（workflow 与 Gate 漂移、按错误消息分类守卫、test-only feature 守卫）和仓库脚本。
+4. **文档和 review**：只用于任何工具都查不了的规则，并且要写明"这条只靠文档"。
+
+review 第二次发现同一类 bug 时，在同一个改动里把机械检查加到能拦住它的最高一层（或开 issue 跟踪），不要只修这一处。
+
 ## 所有权速记
 
 AsterForge 拥有产品无关的共享机制；AsterDrive 保留文件产品语义和数据一致性。
