@@ -292,6 +292,8 @@ pub fn infer_storage_error_kind(message: &str) -> StorageErrorKind {
     StorageErrorKind::Unknown
 }
 
+// aster-allow(message-classification): substring matcher of the legacy infer_storage_error_kind
+// fallback; tracked in https://github.com/AsterCommunity/AsterDrive/issues/800
 fn contains_any(message: &str, needles: &[&str]) -> bool {
     needles.iter().any(|needle| message.contains(needle))
 }

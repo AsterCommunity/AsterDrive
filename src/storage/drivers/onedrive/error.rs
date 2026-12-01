@@ -15,6 +15,8 @@ pub(super) struct MicrosoftGraphErrorBody {
     pub code: Option<String>,
 }
 
+// aster-allow(message-classification): the upload stream length mismatch only surfaces as error
+// text; tracked in https://github.com/AsterCommunity/AsterDrive/issues/800
 pub(super) fn map_reqwest_error(ctx: &str, error: reqwest::Error) -> StorageError {
     let error = error.without_url();
     let message = error.to_string();

@@ -416,6 +416,8 @@ fn contains_ignore_ascii_case(values: &[&str], needle: &str) -> bool {
         .any(|value| needle.eq_ignore_ascii_case(value))
 }
 
+// aster-allow(message-classification): client disconnects are recognised by the error text; tracked
+// in https://github.com/AsterCommunity/AsterDrive/issues/801
 pub(super) fn is_archive_sink_disconnect_error_text(error_text: &str) -> bool {
     let error_text = error_text.to_ascii_lowercase();
     let is_archive_sink_error = error_text.contains("write archive stream chunk")

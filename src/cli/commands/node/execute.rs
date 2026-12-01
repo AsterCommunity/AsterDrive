@@ -115,6 +115,8 @@ pub async fn execute_node_enroll(
     )
     .await
     .map_err(|error| {
+        // aster-allow(message-classification): redaction, not classification: hides a message that
+        // would echo the enrollment token
         if error.message().contains(token.expose_secret()) {
             AsterError::validation_error("node enrollment failed (credential redacted)")
         } else {

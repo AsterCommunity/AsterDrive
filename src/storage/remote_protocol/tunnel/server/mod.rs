@@ -369,6 +369,9 @@ async fn run_connected_stream<S: RemoteProtocolRuntimeState>(
                             lane_id = %lane_id,
                             "reverse tunnel streaming lane read failed: {error}"
                         );
+                        // aster-allow(message-classification): connection resets are recognised by
+                        // the read error text; tracked in
+                        // https://github.com/AsterCommunity/AsterDrive/issues/800
                         disconnect_reason = Some(if error.to_string().to_ascii_lowercase().contains("reset") {
                             TunnelDisconnectReason::ConnectionReset
                         } else {
@@ -661,6 +664,8 @@ fn reported_tunnel_error(response: &RemoteTunnelResponse) -> Option<String> {
     }
 }
 
+// aster-allow(message-classification): a missing pending tunnel request is recognised by its
+// message; tracked in https://github.com/AsterCommunity/AsterDrive/issues/800
 fn is_missing_pending_tunnel_error(message: &str) -> bool {
     message.contains("reverse tunnel request is no longer pending")
         || message.contains("reverse tunnel request receiver closed")

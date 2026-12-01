@@ -80,7 +80,7 @@
   "workflows": [
     {
       "name": "Repository Automation",
-      "paths": [".nvmrc", ".github/workflows/**", ".github/aster-automation.json", "scripts/github/**", "developer-docs/zh-CN/contributing/github-automation.md", "clippy.toml", "Cargo.lock"]
+      "paths": [".nvmrc", ".github/workflows/**", ".github/aster-automation.json", "scripts/github/**", "developer-docs/zh-CN/contributing/github-automation.md", "clippy.toml", "Cargo.lock", "src/**/*.rs", "crates/*/src/**/*.rs"]
     },
     {
       "name": "Rust CI",
@@ -131,5 +131,8 @@
   ],
   "clippyContract": {
     "path": "clippy.toml"
+  },
+  "messageClassificationGuard": {
+    "paths": ["src/**/*.rs", "crates/*/src/**/*.rs"]
   }
 }

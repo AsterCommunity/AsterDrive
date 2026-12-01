@@ -601,6 +601,8 @@ async fn collect_archive_entries_from_shared_selection(
         )
         .await
         .map_err(|error| {
+            // aster-allow(message-classification): the folder-tree limit is recognised by its
+            // message; tracked in https://github.com/AsterCommunity/AsterDrive/issues/801
             if matches!(&error, AsterError::OperationResourceLimitExceeded(_))
                 && error.message() == folder_ops::FOLDER_TREE_RESOURCE_LIMIT_MESSAGE
             {
@@ -708,6 +710,8 @@ pub(super) async fn collect_archive_entries_from_selection_in_scope(
         )
         .await
         .map_err(|error| {
+            // aster-allow(message-classification): the folder-tree limit is recognised by its
+            // message; tracked in https://github.com/AsterCommunity/AsterDrive/issues/801
             if matches!(&error, AsterError::OperationResourceLimitExceeded(_))
                 && error.message() == folder_ops::FOLDER_TREE_RESOURCE_LIMIT_MESSAGE
             {

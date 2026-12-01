@@ -56,6 +56,8 @@ impl ConfigLoadReport {
     }
 }
 
+// aster-allow(message-classification): config::ConfigError::Message carries the unknown field only
+// as text; tracked in https://github.com/AsterCommunity/AsterDrive/issues/801
 fn map_static_config_error(error: config::ConfigError) -> AsterError {
     if let config::ConfigError::FileParse { uri, cause } = &error {
         let position = cause

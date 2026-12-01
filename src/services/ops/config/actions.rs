@@ -268,6 +268,8 @@ fn aria2_rpc_probe_error(error: AsterError) -> AsterError {
         );
     }
 
+    // aster-allow(message-classification): display only: drops the transient prefix before echoing
+    // the message
     let message = error
         .message()
         .strip_prefix("transient: ")

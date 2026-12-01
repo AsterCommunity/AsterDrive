@@ -36,6 +36,8 @@ pub fn checked_upload_size(size: i64, context: &str) -> Result<u64> {
 /// Classify only errors emitted by `ExactSizeReader` itself. Provider adapters
 /// must not infer a length violation from `UnexpectedEof`/`InvalidData` alone,
 /// because underlying readers may use those kinds for transient I/O failures.
+// aster-allow(message-classification): the exact-size reader reports a length mismatch only as
+// io::Error text; tracked in https://github.com/AsterCommunity/AsterDrive/issues/800
 pub fn exact_size_error_kind(error: &std::io::Error) -> Option<crate::error::StorageErrorKind> {
     if matches!(
         error.kind(),

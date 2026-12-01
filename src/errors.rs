@@ -323,6 +323,8 @@ impl AsterError {
     /// Structured [`StorageErrorKind`] carried by storage-related variants:
     /// `StorageDriverError` (with fallback inference from the message),
     /// `PreconditionFailed`, and `UnsupportedDriver`; `None` otherwise.
+    // aster-allow(message-classification): falls back to inferring the kind from the message;
+    // tracked in https://github.com/AsterCommunity/AsterDrive/issues/800
     pub fn storage_error_kind(&self) -> Option<StorageErrorKind> {
         match self {
             Self::StorageDriverError(message) => Some(
@@ -836,6 +838,8 @@ impl ApiErrorDiagnostic {
 /// Extract a safe connector field reference from the stable validation messages
 /// emitted by the storage connector descriptor and credential boundaries.
 /// Field names are descriptor ids, never user-provided values.
+// aster-allow(message-classification): parses the connector field out of validation messages;
+// tracked in https://github.com/AsterCommunity/AsterDrive/issues/801
 fn connector_validation_field(message: &str) -> Option<(String, &'static str)> {
     let (marker, scope) =
         if message.contains("static credentials") && message.contains("missing field") {

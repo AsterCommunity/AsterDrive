@@ -35,6 +35,8 @@ PR 使用 GitHub 原生 closing keyword（例如 `Fixes #123`）关联 Issue 后
 
 `clippy.toml` 中 `disallowed-methods` 的 managed block 以 `AsterCommunity/aster-automation` 的 `contracts/clippy-disallowed-methods.json` 为唯一事实源，按 `Cargo.lock` 中锁定的 `aster_forge_db` 版本决定需要哪些条目。`Repository Automation` 的 `validate-repository` 会在 block 漏同步或被手改时失败；`Repository Reconciliation` 的 `clippy-contract` job 每小时检查默认分支，不一致时打开或刷新 `aster-automation/clippy-contract` PR，一致后自动关闭它。不要手改 managed block；确需调用被禁止的入口时，在调用点使用 `#[expect(clippy::disallowed_methods, reason = "...")]`。
 
+错误分类必须基于结构化信息（variant、`StorageErrorKind`、错误码、`DatabaseErrorKind` 等），不能读取错误渲染后的文本。`Repository Automation` 的 `validate-repository` 按 `.github/aster-automation.json` 的 `messageClassificationGuard.paths` 扫描非测试 Rust 代码，拒绝对 `error.to_string()`、`.message()`、`format!` 出的错误文本或 `message`/`msg` 一类变量做 `contains`/`starts_with`/`ends_with`/`find` 或与字符串字面量比较等分类判断（规则见 aster-automation README 的 Message classification guard）。确实无法结构化的地方（例如上游只返回文本），在该行、所在语句上方或所在 `fn` 上方写 `// aster-allow(message-classification): <原因和跟踪 issue 链接>`；没有原因或已经不覆盖任何命中的标记同样会失败，修复对应 issue 时一并删除标记。
+
 PR 打开或更新时，PR automation 会立即为当前 HEAD 创建初始 Gate，并在 `synchronize` 事件中以 `cancelled` 终结被新 HEAD 取代但尚未完成的 Gate。没有任何 path-filtered CI 的变更直接成功；其余变更保持 pending，直到 CI diagnostics 根据 workflow 完成事件更新。`Repository Automation` workflow 负责验证本仓配置、固定 Action revision 和所有 Actions YAML，防止接入层成为盲区。
 
 历史 workflow 已结束但 Gate 未收敛时，可从 Actions 页面手动运行 `CI Diagnostics`，并传入源 workflow 的 run ID。该入口只重新读取 GitHub API 状态并更新 Gate、标签和诊断评论，不重新执行源 workflow。

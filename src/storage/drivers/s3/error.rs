@@ -137,6 +137,8 @@ impl S3Driver {
         }
     }
 
+    // aster-allow(message-classification): the upload stream length mismatch only surfaces as error
+    // text; tracked in https://github.com/AsterCommunity/AsterDrive/issues/800
     pub(super) fn map_sdk_error<E>(ctx: &str, err: SdkError<E>) -> StorageError
     where
         E: StdError + ProvideErrorMetadata + Send + Sync + 'static,
