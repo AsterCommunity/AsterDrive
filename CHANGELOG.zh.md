@@ -7,6 +7,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Security
+
+- **先校验密码再判断账号状态** — 网页登录和 WebDAV Basic Auth 先校验密码（未知标识符和 WebDAV 用户名校验 dummy hash），再看账号状态，未知、密码错误、禁用、待激活四种拒绝都做一次 Argon2 校验，不再按账号状态提前返回。响应不变：网页登录四种情况仍返回 `401 auth.credentials_failed`，WebDAV 返回 `401`。透明的密码哈希升级只在登录成功时执行。(#792)
+
 ### Fixed
 
 - **缺少前端产物时构建脚本反复执行** — 没有 `frontend-panel/dist` 时，每次未改动的 `cargo build` 都会重跑 `build.rs` 并刷新构建时间。现在通过 `OUT_DIR` 下的链接观察缺失的 dist，未改动的构建保持新鲜，同时仍能检测到真实 dist 的创建或替换，且不扫描 `frontend-panel/node_modules` 和 `target/`。release 构建仍拒绝缺失或占位的前端。(#780)

@@ -139,7 +139,7 @@ Related endpoints:
 - `DELETE /auth/sessions/others`: requires the request to identify the current refresh session
 - `DELETE /auth/sessions/{id}`: revokes one session and clears cookies when the current session is removed
 
-Disabled users cannot log in.
+Unknown identifiers, wrong passwords, disabled accounts and accounts pending activation all return the same `401 auth.credentials_failed`. The server verifies the password first (a dummy hash for unknown identifiers) and only then checks account state, so all four rejections run one Argon2 verification and look identical (its cost follows the stored hash's parameters; the dummy uses the default work factor); a disabled or unactivated account gets the same error even with the right password, and no response reveals whether an account exists or what state it is in. The transparent password-hash upgrade runs only for a login that succeeds.
 
 `GET /auth/me` supports a `fields` query such as `GET /auth/me?fields=profile,preferences,quota,session`. Supported groups are `profile`, `preferences`, `quota`, and `session`. Missing or empty fields returns the full model; unknown fields return `400`.
 

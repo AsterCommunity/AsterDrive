@@ -7014,3 +7014,143 @@ async fn test_patch_preferences_unauthenticated() {
         Err(err) => assert_eq!(err.error_response().status(), 401),
     }
 }
+
+/// Admin plus an active, a disabled and an unactivated account, all with `password123`.
+async fn login_rejection_fixture() -> aster_drive::runtime::PrimaryAppState {
+    use sea_orm::{ActiveModelTrait, IntoActiveModel, Set};
+
+    let state = common::setup().await;
+    common::create_test_account(&state, "admin", "admin@example.com", "password123")
+        .await
+        .unwrap();
+    for (username, email) in [
+        ("active", "active@example.com"),
+        ("disabled", "disabled@example.com"),
+        ("pending", "pending@example.com"),
+    ] {
+        local::create_user_by_admin(&state, username, email, "password123", false)
+            .await
+            .unwrap();
+    }
+    for username in ["disabled", "pending"] {
+        let mut user = user_repo::find_by_username(state.writer_db(), username)
+            .await
+            .unwrap()
+            .unwrap()
+            .into_active_model();
+        if username == "disabled" {
+            user.status = Set(UserStatus::Disabled);
+        } else {
+            user.email_verified_at = Set(None);
+        }
+        user.update(state.writer_db()).await.unwrap();
+    }
+    state
+}
+
+/// Unknown identifiers, wrong passwords, and disabled or unactivated accounts (even with the
+/// right password) answer with the same status, code and message (#792).
+#[actix_web::test]
+async fn login_rejections_are_identical_for_every_account_state() {
+    let state = login_rejection_fixture().await;
+    let app = create_test_app!(state);
+
+    let mut responses = Vec::new();
+    for (identifier, password) in [
+        ("active", "wrong-password"),
+        ("nobody-here", "password123"),
+        ("disabled", "password123"),
+        ("disabled", "wrong-password"),
+        ("pending@example.com", "password123"),
+        ("pending", "wrong-password"),
+    ] {
+        let req = test::TestRequest::post()
+            .uri("/api/v1/auth/login")
+            .peer_addr("127.0.0.1:12345".parse().unwrap())
+            .set_json(serde_json::json!({ "identifier": identifier, "password": password }))
+            .to_request();
+        let resp = test::call_service(&app, req).await;
+        let status = resp.status();
+        let body: Value = test::read_body_json(resp).await;
+        let msg = body["msg"]
+            .as_str()
+            .expect("a rejection carries a message")
+            .to_string();
+        responses.push((status, body["code"].clone(), msg));
+    }
+    assert_eq!(responses[0].0, 401);
+    assert_eq!(responses[0].1, ApiErrorCode::CredentialsFailed.as_str());
+    for response in &responses[1..] {
+        assert_eq!(response, &responses[0]);
+    }
+}
+
+/// The password is verified before the account state: a disabled or unactivated account whose
+/// stored verifier cannot be checked fails inside verification, where a state-first check would
+/// have answered `401` without any password work (#792).
+#[actix_web::test]
+async fn login_verifies_the_password_before_account_state() {
+    use sea_orm::{ActiveModelTrait, IntoActiveModel, Set};
+
+    let state = login_rejection_fixture().await;
+    for username in ["disabled", "pending"] {
+        let mut user = user_repo::find_by_username(state.writer_db(), username)
+            .await
+            .unwrap()
+            .unwrap()
+            .into_active_model();
+        user.password_hash = Set("not-a-password-hash".to_string());
+        user.update(state.writer_db()).await.unwrap();
+        let error = local::login(&state, username, "wrong-password", None, None)
+            .await
+            .expect_err("the login must fail");
+        assert_ne!(
+            error.api_error_code(),
+            ApiErrorCode::CredentialsFailed,
+            "{username}: the account state was checked before the password ({error:?})"
+        );
+    }
+}
+
+/// A right password for an account that may not sign in is rejected without upgrading its
+/// legacy hash: the extra hashing would make it slower to reject than a wrong password.
+#[actix_web::test]
+async fn login_does_not_rehash_for_an_account_that_may_not_sign_in() {
+    use sea_orm::{ActiveModelTrait, IntoActiveModel, Set};
+
+    let mut state = login_rejection_fixture().await;
+    common::configure_test_password_hash_policy(&mut state, 16).await;
+    let legacy_hash = aster_forge_crypto::hash_password_with_policy(
+        "password123",
+        &common::test_password_hash_policy(8),
+    )
+    .unwrap();
+    for username in ["active", "disabled"] {
+        let mut user = user_repo::find_by_username(state.writer_db(), username)
+            .await
+            .unwrap()
+            .unwrap()
+            .into_active_model();
+        user.password_hash = Set(legacy_hash.clone());
+        user.update(state.writer_db()).await.unwrap();
+    }
+    // The hash is legacy for this runtime: a login that succeeds upgrades it.
+    local::login(&state, "active", "password123", None, None)
+        .await
+        .unwrap();
+    let upgraded = user_repo::find_by_username(state.writer_db(), "active")
+        .await
+        .unwrap()
+        .unwrap();
+    assert_ne!(upgraded.password_hash, legacy_hash);
+
+    let error = local::login(&state, "disabled", "password123", None, None)
+        .await
+        .unwrap_err();
+    assert_eq!(error.api_error_code(), ApiErrorCode::CredentialsFailed);
+    let unchanged = user_repo::find_by_username(state.writer_db(), "disabled")
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(unchanged.password_hash, legacy_hash);
+}

@@ -7,6 +7,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Security
+
+- **Password verified before account state** — Web login and WebDAV Basic Auth verify the password (a dummy hash for unknown identifiers and WebDAV usernames) before looking at account state, so unknown, wrong-password, disabled and unactivated rejections all run one Argon2 verification instead of returning early on account state. Responses are unchanged: web login still answers all four with `401 auth.credentials_failed`, WebDAV with `401`. The transparent password-hash upgrade now runs only for a login that succeeds. (#792)
+
 ### Fixed
 
 - **Build script reruns while the frontend is missing** — Without `frontend-panel/dist`, every unchanged `cargo build` reran `build.rs` and refreshed the build time. A missing dist is now watched through a link under `OUT_DIR`, so unchanged builds stay fresh while creating or replacing a real dist is still detected, without scanning `frontend-panel/node_modules` or `target/`. Release builds still reject a missing or fallback frontend. (#780)

@@ -150,7 +150,7 @@
 - `DELETE /auth/sessions/others`：要求当前请求能定位到 refresh session，只吊销其他会话
 - `DELETE /auth/sessions/{id}`：吊销指定会话；如果删的是当前会话，响应会同时清理认证 Cookie
 
-如果用户状态是 `disabled`，登录会直接失败。
+未知标识符、密码错误、已禁用账号和待激活账号都返回同一个 `401 auth.credentials_failed`。服务端先校验密码（未知标识符校验 dummy hash），再判断账号状态，所以这四种拒绝都做一次 Argon2 校验、响应完全一致（校验耗时随存储哈希的参数而定，dummy hash 使用默认工作因子）；禁用或待激活账号即使密码正确也只得到同一个错误，响应不会暴露账号是否存在或处于什么状态。密码哈希的透明升级只在登录成功时执行。
 
 `GET /auth/me` 支持用 `fields` query 返回局部资料，例如 `GET /auth/me?fields=profile,preferences,quota,session`。支持的字段组是 `profile`、`preferences`、`quota`、`session`；不传或传空值时返回完整模型，传未知字段会返回 `400`。
 
