@@ -46,6 +46,8 @@ const STORAGE_PLACEMENT_PROFILES_MIGRATION: &str = "m20260825_000001_storage_pla
 const EXTERNAL_AUTH_CALLBACK_MODE_MIGRATION: &str = "m20260913_000001_external_auth_callback_mode";
 const FOLDER_ICONS_MIGRATION: &str = "m20260917_000001_folder_icons";
 const RETIRE_CLAIMED_BLOBS_MIGRATION: &str = "m20261130_000002_retire_claimed_blobs_from_dedup_key";
+const RETIRE_CLAIMED_BLOBS_OLD_INDEX: &str = "idx_file_blobs_hash_policy_backing";
+const RETIRE_CLAIMED_BLOBS_NEW_INDEX: &str = "idx_file_blobs_hash_policy_backing_adoptable";
 
 async fn assert_folder_icon_upgrade_on_backend(db: &DatabaseConnection) {
     CurrentMigrator::up(db, Some(steps_before_migration(FOLDER_ICONS_MIGRATION)))
@@ -3919,6 +3921,49 @@ async fn assert_retire_claimed_blobs_upgrade_on_backend(db: &DatabaseConnection)
         .expect("dedup key migration should roll back");
     let manager = aster_drive_migration::SchemaManager::new(db);
     assert!(!manager.has_column("file_blobs", "adoptable").await.unwrap());
+
+    // MySQL commits each DDL statement, so a failed upgrade can leave the
+    // column without the index swap. Rerunning `up` must resume from there.
+    db.execute_unprepared("ALTER TABLE file_blobs ADD COLUMN adoptable BOOLEAN NULL DEFAULT TRUE")
+        .await
+        .expect("partial upgrade fixture should add the column");
+    CurrentMigrator::up(db, Some(1))
+        .await
+        .expect("dedup key migration should resume a partial upgrade");
+    assert!(
+        manager
+            .has_index("file_blobs", RETIRE_CLAIMED_BLOBS_NEW_INDEX)
+            .await
+            .unwrap()
+    );
+    assert!(
+        !manager
+            .has_index("file_blobs", RETIRE_CLAIMED_BLOBS_OLD_INDEX)
+            .await
+            .unwrap()
+    );
+
+    // Likewise a failed rollback can leave the new index already dropped.
+    manager
+        .drop_index(
+            aster_drive_migration::Index::drop()
+                .name(RETIRE_CLAIMED_BLOBS_NEW_INDEX)
+                .table(aster_drive_migration::Alias::new("file_blobs"))
+                .to_owned(),
+        )
+        .await
+        .expect("partial rollback fixture should drop the new index");
+    CurrentMigrator::down(db, Some(1))
+        .await
+        .expect("dedup key migration should resume a partial rollback");
+    assert!(!manager.has_column("file_blobs", "adoptable").await.unwrap());
+    assert!(
+        manager
+            .has_index("file_blobs", RETIRE_CLAIMED_BLOBS_OLD_INDEX)
+            .await
+            .unwrap()
+    );
+
     CurrentMigrator::up(db, Some(1))
         .await
         .expect("dedup key migration should reapply");

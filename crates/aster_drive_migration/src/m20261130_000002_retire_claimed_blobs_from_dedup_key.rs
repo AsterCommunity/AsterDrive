@@ -11,6 +11,8 @@
 use sea_orm_migration::prelude::*;
 use sea_orm_migration::sea_orm::Statement;
 
+const TABLE: &str = "file_blobs";
+const COLUMN: &str = "adoptable";
 const OLD_INDEX: &str = "idx_file_blobs_hash_policy_backing";
 const NEW_INDEX: &str = "idx_file_blobs_hash_policy_backing_adoptable";
 const CLAIMED_REF_COUNT: i32 = -1;
@@ -29,79 +31,96 @@ enum FileBlobs {
 
 #[async_trait::async_trait]
 impl MigrationTrait for Migration {
+    // MySQL commits every DDL statement on its own, so a failure between the
+    // steps leaves a partial schema. Each step checks the current state so a
+    // rerun resumes instead of failing on the step that already ran.
     async fn up(&self, manager: &SchemaManager) -> Result<(), DbErr> {
-        manager
-            .alter_table(
-                Table::alter()
-                    .table(FileBlobs::Table)
-                    .add_column(
-                        ColumnDef::new(FileBlobs::Adoptable)
-                            .boolean()
-                            .null()
-                            .default(true),
-                    )
-                    .to_owned(),
-            )
-            .await?;
+        if !manager.has_column(TABLE, COLUMN).await? {
+            manager
+                .alter_table(
+                    Table::alter()
+                        .table(FileBlobs::Table)
+                        .add_column(
+                            ColumnDef::new(FileBlobs::Adoptable)
+                                .boolean()
+                                .null()
+                                .default(true),
+                        )
+                        .to_owned(),
+                )
+                .await?;
+        }
         manager
             .get_connection()
             .execute_unprepared(&format!(
                 "UPDATE file_blobs SET adoptable = NULL WHERE ref_count = {CLAIMED_REF_COUNT}"
             ))
             .await?;
-        manager
-            .drop_index(
-                Index::drop()
-                    .name(OLD_INDEX)
-                    .table(FileBlobs::Table)
-                    .to_owned(),
-            )
-            .await?;
-        manager
-            .create_index(
-                Index::create()
-                    .name(NEW_INDEX)
-                    .table(FileBlobs::Table)
-                    .col(FileBlobs::Hash)
-                    .col(FileBlobs::PolicyId)
-                    .col(FileBlobs::Backing)
-                    .col(FileBlobs::Adoptable)
-                    .unique()
-                    .to_owned(),
-            )
-            .await
+        if manager.has_index(TABLE, OLD_INDEX).await? {
+            manager
+                .drop_index(
+                    Index::drop()
+                        .name(OLD_INDEX)
+                        .table(FileBlobs::Table)
+                        .to_owned(),
+                )
+                .await?;
+        }
+        if !manager.has_index(TABLE, NEW_INDEX).await? {
+            manager
+                .create_index(
+                    Index::create()
+                        .name(NEW_INDEX)
+                        .table(FileBlobs::Table)
+                        .col(FileBlobs::Hash)
+                        .col(FileBlobs::PolicyId)
+                        .col(FileBlobs::Backing)
+                        .col(FileBlobs::Adoptable)
+                        .unique()
+                        .to_owned(),
+                )
+                .await?;
+        }
+        Ok(())
     }
 
     async fn down(&self, manager: &SchemaManager) -> Result<(), DbErr> {
         ensure_one_generation_per_key(manager).await?;
-        manager
-            .drop_index(
-                Index::drop()
-                    .name(NEW_INDEX)
-                    .table(FileBlobs::Table)
-                    .to_owned(),
-            )
-            .await?;
-        manager
-            .create_index(
-                Index::create()
-                    .name(OLD_INDEX)
-                    .table(FileBlobs::Table)
-                    .col(FileBlobs::Hash)
-                    .col(FileBlobs::PolicyId)
-                    .col(FileBlobs::Backing)
-                    .unique()
-                    .to_owned(),
-            )
-            .await?;
-        manager
-            .alter_table(
-                Table::alter()
-                    .table(FileBlobs::Table)
-                    .drop_column(FileBlobs::Adoptable)
-                    .to_owned(),
-            )
-            .await
+        if manager.has_index(TABLE, NEW_INDEX).await? {
+            manager
+                .drop_index(
+                    Index::drop()
+                        .name(NEW_INDEX)
+                        .table(FileBlobs::Table)
+                        .to_owned(),
+                )
+                .await?;
+        }
+        if !manager.has_index(TABLE, OLD_INDEX).await? {
+            manager
+                .create_index(
+                    Index::create()
+                        .name(OLD_INDEX)
+                        .table(FileBlobs::Table)
+                        .col(FileBlobs::Hash)
+                        .col(FileBlobs::PolicyId)
+                        .col(FileBlobs::Backing)
+                        .unique()
+                        .to_owned(),
+                )
+                .await?;
+        }
+        if manager.has_column(TABLE, COLUMN).await? {
+            manager
+                .alter_table(
+                    Table::alter()
+                        .table(FileBlobs::Table)
+                        .drop_column(FileBlobs::Adoptable)
+                        .to_owned(),
+                )
+                .await?;
+        }
+        Ok(())
     }
 }
 
