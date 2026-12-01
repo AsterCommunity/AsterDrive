@@ -446,6 +446,8 @@ impl AzureBlobDriver {
             .encode(Self::block_id(upload_id, part_number)?))
     }
 
+    // aster-allow(message-classification): the upload stream length mismatch only surfaces as error
+    // text; tracked in https://github.com/AsterCommunity/AsterDrive/issues/800
     fn map_azure_error(ctx: &str, error: azure_core::Error) -> StorageError {
         let marker = error.to_string();
         let kind = if marker.contains("reader exceeded declared size")

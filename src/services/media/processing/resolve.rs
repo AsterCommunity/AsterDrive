@@ -459,6 +459,8 @@ fn resolve_media_processor_from_candidates(
     Err(thumbnail_processor_unavailable_error(reason))
 }
 
+// aster-allow(message-classification): user-fixable thumbnail preconditions are recognised by
+// message prefix; tracked in https://github.com/AsterCommunity/AsterDrive/issues/801
 fn thumbnail_precondition_is_user_fixable(message: &str) -> bool {
     message.starts_with(THUMBNAIL_PROCESSOR_MATCH_MISSING_PREFIX)
         || message.starts_with(BUILTIN_IMAGES_PROCESSOR_PREFIX)

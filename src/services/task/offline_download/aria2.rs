@@ -714,6 +714,8 @@ pub(super) fn parse_aria2_rpc_error_response(raw: &str) -> Option<Aria2JsonRpcEr
         .and_then(|response| response.error)
 }
 
+// aster-allow(message-classification): aria2 RPC reports auth failures only as text under code 1;
+// tracked in https://github.com/AsterCommunity/AsterDrive/issues/801
 pub(super) fn aria2_rpc_error_is_unauthorized(
     method: Aria2RpcMethod,
     code: i64,
@@ -731,6 +733,8 @@ pub(super) fn aria2_rpc_error_is_unauthorized(
             || message.contains("authentication"))
 }
 
+// aster-allow(message-classification): aria2 RPC reports missing downloads only as text under code
+// 1; tracked in https://github.com/AsterCommunity/AsterDrive/issues/801
 pub(super) fn aria2_rpc_error_is_missing_download(
     method: Aria2RpcMethod,
     code: i64,
@@ -835,6 +839,8 @@ pub(super) fn classify_aria2_download_failure(
     Aria2DownloadFailureClass::TransientOrUnknown
 }
 
+// aster-allow(message-classification): aria2 reports download failures only as text; tracked in
+// https://github.com/AsterCommunity/AsterDrive/issues/801
 fn aria2_error_message_indicates_permanent_client_error(message: &str) -> bool {
     if let Some(status_code) = extract_http_status_code(message)
         && (400..500).contains(&status_code)
@@ -855,6 +861,8 @@ fn aria2_error_message_indicates_permanent_client_error(message: &str) -> bool {
     .any(|phrase| message.contains(phrase))
 }
 
+// aster-allow(message-classification): aria2 reports the HTTP status only inside the error text;
+// tracked in https://github.com/AsterCommunity/AsterDrive/issues/801
 fn extract_http_status_code(message: &str) -> Option<u16> {
     let lower = message.to_ascii_lowercase();
     for marker in ["status=", "status:", "status code", "http status"] {

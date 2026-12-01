@@ -1216,6 +1216,8 @@ fn join_remote_path(base_path: &str, relative_path: &str) -> Result<String> {
     })
 }
 
+// aster-allow(message-classification): russh errors are classified from their text; tracked in
+// https://github.com/AsterCommunity/AsterDrive/issues/800
 fn map_ssh_error(context: &'static str, error: russh::Error) -> StorageError {
     storage_driver_error(
         classify_error_message(&error.to_string()),
@@ -1231,6 +1233,8 @@ fn map_io_error(context: &'static str, error: std::io::Error) -> StorageError {
     storage_driver_error(classify_io_error(&error), format!("{context}: {error}"))
 }
 
+// aster-allow(message-classification): SFTP status and protocol messages are classified from their
+// text; tracked in https://github.com/AsterCommunity/AsterDrive/issues/800
 fn classify_sftp_error(error: &SftpError) -> StorageErrorKind {
     match error {
         SftpError::Status(status) => match status.status_code {
@@ -1258,6 +1262,8 @@ fn is_sftp_connection_reusable_after_error(error: &SftpError) -> bool {
     )
 }
 
+// aster-allow(message-classification): length mismatches and other io errors are classified from
+// their text; tracked in https://github.com/AsterCommunity/AsterDrive/issues/800
 fn classify_io_error(error: &std::io::Error) -> StorageErrorKind {
     if matches!(
         error.kind(),
@@ -1283,6 +1289,8 @@ fn classify_io_error(error: &std::io::Error) -> StorageErrorKind {
     }
 }
 
+// aster-allow(message-classification): keyword classification of SFTP and SSH error text; tracked
+// in https://github.com/AsterCommunity/AsterDrive/issues/800
 fn classify_error_message(message: &str) -> StorageErrorKind {
     let message = message.to_ascii_lowercase();
     if message.contains("no such file") || message.contains("not found") {
@@ -1307,6 +1315,8 @@ fn classify_error_message(message: &str) -> StorageErrorKind {
     }
 }
 
+// aster-allow(message-classification): falls back to the error text for not-found; tracked in
+// https://github.com/AsterCommunity/AsterDrive/issues/800
 fn is_sftp_not_found(error: &SftpError) -> bool {
     matches!(
         error,

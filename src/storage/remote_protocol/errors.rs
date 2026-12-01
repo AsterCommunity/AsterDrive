@@ -3,6 +3,8 @@ use crate::api::api_error_code::ApiErrorCode;
 use crate::errors::{AsterError, precondition_failed_with_code, storage_driver_error_with_code};
 use aster_drive_storage::StorageErrorKind;
 
+// aster-allow(message-classification): the upload stream length mismatch only surfaces as error
+// text; tracked in https://github.com/AsterCommunity/AsterDrive/issues/800
 pub(super) fn map_reqwest_error(error: reqwest::Error) -> AsterError {
     let message = error.to_string();
     let kind = if message.contains("reader exceeded declared size")

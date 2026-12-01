@@ -42,11 +42,15 @@ pub fn map_bulk_name_db_err(err: DbErr, message: &str) -> AsterError {
 }
 
 /// Returns true when `err` is exactly the duplicate-name validation error for `name`.
+// aster-allow(message-classification): duplicate names are recognised by the validation message;
+// tracked in https://github.com/AsterCommunity/AsterDrive/issues/801
 pub fn is_duplicate_name_error(err: &AsterError, name: &str) -> bool {
     matches!(err, AsterError::ValidationError(_)) && err.message() == duplicate_name_message(name)
 }
 
 /// Returns true when `err` is a duplicate-file-name validation error for any name.
+// aster-allow(message-classification): duplicate names are recognised by the validation message;
+// tracked in https://github.com/AsterCommunity/AsterDrive/issues/801
 pub fn is_any_duplicate_name_error(err: &AsterError) -> bool {
     matches!(err, AsterError::ValidationError(_))
         && err.message().starts_with("file '")

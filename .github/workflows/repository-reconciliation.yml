@@ -34,14 +34,14 @@ jobs:
           permission-pull-requests: write
 
       - name: Reconcile open pull requests and CI incidents
-        uses: AsterCommunity/aster-automation@ab0fb848b4906d2590ebcfbcc88c7930d41a9370 # v0.1.0 candidate
+        uses: AsterCommunity/aster-automation@88967267bfc8b0663b0fe92a424a6245f78c8fe0 # v0.1.0 candidate
         with:
           mode: reconcile-repository
           token: ${{ steps.app-token.outputs.token }}
           config-path: .github/aster-automation.json
 
       - name: Update release readiness dashboard
-        uses: AsterCommunity/aster-automation@ab0fb848b4906d2590ebcfbcc88c7930d41a9370 # v0.1.0 candidate
+        uses: AsterCommunity/aster-automation@88967267bfc8b0663b0fe92a424a6245f78c8fe0 # v0.1.0 candidate
         with:
           mode: milestone-dashboard
           token: ${{ steps.app-token.outputs.token }}
@@ -68,7 +68,7 @@ jobs:
           permission-pull-requests: write
 
       - name: Open or refresh the clippy contract pull request
-        uses: AsterCommunity/aster-automation@ab0fb848b4906d2590ebcfbcc88c7930d41a9370 # v0.1.0 candidate
+        uses: AsterCommunity/aster-automation@88967267bfc8b0663b0fe92a424a6245f78c8fe0 # v0.1.0 candidate
         with:
           mode: sync-clippy-contract
           token: ${{ steps.app-token.outputs.token }}

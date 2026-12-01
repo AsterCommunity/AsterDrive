@@ -112,6 +112,8 @@ async fn main() -> std::io::Result<()> {
     let config_load_report =
         aster_drive::config::init_config_at(&config_location).map_err(io_other)?;
     for message in config_load_report.messages() {
+        // aster-allow(message-classification): not an error: hides the informational config-loaded
+        // line before printing
         if !message.starts_with("[INFO] Configuration loaded from:") {
             eprintln!("{message}");
         }
