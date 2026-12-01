@@ -3094,11 +3094,10 @@ async fn test_storage_migration_multipart_verification_failure_cleans_object_and
     let stats = task::drain(&state)
         .await
         .expect("multipart verification failure task should drain");
-    assert_eq!(stats.failed, 1);
-
     let task = background_task_repo::find_by_id(state.writer_db(), task_id)
         .await
         .expect("task should exist");
+    assert_eq!(stats.failed, 1, "DIAG {stats:?} {task:?}");
     assert_eq!(task.status, BackgroundTaskStatus::Failed);
     assert!(
         task.last_error

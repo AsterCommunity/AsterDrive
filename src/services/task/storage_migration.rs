@@ -1302,7 +1302,7 @@ async fn copy_blob_streaming(
         context.ensure_active()?;
         let copied_hash = digest.finish_hex()?;
         if is_content_sha256_blob_key(&blob.hash) && copied_hash != blob.hash {
-            return Err(AsterError::storage_driver_error(format!(
+            return Err(verification_mismatch(format!(
                 "copied blob hash mismatch for blob #{}",
                 blob.id
             )));
@@ -1405,7 +1405,7 @@ async fn copy_blob_multipart(
 
         let copied_hash = sha256_digest_to_hex(&sha2::Digest::finalize(hasher));
         if is_content_sha256_blob_key(&blob.hash) && copied_hash != blob.hash {
-            return Err(AsterError::storage_driver_error(format!(
+            return Err(verification_mismatch(format!(
                 "copied blob hash mismatch for blob #{}",
                 blob.id
             )));
@@ -1571,6 +1571,14 @@ fn is_content_sha256_blob_key(hash: &str) -> bool {
     hash.len() == 64 && hash.bytes().all(|byte| byte.is_ascii_hexdigit())
 }
 
+/// A migrated object that does not match its source is a permanent failure,
+/// not a provider outage. The kind is explicit: these messages carry object
+/// keys, blob ids and sizes, and inferring the kind from the text would read a
+/// random key such as `files/…-4297-…` as HTTP 429 and auto-retry the task.
+fn verification_mismatch(message: String) -> AsterError {
+    crate::errors::storage_driver_error(StorageErrorKind::Precondition, message)
+}
+
 async fn verify_existing_target(
     context: &TaskExecutionContext,
     target_driver: &dyn StorageDriver,
@@ -1607,7 +1615,7 @@ async fn verify_target_object(
     context.ensure_active()?;
     let actual_size = u64_to_i64(metadata.size, "target blob metadata size")?;
     if actual_size != expected_size {
-        return Err(AsterError::storage_driver_error(format!(
+        return Err(verification_mismatch(format!(
             "target object size mismatch for {target_path}: expected {expected_size}, got {actual_size}"
         )));
     }
@@ -1627,7 +1635,7 @@ async fn verify_target_object(
     }
     let actual_hash = sha256_digest_to_hex(&sha2::Digest::finalize(hasher));
     if actual_hash != expected_hash {
-        return Err(AsterError::storage_driver_error(format!(
+        return Err(verification_mismatch(format!(
             "target object hash mismatch for {target_path}"
         )));
     }
@@ -1966,6 +1974,67 @@ mod tests {
         let error = migration_multipart_part_plan(i64::MAX, i64::MAX, capabilities)
             .expect_err("part size arithmetic should reject overflow");
         assert!(error.to_string().contains("overflow"));
+    }
+
+    /// The flaky `..._multipart_verification_failure_...` integration test:
+    /// object keys are random UUIDs, and a key containing `429`, `500`, `504`
+    /// or `404` made the message-inferred storage error kind retryable, so the
+    /// migration task was retried instead of failed. The kind of a
+    /// verification mismatch must not depend on digits in the key.
+    #[tokio::test]
+    async fn verification_mismatch_never_auto_retries_whatever_the_object_key() {
+        let root =
+            std::env::temp_dir().join(format!("aster-migration-verify-{}", uuid::Uuid::new_v4()));
+        std::fs::create_dir_all(&root).unwrap();
+        let driver =
+            crate::storage::drivers::local::LocalDriver::new(root.to_str().unwrap()).unwrap();
+        let context = TaskExecutionContext::new(
+            TaskLease::new(42, 7),
+            std::time::Duration::from_secs(60),
+            CancellationToken::new(),
+        );
+        let expected = b"expected content";
+        let expected_hash = sha256_hex(expected);
+        for key in [
+            "files/0000-4297-0000",
+            "files/0000-0500-0000",
+            "files/0000-0504-0000",
+            "files/0000-0404-0000",
+        ] {
+            // Same size, different bytes: the hash check fails.
+            driver.put(key, b"corrupt content!").await.unwrap();
+            let error = verify_target_object(
+                &context,
+                &driver,
+                key,
+                &expected_hash,
+                i64::try_from(expected.len()).unwrap(),
+            )
+            .await
+            .expect_err("a corrupt target must fail verification");
+            assert_eq!(
+                crate::services::task::registry::task_retry_class(
+                    aster_drive_model::types::BackgroundTaskKind::StoragePolicyMigration,
+                    &error,
+                ),
+                aster_forge_tasks::TaskRetryClass::Manual,
+                "{key}: {error}"
+            );
+            // Different size: the size check fails first.
+            driver.put(key, b"short").await.unwrap();
+            let error = verify_target_object(&context, &driver, key, &expected_hash, 500)
+                .await
+                .expect_err("a truncated target must fail verification");
+            assert_eq!(
+                crate::services::task::registry::task_retry_class(
+                    aster_drive_model::types::BackgroundTaskKind::StoragePolicyMigration,
+                    &error,
+                ),
+                aster_forge_tasks::TaskRetryClass::Manual,
+                "{key}: {error}"
+            );
+        }
+        std::fs::remove_dir_all(root).unwrap();
     }
 
     #[tokio::test]
