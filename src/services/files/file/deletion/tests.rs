@@ -644,6 +644,49 @@ async fn ensure_blob_cleanup_if_unreferenced_deletes_virtual_empty_metadata_only
     );
 }
 
+/// #787 gap 2: a stored count that drifted to zero while a file still
+/// references the blob must not authorize deleting the object. Both cleanup
+/// entry points claim only after the locked recount, which also repairs the
+/// count.
+#[tokio::test]
+async fn drifted_zero_count_with_a_live_reference_does_not_delete_the_object() {
+    let (state, user, policy, driver) = build_deletion_test_state().await;
+    let db = state.writer_db();
+    let blob = create_blob(db, policy.id, "files/drifted-live.bin", 9, 1).await;
+    driver.insert_object(blob.storage_path.as_deref().expect("stored fixture path"));
+    create_file(db, user.id, blob.id, 9, "drifted-live.bin").await;
+
+    assert!(file_repo::set_blob_ref_count(db, blob.id, 0).await.unwrap());
+    assert!(
+        ensure_blob_cleanup_if_unreferenced(&state, blob.id).await,
+        "a live reference means no cleanup is needed"
+    );
+    assert_eq!(driver.delete_calls(), 0, "live object must not be deleted");
+    assert_eq!(
+        file_repo::find_blob_by_id(db, blob.id)
+            .await
+            .unwrap()
+            .ref_count,
+        1,
+        "the recount repairs the drifted count"
+    );
+
+    assert!(file_repo::set_blob_ref_count(db, blob.id, 0).await.unwrap());
+    let drifted = file_repo::find_blob_by_id(db, blob.id).await.unwrap();
+    assert!(
+        !cleanup_unreferenced_blob(&state, &drifted).await,
+        "maintenance cleanup must refuse a referenced blob"
+    );
+    assert_eq!(driver.delete_calls(), 0, "live object must not be deleted");
+    assert_eq!(
+        file_repo::find_blob_by_id(db, blob.id)
+            .await
+            .unwrap()
+            .ref_count,
+        1
+    );
+}
+
 #[tokio::test]
 async fn ensure_blob_cleanup_if_unreferenced_skips_referenced_blob() {
     let (state, _user, policy, driver) = build_deletion_test_state().await;

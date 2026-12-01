@@ -52,14 +52,23 @@ pub(crate) async fn ensure_blob_cleanup_if_unreferenced(
         return true;
     }
 
-    match file_repo::claim_blob_cleanup(state.writer_db(), current_blob.id).await {
-        Ok(true) => {
-            cleanup_claimed_blob(state, &current_blob, &mut |policy| {
+    // Claim only after a locked recount of live file and revision references:
+    // the stored count alone may have drifted. `None` means a live reference
+    // exists (the count was repaired) or another worker won the claim.
+    match crate::services::ops::integrity::reconcile_blob_reference_count(
+        state.writer_db(),
+        current_blob.id,
+        crate::services::ops::integrity::BlobReconcileIntent::Cleanup,
+    )
+    .await
+    {
+        Ok(Some(claimed)) => {
+            cleanup_claimed_blob(state, &claimed.blob, &mut |policy| {
                 state.driver_registry().get_driver(policy)
             })
             .await
         }
-        Ok(false) => true,
+        Ok(None) => true,
         Err(error) => {
             tracing::warn!(
                 blob_id = current_blob.id,
@@ -131,25 +140,32 @@ where
         return false;
     }
 
-    match file_repo::claim_blob_cleanup(state.writer_db(), current_blob.id).await {
-        Ok(true) => {}
-        Ok(false) => {
+    // Claim only after a locked recount of live file and revision references:
+    // the stored count alone may have drifted. `None` means a live reference
+    // exists (the count was repaired) or another worker won the claim.
+    match crate::services::ops::integrity::reconcile_blob_reference_count(
+        state.writer_db(),
+        current_blob.id,
+        crate::services::ops::integrity::BlobReconcileIntent::Cleanup,
+    )
+    .await
+    {
+        Ok(Some(claimed)) => cleanup_claimed_blob(state, &claimed.blob, driver_for_policy).await,
+        Ok(None) => {
             tracing::warn!(
                 blob_id = current_blob.id,
-                "skipping blob cleanup because another worker already claimed it or it was revived"
+                "skipping blob cleanup because the recount found a live reference or another worker claimed it"
             );
-            return false;
+            false
         }
         Err(error) => {
             tracing::warn!(
                 blob_id = current_blob.id,
                 "failed to claim blob cleanup: {error}"
             );
-            return false;
+            false
         }
     }
-
-    cleanup_claimed_blob(state, &current_blob, driver_for_policy).await
 }
 
 enum CompletedBlobCleanup {
