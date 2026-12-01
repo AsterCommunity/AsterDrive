@@ -388,20 +388,25 @@ async fn create_blob(
     ref_count: i32,
 ) -> file_blob::Model {
     let now = Utc::now();
-    file_blob::ActiveModel {
-        hash: Set(format!("blob-{}", uuid::Uuid::new_v4())),
-        size: Set(size),
-        policy_id: Set(policy_id),
-        storage_path: Set(Some(storage_path.to_string())),
-        thumbnail_path: Set(None),
-        thumbnail_processor: Set(None),
-        thumbnail_version: Set(None),
-        ref_count: Set(ref_count),
-        created_at: Set(now),
-        updated_at: Set(now),
-        ..Default::default()
-    }
-    .insert(db)
+    // Through the production insert, so a claimed fixture (`ref_count = -1`)
+    // leaves the dedup key (`adoptable = NULL`) exactly as a real claim does.
+    file_repo::create_blob(
+        db,
+        file_blob::ActiveModel {
+            hash: Set(format!("blob-{}", uuid::Uuid::new_v4())),
+            size: Set(size),
+            policy_id: Set(policy_id),
+            storage_path: Set(Some(storage_path.to_string())),
+            backing: Set(aster_drive_model::types::file_blob::FileBlobBacking::Stored),
+            thumbnail_path: Set(None),
+            thumbnail_processor: Set(None),
+            thumbnail_version: Set(None),
+            ref_count: Set(ref_count),
+            created_at: Set(now),
+            updated_at: Set(now),
+            ..Default::default()
+        },
+    )
     .await
     .expect("test blob should insert")
 }
