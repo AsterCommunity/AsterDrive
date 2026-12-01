@@ -8,13 +8,15 @@ use sea_orm::{
 
 use crate::api::api_error_code::ApiErrorCode;
 use crate::config::auth_runtime::RuntimeContactVerificationPolicy;
-use crate::db::repository::{contact_verification_token_repo, user_repo};
+use crate::db::repository::{contact_verification_token_repo, user_email_claim_repo, user_repo};
 use crate::errors::{AsterError, MapAsterErr, Result, validation_error_with_code};
 use crate::runtime::SharedRuntimeState;
 use crate::services::mail::sender;
 use aster_drive_model::entities::{contact_verification_token, user};
+use aster_drive_model::types::user::UserEmailClaimKind;
 use aster_drive_model::types::{UserRole, UserStatus, VerificationChannel, VerificationPurpose};
 use aster_forge_crypto as hash;
+use aster_forge_db::transaction;
 use aster_forge_utils::numbers::u64_to_i64;
 
 use super::validation::{normalize_email, normalize_username, validate_password};
@@ -29,7 +31,7 @@ fn username_exists_error() -> AsterError {
     validation_error_with_code(ApiErrorCode::AuthUsernameExists, "username already exists")
 }
 
-fn email_exists_error() -> AsterError {
+pub(super) fn email_exists_error() -> AsterError {
     validation_error_with_code(ApiErrorCode::AuthEmailExists, "email already exists")
 }
 
@@ -38,21 +40,6 @@ fn identifier_exists_error() -> AsterError {
         ApiErrorCode::AuthIdentifierExists,
         "username or email already exists",
     )
-}
-
-async fn map_user_create_db_err<C: ConnectionTrait>(
-    db: &C,
-    err: DbErr,
-    username: &str,
-    email: &str,
-) -> AsterError {
-    if aster_forge_db::database_error_kind(&err)
-        != Some(aster_forge_db::DatabaseErrorKind::UniqueConstraint)
-    {
-        return AsterError::from(err);
-    }
-
-    map_user_create_conflict(db, username, email).await
 }
 
 async fn map_user_create_conflict<C: ConnectionTrait>(
@@ -193,7 +180,7 @@ pub(crate) async fn hash_new_password(
         .map_err(AsterError::from)
 }
 
-pub(crate) async fn create_user_with_role<C: ConnectionTrait>(
+pub(crate) async fn create_user_with_role<C: ConnectionTrait + TransactionTrait>(
     db: &C,
     state: &impl SharedRuntimeState,
     input: CreateUserWithRoleInput<'_>,
@@ -209,7 +196,7 @@ pub(crate) async fn create_user_with_role<C: ConnectionTrait>(
     create_user_with_policy_group(db, state, input, Some(policy_group_id)).await
 }
 
-async fn create_user_with_policy_group<C: ConnectionTrait>(
+async fn create_user_with_policy_group<C: ConnectionTrait + TransactionTrait>(
     db: &C,
     state: &impl SharedRuntimeState,
     input: CreateUserWithRoleInput<'_>,
@@ -262,20 +249,44 @@ async fn create_user_with_policy_group<C: ConnectionTrait>(
         updated_at: Set(now),
         ..Default::default()
     };
-    let user = match insert_user_with_conflict_marker(db, model).await {
+    // The account row and its email claim commit together (a savepoint inside a caller's
+    // transaction): the claim's unique address decides a race with another account's pending
+    // email change, which the users table's two separate unique indexes cannot (#791).
+    let created = transaction::with_transaction(db, async |txn| {
+        let Some(user) = insert_user_with_conflict_marker(txn, model).await? else {
+            return Ok(None);
+        };
+        if !user_email_claim_repo::insert_if_unclaimed(
+            txn,
+            user.id,
+            &user.email,
+            UserEmailClaimKind::Email,
+        )
+        .await?
+        {
+            return Err(email_exists_error());
+        }
+        Ok(Some(user))
+    })
+    .await;
+    let user = match created {
         Ok(Some(user)) => user,
         Ok(None) => {
             return Err(map_user_create_conflict(db, &username_for_err, &email_for_err).await);
         }
-        Err(err) => {
-            return Err(map_user_create_db_err(db, err, &username_for_err, &email_for_err).await);
+        Err(err)
+            if err.database_error_kind()
+                == Some(aster_forge_db::DatabaseErrorKind::UniqueConstraint) =>
+        {
+            return Err(map_user_create_conflict(db, &username_for_err, &email_for_err).await);
         }
+        Err(err) => return Err(err),
     };
 
     Ok(user)
 }
 
-pub(super) async fn create_first_admin<C: ConnectionTrait>(
+pub(super) async fn create_first_admin<C: ConnectionTrait + TransactionTrait>(
     db: &C,
     state: &impl SharedRuntimeState,
     username: &str,

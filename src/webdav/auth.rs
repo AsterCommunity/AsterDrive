@@ -11,6 +11,7 @@ use serde::{Deserialize, Serialize};
 use crate::db::repository::webdav_account_repo;
 use crate::errors::{AsterError, MapAsterErr};
 use crate::runtime::SharedRuntimeState;
+use crate::services::auth::local::shared::DUMMY_PASSWORD_HASH;
 use crate::services::workspace::storage::WorkspaceStorageScope;
 
 /// WebDAV 认证结果
@@ -203,36 +204,34 @@ async fn authenticate_basic(
         .await
         .map_err(|retry_after| WebdavAuthError::RateLimited { retry_after })?;
 
-    // 查 WebDAV 专用账号
-    let account = match webdav_account_repo::find_by_username(state.writer_db(), username).await? {
-        Some(account) => account,
-        None => {
+    // 查 WebDAV 专用账号。未知用户名先用 dummy hash 做同样的 Argon2 校验，再判断账号状态：
+    // 未知、禁用与密码错误的响应和退避计数一致，都做一次 Argon2 校验（耗时随存储哈希的参数，
+    // dummy 使用默认工作因子），不在校验前按账号状态提前返回。
+    let account = webdav_account_repo::find_by_username(state.writer_db(), username).await?;
+    let password_verification = state
+        .runtime_config()
+        .password_hash_runtime()
+        .verify_password(
+            password,
+            account.as_ref().map_or(DUMMY_PASSWORD_HASH, |account| {
+                account.password_hash.as_str()
+            }),
+        )
+        .await
+        .map_err(AsterError::from)?;
+    let account = match account {
+        Some(account) if account.is_active && password_verification.is_valid => account,
+        account => {
+            if let Some(account) = account.filter(|account| !account.is_active) {
+                tracing::info!(
+                    webdav_account_id = account.id,
+                    "webdav login rejected: webdav account is disabled"
+                );
+            }
             rate_limit::record_username_failure(state, protection.enabled(), username).await;
             return Err(AsterError::auth_invalid_credentials("invalid WebDAV credentials").into());
         }
     };
-
-    if !account.is_active {
-        rate_limit::record_username_failure(state, protection.enabled(), username).await;
-        tracing::info!(
-            webdav_account_id = account.id,
-            "webdav login rejected: webdav account is disabled"
-        );
-        // 与“账号不存在/密码错误”返回同一响应，避免向已知用户名的攻击者
-        // 泄露账号状态；禁用细节只进日志。
-        return Err(AsterError::auth_invalid_credentials("invalid WebDAV credentials").into());
-    }
-
-    let password_verification = state
-        .runtime_config()
-        .password_hash_runtime()
-        .verify_password(password, &account.password_hash)
-        .await
-        .map_err(AsterError::from)?;
-    if !password_verification.is_valid {
-        rate_limit::record_username_failure(state, protection.enabled(), username).await;
-        return Err(AsterError::auth_invalid_credentials("invalid WebDAV credentials").into());
-    }
 
     let verified_hash = account.password_hash.clone();
     if password_verification.needs_rehash {
@@ -880,6 +879,82 @@ mod tests {
             .await,
             Err(WebdavAuthError::RateLimited { .. })
         ));
+    }
+
+    /// Four Basic Auth attempts from rotating addresses: whether each was rate limited.
+    async fn backoff_transcript(
+        state: &PrimaryAppState,
+        username: &str,
+        password: &str,
+    ) -> Vec<bool> {
+        let mut outcomes = Vec::new();
+        for index in 0..4 {
+            let peer = format!("198.51.100.{}:12345", index + 30);
+            let outcome = authenticate_webdav(
+                &basic_request_with(username, password, wide_protection(), &peer),
+                state,
+            )
+            .await;
+            assert!(outcome.is_err(), "{username} must not authenticate");
+            outcomes.push(matches!(outcome, Err(WebdavAuthError::RateLimited { .. })));
+        }
+        outcomes
+    }
+
+    async fn disable_account(
+        state: &PrimaryAppState,
+        account_id: i64,
+        password_hash: Option<&str>,
+    ) {
+        let account =
+            crate::db::repository::webdav_account_repo::find_by_id(state.writer_db(), account_id)
+                .await
+                .unwrap();
+        let mut active = account.into_active_model();
+        active.is_active = Set(false);
+        if let Some(password_hash) = password_hash {
+            active.password_hash = Set(password_hash.to_string());
+        }
+        active.update(state.writer_db()).await.unwrap();
+    }
+
+    /// Unknown usernames, wrong passwords and disabled accounts (even with the right password)
+    /// are rejected alike and count toward the same per-username backoff.
+    #[actix_web::test]
+    async fn every_rejection_counts_toward_the_username_backoff_alike() {
+        let expected = [false, false, false, true];
+        let state = build_auth_test_state().await;
+        let (username, password, _, _, _) = seed_webdav_account(&state).await;
+        assert_eq!(
+            backoff_transcript(&state, "webdav-unknown", &password).await,
+            expected
+        );
+        assert_eq!(
+            backoff_transcript(&state, &username, "wrong-password").await,
+            expected
+        );
+
+        let state = build_auth_test_state().await;
+        let (username, password, _, account_id, _) = seed_webdav_account(&state).await;
+        disable_account(&state, account_id, None).await;
+        assert_eq!(
+            backoff_transcript(&state, &username, &password).await,
+            expected
+        );
+    }
+
+    /// A disabled account's password is verified before its state: with a verifier that cannot
+    /// be checked every attempt fails inside verification, and those internal errors are not
+    /// counted, where a state-first check would have counted three rejections and backed off.
+    #[actix_web::test]
+    async fn disabled_account_verifies_the_password_before_its_state() {
+        let state = build_auth_test_state().await;
+        let (username, password, _, account_id, _) = seed_webdav_account(&state).await;
+        disable_account(&state, account_id, Some("broken-password-hash")).await;
+        assert_eq!(
+            backoff_transcript(&state, &username, &password).await,
+            [false, false, false, false]
+        );
     }
 
     #[actix_web::test]

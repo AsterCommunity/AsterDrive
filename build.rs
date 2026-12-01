@@ -5,7 +5,6 @@ use std::fs;
 use std::hash::{Hash, Hasher};
 use std::io;
 use std::path::{Path, PathBuf};
-
 use std::process::Command;
 
 const BUILD_TIME_ENV: &str = "ASTER_BUILD_TIME";
@@ -17,9 +16,10 @@ const FRONTEND_DIST_ENV: &str = "ASTER_FRONTEND_DIST_DIR";
 const FALLBACK_MARKER_FILE: &str = ".asterdrive-frontend-fallback";
 const FALLBACK_MARKER_CONTENT: &str = "asterdrive-frontend-fallback-v1\n";
 const LEGACY_FALLBACK_TEXT: &str = "Frontend Not Built";
+const MISSING_DIST_WATCH_DIR: &str = "frontend-dist-watch";
+const MISSING_DIST_WATCH_LINK: &str = "dist";
 
 fn main() -> Result<(), Box<dyn std::error::Error>> {
-    println!("cargo:rerun-if-changed=frontend-panel/dist");
     println!("cargo:rerun-if-env-changed={BUILD_TIME_ENV}");
     println!("cargo:rerun-if-env-changed={BUILD_REVISION_ENV}");
 
@@ -40,6 +40,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     let target =
         env::var("TARGET").map_err(|error| io::Error::other(format!("missing TARGET: {error}")))?;
     configure_build_context(&profile, &target)?;
+    watch_frontend_dist(&dist_path, Path::new(&out_dir))?;
 
     let selected_dist_path = match frontend_dist_state(&dist_path)? {
         FrontendDistState::Real => dist_path,
@@ -204,6 +205,79 @@ fn configure_build_context(profile: &str, target: &str) -> io::Result<()> {
         println!("cargo:rustc-env={name}={value}");
     }
 
+    Ok(())
+}
+
+/// Registers the frontend dist as a build input without ever leaving a missing path in Cargo's
+/// rerun list: Cargo treats a missing `rerun-if-changed` path as stale on every build.
+///
+/// An existing dist is watched directly; Cargo scans it recursively, and deleting it turns the
+/// path missing, which reruns this script once. A missing dist is watched through a symlink in a
+/// directory under `OUT_DIR`. Cargo walks that directory following links: the dangling link is
+/// skipped, and once `frontend-panel/dist` appears Cargo descends into it alone. Neither path
+/// scans `frontend-panel/node_modules` or `target/`. Where no directory symlink can be created
+/// the missing dist is watched directly, so creating it is still detected at the cost of rerunning
+/// every build.
+fn watch_frontend_dist(dist_path: &Path, out_dir: &Path) -> io::Result<()> {
+    if dist_path.exists() {
+        println!("cargo:rerun-if-changed={}", dist_path.display());
+        return Ok(());
+    }
+    let watch_dir = out_dir.join(MISSING_DIST_WATCH_DIR);
+    match prepare_missing_dist_watch(&watch_dir, dist_path) {
+        Ok(()) => println!("cargo:rerun-if-changed={}", watch_dir.display()),
+        Err(error) => {
+            println!(
+                "cargo:warning=cannot link the missing frontend dist for change detection ({error}); the build script reruns until frontend-panel/dist exists"
+            );
+            println!("cargo:rerun-if-changed={}", dist_path.display());
+        }
+    }
+    Ok(())
+}
+
+/// Keeps `<watch_dir>/dist` linked to the missing dist. The directory is backdated after every
+/// run: it only holds the link, and a creation time newer than the run's start would make the
+/// next unchanged build stale.
+fn prepare_missing_dist_watch(watch_dir: &Path, dist_path: &Path) -> io::Result<()> {
+    let link = watch_dir.join(MISSING_DIST_WATCH_LINK);
+    if fs::read_link(&link).ok().as_deref() != Some(dist_path) {
+        if watch_dir.exists() {
+            fs::remove_dir_all(watch_dir)?;
+        }
+        fs::create_dir_all(watch_dir)?;
+        symlink_dir(dist_path, &link)?;
+    }
+    backdate_directory(watch_dir)
+}
+
+#[cfg(unix)]
+fn symlink_dir(target: &Path, link: &Path) -> io::Result<()> {
+    std::os::unix::fs::symlink(target, link)
+}
+
+#[cfg(windows)]
+fn symlink_dir(target: &Path, link: &Path) -> io::Result<()> {
+    std::os::windows::fs::symlink_dir(target, link)
+}
+
+#[cfg(not(any(unix, windows)))]
+fn symlink_dir(_target: &Path, _link: &Path) -> io::Result<()> {
+    Err(io::Error::new(
+        io::ErrorKind::Unsupported,
+        "directory symlinks are unsupported on this host",
+    ))
+}
+
+#[cfg(unix)]
+fn backdate_directory(directory: &Path) -> io::Result<()> {
+    fs::File::open(directory)?.set_modified(std::time::SystemTime::UNIX_EPOCH)
+}
+
+/// Opening a directory handle needs backup semantics on Windows; the new link directory then
+/// settles after one more run instead.
+#[cfg(not(unix))]
+fn backdate_directory(_directory: &Path) -> io::Result<()> {
     Ok(())
 }
 
@@ -626,5 +700,36 @@ mod tests {
             source_identity(&repository_path, None).unwrap().dirty,
             Some(false)
         );
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn missing_dist_watch_links_the_dist_and_stays_backdated() {
+        let root = directory("missing-dist-watch");
+        let watch_dir = root.path().join("out/frontend-dist-watch");
+        let dist = root.path().join("frontend-panel/dist");
+
+        prepare_missing_dist_watch(&watch_dir, &dist).unwrap();
+        let link = watch_dir.join(MISSING_DIST_WATCH_LINK);
+        assert_eq!(std::fs::read_link(&link).unwrap(), dist);
+        assert!(!link.exists(), "the link dangles while the dist is missing");
+        let backdated = || {
+            std::fs::metadata(&watch_dir).unwrap().modified().unwrap()
+                == std::time::SystemTime::UNIX_EPOCH
+        };
+        assert!(backdated());
+
+        // An unchanged rerun keeps the link; a moved dist is relinked.
+        prepare_missing_dist_watch(&watch_dir, &dist).unwrap();
+        assert_eq!(std::fs::read_link(&link).unwrap(), dist);
+        let moved = root.path().join("moved/frontend-panel/dist");
+        prepare_missing_dist_watch(&watch_dir, &moved).unwrap();
+        assert_eq!(std::fs::read_link(&link).unwrap(), moved);
+        assert!(backdated());
+
+        // Once the dist appears, the link resolves into it.
+        std::fs::create_dir_all(&moved).unwrap();
+        std::fs::write(moved.join("index.html"), "real").unwrap();
+        assert!(link.join("index.html").is_file());
     }
 }

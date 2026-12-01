@@ -1149,6 +1149,55 @@ pub async fn setup_with_memory_cache() -> PrimaryAppState {
     }
 }
 
+/// Waits until at least `sessions` other sessions are blocked behind uncommitted writers. SQLite
+/// has a single writer connection, so the blocked operations wait for the pool instead and only a
+/// short pause is needed for them to queue.
+pub async fn wait_for_lock_waits(state: &PrimaryAppState, sessions: i64) {
+    use sea_orm::{ConnectionTrait, DbBackend, Statement};
+
+    let db = state.writer_db();
+    let probe = match db.get_database_backend() {
+        DbBackend::Postgres => {
+            "SELECT COUNT(*) FROM pg_stat_activity WHERE wait_event_type = 'Lock' AND datname = current_database()"
+        }
+        // InnoDB does not report this wait as `LOCK WAIT` in `innodb_trx`. The blocked
+        // statement (an INSERT on the unique index, or a DELETE on the winner's next-key lock)
+        // shows up as a statement that stays executing on another connection.
+        DbBackend::MySql => {
+            "SELECT COUNT(*) FROM information_schema.processlist WHERE db = DATABASE() \
+             AND id <> CONNECTION_ID() AND command IN ('Execute', 'Query') AND info IS NOT NULL"
+        }
+        _ => {
+            tokio::time::sleep(std::time::Duration::from_millis(200)).await;
+            return;
+        }
+    };
+    let deadline = tokio::time::Instant::now() + std::time::Duration::from_secs(30);
+    // A statement seen in several consecutive polls is blocked, not merely running.
+    let mut consecutive = 0;
+    loop {
+        let row = db
+            .query_one_raw(Statement::from_string(db.get_database_backend(), probe))
+            .await
+            .unwrap()
+            .expect("count query returns one row");
+        let waiting: i64 = row.try_get_by_index(0).unwrap();
+        consecutive = if waiting >= sessions {
+            consecutive + 1
+        } else {
+            0
+        };
+        if consecutive >= 10 {
+            return;
+        }
+        assert!(
+            tokio::time::Instant::now() < deadline,
+            "fewer than {sessions} sessions ever blocked behind the uncommitted writer"
+        );
+        tokio::time::sleep(std::time::Duration::from_millis(20)).await;
+    }
+}
+
 pub fn test_password_hash_policy(memory_kib: u32) -> aster_forge_crypto::PasswordHashPolicy {
     aster_forge_crypto::PasswordHashPolicy::new(
         aster_forge_crypto::PasswordHashWorkFactor::new(memory_kib, 1, 1, 32).unwrap(),

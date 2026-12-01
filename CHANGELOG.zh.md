@@ -7,6 +7,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Security
+
+- **先校验密码再判断账号状态** — 网页登录和 WebDAV Basic Auth 先校验密码（未知标识符和 WebDAV 用户名校验 dummy hash），再看账号状态，未知、密码错误、禁用、待激活四种拒绝都做一次 Argon2 校验，不再按账号状态提前返回。响应不变：网页登录四种情况仍返回 `401 auth.credentials_failed`，WebDAV 返回 `401`。透明的密码哈希升级只在登录成功时执行。(#792)
+
+### Fixed
+
+- **同一邮箱被两个账号占用** — `users.email` 与 `users.pending_email` 各有独立唯一索引，注册（或管理员创建、接受邀请）与另一账号并发的邮箱变更可能同时提交同一地址。迁移 `m20261130_000001_user_email_claims` 新增 `user_email_claims` 表，每个被占用地址一行并带唯一索引；写入任一列都在同一事务内占用地址，SQLite、PostgreSQL、MySQL 上都只有一个写入成功，另一个返回通用的 `400 auth.identifier_exists`。新的变更请求会释放上一个待确认地址，确认时重新校验待确认占用。迁移会回填现有地址，并清除地址已被其他账号作为主邮箱占用的待确认变更（它们本就无法确认）。回滚迁移只删除占用表，不会恢复这些被清除的待确认变更，受影响的用户需要重新发起邮箱变更。升级时请执行数据库迁移。(#791)
+
+- **缺少前端产物时构建脚本反复执行** — 没有 `frontend-panel/dist` 时，每次未改动的 `cargo build` 都会重跑 `build.rs` 并刷新构建时间。现在通过 `OUT_DIR` 下的链接观察缺失的 dist，未改动的构建保持新鲜，同时仍能检测到真实 dist 的创建或替换，且不扫描 `frontend-panel/node_modules` 和 `target/`。若主机无法创建该链接（未授予符号链接权限的 Windows），未改动的构建仍会像以前一样重跑 `build.rs`。release 构建仍拒绝缺失或占位的前端。(#780)
+
 ## [v0.7.3] - 2026-11-28
 
 ### Added

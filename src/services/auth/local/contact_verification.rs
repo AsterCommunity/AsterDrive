@@ -6,18 +6,19 @@ use sea_orm::{ActiveModelTrait, IntoActiveModel, Set};
 
 use crate::config::branding;
 use crate::config::local_email_policy::LocalEmailPolicy;
-use crate::db::repository::{contact_verification_token_repo, user_repo};
+use crate::db::repository::{contact_verification_token_repo, user_email_claim_repo, user_repo};
 use crate::errors::{AsterError, MapAsterErr, Result};
 use crate::runtime::SharedRuntimeState;
 use crate::services::auth::flow::{AuthFlowState, contact_verification_snapshot};
 use crate::services::{mail::outbox, mail::template::MailTemplatePayload};
 use aster_drive_model::types::VerificationPurpose;
+use aster_drive_model::types::user::UserEmailClaimKind;
 use aster_forge_crypto as hash;
 
 use super::shared::{
-    ensure_email_available, ensure_resend_allowed, is_active_verification_request_error,
-    issue_contact_verification_token, map_user_email_db_err, password_reset_request_allowed,
-    resend_allowed, update_password_in_connection,
+    email_exists_error, ensure_email_available, ensure_resend_allowed,
+    is_active_verification_request_error, issue_contact_verification_token, map_user_email_db_err,
+    password_reset_request_allowed, resend_allowed, update_password_in_connection,
 };
 use super::validation::{normalize_email, validate_password};
 use super::{
@@ -68,6 +69,19 @@ pub async fn request_email_change(
     let existing = user_repo::lock_by_id(&txn, existing.id).await?;
     if existing.pending_email.as_deref() == Some(normalized_email.as_str()) {
         ensure_resend_allowed(state, &txn, existing.id, VerificationPurpose::ContactChange).await?;
+    }
+    // The pending address is claimed in this transaction; the claim's unique address, not the
+    // pre-check above, decides a race with a registration or another account's change (#791).
+    user_email_claim_repo::release(&txn, existing.id, UserEmailClaimKind::PendingEmail).await?;
+    if !user_email_claim_repo::insert_if_unclaimed(
+        &txn,
+        existing.id,
+        &normalized_email,
+        UserEmailClaimKind::PendingEmail,
+    )
+    .await?
+    {
+        return Err(email_exists_error());
     }
     let mut active = existing.into_active_model();
     active.pending_email = Set(Some(normalized_email.clone()));
@@ -414,6 +428,14 @@ pub async fn confirm_contact_verification(
             ensure_email_available(&txn, &target, Some(existing_user.id)).await?;
 
             if existing_user.email != target {
+                // Re-validate on the claim itself: the address is this account's only while it
+                // still holds the pending claim. Anything else is a lost race and reports the
+                // generic identity conflict; the rollback keeps the token and pending change.
+                user_email_claim_repo::release(&txn, existing_user.id, UserEmailClaimKind::Email)
+                    .await?;
+                if !user_email_claim_repo::promote_pending(&txn, existing_user.id, &target).await? {
+                    return Err(email_exists_error());
+                }
                 let mut active = existing_user.into_active_model();
                 active.email = Set(target.clone());
                 active.pending_email = Set(None);

@@ -468,3 +468,289 @@ async fn email_change_confirmation_losing_the_email_reports_the_email() {
         .expect_err("the email was taken before the write");
     assert_identity_conflict(&error, ApiErrorCode::AuthEmailExists);
 }
+
+/// Admin plus `alice` and `bobby` created through the services, so every address is claimed
+/// (#791). `pool_size` leaves room for concurrent transactions and the lock-wait probe.
+async fn claimed_fixture(pool_size: u32) -> PrimaryAppState {
+    let state = common::setup_with_pool_size(pool_size).await;
+    common::create_test_account(&state, "admin", "admin@example.com", "password123")
+        .await
+        .unwrap();
+    for (username, email) in [("alice", "alice@example.com"), ("bobby", "bob@example.com")] {
+        local::create_user_by_admin(&state, username, email, "password123", false)
+            .await
+            .unwrap();
+    }
+    state
+}
+
+async fn find_user(
+    state: &PrimaryAppState,
+    username: &str,
+) -> Option<aster_drive_model::entities::user::Model> {
+    user_repo::find_by_username(state.writer_db(), username)
+        .await
+        .unwrap()
+}
+
+/// A registration and an email change for the same address race for real: the email change has
+/// claimed the address and is held inside its transaction, the registration passes its pre-check
+/// (the pending email is not committed yet) and blocks on the claim. Exactly one wins; the
+/// registration reports the generic identity conflict and leaves no account behind.
+#[actix_web::test]
+async fn registration_racing_an_email_change_for_the_same_address_loses_to_the_claim() {
+    use aster_drive_model::entities::contact_verification_token;
+    use aster_drive_model::types::{VerificationChannel, VerificationPurpose};
+    use aster_forge_db::lock::LockingSelect;
+
+    let state = claimed_fixture(5).await;
+    let alice = find_user(&state, "alice").await.unwrap();
+    // An earlier, still active change request. The email change replaces it after claiming the
+    // address; holding its row keeps the email change's transaction open at that point.
+    let seeded = contact_verification_token::ActiveModel {
+        user_id: Set(alice.id),
+        channel: Set(VerificationChannel::Email),
+        purpose: Set(VerificationPurpose::ContactChange),
+        target: Set("alice-old-request@example.com".to_string()),
+        token_hash: Set("held-token-hash".to_string()),
+        expires_at: Set(chrono::Utc::now() + chrono::Duration::hours(1)),
+        consumed_at: Set(None),
+        created_at: Set(chrono::Utc::now() - chrono::Duration::days(1)),
+        ..Default::default()
+    }
+    .insert(state.writer_db())
+    .await
+    .unwrap();
+    let blocker = aster_forge_db::transaction::begin(state.writer_db())
+        .await
+        .unwrap();
+    use sea_orm::EntityTrait;
+    contact_verification_token::Entity::find_by_id(seeded.id)
+        .one_for_update(&blocker)
+        .await
+        .unwrap()
+        .unwrap();
+
+    let (change, (registration, ())) = tokio::join!(
+        local::request_email_change(&state, alice.id, "contested@example.com"),
+        async {
+            common::wait_for_lock_waits(&state, 1).await;
+            tokio::join!(
+                local::register(&state, "racer", "contested@example.com", "password123"),
+                async {
+                    common::wait_for_lock_waits(&state, 2).await;
+                    aster_forge_db::transaction::commit(blocker).await.unwrap();
+                }
+            )
+        }
+    );
+
+    // SQLite serializes both on its single writer connection, so either may win there; on
+    // PostgreSQL and MySQL the email change held the claim first.
+    let concurrent = state.writer_db().get_database_backend() != DbBackend::Sqlite;
+    match (change, registration) {
+        (Ok(changed), Err(error)) => {
+            assert_eq!(
+                changed.pending_email.as_deref(),
+                Some("contested@example.com")
+            );
+            assert_identity_conflict(&error, ApiErrorCode::AuthEmailExists);
+            assert!(find_user(&state, "racer").await.is_none());
+        }
+        (Err(error), Ok(registered)) if !concurrent => {
+            assert_eq!(registered.email, "contested@example.com");
+            assert_identity_conflict(&error, ApiErrorCode::AuthEmailExists);
+            assert_eq!(
+                find_user(&state, "alice").await.unwrap().pending_email,
+                None
+            );
+        }
+        outcome => panic!("exactly one claim of the address must win: {outcome:?}"),
+    }
+}
+
+/// The other order: a registration has claimed the address and not committed yet; an email
+/// change requesting it passes its pre-check, blocks on the claim, and loses once the
+/// registration commits.
+#[actix_web::test]
+async fn email_change_racing_a_registration_for_the_same_address_loses_to_the_claim() {
+    use aster_drive::db::repository::user_email_claim_repo;
+    use aster_drive_model::entities::user;
+    use aster_drive_model::types::user::UserEmailClaimKind;
+    use aster_drive_model::types::{UserRole, UserStatus};
+
+    let state = claimed_fixture(4).await;
+    let alice = find_user(&state, "alice").await.unwrap();
+    // The registration's account row and email claim, in its still open transaction.
+    let winner = aster_forge_db::transaction::begin(state.writer_db())
+        .await
+        .unwrap();
+    let now = chrono::Utc::now();
+    let racer = user_repo::create(
+        &winner,
+        user::ActiveModel {
+            username: Set("racer".to_string()),
+            email: Set("contested@example.com".to_string()),
+            password_hash: Set("x".to_string()),
+            role: Set(UserRole::User),
+            status: Set(UserStatus::Active),
+            must_change_password: Set(false),
+            session_version: Set(1),
+            email_verified_at: Set(Some(now)),
+            pending_email: Set(None),
+            storage_used: Set(0),
+            storage_quota: Set(0),
+            policy_group_id: Set(None),
+            created_at: Set(now),
+            updated_at: Set(now),
+            ..Default::default()
+        },
+    )
+    .await
+    .unwrap();
+    assert!(
+        user_email_claim_repo::insert_if_unclaimed(
+            &winner,
+            racer.id,
+            "contested@example.com",
+            UserEmailClaimKind::Email,
+        )
+        .await
+        .unwrap()
+    );
+
+    let (change, ()) = tokio::join!(
+        local::request_email_change(&state, alice.id, "contested@example.com"),
+        async {
+            common::wait_for_lock_waits(&state, 1).await;
+            aster_forge_db::transaction::commit(winner).await.unwrap();
+        }
+    );
+
+    let error = change.expect_err("the registration owns the address");
+    assert_identity_conflict(&error, ApiErrorCode::AuthEmailExists);
+    assert_eq!(
+        find_user(&state, "alice").await.unwrap().pending_email,
+        None
+    );
+    // The failed request queued no confirmation mail.
+    assert_eq!(
+        aster_forge_db::MailOutboxDbStore::new(state.writer_db().clone())
+            .count_active()
+            .await
+            .unwrap(),
+        0
+    );
+}
+
+/// A pending change reserves its address until it is replaced or confirmed; confirming moves the
+/// claim and frees the old address.
+#[actix_web::test]
+async fn email_claims_follow_requests_confirmations_and_account_deletion() {
+    let state = claimed_fixture(1).await;
+    let alice = find_user(&state, "alice").await.unwrap();
+
+    local::request_email_change(&state, alice.id, "alice-first@example.com")
+        .await
+        .unwrap();
+    let error = local::register(&state, "carol", "alice-first@example.com", "password123")
+        .await
+        .expect_err("a pending change reserves its address");
+    assert_identity_conflict(&error, ApiErrorCode::AuthEmailExists);
+    // A new request releases the previous pending address.
+    local::request_email_change(&state, alice.id, "alice-second@example.com")
+        .await
+        .unwrap();
+    let token = common::extract_verification_token_from_mail_sender_or_outbox(
+        state.writer_db(),
+        &state.mail_sender,
+    )
+    .await
+    .expect("the confirmation should be queued");
+    local::register(&state, "carol", "alice-first@example.com", "password123")
+        .await
+        .unwrap();
+
+    local::confirm_contact_verification(&state, &token)
+        .await
+        .unwrap();
+    assert_eq!(
+        find_user(&state, "alice").await.unwrap().email,
+        "alice-second@example.com"
+    );
+    // The confirmed address stays claimed, the old one is free.
+    let error = local::register(&state, "dave", "alice-second@example.com", "password123")
+        .await
+        .expect_err("the confirmed address is claimed");
+    assert_identity_conflict(&error, ApiErrorCode::AuthEmailExists);
+    local::register(&state, "dave", "alice@example.com", "password123")
+        .await
+        .unwrap();
+
+    // Deleting an account releases its claims.
+    let bobby = find_user(&state, "bobby").await.unwrap();
+    user_repo::delete(state.writer_db(), bobby.id)
+        .await
+        .unwrap();
+    local::register(&state, "erin", "bob@example.com", "password123")
+        .await
+        .unwrap();
+}
+
+/// Confirmation re-validates on the claim: a change whose address is no longer held by this
+/// account's pending claim (data from before the claims existed, or any other lost race) reports
+/// the generic conflict and changes nothing, keeping the token unconsumed.
+#[actix_web::test]
+async fn email_change_confirmation_without_the_pending_claim_reports_the_conflict() {
+    use aster_drive::db::repository::user_email_claim_repo;
+    use aster_drive_model::entities::contact_verification_token;
+    use aster_drive_model::types::user::UserEmailClaimKind;
+    use sea_orm::{ColumnTrait, EntityTrait, QueryFilter};
+
+    let state = claimed_fixture(1).await;
+    let alice = find_user(&state, "alice").await.unwrap();
+    let bobby = find_user(&state, "bobby").await.unwrap();
+    local::request_email_change(&state, alice.id, "contested@example.com")
+        .await
+        .unwrap();
+    let token = common::extract_verification_token_from_mail_sender_or_outbox(
+        state.writer_db(),
+        &state.mail_sender,
+    )
+    .await
+    .expect("the confirmation should be queued");
+    // The address now belongs to another account's pending change.
+    user_email_claim_repo::release(
+        state.writer_db(),
+        alice.id,
+        UserEmailClaimKind::PendingEmail,
+    )
+    .await
+    .unwrap();
+    assert!(
+        user_email_claim_repo::insert_if_unclaimed(
+            state.writer_db(),
+            bobby.id,
+            "contested@example.com",
+            UserEmailClaimKind::PendingEmail,
+        )
+        .await
+        .unwrap()
+    );
+
+    let error = local::confirm_contact_verification(&state, &token)
+        .await
+        .expect_err("the address is not alice's to take");
+    assert_identity_conflict(&error, ApiErrorCode::AuthEmailExists);
+    assert_eq!(
+        find_user(&state, "alice").await.unwrap().email,
+        "alice@example.com"
+    );
+    let unconsumed = contact_verification_token::Entity::find()
+        .filter(contact_verification_token::Column::UserId.eq(alice.id))
+        .filter(contact_verification_token::Column::ConsumedAt.is_null())
+        .all(state.writer_db())
+        .await
+        .unwrap();
+    assert_eq!(unconsumed.len(), 1);
+}

@@ -19,6 +19,7 @@ pub(super) const COPY_TABLE_ORDER: &[&str] = &[
     "storage_policy_group_rule_targets",
     "follower_enrollment_sessions",
     "users",
+    "user_email_claims",
     "storage_policy_authorization_flows",
     "user_profiles",
     "user_invitations",

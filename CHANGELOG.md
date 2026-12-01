@@ -7,6 +7,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Security
+
+- **Password verified before account state** — Web login and WebDAV Basic Auth verify the password (a dummy hash for unknown identifiers and WebDAV usernames) before looking at account state, so unknown, wrong-password, disabled and unactivated rejections all run one Argon2 verification instead of returning early on account state. Responses are unchanged: web login still answers all four with `401 auth.credentials_failed`, WebDAV with `401`. The transparent password-hash upgrade now runs only for a login that succeeds. (#792)
+
+### Fixed
+
+- **Email address claimed by two accounts** — A registration (or admin creation / invitation acceptance) and another account's concurrent email change could both commit the same address, because `users.email` and `users.pending_email` have separate unique indexes. Migration `m20261130_000001_user_email_claims` adds `user_email_claims`, one row per claimed address with a unique index; every write of either column claims its address in the same transaction, so exactly one writer wins on SQLite, PostgreSQL and MySQL and the other gets the generic `400 auth.identifier_exists`. A new change request releases the previous pending address, and confirmation re-validates the pending claim. The migration backfills existing addresses and clears pending changes whose address another account already owns as its email (they could never be confirmed). Rolling the migration back drops the claims table but does not restore those cleared pending changes; the affected users request their email change again. Run database migration when upgrading. (#791)
+
+- **Build script reruns while the frontend is missing** — Without `frontend-panel/dist`, every unchanged `cargo build` reran `build.rs` and refreshed the build time. A missing dist is now watched through a link under `OUT_DIR`, so unchanged builds stay fresh while creating or replacing a real dist is still detected, without scanning `frontend-panel/node_modules` or `target/`. If the host cannot create that link (Windows without the symlink privilege), unchanged builds still rerun `build.rs`, as before. Release builds still reject a missing or fallback frontend. (#780)
+
 ## [v0.7.3] - 2026-11-28
 
 ### Added

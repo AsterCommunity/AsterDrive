@@ -38,11 +38,14 @@ pub(crate) fn ensure_password_login_enabled(state: &impl SharedRuntimeState) -> 
 
 /// First-factor login by identifier (email or username) plus password.
 ///
-/// Every rejection path returns the same generic invalid-credentials error — including unknown
-/// identifiers, which burn a dummy Argon2 verification so timing cannot enumerate accounts.
-/// Disabled and unactivated accounts are also folded into that error while keeping the precise
-/// reason for the login metric. On success the flow hands off to MFA: either session issuance
-/// (no second factor configured) or a pending `MfaChallengeStart` challenge.
+/// Every rejection path returns the same generic invalid-credentials error after one Argon2
+/// verification: unknown identifiers verify against a dummy hash, and the password of an existing
+/// account is verified before its state, so disabled and unactivated accounts pay for and answer
+/// exactly like a wrong password, even when the password is right. The verification cost follows
+/// the stored verifier's parameters (the dummy uses Argon2's default work factor), so timing only
+/// matches as closely as the stored hashes match that default. The precise reason is kept for
+/// the login metric only. On success the flow hands off to MFA: either session issuance (no
+/// second factor configured) or a pending `MfaChallengeStart` challenge.
 ///
 /// # Errors
 /// Returns invalid credentials, disabled policy, or rate-limit/session errors; never reveals
@@ -64,37 +67,34 @@ pub async fn login(
     let mut failure_reason = None;
     let outcome = async {
         ensure_password_login_enabled(state)?;
-        let Some(user) = find_user_by_identifier(state.writer_db(), identifier).await? else {
-            // Burn one Argon2 verification so unknown identifiers cost the same
-            // as a wrong password and stay unenumerable by response timing.
-            let _ = state
-                .runtime_config()
-                .password_hash_runtime()
-                .verify_password(password, DUMMY_PASSWORD_HASH)
-                .await?;
-            tracing::debug!(identifier_kind, "login rejected: user not found");
-            failure_reason = Some(LoginFailureReason::InvalidCredentials);
+        let user = find_user_by_identifier(state.writer_db(), identifier).await?;
+        // One verification for every outcome: unknown identifiers burn the dummy hash, and the
+        // account state is only looked at afterwards.
+        let verification = state
+            .runtime_config()
+            .password_hash_runtime()
+            .verify_password(
+                password,
+                user.as_ref()
+                    .map_or(DUMMY_PASSWORD_HASH, |user| user.password_hash.as_str()),
+            )
+            .await?;
+        let rejection = match &user {
+            None => Some(LoginFailureReason::InvalidCredentials),
+            Some(_) if !verification.is_valid => Some(LoginFailureReason::InvalidCredentials),
+            Some(user) if !user.status.is_active() => Some(LoginFailureReason::AccountDisabled),
+            Some(user) if !is_email_verified(user) => Some(LoginFailureReason::PendingActivation),
+            Some(_) => None,
+        };
+        let (Some(user), None) = (user, rejection) else {
+            tracing::debug!(identifier_kind, reason = ?rejection, "login rejected");
+            failure_reason = rejection;
             return Err(AsterError::auth_invalid_credentials("Invalid Credentials"));
         };
-
-        if !user.status.is_active() {
-            tracing::debug!(user_id = user.id, "login rejected: account disabled");
-            failure_reason = Some(LoginFailureReason::AccountDisabled);
-            return Err(AsterError::auth_invalid_credentials("Invalid Credentials"));
-        }
-        if !is_email_verified(&user) {
-            tracing::debug!(
-                user_id = user.id,
-                "login rejected: account pending activation"
-            );
-            failure_reason = Some(LoginFailureReason::PendingActivation);
-            return Err(AsterError::auth_invalid_credentials("Invalid Credentials"));
-        }
-
-        if !verify_user_password(state, &user, password).await? {
-            tracing::debug!(user_id = user.id, "login rejected: invalid password");
-            failure_reason = Some(LoginFailureReason::InvalidCredentials);
-            return Err(AsterError::auth_invalid_credentials("Invalid Credentials"));
+        // Rehash only for a login that succeeds: upgrading a disabled account's hash would make
+        // its right password slower to reject than a wrong one.
+        if verification.needs_rehash {
+            upgrade_user_password_hash(state, &user, password).await;
         }
 
         let completion = mfa::complete_primary_login_or_start_mfa(

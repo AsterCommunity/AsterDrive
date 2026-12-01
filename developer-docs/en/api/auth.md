@@ -139,7 +139,7 @@ Related endpoints:
 - `DELETE /auth/sessions/others`: requires the request to identify the current refresh session
 - `DELETE /auth/sessions/{id}`: revokes one session and clears cookies when the current session is removed
 
-Disabled users cannot log in.
+Unknown identifiers, wrong passwords, disabled accounts and accounts pending activation all return the same `401 auth.credentials_failed`. The server verifies the password first (a dummy hash for unknown identifiers) and only then checks account state, so all four rejections run one Argon2 verification and look identical (its cost follows the stored hash's parameters; the dummy uses the default work factor); a disabled or unactivated account gets the same error even with the right password, and no response reveals whether an account exists or what state it is in. The transparent password-hash upgrade runs only for a login that succeeds.
 
 `GET /auth/me` supports a `fields` query such as `GET /auth/me?fields=profile,preferences,quota,session`. Supported groups are `profile`, `preferences`, `quota`, and `session`. Missing or empty fields returns the full model; unknown fields return `400`.
 
@@ -322,6 +322,10 @@ User self-management:
 - `DELETE /auth/external-auth/links/{id}`
 
 The `oidc` driver uses discovery, PKCE, nonce, and ID Token validation. The `generic_oauth2` driver uses manually configured endpoints, PKCE, token exchange, and UserInfo claim mapping. Dedicated `github`, `qq`, `google`, and `microsoft` providers use backend-fixed endpoints and claim semantics; callers should not send manual OAuth endpoint fields for those provider kinds. Microsoft tenant selection lives under `options.microsoft.tenant`. See [External Authentication Module](../design/external-auth.md).
+
+## Email address ownership
+
+An email address belongs to one account at a time. Registration, admin creation and invitation acceptance write `users.email`; an email change request writes `users.pending_email`. Both claim the address in `user_email_claims` inside the same transaction, and its unique index decides concurrent writers. When a registration and another account's email change race for one address, exactly one succeeds and the other gets the generic `400 auth.identifier_exists`. A new change request releases the previous pending address. Confirmation re-checks that the account still holds the pending claim on the address; if not, it also returns `auth.identifier_exists`, without consuming the token or changing the email.
 
 ## Profile, preferences, avatars, and events
 

@@ -150,7 +150,7 @@
 - `DELETE /auth/sessions/others`：要求当前请求能定位到 refresh session，只吊销其他会话
 - `DELETE /auth/sessions/{id}`：吊销指定会话；如果删的是当前会话，响应会同时清理认证 Cookie
 
-如果用户状态是 `disabled`，登录会直接失败。
+未知标识符、密码错误、已禁用账号和待激活账号都返回同一个 `401 auth.credentials_failed`。服务端先校验密码（未知标识符校验 dummy hash），再判断账号状态，所以这四种拒绝都做一次 Argon2 校验、响应完全一致（校验耗时随存储哈希的参数而定，dummy hash 使用默认工作因子）；禁用或待激活账号即使密码正确也只得到同一个错误，响应不会暴露账号是否存在或处于什么状态。密码哈希的透明升级只在登录成功时执行。
 
 `GET /auth/me` 支持用 `fields` query 返回局部资料，例如 `GET /auth/me?fields=profile,preferences,quota,session`。支持的字段组是 `profile`、`preferences`、`quota`、`session`；不传或传空值时返回完整模型，传未知字段会返回 `400`。
 
@@ -435,6 +435,9 @@ MFA 自助管理接口都需要已登录。当前持久化因子只支持 TOTP�
 - `GET /auth/contact-verification/confirm?token=...`：这是浏览器入口，不返回 JSON，而是消费 token 后 `302` 重定向到前端页面。注册激活和邮箱变更都复用这条确认路径
 - `POST /auth/email/change`：请求体是 `{ "new_email": "new@example.com" }`，会为当前登录用户写入待确认邮箱并发送确认邮件
 - `POST /auth/email/change/resend`：对当前登录用户尚未完成的邮箱变更请求重发确认邮件
+
+一个邮箱地址同一时间只属于一个账号：注册、管理员创建、邀请接受写入 `users.email`，邮箱变更请求写入 `users.pending_email`，两者都在同一个事务里在 `user_email_claims` 表占用该地址，由它的唯一索引裁决并发写入。注册与另一账号的邮箱变更同时争夺同一地址时只有一个成功，另一个返回通用的 `400 auth.identifier_exists`。新的变更请求会释放上一个待确认地址；确认时会重新校验当前账号仍持有该地址的待确认占用，失败同样返回 `auth.identifier_exists`，且不消费 token、不修改邮箱。
+
 - `POST /auth/password/reset/request`：请求体是 `{ "email": "alice@example.com" }`，如果地址有效会发密码重置邮件；对外仍返回“请求已接受”的统一成功响应
 - `POST /auth/password/reset/confirm`：请求体如下：
 
