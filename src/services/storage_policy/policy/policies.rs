@@ -325,47 +325,42 @@ pub async fn create(
         state.writer_db(),
         CommitEffects::new(state),
         async |txn, effects| {
-            let result: Result<storage_policy::Model> = async {
-                if let (Some(remote_binding), Some(remote_client)) =
-                    (remote_binding.as_ref(), remote_client.as_ref())
-                {
-                    lock_default_group_assignment(txn).await?;
-                    validate_remote_policy_target(remote_client, remote_binding).await?;
-                }
-                if creates_initial_default_policy {
-                    system_initialization_repo::acquire_setup_lock(txn).await?;
-                    crate::services::system_setup::require_needs_storage(txn).await?;
-                }
-                let now = Utc::now();
-                let model = storage_policy::ActiveModel {
-                    name: Set(name),
-                    max_file_size: Set(max_file_size),
-                    allowed_types: Set(serialize_allowed_types(&allowed_types)?),
-                    connector_id: Set(connector_id),
-                    storage_config: Set(storage_config),
-                    is_default: Set(false),
-                    chunk_size: Set(chunk_size),
-                    created_at: Set(now),
-                    updated_at: Set(now),
-                    ..Default::default()
-                };
-                let result = policy_repo::create(txn, model).await?;
-                crate::storage::connectors::persist_credential(
-                    connectors,
-                    txn,
-                    &state.config().auth.storage_credential_secret_key,
-                    result.id,
-                    &connector_config,
-                    credential,
-                )
-                .await?;
-                if is_default {
-                    set_default_policy_and_group(txn, result.id).await?;
-                }
-                Ok(result)
+            if let (Some(remote_binding), Some(remote_client)) =
+                (remote_binding.as_ref(), remote_client.as_ref())
+            {
+                lock_default_group_assignment(txn).await?;
+                validate_remote_policy_target(remote_client, remote_binding).await?;
             }
-            .await;
-            let result = result?;
+            if creates_initial_default_policy {
+                system_initialization_repo::acquire_setup_lock(txn).await?;
+                crate::services::system_setup::require_needs_storage(txn).await?;
+            }
+            let now = Utc::now();
+            let model = storage_policy::ActiveModel {
+                name: Set(name),
+                max_file_size: Set(max_file_size),
+                allowed_types: Set(serialize_allowed_types(&allowed_types)?),
+                connector_id: Set(connector_id),
+                storage_config: Set(storage_config),
+                is_default: Set(false),
+                chunk_size: Set(chunk_size),
+                created_at: Set(now),
+                updated_at: Set(now),
+                ..Default::default()
+            };
+            let result = policy_repo::create(txn, model).await?;
+            crate::storage::connectors::persist_credential(
+                connectors,
+                txn,
+                &state.config().auth.storage_credential_secret_key,
+                result.id,
+                &connector_config,
+                credential,
+            )
+            .await?;
+            if is_default {
+                set_default_policy_and_group(txn, result.id).await?;
+            }
             effects.reload_storage_topology(
                 StorageTopologyReload::notify("create", "storage_policy", result.id)
                     .reload_credentials(true)
@@ -455,11 +450,11 @@ pub async fn delete(state: &(impl TaskRuntimeState + Sync), id: i64, force: bool
         state.writer_db(),
         CommitEffects::new(state),
         async |txn, effects| {
-            let result: Result<storage_policy::Model> = async {
             lock_default_group_assignment(txn).await?;
             let policy = policy_repo::find_by_id(txn, id).await?;
 
-            let blob_count = crate::db::repository::file_repo::count_blobs_by_policy(txn, id).await?;
+            let blob_count =
+                crate::db::repository::file_repo::count_blobs_by_policy(txn, id).await?;
             if blob_count > 0 {
                 return Err(validation_error_with_code(
                     ApiErrorCode::PolicyBlobReferencesExist,
@@ -468,7 +463,8 @@ pub async fn delete(state: &(impl TaskRuntimeState + Sync), id: i64, force: bool
             }
 
             let group_ref_count =
-                crate::db::repository::policy_placement_repo::count_targets_by_policy(txn, id).await?;
+                crate::db::repository::policy_placement_repo::count_targets_by_policy(txn, id)
+                    .await?;
             if group_ref_count > 0 {
                 return Err(AsterError::validation_error(format!(
                     "cannot delete policy: {group_ref_count} placement target(s) still reference it"
@@ -481,21 +477,21 @@ pub async fn delete(state: &(impl TaskRuntimeState + Sync), id: i64, force: bool
                 return Err(validation_error_with_code(
                     ApiErrorCode::PolicyUploadSessionsExist,
                     format!(
-                        "cannot delete policy: {upload_session_count} upload session(s) still reference it"
+                        "cannot delete policy: {upload_session_count} upload session(s) \
+                         still reference it"
                     ),
                 ));
             }
 
-            let cleared = crate::db::repository::folder_repo::clear_policy_references(txn, id).await?;
+            let cleared =
+                crate::db::repository::folder_repo::clear_policy_references(txn, id).await?;
             if cleared > 0 {
-                tracing::info!("cleared policy_id on {cleared} folders before deleting policy #{id}");
+                tracing::info!(
+                    "cleared policy_id on {cleared} folders before deleting policy #{id}"
+                );
             }
 
             policy_repo::delete(txn, id).await?;
-                Ok(policy)
-            }
-            .await;
-            let policy = result?;
             effects.reload_storage_topology(
                 StorageTopologyReload::notify("delete", "storage_policy", id)
                     .invalidate_driver(id)
@@ -634,7 +630,6 @@ pub async fn update(
         state.writer_db(),
         CommitEffects::new(state),
         async |txn, effects| {
-            let result: Result<storage_policy::Model> = async {
             if let (Some(binding), Some(client)) = (
                 legacy_target_binding.as_ref(),
                 legacy_target_client.as_ref(),
@@ -658,7 +653,8 @@ pub async fn update(
             let existing_is_default = existing.is_default;
             // Resolve saved secrets inside the write transaction even for config-only
             // updates. A delivery-mode change must not persist unusable credentials.
-            let candidate_connector = connectors.require_input_connector(&connector_config.connector_id)?;
+            let candidate_connector =
+                connectors.require_input_connector(&connector_config.connector_id)?;
             let candidate_descriptor = candidate_connector.descriptor();
             if candidate_descriptor.credential_mode
                 == aster_drive_storage::StorageConnectorCredentialMode::StaticSecret
@@ -667,12 +663,9 @@ pub async fn update(
                         && !field.required_when.is_empty()
                 })
             {
-                let mut candidate_credential =
-                    credential
-                        .clone()
-                        .unwrap_or(crate::storage::StorageConnectorCredentialInput::Static(
-                            serde_json::json!({}),
-                        ));
+                let mut candidate_credential = credential.clone().unwrap_or(
+                    crate::storage::StorageConnectorCredentialInput::Static(serde_json::json!({})),
+                );
                 if let Some(saved) =
                     crate::db::repository::storage_policy_connector_credential_repo::find_by_policy(
                         txn, id,
@@ -686,10 +679,11 @@ pub async fn update(
                         &descriptor.connector_id,
                         descriptor.credential_schema_version.unwrap_or(1),
                     )?;
-                    candidate_credential = crate::storage::connectors::merge_saved_static_credential(
-                        candidate_credential,
-                        saved,
-                    )?;
+                    candidate_credential =
+                        crate::storage::connectors::merge_saved_static_credential(
+                            candidate_credential,
+                            saved,
+                        )?;
                 }
                 candidate_connector
                     .validate_connection_credential(&connector_config, &candidate_credential)?;
@@ -703,8 +697,9 @@ pub async fn update(
                 active.name = Set(v);
             }
             if let Some(v) = max_file_size {
-                active.max_file_size =
-                    Set(aster_drive_storage::field_contract::normalize_storage_policy_max_file_size(v)?);
+                active.max_file_size = Set(
+                    aster_drive_storage::field_contract::normalize_storage_policy_max_file_size(v)?,
+                );
             }
             if let Some(v) = chunk_size {
                 active.chunk_size = Set(v);
@@ -747,10 +742,6 @@ pub async fn update(
             if is_default == Some(true) {
                 set_default_policy_and_group(txn, result.id).await?;
             }
-                Ok(result)
-            }
-            .await;
-            let result = result?;
             // The driver is invalidated before the snapshot reload: in the reverse order a
             // reader could pair the new policy model with the old cached driver and send
             // writes to the old endpoint, bucket or credential without any error.

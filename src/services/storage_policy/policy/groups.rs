@@ -185,33 +185,28 @@ pub async fn create_group(
         state.writer_db(),
         CommitEffects::new(state),
         async |txn, effects| {
-            let result: Result<storage_policy_group::Model> = async {
-                let now = Utc::now();
-                let group = policy_group_repo::create_group(
-                    txn,
-                    storage_policy_group::ActiveModel {
-                        name: Set(name),
-                        description: Set(description.unwrap_or_default()),
-                        is_enabled: Set(is_enabled),
-                        is_default: Set(false),
-                        admission_config: Set(admission_config),
-                        upload_execution_preference: Set(execution_preference),
-                        routing_revision: Set(1),
-                        created_at: Set(now),
-                        updated_at: Set(now),
-                        ..Default::default()
-                    },
-                )
-                .await?;
-                replace_placement_rules(txn, group.id, &rules).await?;
-                if is_default {
-                    lock_default_group_assignment(txn).await?;
-                    policy_group_repo::set_only_default_group(txn, group.id).await?;
-                }
-                Ok(group)
+            let now = Utc::now();
+            let group = policy_group_repo::create_group(
+                txn,
+                storage_policy_group::ActiveModel {
+                    name: Set(name),
+                    description: Set(description.unwrap_or_default()),
+                    is_enabled: Set(is_enabled),
+                    is_default: Set(false),
+                    admission_config: Set(admission_config),
+                    upload_execution_preference: Set(execution_preference),
+                    routing_revision: Set(1),
+                    created_at: Set(now),
+                    updated_at: Set(now),
+                    ..Default::default()
+                },
+            )
+            .await?;
+            replace_placement_rules(txn, group.id, &rules).await?;
+            if is_default {
+                lock_default_group_assignment(txn).await?;
+                policy_group_repo::set_only_default_group(txn, group.id).await?;
             }
-            .await;
-            let group = result?;
             effects.reload_storage_topology(
                 StorageTopologyReload::notify("create", "storage_policy_group", group.id)
                     .reload_policy_snapshot(),
@@ -249,7 +244,6 @@ pub async fn update_group(
         state.writer_db(),
         CommitEffects::new(state),
         async |txn, effects| {
-            let result: Result<storage_policy_group::Model> = async {
             let existing = policy_group_repo::find_group_by_id(txn, id).await?;
             let next_is_enabled = is_enabled.unwrap_or(existing.is_enabled);
             let next_is_default = is_default.unwrap_or(existing.is_default);
@@ -257,7 +251,8 @@ pub async fn update_group(
             if let Some(false) = is_enabled {
                 if next_is_default {
                     return Err(AsterError::validation_error(
-                        "cannot disable the default storage policy group; set another group as default first",
+                        "cannot disable the default storage policy group; \
+                         set another group as default first",
                     ));
                 }
 
@@ -335,12 +330,9 @@ pub async fn update_group(
                 lock_default_group_assignment(txn).await?;
                 policy_group_repo::set_only_default_group(txn, group.id).await?;
             }
-                Ok(group)
-            }
-            .await;
-            let group = result?;
             effects.reload_storage_topology(
-                StorageTopologyReload::notify("update", "storage_policy_group", group.id).reload_policy_snapshot(),
+                StorageTopologyReload::notify("update", "storage_policy_group", group.id)
+                    .reload_policy_snapshot(),
             );
             Ok::<_, AsterError>(group)
         },
@@ -360,32 +352,27 @@ pub async fn delete_group(state: &impl SharedRuntimeState, id: i64) -> Result<()
         state.writer_db(),
         CommitEffects::new(state),
         async |txn, effects| {
-            let result: Result<storage_policy_group::Model> = async {
-                lock_default_group_assignment(txn).await?;
-                let group = policy_group_repo::find_group_by_id(txn, id).await?;
-                tracing::debug!(
-                    policy_group_id = id,
-                    policy_group_name = %group.name,
-                    is_default = group.is_default,
-                    "deleting storage policy group"
-                );
+            lock_default_group_assignment(txn).await?;
+            let group = policy_group_repo::find_group_by_id(txn, id).await?;
+            tracing::debug!(
+                policy_group_id = id,
+                policy_group_name = %group.name,
+                is_default = group.is_default,
+                "deleting storage policy group"
+            );
 
-                let user_assignment_count =
-                    policy_group_repo::count_user_group_assignments(txn, id).await?;
-                let team_assignment_count = team_repo::count_by_policy_group(txn, id).await?;
-                if let Some(message) = format_group_assignment_blocker(
-                    "delete",
-                    user_assignment_count,
-                    team_assignment_count,
-                ) {
-                    return Err(AsterError::validation_error(message));
-                }
-
-                policy_group_repo::delete_group(txn, id).await?;
-                Ok(group)
+            let user_assignment_count =
+                policy_group_repo::count_user_group_assignments(txn, id).await?;
+            let team_assignment_count = team_repo::count_by_policy_group(txn, id).await?;
+            if let Some(message) = format_group_assignment_blocker(
+                "delete",
+                user_assignment_count,
+                team_assignment_count,
+            ) {
+                return Err(AsterError::validation_error(message));
             }
-            .await;
-            let group = result?;
+
+            policy_group_repo::delete_group(txn, id).await?;
             effects.reload_storage_topology(
                 StorageTopologyReload::notify("delete", "storage_policy_group", id)
                     .reload_policy_snapshot(),
@@ -441,27 +428,22 @@ pub async fn migrate_group_assignments(
         state.writer_db(),
         CommitEffects::new(state),
         async |txn, effects| {
-            let result: Result<(u64, u64)> = async {
-                let affected_users = user_repo::migrate_policy_group_assignments(
-                    txn,
-                    source_group_id,
-                    target_group_id,
-                    now,
-                )
-                .await
-                .map_aster_err(AsterError::database_operation)?;
-                let affected_teams = team_repo::migrate_policy_group_assignments(
-                    txn,
-                    source_group_id,
-                    target_group_id,
-                    now,
-                )
-                .await
-                .map_aster_err(AsterError::database_operation)?;
-                Ok((affected_users, affected_teams))
-            }
-            .await;
-            let (affected_users, affected_teams) = result?;
+            let affected_users = user_repo::migrate_policy_group_assignments(
+                txn,
+                source_group_id,
+                target_group_id,
+                now,
+            )
+            .await
+            .map_aster_err(AsterError::database_operation)?;
+            let affected_teams = team_repo::migrate_policy_group_assignments(
+                txn,
+                source_group_id,
+                target_group_id,
+                now,
+            )
+            .await
+            .map_aster_err(AsterError::database_operation)?;
             if affected_users > 0 || affected_teams > 0 {
                 effects.reload_storage_topology(
                     StorageTopologyReload::notify(
