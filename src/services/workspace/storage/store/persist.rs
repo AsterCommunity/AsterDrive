@@ -607,6 +607,107 @@ mod tests {
         );
     }
 
+    /// #787 gap 3: a cleanup-claimed generation keeps its row until the
+    /// claim's worker deletes the object. While it is slow (or stuck), a
+    /// same-content upload must publish its own generation instead of failing
+    /// on the old row's deduplication key, and the late cleanup must delete
+    /// only the claimed generation.
+    #[tokio::test]
+    async fn dedup_upload_during_slow_claimed_cleanup_publishes_its_own_generation() {
+        let (state, root, policy, user) = build_test_state().await;
+        let replacement =
+            crate::storage::connectors::test_support::with_local_content_dedup(&policy, true);
+        let policy = replace_test_policy(&state, &policy, replacement).await;
+        state
+            .driver_registry()
+            .reload_policy_snapshot(&state.policy_snapshot, state.writer_db())
+            .await
+            .unwrap();
+        let payload = b"same content uploaded while the old generation is being cleaned";
+        let hash = aster_forge_crypto::sha256_hex(payload);
+        let driver = state.driver_registry().get_driver(&policy).unwrap();
+        let old_path = format!("files/{}", uuid::Uuid::new_v4());
+        driver.put(&old_path, payload).await.unwrap();
+        let now = chrono::Utc::now();
+        let old = file_repo::create_blob(
+            state.writer_db(),
+            aster_drive_model::entities::file_blob::ActiveModel {
+                hash: sea_orm::Set(hash.clone()),
+                size: sea_orm::Set(payload.len() as i64),
+                policy_id: sea_orm::Set(policy.id),
+                storage_path: sea_orm::Set(Some(old_path.clone())),
+                ref_count: sea_orm::Set(0),
+                created_at: sea_orm::Set(now),
+                updated_at: sea_orm::Set(now),
+                ..Default::default()
+            },
+        )
+        .await
+        .unwrap();
+        assert!(
+            file_repo::claim_blob_cleanup(state.writer_db(), old.id)
+                .await
+                .unwrap()
+        );
+
+        let (prepared, staged) = stage_candidate(
+            &state,
+            &root,
+            &policy,
+            user.id,
+            "during-cleanup.bin",
+            payload,
+        )
+        .await;
+        let (published, _) = publish_temp_store(
+            &state,
+            &prepared,
+            TempBlobPublication::Staged(staged),
+            super::super::NewFileMode::ResolveUnique,
+        )
+        .await
+        .expect("the upload must not fail on the claimed generation's key")
+        .expect("the staged candidate publishes");
+        let new_blob = file_repo::find_blob_by_id(state.writer_db(), published.blob_id)
+            .await
+            .unwrap();
+        assert_ne!(new_blob.id, old.id);
+        assert_eq!(new_blob.hash, hash);
+        assert_ne!(new_blob.storage_path.as_deref(), Some(old_path.as_str()));
+
+        // The late worker retries its stale claim and deletes only its own
+        // generation.
+        let mut stale: aster_drive_model::entities::file_blob::ActiveModel =
+            file_repo::find_blob_by_id(state.writer_db(), old.id)
+                .await
+                .unwrap()
+                .into();
+        stale.updated_at = sea_orm::Set(now - chrono::Duration::minutes(11));
+        sea_orm::ActiveModelTrait::update(stale, state.writer_db())
+            .await
+            .unwrap();
+        let claimed = file_repo::find_blob_by_id(state.writer_db(), old.id)
+            .await
+            .unwrap();
+        assert!(
+            crate::services::files::file::cleanup_unreferenced_blob(&*state, &claimed).await,
+            "the claimed generation's cleanup completes"
+        );
+        assert!(
+            file_repo::find_blob_by_id(state.writer_db(), old.id)
+                .await
+                .is_err()
+        );
+        assert!(!driver.exists(&old_path).await.unwrap());
+        assert_eq!(
+            driver
+                .get(new_blob.storage_path_for_connector().unwrap())
+                .await
+                .unwrap(),
+            payload
+        );
+    }
+
     #[tokio::test]
     async fn successful_dedup_loser_discards_only_its_candidate_and_preserves_retries() {
         let (state, root, policy, user) = build_test_state().await;

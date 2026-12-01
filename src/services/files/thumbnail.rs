@@ -348,6 +348,7 @@ mod tests {
     fn blob_with_size(size: i64) -> file_blob::Model {
         file_blob::Model {
             cleanup_pending_since: None,
+            adoptable: Some(true),
             id: 1,
             hash: "abc".repeat(21) + "a",
             size,
@@ -366,6 +367,7 @@ mod tests {
     fn virtual_empty_blob() -> file_blob::Model {
         file_blob::Model {
             cleanup_pending_since: None,
+            adoptable: Some(true),
             hash: file_blob::Model::EMPTY_SHA256.to_string(),
             size: 0,
             storage_path: None,

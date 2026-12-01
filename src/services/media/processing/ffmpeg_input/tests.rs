@@ -89,6 +89,7 @@ fn blob(size: u64) -> file_blob::Model {
         thumbnail_version: None,
         ref_count: 1,
         cleanup_pending_since: None,
+        adoptable: Some(true),
         created_at: chrono::Utc::now(),
         updated_at: chrono::Utc::now(),
     }

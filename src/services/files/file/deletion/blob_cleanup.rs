@@ -281,8 +281,29 @@ where
         }
     }
 
-    if let Err(error) =
-        processing::delete_thumbnail_with_driver(state, current_blob, driver.clone()).await
+    // Thumbnail and preview caches are keyed by content hash. Once this
+    // generation was claimed it left the deduplication key, so a new upload of
+    // the same content may already own a live generation in this policy whose
+    // derived caches live at the same paths: keep them for that owner.
+    let live_sibling = match file_repo::find_active_blob_by_hash(
+        state.writer_db(),
+        &current_blob.hash,
+        current_blob.policy_id,
+    )
+    .await
+    {
+        Ok(sibling) => sibling.is_some_and(|sibling| sibling.id != current_blob.id),
+        Err(error) => {
+            tracing::warn!(
+                blob_id = current_blob.id,
+                "cannot check for a live generation sharing derived caches; retrying later: {error}"
+            );
+            return None;
+        }
+    };
+    if !live_sibling
+        && let Err(error) =
+            processing::delete_thumbnail_with_driver(state, current_blob, driver.clone()).await
     {
         tracing::warn!(
             blob_id = current_blob.id,

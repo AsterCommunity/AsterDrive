@@ -10,7 +10,7 @@ use crate::errors::{AsterError, Result};
 use aster_drive_model::entities::file_blob::{self, Entity as FileBlob};
 use aster_forge_utils::numbers::usize_to_u64;
 
-/// 查找 (hash, policy_id) 下仍可领用的 blob：`ref_count >= 0` 排除已被清理认领的行。
+/// 查找 (hash, policy_id) 下仍可领用的 blob：`adoptable` 排除已被清理认领的代次。
 /// 上传去重用它判断既有物理对象能否直接复用。
 pub async fn find_active_blob_by_hash<C: ConnectionTrait>(
     db: &C,
@@ -20,7 +20,7 @@ pub async fn find_active_blob_by_hash<C: ConnectionTrait>(
     FileBlob::find()
         .filter(file_blob::Column::Hash.eq(hash))
         .filter(file_blob::Column::PolicyId.eq(policy_id))
-        .filter(file_blob::Column::RefCount.gte(0))
+        .filter(file_blob::Column::Adoptable.eq(true))
         .one(db)
         .await
         .map_err(AsterError::from)
