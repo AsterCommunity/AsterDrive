@@ -10,15 +10,22 @@ function stripFrontmatter(source) {
   return match ? normalizedSource.slice(match[0].length) : normalizedSource
 }
 
+// 行内代码先换成占位符，避免内容被强调、下划线和 HTML 标签清理误伤
+// （例如 `AsterDrive/<workspace version>`、`**kwargs`、`__init__`）。
+// 占位符用私有区字符，不含 * _ < > 和单词字符，所以不会被后续清理匹配。
+const CODE_PLACEHOLDER = /\uE000(\d+)\uE001/g
+
 function normalizeInlineMarkdown(text) {
+  const codeSpans = []
   return text
     .replace(/!\[([^\]]*)\]\(([^)]+)\)/g, '$1')
     .replace(/\[([^\]]+)\]\(([^)]+)\)/g, '$1')
-    .replace(/`([^`]+)`/g, '$1')
+    .replace(/`([^`]+)`/g, (_, code) => `\uE000${codeSpans.push(code) - 1}\uE001`)
     .replace(/\*+/g, '')
     // 只去掉强调用的下划线，保留 aster_forge_db、user_id 这类标识符里的下划线
     .replace(/(?<!\w)_+|_+(?!\w)/g, '')
     .replace(/<[^>]+>/g, '')
+    .replace(CODE_PLACEHOLDER, (_, index) => codeSpans[Number(index)])
     .replace(/\s+/g, ' ')
     .replace(/\s+([，。！？；：,.!?;:])/g, '$1')
     .trim()

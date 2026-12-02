@@ -45,3 +45,24 @@ test('handles emphasis and identifiers in one sentence', () => {
 test('strips emphasis wrapping an identifier with underscores', () => {
   assert.equal(describeLine('Set *user_id* before calling the share API endpoint.'), 'Set user_id before calling the share API endpoint.')
 })
+
+test('keeps angle brackets inside inline code', () => {
+  assert.equal(
+    describeLine('默认使用 `OUTBOUND_HTTP_USER_AGENT`（`AsterDrive/<workspace version>`）作为请求头。'),
+    '默认使用 OUTBOUND_HTTP_USER_AGENT（AsterDrive/<workspace version>）作为请求头。'
+  )
+})
+
+test('strips real HTML tags outside inline code', () => {
+  assert.equal(
+    describeLine('Press <kbd>Ctrl</kbd> and <br/> keep `Vec<u8>` intact in the description.'),
+    'Press Ctrl and keep Vec<u8> intact in the description.'
+  )
+})
+
+test('keeps emphasis-like markers inside inline code', () => {
+  assert.equal(
+    describeLine('Python 的 `__init__` 和 `**kwargs` 在描述里保持原样，不被当成强调。'),
+    'Python 的 __init__ 和 **kwargs 在描述里保持原样，不被当成强调。'
+  )
+})
