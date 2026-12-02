@@ -2,41 +2,60 @@
 import MobileMenuToggle from 'virtual:starlight/components/MobileMenuToggle';
 import Sidebar from 'virtual:starlight/components/Sidebar';
 
-const { hasSidebar, entry } = Astro.locals.starlightRoute;
-
 /**
- * splash 模板（首页）默认 hasSidebar=false，移动端连汉堡按钮都没有。
- * 这里给 splash 页单独渲染一份仅移动端可见的导航抽屉，桌面端布局不变。
+ * 基于 @astrojs/starlight/components/PageFrame.astro（popover 版移动菜单），升级 Starlight 时对照上游同步。
+ * 与上游的差异：
+ * - 顶部公告栏占用 --aster-announcement-height，header、侧边栏和正文都要整体下移；
+ * - splash 模板（首页）默认 hasSidebar=false，移动端连汉堡按钮都没有，
+ *   这里给 splash 页渲染一份仅移动端可见的导航抽屉，桌面端布局不变。
  */
+const { hasSidebar, entry } = Astro.locals.starlightRoute;
 const isSplash = entry.data.template === 'splash';
+const renderNav = hasSidebar || isSplash;
 ---
 
 <div class="page sl-flex">
 	<header class="header"><slot name="header" /></header>
 	{
-		hasSidebar && (
-			<nav class="sidebar print:hidden" aria-label={Astro.locals.t('sidebarNav.accessibleLabel')}>
-				<MobileMenuToggle />
-				<div id="starlight__sidebar" class="sidebar-pane">
-					<div class="sidebar-content sl-flex">
-						<slot name="sidebar" />
-					</div>
-				</div>
-			</nav>
-		)
-	}
-	{
-		!hasSidebar && isSplash && (
+		renderNav && (
 			<nav
-				class="sidebar splash-mobile-nav print:hidden"
+				class:list={['sidebar', 'print:hidden', { 'splash-mobile-nav': !hasSidebar }]}
 				aria-label={Astro.locals.t('sidebarNav.accessibleLabel')}
 			>
 				<MobileMenuToggle />
-				<div id="starlight__sidebar" class="sidebar-pane">
-					<div class="sidebar-content sl-flex">
-						<Sidebar />
-					</div>
-				</div>
+				<script>
+					// The mobile menu uses the popover API to open and close without JavaScript. We enhance this
+					// behaviour with focus trapping while the menu is open.
+					class StarlightSidebarPane extends HTMLElement {
+						constructor() {
+							super();
+
+							const desktopMediaQuery = matchMedia('(min-width: 50em)');
+
+							// Remove the popover attribute on desktop viewports. It's only needed for the mobile menu.
+							const resetPopoverAttribute = () => {
+								this.popover = desktopMediaQuery.matches ? null : 'auto';
+							};
+							resetPopoverAttribute();
+							desktopMediaQuery.addEventListener('change', () => resetPopoverAttribute());
+
+							// Update the menu state when the sidebar popover is toggled.
+							this.addEventListener('toggle', ({ newState }) => this.trapFocus(newState === 'open'));
+						}
+						/** Trap keyboard focus inside the header and menu when the menu is expanded. */
+						trapFocus(shouldTrap: boolean) {
+							document.querySelectorAll<HTMLElement>('.main-frame, .sl-skip-link').forEach((el) => {
+								el.toggleAttribute('inert', shouldTrap);
+							});
+						}
+					}
+					if (!customElements.get('sl-sidebar-pane')) {
+						customElements.define('sl-sidebar-pane', StarlightSidebarPane);
+					}
+				</script>
+				<sl-sidebar-pane popover="" id="starlight__sidebar" class="sidebar-pane">
+					<div class="sidebar-content sl-flex">{hasSidebar ? <slot name="sidebar" /> : <Sidebar />}</div>
+				</sl-sidebar-pane>
 			</nav>
 		)
 	}
@@ -63,13 +82,8 @@ const isSplash = entry.data.template === 'splash';
 			background-color: var(--sl-color-bg-nav);
 		}
 
-		:global([data-has-sidebar]) .header {
-			padding-inline-end: calc(
-				var(--sl-nav-gap) + var(--sl-nav-pad-x) + var(--sl-menu-button-size)
-			);
-		}
-
-		/* splash 页移动端：给汉堡按钮让出右上角空间（默认只对 data-has-sidebar 生效） */
+		/* 移动端给汉堡按钮让出右上角空间；splash 页的抽屉也需要（上游只对 data-has-sidebar 生效） */
+		:global([data-has-sidebar]) .header,
 		.page:has(.splash-mobile-nav) .header {
 			padding-inline-end: calc(
 				var(--sl-nav-gap) + var(--sl-nav-pad-x) + var(--sl-menu-button-size)
@@ -77,7 +91,12 @@ const isSplash = entry.data.template === 'splash';
 		}
 
 		.sidebar-pane {
-			visibility: var(--sl-sidebar-visibility, hidden);
+			/* By default, user agents apply some opinionated styles to popovers, which we don’t want. */
+			border: unset;
+			padding: unset;
+			height: unset;
+			color: unset;
+
 			position: fixed;
 			z-index: var(--sl-z-index-menu);
 			inset-block: calc(var(--aster-announcement-height) + var(--sl-nav-height)) 0;
@@ -86,10 +105,6 @@ const isSplash = entry.data.template === 'splash';
 			background-color: var(--sl-color-black);
 			overflow-y: auto;
 			scrollbar-gutter: stable;
-		}
-
-		:global([aria-expanded='true']) ~ .sidebar-pane {
-			--sl-sidebar-visibility: visible;
 		}
 
 		.sidebar-content {
@@ -110,10 +125,6 @@ const isSplash = entry.data.template === 'splash';
 			.splash-mobile-nav {
 				display: none;
 			}
-
-			.page:has(.splash-mobile-nav) .header {
-				padding-inline-end: var(--sl-nav-pad-x);
-			}
 		}
 
 		.main-frame {
@@ -124,11 +135,13 @@ const isSplash = entry.data.template === 'splash';
 		}
 
 		@media (min-width: 50rem) {
-			:global([data-has-sidebar]) .header {
+			:global([data-has-sidebar]) .header,
+			.page:has(.splash-mobile-nav) .header {
 				padding-inline-end: var(--sl-nav-pad-x);
 			}
 			.sidebar-pane {
-				--sl-sidebar-visibility: visible;
+				/* Make the sidebar visible on larger screens instead of deferring to popover state. */
+				display: block;
 				width: var(--sl-sidebar-width);
 				background-color: var(--sl-color-bg-sidebar);
 				border-inline-end: 1px solid var(--sl-color-hairline-shade);

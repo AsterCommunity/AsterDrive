@@ -57,7 +57,7 @@ body {
 	background: var(--sl-color-bg-nav);
 }
 
-starlight-menu-button > button {
+.sl-menu-button {
 	top: calc(var(--aster-announcement-height) + (var(--sl-nav-height) - var(--sl-menu-button-size)) / 2);
 }
 
