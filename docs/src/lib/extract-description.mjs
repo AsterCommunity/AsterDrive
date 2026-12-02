@@ -15,7 +15,9 @@ function normalizeInlineMarkdown(text) {
     .replace(/!\[([^\]]*)\]\(([^)]+)\)/g, '$1')
     .replace(/\[([^\]]+)\]\(([^)]+)\)/g, '$1')
     .replace(/`([^`]+)`/g, '$1')
-    .replace(/[*_]/g, '')
+    .replace(/\*+/g, '')
+    // 只去掉强调用的下划线，保留 aster_forge_db、user_id 这类标识符里的下划线
+    .replace(/(?<!\w)_+|_+(?!\w)/g, '')
     .replace(/<[^>]+>/g, '')
     .replace(/\s+/g, ' ')
     .replace(/\s+([，。！？；：,.!?;:])/g, '$1')
