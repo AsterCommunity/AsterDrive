@@ -84,6 +84,14 @@ const head = isOpenAPIReference
 			}
 		})
 	}
+	function closeMobileSidebar() {
+		const sidebar = document.querySelector('#starlight__sidebar')
+		if (sidebar instanceof HTMLElement && sidebar.matches(':popover-open')) {
+			sidebar.hidePopover()
+		}
+	}
+
+	document.addEventListener('astro:before-preparation', closeMobileSidebar)
 	document.addEventListener('astro:page-load', markBoundaryLinks)
 
 	let announcementObserver: ResizeObserver | undefined

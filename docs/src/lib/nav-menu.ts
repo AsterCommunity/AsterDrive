@@ -7,39 +7,39 @@ const zhNav: NavEntry[] = [
 	{
 		label: '开始',
 		items: [
-			{ label: '快速开始', link: '/guide/getting-started/' },
-			{ label: '选择部署方式', link: '/guide/installation/' },
-			{ label: '首次启动检查', link: '/deployment/runtime-behavior/' }
+			{ label: '快速开始', link: '/start/quick-trial/' },
+			{ label: '选择部署方式', link: '/start/choose-deployment/' },
+			{ label: '首次启动与第一个管理员', link: '/start/first-admin/' }
 		]
 	},
 	{
 		label: '使用',
 		items: [
-			{ label: '使用指南总览', link: '/guide/' },
-			{ label: '用户手册', link: '/guide/user-guide/' },
-			{ label: '分享与公开访问', link: '/guide/sharing/' },
-			{ label: '上传与大文件', link: '/guide/upload-modes/' },
-			{ label: 'WebDAV', link: '/config/webdav/' }
+			{ label: '使用 AsterDrive', link: '/using/' },
+			{ label: '文件与整理', link: '/using/files/' },
+			{ label: '分享与公开访问', link: '/using/sharing/' },
+			{ label: '上传与大文件', link: '/using/upload-download/' },
+			{ label: 'WebDAV', link: '/using/webdav/' }
 		]
 	},
 	{
 		label: '管理',
 		items: [
-			{ label: '管理后台', link: '/guide/admin-console/' },
-			{ label: '配置总览', link: '/config/' },
-			{ label: '存储策略', link: '/config/storage/' },
-			{ label: '存储策略后端', link: '/storage/' },
-			{ label: '远程节点', link: '/guide/remote-nodes/' }
+			{ label: '管理后台', link: '/admin/' },
+			{ label: '配置总览', link: '/reference/config/' },
+			{ label: '存储策略与策略组', link: '/admin/storage-policies/' },
+			{ label: '存储后端', link: '/admin/storage-backends/' },
+			{ label: '远程节点', link: '/admin/follower-nodes/' }
 		]
 	},
 	{
 		label: '运维',
 		items: [
-			{ label: '部署概览', link: '/deployment/' },
-			{ label: 'Docker', link: '/deployment/docker/' },
-			{ label: '反向代理', link: '/deployment/reverse-proxy/' },
-			{ label: '备份恢复', link: '/deployment/backup/' },
-			{ label: '故障排查', link: '/deployment/troubleshooting/' }
+			{ label: '部署概览', link: '/deploy/' },
+			{ label: 'Docker', link: '/deploy/docker/' },
+			{ label: '反向代理', link: '/deploy/reverse-proxy/' },
+			{ label: '备份恢复', link: '/ops/backup/' },
+			{ label: '故障排查', link: '/ops/troubleshooting/' }
 		]
 	},
 	{ label: '开发者', link: '/developer/' }
@@ -50,39 +50,39 @@ const enNav: NavEntry[] = [
 	{
 		label: 'Start',
 		items: [
-			{ label: 'Quick Start', link: '/en/guide/getting-started/' },
-			{ label: 'Choose Deployment', link: '/en/guide/installation/' },
-			{ label: 'First-Start Checklist', link: '/en/deployment/runtime-behavior/' }
+			{ label: 'Quick Start', link: '/en/start/quick-trial/' },
+			{ label: 'Choose Deployment', link: '/en/start/choose-deployment/' },
+			{ label: 'First Start and First Admin', link: '/en/start/first-admin/' }
 		]
 	},
 	{
 		label: 'Use',
 		items: [
-			{ label: 'Guide Overview', link: '/en/guide/' },
-			{ label: 'User Manual', link: '/en/guide/user-guide/' },
-			{ label: 'Sharing and Public Access', link: '/en/guide/sharing/' },
-			{ label: 'Uploads and Large Files', link: '/en/guide/upload-modes/' },
-			{ label: 'WebDAV', link: '/en/config/webdav/' }
+			{ label: 'Using AsterDrive', link: '/en/using/' },
+			{ label: 'Files and Organization', link: '/en/using/files/' },
+			{ label: 'Sharing and Public Access', link: '/en/using/sharing/' },
+			{ label: 'Uploads and Large Files', link: '/en/using/upload-download/' },
+			{ label: 'WebDAV', link: '/en/using/webdav/' }
 		]
 	},
 	{
 		label: 'Admin',
 		items: [
-			{ label: 'Admin Console', link: '/en/guide/admin-console/' },
-			{ label: 'Configuration Overview', link: '/en/config/' },
-			{ label: 'Storage Policies', link: '/en/config/storage/' },
-			{ label: 'Storage Backends', link: '/en/storage/' },
-			{ label: 'Follower Nodes', link: '/en/guide/remote-nodes/' }
+			{ label: 'Admin Console', link: '/en/admin/' },
+			{ label: 'Configuration Overview', link: '/en/reference/config/' },
+			{ label: 'Storage Policies and Policy Groups', link: '/en/admin/storage-policies/' },
+			{ label: 'Storage Backends', link: '/en/admin/storage-backends/' },
+			{ label: 'Follower Nodes', link: '/en/admin/follower-nodes/' }
 		]
 	},
 	{
 		label: 'Operations',
 		items: [
-			{ label: 'Deployment Overview', link: '/en/deployment/' },
-			{ label: 'Docker', link: '/en/deployment/docker/' },
-			{ label: 'Reverse Proxy', link: '/en/deployment/reverse-proxy/' },
-			{ label: 'Backup and Restore', link: '/en/deployment/backup/' },
-			{ label: 'Troubleshooting', link: '/en/deployment/troubleshooting/' }
+			{ label: 'Deployment Overview', link: '/en/deploy/' },
+			{ label: 'Docker', link: '/en/deploy/docker/' },
+			{ label: 'Reverse Proxy', link: '/en/deploy/reverse-proxy/' },
+			{ label: 'Backup and Restore', link: '/en/ops/backup/' },
+			{ label: 'Troubleshooting', link: '/en/ops/troubleshooting/' }
 		]
 	},
 	{ label: 'Developer', link: '/developer/en/' }
