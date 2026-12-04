@@ -41,6 +41,14 @@
       "CI: Flaky": {
         "color": "D4C5F9",
         "description": "The same CI failure fingerprint has recurred across runs"
+      },
+      "Review: Ignore": {
+        "color": "BFDADC",
+        "description": "CodeRabbit skips the automatic review of this pull request (org setting: !Review: Ignore)"
+      },
+      "Review: Human Approved": {
+        "color": "C2E0C6",
+        "description": "A maintainer reviewed and approved this pull request without an automatic review"
       }
     },
     "applicability": {
@@ -48,7 +56,9 @@
       "CI: Infrastructure": ["issue"],
       "CI: Flaky": ["issue"],
       "CI: Running": ["pull_request"],
-      "CI: Passed": ["pull_request"]
+      "CI: Passed": ["pull_request"],
+      "Review: Ignore": ["pull_request"],
+      "Review: Human Approved": ["pull_request"]
     },
     "rules": [
       { "label": "Rust", "paths": ["**/*.rs", "**/Cargo.toml", "**/Cargo.lock", "rust-toolchain.toml", ".config/nextest.toml"] },
