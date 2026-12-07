@@ -3268,6 +3268,7 @@ async fn test_password_reset_confirm_rejects_expired_token() {
             .expect("password reset email should be sent"),
     );
 
+    // TODO(AF #400): expire the link through Forge test support instead of its table.
     let expired = sea_orm::Statement::from_sql_and_values(
         db.get_database_backend(),
         match db.get_database_backend() {

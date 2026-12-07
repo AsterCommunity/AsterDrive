@@ -85,6 +85,7 @@ async fn waiting_requests(state: &PrimaryAppState) -> u64 {
 }
 
 async fn issued_links(state: &PrimaryAppState) -> i64 {
+    // TODO(AF #400): read through the verification store's test-support read.
     state
         .writer_db()
         .query_one_raw(sea_orm::Statement::from_string(

@@ -626,6 +626,7 @@ async fn deleting_an_account_revokes_its_links() {
             .await
             .is_err()
     );
+    // TODO(AF #400): read through the verification store's test-support read.
     let token_rows = state
         .writer_db()
         .query_one_raw(sea_orm::Statement::from_string(
