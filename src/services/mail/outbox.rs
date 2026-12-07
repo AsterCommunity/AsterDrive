@@ -49,6 +49,7 @@ pub async fn enqueue(
     let template = payload.template_code();
     let idempotency_key =
         IdempotencyKey::parse(&format!("{}:{}", template.as_str(), uuid::Uuid::now_v7()))?;
+    // TODO(AF #394): drop once MailOutboxCreate loses `now` and `next_attempt_at`; the store stamps them.
     let now = Utc::now();
     let outcome = store
         .create_in(
