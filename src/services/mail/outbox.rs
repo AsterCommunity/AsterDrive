@@ -38,7 +38,7 @@ const MAIL_OUTBOX_DISPATCH_CONFIG: MailOutboxDispatchConfig = MailOutboxDispatch
 /// `next_attempt_at` of now, so the regular dispatch pass picks it up on its
 /// next run. Validates the recipient address first; sends nothing itself.
 /// Each call is one logical mail: its idempotency key is minted here, once.
-pub(crate) async fn enqueue(
+pub async fn enqueue(
     store: &MailOutboxStore,
     txn: &impl InTransaction,
     to_address: &str,

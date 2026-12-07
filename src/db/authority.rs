@@ -9,6 +9,7 @@
 use aster_forge_db::transaction::{InTransaction, TransactionRef};
 use sea_orm::{ConnectionTrait, DatabaseConnection, DatabaseTransaction};
 
+// TODO(forge-gap): conditional locking on a pool or a transaction; reported to Forge.
 /// A pool or a write transaction, telling which.
 pub(crate) trait AuthorityConnection: ConnectionTrait + Sync {
     /// The write transaction type this connection can be.

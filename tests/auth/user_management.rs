@@ -176,6 +176,7 @@ async fn test_force_delete_user() {
 async fn test_force_delete_user_preserves_team_upload_and_blob_ref() {
     let state = common::setup().await;
     let db = state.writer_db().clone();
+    let config_store = state.forge_stores.system_config.clone();
     let runtime_config = state.runtime_config.clone();
     let app = create_test_app!(state);
 
@@ -709,7 +710,9 @@ async fn concurrent_password_reset_request_reports_the_active_request() {
     assert_eq!(tokens.len(), 1, "{tokens:?}");
     assert_eq!(tokens[0].token_hash, "winner-token-hash");
     assert!(tokens[0].consumed_at.is_none(), "{tokens:?}");
-    let queued_mail = aster_forge_db::MailOutboxDbStore::new(state.writer_db().clone())
+    let queued_mail = state
+        .forge_stores
+        .mail_outbox
         .count_active()
         .await
         .unwrap();

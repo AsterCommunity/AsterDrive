@@ -1929,7 +1929,8 @@ pub async fn extract_verification_token_from_mail_sender_or_outbox(
 
     use sea_orm::ConnectionTrait;
 
-    // The outbox store has no read API; tests read its table for a mail not sent yet.
+    // TODO(forge-gap): the outbox store has no read API; tests read its table for a mail not
+    // sent yet.
     let backend = db.get_database_backend();
     let row = db
         .query_one_raw(sea_orm::Statement::from_sql_and_values(
@@ -2567,4 +2568,118 @@ pub async fn public_id(state: &PrimaryAppState, user_id: i64) -> String {
         .await
         .expect("the account should exist")
         .public_id
+}
+
+/// A fresh idempotency key for an audit row a test writes directly.
+pub fn audit_key() -> aster_forge_utils::idempotency_key::IdempotencyKey {
+    aster_forge_utils::idempotency_key::IdempotencyKey::parse(&format!(
+        "drive-test:{}",
+        uuid::Uuid::new_v4()
+    ))
+    .expect("test audit key should parse")
+}
+
+/// The runtime lease store over a database another process migrated, after checking its schema.
+pub async fn existing_runtime_lease_store(
+    db: &sea_orm::DatabaseConnection,
+) -> aster_forge_runtime::RuntimeLeaseDbStore {
+    use aster_forge_db::schema::ForgeStore as _;
+    let ready = aster_forge_db::schema::SchemaPreflight::new(db)
+        .require::<aster_forge_runtime::RuntimeLeaseDbStore>()
+        .run()
+        .await
+        .expect("the runtime lease schema should be migrated");
+    aster_forge_runtime::RuntimeLeaseDbStore::connect(&ready)
+        .expect("the runtime lease store should connect")
+}
+
+/// The mail outbox store over a database another process migrated, after checking its schema.
+pub async fn existing_mail_outbox_store(
+    db: &sea_orm::DatabaseConnection,
+) -> aster_forge_mail::MailOutboxStore {
+    use aster_forge_db::schema::ForgeStore as _;
+    let ready = aster_forge_db::schema::SchemaPreflight::new(db)
+        .require::<aster_forge_mail::MailOutboxStore>()
+        .run()
+        .await
+        .expect("the mail outbox schema should be migrated");
+    aster_forge_mail::MailOutboxStore::connect_with(
+        &ready,
+        aster_forge_utils::id::RuntimeId::generate(),
+    )
+    .expect("the mail outbox store should connect")
+}
+
+/// One mail row of the outbox, as a test reads it back.
+#[derive(Debug, Clone)]
+pub struct OutboxMail {
+    pub to_address: String,
+    pub template_code: String,
+    pub payload_json: String,
+}
+
+/// The newest outbox mail with `template`, if any.
+// TODO(forge-gap): the outbox store has no read API yet; this reads its table.
+pub async fn latest_outbox_mail(
+    db: &sea_orm::DatabaseConnection,
+    template: aster_drive::config::mail::MailTemplate,
+) -> Option<OutboxMail> {
+    use sea_orm::ConnectionTrait;
+    let backend = db.get_database_backend();
+    let row = db
+        .query_one_raw(sea_orm::Statement::from_sql_and_values(
+            backend,
+            match backend {
+                sea_orm::DbBackend::Postgres => {
+                    "SELECT to_address, template_code, payload_json FROM aster_forge_mail_outbox \
+                     WHERE template_code = $1 ORDER BY id DESC LIMIT 1"
+                }
+                _ => {
+                    "SELECT to_address, template_code, payload_json FROM aster_forge_mail_outbox \
+                     WHERE template_code = ? ORDER BY id DESC LIMIT 1"
+                }
+            },
+            [template.as_str().into()],
+        ))
+        .await
+        .expect("mail outbox lookup should succeed")?;
+    Some(OutboxMail {
+        to_address: row.try_get_by_index(0).expect("to_address"),
+        template_code: row.try_get_by_index(1).expect("template_code"),
+        payload_json: row.try_get_by_index(2).expect("payload_json"),
+    })
+}
+
+/// The system config store over a database another process migrated, after checking its schema.
+pub async fn existing_system_config_store(
+    db: &sea_orm::DatabaseConnection,
+) -> aster_forge_config::SystemConfigStore {
+    use aster_forge_db::schema::ForgeStore as _;
+    let ready = aster_forge_db::schema::SchemaPreflight::new(db)
+        .require::<aster_forge_config::SystemConfigStore>()
+        .run()
+        .await
+        .expect("the system config schema should be migrated");
+    aster_forge_config::SystemConfigStore::connect_with(
+        &ready,
+        aster_forge_config::SystemConfigStoreConfig::new(
+            &aster_drive::config::definitions::CONFIG_REGISTRY,
+            aster_drive::config::definitions::DEPRECATED_SYSTEM_CONFIG_KEYS,
+        ),
+    )
+    .expect("the system config store should connect")
+}
+
+/// The route rate-limit tiers of `config` on `state`'s limiter and trusted proxies, without metrics.
+pub fn route_limiters_with(
+    state: &PrimaryAppState,
+    config: &aster_drive::config::RateLimitConfig,
+) -> aster_drive::api::middleware::rate_limit::RouteLimiters {
+    aster_drive::api::middleware::rate_limit::RouteLimiters::new(
+        &state.rate_limiter,
+        config,
+        &state.config.network_trust,
+        &aster_forge_middleware::shared::rate_limit::RateLimitMetrics::disabled(),
+    )
+    .expect("test rate-limit tiers should build")
 }

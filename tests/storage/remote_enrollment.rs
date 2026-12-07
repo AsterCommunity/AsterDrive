@@ -276,7 +276,7 @@ async fn test_remote_enrollment_claim_rolls_back_when_bootstrap_assembly_fails()
 
     state
         .runtime_config()
-        .reload(state.writer_db())
+        .reload(&state.forge_stores.system_config)
         .await
         .expect("public site URL runtime snapshot should reload");
     let bootstrap = enrollment::redeem_enrollment_token(&state, &command.token)
@@ -302,7 +302,7 @@ async fn assert_concurrent_remote_enrollment_single_winner(database_url: String)
     .await
     .expect("second writer connection should open").writer().clone();
     let state_b = PrimaryAppState {
-        audit_writer: common::audit_writer(&second_db).await,
+        audit_writer: common::audit_writer(&state_a.forge_stores).await,
         db_handles: aster_forge_db::DbHandles::single(second_db),
         ..state_a.clone()
     };

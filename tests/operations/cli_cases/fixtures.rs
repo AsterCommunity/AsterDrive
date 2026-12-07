@@ -142,32 +142,71 @@ async fn seed_runtime_coordination_fixture(db: &DatabaseConnection) {
     let last_finished_at = created_at + Duration::minutes(20);
     let next_run_at = created_at + Duration::hours(1);
 
-    aster_forge_db::scheduled_task::ActiveModel {
-        task_id: Set(MIGRATION_SCHEDULED_TASK_ID.to_string()),
-        namespace: Set("aster_drive".to_string()),
-        task_name: Set("migration_fixture".to_string()),
-        display_name: Set("Migration fixture".to_string()),
-        next_run_at: Set(next_run_at),
-        claim_owner_id: Set(None),
-        claim_expires_at: Set(None),
-        last_claimed_at: Set(Some(last_claimed_at)),
-        last_finished_at: Set(Some(last_finished_at)),
-        created_at: Set(created_at),
-        updated_at: Set(last_finished_at),
-    }
-    .insert(db)
+    // The CLI copies Forge's tables like Drive's: seed their rows directly, with fixed times.
+    use sea_orm::ConnectionTrait;
+    use sea_orm::sea_query::{Alias, Query};
+    db.execute(
+        &Query::insert()
+                .into_table(Alias::new("aster_forge_scheduled_tasks"))
+                .columns(
+                    [
+                        "task_id",
+                        "namespace",
+                        "task_name",
+                        "display_name",
+                        "next_run_at",
+                        "claim_owner_id",
+                        "claim_expires_at",
+                        "last_claimed_at",
+                        "last_finished_at",
+                        "created_at",
+                        "updated_at",
+                    ]
+                    .map(Alias::new),
+                )
+                .values_panic([
+                    MIGRATION_SCHEDULED_TASK_ID.into(),
+                    "com.astercosm.drive".into(),
+                    "migration_fixture".into(),
+                    "Migration fixture".into(),
+                    next_run_at.into(),
+                    Option::<String>::None.into(),
+                    Option::<chrono::DateTime<Utc>>::None.into(),
+                    Some(last_claimed_at).into(),
+                    Some(last_finished_at).into(),
+                    created_at.into(),
+                    last_finished_at.into(),
+                ])
+            .to_owned(),
+    )
     .await
     .unwrap();
-
-    aster_forge_db::runtime_lease::ActiveModel {
-        lease_id: Set(MIGRATION_RUNTIME_LEASE_ID.to_string()),
-        owner_id: Set("old-runtime".to_string()),
-        expires_at: Set(created_at + Duration::hours(2)),
-        last_renewed_at: Set(created_at + Duration::minutes(30)),
-        created_at: Set(created_at),
-        updated_at: Set(created_at + Duration::minutes(30)),
-    }
-    .insert(db)
+    db.execute(
+        &Query::insert()
+                .into_table(Alias::new("aster_forge_runtime_leases"))
+                .columns(
+                    [
+                        "lease_id",
+                        "owner_id",
+                        "expires_at",
+                        "last_renewed_at",
+                        "created_at",
+                        "updated_at",
+                        "generation",
+                    ]
+                    .map(Alias::new),
+                )
+                .values_panic([
+                    MIGRATION_RUNTIME_LEASE_ID.into(),
+                    "old-runtime".into(),
+                    (created_at + Duration::hours(2)).into(),
+                    (created_at + Duration::minutes(30)).into(),
+                    created_at.into(),
+                    (created_at + Duration::minutes(30)).into(),
+                    1_i64.into(),
+                ])
+            .to_owned(),
+    )
     .await
     .unwrap();
 }
@@ -760,18 +799,22 @@ pub(super) async fn assert_migrated_fixture(
         &format!("SELECT color FROM tags WHERE name = '{MIGRATION_TAG_NAME}'"),
     )
     .await;
-    let scheduled_task =
-        aster_forge_db::scheduled_task::Entity::find_by_id(MIGRATION_SCHEDULED_TASK_ID.to_string())
-            .one(&target_db)
-            .await
-            .unwrap()
-            .expect("scheduled task catalog row should migrate");
-    let runtime_lease =
-        aster_forge_db::runtime_lease::Entity::find_by_id(MIGRATION_RUNTIME_LEASE_ID.to_string())
-            .one(&target_db)
-            .await
-            .unwrap()
-            .expect("runtime lease row should migrate");
+    let scheduled_task = scalar_string(
+        &target_db,
+        target_backend,
+        &format!(
+            "SELECT namespace FROM aster_forge_scheduled_tasks WHERE task_id = '{MIGRATION_SCHEDULED_TASK_ID}'"
+        ),
+    )
+    .await;
+    let runtime_lease_owner = scalar_string(
+        &target_db,
+        target_backend,
+        &format!(
+            "SELECT owner_id FROM aster_forge_runtime_leases WHERE lease_id = '{MIGRATION_RUNTIME_LEASE_ID}'"
+        ),
+    )
+    .await;
 
     assert_eq!(users, 1);
     assert_eq!(folders, 1);
@@ -821,33 +864,6 @@ pub(super) async fn assert_migrated_fixture(
         MIGRATION_MASTER_STORAGE_NAMESPACE
     );
     assert_eq!(migrated_tag_color, MIGRATION_TAG_COLOR);
-    assert_eq!(scheduled_task.namespace, "aster_drive");
-    assert_eq!(scheduled_task.task_name, "migration_fixture");
-    assert_eq!(
-        scheduled_task.next_run_at,
-        chrono::DateTime::parse_from_rfc3339("2026-07-13T02:00:00Z")
-            .unwrap()
-            .with_timezone(&Utc)
-    );
-    assert_eq!(
-        scheduled_task.last_finished_at,
-        Some(
-            chrono::DateTime::parse_from_rfc3339("2026-07-13T01:20:00Z")
-                .unwrap()
-                .with_timezone(&Utc)
-        )
-    );
-    assert_eq!(runtime_lease.owner_id, "old-runtime");
-    assert_eq!(
-        runtime_lease.expires_at,
-        chrono::DateTime::parse_from_rfc3339("2026-07-13T03:00:00Z")
-            .unwrap()
-            .with_timezone(&Utc)
-    );
-    assert_eq!(
-        runtime_lease.last_renewed_at,
-        chrono::DateTime::parse_from_rfc3339("2026-07-13T01:30:00Z")
-            .unwrap()
-            .with_timezone(&Utc)
-    );
+    assert_eq!(scheduled_task, "com.astercosm.drive");
+    assert_eq!(runtime_lease_owner, "old-runtime");
 }

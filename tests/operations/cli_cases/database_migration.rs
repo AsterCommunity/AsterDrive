@@ -371,6 +371,7 @@ async fn test_migrations_reject_unsupported_historical_migration_history() {
     .unwrap().writer().clone();
     let error = aster_drive::db::connection::migrate(&db, aster_forge_utils::id::RuntimeId::generate())
         .await
+        .map(|_| ())
         .expect_err("unsupported historical migration rows should be rejected");
     let stderr = error.to_string();
     assert!(
@@ -414,6 +415,7 @@ async fn test_migrations_reject_non_prefix_current_migration_history() {
 
     let error = aster_drive::db::connection::migrate(&db, aster_forge_utils::id::RuntimeId::generate())
         .await
+        .map(|_| ())
         .expect_err("non-prefix migration history should be rejected");
     let stderr = error.to_string();
     assert!(
@@ -450,6 +452,7 @@ async fn test_migrations_reject_existing_schema_with_empty_history() {
 
     let error = aster_drive::db::connection::migrate(&db, aster_forge_utils::id::RuntimeId::generate())
         .await
+        .map(|_| ())
         .expect_err("existing schema with empty history should be rejected");
     let stderr = error.to_string();
     assert!(
@@ -498,7 +501,7 @@ async fn test_root_binary_database_migrate_rejects_current_history_with_missing_
     assert!(
         error_json["error"]["message"]
             .as_str()
-            .is_some_and(|message| message.contains(aster_forge_db::RUNTIME_LEASES_TABLE)),
+            .is_some_and(|message| message.contains(aster_forge_runtime::legacy::RUNTIME_LEASES_TABLE)),
         "schema drift error should name the missing runtime lease table: {error_json}"
     );
 }
@@ -541,12 +544,12 @@ async fn test_root_binary_database_migrate_sqlite_to_postgres_happy_path() {
     assert!(
         migrated_tables
             .iter()
-            .any(|table| table["name"] == aster_forge_db::SCHEDULED_TASKS_TABLE)
+            .any(|table| table["name"] == aster_forge_tasks::legacy::SCHEDULED_TASKS_TABLE)
     );
     assert!(
         migrated_tables
             .iter()
-            .any(|table| table["name"] == aster_forge_db::RUNTIME_LEASES_TABLE)
+            .any(|table| table["name"] == aster_forge_runtime::legacy::RUNTIME_LEASES_TABLE)
     );
     assert_eq!(
         output_json["data"]["source"]["database_url"],

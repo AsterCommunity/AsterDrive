@@ -546,11 +546,8 @@ async fn wait_for_database(database_url: &str) {
                 pool_size: 1,
                 retry_count: 0,
             };
-            match aster_drive::db::connect_with_metrics(
-                &cfg,
-                aster_drive_metrics::NoopMetrics::arc(),
-            )
-            .await
+            match aster_drive::db::connection::open(&cfg, &aster_drive_metrics::NoopMetrics::arc())
+                .await
             {
                 Ok(_) => break,
                 Err(err) => {

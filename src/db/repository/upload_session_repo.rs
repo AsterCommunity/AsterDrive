@@ -427,7 +427,11 @@ pub async fn lock_all_by_user<C: aster_forge_db::transaction::InTransaction>(
         .filter(upload_session::Column::UserId.eq(user_id))
         .all_for_update(db)
         .await
-        .map(crate::db::repository::locked::locked_rows)
+        .map(|rows| {
+            rows.into_iter()
+                .map(aster_forge_db::lock::Locked::into_row)
+                .collect()
+        })
         .map_err(AsterError::from)
 }
 

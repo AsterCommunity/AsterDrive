@@ -159,7 +159,7 @@ async fn password_policy_closes_effective_public_registration() {
 #[actix_web::test]
 async fn test_admin_rejects_invalid_frontend_preview_preference() {
     let state = common::setup().await;
-    let db = state.writer_db().clone();
+    let config_store = state.forge_stores.system_config.clone();
     let app = create_test_app!(state);
     let (token, _) = register_and_login!(app);
 

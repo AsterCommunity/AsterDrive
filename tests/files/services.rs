@@ -1826,8 +1826,9 @@ async fn test_revision_append_rejects_stale_expected_head_without_side_effects()
             .await
             .unwrap();
 
-    let error = aster_drive::db::repository::revision_repo::append(
-        state.writer_db(),
+    let error = {
+        let txn = aster_forge_db::transaction::begin(state.writer_db()).await.unwrap();
+        let result = aster_drive::db::repository::revision_repo::append(&txn,
         file.id,
         Some(history.current_revision_id.unwrap() + 999),
         aster_drive::db::repository::revision_repo::NewRevision {
@@ -1842,8 +1843,13 @@ async fn test_revision_append_rejects_stale_expected_head_without_side_effects()
             created_at: chrono::Utc::now(),
             etag: None,
         },
-    )
-    .await
+    ).await;
+        match &result {
+            Ok(_) => aster_forge_db::transaction::commit(txn).await.unwrap(),
+            Err(_) => aster_forge_db::transaction::rollback(txn).await.unwrap(),
+        }
+        result
+    }
     .unwrap_err();
     assert!(matches!(
         error,

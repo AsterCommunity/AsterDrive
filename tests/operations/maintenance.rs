@@ -770,8 +770,9 @@ async fn test_reconcile_blob_state_deletes_orphans_and_fixes_ref_counts() {
     let history = revision_repo::find_history_by_file_id(state.writer_db(), live_file.id)
         .await
         .unwrap();
-    revision_repo::append(
-        state.writer_db(),
+    {
+        let txn = aster_forge_db::transaction::begin(state.writer_db()).await.unwrap();
+        let result = revision_repo::append(&txn,
         live_file.id,
         history.current_revision_id,
         revision_repo::NewRevision {
@@ -786,8 +787,13 @@ async fn test_reconcile_blob_state_deletes_orphans_and_fixes_ref_counts() {
             created_at: Utc::now(),
             etag: None,
         },
-    )
-    .await
+    ).await;
+        match &result {
+            Ok(_) => aster_forge_db::transaction::commit(txn).await.unwrap(),
+            Err(_) => aster_forge_db::transaction::rollback(txn).await.unwrap(),
+        }
+        result
+    }
     .unwrap();
     let mut history_after = revision_repo::find_history_by_file_id(state.writer_db(), live_file.id)
         .await

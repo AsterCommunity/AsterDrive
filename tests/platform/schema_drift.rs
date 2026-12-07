@@ -5,7 +5,7 @@ use crate::common;
 use std::collections::BTreeSet;
 
 use aster_drive_model::entities::{
-    audit_log, auth_session, background_task, blob_media_metadata, contact_verification_token,
+    auth_session, background_task, blob_media_metadata, contact_verification_token,
     entity_property, external_auth_email_verification_flow, external_auth_identity,
     external_auth_login_flow, external_auth_provider, file, file_blob, file_revision,
     file_revision_history, file_revision_property, folder, follower_enrollment_session,
@@ -45,7 +45,6 @@ macro_rules! entity_schema {
 /// Enumerate current entities so drift checks cover the complete migrated schema.
 fn all_entity_schemas() -> Vec<EntitySchema> {
     vec![
-        entity_schema!(audit_log::Entity),
         entity_schema!(auth_session::Entity),
         entity_schema!(background_task::Entity),
         entity_schema!(blob_media_metadata::Entity),
@@ -62,7 +61,6 @@ fn all_entity_schemas() -> Vec<EntitySchema> {
         entity_schema!(file_revision_property::Entity),
         entity_schema!(folder::Entity),
         entity_schema!(follower_enrollment_session::Entity),
-        entity_schema!(aster_forge_db::mail_outbox::Entity),
         entity_schema!(managed_follower::Entity),
         entity_schema!(remote_storage_target::Entity),
         entity_schema!(master_binding::Entity),
@@ -78,9 +76,6 @@ fn all_entity_schemas() -> Vec<EntitySchema> {
         entity_schema!(storage_migration_checkpoint::Entity),
         entity_schema!(storage_policy::Entity),
         entity_schema!(storage_policy_group::Entity),
-        entity_schema!(aster_forge_db::system_config::Entity),
-        entity_schema!(aster_forge_db::runtime_lease::Entity),
-        entity_schema!(aster_forge_db::scheduled_task::Entity),
         entity_schema!(tag::Entity),
         entity_schema!(team::Entity),
         entity_schema!(team_member::Entity),
