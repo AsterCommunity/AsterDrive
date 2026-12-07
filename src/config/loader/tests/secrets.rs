@@ -319,7 +319,7 @@ fn non_compliant_envelope_keys_refuse_startup_naming_the_setting_and_fix() {
         (
             "storage_credential_secret_key",
             " padded-storage-key-0123456789abcdef0123 ",
-            "removing surrounding whitespace keeps",
+            "earlier releases trimmed this key",
         ),
         (
             "storage_credential_secret_key",
@@ -400,6 +400,34 @@ fn empty_envelope_keys_in_the_file_refuse_before_any_secret_is_generated() {
         assert!(error.contains(&format!("auth.{key} is empty")), "{error}");
         assert_eq!(std::fs::read_to_string(&path).unwrap(), original);
         assert!(!dir.join(format!("{DEFAULT_CONFIG_PATH}.lock")).exists());
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+}
+
+#[test]
+fn a_non_compliant_envelope_key_refuses_before_missing_secrets_are_generated() {
+    for key in ["master_key", "storage_credential_secret_key"] {
+        let dir = make_temp_dir("non-compliant-key-before-generation");
+        let path = dir.join(DEFAULT_CONFIG_PATH);
+        // Every other secret is missing, so generation would write the file.
+        let original = format!("[auth]\n{key} = \"short-envelope-key\"\n");
+        write(&path, original.as_bytes());
+
+        for result in [
+            load_from_path(&dir, &path, None, false).map(|loaded| loaded.config),
+            load_read_only_from_path(&dir, &path, false),
+        ] {
+            let error = result
+                .expect_err("a non-compliant envelope key must refuse startup")
+                .to_string();
+            assert!(error.contains(&format!("auth.{key}")), "{error}");
+            assert!(!error.contains("short-envelope-key"), "{error}");
+        }
+        assert_eq!(std::fs::read_to_string(&path).unwrap(), original);
+        assert!(
+            !dir.join(format!("{DEFAULT_CONFIG_PATH}.lock")).exists(),
+            "the refusal comes before ensure_generated_secrets takes its lock"
+        );
         std::fs::remove_dir_all(dir).unwrap();
     }
 }

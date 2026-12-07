@@ -147,32 +147,30 @@ pub(crate) enum CleanupSnapshotEnvelope {
     Token(&'static str, String),
 }
 
-/// The sealed fields of a cleanup snapshot payload of `connector_id` for `policy_id`.
+/// The sealed fields of a cleanup snapshot payload of `connector_id` for `policy_id`; `None`
+/// when the payload lacks what the fields are bound to (a remote snapshot without its node id).
 // TODO(v1.0.0): remove legacy storage credential envelope migration
 pub(crate) fn cleanup_snapshot_envelopes(
     connector_id: &str,
     policy_id: i64,
     payload: &serde_json::Value,
-) -> Vec<CleanupSnapshotEnvelope> {
+) -> Option<Vec<CleanupSnapshotEnvelope>> {
     let tokens = |aads: Vec<(&'static str, String)>| -> Vec<CleanupSnapshotEnvelope> {
         aads.into_iter()
             .map(|(field, aad)| CleanupSnapshotEnvelope::Token(field, aad))
             .collect()
     };
-    match connector_id {
+    Some(match connector_id {
         onedrive::OneDriveConnector::ID => {
             tokens(onedrive::cleanup_snapshot_envelope_aads(policy_id))
         }
-        remote::RemoteConnector::ID => payload
-            .get("id")
-            .and_then(serde_json::Value::as_i64)
-            .map(|remote_node_id| {
-                tokens(remote::cleanup_snapshot_envelope_aads(
-                    policy_id,
-                    remote_node_id,
-                ))
-            })
-            .unwrap_or_default(),
+        remote::RemoteConnector::ID => {
+            let remote_node_id = payload.get("id").and_then(serde_json::Value::as_i64)?;
+            tokens(remote::cleanup_snapshot_envelope_aads(
+                policy_id,
+                remote_node_id,
+            ))
+        }
         google_drive::GoogleDriveConnector::ID => {
             vec![CleanupSnapshotEnvelope::ConnectorCredential(
                 "credential_ciphertext",
@@ -180,7 +178,7 @@ pub(crate) fn cleanup_snapshot_envelopes(
         }
         // Static-secret connectors keep the credential row's envelope as is.
         _ => vec![CleanupSnapshotEnvelope::ConnectorCredential("ciphertext")],
-    }
+    })
 }
 
 pub(crate) fn validate_credential_input(

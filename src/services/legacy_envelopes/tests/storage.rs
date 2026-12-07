@@ -21,12 +21,12 @@ use crate::services::storage_policy::credential::crypto::{
 };
 use crate::storage::connectors::test_support;
 
-const S3: &str = "asterdrive.storage.s3";
-const ONEDRIVE: &str = "asterdrive.storage.onedrive";
-const REMOTE: &str = "asterdrive.storage.remote";
-const CREDENTIAL: &str = r#"{"s3_access_key_id":"ak","s3_secret_access_key":"sk"}"#;
+pub(super) const S3: &str = "asterdrive.storage.s3";
+pub(super) const ONEDRIVE: &str = "asterdrive.storage.onedrive";
+pub(super) const REMOTE: &str = "asterdrive.storage.remote";
+pub(super) const CREDENTIAL: &str = r#"{"s3_access_key_id":"ak","s3_secret_access_key":"sk"}"#;
 
-fn storage_keys(legacy: Option<&str>) -> EnvelopeKeys {
+pub(super) fn storage_keys(legacy: Option<&str>) -> EnvelopeKeys {
     EnvelopeKeys::new(
         &auth(legacy),
         MasterKeySetting::StorageCredential,
@@ -35,23 +35,35 @@ fn storage_keys(legacy: Option<&str>) -> EnvelopeKeys {
     .expect("test keys are valid")
 }
 
-/// A connector credential envelope as the wrapper before the adoption sealed it.
-fn legacy_connector_envelope(key: &str, owner_id: i64, connector_id: &str) -> String {
+/// A connector credential envelope as the wrapper before the adoption sealed it: with the
+/// trimmed key.
+pub(super) fn legacy_connector_envelope(key: &str, owner_id: i64, connector_id: &str) -> String {
     let aad = crypto::connector_credential_aad(owner_id, connector_id, 1);
     serde_json::to_string(&ConnectorCredentialCiphertextEnvelope {
         format_version: 1,
         connector_id: connector_id.to_owned(),
         schema_version: 1,
-        ciphertext: legacy_seal(key, STORAGE_CREDENTIAL_CONTEXT, &aad, CREDENTIAL.as_bytes()),
+        ciphertext: legacy_seal(
+            key.trim(),
+            STORAGE_CREDENTIAL_CONTEXT,
+            &aad,
+            CREDENTIAL.as_bytes(),
+        ),
     })
     .unwrap()
 }
 
-fn legacy_token(key: &str, aad: &str, token: &str) -> String {
-    legacy_seal(key, STORAGE_CREDENTIAL_CONTEXT, aad, token.as_bytes())
+/// A token envelope as the wrapper before the adoption sealed it: with the trimmed key.
+pub(super) fn legacy_token(key: &str, aad: &str, token: &str) -> String {
+    legacy_seal(
+        key.trim(),
+        STORAGE_CREDENTIAL_CONTEXT,
+        aad,
+        token.as_bytes(),
+    )
 }
 
-async fn insert_policy(db: &DatabaseConnection) -> i64 {
+pub(super) async fn insert_policy(db: &DatabaseConnection) -> i64 {
     test_support::insertable_policy(test_support::s3_policy(
         "https://s3.example.test",
         "archive",
@@ -65,7 +77,7 @@ async fn insert_policy(db: &DatabaseConnection) -> i64 {
     .id
 }
 
-async fn insert_connector_credential(
+pub(super) async fn insert_connector_credential(
     db: &DatabaseConnection,
     policy_id: i64,
     ciphertext: String,
@@ -86,7 +98,7 @@ async fn insert_connector_credential(
     .id
 }
 
-async fn insert_cleanup_task(db: &DatabaseConnection, payload: &Value) -> i64 {
+pub(super) async fn insert_cleanup_task(db: &DatabaseConnection, payload: &Value) -> i64 {
     background_task::ActiveModel {
         kind: Set(BackgroundTaskKind::StoragePolicyTempCleanup),
         status: Set(BackgroundTaskStatus::Pending),
@@ -109,7 +121,7 @@ async fn insert_cleanup_task(db: &DatabaseConnection, payload: &Value) -> i64 {
     .id
 }
 
-fn cleanup_payload(policy_id: i64, connector_id: &str, snapshot: Value) -> Value {
+pub(super) fn cleanup_payload(policy_id: i64, connector_id: &str, snapshot: Value) -> Value {
     json!({
         "policy": {
             "id": policy_id,
@@ -131,7 +143,7 @@ fn cleanup_payload(policy_id: i64, connector_id: &str, snapshot: Value) -> Value
     })
 }
 
-async fn task_payload(db: &DatabaseConnection, id: i64) -> Value {
+pub(super) async fn task_payload(db: &DatabaseConnection, id: i64) -> Value {
     let task = background_task::Entity::find_by_id(id)
         .one(db)
         .await
@@ -306,7 +318,7 @@ async fn a_snapshot_with_one_unreadable_field_is_left_unchanged() {
 async fn unreadable_storage_credentials_refuse_startup_without_the_legacy_key() {
     let db = database().await;
     let policy_id = insert_policy(&db).await;
-    let id = insert_connector_credential(
+    insert_connector_credential(
         &db,
         policy_id,
         legacy_connector_envelope(LEGACY_KEY, policy_id, S3),
@@ -323,7 +335,9 @@ async fn unreadable_storage_credentials_refuse_startup_without_the_legacy_key() 
         "{error}"
     );
     assert!(
-        error.contains(&format!("storage_policy_connector_credentials (ids {id})")),
+        error.contains(&format!(
+            "storage_policy_connector_credentials (policy_id {policy_id})"
+        )),
         "{error}"
     );
 }

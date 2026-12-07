@@ -118,12 +118,87 @@ fn empty_envelope_keys_are_refused_in_the_file_and_the_environment() {
     }
 }
 
+const COMPLIANT: &str = "0123456789abcdef0123456789abcdef-compliant";
+
+#[test]
+fn non_compliant_effective_keys_are_refused_before_generation() {
+    for (content, variables, setting) in [
+        (
+            Some("[auth]\nmaster_key = \"short-key\"\n"),
+            env(&[]),
+            MasterKeySetting::Master,
+        ),
+        (
+            Some(&*format!(
+                "[auth]\nstorage_credential_secret_key = \"{COMPLIANT}\"\n"
+            )),
+            env(&[("ASTER__AUTH__STORAGE_CREDENTIAL_SECRET_KEY", "short-key")]),
+            MasterKeySetting::StorageCredential,
+        ),
+        (
+            None,
+            env(&[("aster__auth__master_key", &"a".repeat(40))]),
+            MasterKeySetting::Master,
+        ),
+        // An empty override supersedes a compliant file value.
+        (
+            Some(&*format!("[auth]\nmaster_key = \"{COMPLIANT}\"\n")),
+            env(&[("ASTER__AUTH__MASTER_KEY", "")]),
+            MasterKeySetting::Master,
+        ),
+    ] {
+        let error = refuse_unusable_auth_keys(content, variables)
+            .expect_err("a non-compliant effective key must be refused before generation")
+            .to_string();
+        assert!(error.contains(setting.name()), "{error}");
+        assert!(error.contains(setting.legacy_name()), "{error}");
+        assert!(!error.contains("short-key"), "{error}");
+    }
+}
+
+#[test]
+fn a_valid_environment_override_supersedes_an_unusable_file_value() {
+    for content in [
+        "[auth]\nmaster_key = \"\"\n",
+        "[auth]\nmaster_key = \"short-key\"\n",
+    ] {
+        refuse_unusable_auth_keys(
+            Some(content),
+            env(&[("ASTER__AUTH__MASTER_KEY", COMPLIANT)]),
+        )
+        .expect("the environment override is the effective key");
+    }
+}
+
+#[test]
+fn only_the_storage_legacy_key_is_trimmed_like_earlier_releases_sealed() {
+    let padded = "  padded-legacy-key\n";
+    assert_eq!(
+        MasterKeySetting::StorageCredential.legacy_sealing_key(padded),
+        "padded-legacy-key"
+    );
+    assert_eq!(MasterKeySetting::Master.legacy_sealing_key(padded), padded);
+    let hint = master_key(
+        MasterKeySetting::StorageCredential,
+        &format!(" {COMPLIANT} "),
+    )
+    .unwrap_err()
+    .to_string();
+    assert!(hint.contains("move the trimmed value to"), "{hint}");
+}
+
 #[test]
 fn current_names_and_values_are_accepted() {
     for (content, variables) in [
         (
             Some("[auth]\nmaster_key = \"y\"\n"),
-            env(&[("ASTER__AUTH__MASTER_KEY", "value")]),
+            env(&[("ASTER__AUTH__MASTER_KEY", COMPLIANT)]),
+        ),
+        (
+            Some(&*format!(
+                "[auth]\nmaster_key = \"{COMPLIANT}\"\nstorage_credential_secret_key = \"{COMPLIANT}\"\n"
+            )),
+            env(&[]),
         ),
         (
             Some("[auth]\nlegacy_mfa_secret_key = \"\"\n"),

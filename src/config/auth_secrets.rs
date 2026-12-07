@@ -9,8 +9,8 @@
 //! under the compliant key; it is never the active key.
 //!
 //! [`refuse_unusable_auth_keys`] runs before any secret is generated: a configuration that still
-//! carries `auth.mfa_secret_key` (the earlier name of `auth.master_key`) or sets an envelope key
-//! to an empty value never gets a fresh key next to the one its stored secrets were sealed with.
+//! carries `auth.mfa_secret_key` (the earlier name of `auth.master_key`), or sets an envelope key
+//! to an empty or non-compliant value, is refused before `config.toml` is written.
 
 use aster_forge_config::generated_secrets::GeneratedSecret;
 use aster_forge_crypto::{MasterKey, MasterKeyProblem};
@@ -54,24 +54,38 @@ impl MasterKeySetting {
         }
     }
 
+    /// The bytes an earlier release sealed with, from the value configured in the legacy
+    /// setting: the storage credential wrapper trimmed its key before sealing, the MFA wrapper
+    /// used it as configured.
+    pub(crate) fn legacy_sealing_key(self, configured: &str) -> &str {
+        match self {
+            Self::Master => configured,
+            Self::StorageCredential => configured.trim(),
+        }
+    }
+
     /// What the operator does about `problem`.
     fn fix(self, problem: MasterKeyProblem) -> String {
-        let replace = format!(
-            "move the current value to {legacy} and set {name} to a compliant key; startup \
-             reseals the stored secrets under it. Generate the key once (for example `openssl \
-             rand -hex 32`) and configure the same value on every instance; leaving {name} out \
-             to have one generated is only safe for a single instance",
-            legacy = self.legacy_name(),
+        let setup = format!(
+            "set {name} to a compliant key; startup reseals the stored secrets under it. \
+             Generate the key once (for example `openssl rand -hex 32`) and configure the same \
+             value on every instance; leaving {name} out to have one generated is only safe for \
+             a single instance",
             name = self.name(),
         );
+        let legacy = self.legacy_name();
         match (self, problem) {
             // The storage wrapper of earlier releases trimmed its key before sealing, so the
             // trimmed value already opens what it sealed.
             (Self::StorageCredential, MasterKeyProblem::SurroundingWhitespace) => format!(
                 "earlier releases trimmed this key, so remove the surrounding whitespace and \
-                 stored credentials stay readable; if the trimmed value is refused too, {replace}"
+                 stored credentials stay readable; if the trimmed value is refused too, move the \
+                 trimmed value to {legacy} and {setup}"
             ),
-            _ => format!("if stored secrets were sealed with the current value, {replace}"),
+            _ => format!(
+                "if stored secrets were sealed with the current value, move it to {legacy} and \
+                 {setup}"
+            ),
         }
     }
 }
@@ -95,12 +109,14 @@ const RENAMED_MASTER_KEY: &str = "mfa_secret_key";
 ///
 /// - the renamed `auth.mfa_secret_key`, in the file content (when the file exists) or the
 ///   environment;
-/// - an envelope key set to an empty value in the file or the environment. Forge's
-///   `ensure_generated_secrets` treats an empty value as missing and would generate a new key,
-///   while stored secrets may have been sealed with the empty one.
+/// - an envelope key whose effective value (the environment override, else the file) is empty.
+///   Forge's `ensure_generated_secrets` treats an empty value as missing and would generate a
+///   new key, while stored secrets may have been sealed with the empty one;
+/// - an envelope key whose effective value [`MasterKey`] refuses, so a key the operator has to
+///   replace never gets generated secrets written next to it.
 ///
 /// `env` are the process's variables; the configuration reads their names case-insensitively,
-/// `__` and `.` alike. Values are only checked for emptiness and never reported.
+/// `__` and `.` alike. Values are never reported.
 pub(super) fn refuse_unusable_auth_keys(
     file_content: Option<&str>,
     env: impl IntoIterator<Item = (String, String)>,
@@ -117,14 +133,12 @@ pub(super) fn refuse_unusable_auth_keys(
     let mut renamed = auth
         .as_ref()
         .is_some_and(|auth| auth.contains_key(RENAMED_MASTER_KEY));
-    let mut empty = MasterKeySetting::ALL
-        .into_iter()
-        .filter(|setting| {
-            auth.as_ref()
-                .and_then(|auth| auth.get(setting.key()))
-                .is_some_and(|value| value.as_str() == Some(""))
-        })
-        .collect::<Vec<_>>();
+    let mut effective = MasterKeySetting::ALL.map(|setting| {
+        auth.as_ref()
+            .and_then(|auth| auth.get(setting.key()))
+            .and_then(toml::Value::as_str)
+            .map(str::to_owned)
+    });
     for (name, value) in env {
         let Some(path) = name
             .to_ascii_lowercase()
@@ -136,9 +150,9 @@ pub(super) fn refuse_unusable_auth_keys(
         if path == format!("auth.{RENAMED_MASTER_KEY}") {
             renamed = true;
         }
-        for setting in MasterKeySetting::ALL {
-            if path == setting.name() && value.is_empty() && !empty.contains(&setting) {
-                empty.push(setting);
+        for (setting, value_of) in MasterKeySetting::ALL.iter().zip(effective.iter_mut()) {
+            if path == setting.name() {
+                *value_of = Some(value.clone());
             }
         }
     }
@@ -149,12 +163,20 @@ pub(super) fn refuse_unusable_auth_keys(
              without changing it, so stored MFA secrets stay readable",
         ));
     }
-    if let Some(setting) = empty.first() {
-        return Err(AsterError::config_error(format!(
-            "{name} is empty; {fix}",
-            name = setting.name(),
-            fix = setting.fix(MasterKeyProblem::TooShort),
-        )));
+    for (setting, value) in MasterKeySetting::ALL.into_iter().zip(&effective) {
+        match value.as_deref() {
+            None => {}
+            Some("") => {
+                return Err(AsterError::config_error(format!(
+                    "{name} is empty; {fix}",
+                    name = setting.name(),
+                    fix = setting.fix(MasterKeyProblem::TooShort),
+                )));
+            }
+            Some(value) => {
+                master_key(setting, value)?;
+            }
+        }
     }
     Ok(())
 }
