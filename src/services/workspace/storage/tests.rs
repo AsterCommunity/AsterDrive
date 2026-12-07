@@ -23,7 +23,6 @@ use aster_forge_cache::CacheConfig;
 use aster_forge_db::DatabaseConfig;
 use aster_forge_utils::time::{Clock as _, SystemClock};
 use async_trait::async_trait;
-use chrono::Utc;
 use sea_orm::{
     ActiveModelTrait, ColumnTrait, ConnectionTrait, EntityTrait, IntoActiveModel, PaginatorTrait,
     QueryFilter, Set,

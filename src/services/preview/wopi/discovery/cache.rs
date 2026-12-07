@@ -2,7 +2,7 @@ use aster_forge_utils::time::Clock;
 use std::sync::LazyLock;
 use std::time::Duration as StdDuration;
 
-use chrono::{Duration, Utc};
+use chrono::Duration;
 use moka::future::Cache;
 
 use crate::config::wopi;
@@ -137,7 +137,7 @@ fn discovery_cache_ttl(runtime_config: &crate::config::RuntimeConfig) -> Duratio
 #[cfg(test)]
 mod tests {
     use aster_forge_utils::time::{Clock as _, SystemClock};
-    use chrono::{Duration, Utc};
+    use chrono::Duration;
 
     use crate::services::preview::wopi::discovery::types::{
         CachedWopiDiscovery, WopiDiscovery, WopiDiscoveryAction,

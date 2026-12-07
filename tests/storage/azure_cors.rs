@@ -5,7 +5,6 @@ use actix_web::{App, HttpRequest, HttpResponse, HttpServer, test, web};
 use aster_drive::config::site_url;
 use aster_drive::runtime::SharedRuntimeState;
 use aster_forge_config::SystemConfigEntry;
-use chrono::Utc;
 use serde_json::{Value, json};
 
 use crate::common;

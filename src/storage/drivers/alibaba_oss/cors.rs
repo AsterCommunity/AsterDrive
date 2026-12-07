@@ -9,7 +9,6 @@ use std::sync::Arc;
 use aster_forge_http::read_reqwest_body_limited;
 use aster_forge_xml::{ElementRef, NodeRef, OwnedDocument, ParseOptions, XmlStreamWriter};
 use base64::{Engine as _, engine::general_purpose::STANDARD as BASE64_STANDARD};
-use chrono::Utc;
 use md5::{Digest as _, Md5};
 use reqwest::StatusCode;
 use url::Url;
@@ -624,7 +623,6 @@ mod tests {
     use crate::storage::drivers::alibaba_oss::tests::{
         sample_config as sample_driver_config, sample_credentials,
     };
-    use chrono::TimeZone;
     use tokio::io::{AsyncReadExt, AsyncWriteExt};
 
     #[test]

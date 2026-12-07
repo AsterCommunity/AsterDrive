@@ -75,7 +75,6 @@ mod tests {
     use crate::config::RuntimeConfig;
     use crate::config::definitions::CONFIG_CATEGORY_USER_AVATAR;
     use aster_forge_config::SystemConfigEntry;
-    use chrono::Utc;
 
     fn config_model(key: &str, value: &str) -> SystemConfigEntry {
         SystemConfigEntry {

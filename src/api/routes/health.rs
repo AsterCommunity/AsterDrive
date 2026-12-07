@@ -252,7 +252,6 @@ mod tests {
     use aster_forge_metrics::ObservabilityConfig;
     use aster_forge_utils::time::{Clock as _, SystemClock};
     use async_trait::async_trait;
-    use chrono::Utc;
     use sea_orm::{ActiveModelTrait, EntityTrait, IntoActiveModel, Set};
     use std::sync::{
         Arc,

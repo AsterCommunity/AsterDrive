@@ -143,7 +143,6 @@ pub async fn configured_default_policy_group_id<C: ConnectionTrait>(db: &C) -> R
 mod tests {
     use super::*;
     use aster_forge_utils::time::{Clock as _, SystemClock};
-    use chrono::Utc;
     use sea_orm::{ActiveModelTrait, IntoActiveModel, Set};
 
     use aster_drive_model::entities::{

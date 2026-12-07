@@ -505,7 +505,7 @@ mod tests {
         record_scheduled_runtime_task_run, registered_system_runtime_tasks,
     };
     use aster_forge_utils::time::{Clock as _, SystemClock};
-    use chrono::{Duration, Utc};
+    use chrono::Duration;
     use sea_orm::{ColumnTrait, EntityTrait, PaginatorTrait, QueryFilter};
 
     #[test]

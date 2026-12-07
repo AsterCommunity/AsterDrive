@@ -2,7 +2,6 @@
 
 use aster_forge_db::lock::LockingSelect;
 use aster_forge_utils::time::{Clock as _, SystemClock};
-use chrono::Utc;
 use sea_orm::{
     ActiveModelTrait, ColumnTrait, ConnectionTrait, DbBackend, EntityTrait, IntoActiveModel,
     QueryFilter, Set,
@@ -146,7 +145,6 @@ pub async fn delete_by_workspace<C: ConnectionTrait>(
 #[cfg(test)]
 mod tests {
     use aster_forge_utils::time::{Clock as _, SystemClock};
-    use chrono::Utc;
     use sea_orm::{DbBackend, EntityTrait, QueryTrait, Set};
 
     use super::*;

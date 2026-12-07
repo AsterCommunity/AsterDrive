@@ -611,7 +611,6 @@ mod tests {
     };
     use aster_forge_db::DatabaseConfig;
     use aster_forge_utils::time::{Clock as _, SystemClock};
-    use chrono::Utc;
     use sea_orm::{ActiveModelTrait, EntityTrait, Set};
 
     async fn setup_db() -> sea_orm::DatabaseConnection {

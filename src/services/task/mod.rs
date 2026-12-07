@@ -1078,7 +1078,7 @@ mod tests {
         StoredTaskRuntime,
     };
     use aster_forge_utils::time::{Clock as _, SystemClock};
-    use chrono::{Duration, Utc};
+    use chrono::Duration;
 
     #[test]
     fn validate_admin_task_cleanup_status_accepts_terminal_statuses() {

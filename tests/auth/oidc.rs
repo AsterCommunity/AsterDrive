@@ -15,7 +15,7 @@ use aster_drive_model::entities::{
     external_auth_provider, user,
 };
 use aster_drive_model::types::AuditAction;
-use chrono::{Duration, Utc};
+use chrono::Duration;
 use external_auth::oidc::*;
 use sea_orm::{
     ActiveModelTrait, ActiveValue::Set, ColumnTrait, EntityTrait, IntoActiveModel, QueryFilter,

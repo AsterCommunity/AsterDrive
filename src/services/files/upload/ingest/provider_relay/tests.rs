@@ -6,7 +6,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use actix_web::FromRequest;
 use async_trait::async_trait;
 use bytes::Bytes;
-use chrono::{Duration, Utc};
+use chrono::Duration;
 use parking_lot::Mutex;
 use sea_orm::{ActiveModelTrait, ColumnTrait, EntityTrait, QueryFilter, Set, sea_query::Expr};
 use tokio::io::{AsyncRead, AsyncReadExt};

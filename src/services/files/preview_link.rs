@@ -500,7 +500,6 @@ mod tests {
     use aster_forge_config::SystemConfigEntry;
     use aster_forge_utils::time::{Clock as _, SystemClock};
     use base64::Engine;
-    use chrono::Utc;
 
     fn config_model(key: &str, value: &str) -> SystemConfigEntry {
         SystemConfigEntry {

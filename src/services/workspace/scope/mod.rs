@@ -490,7 +490,6 @@ mod tests {
     use aster_forge_cache as cache;
     use aster_forge_cache::CacheConfig;
     use aster_forge_utils::time::{Clock as _, SystemClock};
-    use chrono::Utc;
     use sea_orm::{ActiveModelTrait, IntoActiveModel, Set};
     use std::sync::Arc;
 

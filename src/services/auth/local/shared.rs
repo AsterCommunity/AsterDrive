@@ -495,7 +495,7 @@ mod tests {
     };
     use aster_forge_db::DatabaseConfig;
     use aster_forge_utils::time::{Clock as _, SystemClock};
-    use chrono::{Duration, Utc};
+    use chrono::Duration;
     use sea_orm::{ActiveModelTrait, DatabaseConnection, IntoActiveModel, Set};
 
     async fn migrated_db_with_user() -> (DatabaseConnection, user::Model) {

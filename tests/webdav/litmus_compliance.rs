@@ -14,7 +14,6 @@ use aster_drive::runtime::PrimaryAppState;
 use aster_drive_model::entities::{user, webdav_account};
 use aster_drive_model::types::{UserRole, UserStatus};
 use base64::Engine;
-use chrono::Utc;
 use sea_orm::{ActiveModelTrait, Set};
 use serde::Serialize;
 use std::collections::{BTreeMap, BTreeSet};

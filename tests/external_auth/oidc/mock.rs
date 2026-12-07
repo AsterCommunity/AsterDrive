@@ -1,7 +1,7 @@
 use actix_web::{App, HttpResponse, HttpServer, Responder, web};
 use aster_forge_utils::time::{Clock as _, SystemClock};
 use base64::Engine as _;
-use chrono::{Duration, Utc};
+use chrono::Duration;
 use jsonwebtoken::{
     Algorithm, EncodingKey, Header,
     jwk::{

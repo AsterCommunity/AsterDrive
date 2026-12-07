@@ -17,7 +17,6 @@ use aster_forge_test::redis::RedisTestContainer;
 use aster_forge_test::smtp::SmtpTestContainer;
 use aster_forge_test::suite::TestContainerSuite;
 use base64::{Engine as _, engine::general_purpose::URL_SAFE_NO_PAD};
-use chrono::Utc;
 use futures::{SinkExt, StreamExt};
 use hkdf::Hkdf;
 use reqwest::header::SET_COOKIE;

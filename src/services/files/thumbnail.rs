@@ -318,7 +318,6 @@ mod tests {
     use aster_drive_storage::{BlobMetadata, LocalPathStorageDriver, StorageDriver};
     use aster_forge_utils::time::{Clock as _, SystemClock};
     use async_trait::async_trait;
-    use chrono::Utc;
     use image::{GenericImageView, ImageFormat, Rgb, RgbImage};
     use std::io::Cursor;
     use std::path::PathBuf;

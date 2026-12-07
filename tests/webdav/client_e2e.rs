@@ -13,7 +13,6 @@ use aster_drive::config::WebDavConfig;
 use aster_drive::runtime::PrimaryAppState;
 use aster_drive_model::entities::{user, webdav_account};
 use aster_drive_model::types::{UserRole, UserStatus};
-use chrono::Utc;
 use sea_orm::{ActiveModelTrait, Set};
 use std::io::Write;
 use std::path::{Path, PathBuf};

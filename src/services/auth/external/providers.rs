@@ -1,4 +1,3 @@
-use chrono::Utc;
 use sea_orm::{ActiveValue::Set, ConnectionTrait, IntoActiveModel};
 
 use crate::db::repository::{auth_policy_repo, external_auth_provider_repo};

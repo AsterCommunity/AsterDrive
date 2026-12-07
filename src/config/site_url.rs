@@ -212,7 +212,6 @@ mod tests {
     use crate::config::RuntimeConfig;
     use aster_forge_config::SystemConfigEntry;
     use aster_forge_utils::time::{Clock as _, SystemClock};
-    use chrono::Utc;
 
     fn config_model(key: &str, value: &str) -> SystemConfigEntry {
         SystemConfigEntry {

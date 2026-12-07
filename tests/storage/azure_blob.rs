@@ -13,7 +13,6 @@ use aster_drive_storage::{
     PresignedUploadStorageDriver, StorageDriver, StorageErrorKind, StreamUploadDriver,
 };
 use base64::Engine as _;
-use chrono::Utc;
 use reqwest::StatusCode;
 use testcontainers::{GenericImage, ImageExt, core::IntoContainerPort, runners::AsyncRunner};
 use tokio::io::{AsyncReadExt as _, AsyncWriteExt as _};

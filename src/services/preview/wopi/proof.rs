@@ -238,7 +238,7 @@ mod tests {
     use std::sync::OnceLock;
 
     use base64::{Engine as _, engine::general_purpose::STANDARD};
-    use chrono::{Duration, Utc};
+    use chrono::Duration;
     use ring::{
         rand::SystemRandom,
         signature::{RSA_PKCS1_SHA256, RsaKeyPair, RsaPublicKeyComponents},

@@ -24,7 +24,6 @@ mod tests {
     };
     use aster_forge_config::{ConfigSource, ConfigValueType, SystemConfigEntry};
     use aster_forge_utils::time::{Clock as _, SystemClock};
-    use chrono::Utc;
     use std::collections::HashMap;
 
     fn model(key: &str, value: &str, source: ConfigSource) -> SystemConfigEntry {

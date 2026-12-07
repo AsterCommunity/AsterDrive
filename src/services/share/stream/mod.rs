@@ -348,7 +348,6 @@ mod tests {
     use super::{ShareStreamSubject, build_payload, decode_payload, encode_payload, stream_path};
     use crate::config::RuntimeConfig;
     use aster_forge_utils::time::{Clock as _, SystemClock};
-    use chrono::Utc;
 
     #[test]
     fn uncharged_legacy_or_unknown_version_sessions_cannot_be_redeemed() {

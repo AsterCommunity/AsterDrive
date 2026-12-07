@@ -12,7 +12,6 @@ use aster_forge_api::NullablePatch;
 use aster_forge_cache::CacheExt;
 use aster_forge_db::transaction::{test_support::fail_commit, with_effects};
 use aster_forge_utils::time::{Clock as _, SystemClock};
-use chrono::Utc;
 use sea_orm::{ActiveModelTrait, Set};
 use tokio::sync::broadcast::error::TryRecvError;
 

@@ -1755,7 +1755,6 @@ async fn setup_with_database_url_and_pool_size(
         ConnectorConfigEnvelope, ConnectorId, StoragePolicyBehaviorConfig,
         encode_storage_policy_config,
     };
-    use chrono::Utc;
     use sea_orm::Set;
     let now = SystemClock.now();
     let storage_config = encode_storage_policy_config(

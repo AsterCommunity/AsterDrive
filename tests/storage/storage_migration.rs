@@ -11,7 +11,6 @@ use std::time::Duration;
 use actix_web::test;
 use async_trait::async_trait;
 use bytes::Bytes;
-use chrono::Utc;
 use parking_lot::Mutex;
 use sea_orm::{ActiveModelTrait, ColumnTrait, ConnectionTrait, EntityTrait, QueryFilter, Set};
 use serde_json::Value;

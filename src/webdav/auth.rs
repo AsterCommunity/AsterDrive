@@ -301,7 +301,6 @@ mod tests {
     use aster_forge_db::DatabaseConfig;
     use aster_forge_utils::time::{Clock as _, SystemClock};
     use base64::Engine;
-    use chrono::Utc;
     use sea_orm::{ActiveModelTrait, IntoActiveModel, Set};
     use std::num::{NonZeroU32, NonZeroU64};
     use std::sync::Arc;

@@ -3,7 +3,7 @@ use crate::common;
 use aster_drive::db::repository::auth_once_state_repo::{consume, reserve};
 use aster_drive_model::entities::auth_once_state;
 use aster_forge_utils::time::{Clock as _, SystemClock};
-use chrono::{Duration, Utc};
+use chrono::Duration;
 use sea_orm::{EntityTrait, PaginatorTrait, QueryOrder};
 
 #[tokio::test]

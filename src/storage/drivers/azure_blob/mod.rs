@@ -492,7 +492,7 @@ mod tests {
 
     use azure_core::credentials::Secret;
     use azure_core::hmac::hmac_sha256;
-    use chrono::{SecondsFormat, Utc};
+    use chrono::SecondsFormat;
 
     use super::{
         AzureBlobDriver, AzureBlobDriverConfig, AzureBlobResponseHeaders,

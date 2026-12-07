@@ -6,7 +6,7 @@ use aster_drive::config::{auth_runtime, mail};
 use aster_drive::services::auth::mfa::totp;
 use aster_drive_model::entities::{mfa_factor, mfa_totp_used_step};
 use aster_drive_model::types::AuditAction;
-use chrono::{Duration, Utc};
+use chrono::Duration;
 use sea_orm::{
     ActiveModelTrait, ColumnTrait, EntityTrait, IntoActiveModel, PaginatorTrait, QueryFilter,
     QueryOrder, Set,

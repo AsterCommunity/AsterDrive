@@ -14,7 +14,6 @@ use aster_drive_model::types::{
     BackgroundTaskKind, BackgroundTaskStatus, EntityType, StoredTaskPayload,
 };
 use aster_forge_file_classification::FileCategory;
-use chrono::Utc;
 use sea_orm::{
     ActiveModelTrait, ColumnTrait, EntityTrait, PaginatorTrait, QueryFilter, Set, sea_query::Expr,
 };

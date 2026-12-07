@@ -1451,7 +1451,7 @@ async fn test_audit_log_recorded_on_team_lifecycle() {
 #[actix_web::test]
 async fn test_audit_log_recorded_on_team_archive_cleanup() {
     use actix_web::{App, web};
-    use chrono::{Duration, Utc};
+    use chrono::Duration;
     use sea_orm::{IntoActiveModel, Set};
 
     let state = common::setup().await;

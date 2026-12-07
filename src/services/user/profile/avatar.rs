@@ -3,7 +3,6 @@
 use actix_multipart::Multipart;
 use actix_web::HttpResponse;
 use aster_forge_db::transaction;
-use chrono::Utc;
 use sea_orm::Set;
 use std::time::{Duration, Instant};
 
@@ -509,8 +508,6 @@ pub fn avatar_image_response(bytes: Vec<u8>) -> HttpResponse {
 mod tests {
     use aster_forge_utils::time::{Clock as _, SystemClock};
     use std::time::Duration;
-
-    use chrono::Utc;
 
     use super::{
         AvatarPublishContext, SLOW_AVATAR_PUBLISH_THRESHOLD, avatar_publish_status,

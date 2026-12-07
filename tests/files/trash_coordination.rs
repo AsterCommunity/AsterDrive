@@ -7,7 +7,6 @@ use aster_drive_model::{
     types::BackgroundTaskStatus,
 };
 use aster_forge_utils::time::{Clock as _, SystemClock};
-use chrono::Utc;
 use sea_orm::{ActiveModelTrait, ColumnTrait, EntityTrait, QueryFilter, Set, sea_query::Expr};
 use serde_json::Value;
 

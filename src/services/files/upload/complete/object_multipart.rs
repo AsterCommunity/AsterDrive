@@ -1,5 +1,3 @@
-use chrono::Utc;
-
 use crate::api::api_error_code::ApiErrorCode;
 use crate::db::repository::upload_session_part_repo;
 use crate::errors::{AsterError, Result, upload_assembly_error_with_code};

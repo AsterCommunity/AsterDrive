@@ -145,7 +145,7 @@ mod tests {
     use super::*;
     use aster_drive_model::types::{StoredTaskPayload, StoredTaskResult};
     use aster_forge_utils::time::{Clock as _, SystemClock};
-    use chrono::{Duration, Utc};
+    use chrono::Duration;
 
     #[test]
     fn registry_covers_every_background_task_kind() {

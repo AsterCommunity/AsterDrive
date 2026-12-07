@@ -50,7 +50,6 @@ mod tests {
     use aster_forge_config::SystemConfigEntry;
     use aster_forge_config::{ConfigSource, ConfigValueType};
     use aster_forge_utils::time::{Clock as _, SystemClock};
-    use chrono::Utc;
 
     fn config_model(value: &str) -> SystemConfigEntry {
         SystemConfigEntry {
