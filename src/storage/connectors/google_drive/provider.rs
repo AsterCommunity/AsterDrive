@@ -17,7 +17,7 @@ use crate::{
     storage::drivers::google_drive::GoogleDriveTokenProvider,
 };
 use aster_drive_model::types::StorageCredentialStatus;
-use aster_drive_storage::{ConnectorId, StorageErrorKind};
+use aster_drive_storage::StorageErrorKind;
 use chrono::{DateTime, Utc};
 use serde::Deserialize;
 use std::sync::Arc;
@@ -125,7 +125,7 @@ impl GoogleTokenProvider {
                     event,
                     result,
                     policy_id: Some(self.policy_id),
-                    connector_id: Some(GoogleDriveConnector::ID),
+                    connector_id: Some(GoogleDriveConnector::ID.as_str()),
                     provider: Some(
                         aster_drive_model::types::StorageCredentialProvider::GoogleDrive,
                     ),
@@ -357,14 +357,14 @@ async fn persist(
     let ciphertext = crypto::encrypt_connector_credential(
         key,
         row.policy_id,
-        GoogleDriveConnector::ID,
+        GoogleDriveConnector::ID.as_str(),
         1,
         &plaintext,
     )?;
     repo::update_if_revision(
         db,
         row.policy_id,
-        GoogleDriveConnector::ID,
+        GoogleDriveConnector::ID.as_str(),
         1,
         row.revision,
         ciphertext,

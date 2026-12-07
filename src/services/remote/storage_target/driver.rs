@@ -135,7 +135,7 @@ pub(in crate::services::remote::storage_target) async fn build_driver_from_targe
     connection.connector_config =
         connector.validate_connector_config(&connection.connector_config)?;
     connector.validate_credential_input(&connection.credential)?;
-    if connector_id.as_str() == LocalConnector::ID {
+    if connector_id == LocalConnector::ID {
         let relative = connection
             .connector_config
             .values

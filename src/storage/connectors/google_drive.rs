@@ -246,7 +246,7 @@ impl StorageConnector for GoogleDriveConnector {
 
     fn localization(&self) -> Result<aster_drive_storage::StorageConnectorLocalization> {
         super::localization::builtin_connector_localization(
-            &Self::ID,
+            Self::ID,
             &self.descriptor(),
             localization::MESSAGES,
         )

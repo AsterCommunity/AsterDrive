@@ -1247,7 +1247,7 @@ mod tests {
         )
         .expect("cleanup snapshot should encode");
         let decoded: TestCleanupSnapshot = snapshot
-            .decode(connector_id.as_str(), 2)
+            .decode(&connector_id, 2)
             .expect("cleanup snapshot should decode");
         assert_eq!(
             decoded,
@@ -1257,12 +1257,12 @@ mod tests {
         );
         assert!(
             snapshot
-                .decode::<TestCleanupSnapshot>("plugin.other", 2)
+                .decode::<TestCleanupSnapshot>(&ConnectorId::new("plugin.other"), 2)
                 .is_err()
         );
         assert!(
             snapshot
-                .decode::<TestCleanupSnapshot>(connector_id.as_str(), 3)
+                .decode::<TestCleanupSnapshot>(&connector_id, 3)
                 .is_err()
         );
     }

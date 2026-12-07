@@ -1,6 +1,6 @@
 use super::super::test_support;
 use super::*;
-use aster_drive_storage::{ConnectorId, StoragePolicyBehaviorConfig};
+use aster_drive_storage::StoragePolicyBehaviorConfig;
 
 mod acceptance;
 mod boundaries;
@@ -345,7 +345,7 @@ async fn encrypted_credential_info_failure_states_and_runtime_revocation() {
 fn cleanup_snapshot_contains_only_bound_ciphertext() {
     let plaintext = serde_json::to_string(&payload()).unwrap();
     let ciphertext =
-        crypto::encrypt_connector_credential(KEY, 7, GoogleDriveConnector::ID, 1, &plaintext)
+        crypto::encrypt_connector_credential(KEY, 7, GoogleDriveConnector::ID.as_str(), 1, &plaintext)
             .unwrap();
     let snapshot = super::super::StoragePolicyCleanupDriverSnapshot::encode(
         GoogleDriveConnector::ID,
@@ -358,12 +358,12 @@ fn cleanup_snapshot_contains_only_bound_ciphertext() {
     let serialized = serde_json::to_string(&snapshot).unwrap();
     assert!(!serialized.contains("private-"));
     let restored: GoogleDriveCleanupSnapshot =
-        snapshot.decode(GoogleDriveConnector::ID, 1).unwrap();
+        snapshot.decode(&GoogleDriveConnector::ID, 1).unwrap();
     assert!(
         crypto::decrypt_connector_credential(
             KEY,
             8,
-            GoogleDriveConnector::ID,
+            GoogleDriveConnector::ID.as_str(),
             1,
             &restored.credential_ciphertext
         )
@@ -371,7 +371,7 @@ fn cleanup_snapshot_contains_only_bound_ciphertext() {
     );
     assert!(
         snapshot
-            .decode::<GoogleDriveCleanupSnapshot>(GoogleDriveConnector::ID, 2)
+            .decode::<GoogleDriveCleanupSnapshot>(&GoogleDriveConnector::ID, 2)
             .is_err()
     );
 }

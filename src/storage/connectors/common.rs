@@ -356,7 +356,7 @@ fn transfer_strategy_options(
 /// # Errors
 ///
 /// A misconfigured-storage error naming the policy when the stored id is not a valid connector id.
-pub(crate) fn policy_connector_id(policy: &storage_policy::Model) -> Result<ConnectorId> {
+pub(super) fn policy_connector_id(policy: &storage_policy::Model) -> Result<ConnectorId> {
     ConnectorId::parse(&policy.connector_id).map_err(|error| {
         crate::errors::storage_driver_error(
             StorageErrorKind::Misconfigured,

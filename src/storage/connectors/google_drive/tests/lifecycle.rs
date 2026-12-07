@@ -212,7 +212,7 @@ async fn cleanup_factory_requires_a_bound_valid_snapshot_and_survives_row_deleti
                 credential_ciphertext: crypto::encrypt_connector_credential(
                     KEY,
                     policy_id,
-                    GoogleDriveConnector::ID,
+                    GoogleDriveConnector::ID.as_str(),
                     1,
                     plaintext,
                 )

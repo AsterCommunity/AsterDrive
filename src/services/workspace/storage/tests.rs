@@ -1069,7 +1069,7 @@ fn empty_file_connector_policy_cases(
         (
             "azure_blob",
             crate::storage::connectors::test_support::policy(
-                "asterdrive.storage.azure_blob",
+                aster_drive_storage::ConnectorId::new("asterdrive.storage.azure_blob"),
                 1,
                 serde_json::json!({
                     "endpoint": "https://account.blob.core.windows.net",
@@ -1084,7 +1084,7 @@ fn empty_file_connector_policy_cases(
         (
             "tencent_cos",
             crate::storage::connectors::test_support::policy(
-                "asterdrive.storage.tencent_cos",
+                aster_drive_storage::ConnectorId::new("asterdrive.storage.tencent_cos"),
                 1,
                 serde_json::json!({
                     "endpoint": "https://bucket-123.cos.ap-guangzhou.myqcloud.com",
@@ -1099,7 +1099,7 @@ fn empty_file_connector_policy_cases(
         (
             "qiniu",
             crate::storage::connectors::test_support::policy(
-                "asterdrive.storage.qiniu",
+                aster_drive_storage::ConnectorId::new("asterdrive.storage.qiniu"),
                 2,
                 serde_json::json!({
                     "download_origin": "https://origin.example.test",
@@ -1128,7 +1128,7 @@ fn empty_file_connector_policy_cases(
         (
             "sftp",
             crate::storage::connectors::test_support::policy(
-                "asterdrive.storage.sftp",
+                aster_drive_storage::ConnectorId::new("asterdrive.storage.sftp"),
                 1,
                 serde_json::json!({
                     "endpoint": "sftp://storage.example.test:22",

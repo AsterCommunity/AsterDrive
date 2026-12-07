@@ -314,7 +314,7 @@ fn persisted_cos_configs_default_missing_cname_and_preserve_explicit_modes() {
         let (decoded, _) =
             super::common::decode_typed_policy_config::<TencentCosConnectorConfigV1>(
                 &policy,
-                TencentCosConnector::ID,
+                &TencentCosConnector::ID,
                 1,
             )
             .expect("stored COS policy should decode without being resaved");
@@ -922,7 +922,7 @@ async fn static_credential_cleanup_snapshot_survives_policy_row_deletion_without
             StoragePolicyCleanupSnapshots {
                 driver_snapshot: Some(&snapshot),
             },
-            super::s3::S3Connector::ID,
+            &super::s3::S3Connector::ID,
             1,
         )
         .expect("encrypted cleanup snapshot should outlive the database row");
@@ -937,7 +937,7 @@ async fn static_credential_cleanup_snapshot_survives_policy_row_deletion_without
             StoragePolicyCleanupSnapshots {
                 driver_snapshot: Some(&snapshot),
             },
-            super::s3::S3Connector::ID,
+            &super::s3::S3Connector::ID,
             1,
         )
         .is_err(),
@@ -1081,10 +1081,10 @@ fn built_in_connector_capacity_claims_match_runtime_probe_support() {
         "capacity expectations must cover every built-in connector exactly once"
     );
     for descriptor in descriptors {
-        let connector_id = descriptor.connector_id.as_str();
+        let connector_id = &descriptor.connector_id;
         assert_ne!(
-            capacity_supported.contains(&connector_id),
-            capacity_unsupported.contains(&connector_id),
+            capacity_supported.contains(connector_id),
+            capacity_unsupported.contains(connector_id),
             "{connector_id} must appear in exactly one capacity expectation list"
         );
     }
@@ -1252,29 +1252,28 @@ fn transfer_strategy_descriptors_keep_upload_and_download_copy_distinct() {
         AzureBlobConnector::ID,
         TencentCosConnector::ID,
     ] {
-        match connector_id {
-            TencentCosConnector::ID => {
-                let fields = descriptor(connector_id.clone()).fields;
-                let field = fields
-                    .iter()
-                    .find(|field| field.name == "object_storage_upload_strategy")
-                    .unwrap();
-                let options = &field.select.as_ref().unwrap().options;
-                assert_eq!(options.len(), 1);
-                assert_eq!(options[0].label_key, "upload_strategy_relay_stream");
-                assert_eq!(
-                    options[0].description_key.as_deref(),
-                    Some("upload_strategy_relay_stream_desc")
-                );
-            }
-            _ => assert_transfer_strategy_copy(
-                &descriptor(connector_id.clone()),
-                "object_storage_upload_strategy",
-                "upload_strategy_relay_stream",
-                "upload_strategy_relay_stream_desc",
-                "upload_strategy_presigned",
-                "upload_strategy_presigned_desc",
-            ),
+        if connector_id == TencentCosConnector::ID {
+            let fields = descriptor(connector_id.clone()).fields;
+            let field = fields
+                .iter()
+                .find(|field| field.name == "object_storage_upload_strategy")
+                .unwrap();
+            let options = &field.select.as_ref().unwrap().options;
+            assert_eq!(options.len(), 1);
+            assert_eq!(options[0].label_key, "upload_strategy_relay_stream");
+            assert_eq!(
+                options[0].description_key.as_deref(),
+                Some("upload_strategy_relay_stream_desc")
+            );
+        } else {
+            assert_transfer_strategy_copy(
+            &descriptor(connector_id.clone()),
+            "object_storage_upload_strategy",
+            "upload_strategy_relay_stream",
+            "upload_strategy_relay_stream_desc",
+            "upload_strategy_presigned",
+            "upload_strategy_presigned_desc",
+        );
         }
         assert_transfer_strategy_copy(
             &descriptor(connector_id.clone()),

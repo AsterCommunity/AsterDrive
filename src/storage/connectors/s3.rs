@@ -182,7 +182,8 @@ fn timeout_field(
 }
 
 impl S3Connector {
-    pub const ID: &'static str = "asterdrive.storage.s3";
+    pub const ID: aster_drive_storage::ConnectorId =
+        aster_drive_storage::ConnectorId::new("asterdrive.storage.s3");
 
     fn decode_config(policy: &storage_policy::Model) -> Result<S3ConnectorConfigV1> {
         super::common::decode_typed_policy_config(policy, &Self::ID, 1)

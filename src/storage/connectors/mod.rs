@@ -48,7 +48,7 @@ use aster_drive_storage::connector_descriptor::{
 use alibaba_oss::AlibabaOssConnector;
 use azure_blob::AzureBlobConnector;
 pub use common::unsupported_multipart_error;
-pub(crate) use common::{merge_saved_static_credential, policy_connector_id};
+pub(crate) use common::merge_saved_static_credential;
 use google_drive::GoogleDriveConnector;
 use huawei_obs::HuaweiObsConnector;
 pub(crate) use local::LocalConnector;

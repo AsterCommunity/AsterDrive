@@ -346,7 +346,7 @@ impl StorageConnector for QiniuConnector {
     fn localization(&self) -> Result<aster_drive_storage::StorageConnectorLocalization> {
         let descriptor = Self::descriptor_definition();
         super::localization::builtin_connector_localization(
-            &Self::ID,
+            Self::ID,
             &descriptor,
             localization::MESSAGES,
         )
@@ -528,7 +528,6 @@ mod tests {
         use crate::storage::connectors::{
             StorageConnectorContext, StoragePolicyCleanupSnapshots, test_support,
         };
-        use aster_drive_storage::ConnectorId;
         use sea_orm::ActiveModelTrait;
         let db = sea_orm::Database::connect("sqlite::memory:").await.unwrap();
         test_support::migrate_current_storage_test_schema(&db).await;

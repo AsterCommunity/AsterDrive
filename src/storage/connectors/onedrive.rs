@@ -496,7 +496,7 @@ impl OneDriveConnector {
                 super::decode_typed_connector_credential::<OneDriveCredentialV1>(
                     encryption_key,
                     credential,
-                    Self::ID.as_str(),
+                    &Self::ID,
                     1,
                 )
             })
@@ -1027,7 +1027,7 @@ impl StorageConnector for OneDriveConnector {
     fn localization(&self) -> Result<aster_drive_storage::StorageConnectorLocalization> {
         let descriptor = Self::descriptor_definition();
         super::localization::builtin_connector_localization(
-            &Self::ID,
+            Self::ID,
             &descriptor,
             localization::MESSAGES,
         )
@@ -1099,7 +1099,7 @@ impl StorageConnector for OneDriveConnector {
         let payload: OneDriveCredentialV1 = super::decode_typed_connector_credential(
             encryption_key,
             &saved,
-            Self::ID.as_str(),
+            &Self::ID,
             1,
         )?;
         let config = Self::decode_config(policy)?;
@@ -1264,7 +1264,7 @@ impl StorageConnector for OneDriveConnector {
         })?;
         if current
             .as_ref()
-            .is_none_or(|row| row.revision != expected_revision || row.connector_id != &Self::ID)
+            .is_none_or(|row| row.revision != expected_revision || row.connector_id != Self::ID.as_str())
         {
             return Err(StorageConnectorAuthorizationError::new(
                 StorageAuthorizationFailureReason::InvalidState,

@@ -784,7 +784,7 @@ mod tests {
                 .unwrap();
                 let config = serde_json::json!({"bucket":"archive", "base_path":"tenant", "download_origin":"https://origin.example.test", "download_delivery":delivery, "download_base_url":"https://cdn.example.test", "object_storage_download_strategy":"presigned", "provider_resumable_upload_strategy":"server_relay"});
                 let policy = crate::storage::connectors::test_support::policy(
-                    "asterdrive.storage.qiniu",
+                    aster_drive_storage::ConnectorId::new("asterdrive.storage.qiniu"),
                     2,
                     config,
                     Default::default(),
@@ -924,7 +924,7 @@ mod tests {
         )
         .unwrap();
         let policy = crate::storage::connectors::test_support::policy(
-            "asterdrive.storage.tencent_cos",
+            aster_drive_storage::ConnectorId::new("asterdrive.storage.tencent_cos"),
             1,
             serde_json::json!({ "endpoint":"https://cos.ap-guangzhou.myqcloud.com", "bucket":"bucket-1250000000", "base_path":"tenant", "download_delivery":"tencent_cdn_type_d_sha256", "download_base_url":"https://cdn.example.test/assets", "object_storage_upload_strategy":"relay_stream", "object_storage_download_strategy":"presigned" }),
             Default::default(),
@@ -1043,7 +1043,7 @@ mod tests {
             )
             .unwrap();
             let policy = crate::storage::connectors::test_support::policy(
-                "asterdrive.storage.alibaba_oss",
+                aster_drive_storage::ConnectorId::new("asterdrive.storage.alibaba_oss"),
                 1,
                 serde_json::json!({ "endpoint":"https://files.example.test", "oss_server_side_endpoint":"https://oss-cn-hangzhou-internal.aliyuncs.com", "oss_use_cname":true, "oss_region":"cn-hangzhou", "bucket":"archive-bucket", "base_path":"Tenant", "download_delivery":"alibaba_cdn_type_a", "download_base_url":"https://cdn.example.test", "oss_cdn_auth_validity_seconds":300, "object_storage_upload_strategy":"relay_stream", "object_storage_download_strategy":"presigned" }),
                 Default::default(),
@@ -1164,7 +1164,7 @@ mod tests {
             )
             .unwrap();
             let policy = crate::storage::connectors::test_support::policy(
-                "asterdrive.storage.huawei_obs",
+                aster_drive_storage::ConnectorId::new("asterdrive.storage.huawei_obs"),
                 1,
                 serde_json::json!({ "endpoint":"https://files.example.test", "obs_use_cname":true, "obs_region":"cn-north-4", "bucket":"archive-bucket", "base_path":"Tenant", "download_delivery":"huawei_cdn_type_a_sha256", "download_base_url":"https://cdn.example.test", "obs_cdn_auth_validity_seconds":300, "object_storage_upload_strategy":"relay_stream", "object_storage_download_strategy":"presigned" }),
                 Default::default(),

@@ -367,7 +367,7 @@ pub(crate) trait StorageConnector: Send + Sync {
         policy: &storage_policy::Model,
     ) -> Result<StoragePolicyBehaviorConfig> {
         let descriptor = self.descriptor();
-        common::decode_typed_policy_config_for_id::<serde_json::Value>(
+        common::decode_typed_policy_config::<serde_json::Value>(
             policy,
             &descriptor.connector_id,
             descriptor.config_schema_version,
@@ -601,7 +601,7 @@ pub(crate) trait StorageConnector: Send + Sync {
         common::static_credential_cleanup_snapshot(
             context,
             policy,
-            descriptor.connector_id.as_str(),
+            &descriptor.connector_id,
             super::credential_schema_version(&descriptor)?,
         )
         .await

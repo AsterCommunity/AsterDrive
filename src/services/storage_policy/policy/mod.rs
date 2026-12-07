@@ -178,7 +178,7 @@ pub async fn execute_saved_action_with_audit(
 ) -> Result<StoragePolicyActionResult> {
     let policy = get(state, id).await?;
     let action_id = input.action_id.clone();
-    let connector_id = crate::storage::connectors::policy_connector_id(&policy)?;
+    let connector_id = policy.connector_config.connector_id.clone();
     let mutates_remote_state =
         connector_action_mutates_remote_state(state, &connector_id, &action_id);
     let result = execute_saved_action(state, id, input).await;

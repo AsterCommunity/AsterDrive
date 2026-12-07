@@ -88,8 +88,7 @@ async fn normalize_connection<S: FollowerRuntimeState>(
         connection,
     )
     .await?;
-    if connection.connector_config.connector_id.as_str()
-        == crate::storage::connectors::LocalConnector::ID
+    if connection.connector_config.connector_id == crate::storage::connectors::LocalConnector::ID
     {
         let base_path = connection
             .connector_config
