@@ -82,6 +82,8 @@ async fn insert_target_credential(db: &DatabaseConnection, target_id: i64, ciphe
 #[tokio::test]
 async fn remote_target_credentials_are_paged_resealed_and_reported_by_target() {
     let db = database().await;
+    // A target without a credential first, so credential row ids differ from target ids.
+    insert_remote_target(&db, "unrelated").await;
     let readable = insert_remote_target(&db, "readable").await;
     let lost = insert_remote_target(&db, "lost").await;
     insert_target_credential(
@@ -112,6 +114,10 @@ async fn remote_target_credentials_are_paged_resealed_and_reported_by_target() {
         .await
         .unwrap();
     let row = rows.iter().find(|row| row.target_id == readable).unwrap();
+    // Reported by target, never by credential row.
+    assert_ne!(row.id, readable);
+    let lost_row = rows.iter().find(|row| row.target_id == lost).unwrap();
+    assert_ne!(lost_row.id, lost);
     assert_eq!(
         crypto::decrypt_connector_credential(CURRENT_KEY, readable, S3, 1, &row.ciphertext)
             .unwrap(),
@@ -129,9 +135,11 @@ async fn storage_secrets_reseal_on_every_node_and_mfa_only_on_a_primary() {
         legacy_connector_envelope(LEGACY_KEY, policy_id, S3),
     )
     .await;
+    insert_user(&db, "unrelated").await;
     let user_id = insert_user(&db, "follower-mfa").await;
     let factor = legacy_mfa_seal(LEGACY_KEY, &factor_aad(user_id));
-    insert_factor(&db, user_id, factor.clone()).await;
+    let factor_id = insert_factor(&db, user_id, factor.clone()).await;
+    assert_ne!(factor_id, user_id);
     // Only the storage legacy key: a follower never reads MFA secrets, so their legacy
     // envelopes must not refuse its startup.
     let mut config = auth(Some(LEGACY_KEY));

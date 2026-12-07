@@ -174,6 +174,33 @@ fn environment_keys_the_loader_would_read_as_numbers_are_refused() {
             "{error}"
         );
         assert!(!error.contains(&value), "{error}");
+        assert!(
+            error.contains("ASTER__AUTH__LEGACY_STORAGE_CREDENTIAL_SECRET_KEY"),
+            "{error}"
+        );
+        assert!(
+            error.contains("auth.legacy_storage_credential_secret_key"),
+            "{error}"
+        );
+    }
+    // A key written as a TOML number is refused too, unless an override supersedes it.
+    for content in [
+        "[auth]\nmaster_key = 1234567890\n",
+        "[auth]\nmaster_key = true\n",
+    ] {
+        let error = refuse_unusable_auth_keys(Some(content), env(&[]))
+            .expect_err("a non-string key must be refused before generation")
+            .to_string();
+        assert!(
+            error.contains("auth.master_key in config.toml is not a quoted string"),
+            "{error}"
+        );
+        assert!(error.contains("auth.legacy_mfa_secret_key"), "{error}");
+        refuse_unusable_auth_keys(
+            Some(content),
+            env(&[("ASTER__AUTH__MASTER_KEY", COMPLIANT)]),
+        )
+        .expect("the environment override supersedes the file value");
     }
     // In the file the value is a TOML string and is loaded as written.
     refuse_unusable_auth_keys(

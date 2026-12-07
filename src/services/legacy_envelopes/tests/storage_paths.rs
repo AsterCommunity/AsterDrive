@@ -1,5 +1,5 @@
-//! Storage reseal paths: the trimmed legacy key, malformed rows, retryable cleanup tasks and the
-//! remote snapshot fields.
+//! Storage reseal paths: the trimmed legacy key, malformed rows, obsolete pre-v0.5 cleanup
+//! tasks, retryable cleanup tasks and the remote snapshot fields.
 
 use aster_drive_model::entities::{background_task, storage_policy_connector_credential};
 use aster_drive_model::types::{BackgroundTaskStatus, StoredTaskPayload};
@@ -82,8 +82,11 @@ async fn a_padded_legacy_storage_key_opens_what_the_trimming_wrapper_sealed() {
     );
 }
 
+/// A database with a storage policy whose id differs from its credential's row id: an unrelated
+/// policy without a credential is inserted first.
 async fn database_with_policy() -> (DatabaseConnection, i64) {
     let db = super::database().await;
+    insert_policy(&db).await;
     let policy_id = insert_policy(&db).await;
     (db, policy_id)
 }
@@ -91,7 +94,9 @@ async fn database_with_policy() -> (DatabaseConnection, i64) {
 #[tokio::test]
 async fn malformed_rows_refuse_startup_naming_them_without_a_key_hint() {
     let (db, policy_id) = database_with_policy().await;
-    insert_connector_credential(&db, policy_id, "not an envelope".to_owned()).await;
+    let credential_id =
+        insert_connector_credential(&db, policy_id, "not an envelope".to_owned()).await;
+    assert_ne!(credential_id, policy_id);
     let bad_json = insert_raw_task(&db, "{ not json").await;
     let mut no_connector = cleanup_payload(policy_id, S3, json!({}));
     no_connector["driver_snapshot"]
@@ -210,4 +215,59 @@ fn remote_snapshot_fields_are_resealed_and_a_snapshot_without_its_node_is_malfor
         reseal_snapshot(&keys, REMOTE, 5, &mut without_node).unwrap(),
         RowReseal::Malformed
     );
+}
+
+/// A storage cleanup task written by v0.4 (before #469): its snapshot is tagged by driver kind
+/// and has no connector id, so no release since can run it. It holds no secret to reseal, is
+/// listed once and never refuses startup, with or without the legacy key.
+#[tokio::test]
+async fn a_pre_v0_5_cleanup_task_is_obsolete_and_never_refuses_startup() {
+    let (db, policy_id) = database_with_policy().await;
+    let aad = |field: &str| format!("storage_policy_cleanup:{policy_id}:remote_node:9:{field}");
+    // The shape v0.4.0 serialized (`StoragePolicyTempCleanupTaskPayload` with a kind-tagged
+    // `StoragePolicyCleanupDriverSnapshot::RemoteNode`).
+    let payload = json!({
+        "policy": {
+            "id": policy_id,
+            "name": "deleted remote",
+            "driver_type": "remote",
+            "endpoint": "",
+            "bucket": "",
+            "access_key": "",
+            "secret_key": "",
+            "base_path": "",
+            "remote_node_id": 9,
+            "remote_storage_target_key": "target",
+            "max_file_size": 0,
+            "allowed_types": "[]",
+            "options": "{}",
+            "is_default": false,
+            "chunk_size": 0
+        },
+        "driver_snapshot": {
+            "kind": "remote_node",
+            "id": 9,
+            "name": "node",
+            "base_url": "https://node.example.test",
+            "transport_mode": "direct",
+            "access_key_ciphertext": legacy_token(LEGACY_KEY, &aad("access_key"), "ak"),
+            "secret_key_ciphertext": legacy_token(LEGACY_KEY, &aad("secret_key"), "sk"),
+            "last_capabilities": ""
+        },
+        "onedrive_credential": null,
+        "remote_node": null,
+        "temp_keys": ["owned-object"],
+        "multipart_uploads": []
+    });
+    let task = insert_cleanup_task(&db, &payload).await;
+
+    for legacy in [Some(LEGACY_KEY), None] {
+        let keys = storage_keys(legacy);
+        let report = reseal_source(&db, &keys, &CleanupTasks).await.unwrap();
+        assert_eq!(report.obsolete, vec![task]);
+        assert!(report.unreadable.is_empty() && report.malformed.is_empty());
+        assert_eq!(report.resealed, 0);
+        finish(&keys, &[report], &[]).expect("an obsolete task never refuses startup");
+        assert_eq!(task_payload(&db, task).await, payload);
+    }
 }

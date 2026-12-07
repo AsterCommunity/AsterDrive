@@ -281,9 +281,11 @@ async fn a_rerun_is_a_no_op_with_or_without_the_legacy_key() {
 #[tokio::test]
 async fn unreadable_persistent_rows_refuse_startup_without_a_legacy_key() {
     let db = database().await;
+    insert_user(&db, "unrelated").await;
     let user_id = insert_user(&db, "missing-key").await;
     let legacy = legacy_mfa_seal(LEGACY_KEY, &factor_aad(user_id));
     let factor_id = insert_factor(&db, user_id, legacy.clone()).await;
+    assert_ne!(factor_id, user_id);
 
     let reports = reseal_mfa(&db, None).await;
     let error = finish(&mfa_keys(None), &reports, &[])
@@ -302,6 +304,9 @@ async fn unreadable_persistent_rows_refuse_startup_without_a_legacy_key() {
 #[tokio::test]
 async fn unreadable_rows_are_listed_and_startup_continues_with_a_legacy_key() {
     let db = database().await;
+    // Users without secrets first, so user ids differ from factor and setup row ids.
+    insert_user(&db, "unrelated-1").await;
+    insert_user(&db, "unrelated-2").await;
     let user_id = insert_user(&db, "unreadable").await;
     let foreign = legacy_mfa_seal("another-lost-key", &factor_aad(user_id));
     let factor_id = insert_factor(&db, user_id, foreign.clone()).await;
@@ -326,7 +331,8 @@ async fn unreadable_rows_are_listed_and_startup_continues_with_a_legacy_key() {
     // Rows are named by the user an administrator acts on, not the row id.
     assert_eq!(reports[0].unreadable, vec![user_id]);
     assert_eq!(reports[1].unreadable, vec![user_id]);
-    assert_ne!((factor_id, flow_id), (user_id, user_id));
+    assert_ne!(factor_id, user_id);
+    assert_ne!(flow_id, user_id);
     finish(&mfa_keys(Some(LEGACY_KEY)), &reports, &[]).expect("listed, not fatal");
     assert_eq!(factor_ciphertext(&db, factor_id).await, foreign);
 }

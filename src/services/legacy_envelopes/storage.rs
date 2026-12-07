@@ -140,6 +140,14 @@ impl EnvelopeSource for RemoteTargetCredentials {
     }
 }
 
+/// What an operator does about cleanup tasks whose credentials cannot be opened: no endpoint
+/// cancels or deletes one task, so they fail when they run and are removed in bulk.
+const CLEANUP_TASK_REMOVAL: &str = "these storage cleanup tasks fail when they run, as their \
+     credentials cannot be opened; then remove them with the administrator task cleanup (kind \
+     storage_policy_temp_cleanup, status failed or canceled). It removes every \
+     storage_policy_temp_cleanup task of that status finished before the chosen cutoff, and the \
+     temporary objects those tasks would have deleted stay at the provider";
+
 /// Storage cleanup tasks that may still run, including failed and canceled ones an administrator
 /// can retry: their credential snapshot lets the cleanup reach the provider after the policy is
 /// gone, so an unreadable one leaves provider objects behind.
@@ -151,10 +159,13 @@ impl EnvelopeSource for CleanupTasks {
     const NAME: &'static str = "background_tasks (storage cleanup credential snapshots)";
     const ID_NAME: &'static str = "task_id";
     const PERSISTENT: bool = true;
-    const UNREADABLE_ADVICE: &'static str = "cancel these storage cleanup tasks if they are still \
-         queued, then delete them with the administrator task cleanup (kind \
-         storage_policy_temp_cleanup, status canceled or failed), accepting that their temporary \
-         objects stay at the provider";
+    const UNREADABLE_ADVICE: &'static str = CLEANUP_TASK_REMOVAL;
+    const OBSOLETE_ADVICE: &'static str = "these storage cleanup tasks were written before \
+         v0.5.0 in a snapshot format no release can run, and hold no secret to reseal; they fail \
+         when they run. Then remove them with the administrator task cleanup (kind \
+         storage_policy_temp_cleanup, status failed or canceled). It removes every \
+         storage_policy_temp_cleanup task of that status finished before the chosen cutoff, and \
+         the temporary objects those tasks would have deleted stay at the provider";
 
     async fn page(
         &self,
@@ -186,6 +197,11 @@ impl EnvelopeSource for CleanupTasks {
         else {
             return Ok(RowReseal::Current);
         };
+        // Before v0.5.0 (#469) the snapshot was tagged by driver kind and had no connector id;
+        // no release since can run such a task.
+        if snapshot.get("kind").is_some() && snapshot.get("connector_id").is_none() {
+            return Ok(RowReseal::Obsolete);
+        }
         let Some(connector_id) = snapshot
             .get("connector_id")
             .and_then(Value::as_str)
@@ -201,6 +217,7 @@ impl EnvelopeSource for CleanupTasks {
             RowReseal::Current => Ok(RowReseal::Current),
             RowReseal::Unreadable => Ok(RowReseal::Unreadable),
             RowReseal::Malformed => Ok(RowReseal::Malformed),
+            RowReseal::Obsolete => Ok(RowReseal::Obsolete),
         }
     }
 

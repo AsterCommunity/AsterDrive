@@ -16,8 +16,12 @@
 //! - A persistent source whose envelopes open with neither key refuses startup when no legacy
 //!   key is configured, naming the rows; with one configured they are listed with what to do
 //!   about them and startup continues.
-//! - Short-lived rows (pending setups and authorizations, in-progress uploads) never refuse
-//!   startup: they are listed with what their users do instead.
+//! - Short-lived rows (pending setups and authorizations, in-progress uploads) whose envelopes
+//!   no key opens never refuse startup: they are listed with what their users do instead. A
+//!   malformed short-lived row refuses startup like any other.
+//! - An obsolete row (one no release can use any more, holding no secret to reseal, such as a
+//!   storage cleanup task written before v0.5.0) is listed once with what to do about it and
+//!   never refuses startup.
 //!
 //! Idempotent: an envelope the current key opens is left alone, so a rerun changes nothing. Each
 //! reseal is a conditional update on the value it read, so instances starting together never
@@ -51,7 +55,8 @@ const MAX_LISTED_IDS: usize = 20;
 ///
 /// # Errors
 ///
-/// Refuses startup when a persistent source holds envelopes neither key opens and the purpose's
+/// Refuses startup when any source holds a malformed row (a value that is not what the source
+/// stores), or when a persistent source holds envelopes neither key opens and the purpose's
 /// legacy key is not configured; database and sealing failures are returned as they are.
 pub(crate) async fn reseal_on_startup(
     db: &DatabaseConnection,
@@ -191,6 +196,9 @@ pub(crate) enum RowReseal<T> {
     /// The row does not hold what its source stores (a value that is not an envelope, a payload
     /// that does not parse); the row is left as it is.
     Malformed,
+    /// The row is in a format no release can use any more and holds no secret to reseal; it is
+    /// left as it is and listed.
+    Obsolete,
 }
 
 impl From<Resealed> for RowReseal<String> {
@@ -224,6 +232,9 @@ pub(crate) trait EnvelopeSource {
     /// What is done about rows whose envelopes open with neither key. For a persistent source,
     /// what lets the operator remove the legacy key; for a short-lived one, what the users do.
     const UNREADABLE_ADVICE: &'static str;
+
+    /// What is done about obsolete rows ([`RowReseal::Obsolete`]), for a source that has them.
+    const OBSOLETE_ADVICE: &'static str = "no release can use these rows any more; delete them";
 
     /// The rows after `after_id`, in id order, at most `limit`.
     fn page(
@@ -282,12 +293,16 @@ pub(crate) struct SourceReport {
     pub persistent: bool,
     /// What is done about unreadable rows.
     pub unreadable_advice: &'static str,
+    /// What is done about obsolete rows.
+    pub obsolete_advice: &'static str,
     /// Rows resealed under the current key by this pass.
     pub resealed: u64,
     /// The reported ids of rows holding an envelope neither key opens, ascending, once each.
     pub unreadable: Vec<i64>,
     /// The reported ids of malformed rows, ascending, once each.
     pub malformed: Vec<i64>,
+    /// The reported ids of obsolete rows, ascending, once each.
+    pub obsolete: Vec<i64>,
 }
 
 impl SourceReport {
@@ -316,6 +331,7 @@ pub(crate) async fn reseal_source<S: EnvelopeSource>(
         id_name: S::ID_NAME,
         persistent: S::PERSISTENT,
         unreadable_advice: S::UNREADABLE_ADVICE,
+        obsolete_advice: S::OBSOLETE_ADVICE,
         ..SourceReport::default()
     };
     let mut after_id = 0;
@@ -335,10 +351,15 @@ pub(crate) async fn reseal_source<S: EnvelopeSource>(
                 }
                 RowReseal::Unreadable => report.unreadable.push(S::reported_id(row)),
                 RowReseal::Malformed => report.malformed.push(S::reported_id(row)),
+                RowReseal::Obsolete => report.obsolete.push(S::reported_id(row)),
             }
         }
     }
-    for ids in [&mut report.unreadable, &mut report.malformed] {
+    for ids in [
+        &mut report.unreadable,
+        &mut report.malformed,
+        &mut report.obsolete,
+    ] {
         ids.sort_unstable();
         ids.dedup();
     }
@@ -394,6 +415,16 @@ pub(crate) fn finish(
                 .collect::<Vec<_>>()
                 .join(", "),
             "resealed legacy secrets under the current key"
+        );
+    }
+    for report in reports.iter().filter(|report| !report.obsolete.is_empty()) {
+        tracing::warn!(
+            setting,
+            source = report.name,
+            count = report.obsolete.len(),
+            ids = %listed_ids(report.id_name, &report.obsolete),
+            "{}",
+            report.obsolete_advice
         );
     }
     for report in reports

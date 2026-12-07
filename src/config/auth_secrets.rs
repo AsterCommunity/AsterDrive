@@ -46,6 +46,14 @@ impl MasterKeySetting {
         }
     }
 
+    /// The environment variable of [`Self::legacy_name`].
+    const fn legacy_env_var(self) -> &'static str {
+        match self {
+            Self::Master => "ASTER__AUTH__LEGACY_MFA_SECRET_KEY",
+            Self::StorageCredential => "ASTER__AUTH__LEGACY_STORAGE_CREDENTIAL_SECRET_KEY",
+        }
+    }
+
     /// The setting holding the key this one replaced, for the reseal at startup.
     pub(crate) const fn legacy_name(self) -> &'static str {
         match self {
@@ -133,12 +141,17 @@ pub(super) fn refuse_unusable_auth_keys(
     let mut renamed = auth
         .as_ref()
         .is_some_and(|auth| auth.contains_key(RENAMED_MASTER_KEY));
+    let file_value =
+        |setting: MasterKeySetting| auth.as_ref().and_then(|auth| auth.get(setting.key()));
     let mut effective = MasterKeySetting::ALL.map(|setting| {
-        auth.as_ref()
-            .and_then(|auth| auth.get(setting.key()))
+        file_value(setting)
             .and_then(toml::Value::as_str)
             .map(str::to_owned)
     });
+    // A key written as a TOML number or boolean is loaded as its text; refused below unless an
+    // environment override supersedes it.
+    let mut not_a_string = MasterKeySetting::ALL
+        .map(|setting| file_value(setting).is_some_and(|value| !value.is_str()));
     for (name, value) in env {
         let Some(path) = name
             .to_ascii_lowercase()
@@ -150,19 +163,28 @@ pub(super) fn refuse_unusable_auth_keys(
         if path == format!("auth.{RENAMED_MASTER_KEY}") {
             renamed = true;
         }
-        for (setting, value_of) in MasterKeySetting::ALL.iter().zip(effective.iter_mut()) {
+        for ((setting, value_of), file_not_a_string) in MasterKeySetting::ALL
+            .iter()
+            .zip(effective.iter_mut())
+            .zip(not_a_string.iter_mut())
+        {
             if path != setting.name() {
                 continue;
             }
             if read_as_number_or_boolean(&value) {
                 return Err(AsterError::config_error(format!(
                     "{name} from the environment reads as a number or a boolean, and the \
-                     configuration would load it changed; configure a key that is neither, such \
-                     as the 64 hex characters of `openssl rand -hex 32`",
+                     configuration would load it changed; {fix}. Set {legacy} through the \
+                     environment too ({legacy_env}): earlier releases sealed with the value as \
+                     the environment loaded it",
                     name = setting.name(),
+                    fix = setting.fix(MasterKeyProblem::TooShort),
+                    legacy = setting.legacy_name(),
+                    legacy_env = setting.legacy_env_var(),
                 )));
             }
             *value_of = Some(value.clone());
+            *file_not_a_string = false;
         }
     }
     if renamed {
@@ -171,6 +193,18 @@ pub(super) fn refuse_unusable_auth_keys(
              rename the key, or rename ASTER__AUTH__MFA_SECRET_KEY to ASTER__AUTH__MASTER_KEY) \
              without changing it, so stored MFA secrets stay readable",
         ));
+    }
+    if let Some((setting, _)) = MasterKeySetting::ALL
+        .into_iter()
+        .zip(not_a_string)
+        .find(|(_, not_a_string)| *not_a_string)
+    {
+        return Err(AsterError::config_error(format!(
+            "{name} in config.toml is not a quoted string, and the configuration would load it \
+             as its text; {fix}. Write keys as quoted strings",
+            name = setting.name(),
+            fix = setting.fix(MasterKeyProblem::TooShort),
+        )));
     }
     for (setting, value) in MasterKeySetting::ALL.into_iter().zip(&effective) {
         match value.as_deref() {
