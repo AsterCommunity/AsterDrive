@@ -527,8 +527,7 @@ mod tests {
                                         .writer_db()
                                         .clone()
                                         .close()
-                                        .await
-                                        .map_err(|error| error.to_string())?;
+                                        .await?;
                                     close_flag.store(true, std::sync::atomic::Ordering::SeqCst);
                                     Ok(())
                                 }

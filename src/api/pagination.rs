@@ -1,36 +1,12 @@
 //! API 分页参数与响应封装。
 
-use crate::errors::Result;
 use aster_drive_model::entities::file;
 pub use aster_drive_model::types::SortBy;
 use serde::{Deserialize, Serialize};
-use std::future::Future;
 #[cfg(all(debug_assertions, feature = "openapi"))]
 use utoipa::{IntoParams, ToSchema};
 
-use aster_forge_api::{
-    ApiSchema, DEFAULT_FILE_LIMIT, DEFAULT_FOLDER_LIMIT, MAX_PAGE_SIZE, OffsetPage, SortOrder,
-};
-
-/// 拉取一页 offset 分页数据并封装为 Forge `OffsetPage`。
-///
-/// `limit` 先收敛到 `1..=max_limit`；`fetch` 收到收敛后的 limit 与原始 offset，
-/// 返回 `(当前页数据, 总数)`。
-pub async fn load_offset_page<T, F, Fut>(
-    limit: u64,
-    offset: u64,
-    max_limit: u64,
-    fetch: F,
-) -> Result<OffsetPage<T>>
-where
-    T: Serialize + ApiSchema,
-    F: FnOnce(u64, u64) -> Fut,
-    Fut: Future<Output = Result<(Vec<T>, u64)>>,
-{
-    let limit = limit.clamp(1, max_limit);
-    let (items, total) = fetch(limit, offset).await?;
-    Ok(OffsetPage::new(items, total, limit, offset))
-}
+use aster_forge_api::{DEFAULT_FILE_LIMIT, DEFAULT_FOLDER_LIMIT, MAX_PAGE_SIZE, SortOrder};
 
 /// 从文件 Model 提取对应排序字段的字符串值，用于 cursor。
 pub fn file_cursor_value(f: &file::Model, sort_by: SortBy) -> String {

@@ -6,7 +6,6 @@ use std::collections::{HashMap, HashSet};
 #[cfg(all(debug_assertions, feature = "openapi"))]
 use utoipa::ToSchema;
 
-use crate::api::pagination::load_offset_page;
 use crate::db::repository::{file_repo, folder_repo, property_repo, tag_repo};
 use crate::errors::{AsterError, Result};
 use crate::runtime::{SharedRuntimeState, StorageChangeRuntimeState};
@@ -20,6 +19,7 @@ use crate::services::{
 };
 use aster_drive_model::entities::tag;
 use aster_drive_model::types::{EntityType, TagScopeType};
+use aster_forge_api::load_offset_page;
 use aster_forge_api::{MAX_PAGE_SIZE, OffsetPage};
 use aster_forge_validation::filename::char_count;
 

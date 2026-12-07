@@ -40,8 +40,10 @@ pub fn build_storage_change_bus(
                 topic,
             ),
         }
+        // The endpoint comes from `config_sync`: a refused one stops startup as a configuration
+        // error. The event bus error shows only its kind and code, never the URL or credentials.
         .map_err(|error| {
-            AsterError::internal_error(format!(
+            AsterError::config_error(format!(
                 "failed to configure cross-instance storage events: {error}"
             ))
         })?;
@@ -279,6 +281,26 @@ mod tests {
                 .expect("none backend should be accepted")
                 .has_transport()
         );
+    }
+
+    #[test]
+    fn refused_redis_endpoint_stops_startup_as_a_configuration_error_without_the_url() {
+        let config = ConfigSyncConfig {
+            backend: "redis".to_string(),
+            endpoint: "http://operator:s3cret-token@cache.internal:6379/0".into(),
+            topic: "aster_drive.config_reload".to_string(),
+        };
+
+        let error = build_storage_change_bus(&config)
+            .map(|_| ())
+            .expect_err("a non-Redis URL is refused");
+
+        assert!(
+            matches!(error, crate::errors::AsterError::ConfigError(_)),
+            "{error:?}"
+        );
+        assert!(!error.message().contains("s3cret-token"), "{error}");
+        assert!(!error.message().contains("cache.internal"), "{error}");
     }
 
     #[test]

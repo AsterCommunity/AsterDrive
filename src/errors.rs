@@ -643,12 +643,6 @@ impl From<AsterError> for StorageError {
     }
 }
 
-impl From<aster_forge_mail::MailConfigError> for AsterError {
-    fn from(value: aster_forge_mail::MailConfigError) -> Self {
-        Self::validation_error(value.to_string())
-    }
-}
-
 impl From<aster_forge_mail::MailDeliveryError> for AsterError {
     fn from(value: aster_forge_mail::MailDeliveryError) -> Self {
         use aster_forge_mail::MailDeliveryError;
@@ -813,9 +807,8 @@ impl From<aster_forge_file_classification::FileClassificationError> for AsterErr
 impl From<aster_forge_external_auth::ExternalAuthError> for AsterError {
     /// Maps a refused value to validation, a driver registry problem to configuration, stored flow
     /// or provider state to a stored-state (database operation) error, and a failed HTTP client to
-    /// an internal error. A provider failure follows [`external_auth_provider_failure`]. Sign-in
-    /// treats a refused provider setting as configuration instead
-    /// (`services::auth::external::sign_in_error`).
+    /// an internal error; a provider failure by its [`ProviderFailureClass`]. Sign-in maps refused
+    /// provider settings to configuration instead (`services::auth::external::login`).
     fn from(error: aster_forge_external_auth::ExternalAuthError) -> Self {
         use aster_forge_external_auth::ExternalAuthError;
 
@@ -826,7 +819,16 @@ impl From<aster_forge_external_auth::ExternalAuthError> for AsterError {
             | ExternalAuthError::DriverAlreadyRegistered { .. }
             | ExternalAuthError::DriverDescriptorMismatch { .. }
             | ExternalAuthError::ProtocolMismatch { .. } => Self::config_error(message),
-            ExternalAuthError::Provider(failure) => external_auth_provider_failure(&failure),
+            // The message is the failure's fixed `Display` (step, problem, HTTP status, `OAuth2`
+            // error code), never the provider's reply text.
+            ExternalAuthError::Provider(failure) => match ProviderFailureClass::of(&failure) {
+                ProviderFailureClass::Unavailable => {
+                    Self::external_auth_provider_unavailable(message)
+                }
+                // An administrator's draft or stored provider settings, outside sign-in.
+                ProviderFailureClass::Configuration => Self::validation_error(message),
+                ProviderFailureClass::Rejected => Self::auth_invalid_credentials(message),
+            },
             ExternalAuthError::InvalidStored { .. } => Self::database_operation(message),
             ExternalAuthError::HttpClient(_) | ExternalAuthError::Tls(_) => {
                 Self::internal_error(message)
@@ -835,38 +837,39 @@ impl From<aster_forge_external_auth::ExternalAuthError> for AsterError {
     }
 }
 
-/// The product error for a failed exchange with an identity provider:
-///
-/// - the request did not complete, or the provider answered with a server error: the provider is
-///   unavailable (503, retryable);
-/// - discovery or JWKS failed otherwise: the provider configuration is at fault (validation);
-/// - any other step: the provider rejected the sign-in or returned an unusable identity (invalid
-///   credentials).
-///
-/// The message is the failure's fixed `Display` (step, problem, HTTP status, `OAuth2` error code),
-/// never the provider's reply text.
-pub(crate) fn external_auth_provider_failure(
-    failure: &aster_forge_external_auth::ProviderFailure,
-) -> AsterError {
-    use aster_forge_external_auth::ProviderProblem;
+/// Who is at fault when an exchange with an identity provider fails.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum ProviderFailureClass {
+    /// The request did not complete, or the provider answered with a server error: retry later.
+    Unavailable,
+    /// Discovery or JWKS failed otherwise: the provider settings are wrong.
+    Configuration,
+    /// Any other step: the provider rejected the sign-in or returned an unusable identity.
+    Rejected,
+}
 
-    let message = failure.to_string();
-    match failure.problem() {
-        ProviderProblem::Request => AsterError::external_auth_provider_unavailable(message),
-        ProviderProblem::Status { status, .. } if (500..=599).contains(&status) => {
-            AsterError::external_auth_provider_unavailable(message)
+impl ProviderFailureClass {
+    /// Classifies `failure` by its step and problem.
+    pub(crate) fn of(failure: &aster_forge_external_auth::ProviderFailure) -> Self {
+        use aster_forge_external_auth::ProviderProblem;
+
+        match failure.problem() {
+            ProviderProblem::Request => Self::Unavailable,
+            ProviderProblem::Status { status, .. } if (500..=599).contains(&status) => {
+                Self::Unavailable
+            }
+            _ if failure.step().is_discovery() => Self::Configuration,
+            ProviderProblem::Status { .. }
+            | ProviderProblem::Refused { .. }
+            | ProviderProblem::InvalidResponse
+            | ProviderProblem::MissingField { .. }
+            | ProviderProblem::UnsupportedTokenType
+            | ProviderProblem::InvalidClaim { .. }
+            | ProviderProblem::IssuerMismatch
+            | ProviderProblem::UntrustedIssuer
+            | ProviderProblem::ClientIdMismatch
+            | ProviderProblem::IdTokenRejected => Self::Rejected,
         }
-        _ if failure.step().is_discovery() => AsterError::validation_error(message),
-        ProviderProblem::Status { .. }
-        | ProviderProblem::Refused { .. }
-        | ProviderProblem::InvalidResponse
-        | ProviderProblem::MissingField { .. }
-        | ProviderProblem::UnsupportedTokenType
-        | ProviderProblem::InvalidClaim { .. }
-        | ProviderProblem::IssuerMismatch
-        | ProviderProblem::UntrustedIssuer
-        | ProviderProblem::ClientIdMismatch
-        | ProviderProblem::IdTokenRejected => AsterError::auth_invalid_credentials(message),
     }
 }
 

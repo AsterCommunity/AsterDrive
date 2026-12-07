@@ -459,17 +459,12 @@ fn default_webdav_system_file_patterns() -> String {
     }
 }
 
-fn map_normalizer_result(
-    key: &str,
-    result: crate::errors::Result<String>,
-) -> ConfigCoreResult<String> {
-    result.map_err(|error| ConfigCoreError::rejected_value(key, error))
-}
-
-fn map_mail_normalizer_result(
-    key: &str,
-    result: Result<String, aster_forge_mail::MailConfigError>,
-) -> ConfigCoreResult<String> {
+/// Wraps a normalizer's refusal (Drive's own `AsterError`, or a Forge normalizer's typed error
+/// such as `MailConfigError`) as the rejected value of `key`, keeping the error as the source.
+fn map_normalizer_result<E>(key: &str, result: Result<String, E>) -> ConfigCoreResult<String>
+where
+    E: std::error::Error + Send + Sync + 'static,
+{
     result.map_err(|error| ConfigCoreError::rejected_value(key, error))
 }
 
@@ -677,35 +672,23 @@ fn normalize_cors_allow_credentials(
     Ok(normalized)
 }
 
-macro_rules! mail_value_normalizer {
-    ($name:ident, $normalize:path) => {
-        fn $name(
-            _lookup: &dyn ConfigValueLookup,
-            key: &str,
-            value: &str,
-        ) -> ConfigCoreResult<String> {
-            map_mail_normalizer_result(key, $normalize(value))
-        }
-    };
-}
-
-mail_value_normalizer!(
+value_normalizer!(
     normalize_smtp_host,
     aster_forge_mail::normalize_smtp_host_config_value
 );
-mail_value_normalizer!(
+value_normalizer!(
     normalize_smtp_port,
     aster_forge_mail::normalize_smtp_port_config_value
 );
-mail_value_normalizer!(
+value_normalizer!(
     normalize_mail_address,
     aster_forge_mail::normalize_mail_address_config_value
 );
-mail_value_normalizer!(
+value_normalizer!(
     normalize_mail_name,
     aster_forge_mail::normalize_mail_name_config_value
 );
-mail_value_normalizer!(
+value_normalizer!(
     normalize_mail_security,
     aster_forge_mail::normalize_mail_security_config_value
 );
@@ -715,7 +698,7 @@ fn normalize_mail_template_subject(
     key: &str,
     value: &str,
 ) -> ConfigCoreResult<String> {
-    map_mail_normalizer_result(
+    map_normalizer_result(
         key,
         aster_forge_mail::normalize_mail_template_subject_config_value(value),
     )
@@ -726,7 +709,7 @@ fn normalize_mail_template_body(
     key: &str,
     value: &str,
 ) -> ConfigCoreResult<String> {
-    map_mail_normalizer_result(
+    map_normalizer_result(
         key,
         aster_forge_mail::normalize_mail_template_body_config_value(value),
     )

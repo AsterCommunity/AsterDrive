@@ -3,7 +3,7 @@ use chrono::{Duration, Utc};
 use sea_orm::ActiveValue::Set;
 
 use crate::db::repository::{external_auth_login_flow_repo, external_auth_provider_repo};
-use crate::errors::{AsterError, Result};
+use crate::errors::{AsterError, ProviderFailureClass, Result};
 use crate::runtime::SharedRuntimeState;
 use crate::services::auth::flow::{
     AuthFlowCommand, AuthFlowKind, AuthFlowState, AuthFlowTransitionError, external_login_snapshot,
@@ -12,8 +12,8 @@ use crate::services::auth::flow::{
 use aster_drive_model::entities::external_auth_login_flow;
 use aster_forge_crypto as hash;
 use aster_forge_external_auth::{
-    ExternalAuthCallback, ExternalAuthProviderKind, ExternalAuthProviderRegistry,
-    normalize as external_auth_normalize,
+    ExternalAuthCallback, ExternalAuthError, ExternalAuthProviderKind,
+    ExternalAuthProviderRegistry, normalize as external_auth_normalize,
 };
 use aster_forge_utils::numbers::u64_to_i64;
 
@@ -30,6 +30,22 @@ use super::{
     ExternalAuthPrimaryLogin, ExternalAuthRequestOrigin, ExternalAuthStartLoginResponse,
     ExternalAuthStartLoginResult, FLOW_TTL_SECS,
 };
+
+/// The product error for a provider driver failing during sign-in. The driver runs on the stored
+/// provider settings, so a setting it refuses and a [`ProviderFailureClass::Configuration`]
+/// failure are configuration errors here, where the same failure on an administrator's draft is a
+/// validation error. Everything else maps as everywhere else.
+fn sign_in_error(error: ExternalAuthError) -> AsterError {
+    match error {
+        ExternalAuthError::InvalidInput { .. } => AsterError::config_error(error.to_string()),
+        ExternalAuthError::Provider(failure)
+            if ProviderFailureClass::of(&failure) == ProviderFailureClass::Configuration =>
+        {
+            AsterError::config_error(failure.to_string())
+        }
+        other => other.into(),
+    }
+}
 
 fn browser_binding_secret() -> String {
     let mut bytes = [0_u8; BROWSER_BINDING_SECRET_BYTES];
@@ -86,7 +102,8 @@ pub async fn start_login(
     let auth_start = registry
         .driver_for_provider(&runtime_provider)?
         .start_authorization(&runtime_provider, &redirect_uri)
-        .await?;
+        .await
+        .map_err(sign_in_error)?;
     let now = Utc::now();
     let ttl = u64_to_i64(FLOW_TTL_SECS, "external auth login flow ttl")?;
     let browser_binding_secret = browser_binding_secret();
@@ -238,7 +255,8 @@ pub async fn finish_callback(
                 redirect_uri: flow.redirect_uri.clone(),
             },
         )
-        .await?;
+        .await
+        .map_err(sign_in_error)?;
 
     // Provider exchange is external I/O. Re-read its current settings afterwards instead of
     // authorizing a returned identity with an enabled/domain/verified-email snapshot from before

@@ -8,13 +8,13 @@ use crate::api::dto::admin::{
     AdminFileBlobSummary, AdminFileDetail, AdminFileInfo, AdminFileListQuery,
     AdminFileVersionSummary,
 };
-use crate::api::pagination::load_offset_page;
 use crate::db::repository::{file_repo, revision_repo};
 use crate::errors::{AsterError, Result};
 use crate::runtime::SharedRuntimeState;
 use crate::services::{files::lock, user::account, user::profile};
 use aster_drive_model::entities::{file, file_blob, file_revision, file_revision_history};
 use aster_forge_api::OffsetPage;
+use aster_forge_api::load_offset_page;
 
 /// Lists files across all workspaces for the admin console, paginated.
 ///

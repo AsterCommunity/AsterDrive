@@ -1,7 +1,6 @@
 use chrono::Utc;
 use sea_orm::{ActiveValue::Set, ConnectionTrait, IntoActiveModel};
 
-use crate::api::pagination::load_offset_page;
 use crate::db::repository::{auth_policy_repo, external_auth_provider_repo};
 use crate::errors::{AsterError, Result};
 use crate::runtime::SharedRuntimeState;
@@ -11,6 +10,7 @@ use aster_drive_model::types::external_auth_provider::{
 };
 use aster_forge_api::NullablePatch;
 use aster_forge_api::OffsetPage;
+use aster_forge_api::load_offset_page;
 use aster_forge_db::transaction;
 use aster_forge_external_auth::providers::microsoft::{
     normalize_microsoft_tenant_input, normalize_microsoft_tenant_or_issuer_url,

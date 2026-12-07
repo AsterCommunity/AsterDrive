@@ -152,7 +152,7 @@ pub async fn run_primary(
     let result = runtime
         .run()
         .await
-        .map_err(to_io_error)
+        .map_err(runtime_failure)
         .and_then(std::convert::identity);
     let result = super::audit_recovery::finish_audit(
         result,
@@ -218,7 +218,7 @@ pub async fn run_follower(
     let result = runtime
         .run()
         .await
-        .map_err(to_io_error)
+        .map_err(runtime_failure)
         .and_then(std::convert::identity);
     let result = super::audit_recovery::finish_audit(
         result,
@@ -237,7 +237,7 @@ async fn finish_metrics(
         let shutdown = provider
             .shutdown(std::time::Duration::from_secs(10))
             .await
-            .map_err(to_io_error);
+            .map_err(io::Error::other);
         if let Err(error) = &shutdown {
             tracing::warn!(%error, "metrics shutdown failed");
         }
@@ -258,13 +258,70 @@ fn http_worker_count(configured_workers: usize, serves_api: bool) -> usize {
     }
 }
 
-fn to_io_error(error: impl std::fmt::Display) -> io::Error {
-    io::Error::other(error.to_string())
+/// Logs the runtime failure with its cause chain and returns it as the process error. The failed
+/// phase's own error stays the `source()` with its original type, never flattened to text.
+fn runtime_failure(error: aster_forge_runtime::AsterRuntimeError) -> io::Error {
+    tracing::error!(error = &error as &dyn std::error::Error, "runtime failed");
+    io::Error::other(error)
 }
 
 #[cfg(test)]
 mod tests {
     use super::http_worker_count;
+
+    #[tokio::test]
+    async fn a_failed_startup_phase_keeps_its_product_error_as_the_source() {
+        use aster_forge_runtime::{
+            AsterRuntime, AsterRuntimeError, RuntimeComponentKind, RuntimeServiceComponent,
+            StartupPhaseFailurePolicy, runtime_component, runtime_component_with_shutdown,
+        };
+
+        let result = AsterRuntime::builder()
+            .component(runtime_component_with_shutdown(|shutdown| {
+                RuntimeServiceComponent::new(
+                    "http",
+                    RuntimeComponentKind::Core,
+                    async { std::io::Result::Ok(()) },
+                    shutdown,
+                    || async {},
+                )
+            }))
+            .component(runtime_component(
+                |registry: &mut aster_forge_runtime::RuntimeComponentRegistry| {
+                    registry.component_startup(
+                        "process_role",
+                        RuntimeComponentKind::Core,
+                        "role_initialized",
+                        StartupPhaseFailurePolicy::Required,
+                        || async {
+                            Err(crate::errors::AsterError::config_error("role refused").into())
+                        },
+                    );
+                },
+            ))
+            .run()
+            .await
+            .map_err(super::runtime_failure)
+            .and_then(std::convert::identity);
+
+        let error = result.expect_err("a required startup phase failed");
+        let runtime_error = error
+            .get_ref()
+            .and_then(|inner| inner.downcast_ref::<AsterRuntimeError>())
+            .expect("the io error wraps the runtime error, not its text");
+        assert!(matches!(
+            runtime_error,
+            AsterRuntimeError::Startup {
+                phase: "role_initialized",
+                ..
+            }
+        ));
+        let cause = std::error::Error::source(runtime_error)
+            .and_then(|source| source.downcast_ref::<crate::errors::AsterError>())
+            .expect("the phase's product error is the source");
+        assert_eq!(cause.code(), "E003");
+        assert_eq!(cause.message(), "role refused");
+    }
 
     #[tokio::test]
     async fn final_metrics_shutdown_preserves_runtime_error_and_closes_provider() {
