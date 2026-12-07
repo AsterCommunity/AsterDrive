@@ -1,6 +1,7 @@
 //! WebDAV 子模块：`db_lock_system`。
 
 use aster_forge_db::transaction;
+use aster_forge_utils::time::{Clock as _, SystemClock};
 use std::collections::HashMap;
 use std::time::{Duration, SystemTime};
 
@@ -634,7 +635,7 @@ crate::services::workspace::activity::ActivitySource::Webdav,
                             owner_info: owner_info.clone(),
                             timeout,
                             presentation_path: Some(path_str.clone()),
-                        },
+                        }, self.state.forge_stores.clock.now(),
                     )
                     .await
                     .map_err(LockAcquireTransactionError::from)?;
@@ -725,7 +726,7 @@ crate::services::workspace::activity::ActivitySource::Webdav,
                     path: Box::new(path_owned),
                     principal: principal_owned,
                     owner: owner_clone.map(Box::new),
-                    timeout_at: timeout_dur.map(|duration| SystemTime::now() + duration),
+                    timeout_at: model.timeout_at.map(SystemTime::from),
                     timeout: timeout_dur,
                     shared,
                     deep,
@@ -1098,7 +1099,10 @@ pub(crate) async fn revalidate_mutation_locks<C: aster_forge_db::transaction::In
         .await
         .map_err(|_| DavLockError::Backend)?
     {
-        if lock.timeout_at.is_some_and(|expires| expires <= Utc::now()) {
+        if lock
+            .timeout_at
+            .is_some_and(|expires| expires <= SystemClock.now())
+        {
             continue;
         }
         if !crate::services::files::lock::lock_overlaps_target_on(db, &lock, target)
@@ -1448,13 +1452,11 @@ fn model_to_dav_lock(lock: &resource_lock::Model) -> DavLock {
             .as_deref()
             .and_then(deserialize_element)
             .map(Box::new),
-        timeout_at: lock.timeout_at.map(|t| {
-            let dur = (t - Utc::now()).to_std().unwrap_or(Duration::ZERO);
-            SystemTime::now() + dur
-        }),
+        timeout_at: lock.timeout_at.map(SystemTime::from),
+        // The remaining time for the `Timeout` header; no state is in scope here.
         timeout: lock
             .timeout_at
-            .map(|t| (t - Utc::now()).to_std().unwrap_or(Duration::ZERO)),
+            .map(|t| (t - SystemClock.now()).to_std().unwrap_or(Duration::ZERO)),
         shared: lock.shared(),
         deep: lock.deep(),
     }

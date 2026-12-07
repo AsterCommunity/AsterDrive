@@ -1,5 +1,5 @@
 use aster_forge_db::transaction;
-use chrono::Utc;
+use aster_forge_utils::time::{Clock as _, SystemClock};
 use sea_orm::{ConnectionTrait, DatabaseConnection};
 
 use crate::db::repository::{folder_repo, lock_namespace_repo, lock_repo, team_repo, user_repo};
@@ -229,7 +229,7 @@ async fn enforce_mutation_locks_in_namespace_on<C: aster_forge_db::transaction::
     credentials: &SubmittedLockCredentials<'_>,
 ) -> Result<()> {
     let ancestor_ids = load_ancestor_ids(txn, target.workspace, parent_folder_id).await?;
-    let now = Utc::now();
+    let now = SystemClock.now();
 
     let locks = lock_repo::find_all_by_namespace_for_update(txn, namespace_id).await?;
     for lock in &locks {

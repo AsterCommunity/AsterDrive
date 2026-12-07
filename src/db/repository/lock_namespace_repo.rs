@@ -1,6 +1,7 @@
 //! 仓储模块：`lock_namespace_repo`。
 
 use aster_forge_db::lock::LockingSelect;
+use aster_forge_utils::time::{Clock as _, SystemClock};
 use chrono::Utc;
 use sea_orm::{
     ActiveModelTrait, ColumnTrait, ConnectionTrait, DbBackend, EntityTrait, IntoActiveModel,
@@ -19,7 +20,7 @@ pub async fn ensure_and_lock<C: aster_forge_db::transaction::InTransaction>(
     workspace_type: LockWorkspaceType,
     workspace_id: i64,
 ) -> Result<resource_lock_namespace::Model> {
-    let now = Utc::now();
+    let now = SystemClock.now();
     resource_lock_namespace::Entity::insert(resource_lock_namespace::ActiveModel {
         workspace_type: Set(workspace_type),
         workspace_id: Set(workspace_id),
@@ -120,7 +121,7 @@ pub async fn increment_generation<C: ConnectionTrait>(
         .ok_or_else(|| AsterError::internal_error("resource lock generation overflow"))?;
     let mut active = namespace.into_active_model();
     active.generation = Set(generation);
-    active.updated_at = Set(Utc::now());
+    active.updated_at = Set(SystemClock.now());
     active.update(db).await.map_err(AsterError::from)
 }
 

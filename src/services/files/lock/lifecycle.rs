@@ -1,5 +1,5 @@
 use aster_forge_db::transaction;
-use chrono::{Duration, Utc};
+use chrono::{DateTime, Duration, Utc};
 use sea_orm::{ActiveModelTrait, DatabaseConnection, IntoActiveModel, Set};
 
 use crate::api::api_error_code::ApiErrorCode;
@@ -55,6 +55,7 @@ pub async fn lock(
             timeout,
             presentation_path: Some(path),
         },
+        state.forge_stores().clock.now(),
     )
     .await?;
     transaction::commit(txn).await?;
@@ -82,6 +83,7 @@ pub async fn acquire(
 ) -> Result<resource_lock::Model> {
     acquire_on(
         state.writer_db(),
+        state.forge_stores().clock.as_ref(),
         target,
         mode,
         origin,
@@ -102,6 +104,7 @@ pub async fn acquire(
 /// other writes atomically.
 pub async fn acquire_on(
     db: &DatabaseConnection,
+    clock: &dyn aster_forge_utils::time::Clock,
     target: LockTarget,
     mode: LockMode,
     origin: LockOrigin,
@@ -124,6 +127,8 @@ pub async fn acquire_on(
             timeout,
             presentation_path,
         },
+        // Read after the namespace lock: a long wait must not backdate the lock's timeout.
+        clock.now(),
     )
     .await;
 
@@ -150,6 +155,7 @@ pub(crate) async fn acquire_after_namespace_lock_on<
     db: &C,
     namespace: resource_lock_namespace::Model,
     command: LockAcquireCommand,
+    now: DateTime<Utc>,
 ) -> Result<resource_lock::Model> {
     let LockAcquireCommand {
         target,
@@ -160,7 +166,6 @@ pub(crate) async fn acquire_after_namespace_lock_on<
         timeout,
         presentation_path,
     } = command;
-    let now = Utc::now();
     let timeout_at = timeout.map(|duration| now + duration);
     let serialized_owner_info = serialize_resource_lock_owner_info(owner_info.as_ref())?;
     let token = format!("urn:uuid:{}", uuid::Uuid::new_v4());
