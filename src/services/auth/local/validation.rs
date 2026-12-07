@@ -43,13 +43,21 @@ pub(crate) fn validate_password(password: &str) -> Result<()> {
     Ok(())
 }
 
-pub(super) fn normalize_username(username: &str) -> Result<String> {
-    let normalized = username.trim();
-    validate_username(normalized)?;
-    Ok(normalized.to_string())
+/// The canonical form of a username: trimmed, checked against Drive's policy and
+/// ASCII-lowercased, as stored (usernames are case-insensitive).
+pub(crate) fn normalize_username(username: &str) -> Result<String> {
+    USERNAME_POLICY
+        .parse(username)
+        .map(aster_forge_validation::username::Username::into_string)
+        .map_err(AsterError::from)
 }
 
-pub(super) fn normalize_email(email: &str) -> Result<String> {
+/// Drive's username policy: 4 to 16 ASCII letters, digits, `_` and `-`. The canonical identities
+/// migration applies the same policy.
+pub(crate) const USERNAME_POLICY: aster_forge_validation::username::UsernamePolicy =
+    aster_forge_validation::username::UsernamePolicy::ASCII_4_TO_16;
+
+pub(crate) fn normalize_email(email: &str) -> Result<String> {
     aster_forge_validation::email::NormalizedEmail::parse(email)
         .map(aster_forge_validation::email::NormalizedEmail::into_string)
         .map_err(AsterError::from)

@@ -13,7 +13,7 @@ use aster_drive::db::repository::user_repo::{self, IdentityConflict};
 use aster_drive::errors::AsterError;
 use aster_drive::runtime::PrimaryAppState;
 use aster_drive::services::auth::local;
-use sea_orm::{ActiveModelTrait, ConnectionTrait, DbBackend, IntoActiveModel, Set};
+use sea_orm::{ActiveModelTrait, ConnectionTrait, IntoActiveModel, Set};
 use serde_json::Value;
 
 /// Admin plus two verified accounts (admin-created, so no activation token is pending);
@@ -126,23 +126,28 @@ async fn find_identity_conflict_reports_the_committed_identity_a_new_account_col
 }
 
 #[actix_web::test]
-async fn find_identity_conflict_case_sensitivity_follows_the_database_collation() {
+async fn find_identity_conflict_compares_canonical_values_byte_for_byte_on_every_backend() {
     let state = identity_fixture().await;
     let db = state.writer_db();
-    // MySQL's default collation compares case-insensitively, like its unique index does.
-    let folded = db.get_database_backend() == DbBackend::MySql;
-
+    // The columns are byte-exact on every backend (MySQL's became `utf8mb4_0900_bin`): callers
+    // pass canonical values, and another spelling is another value.
     assert_eq!(
         user_repo::find_identity_conflict(db, "ALICE", "carol@example.com")
             .await
             .unwrap(),
-        folded.then_some(IdentityConflict::Username)
+        None
     );
     assert_eq!(
         user_repo::find_identity_conflict(db, "carol", "ALICE@example.com")
             .await
             .unwrap(),
-        folded.then_some(IdentityConflict::Email)
+        None
+    );
+    assert_eq!(
+        user_repo::find_identity_conflict(db, "alice", "carol@example.com")
+            .await
+            .unwrap(),
+        Some(IdentityConflict::Username)
     );
 }
 
@@ -228,18 +233,14 @@ async fn registration_identifier_boundaries_are_validated_before_conflicts() {
 }
 
 #[actix_web::test]
-async fn registration_username_case_variant_follows_the_database_collation() {
+async fn registration_username_case_variant_is_the_same_username() {
     let state = identity_fixture().await;
     let result = local::register(&state, "Alice", "carol@example.com", "password123").await;
 
-    if state.writer_db().get_database_backend() == DbBackend::MySql {
-        assert_identity_conflict(
-            &result.expect_err("MySQL folds case"),
-            ApiErrorCode::AuthUsernameExists,
-        );
-    } else {
-        assert_eq!(result.unwrap().username, "Alice");
-    }
+    assert_identity_conflict(
+        &result.expect_err("usernames are canonicalized before the insert"),
+        ApiErrorCode::AuthUsernameExists,
+    );
 }
 
 #[actix_web::test]
@@ -637,4 +638,49 @@ async fn deleting_an_account_revokes_its_links() {
         .try_get_by_index::<i64>(0)
         .unwrap();
     assert_eq!(token_rows, 0);
+}
+
+/// Identities are stored canonical (lowercased) and searched case-insensitively on every
+/// backend; on MySQL the byte-exact columns need the keyword lowercased before the full-text
+/// match.
+#[actix_web::test]
+async fn a_mixed_case_keyword_finds_a_canonical_identity() {
+    let state = ownership_fixture(1).await;
+    local::create_user_by_admin(
+        &state,
+        "MixedCase",
+        "Mixed.Case@Example.com",
+        "password123",
+        false,
+    )
+    .await
+    .unwrap();
+    let stored = find_user(&state, "mixedcase")
+        .await
+        .expect("the username is stored lowercased");
+    assert_eq!(stored.email, "mixed.case@example.com");
+
+    for keyword in ["MIXEDCASE", "MixedCase", "Mixed.Case@EXAMPLE.com"] {
+        let (users, total) = user_repo::find_paginated(
+            state.writer_db(),
+            10,
+            0,
+            &user_repo::AdminUserListFilters {
+                keyword: Some(keyword),
+                role: None,
+                status: None,
+                sort_by: aster_drive::api::pagination::AdminUserSortBy::Id,
+                sort_order: aster_forge_api::SortOrder::Asc,
+            },
+        )
+        .await
+        .unwrap();
+        assert_eq!(total, 1, "{keyword}");
+        assert_eq!(users[0].id, stored.id, "{keyword}");
+    }
+    // Lookups by identifier are canonical too.
+    let error = local::register(&state, "MIXEDCASE", "other@example.com", "password123")
+        .await
+        .expect_err("usernames are case-insensitive");
+    assert_identity_conflict(&error, ApiErrorCode::AuthUsernameExists);
 }

@@ -37,6 +37,7 @@ aster_forge_mail = { workspace = true, features = ["migrations"] }
 aster_forge_runtime = { workspace = true, features = ["migrations"] }
 aster_forge_tasks = { workspace = true, features = ["migrations"] }
 aster_forge_utils = { workspace = true }
+aster_forge_validation = { workspace = true }
 aster_forge_file_classification = { workspace = true }
 # sea-orm-migration's tokio runtime without TLS and without a driver: aster_forge_db_migration brings
 # the database backends and the TLS backend selected above.

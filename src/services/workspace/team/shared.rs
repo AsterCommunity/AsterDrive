@@ -320,15 +320,12 @@ pub(super) async fn resolve_target_user(
             "user_id or identifier is required",
         )),
         (Some(user_id), None) => user_repo::find_by_id(state.writer_db(), user_id).await,
-        (None, Some(identifier)) => {
-            if let Some(user) = user_repo::find_by_username(state.writer_db(), identifier).await? {
-                return Ok(user);
-            }
-            if let Some(user) = user_repo::find_by_email(state.writer_db(), identifier).await? {
-                return Ok(user);
-            }
-            Err(AsterError::record_not_found(format!("user '{identifier}'")))
-        }
+        (None, Some(identifier)) => crate::services::auth::local::shared::find_user_by_identifier(
+            state.writer_db(),
+            identifier,
+        )
+        .await?
+        .ok_or_else(|| AsterError::record_not_found(format!("user '{identifier}'"))),
     }
 }
 

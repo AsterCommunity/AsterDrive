@@ -261,15 +261,22 @@ pub(super) async fn update_password_in_connection<C: ConnectionTrait>(
         .map_aster_err(AsterError::database_operation)
 }
 
+/// The account a username or email address names, compared in canonical form. An identifier
+/// that is neither names no account.
 pub(crate) async fn find_user_by_identifier<C: ConnectionTrait>(
     db: &C,
     identifier: &str,
 ) -> Result<Option<user::Model>> {
-    let normalized = identifier.trim();
-    if normalized.contains('@') {
-        user_repo::find_by_email(db, normalized).await
+    if identifier.contains('@') {
+        let Ok(email) = normalize_email(identifier) else {
+            return Ok(None);
+        };
+        user_repo::find_by_email(db, &email).await
     } else {
-        user_repo::find_by_username(db, normalized).await
+        let Ok(username) = normalize_username(identifier) else {
+            return Ok(None);
+        };
+        user_repo::find_by_username(db, &username).await
     }
 }
 

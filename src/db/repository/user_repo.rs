@@ -49,7 +49,9 @@ fn user_keyword_condition(backend: DbBackend, query: &str) -> Condition {
                 .add(Expr::col(user::Column::Username).ilike(pattern.clone()))
                 .add(Expr::col(user::Column::Email).ilike(pattern))
         }
-        DbBackend::MySql => mysql_boolean_mode_query(query)
+        // Usernames and addresses are stored ASCII-lowercased in byte-exact columns, so the
+        // full-text match only finds a lowercased keyword.
+        DbBackend::MySql => mysql_boolean_mode_query(&query.to_ascii_lowercase())
             .map(|boolean_query| {
                 Condition::all().add(Expr::cust_with_exprs(
                     "MATCH(?, ?) AGAINST (? IN BOOLEAN MODE)",
