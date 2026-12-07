@@ -103,12 +103,17 @@ async fn setup_state() -> TestFollowerState {
             url: "sqlite::memory:".into(),
             pool_size: 1,
             retry_count: 0,
-        }, &aster_drive_metrics::NoopMetrics::arc())
+        },
+        &aster_drive_metrics::NoopMetrics::arc(),
+    )
     .await
-    .unwrap().writer().clone();
-    let forge_stores = crate::db::connection::migrate(&db, aster_forge_utils::id::RuntimeId::generate())
-        .await
-        .unwrap();
+    .unwrap()
+    .writer()
+    .clone();
+    let forge_stores =
+        crate::db::connection::migrate(&db, aster_forge_utils::id::RuntimeId::generate())
+            .await
+            .unwrap();
 
     let root = std::env::temp_dir().join(format!(
         "aster-remote-storage-target-service-root-{}",
@@ -125,10 +130,15 @@ async fn setup_state() -> TestFollowerState {
         },
         ..Default::default()
     });
-    let cache = aster_forge_cache::create_cache(&aster_forge_cache::CacheConfig {
-        ..Default::default()
-    }, aster_forge_cache::CacheMetrics::disabled())
-    .await;
+    let cache = aster_forge_cache::create_cache_with_policy(
+        &aster_forge_cache::CacheConfig {
+            ..Default::default()
+        },
+        aster_forge_cache::CacheBackendFailurePolicy::ReturnError,
+        aster_forge_cache::CacheMetrics::disabled(),
+    )
+    .await
+    .expect("the test cache should build");
 
     TestFollowerState {
         binding_health: Default::default(),

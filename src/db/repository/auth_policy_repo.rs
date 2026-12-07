@@ -14,7 +14,10 @@ pub async fn acquire_login_method_lock(
     store: &SystemConfigStore,
     txn: &impl InTransaction,
 ) -> Result<()> {
-    match store.lock_key_in(txn, AUTH_PASSWORD_LOGIN_ENABLED_KEY).await {
+    match store
+        .lock_key_in(txn, AUTH_PASSWORD_LOGIN_ENABLED_KEY)
+        .await
+    {
         Ok(_) => Ok(()),
         Err(SystemConfigStoreError::KeyNotFound { .. }) => Err(AsterError::internal_error(
             format!("login policy lock config '{AUTH_PASSWORD_LOGIN_ENABLED_KEY}' is missing"),

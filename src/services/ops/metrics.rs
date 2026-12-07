@@ -14,9 +14,7 @@ pub(crate) async fn sample_primary(state: &PrimaryAppState) {
         return;
     }
     let now = Utc::now();
-    state
-        .db_handles
-        .record_pool_metrics("main");
+    state.db_handles.record_pool_metrics("main");
     let result: Result<()> = tokio::time::timeout(std::time::Duration::from_secs(5), async {
         let uploads = observability_repo::upload_backlog(state.writer_db(), now).await?;
         let blobs = observability_repo::blob_backlog(state.writer_db()).await?;
@@ -171,7 +169,7 @@ pub(crate) async fn sample_capacity(state: &impl SharedRuntimeState) {
 #[cfg(all(test, feature = "metrics"))]
 mod tests {
     use super::*;
-    use sea_orm::{ConnectionTrait, Database, DbBackend, MockDatabase};
+    use sea_orm::{ConnectionTrait, DbBackend, MockDatabase};
     use std::sync::Arc;
 
     async fn state() -> (PrimaryAppState, aster_forge_metrics::MetricsProvider) {
@@ -179,7 +177,24 @@ mod tests {
             .await
             .get_ref()
             .clone();
-        let db = Database::connect("sqlite::memory:").await.unwrap();
+        let provider = aster_forge_metrics::MetricsProvider::builder()
+            .with_prometheus()
+            .unwrap()
+            .build()
+            .unwrap();
+        state.metrics = aster_drive_metrics::create_metrics_recorder(provider.clone()).unwrap();
+        // Pool metrics are recorded through the recorder the handles were opened with.
+        let handles = crate::db::connection::open(
+            &aster_forge_db::DatabaseConfig {
+                url: "sqlite::memory:".into(),
+                pool_size: 1,
+                retry_count: 0,
+            },
+            &state.metrics,
+        )
+        .await
+        .unwrap();
+        let db = handles.writer().clone();
         for sql in [
             "CREATE TABLE upload_sessions (session_kind TEXT, status TEXT, total_size BIGINT, created_at TEXT, expires_at TEXT)",
             "CREATE TABLE file_blobs (ref_count INTEGER, backing TEXT, cleanup_pending_since TEXT)",
@@ -187,13 +202,7 @@ mod tests {
         ] {
             db.execute_unprepared(sql).await.unwrap();
         }
-        state.db_handles = aster_forge_db::DbHandles::single(db);
-        let provider = aster_forge_metrics::MetricsProvider::builder()
-            .with_prometheus()
-            .unwrap()
-            .build()
-            .unwrap();
-        state.metrics = aster_drive_metrics::create_metrics_recorder(provider.clone()).unwrap();
+        state.db_handles = handles;
         (state, provider)
     }
 

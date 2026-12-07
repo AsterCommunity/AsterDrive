@@ -2009,9 +2009,13 @@ mod tests {
                 url: "sqlite::memory:".into(),
                 pool_size: 1,
                 retry_count: 0,
-            }, &aster_drive_metrics::NoopMetrics::arc())
+            },
+            &aster_drive_metrics::NoopMetrics::arc(),
+        )
         .await
-        .expect("WebDAV backend test database should connect").writer().clone()
+        .expect("WebDAV backend test database should connect")
+        .writer()
+        .clone()
     }
 
     async fn revalidate_root_with_if_match(

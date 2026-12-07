@@ -172,8 +172,8 @@ mod tests {
         CONFIG_CATEGORY_WEBDAV, WEBDAV_BLOCK_SYSTEM_FILE_PATTERNS_KEY,
         WEBDAV_BLOCK_SYSTEM_FILES_ENABLED_KEY,
     };
-    use aster_forge_config::{ConfigSource, ConfigValueType};
     use aster_forge_config::SystemConfigEntry;
+    use aster_forge_config::{ConfigSource, ConfigValueType};
     use chrono::Utc;
 
     fn config_model(key: &str, value: &str, value_type: ConfigValueType) -> SystemConfigEntry {

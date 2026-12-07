@@ -424,10 +424,10 @@ impl aster_forge_config::ConfigChangeNotifier for RecordingNotifier {
         &self,
     ) -> aster_forge_config::Result<aster_forge_config::ConfigNotification> {
         Err(aster_forge_config::ConfigCoreError::Notification(
-                aster_forge_config::ConfigNotificationError::Channel(
-                    tokio::sync::broadcast::error::RecvError::Closed,
-                ),
-            ))
+            aster_forge_config::ConfigNotificationError::Channel(
+                tokio::sync::broadcast::error::RecvError::Closed,
+            ),
+        ))
     }
 }
 

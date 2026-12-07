@@ -124,8 +124,11 @@ async fn create_runtime_cache(
     aster_forge_cache::create_cache_with_policy(&cfg.cache, failure_policy, cache_metrics)
         .await
         .map_err(|error| {
+            // Startup only: the operator needs the cause (a refused connection, a TLS
+            // requirement), which the error's own text leaves out.
             AsterError::config_error(format!(
-                "configured cache backend could not be created: {error}"
+                "configured cache backend could not be created: {}",
+                aster_forge_utils::error::OperatorDetail::new(&error)
             ))
         })
 }
@@ -209,7 +212,7 @@ fn handle_optional_follower_bootstrap<T>(result: Result<T>) {
 mod tests {
     use super::*;
     use aster_forge_config::ConfigSource;
-    use sea_orm::{ActiveModelTrait, ColumnTrait, EntityTrait, QueryFilter};
+    use sea_orm::{ActiveModelTrait, EntityTrait};
     use std::net::TcpListener;
 
     #[test]
@@ -257,7 +260,44 @@ mod tests {
             .expect_err("cluster profile should require the configured Redis backend");
         let message = error.to_string();
         assert!(message.contains("configured cache backend could not be created"));
-        assert!(message.contains("redis cache connection"));
+        assert!(
+            message.contains("the Redis connection could not be established"),
+            "{message}"
+        );
+    }
+
+    #[tokio::test]
+    async fn runtime_cache_accepts_a_rediss_endpoint() {
+        // Drive selects the Redis TLS backend: a `rediss://` endpoint builds a client.
+        aster_forge_redis::client(&aster_forge_redis::RedisEndpoint::Url(
+            "rediss://cache.internal:6380/0".to_owned(),
+        ))
+        .expect("the Drive build should compile Redis TLS");
+
+        let listener = TcpListener::bind("127.0.0.1:0")
+            .expect("cache startup test should reserve a local port");
+        let unavailable_endpoint = format!(
+            "rediss://{}/0",
+            listener
+                .local_addr()
+                .expect("cache startup test should resolve the local port")
+        );
+        drop(listener);
+        let mut config = crate::config::Config::default();
+        config.cache.backend = "redis".to_string();
+        config.cache.endpoint = unavailable_endpoint.into();
+        config.deployment.profile = crate::config::DeploymentProfile::Cluster;
+
+        // The TLS check runs before connecting, so reaching the connection proves it passed.
+        let error = create_runtime_cache(&config, &aster_drive_metrics::NoopMetrics::arc())
+            .await
+            .map(|_| ())
+            .expect_err("nothing listens on the rediss:// endpoint");
+        let message = error.to_string();
+        assert!(
+            message.contains("the Redis connection could not be established"),
+            "{message}"
+        );
     }
 
     #[tokio::test]
@@ -302,11 +342,12 @@ mod tests {
                     .unwrap()
                     .is_empty()
             );
-            let auth_cookie_secure =
-                forge_stores.system_config.find(AUTH_COOKIE_SECURE_KEY)
-                    .await
-                    .unwrap()
-                    .unwrap();
+            let auth_cookie_secure = forge_stores
+                .system_config
+                .find(AUTH_COOKIE_SECURE_KEY)
+                .await
+                .unwrap()
+                .unwrap();
             assert_eq!(auth_cookie_secure.value, "false");
 
             config.auth.bootstrap_insecure_cookies = false;
@@ -318,11 +359,12 @@ mod tests {
             )
             .await
             .unwrap();
-            let preserved_auth_cookie_secure =
-                forge_stores.system_config.find(AUTH_COOKIE_SECURE_KEY)
-                    .await
-                    .unwrap()
-                    .unwrap();
+            let preserved_auth_cookie_secure = forge_stores
+                .system_config
+                .find(AUTH_COOKIE_SECURE_KEY)
+                .await
+                .unwrap()
+                .unwrap();
             assert_eq!(preserved_auth_cookie_secure.value, "false");
 
             let groups = aster_drive_model::entities::storage_policy_group::Entity::find()
@@ -402,9 +444,13 @@ mod tests {
                 url: "sqlite::memory:".into(),
                 pool_size: 1,
                 retry_count: 0,
-            }, &aster_drive_metrics::NoopMetrics::arc())
+            },
+            &aster_drive_metrics::NoopMetrics::arc(),
+        )
         .await
-        .unwrap().writer().clone();
+        .unwrap()
+        .writer()
+        .clone();
         let config = crate::config::Config {
             auth: crate::config::AuthConfig {
                 bootstrap_insecure_cookies: false,
@@ -423,11 +469,12 @@ mod tests {
         .unwrap()
         .forge_stores;
 
-        let auth_cookie_secure =
-            forge_stores.system_config.find(AUTH_COOKIE_SECURE_KEY)
-                .await
-                .unwrap()
-                .unwrap();
+        let auth_cookie_secure = forge_stores
+            .system_config
+            .find(AUTH_COOKIE_SECURE_KEY)
+            .await
+            .unwrap()
+            .unwrap();
         assert_eq!(auth_cookie_secure.value, "true");
     }
 }

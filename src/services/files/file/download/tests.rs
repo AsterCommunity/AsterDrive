@@ -11,7 +11,6 @@ use sea_orm::{ActiveModelTrait, Set};
 use tokio::io::{AsyncRead, AsyncWriteExt};
 
 use crate::config::{Config, RuntimeConfig};
-    use aster_forge_db::DatabaseConfig;
 use crate::db::repository::file_repo;
 use crate::runtime::{PrimaryAppState, SharedRuntimeState};
 use crate::services::files::file::DownloadDisposition;
@@ -28,6 +27,7 @@ use aster_drive_storage::{
 };
 use aster_forge_cache as cache;
 use aster_forge_cache::CacheConfig;
+use aster_forge_db::DatabaseConfig;
 use aster_forge_utils::numbers::usize_to_i64;
 
 use super::build::{
@@ -311,10 +311,15 @@ where
             url: "sqlite::memory:".into(),
             pool_size: 1,
             retry_count: 0,
-        }, &aster_drive_metrics::NoopMetrics::arc())
+        },
+        &aster_drive_metrics::NoopMetrics::arc(),
+    )
     .await
-    .expect("download test database should connect").writer().clone();
-    let forge_stores = crate::storage::connectors::test_support::migrate_current_storage_test_schema(&db).await;
+    .expect("download test database should connect")
+    .writer()
+    .clone();
+    let forge_stores =
+        crate::storage::connectors::test_support::migrate_current_storage_test_schema(&db).await;
 
     let now = Utc::now();
     let mut policy = policy.unwrap_or_else(|| {
@@ -365,10 +370,15 @@ where
         .expect("download test policy snapshot should reload");
 
     let runtime_config = Arc::new(RuntimeConfig::new());
-    let cache = cache::create_cache(&CacheConfig {
-        ..Default::default()
-    }, aster_forge_cache::CacheMetrics::disabled())
-    .await;
+    let cache = cache::create_cache_with_policy(
+        &CacheConfig {
+            ..Default::default()
+        },
+        aster_forge_cache::CacheBackendFailurePolicy::ReturnError,
+        aster_forge_cache::CacheMetrics::disabled(),
+    )
+    .await
+    .expect("the test cache should build");
 
     let mut config = Config::default();
     config.server.temp_dir = temp_root.join(".tmp").to_string_lossy().into_owned();

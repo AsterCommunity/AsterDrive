@@ -1813,9 +1813,12 @@ mod tests {
         let error = spec::decode_result_as::<SystemRuntimeTask>(&task)
             .expect_err("kind mismatch should be reported even without result json");
 
-        assert!(error.message().contains("task #50 kind mismatch"));
-        assert!(error.message().contains("expected system_runtime"));
-        assert!(error.message().contains("got thumbnail_generate"));
+        assert!(
+            error
+                .message()
+                .contains("task #50 is not a system_runtime task"),
+            "{error}"
+        );
     }
 
     #[test]

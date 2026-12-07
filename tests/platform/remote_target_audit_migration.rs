@@ -257,7 +257,10 @@ async fn assert_migration(db: &DatabaseConnection) {
 async fn assert_invalid_config(db: &DatabaseConnection) {
     fixture(db, "invalid-array-do-not-log").await;
     let before = logs(db).await;
-    let error = migrate_before_forge_import(db).await.unwrap_err().to_string();
+    let error = migrate_before_forge_import(db)
+        .await
+        .unwrap_err()
+        .to_string();
     assert!(error.contains("audit_log_recorded_actions"));
     assert!(!error.contains("invalid-array-do-not-log"));
     assert_eq!(logs(db).await, before);

@@ -31,33 +31,51 @@ pub fn routes(
         .wrap(JwtAuth)
         .service(
             web::resource("")
-                .wrap(Condition::new(limiters.enabled, RateLimit::new(&api_limiter)))
+                .wrap(Condition::new(
+                    limiters.enabled,
+                    RateLimit::new(&api_limiter),
+                ))
                 .route(web::get().to(list_accounts))
                 .route(web::post().to(create_account)),
         )
         .service(
             web::resource("/settings")
-                .wrap(Condition::new(limiters.enabled, RateLimit::new(&api_limiter)))
+                .wrap(Condition::new(
+                    limiters.enabled,
+                    RateLimit::new(&api_limiter),
+                ))
                 .route(web::get().to(get_settings)),
         )
         .service(
             web::resource("/test")
-                .wrap(Condition::new(limiters.enabled, RateLimit::new(&auth_limiter)))
+                .wrap(Condition::new(
+                    limiters.enabled,
+                    RateLimit::new(&auth_limiter),
+                ))
                 .route(web::post().to(test_connection)),
         )
         .service(
             web::resource("/{id}")
-                .wrap(Condition::new(limiters.enabled, RateLimit::new(&api_limiter)))
+                .wrap(Condition::new(
+                    limiters.enabled,
+                    RateLimit::new(&api_limiter),
+                ))
                 .route(web::delete().to(delete_account)),
         )
         .service(
             web::resource("/{id}/toggle")
-                .wrap(Condition::new(limiters.enabled, RateLimit::new(&api_limiter)))
+                .wrap(Condition::new(
+                    limiters.enabled,
+                    RateLimit::new(&api_limiter),
+                ))
                 .route(web::post().to(toggle_account)),
         )
         .service(
             web::resource("/{id}/access-mode")
-                .wrap(Condition::new(limiters.enabled, RateLimit::new(&api_limiter)))
+                .wrap(Condition::new(
+                    limiters.enabled,
+                    RateLimit::new(&api_limiter),
+                ))
                 .route(web::post().to(set_account_access_mode)),
         )
 }

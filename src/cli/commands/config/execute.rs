@@ -62,8 +62,10 @@ async fn execute_config_command_with_runtime(
         }),
         ConfigCommand::Get(args) => {
             let key = args.required()?;
-            let config = store.find(&key)
-                .await.map_err(AsterError::from)?
+            let config = store
+                .find(&key)
+                .await
+                .map_err(AsterError::from)?
                 .map(system_config_to_view)
                 .ok_or_else(|| AsterError::record_not_found(format!("config key '{key}'")))?;
             Ok(ConfigCommandReport::config(ConfigCommandKind::Get, config))
@@ -117,8 +119,10 @@ async fn execute_config_command_with_runtime(
         }
         ConfigCommand::Delete(args) => {
             let key = args.key.required()?;
-            let existing = store.find(&key)
-                .await.map_err(AsterError::from)?
+            let existing = store
+                .find(&key)
+                .await
+                .map_err(AsterError::from)?
                 .ok_or_else(|| AsterError::record_not_found(format!("config key '{key}'")))?;
             if existing.source == ConfigSource::System {
                 return Err(
@@ -136,7 +140,10 @@ async fn execute_config_command_with_runtime(
             )?;
             let config_sync = required_cli_config_sync(config_sync)?;
             let txn = transaction::begin(&db).await.map_err(AsterError::from)?;
-            store.delete_custom_in(&txn, &key).await.map_err(AsterError::from)?;
+            store
+                .delete_custom_in(&txn, &key)
+                .await
+                .map_err(AsterError::from)?;
             transaction::commit(txn).await.map_err(AsterError::from)?;
             publish_cli_config_reload(config_sync, [key.clone()]).await?;
             Ok(ConfigCommandReport::delete(key))
@@ -220,15 +227,14 @@ async fn save_item(
     item: &NormalizedImportItem,
 ) -> Result<SystemConfigEntry> {
     // The registry decides the sensitivity of system keys; a custom key keeps the imported one.
-    let sensitivity = (!crate::config::definitions::CONFIG_REGISTRY.contains_key(&item.key)).then(
-        || {
+    let sensitivity =
+        (!crate::config::definitions::CONFIG_REGISTRY.contains_key(&item.key)).then(|| {
             if item.is_sensitive {
                 ConfigSensitivity::Sensitive
             } else {
                 ConfigSensitivity::NotSensitive
             }
-        },
-    );
+        });
     store
         .upsert_in(
             txn,

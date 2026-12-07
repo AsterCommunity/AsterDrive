@@ -246,9 +246,12 @@ mod tests {
         let err = CONFIG_REGISTRY
             .normalize_value(&lookup, "cors_allowed_origins", r#"["*"]"#)
             .unwrap_err();
+        // Drive's validator refuses with its own error, which the mapping hands back unchanged.
+        let err = crate::errors::AsterError::from(err);
         assert!(
-            err.to_string()
-                .contains("cors_allow_credentials cannot be true when cors_allowed_origins is '*'")
+            err.message()
+                .contains("cors_allow_credentials cannot be true when cors_allowed_origins is '*'"),
+            "{err}"
         );
     }
 
@@ -314,7 +317,8 @@ mod tests {
                 .contains("share, preview, WebDAV, WOPI, and callback URLs")
         );
 
-        let custom = CONFIG_REGISTRY.apply_definition(model("custom.demo", "value", ConfigSource::Custom));
+        let custom =
+            CONFIG_REGISTRY.apply_definition(model("custom.demo", "value", ConfigSource::Custom));
         assert_eq!(custom.category, "");
     }
 }

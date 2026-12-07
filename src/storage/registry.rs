@@ -1100,7 +1100,10 @@ mod tests {
         let first = registry.get_driver(&policy).unwrap();
         let old_generation = registry.credential_generation.load(Ordering::Acquire);
         registry
-            .reload_storage_policy_credentials(&crate::storage::connectors::test_support::credential_persistence(&db).await, &Config::default())
+            .reload_storage_policy_credentials(
+                &crate::storage::connectors::test_support::credential_persistence(&db).await,
+                &Config::default(),
+            )
             .await
             .unwrap();
         assert!(registry.credential_generation.load(Ordering::Acquire) > old_generation);

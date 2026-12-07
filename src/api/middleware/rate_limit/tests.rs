@@ -1,6 +1,6 @@
 use super::{ApiErrorCode, RouteLimiters, start_rate_limiter};
 use actix_web::{App, HttpResponse, http::StatusCode, middleware::Condition, test, web};
-use aster_forge_cache::{CacheConfig, CacheMetrics, CacheScope, create_cache};
+use aster_forge_cache::{CacheConfig, CacheMetrics, CacheScope};
 use aster_forge_middleware::actix::rate_limit::RateLimit;
 use aster_forge_middleware::shared::rate_limit::RateLimitMetrics;
 use aster_forge_utils::net::TrustedProxies;
@@ -17,7 +17,13 @@ async fn memory_limiters(
     config: &crate::config::RateLimitConfig,
     trusted_proxies: &[&str],
 ) -> RouteLimiters {
-    let cache = create_cache(&CacheConfig::default(), CacheMetrics::disabled()).await;
+    let cache = aster_forge_cache::create_cache_with_policy(
+        &CacheConfig::default(),
+        aster_forge_cache::CacheBackendFailurePolicy::ReturnError,
+        CacheMetrics::disabled(),
+    )
+    .await
+    .expect("the test cache should build");
     let limiter = start_rate_limiter(cache, config).await.unwrap();
     let trust = crate::config::NetworkTrustConfig {
         trusted_proxies: TrustedProxies::parse(trusted_proxies).unwrap(),
@@ -116,18 +122,25 @@ async fn independent_worker_apps_consume_the_same_auth_allowance() {
 
 #[actix_web::test]
 async fn redis_configuration_that_fell_back_to_memory_limits_in_process() {
-    // An unusable Redis endpoint makes the cache fall back to memory at startup (outside
-    // cluster deployments). The limiter is then per instance, and the auth tier's
+    // An unreachable Redis makes the cache fall back to memory at startup (outside cluster
+    // deployments). The limiter is then per instance, and the auth tier's
     // `GcraFallback::Refuse` does not refuse: an in-process store is never unavailable.
-    let cache = create_cache(
+    // A free local port: the Redis endpoint is valid but nothing answers (an availability
+    // failure; a configuration error never falls back).
+    let listener = std::net::TcpListener::bind("127.0.0.1:0").expect("reserve a local port");
+    let endpoint = format!("redis://{}/0", listener.local_addr().expect("local port"));
+    drop(listener);
+    let cache = aster_forge_cache::create_cache_with_policy(
         &CacheConfig {
             backend: "redis".to_string(),
-            endpoint: "not a redis url".into(),
+            endpoint: endpoint.into(),
             default_ttl: 60,
         },
+        aster_forge_cache::CacheBackendFailurePolicy::FallbackToMemory,
         CacheMetrics::disabled(),
     )
-    .await;
+    .await
+    .expect("an unreachable Redis falls back to memory");
     assert_eq!(cache.backend_name(), "memory");
     let config = crate::config::RateLimitConfig {
         enabled: true,

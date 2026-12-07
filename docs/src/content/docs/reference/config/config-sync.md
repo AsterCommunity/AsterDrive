@@ -122,7 +122,7 @@ ASTER__CONFIG_SYNC__TOPIC=aster_drive.config_reload
 
 `[config_sync]` 和 `[cache]` 的故障语义不同：
 
-- `[cache].backend = "redis"` 在启动构造阶段连接失败时，实例直接启动失败，不回退到进程内 memory cache
+- `[cache].backend = "redis"` 在启动构造阶段连接失败时，`cluster` profile 的实例直接启动失败；`single` profile 改用进程内 memory cache 继续启动（见[缓存配置](/reference/config/cache/)）
 - `[config_sync].backend = "redis"` 的 backend、endpoint URL 等配置无效，导致通知后端无法构造时，实例启动失败
 - Redis URL 合法但服务暂时不可达时，实例可以完成启动；订阅 supervisor 会记录 `disconnected`，使用有界指数退避和抖动自动重连
 - 管理 API 或 CLI 已完成数据库写入，但随后发布通知失败时，命令会返回错误；本地值已经写入，其他实例可能要等重启或下一条成功通知后才重新加载

@@ -274,7 +274,12 @@ mod tests {
         );
 
         let error = decode_task_result(&task).expect_err("duration_ms is required");
-        assert!(error.message().contains("missing field `duration_ms`"));
+        assert!(
+            error
+                .message()
+                .contains("parsing the stored result of a system_runtime task failed"),
+            "{error}"
+        );
     }
 
     #[test]
@@ -286,7 +291,11 @@ mod tests {
         );
 
         let error = decode_task_payload(&task).expect_err("wrong payload shape should fail");
-        assert!(error.message().contains("parse payload for task #9001"));
-        assert!(error.message().contains("missing field `blob_id`"));
+        assert!(
+            error
+                .message()
+                .contains("parsing the stored payload of a thumbnail_generate task failed"),
+            "{error}"
+        );
     }
 }

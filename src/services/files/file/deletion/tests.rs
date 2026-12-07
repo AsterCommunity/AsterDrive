@@ -11,7 +11,6 @@ use tokio::io::{AsyncRead, empty};
 
 use super::*;
 use crate::config::{Config, RuntimeConfig};
-    use aster_forge_db::DatabaseConfig;
 use crate::db::repository::file_repo;
 use crate::runtime::PrimaryAppState;
 use crate::services::files::file::deletion::blob_cleanup::BlobCleanupOutcome;
@@ -23,6 +22,7 @@ use aster_drive_model::types::{UserRole, UserStatus};
 use aster_drive_storage::{BlobMetadata, StorageDriver};
 use aster_forge_cache as cache;
 use aster_forge_cache::CacheConfig;
+use aster_forge_db::DatabaseConfig;
 
 #[derive(Clone, Default)]
 struct TrackingDeleteDriver {
@@ -299,10 +299,15 @@ async fn build_deletion_test_state() -> (
             url: "sqlite::memory:".into(),
             pool_size: 1,
             retry_count: 0,
-        }, &aster_drive_metrics::NoopMetrics::arc())
+        },
+        &aster_drive_metrics::NoopMetrics::arc(),
+    )
     .await
-    .expect("deletion test DB should connect").writer().clone();
-    let forge_stores = crate::storage::connectors::test_support::migrate_current_storage_test_schema(&db).await;
+    .expect("deletion test DB should connect")
+    .writer()
+    .clone();
+    let forge_stores =
+        crate::storage::connectors::test_support::migrate_current_storage_test_schema(&db).await;
 
     let now = Utc::now();
     let mut policy = crate::storage::connectors::test_support::local_policy(
@@ -337,10 +342,15 @@ async fn build_deletion_test_state() -> (
     .expect("deletion test user should insert");
 
     let runtime_config = Arc::new(RuntimeConfig::new());
-    let cache = cache::create_cache(&CacheConfig {
-        ..Default::default()
-    }, aster_forge_cache::CacheMetrics::disabled())
-    .await;
+    let cache = cache::create_cache_with_policy(
+        &CacheConfig {
+            ..Default::default()
+        },
+        aster_forge_cache::CacheBackendFailurePolicy::ReturnError,
+        aster_forge_cache::CacheMetrics::disabled(),
+    )
+    .await
+    .expect("the test cache should build");
     let mut config = Config::default();
     config.server.temp_dir = temp_root.join(".tmp").to_string_lossy().into_owned();
     config.server.upload_temp_dir = temp_root.join(".uploads").to_string_lossy().into_owned();

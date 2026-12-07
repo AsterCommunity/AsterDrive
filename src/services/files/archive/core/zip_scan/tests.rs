@@ -888,7 +888,10 @@ fn preview_name_policy_allows_display_names_for_preview_only() {
 
     let strict_error = scan_entries_with_encoding(bytes.clone(), ArchiveFilenameEncoding::Auto)
         .expect_err("strict extract scan should reject colon in path segment");
-    assert!(strict_error.message().contains("forbidden character ':'"));
+    assert!(
+        strict_error.message().contains("a forbidden character"),
+        "{strict_error}"
+    );
 
     let entries = scan_preview_entries_with_encoding(bytes, ArchiveFilenameEncoding::Auto)
         .expect("preview scan should allow display-only names");

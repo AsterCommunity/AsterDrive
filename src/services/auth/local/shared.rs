@@ -235,6 +235,9 @@ async fn create_user_with_policy_group<C: ConnectionTrait + TransactionTrait>(
     let model = user::ActiveModel {
         username: Set(username),
         email: Set(email),
+        // The conflict-marker insert below is `Entity::insert`, which skips
+        // `ActiveModelBehavior::before_save`: the account's public id is generated here.
+        public_id: Set(aster_forge_auth::AccountPublicId::generate().to_string()),
         password_hash: Set(password_hash.to_string()),
         role: Set(role),
         status: Set(status),
@@ -313,7 +316,9 @@ pub(super) async fn create_first_admin<C: ConnectionTrait + TransactionTrait>(
     .await
 }
 
-pub(super) async fn issue_contact_verification_token<C: aster_forge_db::transaction::InTransaction + sea_orm::TransactionTrait>(
+pub(super) async fn issue_contact_verification_token<
+    C: aster_forge_db::transaction::InTransaction + sea_orm::TransactionTrait,
+>(
     db: &C,
     user_id: i64,
     purpose: VerificationPurpose,
@@ -476,13 +481,13 @@ mod tests {
         map_user_create_conflict,
     };
     use crate::api::api_error_code::ApiErrorCode;
-    use aster_forge_db::DatabaseConfig;
     use crate::db::repository::contact_verification_token_repo;
     use crate::errors::AsterError;
     use aster_drive_model::entities::{contact_verification_token, user};
     use aster_drive_model::types::{
         UserRole, UserStatus, VerificationChannel, VerificationPurpose,
     };
+    use aster_forge_db::DatabaseConfig;
     use chrono::{Duration, Utc};
     use sea_orm::{ActiveModelTrait, DatabaseConnection, IntoActiveModel, Set};
 
@@ -492,9 +497,13 @@ mod tests {
                 url: "sqlite::memory:".into(),
                 pool_size: 1,
                 retry_count: 0,
-            }, &aster_drive_metrics::NoopMetrics::arc())
+            },
+            &aster_drive_metrics::NoopMetrics::arc(),
+        )
         .await
-        .expect("test database should connect").writer().clone();
+        .expect("test database should connect")
+        .writer()
+        .clone();
         crate::db::connection::migrate(&db, aster_forge_utils::id::RuntimeId::generate())
             .await
             .expect("migrations should succeed");

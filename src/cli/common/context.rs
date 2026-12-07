@@ -1,7 +1,7 @@
 //! Resolve the instance once; operational reads must never bootstrap a deployment.
 use crate::config::{Config, ConfigLocation};
-use aster_forge_db::DatabaseConfig;
 use crate::errors::{AsterError, Result};
+use aster_forge_db::DatabaseConfig;
 
 pub struct CliContext {
     pub config: Config,

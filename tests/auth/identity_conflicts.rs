@@ -637,12 +637,7 @@ async fn email_change_racing_a_registration_for_the_same_address_loses_to_the_cl
     );
     // The failed request queued no confirmation mail.
     assert_eq!(
-        state
-            .forge_stores
-            .mail_outbox
-            .count_active()
-            .await
-            .unwrap(),
+        state.forge_stores.mail_outbox.count_active().await.unwrap(),
         0
     );
 }

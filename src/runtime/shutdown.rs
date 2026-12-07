@@ -23,7 +23,7 @@ pub async fn record_server_shutdown<S: SharedRuntimeState>(state: &S) {
 mod tests {
     use super::record_server_shutdown;
     use crate::runtime::FollowerAppState;
-    
+
     use std::sync::Arc;
 
     async fn follower_state() -> (FollowerAppState, sea_orm::DatabaseConnection) {
@@ -32,20 +32,32 @@ mod tests {
                 url: "sqlite::memory:".into(),
                 pool_size: 1,
                 retry_count: 0,
-            }, &aster_drive_metrics::NoopMetrics::arc())
+            },
+            &aster_drive_metrics::NoopMetrics::arc(),
+        )
         .await
-        .unwrap().writer().clone();
-        let forge_stores = crate::db::connection::migrate(&db, aster_forge_utils::id::RuntimeId::generate()).await.unwrap();
+        .unwrap()
+        .writer()
+        .clone();
+        let forge_stores =
+            crate::db::connection::migrate(&db, aster_forge_utils::id::RuntimeId::generate())
+                .await
+                .unwrap();
 
         let runtime_config = Arc::new(crate::config::RuntimeConfig::new());
         runtime_config
             .reload(&forge_stores.system_config)
             .await
             .expect("runtime config should load");
-        let cache = aster_forge_cache::create_cache(&aster_forge_cache::CacheConfig {
-            ..Default::default()
-        }, aster_forge_cache::CacheMetrics::disabled())
-        .await;
+        let cache = aster_forge_cache::create_cache_with_policy(
+            &aster_forge_cache::CacheConfig {
+                ..Default::default()
+            },
+            aster_forge_cache::CacheBackendFailurePolicy::ReturnError,
+            aster_forge_cache::CacheMetrics::disabled(),
+        )
+        .await
+        .expect("the test cache should build");
 
         let state = FollowerAppState {
             forge_stores: forge_stores.clone(),
@@ -85,7 +97,11 @@ mod tests {
         assert!(state.runtime_config.refresh_coordinator().is_closed());
 
         assert_eq!(
-            audit_action_count(&state.forge_stores.audit_logs, aster_drive_model::types::AuditAction::ServerShutdown).await,
+            audit_action_count(
+                &state.forge_stores.audit_logs,
+                aster_drive_model::types::AuditAction::ServerShutdown
+            )
+            .await,
             1
         );
     }

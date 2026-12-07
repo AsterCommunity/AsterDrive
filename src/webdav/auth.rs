@@ -284,7 +284,6 @@ mod tests {
         invalidate_webdav_auth_for_username,
     };
     use crate::config::{Config, RateLimitTier, RuntimeConfig};
-    use aster_forge_db::DatabaseConfig;
     use crate::runtime::PrimaryAppState;
     use crate::services::mail::sender;
     use crate::storage::{DriverRegistry, PolicySnapshot};
@@ -298,6 +297,7 @@ mod tests {
         PasswordHashPolicy, PasswordHashVerificationLimits, PasswordHashWorkFactor,
         hash_password_with_policy,
     };
+    use aster_forge_db::DatabaseConfig;
     use base64::Engine;
     use chrono::Utc;
     use sea_orm::{ActiveModelTrait, IntoActiveModel, Set};
@@ -318,18 +318,29 @@ mod tests {
                 url: "sqlite::memory:".into(),
                 pool_size: 1,
                 retry_count: 0,
-            }, &aster_drive_metrics::NoopMetrics::arc())
+            },
+            &aster_drive_metrics::NoopMetrics::arc(),
+        )
         .await
-        .expect("webdav auth test database should connect").writer().clone();
-        let forge_stores = crate::db::connection::migrate(&db, aster_forge_utils::id::RuntimeId::generate())
-            .await
-            .expect("webdav auth test migrations should succeed");
+        .expect("webdav auth test database should connect")
+        .writer()
+        .clone();
+        let forge_stores =
+            crate::db::connection::migrate(&db, aster_forge_utils::id::RuntimeId::generate())
+                .await
+                .expect("webdav auth test migrations should succeed");
 
         let runtime_config = Arc::new(
             RuntimeConfig::with_password_hash_policy(1, password_hash_policy(16))
                 .expect("webdav auth test password hash policy should be valid"),
         );
-        let cache = cache::create_cache(&CacheConfig::default(), aster_forge_cache::CacheMetrics::disabled()).await;
+        let cache = cache::create_cache_with_policy(
+            &CacheConfig::default(),
+            aster_forge_cache::CacheBackendFailurePolicy::ReturnError,
+            aster_forge_cache::CacheMetrics::disabled(),
+        )
+        .await
+        .expect("the test cache should build");
         let storage_change_bus = crate::services::events::storage_change::StorageChangeBus::new(
             crate::services::events::storage_change::STORAGE_CHANGE_CHANNEL_CAPACITY,
         );

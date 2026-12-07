@@ -139,6 +139,10 @@ pub async fn lock_by_id<C: aster_forge_db::transaction::InTransaction>(
     ExternalAuthEmailVerificationFlow::find_by_id(id)
         .one_for_update(db)
         .await
-        .map(crate::db::repository::locked::found_row)
+        .map(|locked| {
+            locked
+                .into_option()
+                .map(aster_forge_db::lock::Locked::into_row)
+        })
         .map_err(AsterError::from)
 }

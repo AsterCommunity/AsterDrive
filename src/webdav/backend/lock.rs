@@ -390,14 +390,16 @@ impl DbLockSystem {
         let owner_id = self.scope.actor_user_id();
         let max_active_locks = self.max_active_locks_per_owner();
         if let Some(txn) = db.write_transaction() {
-            user_repo::lock_by_id(txn, owner_id).await.map_err(|error| {
-                tracing::warn!(
-                    owner_id,
-                    error = %error,
-                    "failed to lock WebDAV lock owner row"
-                );
-                DavLockPreflightError::GeneralFailure
-            })?;
+            user_repo::lock_by_id(txn, owner_id)
+                .await
+                .map_err(|error| {
+                    tracing::warn!(
+                        owner_id,
+                        error = %error,
+                        "failed to lock WebDAV lock owner row"
+                    );
+                    DavLockPreflightError::GeneralFailure
+                })?;
         }
         let active_locks = lock_repo::count_active_by_owner(db, owner_id, now)
             .await

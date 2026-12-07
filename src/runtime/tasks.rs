@@ -588,9 +588,7 @@ pub fn spawn_follower_background_tasks(
             shutdown_token.clone(),
             |state| async move {
                 crate::services::ops::metrics::sample_capacity(state.get_ref()).await;
-                state
-                    .db_handles
-                    .record_pool_metrics("main");
+                state.db_handles.record_pool_metrics("main");
             },
         ));
     }
@@ -689,16 +687,31 @@ pub(crate) mod test_support {
                 url: "sqlite::memory:".into(),
                 pool_size: 1,
                 retry_count: 0,
-            }, &aster_drive_metrics::NoopMetrics::arc())
+            },
+            &aster_drive_metrics::NoopMetrics::arc(),
+        )
         .await
-        .expect("runtime task test database should connect").writer().clone();
-        let forge_stores = crate::storage::connectors::test_support::migrate_current_storage_test_schema(&db).await;
-        crate::db::repository::config_repo::ensure_defaults_with_env(&db, &forge_stores.system_config, &|_| None)
-            .await
-            .expect("runtime config defaults should initialize");
+        .expect("runtime task test database should connect")
+        .writer()
+        .clone();
+        let forge_stores =
+            crate::storage::connectors::test_support::migrate_current_storage_test_schema(&db)
+                .await;
+        crate::db::repository::config_repo::ensure_defaults_with_env(
+            &db,
+            &forge_stores.system_config,
+            &|_| None,
+        )
+        .await
+        .expect("runtime config defaults should initialize");
 
-        let cache =
-            aster_forge_cache::create_cache(&aster_forge_cache::CacheConfig::default(), aster_forge_cache::CacheMetrics::disabled()).await;
+        let cache = aster_forge_cache::create_cache_with_policy(
+            &aster_forge_cache::CacheConfig::default(),
+            aster_forge_cache::CacheBackendFailurePolicy::ReturnError,
+            aster_forge_cache::CacheMetrics::disabled(),
+        )
+        .await
+        .expect("the test cache should build");
         let runtime_config = Arc::new(crate::config::RuntimeConfig::new());
         runtime_config
             .reload(&forge_stores.system_config)
@@ -754,6 +767,17 @@ mod metrics_sampling_tests {
             .build()
             .unwrap();
         primary.metrics = aster_drive_metrics::create_metrics_recorder(provider.clone()).unwrap();
+        // Pool metrics are recorded through the recorder the handles were opened with.
+        primary.db_handles = crate::db::connection::open(
+            &aster_forge_db::DatabaseConfig {
+                url: "sqlite::memory:".into(),
+                pool_size: 1,
+                retry_count: 0,
+            },
+            &primary.metrics,
+        )
+        .await
+        .unwrap();
         let state = web::Data::new(primary.follower_view());
         let stop = CancellationToken::new();
         let tasks = spawn_follower_background_tasks(state, stop.clone());

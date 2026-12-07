@@ -144,7 +144,9 @@ pub async fn acquire_on(
     }
 }
 
-pub(crate) async fn acquire_after_namespace_lock_on<C: aster_forge_db::transaction::InTransaction>(
+pub(crate) async fn acquire_after_namespace_lock_on<
+    C: aster_forge_db::transaction::InTransaction,
+>(
     db: &C,
     namespace: resource_lock_namespace::Model,
     command: LockAcquireCommand,

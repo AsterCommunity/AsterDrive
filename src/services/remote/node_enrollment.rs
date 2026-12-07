@@ -351,9 +351,13 @@ mod tests {
                 url: database_url.into(),
                 pool_size: 1,
                 retry_count: 0,
-            }, &aster_drive_metrics::NoopMetrics::arc())
+            },
+            &aster_drive_metrics::NoopMetrics::arc(),
+        )
         .await
-        .expect("node enrollment test db should connect").writer().clone();
+        .expect("node enrollment test db should connect")
+        .writer()
+        .clone();
         crate::runtime::startup::initialize_database_state(
             &db,
             &crate::config::Config {

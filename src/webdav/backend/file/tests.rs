@@ -5,7 +5,6 @@ mod limit_tests;
 
 use super::{AsterDavWriteHandle, DavWriteOpenContext, streaming_direct_eligibility_error};
 use crate::config::{Config, RuntimeConfig};
-    use aster_forge_db::DatabaseConfig;
 use crate::db::repository::file_repo;
 use crate::runtime::PrimaryAppState;
 use crate::services::mail::sender;
@@ -18,6 +17,7 @@ use aster_drive_model::types::{
 use aster_drive_storage::{BlobMetadata, StorageDriver, StreamUploadDriver};
 use aster_forge_cache as cache;
 use aster_forge_cache::CacheConfig;
+use aster_forge_db::DatabaseConfig;
 use aster_forge_webdav::{DavBackendErrorKind, DavWriteHandle, FsError};
 use async_trait::async_trait;
 use bytes::Bytes;
@@ -178,10 +178,15 @@ async fn build_s3_direct_test_state() -> (
             url: "sqlite::memory:".into(),
             pool_size: 1,
             retry_count: 0,
-        }, &aster_drive_metrics::NoopMetrics::arc())
+        },
+        &aster_drive_metrics::NoopMetrics::arc(),
+    )
     .await
-    .expect("test database connection should succeed").writer().clone();
-    let forge_stores = crate::storage::connectors::test_support::migrate_current_storage_test_schema(&db).await;
+    .expect("test database connection should succeed")
+    .writer()
+    .clone();
+    let forge_stores =
+        crate::storage::connectors::test_support::migrate_current_storage_test_schema(&db).await;
 
     let now = Utc::now();
     let mut policy = crate::storage::connectors::test_support::s3_policy(
@@ -220,15 +225,23 @@ async fn build_s3_direct_test_state() -> (
     .await
     .expect("test user should be inserted");
 
-    crate::services::storage_policy::policy::ensure_policy_groups_seeded(&db, &forge_stores.system_config)
-        .await
-        .expect("policy groups should be seeded for direct S3 test");
+    crate::services::storage_policy::policy::ensure_policy_groups_seeded(
+        &db,
+        &forge_stores.system_config,
+    )
+    .await
+    .expect("policy groups should be seeded for direct S3 test");
 
     let runtime_config = Arc::new(RuntimeConfig::new());
-    let cache = cache::create_cache(&CacheConfig {
-        ..Default::default()
-    }, aster_forge_cache::CacheMetrics::disabled())
-    .await;
+    let cache = cache::create_cache_with_policy(
+        &CacheConfig {
+            ..Default::default()
+        },
+        aster_forge_cache::CacheBackendFailurePolicy::ReturnError,
+        aster_forge_cache::CacheMetrics::disabled(),
+    )
+    .await
+    .expect("the test cache should build");
 
     let mut config = Config::default();
     config.server.temp_dir = temp_root.join(".tmp").to_string_lossy().into_owned();

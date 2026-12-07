@@ -89,7 +89,12 @@ pub(super) fn encode(cursor: &AuditLogCursor) -> Result<String> {
 
 /// Decodes a cursor a client sent back. A malformed cursor is a validation error.
 pub(super) fn decode(raw: &str) -> Result<AuditLogCursor> {
-    let invalid = || validation_error_with_code(ApiErrorCode::ValidationAuditCursorInvalid, "invalid audit log cursor");
+    let invalid = || {
+        validation_error_with_code(
+            ApiErrorCode::ValidationAuditCursorInvalid,
+            "invalid audit log cursor",
+        )
+    };
     let bytes = URL_SAFE_NO_PAD.decode(raw).map_err(|_| invalid())?;
     let encoded: EncodedCursor = serde_json::from_slice(&bytes).map_err(|_| invalid())?;
     let value = match (encoded.key, encoded.time, encoded.number, encoded.text) {
@@ -139,7 +144,12 @@ mod tests {
 
     #[test]
     fn malformed_cursors_are_validation_errors() {
-        for raw in ["", "not base64!", "e30", &URL_SAFE_NO_PAD.encode(br#"{"d":"asc","k":"user_id","id":1}"#)] {
+        for raw in [
+            "",
+            "not base64!",
+            "e30",
+            &URL_SAFE_NO_PAD.encode(br#"{"d":"asc","k":"user_id","id":1}"#),
+        ] {
             let error = decode(raw).unwrap_err();
             assert_eq!(
                 error.api_error_code(),

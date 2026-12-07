@@ -17,11 +17,18 @@ use super::common::{FolderScope, active_scope_condition, apply_parent_condition,
 
 /// 以排他行锁按 id 读取文件夹：PostgreSQL/MySQL 走 `SELECT ... FOR UPDATE`；SQLite 无
 /// 行级锁，依赖单写连接的连接池配置，直接普通读。不存在时报 folder-not-found。
-pub async fn lock_by_id<C: aster_forge_db::transaction::InTransaction>(db: &C, id: i64) -> Result<folder::Model> {
+pub async fn lock_by_id<C: aster_forge_db::transaction::InTransaction>(
+    db: &C,
+    id: i64,
+) -> Result<folder::Model> {
     Folder::find_by_id(id)
         .one_for_update(db)
         .await
-        .map(crate::db::repository::locked::found_row)
+        .map(|locked| {
+            locked
+                .into_option()
+                .map(aster_forge_db::lock::Locked::into_row)
+        })
         .map_err(AsterError::from)?
         .ok_or_else(|| AsterError::folder_not_found(format!("folder #{id}")))
 }
@@ -449,7 +456,11 @@ async fn lock_by_name_in_parent_in_scope<C: aster_forge_db::transaction::InTrans
         .filter(folder::Column::Name.eq(name))
         .one_for_update(db)
         .await
-        .map(crate::db::repository::locked::found_row)
+        .map(|locked| {
+            locked
+                .into_option()
+                .map(aster_forge_db::lock::Locked::into_row)
+        })
         .map_err(AsterError::from)
 }
 

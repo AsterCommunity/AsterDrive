@@ -295,11 +295,11 @@ async fn test_force_delete_user_preserves_team_upload_and_blob_ref() {
             .all(|member| member.user_id != victim_id)
     );
 
-    let mut max_versions =
-        config_store.find("max_versions_per_file")
-            .await
-            .unwrap()
-            .unwrap();
+    let mut max_versions = config_store
+        .find("max_versions_per_file")
+        .await
+        .unwrap()
+        .unwrap();
     max_versions.value = "1".to_string();
     runtime_config.apply(max_versions);
 
@@ -710,12 +710,7 @@ async fn concurrent_password_reset_request_reports_the_active_request() {
     assert_eq!(tokens.len(), 1, "{tokens:?}");
     assert_eq!(tokens[0].token_hash, "winner-token-hash");
     assert!(tokens[0].consumed_at.is_none(), "{tokens:?}");
-    let queued_mail = state
-        .forge_stores
-        .mail_outbox
-        .count_active()
-        .await
-        .unwrap();
+    let queued_mail = state.forge_stores.mail_outbox.count_active().await.unwrap();
     assert_eq!(queued_mail, 0);
 }
 
@@ -931,4 +926,66 @@ async fn test_force_delete_upload_session_listing_blocks_concurrent_completion()
     aster_forge_db::transaction::rollback(deletion)
         .await
         .unwrap();
+}
+
+#[actix_web::test]
+async fn setup_registration_and_admin_creation_give_each_account_its_own_public_id() {
+    use aster_drive::services::auth::local::{create_user_by_admin, register, setup};
+
+    let state = common::setup().await;
+    setup(&state, "idadmin", "idadmin@example.com", "password123")
+        .await
+        .expect("setup should create the first account");
+    register(&state, "idmember", "idmember@example.com", "password123")
+        .await
+        .expect("registration should create an account");
+    for name in ["idcreated1", "idcreated2"] {
+        create_user_by_admin(
+            &state,
+            name,
+            &format!("{name}@example.com"),
+            "password123",
+            false,
+        )
+        .await
+        .expect("an administrator should create the account");
+    }
+
+    common::accounts::assert_distinct_public_ids(state.writer_db(), 4).await;
+}
+
+#[actix_web::test]
+async fn an_account_insert_without_a_public_id_is_refused() {
+    use aster_drive_model::entities::user;
+    use aster_drive_model::types::{UserRole, UserStatus};
+    use sea_orm::Set;
+
+    // `Entity::insert` skips `ActiveModelBehavior::before_save`, so nothing generates the id:
+    // the schema must refuse the row (NOT NULL, and a trigger on SQLite's empty default).
+    let state = common::setup().await;
+    let now = chrono::Utc::now();
+    let refused = user::Entity::insert(user::ActiveModel {
+        username: Set("noid".to_string()),
+        email: Set("noid@example.com".to_string()),
+        password_hash: Set("x".to_string()),
+        role: Set(UserRole::User),
+        status: Set(UserStatus::Active),
+        must_change_password: Set(false),
+        session_version: Set(1),
+        email_verified_at: Set(Some(now)),
+        pending_email: Set(None),
+        storage_used: Set(0),
+        storage_quota: Set(0),
+        policy_group_id: Set(None),
+        created_at: Set(now),
+        updated_at: Set(now),
+        ..Default::default()
+    })
+    .exec(state.writer_db())
+    .await;
+
+    assert!(
+        refused.is_err(),
+        "an account without a public id was stored"
+    );
 }

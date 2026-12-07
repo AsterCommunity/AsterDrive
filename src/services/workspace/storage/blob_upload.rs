@@ -12,7 +12,9 @@ use aster_drive_storage::StorageConnectorObjectNamingMode;
 
 /// Lock and adopt committed content without materializing another physical copy.
 /// A cleanup claim or a moved/deleted identity makes the caller stage its own bytes instead.
-pub(crate) async fn try_adopt_existing_dedup_blob_on<C: aster_forge_db::transaction::InTransaction>(
+pub(crate) async fn try_adopt_existing_dedup_blob_on<
+    C: aster_forge_db::transaction::InTransaction,
+>(
     db: &C,
     blob_id: i64,
     hash: &str,

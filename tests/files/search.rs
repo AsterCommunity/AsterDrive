@@ -780,7 +780,8 @@ async fn test_search_only_own_files() {
         .to_request();
     let resp = test::call_service(&app, req).await;
     assert_eq!(resp.status(), 201);
-    common::flush_mail_outbox_with(&forge_stores, &audit_writer, &runtime_config, &mail_sender).await;
+    common::flush_mail_outbox_with(&forge_stores, &audit_writer, &runtime_config, &mail_sender)
+        .await;
 
     let _ = confirm_latest_contact_verification!(app, db, mail_sender);
 
