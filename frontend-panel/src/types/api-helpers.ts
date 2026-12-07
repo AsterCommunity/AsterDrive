@@ -186,6 +186,7 @@ export const ApiErrorCode = {
 	ExternalAuthPolicyDenied: "external_auth.policy_denied",
 	ExternalAuthCallbackRedirectUriRequired:
 		"external_auth.callback_redirect_uri_required",
+	ExternalAuthProviderUnavailable: "external_auth.provider_unavailable",
 	OfflineDownloadAria2RpcAuthFailed: "offline_download.aria2_rpc_auth_failed",
 	OfflineDownloadAria2RpcProbeFailed: "offline_download.aria2_rpc_probe_failed",
 	RemoteNodeDisabled: "remote_node.disabled",

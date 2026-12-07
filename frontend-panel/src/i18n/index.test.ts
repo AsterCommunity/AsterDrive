@@ -409,6 +409,7 @@ describe("i18n", () => {
 				ApiErrorCode.ConfigPublicSiteUrlRequired,
 				ApiErrorCode.ConfigPublicSiteUrlInvalid,
 				ApiErrorCode.ExternalAuthCallbackRedirectUriRequired,
+				ApiErrorCode.ExternalAuthProviderUnavailable,
 				ApiErrorCode.PolicyStorageAccessKeyRequired,
 				ApiErrorCode.PolicyStorageSecretKeyRequired,
 				ApiErrorCode.PolicyStorageBucketRequired,
