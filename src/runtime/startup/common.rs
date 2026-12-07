@@ -166,6 +166,11 @@ pub async fn initialize_database_state(
             &forge_stores.system_config,
         )
         .await?;
+        // TODO(v1.0.0): remove legacy MFA envelope migration
+        crate::services::auth::mfa::legacy_envelopes::migrate_legacy_mfa_envelopes(
+            database, &cfg.auth,
+        )
+        .await?;
     }
 
     let bootstrap_cookie_secure = (!cfg.auth.bootstrap_insecure_cookies).to_string();

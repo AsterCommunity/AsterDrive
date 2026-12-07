@@ -2,6 +2,8 @@
 
 mod budget;
 mod crypto;
+// TODO(v1.0.0): remove legacy MFA envelope migration
+pub(crate) mod legacy_envelopes;
 mod login_flow;
 mod management;
 mod recovery_codes;

@@ -124,7 +124,7 @@ jobs:
       ASTER__AUTH__BOOTSTRAP_INSECURE_COOKIES: 'true'
       ASTER__AUTH__DIRECT_LINK_SECRET: e2e-direct-link-secret-0123456789abcdef0123456789abcdef
       ASTER__AUTH__JWT_SECRET: e2e-jwt-secret-0123456789abcdef0123456789abcdef0123456789abcdef
-      ASTER__AUTH__MFA_SECRET_KEY: e2e-mfa-secret-0123456789abcdef0123456789abcdef0123456789abcdef
+      ASTER__AUTH__MASTER_KEY: e2e-mfa-secret-0123456789abcdef0123456789abcdef0123456789abcdef
       ASTER__AUTH__SHARE_COOKIE_SECRET: e2e-share-cookie-secret-0123456789abcdef0123456789abcdef
       ASTER__AUTH__STORAGE_CREDENTIAL_SECRET_KEY: e2e-storage-credential-secret-0123456789abcdef0123456789abcdef
       ASTER__AUTH__WEBDAV_AUTH_CACHE_SECRET: e2e-webdav-cache-secret-0123456789abcdef0123456789abcdef

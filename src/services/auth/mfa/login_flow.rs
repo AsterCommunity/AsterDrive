@@ -801,7 +801,7 @@ async fn verify_totp<C: sea_orm::ConnectionTrait>(
     };
     let aad = crypto::factor_aad(user.id, MfaPersistentFactorMethod::Totp.as_str());
     let secret = crypto::decrypt_secret(
-        &state.config().auth.mfa_secret_key,
+        &state.config().auth,
         aad.as_bytes(),
         &factor.secret_ciphertext,
     )?;

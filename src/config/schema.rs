@@ -235,10 +235,16 @@ pub struct AuthConfig {
     /// Signing key for signed direct-download links.
     #[serde(default = "AuthConfig::default_direct_link_secret")]
     pub direct_link_secret: String,
-    /// Key protecting MFA secret material.
-    pub mfa_secret_key: String,
-    /// Key encrypting storage driver credentials at rest.
+    /// The product master key: seals MFA secret material and keys the Forge auth derivations;
+    /// must pass `MasterKey::new`. Earlier releases called it `mfa_secret_key`.
+    pub master_key: String,
+    /// Master key sealing storage driver credentials at rest; must pass `MasterKey::new`.
     pub storage_credential_secret_key: String,
+    /// The MFA key from before the upgrade to validated master keys, read only by the
+    /// startup step that reseals legacy MFA envelopes under `master_key`.
+    // TODO(v1.0.0): remove legacy MFA envelope migration
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub legacy_mfa_secret_key: Option<String>,
     /// Cache-authentication secret for WebDAV sessions.
     pub webdav_auth_cache_secret: String,
     /// Upper bound on concurrent Argon2 verifications.
@@ -255,8 +261,9 @@ impl Default for AuthConfig {
             jwt_secret: Self::default_jwt_secret(),
             share_cookie_secret: Self::default_share_cookie_secret(),
             direct_link_secret: Self::default_direct_link_secret(),
-            mfa_secret_key: Self::default_mfa_secret_key(),
+            master_key: Self::default_master_key(),
             storage_credential_secret_key: Self::default_storage_credential_secret_key(),
+            legacy_mfa_secret_key: None,
             webdav_auth_cache_secret: Self::default_webdav_auth_cache_secret(),
             password_hash_max_concurrency: Self::default_password_hash_max_concurrency(),
             bootstrap_insecure_cookies: Self::default_bootstrap_insecure_cookies(),
@@ -273,14 +280,36 @@ impl AuthConfig {
                 "auth.jwt_secret must be at least {minimum} bytes for HS256 (got {actual} bytes)"
             )));
         }
+        self.validated_master_key()?;
+        self.validated_storage_credential_key()?;
         Ok(())
     }
 
+    /// The validated key behind [`Self::master_key`]. Startup validation refuses a
+    /// configuration whose key fails, so later calls only fail on a config built in code.
+    pub(crate) fn validated_master_key(
+        &self,
+    ) -> crate::errors::Result<aster_forge_crypto::MasterKey> {
+        crate::config::auth_secrets::master_key(
+            crate::config::auth_secrets::MasterKeySetting::Master,
+            &self.master_key,
+        )
+    }
+
+    /// The validated key behind [`Self::storage_credential_secret_key`].
+    pub(crate) fn validated_storage_credential_key(
+        &self,
+    ) -> crate::errors::Result<aster_forge_crypto::MasterKey> {
+        crate::config::auth_secrets::master_key(
+            crate::config::auth_secrets::MasterKeySetting::StorageCredential,
+            &self.storage_credential_secret_key,
+        )
+    }
+
     fn random_hex_secret() -> String {
-        use rand::RngExt;
-        let mut rng = rand::rng();
-        let bytes: [u8; 32] = rng.random();
-        bytes.iter().map(|b| format!("{:02x}", b)).collect()
+        aster_forge_crypto::MasterKey::generate()
+            .expose_secret()
+            .to_owned()
     }
 
     fn default_jwt_secret() -> String {
@@ -295,7 +324,7 @@ impl AuthConfig {
         Self::random_hex_secret()
     }
 
-    fn default_mfa_secret_key() -> String {
+    fn default_master_key() -> String {
         Self::random_hex_secret()
     }
 

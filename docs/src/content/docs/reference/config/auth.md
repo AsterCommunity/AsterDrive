@@ -17,7 +17,7 @@ title: "登录与会话"
 jwt_secret = "<首次生成的一串随机密钥>"
 share_cookie_secret = "<首次生成的一串随机密钥>"
 direct_link_secret = "<首次生成的一串随机密钥>"
-mfa_secret_key = "<首次生成的一串随机密钥>"
+master_key = "<首次生成的一串随机密钥>"
 storage_credential_secret_key = "<首次生成的一串随机密钥>"
 webdav_auth_cache_secret = "<首次生成的一串随机密钥>"
 password_hash_max_concurrency = 2
@@ -44,15 +44,21 @@ bootstrap_insecure_cookies = true
 
 这是公共直链、预览链接和分享流式播放会话的 HMAC 密钥。修改后，已生成的直链和短期预览 / 流式会话 token 会失效，需要重新生成。
 
-### `mfa_secret_key`
+### `master_key`
 
-这是 MFA/TOTP 密钥的服务端加密密钥。首次生成配置时，服务会自动写入一段随机值。
+这是产品主密钥，用来加密 MFA/TOTP 密钥。首次生成配置时，服务会自动写入一段随机值（64 个十六进制字符）。早期版本叫 `mfa_secret_key`。
+
+自定义值必须是 32 到 1024 个可打印 ASCII 字符，首尾不能有空白，且至少包含 8 个不同字符。启动和只读配置检查会拒绝其他值，错误信息只说明问题所在，不会输出密钥本身。可以用 `openssl rand -hex 32` 生成。
 
 :::caution[备份和迁移时必须保留]
 如果你已经有用户启用了 MFA，不要在迁移、恢复或重建 `config.toml` 时随手换掉它。
 
 一旦修改，已有认证器密钥无法解密，启用了 MFA 的用户会无法通过原来的认证器完成二次验证。管理员只能到 `管理 -> 用户 -> 用户详情 -> 安全操作` 里重置对应用户的 MFA，让用户重新绑定认证器并保存新的恢复码。
 :::
+
+### `legacy_mfa_secret_key`
+
+只在升级时用一次：旧的 `mfa_secret_key` 不满足上面 `master_key` 的规则（太短、首尾有空白、不同字符太少）时才需要。服务永远不会自动生成它。见[升级到经过校验的主密钥](#升级到经过校验的主密钥)。
 
 ### `storage_credential_secret_key`
 
@@ -71,6 +77,8 @@ bootstrap_insecure_cookies = true
 
 升级或换机前，把整个 `[auth]` 段连同这把密钥一起备份。
 :::
+
+自定义值的规则与 `master_key` 相同。早期版本使用前会先裁掉首尾空白，所以如果你的值首尾带空白，直接删掉即可，已保存的凭据仍然可以解密。
 
 ### `webdav_auth_cache_secret`
 
@@ -106,7 +114,7 @@ bootstrap_insecure_cookies = true
 jwt_secret = "replace-with-a-random-secret-of-at-least-32-bytes"
 share_cookie_secret = "replace-with-share-cookie-secret"
 direct_link_secret = "replace-with-direct-link-secret"
-mfa_secret_key = "replace-with-another-stable-secret"
+master_key = "replace-with-64-hex-characters-from-openssl-rand-hex-32"
 storage_credential_secret_key = "replace-with-storage-credential-secret"
 webdav_auth_cache_secret = "replace-with-webdav-auth-cache-secret"
 bootstrap_insecure_cookies = false
@@ -118,11 +126,23 @@ bootstrap_insecure_cookies = false
 ASTER__AUTH__JWT_SECRET="replace-with-your-own-secret"
 ASTER__AUTH__SHARE_COOKIE_SECRET="replace-with-share-cookie-secret"
 ASTER__AUTH__DIRECT_LINK_SECRET="replace-with-direct-link-secret"
-ASTER__AUTH__MFA_SECRET_KEY="replace-with-another-stable-secret"
+ASTER__AUTH__MASTER_KEY="replace-with-64-hex-characters-from-openssl-rand-hex-32"
 ASTER__AUTH__STORAGE_CREDENTIAL_SECRET_KEY="replace-with-storage-credential-secret"
 ASTER__AUTH__WEBDAV_AUTH_CACHE_SECRET="replace-with-webdav-auth-cache-secret"
 ASTER__AUTH__BOOTSTRAP_INSECURE_COOKIES=false
 ```
+
+## 升级到经过校验的主密钥
+
+早期版本把主密钥叫 `mfa_secret_key`，而且不校验它的值。所有实例需要一起升级（不支持滚动部署），升级前先备份 `config.toml`。
+
+1. **改名。** 在 `config.toml` 里把 `mfa_secret_key` 改名为 `master_key`，值保持不变；用环境变量的话，把 `ASTER__AUTH__MFA_SECRET_KEY` 改名为 `ASTER__AUTH__MASTER_KEY`。配置里还用旧名字时服务会拒绝启动（在生成或写入任何东西之前），所以不会在 MFA 密钥所用的旧密钥旁边再生成一把新密钥。
+2. **如果启动时拒绝这个值**（短于 32 字节、首尾有空白、不同字符少于 8 个或含不可打印字符）：把旧值移到 `legacy_mfa_secret_key`（`ASTER__AUTH__LEGACY_MFA_SECRET_KEY`），再把 `master_key` 设为一把符合规则的新密钥，或者直接从 `config.toml` 删掉 `master_key` 让服务生成。启动时服务会用新密钥重新加密每个 MFA 密钥，并在日志里记录处理了多少个。两把密钥都解不开的会按 id 列出，这些用户需要管理员重置 MFA 后重新绑定。
+3. **所有实例都运行新版本后，删掉 `legacy_mfa_secret_key`。** 之后再重启不会做任何事。
+
+如果有 MFA 密钥无法用 `master_key` 解开，又没有设置 `legacy_mfa_secret_key`，服务会拒绝启动并列出受影响的 factor id。旧密钥已经丢失时，可以把 `legacy_mfa_secret_key` 设为任意值：启动时会列出这些 factor 并继续运行，对应用户需要重新绑定 MFA。
+
+`storage_credential_secret_key` 名字不变。如果启动时因为首尾空白拒绝它，删掉空白即可，不需要重新加密任何数据。
 
 ## 日常真正常改的是后台这些
 

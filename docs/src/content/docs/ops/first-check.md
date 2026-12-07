@@ -86,7 +86,7 @@ single 可以在管理端创建 `local` 策略，例如把绝对路径设为 `/d
 如果管理员手动创建了指向 `data/uploads` 的本地策略，该目录会在首次写入时出现；它不是启动过程自动创建的默认目录。`data/.tmp` 和 `data/.uploads` 是运行时临时目录，不是长期数据目录。
 `data/remote-storage-targets` 是 follower 受主控托管的本地接收根目录，只有你把这台实例作为从节点使用时才会真的重要。
 
-`data/config.toml` 里的 `auth.jwt_secret` 和 `auth.mfa_secret_key` 会在首次生成时写入随机值。后续备份、迁移和恢复都应保留它们；如果启用了 MFA，替换 `mfa_secret_key` 会导致已有认证器无法继续验证。
+`data/config.toml` 里的 `auth.jwt_secret` 和 `auth.master_key` 会在首次生成时写入随机值。后续备份、迁移和恢复都应保留它们；如果启用了 MFA，替换 `master_key` 会导致已有认证器无法继续验证。
 
 ## 启动后马上检查这些项
 

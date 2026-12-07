@@ -22,8 +22,8 @@ At minimum, preserve these together:
 
 `config.toml` contains the login signing key and MFA/TOTP encryption key. During restore, you must use the same configuration file. Do not create a fresh default config and attach it to an old database.
 
-:::caution[Do not lose `auth.mfa_secret_key`]
-If any users have MFA enabled, losing or replacing `auth.mfa_secret_key` makes existing authenticator secrets impossible to decrypt. Users will no longer be able to complete two-factor verification with their existing authenticator, and an administrator will need to reset MFA for each affected user before they can bind a new one.
+:::caution[Do not lose `auth.master_key`]
+If any users have MFA enabled, losing or replacing `auth.master_key` makes existing authenticator secrets impossible to decrypt. Users will no longer be able to complete two-factor verification with their existing authenticator, and an administrator will need to reset MFA for each affected user before they can bind a new one.
 :::
 
 Here, "local persistent directories" usually include:

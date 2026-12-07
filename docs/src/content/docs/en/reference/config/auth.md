@@ -1,5 +1,5 @@
 ---
-description: "AsterDrive `config.toml` `[auth]` static authentication fields: the six signing and encryption secrets, the Argon2 concurrency limit, bootstrap_insecure_cookies, and the list of runtime auth settings maintained in the admin console."
+description: "AsterDrive `config.toml` `[auth]` static authentication fields: the six signing and encryption secrets (including the product master key), the Argon2 concurrency limit, bootstrap_insecure_cookies, and the list of runtime auth settings maintained in the admin console."
 title: "Login and Sessions"
 ---
 
@@ -17,7 +17,7 @@ title: "Login and Sessions"
 jwt_secret = "<random secret generated on first startup>"
 share_cookie_secret = "<random secret generated on first startup>"
 direct_link_secret = "<random secret generated on first startup>"
-mfa_secret_key = "<random secret generated on first startup>"
+master_key = "<random secret generated on first startup>"
 storage_credential_secret_key = "<random secret generated on first startup>"
 webdav_auth_cache_secret = "<random secret generated on first startup>"
 password_hash_max_concurrency = 2
@@ -44,15 +44,21 @@ This is the HMAC secret for public-share password verification cookies. Changing
 
 This is the HMAC secret for public direct links, preview links, and share streaming sessions. Changing it invalidates existing direct links and short-lived preview / streaming session tokens, so links must be regenerated.
 
-### `mfa_secret_key`
+### `master_key`
 
-This is the server-side encryption key for MFA/TOTP secrets. When the configuration is generated for the first time, the service automatically writes a random value.
+This is the product master key. It seals MFA/TOTP secrets. When the configuration is generated for the first time, the service writes a random value (64 hex characters). Earlier releases called it `mfa_secret_key`.
+
+A configured value must be 32 to 1024 printable ASCII characters, with no leading or trailing whitespace and at least 8 distinct characters. Startup and read-only configuration checks refuse any other value and name the problem, never the key. Generate one with `openssl rand -hex 32`.
 
 :::caution[Preserve it during backup and migration]
 If users have already enabled MFA, do not casually replace it while migrating, restoring, or rebuilding `config.toml`.
 
 Once changed, existing authenticator secrets can no longer be decrypted, and users with MFA enabled cannot complete two-step verification with their old authenticator. An administrator can only reset that user's MFA from `Admin -> Users -> User Details -> Security Actions`, then ask the user to bind an authenticator again and save new recovery codes.
 :::
+
+### `legacy_mfa_secret_key`
+
+Only needed once, when upgrading a deployment whose old `mfa_secret_key` does not meet the `master_key` rules above (too short, surrounding whitespace, too few distinct characters). It is never generated. See [Upgrading to validated master keys](#upgrading-to-validated-master-keys).
 
 ### `storage_credential_secret_key`
 
@@ -71,6 +77,8 @@ Once changed or lost, saved static secrets and OAuth credentials can no longer b
 
 Back up the entire `[auth]` section together with this key before upgrading or moving hosts.
 :::
+
+A configured value must meet the same rules as `master_key`. Earlier releases trimmed this key before using it, so if yours has leading or trailing whitespace, remove it: the stored credentials stay readable.
 
 ### `webdav_auth_cache_secret`
 
@@ -106,7 +114,7 @@ The default configuration already supports the first login over HTTP; no extra o
 jwt_secret = "replace-with-a-random-secret-of-at-least-32-bytes"
 share_cookie_secret = "replace-with-share-cookie-secret"
 direct_link_secret = "replace-with-direct-link-secret"
-mfa_secret_key = "replace-with-another-stable-secret"
+master_key = "replace-with-64-hex-characters-from-openssl-rand-hex-32"
 storage_credential_secret_key = "replace-with-storage-credential-secret"
 webdav_auth_cache_secret = "replace-with-webdav-auth-cache-secret"
 bootstrap_insecure_cookies = false
@@ -118,11 +126,23 @@ Environment variable overrides:
 ASTER__AUTH__JWT_SECRET="replace-with-your-own-secret"
 ASTER__AUTH__SHARE_COOKIE_SECRET="replace-with-share-cookie-secret"
 ASTER__AUTH__DIRECT_LINK_SECRET="replace-with-direct-link-secret"
-ASTER__AUTH__MFA_SECRET_KEY="replace-with-another-stable-secret"
+ASTER__AUTH__MASTER_KEY="replace-with-64-hex-characters-from-openssl-rand-hex-32"
 ASTER__AUTH__STORAGE_CREDENTIAL_SECRET_KEY="replace-with-storage-credential-secret"
 ASTER__AUTH__WEBDAV_AUTH_CACHE_SECRET="replace-with-webdav-auth-cache-secret"
 ASTER__AUTH__BOOTSTRAP_INSECURE_COOKIES=false
 ```
+
+## Upgrading to validated master keys
+
+Earlier releases named the master key `mfa_secret_key` and accepted any value for it. Upgrade every instance together (no rolling deployment), and back up `config.toml` first.
+
+1. **Rename the key.** In `config.toml`, rename `mfa_secret_key` to `master_key` without changing its value; with environment variables, rename `ASTER__AUTH__MFA_SECRET_KEY` to `ASTER__AUTH__MASTER_KEY`. A configuration that still uses the old name refuses to start (before anything is generated or written), so no new key is ever generated next to the one your MFA secrets were sealed with.
+2. **If startup refuses the value** (shorter than 32 bytes, surrounding whitespace, fewer than 8 distinct characters, or non-printable characters): move the old value to `legacy_mfa_secret_key` (`ASTER__AUTH__LEGACY_MFA_SECRET_KEY`) and set `master_key` to a new compliant key, or remove `master_key` from `config.toml` so the service generates one. On startup the service reseals every MFA secret under the new key and logs how many it resealed. Secrets that neither key opens are listed by id; those users enroll MFA again after an administrator resets it.
+3. **Remove `legacy_mfa_secret_key`** once every instance runs the new release. A restart after that is a no-op.
+
+If MFA secrets cannot be opened with `master_key` and no `legacy_mfa_secret_key` is set, startup refuses and names the affected factor ids. If the previous key is lost, set `legacy_mfa_secret_key` to any value: startup then lists those factors and continues, and their users enroll MFA again.
+
+`storage_credential_secret_key` keeps its name. If startup refuses it because of surrounding whitespace, remove the whitespace; nothing is resealed.
 
 ## The Settings You Actually Change Day to Day Are in the Admin Console
 

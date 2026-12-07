@@ -33,7 +33,7 @@ An established long-lived connection still remains on one Primary. When that Pri
 | Cache | Set `[cache].backend = "redis"` and use the same shared cache |
 | Configuration and event notifications | Set `[config_sync].backend = "redis"` and use the same endpoint and topic on every instance |
 | Storage data plane | The default policy and every policy reachable by users or teams must be accessible from every Primary |
-| Static secrets | Keep `jwt_secret`, `share_cookie_secret`, `direct_link_secret`, `mfa_secret_key`, and `storage_credential_secret_key` identical on every Primary |
+| Static secrets | Keep `jwt_secret`, `share_cookie_secret`, `direct_link_secret`, `master_key`, and `storage_credential_secret_key` identical on every Primary |
 | Internal proxy secret | When reverse tunnels are used, every Primary must use the same `internal_proxy_secret` |
 
 `config_sync` only tells other processes to reload runtime settings from the database. It does not synchronize `config.toml`, environment variables, or Secrets. Except for instance-specific values such as listen addresses, instance names, and `deployment.internal_endpoint`, use one static configuration template for all Primaries.

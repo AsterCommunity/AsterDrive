@@ -86,7 +86,7 @@ If you use default relative paths, after first startup you will usually see:
 If the administrator manually creates a local policy pointing to `data/uploads`, that directory appears on the first write; startup does not create it as a default. `data/.tmp` and `data/.uploads` are runtime temporary directories, not long-term data directories.
 `data/remote-storage-targets` is the local receiving root managed by the primary for a follower. It only matters if this instance is used as a follower node.
 
-`auth.jwt_secret` and `auth.mfa_secret_key` in `data/config.toml` are written as random values when first generated. Keep them during future backup, migration, and restore. If MFA is enabled, replacing `mfa_secret_key` prevents existing authenticators from continuing to verify.
+`auth.jwt_secret` and `auth.master_key` in `data/config.toml` are written as random values when first generated. Keep them during future backup, migration, and restore. If MFA is enabled, replacing `master_key` prevents existing authenticators from continuing to verify.
 
 ## Check These Items Immediately After Startup
 

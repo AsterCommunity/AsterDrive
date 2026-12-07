@@ -2,6 +2,7 @@
 
 pub mod audit;
 pub mod auth_runtime;
+pub(crate) mod auth_secrets;
 pub mod avatar;
 pub mod avatar_render;
 pub mod bool_like;
@@ -31,8 +32,8 @@ pub use deployment::{DeploymentConfig, DeploymentProfile};
 pub use loader::{ConfigLoadReport, ConfigLocation};
 pub use runtime_config::RuntimeConfig;
 pub use schema::{
-    AuthConfig, Config, NetworkTrustConfig, RateLimitConfig, RateLimitTier,
-    ServerConfig, ServerFollowerConfig, TrustedClientNetworks, WebDavConfig,
+    AuthConfig, Config, NetworkTrustConfig, RateLimitConfig, RateLimitTier, ServerConfig,
+    ServerFollowerConfig, TrustedClientNetworks, WebDavConfig,
 };
 
 use std::sync::Arc;

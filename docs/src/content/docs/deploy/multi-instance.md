@@ -33,7 +33,7 @@ description: AsterDrive 多 Primary 负载均衡部署契约，覆盖共享依�
 | Cache | `[cache].backend = "redis"`，并连接同一份共享缓存 |
 | 配置与事件通知 | `[config_sync].backend = "redis"`，所有实例使用相同 endpoint 和 topic |
 | 存储数据面 | 默认策略以及用户、团队可能命中的策略必须从每个 Primary 可访问 |
-| 静态密钥 | `jwt_secret`、`share_cookie_secret`、`direct_link_secret`、`mfa_secret_key`、`storage_credential_secret_key` 在所有 Primary 上保持一致 |
+| 静态密钥 | `jwt_secret`、`share_cookie_secret`、`direct_link_secret`、`master_key`、`storage_credential_secret_key` 在所有 Primary 上保持一致 |
 | 内部代理密钥 | 使用 reverse tunnel 时，所有 Primary 使用相同的 `internal_proxy_secret` |
 
 `config_sync` 只通知其他进程重新读取数据库里的运行时配置，不会同步 `config.toml`、环境变量或 Secret。除监听地址、实例名和 `deployment.internal_endpoint` 这类实例专属值外，建议让所有 Primary 使用同一份静态配置模板。

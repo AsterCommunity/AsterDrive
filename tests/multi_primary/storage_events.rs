@@ -221,7 +221,7 @@ fn spawn_primary(
             "2123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef",
         )
         .env(
-            "ASTER__AUTH__MFA_SECRET_KEY",
+            "ASTER__AUTH__MASTER_KEY",
             "3123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef",
         )
         .env(

@@ -2,10 +2,13 @@
 
 use crate::errors::{AsterError, MapAsterErr, Result};
 use aster_forge_crypto as hash;
+use aster_forge_crypto::{SecretContext, SecretSealer};
 use serde::{Deserialize, Serialize};
 
-const STORAGE_CREDENTIAL_INFO: &[u8] = b"asterdrive:storage-credential-token:v1";
-const MIN_MASTER_KEY_LEN: usize = 32;
+/// Context of every storage credential envelope; a persistence contract (changing it makes
+/// stored credentials unreadable).
+const STORAGE_CREDENTIAL_CONTEXT: SecretContext =
+    SecretContext::new("asterdrive:storage-credential-token:v1");
 const CONNECTOR_CREDENTIAL_FORMAT_VERSION: u32 = 1;
 const CONNECTOR_CREDENTIAL_AAD_PREFIX: &str = "storage_policy_connector_credential";
 
@@ -22,43 +25,36 @@ pub fn token_hash(token: &str) -> String {
     hash::sha256_hex(token.as_bytes())
 }
 
-fn validate_master_key(master_key: &str) -> Result<&str> {
-    let master_key = master_key.trim();
-    if master_key.len() < MIN_MASTER_KEY_LEN {
-        return Err(AsterError::config_error(format!(
-            "storage credential encryption master key must be at least {MIN_MASTER_KEY_LEN} characters"
-        )));
-    }
-    Ok(master_key)
+/// The sealer of storage credentials under the configured
+/// `auth.storage_credential_secret_key`, validated as a [`aster_forge_crypto::MasterKey`] (never
+/// trimmed; startup refuses a non-compliant key).
+fn sealer(master_key: &str) -> Result<SecretSealer> {
+    Ok(SecretSealer::new(
+        STORAGE_CREDENTIAL_CONTEXT,
+        crate::config::auth_secrets::master_key(
+            crate::config::auth_secrets::MasterKeySetting::StorageCredential,
+            master_key,
+        )?,
+    ))
 }
 
 pub fn encrypt_token(master_key: &str, aad: &[u8], plaintext: &str) -> Result<String> {
-    let master_key = validate_master_key(master_key)?;
-    aster_forge_crypto::encrypt_secret(
-        master_key.as_bytes(),
-        STORAGE_CREDENTIAL_INFO,
-        aad,
-        plaintext.as_bytes(),
-    )
-    .map_aster_err_ctx(
-        "failed to encrypt storage credential token",
-        AsterError::internal_error,
-    )
+    sealer(master_key)?
+        .seal(aad, plaintext.as_bytes())
+        .map_aster_err_ctx(
+            "failed to encrypt storage credential token",
+            AsterError::internal_error,
+        )
 }
 
 pub fn decrypt_token(master_key: &str, aad: &[u8], ciphertext: &str) -> Result<String> {
-    let master_key = validate_master_key(master_key)?;
-    let plaintext = aster_forge_crypto::decrypt_secret(
-        master_key.as_bytes(),
-        STORAGE_CREDENTIAL_INFO,
-        aad,
-        ciphertext,
-    )
-    .map_aster_err_ctx(
-        "failed to decrypt storage credential token",
-        AsterError::database_operation,
-    )?;
-    String::from_utf8(plaintext).map_aster_err_ctx(
+    let opened = sealer(master_key)?
+        .open(aad, ciphertext)
+        .map_aster_err_ctx(
+            "failed to decrypt storage credential token",
+            AsterError::database_operation,
+        )?;
+    String::from_utf8(std::mem::take(&mut *opened.into_plaintext())).map_aster_err_ctx(
         "storage credential token plaintext is not UTF-8",
         AsterError::database_operation,
     )
@@ -149,10 +145,36 @@ mod tests {
     }
 
     #[test]
-    fn token_ciphertext_rejects_short_master_key() {
-        let error = encrypt_token("short", b"aad", "secret-token").unwrap_err();
+    fn token_ciphertext_rejects_keys_master_key_rejects() {
+        for key in [
+            "short",
+            " storage-token-test-master-key-32bytes ",
+            "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        ] {
+            let error = encrypt_token(key, b"aad", "secret-token").unwrap_err();
+            assert!(
+                error
+                    .to_string()
+                    .contains("auth.storage_credential_secret_key"),
+                "{error}"
+            );
+        }
+    }
 
-        assert!(error.to_string().contains("at least 32 characters"));
+    #[test]
+    fn envelopes_sealed_under_a_trimmed_key_stay_readable_once_whitespace_is_removed() {
+        // The previous wrapper trimmed its key before sealing, so this fixture was sealed under
+        // the key without the padding an operator may have configured around it.
+        let configured_before = "  forge-secret-envelope-test-master-key\n";
+        let configured_after = configured_before.trim();
+        let envelope = "v1:AAECAwQFBgcICQoL:lVf2A9KFG97Bm8ru8l9wF-i_taTNtAbZ-MYT3Kujr95sOUE";
+        let aad = b"storage_policy_credential:9:microsoft_graph:access";
+
+        assert!(decrypt_token(configured_before, aad, envelope).is_err());
+        assert_eq!(
+            decrypt_token(configured_after, aad, envelope).unwrap(),
+            "opaque-access-token"
+        );
     }
 
     #[test]
