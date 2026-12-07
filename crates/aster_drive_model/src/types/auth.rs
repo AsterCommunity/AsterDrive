@@ -19,6 +19,26 @@ pub enum VerificationChannel {
     Phone,
 }
 
+/// What a deferred account-mail request asks for (`auth_mail_requests.kind`).
+///
+/// Public requests that would mail an account only record their input; the mail worker decides
+/// whether an account is eligible, so the request path does the same work for every address.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, EnumIter, DeriveActiveEnum, Serialize, Deserialize)]
+#[sea_orm(rs_type = "String", db_type = "String(StringLen::N(32))")]
+#[serde(rename_all = "snake_case")]
+pub enum AuthMailRequestKind {
+    /// A password reset link for the account that owns the address.
+    #[sea_orm(string_value = "password_reset")]
+    PasswordReset,
+    /// The activation link again, for the unactivated account the identifier names.
+    #[sea_orm(string_value = "activation_resend")]
+    ActivationResend,
+    /// An email change of the requesting account to the address: a confirmation link when no
+    /// other account owns it, a notice to the address otherwise.
+    #[sea_orm(string_value = "email_change")]
+    EmailChange,
+}
+
 /// 联系方式验证用途
 #[derive(Debug, Clone, Copy, PartialEq, Eq, EnumIter, DeriveActiveEnum, Serialize, Deserialize)]
 #[cfg_attr(all(debug_assertions, feature = "openapi"), derive(ToSchema))]

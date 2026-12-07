@@ -57,4 +57,5 @@ pub mod admin_content_access;
 
 pub mod task_resource_publication;
 
+pub mod auth_mail_request;
 pub mod auth_once_state;

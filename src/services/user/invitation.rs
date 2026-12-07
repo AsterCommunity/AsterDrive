@@ -337,9 +337,8 @@ fn ensure_invitation_flow_active(invitation: &user_invitation::Model) -> Result<
 }
 
 async fn ensure_email_available<C: ConnectionTrait>(db: &C, email: &str) -> Result<()> {
-    if user_repo::find_by_email(db, email).await?.is_some()
-        || user_repo::find_by_pending_email(db, email).await?.is_some()
-    {
+    // Only a confirmed address is owned; a pending email change reserves nothing.
+    if user_repo::find_by_email(db, email).await?.is_some() {
         return Err(validation_error_with_code(
             ApiErrorCode::AuthEmailExists,
             "email already exists",
