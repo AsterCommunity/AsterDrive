@@ -306,7 +306,9 @@ async fn reload_promoted_policy(
     if let Err(error) = state
         .driver_registry()
         .reload_storage_policy_credentials(
-            &crate::services::storage_policy::credential::OauthCredentialPersistence::of(state), state.config())
+            &crate::services::storage_policy::credential::OauthCredentialPersistence::of(state),
+            state.config(),
+        )
         .await
     {
         tracing::warn!(

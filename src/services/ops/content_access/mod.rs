@@ -35,8 +35,8 @@ pub async fn is_enabled(state: &impl SharedRuntimeState) -> Result<bool> {
         .system_config
         .find(ADMIN_WORKSPACE_CONTENT_ACCESS_ENABLED_KEY)
         .await?
-    .and_then(|m| crate::config::bool_like::parse_bool_like(&m.value))
-    .unwrap_or(false))
+        .and_then(|m| crate::config::bool_like::parse_bool_like(&m.value))
+        .unwrap_or(false))
 }
 
 async fn require_target(

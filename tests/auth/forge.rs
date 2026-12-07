@@ -53,7 +53,9 @@ impl CacheBackend for UnavailableLegacyAuthCache {
         clock: &dyn aster_forge_utils::time::Clock,
         fallback: aster_forge_cache::GcraFallback,
     ) -> std::result::Result<aster_forge_cache::GcraOutcome, aster_forge_cache::GcraError> {
-        self.inner.gcra_acquire(ready, key, limit, clock, fallback).await
+        self.inner
+            .gcra_acquire(ready, key, limit, clock, fallback)
+            .await
     }
 
     async fn health_check(&self) -> aster_forge_cache::Result<()> {
@@ -139,7 +141,11 @@ async fn audit_count(state: &PrimaryAppState, id: i64) -> u64 {
     common::audit_entries(&state.forge_stores.audit_logs, None)
         .await
         .into_iter()
-        .filter(|entry| entry.user_id == id && entry.action == AsRef::<str>::as_ref(&(AuditAction::UserRefreshTokenReuseDetected.as_str())))
+        .filter(|entry| {
+            entry.user_id == id
+                && entry.action
+                    == AsRef::<str>::as_ref(&(AuditAction::UserRefreshTokenReuseDetected.as_str()))
+        })
         .count() as u64
 }
 
@@ -358,10 +364,16 @@ async fn exhausted_account_generation_fails_without_partial_reuse_effects() {
         .into_active_model();
     user.session_version = Set(i64::MAX);
     user.update(state.writer_db()).await.unwrap();
-    let (access, token) =
-        local::issue_tokens_for_session(&state, id, &common::public_id(&state, id).await, i64::MAX, Some("127.0.0.1"), Some("browser"))
-            .await
-            .unwrap();
+    let (access, token) = local::issue_tokens_for_session(
+        &state,
+        id,
+        &common::public_id(&state, id).await,
+        i64::MAX,
+        Some("127.0.0.1"),
+        Some("browser"),
+    )
+    .await
+    .unwrap();
     refresh(&state, &token).await.unwrap();
     let before = auth_session_repo::list_active_for_user(state.writer_db(), id)
         .await
@@ -492,7 +504,10 @@ async fn committed_reuse_invalidates_access_even_if_an_old_cache_fill_arrives_la
     let record = common::audit_entries(&state.forge_stores.audit_logs, None)
         .await
         .into_iter()
-        .filter(|entry| entry.action == AsRef::<str>::as_ref(&(AuditAction::UserRefreshTokenReuseDetected.as_str())))
+        .filter(|entry| {
+            entry.action
+                == AsRef::<str>::as_ref(&(AuditAction::UserRefreshTokenReuseDetected.as_str()))
+        })
         .max_by_key(|entry| entry.id)
         .unwrap();
     let old_jti = claims(&state, &token, AuthTokenType::Refresh).jti.unwrap();
@@ -668,10 +683,13 @@ async fn password_login_toggle_keeps_the_current_password_change_policy() {
         .into_active_model();
     account.must_change_password = Set(true);
     account.update(state.writer_db()).await.unwrap();
-    let mut toggle = state.forge_stores.system_config.find(aster_drive::config::auth_runtime::AUTH_PASSWORD_LOGIN_ENABLED_KEY)
-    .await
-    .unwrap()
-    .unwrap();
+    let mut toggle = state
+        .forge_stores
+        .system_config
+        .find(aster_drive::config::auth_runtime::AUTH_PASSWORD_LOGIN_ENABLED_KEY)
+        .await
+        .unwrap()
+        .unwrap();
     toggle.value = "false".to_string();
     state.runtime_config.apply(toggle.clone());
     let account = user_repo::find_by_id(state.writer_db(), id).await.unwrap();
@@ -921,9 +939,16 @@ async fn sqlite_cas_failure_preserves_old_credential_and_returns_no_replacement_
 async fn logout_revokes_rotated_session_and_delayed_access_without_affecting_other_devices() {
     let (state, access, original, id) = fixture().await;
     let (late_access, successor) = refresh(&state, &original).await.unwrap();
-    let (other_access, other_refresh) = local::issue_tokens_for_session(&state, id, &common::public_id(&state, id).await, 1, None, None)
-        .await
-        .unwrap();
+    let (other_access, other_refresh) = local::issue_tokens_for_session(
+        &state,
+        id,
+        &common::public_id(&state, id).await,
+        1,
+        None,
+        None,
+    )
+    .await
+    .unwrap();
     let before = auth_session_repo::list_active_for_user(state.writer_db(), id)
         .await
         .unwrap();
@@ -986,9 +1011,16 @@ async fn revoke_other_sessions_rejects_unowned_missing_and_revoked_current_ident
     )
     .await
     .unwrap();
-    let (_, foreign) = local::issue_tokens_for_session(&state, other.id, &common::public_id(&state, other.id).await, 1, None, None)
-        .await
-        .unwrap();
+    let (_, foreign) = local::issue_tokens_for_session(
+        &state,
+        other.id,
+        &common::public_id(&state, other.id).await,
+        1,
+        None,
+        None,
+    )
+    .await
+    .unwrap();
     let foreign_jti = claims(&state, &foreign, AuthTokenType::Refresh)
         .jti
         .unwrap();

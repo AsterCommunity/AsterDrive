@@ -109,7 +109,11 @@ pub async fn validate_policy_credential(
             if let Err(reload_error) = state
                 .driver_registry()
                 .reload_storage_policy_credentials(
-            &crate::services::storage_policy::credential::OauthCredentialPersistence::of(state), state.config().as_ref())
+                    &crate::services::storage_policy::credential::OauthCredentialPersistence::of(
+                        state,
+                    ),
+                    state.config().as_ref(),
+                )
                 .await
             {
                 tracing::warn!(
@@ -140,7 +144,9 @@ pub async fn validate_policy_credential(
     state
         .driver_registry()
         .reload_storage_policy_credentials(
-            &crate::services::storage_policy::credential::OauthCredentialPersistence::of(state), state.config().as_ref())
+            &crate::services::storage_policy::credential::OauthCredentialPersistence::of(state),
+            state.config().as_ref(),
+        )
         .await?;
     crate::services::ops::config::runtime::publish_storage_topology_reload_after_commit(
         state,

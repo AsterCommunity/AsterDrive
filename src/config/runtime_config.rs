@@ -184,11 +184,11 @@ fn build_audit_log_settings(
 #[cfg(test)]
 mod tests {
     use super::RuntimeConfig;
-    use aster_forge_db::DatabaseConfig;
     use crate::config::definitions::CONFIG_CATEGORY_SITE;
     use crate::db;
-    use aster_forge_config::{ConfigSource, ConfigValueType};
     use aster_forge_config::SystemConfigEntry;
+    use aster_forge_config::{ConfigSource, ConfigValueType};
+    use aster_forge_db::DatabaseConfig;
     use chrono::Utc;
 
     async fn setup_db() -> crate::db::forge_stores::ForgeStores {
@@ -197,13 +197,24 @@ mod tests {
                 url: "sqlite::memory:".into(),
                 pool_size: 1,
                 retry_count: 0,
-            }, &aster_drive_metrics::NoopMetrics::arc())
+            },
+            &aster_drive_metrics::NoopMetrics::arc(),
+        )
         .await
-        .unwrap().writer().clone();
-        let forge_stores = crate::db::connection::migrate(&db, aster_forge_utils::id::RuntimeId::generate()).await.unwrap();
-        crate::db::repository::config_repo::ensure_defaults_with_env(&db, &forge_stores.system_config, &|_| None)
-            .await
-            .unwrap();
+        .unwrap()
+        .writer()
+        .clone();
+        let forge_stores =
+            crate::db::connection::migrate(&db, aster_forge_utils::id::RuntimeId::generate())
+                .await
+                .unwrap();
+        crate::db::repository::config_repo::ensure_defaults_with_env(
+            &db,
+            &forge_stores.system_config,
+            &|_| None,
+        )
+        .await
+        .unwrap();
         forge_stores
     }
 
@@ -230,7 +241,10 @@ mod tests {
         let forge_stores = setup_db().await;
         let runtime_config = RuntimeConfig::new();
 
-        runtime_config.reload(&forge_stores.system_config).await.unwrap();
+        runtime_config
+            .reload(&forge_stores.system_config)
+            .await
+            .unwrap();
         assert_eq!(runtime_config.get_bool("webdav_enabled"), Some(true));
         assert_eq!(runtime_config.get_i64("max_versions_per_file"), Some(10));
 
@@ -244,7 +258,10 @@ mod tests {
         let runtime_config = RuntimeConfig::new();
         let coordinator = runtime_config.refresh_coordinator().clone();
         coordinator.close();
-        runtime_config.reload(&forge_stores.system_config).await.unwrap();
+        runtime_config
+            .reload(&forge_stores.system_config)
+            .await
+            .unwrap();
         assert!(runtime_config.refresh_coordinator().is_closed());
         assert_eq!(coordinator.active_requests(), 0);
         assert_eq!(coordinator.tracked_ids(), 0);
@@ -254,9 +271,14 @@ mod tests {
     async fn apply_updates_existing_runtime_values() {
         let forge_stores = setup_db().await;
         let runtime_config = RuntimeConfig::new();
-        runtime_config.reload(&forge_stores.system_config).await.unwrap();
+        runtime_config
+            .reload(&forge_stores.system_config)
+            .await
+            .unwrap();
 
-        let mut updated = forge_stores.system_config.find("gravatar_base_url")
+        let mut updated = forge_stores
+            .system_config
+            .find("gravatar_base_url")
             .await
             .unwrap()
             .unwrap();
@@ -274,7 +296,10 @@ mod tests {
     async fn reload_and_apply_keep_precompiled_audit_scope_current() {
         let forge_stores = setup_db().await;
         let runtime_config = RuntimeConfig::new();
-        runtime_config.reload(&forge_stores.system_config).await.unwrap();
+        runtime_config
+            .reload(&forge_stores.system_config)
+            .await
+            .unwrap();
 
         assert!(
             runtime_config

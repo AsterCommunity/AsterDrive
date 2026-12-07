@@ -280,19 +280,29 @@ mod tests {
                 url: "sqlite::memory:".into(),
                 pool_size: 1,
                 retry_count: 0,
-            }, &aster_drive_metrics::NoopMetrics::arc())
+            },
+            &aster_drive_metrics::NoopMetrics::arc(),
+        )
         .await
-        .expect("runtime graph database should connect").writer().clone();
-        let forge_stores = crate::db::connection::migrate(&db, aster_forge_utils::id::RuntimeId::generate())
-            .await
-            .expect("runtime graph migrations should apply");
+        .expect("runtime graph database should connect")
+        .writer()
+        .clone();
+        let forge_stores =
+            crate::db::connection::migrate(&db, aster_forge_utils::id::RuntimeId::generate())
+                .await
+                .expect("runtime graph migrations should apply");
         let runtime_config = Arc::new(crate::config::RuntimeConfig::new());
         runtime_config
             .reload(&forge_stores.system_config)
             .await
             .expect("runtime config should load");
-        let cache =
-            aster_forge_cache::create_cache(&aster_forge_cache::CacheConfig::default(), aster_forge_cache::CacheMetrics::disabled()).await;
+        let cache = aster_forge_cache::create_cache_with_policy(
+            &aster_forge_cache::CacheConfig::default(),
+            aster_forge_cache::CacheBackendFailurePolicy::ReturnError,
+            aster_forge_cache::CacheMetrics::disabled(),
+        )
+        .await
+        .expect("the test cache should build");
 
         FollowerAppState {
             forge_stores: forge_stores.clone(),
@@ -384,7 +394,7 @@ mod tests {
                 state.clone(),
                 state.audit_writer.clone(),
                 std::time::Duration::from_secs(5),
-                &[],
+                &[aster_forge_mail::MAIL_OUTBOX_COMPONENT],
                 |state| async move {
                     crate::runtime::startup::record_server_start(&state).await;
                     Ok(())
@@ -438,7 +448,7 @@ mod tests {
     #[tokio::test]
     async fn product_lifecycle_preserves_audit_and_database_cleanup_on_success_error_and_panic() {
         use aster_forge_runtime::*;
-        
+
         for scenario in [
             "success",
             "product_error",

@@ -5,11 +5,11 @@ use serde::{Deserialize, Serialize, de::DeserializeOwned};
 use crate::config::mail::MailTemplate;
 use crate::config::{RuntimeConfig, branding, mail, site_url};
 use crate::errors::{AsterError, MapAsterErr, Result};
-use aster_forge_utils::html::escape_html;
 use aster_forge_mail::{
-    MailTemplateDefinition, MailTemplateRegistry, RenderedMail,
-    StoredMailPayload, TemplatePlaceholderSet, TemplateVariableSpec, render_template,
+    MailTemplateDefinition, MailTemplateRegistry, RenderedMail, StoredMailPayload,
+    TemplatePlaceholderSet, TemplateVariableSpec, render_template,
 };
+use aster_forge_utils::html::escape_html;
 
 /// Template variables for the register activation mail.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -255,9 +255,7 @@ impl MailTemplatePayload {
             Self::PasswordReset(_) => MailTemplate::PasswordReset,
             Self::PasswordResetNotice(_) => MailTemplate::PasswordResetNotice,
             Self::ContactChangeNotice(_) => MailTemplate::ContactChangeNotice,
-            Self::ExternalAuthEmailVerification(_) => {
-                MailTemplate::ExternalAuthEmailVerification
-            }
+            Self::ExternalAuthEmailVerification(_) => MailTemplate::ExternalAuthEmailVerification,
             Self::LoginEmailCode(_) => MailTemplate::LoginEmailCode,
             Self::UserInvitation(_) => MailTemplate::UserInvitation,
         }
@@ -283,14 +281,12 @@ impl MailTemplatePayload {
 
     /// Deserializes the JSON stored on an outbox row into the payload
     /// matching `template_code`; fails when the stored shape does not fit.
-    pub fn from_stored(
-        template_code: MailTemplate,
-        payload: &StoredMailPayload,
-    ) -> Result<Self> {
+    pub fn from_stored(template_code: MailTemplate, payload: &StoredMailPayload) -> Result<Self> {
         match template_code {
-            MailTemplate::RegisterActivation => Ok(Self::RegisterActivation(
-                deserialize_payload(template_code, payload.as_ref())?,
-            )),
+            MailTemplate::RegisterActivation => Ok(Self::RegisterActivation(deserialize_payload(
+                template_code,
+                payload.as_ref(),
+            )?)),
             MailTemplate::ContactChangeConfirmation => Ok(Self::ContactChangeConfirmation(
                 deserialize_payload(template_code, payload.as_ref())?,
             )),
@@ -304,12 +300,9 @@ impl MailTemplatePayload {
             MailTemplate::ContactChangeNotice => Ok(Self::ContactChangeNotice(
                 deserialize_payload(template_code, payload.as_ref())?,
             )),
-            MailTemplate::ExternalAuthEmailVerification => {
-                Ok(Self::ExternalAuthEmailVerification(deserialize_payload(
-                    template_code,
-                    payload.as_ref(),
-                )?))
-            }
+            MailTemplate::ExternalAuthEmailVerification => Ok(Self::ExternalAuthEmailVerification(
+                deserialize_payload(template_code, payload.as_ref())?,
+            )),
             MailTemplate::LoginEmailCode => Ok(Self::LoginEmailCode(deserialize_payload(
                 template_code,
                 payload.as_ref(),
@@ -776,12 +769,7 @@ mod tests {
         let runtime_config = RuntimeConfig::new();
         let payload = MailTemplatePayload::register_activation("A&B", "token-123", "Drive & Files");
         let stored = payload.to_stored().unwrap();
-        let rendered = render(
-            &runtime_config,
-            MailTemplate::RegisterActivation,
-            &stored,
-        )
-        .unwrap();
+        let rendered = render(&runtime_config, MailTemplate::RegisterActivation, &stored).unwrap();
 
         assert!(rendered.text_body.contains("token=token-123"));
         assert!(rendered.html_body.starts_with("<!doctype html>"));
@@ -888,8 +876,7 @@ mod tests {
         let stored = payload.to_stored().unwrap();
 
         let decoded =
-            MailTemplatePayload::from_stored(MailTemplate::ContactChangeNotice, &stored)
-                .unwrap();
+            MailTemplatePayload::from_stored(MailTemplate::ContactChangeNotice, &stored).unwrap();
 
         assert_eq!(decoded, payload);
     }

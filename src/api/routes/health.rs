@@ -237,7 +237,6 @@ fn status_response(status: &str) -> HealthResponse {
 mod tests {
     use super::{READY_STORAGE_UNAVAILABLE_MESSAGE, follower_ready, ready};
     use crate::config::{Config, RuntimeConfig};
-    use aster_forge_db::DatabaseConfig;
     use crate::runtime::PrimaryAppState;
     use crate::services::mail::sender;
     use crate::storage::{DriverRegistry, PolicySnapshot};
@@ -249,6 +248,7 @@ mod tests {
     use aster_drive_storage::{BlobMetadata, StorageDriver};
     use aster_forge_cache as cache;
     use aster_forge_cache::{CacheBackend, CacheConfig, CacheError};
+    use aster_forge_db::DatabaseConfig;
     use aster_forge_metrics::ObservabilityConfig;
     use async_trait::async_trait;
     use chrono::Utc;
@@ -339,7 +339,8 @@ mod tests {
             _limit: aster_forge_cache::GcraLimit,
             _clock: &dyn aster_forge_utils::time::Clock,
             _fallback: aster_forge_cache::GcraFallback,
-        ) -> std::result::Result<aster_forge_cache::GcraOutcome, aster_forge_cache::GcraError> {
+        ) -> std::result::Result<aster_forge_cache::GcraOutcome, aster_forge_cache::GcraError>
+        {
             Err(aster_forge_cache::GcraError::Unsupported)
         }
 
@@ -445,8 +446,12 @@ mod tests {
             &aster_drive_metrics::NoopMetrics::arc(),
         )
         .await
-        .expect("health test db should connect").writer().clone();
-        let forge_stores = crate::storage::connectors::test_support::migrate_current_storage_test_schema(&db).await;
+        .expect("health test db should connect")
+        .writer()
+        .clone();
+        let forge_stores =
+            crate::storage::connectors::test_support::migrate_current_storage_test_schema(&db)
+                .await;
 
         let driver_registry =
             Arc::new(DriverRegistry::noop().expect("built-in storage connector registry"));
@@ -541,10 +546,15 @@ mod tests {
             .expect("health test policy snapshot should reload");
 
         let runtime_config = Arc::new(RuntimeConfig::new());
-        let cache = cache::create_cache(&CacheConfig {
-            ..Default::default()
-        }, aster_forge_cache::CacheMetrics::disabled())
-        .await;
+        let cache = cache::create_cache_with_policy(
+            &CacheConfig {
+                ..Default::default()
+            },
+            aster_forge_cache::CacheBackendFailurePolicy::ReturnError,
+            aster_forge_cache::CacheMetrics::disabled(),
+        )
+        .await
+        .expect("the test cache should build");
         let storage_change_bus = crate::services::events::storage_change::StorageChangeBus::new(
             crate::services::events::storage_change::STORAGE_CHANGE_CHANNEL_CAPACITY,
         );

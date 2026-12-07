@@ -91,7 +91,7 @@ mod tests {
     use actix_web::test as actix_test;
     use actix_web::web;
 
-    use super::{AuditRequestInfo, MAX_AUDIT_IP_ADDRESS_LEN, MAX_AUDIT_USER_AGENT_LEN};
+    use super::{AuditRequestInfo, MAX_AUDIT_USER_AGENT_LEN};
     use crate::config::{NetworkTrustConfig, TrustedClientNetworks};
 
     fn with_trusted(entries: &[&str]) -> web::Data<TrustedClientNetworks> {

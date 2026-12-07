@@ -41,8 +41,7 @@ pub fn routes(
     // Enrollment exchange returns long-lived node credentials, so unlike the
     // read-only config endpoints it shares the public rate-limit tier even
     // though the enrollment token itself is single-use and high-entropy.
-    let enrollment_limiter =
-        limiters.public.clone();
+    let enrollment_limiter = limiters.public.clone();
 
     web::scope("/public")
         .route("/frontend-config", web::get().to(get_frontend_config))

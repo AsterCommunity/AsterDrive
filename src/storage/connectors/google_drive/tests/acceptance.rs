@@ -70,7 +70,12 @@ async fn google_drive_real_provider_acceptance() {
     .await
     .unwrap();
     let runtime = GoogleDriveConnector
-        .load_runtime_credential(&context.persistence, &context.config, &context.policy, &saved)
+        .load_runtime_credential(
+            &context.persistence,
+            &context.config,
+            &context.policy,
+            &saved,
+        )
         .await
         .unwrap()
         .unwrap();

@@ -480,8 +480,8 @@ impl SharedServices {
                 &database,
                 &forge_stores.system_config,
             )
-                .await
-                .expect("seed default E2E storage policy group");
+            .await
+            .expect("seed default E2E storage policy group");
             seed_runtime_config(&database, smtp.smtp_address().port()).await;
         }
         database
@@ -664,7 +664,15 @@ async fn seed_runtime_config(database: &DatabaseConnection, smtp_port: u16) {
         ),
     ];
     for (key, value) in values {
-        common::existing_system_config_store(database).await.upsert(aster_forge_config::SystemConfigUpsert { key: key, value: &value, visibility: None, sensitivity: None, updated_by: None })
+        common::existing_system_config_store(database)
+            .await
+            .upsert(aster_forge_config::SystemConfigUpsert {
+                key: key,
+                value: &value,
+                visibility: None,
+                sensitivity: None,
+                updated_by: None,
+            })
             .await
             .unwrap_or_else(|error| panic!("seed runtime config {key}: {error}"));
     }
@@ -1445,9 +1453,17 @@ async fn seed_reverse_tunnel_node(
 }
 
 async fn defer_remote_node_health_tests(database: &DatabaseConnection) {
-    common::existing_system_config_store(database).await.upsert(aster_forge_config::SystemConfigUpsert { key: aster_drive::config::definitions::REMOTE_NODE_HEALTH_TEST_INTERVAL_SECS_KEY, value: "3600", visibility: None, sensitivity: None, updated_by: None })
-    .await
-    .expect("defer automatic remote-node health tests during tunnel routing E2E");
+    common::existing_system_config_store(database)
+        .await
+        .upsert(aster_forge_config::SystemConfigUpsert {
+            key: aster_drive::config::definitions::REMOTE_NODE_HEALTH_TEST_INTERVAL_SECS_KEY,
+            value: "3600",
+            visibility: None,
+            sensitivity: None,
+            updated_by: None,
+        })
+        .await
+        .expect("defer automatic remote-node health tests during tunnel routing E2E");
 }
 
 fn spawn_synthetic_tunnel_follower(
@@ -1792,9 +1808,17 @@ async fn cluster_local_filesystem_upload_is_cross_primary_and_race_safe() {
     let database = services.connect_database().await;
     let policy_id =
         configure_default_local_policy(&database, &services.filesystem_root, true).await;
-    common::existing_system_config_store(&database).await.upsert(aster_forge_config::SystemConfigUpsert { key: aster_drive::config::definitions::MAINTENANCE_CLEANUP_INTERVAL_SECS_KEY, value: "1", visibility: None, sensitivity: None, updated_by: None })
-    .await
-    .expect("accelerate upload cleanup for cluster filesystem E2E");
+    common::existing_system_config_store(&database)
+        .await
+        .upsert(aster_forge_config::SystemConfigUpsert {
+            key: aster_drive::config::definitions::MAINTENANCE_CLEANUP_INTERVAL_SECS_KEY,
+            value: "1",
+            visibility: None,
+            sensitivity: None,
+            updated_by: None,
+        })
+        .await
+        .expect("accelerate upload cleanup for cluster filesystem E2E");
     let client = aster_forge_http::HttpClient::builder()
         .timeout(Duration::from_secs(30))
         .build()
@@ -1983,10 +2007,12 @@ async fn cluster_local_filesystem_upload_is_cross_primary_and_race_safe() {
         .expect("cancel cross-primary staged upload");
     assert_eq!(cancel_response.status(), reqwest::StatusCode::OK);
     assert!(
-        tokio::fs::metadata(aster_drive::services::files::upload::temp_layout::session_dir(
-            services.upload_temp_dir.to_string_lossy().as_ref(),
-            canceled_upload_id,
-        ))
+        tokio::fs::metadata(
+            aster_drive::services::files::upload::temp_layout::session_dir(
+                services.upload_temp_dir.to_string_lossy().as_ref(),
+                canceled_upload_id,
+            )
+        )
         .await
         .is_err(),
         "cancellation on another Primary should remove shared staging"
@@ -2035,10 +2061,12 @@ async fn cluster_local_filesystem_upload_is_cross_primary_and_race_safe() {
             expired_upload_id,
         )
         .await;
-        let staging_exists = tokio::fs::metadata(aster_drive::services::files::upload::temp_layout::session_dir(
-            services.upload_temp_dir.to_string_lossy().as_ref(),
-            expired_upload_id,
-        ))
+        let staging_exists = tokio::fs::metadata(
+            aster_drive::services::files::upload::temp_layout::session_dir(
+                services.upload_temp_dir.to_string_lossy().as_ref(),
+                expired_upload_id,
+            ),
+        )
         .await
         .is_ok();
         if status == reqwest::StatusCode::NOT_FOUND && !staging_exists {
@@ -2727,9 +2755,17 @@ async fn config_sync_propagates_and_reconciles_after_redis_outage() {
 
     services.redis.stop().await;
     let database = services.connect_database().await;
-    common::existing_system_config_store(&database).await.upsert(aster_forge_config::SystemConfigUpsert { key: "auth_allow_user_registration", value: "true", visibility: None, sensitivity: None, updated_by: Some(1) })
-    .await
-    .expect("update authoritative config while notification transport is offline");
+    common::existing_system_config_store(&database)
+        .await
+        .upsert(aster_forge_config::SystemConfigUpsert {
+            key: "auth_allow_user_registration",
+            value: "true",
+            visibility: None,
+            sensitivity: None,
+            updated_by: Some(1),
+        })
+        .await
+        .expect("update authoritative config while notification transport is offline");
     tokio::time::sleep(Duration::from_millis(750)).await;
     assert!(
         !registration_enabled(&client, &primary_b).await,
@@ -3222,7 +3258,15 @@ async fn split_roles_isolate_consumption_and_recover_a_zero_worker_backlog() {
         ("cors_enabled", "true"),
         ("cors_allowed_origins", r#"["https://allowed.example.com"]"#),
     ] {
-        common::existing_system_config_store(&db).await.upsert(aster_forge_config::SystemConfigUpsert { key: key, value: value, visibility: None, sensitivity: None, updated_by: None })
+        common::existing_system_config_store(&db)
+            .await
+            .upsert(aster_forge_config::SystemConfigUpsert {
+                key: key,
+                value: value,
+                visibility: None,
+                sensitivity: None,
+                updated_by: None,
+            })
             .await
             .unwrap();
     }

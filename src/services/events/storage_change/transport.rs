@@ -110,19 +110,24 @@ pub async fn run_cross_instance_subscription(
         }
     };
 
-    bus.run_subscription("storage_change", shutdown, Some(&observer), move |payload| {
-        let state = state.clone();
-        let runtime_id = runtime_id.clone();
-        async move {
-            match decode_remote_event(&runtime_id, &payload) {
-                Ok(Some(event)) => super::publish_local(state.as_ref(), event),
-                Ok(None) => {}
-                Err(error) => {
-                    tracing::warn!(%error, "failed to parse cross-instance storage event");
+    bus.run_subscription(
+        "storage_change",
+        shutdown,
+        Some(&observer),
+        move |payload| {
+            let state = state.clone();
+            let runtime_id = runtime_id.clone();
+            async move {
+                match decode_remote_event(&runtime_id, &payload) {
+                    Ok(Some(event)) => super::publish_local(state.as_ref(), event),
+                    Ok(None) => {}
+                    Err(error) => {
+                        tracing::warn!(%error, "failed to parse cross-instance storage event");
+                    }
                 }
             }
-        }
-    })
+        },
+    )
     .await;
 }
 

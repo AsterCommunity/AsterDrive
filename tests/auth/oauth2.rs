@@ -425,6 +425,8 @@ async fn finish_callback_exchanges_code_fetches_userinfo_and_issues_cookies() {
         mock_provider.token_auth_observations(),
         vec![TokenAuthObservation::Post]
     );
+    // The set-up administrator and the auto-provisioned account each got their own id.
+    common::accounts::assert_distinct_public_ids(state.writer_db(), 2).await;
 
     server.stop(true).await;
 }

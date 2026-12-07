@@ -34,7 +34,9 @@ pub async fn create_or_find_by_name_in_parent<C: aster_forge_db::transaction::In
 
 /// 同 [`create_or_find_by_name_in_parent`]，额外返回 `created` 标志：`true` 表示本次
 /// 新建，`false` 表示返回的是既有记录。
-pub async fn create_or_find_by_name_in_parent_with_created<C: aster_forge_db::transaction::InTransaction>(
+pub async fn create_or_find_by_name_in_parent_with_created<
+    C: aster_forge_db::transaction::InTransaction,
+>(
     db: &C,
     model: folder::ActiveModel,
     user_id: i64,
@@ -52,7 +54,9 @@ pub async fn create_or_find_by_name_in_parent_with_created<C: aster_forge_db::tr
 }
 
 /// 团队空间版本的 [`create_or_find_by_name_in_parent`]。
-pub async fn create_or_find_by_name_in_team_parent<C: aster_forge_db::transaction::InTransaction>(
+pub async fn create_or_find_by_name_in_team_parent<
+    C: aster_forge_db::transaction::InTransaction,
+>(
     db: &C,
     model: folder::ActiveModel,
     team_id: i64,
@@ -63,7 +67,9 @@ pub async fn create_or_find_by_name_in_team_parent<C: aster_forge_db::transactio
 }
 
 /// 团队空间版本的 [`create_or_find_by_name_in_parent_with_created`]。
-pub async fn create_or_find_by_name_in_team_parent_with_created<C: aster_forge_db::transaction::InTransaction>(
+pub async fn create_or_find_by_name_in_team_parent_with_created<
+    C: aster_forge_db::transaction::InTransaction,
+>(
     db: &C,
     model: folder::ActiveModel,
     team_id: i64,

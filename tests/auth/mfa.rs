@@ -255,10 +255,10 @@ async fn audit_entries(
 ) -> Vec<aster_forge_audit::AuditLogEntry> {
     {
         let mut entries: Vec<_> = common::audit_entries(store, None)
-        .await
-        .into_iter()
-        .filter(|entry| entry.action == AsRef::<str>::as_ref(&(action)))
-        .collect();
+            .await
+            .into_iter()
+            .filter(|entry| entry.action == AsRef::<str>::as_ref(&(action)))
+            .collect();
         entries.sort_by_key(|entry| entry.id);
         entries
     }
@@ -1237,7 +1237,10 @@ async fn test_email_code_delivery_failure_consumes_created_code() {
         "Mail Delivery Failed: forced mail delivery failure"
     );
     assert_eq!(audit_count(&audit_logs, AuditAction::MailSend).await, 0);
-    assert_eq!(audit_count(&audit_logs, AuditAction::UserMfaEmailCodeSend).await, 0);
+    assert_eq!(
+        audit_count(&audit_logs, AuditAction::UserMfaEmailCodeSend).await,
+        0
+    );
 }
 
 #[tokio::test]

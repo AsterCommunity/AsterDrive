@@ -922,11 +922,11 @@ mod tests {
         remote_capabilities_changed, update,
     };
     use crate::config::{Config, RuntimeConfig};
-    use aster_forge_db::DatabaseConfig;
     use crate::db;
     use crate::storage::{DriverRegistry, PolicySnapshot};
     use aster_drive_model::types::RemoteNodeTransportMode;
     use aster_forge_cache::CacheConfig;
+    use aster_forge_db::DatabaseConfig;
     use async_trait::async_trait;
     use std::sync::Arc;
     use std::sync::atomic::{AtomicUsize, Ordering};
@@ -968,18 +968,28 @@ mod tests {
                 url: "sqlite::memory:".into(),
                 pool_size: 1,
                 retry_count: 0,
-            }, &aster_drive_metrics::NoopMetrics::arc())
+            },
+            &aster_drive_metrics::NoopMetrics::arc(),
+        )
         .await
-        .expect("remote node service test database should connect").writer().clone();
-        let forge_stores = crate::db::connection::migrate(&database, aster_forge_utils::id::RuntimeId::generate())
-            .await
-            .expect("remote node service migrations should succeed");
+        .expect("remote node service test database should connect")
+        .writer()
+        .clone();
+        let forge_stores =
+            crate::db::connection::migrate(&database, aster_forge_utils::id::RuntimeId::generate())
+                .await
+                .expect("remote node service migrations should succeed");
         let runtime_config = Arc::new(RuntimeConfig::new());
-        let cache = aster_forge_cache::create_cache(&CacheConfig {
-            backend: "memory".to_string(),
-            ..Default::default()
-        }, aster_forge_cache::CacheMetrics::disabled())
-        .await;
+        let cache = aster_forge_cache::create_cache_with_policy(
+            &CacheConfig {
+                backend: "memory".to_string(),
+                ..Default::default()
+            },
+            aster_forge_cache::CacheBackendFailurePolicy::ReturnError,
+            aster_forge_cache::CacheMetrics::disabled(),
+        )
+        .await
+        .expect("the test cache should build");
         let storage_change_bus = crate::services::events::storage_change::StorageChangeBus::new(
             crate::services::events::storage_change::STORAGE_CHANGE_CHANNEL_CAPACITY,
         );

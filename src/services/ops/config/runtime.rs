@@ -29,7 +29,11 @@ pub async fn reconcile_storage_topology(state: &impl SharedRuntimeState) -> Resu
             state
                 .driver_registry()
                 .reload_primary_state(
-            &crate::services::storage_policy::credential::OauthCredentialPersistence::of(state), state.config())
+                    &crate::services::storage_policy::credential::OauthCredentialPersistence::of(
+                        state,
+                    ),
+                    state.config(),
+                )
                 .await?;
         }
         crate::config::node_mode::NodeRuntimeMode::Follower => {
@@ -466,13 +470,23 @@ mod tests {
                 url: "sqlite::memory:".into(),
                 pool_size: 1,
                 retry_count: 0,
-            }, &aster_drive_metrics::NoopMetrics::arc())
+            },
+            &aster_drive_metrics::NoopMetrics::arc(),
+        )
         .await
-        .expect("config reload test database should connect").writer().clone();
-        let forge_stores = crate::storage::connectors::test_support::migrate_current_storage_test_schema(&db).await;
-        crate::db::repository::config_repo::ensure_defaults_with_env(&db, &forge_stores.system_config, &|_| None)
-            .await
-            .expect("config reload test defaults should load");
+        .expect("config reload test database should connect")
+        .writer()
+        .clone();
+        let forge_stores =
+            crate::storage::connectors::test_support::migrate_current_storage_test_schema(&db)
+                .await;
+        crate::db::repository::config_repo::ensure_defaults_with_env(
+            &db,
+            &forge_stores.system_config,
+            &|_| None,
+        )
+        .await
+        .expect("config reload test defaults should load");
         let now = chrono::Utc::now();
         let mut policy = crate::storage::connectors::test_support::s3_policy(
             "https://old.example.com",
@@ -489,9 +503,12 @@ mod tests {
         let policy = crate::db::repository::policy_repo::create(&db, policy.into_active_model())
             .await
             .expect("config reload test policy should insert");
-        crate::services::storage_policy::policy::ensure_policy_groups_seeded(&db, &forge_stores.system_config)
-            .await
-            .expect("config reload test policy groups should seed");
+        crate::services::storage_policy::policy::ensure_policy_groups_seeded(
+            &db,
+            &forge_stores.system_config,
+        )
+        .await
+        .expect("config reload test policy groups should seed");
 
         let runtime_config = Arc::new(crate::config::RuntimeConfig::new());
         runtime_config
@@ -525,8 +542,13 @@ mod tests {
             driver_registry,
             policy_snapshot: policy_snapshot.clone(),
             config,
-            cache: aster_forge_cache::create_cache(&aster_forge_cache::CacheConfig::default(), aster_forge_cache::CacheMetrics::disabled())
-                .await,
+            cache: aster_forge_cache::create_cache_with_policy(
+                &aster_forge_cache::CacheConfig::default(),
+                aster_forge_cache::CacheBackendFailurePolicy::ReturnError,
+                aster_forge_cache::CacheMetrics::disabled(),
+            )
+            .await
+            .expect("the test cache should build"),
             config_sync: aster_forge_config::ConfigSyncRuntime::disabled_for_test("aster_drive"),
             metrics: aster_drive_metrics::NoopMetrics::arc(),
         });
@@ -565,9 +587,18 @@ mod tests {
         ));
         tokio::task::yield_now().await;
 
-        state.forge_stores.system_config.upsert(aster_forge_config::SystemConfigUpsert { key: "gravatar_base_url", value: "https://config-sync.example/avatar", visibility: None, sensitivity: None, updated_by: Some(1) })
-        .await
-        .expect("authoritative config should update");
+        state
+            .forge_stores
+            .system_config
+            .upsert(aster_forge_config::SystemConfigUpsert {
+                key: "gravatar_base_url",
+                value: "https://config-sync.example/avatar",
+                visibility: None,
+                sensitivity: None,
+                updated_by: Some(1),
+            })
+            .await
+            .expect("authoritative config should update");
         tokio::time::timeout(Duration::from_secs(2), async {
             loop {
                 if runtime_config.get("gravatar_base_url").as_deref()
@@ -691,9 +722,18 @@ mod tests {
         );
         let shutdown = tokio_util::sync::CancellationToken::new();
         // Observe a DB-only marker to prove initial reconciliation has completed.
-        state.forge_stores.system_config.upsert(aster_forge_config::SystemConfigUpsert { key: "gravatar_base_url", value: "https://periodic-initial.example/avatar", visibility: None, sensitivity: None, updated_by: Some(1) })
-        .await
-        .unwrap();
+        state
+            .forge_stores
+            .system_config
+            .upsert(aster_forge_config::SystemConfigUpsert {
+                key: "gravatar_base_url",
+                value: "https://periodic-initial.example/avatar",
+                visibility: None,
+                sensitivity: None,
+                updated_by: Some(1),
+            })
+            .await
+            .unwrap();
         let worker = tokio::spawn(super::run_config_reload_subscription(
             state.clone(),
             runtime,
@@ -765,7 +805,6 @@ mod tests {
     /// Failed initial reconciliation is retried without requiring a transport reconnect or message.
     #[tokio::test]
     async fn initial_config_read_failure_recovers_from_authoritative_database() {
-        
         use sea_orm::{
             ConnectionTrait, ExprTrait,
             sea_query::{Alias, Expr, Query},
@@ -780,7 +819,9 @@ mod tests {
         );
         state
             .db
-            .execute_unprepared("ALTER TABLE aster_forge_system_config RENAME TO unavailable_config")
+            .execute_unprepared(
+                "ALTER TABLE aster_forge_system_config RENAME TO unavailable_config",
+            )
             .await
             .unwrap();
         let shutdown = tokio_util::sync::CancellationToken::new();
@@ -790,9 +831,11 @@ mod tests {
             super::run_config_reload_subscription(state.clone(), runtime, shutdown.clone());
         let worker = tokio::spawn(async move { worker_logs.capture_future(reload).await });
         tokio::time::timeout(Duration::from_secs(5), async {
-            while !logs
+            // Forge's subscription supervisor reports the failed reconcile and schedules a retry.
+            while !(logs
                 .text()
-                .contains("failed to reconcile runtime config after subscription connected")
+                .contains("runtime config reload failed; retrying with backoff")
+                && logs.text().contains("reconcile"))
             {
                 tokio::time::sleep(Duration::from_millis(10)).await;
             }
@@ -807,10 +850,7 @@ mod tests {
             .execute(
                 &Query::update()
                     .table(Alias::new("unavailable_config"))
-                    .value(
-                        Alias::new("value"),
-                        "https://initial-retry.example/avatar",
-                    )
+                    .value(Alias::new("value"), "https://initial-retry.example/avatar")
                     .and_where(Expr::col(Alias::new("key")).eq("gravatar_base_url"))
                     .to_owned(),
             )
@@ -833,7 +873,9 @@ mod tests {
         assert_eq!(marker, "https://initial-retry.example/avatar");
         state
             .db
-            .execute_unprepared("ALTER TABLE unavailable_config RENAME TO aster_forge_system_config")
+            .execute_unprepared(
+                "ALTER TABLE unavailable_config RENAME TO aster_forge_system_config",
+            )
             .await
             .unwrap();
         tokio::time::timeout(Duration::from_secs(20), async {
@@ -940,9 +982,10 @@ mod tests {
             // initial reconcile, so this successful callback is an explicit barrier.
             assert_eq!(observed.recv().await, Some(("reloaded", "ok")));
             let mut previous_size = policy.max_file_size;
-            for (table, expected_size) in
-                [("aster_forge_system_config", 744), ("storage_policy_group_rules", 745)]
-            {
+            for (table, expected_size) in [
+                ("aster_forge_system_config", 744),
+                ("storage_policy_group_rules", 745),
+            ] {
                 state
                     .db
                     .execute_unprepared(&format!(

@@ -60,7 +60,11 @@ pub async fn find_by_id_for_update<C: aster_forge_db::transaction::InTransaction
     BackgroundTask::find_by_id(id)
         .one_for_update(db)
         .await
-        .map(crate::db::repository::locked::found_row)
+        .map(|locked| {
+            locked
+                .into_option()
+                .map(aster_forge_db::lock::Locked::into_row)
+        })
         .map_err(AsterError::from)
 }
 

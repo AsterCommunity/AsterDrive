@@ -9,9 +9,7 @@ use std::collections::HashMap;
 #[cfg(all(debug_assertions, feature = "openapi"))]
 use utoipa::{IntoParams, ToSchema};
 
-use crate::db::repository::{
-    background_task_repo, file_repo, share_repo, user_repo,
-};
+use crate::db::repository::{background_task_repo, file_repo, share_repo, user_repo};
 use crate::errors::{AsterError, MapAsterErr, Result};
 use crate::runtime::SharedRuntimeState;
 use crate::services::{
@@ -563,7 +561,12 @@ async fn build_daily_reports(
         let events = state
             .forge_stores()
             .audit_logs
-            .find_created_between(start, end, last.as_ref(), ADMIN_OVERVIEW_AUDIT_ACTION_BATCH_SIZE)
+            .find_created_between(
+                start,
+                end,
+                last.as_ref(),
+                ADMIN_OVERVIEW_AUDIT_ACTION_BATCH_SIZE,
+            )
             .await?;
 
         for event in &events {

@@ -531,10 +531,13 @@ pub(crate) async fn authorize_workspace_on<'db, C: crate::db::authority::Authori
     match &constraints.webdav_credential {
         None => {}
         Some(binding) => {
-            let account =
-                webdav_account_repo::find_for_authorization(db, binding.account_id, locking.is_some())
-                    .await?
-                    .ok_or_else(|| scope_denied("WebDAV credential revoked"))?;
+            let account = webdav_account_repo::find_for_authorization(
+                db,
+                binding.account_id,
+                locking.is_some(),
+            )
+            .await?
+            .ok_or_else(|| scope_denied("WebDAV credential revoked"))?;
             // 比较 verifier 指纹而非持有密码。改密/停用/改归属/改挂载范围后，旧请求
             // 不能在发布时默默换用新凭据的权限；缓存回填也不能恢复已撤销的资格。
             match account.is_active

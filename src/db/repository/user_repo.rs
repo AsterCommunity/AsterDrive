@@ -132,11 +132,18 @@ pub(crate) async fn find_authorization_fields<C: ConnectionTrait>(
 ///
 /// Other backends fall back to an unlocked read. Errors with `RecordNotFound` when the
 /// account does not exist.
-pub async fn lock_by_id<C: aster_forge_db::transaction::InTransaction>(db: &C, id: i64) -> Result<user::Model> {
+pub async fn lock_by_id<C: aster_forge_db::transaction::InTransaction>(
+    db: &C,
+    id: i64,
+) -> Result<user::Model> {
     User::find_by_id(id)
         .one_for_update(db)
         .await
-        .map(crate::db::repository::locked::found_row)
+        .map(|locked| {
+            locked
+                .into_option()
+                .map(aster_forge_db::lock::Locked::into_row)
+        })
         .map_err(AsterError::from)?
         .ok_or_else(|| AsterError::record_not_found(format!("user #{id}")))
 }

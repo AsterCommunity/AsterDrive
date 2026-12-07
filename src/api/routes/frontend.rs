@@ -282,17 +282,27 @@ mod tests {
                 url: "sqlite::memory:".into(),
                 pool_size: 1,
                 retry_count: 0,
-            }, &aster_drive_metrics::NoopMetrics::arc())
+            },
+            &aster_drive_metrics::NoopMetrics::arc(),
+        )
         .await
-        .expect("frontend test DB should connect").writer().clone();
-        let forge_stores = crate::db::connection::migrate(&db, aster_forge_utils::id::RuntimeId::generate())
-            .await
-            .expect("frontend test DB should migrate");
+        .expect("frontend test DB should connect")
+        .writer()
+        .clone();
+        let forge_stores =
+            crate::db::connection::migrate(&db, aster_forge_utils::id::RuntimeId::generate())
+                .await
+                .expect("frontend test DB should migrate");
 
-        let cache = aster_forge_cache::create_cache(&CacheConfig {
-            ..Default::default()
-        }, aster_forge_cache::CacheMetrics::disabled())
-        .await;
+        let cache = aster_forge_cache::create_cache_with_policy(
+            &CacheConfig {
+                ..Default::default()
+            },
+            aster_forge_cache::CacheBackendFailurePolicy::ReturnError,
+            aster_forge_cache::CacheMetrics::disabled(),
+        )
+        .await
+        .expect("the test cache should build");
         let runtime_config = Arc::new(RuntimeConfig::new());
         runtime_config
             .reload(&forge_stores.system_config)

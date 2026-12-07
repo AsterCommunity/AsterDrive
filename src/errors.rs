@@ -683,10 +683,12 @@ impl From<aster_forge_config::ConfigCoreError> for AsterError {
                 Self::record_not_found(format!("config key '{key}'"))
             }
             // Drive's own normalizers and validators reject with an `AsterError`: keep its kind.
-            ConfigCoreError::RejectedValue { source, .. } => match source.downcast::<AsterError>() {
-                Ok(error) => *error,
-                Err(source) => Self::validation_error(source.to_string()),
-            },
+            ConfigCoreError::RejectedValue { source, .. } => {
+                match source.downcast::<AsterError>() {
+                    Ok(error) => *error,
+                    Err(source) => Self::validation_error(source.to_string()),
+                }
+            }
             ConfigCoreError::InvalidValue { .. }
             | ConfigCoreError::InvalidStorageValue { .. }
             | ConfigCoreError::InvalidSetting { .. }
@@ -1546,7 +1548,10 @@ mod tests {
                 },
                 "E003",
             ),
-            (provider(ProviderProblem::Refused { error_code: None }), "E010"),
+            (
+                provider(ProviderProblem::Refused { error_code: None }),
+                "E010",
+            ),
             (
                 provider(ProviderProblem::InvalidClaim { claim: "aud" }),
                 "E010",

@@ -12,12 +12,12 @@ use crate::errors::{
     validation_error_with_code,
 };
 use crate::runtime::SharedRuntimeState;
+use crate::services::files::upload::temp_layout;
 use aster_drive_model::entities::{file, upload_session};
 use aster_drive_model::types::UploadSessionStatus;
 use aster_drive_storage::MultipartStorageDriver;
 use aster_drive_storage::StorageErrorKind;
 use aster_forge_utils::id;
-use crate::services::files::upload::temp_layout;
 
 const INIT_MULTIPART_ABORT_MAX_ATTEMPTS: u32 = 3;
 const INIT_MULTIPART_ABORT_INITIAL_BACKOFF_MS: u64 = 50;
@@ -459,9 +459,13 @@ mod tests {
                 url: "sqlite::memory:".into(),
                 pool_size: 1,
                 retry_count: 0,
-            }, &aster_drive_metrics::NoopMetrics::arc())
+            },
+            &aster_drive_metrics::NoopMetrics::arc(),
+        )
         .await
-        .expect("assembly transition test database should connect").writer().clone();
+        .expect("assembly transition test database should connect")
+        .writer()
+        .clone();
         crate::db::connection::migrate(&db, aster_forge_utils::id::RuntimeId::generate())
             .await
             .expect("assembly transition test migrations should run");

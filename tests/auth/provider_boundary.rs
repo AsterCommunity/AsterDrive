@@ -100,16 +100,12 @@ impl ExternalAuthProviderDriver for ProfileDriver {
             "http://localhost:8080/api/v1/auth/external-auth/callback"
         );
         self.exchanges.fetch_add(1, Ordering::SeqCst);
-        self.reply
-            .lock()
-            .unwrap()
-            .clone()
-            .map_err(|_| {
-                ExternalAuthError::Provider(aster_forge_external_auth::ProviderFailure::new(
-                    aster_forge_external_auth::ProviderStep::TokenExchange,
-                    aster_forge_external_auth::ProviderProblem::Refused { error_code: None },
-                ))
-            })
+        self.reply.lock().unwrap().clone().map_err(|_| {
+            ExternalAuthError::Provider(aster_forge_external_auth::ProviderFailure::new(
+                aster_forge_external_auth::ProviderStep::TokenExchange,
+                aster_forge_external_auth::ProviderProblem::Refused { error_code: None },
+            ))
+        })
     }
 
     async fn test_provider(

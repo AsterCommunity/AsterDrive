@@ -52,8 +52,15 @@ pub async fn lock_for_verification<C: aster_forge_db::transaction::InTransaction
             .await
             .map_err(AsterError::from)?;
     }
-    query.one_for_update(db).await
-        .map(crate::db::repository::locked::found_row).map_err(AsterError::from)
+    query
+        .one_for_update(db)
+        .await
+        .map(|locked| {
+            locked
+                .into_option()
+                .map(aster_forge_db::lock::Locked::into_row)
+        })
+        .map_err(AsterError::from)
 }
 
 /// Increments a flow's attempt count only from the expected value, below the

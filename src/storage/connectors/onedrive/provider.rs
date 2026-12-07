@@ -614,9 +614,11 @@ impl MicrosoftGraphCredentialTokenProvider {
         cache: &mut MicrosoftGraphConnectorCredentialCache,
         used_revision: i64,
     ) -> Result<Option<String>> {
-        let Some(credential) =
-            storage_policy_connector_credential_repo::find_by_policy(&self.persistence.db, self.policy_id)
-                .await?
+        let Some(credential) = storage_policy_connector_credential_repo::find_by_policy(
+            &self.persistence.db,
+            self.policy_id,
+        )
+        .await?
         else {
             return Ok(None);
         };

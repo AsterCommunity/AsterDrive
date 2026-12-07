@@ -9,7 +9,6 @@ use chrono::Utc;
 use sea_orm::{ActiveModelTrait, EntityTrait, Set};
 use tokio::time::{Duration, sleep};
 
-use aster_forge_db::DatabaseConfig;
 use crate::db::repository::background_task_repo;
 use crate::db::{self};
 use crate::errors::AsterError;
@@ -27,6 +26,7 @@ use aster_drive_model::types::{
     StoredTaskPayload, UserRole, UserStatus,
 };
 use aster_drive_storage::error::{StorageErrorKind, storage_driver_error};
+use aster_forge_db::DatabaseConfig;
 use aster_forge_file_classification::FileCategory;
 use tokio_util::sync::CancellationToken;
 
@@ -47,15 +47,24 @@ async fn build_dispatch_test_db() -> (
             url: "sqlite::memory:".into(),
             pool_size: 1,
             retry_count: 0,
-        }, &aster_drive_metrics::NoopMetrics::arc())
+        },
+        &aster_drive_metrics::NoopMetrics::arc(),
+    )
     .await
-    .expect("dispatch test DB should connect").writer().clone();
-    let forge_stores = crate::db::connection::migrate(&db, aster_forge_utils::id::RuntimeId::generate())
-        .await
-        .expect("dispatch test migrations should succeed");
-    crate::db::repository::config_repo::ensure_defaults_with_env(&db, &forge_stores.system_config, &|_| None)
-        .await
-        .expect("dispatch test config defaults should exist");
+    .expect("dispatch test DB should connect")
+    .writer()
+    .clone();
+    let forge_stores =
+        crate::db::connection::migrate(&db, aster_forge_utils::id::RuntimeId::generate())
+            .await
+            .expect("dispatch test migrations should succeed");
+    crate::db::repository::config_repo::ensure_defaults_with_env(
+        &db,
+        &forge_stores.system_config,
+        &|_| None,
+    )
+    .await
+    .expect("dispatch test config defaults should exist");
     (db, forge_stores)
 }
 
@@ -83,10 +92,15 @@ pub(super) async fn build_dispatch_test_state() -> crate::runtime::PrimaryAppSta
     .insert(&db)
     .await
     .expect("dispatch owner should exist for worker authorization");
-    let cache = aster_forge_cache::create_cache(&aster_forge_cache::CacheConfig {
-        ..Default::default()
-    }, aster_forge_cache::CacheMetrics::disabled())
-    .await;
+    let cache = aster_forge_cache::create_cache_with_policy(
+        &aster_forge_cache::CacheConfig {
+            ..Default::default()
+        },
+        aster_forge_cache::CacheBackendFailurePolicy::ReturnError,
+        aster_forge_cache::CacheMetrics::disabled(),
+    )
+    .await
+    .expect("the test cache should build");
     let runtime_config = Arc::new(crate::config::RuntimeConfig::new());
     runtime_config
         .reload(&forge_stores.system_config)
@@ -1621,7 +1635,16 @@ async fn stale_runtime_snapshot_cannot_bypass_the_authoritative_cluster_quota() 
     )
     .await;
     let key = crate::config::definitions::TASK_THUMBNAIL_CLUSTER_CONCURRENCY_KEY;
-    state.forge_stores.system_config.upsert(aster_forge_config::SystemConfigUpsert { key: key, value: "1", visibility: None, sensitivity: None, updated_by: None })
+    state
+        .forge_stores
+        .system_config
+        .upsert(aster_forge_config::SystemConfigUpsert {
+            key: key,
+            value: "1",
+            visibility: None,
+            sensitivity: None,
+            updated_by: None,
+        })
         .await
         .unwrap();
     // Deliberately leave the in-memory snapshot at its old unlimited value.
@@ -1636,7 +1659,16 @@ async fn stale_runtime_snapshot_cannot_bypass_the_authoritative_cluster_quota() 
             .unwrap()
             .is_empty()
     );
-    state.forge_stores.system_config.upsert(aster_forge_config::SystemConfigUpsert { key: key, value: "2", visibility: None, sensitivity: None, updated_by: None })
+    state
+        .forge_stores
+        .system_config
+        .upsert(aster_forge_config::SystemConfigUpsert {
+            key: key,
+            value: "2",
+            visibility: None,
+            sensitivity: None,
+            updated_by: None,
+        })
         .await
         .unwrap();
     let claimed = claim_due_for_lane(&state, config, 1).await.unwrap();
@@ -1749,7 +1781,8 @@ async fn attempt_cleanup_preserves_newer_scratch_and_prunes_only_empty_parents()
     let new = TaskLease::new(634, 2);
     for scratch_root in [root.path(), other.path()] {
         for lease in [old, new] {
-            let path = aster_forge_tasks::task_token_temp_dir(scratch_root.to_str().unwrap(), lease);
+            let path =
+                aster_forge_tasks::task_token_temp_dir(scratch_root.to_str().unwrap(), lease);
             tokio::fs::create_dir_all(&path).await.unwrap();
             tokio::fs::write(std::path::Path::new(&path).join("data"), b"retained")
                 .await
