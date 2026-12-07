@@ -1,3 +1,4 @@
+use aster_forge_utils::time::{Clock as _, SystemClock};
 use chrono::Utc;
 use sea_orm::{
     ColumnTrait, ConnectionTrait, EntityTrait, ExprTrait, QueryFilter, QuerySelect,
@@ -37,7 +38,7 @@ pub async fn increment_blob_ref_count<C: ConnectionTrait>(db: &C, id: i64) -> Re
             file_blob::Column::RefCount,
             Expr::col(file_blob::Column::RefCount).add(1i32),
         )
-        .col_expr(file_blob::Column::UpdatedAt, Expr::value(Utc::now()))
+        .col_expr(file_blob::Column::UpdatedAt, Expr::value(SystemClock.now()))
         .filter(file_blob::Column::Id.eq(id))
         .filter(file_blob::Column::RefCount.gte(0))
         .exec(db)
@@ -72,7 +73,7 @@ pub async fn increment_blob_ref_count_by<C: ConnectionTrait>(
             file_blob::Column::RefCount,
             Expr::col(file_blob::Column::RefCount).add(delta),
         )
-        .col_expr(file_blob::Column::UpdatedAt, Expr::value(Utc::now()))
+        .col_expr(file_blob::Column::UpdatedAt, Expr::value(SystemClock.now()))
         .filter(file_blob::Column::Id.eq(id))
         .filter(file_blob::Column::RefCount.gte(0))
         .exec(db)
@@ -105,7 +106,7 @@ pub async fn increment_blob_ref_counts_by<C: ConnectionTrait>(
             file_blob::Column::RefCount,
             blob_ref_count_increment_expr(&deltas),
         )
-        .col_expr(file_blob::Column::UpdatedAt, Expr::value(Utc::now()))
+        .col_expr(file_blob::Column::UpdatedAt, Expr::value(SystemClock.now()))
         .filter(file_blob::Column::Id.is_in(ids.iter().copied()))
         .filter(file_blob::Column::RefCount.gte(0))
         .exec(db)
@@ -146,7 +147,7 @@ pub async fn decrement_blob_ref_counts_by<C: ConnectionTrait>(
             file_blob::Column::RefCount,
             blob_ref_count_decrement_expr(&deltas),
         )
-        .col_expr(file_blob::Column::UpdatedAt, Expr::value(Utc::now()))
+        .col_expr(file_blob::Column::UpdatedAt, Expr::value(SystemClock.now()))
         .filter(file_blob::Column::Id.is_in(ids.iter().copied()))
         .filter(file_blob::Column::RefCount.gte(0))
         .exec(db)
@@ -220,7 +221,7 @@ pub(super) fn cleanup_pending_since_expr(
 ) -> sea_orm::sea_query::Expr {
     Expr::case(
         next_ref_count.lte(0),
-        Expr::col(file_blob::Column::CleanupPendingSince).if_null(Expr::value(Utc::now())),
+        Expr::col(file_blob::Column::CleanupPendingSince).if_null(Expr::value(SystemClock.now())),
     )
     .finally(Expr::value(Option::<chrono::DateTime<Utc>>::None))
     .into()

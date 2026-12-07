@@ -3,7 +3,7 @@
 use crate::errors::{AsterError, Result};
 use aster_drive_model::entities::wopi_session::{self, Entity as WopiSession};
 use aster_forge_db::lock::LockingSelect;
-use chrono::Utc;
+use chrono::{DateTime, Utc};
 use sea_orm::{
     ActiveModelTrait, ColumnTrait, ConnectionTrait, DatabaseConnection, EntityTrait, QueryFilter,
 };
@@ -54,9 +54,9 @@ pub async fn delete_by_id(db: &DatabaseConnection, id: i64) -> Result<()> {
 }
 
 /// Removes sessions whose expiry has passed, returning the number of deleted rows.
-pub async fn delete_expired(db: &DatabaseConnection) -> Result<u64> {
+pub async fn delete_expired(db: &DatabaseConnection, now: DateTime<Utc>) -> Result<u64> {
     let result = WopiSession::delete_many()
-        .filter(wopi_session::Column::ExpiresAt.lt(Utc::now()))
+        .filter(wopi_session::Column::ExpiresAt.lt(now))
         .exec(db)
         .await
         .map_err(AsterError::from)?;

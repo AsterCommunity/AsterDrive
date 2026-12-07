@@ -4459,6 +4459,7 @@ async fn test_offset_staging_rejects_corrupted_receipt_on_retry_and_complete() {
             None,
             None,
             100,
+            chrono::Utc::now(),
         )
         .await
         .unwrap()
@@ -7520,10 +7521,17 @@ async fn test_file_upload_presign_parts_validates_part_number_batch() {
         "correctable presign request errors must preserve the session"
     );
     assert_eq!(
-        upload_session_repo::find_recoverable_by_owner(state.writer_db(), user.id, None, None, 10,)
-            .await
-            .unwrap()
-            .len(),
+        upload_session_repo::find_recoverable_by_owner(
+            state.writer_db(),
+            user.id,
+            None,
+            None,
+            10,
+            chrono::Utc::now(),
+        )
+        .await
+        .unwrap()
+        .len(),
         1
     );
 }

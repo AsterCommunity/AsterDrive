@@ -2,6 +2,7 @@
 
 use crate::errors::{AsterError, Result};
 use aster_drive_model::entities::remote_storage_target::{self, Entity as RemoteStorageTarget};
+use aster_forge_utils::time::{Clock as _, SystemClock};
 use sea_orm::sea_query::Expr;
 use sea_orm::{
     ActiveModelTrait, ColumnTrait, ConnectionTrait, EntityTrait, PaginatorTrait, QueryFilter,
@@ -93,7 +94,7 @@ pub async fn update_reconciliation_if_revision<C: ConnectionTrait>(
         )
         .col_expr(
             remote_storage_target::Column::UpdatedAt,
-            Expr::value(chrono::Utc::now()),
+            Expr::value(SystemClock.now()),
         );
     if let Some(applied_revision) = applied_revision {
         query = query.col_expr(

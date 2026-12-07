@@ -1,4 +1,5 @@
 use aster_forge_db::lock::LockingSelect;
+use aster_forge_utils::time::{Clock as _, SystemClock};
 use chrono::{DateTime, Utc};
 use sea_orm::{
     ColumnTrait, ConnectionTrait, DatabaseConnection, EntityTrait, ExprTrait, PaginatorTrait,
@@ -338,7 +339,8 @@ pub async fn oldest_pending_age_seconds(db: &DatabaseConnection) -> Result<f64> 
         .await?
         .flatten();
     Ok(oldest.map_or(0.0, |time| {
-        Utc::now()
+        SystemClock
+            .now()
             .signed_duration_since(time)
             .to_std()
             .unwrap_or_default()

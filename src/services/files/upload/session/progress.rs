@@ -283,6 +283,7 @@ async fn list_recoverable_sessions_impl(
         team_id,
         frontend_client_id,
         RECOVERABLE_UPLOAD_SESSIONS_LIMIT,
+        state.forge_stores.clock.now(),
     )
     .await?;
     stream::iter(sessions)

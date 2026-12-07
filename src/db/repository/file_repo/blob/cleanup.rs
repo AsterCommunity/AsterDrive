@@ -1,4 +1,4 @@
-use chrono::Utc;
+use aster_forge_utils::time::{Clock as _, SystemClock};
 use sea_orm::{ColumnTrait, ConnectionTrait, EntityTrait, ExprTrait, PaginatorTrait, QueryFilter};
 
 use crate::errors::{AsterError, Result};
@@ -53,7 +53,7 @@ pub async fn claim_blob_cleanup<C: ConnectionTrait>(db: &C, id: i64) -> Result<b
         .col_expr(
             file_blob::Column::CleanupPendingSince,
             sea_orm::sea_query::Expr::col(file_blob::Column::CleanupPendingSince)
-                .if_null(sea_orm::sea_query::Expr::value(Utc::now())),
+                .if_null(sea_orm::sea_query::Expr::value(SystemClock.now())),
         )
         .col_expr(
             file_blob::Column::RefCount,
@@ -65,7 +65,7 @@ pub async fn claim_blob_cleanup<C: ConnectionTrait>(db: &C, id: i64) -> Result<b
         )
         .col_expr(
             file_blob::Column::UpdatedAt,
-            sea_orm::sea_query::Expr::value(Utc::now()),
+            sea_orm::sea_query::Expr::value(SystemClock.now()),
         )
         .filter(file_blob::Column::Id.eq(id))
         .filter(file_blob::Column::RefCount.eq(0))
@@ -103,7 +103,7 @@ pub(crate) async fn renew_blob_cleanup_attempt<C: ConnectionTrait>(
     let query = FileBlob::update_many()
         .col_expr(
             file_blob::Column::UpdatedAt,
-            sea_orm::sea_query::Expr::value(Utc::now()),
+            sea_orm::sea_query::Expr::value(SystemClock.now()),
         )
         .filter(file_blob::Column::Id.eq(blob.id))
         .filter(file_blob::Column::RefCount.eq(BLOB_CLEANUP_CLAIMED_REF_COUNT))
@@ -137,7 +137,7 @@ pub async fn set_blob_ref_count<C: ConnectionTrait>(
         )
         .col_expr(
             file_blob::Column::UpdatedAt,
-            sea_orm::sea_query::Expr::value(Utc::now()),
+            sea_orm::sea_query::Expr::value(SystemClock.now()),
         )
         .filter(file_blob::Column::Id.eq(id))
         .exec(db)

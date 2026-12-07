@@ -1,6 +1,7 @@
 //! Repository for the canonical immutable file revision ledger.
 
 use aster_forge_db::lock::LockingSelect;
+use aster_forge_utils::time::{Clock as _, SystemClock};
 use std::collections::HashMap;
 
 use chrono::Utc;
@@ -617,7 +618,7 @@ pub async fn activate_deltav<C: ConnectionTrait>(
     FileRevisionHistory::update_many()
         .col_expr(
             file_revision_history::Column::DeltavControlledAt,
-            Expr::value(Some(Utc::now())),
+            Expr::value(Some(SystemClock.now())),
         )
         .col_expr(
             file_revision_history::Column::DeltavRootRevisionId,
@@ -1068,7 +1069,7 @@ pub async fn tombstone<C: ConnectionTrait>(db: &C, revision: file_revision::Mode
     }
     let mut active: file_revision::ActiveModel = revision.into();
     active.blob_id = Set(None);
-    let now = Utc::now();
+    let now = SystemClock.now();
     active.retired_at = Set(Some(now));
     active.purged_at = Set(Some(now));
     active.update(db).await.map_err(AsterError::from)?;
@@ -1109,7 +1110,7 @@ pub async fn retire_histories<C: ConnectionTrait>(
                 .map(|blob_id| (blob_id, revision.logical_size))
         })
         .collect();
-    let now = Utc::now();
+    let now = SystemClock.now();
     FileRevision::update_many()
         .col_expr(
             file_revision::Column::BlobId,

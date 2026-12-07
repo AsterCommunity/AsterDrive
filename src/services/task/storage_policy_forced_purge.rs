@@ -110,8 +110,12 @@ pub async fn preview_storage_policy_forced_purge(
         file_repo::summarize_storage_policy_purge_impact(state.writer_db(), policy_id).await?;
     let placement_target_count =
         policy_placement_repo::count_targets_by_policy(state.writer_db(), policy_id).await?;
-    let upload_session_count =
-        upload_session_repo::count_active_by_policy(state.writer_db(), policy_id).await?;
+    let upload_session_count = upload_session_repo::count_active_by_policy(
+        state.writer_db(),
+        policy_id,
+        state.forge_stores().clock.now(),
+    )
+    .await?;
     build_forced_purge_preview(
         &policy,
         blobs,

@@ -1,5 +1,5 @@
 use aster_forge_db::lock::LockingSelect;
-use chrono::Utc;
+use aster_forge_utils::time::{Clock as _, SystemClock};
 use sea_orm::{
     ActiveModelTrait, ActiveValue, ColumnTrait, ConnectionTrait, DatabaseConnection, DbBackend,
     EntityTrait, ExprTrait, FromQueryResult, PaginatorTrait, QueryFilter, QueryOrder, QuerySelect,
@@ -504,7 +504,7 @@ pub async fn create_blob<C: ConnectionTrait>(
             ActiveValue::NotSet | ActiveValue::Set(None) | ActiveValue::Unchanged(None)
         )
     {
-        model.cleanup_pending_since = Set(Some(Utc::now()));
+        model.cleanup_pending_since = Set(Some(SystemClock.now()));
     }
     if matches!(&model.ref_count, ActiveValue::Set(value) | ActiveValue::Unchanged(value) if *value == super::BLOB_CLEANUP_CLAIMED_REF_COUNT)
     {
@@ -592,7 +592,7 @@ pub async fn find_or_create_blob<C: ConnectionTrait>(
             }
         }
 
-        let now = Utc::now();
+        let now = SystemClock.now();
         let inserted = match FileBlob::insert(file_blob::ActiveModel {
             hash: Set(hash.to_string()),
             size: Set(size),
@@ -683,7 +683,7 @@ pub async fn find_or_create_virtual_empty_blob<C: ConnectionTrait>(
                 Err(error) => return Err(error),
             }
         } else {
-            let now = Utc::now();
+            let now = SystemClock.now();
             let inserted = FileBlob::insert(file_blob::ActiveModel {
                 hash: Set(hash.to_string()),
                 size: Set(0),

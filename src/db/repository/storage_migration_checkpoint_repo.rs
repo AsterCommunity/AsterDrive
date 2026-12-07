@@ -1,6 +1,6 @@
 //! `storage_migration_checkpoint` 仓储模块。
 
-use chrono::Utc;
+use aster_forge_utils::time::{Clock as _, SystemClock};
 use sea_orm::{
     ActiveModelTrait, ColumnTrait, Condition, ConnectionTrait, DatabaseConnection, EntityTrait,
     ExprTrait, QueryFilter, RelationTrait, Set, sea_query::Expr,
@@ -50,7 +50,7 @@ pub async fn create<C: ConnectionTrait>(
     db: &C,
     input: CreateCheckpointInput<'_>,
 ) -> Result<storage_migration_checkpoint::Model> {
-    let now = Utc::now();
+    let now = SystemClock.now();
     storage_migration_checkpoint::ActiveModel {
         task_id: Set(input.task_id),
         source_policy_id: Set(input.source_policy_id),
@@ -110,7 +110,7 @@ pub async fn advance<C: ConnectionTrait>(
     delta: CheckpointDelta,
     last_error: Option<&str>,
 ) -> Result<storage_migration_checkpoint::Model> {
-    let updated = Utc::now();
+    let updated = SystemClock.now();
     let result = StorageMigrationCheckpoint::update_many()
         .col_expr(
             storage_migration_checkpoint::Column::Stage,
@@ -197,7 +197,7 @@ pub async fn set_stage(
         )
         .col_expr(
             storage_migration_checkpoint::Column::UpdatedAt,
-            Expr::value(Utc::now()),
+            Expr::value(SystemClock.now()),
         )
         .filter(storage_migration_checkpoint::Column::TaskId.eq(task_id))
         .exec(db)

@@ -1,4 +1,4 @@
-use chrono::Utc;
+use aster_forge_utils::time::{Clock as _, SystemClock};
 use sea_orm::{
     ColumnTrait, ConnectionTrait, DatabaseConnection, DbBackend, EntityTrait, ExprTrait,
     PaginatorTrait, QueryFilter, QuerySelect, sea_query::Expr,
@@ -137,7 +137,7 @@ pub async fn set_thumbnail_metadata<C: ConnectionTrait>(
             file_blob::Column::ThumbnailVersion,
             Expr::value(Some(thumbnail_version.to_string())),
         )
-        .col_expr(file_blob::Column::UpdatedAt, Expr::value(Utc::now()))
+        .col_expr(file_blob::Column::UpdatedAt, Expr::value(SystemClock.now()))
         .filter(file_blob::Column::Id.eq(id))
         .exec(db)
         .await
@@ -161,7 +161,7 @@ pub async fn clear_thumbnail_metadata<C: ConnectionTrait>(db: &C, id: i64) -> Re
             file_blob::Column::ThumbnailVersion,
             Expr::value(Option::<String>::None),
         )
-        .col_expr(file_blob::Column::UpdatedAt, Expr::value(Utc::now()))
+        .col_expr(file_blob::Column::UpdatedAt, Expr::value(SystemClock.now()))
         .filter(file_blob::Column::Id.eq(id))
         .exec(db)
         .await
@@ -251,7 +251,7 @@ pub async fn move_blob_policy_if_current<C: ConnectionTrait>(
             file_blob::Column::ThumbnailVersion,
             Expr::value(Option::<String>::None),
         )
-        .col_expr(file_blob::Column::UpdatedAt, Expr::value(Utc::now()))
+        .col_expr(file_blob::Column::UpdatedAt, Expr::value(SystemClock.now()))
         .filter(file_blob::Column::Id.eq(blob_id))
         .filter(file_blob::Column::PolicyId.eq(source_policy_id))
         .exec(db)
@@ -271,7 +271,7 @@ pub async fn move_virtual_empty_blob_policy_if_current<C: ConnectionTrait>(
 ) -> Result<bool> {
     let result = FileBlob::update_many()
         .col_expr(file_blob::Column::PolicyId, Expr::value(target_policy_id))
-        .col_expr(file_blob::Column::UpdatedAt, Expr::value(Utc::now()))
+        .col_expr(file_blob::Column::UpdatedAt, Expr::value(SystemClock.now()))
         .filter(file_blob::Column::Id.eq(blob_id))
         .filter(file_blob::Column::PolicyId.eq(source_policy_id))
         .filter(

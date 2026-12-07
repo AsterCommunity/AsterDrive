@@ -1,5 +1,6 @@
 //! `folder_repo` 仓储子模块：`trash`。
 
+use aster_forge_utils::time::{Clock as _, SystemClock};
 use chrono::Utc;
 use sea_orm::{
     ActiveModelTrait, ColumnTrait, Condition, ConnectionTrait, EntityTrait, ExprTrait,
@@ -158,7 +159,7 @@ pub async fn find_top_level_deleted_by_team_cursor<C: ConnectionTrait>(
 pub async fn soft_delete<C: ConnectionTrait>(db: &C, id: i64) -> Result<()> {
     let f = find_by_id(db, id).await?;
     let mut active: folder::ActiveModel = f.into();
-    active.deleted_at = Set(Some(Utc::now()));
+    active.deleted_at = Set(Some(SystemClock.now()));
     active.update(db).await.map_err(AsterError::from)?;
     Ok(())
 }

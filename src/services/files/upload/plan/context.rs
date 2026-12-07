@@ -592,9 +592,13 @@ pub(super) async fn cleanup_created_folders(state: &PrimaryAppState, ctx: &InitU
                         .unwrap_or(false)
             }
         };
-        let active_session = upload_session_repo::exists_by_folder_id(&txn, folder_id)
-            .await
-            .unwrap_or(true);
+        let active_session = upload_session_repo::exists_by_folder_id(
+            &txn,
+            folder_id,
+            state.forge_stores.clock.now(),
+        )
+        .await
+        .unwrap_or(true);
         if empty
             && !active_session
             && let Err(error) = crate::db::repository::folder_repo::delete(&txn, folder_id).await

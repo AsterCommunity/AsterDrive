@@ -280,7 +280,9 @@ async fn recover_active_reservations(
     root: &StdPath,
     excluded_upload_id: Option<&str>,
 ) -> Result<()> {
-    let sessions = upload_session_repo::find_active_staged(state.writer_db()).await?;
+    let sessions =
+        upload_session_repo::find_active_staged(state.writer_db(), state.forge_stores.clock.now())
+            .await?;
     for session in sessions {
         if excluded_upload_id == Some(session.id.as_str()) {
             continue;

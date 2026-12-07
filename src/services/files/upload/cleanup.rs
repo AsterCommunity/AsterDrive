@@ -665,7 +665,9 @@ pub async fn abandon_for_disaster_policy_purge(
 
 /// 清理过期的上传 session（后台任务调用）
 pub async fn cleanup_expired(state: &PrimaryAppState) -> Result<u32> {
-    let expired = upload_session_repo::find_expired(state.writer_db()).await?;
+    let expired =
+        upload_session_repo::find_expired(state.writer_db(), state.forge_stores.clock.now())
+            .await?;
     let mut cleaned = 0usize;
     let mut failed = 0usize;
     for session in expired {

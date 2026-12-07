@@ -4,6 +4,8 @@ use crate::errors::{AsterError, Result};
 use aster_drive_model::entities::upload_session::{self, Entity as UploadSession};
 use aster_drive_model::types::{UploadSessionKind, UploadSessionStatus};
 use aster_forge_db::lock::LockingSelect;
+use aster_forge_utils::time::{Clock as _, SystemClock};
+use chrono::{DateTime, Utc};
 use sea_orm::{
     ActiveModelTrait, ColumnTrait, ConnectionTrait, EntityTrait, ExprTrait, PaginatorTrait,
     QueryFilter, QueryOrder, QuerySelect, TransactionTrait, sea_query::Expr,
@@ -134,8 +136,11 @@ pub async fn delete_if_cancellable<C: ConnectionTrait>(db: &C, id: &str) -> Resu
 /// Reports whether a folder still has an unexpired session in an active state.
 ///
 /// Used to block empty-directory compensation while uploads into the folder are live.
-pub async fn exists_by_folder_id<C: ConnectionTrait>(db: &C, folder_id: i64) -> Result<bool> {
-    let now = chrono::Utc::now();
+pub async fn exists_by_folder_id<C: ConnectionTrait>(
+    db: &C,
+    folder_id: i64,
+    now: DateTime<Utc>,
+) -> Result<bool> {
     Ok(UploadSession::find()
         .select_only()
         .column(upload_session::Column::Id)
@@ -169,7 +174,7 @@ pub async fn increment_received_count_if_uploading<C: ConnectionTrait>(
         )
         .col_expr(
             upload_session::Column::UpdatedAt,
-            Expr::value(chrono::Utc::now()),
+            Expr::value(SystemClock.now()),
         )
         .filter(upload_session::Column::Id.eq(id))
         .filter(upload_session::Column::Status.eq(UploadSessionStatus::Uploading))
@@ -195,7 +200,7 @@ pub async fn advance_provider_relay_received_count<C: ConnectionTrait>(
         )
         .col_expr(
             upload_session::Column::UpdatedAt,
-            Expr::value(chrono::Utc::now()),
+            Expr::value(SystemClock.now()),
         )
         .filter(upload_session::Column::Id.eq(id))
         .filter(upload_session::Column::SessionKind.eq(UploadSessionKind::ProviderRelayResumable))
@@ -240,7 +245,7 @@ pub async fn complete_if_assembling<C: ConnectionTrait>(
         )
         .col_expr(
             upload_session::Column::UpdatedAt,
-            Expr::value(chrono::Utc::now()),
+            Expr::value(SystemClock.now()),
         )
         .filter(upload_session::Column::Id.eq(id))
         .filter(upload_session::Column::Status.eq(UploadSessionStatus::Assembling))
@@ -266,7 +271,7 @@ pub async fn try_transition_status<C: ConnectionTrait>(
         )
         .col_expr(
             upload_session::Column::UpdatedAt,
-            sea_orm::sea_query::Expr::value(chrono::Utc::now()),
+            sea_orm::sea_query::Expr::value(SystemClock.now()),
         )
         .filter(upload_session::Column::Id.eq(id))
         .filter(upload_session::Column::Status.eq(expected))
@@ -287,7 +292,7 @@ pub async fn try_fail_with_expiration<C: ConnectionTrait>(
     expires_at: chrono::DateTime<chrono::Utc>,
 ) -> Result<bool> {
     use sea_orm::ActiveEnum;
-    let now = chrono::Utc::now();
+    let now = SystemClock.now();
     let result = UploadSession::update_many()
         .col_expr(
             upload_session::Column::Status,
@@ -317,7 +322,7 @@ pub async fn try_fail_with_expiration_if_lease_stale<C: ConnectionTrait>(
     expires_at: chrono::DateTime<chrono::Utc>,
 ) -> Result<bool> {
     use sea_orm::ActiveEnum;
-    let now = chrono::Utc::now();
+    let now = SystemClock.now();
     let result = UploadSession::update_many()
         .col_expr(
             upload_session::Column::Status,
@@ -387,8 +392,10 @@ pub async fn touch_assembling<C: ConnectionTrait>(
 }
 
 /// 查找所有过期且未完成的 session
-pub async fn find_expired<C: ConnectionTrait>(db: &C) -> Result<Vec<upload_session::Model>> {
-    let now = chrono::Utc::now();
+pub async fn find_expired<C: ConnectionTrait>(
+    db: &C,
+    now: DateTime<Utc>,
+) -> Result<Vec<upload_session::Model>> {
     UploadSession::find()
         .filter(upload_session::Column::ExpiresAt.lt(now))
         .filter(upload_session::Column::Status.is_in([
@@ -405,8 +412,10 @@ pub async fn find_expired<C: ConnectionTrait>(db: &C) -> Result<Vec<upload_sessi
 }
 
 /// Active sessions whose remaining writes depend on a physically reserved Primary staging file.
-pub async fn find_active_staged<C: ConnectionTrait>(db: &C) -> Result<Vec<upload_session::Model>> {
-    let now = chrono::Utc::now();
+pub async fn find_active_staged<C: ConnectionTrait>(
+    db: &C,
+    now: DateTime<Utc>,
+) -> Result<Vec<upload_session::Model>> {
     UploadSession::find()
         .filter(upload_session::Column::ExpiresAt.gt(now))
         .filter(upload_session::Column::Status.is_in([
@@ -477,8 +486,11 @@ pub async fn count_by_policy<C: ConnectionTrait>(db: &C, policy_id: i64) -> Resu
 
 /// Counts unexpired sessions of a policy in an active (uploading, assembling, or
 /// presigned) state.
-pub async fn count_active_by_policy<C: ConnectionTrait>(db: &C, policy_id: i64) -> Result<u64> {
-    let now = chrono::Utc::now();
+pub async fn count_active_by_policy<C: ConnectionTrait>(
+    db: &C,
+    policy_id: i64,
+    now: DateTime<Utc>,
+) -> Result<u64> {
     UploadSession::find()
         .filter(upload_session::Column::PolicyId.eq(policy_id))
         .filter(upload_session::Column::ExpiresAt.gt(now))
@@ -513,8 +525,8 @@ pub async fn find_recoverable_by_owner<C: ConnectionTrait>(
     team_id: Option<i64>,
     frontend_client_id: Option<&str>,
     limit: u64,
+    now: DateTime<Utc>,
 ) -> Result<Vec<upload_session::Model>> {
-    let now = chrono::Utc::now();
     let mut query = UploadSession::find()
         .filter(upload_session::Column::UserId.eq(user_id))
         .filter(
@@ -609,7 +621,7 @@ pub async fn compare_exchange_provider_session<C: ConnectionTrait>(
     previous: &str,
     next: &str,
 ) -> Result<bool> {
-    let now = chrono::Utc::now();
+    let now = SystemClock.now();
     let result = UploadSession::update_many()
         .col_expr(
             upload_session::Column::ProviderSessionCiphertext,
@@ -646,7 +658,7 @@ pub(crate) async fn install_reserved_provider_session<C: sea_orm::ConnectionTrai
         .col_expr(upload_session::Column::ExpiresAt, Expr::value(expires_at))
         .col_expr(
             upload_session::Column::UpdatedAt,
-            Expr::value(chrono::Utc::now()),
+            Expr::value(SystemClock.now()),
         )
         .filter(upload_session::Column::Id.eq(upload_id))
         .filter(upload_session::Column::Status.eq(UploadSessionStatus::Uploading))
@@ -790,6 +802,7 @@ mod tests {
                 None,
                 model.frontend_client_id.as_deref(),
                 10,
+                chrono::Utc::now(),
             )
             .await
             .expect("active session lookup should succeed");
@@ -814,6 +827,7 @@ mod tests {
                     None,
                     model.frontend_client_id.as_deref(),
                     10,
+                    chrono::Utc::now(),
                 )
                 .await
                 .expect("recoverable lookup should succeed")
@@ -858,21 +872,31 @@ mod tests {
         let mut active = session("folder-active", UploadSessionStatus::Uploading);
         active.folder_id = Some(42);
         active.into_active_model().insert(&db).await.unwrap();
-        assert!(exists_by_folder_id(&db, 42).await.unwrap());
+        assert!(
+            exists_by_folder_id(&db, 42, chrono::Utc::now())
+                .await
+                .unwrap()
+        );
 
         let mut expired = session("folder-expired", UploadSessionStatus::Assembling);
         expired.folder_id = Some(44);
         expired.expires_at = Utc::now() - Duration::seconds(1);
         expired.into_active_model().insert(&db).await.unwrap();
         assert!(
-            !exists_by_folder_id(&db, 44).await.unwrap(),
+            !exists_by_folder_id(&db, 44, chrono::Utc::now())
+                .await
+                .unwrap(),
             "expired sessions must not prevent empty-directory compensation"
         );
 
         let mut completed = session("folder-completed", UploadSessionStatus::Completed);
         completed.folder_id = Some(43);
         completed.into_active_model().insert(&db).await.unwrap();
-        assert!(!exists_by_folder_id(&db, 43).await.unwrap());
+        assert!(
+            !exists_by_folder_id(&db, 43, chrono::Utc::now())
+                .await
+                .unwrap()
+        );
     }
 
     #[tokio::test]

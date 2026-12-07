@@ -1,6 +1,6 @@
 //! 仓储模块：`tag_repo`。
 
-use chrono::Utc;
+use aster_forge_utils::time::{Clock as _, SystemClock};
 use sea_orm::{
     ActiveModelTrait, ColumnTrait, ConnectionTrait, DatabaseConnection, EntityTrait,
     IntoActiveModel, PaginatorTrait, QueryFilter, QueryOrder, Set, sea_query::Expr,
@@ -22,7 +22,7 @@ pub async fn create(
     normalized_name: &str,
     color: &str,
 ) -> Result<tag::Model> {
-    let now = Utc::now();
+    let now = SystemClock.now();
     tag::ActiveModel {
         scope_type: Set(scope_type),
         owner_user_id: Set(owner_user_id),
@@ -186,7 +186,7 @@ pub async fn update(
     if let Some(color) = color {
         active.color = Set(color.to_string());
     }
-    active.updated_at = Set(Utc::now());
+    active.updated_at = Set(SystemClock.now());
     active.update(db).await.map_err(AsterError::from)
 }
 
@@ -207,7 +207,7 @@ pub async fn count(db: &DatabaseConnection) -> Result<u64> {
 /// Refreshes a tag's `updated_at` to now; succeeds even when the id is absent.
 pub async fn touch(db: &DatabaseConnection, id: i64) -> Result<()> {
     Tag::update_many()
-        .col_expr(tag::Column::UpdatedAt, Expr::value(Utc::now()))
+        .col_expr(tag::Column::UpdatedAt, Expr::value(SystemClock.now()))
         .filter(tag::Column::Id.eq(id))
         .exec(db)
         .await
