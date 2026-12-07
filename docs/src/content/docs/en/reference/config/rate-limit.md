@@ -76,6 +76,17 @@ burst_size = 5
 
 The same source IP can **send 5 authentication-related requests in a row first**, then its allowance refills at "one request every 2 seconds". Limits use the GCRA algorithm: over any interval of `t` seconds, at most `burst_size + t / seconds_per_request` requests are admitted, with no burst at fixed window boundaries.
 
+## Login Failure Backoff
+
+With rate limiting enabled, every local password check also has a failure backoff: web login, the password change, linking an external identity by password, and WebDAV Basic Auth. It is keyed by the identifier together with the client source (an IPv4 address, or an IPv6 /64), resolved through `trusted_proxies` like the tiers:
+
+- From the 3rd failure within 15 minutes, that identifier is refused from that source for 2 s, doubling up to 60 s; a successful check resets it.
+- Unknown identifiers back off exactly like wrong passwords, and refused attempts do not extend the backoff.
+- The same identifier from another source is not held, so a third party cannot lock the owner out; spraying one identifier from many sources is bounded by the `auth` tier per source.
+- A username and an email address are separate identifiers, and WebDAV account names have their own, so none of them share a backoff.
+
+A refused attempt answers `429` with the error code `rate_limited` (WebDAV: `401` with `Retry-After`, which clients understand). The counts live in `[cache]`: shared across instances on Redis.
+
 ## What Users See After It Triggers
 
 - The server returns `429 Too Many Requests` with the error code `rate_limited`
@@ -168,7 +179,7 @@ If you do not want to handle this at the application layer, you can keep AsterDr
 
 - When `[cache]` uses Redis, the `auth`, `public`, `api`, and `write` tiers share one count across all Primaries.
 - While Redis is unavailable at run time, `public`, `api`, and `write` count per instance, so one client may get up to `N × burst_size` at once; `auth` refuses.
-- WebDAV Basic Auth source-IP limiting uses the `[rate_limit.auth]` values but always counts inside each process; it does not use Redis.
+- WebDAV Basic Auth source-IP limiting uses the `[rate_limit.auth]` values in its own buckets (`com.astercosm.drive.rate-limit.webdav-auth`), so WebDAV clients and web login do not drain each other. It counts like `auth`: shared on Redis, refusing while Redis is unavailable. Only a password check counts; a WebDAV request with an already verified credential does not.
 
 When you need a strict global quota that must not loosen during a Redis outage, enforce it at the Ingress, API gateway, or load-balancer layer. Application limits can remain as a second layer of protection. See [Load Balancing and Multi-Instance Deployments](/en/deploy/multi-instance/#rate-limit-scope-across-instances) for the complete entry contract.
 

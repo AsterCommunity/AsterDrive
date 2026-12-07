@@ -76,6 +76,17 @@ burst_size = 5
 
 同一来源 IP 在认证类访问上可以**先连续发出 5 个请求**，之后按"每 2 秒一个"补充配额。限流使用 GCRA 算法：任意长度为 `t` 秒的时间段内，最多放行 `burst_size + t / seconds_per_request` 个请求，没有固定窗口边界处的突增。
 
+## 登录失败退避
+
+开启限流后，每个校验本地密码的入口都有失败退避：网页登录、修改密码、用密码绑定外部身份，以及 WebDAV Basic Auth。退避按标识符加客户端来源（IPv4 地址，或 IPv6 的 /64）计数，来源和各档限流一样经 `trusted_proxies` 解析：
+
+- 15 分钟内第 3 次失败起，该标识符从该来源的请求会被拒绝 2 秒，之后逐次翻倍，最长 60 秒；成功一次即清零。
+- 未知标识符和密码错误一样计数，被拒绝的尝试不会延长退避。
+- 同一标识符从其他来源登录不受影响，第三方无法把账号主人锁在外面；从大量来源对一个标识符撞库，会被每个来源上的 `auth` 档限制。
+- 用户名和邮箱是两个不同的标识符，WebDAV 账号名也单独计数，彼此不共享退避。
+
+被拒绝的尝试返回 `429`，错误码 `rate_limited`（WebDAV 返回带 `Retry-After` 的 `401`，客户端能识别）。计数存放在 `[cache]` 中，使用 Redis 时多实例共享。
+
 ## 触发后用户看到什么
 
 - 服务端返回 `429 Too Many Requests`，错误码 `rate_limited`
@@ -168,7 +179,7 @@ enabled = true
 
 - `[cache]` 使用 Redis 时，`auth`、`public`、`api`、`write` 四组规则在所有 Primary 之间共享计数
 - Redis 运行期间不可用时，`public`、`api`、`write` 暂时按实例计数，同一客户端最多可获得 `N × burst_size` 的突发配额；`auth` 直接拒绝
-- WebDAV Basic Auth 的来源 IP 限流使用 `[rate_limit.auth]` 的参数，但始终在每个进程内独立计数，不经过 Redis
+- WebDAV Basic Auth 的来源 IP 限流使用 `[rate_limit.auth]` 的参数，但有自己的桶（`com.astercosm.drive.rate-limit.webdav-auth`），WebDAV 客户端和网页登录不会互相耗尽额度。计数方式与 `auth` 相同：Redis 上多实例共享，Redis 不可用时拒绝。只有真正校验密码的请求才计数，已验证过凭据的 WebDAV 请求不计数
 
 需要严格全局配额、且 Redis 故障时也不能放宽时，在 Ingress、API gateway 或负载均衡层执行；应用内限流仍可作为第二层保护。多 Primary 的完整入口要求见[负载均衡与多实例](/deploy/multi-instance/#限流的跨实例边界)。
 
