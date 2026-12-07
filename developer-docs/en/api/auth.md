@@ -73,7 +73,9 @@ Resend request:
 }
 ```
 
-Public resend and password-recovery flows apply minimum response-time padding to avoid directly exposing account existence.
+Public resend and password-recovery flows apply minimum response-time padding to avoid directly exposing account existence. Behind it, the request path does the same work for every input that passes validation: it records one row in `auth_mail_requests` and answers. The mail worker (run with each mail outbox dispatch) resolves the account, decides eligibility and the send cooldown on the locked account row, issues the link and queues the mail. An email change request works the same way after its own checks (signed-in, activated, the account's cooldown); to an address another account owns, the worker mails that address a notice instead of a link.
+
+Usernames are case-insensitive and stored lowercased; email addresses are stored normalized (NFC, ASCII letters lowercased, UTS46 domain). An address belongs to an account only once confirmed: a pending email change reserves nothing, and the first confirmation of an address wins. Verification links (activation, password reset, email change) are Forge one-time links; an expired, used, superseded or unknown link answers `400 auth.contact_verification_invalid` alike.
 
 Local-account email policy is controlled by two runtime config keys:
 

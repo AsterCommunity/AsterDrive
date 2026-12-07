@@ -9,6 +9,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Breaking Changes
 
+- **用户名和邮箱地址规范化（所有实例需一起升级）** — 迁移 `m20261209_000004_canonical_account_identities` 把所有已保存的用户名和邮箱地址改写成 Forge 解析器产出的唯一形式，登录、注册和验证链接都按字节比较这个形式。用户名不再区分大小写，以小写保存（`Alice` 存为 `alice`，`Alice` 和 `alice` 不能再是两个账号）。邮箱地址以规范形式保存：去掉首尾空白、NFC 组合、ASCII 字母转小写、域名经 UTS46 映射。如果两个账号规范化后冲突（例如 `Alice` 和 `alice`），或某个已保存的值无法再解析，迁移会在改动任何数据之前拒绝执行，并按表和 id 列出所有受影响的数据行；改名或删除这些账号后重新启动即可。MySQL 上 `users.username` 和 `users.email` 改为按字节比较（`utf8mb4_0900_bin`），用户搜索会先把关键字转成小写再匹配。升级后的实例执行迁移前，请先停止所有实例。(#809)
+
+- **验证链接改由 Forge 管理** — 激活、密码重置和邮箱变更链接改为 Forge 的一次性验证链接，发送冷却也由 Forge 管理。迁移 `m20261209_000002_confirmed_email_ownership` 删除 `contact_verification_tokens`，所以升级前发出的链接会失效，需要重新申请；同时清除待确认的邮箱变更，需要重新发起。过期链接现在和未知或已使用的链接一样返回 `400 auth.contact_verification_invalid`，不再返回 `410 auth.contact_verification_expired`。新增系统任务 `verification-link-cleanup`，清理过期链接和已结束的冷却记录。(#809)
+
 - **所有用户都会被登出一次** — 每个账号获得一个公开 ID（随机 UUID v4，迁移 `m20261208_000006_add_user_public_ids`），访问令牌和刷新令牌的主体（`sub`）改为这个公开 ID。升级前签发的令牌携带数字账号 ID，会被拒绝；迁移同时删除所有已保存的会话，所以升级后每个用户都需要重新登录一次。公开 ID 不会改变，也不出现在任何 API 响应中。(#749，部分)
 
 - **基础设施表归 Forge 所有** — `system_config`、`audit_logs`、`mail_outbox`、`scheduled_tasks` 和 `runtime_leases` 迁入 AsterForge 0.1.0-beta.1 自己维护和迁移的 `aster_forge_*` 表（迁移历史在 `aster_forge_migrations`）。迁移 `m20261208_000001` 到 `m20261208_000005` 复制旧表的行并删除旧表。这是硬切换：新实例迁移前必须停掉所有旧实例。(#822)
@@ -22,6 +26,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **可信代理会被校验** — `[network_trust] trusted_proxies` 中既不是 IP 地址也不是 CIDR 网段的条目会让配置加载失败，不再被跳过。(#824)
 
 ### Security
+
+- **账号邮件请求不再泄露账号信息** — 密码重置、激活邮件重发和邮箱变更请求只记录请求（`auth_mail_requests`，迁移 `m20261209_000003_auth_mail_requests`）然后返回；邮件 worker 随每次邮件发件箱派发运行，解析账号，在加锁的账号行上判断是否符合条件和发送冷却，签发链接并把邮件放入发件箱。已注册、未注册、不符合条件和冷却中的地址走同一条请求路径。邮箱变更到其他账号已拥有的地址时，回答与其他请求相同，并向该地址发送一封提醒（新模板“地址已被使用”），而不是链接。最多保留 10,000 个待处理请求，超出的会被丢弃并记录日志。(#806)
 
 - **先校验密码再判断账号状态** — 网页登录和 WebDAV Basic Auth 先校验密码（未知标识符和 WebDAV 用户名校验 dummy hash），再看账号状态，未知、密码错误、禁用、待激活四种拒绝都做一次 Argon2 校验，不再按账号状态提前返回。响应不变：网页登录四种情况仍返回 `401 auth.credentials_failed`，WebDAV 返回 `401`。透明的密码哈希升级只在登录成功时执行。(#792)
 
@@ -37,7 +43,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
-- **同一邮箱被两个账号占用** — `users.email` 与 `users.pending_email` 各有独立唯一索引，注册（或管理员创建、接受邀请）与另一账号并发的邮箱变更可能同时提交同一地址。迁移 `m20261130_000001_user_email_claims` 新增 `user_email_claims` 表，每个被占用地址一行并带唯一索引；写入任一列都在同一事务内占用地址，SQLite、PostgreSQL、MySQL 上都只有一个写入成功，另一个返回通用的 `400 auth.identifier_exists`。新的变更请求会释放上一个待确认地址，确认时重新校验待确认占用。迁移会回填现有地址，并清除地址已被其他账号作为主邮箱占用的待确认变更（它们本就无法确认）。回滚迁移只删除占用表，不会恢复这些被清除的待确认变更，受影响的用户需要重新发起邮箱变更。升级时请执行数据库迁移。(#791)
+- **同一邮箱被两个账号占用** — 注册（或管理员创建、接受邀请）与另一账号并发的邮箱变更可能最终使用同一地址。现在一个地址只有在确认归属之后才属于某个账号：由 `users.email` 上的唯一索引裁决，SQLite、PostgreSQL、MySQL 上两个并发确认只有一个成功，另一个返回通用的 `400 auth.identifier_exists`。待确认的邮箱变更不再占用地址：`users.pending_email` 只用于向账号显示最近一次申请的地址，并去掉了唯一索引；确认时写入的地址保存在服务端的链接里。本版本开发周期中更早加入的 `user_email_claims` 表由 `m20261209_000002_confirmed_email_ownership` 删除。(#791, #809)
 
 - **缺少前端产物时构建脚本反复执行** — 没有 `frontend-panel/dist` 时，每次未改动的 `cargo build` 都会重跑 `build.rs` 并刷新构建时间。现在通过 `OUT_DIR` 下的链接观察缺失的 dist，未改动的构建保持新鲜，同时仍能检测到真实 dist 的创建或替换，且不扫描 `frontend-panel/node_modules` 和 `target/`。若主机无法创建该链接（未授予符号链接权限的 Windows），未改动的构建仍会像以前一样重跑 `build.rs`。release 构建仍拒绝缺失或占位的前端。(#780)
 
