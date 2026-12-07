@@ -1375,7 +1375,7 @@ impl AsterDavFs {
                         &txn,
                         &file,
                         &credentials.submitted(),
-                        self.state.forge_stores.clock.now(),
+                        access.now(),
                     )
                     .await
                     .map_err(to_fs_error)?;
@@ -1390,7 +1390,7 @@ impl AsterDavFs {
                         &folder,
                         aster_drive_model::types::LockDepth::Resource,
                         &credentials.submitted(),
-                        self.state.forge_stores.clock.now(),
+                        access.now(),
                     )
                     .await
                     .map_err(to_fs_error)?;
@@ -1490,7 +1490,7 @@ impl AsterDavFs {
                             comment: None,
                             reason:
                                 crate::db::repository::revision_repo::RevisionReason::PropertyChange,
-                            created_at: self.state.forge_stores.clock.now(),
+                            created_at: access.now(),
                             etag: None,
                         },
                     )
