@@ -407,12 +407,16 @@ rustix = { workspace = true, features = ["fs", "process"] }
 
 [dev-dependencies]
 jsonwebtoken = { workspace = true, features = ["aws_lc_rs"] }
-# TODO(AF #377): only to build a permanent mail delivery failure in a test sender.
-lettre = { version = "0.11.25", default-features = false }
 aes-gcm = { workspace = true }
 # `transaction::test_support::fail_commit` injects an unknown commit outcome.
 aster_forge_db = { workspace = true, features = ["test-support"] }
 aster_forge_logging = { workspace = true, features = ["test-support"] }
+# Test-only reads of Forge-owned rows (outbox entries, system rows, scheduled tasks, leases) and
+# SMTP refusals for test senders.
+aster_forge_config = { workspace = true, features = ["test-support"] }
+aster_forge_mail = { workspace = true, features = ["test-support"] }
+aster_forge_runtime = { workspace = true, features = ["test-support"] }
+aster_forge_tasks = { workspace = true, features = ["test-support"] }
 aster_forge_test = { workspace = true, features = ["mysql", "postgres", "process", "redis", "smtp"] }
 aws-smithy-http-client = { workspace = true, features = ["test-util"] }
 hkdf = { workspace = true }

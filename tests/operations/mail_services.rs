@@ -34,14 +34,10 @@ impl MailSender for FailingMailSender {
     async fn send(&self, _message: MailMessage) -> aster_forge_mail::MailSendResult<()> {
         *self.attempts.lock().expect("attempt counter lock") += 1;
         if self.permanent {
-            // TODO(AF #377): a product test sender can build a permanent failure only from
-            // lettre's own address error.
-            Err(aster_forge_mail::MailDeliveryError::InvalidAddress {
-                role: aster_forge_mail::MailAddressRole::Recipient,
-                source: "not an address"
-                    .parse::<lettre::Address>()
-                    .expect_err("the literal is not an address"),
-            })
+            // A relay's permanent refusal of the recipient (550).
+            Err(aster_forge_mail::MailDeliveryError::Smtp(
+                aster_forge_mail::SmtpFailure::refused(550).expect("550 is a permanent reply"),
+            ))
         } else {
             Err(aster_forge_mail::MailDeliveryError::TimedOut {
                 timeout: aster_forge_mail::MailSendTimeout::DEFAULT,

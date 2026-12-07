@@ -318,9 +318,12 @@ impl RemoteTunnelOwnerDirectory {
     /// Releases the owner lease for one follower, allowing immediate takeover
     /// by another runtime. Fenced by the issuing fencing token.
     pub async fn release(&self, remote_node_id: i64) -> Result<()> {
-        let fence = self.fences.lock().remove(&remote_node_id);
+        // The fence stays stored until the lease release returns: a release cancelled on the way
+        // (the guard's drop retry runs `release` again) must still find it to release the lease.
+        let fence = self.fences.lock().get(&remote_node_id).cloned();
         if let Some(fence) = fence {
             self.leases.release(&fence).await.map_err(lease_error)?;
+            self.forget_fence(remote_node_id, &fence);
         }
         remote_tunnel_owner_repo::delete_if_fencing_token(
             &self.db,
