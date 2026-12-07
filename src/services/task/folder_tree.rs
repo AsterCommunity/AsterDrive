@@ -5,7 +5,6 @@ use aster_forge_tasks::{
     TaskExecutionContext, TaskLeaseGuard, TaskStepInfo, set_task_step_active,
     set_task_step_succeeded,
 };
-use chrono::Utc;
 use sea_orm::{ActiveModelTrait, Set};
 
 use crate::db::repository::{
