@@ -1,6 +1,6 @@
 //! 仓储模块：`share_repo`。
 
-use chrono::Utc;
+use chrono::{DateTime, Utc};
 use std::collections::HashSet;
 
 use crate::api::pagination::AdminShareSortBy;
@@ -248,10 +248,11 @@ async fn find_active_by_resource_in_scope<C: ConnectionTrait>(
     scope: ShareScope,
     file_id: Option<i64>,
     folder_id: Option<i64>,
+    now: DateTime<Utc>,
 ) -> Result<Option<share::Model>> {
     let mut q = Share::find()
         .filter(scope_condition(scope))
-        .filter(active_share_condition());
+        .filter(active_share_condition(now));
     if let Some(file_id) = file_id {
         q = q.filter(share::Column::FileId.eq(file_id));
     }
@@ -267,8 +268,16 @@ pub async fn find_active_by_resource<C: ConnectionTrait>(
     user_id: i64,
     file_id: Option<i64>,
     folder_id: Option<i64>,
+    now: DateTime<Utc>,
 ) -> Result<Option<share::Model>> {
-    find_active_by_resource_in_scope(db, ShareScope::Personal { user_id }, file_id, folder_id).await
+    find_active_by_resource_in_scope(
+        db,
+        ShareScope::Personal { user_id },
+        file_id,
+        folder_id,
+        now,
+    )
+    .await
 }
 
 /// Returns the team's active share of a file or folder, ignoring expired or exhausted ones.
@@ -277,16 +286,18 @@ pub async fn find_active_by_team_resource<C: ConnectionTrait>(
     team_id: i64,
     file_id: Option<i64>,
     folder_id: Option<i64>,
+    now: DateTime<Utc>,
 ) -> Result<Option<share::Model>> {
-    find_active_by_resource_in_scope(db, ShareScope::Team { team_id }, file_id, folder_id).await
+    find_active_by_resource_in_scope(db, ShareScope::Team { team_id }, file_id, folder_id, now)
+        .await
 }
 
-fn active_share_condition() -> Condition {
+fn active_share_condition(now: DateTime<Utc>) -> Condition {
     Condition::all()
         .add(
             Condition::any()
                 .add(share::Column::ExpiresAt.is_null())
-                .add(share::Column::ExpiresAt.gte(Utc::now())),
+                .add(share::Column::ExpiresAt.gte(now)),
         )
         .add(available_downloads_condition())
 }
@@ -302,6 +313,7 @@ async fn find_active_ids_in_scope<C: ConnectionTrait>(
     scope: ShareScope,
     column: share::Column,
     ids: &[i64],
+    now: DateTime<Utc>,
 ) -> Result<HashSet<i64>> {
     if ids.is_empty() {
         return Ok(HashSet::new());
@@ -313,7 +325,7 @@ async fn find_active_ids_in_scope<C: ConnectionTrait>(
         .filter(scope_condition(scope))
         .filter(column.is_in(ids.iter().copied()))
         .filter(column.is_not_null())
-        .filter(active_share_condition())
+        .filter(active_share_condition(now))
         .into_tuple::<Option<i64>>()
         .all(db)
         .await
@@ -327,12 +339,14 @@ pub async fn find_active_file_ids<C: ConnectionTrait>(
     db: &C,
     user_id: i64,
     file_ids: &[i64],
+    now: DateTime<Utc>,
 ) -> Result<HashSet<i64>> {
     find_active_ids_in_scope(
         db,
         ShareScope::Personal { user_id },
         share::Column::FileId,
         file_ids,
+        now,
     )
     .await
 }
@@ -342,12 +356,14 @@ pub async fn find_active_team_file_ids<C: ConnectionTrait>(
     db: &C,
     team_id: i64,
     file_ids: &[i64],
+    now: DateTime<Utc>,
 ) -> Result<HashSet<i64>> {
     find_active_ids_in_scope(
         db,
         ShareScope::Team { team_id },
         share::Column::FileId,
         file_ids,
+        now,
     )
     .await
 }
@@ -357,12 +373,14 @@ pub async fn find_active_folder_ids<C: ConnectionTrait>(
     db: &C,
     user_id: i64,
     folder_ids: &[i64],
+    now: DateTime<Utc>,
 ) -> Result<HashSet<i64>> {
     find_active_ids_in_scope(
         db,
         ShareScope::Personal { user_id },
         share::Column::FolderId,
         folder_ids,
+        now,
     )
     .await
 }
@@ -372,12 +390,14 @@ pub async fn find_active_team_folder_ids<C: ConnectionTrait>(
     db: &C,
     team_id: i64,
     folder_ids: &[i64],
+    now: DateTime<Utc>,
 ) -> Result<HashSet<i64>> {
     find_active_ids_in_scope(
         db,
         ShareScope::Team { team_id },
         share::Column::FolderId,
         folder_ids,
+        now,
     )
     .await
 }

@@ -82,11 +82,24 @@ pub(crate) async fn create_share_in_scope(
             // 这里在锁住目标资源后再检查，可避免并发创建时双写活跃 share。
             let existing = match scope {
                 WorkspaceStorageScope::Personal { user_id } => {
-                    share_repo::find_active_by_resource(txn, user_id, file_id, folder_id).await?
+                    share_repo::find_active_by_resource(
+                        txn,
+                        user_id,
+                        file_id,
+                        folder_id,
+                        state.forge_stores().clock.now(),
+                    )
+                    .await?
                 }
                 WorkspaceStorageScope::Team { team_id, .. } => {
-                    share_repo::find_active_by_team_resource(txn, team_id, file_id, folder_id)
-                        .await?
+                    share_repo::find_active_by_team_resource(
+                        txn,
+                        team_id,
+                        file_id,
+                        folder_id,
+                        state.forge_stores().clock.now(),
+                    )
+                    .await?
                 }
             };
 

@@ -251,16 +251,40 @@ async fn load_active_ids_from_database(
 ) -> Result<HashSet<i64>> {
     match (scope, kind) {
         (WorkspaceResourceScope::Personal { user_id }, ShareTargetKind::File) => {
-            share_repo::find_active_file_ids(state.reader_db(), user_id, ids).await
+            share_repo::find_active_file_ids(
+                state.reader_db(),
+                user_id,
+                ids,
+                state.forge_stores().clock.now(),
+            )
+            .await
         }
         (WorkspaceResourceScope::Personal { user_id }, ShareTargetKind::Folder) => {
-            share_repo::find_active_folder_ids(state.reader_db(), user_id, ids).await
+            share_repo::find_active_folder_ids(
+                state.reader_db(),
+                user_id,
+                ids,
+                state.forge_stores().clock.now(),
+            )
+            .await
         }
         (WorkspaceResourceScope::Team { team_id }, ShareTargetKind::File) => {
-            share_repo::find_active_team_file_ids(state.reader_db(), team_id, ids).await
+            share_repo::find_active_team_file_ids(
+                state.reader_db(),
+                team_id,
+                ids,
+                state.forge_stores().clock.now(),
+            )
+            .await
         }
         (WorkspaceResourceScope::Team { team_id }, ShareTargetKind::Folder) => {
-            share_repo::find_active_team_folder_ids(state.reader_db(), team_id, ids).await
+            share_repo::find_active_team_folder_ids(
+                state.reader_db(),
+                team_id,
+                ids,
+                state.forge_stores().clock.now(),
+            )
+            .await
         }
     }
 }
