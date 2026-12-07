@@ -1,6 +1,6 @@
+use aster_forge_utils::time::{Clock as _, SystemClock};
 use std::collections::BTreeMap;
 
-use chrono::Utc;
 use sea_orm::{DatabaseConnection, IntoActiveModel, NotSet};
 use serde::Serialize;
 
@@ -109,7 +109,7 @@ pub(crate) fn policy<T: Serialize>(
     connector_values: T,
     behavior: StoragePolicyBehaviorConfig,
 ) -> storage_policy::Model {
-    let now = Utc::now();
+    let now = SystemClock.now();
     storage_policy::Model {
         id: 1,
         name: "test-policy".to_string(),

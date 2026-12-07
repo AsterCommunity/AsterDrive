@@ -1,6 +1,6 @@
 //! Provider evidence: developer-docs/zh-CN/reference/storage-provider-evidence.md#remote
+use aster_forge_utils::time::{Clock as _, SystemClock};
 use async_trait::async_trait;
-use chrono::Utc;
 use serde::{Deserialize, Serialize};
 use std::sync::Arc;
 
@@ -472,8 +472,8 @@ impl StorageConnector for RemoteConnector {
             tunnel_last_handshake_at: None,
             binding_revision: 1,
             binding_applied_revision: 0,
-            created_at: Utc::now(),
-            updated_at: Utc::now(),
+            created_at: SystemClock.now(),
+            updated_at: SystemClock.now(),
         };
         let config = Self::decode_config(policy)?;
         Ok(Arc::new(context.remote_protocol()?.driver_for_config(

@@ -1,8 +1,8 @@
+use aster_forge_utils::time::{Clock as _, SystemClock};
 use std::sync::Arc;
 
 use aster_forge_xml::{ElementRef, NodeRef, OwnedDocument, ParseOptions};
 use async_trait::async_trait;
-use chrono::Utc;
 
 use crate::errors::{AsterError, MapAsterErr};
 use aster_drive_model::types::{
@@ -30,7 +30,7 @@ fn media_info_xml_options() -> ParseOptions {
 
 impl TencentCosDriver {
     pub(super) fn signed_ci_media_info_url(&self, path: &str) -> Result<String> {
-        let now = Utc::now();
+        let now = SystemClock.now();
         let start = now.timestamp();
         let end = (now
             + chrono::Duration::from_std(MAX_COS_THUMBNAIL_TTL)

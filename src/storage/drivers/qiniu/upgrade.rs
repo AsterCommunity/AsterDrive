@@ -4,6 +4,7 @@ use super::{
     QiniuDownloadDelivery, QiniuDriver, QiniuDriverConfig, QiniuStaticCredentials, http, invalid,
 };
 use aster_drive_storage::{Result, StorageDriver, StorageErrorKind, storage_driver_error};
+use aster_forge_utils::time::{Clock as _, SystemClock};
 use serde::{Deserialize, Serialize};
 use std::{collections::BTreeSet, sync::Arc, time::Duration};
 use url::Url;
@@ -373,7 +374,7 @@ impl QiniuDriver {
         let url = self.private_url(
             &self.config.download_origin,
             path,
-            chrono::Utc::now().timestamp() + 60,
+            SystemClock.now().timestamp() + 60,
             &[],
         )?;
         let response = http::checked(

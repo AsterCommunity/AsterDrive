@@ -1,3 +1,4 @@
+use aster_forge_utils::time::{Clock as _, SystemClock};
 use std::sync::Arc;
 use std::time::Duration;
 
@@ -177,7 +178,7 @@ impl RemoteTunnelRegistry {
 
     pub(crate) fn update_last_handshake(&self, remote_node_id: i64) {
         self.last_handshake_at
-            .insert(remote_node_id, chrono::Utc::now());
+            .insert(remote_node_id, SystemClock.now());
     }
 
     pub(crate) fn record_handshake(
@@ -212,7 +213,7 @@ impl RemoteTunnelRegistry {
                 "connected",
                 &state,
                 lane_id.as_deref().or(state.first_lane_id.as_deref()),
-                chrono::Utc::now(),
+                SystemClock.now(),
             );
         }
         self.schedule_lifecycle_expiry(remote_node.clone(), observation_revision);
@@ -256,7 +257,7 @@ impl RemoteTunnelRegistry {
                 reason.as_str(),
                 &state,
                 state.first_lane_id.as_deref(),
-                chrono::Utc::now(),
+                SystemClock.now(),
             );
         }
     }
@@ -303,7 +304,7 @@ impl RemoteTunnelRegistry {
             reason.as_str(),
             &state,
             state.first_lane_id.as_deref(),
-            chrono::Utc::now(),
+            SystemClock.now(),
         );
     }
 
@@ -431,7 +432,7 @@ impl RemoteTunnelRegistry {
 fn is_recent_tunnel_handshake_at(last_handshake_at: chrono::DateTime<chrono::Utc>) -> bool {
     chrono::Duration::from_std(REMOTE_TUNNEL_ONLINE_TTL)
         .ok()
-        .is_some_and(|ttl| last_handshake_at + ttl > chrono::Utc::now())
+        .is_some_and(|ttl| last_handshake_at + ttl > SystemClock.now())
 }
 
 /// Builds the transient error returned when no reverse tunnel connection is

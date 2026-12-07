@@ -1,3 +1,4 @@
+use aster_forge_utils::time::{Clock as _, SystemClock};
 use http::Method;
 
 use crate::storage::remote_protocol::{
@@ -43,7 +44,7 @@ fn signed_headers(
     body_sha256: &str,
     nonce: &str,
 ) -> Vec<(String, String)> {
-    let timestamp = chrono::Utc::now().timestamp();
+    let timestamp = SystemClock.now().timestamp();
     let signature = sign_internal_request(
         &remote_node.secret_key,
         method.as_str(),

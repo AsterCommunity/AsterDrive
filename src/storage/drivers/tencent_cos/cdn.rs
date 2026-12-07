@@ -3,6 +3,7 @@
 //! <https://cloud.tencent.com/document/product/228/41625>
 //! Only sign/t are emitted: Type D does not authenticate response overrides.
 
+use aster_forge_utils::time::{Clock as _, SystemClock};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use aster_drive_storage::{
@@ -51,7 +52,7 @@ impl TencentCosDriver {
         expires: Duration,
         options: &DirectDownloadOptions,
     ) -> Result<Option<DirectDownloadRequest>> {
-        let now = SystemTime::now()
+        let now = std::time::SystemTime::from(SystemClock.now())
             .duration_since(UNIX_EPOCH)
             .map_err(|_| {
                 storage_driver_error(

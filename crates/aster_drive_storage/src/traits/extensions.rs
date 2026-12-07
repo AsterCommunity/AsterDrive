@@ -12,6 +12,7 @@ use crate::traits::driver::{
     StoragePathVisitor,
 };
 use aster_drive_model::types::{MediaMetadataKind, MediaMetadataPayload};
+use aster_forge_utils::time::{Clock as _, SystemClock};
 use async_trait::async_trait;
 use chrono::{DateTime, Utc};
 use serde::{Deserialize, Serialize};
@@ -554,7 +555,7 @@ impl StorageCapacityInfo {
             available_bytes: None,
             used_bytes: None,
             source: source.into(),
-            observed_at: Utc::now(),
+            observed_at: SystemClock.now(),
         }
     }
 
@@ -566,7 +567,7 @@ impl StorageCapacityInfo {
             available_bytes: None,
             used_bytes: None,
             source: source.into(),
-            observed_at: Utc::now(),
+            observed_at: SystemClock.now(),
         }
     }
 

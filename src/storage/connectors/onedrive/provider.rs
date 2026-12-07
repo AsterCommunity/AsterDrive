@@ -1,3 +1,4 @@
+use aster_forge_utils::time::{Clock as _, SystemClock};
 use chrono::{Duration, Utc};
 use secrecy::{ExposeSecret, SecretString};
 use std::{fmt, sync::Arc};
@@ -395,7 +396,7 @@ impl MicrosoftGraphAccessTokenProvider for MicrosoftGraphCredentialTokenProvider
                 ));
             }
         };
-        let now = Utc::now();
+        let now = SystemClock.now();
         let expires_at = token
             .expires_in
             .and_then(|seconds| (seconds > 0).then(|| now + Duration::seconds(seconds)));
@@ -550,7 +551,7 @@ impl MicrosoftGraphAccessTokenProvider for MicrosoftGraphCleanupTokenProvider {
                     format!("refresh Microsoft Graph cleanup access token: {error}"),
                 )
             })?;
-        let now = Utc::now();
+        let now = SystemClock.now();
         cache.access_token = token.access_token;
         cache.expires_at = token
             .expires_in
@@ -693,7 +694,7 @@ impl MicrosoftGraphCredentialTokenProvider {
 }
 
 fn cached_access_token_is_fresh(expires_at: Option<chrono::DateTime<Utc>>) -> bool {
-    expires_at.is_some_and(|expires_at| expires_at > Utc::now() + Duration::seconds(60))
+    expires_at.is_some_and(|expires_at| expires_at > SystemClock.now() + Duration::seconds(60))
 }
 
 fn microsoft_graph_audit_fields(

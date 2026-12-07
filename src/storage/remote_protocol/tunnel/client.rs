@@ -24,6 +24,7 @@ use crate::storage::remote_protocol::{
 use aster_drive_model::entities::master_binding;
 use aster_drive_model::types::ResolvedRemoteTransport;
 use aster_drive_storage::StorageErrorKind;
+use aster_forge_utils::time::{Clock as _, SystemClock};
 use bytes::Bytes;
 use futures::{SinkExt, StreamExt};
 use reqwest::Method;
@@ -1371,7 +1372,7 @@ fn signed_master_ws_request(
     binding: &master_binding::Model,
     url: &str,
 ) -> Result<tokio_tungstenite::tungstenite::handshake::client::Request> {
-    let timestamp = chrono::Utc::now().timestamp();
+    let timestamp = SystemClock.now().timestamp();
     let nonce = aster_forge_utils::id::new_uuid();
     let signature = sign_internal_request(
         &binding.secret_key,

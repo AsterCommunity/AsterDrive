@@ -5,6 +5,7 @@
 //! 属于 `StorageDriver`，应放在 `storage::connectors` 和 connector descriptor。
 
 use crate::error::{MapStorageErr, Result, StorageErrorKind, storage_driver_error};
+use aster_forge_utils::time::{Clock as _, SystemClock};
 use async_trait::async_trait;
 use chrono::{DateTime, Utc};
 use serde::{Deserialize, Serialize};
@@ -103,7 +104,7 @@ impl DirectDownloadRequest {
     pub fn temporary_url(url: impl Into<String>, expires_in: std::time::Duration) -> Self {
         let expires_at = chrono::Duration::from_std(expires_in)
             .ok()
-            .and_then(|duration| Utc::now().checked_add_signed(duration));
+            .and_then(|duration| SystemClock.now().checked_add_signed(duration));
         Self {
             url: url.into(),
             credentials: DirectDownloadCredentials::Omit,

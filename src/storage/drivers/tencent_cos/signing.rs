@@ -1,4 +1,5 @@
 use crate::errors::{AsterError, MapAsterErr, Result};
+use aster_forge_utils::time::{Clock as _, SystemClock};
 use aws_credential_types::Credentials;
 use aws_runtime::auth::{HttpSignatureType, SigV4OperationSigningConfig};
 use aws_smithy_runtime_api::box_error::BoxError;
@@ -273,7 +274,7 @@ impl TencentCosDriver {
             params.push(("response-content-type".to_string(), value.clone()));
         }
 
-        let start = std::time::SystemTime::now()
+        let start = std::time::SystemTime::from(SystemClock.now())
             .duration_since(UNIX_EPOCH)
             .map_aster_err_ctx("read system time", AsterError::storage_driver_error)?
             .as_secs();

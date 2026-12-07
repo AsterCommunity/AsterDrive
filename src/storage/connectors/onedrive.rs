@@ -1,4 +1,5 @@
 //! Provider evidence: developer-docs/zh-CN/reference/storage-provider-evidence.md#onedrive
+use aster_forge_utils::time::{Clock as _, SystemClock};
 use async_trait::async_trait;
 use sea_orm::ConnectionTrait;
 use secrecy::{ExposeSecret, SecretString};
@@ -1697,7 +1698,7 @@ impl StorageConnector for OneDriveConnector {
         authorization.subject = Some(root_item.id.clone());
         authorization.status = StorageCredentialStatus::Authorized;
         authorization.status_reason = None;
-        authorization.last_validated_at = Some(chrono::Utc::now());
+        authorization.last_validated_at = Some(SystemClock.now());
         authorization.metadata = OneDriveAuthorizationMetadataV1 {
             cloud: connector_config.cloud,
             drive_id: location.drive_id.clone(),

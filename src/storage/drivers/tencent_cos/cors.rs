@@ -3,6 +3,7 @@
 //! Provider references: [`GET Bucket cors`](https://cloud.tencent.com/document/product/436/8274)
 //! and [`PUT Bucket cors`](https://cloud.tencent.com/document/product/436/8279).
 
+use aster_forge_utils::time::{Clock as _, SystemClock};
 use std::sync::Arc;
 use std::time::{SystemTime, UNIX_EPOCH};
 
@@ -516,7 +517,7 @@ fn element_text(element: &ElementRef<'_, Arc<[u8]>>) -> Option<String> {
 }
 
 fn cos_key_time() -> Result<String> {
-    let now = SystemTime::now()
+    let now = std::time::SystemTime::from(SystemClock.now())
         .duration_since(UNIX_EPOCH)
         .map_aster_err_ctx("COS signing clock", AsterError::storage_driver_error)?
         .as_secs();

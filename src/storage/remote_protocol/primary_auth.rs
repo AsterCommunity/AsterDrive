@@ -33,7 +33,7 @@ pub async fn authorize_remote_node_request<S: SharedRuntimeState>(
     let nonce = header_value(headers, INTERNAL_AUTH_NONCE_HEADER)?;
     let signature = header_value(headers, INTERNAL_AUTH_SIGNATURE_HEADER)?;
 
-    let now = chrono::Utc::now().timestamp();
+    let now = state.forge_stores().clock.now().timestamp();
     if (now - timestamp).abs() > INTERNAL_AUTH_SKEW_SECS {
         return Err(AsterError::auth_token_invalid(
             "remote node auth timestamp is outside allowed skew",
@@ -63,7 +63,8 @@ pub async fn authorize_remote_node_request<S: SharedRuntimeState>(
         state.writer_db(),
         &nonce_state_key,
         "",
-        chrono::Utc::now() + chrono::Duration::seconds(INTERNAL_AUTH_NONCE_TTL_SECS as i64),
+        state.forge_stores().clock.now()
+            + chrono::Duration::seconds(INTERNAL_AUTH_NONCE_TTL_SECS as i64),
         state.forge_stores().clock.now(),
     )
     .await?

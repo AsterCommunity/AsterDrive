@@ -1,5 +1,5 @@
+use aster_forge_utils::time::{Clock as _, SystemClock};
 use async_trait::async_trait;
-use chrono::Utc;
 use url::Url;
 
 use crate::errors::{AsterError, MapAsterErr};
@@ -20,7 +20,7 @@ impl TencentCosDriver {
     ) -> Result<String> {
         let width = max_width.max(1);
         let height = max_height.max(1);
-        let now = Utc::now();
+        let now = SystemClock.now();
         let start = now.timestamp();
         let end = (now
             + chrono::Duration::from_std(MAX_COS_THUMBNAIL_TTL)

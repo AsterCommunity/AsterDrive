@@ -1,3 +1,4 @@
+use aster_forge_utils::time::{Clock as _, SystemClock};
 use async_trait::async_trait;
 use std::path::{Path, PathBuf};
 use tokio::io::{AsyncRead, AsyncSeekExt};
@@ -181,7 +182,7 @@ impl StorageDriver for LocalDriver {
                         .map_storage_err(StorageErrorKind::Misconfigured)?,
                 ),
                 source: "local_filesystem".to_string(),
-                observed_at: chrono::Utc::now(),
+                observed_at: SystemClock.now(),
             })
         })
         .await

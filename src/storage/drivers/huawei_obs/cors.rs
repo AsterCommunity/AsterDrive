@@ -2,6 +2,7 @@
 //! developer-docs/zh-CN/design/huawei-obs-cors-contract.md.
 //! This client never uses the separate CDN download domain.
 
+use aster_forge_utils::time::{Clock as _, SystemClock};
 use std::sync::Arc;
 
 use aster_forge_http::read_reqwest_body_limited;
@@ -205,7 +206,7 @@ impl ObsCorsClient {
             self.use_cname,
             &self.credentials,
             md5.as_deref(),
-            std::time::SystemTime::now(),
+            std::time::SystemTime::from(SystemClock.now()),
         )
         .map_aster_err_ctx("sign OBS CORS request", AsterError::storage_driver_error)?;
         let mut request = self.client.request(

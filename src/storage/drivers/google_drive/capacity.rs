@@ -8,7 +8,7 @@
 //! <https://developers.google.com/workspace/drive/api/reference/rest/v3/about>
 use super::*;
 use aster_drive_storage::{StorageCapacityInfo, StorageCapacityStatus};
-use chrono::Utc;
+use aster_forge_utils::time::{Clock as _, SystemClock};
 
 #[derive(Deserialize)]
 struct About {
@@ -42,7 +42,7 @@ impl GoogleDriveDriver {
             available_bytes: None,
             used_bytes: None,
             source: "google_drive_account".into(),
-            observed_at: Utc::now(),
+            observed_at: SystemClock.now(),
         };
         if self.shared_drive_id.is_some() {
             info.source = "google_drive_shared_drive".into();

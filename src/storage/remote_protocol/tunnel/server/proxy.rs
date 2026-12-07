@@ -1,3 +1,4 @@
+use aster_forge_utils::time::{Clock as _, SystemClock};
 use std::sync::Arc;
 use std::{collections::HashSet, str};
 
@@ -117,7 +118,7 @@ impl ClusterRemoteTunnelBroker {
             Some(query) => format!("{}?{query}", url.path()),
             None => url.path().to_string(),
         };
-        let timestamp = chrono::Utc::now().timestamp();
+        let timestamp = SystemClock.now().timestamp();
         let nonce = aster_forge_utils::id::new_uuid();
         // proxy body 是流式转发，无法预计算 digest，签空串占位
         let signature = sign_internal_request(
@@ -457,7 +458,7 @@ async fn authorize_proxy_request<S: SharedRuntimeState>(
         .map_err(|_| AsterError::auth_token_invalid("invalid tunnel proxy timestamp"))?;
     let nonce = proxy_header(req.headers(), INTERNAL_AUTH_NONCE_HEADER)?;
     let signature = proxy_header(req.headers(), INTERNAL_AUTH_SIGNATURE_HEADER)?;
-    if (chrono::Utc::now().timestamp() - timestamp).abs() > INTERNAL_AUTH_SKEW_SECS {
+    if (state.forge_stores().clock.now().timestamp() - timestamp).abs() > INTERNAL_AUTH_SKEW_SECS {
         return Err(AsterError::auth_token_invalid(
             "tunnel proxy timestamp is outside allowed skew",
         ));
@@ -496,7 +497,8 @@ async fn authorize_proxy_request<S: SharedRuntimeState>(
         state.writer_db(),
         &nonce_key,
         "",
-        chrono::Utc::now() + chrono::Duration::seconds(INTERNAL_AUTH_NONCE_TTL_SECS as i64),
+        state.forge_stores().clock.now()
+            + chrono::Duration::seconds(INTERNAL_AUTH_NONCE_TTL_SECS as i64),
         state.forge_stores().clock.now(),
     )
     .await?

@@ -3,6 +3,7 @@
 //! Provider references: [`GetBucketCors`](https://help.aliyun.com/zh/oss/developer-reference/getbucketcors)
 //! and [`PutBucketCors`](https://help.aliyun.com/zh/oss/developer-reference/putbucketcors).
 
+use aster_forge_utils::time::{Clock as _, SystemClock};
 use std::sync::Arc;
 
 use aster_forge_http::read_reqwest_body_limited;
@@ -203,7 +204,7 @@ impl OssCorsClient {
                 region: &self.region,
                 access_key: &self.access_key,
                 secret_key: &self.secret_key,
-                now: Utc::now(),
+                now: SystemClock.now(),
             },
             xml.as_ref().map(|_| "application/xml"),
             md5.as_deref(),

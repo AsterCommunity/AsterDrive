@@ -1,3 +1,4 @@
+use aster_forge_utils::time::{Clock as _, SystemClock};
 use reqwest::Method;
 
 use crate::errors::Result;
@@ -42,7 +43,7 @@ pub async fn send_signed_master_request(
             format!("parse remote master request url: {error}"),
         )
     })?;
-    let timestamp = chrono::Utc::now().timestamp();
+    let timestamp = SystemClock.now().timestamp();
     let nonce = aster_forge_utils::id::new_uuid();
     let signature = sign_internal_request(
         &binding.secret_key,

@@ -18,6 +18,7 @@ use crate::{
 };
 use aster_drive_model::types::StorageCredentialStatus;
 use aster_drive_storage::{ConnectorId, StorageErrorKind};
+use aster_forge_utils::time::{Clock as _, SystemClock};
 use chrono::{DateTime, Utc};
 use serde::Deserialize;
 use std::sync::Arc;
@@ -39,7 +40,7 @@ impl TokenResponse {
                 .access_token
                 .bytes()
                 .any(|byte| !byte.is_ascii_graphic())
-            || self.expires_at(Utc::now()).is_none()
+            || self.expires_at(SystemClock.now()).is_none()
             || self
                 .token_type
                 .as_deref()
@@ -180,7 +181,7 @@ impl GoogleTokenProvider {
             if !auth.access_token.is_empty()
                 && auth
                     .expires_at
-                    .is_some_and(|s| s > Utc::now() + chrono::Duration::seconds(60))
+                    .is_some_and(|s| s > SystemClock.now() + chrono::Duration::seconds(60))
             {
                 return Ok(auth.access_token.clone());
             }
@@ -252,7 +253,7 @@ impl GoogleTokenProvider {
                 )
             })?;
             token.validate()?;
-            let now = Utc::now();
+            let now = SystemClock.now();
             let mut updated = cache.clone();
             let auth = updated.authorization.as_mut().ok_or_else(|| {
                 storage_driver_error(

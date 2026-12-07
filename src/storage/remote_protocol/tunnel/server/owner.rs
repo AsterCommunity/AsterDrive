@@ -1,3 +1,4 @@
+use aster_forge_utils::time::{Clock as _, SystemClock};
 use std::collections::HashMap;
 use std::future::Future;
 use std::sync::Arc;
@@ -249,7 +250,7 @@ impl RemoteTunnelOwnerDirectory {
                     },
                 );
                 let owner = self
-                    .persist_owner(remote_node_id, lease_expires_at(Utc::now()))
+                    .persist_owner(remote_node_id, lease_expires_at(SystemClock.now()))
                     .await?;
                 Ok(RemoteTunnelOwnerClaim::Owned(owner))
             }
@@ -302,7 +303,7 @@ impl RemoteTunnelOwnerDirectory {
             return Ok(false);
         }
 
-        self.persist_owner(remote_node_id, lease_expires_at(Utc::now()))
+        self.persist_owner(remote_node_id, lease_expires_at(SystemClock.now()))
             .await?;
         Ok(true)
     }
@@ -381,7 +382,7 @@ impl RemoteTunnelOwnerDirectory {
         &self,
         remote_node_id: i64,
     ) -> Result<Option<RemoteTunnelOwnerLease>> {
-        let now = Utc::now();
+        let now = SystemClock.now();
         let Some(lease) = self
             .leases
             .current_holder(&owner_lease_id(remote_node_id))
@@ -457,7 +458,7 @@ impl RemoteTunnelOwnerDirectory {
                 internal_endpoint: self.internal_endpoint.clone(),
                 fencing_token: self.fencing_token.clone(),
                 lease_expires_at: expires_at,
-                updated_at: Utc::now(),
+                updated_at: SystemClock.now(),
             },
         )
         .await?;

@@ -6,11 +6,12 @@
 //! <https://learn.microsoft.com/rest/api/storageservices/create-service-sas>
 //! <https://learn.microsoft.com/rest/api/storageservices/authorize-with-shared-key>
 
+use aster_forge_utils::time::{Clock as _, SystemClock};
 use std::time::Duration;
 
 use aster_drive_storage::{Result, StorageErrorKind, storage_driver_error};
 use azure_core::{credentials::Secret, hmac::hmac_sha256};
-use chrono::{SecondsFormat, Utc};
+use chrono::SecondsFormat;
 
 use super::{AZURE_STORAGE_VERSION, AzureBlobDriver, AzureBlobResponseHeaders};
 
@@ -23,8 +24,8 @@ impl AzureBlobDriver {
         response_headers: AzureBlobResponseHeaders<'_>,
         signed_protocol: &str,
     ) -> Result<String> {
-        let starts_on = Utc::now() - chrono::Duration::minutes(5);
-        let expires_on = Utc::now()
+        let starts_on = SystemClock.now() - chrono::Duration::minutes(5);
+        let expires_on = SystemClock.now()
             + chrono::Duration::from_std(expires).map_err(|error| {
                 storage_driver_error(
                     StorageErrorKind::Misconfigured,

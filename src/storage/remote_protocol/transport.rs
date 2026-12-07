@@ -1,3 +1,4 @@
+use aster_forge_utils::time::{Clock as _, SystemClock};
 use std::sync::{Arc, LazyLock};
 use std::time::Duration;
 
@@ -277,7 +278,7 @@ impl RemoteTransport for DirectHttpTransport {
         let content_length = request.body.content_length()?;
         let body_sha256 = request.body.body_sha256();
         let url = self.url_for_request(&request.path_and_query)?;
-        let request_timestamp = chrono::Utc::now().timestamp();
+        let request_timestamp = SystemClock.now().timestamp();
         let request_nonce = uuid::Uuid::new_v4().to_string();
         let mut builder = signed_request(
             &self.client,
@@ -863,7 +864,8 @@ fn presigned_expires_at(expires: Duration) -> Result<i64> {
         ));
     }
 
-    chrono::Utc::now()
+    SystemClock
+        .now()
         .timestamp()
         .checked_add(expires_secs)
         .ok_or_else(|| {
