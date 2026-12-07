@@ -555,8 +555,8 @@ mod tests {
             tunnel_last_handshake_at: Set(None),
             binding_revision: Set(1),
             binding_applied_revision: Set(0),
-            created_at: Set(Utc::now()),
-            updated_at: Set(Utc::now()),
+            created_at: Set(DateTime::UNIX_EPOCH),
+            updated_at: Set(DateTime::UNIX_EPOCH),
         }
         .insert(&db)
         .await
