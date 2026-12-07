@@ -231,18 +231,50 @@ fn database_connection_failures_and_lost_connections_keep_forge_classification()
     assert!(!classified.database_commit_outcome_uncertain());
 }
 
-#[test]
-fn mail_delivery_errors_map_by_variant_with_fixed_text() {
-    use aster_forge_mail::{
-        MailAddressRole, MailDeliveryError, MailSendTimeout, MailSettingsProblem,
-    };
+/// An address the SMTP sender refuses, through the sender itself: it parses both addresses before
+/// it connects, so no server is reached.
+async fn invalid_recipient_error() -> aster_forge_mail::MailDeliveryError {
+    let sender = aster_forge_mail::smtp_sender(
+        || aster_forge_mail::MailRuntimeSettings {
+            smtp_host: "127.0.0.1".to_string(),
+            smtp_port: 9,
+            smtp_username: String::new(),
+            smtp_password: String::new(),
+            from_address: "noreply@example.com".to_string(),
+            from_name: String::new(),
+            encryption_enabled: false,
+        },
+        aster_forge_mail::MailSendTimeout::DEFAULT,
+    );
+    sender
+        .send(aster_forge_mail::MailMessage {
+            from: aster_forge_mail::MailRecipient {
+                address: "noreply@example.com".to_string(),
+                display_name: None,
+            },
+            to: aster_forge_mail::MailRecipient {
+                address: "user-at-example".to_string(),
+                display_name: None,
+            },
+            subject: "subject".to_string(),
+            text_body: "text".to_string(),
+            html_body: "<p>html</p>".to_string(),
+            idempotency_key: None,
+        })
+        .await
+        .expect_err("the recipient is not an address")
+}
 
-    let invalid_address = || MailDeliveryError::InvalidAddress {
-        role: MailAddressRole::Recipient,
-        source: "user-at-example"
-            .parse::<lettre::Address>()
-            .expect_err("the literal is not an address"),
-    };
+#[tokio::test]
+async fn mail_delivery_errors_map_by_variant_with_fixed_text() {
+    use aster_forge_mail::{MailDeliveryError, MailSendTimeout, MailSettingsProblem, SmtpFailure};
+
+    let refused = |code| MailDeliveryError::Smtp(SmtpFailure::refused(code).expect("a refusal"));
+    let invalid_address = invalid_recipient_error().await;
+    assert!(
+        matches!(invalid_address, MailDeliveryError::InvalidAddress { .. }),
+        "{invalid_address:?}"
+    );
     let cases = [
         (
             MailDeliveryError::NotConfigured(MailSettingsProblem::Missing),
@@ -254,7 +286,13 @@ fn mail_delivery_errors_map_by_variant_with_fixed_text() {
             "E008",
             StatusCode::SERVICE_UNAVAILABLE,
         ),
-        (invalid_address(), "E005", StatusCode::BAD_REQUEST),
+        (invalid_address, "E005", StatusCode::BAD_REQUEST),
+        // Permanent refusals (a misconfigured relay), a transient one and a refused login all
+        // report a failed delivery; the reply code is in the fixed text.
+        (refused(550), "E009", StatusCode::SERVICE_UNAVAILABLE),
+        (refused(553), "E009", StatusCode::SERVICE_UNAVAILABLE),
+        (refused(451), "E009", StatusCode::SERVICE_UNAVAILABLE),
+        (refused(535), "E009", StatusCode::SERVICE_UNAVAILABLE),
         (
             MailDeliveryError::TimedOut {
                 timeout: MailSendTimeout::DEFAULT,
@@ -278,8 +316,36 @@ fn mail_delivery_errors_map_by_variant_with_fixed_text() {
         let display = forge_error.to_string();
         assert_maps(&AsterError::from(forge_error), code, status, &display);
     }
-    let address = AsterError::from(invalid_address());
+    let address = AsterError::from(invalid_recipient_error().await);
     assert!(!address.message().contains("user-at-example"), "{address}");
+    assert!(
+        AsterError::from(refused(553)).message().contains("553"),
+        "the reply code is reported"
+    );
+}
+
+#[test]
+fn smtp_refusals_are_permanent_only_for_non_login_5yz_replies() {
+    use aster_forge_mail::{MailDeliveryError, SmtpFailure, SmtpFailureKind};
+
+    let refused = |code| SmtpFailure::refused(code).expect("a refusal");
+    for (code, kind, permanent) in [
+        (550, SmtpFailureKind::Permanent, true),
+        (553, SmtpFailureKind::Permanent, true),
+        (451, SmtpFailureKind::Transient, false),
+        (421, SmtpFailureKind::Transient, false),
+        (535, SmtpFailureKind::Authentication, false),
+        (530, SmtpFailureKind::Authentication, false),
+    ] {
+        let failure = refused(code);
+        assert_eq!(failure.kind(), kind, "{code}");
+        assert_eq!(failure.reply_code(), Some(code));
+        assert_eq!(
+            MailDeliveryError::Smtp(failure).is_permanent(),
+            permanent,
+            "{code}"
+        );
+    }
 }
 
 #[test]
@@ -381,4 +447,21 @@ fn crypto_errors_are_internal_errors_without_library_text() {
         "message authentication tag mismatch",
     );
     assert_eq!(error.api_error_code(), ApiErrorCode::InternalServerError);
+}
+
+#[test]
+fn a_refused_rate_limiter_startup_check_is_a_configuration_error() {
+    let error = aster_forge_cache::GcraStartupError::RedisVersionUnsupported {
+        found: "4.0.14".to_string(),
+        required: "5.0",
+    };
+    let display = error.to_string();
+    let startup = AsterError::from(error);
+
+    assert_eq!(startup.code(), "E003");
+    assert!(startup.message().ends_with(&display), "{startup}");
+    assert!(
+        startup.message().contains("[rate_limit] enabled = false"),
+        "{startup}"
+    );
 }
