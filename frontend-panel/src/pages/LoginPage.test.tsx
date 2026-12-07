@@ -1851,7 +1851,8 @@ describe("LoginPage", () => {
 		);
 	});
 
-	it("shows an error toast for expired verification redirects", async () => {
+	it("ignores the retired expired verification redirect", async () => {
+		// Expired links are answered as invalid; no redirect carries `expired` any more.
 		mockState.location = {
 			hash: "",
 			pathname: "/login",
@@ -1860,23 +1861,8 @@ describe("LoginPage", () => {
 
 		render(<LoginPage />);
 
-		await waitFor(() =>
-			expect(mockState.toastError).toHaveBeenCalledWith(
-				"verify_contact_expired_title",
-				{
-					description: "verify_contact_expired_desc",
-					id: "contact-verification-expired-login",
-				},
-			),
-		);
-		expect(mockState.navigate).toHaveBeenCalledWith(
-			{
-				hash: "",
-				pathname: "/login",
-				search: "",
-			},
-			{ replace: true },
-		);
+		await new Promise((resolve) => setTimeout(resolve, 0));
+		expect(mockState.toastError).not.toHaveBeenCalled();
 	});
 
 	it("shows query toasts for invalid, missing, and activated verification redirects", async () => {

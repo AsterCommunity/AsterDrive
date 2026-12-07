@@ -13,6 +13,11 @@
 //!    created by Forge's own migration set) with Forge send cooldowns; links sent before the
 //!    upgrade stop working and their owners request new ones.
 //!
+//! Before any of that, the account identities are checked against their canonical form
+//! (`m20261209_000004_canonical_account_identities`, which rewrites them later in this upgrade):
+//! a username or address collision refuses the upgrade here, while nothing has changed yet,
+//! instead of after this migration's DDL, which MySQL cannot roll back.
+//!
 //! Every step is idempotent, so a rerun after an interrupted run completes the work.
 //! Irreversible: the dropped links and claims cannot be restored.
 
@@ -28,6 +33,9 @@ pub struct Migration;
 #[async_trait::async_trait]
 impl MigrationTrait for Migration {
     async fn up(&self, manager: &SchemaManager) -> Result<(), DbErr> {
+        crate::m20261209_000004_canonical_account_identities::canonical_account_identities()
+            .check(manager)
+            .await?;
         let db = manager.get_connection();
         drop_index_if_exists(db, "users", PENDING_EMAIL_INDEX).await?;
         db.execute_sql("UPDATE users SET pending_email = NULL WHERE pending_email IS NOT NULL")

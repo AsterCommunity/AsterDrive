@@ -335,14 +335,6 @@ pub async fn confirm_contact_verification(
                     None,
                 ));
             }
-            Err(AsterError::ContactVerificationExpired(_)) => {
-                return Ok(contact_verification_redirect_response(
-                    state.get_ref(),
-                    fallback_path,
-                    ContactVerificationRedirectStatus::Expired,
-                    None,
-                ));
-            }
             Err(error) => return Err(error),
         };
 

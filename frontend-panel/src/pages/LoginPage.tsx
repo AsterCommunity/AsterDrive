@@ -278,12 +278,6 @@ function useLoginPageController() {
 						},
 					);
 					break;
-				case "expired":
-					toast.error(t("verify_contact_expired_title"), {
-						description: t("verify_contact_expired_desc"),
-						id: "contact-verification-expired-login",
-					});
-					break;
 				case "invalid":
 					toast.error(t("verify_contact_invalid_title"), {
 						description: t("verify_contact_invalid_desc"),

@@ -353,7 +353,6 @@ async fn apply_auth_mail_response_floor(started_at: tokio::time::Instant) {
 #[derive(Clone, Copy)]
 enum ContactVerificationRedirectStatus {
     EmailChanged,
-    Expired,
     Invalid,
     Missing,
     RegisterActivated,
@@ -363,7 +362,6 @@ impl ContactVerificationRedirectStatus {
     fn as_query_value(self) -> &'static str {
         match self {
             Self::EmailChanged => "email-changed",
-            Self::Expired => "expired",
             Self::Invalid => "invalid",
             Self::Missing => "missing",
             Self::RegisterActivated => "register-activated",

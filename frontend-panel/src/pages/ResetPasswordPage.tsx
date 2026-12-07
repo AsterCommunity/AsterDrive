@@ -13,7 +13,7 @@ import { authService } from "@/services/authService";
 import { ApiError } from "@/services/http";
 import { ApiErrorCode } from "@/types/api-helpers";
 
-type ResetStatus = "form" | "missing" | "invalid" | "expired";
+type ResetStatus = "form" | "missing" | "invalid";
 
 function readToken(search: string) {
 	return new URLSearchParams(search).get("token")?.trim() ?? "";
@@ -37,18 +37,14 @@ export default function ResetPasswordPage() {
 			? t("reset_password_missing_token_title")
 			: status === "invalid"
 				? t("reset_password_invalid_title")
-				: status === "expired"
-					? t("reset_password_expired_title")
-					: t("reset_password_title");
+				: t("reset_password_title");
 
 	const description =
 		status === "missing"
 			? t("reset_password_missing_token_desc")
 			: status === "invalid"
 				? t("reset_password_invalid_desc")
-				: status === "expired"
-					? t("reset_password_expired_desc")
-					: t("auth:reset_password_desc");
+				: t("auth:reset_password_desc");
 
 	const handleSubmit = async (event: React.FormEvent) => {
 		event.preventDefault();
@@ -71,12 +67,9 @@ export default function ResetPasswordPage() {
 			navigate("/login?password_reset=success", { replace: true });
 		} catch (error) {
 			if (error instanceof ApiError) {
+				// An expired link answers like an unknown or used one.
 				if (error.code === ApiErrorCode.ContactVerificationInvalid) {
 					setStatus("invalid");
-					return;
-				}
-				if (error.code === ApiErrorCode.ContactVerificationExpired) {
-					setStatus("expired");
 					return;
 				}
 			}

@@ -23,20 +23,24 @@ use sea_orm_migration::prelude::*;
 #[derive(DeriveMigrationName)]
 pub struct Migration;
 
+/// The account identities made canonical: `users.username` and `users.email`, in one table
+/// entry (on MySQL they share the `FULLTEXT` index). `m20261209_000002_confirmed_email_ownership`
+/// checks the same spec before any of the upgrade's DDL.
+pub(crate) fn canonical_account_identities() -> CanonicalColumns {
+    CanonicalColumns::new().table(
+        CanonicalTable::new("users", "id")
+            .unique(
+                "username",
+                CanonicalForm::Username(UsernamePolicy::ASCII_4_TO_16),
+            )
+            .unique("email", CanonicalForm::Email),
+    )
+}
+
 #[async_trait::async_trait]
 impl MigrationTrait for Migration {
     async fn up(&self, manager: &SchemaManager) -> Result<(), DbErr> {
-        CanonicalColumns::new()
-            .table(
-                CanonicalTable::new("users", "id")
-                    .unique(
-                        "username",
-                        CanonicalForm::Username(UsernamePolicy::ASCII_4_TO_16),
-                    )
-                    .unique("email", CanonicalForm::Email),
-            )
-            .run(manager)
-            .await?;
+        canonical_account_identities().run(manager).await?;
         Ok(())
     }
 

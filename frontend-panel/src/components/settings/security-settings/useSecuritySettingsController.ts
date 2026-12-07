@@ -193,12 +193,6 @@ export function useSecuritySettingsController() {
 					},
 				);
 				break;
-			case "expired":
-				toast.error(t("auth:verify_contact_expired_title"), {
-					description: t("auth:verify_contact_expired_desc"),
-					id: "contact-verification-expired-settings",
-				});
-				break;
 			case "invalid":
 				toast.error(t("auth:verify_contact_invalid_title"), {
 					description: t("auth:verify_contact_invalid_desc"),

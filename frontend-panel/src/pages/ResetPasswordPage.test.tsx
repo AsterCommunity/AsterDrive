@@ -218,14 +218,15 @@ describe("ResetPasswordPage", () => {
 		).toBeInTheDocument();
 	});
 
-	it("switches to an expired state for expired tokens", async () => {
+	// An expired link answers like an unknown or used one: there is no separate expired state.
+	it("shows the invalid-or-expired state for any dead token", async () => {
 		mockState.location = {
 			hash: "",
 			pathname: "/reset-password",
 			search: "?token=reset-token",
 		};
 		mockState.confirmPasswordReset.mockRejectedValueOnce(
-			new MockApiError("auth.contact_verification_expired", "expired"),
+			new MockApiError("auth.contact_verification_invalid", "invalid"),
 		);
 
 		render(<ResetPasswordPage />);
@@ -238,7 +239,11 @@ describe("ResetPasswordPage", () => {
 		);
 
 		expect(
-			await screen.findByText("reset_password_expired_title"),
+			await screen.findByText("reset_password_invalid_title"),
 		).toBeInTheDocument();
+		expect(screen.getByText("reset_password_invalid_desc")).toBeInTheDocument();
+		expect(
+			screen.queryByText("reset_password_expired_title"),
+		).not.toBeInTheDocument();
 	});
 });

@@ -1155,12 +1155,6 @@ describe("SettingsPage", () => {
 	it("shows security redirect error toasts", async () => {
 		const cases = [
 			{
-				description: "auth:verify_contact_expired_desc",
-				id: "contact-verification-expired-settings",
-				search: "?contact_verification=expired",
-				title: "auth:verify_contact_expired_title",
-			},
-			{
 				description: "auth:verify_contact_invalid_desc",
 				id: "contact-verification-invalid-settings",
 				search: "?contact_verification=invalid",
