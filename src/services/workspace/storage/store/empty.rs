@@ -111,6 +111,7 @@ impl PreparedEmptyFile {
     pub(crate) async fn persist_blob_on<C: ConnectionTrait>(
         &self,
         txn: &C,
+        now: chrono::DateTime<chrono::Utc>,
     ) -> Result<file_blob::Model> {
         let policy_id = self.policy_id.ok_or_else(|| {
             crate::errors::AsterError::internal_error(
@@ -121,7 +122,7 @@ impl PreparedEmptyFile {
             txn,
             file_blob::Model::EMPTY_SHA256,
             policy_id,
-            self.state.forge_stores.clock.now(),
+            now,
         )
         .await?
         .model)

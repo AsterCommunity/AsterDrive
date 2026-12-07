@@ -287,8 +287,10 @@ async fn create_empty_transactional(
             // 不能让 idempotency 命中绕过授权或在旧成员退出团队后继续泄露结果。
             let access = crate::services::workspace::scope::authorize_workspace_on(
                 txn, scope, crate::services::workspace::scope::WorkspaceOperation::CreateFile,
-                &crate::services::workspace::scope::WorkspaceAccessConstraints::default(), state.forge_stores.clock.now(),
+                &crate::services::workspace::scope::WorkspaceAccessConstraints::default(),
+                state.forge_stores.clock.now(),
             ).await?;
+            let now = access.now();
             crate::services::files::lock::lock_workspace_for_mutation_on(txn, workspace).await?;
             lock_storage_usage(txn, scope).await?;
             let idempotency_scope = match scope {
@@ -317,7 +319,7 @@ async fn create_empty_transactional(
                 )
                 .await?
                 {
-                    if existing.expires_at <= state.forge_stores.clock.now() {
+                    if existing.expires_at <= now {
                         file_create_idempotency_repo::delete(txn, existing.id).await?;
                     } else {
                         if existing.request_fingerprint != *fingerprint {
@@ -346,7 +348,6 @@ async fn create_empty_transactional(
                         });
                     }
                 }
-                let now = state.forge_stores.clock.now();
                 idempotency_claim = Some(
                     file_create_idempotency_repo::create_claim(
                         txn,
@@ -370,7 +371,7 @@ async fn create_empty_transactional(
                 txn,
                 workspace,
                 folder_id,
-                &crate::services::files::lock::SubmittedLockCredentials::none(), state.forge_stores.clock.now(),
+                &crate::services::files::lock::SubmittedLockCredentials::none(), now,
             )
             .await?;
             let (resolved_folder_id, resolved_folder) =
@@ -394,7 +395,7 @@ async fn create_empty_transactional(
                             txn,
                             workspace,
                             parent.folder_id,
-                            &crate::services::files::lock::SubmittedLockCredentials::none(), state.forge_stores.clock.now(),
+                            &crate::services::files::lock::SubmittedLockCredentials::none(), now,
                         )
                         .await?;
                     }
@@ -423,7 +424,7 @@ async fn create_empty_transactional(
                 name_mode,
                 policy.id,
             )?;
-            let blob = transaction_prepared.persist_blob_on(txn).await?;
+            let blob = transaction_prepared.persist_blob_on(txn, now).await?;
             let file = transaction_prepared.create_file_on(txn, &blob, &crate::services::files::lock::SubmittedLockCredentials::none(), now).await?;
             if let Some(claim) = idempotency_claim {
                 file_create_idempotency_repo::complete(txn, claim, file.id).await?;

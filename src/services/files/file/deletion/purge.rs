@@ -196,7 +196,7 @@ async fn batch_purge_in_resource_scope_internal(
         StorageCommitEffects::new(state),
         async |txn, effects| {
             guard
-                .enforce_on(txn, scope, state.forge_stores.clock.now())
+                .enforce_on(txn, scope, state.forge_stores.clock.as_ref())
                 .await?;
             let summary =
                 purge_files_on(txn, effects, scope, files, state.forge_stores.clock.now()).await?;

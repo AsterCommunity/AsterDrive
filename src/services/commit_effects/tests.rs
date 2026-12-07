@@ -346,8 +346,13 @@ async fn force_delete_reloads_on_unknown_outcome_and_cleans_blobs_only_after_com
             state.writer_db(),
             StorageCommitEffects::new(&observed),
             async |txn, effects| {
-                crate::services::user::account::force_delete_on(txn, effects, victim.id, now)
-                    .await?;
+                crate::services::user::account::force_delete_on(
+                    txn,
+                    effects,
+                    victim.id,
+                    state.forge_stores.clock.as_ref(),
+                )
+                .await?;
                 effects.cleanup_blobs_after_commit([orphan.id]);
                 ending.apply(txn).await
             },
