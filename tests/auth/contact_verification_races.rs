@@ -26,7 +26,11 @@ const NO_REQUEST_INFO: AuditRequestInfo = AuditRequestInfo {
 
 /// Admin plus `alice` and `bobby`, admin-created (verified, link-free) accounts.
 async fn fixture() -> PrimaryAppState {
-    let state = common::setup().await;
+    fixture_with_pool_size(1).await
+}
+
+async fn fixture_with_pool_size(pool_size: u32) -> PrimaryAppState {
+    let state = common::setup_with_pool_size(pool_size).await;
     common::create_test_account(&state, "admin", "admin@example.com", "password123")
         .await
         .unwrap();
@@ -271,4 +275,48 @@ async fn activation_resends_within_the_cooldown_send_one_mail() {
 
     assert_eq!(issued_links(&state).await, 1);
     assert_eq!(queued_mail(&state).await, 1);
+}
+
+/// The account's address changes after the worker found the account by it and before the
+/// worker locks the row: the locked row decides, and nothing is mailed to an address the
+/// account no longer owns. The pause point holds the worker exactly in that window while the
+/// change commits on another connection.
+#[actix_web::test]
+async fn a_password_reset_rechecks_the_address_on_the_locked_row() {
+    use aster_forge_db::interleave::Scenario;
+
+    let state = fixture_with_pool_size(2).await;
+    // SQLite has one writer: the worker's transaction already wrote (it deleted the request), so
+    // the concurrent change could only commit after the worker. The one-connection tests above
+    // cover SQLite's serialized order.
+    if state.writer_db().get_database_backend() == sea_orm::DbBackend::Sqlite {
+        return;
+    }
+    local::request_password_reset(&state, "alice@example.com", &NO_REQUEST_INFO)
+        .await
+        .unwrap();
+    let scenario = Scenario::new();
+    let found = scenario
+        .arm("auth_mail.password_reset.found")
+        .expect("the point arms");
+    let worker_state = state.clone();
+    let worker = scenario.spawn_local("worker", async move {
+        local::process_auth_mail_requests(&worker_state).await
+    });
+
+    let paused = found.reached().await.expect("the worker found alice");
+    update(&state, "alice", |active| {
+        active.email = Set("alice-moved@example.com".to_string());
+    })
+    .await;
+    paused.release();
+    worker
+        .join()
+        .await
+        .expect("the worker finishes")
+        .expect("processing succeeds");
+
+    assert_eq!(waiting_requests(&state).await, 0);
+    assert_eq!(issued_links(&state).await, 0);
+    assert_eq!(queued_mail(&state).await, 0);
 }

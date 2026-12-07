@@ -58,6 +58,7 @@ pub(super) async fn send(
                 let Some(candidate) = user_repo::find_by_email(txn, address.as_str()).await? else {
                     return Ok(Sent::PasswordReset(None));
                 };
+                aster_forge_db::pause_point!("auth_mail.password_reset.found");
                 // Eligibility and the cooldown are decided on the locked row, so a concurrent
                 // email change cannot redirect the link to an address the account no longer
                 // owns.
