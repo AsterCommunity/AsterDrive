@@ -203,8 +203,7 @@ where
                    AND non_unique = 0 \
                    AND index_name NOT IN (\
                         'idx_files_unique_live_name', \
-                        'idx_folders_unique_live_name', \
-                        'idx_contact_verification_tokens_single_active'\
+                        'idx_folders_unique_live_name'\
                    ) \
                  GROUP BY table_name, index_name \
                  ORDER BY table_name, index_name"
@@ -278,9 +277,7 @@ where
                 .map_aster_err(AsterError::database_operation)?;
             if matches!(
                 name.as_str(),
-                "idx_files_unique_live_name"
-                    | "idx_folders_unique_live_name"
-                    | "idx_contact_verification_tokens_single_active"
+                "idx_files_unique_live_name" | "idx_folders_unique_live_name"
             ) {
                 continue;
             }
@@ -372,16 +369,6 @@ fn expression_unique_checks() -> &'static [ExpressionUniqueCheck] {
                 "COALESCE(parent_id, 0)",
                 "name",
                 "CASE WHEN deleted_at IS NULL THEN 1 ELSE NULL END",
-            ],
-        },
-        ExpressionUniqueCheck {
-            table: "contact_verification_tokens",
-            constraint: "idx_contact_verification_tokens_single_active",
-            expressions: &[
-                "user_id",
-                "channel",
-                "purpose",
-                "CASE WHEN consumed_at IS NULL THEN 1 ELSE NULL END",
             ],
         },
     ]

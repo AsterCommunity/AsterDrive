@@ -4,26 +4,20 @@ use aster_forge_db::transaction;
 use chrono::Utc;
 
 use crate::api::api_error_code::ApiErrorCode;
-use crate::config::{
-    auth_runtime::{RuntimeAuthPolicy, RuntimeContactVerificationPolicy},
-    branding,
-    local_email_policy::LocalEmailPolicy,
-};
+use aster_forge_auth::{AccountId, with_auth_transaction};
+
+use crate::config::{auth_runtime::RuntimeAuthPolicy, local_email_policy::LocalEmailPolicy};
 use crate::db::repository::{system_initialization_repo, user_repo};
 use crate::errors::{AsterError, Result, auth_forbidden_with_code, validation_error_with_code};
 use crate::runtime::SharedRuntimeState;
 use crate::services::commit_effects::CommitEffects;
-use crate::services::{mail::outbox, mail::template::MailTemplatePayload};
-use aster_drive_model::types::{UserRole, UserStatus, VerificationPurpose};
+use aster_drive_model::types::{UserRole, UserStatus};
 
+use super::contact_verification::issue_activation_link;
 use super::shared::{
-    CreateUserWithRoleInput, create_first_admin, create_user_with_role, find_user_by_identifier,
-    hash_new_password, is_active_verification_request_error, issue_contact_verification_token,
-    resend_allowed,
+    CreateUserWithRoleInput, create_first_admin, create_user_with_role, hash_new_password,
 };
-use super::{
-    AuthUserInfo, UserAuditInfo, ensure_password_login_enabled, is_email_verified, user_audit_info,
-};
+use super::{AuthUserInfo, UserAuditInfo, ensure_password_login_enabled};
 
 /// Result of attempting to re-send a registration activation email.
 ///
@@ -116,9 +110,12 @@ pub async fn create_user_by_admin(
 
 /// Self-service registration, gated by the runtime registration and activation switches.
 ///
-/// With activation enabled the account starts email-unverified and a single-use activation
-/// token is enqueued in the same transaction as the insert; with activation disabled the
-/// account is created already verified. Policy-group binding is published after commit.
+/// With activation enabled the account starts email-unverified and, once the account is
+/// committed, its activation link is issued and mailed in a second transaction holding the
+/// account's row lock (Forge's lock order needs a transaction it began). Should that one fail,
+/// the account is kept and the failure logged: the owner asks for the link again. With
+/// activation disabled the account is created already verified. Policy-group binding is
+/// published after commit.
 ///
 /// # Errors
 /// Returns forbidden-when-disabled, email-policy, validation, or persistence errors.
@@ -147,8 +144,6 @@ pub async fn register(
     LocalEmailPolicy::from_runtime_config(state.runtime_config()).check(email)?;
     let password_hash = hash_new_password(state, password).await?;
 
-    let policy = RuntimeContactVerificationPolicy::from_runtime_config(state.runtime_config());
-    let site_name = branding::title_or_default(state.runtime_config());
     let email_verified_at = (!auth_policy.register_activation_enabled).then_some(Utc::now());
     let user = transaction::with_effects(
         state.writer_db(),
@@ -168,24 +163,6 @@ pub async fn register(
                 },
             )
             .await?;
-            if auth_policy.register_activation_enabled {
-                let token = issue_contact_verification_token(
-                    txn,
-                    user.id,
-                    VerificationPurpose::RegisterActivation,
-                    &user.email,
-                    policy.register_activation_ttl_secs,
-                )
-                .await?;
-                outbox::enqueue(
-                    &state.forge_stores().mail_outbox,
-                    txn,
-                    &user.email,
-                    Some(&user.username),
-                    MailTemplatePayload::register_activation(&user.username, &token, &site_name),
-                )
-                .await?;
-            }
             if user.policy_group_id.is_some() {
                 effects.publish_user_policy_group(user.id, user.policy_group_id, "register");
             }
@@ -193,6 +170,25 @@ pub async fn register(
         },
     )
     .await?;
+    if auth_policy.register_activation_enabled {
+        let issued = with_auth_transaction(state.writer_db(), async |auth| -> Result<()> {
+            let locked = user_repo::lock_by_id(auth.transaction(), user.id).await?;
+            issue_activation_link(
+                state,
+                auth.account_locked(AccountId::new(locked.id)),
+                &locked,
+            )
+            .await
+        })
+        .await;
+        if let Err(error) = issued {
+            tracing::warn!(
+                user_id = user.id,
+                error = %error,
+                "registered an account but could not issue its activation link"
+            );
+        }
+    }
 
     tracing::debug!(
         user_id = user.id,
@@ -201,97 +197,6 @@ pub async fn register(
         "registered user"
     );
     Ok(AuthUserInfo::from(user))
-}
-
-/// Re-issues a registration activation token for an unverified account.
-///
-/// Applies cooldown and email-policy checks before touching the database; a raced active token
-/// also reports [`RegisterActivationResendOutcome::Cooldown`] so concurrent requests cannot
-/// mint parallel tokens.
-///
-/// # Errors
-/// Returns policy or persistence errors; state-based skips are reported as outcomes instead.
-pub async fn resend_register_activation(
-    state: &impl SharedRuntimeState,
-    identifier: &str,
-) -> Result<RegisterActivationResendOutcome> {
-    ensure_password_login_enabled(state)?;
-    let Some(user) = find_user_by_identifier(state.writer_db(), identifier).await? else {
-        return Ok(RegisterActivationResendOutcome::EmailNotFound);
-    };
-
-    if !user.status.is_active() {
-        return Ok(RegisterActivationResendOutcome::AccountDisabled);
-    }
-    if is_email_verified(&user) {
-        return Ok(RegisterActivationResendOutcome::AlreadyActive);
-    }
-
-    if let Err(error) =
-        LocalEmailPolicy::from_runtime_config(state.runtime_config()).check_not_blocked(&user.email)
-    {
-        tracing::debug!(
-            user_id = user.id,
-            error = %error,
-            "register activation resend skipped due to email policy"
-        );
-        return Ok(RegisterActivationResendOutcome::EmailPolicyRejected);
-    }
-
-    let policy = RuntimeContactVerificationPolicy::from_runtime_config(state.runtime_config());
-    let site_name = branding::title_or_default(state.runtime_config());
-
-    let txn = transaction::begin(state.writer_db()).await?;
-    // The cooldown is decided on the locked row so concurrent resends cannot both pass it.
-    let locked = user_repo::lock_by_id(&txn, user.id).await?;
-    if !locked.status.is_active() {
-        return Ok(RegisterActivationResendOutcome::AccountDisabled);
-    }
-    if is_email_verified(&locked) {
-        return Ok(RegisterActivationResendOutcome::AlreadyActive);
-    }
-    if !resend_allowed(
-        state,
-        &txn,
-        user.id,
-        VerificationPurpose::RegisterActivation,
-    )
-    .await?
-    {
-        tracing::debug!(
-            user_id = user.id,
-            "register activation resend skipped due to cooldown"
-        );
-        return Ok(RegisterActivationResendOutcome::Cooldown);
-    }
-    let token = match issue_contact_verification_token(
-        &txn,
-        user.id,
-        VerificationPurpose::RegisterActivation,
-        &user.email,
-        policy.register_activation_ttl_secs,
-    )
-    .await
-    {
-        Ok(token) => token,
-        Err(err) if is_active_verification_request_error(&err) => {
-            return Ok(RegisterActivationResendOutcome::Cooldown);
-        }
-        Err(err) => return Err(err),
-    };
-    outbox::enqueue(
-        &state.forge_stores().mail_outbox,
-        &txn,
-        &user.email,
-        Some(&user.username),
-        MailTemplatePayload::register_activation(&user.username, &token, &site_name),
-    )
-    .await?;
-    transaction::commit(txn).await?;
-
-    Ok(RegisterActivationResendOutcome::Sent(user_audit_info(
-        &user,
-    )))
 }
 
 /// Reports the system setup/initialization state used by frontend auth routing.

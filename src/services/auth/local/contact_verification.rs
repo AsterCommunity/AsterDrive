@@ -1,341 +1,253 @@
-//! 认证服务子模块：`contact_verification`。
+//! Contact verification on Forge's one-time verification tokens: register activation, password
+//! reset and email change (#809), with the account-dependent sends deferred to the mail worker
+//! (#806).
+//!
+//! An email address belongs to an account only once its ownership is confirmed: the unique index
+//! on the normalized `users.email` is the one arbiter. A pending email change reserves nothing;
+//! the address a confirmation writes lives only in the server-side token's target, and
+//! `users.pending_email` merely shows the owner what they last asked for. Nothing resolves an
+//! account by a pending address.
+//!
+//! Requests that would mail an account ([`requests`]) record their validated input and answer;
+//! the mail worker resolves the account and decides eligibility and cooldowns on the locked row
+//! ([`sends`]), so the request path does the same work for every address. Every write locks the
+//! account row first, then the cooldown, then the token, in one `with_auth_transaction` call
+//! (Forge's lock order), and mail is queued in the same transaction, so a rolled-back step sends
+//! nothing and starts no cooldown.
 
-use aster_forge_db::transaction;
-use chrono::Utc;
-use sea_orm::{ActiveModelTrait, IntoActiveModel, Set};
+mod links;
+mod requests;
+mod sends;
+
+use aster_forge_auth::stage::Token;
+use aster_forge_auth::verification::{LinkSecret, VerificationTarget};
+use aster_forge_auth::{AccountId, with_auth_transaction};
+use aster_forge_utils::time::Clock as _;
+use sea_orm::{ColumnTrait, EntityTrait, QueryFilter, sea_query::Expr};
+
+use aster_drive_model::entities::user;
+use aster_drive_model::types::VerificationPurpose;
 
 use crate::config::branding;
 use crate::config::local_email_policy::LocalEmailPolicy;
-use crate::db::repository::{contact_verification_token_repo, user_email_claim_repo, user_repo};
+use crate::db::repository::user_repo;
 use crate::errors::{AsterError, MapAsterErr, Result};
 use crate::runtime::SharedRuntimeState;
-use crate::services::auth::flow::{AuthFlowState, contact_verification_snapshot};
-use crate::services::{mail::outbox, mail::template::MailTemplatePayload};
-use aster_drive_model::types::VerificationPurpose;
-use aster_drive_model::types::user::UserEmailClaimKind;
-use aster_forge_crypto as hash;
+use crate::services::mail::{outbox, template::MailTemplatePayload};
 
-use super::shared::{
-    email_exists_error, ensure_email_available, ensure_resend_allowed,
-    is_active_verification_request_error, issue_contact_verification_token, map_user_email_db_err,
-    password_reset_request_allowed, resend_allowed, update_password_in_connection,
-};
-use super::validation::{normalize_email, validate_password};
-use super::{
-    AuthUserInfo, ContactVerificationConfirmResult, PasswordResetRequestResult, UserAuditInfo,
-    ensure_password_login_enabled, is_email_verified, user_audit_info,
+use super::shared::{email_exists_error, update_password_in_connection};
+use super::validation::validate_password;
+use super::{AuthUserInfo, ContactVerificationConfirmResult, ensure_password_login_enabled};
+
+pub(super) use links::issue_activation_link;
+pub use requests::{
+    process_auth_mail_requests, request_email_change, request_password_reset, resend_email_change,
+    resend_register_activation,
 };
 
-/// Records a pending email change and mails its confirmation token to the new address.
+/// Expired tokens and finished cooldowns removed per cleanup pass, per table.
+const CLEANUP_BATCH: u32 = 10_000;
+
+/// Consumes a register-activation or email-change link.
 ///
-/// The change only takes effect when the token is later confirmed; validation of the new address
-/// (availability, local email policy) happens at request time, active-account status at both ends.
-///
-/// # Errors
-/// Returns validation, policy, availability, or persistence errors.
-pub async fn request_email_change(
-    state: &impl SharedRuntimeState,
-    user_id: i64,
-    new_email: &str,
-) -> Result<AuthUserInfo> {
-    tracing::debug!(user_id, "requesting email change");
-    let normalized_email = normalize_email(new_email)?;
-    let existing = user_repo::find_by_id(state.writer_db(), user_id).await?;
-
-    if !existing.status.is_active() {
-        return Err(AsterError::auth_forbidden("account is disabled"));
-    }
-    if !is_email_verified(&existing) {
-        return Err(AsterError::auth_pending_activation(
-            "account must be activated before changing email",
-        ));
-    }
-    if existing.email == normalized_email {
-        return Err(AsterError::validation_error(
-            "new email must be different from current email",
-        ));
-    }
-
-    LocalEmailPolicy::from_runtime_config(state.runtime_config()).check(&normalized_email)?;
-    ensure_email_available(state.writer_db(), &normalized_email, Some(existing.id)).await?;
-
-    let policy = crate::config::auth_runtime::RuntimeContactVerificationPolicy::from_runtime_config(
-        state.runtime_config(),
-    );
-    let site_name = branding::title_or_default(state.runtime_config());
-    let txn = transaction::begin(state.writer_db()).await?;
-    // Re-requesting the same pending address is a resend: its cooldown is decided on the
-    // locked row so concurrent requests cannot both pass it.
-    let existing = user_repo::lock_by_id(&txn, existing.id).await?;
-    if existing.pending_email.as_deref() == Some(normalized_email.as_str()) {
-        ensure_resend_allowed(state, &txn, existing.id, VerificationPurpose::ContactChange).await?;
-    }
-    // The pending address is claimed in this transaction; the claim's unique address, not the
-    // pre-check above, decides a race with a registration or another account's change (#791).
-    user_email_claim_repo::release(&txn, existing.id, UserEmailClaimKind::PendingEmail).await?;
-    if !user_email_claim_repo::insert_if_unclaimed(
-        &txn,
-        existing.id,
-        &normalized_email,
-        UserEmailClaimKind::PendingEmail,
-    )
-    .await?
-    {
-        return Err(email_exists_error());
-    }
-    let mut active = existing.into_active_model();
-    active.pending_email = Set(Some(normalized_email.clone()));
-    active.updated_at = Set(Utc::now());
-    let updated = active.update(&txn).await.map_err(map_user_email_db_err)?;
-    let token = issue_contact_verification_token(
-        &txn,
-        updated.id,
-        VerificationPurpose::ContactChange,
-        &normalized_email,
-        policy.contact_change_ttl_secs,
-    )
-    .await?;
-    outbox::enqueue(
-        &state.forge_stores().mail_outbox,
-        &txn,
-        &normalized_email,
-        Some(&updated.username),
-        MailTemplatePayload::contact_change_confirmation(&updated.username, &token, &site_name),
-    )
-    .await?;
-    transaction::commit(txn).await?;
-
-    tracing::debug!(
-        user_id = updated.id,
-        has_pending_email = updated.pending_email.is_some(),
-        "requested email change"
-    );
-    Ok(AuthUserInfo::from(updated))
-}
-
-/// Re-issues the confirmation token for an already pending email change.
-///
-/// Honors the resend cooldown; returns `Ok(None)` when the resend was skipped (cooldown, an
-/// active request, or a raced-away pending email) so callers can reply without leaking state.
+/// Register activation marks the account email verified. An email change writes the token's
+/// target to `users.email`: its unique index decides ownership, so when another account
+/// confirmed the address first the confirmation fails with `auth.email_exists` and nothing
+/// changes; the old address is notified. Password-reset links are not accepted here; they go
+/// through [`confirm_password_reset`]. Unknown, expired, used and superseded links are one
+/// answer.
 ///
 /// # Errors
-/// Returns validation, policy, availability, or persistence errors.
-pub async fn resend_email_change(
+/// Returns invalid-link, disabled-account, email-policy, conflict or persistence errors.
+pub async fn confirm_contact_verification(
     state: &impl SharedRuntimeState,
-    user_id: i64,
-) -> Result<Option<UserAuditInfo>> {
-    let user = user_repo::find_by_id(state.writer_db(), user_id).await?;
-    let pending_email = user
-        .pending_email
-        .clone()
-        .ok_or_else(|| AsterError::validation_error("no pending email change request"))?;
-
-    if !user.status.is_active() {
-        return Err(AsterError::auth_forbidden("account is disabled"));
-    }
-    if !is_email_verified(&user) {
-        return Err(AsterError::auth_pending_activation(
-            "account must be activated before changing email",
-        ));
-    }
-
-    LocalEmailPolicy::from_runtime_config(state.runtime_config())
-        .check_not_blocked(&pending_email)?;
-    ensure_email_available(state.writer_db(), &pending_email, Some(user.id)).await?;
-    let policy = crate::config::auth_runtime::RuntimeContactVerificationPolicy::from_runtime_config(
-        state.runtime_config(),
-    );
-    let site_name = branding::title_or_default(state.runtime_config());
-
-    let txn = transaction::begin(state.writer_db()).await?;
-    // The cooldown is decided on the locked row so concurrent resends cannot both pass it; a
-    // pending email that changed meanwhile is treated as a raced-away request.
-    let locked = user_repo::lock_by_id(&txn, user.id).await?;
-    if locked.pending_email.as_deref() != Some(pending_email.as_str()) {
-        return Ok(None);
-    }
-    if !resend_allowed(state, &txn, user.id, VerificationPurpose::ContactChange).await? {
-        tracing::debug!(
-            user_id = user.id,
-            "email change resend skipped due to cooldown"
-        );
-        return Ok(None);
-    }
-    let token = match issue_contact_verification_token(
-        &txn,
-        user.id,
-        VerificationPurpose::ContactChange,
-        &pending_email,
-        policy.contact_change_ttl_secs,
-    )
-    .await
+    token: &str,
+) -> Result<ContactVerificationConfirmResult> {
+    let invalid =
+        || AsterError::contact_verification_invalid("contact verification link is invalid");
+    let secret = LinkSecret::parse(token).ok_or_else(invalid)?;
+    let tokens = &state.forge_stores().verification_tokens;
+    let (purpose, found) = match tokens
+        .find_link(&links::REGISTER_ACTIVATION, &secret)
+        .await?
     {
-        Ok(token) => token,
-        Err(err) if is_active_verification_request_error(&err) => return Ok(None),
-        Err(err) => return Err(err),
+        Some(found) => (VerificationPurpose::RegisterActivation, found),
+        None => (
+            VerificationPurpose::ContactChange,
+            tokens
+                .find_link(&links::CONTACT_CHANGE, &secret)
+                .await?
+                .ok_or_else(invalid)?,
+        ),
     };
-    outbox::enqueue(
-        &state.forge_stores().mail_outbox,
-        &txn,
-        &pending_email,
-        Some(&user.username),
-        MailTemplatePayload::contact_change_confirmation(&user.username, &token, &site_name),
-    )
-    .await?;
-    transaction::commit(txn).await?;
-
-    Ok(Some(user_audit_info(&user)))
-}
-
-/// Mails a single-use password reset token for an active, email-verified account.
-///
-/// Unknown emails, disabled accounts, and unverified accounts return `user: None` without an
-/// error, so the response cannot be used to enumerate accounts. The cooldown check runs before
-/// token issuance; a throttled or raced request still reports the account as auditable.
-///
-/// # Errors
-/// Returns validation, policy, or persistence errors.
-pub async fn request_password_reset(
-    state: &impl SharedRuntimeState,
-    email: &str,
-) -> Result<PasswordResetRequestResult> {
-    ensure_password_login_enabled(state)?;
-    tracing::debug!("requesting password reset");
-    let normalized_email = normalize_email(email)?;
-    let Some(user) = user_repo::find_by_email(state.writer_db(), &normalized_email).await? else {
-        return Ok(PasswordResetRequestResult { user: None });
-    };
-
-    if !user.status.is_active() || !is_email_verified(&user) {
-        return Ok(PasswordResetRequestResult { user: None });
-    }
-
-    let policy = crate::config::auth_runtime::RuntimeContactVerificationPolicy::from_runtime_config(
-        state.runtime_config(),
-    );
+    let account = found.subject().account().ok_or_else(invalid)?;
     let site_name = branding::title_or_default(state.runtime_config());
-    let txn = transaction::begin(state.writer_db()).await?;
-    // Eligibility and the cooldown are decided on the locked row, so two concurrent requests
-    // cannot both pass the cooldown and send two mails, and a concurrent email change cannot
-    // redirect the link to an address the account no longer owns.
-    let user = match user_repo::lock_by_id(&txn, user.id).await {
-        Ok(user) => user,
-        Err(AsterError::RecordNotFound(_)) => return Ok(PasswordResetRequestResult { user: None }),
-        Err(err) => return Err(err),
-    };
-    if !user.status.is_active() || !is_email_verified(&user) || user.email != normalized_email {
-        return Ok(PasswordResetRequestResult { user: None });
-    }
-    if !password_reset_request_allowed(state, &txn, user.id).await? {
-        tracing::debug!(
-            user_id = user.id,
-            "password reset request skipped due to cooldown"
-        );
-        return Ok(PasswordResetRequestResult {
-            user: Some(user_audit_info(&user)),
-        });
-    }
-    let token = match issue_contact_verification_token(
-        &txn,
-        user.id,
-        VerificationPurpose::PasswordReset,
-        &user.email,
-        policy.password_reset_ttl_secs,
-    )
-    .await
-    {
-        Ok(token) => token,
-        Err(err) if is_active_verification_request_error(&err) => {
-            return Ok(PasswordResetRequestResult {
-                user: Some(user_audit_info(&user)),
-            });
+    let result = with_auth_transaction(state.writer_db(), async |auth| -> Result<_> {
+        // Both branches write the user row, so the decision serializes against concurrent
+        // administrator writes and other confirmations.
+        let user = links::lock_active_user(auth.transaction(), account.get()).await?;
+        let token = auth.account_locked(account).advance::<Token>();
+        let record = tokens
+            .consume_link_in(&token, found)
+            .await?
+            .ok_or_else(|| {
+                AsterError::contact_verification_invalid(
+                    "contact verification link has already been used",
+                )
+            })?;
+        let target = record
+            .target()
+            .map(|target| target.value().to_owned())
+            .ok_or_else(invalid)?;
+        let now = state.forge_stores().clock.now();
+        match purpose {
+            VerificationPurpose::RegisterActivation => {
+                if user.email != target {
+                    return Err(AsterError::contact_verification_invalid(
+                        "contact verification target mismatch",
+                    ));
+                }
+                if user.email_verified_at.is_none() {
+                    user::Entity::update_many()
+                        .col_expr(user::Column::EmailVerifiedAt, Expr::value(Some(now)))
+                        .col_expr(user::Column::UpdatedAt, Expr::value(now))
+                        .filter(user::Column::Id.eq(user.id))
+                        .exec(token.transaction())
+                        .await
+                        .map_aster_err(AsterError::database_operation)?;
+                }
+            }
+            VerificationPurpose::ContactChange => {
+                confirm_email_change(state, &token, &user, &target, &site_name).await?;
+            }
+            VerificationPurpose::PasswordReset => return Err(invalid()),
         }
-        Err(err) => return Err(err),
-    };
-    outbox::enqueue(
-        &state.forge_stores().mail_outbox,
-        &txn,
-        &user.email,
-        Some(&user.username),
-        MailTemplatePayload::password_reset(&user.username, &token, &site_name),
-    )
-    .await?;
-    transaction::commit(txn).await?;
-
-    tracing::debug!(user_id = user.id, "enqueued password reset");
-    Ok(PasswordResetRequestResult {
-        user: Some(user_audit_info(&user)),
+        Ok(ContactVerificationConfirmResult {
+            purpose,
+            user_id: user.id,
+            target,
+        })
     })
+    .await?;
+    tracing::debug!(
+        user_id = result.user_id,
+        purpose = ?result.purpose,
+        "confirmed contact verification"
+    );
+    Ok(result)
 }
 
-/// Exchanges a single-use password reset token for a new password.
+/// Writes a confirmed email change: the local email policy is checked again (an address blocked
+/// since the request never lands; allowlist grandfathering is kept), `users.email` takes the
+/// target with its unique index arbitrating, the displayed pending address is cleared, and the
+/// old address is notified.
+async fn confirm_email_change(
+    state: &impl SharedRuntimeState,
+    token: &aster_forge_auth::AuthTxn<'_, Token, aster_forge_auth::stage::AccountHeld>,
+    user: &user::Model,
+    target: &str,
+    site_name: &str,
+) -> Result<()> {
+    LocalEmailPolicy::from_runtime_config(state.runtime_config()).check_not_blocked(target)?;
+    if user.email == target {
+        return Ok(());
+    }
+    let now = state.forge_stores().clock.now();
+    // Targeted update: only the contact fields change, so concurrent administrator writes to
+    // other columns are kept.
+    user::Entity::update_many()
+        .col_expr(user::Column::Email, Expr::value(target.to_owned()))
+        .col_expr(
+            user::Column::PendingEmail,
+            Expr::value(Option::<String>::None),
+        )
+        .col_expr(user::Column::EmailVerifiedAt, Expr::value(Some(now)))
+        .col_expr(user::Column::UpdatedAt, Expr::value(now))
+        .filter(user::Column::Id.eq(user.id))
+        .exec(token.transaction())
+        .await
+        .map_err(map_confirmed_email_write_error)?;
+    outbox::enqueue(
+        &state.forge_stores().mail_outbox,
+        token.transaction(),
+        &user.email,
+        Some(&user.username),
+        MailTemplatePayload::contact_change_notice(&user.username, &user.email, target, site_name),
+    )
+    .await?;
+    Ok(())
+}
+
+/// Maps a failed write of a confirmed address to `users.email`. Its unique index is the one
+/// arbiter of ownership: a unique violation, classified structurally, means another account
+/// confirmed the address first, and the caller is asked to choose another one. Every other
+/// failure keeps its database classification.
+fn map_confirmed_email_write_error(error: sea_orm::DbErr) -> AsterError {
+    let error = AsterError::from(error);
+    if error.database_error_kind() == Some(aster_forge_db::DatabaseErrorKind::UniqueConstraint) {
+        return email_exists_error();
+    }
+    error
+}
+
+/// Exchanges a single-use password reset link for a new password.
 ///
-/// Consumption happens under a row lock inside one writer transaction together with the password
-/// update and notification mail, so the link replays into "already used" instead of a second
-/// change; all sessions are revoked by the shared update path.
+/// The link is consumed under the account lock in one transaction with the password update, the
+/// revocation of every session and the notice mail, so a replayed link answers "invalid" instead
+/// of changing the password twice. The link is accepted only while the account still owns the
+/// address it was sent to.
 ///
 /// # Errors
-/// Returns invalid/expired/already-used token, policy, or persistence errors.
+/// Returns invalid-link, disabled-account, policy or persistence errors.
 pub async fn confirm_password_reset(
     state: &impl SharedRuntimeState,
     token: &str,
     new_password: &str,
 ) -> Result<AuthUserInfo> {
     ensure_password_login_enabled(state)?;
-    tracing::debug!("confirming password reset");
     validate_password(new_password)?;
-
-    let token_hash = hash::sha256_hex(token.as_bytes());
-    let record =
-        contact_verification_token_repo::find_by_token_hash(state.writer_db(), &token_hash)
-            .await?
-            .ok_or_else(|| {
-                AsterError::contact_verification_invalid("password reset link is invalid")
-            })?;
-
-    if record.purpose != VerificationPurpose::PasswordReset {
-        return Err(AsterError::contact_verification_invalid(
-            "password reset link is invalid",
-        ));
-    }
-    ensure_contact_verification_active(&record)?;
-
+    let invalid = || AsterError::contact_verification_invalid("password reset link is invalid");
+    let secret = LinkSecret::parse(token).ok_or_else(invalid)?;
+    let tokens = &state.forge_stores().verification_tokens;
+    let found = tokens
+        .find_link(&links::PASSWORD_RESET, &secret)
+        .await?
+        .ok_or_else(invalid)?;
+    let account = found.subject().account().ok_or_else(invalid)?;
     let new_password_hash = state
         .runtime_config()
         .password_hash_runtime()
         .hash_password(new_password)
         .await?;
-
-    let txn = transaction::begin(state.writer_db()).await?;
-    let existing_user = user_repo::lock_by_id(&txn, record.user_id).await?;
-    if !existing_user.status.is_active() {
-        return Err(AsterError::auth_forbidden("account is disabled"));
-    }
-    if !is_email_verified(&existing_user) || existing_user.email != record.target {
-        return Err(AsterError::contact_verification_invalid(
-            "password reset request no longer exists",
-        ));
-    }
-
-    let consumed =
-        contact_verification_token_repo::mark_consumed_if_unused(&txn, record.id).await?;
-    if !consumed {
-        return Err(AsterError::contact_verification_invalid(
-            "password reset link has already been used",
-        ));
-    }
-
-    let updated = update_password_in_connection(&txn, existing_user, new_password_hash).await?;
     let site_name = branding::title_or_default(state.runtime_config());
-    outbox::enqueue(
-        &state.forge_stores().mail_outbox,
-        &txn,
-        &updated.email,
-        Some(&updated.username),
-        MailTemplatePayload::password_reset_notice(&updated.username, &site_name),
-    )
+    let updated = with_auth_transaction(state.writer_db(), async |auth| -> Result<_> {
+        let user = links::lock_active_user(auth.transaction(), account.get()).await?;
+        let token = auth.account_locked(account).advance::<Token>();
+        let record = tokens
+            .consume_link_in(&token, found)
+            .await?
+            .ok_or_else(invalid)?;
+        let addressed_to_owner = record
+            .target()
+            .is_some_and(|target| target.value() == user.email);
+        if !super::is_email_verified(&user) || !addressed_to_owner {
+            return Err(AsterError::contact_verification_invalid(
+                "password reset request no longer exists",
+            ));
+        }
+        let updated =
+            update_password_in_connection(token.transaction(), user, new_password_hash).await?;
+        outbox::enqueue(
+            &state.forge_stores().mail_outbox,
+            token.transaction(),
+            &updated.email,
+            Some(&updated.username),
+            MailTemplatePayload::password_reset_notice(&updated.username, &site_name),
+        )
+        .await?;
+        Ok(updated)
+    })
     .await?;
-    transaction::commit(txn).await?;
     tracing::debug!(
         user_id = updated.id,
         session_version = updated.session_version,
@@ -344,165 +256,46 @@ pub async fn confirm_password_reset(
     Ok(AuthUserInfo::from(updated))
 }
 
-/// Confirms a single-use contact-verification token for activation or email change.
-///
-/// Password-reset tokens are rejected here; they must go through [`confirm_password_reset`].
-/// Activation marks the current email verified, email change atomically swaps the address and
-/// clears the pending marker; both are guarded by consume-if-unused under the account lock.
-///
-/// # Errors
-/// Returns invalid/expired/already-used token, mismatched target, email-policy, or persistence
-/// errors.
-pub async fn confirm_contact_verification(
+/// Deletes expired verification tokens and finished send cooldowns; returns the number of rows
+/// removed.
+pub async fn cleanup_expired_verification_links(state: &impl SharedRuntimeState) -> Result<u64> {
+    let stores = state.forge_stores();
+    let limit = std::num::NonZeroU32::new(CLEANUP_BATCH).unwrap_or(std::num::NonZeroU32::MIN);
+    let tokens = stores.verification_tokens.delete_expired(limit).await?;
+    let cooldowns = stores.verification_cooldowns.delete_expired(limit).await?;
+    Ok(tokens.saturating_add(cooldowns))
+}
+
+/// Revokes every verification token of a deleted account, after the deletion committed. The
+/// account row is gone, so no request can lock it and issue a new token meanwhile; without this,
+/// a link mailed before the deletion would name an id a later account may reuse. Failures are
+/// logged: the tokens stay unusable while no account has the id.
+pub async fn revoke_verification_tokens_of_deleted_account(
     state: &impl SharedRuntimeState,
-    token: &str,
-) -> Result<ContactVerificationConfirmResult> {
-    tracing::debug!("confirming contact verification");
-    let token_hash = hash::sha256_hex(token.as_bytes());
-    let record =
-        contact_verification_token_repo::find_by_token_hash(state.writer_db(), &token_hash)
-            .await?
-            .ok_or_else(|| {
-                AsterError::contact_verification_invalid("contact verification link is invalid")
-            })?;
-
-    ensure_contact_verification_active(&record)?;
-
-    let target = record.target.clone();
-    let purpose = record.purpose;
-    let user_id = record.user_id;
-    tracing::debug!(user_id, purpose = ?purpose, "loaded contact verification record");
-
-    let txn = transaction::begin(state.writer_db()).await?;
-    let existing_user = user_repo::lock_by_id(&txn, user_id).await?;
-    if !existing_user.status.is_active() {
-        return Err(AsterError::auth_forbidden("account is disabled"));
-    }
-    let username = existing_user.username.clone();
-    let site_name = branding::title_or_default(state.runtime_config());
-    let previous_email = (purpose == VerificationPurpose::ContactChange
-        && existing_user.email != target)
-        .then(|| existing_user.email.clone());
-    if purpose == VerificationPurpose::PasswordReset {
-        return Err(AsterError::contact_verification_invalid(
-            "password reset token cannot be confirmed from this endpoint",
-        ));
-    }
-
-    let now = Utc::now();
-    let consumed =
-        contact_verification_token_repo::mark_consumed_if_unused(&txn, record.id).await?;
-    if !consumed {
-        return Err(AsterError::contact_verification_invalid(
-            "contact verification link has already been used",
-        ));
-    }
-
-    match purpose {
-        VerificationPurpose::RegisterActivation => {
-            if existing_user.email != target {
-                return Err(AsterError::contact_verification_invalid(
-                    "contact verification target mismatch",
-                ));
-            }
-
-            if !is_email_verified(&existing_user) {
-                let mut active = existing_user.into_active_model();
-                active.email_verified_at = Set(Some(now));
-                active.updated_at = Set(now);
-                active
-                    .update(&txn)
-                    .await
-                    .map_aster_err(AsterError::database_operation)?;
-            }
-        }
-        VerificationPurpose::ContactChange => {
-            // Issuance may predate an administrator's current deny policy.
-            // Preserve allowlist grandfathering, but never grandfather a block.
-            LocalEmailPolicy::from_runtime_config(state.runtime_config())
-                .check_not_blocked(&target)?;
-            if existing_user.email != target
-                && existing_user.pending_email.as_deref() != Some(target.as_str())
-            {
-                return Err(AsterError::contact_verification_invalid(
-                    "contact change request no longer exists",
-                ));
-            }
-
-            ensure_email_available(&txn, &target, Some(existing_user.id)).await?;
-
-            if existing_user.email != target {
-                // Re-validate on the claim itself: the address is this account's only while it
-                // still holds the pending claim. Anything else is a lost race and reports the
-                // generic identity conflict; the rollback keeps the token and pending change.
-                user_email_claim_repo::release(&txn, existing_user.id, UserEmailClaimKind::Email)
-                    .await?;
-                if !user_email_claim_repo::promote_pending(&txn, existing_user.id, &target).await? {
-                    return Err(email_exists_error());
-                }
-                let mut active = existing_user.into_active_model();
-                active.email = Set(target.clone());
-                active.pending_email = Set(None);
-                active.email_verified_at = Set(Some(now));
-                active.updated_at = Set(now);
-                active.update(&txn).await.map_err(map_user_email_db_err)?;
-                if let Some(previous_email) = previous_email.as_deref() {
-                    outbox::enqueue(
-                        &state.forge_stores().mail_outbox,
-                        &txn,
-                        previous_email,
-                        Some(&username),
-                        MailTemplatePayload::contact_change_notice(
-                            &username,
-                            previous_email,
-                            &target,
-                            &site_name,
-                        ),
-                    )
-                    .await?;
-                }
-            }
-        }
-        VerificationPurpose::PasswordReset => {
-            return Err(AsterError::contact_verification_invalid(
-                "password reset token cannot be confirmed from this endpoint",
-            ));
-        }
-    }
-    transaction::commit(txn).await?;
-
-    tracing::debug!(user_id, purpose = ?purpose, "confirmed contact verification");
-    Ok(ContactVerificationConfirmResult {
-        purpose,
-        user_id,
-        target,
+    user_id: i64,
+) {
+    let tokens = &state.forge_stores().verification_tokens;
+    let result = with_auth_transaction(state.writer_db(), async |auth| -> Result<u64> {
+        let token = auth
+            .account_locked(AccountId::new(user_id))
+            .advance::<Token>();
+        let subject = aster_forge_auth::verification::VerificationSubject::account_of(&token)?;
+        Ok(tokens.revoke_subject_in(&token, &subject).await?)
     })
-}
-
-/// Deletes expired contact-verification tokens; returns the number of removed rows.
-pub async fn cleanup_expired_contact_verification_tokens(
-    state: &impl SharedRuntimeState,
-) -> Result<u64> {
-    contact_verification_token_repo::delete_expired(state.writer_db()).await
-}
-
-/// Rejects any contact-verification record that is not currently in `RecoveryPending`.
-///
-/// Expired and already-consumed records map to their own dedicated error codes so the UI can
-/// distinguish "request a new link" from "this link was replayed".
-fn ensure_contact_verification_active(
-    record: &aster_drive_model::entities::contact_verification_token::Model,
-) -> Result<()> {
-    match contact_verification_snapshot(record, Utc::now()).state {
-        AuthFlowState::RecoveryPending => Ok(()),
-        AuthFlowState::Expired => Err(AsterError::contact_verification_expired(
-            "contact verification link has expired",
-        )),
-        AuthFlowState::Consumed => Err(AsterError::contact_verification_invalid(
-            "contact verification link has already been used",
-        )),
-        _ => Err(AsterError::contact_verification_invalid(
-            "contact verification flow is invalid",
-        )),
+    .await;
+    if let Err(error) = result {
+        tracing::warn!(
+            user_id,
+            error = %error,
+            "failed to revoke the verification tokens of a deleted account"
+        );
     }
 }
+
+/// The target of a link: the address the confirmation writes or checks.
+fn link_target(address: &str) -> Result<VerificationTarget> {
+    VerificationTarget::new(address).map_err(AsterError::from)
+}
+
+#[cfg(test)]
+mod tests;

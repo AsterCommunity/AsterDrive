@@ -67,6 +67,7 @@
 	"runtime_task_team_archive_cleanup": "Team archive cleanup",
 	"runtime_task_trash_cleanup": "Trash cleanup",
 	"runtime_task_upload_cleanup": "Upload cleanup",
+	"runtime_task_verification_link_cleanup": "Verification link cleanup",
 	"runtime_task_wopi_session_cleanup": "WOPI session cleanup",
 	"runtime_health_component_cache": "Cache",
 	"runtime_health_component_database": "Database",

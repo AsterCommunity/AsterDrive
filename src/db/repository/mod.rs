@@ -1,5 +1,6 @@
 //! 仓储层模块导出。
 
+pub mod auth_mail_request_repo;
 pub mod auth_once_state_repo;
 pub mod auth_policy_repo;
 pub mod auth_session_repo;

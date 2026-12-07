@@ -5,15 +5,15 @@ use crate::common;
 use std::collections::BTreeSet;
 
 use aster_drive_model::entities::{
-    auth_session, background_task, blob_media_metadata, contact_verification_token,
-    entity_property, external_auth_email_verification_flow, external_auth_identity,
-    external_auth_login_flow, external_auth_provider, file, file_blob, file_revision,
-    file_revision_history, file_revision_property, folder, follower_enrollment_session,
-    managed_follower, master_binding, mfa_email_code, mfa_factor, mfa_login_flow,
-    mfa_recovery_code, mfa_totp_setup_flow, passkey, remote_storage_target, resource_lock,
-    resource_lock_namespace, share, storage_migration_checkpoint, storage_policy,
-    storage_policy_group, tag, team, team_member, upload_session, upload_session_part, user,
-    user_invitation, user_profile, webdav_account, wopi_session,
+    auth_mail_request, auth_session, background_task, blob_media_metadata, entity_property,
+    external_auth_email_verification_flow, external_auth_identity, external_auth_login_flow,
+    external_auth_provider, file, file_blob, file_revision, file_revision_history,
+    file_revision_property, folder, follower_enrollment_session, managed_follower, master_binding,
+    mfa_email_code, mfa_factor, mfa_login_flow, mfa_recovery_code, mfa_totp_setup_flow, passkey,
+    remote_storage_target, resource_lock, resource_lock_namespace, share,
+    storage_migration_checkpoint, storage_policy, storage_policy_group, tag, team, team_member,
+    upload_session, upload_session_part, user, user_invitation, user_profile, webdav_account,
+    wopi_session,
 };
 use sea_orm::{
     ConnectionTrait, DatabaseConnection, DbBackend, EntityName, EntityTrait, IdenStatic, Iterable,
@@ -45,10 +45,10 @@ macro_rules! entity_schema {
 /// Enumerate current entities so drift checks cover the complete migrated schema.
 fn all_entity_schemas() -> Vec<EntitySchema> {
     vec![
+        entity_schema!(auth_mail_request::Entity),
         entity_schema!(auth_session::Entity),
         entity_schema!(background_task::Entity),
         entity_schema!(blob_media_metadata::Entity),
-        entity_schema!(contact_verification_token::Entity),
         entity_schema!(entity_property::Entity),
         entity_schema!(external_auth_email_verification_flow::Entity),
         entity_schema!(external_auth_identity::Entity),

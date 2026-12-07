@@ -67,6 +67,7 @@
 	"runtime_task_team_archive_cleanup": "团队归档清理",
 	"runtime_task_trash_cleanup": "回收站过期项清理",
 	"runtime_task_upload_cleanup": "上传会话清理",
+	"runtime_task_verification_link_cleanup": "验证链接清理",
 	"runtime_task_wopi_session_cleanup": "WOPI 会话清理",
 	"runtime_health_component_cache": "缓存",
 	"runtime_health_component_database": "数据库",

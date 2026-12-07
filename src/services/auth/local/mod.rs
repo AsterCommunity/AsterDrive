@@ -22,15 +22,15 @@ use aster_drive_model::types::{
 };
 
 pub use contact_verification::{
-    cleanup_expired_contact_verification_tokens, confirm_contact_verification,
-    confirm_password_reset, request_email_change, request_password_reset, resend_email_change,
+    cleanup_expired_verification_links, confirm_contact_verification, confirm_password_reset,
+    process_auth_mail_requests, request_email_change, request_password_reset, resend_email_change,
+    resend_register_activation, revoke_verification_tokens_of_deleted_account,
 };
 pub(crate) use password::ensure_password_login_enabled;
 pub(crate) use password::verify_user_password;
 pub use password::{change_password, login, set_password};
 pub use registration::{
-    RegisterActivationResendOutcome, check_auth_state, create_user_by_admin, register,
-    resend_register_activation, setup,
+    RegisterActivationResendOutcome, check_auth_state, create_user_by_admin, register, setup,
 };
 pub use session::{
     cleanup_expired_auth_sessions, get_current_auth_snapshot, list_auth_sessions,
@@ -44,8 +44,6 @@ pub(crate) use validation::{validate_email, validate_password, validate_username
 
 /// Session version assigned to every freshly created account; bumped to invalidate sessions.
 const INITIAL_SESSION_VERSION: i64 = 1;
-/// User-facing message reused by all "another verification request is active" rejections.
-const ACTIVE_VERIFICATION_REQUEST_MESSAGE: &str = "a verification request is already active";
 
 /// Drive's request projection of Forge-verified claims, never the JWT wire format.
 #[derive(Serialize, Deserialize, Clone)]
@@ -272,14 +270,6 @@ impl From<AuthUserInfo> for user::ActiveModel {
     }
 }
 
-/// Outcome of a password-reset request, shaped to stay identical for existing and unknown emails.
-#[derive(Debug)]
-pub struct PasswordResetRequestResult {
-    /// Auditable identity when the account exists and is reset-eligible; `None` otherwise so the
-    /// response cannot enumerate accounts.
-    pub user: Option<UserAuditInfo>,
-}
-
 /// Session material issued after a completed password login.
 #[derive(Debug)]
 pub struct LoginResult {
@@ -362,48 +352,6 @@ pub async fn register_with_audit(
     Ok(user)
 }
 
-/// Re-sends a registration activation email, records metrics and a `UserResendRegistration`
-/// audit entry when a mail was actually sent.
-///
-/// Skipped outcomes (`Ok(None)`) cover unknown emails, already-active accounts, disabled
-/// accounts, cooldowns, and email-policy rejections; they are never surfaced as errors.
-///
-/// # Errors
-/// Forwards persistence failures from [`resend_register_activation`].
-pub async fn resend_register_activation_with_audit(
-    state: &impl SharedRuntimeState,
-    identifier: &str,
-    request_info: &AuditRequestInfo,
-) -> Result<Option<UserAuditInfo>> {
-    let outcome = resend_register_activation(state, identifier).await?;
-    state.metrics().record_auth_event(
-        "register_activation_resend",
-        outcome.metric_status(),
-        outcome.metric_reason(),
-    );
-    if let RegisterActivationResendOutcome::Sent(user) = &outcome {
-        let audit_ctx = request_info.to_context(user.id);
-        audit::log(
-            state,
-            &audit_ctx,
-            audit::AuditAction::UserResendRegistration,
-            crate::services::ops::audit::AuditEntityType::User,
-            Some(user.id),
-            Some(&user.username),
-            None,
-        )
-        .await;
-    }
-    Ok(match outcome {
-        RegisterActivationResendOutcome::Sent(user) => Some(user),
-        RegisterActivationResendOutcome::EmailNotFound
-        | RegisterActivationResendOutcome::AlreadyActive
-        | RegisterActivationResendOutcome::AccountDisabled
-        | RegisterActivationResendOutcome::Cooldown
-        | RegisterActivationResendOutcome::EmailPolicyRejected => None,
-    })
-}
-
 /// Confirms a contact-verification token and logs a purpose-specific audit entry.
 ///
 /// # Errors
@@ -430,35 +378,6 @@ pub async fn confirm_contact_verification_with_audit(
         None,
     )
     .await;
-    Ok(result)
-}
-
-/// Handles a password-reset request and audits the reset-eligible account, if any.
-///
-/// The audit entry fires only when [`PasswordResetRequestResult::user`] is `Some`, keeping the
-/// "no such account" path free of account-specific records.
-///
-/// # Errors
-/// Forwards [`request_password_reset`] failures; audit logging is best-effort.
-pub async fn request_password_reset_with_audit(
-    state: &impl SharedRuntimeState,
-    email: &str,
-    request_info: &AuditRequestInfo,
-) -> Result<PasswordResetRequestResult> {
-    let result = request_password_reset(state, email).await?;
-    if let Some(user) = result.user.as_ref() {
-        let audit_ctx = request_info.to_context(user.id);
-        audit::log(
-            state,
-            &audit_ctx,
-            audit::AuditAction::UserRequestPasswordReset,
-            crate::services::ops::audit::AuditEntityType::User,
-            Some(user.id),
-            Some(&user.username),
-            None,
-        )
-        .await;
-    }
     Ok(result)
 }
 

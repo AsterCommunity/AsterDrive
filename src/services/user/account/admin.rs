@@ -418,7 +418,8 @@ fn changed_user_fields(before: UserAuditSnapshot, after: UserAuditSnapshot) -> V
 /// account and its data may already be gone. Cache invalidations and the
 /// policy group reload run when the commit succeeded or its outcome is
 /// unknown; blob, upload-session and avatar objects are deleted only after a
-/// confirmed commit.
+/// confirmed commit. The account's outstanding verification links are revoked
+/// after the commit.
 pub async fn force_delete(
     state: &PrimaryAppState,
     target_user_id: i64,
@@ -437,6 +438,11 @@ pub async fn force_delete(
         async |txn, effects| force_delete_on(txn, effects, target_user_id).await,
     )
     .await?;
+    crate::services::auth::local::revoke_verification_tokens_of_deleted_account(
+        state,
+        summary.user_id,
+    )
+    .await;
     tracing::info!(
         "force-deleted user #{} ({}) and all associated data ({} files, {} folders)",
         summary.user_id,

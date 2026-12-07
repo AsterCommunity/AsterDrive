@@ -13,6 +13,7 @@ use crate::db::repository::{user_invitation_repo, user_repo};
 use crate::errors::{AsterError, Result, validation_error_with_code};
 use crate::runtime::{MailRuntimeState, SharedRuntimeState};
 use crate::services::auth::flow::{AuthFlowState, invitation_snapshot};
+use crate::services::auth::local::shared::ensure_email_available;
 use crate::services::commit_effects::CommitEffects;
 use crate::services::{
     auth::local::{
@@ -334,17 +335,6 @@ fn ensure_invitation_flow_active(invitation: &user_invitation::Model) -> Result<
         | AuthFlowState::Failed
         | AuthFlowState::Consumed => Err(invitation_invalid_error()),
     }
-}
-
-async fn ensure_email_available<C: ConnectionTrait>(db: &C, email: &str) -> Result<()> {
-    // Only a confirmed address is owned; a pending email change reserves nothing.
-    if user_repo::find_by_email(db, email).await?.is_some() {
-        return Err(validation_error_with_code(
-            ApiErrorCode::AuthEmailExists,
-            "email already exists",
-        ));
-    }
-    Ok(())
 }
 
 fn invitation_token_hash(token: &str) -> Result<String> {

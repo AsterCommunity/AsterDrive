@@ -201,6 +201,16 @@ async fn run_primary_runtime_group(
                 mail_outbox_dispatch_interval_for_web_state,
                 None,
                 |s| async move {
+                    // Account mail requests become outbox mail first, so this pass sends them.
+                    match crate::services::auth::local::process_auth_mail_requests(s.get_ref())
+                        .await
+                    {
+                        Ok(0) => {}
+                        Ok(count) => tracing::debug!(count, "processed account mail requests"),
+                        Err(error) => {
+                            tracing::warn!("account mail request processing failed: {error}");
+                        }
+                    }
                     match crate::services::mail::outbox::dispatch_due(s.get_ref()).await {
                         Ok(stats) if stats.claimed > 0 || stats.failed > 0 => {
                             tracing::info!(
@@ -447,6 +457,35 @@ async fn run_primary_runtime_group(
                             tracing::warn!("auth session cleanup failed: {error}");
                             crate::services::task::RuntimeTaskRunOutcome::failed(
                                 Some("Auth session cleanup failed".to_string()),
+                                error.to_string(),
+                            )
+                        }
+                    }
+                },
+            );
+            runtime.scheduled(
+                SystemRuntimeTaskKind::VerificationLinkCleanup,
+                maintenance_cleanup_interval_for_web_state,
+                Some(MAINTENANCE_CLEANUP_JITTER_CAP),
+                |s| async move {
+                    match crate::services::auth::local::cleanup_expired_verification_links(
+                        s.get_ref(),
+                    )
+                    .await
+                    {
+                        Ok(count) if count > 0 => {
+                            tracing::info!(
+                                "cleaned up {count} expired verification links and cooldowns"
+                            );
+                            crate::services::task::RuntimeTaskRunOutcome::succeeded(Some(format!(
+                                "cleaned up {count} expired verification links and cooldowns"
+                            )))
+                        }
+                        Ok(_) => crate::services::task::RuntimeTaskRunOutcome::quiet(),
+                        Err(error) => {
+                            tracing::warn!("verification link cleanup failed: {error}");
+                            crate::services::task::RuntimeTaskRunOutcome::failed(
+                                Some("Verification link cleanup failed".to_string()),
                                 error.to_string(),
                             )
                         }

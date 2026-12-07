@@ -5,20 +5,6 @@ use serde::{Deserialize, Serialize};
 #[cfg(all(debug_assertions, feature = "openapi"))]
 use utoipa::ToSchema;
 
-/// 联系方式验证渠道
-#[derive(Debug, Clone, Copy, PartialEq, Eq, EnumIter, DeriveActiveEnum, Serialize, Deserialize)]
-#[cfg_attr(all(debug_assertions, feature = "openapi"), derive(ToSchema))]
-#[sea_orm(rs_type = "String", db_type = "String(StringLen::N(16))")]
-#[serde(rename_all = "snake_case")]
-pub enum VerificationChannel {
-    /// Verification code delivered by email.
-    #[sea_orm(string_value = "email")]
-    Email,
-    /// Verification code delivered by SMS.
-    #[sea_orm(string_value = "phone")]
-    Phone,
-}
-
 /// What a deferred account-mail request asks for (`auth_mail_requests.kind`).
 ///
 /// Public requests that would mail an account only record their input; the mail worker decides

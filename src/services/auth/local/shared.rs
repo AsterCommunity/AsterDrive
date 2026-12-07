@@ -1,23 +1,17 @@
 //! 认证服务子模块：`shared`。
 
-use chrono::{Duration, Utc};
+use chrono::Utc;
 use sea_orm::{
     ActiveModelTrait, ConnectionTrait, DbErr, EntityTrait, IntoActiveModel, Iterable, Set,
     TransactionTrait, TryInsertResult, sea_query::OnConflict,
 };
 
 use crate::api::api_error_code::ApiErrorCode;
-use crate::config::auth_runtime::RuntimeContactVerificationPolicy;
-use crate::db::repository::{contact_verification_token_repo, user_email_claim_repo, user_repo};
+use crate::db::repository::user_repo;
 use crate::errors::{AsterError, MapAsterErr, Result, validation_error_with_code};
 use crate::runtime::SharedRuntimeState;
-use crate::services::mail::sender;
-use aster_drive_model::entities::{contact_verification_token, user};
-use aster_drive_model::types::user::UserEmailClaimKind;
-use aster_drive_model::types::{UserRole, UserStatus, VerificationChannel, VerificationPurpose};
-use aster_forge_crypto as hash;
-use aster_forge_db::transaction;
-use aster_forge_utils::numbers::u64_to_i64;
+use aster_drive_model::entities::user;
+use aster_drive_model::types::{UserRole, UserStatus};
 
 use super::validation::{normalize_email, normalize_username, validate_password};
 
@@ -25,7 +19,7 @@ use super::validation::{normalize_email, normalize_username, validate_password};
 /// identifiers, keeping the response cost of "user not found" and "wrong
 /// password" indistinguishable. Must never match a real credential.
 pub(crate) const DUMMY_PASSWORD_HASH: &str = "$argon2id$v=19$m=65536,t=3,p=4$n0vXvx9kNno+7WMn3NjzQQ$HbceuAm7HxAF4IsSxoy8kD0+IYUK3T6broR+SRLVjrc";
-use super::{ACTIVE_VERIFICATION_REQUEST_MESSAGE, INITIAL_SESSION_VERSION};
+use super::INITIAL_SESSION_VERSION;
 
 fn username_exists_error() -> AsterError {
     validation_error_with_code(ApiErrorCode::AuthUsernameExists, "username already exists")
@@ -106,54 +100,12 @@ pub(super) fn map_user_email_db_err(err: DbErr) -> AsterError {
     }
 }
 
-async fn map_contact_token_create_err<C: ConnectionTrait>(
-    db: &C,
-    err: AsterError,
-    user_id: i64,
-    purpose: VerificationPurpose,
-) -> AsterError {
-    if err.database_error_kind() != Some(aster_forge_db::DatabaseErrorKind::UniqueConstraint) {
-        return err;
-    }
-
-    if contact_verification_token_repo::find_latest_active_for_user(
-        db,
-        user_id,
-        VerificationChannel::Email,
-        purpose,
-    )
-    .await
-    .ok()
-    .flatten()
-    .is_some()
-    {
-        return AsterError::rate_limited(ACTIVE_VERIFICATION_REQUEST_MESSAGE);
-    }
-
-    err
-}
-
-pub(super) fn is_active_verification_request_error(err: &AsterError) -> bool {
-    matches!(err, AsterError::RateLimited(message) if message == ACTIVE_VERIFICATION_REQUEST_MESSAGE)
-}
-
-pub(super) async fn ensure_email_available<C: ConnectionTrait>(
-    db: &C,
-    email: &str,
-    exclude_user_id: Option<i64>,
-) -> Result<()> {
-    if let Some(existing) = user_repo::find_by_email(db, email).await?
-        && Some(existing.id) != exclude_user_id
-    {
+/// Refuses an address another account owns. Only a confirmed address is owned; a pending email
+/// change reserves nothing.
+pub(crate) async fn ensure_email_available<C: ConnectionTrait>(db: &C, email: &str) -> Result<()> {
+    if user_repo::find_by_email(db, email).await?.is_some() {
         return Err(email_exists_error());
     }
-
-    if let Some(existing) = user_repo::find_by_pending_email(db, email).await?
-        && Some(existing.id) != exclude_user_id
-    {
-        return Err(email_exists_error());
-    }
-
     Ok(())
 }
 
@@ -217,7 +169,7 @@ async fn create_user_with_policy_group<C: ConnectionTrait + TransactionTrait>(
     if user_repo::find_by_username(db, &username).await?.is_some() {
         return Err(username_exists_error());
     }
-    ensure_email_available(db, &email, None).await?;
+    ensure_email_available(db, &email).await?;
 
     let now = Utc::now();
 
@@ -252,41 +204,17 @@ async fn create_user_with_policy_group<C: ConnectionTrait + TransactionTrait>(
         updated_at: Set(now),
         ..Default::default()
     };
-    // The account row and its email claim commit together (a savepoint inside a caller's
-    // transaction): the claim's unique address decides a race with another account's pending
-    // email change, which the users table's two separate unique indexes cannot (#791).
-    let created = transaction::with_transaction(db, async |txn| {
-        let Some(user) = insert_user_with_conflict_marker(txn, model).await? else {
-            return Ok(None);
-        };
-        if !user_email_claim_repo::insert_if_unclaimed(
-            txn,
-            user.id,
-            &user.email,
-            UserEmailClaimKind::Email,
-        )
-        .await?
-        {
-            return Err(email_exists_error());
-        }
-        Ok(Some(user))
-    })
-    .await;
-    let user = match created {
-        Ok(Some(user)) => user,
-        Ok(None) => {
-            return Err(map_user_create_conflict(db, &username_for_err, &email_for_err).await);
-        }
+    match insert_user_with_conflict_marker(db, model).await {
+        Ok(Some(user)) => Ok(user),
+        Ok(None) => Err(map_user_create_conflict(db, &username_for_err, &email_for_err).await),
         Err(err)
-            if err.database_error_kind()
+            if aster_forge_db::database_error_kind(&err)
                 == Some(aster_forge_db::DatabaseErrorKind::UniqueConstraint) =>
         {
-            return Err(map_user_create_conflict(db, &username_for_err, &email_for_err).await);
+            Err(map_user_create_conflict(db, &username_for_err, &email_for_err).await)
         }
-        Err(err) => return Err(err),
-    };
-
-    Ok(user)
+        Err(err) => Err(AsterError::from(err)),
+    }
 }
 
 pub(super) async fn create_first_admin<C: ConnectionTrait + TransactionTrait>(
@@ -314,135 +242,6 @@ pub(super) async fn create_first_admin<C: ConnectionTrait + TransactionTrait>(
         policy_group_id,
     )
     .await
-}
-
-pub(super) async fn issue_contact_verification_token<
-    C: aster_forge_db::transaction::InTransaction + sea_orm::TransactionTrait,
->(
-    db: &C,
-    user_id: i64,
-    purpose: VerificationPurpose,
-    target: &str,
-    ttl_secs: u64,
-) -> Result<String> {
-    // Lock the user row first, inside the caller's transaction: the token insert takes a
-    // foreign-key lock on it anyway, and taking it up front keeps the user-row -> token-row
-    // order of the confirmation flow, so issuance racing a confirmation cannot deadlock.
-    user_repo::lock_by_id(db, user_id).await?;
-    // Timestamps come after the lock: a long wait must not backdate `created_at` (shortening
-    // the cooldown) or `expires_at`.
-    let now = Utc::now();
-    let token = sender::build_verification_token();
-    let token_hash = hash::sha256_hex(token.as_bytes());
-    let ttl = u64_to_i64(ttl_secs, "contact verification ttl")?;
-    if ttl <= 0 {
-        return Err(AsterError::contact_verification_invalid(
-            "contact verification ttl must be positive",
-        ));
-    }
-    let expires_at = now + Duration::seconds(ttl);
-
-    contact_verification_token_repo::delete_active_for_user(
-        db,
-        user_id,
-        VerificationChannel::Email,
-        purpose,
-    )
-    .await?;
-
-    // A concurrent request can win the single-active-token index. The insert runs in its own
-    // savepoint: a failed INSERT aborts a PostgreSQL transaction, and the lookup that turns the
-    // conflict into the active-request outcome must still run in the caller's transaction.
-    let inserted = aster_forge_db::transaction::with_transaction(db, async |savepoint| {
-        contact_verification_token::ActiveModel {
-            user_id: Set(user_id),
-            channel: Set(VerificationChannel::Email),
-            purpose: Set(purpose),
-            target: Set(target.to_string()),
-            token_hash: Set(token_hash),
-            expires_at: Set(expires_at),
-            consumed_at: Set(None),
-            created_at: Set(now),
-            ..Default::default()
-        }
-        .insert(savepoint)
-        .await
-        .map_err(AsterError::from)
-    })
-    .await;
-    if let Err(err) = inserted {
-        return Err(map_contact_token_create_err(db, err, user_id, purpose).await);
-    }
-
-    Ok(token)
-}
-
-pub(super) async fn ensure_resend_allowed<C: ConnectionTrait>(
-    state: &impl SharedRuntimeState,
-    db: &C,
-    user_id: i64,
-    purpose: VerificationPurpose,
-) -> Result<()> {
-    if resend_allowed(state, db, user_id, purpose).await? {
-        return Ok(());
-    }
-
-    let policy = RuntimeContactVerificationPolicy::from_runtime_config(state.runtime_config());
-    let remaining = policy.resend_cooldown_secs.max(1);
-    Err(AsterError::rate_limited(format!(
-        "please wait {remaining} seconds before resending",
-    )))
-}
-
-pub(super) async fn resend_allowed<C: ConnectionTrait>(
-    state: &impl SharedRuntimeState,
-    db: &C,
-    user_id: i64,
-    purpose: VerificationPurpose,
-) -> Result<bool> {
-    let policy = RuntimeContactVerificationPolicy::from_runtime_config(state.runtime_config());
-    let Some(latest) = contact_verification_token_repo::find_latest_active_for_user(
-        db,
-        user_id,
-        VerificationChannel::Email,
-        purpose,
-    )
-    .await?
-    else {
-        return Ok(true);
-    };
-
-    let allowed_at = latest.created_at
-        + Duration::seconds(u64_to_i64(
-            policy.resend_cooldown_secs,
-            "contact verification resend cooldown",
-        )?);
-    Ok(allowed_at <= Utc::now())
-}
-
-pub(super) async fn password_reset_request_allowed<C: ConnectionTrait>(
-    state: &impl SharedRuntimeState,
-    db: &C,
-    user_id: i64,
-) -> Result<bool> {
-    let policy = RuntimeContactVerificationPolicy::from_runtime_config(state.runtime_config());
-    let Some(latest) = contact_verification_token_repo::find_latest_active_for_user(
-        db,
-        user_id,
-        VerificationChannel::Email,
-        VerificationPurpose::PasswordReset,
-    )
-    .await?
-    else {
-        return Ok(true);
-    };
-
-    let allowed_at = latest.created_at
-        + Duration::seconds(u64_to_i64(
-            policy.password_reset_request_cooldown_secs,
-            "password reset request cooldown",
-        )?);
-    Ok(allowed_at <= Utc::now())
 }
 
 pub(super) async fn update_password_in_connection<C: ConnectionTrait>(
@@ -476,20 +275,13 @@ pub(crate) async fn find_user_by_identifier<C: ConnectionTrait>(
 
 #[cfg(test)]
 mod tests {
-    use super::{
-        is_active_verification_request_error, map_contact_token_create_err,
-        map_user_create_conflict,
-    };
+    use super::map_user_create_conflict;
     use crate::api::api_error_code::ApiErrorCode;
-    use crate::db::repository::contact_verification_token_repo;
-    use crate::errors::AsterError;
-    use aster_drive_model::entities::{contact_verification_token, user};
-    use aster_drive_model::types::{
-        UserRole, UserStatus, VerificationChannel, VerificationPurpose,
-    };
+    use aster_drive_model::entities::user;
+    use aster_drive_model::types::{UserRole, UserStatus};
     use aster_forge_db::DatabaseConfig;
-    use chrono::{Duration, Utc};
-    use sea_orm::{ActiveModelTrait, DatabaseConnection, IntoActiveModel, Set};
+    use chrono::Utc;
+    use sea_orm::{ActiveModelTrait, DatabaseConnection, Set};
 
     async fn migrated_db_with_user() -> (DatabaseConnection, user::Model) {
         let db = crate::db::connection::open(
@@ -533,96 +325,6 @@ mod tests {
         .await
         .expect("user should insert");
         (db, user)
-    }
-
-    fn token(user_id: i64, hash: &str) -> contact_verification_token::ActiveModel {
-        let now = Utc::now();
-        contact_verification_token::ActiveModel {
-            user_id: Set(user_id),
-            channel: Set(VerificationChannel::Email),
-            purpose: Set(VerificationPurpose::PasswordReset),
-            target: Set("alice@example.com".to_string()),
-            token_hash: Set(hash.to_string()),
-            expires_at: Set(now + Duration::hours(1)),
-            consumed_at: Set(None),
-            created_at: Set(now),
-            ..Default::default()
-        }
-    }
-
-    #[tokio::test]
-    async fn contact_token_unique_conflict_is_the_active_request_only_while_one_is_active() {
-        let (db, user) = migrated_db_with_user().await;
-        let active = contact_verification_token_repo::create(&db, token(user.id, "first"))
-            .await
-            .expect("first active token should insert");
-        let unique = || async {
-            contact_verification_token_repo::create(&db, token(user.id, "second"))
-                .await
-                .expect_err("a second active token violates the single-active index")
-        };
-
-        let mapped = map_contact_token_create_err(
-            &db,
-            unique().await,
-            user.id,
-            VerificationPurpose::PasswordReset,
-        )
-        .await;
-        assert!(is_active_verification_request_error(&mapped), "{mapped:?}");
-
-        // Another purpose has no active request, so the conflict is not its cooldown.
-        let mapped = map_contact_token_create_err(
-            &db,
-            unique().await,
-            user.id,
-            VerificationPurpose::ContactChange,
-        )
-        .await;
-        assert_eq!(
-            mapped.api_error_code(),
-            ApiErrorCode::DatabaseError,
-            "{mapped:?}"
-        );
-
-        // An expired, unconsumed token still holds the index but is no active request.
-        let mut expired = active.into_active_model();
-        expired.expires_at = Set(Utc::now() - Duration::minutes(1));
-        expired.update(&db).await.expect("token should expire");
-        let mapped = map_contact_token_create_err(
-            &db,
-            unique().await,
-            user.id,
-            VerificationPurpose::PasswordReset,
-        )
-        .await;
-        assert_eq!(
-            mapped.api_error_code(),
-            ApiErrorCode::DatabaseError,
-            "{mapped:?}"
-        );
-    }
-
-    #[tokio::test]
-    async fn contact_token_non_unique_errors_pass_through_unchanged() {
-        let (db, user) = migrated_db_with_user().await;
-        contact_verification_token_repo::create(&db, token(user.id, "first"))
-            .await
-            .expect("active token should insert");
-
-        let mapped = map_contact_token_create_err(
-            &db,
-            AsterError::internal_error("injected failure"),
-            user.id,
-            VerificationPurpose::PasswordReset,
-        )
-        .await;
-        assert_eq!(
-            mapped.api_error_code(),
-            ApiErrorCode::InternalServerError,
-            "{mapped:?}"
-        );
-        assert!(!is_active_verification_request_error(&mapped));
     }
 
     #[tokio::test]

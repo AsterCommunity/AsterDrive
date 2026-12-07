@@ -100,6 +100,7 @@ mod m20261208_000004_import_forge_mail_outbox;
 mod m20261208_000005_import_forge_audit_logs;
 mod m20261208_000006_add_user_public_ids;
 mod m20261209_000002_confirmed_email_ownership;
+mod m20261209_000003_auth_mail_requests;
 /// Migration name of the merged baseline schema; the anchor every supported
 /// history starts from.
 pub const BASELINE_MIGRATION_NAME: &str = "m20260512_000001_baseline_schema";
@@ -423,6 +424,7 @@ impl MigratorTrait for CurrentMigrator {
             Box::new(m20261208_000005_import_forge_audit_logs::Migration),
             Box::new(m20261208_000006_add_user_public_ids::Migration),
             Box::new(m20261209_000002_confirmed_email_ownership::Migration),
+            Box::new(m20261209_000003_auth_mail_requests::Migration),
         ]
     }
 }

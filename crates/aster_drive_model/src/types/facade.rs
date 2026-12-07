@@ -9,7 +9,7 @@
 pub use super::archive::ArchiveFilenameEncoding;
 pub use super::audit::{AuditAction, AuditEntityType};
 pub use super::auth::{
-    MfaFirstFactor, MfaMethod, MfaPersistentFactorMethod, TokenType, VerificationChannel,
+    AuthMailRequestKind, MfaFirstFactor, MfaMethod, MfaPersistentFactorMethod, TokenType,
     VerificationPurpose,
 };
 pub use super::entity::{EntityType, ResourceLockTargetType};

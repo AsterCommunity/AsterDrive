@@ -31,9 +31,22 @@ pub struct Model {
     pub created_at: DateTimeUtc,
 }
 
-/// No database-level relations are declared: an account deleted before the worker runs simply
-/// no longer matches.
+/// SeaORM relation definitions for this entity.
 #[derive(Copy, Clone, Debug, EnumIter, DeriveRelation)]
-pub enum Relation {}
+pub enum Relation {
+    /// The account an email change belongs to (FK `user_id`, deleted with the account).
+    #[sea_orm(
+        belongs_to = "super::user::Entity",
+        from = "Column::UserId",
+        to = "super::user::Column::Id"
+    )]
+    User,
+}
+
+impl Related<super::user::Entity> for Entity {
+    fn to() -> RelationDef {
+        Relation::User.def()
+    }
+}
 
 impl ActiveModelBehavior for ActiveModel {}

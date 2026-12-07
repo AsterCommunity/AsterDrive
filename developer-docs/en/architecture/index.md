@@ -289,6 +289,7 @@ Primary background work is registered by `src/runtime/tasks.rs` and is split int
   - `lock-cleanup`
   - `auth-session-cleanup`
   - `external-auth-flow-cleanup`
+  - `verification-link-cleanup`, covering activation, password reset and email change links and their send cooldowns
   - `mfa-flow-cleanup`, covering MFA login flows, TOTP setup flows, and email codes
   - `audit-cleanup`
   - `task-cleanup`

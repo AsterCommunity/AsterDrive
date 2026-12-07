@@ -72,6 +72,9 @@ pub enum SystemRuntimeTaskKind {
     AuthSessionCleanup,
     /// Removes expired external authentication flows.
     ExternalAuthFlowCleanup,
+    /// Removes expired verification links and finished send cooldowns (activation, password
+    /// reset, email change).
+    VerificationLinkCleanup,
     /// Removes expired multi-factor authentication flows.
     MfaFlowCleanup,
     /// Removes expired workspace activity records and audit log entries.
@@ -150,6 +153,11 @@ aster_forge_tasks::runtime_task_registry! {
                 wire: "external-auth-flow-cleanup",
                 display: "External auth flow cleanup",
                 presentation: crate::services::task::types::TaskPresentationCode::RuntimeTaskExternalAuthFlowCleanup,
+            },
+            super::SystemRuntimeTaskKind::VerificationLinkCleanup => {
+                wire: "verification-link-cleanup",
+                display: "Verification link cleanup",
+                presentation: crate::services::task::types::TaskPresentationCode::RuntimeTaskVerificationLinkCleanup,
             },
             super::SystemRuntimeTaskKind::MfaFlowCleanup => {
                 wire: "mfa-flow-cleanup",

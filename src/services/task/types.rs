@@ -60,6 +60,8 @@ pub enum TaskPresentationCode {
     RuntimeTaskTrashCleanup,
     /// Title code for the expired upload session cleanup system task.
     RuntimeTaskUploadCleanup,
+    /// Title code for the expired verification link and send cooldown cleanup system task.
+    RuntimeTaskVerificationLinkCleanup,
     /// Title code for the expired WOPI session cleanup system task.
     RuntimeTaskWopiSessionCleanup,
     /// Status text code for a completed archive extraction.

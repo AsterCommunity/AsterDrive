@@ -1,10 +1,9 @@
 use chrono::{DateTime, Utc};
 
 use aster_drive_model::entities::{
-    auth_session, contact_verification_token, external_auth_email_verification_flow,
-    external_auth_login_flow, user_invitation,
+    auth_session, external_auth_email_verification_flow, external_auth_login_flow, user_invitation,
 };
-use aster_drive_model::types::{UserInvitationStatus, VerificationPurpose};
+use aster_drive_model::types::UserInvitationStatus;
 
 use super::{AuthFlowKind, AuthFlowSnapshot, AuthFlowState};
 
@@ -69,35 +68,6 @@ pub fn external_recovery_snapshot(
         attempt_count: 0,
         max_attempts: None,
         expires_at: flow.expires_at,
-    }
-}
-
-/// Projects a contact-verification token into a flow snapshot.
-///
-/// The token's purpose selects the flow kind (registration activation, email change, or password
-/// reset); the token hash itself never enters the snapshot.
-pub fn contact_verification_snapshot(
-    token: &contact_verification_token::Model,
-    now: DateTime<Utc>,
-) -> AuthFlowSnapshot {
-    let kind = match token.purpose {
-        VerificationPurpose::RegisterActivation => AuthFlowKind::RegistrationActivation,
-        VerificationPurpose::ContactChange => AuthFlowKind::EmailChange,
-        VerificationPurpose::PasswordReset => AuthFlowKind::PasswordReset,
-    };
-    AuthFlowSnapshot {
-        flow_id: format!("contact-verification:{}", token.id),
-        kind,
-        state: state_from_single_use(
-            token.consumed_at,
-            token.expires_at,
-            AuthFlowState::RecoveryPending,
-            now,
-        ),
-        revision: u64::from(token.consumed_at.is_some()),
-        attempt_count: 0,
-        max_attempts: Some(1),
-        expires_at: token.expires_at,
     }
 }
 
@@ -174,7 +144,7 @@ pub fn auth_session_snapshot(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use aster_drive_model::types::{UserInvitationStatus, VerificationChannel};
+    use aster_drive_model::types::UserInvitationStatus;
     use chrono::Duration;
 
     #[test]
@@ -193,26 +163,6 @@ mod tests {
             state_from_single_use(None, now, AuthFlowState::RecoveryPending, now),
             AuthFlowState::Expired
         );
-    }
-
-    #[test]
-    fn contact_verification_purpose_maps_to_typed_kind_without_token_material() {
-        let now = Utc::now();
-        let token = contact_verification_token::Model {
-            id: 9,
-            user_id: 3,
-            channel: VerificationChannel::Email,
-            purpose: VerificationPurpose::PasswordReset,
-            target: "alice@example.com".to_string(),
-            token_hash: "secret-hash".to_string(),
-            expires_at: now + Duration::minutes(5),
-            consumed_at: None,
-            created_at: now,
-        };
-        let snapshot = contact_verification_snapshot(&token, now);
-        assert_eq!(snapshot.kind, AuthFlowKind::PasswordReset);
-        assert_eq!(snapshot.flow_id, "contact-verification:9");
-        assert!(!snapshot.flow_id.contains("secret"));
     }
 
     #[test]

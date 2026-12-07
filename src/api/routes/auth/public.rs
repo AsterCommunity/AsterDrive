@@ -208,19 +208,12 @@ pub async fn resend_register_activation(
 ) -> Result<HttpResponse> {
     let started_at = tokio::time::Instant::now();
     let audit_info = AuditRequestInfo::from_request(&req);
-    let result = local::resend_register_activation_with_audit(
-        state.get_ref(),
-        &body.identifier,
-        &audit_info,
-    )
-    .await;
-    match result {
-        Ok(user) => user,
-        Err(error) => {
-            apply_auth_mail_response_floor(started_at).await;
-            return Err(error);
-        }
-    };
+    let result =
+        local::resend_register_activation(state.get_ref(), &body.identifier, &audit_info).await;
+    if let Err(error) = result {
+        apply_auth_mail_response_floor(started_at).await;
+        return Err(error);
+    }
     apply_auth_mail_response_floor(started_at).await;
 
     Ok(
@@ -418,13 +411,11 @@ pub async fn request_password_reset(
 ) -> Result<HttpResponse> {
     let started_at = tokio::time::Instant::now();
     let audit_info = AuditRequestInfo::from_request(&req);
-    match local::request_password_reset_with_audit(state.get_ref(), &body.email, &audit_info).await
+    if let Err(error) =
+        local::request_password_reset(state.get_ref(), &body.email, &audit_info).await
     {
-        Ok(_) => {}
-        Err(error) => {
-            apply_auth_mail_response_floor(started_at).await;
-            return Err(error);
-        }
+        apply_auth_mail_response_floor(started_at).await;
+        return Err(error);
     }
     apply_auth_mail_response_floor(started_at).await;
 

@@ -366,6 +366,7 @@ primary 后台工作由 `src/runtime/tasks.rs` 声明，通用运行机制使用
   - `lock-cleanup`
   - `auth-session-cleanup`
   - `external-auth-flow-cleanup`
+  - `verification-link-cleanup`（激活、密码重置和邮箱变更链接及其发送冷却）
   - `mfa-flow-cleanup`（MFA 登录 flow、TOTP setup flow 和邮箱验证码）
   - `audit-cleanup`
   - `task-cleanup`
