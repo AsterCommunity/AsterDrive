@@ -1,4 +1,3 @@
-use chrono::Utc;
 
 use crate::db::repository::background_task_repo;
 use crate::errors::{AsterError, Result};
@@ -41,7 +40,7 @@ pub async fn cleanup_expired(state: &impl SharedRuntimeState) -> Result<u64> {
 }
 
 async fn cleanup_expired_in_root(state: &impl SharedRuntimeState, temp_root: &str) -> Result<u64> {
-    let now = Utc::now();
+    let now = state.forge_stores().clock.now();
     let tasks_root = aster_forge_utils::paths::join_path(temp_root, "tasks");
     let mut entries = match tokio::fs::read_dir(&tasks_root).await {
         Ok(entries) => entries,

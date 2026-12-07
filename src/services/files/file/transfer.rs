@@ -173,7 +173,7 @@ pub(crate) async fn batch_duplicate_file_records_with_specs_in_scope(
             AsterError::internal_error("total copied byte count overflow during batch copy")
         })
     })?;
-    let now = chrono::Utc::now();
+    let now = state.forge_stores.clock.now();
 
     let txn = transaction::begin(state.writer_db()).await?;
     let access = crate::services::workspace::scope::authorize_workspace_on(
@@ -476,7 +476,7 @@ pub(crate) async fn batch_duplicate_file_records_to_mixed_folders_in_scope(
             AsterError::internal_error("total copied byte count overflow during folder copy")
         })
     })?;
-    let now = chrono::Utc::now();
+    let now = state.forge_stores.clock.now();
 
     storage::check_quota(state.writer_db(), scope, total_size).await?;
 

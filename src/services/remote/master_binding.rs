@@ -247,7 +247,7 @@ pub async fn sync_from_primary<S: FollowerRuntimeState>(
     active.is_enabled = Set(normalized.is_enabled);
     active.resolved_transport = Set(normalized.resolved_transport);
     active.desired_revision = Set(normalized.desired_revision);
-    active.updated_at = Set(Utc::now());
+    active.updated_at = Set(state.forge_stores().clock.now());
 
     let updated = master_binding_repo::update(state.writer_db(), active).await?;
     state
@@ -280,7 +280,7 @@ async fn authorize_binding_request<S: FollowerRuntimeState>(
     let nonce = header_value(req, INTERNAL_AUTH_NONCE_HEADER)?;
     let signature = header_value(req, INTERNAL_AUTH_SIGNATURE_HEADER)?;
 
-    let now = Utc::now().timestamp();
+    let now = state.forge_stores().clock.now().timestamp();
     if (now - timestamp).abs() > INTERNAL_AUTH_SKEW_SECS {
         return Err(AsterError::auth_token_invalid(
             "internal auth timestamp is outside allowed skew",
@@ -329,7 +329,7 @@ async fn authorize_binding_request<S: FollowerRuntimeState>(
         state.writer_db(),
         &nonce_state_key,
         "",
-        chrono::Utc::now() + chrono::Duration::seconds(INTERNAL_AUTH_NONCE_TTL_SECS as i64),
+        state.forge_stores().clock.now() + chrono::Duration::seconds(INTERNAL_AUTH_NONCE_TTL_SECS as i64),
         state.forge_stores().clock.now(),
     )
     .await?
@@ -352,7 +352,7 @@ fn authorize_presigned_binding_request<S: FollowerRuntimeState>(
         .map_err(|_| AsterError::auth_token_invalid("invalid remote presigned expiry"))?;
     let signature = query_value(req, PRESIGNED_AUTH_SIGNATURE_QUERY)?;
 
-    if Utc::now().timestamp() > expires_at {
+    if state.forge_stores().clock.now().timestamp() > expires_at {
         return Err(AsterError::auth_token_invalid(
             "remote presigned URL has expired",
         ));

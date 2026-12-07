@@ -2,7 +2,6 @@
 //!
 //! `.offset-staging-v1` is the explicit format discriminator for current sessions.
 
-use chrono::Utc;
 use sea_orm::DbBackend;
 use std::time::Instant;
 
@@ -384,7 +383,7 @@ async fn publish_chunked_upload(
     publication_source: ChunkedBlobPublication,
     actor_username: Option<&str>,
 ) -> Result<Option<file::Model>> {
-    let now = Utc::now();
+    let now = state.forge_stores.clock.now();
     let retry_on_mysql_deadlock = state.writer_db().get_database_backend() == DbBackend::MySql;
     let transaction_session = session.clone();
     let transaction_source = publication_source.clone();

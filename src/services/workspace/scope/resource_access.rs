@@ -271,7 +271,7 @@ pub(crate) async fn authorize_admin_actor(
         auth_session_repo::find_by_id_for_user(state.writer_db(), claims.user_id, &claims.sid)
             .await?
             .ok_or_else(|| admin_denied(ApiErrorCode::AdminContentContextInvalid))?;
-    match session.revoked_at.is_none() && session.refresh_expires_at > chrono::Utc::now() {
+    match session.revoked_at.is_none() && session.refresh_expires_at > state.forge_stores().clock.now() {
         true => Ok(()),
         false => Err(admin_denied(ApiErrorCode::AdminContentContextInvalid)),
     }
@@ -294,7 +294,7 @@ pub(crate) async fn authorize_admin_content_access(
         .ok_or_else(|| admin_denied(ApiErrorCode::AdminContentContextInvalid))?;
     match grant.actor_user_id == claims.user_id
         && grant.session_id == claims.sid
-        && grant.expires_at > chrono::Utc::now()
+        && grant.expires_at > state.forge_stores().clock.now()
     {
         true => {}
         false => return Err(admin_denied(ApiErrorCode::AdminContentContextInvalid)),

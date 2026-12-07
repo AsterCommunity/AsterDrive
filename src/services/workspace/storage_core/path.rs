@@ -1,4 +1,3 @@
-use chrono::Utc;
 use sea_orm::Set;
 
 use crate::db::repository::folder_repo;
@@ -136,7 +135,7 @@ pub(crate) async fn ensure_upload_parent_path_with_created<
                 Some(username) => username.to_string(),
                 None => load_scope_actor_username_cached(state, scope).await?,
             };
-            let now = Utc::now();
+            let now = state.forge_stores.clock.now();
             let model = match scope {
                 WorkspaceStorageScope::Personal { user_id } => folder::ActiveModel {
                     name: Set(segment.clone()),

@@ -1,4 +1,3 @@
-use chrono::Utc;
 
 use crate::api::api_error_code::ApiErrorCode;
 use crate::errors::{
@@ -99,6 +98,6 @@ pub(crate) async fn ensure_request_proof_valid(
         request_source.proof,
         request_source.proof_old,
         request_source.timestamp,
-        Utc::now(),
+        state.forge_stores().clock.now(),
     )
 }

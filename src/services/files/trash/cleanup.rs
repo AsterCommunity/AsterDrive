@@ -2,7 +2,7 @@
 
 use std::collections::{HashMap, HashSet};
 
-use chrono::{Duration, Utc};
+use chrono::{Duration};
 
 use crate::db::repository::{file_repo, folder_repo};
 use crate::errors::Result;
@@ -15,7 +15,7 @@ use super::common::{load_retention_days, purge_folder_tree_in_resource_scope};
 /// 自动清理过期回收站条目（后台任务调用）
 pub async fn cleanup_expired(state: &PrimaryAppState) -> Result<u32> {
     let retention_days = load_retention_days(state);
-    let cutoff = Utc::now() - Duration::days(retention_days);
+    let cutoff = state.forge_stores.clock.now() - Duration::days(retention_days);
     let mut count: u32 = 0;
 
     // 清理过期文件（批量）

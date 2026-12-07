@@ -8,7 +8,6 @@
 use aster_forge_db::transaction;
 use std::collections::{HashMap, HashSet};
 
-use chrono::Utc;
 use sea_orm::{ConnectionTrait, DbErr, IntoActiveModel, Set};
 
 use crate::api::api_error_code::ApiErrorCode;
@@ -486,7 +485,7 @@ pub(super) async fn create_team_record(
         Some(storage_quota) => validate_storage_quota(storage_quota)?,
         None => default_team_storage_quota(state),
     };
-    let now = Utc::now();
+    let now = state.forge_stores().clock.now();
 
     let created_team = transaction::with_effects(
         state.writer_db(),
@@ -565,7 +564,7 @@ pub(super) async fn update_team_record(
     if let Some(storage_quota) = storage_quota {
         active.storage_quota = Set(validate_storage_quota(storage_quota)?);
     }
-    active.updated_at = Set(Utc::now());
+    active.updated_at = Set(state.forge_stores().clock.now());
 
     let updated = team_repo::update(state.writer_db(), active).await?;
     crate::services::workspace::storage::invalidate_team_access_cache_for_team(state, updated.id)
@@ -600,7 +599,7 @@ pub(super) async fn archive_team_record(
     let team_id = team.id;
     let team_name = team.name.clone();
     let mut active = team.into_active_model();
-    let now = Utc::now();
+    let now = state.forge_stores().clock.now();
     active.archived_at = Set(Some(now));
     active.updated_at = Set(now);
     team_repo::update(state.writer_db(), active).await?;
@@ -628,7 +627,7 @@ pub(super) async fn restore_team_record(
     let team_id = team.id;
     let team_name = team.name.clone();
     let mut active = team.into_active_model();
-    let now = Utc::now();
+    let now = state.forge_stores().clock.now();
     active.archived_at = Set(None);
     active.updated_at = Set(now);
     let restored = team_repo::update(state.writer_db(), active).await?;

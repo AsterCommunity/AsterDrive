@@ -37,7 +37,7 @@ pub(crate) async fn ingest_stream(
             "upload session does not accept a stream body",
         ));
     }
-    let claim_time = chrono::Utc::now();
+    let claim_time = state.forge_stores.clock.now();
     if session.expires_at <= claim_time {
         return Err(AsterError::upload_session_expired("upload session expired"));
     }
@@ -63,7 +63,7 @@ pub(crate) async fn ingest_stream(
         let latest =
             crate::db::repository::upload_session_repo::find_by_id(state.writer_db(), upload_id)
                 .await?;
-        if latest.expires_at <= chrono::Utc::now() {
+        if latest.expires_at <= state.forge_stores.clock.now() {
             return Err(AsterError::upload_session_expired("upload session expired"));
         }
         return Err(
@@ -109,7 +109,7 @@ pub(crate) async fn ingest_stream(
                 state.writer_db(),
                 upload_id,
                 UploadSessionStatus::Assembling,
-                chrono::Utc::now() + chrono::Duration::seconds(15),
+                state.forge_stores.clock.now() + chrono::Duration::seconds(15),
             )
             .await;
             record_stream_completion_metric(state, false);

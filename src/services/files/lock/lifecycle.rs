@@ -234,7 +234,7 @@ pub async fn unlock(
         let namespace = lock_target_namespace(txn, target.workspace).await?;
         lock_and_revalidate_target(txn, target).await?;
 
-        let now = Utc::now();
+        let now = state.forge_stores().clock.now();
         let expired =
             lock_repo::delete_expired_by_entity_before(txn, entity_type, entity_id, now).await?;
         let locks = lock_repo::find_all_by_entity_for_update(txn, entity_type, entity_id).await?;

@@ -132,7 +132,7 @@ pub(crate) async fn archive_team_with_audit(
                 member_count: team.member_count,
                 storage_quota: team.storage_quota,
                 policy_group_id: team.policy_group_id,
-                archived_at: Some(chrono::Utc::now()),
+                archived_at: Some(state.forge_stores().clock.now()),
                 actor_role: Some(team.my_role),
             })
         },
@@ -366,7 +366,7 @@ pub(crate) async fn archive_admin_team_with_audit(
                 member_count: team.member_count,
                 storage_quota: team.storage_quota,
                 policy_group_id: team.policy_group_id,
-                archived_at: Some(chrono::Utc::now()),
+                archived_at: Some(state.forge_stores().clock.now()),
                 actor_role: None,
             })
         },

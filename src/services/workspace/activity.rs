@@ -570,7 +570,7 @@ pub async fn cleanup_expired(state: &impl crate::runtime::SharedRuntimeState) ->
             "activity retention days out of range",
         ));
     };
-    let cutoff = Utc::now().checked_sub_signed(duration).ok_or_else(|| {
+    let cutoff = state.forge_stores().clock.now().checked_sub_signed(duration).ok_or_else(|| {
         crate::errors::AsterError::validation_error("activity retention cutoff out of range")
     })?;
     workspace_activity_repo::delete_before(state.writer_db(), cutoff).await

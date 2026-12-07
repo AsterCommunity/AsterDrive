@@ -1,6 +1,6 @@
 //! WOPI 服务子模块：`locks`。
 
-use chrono::{Duration, Utc};
+use chrono::{Duration};
 
 use crate::config::wopi;
 use crate::errors::{AsterError, Result};
@@ -390,7 +390,7 @@ pub(crate) async fn load_active_lock(
     file_id: i64,
 ) -> Result<ActiveWopiLockState> {
     let mut active_locks = Vec::new();
-    let now = Utc::now();
+    let now = state.forge_stores().clock.now();
 
     for lock in lock::load_after_expiry_cleanup(state, EntityType::File, file_id, now).await? {
         active_locks.push(ActiveWopiLock {
@@ -503,7 +503,7 @@ async fn refresh_lock_model(
     lock::refresh_by_token_on(
         state.writer_db(),
         &lock.token,
-        Some(Utc::now() + Duration::seconds(wopi::lock_ttl_secs(state.runtime_config()))),
+        Some(state.forge_stores().clock.now() + Duration::seconds(wopi::lock_ttl_secs(state.runtime_config()))),
     )
     .await?;
     Ok(())
@@ -533,7 +533,7 @@ async fn replace_wopi_lock_model(
         state.writer_db(),
         &lock.token,
         owner_info,
-        Some(Utc::now() + Duration::seconds(wopi::lock_ttl_secs(state.runtime_config()))),
+        Some(state.forge_stores().clock.now() + Duration::seconds(wopi::lock_ttl_secs(state.runtime_config()))),
     )
     .await?;
     Ok(())

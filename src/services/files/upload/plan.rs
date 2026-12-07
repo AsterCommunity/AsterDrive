@@ -13,7 +13,7 @@ mod object_storage;
 mod provider;
 mod remote;
 
-use chrono::{Duration, Utc};
+use chrono::{Duration};
 
 use crate::api::api_error_code::ApiErrorCode;
 use crate::errors::{MapAsterErr, Result, chunk_upload_error_with_code};
@@ -316,7 +316,7 @@ async fn init_chunked_upload_session(
     )?;
     let chunk_size = ctx.policy.chunk_size;
     let total_chunks = numbers::calc_total_chunks(ctx.total_size, chunk_size, "chunked upload")?;
-    let expires_at = Utc::now() + Duration::hours(24);
+    let expires_at = state.forge_stores.clock.now() + Duration::hours(24);
     let session_kind = session_kind_for_transport(transport, UploadTransport::Chunked)?;
     let staging_admission = staging_admission.ok_or_else(|| {
         crate::errors::AsterError::internal_error(

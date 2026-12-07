@@ -242,7 +242,7 @@ pub(super) async fn prepare_store_from_temp(
         storage_delta,
         quota_prechecked,
         mime: mime_type,
-        now: Utc::now(),
+        now: state.forge_stores.clock.now(),
         actor_username: actor_username.map(ToOwned::to_owned),
         lock_credentials,
         file_precondition,

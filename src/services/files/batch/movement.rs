@@ -3,7 +3,6 @@
 use aster_forge_db::transaction;
 use std::collections::{BTreeSet, HashMap, HashSet};
 
-use chrono::Utc;
 
 use crate::db::repository::{file_repo, folder_repo};
 use crate::errors::{AsterError, Result};
@@ -274,7 +273,7 @@ pub(crate) async fn batch_move_in_scope(
     }
 
     if !file_ids_to_move.is_empty() || !folder_ids_to_move.is_empty() {
-        let now = Utc::now();
+        let now = state.forge_stores.clock.now();
         let file_ids_to_move: Vec<i64> = file_ids_to_move.into_iter().collect();
         let folder_ids_to_move: Vec<i64> = folder_ids_to_move.into_iter().collect();
         let file_parent_ids: Vec<Option<i64>> = file_ids_to_move

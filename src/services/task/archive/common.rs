@@ -4,7 +4,6 @@ use aster_forge_tasks::TaskExecutionContext;
 use std::io::{Read, Write};
 use std::time::Instant;
 
-use chrono::Utc;
 use sea_orm::{DatabaseConnection, Set};
 
 use crate::db::repository::{file_repo, folder_repo};
@@ -154,7 +153,7 @@ pub(super) async fn create_folder_exact_in_scope(
         return Err(folder_repo::duplicate_name_error(&name));
     }
 
-    let now = Utc::now();
+    let now = state.forge_stores.clock.now();
     let created_by_username = load_scope_actor_username(state.writer_db(), scope).await?;
     let txn = aster_forge_db::transaction::begin(state.writer_db()).await?;
     publication.lock_owner(&txn).await?;

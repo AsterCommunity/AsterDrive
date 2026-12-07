@@ -228,7 +228,7 @@ pub(super) async fn finalize_verified_opaque_upload_session(
             size: verified.size(),
             policy_id: verified.policy_id(),
             storage_path: verified.storage_path(),
-            now: Utc::now(),
+            now: state.forge_stores.clock.now(),
             actor_username,
         },
     )

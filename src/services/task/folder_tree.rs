@@ -541,7 +541,7 @@ async fn finalize_operation(
     let clock = state.forge_stores.clock.as_ref();
     let lock_tokens = [token.to_string()];
     context.ensure_active()?;
-    let now = Utc::now();
+    let now = state.forge_stores.clock.now();
     let marker = operation_lock_marker(task.id);
     transaction::with_effects(
         state.writer_db(),

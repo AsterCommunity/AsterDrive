@@ -126,8 +126,8 @@ pub async fn create_enrollment_command<S: SharedRuntimeState>(
     let ack_token = format!("enr_ack_{}", aster_forge_utils::id::new_short_token());
     let token_hash = aster_forge_crypto::sha256_hex(token.as_bytes());
     let ack_token_hash = aster_forge_crypto::sha256_hex(ack_token.as_bytes());
-    let expires_at = Utc::now() + Duration::minutes(DEFAULT_ENROLLMENT_TTL_MINUTES);
-    let created_at = Utc::now();
+    let expires_at = state.forge_stores().clock.now() + Duration::minutes(DEFAULT_ENROLLMENT_TTL_MINUTES);
+    let created_at = state.forge_stores().clock.now();
 
     transaction::with_transaction(state.writer_db(), async |txn| {
         follower_enrollment_session_repo::invalidate_pending_for_managed_follower(
@@ -181,7 +181,7 @@ pub async fn redeem_enrollment_token<S: SharedRuntimeState>(
 
     let token_hash = aster_forge_crypto::sha256_hex(trimmed.as_bytes());
     transaction::with_transaction(state.writer_db(), async |txn| {
-        let now = Utc::now();
+        let now = state.forge_stores().clock.now();
         let claimed =
             follower_enrollment_session_repo::claim_redeemable_by_token_hash(txn, &token_hash, now)
                 .await?;

@@ -218,7 +218,7 @@ pub(crate) async fn create_in_scope(
         ensure_folder_model_in_scope(&parent, scope)?;
     }
 
-    let now = Utc::now();
+    let now = state.forge_stores().clock.now();
     let created = transaction::with_effects(
         state.writer_db(),
         StorageCommitEffects::new(state),
@@ -839,7 +839,7 @@ pub(crate) async fn set_icon_in_scope(
                     return Ok((previous, current));
                 }
                 let mut updated =
-                    folder_repo::update_icon(txn, current, icon_kind, icon_value, Utc::now())
+                    folder_repo::update_icon(txn, current, icon_kind, icon_value, state.forge_stores().clock.now())
                         .await?;
                 let _ = audit_context; // Request metadata stays in the security audit boundary.
                 let ctx = crate::services::workspace::activity::ActivityContext::actor(
@@ -913,7 +913,7 @@ pub(crate) async fn admin_set_policy(
                 let previous_policy_id = current.policy_id;
                 let mut active: folder::ActiveModel = current.into();
                 active.policy_id = Set(policy_id);
-                active.updated_at = Set(Utc::now());
+                active.updated_at = Set(state.forge_stores().clock.now());
                 let updated = active.update(txn).await.map_err(AsterError::from)?;
                 Ok((updated, previous_policy_id))
             }

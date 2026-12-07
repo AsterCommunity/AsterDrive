@@ -5,7 +5,6 @@ use std::{
     collections::{HashMap, HashSet},
 };
 
-use chrono::Utc;
 use sea_orm::Set;
 
 use crate::db::repository::folder_repo;
@@ -225,7 +224,7 @@ async fn create_frontier_children_from_plans_in_scope(
     dest_parent_ids.sort_unstable();
     dest_parent_ids.dedup();
 
-    let now = Utc::now();
+    let now = state.forge_stores.clock.now();
     let created_by_username = load_scope_actor_username(db, scope).await?;
     let models: Vec<folder::ActiveModel> = child_plans
         .iter()
@@ -399,7 +398,7 @@ async fn copy_folder_tree_between_scopes(
     options: FolderTreeCopyOptions,
 ) -> Result<(folder::Model, i64)> {
     let db = state.writer_db();
-    let now = Utc::now();
+    let now = state.forge_stores.clock.now();
     let src_folder = folder_repo::find_by_id(db, src_folder_id).await?;
     ensure_folder_model_in_scope(&src_folder, source_scope)?;
     // Freeze a bounded source inventory before publishing any output. A live

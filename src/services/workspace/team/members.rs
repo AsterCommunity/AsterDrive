@@ -6,7 +6,6 @@
 //! - 不能把团队降成“没有 owner”或“没有任何 manager”
 
 use aster_forge_db::transaction;
-use chrono::Utc;
 use sea_orm::{ActiveModelTrait, IntoActiveModel, Set};
 
 use crate::api::api_error_code::ApiErrorCode;
@@ -67,7 +66,7 @@ pub async fn add_admin_member(
         ));
     }
 
-    let now = Utc::now();
+    let now = state.forge_stores().clock.now();
     let membership = transaction::with_effects(
         state.writer_db(),
         CommitEffects::new(state),
@@ -131,7 +130,7 @@ pub async fn update_admin_member_role(
 
             let mut active = target_membership.clone().into_active_model();
             active.role = Set(role);
-            active.updated_at = Set(Utc::now());
+            active.updated_at = Set(state.forge_stores().clock.now());
             let updated = team_member_repo::update(txn, active).await?;
             let target_user = user_repo::find_by_id(txn, member_user_id).await?;
             effects.invalidate_team_access_for_member(team_id, member_user_id);
@@ -240,7 +239,7 @@ pub async fn add_member(
         ));
     }
 
-    let now = Utc::now();
+    let now = state.forge_stores().clock.now();
     let membership = transaction::with_effects(
         state.writer_db(),
         CommitEffects::new(state),
@@ -345,7 +344,7 @@ pub async fn update_member_role(
 
             let mut active = target_membership.clone().into_active_model();
             active.role = Set(role);
-            active.updated_at = Set(Utc::now());
+            active.updated_at = Set(state.forge_stores().clock.now());
             let updated = team_member_repo::update(txn, active).await?;
             let target_user = user_repo::find_by_id(txn, member_user_id).await?;
             effects.invalidate_team_access_for_member(team_id, member_user_id);

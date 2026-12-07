@@ -284,7 +284,7 @@ pub(crate) async fn advance_session(
             UploadSessionStatus::Uploading,
         ));
     }
-    if session.expires_at <= chrono::Utc::now() {
+    if session.expires_at <= state.forge_stores.clock.now() {
         return Err(AsterError::upload_session_expired("upload session expired"));
     }
     let mut secret = decrypt_provider_session(state, session)?;

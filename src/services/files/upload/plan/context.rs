@@ -685,7 +685,7 @@ pub(super) async fn init_multipart_session_with_retry(
                 object_temp_key: Some(&temp_key),
                 object_multipart_id: Some(&multipart_id),
                 provider_session_ciphertext: None,
-                expires_at: Utc::now() + expires_in,
+                expires_at: state.forge_stores.clock.now() + expires_in,
             },
         )
         .await;
@@ -852,7 +852,7 @@ pub(super) async fn init_stream_session(
                 object_temp_key: None,
                 object_multipart_id: None,
                 provider_session_ciphertext: None,
-                expires_at: Utc::now() + Duration::hours(24),
+                expires_at: state.forge_stores.clock.now() + Duration::hours(24),
             },
         )
         .await?;

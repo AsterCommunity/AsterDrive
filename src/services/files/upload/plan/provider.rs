@@ -1,4 +1,4 @@
-use chrono::{Duration, Utc};
+use chrono::{Duration};
 
 use crate::errors::{AsterError, Result};
 use crate::runtime::PrimaryAppState;
@@ -155,7 +155,7 @@ pub(super) async fn init_provider_resumable_upload(
                 object_temp_key: Some(&temp_key),
                 object_multipart_id: None,
                 provider_session_ciphertext: None,
-                expires_at: Utc::now() + Duration::hours(24),
+                expires_at: state.forge_stores.clock.now() + Duration::hours(24),
             },
         )
         .await;
@@ -209,7 +209,7 @@ pub(super) async fn init_provider_resumable_upload(
                 return Err(error);
             }
         };
-        let default_expires_at = Utc::now() + Duration::hours(24);
+        let default_expires_at = state.forge_stores.clock.now() + Duration::hours(24);
         let expires_at = provider_session
             .expires_at
             .map(|value| value.min(default_expires_at))

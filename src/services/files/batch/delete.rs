@@ -3,7 +3,6 @@
 use aster_forge_db::transaction;
 use std::collections::HashSet;
 
-use chrono::Utc;
 
 use crate::db::repository::{file_repo, folder_repo};
 use crate::errors::{AsterError, Result};
@@ -114,7 +113,7 @@ pub(crate) async fn batch_delete_in_scope(
         })
         .collect();
     if !file_ids_to_delete.is_empty() || !root_folder_ids_to_delete.is_empty() {
-        let now = Utc::now();
+        let now = state.forge_stores.clock.now();
         let direct_file_count = direct_file_ids_deleted.len();
         let root_folder_count = root_folder_ids_to_delete.len();
 

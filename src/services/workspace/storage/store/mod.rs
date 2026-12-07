@@ -317,7 +317,7 @@ async fn create_empty_transactional(
                 )
                 .await?
                 {
-                    if existing.expires_at <= Utc::now() {
+                    if existing.expires_at <= state.forge_stores.clock.now() {
                         file_create_idempotency_repo::delete(txn, existing.id).await?;
                     } else {
                         if existing.request_fingerprint != *fingerprint {
@@ -346,7 +346,7 @@ async fn create_empty_transactional(
                         });
                     }
                 }
-                let now = Utc::now();
+                let now = state.forge_stores.clock.now();
                 idempotency_claim = Some(
                     file_create_idempotency_repo::create_claim(
                         txn,
@@ -520,7 +520,7 @@ pub(crate) async fn store_preuploaded_nondedup(
         )));
     }
 
-    let now = Utc::now();
+    let now = state.forge_stores.clock.now();
 
     let overwrite_ctx = if let Some(existing_id) = existing_file_id {
         let old_file = verify_file_access(state, scope, existing_id).await?;

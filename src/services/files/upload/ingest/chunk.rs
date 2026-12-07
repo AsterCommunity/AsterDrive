@@ -469,7 +469,7 @@ async fn upload_chunk_impl(
     if session.status != UploadSessionStatus::Uploading {
         return Err(upload_session_chunk_unavailable_error(&session));
     }
-    if session.expires_at < Utc::now() {
+    if session.expires_at < state.forge_stores.clock.now() {
         return Err(AsterError::upload_session_expired("session expired"));
     }
     if chunk_number < 0 || chunk_number >= session.total_chunks {
@@ -692,7 +692,7 @@ async fn upload_chunk_payload_impl(
     if session.status != UploadSessionStatus::Uploading {
         return Err(upload_session_chunk_unavailable_error(&session));
     }
-    if session.expires_at < Utc::now() {
+    if session.expires_at < state.forge_stores.clock.now() {
         return Err(AsterError::upload_session_expired("session expired"));
     }
     if chunk_number < 0 || chunk_number >= session.total_chunks {

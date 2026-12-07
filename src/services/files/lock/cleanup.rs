@@ -66,7 +66,7 @@ pub(super) async fn cleanup_expired_entity_namespaces(
 
 /// Remove expired locks in short namespace-serialized transactions.
 pub async fn cleanup_expired(state: &impl SharedRuntimeState) -> Result<u64> {
-    let now = Utc::now();
+    let now = state.forge_stores().clock.now();
     let namespace_ids = lock_repo::find_expired_before(state.writer_db(), now)
         .await?
         .into_iter()

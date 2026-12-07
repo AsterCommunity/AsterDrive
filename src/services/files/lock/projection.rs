@@ -90,7 +90,7 @@ pub async fn load_for_scope(
 
     let locks = load_cached_locks(state, namespace.id, namespace.generation).await?;
     let ancestor_ids = load_ancestor_ids(state, scope, files, folders).await?;
-    let now = Utc::now();
+    let now = state.forge_stores().clock.now();
     let mut states = unlocked_states(files, folders);
     for file in files {
         states.insert(

@@ -99,7 +99,7 @@ pub(crate) async fn request(
                 _ => {}
             }
             let mut update = task.clone().into_active_model();
-            update.updated_at = Set(Utc::now());
+            update.updated_at = Set(state.forge_stores().clock.now());
             update.status = Set(if queued {
                 BackgroundTaskStatus::Canceled
             } else {
@@ -114,8 +114,8 @@ pub(crate) async fn request(
                 .to_string(),
             ));
             if queued {
-                update.finished_at = Set(Some(Utc::now()));
-                update.expires_at = Set(super::task_expiration_from(state, Utc::now()));
+                update.finished_at = Set(Some(state.forge_stores().clock.now()));
+                update.expires_at = Set(super::task_expiration_from(state, state.forge_stores().clock.now()));
                 update.processing_started_at = Set(None);
                 update.last_heartbeat_at = Set(None);
                 update.lease_expires_at = Set(None);

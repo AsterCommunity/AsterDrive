@@ -113,7 +113,7 @@ pub(crate) async fn create_launch_session_in_scope(
 
     let wopi_src = build_public_wopi_src(state, file.id, request_origin)?;
     let action_url = resolve_action_url(state, &app_config, &file, &wopi_src).await?;
-    let expires_at = Utc::now()
+    let expires_at = state.forge_stores().clock.now()
         + Duration::seconds(crate::config::wopi::access_token_ttl_secs(
             state.runtime_config(),
         ));
@@ -202,7 +202,7 @@ pub(crate) async fn create_access_token_for_file(
     payload: &WopiAccessTokenPayload,
     file_id: i64,
 ) -> Result<String> {
-    let expires_at = Utc::now()
+    let expires_at = state.forge_stores().clock.now()
         + Duration::seconds(crate::config::wopi::access_token_ttl_secs(
             state.runtime_config(),
         ));
@@ -229,7 +229,7 @@ pub(crate) async fn resolve_access_token(
         .ok_or_else(|| AsterError::auth_token_invalid("WOPI access token not found or expired"))?;
     let payload = payload_from_session(&session)?;
     let expires_at = session.expires_at;
-    if expires_at < Utc::now() {
+    if expires_at < state.forge_stores().clock.now() {
         delete_wopi_session(state, &token_hash, session.id).await?;
         return Err(AsterError::auth_token_expired("WOPI access token expired"));
     }
@@ -321,7 +321,7 @@ async fn create_access_token_session(
     let token_hash = aster_forge_crypto::sha256_hex(token.as_bytes());
     let expires_at = DateTime::from_timestamp(payload.exp, 0)
         .ok_or_else(|| AsterError::internal_error("invalid WOPI access token expiry"))?;
-    let now = Utc::now();
+    let now = state.forge_stores().clock.now();
     wopi_session_repo::create(
         state.writer_db(),
         wopi_session::ActiveModel {

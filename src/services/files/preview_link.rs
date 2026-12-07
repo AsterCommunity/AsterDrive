@@ -283,7 +283,7 @@ async fn resolve_token(
     let (payload_segment, signature) = split_token(token)?;
     let payload = decode_payload(payload_segment)?;
     let expires_at = decode_expiry(payload.exp)?;
-    if expires_at <= Utc::now() {
+    if expires_at <= state.forge_stores().clock.now() {
         return Err(AsterError::share_expired("preview link expired"));
     }
 

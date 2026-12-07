@@ -266,7 +266,7 @@ async fn retry_task_record(
     ))?;
     let max_attempts = registry::max_attempts(state.runtime_config().as_ref(), task.kind);
 
-    let now = Utc::now();
+    let now = state.forge_stores().clock.now();
     let txn = aster_forge_db::transaction::begin(state.writer_db()).await?;
     crate::services::workspace::scope::authorize_workspace_on(
         &txn,
@@ -851,7 +851,7 @@ pub(super) async fn set_task_runtime_json(
     runtime_json: Option<&str>,
 ) -> Result<()> {
     let lease = lease_guard.lease();
-    let now = Utc::now();
+    let now = state.forge_stores().clock.now();
     if background_task_repo::set_runtime_json(
         state.writer_db(),
         lease.task_id,
@@ -874,7 +874,7 @@ pub(super) async fn set_task_display_name(
     display_name: &str,
 ) -> Result<()> {
     let lease = lease_guard.lease();
-    let now = Utc::now();
+    let now = state.forge_stores().clock.now();
     let display_name = truncate_display_name(display_name);
     if background_task_repo::set_display_name(
         state.writer_db(),
@@ -901,7 +901,7 @@ pub(super) async fn mark_task_succeeded(
     status_text: Option<&str>,
     steps: &[TaskStepInfo],
 ) -> Result<()> {
-    let now = Utc::now();
+    let now = state.forge_stores().clock.now();
     let status_text = status_text.map(truncate_status_text);
     let steps_json = serialize_task_steps(steps)?;
     let lease = lease_guard.lease();

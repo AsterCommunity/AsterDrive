@@ -1,6 +1,5 @@
 //! 文件服务子模块：`metadata`。
 
-use chrono::Utc;
 use sea_orm::{ActiveModelTrait, Set};
 
 use crate::db::repository::{file_repo, revision_repo};
@@ -200,7 +199,7 @@ pub(crate) async fn update_in_scope(
                     NullablePatch::Null => active.folder_id = Set(None),
                     NullablePatch::Value(fid) => active.folder_id = Set(Some(fid)),
                 }
-                active.updated_at = Set(Utc::now());
+                active.updated_at = Set(state.forge_stores().clock.now());
                 let mut updated = active
                     .update(txn)
                     .await

@@ -425,7 +425,7 @@ async fn claim_or_reconcile(
             )));
         }
 
-        let stale_before = Utc::now()
+        let stale_before = state.forge_stores.clock.now()
             - chrono::Duration::from_std(CLAIM_STALE_AFTER)
                 .map_err(|error| AsterError::internal_error(error.to_string()))?;
         if upload_session_part_repo::delete_stale_claim(

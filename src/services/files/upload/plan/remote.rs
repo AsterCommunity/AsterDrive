@@ -1,4 +1,4 @@
-use chrono::{Duration, Utc};
+use chrono::{Duration};
 
 use crate::constants::HOUR_SECS;
 use crate::errors::{AsterError, Result};
@@ -172,7 +172,7 @@ async fn init_remote_presigned_single_upload(
                 object_temp_key: Some(&temp_key),
                 object_multipart_id: None,
                 provider_session_ciphertext: None,
-                expires_at: Utc::now() + Duration::hours(1),
+                expires_at: state.forge_stores.clock.now() + Duration::hours(1),
             },
         )
         .await?;
