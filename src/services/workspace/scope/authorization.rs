@@ -3,6 +3,7 @@
 //! Operation grants borrow the actual database connection used by the operation. They are never
 //! serialized into tasks or cached as authority; a delayed publication obtains a fresh grant.
 
+use aster_forge_utils::time::{Clock as _, SystemClock};
 use sea_orm::ConnectionTrait;
 
 use super::{WorkspaceStorageScope, ensure_active_file_scope, ensure_active_folder_scope};
@@ -576,7 +577,7 @@ pub(crate) async fn authorize_workspace_on<'db, C: crate::db::authority::Authori
                 && session.file_id == binding.file_id
                 && session.session_version == actor.session_version
                 && session.session_version == binding.session_version
-                && session.expires_at > chrono::Utc::now()
+                && session.expires_at > SystemClock.now()
             {
                 true => {}
                 false => return Err(scope_denied("WOPI session changed or expired")),

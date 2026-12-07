@@ -118,7 +118,12 @@ async fn complete_upload_impl_with_hints(
             crate::db::repository::upload_session_repo::find_by_id(state.writer_db(), &session.id)
                 .await?;
     }
-    let plan = determine_completion_plan(&session, session_kind, parts)?;
+    let plan = determine_completion_plan(
+        &session,
+        session_kind,
+        parts,
+        state.forge_stores().clock.now(),
+    )?;
     let plan_label = completion_plan_label(&plan);
     let should_refresh_lease = session.status != UploadSessionStatus::Completed;
     let mode = if is_terminal {

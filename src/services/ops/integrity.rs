@@ -3,10 +3,10 @@
 //! 这些检查都不是在线请求路径上的业务逻辑，而是偏运维的“全局事实核对”：
 //! 例如配额计数漂移、blob 引用计数漂移、对象存储孤儿文件和目录树损坏。
 
+use aster_forge_utils::time::{Clock as _, SystemClock};
 use std::collections::{HashMap, HashSet};
 
 use async_trait::async_trait;
-use chrono::Utc;
 use futures::{StreamExt as _, stream};
 use sea_orm::{
     ColumnTrait, ConnectionTrait, DatabaseConnection, EntityTrait, ExprTrait, JoinType,
@@ -1163,7 +1163,8 @@ pub(crate) async fn reconcile_blob_reference_count(
                 return Ok(None);
             }
             (file_repo::BLOB_CLEANUP_CLAIMED_REF_COUNT, BlobReconcileIntent::Cleanup) => {
-                if Utc::now()
+                if SystemClock
+                    .now()
                     .signed_duration_since(blob.updated_at)
                     .num_seconds()
                     < BLOB_CLEANUP_RETRY_AFTER_SECS

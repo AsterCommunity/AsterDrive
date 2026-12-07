@@ -187,7 +187,7 @@ pub(crate) async fn transition_upload_session_to_assembling<C: ConnectionTrait>(
     actual_status: UploadSessionStatus,
     expected_status: UploadSessionStatus,
 ) -> Result<()> {
-    let now = Utc::now();
+    let now = SystemClock.now();
     let transitioned = upload_session_repo::try_transition_status_before_expiry(
         db,
         upload_id,

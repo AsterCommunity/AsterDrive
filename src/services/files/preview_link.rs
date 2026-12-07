@@ -79,7 +79,10 @@ pub(crate) async fn create_token_for_file_in_scope_for_origin(
     request_origin: RequestOrigin<'_>,
 ) -> Result<PreviewLinkInfo> {
     let file = storage::verify_file_access(state, scope, file_id).await?;
-    let payload = build_payload(PreviewSubject::File { file_id: file.id });
+    let payload = build_payload(
+        PreviewSubject::File { file_id: file.id },
+        state.forge_stores().clock.now(),
+    );
     build_link_for_file(state, &file, &payload, Some(request_origin)).await
 }
 
@@ -89,10 +92,13 @@ pub async fn create_token_for_shared_file(
     share_token: &str,
 ) -> Result<PreviewLinkInfo> {
     let (share, file) = load_shared_file_ignoring_download_limit(state, share_token).await?;
-    let payload = build_payload(PreviewSubject::SharedFile {
-        share_id: share.id,
-        file_id: file.id,
-    });
+    let payload = build_payload(
+        PreviewSubject::SharedFile {
+            share_id: share.id,
+            file_id: file.id,
+        },
+        state.forge_stores().clock.now(),
+    );
     build_link_for_shared_file(state, &share, &file, &payload, None).await
 }
 
@@ -104,10 +110,13 @@ pub async fn create_token_for_shared_file_for_origin(
     request_origin: RequestOrigin<'_>,
 ) -> Result<PreviewLinkInfo> {
     let (share, file) = load_shared_file_ignoring_download_limit(state, share_token).await?;
-    let payload = build_payload(PreviewSubject::SharedFile {
-        share_id: share.id,
-        file_id: file.id,
-    });
+    let payload = build_payload(
+        PreviewSubject::SharedFile {
+            share_id: share.id,
+            file_id: file.id,
+        },
+        state.forge_stores().clock.now(),
+    );
     build_link_for_shared_file(state, &share, &file, &payload, Some(request_origin)).await
 }
 
@@ -120,10 +129,13 @@ pub async fn create_token_for_shared_folder_file(
 ) -> Result<PreviewLinkInfo> {
     let (share, file) =
         load_shared_folder_file_ignoring_download_limit(state, share_token, file_id).await?;
-    let payload = build_payload(PreviewSubject::SharedFile {
-        share_id: share.id,
-        file_id: file.id,
-    });
+    let payload = build_payload(
+        PreviewSubject::SharedFile {
+            share_id: share.id,
+            file_id: file.id,
+        },
+        state.forge_stores().clock.now(),
+    );
     build_link_for_shared_file(state, &share, &file, &payload, None).await
 }
 
@@ -138,10 +150,13 @@ pub async fn create_token_for_shared_folder_file_for_origin(
 ) -> Result<PreviewLinkInfo> {
     let (share, file) =
         load_shared_folder_file_ignoring_download_limit(state, share_token, file_id).await?;
-    let payload = build_payload(PreviewSubject::SharedFile {
-        share_id: share.id,
-        file_id: file.id,
-    });
+    let payload = build_payload(
+        PreviewSubject::SharedFile {
+            share_id: share.id,
+            file_id: file.id,
+        },
+        state.forge_stores().clock.now(),
+    );
     build_link_for_shared_file(state, &share, &file, &payload, Some(request_origin)).await
 }
 
@@ -182,10 +197,10 @@ pub(crate) async fn download_file(
     .await
 }
 
-fn build_payload(subject: PreviewSubject) -> PreviewTokenPayload {
+fn build_payload(subject: PreviewSubject, now: DateTime<Utc>) -> PreviewTokenPayload {
     PreviewTokenPayload {
         subject,
-        exp: (Utc::now() + Duration::seconds(PREVIEW_LINK_TTL_SECS)).timestamp(),
+        exp: (now + Duration::seconds(PREVIEW_LINK_TTL_SECS)).timestamp(),
         nonce: Some(aster_forge_utils::id::new_short_token()),
     }
 }
@@ -572,8 +587,8 @@ mod tests {
 
     #[test]
     fn preview_payload_nonce_makes_each_token_unique() {
-        let payload_a = build_payload(PreviewSubject::File { file_id: 1 });
-        let payload_b = build_payload(PreviewSubject::File { file_id: 1 });
+        let payload_a = build_payload(PreviewSubject::File { file_id: 1 }, chrono::Utc::now());
+        let payload_b = build_payload(PreviewSubject::File { file_id: 1 }, chrono::Utc::now());
 
         let encoded_a = encode_payload(&payload_a).expect("preview payload should encode");
         let encoded_b = encode_payload(&payload_b).expect("preview payload should encode");

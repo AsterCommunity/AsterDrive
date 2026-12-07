@@ -492,7 +492,7 @@ where
         access_constraints,
     )
     .await?;
-    let deletion = apply_locked_tree_deletion_on(txn, locked, Utc::now(), source).await?;
+    let deletion = apply_locked_tree_deletion_on(txn, locked, SystemClock.now(), source).await?;
     effects.publish_storage_change(storage_change::StorageChangeEvent::new(
         storage_change::StorageChangeKind::FolderTrashed,
         scope,

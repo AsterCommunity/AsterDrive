@@ -1,4 +1,4 @@
-use chrono::Utc;
+use aster_forge_utils::time::{Clock as _, SystemClock};
 use sea_orm::ConnectionTrait;
 
 use crate::db::repository::file_repo;
@@ -144,7 +144,7 @@ impl PreparedEmptyFile {
                 creation: &creation,
                 filename: &self.filename,
                 blob,
-                now: Utc::now(),
+                now: SystemClock.now(),
                 creation_action: aster_drive_model::types::AuditAction::FileCreate,
                 activity_source: self.activity_source,
                 name_mode: match self.name_mode {

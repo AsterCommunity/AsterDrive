@@ -25,8 +25,8 @@ use aster_forge_utils::numbers::usize_to_u32;
 const DEFERRED_UPLOAD_SESSION_CLEANUP_GRACE_SECS: i64 = 15;
 const ASSEMBLY_LEASE_TIMEOUT_SECS: i64 = 60;
 
-fn assembly_cancellation_expiry() -> chrono::DateTime<Utc> {
-    Utc::now() + Duration::seconds(ASSEMBLY_LEASE_TIMEOUT_SECS)
+fn assembly_cancellation_expiry(now: chrono::DateTime<Utc>) -> chrono::DateTime<Utc> {
+    now + Duration::seconds(ASSEMBLY_LEASE_TIMEOUT_SECS)
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -460,7 +460,7 @@ async fn cancel_upload_impl(state: &PrimaryAppState, session: upload_session::Mo
                 state.writer_db(),
                 upload_id,
                 UploadSessionStatus::Assembling,
-                assembly_cancellation_expiry(),
+                assembly_cancellation_expiry(state.forge_stores.clock.now()),
             )
             .await?;
             if transitioned {

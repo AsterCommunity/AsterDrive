@@ -3,6 +3,7 @@
 use crate::db::repository::background_task_repo;
 use aster_drive_model::types::{BackgroundTaskKind, BackgroundTaskStatus};
 use aster_forge_tasks::TaskLease;
+use aster_forge_utils::time::{Clock as _, SystemClock};
 
 use crate::{
     api::api_error_code::ApiErrorCode,
@@ -74,7 +75,7 @@ pub(crate) async fn fence_purge_on<C: aster_forge_db::transaction::InTransaction
             && task.status == BackgroundTaskStatus::Processing
             && task
                 .lease_expires_at
-                .is_some_and(|until| until > chrono::Utc::now())
+                .is_some_and(|until| until > SystemClock.now())
     }) else {
         return Err(
             AsterError::conflict("Trash purge task lease is no longer active")

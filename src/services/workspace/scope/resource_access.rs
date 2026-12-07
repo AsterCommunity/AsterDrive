@@ -12,6 +12,7 @@ use crate::runtime::SharedRuntimeState;
 use crate::services::auth::local::Claims;
 use crate::services::ops::content_access::{AccessPayload, AdminScopeKind, WorkspaceAccess};
 use aster_drive_model::entities::{file, folder};
+use aster_forge_utils::time::{Clock as _, SystemClock};
 use sea_orm::ConnectionTrait;
 
 /// 这些是目前真实存在的管理权限边界，#663 可替换此处的角色决策，不改协议调用方。
@@ -94,7 +95,7 @@ impl AuthorizedResourceRead {
                 let grant = admin_content_access_repo::find(db, access_id)
                     .await?
                     .ok_or_else(|| admin_denied(ApiErrorCode::AdminContentContextInvalid))?;
-                match grant.actor_user_id == *actor_user_id && grant.expires_at > chrono::Utc::now()
+                match grant.actor_user_id == *actor_user_id && grant.expires_at > SystemClock.now()
                 {
                     true => {}
                     false => return Err(admin_denied(ApiErrorCode::AdminContentContextInvalid)),
@@ -381,7 +382,7 @@ pub(crate) async fn authorize_share_resources_on<C: ConnectionTrait>(
     }
     if current
         .expires_at
-        .is_some_and(|expiry| expiry < chrono::Utc::now())
+        .is_some_and(|expiry| expiry < SystemClock.now())
     {
         return Err(AsterError::share_expired("share has expired"));
     }

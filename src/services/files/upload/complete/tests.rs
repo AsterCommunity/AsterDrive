@@ -42,6 +42,7 @@ fn determine_completion_plan_marks_previous_failure_with_code() {
         &mock_session(UploadSessionStatus::Failed),
         UploadSessionKind::OffsetStaging,
         None,
+        chrono::Utc::now(),
     )
     .expect_err("failed session should not continue");
 
@@ -57,8 +58,13 @@ fn determine_completion_plan_rejects_expired_active_session() {
     let mut session = mock_session(UploadSessionStatus::Presigned);
     session.expires_at = chrono::Utc::now() - chrono::Duration::seconds(1);
 
-    let err = determine_completion_plan(&session, UploadSessionKind::ProviderPresignedSingle, None)
-        .expect_err("expired session should fail");
+    let err = determine_completion_plan(
+        &session,
+        UploadSessionKind::ProviderPresignedSingle,
+        None,
+        chrono::Utc::now(),
+    )
+    .expect_err("expired session should fail");
 
     assert_eq!(err.code(), "E055");
 }
@@ -72,6 +78,7 @@ fn determine_completion_plan_requires_parts_for_presigned_multipart() {
         &session,
         UploadSessionKind::ProviderPresignedMultipart,
         None,
+        chrono::Utc::now(),
     )
     .expect_err("multipart complete needs parts");
 
@@ -87,8 +94,13 @@ fn determine_completion_plan_marks_incomplete_chunks_with_code() {
     let mut session = mock_session(UploadSessionStatus::Uploading);
     session.received_count = 2;
 
-    let err = determine_completion_plan(&session, UploadSessionKind::OffsetStaging, None)
-        .expect_err("missing chunks should fail");
+    let err = determine_completion_plan(
+        &session,
+        UploadSessionKind::OffsetStaging,
+        None,
+        chrono::Utc::now(),
+    )
+    .expect_err("missing chunks should fail");
 
     assert_eq!(err.code(), "E057");
     assert_eq!(
@@ -103,6 +115,7 @@ fn determine_completion_plan_returns_chunked_completion_when_all_chunks_arrived(
         &mock_session(UploadSessionStatus::Uploading),
         UploadSessionKind::OffsetStaging,
         None,
+        chrono::Utc::now(),
     )
     .expect("complete session should produce plan");
 
@@ -145,7 +158,7 @@ fn determine_completion_plan_maps_every_upload_transport() {
             "complete_presigned_multipart",
         ),
     ] {
-        let plan = determine_completion_plan(&uploading, kind, parts)
+        let plan = determine_completion_plan(&uploading, kind, parts, chrono::Utc::now())
             .unwrap_or_else(|error| panic!("{kind:?} should map to a completion plan: {error}"));
         assert_eq!(completion_plan_label(&plan), expected_label, "{kind:?}");
     }
@@ -157,6 +170,7 @@ fn determine_completion_plan_handles_completed_assembling_and_stream_states() {
         &mock_session(UploadSessionStatus::Completed),
         UploadSessionKind::Stream,
         None,
+        chrono::Utc::now(),
     )
     .expect("completed stream should replay its result");
     assert!(matches!(completed, CompletionPlan::ReturnCompleted));
@@ -166,6 +180,7 @@ fn determine_completion_plan_handles_completed_assembling_and_stream_states() {
         &mock_session(UploadSessionStatus::Assembling),
         UploadSessionKind::RemoteRelayMultipart,
         None,
+        chrono::Utc::now(),
     )
     .expect_err("assembling upload should ask the caller to retry");
     assert_eq!(assembling.code(), "E061");
@@ -175,6 +190,7 @@ fn determine_completion_plan_handles_completed_assembling_and_stream_states() {
         &mock_session(UploadSessionStatus::Uploading),
         UploadSessionKind::Stream,
         None,
+        chrono::Utc::now(),
     )
     .expect_err("stream completion requires the body endpoint first");
     assert_eq!(
@@ -191,13 +207,23 @@ fn provider_relay_resumable_requires_all_provider_ranges_before_finalization() {
     session.provider_session_ciphertext = Some("encrypted-provider-session".to_string());
     session.received_count = 2;
     assert!(
-        determine_completion_plan(&session, UploadSessionKind::ProviderRelayResumable, None,)
-            .is_err()
+        determine_completion_plan(
+            &session,
+            UploadSessionKind::ProviderRelayResumable,
+            None,
+            chrono::Utc::now(),
+        )
+        .is_err()
     );
 
     session.received_count = session.total_chunks;
-    let plan = determine_completion_plan(&session, UploadSessionKind::ProviderRelayResumable, None)
-        .expect("all provider ranges should finalize through provider resumable contract");
+    let plan = determine_completion_plan(
+        &session,
+        UploadSessionKind::ProviderRelayResumable,
+        None,
+        chrono::Utc::now(),
+    )
+    .expect("all provider ranges should finalize through provider resumable contract");
     assert!(matches!(plan, CompletionPlan::CompleteProviderResumable));
 }
 

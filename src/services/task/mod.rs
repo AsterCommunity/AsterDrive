@@ -805,6 +805,7 @@ pub(super) async fn mark_task_progress(
         total,
         status_text,
         steps,
+        state.forge_stores().clock.as_ref(),
     )
     .await
 }
@@ -816,11 +817,12 @@ pub(super) async fn update_task_progress_db(
     total: i64,
     status_text: Option<&str>,
     steps: &[TaskStepInfo],
+    clock: &dyn aster_forge_utils::time::Clock,
 ) -> Result<()> {
     let status_text = status_text.map(truncate_status_text);
     let steps_json = serialize_task_steps(steps)?;
     let lease = lease_guard.lease();
-    let now = Utc::now();
+    let now = clock.now();
     if background_task_repo::mark_progress(
         db,
         background_task_repo::TaskProgressUpdate {

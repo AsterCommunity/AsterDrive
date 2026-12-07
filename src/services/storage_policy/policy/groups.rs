@@ -1,6 +1,7 @@
 //! 存储策略服务子模块：`groups`。
 
 use aster_forge_db::transaction;
+use aster_forge_utils::time::{Clock as _, SystemClock};
 use chrono::Utc;
 use sea_orm::Set;
 
@@ -58,13 +59,18 @@ pub async fn ensure_policy_groups_seeded(
             Some(group) => {
                 let rules = policy_placement_repo::find_all_rules(&txn).await?;
                 if !rules.iter().any(|rule| rule.group_id == group.id) {
-                    create_default_placement_rule(&txn, group.id, default_policy.id, Utc::now())
-                        .await?;
+                    create_default_placement_rule(
+                        &txn,
+                        group.id,
+                        default_policy.id,
+                        SystemClock.now(),
+                    )
+                    .await?;
                 }
                 group
             }
             None => {
-                let now = Utc::now();
+                let now = SystemClock.now();
                 let group = policy_group_repo::create_group(
                     &txn,
                     storage_policy_group::ActiveModel {
@@ -98,7 +104,7 @@ pub async fn ensure_policy_groups_seeded(
         };
         policy_group_repo::set_only_default_group(&txn, default_group.id).await?;
 
-        user_repo::assign_policy_group_to_unassigned(&txn, default_group.id, Utc::now())
+        user_repo::assign_policy_group_to_unassigned(&txn, default_group.id, SystemClock.now())
             .await
             .map_aster_err(AsterError::database_operation)?;
 

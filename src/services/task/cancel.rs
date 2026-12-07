@@ -16,6 +16,7 @@ use aster_drive_model::{
 use aster_forge_db::lock::LockingSelect;
 use aster_forge_db::transaction;
 use aster_forge_tasks::TaskLease;
+use aster_forge_utils::time::{Clock as _, SystemClock};
 use chrono::Utc;
 use sea_orm::{
     ActiveModelTrait, ColumnTrait, DatabaseConnection, EntityTrait, IntoActiveModel, QueryFilter,
@@ -170,9 +171,12 @@ pub(crate) async fn acknowledge(
             )
             .col_expr(
                 background_task::Column::FinishedAt,
-                Expr::value(Some(Utc::now())),
+                Expr::value(Some(SystemClock.now())),
             )
-            .col_expr(background_task::Column::UpdatedAt, Expr::value(Utc::now()))
+            .col_expr(
+                background_task::Column::UpdatedAt,
+                Expr::value(SystemClock.now()),
+            )
             .col_expr(background_task::Column::ExpiresAt, Expr::value(expires_at))
             .col_expr(
                 background_task::Column::StatusText,

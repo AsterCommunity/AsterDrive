@@ -255,7 +255,7 @@ pub(super) async fn process_archive_compress_task(
                                 current,
                                 progress_total,
                                 Some(&status_text),
-                                &steps,
+                                &steps, clock,
                             )
                             .await
                         })

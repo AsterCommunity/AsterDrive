@@ -7,6 +7,7 @@ use crate::services::{
 };
 use aster_drive_model::entities::file;
 use aster_forge_db::transaction;
+use aster_forge_utils::time::{Clock as _, SystemClock};
 
 pub(crate) async fn delete_in_scope(
     state: &PrimaryAppState,
@@ -88,7 +89,7 @@ pub(crate) async fn delete_in_scope_on<
     )
     .await?;
     let mut after = file.clone();
-    after.deleted_at = Some(chrono::Utc::now());
+    after.deleted_at = Some(SystemClock.now());
     crate::services::workspace::activity::file_changed(
         db,
         &ctx,

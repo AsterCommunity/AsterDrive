@@ -1,3 +1,4 @@
+use aster_forge_utils::time::{Clock as _, SystemClock};
 use std::sync::LazyLock;
 use std::time::Duration as StdDuration;
 
@@ -38,7 +39,7 @@ async fn load_discovery_with_runtime_config(
 ) -> Result<WopiDiscovery> {
     let cached = DISCOVERY_CACHE.get(discovery_url).await;
     if let Some(cached) = cached.as_ref()
-        && cached.cached_at + discovery_cache_ttl(runtime_config) > Utc::now()
+        && cached.cached_at + discovery_cache_ttl(runtime_config) > SystemClock.now()
     {
         return Ok(cached.discovery.clone());
     }
@@ -102,7 +103,7 @@ async fn load_discovery_with_runtime_config(
             discovery_url.to_string(),
             CachedWopiDiscovery {
                 discovery: parsed.clone(),
-                cached_at: Utc::now(),
+                cached_at: SystemClock.now(),
             },
         )
         .await;

@@ -102,6 +102,7 @@ impl ArchiveStagingProgressSink<'_, '_> {
                 self.progress.total_progress,
                 Some(&status_text),
                 self.steps,
+                self.runtime.clock,
             )
             .await
         })
@@ -428,6 +429,7 @@ fn set_archive_staging_reading_step(
             total_progress,
             Some("Reading archive"),
             steps,
+            clock,
         )
         .await
     })

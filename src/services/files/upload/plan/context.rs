@@ -1,3 +1,4 @@
+use aster_forge_utils::time::{Clock as _, SystemClock};
 use chrono::{DateTime, Duration, Utc};
 use sea_orm::Set;
 
@@ -793,7 +794,7 @@ fn upload_session_active_model(
         provider_session_ciphertext,
         expires_at,
     } = params;
-    let now = Utc::now();
+    let now = SystemClock.now();
 
     upload_session::ActiveModel {
         id: Set(upload_id.to_string()),

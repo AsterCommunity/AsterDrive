@@ -63,7 +63,7 @@ async fn upload_bytes_with_context(
     data: Bytes,
     context: &ProviderRelayContext,
 ) -> Result<ChunkUploadResponse> {
-    validate_chunk_request(&session, chunk_number)?;
+    validate_chunk_request(&session, chunk_number, state.forge_stores.clock.now())?;
     let expected_size = expected_chunk_size_for_upload(&session, chunk_number)?;
     let actual_size = numbers::usize_to_i64(data.len(), "provider relay chunk size")?;
     if actual_size != expected_size {
@@ -128,7 +128,7 @@ async fn upload_payload_with_context(
     payload: actix_web::dev::Payload,
     context: &ProviderRelayContext,
 ) -> Result<ChunkUploadResponse> {
-    validate_chunk_request(&session, chunk_number)?;
+    validate_chunk_request(&session, chunk_number, state.forge_stores.clock.now())?;
     let expected_size = expected_chunk_size_for_upload(&session, chunk_number)?;
     match claim_or_reconcile(state, &session, chunk_number, expected_size, context).await? {
         ClaimOutcome::Completed => {
@@ -328,11 +328,15 @@ async fn reconcile_progress_with_context(
     }
 }
 
-fn validate_chunk_request(session: &upload_session::Model, chunk_number: i32) -> Result<()> {
+fn validate_chunk_request(
+    session: &upload_session::Model,
+    chunk_number: i32,
+    now: chrono::DateTime<Utc>,
+) -> Result<()> {
     if session.status != UploadSessionStatus::Uploading {
         return Err(upload_session_chunk_unavailable_error(session));
     }
-    if session.expires_at <= Utc::now() {
+    if session.expires_at <= now {
         return Err(AsterError::upload_session_expired("session expired"));
     }
     if chunk_number < 0 || chunk_number >= session.total_chunks {

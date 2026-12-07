@@ -21,6 +21,7 @@ pub(super) fn determine_completion_plan(
     session: &upload_session::Model,
     kind: UploadSessionKind,
     parts: Option<Vec<(i32, String)>>,
+    now: chrono::DateTime<Utc>,
 ) -> Result<CompletionPlan> {
     if session.status == UploadSessionStatus::Completed {
         return Ok(CompletionPlan::ReturnCompleted);
@@ -32,7 +33,7 @@ pub(super) fn determine_completion_plan(
         ));
     }
 
-    if session.expires_at <= Utc::now() {
+    if session.expires_at <= now {
         return Err(AsterError::upload_session_expired("session expired"));
     }
 
