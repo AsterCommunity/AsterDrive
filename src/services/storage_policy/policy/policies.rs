@@ -332,7 +332,11 @@ pub async fn create(
                 validate_remote_policy_target(remote_client, remote_binding).await?;
             }
             if creates_initial_default_policy {
-                system_initialization_repo::acquire_setup_lock(&state.forge_stores().system_config, txn).await?;
+                system_initialization_repo::acquire_setup_lock(
+                    &state.forge_stores().system_config,
+                    txn,
+                )
+                .await?;
                 crate::services::system_setup::require_needs_storage(txn).await?;
             }
             let now = Utc::now();
@@ -359,7 +363,8 @@ pub async fn create(
             )
             .await?;
             if is_default {
-                set_default_policy_and_group(&state.forge_stores().system_config, txn, result.id).await?;
+                set_default_policy_and_group(&state.forge_stores().system_config, txn, result.id)
+                    .await?;
             }
             effects.reload_storage_topology(
                 StorageTopologyReload::notify("create", "storage_policy", result.id)
@@ -740,7 +745,8 @@ pub async fn update(
             }
 
             if is_default == Some(true) {
-                set_default_policy_and_group(&state.forge_stores().system_config, txn, result.id).await?;
+                set_default_policy_and_group(&state.forge_stores().system_config, txn, result.id)
+                    .await?;
             }
             // The driver is invalidated before the snapshot reload: in the reverse order a
             // reader could pair the new policy model with the old cached driver and send
@@ -846,13 +852,13 @@ mod tests {
 
     use super::*;
     use crate::config::{Config, RuntimeConfig};
-    use aster_forge_db::DatabaseConfig;
     use crate::db;
     use crate::storage::{DriverRegistry, PolicySnapshot};
     use aster_drive_storage::error::storage_driver_error;
     use aster_drive_storage::traits::driver::{BlobMetadata, StorageDriver};
     use aster_drive_storage::traits::extensions::{StorageCapacityInfo, StorageCapacityStatus};
     use aster_forge_cache::CacheConfig;
+    use aster_forge_db::DatabaseConfig;
 
     async fn setup_state_with_config_sync(
         config_sync: aster_forge_config::ConfigSyncRuntime,
@@ -862,16 +868,27 @@ mod tests {
                 url: "sqlite::memory:".into(),
                 pool_size: 1,
                 retry_count: 0,
-            }, &aster_drive_metrics::NoopMetrics::arc())
+            },
+            &aster_drive_metrics::NoopMetrics::arc(),
+        )
         .await
-        .expect("policy service test DB should connect").writer().clone();
-        let forge_stores = crate::storage::connectors::test_support::migrate_current_storage_test_schema(&db).await;
+        .expect("policy service test DB should connect")
+        .writer()
+        .clone();
+        let forge_stores =
+            crate::storage::connectors::test_support::migrate_current_storage_test_schema(&db)
+                .await;
         let runtime_config = Arc::new(RuntimeConfig::new());
-        let cache = aster_forge_cache::create_cache(&CacheConfig {
-            backend: "memory".to_string(),
-            ..Default::default()
-        }, aster_forge_cache::CacheMetrics::disabled())
-        .await;
+        let cache = aster_forge_cache::create_cache_with_policy(
+            &CacheConfig {
+                backend: "memory".to_string(),
+                ..Default::default()
+            },
+            aster_forge_cache::CacheBackendFailurePolicy::ReturnError,
+            aster_forge_cache::CacheMetrics::disabled(),
+        )
+        .await
+        .expect("the test cache should build");
         let mut config = Config::default();
         config.auth.storage_credential_secret_key =
             "storage-token-test-master-key-32bytes".to_string();
@@ -1030,10 +1047,10 @@ mod tests {
             };
             if failed {
                 Err(aster_forge_config::ConfigCoreError::Notification(
-                aster_forge_config::ConfigNotificationError::Channel(
-                    tokio::sync::broadcast::error::RecvError::Closed,
-                ),
-            ))
+                    aster_forge_config::ConfigNotificationError::Channel(
+                        tokio::sync::broadcast::error::RecvError::Closed,
+                    ),
+                ))
             } else {
                 Ok(())
             }

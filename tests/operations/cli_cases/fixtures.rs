@@ -147,64 +147,64 @@ async fn seed_runtime_coordination_fixture(db: &DatabaseConnection) {
     use sea_orm::sea_query::{Alias, Query};
     db.execute(
         &Query::insert()
-                .into_table(Alias::new("aster_forge_scheduled_tasks"))
-                .columns(
-                    [
-                        "task_id",
-                        "namespace",
-                        "task_name",
-                        "display_name",
-                        "next_run_at",
-                        "claim_owner_id",
-                        "claim_expires_at",
-                        "last_claimed_at",
-                        "last_finished_at",
-                        "created_at",
-                        "updated_at",
-                    ]
-                    .map(Alias::new),
-                )
-                .values_panic([
-                    MIGRATION_SCHEDULED_TASK_ID.into(),
-                    "com.astercosm.drive".into(),
-                    "migration_fixture".into(),
-                    "Migration fixture".into(),
-                    next_run_at.into(),
-                    Option::<String>::None.into(),
-                    Option::<chrono::DateTime<Utc>>::None.into(),
-                    Some(last_claimed_at).into(),
-                    Some(last_finished_at).into(),
-                    created_at.into(),
-                    last_finished_at.into(),
-                ])
+            .into_table(Alias::new("aster_forge_scheduled_tasks"))
+            .columns(
+                [
+                    "task_id",
+                    "namespace",
+                    "task_name",
+                    "display_name",
+                    "next_run_at",
+                    "claim_owner_id",
+                    "claim_expires_at",
+                    "last_claimed_at",
+                    "last_finished_at",
+                    "created_at",
+                    "updated_at",
+                ]
+                .map(Alias::new),
+            )
+            .values_panic([
+                MIGRATION_SCHEDULED_TASK_ID.into(),
+                "com.astercosm.drive".into(),
+                "migration_fixture".into(),
+                "Migration fixture".into(),
+                next_run_at.into(),
+                Option::<String>::None.into(),
+                Option::<chrono::DateTime<Utc>>::None.into(),
+                Some(last_claimed_at).into(),
+                Some(last_finished_at).into(),
+                created_at.into(),
+                last_finished_at.into(),
+            ])
             .to_owned(),
     )
     .await
     .unwrap();
     db.execute(
         &Query::insert()
-                .into_table(Alias::new("aster_forge_runtime_leases"))
-                .columns(
-                    [
-                        "lease_id",
-                        "owner_id",
-                        "expires_at",
-                        "last_renewed_at",
-                        "created_at",
-                        "updated_at",
-                        "generation",
-                    ]
-                    .map(Alias::new),
-                )
-                .values_panic([
-                    MIGRATION_RUNTIME_LEASE_ID.into(),
-                    "old-runtime".into(),
-                    (created_at + Duration::hours(2)).into(),
-                    (created_at + Duration::minutes(30)).into(),
-                    created_at.into(),
-                    (created_at + Duration::minutes(30)).into(),
-                    1_i64.into(),
-                ])
+            .into_table(Alias::new("aster_forge_runtime_leases"))
+            .columns(
+                [
+                    "lease_id",
+                    "owner_id",
+                    "expires_at",
+                    "last_renewed_at",
+                    "created_at",
+                    "updated_at",
+                    "generation",
+                ]
+                .map(Alias::new),
+            )
+            .values_panic([
+                MIGRATION_RUNTIME_LEASE_ID.into(),
+                "old-runtime".into(),
+                (created_at + Duration::hours(2)).into(),
+                (created_at + Duration::minutes(30)).into(),
+                created_at.into(),
+                (created_at + Duration::minutes(30)).into(),
+                1_i64.into(),
+            ])
             .to_owned(),
     )
     .await
@@ -517,9 +517,13 @@ pub(super) async fn seed_contact_verification_history(database_url: &str) {
             url: database_url.into(),
             pool_size: 1,
             retry_count: 0,
-        }, &aster_drive_metrics::NoopMetrics::arc())
+        },
+        &aster_drive_metrics::NoopMetrics::arc(),
+    )
     .await
-    .unwrap().writer().clone();
+    .unwrap()
+    .writer()
+    .clone();
     let user = user_repo::find_by_email(&db, "test@example.com")
         .await
         .unwrap()
@@ -582,9 +586,13 @@ pub(super) async fn assert_migrated_fixture(
             url: target_database_url.into(),
             pool_size: 1,
             retry_count: 0,
-        }, &aster_drive_metrics::NoopMetrics::arc())
+        },
+        &aster_drive_metrics::NoopMetrics::arc(),
+    )
     .await
-    .unwrap().writer().clone();
+    .unwrap()
+    .writer()
+    .clone();
     let publication = aster_drive_model::entities::task_resource_publication::Entity::find()
         .one(&target_db)
         .await

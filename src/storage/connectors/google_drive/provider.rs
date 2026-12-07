@@ -139,7 +139,8 @@ impl GoogleTokenProvider {
     async fn resolve(&self) -> Result<String> {
         let mut cache = self.cache.lock().await;
         for _ in 0..3 {
-            let row = if let Some(db) = self.persistence.as_ref().map(|persistence| &persistence.db) {
+            let row = if let Some(db) = self.persistence.as_ref().map(|persistence| &persistence.db)
+            {
                 let row = repo::find_by_policy(db, self.policy_id)
                     .await?
                     .ok_or_else(|| {
@@ -224,8 +225,10 @@ impl GoogleTokenProvider {
                     })?;
                     auth.status = next_status;
                     auth.status_reason = Some(failure.reason.into());
-                    if let (Some(db), Some(row)) = (self.persistence.as_ref().map(|persistence| &persistence.db), row.as_ref())
-                        && !persist(db, &self.key, row, &failed).await?
+                    if let (Some(db), Some(row)) = (
+                        self.persistence.as_ref().map(|persistence| &persistence.db),
+                        row.as_ref(),
+                    ) && !persist(db, &self.key, row, &failed).await?
                     {
                         continue;
                     }
@@ -268,8 +271,10 @@ impl GoogleTokenProvider {
             auth.last_refreshed_at = Some(now);
             auth.status_reason = None;
             let access = auth.access_token.clone();
-            if let (Some(db), Some(row)) = (self.persistence.as_ref().map(|persistence| &persistence.db), row.as_ref())
-                && !persist(db, &self.key, row, &updated).await?
+            if let (Some(db), Some(row)) = (
+                self.persistence.as_ref().map(|persistence| &persistence.db),
+                row.as_ref(),
+            ) && !persist(db, &self.key, row, &updated).await?
             {
                 continue;
             }

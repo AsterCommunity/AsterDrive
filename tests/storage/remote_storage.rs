@@ -4134,12 +4134,17 @@ async fn setup_internal_hmac_binding_state(
     label: &str,
 ) -> (aster_drive::runtime::PrimaryAppState, String, String) {
     let mut provider_state = common::setup().await;
-    provider_state.cache = aster_forge_cache::create_cache(&aster_forge_cache::CacheConfig {
-        backend: "memory".to_string(),
-        endpoint: Default::default(),
-        default_ttl: 60,
-    }, aster_forge_cache::CacheMetrics::disabled())
-    .await;
+    provider_state.cache = aster_forge_cache::create_cache_with_policy(
+        &aster_forge_cache::CacheConfig {
+            backend: "memory".to_string(),
+            endpoint: Default::default(),
+            default_ttl: 60,
+        },
+        aster_forge_cache::CacheBackendFailurePolicy::ReturnError,
+        aster_forge_cache::CacheMetrics::disabled(),
+    )
+    .await
+    .expect("the test cache should build");
     let (access_key, secret_key) = create_internal_hmac_binding(&provider_state, label).await;
     provider_state
         .driver_registry
@@ -9945,15 +9950,16 @@ async fn admin_remote_target_routes_record_create_update_delete_audit_snapshots(
         aster_drive_model::types::AuditAction::AdminUpdateRemoteStorageTarget,
         aster_drive_model::types::AuditAction::AdminDeleteRemoteStorageTarget,
     ] {
-                let rows = {
-        let mut entries: Vec<_> = common::audit_entries(&consumer_state.forge_stores.audit_logs, None)
-        .await
-        .into_iter()
-        .filter(|entry| entry.action == AsRef::<str>::as_ref(&(action)))
-        .collect();
-        entries.sort_by_key(|entry| entry.id);
-        entries
-    };
+        let rows = {
+            let mut entries: Vec<_> =
+                common::audit_entries(&consumer_state.forge_stores.audit_logs, None)
+                    .await
+                    .into_iter()
+                    .filter(|entry| entry.action == AsRef::<str>::as_ref(&(action)))
+                    .collect();
+            entries.sort_by_key(|entry| entry.id);
+            entries
+        };
         assert_eq!(rows.len(), 1);
         let entry = &rows[0];
         assert_eq!(entry.entity_type, "remote_storage_target");

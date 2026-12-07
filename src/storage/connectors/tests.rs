@@ -854,9 +854,13 @@ async fn static_credential_cleanup_snapshot_survives_policy_row_deletion_without
             url: "sqlite::memory:".into(),
             pool_size: 1,
             retry_count: 0,
-        }, &aster_drive_metrics::NoopMetrics::arc())
+        },
+        &aster_drive_metrics::NoopMetrics::arc(),
+    )
     .await
-    .expect("cleanup snapshot test database").writer().clone();
+    .expect("cleanup snapshot test database")
+    .writer()
+    .clone();
     super::test_support::migrate_current_storage_test_schema(&db).await;
     let policy = super::test_support::insertable_policy(super::test_support::s3_policy(
         "https://s3.example.test",

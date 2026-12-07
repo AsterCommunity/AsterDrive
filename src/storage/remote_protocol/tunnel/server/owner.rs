@@ -523,9 +523,13 @@ mod tests {
                 url: "sqlite::memory:".into(),
                 pool_size: 1,
                 retry_count: 0,
-            }, &aster_drive_metrics::NoopMetrics::arc())
+            },
+            &aster_drive_metrics::NoopMetrics::arc(),
+        )
         .await
-        .expect("owner directory database should connect").writer().clone();
+        .expect("owner directory database should connect")
+        .writer()
+        .clone();
         let leases = crate::db::connection::migrate(&db, RuntimeId::generate())
             .await
             .expect("owner directory migrations should run")
@@ -563,10 +567,14 @@ mod tests {
     #[tokio::test]
     async fn owner_claim_persists_structured_directory_and_renews() {
         let (db, leases, config) = setup().await;
-        let directory =
-            RemoteTunnelOwnerDirectory::from_deployment(db, leases.clone(), &config.deployment, RuntimeId::generate())
-                .unwrap()
-                .unwrap();
+        let directory = RemoteTunnelOwnerDirectory::from_deployment(
+            db,
+            leases.clone(),
+            &config.deployment,
+            RuntimeId::generate(),
+        )
+        .unwrap()
+        .unwrap();
 
         let RemoteTunnelOwnerClaim::Owned(owner) = directory.try_claim(7).await.unwrap() else {
             panic!("first claimant should own the tunnel");
@@ -585,13 +593,22 @@ mod tests {
     #[tokio::test]
     async fn second_runtime_observes_owner_without_overwriting_it() {
         let (db, leases, config) = setup().await;
-        let first = RemoteTunnelOwnerDirectory::from_deployment(db.clone(), leases.clone(), &config.deployment, RuntimeId::generate())
+        let first = RemoteTunnelOwnerDirectory::from_deployment(
+            db.clone(),
+            leases.clone(),
+            &config.deployment,
+            RuntimeId::generate(),
+        )
         .unwrap()
         .unwrap();
-        let second =
-            RemoteTunnelOwnerDirectory::from_deployment(db, leases.clone(), &config.deployment, RuntimeId::generate())
-                .unwrap()
-                .unwrap();
+        let second = RemoteTunnelOwnerDirectory::from_deployment(
+            db,
+            leases.clone(),
+            &config.deployment,
+            RuntimeId::generate(),
+        )
+        .unwrap()
+        .unwrap();
         first.try_claim(7).await.unwrap();
 
         let RemoteTunnelOwnerClaim::Standby(Some(owner)) = second.try_claim(7).await.unwrap()
@@ -611,13 +628,22 @@ mod tests {
     #[tokio::test]
     async fn release_is_fenced_and_allows_immediate_takeover() {
         let (db, leases, config) = setup().await;
-        let first = RemoteTunnelOwnerDirectory::from_deployment(db.clone(), leases.clone(), &config.deployment, RuntimeId::generate())
+        let first = RemoteTunnelOwnerDirectory::from_deployment(
+            db.clone(),
+            leases.clone(),
+            &config.deployment,
+            RuntimeId::generate(),
+        )
         .unwrap()
         .unwrap();
-        let second =
-            RemoteTunnelOwnerDirectory::from_deployment(db, leases.clone(), &config.deployment, RuntimeId::generate())
-                .unwrap()
-                .unwrap();
+        let second = RemoteTunnelOwnerDirectory::from_deployment(
+            db,
+            leases.clone(),
+            &config.deployment,
+            RuntimeId::generate(),
+        )
+        .unwrap()
+        .unwrap();
         first.try_claim(7).await.unwrap();
         first.release(7).await.unwrap();
 
@@ -632,14 +658,23 @@ mod tests {
     async fn release_guard_allows_immediate_takeover_after_operation_finishes() {
         let (db, leases, config) = setup().await;
         let first = Arc::new(
-            RemoteTunnelOwnerDirectory::from_deployment(db.clone(), leases.clone(), &config.deployment, RuntimeId::generate())
+            RemoteTunnelOwnerDirectory::from_deployment(
+                db.clone(),
+                leases.clone(),
+                &config.deployment,
+                RuntimeId::generate(),
+            )
             .unwrap()
             .unwrap(),
         );
-        let second =
-            RemoteTunnelOwnerDirectory::from_deployment(db, leases.clone(), &config.deployment, RuntimeId::generate())
-                .unwrap()
-                .unwrap();
+        let second = RemoteTunnelOwnerDirectory::from_deployment(
+            db,
+            leases.clone(),
+            &config.deployment,
+            RuntimeId::generate(),
+        )
+        .unwrap()
+        .unwrap();
         let RemoteTunnelStreamOwnerClaim::Owned(guard) = first.try_claim_stream(7).await.unwrap()
         else {
             panic!("first streaming claimant should own the tunnel");
@@ -661,7 +696,12 @@ mod tests {
     async fn release_guard_preserves_operation_error_when_release_fails() {
         let (db, leases, config) = setup().await;
         let directory = Arc::new(
-            RemoteTunnelOwnerDirectory::from_deployment(db.clone(), leases.clone(), &config.deployment, RuntimeId::generate())
+            RemoteTunnelOwnerDirectory::from_deployment(
+                db.clone(),
+                leases.clone(),
+                &config.deployment,
+                RuntimeId::generate(),
+            )
             .unwrap()
             .unwrap(),
         );
@@ -686,14 +726,23 @@ mod tests {
     async fn dropping_release_guard_schedules_owner_release() {
         let (db, leases, config) = setup().await;
         let first = Arc::new(
-            RemoteTunnelOwnerDirectory::from_deployment(db.clone(), leases.clone(), &config.deployment, RuntimeId::generate())
+            RemoteTunnelOwnerDirectory::from_deployment(
+                db.clone(),
+                leases.clone(),
+                &config.deployment,
+                RuntimeId::generate(),
+            )
             .unwrap()
             .unwrap(),
         );
-        let second =
-            RemoteTunnelOwnerDirectory::from_deployment(db, leases.clone(), &config.deployment, RuntimeId::generate())
-                .unwrap()
-                .unwrap();
+        let second = RemoteTunnelOwnerDirectory::from_deployment(
+            db,
+            leases.clone(),
+            &config.deployment,
+            RuntimeId::generate(),
+        )
+        .unwrap()
+        .unwrap();
         let RemoteTunnelStreamOwnerClaim::Owned(guard) = first.try_claim_stream(7).await.unwrap()
         else {
             panic!("first streaming claimant should own the tunnel");
@@ -737,11 +786,21 @@ mod tests {
     async fn cancellation_while_database_release_is_blocked_retries_from_drop() {
         let (db, leases, config) = setup().await;
         let first = Arc::new(
-            RemoteTunnelOwnerDirectory::from_deployment(db.clone(), leases.clone(), &config.deployment, RuntimeId::generate())
+            RemoteTunnelOwnerDirectory::from_deployment(
+                db.clone(),
+                leases.clone(),
+                &config.deployment,
+                RuntimeId::generate(),
+            )
             .unwrap()
             .unwrap(),
         );
-        let second = RemoteTunnelOwnerDirectory::from_deployment(db.clone(), leases.clone(), &config.deployment, RuntimeId::generate())
+        let second = RemoteTunnelOwnerDirectory::from_deployment(
+            db.clone(),
+            leases.clone(),
+            &config.deployment,
+            RuntimeId::generate(),
+        )
         .unwrap()
         .unwrap();
         let RemoteTunnelStreamOwnerClaim::Owned(guard) = first.try_claim_stream(7).await.unwrap()
@@ -796,14 +855,23 @@ mod tests {
     async fn release_guard_keeps_owner_until_last_stream_lane_finishes() {
         let (db, leases, config) = setup().await;
         let first = Arc::new(
-            RemoteTunnelOwnerDirectory::from_deployment(db.clone(), leases.clone(), &config.deployment, RuntimeId::generate())
+            RemoteTunnelOwnerDirectory::from_deployment(
+                db.clone(),
+                leases.clone(),
+                &config.deployment,
+                RuntimeId::generate(),
+            )
             .unwrap()
             .unwrap(),
         );
-        let second =
-            RemoteTunnelOwnerDirectory::from_deployment(db, leases.clone(), &config.deployment, RuntimeId::generate())
-                .unwrap()
-                .unwrap();
+        let second = RemoteTunnelOwnerDirectory::from_deployment(
+            db,
+            leases.clone(),
+            &config.deployment,
+            RuntimeId::generate(),
+        )
+        .unwrap()
+        .unwrap();
         let RemoteTunnelStreamOwnerClaim::Owned(first_lane) =
             first.try_claim_stream(7).await.unwrap()
         else {
@@ -837,13 +905,22 @@ mod tests {
     #[tokio::test]
     async fn owned_operation_completes_and_standby_is_fenced_before_running() {
         let (db, leases, config) = setup().await;
-        let owner = RemoteTunnelOwnerDirectory::from_deployment(db.clone(), leases.clone(), &config.deployment, RuntimeId::generate())
+        let owner = RemoteTunnelOwnerDirectory::from_deployment(
+            db.clone(),
+            leases.clone(),
+            &config.deployment,
+            RuntimeId::generate(),
+        )
         .unwrap()
         .unwrap();
-        let standby =
-            RemoteTunnelOwnerDirectory::from_deployment(db, leases.clone(), &config.deployment, RuntimeId::generate())
-                .unwrap()
-                .unwrap();
+        let standby = RemoteTunnelOwnerDirectory::from_deployment(
+            db,
+            leases.clone(),
+            &config.deployment,
+            RuntimeId::generate(),
+        )
+        .unwrap()
+        .unwrap();
         owner.try_claim(7).await.unwrap();
 
         assert_eq!(
@@ -869,7 +946,12 @@ mod tests {
     #[tokio::test]
     async fn current_owner_rejects_directory_and_lease_fencing_mismatch() {
         let (db, leases, config) = setup().await;
-        let directory = RemoteTunnelOwnerDirectory::from_deployment(db.clone(), leases.clone(), &config.deployment, RuntimeId::generate())
+        let directory = RemoteTunnelOwnerDirectory::from_deployment(
+            db.clone(),
+            leases.clone(),
+            &config.deployment,
+            RuntimeId::generate(),
+        )
         .unwrap()
         .unwrap();
         directory.try_claim(7).await.unwrap();

@@ -200,10 +200,12 @@ async fn test_auth_local_change_password() {
             .await
             .unwrap();
     let login = common::expect_authenticated_login(login);
-    let claims = aster_drive::services::auth::local::verify_token(state.writer_db(), 
+    let claims = aster_drive::services::auth::local::verify_token(
+        state.writer_db(),
         &login.access_token,
         &state.config.auth.jwt_secret,
-    ).await
+    )
+    .await
     .unwrap();
     aster_drive::services::auth::local::change_password(
         &state,
@@ -265,18 +267,22 @@ async fn test_auth_local_verify_token() {
     let login_result = common::expect_authenticated_login(login_result);
 
     // 验证 access token
-    let claims = aster_drive::services::auth::local::verify_token(state.writer_db(), 
+    let claims = aster_drive::services::auth::local::verify_token(
+        state.writer_db(),
         &login_result.access_token,
         &state.config.auth.jwt_secret,
-    ).await
+    )
+    .await
     .unwrap();
     assert_eq!(claims.sub, claims.user_id.to_string());
 
     // 假 token
-    let err = aster_drive::services::auth::local::verify_token(state.writer_db(), 
+    let err = aster_drive::services::auth::local::verify_token(
+        state.writer_db(),
         "fake.token.here",
         &state.config.auth.jwt_secret,
-    ).await;
+    )
+    .await;
     assert!(err.is_err());
 }
 
@@ -1202,10 +1208,13 @@ async fn test_version_cleanup_excess_reclaims_storage_used() {
     .await
     .unwrap();
 
-    let mut max_versions = state.forge_stores.system_config.find("max_versions_per_file")
-    .await
-    .unwrap()
-    .unwrap();
+    let mut max_versions = state
+        .forge_stores
+        .system_config
+        .find("max_versions_per_file")
+        .await
+        .unwrap()
+        .unwrap();
     max_versions.value = "1".to_string();
     state.runtime_config.apply(max_versions);
 
@@ -1317,10 +1326,13 @@ async fn test_version_restore_honors_zero_history_limit() {
     .await
     .unwrap();
 
-    let mut max_versions = state.forge_stores.system_config.find("max_versions_per_file")
-    .await
-    .unwrap()
-    .unwrap();
+    let mut max_versions = state
+        .forge_stores
+        .system_config
+        .find("max_versions_per_file")
+        .await
+        .unwrap()
+        .unwrap();
     max_versions.value = "0".to_string();
     state.runtime_config.apply(max_versions);
 
@@ -1827,23 +1839,27 @@ async fn test_revision_append_rejects_stale_expected_head_without_side_effects()
             .unwrap();
 
     let error = {
-        let txn = aster_forge_db::transaction::begin(state.writer_db()).await.unwrap();
-        let result = aster_drive::db::repository::revision_repo::append(&txn,
-        file.id,
-        Some(history.current_revision_id.unwrap() + 999),
-        aster_drive::db::repository::revision_repo::NewRevision {
-            blob_id: file.blob_id,
-            logical_size: file.size,
-            mime_type: &file.mime_type,
-            content_sha256: None,
-            creator_user_id: Some(user.id),
-            creator_display_name: &user.username,
-            comment: None,
-            reason: aster_drive::db::repository::revision_repo::RevisionReason::Overwrite,
-            created_at: chrono::Utc::now(),
-            etag: None,
-        },
-    ).await;
+        let txn = aster_forge_db::transaction::begin(state.writer_db())
+            .await
+            .unwrap();
+        let result = aster_drive::db::repository::revision_repo::append(
+            &txn,
+            file.id,
+            Some(history.current_revision_id.unwrap() + 999),
+            aster_drive::db::repository::revision_repo::NewRevision {
+                blob_id: file.blob_id,
+                logical_size: file.size,
+                mime_type: &file.mime_type,
+                content_sha256: None,
+                creator_user_id: Some(user.id),
+                creator_display_name: &user.username,
+                comment: None,
+                reason: aster_drive::db::repository::revision_repo::RevisionReason::Overwrite,
+                created_at: chrono::Utc::now(),
+                etag: None,
+            },
+        )
+        .await;
         match &result {
             Ok(_) => aster_forge_db::transaction::commit(txn).await.unwrap(),
             Err(_) => aster_forge_db::transaction::rollback(txn).await.unwrap(),
@@ -3334,10 +3350,13 @@ async fn test_team_service_clamps_negative_default_storage_quota() {
             .await
             .unwrap();
 
-    let mut updated = state.forge_stores.system_config.find("default_storage_quota")
-    .await
-    .unwrap()
-    .unwrap();
+    let mut updated = state
+        .forge_stores
+        .system_config
+        .find("default_storage_quota")
+        .await
+        .unwrap()
+        .unwrap();
     updated.value = "-1".to_string();
     state.runtime_config.apply(updated);
 
@@ -4446,10 +4465,13 @@ async fn test_team_archive_cleanup_respects_configured_retention() {
     .await
     .unwrap();
 
-    let mut config = state.forge_stores.system_config.find("team_archive_retention_days")
-    .await
-    .unwrap()
-    .unwrap();
+    let mut config = state
+        .forge_stores
+        .system_config
+        .find("team_archive_retention_days")
+        .await
+        .unwrap()
+        .unwrap();
     config.value = "30".to_string();
     state.runtime_config.apply(config);
 

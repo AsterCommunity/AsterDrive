@@ -122,7 +122,7 @@ System-setting notifications make receivers reload runtime configuration from th
 
 `[config_sync]` and `[cache]` have different failure behavior:
 
-- when `[cache].backend = "redis"` cannot connect during startup construction, the instance fails to start instead of falling back to in-process memory
+- when `[cache].backend = "redis"` cannot connect during startup construction, a `cluster` profile instance fails to start, while a `single` profile instance continues on the in-process memory cache (see [Cache](/en/reference/config/cache/))
 - when the backend, endpoint URL, or another `[config_sync].backend = "redis"` value is invalid and the notification backend cannot be constructed, the instance fails to start
 - when the Redis URL is valid but the service is temporarily unreachable, the instance may finish startup; the subscription worker records the disconnect and reconnects automatically with backoff, so a process restart is not required
 - if an admin API or CLI database write succeeds but notification publishing then fails, the command returns an error; the local value is already stored, while other instances may remain stale until restart or a later successful notification

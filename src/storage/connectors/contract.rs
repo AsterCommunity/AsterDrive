@@ -1,5 +1,5 @@
-use async_trait::async_trait;
 use crate::services::storage_policy::credential::OauthCredentialPersistence;
+use async_trait::async_trait;
 use sea_orm::{DatabaseConnection, DatabaseTransaction};
 use std::collections::HashMap;
 use std::sync::Arc;

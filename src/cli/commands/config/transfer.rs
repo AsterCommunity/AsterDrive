@@ -2,8 +2,8 @@
 use std::collections::BTreeSet;
 use std::path::Path;
 
-use aster_forge_config::{ConfigSource, ConfigValue, ConfigVisibility};
 use aster_forge_config::SystemConfigEntry;
+use aster_forge_config::{ConfigSource, ConfigValue, ConfigVisibility};
 use serde::{Deserialize, Serialize};
 
 use crate::config::definitions::CONFIG_REGISTRY;

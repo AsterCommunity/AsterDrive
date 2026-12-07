@@ -99,7 +99,6 @@ async fn latest_mail_audit_entry(
     store: &aster_forge_audit::AuditLogStore,
     action: AuditAction,
 ) -> aster_forge_audit::AuditLogEntry {
-
     common::audit_entries(store, None)
         .await
         .into_iter()
@@ -109,7 +108,6 @@ async fn latest_mail_audit_entry(
 }
 
 async fn mail_audit_count(store: &aster_forge_audit::AuditLogStore, action: AuditAction) -> u64 {
-
     common::audit_entries(store, None)
         .await
         .into_iter()
@@ -301,7 +299,11 @@ async fn test_mail_outbox_transient_failure_is_retried_without_audit() {
         1
     );
     assert_eq!(
-        mail_audit_count(&state.forge_stores.audit_logs, AuditAction::MailDeliveryFailed).await,
+        mail_audit_count(
+            &state.forge_stores.audit_logs,
+            AuditAction::MailDeliveryFailed
+        )
+        .await,
         0
     );
     assert_eq!(
@@ -399,7 +401,7 @@ async fn test_mail_outbox_undeliverable_rows_are_retried_without_sending() {
         let txn = aster_forge_db::transaction::begin(state.writer_db())
             .await
             .unwrap();
-        state
+        let outcome = state
             .forge_stores
             .mail_outbox
             .create_in(
@@ -416,6 +418,10 @@ async fn test_mail_outbox_undeliverable_rows_are_retried_without_sending() {
             )
             .await
             .unwrap();
+        assert!(matches!(
+            outcome,
+            aster_forge_mail::MailOutboxCreateOutcome::Created(_)
+        ));
         aster_forge_db::transaction::commit(txn).await.unwrap();
 
         let stats = outbox::dispatch_due(&state).await.unwrap();

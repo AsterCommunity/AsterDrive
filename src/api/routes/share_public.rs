@@ -193,7 +193,10 @@ pub fn routes(
         .route("/{token}", web::get().to(get_share_info))
         .service(
             web::resource("/{token}/verify")
-                .wrap(Condition::new(limiters.enabled, RateLimit::new(&verify_limiter)))
+                .wrap(Condition::new(
+                    limiters.enabled,
+                    RateLimit::new(&verify_limiter),
+                ))
                 .route(web::post().to(verify_password)),
         )
         .route("/{token}/preview-link", web::post().to(create_preview_link))
@@ -1200,7 +1203,6 @@ pub async fn shared_folder_file_image_preview(
 mod tests {
     use super::{direct_routes, routes};
     use crate::config::Config;
-    use aster_forge_db::DatabaseConfig;
     use crate::db::repository::{background_task_repo, file_repo, folder_repo};
     use crate::runtime::PrimaryAppState;
     use crate::services::{mail::sender, media::processing, share};
@@ -1216,6 +1218,7 @@ mod tests {
     use aster_drive_storage::StorageDriver;
     use aster_forge_cache as cache;
     use aster_forge_cache::CacheConfig;
+    use aster_forge_db::DatabaseConfig;
     use chrono::Utc;
     use image::codecs::png::PngEncoder;
     use image::{ColorType, ImageEncoder};
@@ -1251,10 +1254,16 @@ mod tests {
                 url: "sqlite::memory:".into(),
                 pool_size: 1,
                 retry_count: 0,
-            }, &aster_drive_metrics::NoopMetrics::arc())
+            },
+            &aster_drive_metrics::NoopMetrics::arc(),
+        )
         .await
-        .expect("share image preview route database should connect").writer().clone();
-        let forge_stores = crate::storage::connectors::test_support::migrate_current_storage_test_schema(&db).await;
+        .expect("share image preview route database should connect")
+        .writer()
+        .clone();
+        let forge_stores =
+            crate::storage::connectors::test_support::migrate_current_storage_test_schema(&db)
+                .await;
 
         let now = Utc::now();
         let storage_root = temp_root.join("storage");
@@ -1374,10 +1383,15 @@ mod tests {
             .expect("share image preview route policy snapshot should reload");
 
         let runtime_config = Arc::new(crate::config::RuntimeConfig::new());
-        let cache = cache::create_cache(&CacheConfig {
-            ..Default::default()
-        }, aster_forge_cache::CacheMetrics::disabled())
-        .await;
+        let cache = cache::create_cache_with_policy(
+            &CacheConfig {
+                ..Default::default()
+            },
+            aster_forge_cache::CacheBackendFailurePolicy::ReturnError,
+            aster_forge_cache::CacheMetrics::disabled(),
+        )
+        .await
+        .expect("the test cache should build");
         let mut config = Config::default();
         config.server.temp_dir = temp_root.join(".tmp").to_string_lossy().into_owned();
         config.server.upload_temp_dir = temp_root.join(".uploads").to_string_lossy().into_owned();

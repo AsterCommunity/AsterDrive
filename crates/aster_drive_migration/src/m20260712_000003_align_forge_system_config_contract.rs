@@ -17,7 +17,9 @@ impl MigrationTrait for Migration {
             DatabaseBackend::MySql | DatabaseBackend::Postgres => {
                 align_variable_width_columns(manager).await?;
                 manager
-                    .create_index(aster_forge_config::legacy::create_system_config_key_unique_index())
+                    .create_index(
+                        aster_forge_config::legacy::create_system_config_key_unique_index(),
+                    )
                     .await
             }
             backend => Err(DbErr::Migration(format!(

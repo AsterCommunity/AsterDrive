@@ -54,9 +54,31 @@ ASTER__CACHE__ENDPOINT__USERNAME=
 ASTER__CACHE__ENDPOINT__PASSWORD=RAW_PASSWORD
 ```
 
+## Redis TLS
+
+用 `rediss://` 连接需要 TLS 的 Redis：
+
+```toml
+endpoint = "rediss://cache.internal:6380/0"
+```
+
+TLS 使用 rustls，加密实现为 aws-lc-rs，和数据库、SMTP、出站 HTTP 相同。构建里没有 Redis TLS 后端时，`rediss://` 端点在启动时报错，而不是改用明文；AsterDrive 的构建固定带 TLS。
+
+## 限流对 Redis 的要求
+
+`backend = "redis"` 时，Primary 启动会检查 Redis 能否承载[访问限流](/reference/config/rate-limit/)的共享计数，**不论 `[rate_limit].enabled` 是否开启**：
+
+- Redis 版本低于 5.0：拒绝启动
+- Redis 可能淘汰 key（设置了 `maxmemory` 且 `maxmemory-policy` 不是 `noeviction`）：默认拒绝启动；把 Redis 设为 `noeviction`（或 `maxmemory 0`），或设置 `[rate_limit] redis_eviction = "accept_eviction_risk"` 接受风险
+
+细节见[访问限流](/reference/config/rate-limit/#redis-的要求)。
+
 ## Redis 连不上会怎样
 
-把 `backend` 设成 `redis` 但启动时 Redis 连不上时，AsterDrive 会让 Forge cache 构造器使用 `ReturnError` 策略，直接返回连接错误并终止启动。这样 single 和 cluster 都不会在运维人员以为正在使用 Redis 时悄悄改成进程本地缓存，编排器也能在 Redis 恢复后重试启动。
+把 `backend` 设成 `redis` 但启动时 Redis 连不上时，行为取决于 [`[deployment].profile`](/reference/config/deployment/)：
+
+- `cluster`：直接返回连接错误并终止启动，避免多个实例悄悄各用各的进程内缓存；编排器可在 Redis 恢复后重试启动
+- `single`：改用进程内 memory 缓存继续启动，记录日志并计入 `aster.cache.startup.fallbacks` 指标。此时限流也按单实例计数，直到下次以 Redis 成功启动
 
 如果 Redis backend 已经成功建立，运行期短暂断线会进入受控 fallback/circuit 状态：`/health` 继续表示进程存活，`/health/ready` 返回失败；连接恢复后 backend 会重新变为 ready。
 

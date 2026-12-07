@@ -7,7 +7,6 @@ use crate::common;
 use actix_web::test as actix_test;
 use std::process::Command;
 
-use aster_forge_db::DatabaseConfig;
 use aster_drive::db;
 use aster_drive::db::repository::{
     contact_verification_token_repo, file_create_idempotency_repo, file_repo,
@@ -15,7 +14,7 @@ use aster_drive::db::repository::{
     mfa_login_flow_repo, mfa_recovery_code_repo, mfa_totp_setup_flow_repo, policy_repo,
     property_repo, storage_policy_connector_credential_repo, tag_repo, user_repo,
 };
-use aster_drive_migration::{CurrentMigrator, Migrator, MigratorTrait};
+use aster_drive_migration::{CurrentMigrator, MigratorTrait};
 use aster_drive_model::entities::{
     admin_content_access, auth_session, contact_verification_token, follower_enrollment_session,
     managed_follower, master_binding, mfa_factor, mfa_login_flow, mfa_recovery_code,
@@ -26,6 +25,7 @@ use aster_drive_model::types::{
     RemoteUploadStrategy, StoredPasskeyCredential, StoredStoragePolicyAllowedTypes, TagScopeType,
     UserInvitationStatus, VerificationChannel, VerificationPurpose,
 };
+use aster_forge_db::DatabaseConfig;
 use chrono::{Duration, Utc};
 use sea_orm::{
     ActiveModelTrait, ConnectionTrait, DatabaseConnection, DbBackend, EntityTrait, Set, Statement,
@@ -61,9 +61,13 @@ async fn setup_database_url() -> String {
             url: url.clone().into(),
             pool_size: 1,
             retry_count: 0,
-        }, &aster_drive_metrics::NoopMetrics::arc())
+        },
+        &aster_drive_metrics::NoopMetrics::arc(),
+    )
     .await
-    .unwrap().writer().clone();
+    .unwrap()
+    .writer()
+    .clone();
     let forge_stores =
         aster_drive::db::connection::migrate(&db, aster_forge_utils::id::RuntimeId::generate())
             .await
@@ -73,8 +77,8 @@ async fn setup_database_url() -> String {
         &forge_stores.system_config,
         &|_| None,
     )
-        .await
-        .unwrap();
+    .await
+    .unwrap();
     db.close().await.unwrap();
     url
 }
@@ -87,9 +91,13 @@ async fn setup_empty_database_url(prefix: &str) -> String {
             url: url.clone().into(),
             pool_size: 1,
             retry_count: 0,
-        }, &aster_drive_metrics::NoopMetrics::arc())
+        },
+        &aster_drive_metrics::NoopMetrics::arc(),
+    )
     .await
-    .unwrap().writer().clone();
+    .unwrap()
+    .writer()
+    .clone();
     db.close().await.unwrap();
     url
 }

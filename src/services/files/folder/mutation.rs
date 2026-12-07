@@ -380,7 +380,9 @@ pub(crate) struct LockedFolderTreeDeletion {
     pub(crate) folder_ids: Vec<i64>,
 }
 
-pub(crate) async fn lock_tree_for_deletion_on<C: aster_forge_db::transaction::InTransaction + crate::db::authority::AuthorityConnection>(
+pub(crate) async fn lock_tree_for_deletion_on<
+    C: aster_forge_db::transaction::InTransaction + crate::db::authority::AuthorityConnection,
+>(
     db: &C,
     scope: WorkspaceStorageScope,
     folder_id: i64,
@@ -666,7 +668,9 @@ where
     Ok(updated)
 }
 
-async fn update_folder_row_on<C: aster_forge_db::transaction::InTransaction + crate::db::authority::AuthorityConnection>(
+async fn update_folder_row_on<
+    C: aster_forge_db::transaction::InTransaction + crate::db::authority::AuthorityConnection,
+>(
     txn: &C,
     scope: WorkspaceStorageScope,
     id: i64,
@@ -981,7 +985,10 @@ async fn collect_locked_folder_tree_in_scope<C: aster_forge_db::transaction::InT
     ))
 }
 
-async fn lock_folder_ids_in_order<C: aster_forge_db::transaction::InTransaction>(db: &C, ids: &[i64]) -> Result<()> {
+async fn lock_folder_ids_in_order<C: aster_forge_db::transaction::InTransaction>(
+    db: &C,
+    ids: &[i64],
+) -> Result<()> {
     let mut ids: Vec<i64> = ids.to_vec();
     ids.sort_unstable();
     ids.dedup();

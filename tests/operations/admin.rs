@@ -2012,10 +2012,13 @@ async fn test_admin_team_quota_uses_default_when_omitted_and_allows_zero() {
         .system_default_policy_group()
         .expect("default policy group should exist")
         .id;
-    let mut default_quota = state.forge_stores.system_config.find("default_storage_quota")
-    .await
-    .unwrap()
-    .expect("default_storage_quota should exist");
+    let mut default_quota = state
+        .forge_stores
+        .system_config
+        .find("default_storage_quota")
+        .await
+        .unwrap()
+        .expect("default_storage_quota should exist");
     default_quota.value = "1048576".to_string();
     state.runtime_config.apply(default_quota);
 
@@ -2762,8 +2765,10 @@ async fn test_admin_audit_logs_support_explicit_sorting() {
         (format!("Audit Sort {marker} Alpha"), "10.0.0.1"),
         (format!("Audit Sort {marker} Beta"), "10.0.0.2"),
     ] {
-        state.forge_stores.audit_logs.create_many(vec![
-aster_forge_audit::AuditLogCreate {
+        state
+            .forge_stores
+            .audit_logs
+            .create_many(vec![aster_forge_audit::AuditLogCreate {
                 idempotency_key: common::audit_key(),
                 user_id: 1,
                 action: AuditAction::AdminUpdateUser.as_str().to_string(),
@@ -2774,10 +2779,9 @@ aster_forge_audit::AuditLogCreate {
                 ip_address: Some(ip_address.to_string()),
                 user_agent: None,
                 created_at: now,
-            }
-])
-        .await
-        .expect("audit log should be inserted");
+            }])
+            .await
+            .expect("audit log should be inserted");
     }
 
     let body: Value = admin_get_json!(
@@ -2837,8 +2841,10 @@ async fn test_admin_audit_logs_skip_invalid_entity_type_rows() {
         ("not_a_real_entity", format!("Audit Invalid {marker}")),
         ("file", format!("Audit Valid {marker}")),
     ] {
-        state.forge_stores.audit_logs.create_many(vec![
-aster_forge_audit::AuditLogCreate {
+        state
+            .forge_stores
+            .audit_logs
+            .create_many(vec![aster_forge_audit::AuditLogCreate {
                 idempotency_key: common::audit_key(),
                 user_id: 1,
                 action: AuditAction::FileUpload.as_str().to_string(),
@@ -2849,10 +2855,9 @@ aster_forge_audit::AuditLogCreate {
                 ip_address: None,
                 user_agent: None,
                 created_at: now,
-            }
-])
-        .await
-        .expect("audit log should be inserted");
+            }])
+            .await
+            .expect("audit log should be inserted");
     }
 
     let body: Value = admin_get_json!(
@@ -3134,7 +3139,10 @@ async fn test_admin_overview_batches_large_audit_daily_reports() {
         });
     }
     for chunk in models.chunks(100) {
-        state.forge_stores.audit_logs.create_many( chunk.to_vec())
+        state
+            .forge_stores
+            .audit_logs
+            .create_many(chunk.to_vec())
             .await
             .expect("audit log batch should be inserted");
     }

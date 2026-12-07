@@ -40,15 +40,12 @@ impl<S: SharedRuntimeState + Sync>
                 let key = lane_lock_key(request.lane.lane);
                 let started = std::time::Instant::now();
                 tracing::trace!(phase = "quota_lock", "task claim phase started");
-                let setting = config_repo::find_locked_in(
-                    &self.state.forge_stores().system_config,
-                    txn,
-                    key,
-                )
-                .await?
-                .ok_or_else(|| {
-                    AsterError::config_error(format!("missing shared task quota {key}"))
-                })?;
+                let setting =
+                    config_repo::find_locked_in(&self.state.forge_stores().system_config, txn, key)
+                        .await?
+                        .ok_or_else(|| {
+                            AsterError::config_error(format!("missing shared task quota {key}"))
+                        })?;
                 tracing::trace!(
                     phase = "quota_lock",
                     elapsed_seconds = started.elapsed().as_secs_f64(),

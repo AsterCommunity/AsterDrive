@@ -13,7 +13,6 @@ use sea_orm::{
 };
 
 use crate::config::{Config, RuntimeConfig};
-    use aster_forge_db::DatabaseConfig;
 use crate::db::repository::{lock_namespace_repo, lock_repo, team_repo};
 use crate::runtime::{PrimaryAppState, SharedRuntimeState};
 use crate::services::mail::sender;
@@ -29,6 +28,7 @@ use aster_drive_model::types::{
 };
 use aster_forge_cache as cache;
 use aster_forge_cache::{CacheBackend, CacheConfig, CacheExt, MemoryCache};
+use aster_forge_db::DatabaseConfig;
 use aster_forge_webdav::{
     DavLockAcquireRequest, DavLockError, DavLockSystem, DavMutationCredentials, DavPath,
 };
@@ -175,9 +175,13 @@ async fn build_lock_test_fixture_with_pool_size(pool_size: u32) -> LockTestFixtu
                 url: database_url.into(),
                 pool_size,
                 retry_count: 0,
-            }, &aster_drive_metrics::NoopMetrics::arc())
+            },
+            &aster_drive_metrics::NoopMetrics::arc(),
+        )
         .await
-        .expect("lock service test DB should connect").writer().clone();
+        .expect("lock service test DB should connect")
+        .writer()
+        .clone();
         crate::storage::connectors::test_support::migrate_current_storage_test_schema(&db).await;
         db
     } else {
@@ -186,9 +190,13 @@ async fn build_lock_test_fixture_with_pool_size(pool_size: u32) -> LockTestFixtu
                 url: database_url.clone().into(),
                 pool_size: 1,
                 retry_count: 0,
-            }, &aster_drive_metrics::NoopMetrics::arc())
+            },
+            &aster_drive_metrics::NoopMetrics::arc(),
+        )
         .await
-        .expect("lock service migration DB should connect").writer().clone();
+        .expect("lock service migration DB should connect")
+        .writer()
+        .clone();
         crate::storage::connectors::test_support::migrate_current_storage_test_schema(
             &migration_db,
         )
@@ -240,8 +248,7 @@ async fn build_lock_test_fixture_with_pool_size(pool_size: u32) -> LockTestFixtu
         db
     };
     // Verifies the migrated schema and builds the stores on the test pool.
-    let forge_stores =
-        crate::storage::connectors::test_support::migrate_current_storage_test_schema(&db).await;
+    let forge_stores = crate::storage::connectors::test_support::existing_forge_stores(&db).await;
 
     let now = Utc::now();
     let mut policy = crate::storage::connectors::test_support::local_policy(
@@ -358,7 +365,13 @@ async fn build_lock_test_fixture_with_pool_size(pool_size: u32) -> LockTestFixtu
     .expect("lock test file should insert");
 
     let runtime_config = Arc::new(RuntimeConfig::new());
-    let cache = cache::create_cache(&CacheConfig::default(), aster_forge_cache::CacheMetrics::disabled()).await;
+    let cache = cache::create_cache_with_policy(
+        &CacheConfig::default(),
+        aster_forge_cache::CacheBackendFailurePolicy::ReturnError,
+        aster_forge_cache::CacheMetrics::disabled(),
+    )
+    .await
+    .expect("the test cache should build");
     let mut config = Config::default();
     config.server.temp_dir = temp_root.join(".tmp").to_string_lossy().into_owned();
     config.server.upload_temp_dir = temp_root.join(".uploads").to_string_lossy().into_owned();
@@ -1064,9 +1077,12 @@ async fn concurrent_webdav_locks_share_one_owner_quota_across_workspaces() {
 #[tokio::test]
 async fn lock_null_quota_failure_cleans_staged_empty_file() {
     let fixture = build_lock_test_fixture().await;
-    crate::services::storage_policy::policy::ensure_policy_groups_seeded(fixture.state.writer_db(), &fixture.state.forge_stores.system_config)
-        .await
-        .expect("policy groups should be seeded for lock-null storage");
+    crate::services::storage_policy::policy::ensure_policy_groups_seeded(
+        fixture.state.writer_db(),
+        &fixture.state.forge_stores.system_config,
+    )
+    .await
+    .expect("policy groups should be seeded for lock-null storage");
     fixture
         .state
         .policy_snapshot

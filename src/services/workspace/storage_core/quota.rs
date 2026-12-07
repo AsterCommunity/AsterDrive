@@ -13,7 +13,9 @@ pub(crate) async fn lock_storage_usage<C: aster_forge_db::transaction::InTransac
     lock_storage_usage_for_resource_scope(db, scope.into()).await
 }
 
-pub(crate) async fn lock_storage_usage_for_resource_scope<C: aster_forge_db::transaction::InTransaction>(
+pub(crate) async fn lock_storage_usage_for_resource_scope<
+    C: aster_forge_db::transaction::InTransaction,
+>(
     db: &C,
     scope: WorkspaceResourceScope,
 ) -> Result<()> {

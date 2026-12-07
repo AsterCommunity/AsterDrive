@@ -71,7 +71,11 @@ async fn query_stored(
         })
         .await?;
     Ok(StoredPage {
-        next_cursor: result.next_cursor.as_ref().map(cursor::encode).transpose()?,
+        next_cursor: result
+            .next_cursor
+            .as_ref()
+            .map(cursor::encode)
+            .transpose()?,
         items: result.items,
         total: result.total,
         limit,
@@ -166,8 +170,14 @@ pub async fn query(
     sort_by: AdminAuditLogSortBy,
     sort_order: SortOrder,
 ) -> Result<CursorPage<AuditLogEntry, String>> {
-    let stored =
-        query_stored(state, filters, limit, cursor, audit_order(sort_by, sort_order)).await?;
+    let stored = query_stored(
+        state,
+        filters,
+        limit,
+        cursor,
+        audit_order(sort_by, sort_order),
+    )
+    .await?;
     let items = build_audit_entries(state, stored.items).await?;
     Ok(CursorPage::new(
         items,
@@ -305,7 +315,11 @@ pub async fn cleanup_expired(state: &impl SharedRuntimeState) -> Result<u64> {
     }
 
     let cutoff = Utc::now() - Duration::days(retention_days);
-    let deleted = state.forge_stores().audit_logs.delete_before(cutoff).await?;
+    let deleted = state
+        .forge_stores()
+        .audit_logs
+        .delete_before(cutoff)
+        .await?;
     if deleted > 0 {
         tracing::info!("cleaned up {deleted} expired audit log entries");
     }

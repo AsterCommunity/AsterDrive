@@ -445,8 +445,8 @@ mod tests {
         operations::{IMAGE_PREVIEW_MAX_DIMENSION_KEY, THUMBNAIL_MAX_DIMENSION_KEY},
     };
     use aster_drive_model::types::MediaProcessorKind;
-    use aster_forge_config::{ConfigSource, ConfigValueType};
     use aster_forge_config::SystemConfigEntry;
+    use aster_forge_config::{ConfigSource, ConfigValueType};
     use chrono::Utc;
     use std::io::Cursor;
 

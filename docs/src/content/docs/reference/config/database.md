@@ -9,6 +9,7 @@ title: "数据库配置"
 
 ```toml
 [database]
+# url 可省略：省略时使用 SQLite "sqlite://asterdrive.db?mode=rwc"（相对配置目录）
 url = "sqlite://asterdrive.db?mode=rwc"
 pool_size = 10
 retry_count = 3
@@ -38,9 +39,33 @@ AsterDrive 不根据数据库返回的版本字符串阻止启动；上表表达
 
 | 选项 | 默认值 | 作用 |
 | --- | --- | --- |
-| `url` | `"sqlite://asterdrive.db?mode=rwc"` | 数据库连接字符串 |
-| `pool_size` | `10` | 连接池大小 |
+| `url` | 未设置 = `"sqlite://asterdrive.db?mode=rwc"` | 数据库连接字符串，或 `{ base_url, username, password }` 结构化写法（见下文） |
+| `pool_size` | `10` | 连接池大小，至少为 `1`；写 `0` 会让配置加载失败 |
 | `retry_count` | `3` | 启动阶段连接失败时的重试次数 |
+
+`url` 只接受 `sqlite:`、`postgres://`、`postgresql://` 和 `mysql://`。空字符串、其他 scheme（包括 `mariadb://`）在加载配置时就会被拒绝，不会进入连接重试。
+
+## 数据库后端在构建时选定
+
+支持哪些数据库后端由编译期决定，不是运行时开关。AsterDrive 的构建固定包含 SQLite、PostgreSQL 和 MySQL，以及数据库 TLS。底层规则是：构建里没有的后端，指向它的 `url` 在启动时直接报错并给出需要启用的 feature，而不是在每次重试时连接失败。
+
+## TLS
+
+到 PostgreSQL / MySQL 的 TLS 连接使用 rustls，加密实现为 aws-lc-rs；Redis、SMTP 和出站 HTTP 使用同一套实现。
+
+在连接串里要求 TLS：
+
+```toml
+# PostgreSQL
+url = "postgres://user:password@db.internal:5432/asterdrive?sslmode=require"
+```
+
+```toml
+# MySQL
+url = "mysql://user:password@db.internal:3306/asterdrive?ssl-mode=REQUIRED"
+```
+
+PostgreSQL 的 `require` / `verify-ca` / `verify-full`、MySQL 的 `REQUIRED` / `VERIFY_CA` / `VERIFY_IDENTITY` 视为必须 TLS；`prefer` / `PREFERRED` 允许回落到明文。构建里没有 TLS 后端时，要求 TLS 的配置会在启动时报错，而不是悄悄改用明文；AsterDrive 的构建固定带 TLS，正常不会遇到。
 
 ## 常见写法
 
@@ -130,6 +155,8 @@ ASTER__DATABASE__URL__PASSWORD=RAW_PASSWORD
 - 单机、小团队：保持默认
 - 外部数据库启动较慢（容器编排里 DB 起得比 AsterDrive 慢）：把 `retry_count` 调高
 - 并发高、数据库本身也允许更多连接：再考虑提 `pool_size`
+
+SQLite 的写连接固定为 1 个，用来串行化写事务；`pool_size` 对 SQLite 只影响读连接池。
 
 ## 对应环境变量
 

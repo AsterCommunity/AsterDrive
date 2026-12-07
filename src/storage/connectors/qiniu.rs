@@ -553,7 +553,10 @@ mod tests {
         .await
         .unwrap();
         registry
-            .reload_storage_policy_credentials(&crate::storage::connectors::test_support::credential_persistence(&db).await, &config)
+            .reload_storage_policy_credentials(
+                &crate::storage::connectors::test_support::credential_persistence(&db).await,
+                &config,
+            )
             .await
             .unwrap();
         let runtime_driver = registry.get_driver(&policy).unwrap();

@@ -2,7 +2,6 @@
 
 use crate::common;
 
-use aster_drive::db::repository::config_repo;
 use aster_drive::db::repository::user_repo;
 use aster_drive::runtime::PrimaryAppState;
 use aster_drive::services::user::profile;
@@ -61,9 +60,18 @@ async fn test_gravatar_custom_base_url() {
     .unwrap();
 
     // 设置自定义 gravatar base url
-    let config = state.forge_stores.system_config.upsert(aster_forge_config::SystemConfigUpsert { key: "gravatar_base_url", value: "https://cravatar.cn/avatar", visibility: None, sensitivity: None, updated_by: Some(user.id) })
-    .await
-    .unwrap();
+    let config = state
+        .forge_stores
+        .system_config
+        .upsert(aster_forge_config::SystemConfigUpsert {
+            key: "gravatar_base_url",
+            value: "https://cravatar.cn/avatar",
+            visibility: None,
+            sensitivity: None,
+            updated_by: Some(user.id),
+        })
+        .await
+        .unwrap();
     state.runtime_config.apply(config);
 
     profile::set_avatar_source(&state, user.id, AvatarSource::Gravatar)
@@ -92,7 +100,16 @@ async fn test_gravatar_empty_config_fallback() {
             .unwrap();
 
     // 设置空字符串配置
-    let config = state.forge_stores.system_config.upsert(aster_forge_config::SystemConfigUpsert { key: "gravatar_base_url", value: "", visibility: None, sensitivity: None, updated_by: Some(user.id) })
+    let config = state
+        .forge_stores
+        .system_config
+        .upsert(aster_forge_config::SystemConfigUpsert {
+            key: "gravatar_base_url",
+            value: "",
+            visibility: None,
+            sensitivity: None,
+            updated_by: Some(user.id),
+        })
         .await
         .unwrap();
     state.runtime_config.apply(config);
@@ -122,9 +139,18 @@ async fn test_gravatar_trailing_slash_normalization() {
             .unwrap();
 
     // 配置带末尾斜杠
-    let config = state.forge_stores.system_config.upsert(aster_forge_config::SystemConfigUpsert { key: "gravatar_base_url", value: "https://mirror.example.com/avatar/", visibility: None, sensitivity: None, updated_by: Some(user.id) })
-    .await
-    .unwrap();
+    let config = state
+        .forge_stores
+        .system_config
+        .upsert(aster_forge_config::SystemConfigUpsert {
+            key: "gravatar_base_url",
+            value: "https://mirror.example.com/avatar/",
+            visibility: None,
+            sensitivity: None,
+            updated_by: Some(user.id),
+        })
+        .await
+        .unwrap();
     state.runtime_config.apply(config);
 
     profile::set_avatar_source(&state, user.id, AvatarSource::Gravatar)
@@ -162,7 +188,16 @@ async fn test_gravatar_whitespace_only_config_fallback() {
     .unwrap();
 
     // 配置只有空白字符
-    let config = state.forge_stores.system_config.upsert(aster_forge_config::SystemConfigUpsert { key: "gravatar_base_url", value: "   ", visibility: None, sensitivity: None, updated_by: Some(user.id) })
+    let config = state
+        .forge_stores
+        .system_config
+        .upsert(aster_forge_config::SystemConfigUpsert {
+            key: "gravatar_base_url",
+            value: "   ",
+            visibility: None,
+            sensitivity: None,
+            updated_by: Some(user.id),
+        })
         .await
         .unwrap();
     state.runtime_config.apply(config);

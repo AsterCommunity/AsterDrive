@@ -771,23 +771,27 @@ async fn test_reconcile_blob_state_deletes_orphans_and_fixes_ref_counts() {
         .await
         .unwrap();
     {
-        let txn = aster_forge_db::transaction::begin(state.writer_db()).await.unwrap();
-        let result = revision_repo::append(&txn,
-        live_file.id,
-        history.current_revision_id,
-        revision_repo::NewRevision {
-            blob_id: version_blob.id,
-            logical_size: version_blob.size,
-            mime_type: "application/octet-stream",
-            content_sha256: Some(&version_hash),
-            creator_user_id: Some(user.id),
-            creator_display_name: &user.username,
-            comment: None,
-            reason: revision_repo::RevisionReason::Overwrite,
-            created_at: Utc::now(),
-            etag: None,
-        },
-    ).await;
+        let txn = aster_forge_db::transaction::begin(state.writer_db())
+            .await
+            .unwrap();
+        let result = revision_repo::append(
+            &txn,
+            live_file.id,
+            history.current_revision_id,
+            revision_repo::NewRevision {
+                blob_id: version_blob.id,
+                logical_size: version_blob.size,
+                mime_type: "application/octet-stream",
+                content_sha256: Some(&version_hash),
+                creator_user_id: Some(user.id),
+                creator_display_name: &user.username,
+                comment: None,
+                reason: revision_repo::RevisionReason::Overwrite,
+                created_at: Utc::now(),
+                etag: None,
+            },
+        )
+        .await;
         match &result {
             Ok(_) => aster_forge_db::transaction::commit(txn).await.unwrap(),
             Err(_) => aster_forge_db::transaction::rollback(txn).await.unwrap(),

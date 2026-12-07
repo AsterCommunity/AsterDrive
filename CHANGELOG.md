@@ -7,11 +7,31 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Breaking Changes
+
+- **Every user is signed out once** — Each account gets a public id, a random UUID v4 (migration `m20261208_000006_add_user_public_ids`), and access and refresh tokens now carry it as their subject (`sub`). Tokens issued before the upgrade carry the numeric account id and are rejected, and the migration deletes every stored session, so every user signs in again once after upgrading. The public id never changes and is not part of any API response. (#749, partially)
+
+- **Forge owns its infrastructure tables** — `system_config`, `audit_logs`, `mail_outbox`, `scheduled_tasks` and `runtime_leases` move into the `aster_forge_*` tables that AsterForge 0.1.0-beta.1 owns and migrates (`aster_forge_migrations` history). Migrations `m20261208_000001` to `m20261208_000005` copy their rows and drop the old tables. This is a hard cutover: stop every old instance before the new one migrates. (#822)
+
+- **Audit log lists are cursor-paged (breaking API)** — `GET /api/v1/admin/audit-logs`, `GET /api/v1/teams/{id}/audit-logs` and `GET /api/v1/admin/teams/{id}/audit-logs` take `limit` and `cursor` instead of `offset` (the admin list keeps `sort_by` and `sort_order`) and return `next_cursor`, which is `null` on the last page. A cursor from a request with another sort order is refused with `400 validation.audit_cursor_invalid`. The panel pages these lists with next/previous navigation.
+
+- **New `[logging]` section shape** — `level`, per-target levels in `targets`, and a list of `outputs` (`{ kind = "console", format }`, `{ kind = "file", path, format, rotation, retention }`). The previous keys `format`, `file`, `enable_rotation` and `max_backups` are refused at load. Startup now fails instead of warning on a log file it cannot open or an invalid `RUST_LOG`. A relative file `path` resolves against the configuration directory, as before. (#827, #834)
+
+- **Redis checked at startup** — With `[cache] backend = "redis"`, a primary instance refuses to start on a Redis older than 5.0, or on one whose `maxmemory-policy` may evict keys, unless `[rate_limit] redis_eviction = "accept_eviction_risk"`. The checks guard the shared rate limiter and run even with `[rate_limit] enabled = false`. (#839)
+
+- **Trusted proxies are validated** — `[network_trust] trusted_proxies` entries that are neither an IP address nor a CIDR network refuse the configuration instead of being skipped. (#824)
+
 ### Security
 
 - **Password verified before account state** — Web login and WebDAV Basic Auth verify the password (a dummy hash for unknown identifiers and WebDAV usernames) before looking at account state, so unknown, wrong-password, disabled and unactivated rejections all run one Argon2 verification instead of returning early on account state. Responses are unchanged: web login still answers all four with `401 auth.credentials_failed`, WebDAV with `401`. The transparent password-hash upgrade now runs only for a login that succeeds. (#792)
 
 ### Changed
+
+- **AsterForge 0.1.0-beta.1** — Every `aster_forge_*` crate moves to `0.1.0-beta.1`. Database backends are selected once on the migration crate (#825); TLS uses rustls with the aws-lc-rs provider everywhere, and a configuration that needs TLS the build lacks fails at startup (#820). `[database]` takes `url` (optional, SQLite by default); `pool_size` (10) and `retry_count` (3) keep their defaults (#821).
+
+- **Rate limiting on the shared cache** — The auth, public, api and write tiers are GCRA buckets on the configured cache, so with Redis one limit holds across every instance; a Redis configuration that fell back to memory at startup limits per instance, as the memory cache does. While Redis is unavailable the auth tier refuses requests (it guards credentials), and the public, api and write tiers fall back to per-instance buckets. Startup refuses a Redis older than 5.0, and a Redis that may evict keys unless `[rate_limit] redis_eviction = "accept_eviction_risk"`. Rate-limit decisions and cache operations are exported as metrics. (#839)
+
+- **Typed errors from Forge** — Configuration, mail, task, external auth and database errors are mapped from Forge's typed errors; their messages no longer echo the refused value. Migration failures print the driver detail to stderr only. (#833)
 
 - **Product identifiers under `com.astercosm.drive`** — The identifiers AsterDrive hands to Forge mechanisms are reverse-DNS names under the organisation namespace: the config-sync namespace is `com.astercosm.drive` and the default `config_sync.topic` is `com.astercosm.drive.config_reload` (cross-instance storage events derive `com.astercosm.drive.storage_events`), reverse-tunnel owner leases are `com.astercosm.drive.remote-tunnel.node-<id>`, and scheduled runtime task records use the `com.astercosm.drive` dedupe namespace. Old and new instances do not exchange reload or storage events: this is a hard cutover, so stop every instance before starting this release (the Forge table imports of this release require that already). A deployment that set `config_sync.topic` explicitly keeps its topic. (#818)
 

@@ -87,14 +87,14 @@ async fn record_prechecked(
     details: Option<serde_json::Value>,
 ) {
     // Callers must pass the action-scope check before we allocate the DB model.
-    let request =
-        match audit_log_request(ctx, action, entity_type, entity_id, entity_name, details) {
-            Ok(request) => request,
-            Err(error) => {
-                tracing::error!(action = action.as_str(), error = %error, "audit record key rejected");
-                return;
-            }
-        };
+    let request = match audit_log_request(ctx, action, entity_type, entity_id, entity_name, details)
+    {
+        Ok(request) => request,
+        Err(error) => {
+            tracing::error!(action = action.as_str(), error = %error, "audit record key rejected");
+            return;
+        }
+    };
 
     // Best effort: a rejected record was never accepted; direct failures remain owned
     // by the writer. Neither case may fall back to a second, potentially duplicate write.

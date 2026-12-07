@@ -4,6 +4,7 @@
     reason = "shared integration-test support exposes helpers used by different test binaries"
 )]
 
+pub mod accounts;
 pub mod task_wakeup;
 
 use aster_drive::runtime::PrimaryAppState;
@@ -582,7 +583,9 @@ async fn drop_stale_test_databases(
     let admin_db =
         aster_drive::db::connection::open(&admin_cfg, &aster_drive_metrics::NoopMetrics::arc())
             .await
-            .expect("stale test database cleanup should connect").writer().clone();
+            .expect("stale test database cleanup should connect")
+            .writer()
+            .clone();
 
     for database_name in database_names {
         let drop_sql = format!(
@@ -611,7 +614,9 @@ async fn configure_mysql_test_user(admin_database_url: &str, username: &str, pas
     let admin_db =
         aster_drive::db::connection::open(&admin_cfg, &aster_drive_metrics::NoopMetrics::arc())
             .await
-            .expect("mysql test admin connection should succeed").writer().clone();
+            .expect("mysql test admin connection should succeed")
+            .writer()
+            .clone();
 
     let username = quote_mysql_string(username);
     let password = quote_mysql_string(password);
@@ -909,9 +914,13 @@ async fn provision_isolated_test_database_url_with_template(
                 retry_count: 0,
             };
             let admin_db = aster_drive::db::connection::open(
-                &admin_cfg, &aster_drive_metrics::NoopMetrics::arc())
+                &admin_cfg,
+                &aster_drive_metrics::NoopMetrics::arc(),
+            )
             .await
-            .expect("MySQL test admin connection should succeed").writer().clone();
+            .expect("MySQL test admin connection should succeed")
+            .writer()
+            .clone();
             admin_db
                 .execute_unprepared(&format!(
                     "CREATE DATABASE {}",
@@ -970,8 +979,7 @@ async fn fixture_database_is_usable(database_url: &str) -> bool {
         retry_count: 0,
     };
     let Ok(handles) =
-        aster_drive::db::connection::open(&db_cfg, &aster_drive_metrics::NoopMetrics::arc())
-            .await
+        aster_drive::db::connection::open(&db_cfg, &aster_drive_metrics::NoopMetrics::arc()).await
     else {
         return false;
     };
@@ -1021,12 +1029,11 @@ async fn ensure_postgres_template_locked(
         pool_size: 1,
         retry_count: 0,
     };
-    let db =
-        aster_drive::db::connection::open(&db_cfg, &aster_drive_metrics::NoopMetrics::arc())
-            .await
-            .expect("postgres template database connection should succeed")
-            .writer()
-            .clone();
+    let db = aster_drive::db::connection::open(&db_cfg, &aster_drive_metrics::NoopMetrics::arc())
+        .await
+        .expect("postgres template database connection should succeed")
+        .writer()
+        .clone();
     aster_drive::db::connection::migrate(&db, aster_forge_utils::id::RuntimeId::generate())
         .await
         .expect("postgres template database migrations should succeed");
@@ -1116,7 +1123,13 @@ pub async fn setup_with_memory_cache() -> PrimaryAppState {
         default_ttl: 60,
         ..Default::default()
     };
-    let cache = aster_forge_cache::create_cache(&cache_config, aster_forge_cache::CacheMetrics::disabled()).await;
+    let cache = aster_forge_cache::create_cache_with_policy(
+        &cache_config,
+        aster_forge_cache::CacheBackendFailurePolicy::ReturnError,
+        aster_forge_cache::CacheMetrics::disabled(),
+    )
+    .await
+    .expect("the test cache should build");
     let rate_limiter = aster_forge_cache::GcraLimiter::new(
         cache.clone(),
         aster_forge_cache::RedisEvictionPolicy::default(),
@@ -1500,9 +1513,13 @@ async fn ensure_mysql_schema_template_locked(
                 retry_count: 0,
             };
             let db = aster_drive::db::connection::open(
-                &db_cfg, &aster_drive_metrics::NoopMetrics::arc())
+                &db_cfg,
+                &aster_drive_metrics::NoopMetrics::arc(),
+            )
             .await
-            .expect("mysql schema template connection should succeed").writer().clone();
+            .expect("mysql schema template connection should succeed")
+            .writer()
+            .clone();
             let template = load_mysql_schema_template(&db).await;
             db.close()
                 .await
@@ -1522,10 +1539,11 @@ async fn ensure_mysql_schema_template_locked(
         pool_size: 1,
         retry_count: 0,
     };
-    let db =
-        aster_drive::db::connection::open(&db_cfg, &aster_drive_metrics::NoopMetrics::arc())
-            .await
-            .expect("mysql schema template connection should succeed").writer().clone();
+    let db = aster_drive::db::connection::open(&db_cfg, &aster_drive_metrics::NoopMetrics::arc())
+        .await
+        .expect("mysql schema template connection should succeed")
+        .writer()
+        .clone();
     aster_drive::db::connection::migrate(&db, aster_forge_utils::id::RuntimeId::generate())
         .await
         .expect("mysql schema template migrations should succeed");
@@ -1615,12 +1633,14 @@ async fn setup_with_database_url_and_pool_size(
             pool_size: 1,
             retry_count: 0,
         };
-        let schema_db =
-            aster_drive::db::connection::open(&schema_db_cfg, &aster_drive_metrics::NoopMetrics::arc())
-                .await
-                .unwrap()
-                .writer()
-                .clone();
+        let schema_db = aster_drive::db::connection::open(
+            &schema_db_cfg,
+            &aster_drive_metrics::NoopMetrics::arc(),
+        )
+        .await
+        .unwrap()
+        .writer()
+        .clone();
         clone_mysql_schema_from_template(&schema_db).await;
         schema_db
             .close()
@@ -1717,20 +1737,39 @@ async fn setup_with_database_url_and_pool_size(
         .await
         .unwrap();
 
-    config_store.ensure_system_value_if_missing(aster_drive::config::auth_runtime::AUTH_COOKIE_SECURE_KEY, "false")
-    .await
-    .unwrap();
-
-    aster_drive::db::repository::config_repo::ensure_defaults_with_env(&db, &config_store, &|_| None)
+    config_store
+        .ensure_system_value_if_missing(
+            aster_drive::config::auth_runtime::AUTH_COOKIE_SECURE_KEY,
+            "false",
+        )
         .await
         .unwrap();
-    config_store.upsert(aster_forge_config::SystemConfigUpsert { key: aster_drive::config::avatar::AVATAR_DIR_KEY, value: &avatar_dir, visibility: None, sensitivity: None, updated_by: Some(0) })
+
+    aster_drive::db::repository::config_repo::ensure_defaults_with_env(&db, &config_store, &|_| {
+        None
+    })
     .await
     .unwrap();
+    config_store
+        .upsert(aster_forge_config::SystemConfigUpsert {
+            key: aster_drive::config::avatar::AVATAR_DIR_KEY,
+            value: &avatar_dir,
+            visibility: None,
+            sensitivity: None,
+            updated_by: Some(0),
+        })
+        .await
+        .unwrap();
 
     // 测试用内存缓存。
     let cache_config = aster_forge_cache::CacheConfig::default();
-    let cache = aster_forge_cache::create_cache(&cache_config, aster_forge_cache::CacheMetrics::disabled()).await;
+    let cache = aster_forge_cache::create_cache_with_policy(
+        &cache_config,
+        aster_forge_cache::CacheBackendFailurePolicy::ReturnError,
+        aster_forge_cache::CacheMetrics::disabled(),
+    )
+    .await
+    .expect("the test cache should build");
 
     // 初始化全局 config（WebDAV file.rs 内部调 get_config() 需要）
     // OnceLock 只设置一次，后续调用忽略
@@ -2337,12 +2376,7 @@ macro_rules! setup_with_webdav {
                 .app_data(web::Data::new(state.clone()))
                 .configure(move |cfg| {
                     aster_drive::webdav::configure(cfg, &webdav_config, &db2);
-                    aster_drive::api::configure_primary(
-                        cfg,
-                        &db1,
-                        &Default::default(),
-                        &limiters,
-                    );
+                    aster_drive::api::configure_primary(cfg, &db1, &Default::default(), &limiters);
                 }),
         )
         .await;
@@ -2373,12 +2407,7 @@ macro_rules! setup_with_webdav_and_mail {
                 .app_data(web::Data::new(state))
                 .configure(move |cfg| {
                     aster_drive::webdav::configure(cfg, &webdav_config, &db2);
-                    aster_drive::api::configure_primary(
-                        cfg,
-                        &db1,
-                        &Default::default(),
-                        &limiters,
-                    );
+                    aster_drive::api::configure_primary(cfg, &db1, &Default::default(), &limiters);
                 }),
         )
         .await;
@@ -2390,7 +2419,9 @@ macro_rules! setup_with_webdav_and_mail {
 pub async fn audit_writer(
     stores: &aster_drive::db::forge_stores::ForgeStores,
 ) -> Arc<aster_forge_audit::AuditWriter> {
-    let writer = Arc::new(aster_forge_audit::AuditWriter::new(stores.audit_logs.clone()));
+    let writer = Arc::new(aster_forge_audit::AuditWriter::new(
+        stores.audit_logs.clone(),
+    ));
     writer
         .start()
         .await
@@ -2408,9 +2439,18 @@ pub async fn admin_download_init(
     revision_id: Option<i64>,
 ) -> aster_drive::services::ops::content_access::AdminDownloadInfo {
     use aster_drive::services::ops::{audit::AuditContext, content_access::*};
-    state.forge_stores.system_config.upsert(aster_forge_config::SystemConfigUpsert { key: "admin_workspace_content_access_enabled", value: "true", visibility: None, sensitivity: None, updated_by: Some(0) })
-    .await
-    .unwrap();
+    state
+        .forge_stores
+        .system_config
+        .upsert(aster_forge_config::SystemConfigUpsert {
+            key: "admin_workspace_content_access_enabled",
+            value: "true",
+            visibility: None,
+            sensitivity: None,
+            updated_by: Some(0),
+        })
+        .await
+        .unwrap();
     let (claims, _) = aster_drive::services::auth::local::authenticate_access_token(state, token)
         .await
         .unwrap();
@@ -2551,7 +2591,9 @@ pub async fn audit_entries(
 }
 
 /// The audit store over a database another process migrated, after checking its schema.
-pub async fn existing_audit_store(db: &sea_orm::DatabaseConnection) -> aster_forge_audit::AuditLogStore {
+pub async fn existing_audit_store(
+    db: &sea_orm::DatabaseConnection,
+) -> aster_forge_audit::AuditLogStore {
     use aster_forge_db::schema::ForgeStore as _;
     let ready = aster_forge_db::schema::SchemaPreflight::new(db)
         .require::<aster_forge_audit::AuditLogStore>()

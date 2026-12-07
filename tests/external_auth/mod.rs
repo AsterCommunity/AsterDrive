@@ -60,7 +60,10 @@ pub fn assert_external_auth_binding_cookie_cleared<B: MessageBody>(resp: &Servic
     assert_eq!(cookie.value(), "");
     assert_eq!(cookie.path(), Some("/api/v1/auth/external-auth"));
     assert!(cookie.http_only().unwrap_or(false));
-    assert_eq!(cookie.same_site(), Some(actix_web::cookie_0_18::SameSite::Lax));
+    assert_eq!(
+        cookie.same_site(),
+        Some(actix_web::cookie_0_18::SameSite::Lax)
+    );
     assert_eq!(cookie.max_age().map(|age| age.whole_seconds()), Some(0));
 }
 
