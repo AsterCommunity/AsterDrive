@@ -7,7 +7,7 @@ use serde::{Deserialize, Serialize};
 
 /// Context of every storage credential envelope; a persistence contract (changing it makes
 /// stored credentials unreadable).
-const STORAGE_CREDENTIAL_CONTEXT: SecretContext =
+pub(crate) const STORAGE_CREDENTIAL_CONTEXT: SecretContext =
     SecretContext::new("asterdrive:storage-credential-token:v1");
 const CONNECTOR_CREDENTIAL_FORMAT_VERSION: u32 = 1;
 const CONNECTOR_CREDENTIAL_AAD_PREFIX: &str = "storage_policy_connector_credential";
@@ -54,7 +54,8 @@ pub fn decrypt_token(master_key: &str, aad: &[u8], ciphertext: &str) -> Result<S
             "failed to decrypt storage credential token",
             AsterError::database_operation,
         )?;
-    String::from_utf8(std::mem::take(&mut *opened.into_plaintext())).map_aster_err_ctx(
+    // Copies the plaintext out; the opened buffer is zeroed when it drops.
+    String::from_utf8(opened.plaintext().to_vec()).map_aster_err_ctx(
         "storage credential token plaintext is not UTF-8",
         AsterError::database_operation,
     )
@@ -117,6 +118,59 @@ pub fn decrypt_connector_credential(
         connector_credential_aad(policy_id, connector_id, schema_version).as_bytes(),
         &envelope.ciphertext,
     )
+}
+
+/// Opens a connector credential ciphertext envelope (JSON) owned by `owner_id` with the current
+/// or the legacy key, for a startup step that runs before the reseal of legacy envelopes. `None`
+/// when neither key opens it.
+// TODO(v1.0.0): remove legacy storage credential envelope migration
+pub(crate) fn open_connector_credential(
+    keys: &crate::services::legacy_envelopes::EnvelopeKeys,
+    owner_id: i64,
+    connector_id: &str,
+    schema_version: u32,
+    raw: &str,
+) -> Option<String> {
+    let envelope = serde_json::from_str::<ConnectorCredentialCiphertextEnvelope>(raw).ok()?;
+    if envelope.format_version != CONNECTOR_CREDENTIAL_FORMAT_VERSION
+        || envelope.connector_id != connector_id
+        || envelope.schema_version != schema_version
+    {
+        return None;
+    }
+    let aad = connector_credential_aad(owner_id, connector_id, schema_version);
+    let opened = keys.open(aad.as_bytes(), &envelope.ciphertext)?;
+    String::from_utf8(opened.plaintext().to_vec()).ok()
+}
+
+/// Reseals the inner envelope of a connector credential ciphertext envelope (JSON) owned by
+/// `owner_id` (a storage policy or a remote storage target), for the startup reseal of legacy
+/// envelopes. A value that is not such an envelope cannot be opened by any key.
+// TODO(v1.0.0): remove legacy storage credential envelope migration
+pub(crate) fn reseal_connector_credential(
+    keys: &crate::services::legacy_envelopes::EnvelopeKeys,
+    owner_id: i64,
+    raw: &str,
+) -> Result<crate::services::legacy_envelopes::Resealed> {
+    use crate::services::legacy_envelopes::Resealed;
+
+    let Ok(mut envelope) = serde_json::from_str::<ConnectorCredentialCiphertextEnvelope>(raw)
+    else {
+        return Ok(Resealed::Unreadable);
+    };
+    let aad = connector_credential_aad(owner_id, &envelope.connector_id, envelope.schema_version);
+    match keys.reseal(aad.as_bytes(), &envelope.ciphertext)? {
+        Resealed::Replaced(inner) => {
+            envelope.ciphertext = inner;
+            serde_json::to_string(&envelope)
+                .map(Resealed::Replaced)
+                .map_aster_err_ctx(
+                    "serialize storage connector credential ciphertext envelope",
+                    AsterError::internal_error,
+                )
+        }
+        other => Ok(other),
+    }
 }
 
 #[cfg(test)]

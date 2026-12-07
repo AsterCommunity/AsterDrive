@@ -171,12 +171,15 @@ pub async fn initialize_database_state(
             &forge_stores.system_config,
         )
         .await?;
-        // TODO(v1.0.0): remove legacy MFA envelope migration
-        crate::services::auth::mfa::legacy_envelopes::migrate_legacy_mfa_envelopes(
-            database, &cfg.auth,
-        )
-        .await?;
     }
+    // TODO(v1.0.0): remove legacy MFA and storage credential envelope migration
+    crate::services::legacy_envelopes::reseal_on_startup(
+        database,
+        &cfg.auth,
+        mode,
+        aster_forge_utils::time::Clock::now(forge_stores.clock.as_ref()),
+    )
+    .await?;
 
     let bootstrap_cookie_secure = (!cfg.auth.bootstrap_insecure_cookies).to_string();
     forge_stores

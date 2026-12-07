@@ -3,7 +3,7 @@
 use chrono::Utc;
 use sea_orm::{
     ActiveModelTrait, ColumnTrait, ConnectionTrait, DatabaseConnection, EntityTrait, QueryFilter,
-    QueryOrder, QuerySelect, sea_query::Expr,
+    sea_query::Expr,
 };
 
 use crate::errors::{AsterError, Result};
@@ -75,47 +75,4 @@ pub async fn cleanup_expired(db: &DatabaseConnection, now: chrono::DateTime<Utc>
         .await
         .map_err(AsterError::from)?;
     Ok(result.rows_affected)
-}
-
-/// One page of the flows still unconsumed and unexpired at `now`, in id order after
-/// `after_id`, for the startup step that reseals legacy MFA envelopes.
-// TODO(v1.0.0): remove legacy MFA envelope migration
-pub async fn find_active_page_after<C: ConnectionTrait>(
-    db: &C,
-    after_id: i64,
-    limit: u64,
-    now: chrono::DateTime<Utc>,
-) -> Result<Vec<mfa_totp_setup_flow::Model>> {
-    MfaTotpSetupFlow::find()
-        .filter(mfa_totp_setup_flow::Column::Id.gt(after_id))
-        .filter(mfa_totp_setup_flow::Column::ConsumedAt.is_null())
-        .filter(mfa_totp_setup_flow::Column::ExpiresAt.gt(now))
-        .order_by_asc(mfa_totp_setup_flow::Column::Id)
-        .limit(limit)
-        .all(db)
-        .await
-        .map_err(AsterError::from)
-}
-
-/// Replaces the secret envelope only while it is still `current`, so concurrent reseals (several
-/// instances starting together) write one of them and never overwrite a newer secret. Returns
-/// whether this call replaced it.
-// TODO(v1.0.0): remove legacy MFA envelope migration
-pub async fn replace_secret_ciphertext<C: ConnectionTrait>(
-    db: &C,
-    id: i64,
-    current: &str,
-    replacement: &str,
-) -> Result<bool> {
-    let result = MfaTotpSetupFlow::update_many()
-        .col_expr(
-            mfa_totp_setup_flow::Column::SecretCiphertext,
-            Expr::value(replacement),
-        )
-        .filter(mfa_totp_setup_flow::Column::Id.eq(id))
-        .filter(mfa_totp_setup_flow::Column::SecretCiphertext.eq(current))
-        .exec(db)
-        .await
-        .map_err(AsterError::from)?;
-    Ok(result.rows_affected == 1)
 }

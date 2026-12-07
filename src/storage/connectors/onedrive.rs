@@ -87,6 +87,31 @@ struct OneDriveRuntimeCredential {
     root_item_id: Option<String>,
 }
 
+/// The sealed fields of a OneDrive cleanup snapshot with their AADs, for the startup reseal of
+/// legacy envelopes.
+// TODO(v1.0.0): remove legacy storage credential envelope migration
+pub(super) fn cleanup_snapshot_envelope_aads(policy_id: i64) -> Vec<(&'static str, String)> {
+    let provider = StorageCredentialProvider::MicrosoftGraph.as_str();
+    vec![
+        (
+            "client_secret_ciphertext",
+            oauth::application_client_secret_aad(policy_id),
+        ),
+        (
+            "access_token_ciphertext",
+            crate::services::storage_policy::credential::crypto::token_aad(
+                policy_id, provider, "access",
+            ),
+        ),
+        (
+            "refresh_token_ciphertext",
+            crate::services::storage_policy::credential::crypto::token_aad(
+                policy_id, provider, "refresh",
+            ),
+        ),
+    ]
+}
+
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 struct OneDriveCleanupSnapshotV1 {

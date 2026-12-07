@@ -1,9 +1,11 @@
 //! MFA secret 加密与 token hash。
 
 use crate::config::AuthConfig;
+use crate::config::auth_secrets::{MasterKeySetting, master_key};
 use crate::errors::{AsterError, MapAsterErr, Result};
 use aster_forge_crypto as hash;
 use aster_forge_crypto::{SecretContext, SecretSealer};
+use zeroize::Zeroizing;
 
 /// Context of every MFA secret envelope; a persistence contract (changing it makes stored
 /// secrets unreadable).
@@ -27,12 +29,19 @@ pub fn encrypt_secret(auth: &AuthConfig, aad: &[u8], plaintext: &[u8]) -> Result
         .map_aster_err_ctx("failed to encrypt MFA secret", AsterError::internal_error)
 }
 
-pub fn decrypt_secret(auth: &AuthConfig, aad: &[u8], ciphertext: &str) -> Result<Vec<u8>> {
-    let opened = sealer(auth)?.open(aad, ciphertext).map_aster_err_ctx(
-        "failed to decrypt MFA secret",
-        AsterError::database_operation,
-    )?;
-    Ok(std::mem::take(&mut *opened.into_plaintext()))
+/// The secret, zeroed when the returned buffer drops.
+pub fn decrypt_secret(
+    auth: &AuthConfig,
+    aad: &[u8],
+    ciphertext: &str,
+) -> Result<Zeroizing<Vec<u8>>> {
+    sealer(auth)?
+        .open(aad, ciphertext)
+        .map(aster_forge_crypto::OpenedSecret::into_plaintext)
+        .map_aster_err_ctx(
+            "failed to decrypt MFA secret",
+            AsterError::database_operation,
+        )
 }
 
 pub fn factor_aad(user_id: i64, method: &str) -> String {
@@ -47,6 +56,7 @@ pub fn setup_flow_aad(user_id: i64) -> String {
 mod tests {
     use super::{MFA_SECRET_CONTEXT, decrypt_secret, encrypt_secret, factor_aad};
     use crate::config::AuthConfig;
+    use crate::config::auth_secrets::{MasterKeySetting, master_key};
 
     const TEST_MASTER_KEY: &str = "forge-secret-envelope-test-master-key";
     const TEST_SECRET: &[u8] = b"JBSWY3DPEHPK3PXP";
@@ -67,7 +77,8 @@ mod tests {
 
         assert_eq!(
             decrypt_secret(&auth, aad.as_bytes(), &ciphertext)
-                .expect("matching MFA factor AAD should decrypt"),
+                .expect("matching MFA factor AAD should decrypt")
+                .as_slice(),
             TEST_SECRET
         );
         assert!(
@@ -95,7 +106,7 @@ mod tests {
         .expect("existing MFA v1 fixture should decrypt");
 
         assert_eq!(MFA_SECRET_CONTEXT.as_str(), "asterdrive:mfa-secret:v1");
-        assert_eq!(plaintext, TEST_SECRET);
+        assert_eq!(plaintext.as_slice(), TEST_SECRET);
     }
 
     #[test]

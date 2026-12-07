@@ -56,9 +56,9 @@ If users have already enabled MFA, do not casually replace it while migrating, r
 Once changed, existing authenticator secrets can no longer be decrypted, and users with MFA enabled cannot complete two-step verification with their old authenticator. An administrator can only reset that user's MFA from `Admin -> Users -> User Details -> Security Actions`, then ask the user to bind an authenticator again and save new recovery codes.
 :::
 
-### `legacy_mfa_secret_key`
+### `legacy_mfa_secret_key` and `legacy_storage_credential_secret_key`
 
-Only needed once, when upgrading a deployment whose old `mfa_secret_key` does not meet the `master_key` rules above (too short, surrounding whitespace, too few distinct characters). It is never generated. See [Upgrading to validated master keys](#upgrading-to-validated-master-keys).
+Only needed once, when upgrading a deployment whose old `mfa_secret_key` or `storage_credential_secret_key` does not meet the `master_key` rules above (too short, surrounding whitespace, too few distinct characters). The legacy setting holds the old value only so startup can decrypt what it sealed and reseal it under the new key; it is never used as an active key and never generated. See [Upgrading to validated master keys](#upgrading-to-validated-master-keys).
 
 ### `storage_credential_secret_key`
 
@@ -78,7 +78,7 @@ Once changed or lost, saved static secrets and OAuth credentials can no longer b
 Back up the entire `[auth]` section together with this key before upgrading or moving hosts.
 :::
 
-A configured value must meet the same rules as `master_key`. Earlier releases trimmed this key before using it, so if yours has leading or trailing whitespace, remove it: the stored credentials stay readable.
+A configured value must meet the same rules as `master_key`. Earlier releases trimmed this key before using it, so if the only problem is leading or trailing whitespace, remove it: the stored credentials stay readable. Any other problem is handled like `master_key`, with `legacy_storage_credential_secret_key`.
 
 ### `webdav_auth_cache_secret`
 
@@ -134,15 +134,14 @@ ASTER__AUTH__BOOTSTRAP_INSECURE_COOKIES=false
 
 ## Upgrading to validated master keys
 
-Earlier releases named the master key `mfa_secret_key` and accepted any value for it. Upgrade every instance together (no rolling deployment), and back up `config.toml` first.
+Earlier releases named the master key `mfa_secret_key` and accepted any value for both envelope keys. Upgrade every instance together (no rolling deployment), and back up `config.toml` first.
 
-1. **Rename the key.** In `config.toml`, rename `mfa_secret_key` to `master_key` without changing its value; with environment variables, rename `ASTER__AUTH__MFA_SECRET_KEY` to `ASTER__AUTH__MASTER_KEY`. A configuration that still uses the old name refuses to start (before anything is generated or written), so no new key is ever generated next to the one your MFA secrets were sealed with.
-2. **If startup refuses the value** (shorter than 32 bytes, surrounding whitespace, fewer than 8 distinct characters, or non-printable characters): move the old value to `legacy_mfa_secret_key` (`ASTER__AUTH__LEGACY_MFA_SECRET_KEY`) and set `master_key` to a new compliant key, or remove `master_key` from `config.toml` so the service generates one. On startup the service reseals every MFA secret under the new key and logs how many it resealed. Secrets that neither key opens are listed by id; those users enroll MFA again after an administrator resets it.
-3. **Remove `legacy_mfa_secret_key`** once every instance runs the new release. A restart after that is a no-op.
+1. **Rename the key.** In `config.toml`, rename `mfa_secret_key` to `master_key` without changing its value; with environment variables, rename `ASTER__AUTH__MFA_SECRET_KEY` to `ASTER__AUTH__MASTER_KEY`. A configuration that still uses the old name, or sets either envelope key to an empty value, refuses to start before anything is generated or written, so no new key is ever generated next to the one your secrets were sealed with.
+2. **If startup refuses a key** (shorter than 32 bytes, surrounding whitespace, fewer than 8 distinct characters, or non-printable characters): move the old value to its legacy setting (`legacy_mfa_secret_key` / `ASTER__AUTH__LEGACY_MFA_SECRET_KEY` for `master_key`, `legacy_storage_credential_secret_key` / `ASTER__AUTH__LEGACY_STORAGE_CREDENTIAL_SECRET_KEY` for `storage_credential_secret_key`) and set the key to a new compliant value. Generate it once (for example `openssl rand -hex 32`) and configure the same value on every instance; leaving the key out so the service generates one is only safe for a single instance, because each instance would otherwise generate its own. A storage key whose only problem is surrounding whitespace needs no legacy setting: remove the whitespace.
+3. **Start once.** Startup reseals every stored secret under the new keys: MFA secrets, storage policy and remote storage target credentials, and the credential snapshots of pending storage cleanup tasks. It logs how many it resealed. Storage provider authorizations and provider uploads that were in progress before the upgrade are listed by id: start those authorizations and uploads again.
+4. **Remove the legacy settings** once every instance runs the new release and startup reports that every stored secret opens with the new key. If startup listed secrets that open with neither key, keep the legacy setting until they are dealt with: an administrator resets MFA for the listed users, and storage credentials are entered again for the listed policies; then remove it.
 
-If MFA secrets cannot be opened with `master_key` and no `legacy_mfa_secret_key` is set, startup refuses and names the affected factor ids. If the previous key is lost, set `legacy_mfa_secret_key` to any value: startup then lists those factors and continues, and their users enroll MFA again.
-
-`storage_credential_secret_key` keeps its name. If startup refuses it because of surrounding whitespace, remove the whitespace; nothing is resealed.
+If stored secrets cannot be opened with the new key and no legacy setting is configured, startup refuses and names the affected rows. If the previous key is lost, set the legacy setting to any value: startup then lists the rows it cannot open and continues, and their secrets have to be entered again.
 
 ## The Settings You Actually Change Day to Day Are in the Admin Console
 

@@ -384,3 +384,22 @@ fn generated_master_keys_are_compliant_and_the_legacy_key_is_never_generated() {
     );
     std::fs::remove_dir_all(dir).unwrap();
 }
+
+#[test]
+fn empty_envelope_keys_in_the_file_refuse_before_any_secret_is_generated() {
+    for key in ["master_key", "storage_credential_secret_key"] {
+        let dir = make_temp_dir("empty-envelope-key");
+        let path = dir.join(DEFAULT_CONFIG_PATH);
+        let original = format!("[auth]\n{key} = \"\"\n");
+        write(&path, original.as_bytes());
+
+        let error = load_from_path(&dir, &path, None, false)
+            .expect_err("an empty envelope key must refuse startup")
+            .to_string();
+
+        assert!(error.contains(&format!("auth.{key} is empty")), "{error}");
+        assert_eq!(std::fs::read_to_string(&path).unwrap(), original);
+        assert!(!dir.join(format!("{DEFAULT_CONFIG_PATH}.lock")).exists());
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+}

@@ -164,6 +164,7 @@ tokio-tungstenite = "0.30"
 toml = "1.2"
 toml_edit = "0.25"
 utoipa-swagger-ui = "10.0.2"
+zeroize = "1.9"
 zip = { version = "9.8.2", default-features = false }
 webauthn-authenticator-rs = "0.6.2"
 webauthn-rs = { version = "0.6.2", default-features = false }
@@ -397,6 +398,7 @@ uuid = { workspace = true, features = ["v4", "v7"] }
 validator = { workspace = true }
 webauthn-rs = { workspace = true, features = ["conditional-ui", "danger-allow-state-serialisation"] }
 webauthn-rs-proto = { workspace = true }
+zeroize = { workspace = true }
 zip = { workspace = true, features = ["deflate"] }
 lofty = { workspace = true }
 inquire = { workspace = true, features = ["crossterm", "fuzzy"], optional = true }

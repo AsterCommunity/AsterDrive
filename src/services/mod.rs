@@ -5,6 +5,8 @@ pub(crate) mod commit_effects;
 pub mod content;
 pub mod events;
 pub mod files;
+// TODO(v1.0.0): remove legacy MFA and storage credential envelope migration
+pub(crate) mod legacy_envelopes;
 pub mod mail;
 pub mod media;
 pub mod ops;

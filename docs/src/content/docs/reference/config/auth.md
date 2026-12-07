@@ -56,9 +56,9 @@ bootstrap_insecure_cookies = true
 一旦修改，已有认证器密钥无法解密，启用了 MFA 的用户会无法通过原来的认证器完成二次验证。管理员只能到 `管理 -> 用户 -> 用户详情 -> 安全操作` 里重置对应用户的 MFA，让用户重新绑定认证器并保存新的恢复码。
 :::
 
-### `legacy_mfa_secret_key`
+### `legacy_mfa_secret_key` 和 `legacy_storage_credential_secret_key`
 
-只在升级时用一次：旧的 `mfa_secret_key` 不满足上面 `master_key` 的规则（太短、首尾有空白、不同字符太少）时才需要。服务永远不会自动生成它。见[升级到经过校验的主密钥](#升级到经过校验的主密钥)。
+只在升级时用一次：旧的 `mfa_secret_key` 或 `storage_credential_secret_key` 不满足上面 `master_key` 的规则（太短、首尾有空白、不同字符太少）时才需要。legacy 配置项只保存旧值，供启动时解开用它加密的数据并用新密钥重新加密；它永远不会作为当前密钥使用，服务也不会自动生成它。见[升级到经过校验的主密钥](#升级到经过校验的主密钥)。
 
 ### `storage_credential_secret_key`
 
@@ -78,7 +78,7 @@ bootstrap_insecure_cookies = true
 升级或换机前，把整个 `[auth]` 段连同这把密钥一起备份。
 :::
 
-自定义值的规则与 `master_key` 相同。早期版本使用前会先裁掉首尾空白，所以如果你的值首尾带空白，直接删掉即可，已保存的凭据仍然可以解密。
+自定义值的规则与 `master_key` 相同。早期版本使用前会先裁掉首尾空白，所以如果唯一的问题是首尾带空白，直接删掉即可，已保存的凭据仍然可以解密。其他问题按 `master_key` 的方式处理，使用 `legacy_storage_credential_secret_key`。
 
 ### `webdav_auth_cache_secret`
 
@@ -134,15 +134,14 @@ ASTER__AUTH__BOOTSTRAP_INSECURE_COOKIES=false
 
 ## 升级到经过校验的主密钥
 
-早期版本把主密钥叫 `mfa_secret_key`，而且不校验它的值。所有实例需要一起升级（不支持滚动部署），升级前先备份 `config.toml`。
+早期版本把主密钥叫 `mfa_secret_key`，而且两个加密密钥都不校验取值。所有实例需要一起升级（不支持滚动部署），升级前先备份 `config.toml`。
 
-1. **改名。** 在 `config.toml` 里把 `mfa_secret_key` 改名为 `master_key`，值保持不变；用环境变量的话，把 `ASTER__AUTH__MFA_SECRET_KEY` 改名为 `ASTER__AUTH__MASTER_KEY`。配置里还用旧名字时服务会拒绝启动（在生成或写入任何东西之前），所以不会在 MFA 密钥所用的旧密钥旁边再生成一把新密钥。
-2. **如果启动时拒绝这个值**（短于 32 字节、首尾有空白、不同字符少于 8 个或含不可打印字符）：把旧值移到 `legacy_mfa_secret_key`（`ASTER__AUTH__LEGACY_MFA_SECRET_KEY`），再把 `master_key` 设为一把符合规则的新密钥，或者直接从 `config.toml` 删掉 `master_key` 让服务生成。启动时服务会用新密钥重新加密每个 MFA 密钥，并在日志里记录处理了多少个。两把密钥都解不开的会按 id 列出，这些用户需要管理员重置 MFA 后重新绑定。
-3. **所有实例都运行新版本后，删掉 `legacy_mfa_secret_key`。** 之后再重启不会做任何事。
+1. **改名。** 在 `config.toml` 里把 `mfa_secret_key` 改名为 `master_key`，值保持不变；用环境变量的话，把 `ASTER__AUTH__MFA_SECRET_KEY` 改名为 `ASTER__AUTH__MASTER_KEY`。配置里还用旧名字，或者任一加密密钥被设为空值时，服务会在生成或写入任何东西之前拒绝启动，所以不会在已加密数据所用的旧密钥旁边再生成一把新密钥。
+2. **如果启动时拒绝某个密钥**（短于 32 字节、首尾有空白、不同字符少于 8 个或含不可打印字符）：把旧值移到对应的 legacy 配置项（`master_key` 对应 `legacy_mfa_secret_key` / `ASTER__AUTH__LEGACY_MFA_SECRET_KEY`，`storage_credential_secret_key` 对应 `legacy_storage_credential_secret_key` / `ASTER__AUTH__LEGACY_STORAGE_CREDENTIAL_SECRET_KEY`），再把该密钥设为一个符合规则的新值。新密钥只生成一次（例如 `openssl rand -hex 32`），并在所有实例上配置同一个值；不配置、让服务自动生成只适用于单实例，否则每个实例会各自生成一把不同的密钥。存储凭据密钥如果唯一的问题是首尾空白，不需要 legacy 配置项，删掉空白即可。
+3. **启动一次。** 启动时会用新密钥重新加密所有已保存的密钥：MFA 密钥、存储策略和远程存储目标的凭据，以及待执行的存储清理任务里的凭据快照，并在日志里记录处理了多少个。升级前正在进行的存储服务商授权和服务商上传会按 id 列出，需要重新发起这些授权和上传。
+4. **所有实例都运行新版本、并且启动日志确认所有已保存的密钥都能用新密钥解开之后，删掉 legacy 配置项。** 如果启动时列出了两把密钥都解不开的数据，先保留 legacy 配置项，处理完再删：管理员为列出的用户重置 MFA，为列出的存储策略重新填写凭据。
 
-如果有 MFA 密钥无法用 `master_key` 解开，又没有设置 `legacy_mfa_secret_key`，服务会拒绝启动并列出受影响的 factor id。旧密钥已经丢失时，可以把 `legacy_mfa_secret_key` 设为任意值：启动时会列出这些 factor 并继续运行，对应用户需要重新绑定 MFA。
-
-`storage_credential_secret_key` 名字不变。如果启动时因为首尾空白拒绝它，删掉空白即可，不需要重新加密任何数据。
+如果有已保存的密钥无法用新密钥解开，又没有设置 legacy 配置项，服务会拒绝启动并列出受影响的数据行。旧密钥已经丢失时，可以把 legacy 配置项设为任意值：启动时会列出解不开的数据并继续运行，这些密钥需要重新填写。
 
 ## 日常真正常改的是后台这些
 

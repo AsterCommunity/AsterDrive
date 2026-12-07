@@ -157,10 +157,11 @@ fn load_from_path(
     if include_env {
         validate_process_environment_keys()?;
     }
-    refuse_renamed_master_key(config_path, include_env)?;
+    refuse_unusable_auth_keys(config_path, include_env)?;
     let default_created = ensure_default_config_exists(config_path, &Config::default())?;
     let generated = ensure_generated_auth_secrets(config_path)?;
-    let stable_defaults_added = !generated.written().is_empty();
+    // A newly created file is reported once, as created, not again as backfilled.
+    let stable_defaults_added = !default_created && !generated.written().is_empty();
 
     let mut builder =
         RawConfig::builder().add_source(File::from_str(generated.content(), FileFormat::Toml));
@@ -206,7 +207,7 @@ fn load_read_only_from_path(
     if include_env {
         validate_process_environment_keys()?;
     }
-    refuse_renamed_master_key(config_path, include_env)?;
+    refuse_unusable_auth_keys(config_path, include_env)?;
     let mut builder = RawConfig::builder().add_source(File::from(config_path).required(false));
     if include_env {
         builder = builder.add_source(
@@ -230,9 +231,9 @@ fn load_read_only_from_path(
     Ok(config)
 }
 
-/// Runs [`super::auth_secrets::refuse_renamed_master_key`] on the file (when it exists) and,
-/// when the environment is read, on the process's variable names.
-fn refuse_renamed_master_key(config_path: &Path, include_env: bool) -> Result<()> {
+/// Runs [`super::auth_secrets::refuse_unusable_auth_keys`] on the file (when it exists) and, when
+/// the environment is read, on the process's variables.
+fn refuse_unusable_auth_keys(config_path: &Path, include_env: bool) -> Result<()> {
     let content = match std::fs::read_to_string(config_path) {
         Ok(content) => Some(content),
         Err(error) if error.kind() == std::io::ErrorKind::NotFound => None,
@@ -243,11 +244,15 @@ fn refuse_renamed_master_key(config_path: &Path, include_env: bool) -> Result<()
             )));
         }
     };
-    let env_keys = include_env
-        .then(|| std::env::vars_os().filter_map(|(key, _)| key.into_string().ok()))
+    let env = include_env
+        .then(|| {
+            std::env::vars_os().filter_map(|(name, value)| {
+                Some((name.into_string().ok()?, value.into_string().ok()?))
+            })
+        })
         .into_iter()
         .flatten();
-    super::auth_secrets::refuse_renamed_master_key(content.as_deref(), env_keys)
+    super::auth_secrets::refuse_unusable_auth_keys(content.as_deref(), env)
 }
 
 /// The loader only runs at startup and in the CLI, so its refusal carries the operator detail

@@ -137,6 +137,52 @@ pub(crate) async fn normalize_connector_config(
     Ok(connector_config)
 }
 
+/// How the secrets of a cleanup snapshot payload are sealed, for the startup reseal of legacy
+/// envelopes (`payload` is the snapshot's connector-specific payload).
+// TODO(v1.0.0): remove legacy storage credential envelope migration
+pub(crate) enum CleanupSnapshotEnvelope {
+    /// The field holds a connector credential ciphertext envelope (JSON) of the policy.
+    ConnectorCredential(&'static str),
+    /// The field holds a token envelope sealed with this AAD.
+    Token(&'static str, String),
+}
+
+/// The sealed fields of a cleanup snapshot payload of `connector_id` for `policy_id`.
+// TODO(v1.0.0): remove legacy storage credential envelope migration
+pub(crate) fn cleanup_snapshot_envelopes(
+    connector_id: &str,
+    policy_id: i64,
+    payload: &serde_json::Value,
+) -> Vec<CleanupSnapshotEnvelope> {
+    let tokens = |aads: Vec<(&'static str, String)>| -> Vec<CleanupSnapshotEnvelope> {
+        aads.into_iter()
+            .map(|(field, aad)| CleanupSnapshotEnvelope::Token(field, aad))
+            .collect()
+    };
+    match connector_id {
+        onedrive::OneDriveConnector::ID => {
+            tokens(onedrive::cleanup_snapshot_envelope_aads(policy_id))
+        }
+        remote::RemoteConnector::ID => payload
+            .get("id")
+            .and_then(serde_json::Value::as_i64)
+            .map(|remote_node_id| {
+                tokens(remote::cleanup_snapshot_envelope_aads(
+                    policy_id,
+                    remote_node_id,
+                ))
+            })
+            .unwrap_or_default(),
+        google_drive::GoogleDriveConnector::ID => {
+            vec![CleanupSnapshotEnvelope::ConnectorCredential(
+                "credential_ciphertext",
+            )]
+        }
+        // Static-secret connectors keep the credential row's envelope as is.
+        _ => vec![CleanupSnapshotEnvelope::ConnectorCredential("ciphertext")],
+    }
+}
+
 pub(crate) fn validate_credential_input(
     registry: &StorageConnectorRegistry,
     connector_id: &aster_drive_storage::ConnectorId,
