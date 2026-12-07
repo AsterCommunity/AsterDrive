@@ -28,8 +28,7 @@ pub async fn record_server_start<S: SharedRuntimeState>(state: &S) {
 mod tests {
     use super::record_server_start;
     use crate::runtime::FollowerAppState;
-    use aster_drive_migration::Migrator;
-    use sea_orm::{ColumnTrait, EntityTrait, PaginatorTrait, QueryFilter};
+    
     use std::sync::Arc;
 
     async fn follower_state() -> (FollowerAppState, sea_orm::DatabaseConnection) {
@@ -41,21 +40,22 @@ mod tests {
             }, &aster_drive_metrics::NoopMetrics::arc())
         .await
         .unwrap().writer().clone();
-        crate::db::connection::migrate(&db, aster_forge_utils::id::RuntimeId::generate()).await.unwrap();
+        let forge_stores = crate::db::connection::migrate(&db, aster_forge_utils::id::RuntimeId::generate()).await.unwrap();
 
         let runtime_config = Arc::new(crate::config::RuntimeConfig::new());
         runtime_config
-            .reload(&db)
+            .reload(&forge_stores.system_config)
             .await
             .expect("runtime config should load");
         let cache = aster_forge_cache::create_cache(&aster_forge_cache::CacheConfig {
             ..Default::default()
-        })
+        }, aster_forge_cache::CacheMetrics::disabled())
         .await;
 
         let state = FollowerAppState {
+            forge_stores: forge_stores.clone(),
             binding_health: Default::default(),
-            audit_writer: crate::runtime::test_support::audit_writer(&db).await,
+            audit_writer: crate::runtime::test_support::audit_writer(&forge_stores).await,
             db_handles: aster_forge_db::DbHandles::single(db.clone()),
             driver_registry: Arc::new(
                 crate::storage::DriverRegistry::noop()
@@ -74,19 +74,16 @@ mod tests {
 
     #[tokio::test]
     async fn follower_startup_audit_records_server_start() {
-        let (state, db) = follower_state().await;
+        let (state, _db) = follower_state().await;
 
         record_server_start(&state).await;
         crate::services::ops::audit::flush(&state).await.unwrap();
 
-        let count = aster_drive_model::entities::audit_log::Entity::find()
-            .filter(
-                aster_drive_model::entities::audit_log::Column::Action
-                    .eq(aster_drive_model::types::AuditAction::ServerStart),
-            )
-            .count(&db)
-            .await
-            .expect("audit log query should succeed");
-        assert_eq!(count, 1);
+        let entries = crate::runtime::test_support::audit_entries(
+            &state.forge_stores.audit_logs,
+            Some(aster_drive_model::types::AuditAction::ServerStart),
+        )
+        .await;
+        assert_eq!(entries.len(), 1);
     }
 }

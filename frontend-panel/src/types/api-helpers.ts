@@ -280,6 +280,7 @@ export const ApiErrorCode = {
 	ValidationRequestSchemeInvalid: "validation.request_scheme_invalid",
 	ValidationRequestHeaderValueInvalid:
 		"validation.request_header_value_invalid",
+	ValidationAuditCursorInvalid: "validation.audit_cursor_invalid",
 	ValidationSystemAlreadyInitialized: "validation.system_already_initialized",
 	ValidationSystemNotInitialized: "validation.system_not_initialized",
 	SearchQueryEmpty: "search.query_empty",

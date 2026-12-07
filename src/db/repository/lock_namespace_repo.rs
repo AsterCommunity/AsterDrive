@@ -14,7 +14,7 @@ use aster_drive_model::types::LockWorkspaceType;
 /// Creates the workspace's lock namespace row when missing (insert-on-conflict
 /// is a no-op), then loads it under an exclusive row lock for the caller's
 /// transaction. Errors if the row vanishes in between.
-pub async fn ensure_and_lock<C: ConnectionTrait>(
+pub async fn ensure_and_lock<C: aster_forge_db::transaction::InTransaction>(
     db: &C,
     workspace_type: LockWorkspaceType,
     workspace_id: i64,
@@ -41,6 +41,7 @@ pub async fn ensure_and_lock<C: ConnectionTrait>(
         .filter(resource_lock_namespace::Column::WorkspaceId.eq(workspace_id))
         .one_for_update(db)
         .await
+        .map(crate::db::repository::locked::found_row)
         .map_err(AsterError::from)?
         .ok_or_else(|| AsterError::internal_error("resource lock namespace disappeared"))
 }
@@ -75,7 +76,7 @@ pub async fn find_by_workspace<C: ConnectionTrait>(
 /// transaction. On SQLite a no-op update first takes the writer reservation
 /// before the snapshot read, avoiding a deferred read-to-write upgrade race.
 /// Returns `record_not_found` when absent.
-pub async fn lock_by_id<C: ConnectionTrait>(
+pub async fn lock_by_id<C: aster_forge_db::transaction::InTransaction>(
     db: &C,
     namespace_id: i64,
 ) -> Result<resource_lock_namespace::Model> {
@@ -93,6 +94,7 @@ pub async fn lock_by_id<C: ConnectionTrait>(
     resource_lock_namespace::Entity::find_by_id(namespace_id)
         .one_for_update(db)
         .await
+        .map(crate::db::repository::locked::found_row)
         .map_err(AsterError::from)?
         .ok_or_else(|| AsterError::record_not_found("resource lock namespace"))
 }

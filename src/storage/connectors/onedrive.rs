@@ -1531,7 +1531,7 @@ impl StorageConnector for OneDriveConnector {
 
     async fn load_runtime_credential(
         &self,
-        db: &sea_orm::DatabaseConnection,
+        persistence: &crate::services::storage_policy::credential::OauthCredentialPersistence,
         config: &crate::config::Config,
         policy: &storage_policy::Model,
         credential: &aster_drive_model::entities::storage_policy_connector_credential::Model,
@@ -1559,7 +1559,7 @@ impl StorageConnector for OneDriveConnector {
         let drive_id = Some(authorization.metadata.drive_id.clone());
         let root_item_id = Some(authorization.metadata.root_item_id.clone());
         let token_provider = match provider::build_microsoft_graph_credential_token_provider(
-            db.clone(),
+            persistence.clone(),
             config.auth.storage_credential_secret_key.clone(),
             policy,
             credential,
@@ -1648,7 +1648,7 @@ impl StorageConnector for OneDriveConnector {
 
     async fn validate_credential(
         &self,
-        db: &sea_orm::DatabaseConnection,
+        persistence: &crate::services::storage_policy::credential::OauthCredentialPersistence,
         config: &crate::config::Config,
         policy: &storage_policy::Model,
         credential: &aster_drive_model::entities::storage_policy_connector_credential::Model,
@@ -1661,7 +1661,7 @@ impl StorageConnector for OneDriveConnector {
             1,
         )?;
         let token_provider = provider::build_microsoft_graph_credential_token_provider(
-            db.clone(),
+            persistence.clone(),
             config.auth.storage_credential_secret_key.clone(),
             policy,
             credential,
@@ -1679,7 +1679,7 @@ impl StorageConnector for OneDriveConnector {
         // this request never writes the pre-rotation payload back over the
         // provider's newer credential state.
         let current_credential =
-            storage_policy_connector_credential_repo::find_by_policy(db, policy.id)
+            storage_policy_connector_credential_repo::find_by_policy(&persistence.db, policy.id)
                 .await?
                 .ok_or_else(|| {
                     AsterError::record_not_found("storage policy connector credential")

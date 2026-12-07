@@ -122,6 +122,7 @@ impl TaskConsumer for LaneConsumer {
                     aster_forge_tasks::task_lease_expires_at(now, super::TASK_PROCESSING_STALE_SECS)
                 },
                 retry_delay_secs: aster_forge_tasks::default_task_retry_delay_secs,
+                clock: self.state.forge_stores.clock.clone(),
             },
         )
         .await

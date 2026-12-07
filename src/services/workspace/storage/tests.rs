@@ -928,7 +928,7 @@ pub(crate) async fn build_test_state() -> (
         }, &aster_drive_metrics::NoopMetrics::arc())
     .await
     .unwrap().writer().clone();
-    crate::storage::connectors::test_support::migrate_current_storage_test_schema(&db).await;
+    let forge_stores = crate::storage::connectors::test_support::migrate_current_storage_test_schema(&db).await;
 
     let now = Utc::now();
     let mut policy = crate::storage::connectors::test_support::local_policy(
@@ -966,7 +966,7 @@ pub(crate) async fn build_test_state() -> (
     let runtime_config = Arc::new(RuntimeConfig::new());
     let cache = cache::create_cache(&CacheConfig {
         ..Default::default()
-    })
+    }, aster_forge_cache::CacheMetrics::disabled())
     .await;
     let mut config = Config::default();
     config.server.temp_dir = temp_root.join(".tmp").to_string_lossy().into_owned();
@@ -977,8 +977,10 @@ pub(crate) async fn build_test_state() -> (
     );
 
     let state = PrimaryAppState {
-        audit_writer: crate::runtime::test_support::audit_writer(&db).await,
+        audit_writer: crate::runtime::test_support::audit_writer(&forge_stores).await,
         db_handles: aster_forge_db::DbHandles::single(db),
+        forge_stores: forge_stores.clone(),
+        rate_limiter: crate::runtime::test_support::memory_rate_limiter().await,
         driver_registry: Arc::new(
             DriverRegistry::noop().expect("built-in storage connector registry"),
         ),
@@ -1011,7 +1013,7 @@ pub(super) async fn replace_test_policy(
     current: &storage_policy::Model,
     replacement: storage_policy::Model,
 ) -> storage_policy::Model {
-    crate::services::storage_policy::policy::ensure_policy_groups_seeded(state.writer_db())
+    crate::services::storage_policy::policy::ensure_policy_groups_seeded(state.writer_db(), &state.forge_stores.system_config)
         .await
         .unwrap();
     let mut active: storage_policy::ActiveModel = current.clone().into();
@@ -1496,7 +1498,7 @@ async fn relative_empty_create_rolls_back_parent_blob_and_claim_on_file_insert_f
 #[tokio::test]
 async fn relative_empty_create_uses_the_final_parent_policy_override() {
     let (state, temp_root, default_policy, user) = build_test_state().await;
-    crate::services::storage_policy::policy::ensure_policy_groups_seeded(state.writer_db())
+    crate::services::storage_policy::policy::ensure_policy_groups_seeded(state.writer_db(), &state.forge_stores.system_config)
         .await
         .expect("policy groups should seed");
     let mut override_policy = crate::storage::connectors::test_support::local_policy(
@@ -1560,7 +1562,7 @@ async fn relative_empty_create_uses_the_final_parent_policy_override() {
 #[tokio::test]
 async fn direct_empty_create_resolves_folder_policy_inside_the_writer_transaction() {
     let (state, temp_root, default_policy, user) = build_test_state().await;
-    crate::services::storage_policy::policy::ensure_policy_groups_seeded(state.writer_db())
+    crate::services::storage_policy::policy::ensure_policy_groups_seeded(state.writer_db(), &state.forge_stores.system_config)
         .await
         .expect("policy groups should seed");
     let mut override_policy = crate::storage::connectors::test_support::local_policy(

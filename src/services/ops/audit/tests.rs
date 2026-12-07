@@ -1,9 +1,7 @@
-use sea_orm::{ColumnTrait, EntityTrait, PaginatorTrait, QueryFilter};
 use std::sync::atomic::{AtomicUsize, Ordering};
 
 use super::AuditAction;
 use super::context::{AuditContext, bounded_audit_value};
-use aster_drive_model::entities::audit_log;
 
 #[test]
 fn storage_policy_promotion_details_keep_connector_transition_evidence() {
@@ -24,14 +22,18 @@ fn storage_policy_promotion_details_keep_connector_transition_evidence() {
     assert_eq!(details["verified_blob_count"], 10);
 }
 
-async fn in_memory_db() -> sea_orm::DatabaseConnection {
+async fn in_memory_db() -> (
+    sea_orm::DatabaseConnection,
+    crate::db::forge_stores::ForgeStores,
+) {
     let db = sea_orm::Database::connect("sqlite::memory:")
         .await
         .expect("in-memory db should connect");
-    crate::db::connection::migrate(&db, aster_forge_utils::id::RuntimeId::generate())
-        .await
-        .expect("migrations should run");
-    db
+    let forge_stores =
+        crate::db::connection::migrate(&db, aster_forge_utils::id::RuntimeId::generate())
+            .await
+            .expect("migrations should run");
+    (db, forge_stores)
 }
 
 #[test]
@@ -332,24 +334,26 @@ fn audit_action_strings_match_existing_contract() {
 
 #[tokio::test]
 async fn log_uses_owned_writer_and_flush_keeps_admission_open() {
-    let db = in_memory_db().await;
+    let (db, forge_stores) = in_memory_db().await;
 
     let runtime_config = std::sync::Arc::new(crate::config::RuntimeConfig::new());
     runtime_config
-        .reload(&db)
+        .reload(&forge_stores.system_config)
         .await
         .expect("runtime config should load");
     let cache = aster_forge_cache::create_cache(&aster_forge_cache::CacheConfig {
         ..Default::default()
-    })
+    }, aster_forge_cache::CacheMetrics::disabled())
     .await;
     let storage_change_bus = crate::services::events::storage_change::StorageChangeBus::new(
         crate::services::events::storage_change::STORAGE_CHANGE_CHANNEL_CAPACITY,
     );
 
     let state = crate::runtime::PrimaryAppState {
-        audit_writer: crate::runtime::test_support::audit_writer(&db).await,
+        audit_writer: crate::runtime::test_support::audit_writer(&forge_stores).await,
         db_handles: aster_forge_db::DbHandles::single(db.clone()),
+        forge_stores: forge_stores.clone(),
+        rate_limiter: crate::runtime::test_support::memory_rate_limiter().await,
         driver_registry: std::sync::Arc::new(
             crate::storage::DriverRegistry::noop().expect("built-in storage connector registry"),
         ),
@@ -395,11 +399,12 @@ async fn log_uses_owned_writer_and_flush_keeps_admission_open() {
     .await;
 
     super::flush(&state).await.unwrap();
-    let count = audit_log::Entity::find()
-        .filter(audit_log::Column::Action.eq(AuditAction::FileDownload))
-        .count(&db)
-        .await
-        .expect("audit query should succeed");
+    let count = crate::runtime::test_support::audit_entries(
+        &forge_stores.audit_logs,
+        Some(AuditAction::FileDownload),
+    )
+    .await
+    .len();
     assert_eq!(count, 1);
 
     super::log_with_details(
@@ -427,12 +432,14 @@ async fn log_uses_owned_writer_and_flush_keeps_admission_open() {
     .await;
 
     super::flush(&state).await.unwrap();
-    let entry = audit_log::Entity::find()
-        .filter(audit_log::Column::Action.eq(AuditAction::RemoteNodeConnected))
-        .one(&db)
-        .await
-        .expect("remote node audit query should succeed")
-        .expect("remote node audit row should exist");
+    let entry = crate::runtime::test_support::audit_entries(
+        &forge_stores.audit_logs,
+        Some(AuditAction::RemoteNodeConnected),
+    )
+    .await
+    .into_iter()
+    .next()
+    .expect("remote node audit row should exist");
     assert_eq!(entry.user_id, 0);
     assert_eq!(entry.entity_id, Some(42));
     let details = entry.details.expect("remote node details should exist");
@@ -443,20 +450,21 @@ async fn log_uses_owned_writer_and_flush_keeps_admission_open() {
 
 #[tokio::test]
 async fn follower_state_can_record_allowed_audit_log() {
-    let db = in_memory_db().await;
+    let (db, forge_stores) = in_memory_db().await;
 
     let runtime_config = std::sync::Arc::new(crate::config::RuntimeConfig::new());
     runtime_config
-        .reload(&db)
+        .reload(&forge_stores.system_config)
         .await
         .expect("runtime config should load");
     let cache = aster_forge_cache::create_cache(&aster_forge_cache::CacheConfig {
         ..Default::default()
-    })
+    }, aster_forge_cache::CacheMetrics::disabled())
     .await;
     let state = crate::runtime::FollowerAppState {
+        forge_stores: forge_stores.clone(),
         binding_health: Default::default(),
-        audit_writer: crate::runtime::test_support::audit_writer(&db).await,
+        audit_writer: crate::runtime::test_support::audit_writer(&forge_stores).await,
         db_handles: aster_forge_db::DbHandles::single(db.clone()),
         driver_registry: std::sync::Arc::new(
             crate::storage::DriverRegistry::noop().expect("built-in storage connector registry"),
@@ -481,17 +489,18 @@ async fn follower_state_can_record_allowed_audit_log() {
     .await;
 
     super::flush(&state).await.unwrap();
-    let count = audit_log::Entity::find()
-        .filter(audit_log::Column::Action.eq(AuditAction::FollowerObjectWrite))
-        .count(&db)
-        .await
-        .expect("audit query should succeed");
+    let count = crate::runtime::test_support::audit_entries(
+        &forge_stores.audit_logs,
+        Some(AuditAction::FollowerObjectWrite),
+    )
+    .await
+    .len();
     assert_eq!(count, 1);
 }
 
 #[tokio::test]
 async fn log_with_details_skips_details_when_action_scope_excludes_action() {
-    let db = in_memory_db().await;
+    let (db, forge_stores) = in_memory_db().await;
 
     let runtime_config = std::sync::Arc::new(crate::config::RuntimeConfig::new());
     runtime_config.apply(aster_forge_config::SystemConfigEntry {
@@ -511,15 +520,17 @@ async fn log_with_details_skips_details_when_action_scope_excludes_action() {
     });
     let cache = aster_forge_cache::create_cache(&aster_forge_cache::CacheConfig {
         ..Default::default()
-    })
+    }, aster_forge_cache::CacheMetrics::disabled())
     .await;
     let storage_change_bus = crate::services::events::storage_change::StorageChangeBus::new(
         crate::services::events::storage_change::STORAGE_CHANGE_CHANNEL_CAPACITY,
     );
 
     let state = crate::runtime::PrimaryAppState {
-        audit_writer: crate::runtime::test_support::audit_writer(&db).await,
+        audit_writer: crate::runtime::test_support::audit_writer(&forge_stores).await,
         db_handles: aster_forge_db::DbHandles::single(db.clone()),
+        forge_stores: forge_stores.clone(),
+        rate_limiter: crate::runtime::test_support::memory_rate_limiter().await,
         driver_registry: std::sync::Arc::new(
             crate::storage::DriverRegistry::noop().expect("built-in storage connector registry"),
         ),
@@ -557,10 +568,11 @@ async fn log_with_details_skips_details_when_action_scope_excludes_action() {
 
     assert_eq!(calls.load(Ordering::SeqCst), 0);
     super::flush(&state).await.unwrap();
-    let count = audit_log::Entity::find()
-        .filter(audit_log::Column::Action.eq(AuditAction::FileDownload))
-        .count(&db)
-        .await
-        .expect("audit query should succeed");
+    let count = crate::runtime::test_support::audit_entries(
+        &forge_stores.audit_logs,
+        Some(AuditAction::FileDownload),
+    )
+    .await
+    .len();
     assert_eq!(count, 0);
 }

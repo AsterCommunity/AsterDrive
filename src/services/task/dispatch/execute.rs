@@ -38,6 +38,7 @@ pub(super) async fn run_claimed_tasks(
                 aster_forge_tasks::task_lease_expires_at(now, TASK_PROCESSING_STALE_SECS)
             },
             retry_delay_secs: aster_forge_tasks::default_task_retry_delay_secs,
+            clock: state.forge_stores.clock.clone(),
         },
     )
     .await
@@ -214,6 +215,7 @@ impl aster_forge_tasks::ClaimedTaskExecutionStore<background_task::Model, Backgr
         task: &background_task::Model,
         display_error: &str,
     ) -> Option<String> {
+        let clock = self.state.forge_stores.clock.as_ref();
         let latest = background_task_repo::find_by_id(self.state.writer_db(), task.id)
             .await
             .ok()?;
@@ -222,7 +224,7 @@ impl aster_forge_tasks::ClaimedTaskExecutionStore<background_task::Model, Backgr
         if steps.is_empty() {
             return None;
         }
-        mark_active_step_failed(&mut steps, Some(display_error));
+        mark_active_step_failed(&mut steps, Some(display_error), clock);
         serialize_task_steps(&steps).ok().map(Into::into)
     }
 

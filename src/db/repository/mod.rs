@@ -1,6 +1,5 @@
 //! 仓储层模块导出。
 
-pub mod audit_log_repo;
 pub mod auth_once_state_repo;
 pub mod auth_policy_repo;
 pub mod auth_session_repo;
@@ -18,6 +17,7 @@ pub mod folder_tree_operation_repo;
 pub mod follower_enrollment_session_repo;
 pub mod lock_namespace_repo;
 pub mod lock_repo;
+pub(crate) mod locked;
 pub mod managed_follower_repo;
 pub mod master_binding_repo;
 pub mod media_metadata_repo;

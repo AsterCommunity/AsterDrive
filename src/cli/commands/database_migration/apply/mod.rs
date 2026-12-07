@@ -6,10 +6,9 @@
 mod convert;
 mod copy;
 
-use aster_drive_migration::Migrator;
 use sea_orm::DatabaseConnection;
 
-use crate::errors::{AsterError, MapAsterErr, Result};
+use crate::errors::{AsterError, Result};
 use aster_forge_utils::numbers::usize_to_i64;
 
 use self::copy::{copy_tables_with_resume, load_target_type_hints, reset_sequences};
@@ -29,8 +28,7 @@ pub(super) async fn execute_apply_mode(ctx: ApplyModeContext<'_>) -> Result<Appl
     ctx.progress
         .stage("structure_prepare", "preparing target schema");
     crate::db::connection::migrate(ctx.target_db, aster_forge_utils::id::RuntimeId::generate())
-        .await
-        .map_aster_err(AsterError::database_operation)?;
+        .await?;
     let target_backend = ctx.target_db.get_database_backend();
     let target_pending_after = pending_migrations(ctx.target_db).await?;
     if !target_pending_after.is_empty() {

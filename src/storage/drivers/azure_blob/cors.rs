@@ -157,13 +157,9 @@ impl AzureBlobDriver {
             }
             _ => {}
         }
-        let bytes = match read_reqwest_body_limited(
-            response,
-            "Azure Blob service properties",
-            AZURE_CORS_XML_MAX_BYTES,
-            |message| storage_driver_error(StorageErrorKind::Unknown, message),
-        )
+        let bytes = match read_reqwest_body_limited(response, AZURE_CORS_XML_MAX_BYTES)
         .await
+        .map_err(|error| storage_driver_error(StorageErrorKind::Unknown, format!("Azure Blob service properties: {error}")))
         {
             Ok(bytes) => bytes,
             Err(_) if !status.is_success() => {

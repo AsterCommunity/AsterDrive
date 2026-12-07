@@ -155,7 +155,9 @@ rust-embed = "8"
 rustix = "1"
 secrecy = "0.10"
 sha1 = "0.11"
-testcontainers = "0.28"
+# Not testcontainers's default `ring` (bollard's `ssl`): its `aws-lc-rs`, the one rustls provider
+# the product compiles (RFC 0003), so test builds keep exactly that provider.
+testcontainers = { version = "0.28", default-features = false, features = ["aws-lc-rs"] }
 tiff = "0.11.3"
 tikv-jemallocator = "0.8"
 tokio-tungstenite = "0.30"
@@ -304,13 +306,13 @@ aster_forge_file_classification = { workspace = true, features = ["sea-orm"] }
 aster_forge_logging = { workspace = true }
 # Selects the SMTP TLS backend (rustls with aws-lc-rs, the org-wide crypto provider).
 aster_forge_mail = { workspace = true, features = ["rustls-aws-lc-rs", "runtime-component", "store"] }
-aster_forge_metrics = { workspace = true, features = ["db"] }
+aster_forge_metrics = { workspace = true, features = ["cache", "db"] }
 aster_forge_tasks = { workspace = true, features = ["runtime-component", "store"] }
 aster_forge_panic = { workspace = true }
 aster_forge_runtime = { workspace = true, features = ["db", "store"] }
 # Selects the Redis TLS backend for cache, events and config sync, once.
 aster_forge_redis = { workspace = true, features = ["rustls-aws-lc-rs"] }
-aster_forge_utils = { workspace = true }
+aster_forge_utils = { workspace = true, features = ["serde"] }
 aster_forge_validation = { workspace = true }
 aster_forge_webdav = { workspace = true, features = ["actix"] }
 aster_forge_xml = { workspace = true }

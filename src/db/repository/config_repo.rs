@@ -10,7 +10,8 @@ use crate::config::media_processing;
 use crate::errors::Result;
 use crate::services::preview::apps;
 use aster_drive_model::types::MediaProcessorKind;
-use aster_forge_config::{Seeded, SystemConfigStore};
+use aster_forge_config::{Seeded, SystemConfigEntry, SystemConfigStore, SystemConfigStoreError};
+use aster_forge_db::transaction::InTransaction;
 use sea_orm::DatabaseConnection;
 
 const BOOTSTRAP_ENABLE_VIPS_CLI_ENV: &str = "ASTER_BOOTSTRAP_ENABLE_VIPS_CLI";
@@ -75,6 +76,21 @@ where
     .await?;
 
     Ok(report.inserted + usize::from(media_inserted))
+}
+
+/// The row of `key` read under its lock in `txn`, or `None` when it does not exist. Reads inside
+/// a writer transaction go through the transaction: the store's own pool is the writer, which the
+/// transaction holds on SQLite.
+pub async fn find_locked_in(
+    store: &SystemConfigStore,
+    txn: &impl InTransaction,
+    key: &str,
+) -> Result<Option<SystemConfigEntry>> {
+    match store.lock_key_in(txn, key).await {
+        Ok(entry) => Ok(Some(entry)),
+        Err(SystemConfigStoreError::KeyNotFound { .. }) => Ok(None),
+        Err(error) => Err(error.into()),
+    }
 }
 
 /// Rewrites the stored value of `key` when `normalize` returns a new one, keeping its

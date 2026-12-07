@@ -1671,12 +1671,11 @@ async fn latest_audit_log(
     aster_drive::services::ops::audit::flush(state)
         .await
         .unwrap();
-    aster_drive_model::entities::audit_log::Entity::find()
-        .filter(aster_drive_model::entities::audit_log::Column::Action.eq(action))
-        .order_by_desc(aster_drive_model::entities::audit_log::Column::Id)
-        .one(state.writer_db())
+    common::audit_entries(&state.forge_stores.audit_logs, None)
         .await
-        .expect("audit log query should succeed")
+        .into_iter()
+        .filter(|entry| entry.action == AsRef::<str>::as_ref(&(action)))
+        .max_by_key(|entry| entry.id)
         .expect("audit log entry should exist")
 }
 
@@ -4137,7 +4136,7 @@ async fn setup_internal_hmac_binding_state(
         backend: "memory".to_string(),
         endpoint: Default::default(),
         default_ttl: 60,
-    })
+    }, aster_forge_cache::CacheMetrics::disabled())
     .await;
     let (access_key, secret_key) = create_internal_hmac_binding(&provider_state, label).await;
     provider_state
@@ -9944,12 +9943,15 @@ async fn admin_remote_target_routes_record_create_update_delete_audit_snapshots(
         aster_drive_model::types::AuditAction::AdminUpdateRemoteStorageTarget,
         aster_drive_model::types::AuditAction::AdminDeleteRemoteStorageTarget,
     ] {
-        use aster_drive_model::entities::audit_log;
-        let rows = audit_log::Entity::find()
-            .filter(audit_log::Column::Action.eq(action))
-            .all(consumer_state.writer_db())
-            .await
-            .unwrap();
+                let rows = {
+        let mut entries: Vec<_> = common::audit_entries(&consumer_state.forge_stores.audit_logs, None)
+        .await
+        .into_iter()
+        .filter(|entry| entry.action == AsRef::<str>::as_ref(&(action)))
+        .collect();
+        entries.sort_by_key(|entry| entry.id);
+        entries
+    };
         assert_eq!(rows.len(), 1);
         let entry = &rows[0];
         assert_eq!(entry.entity_type, "remote_storage_target");

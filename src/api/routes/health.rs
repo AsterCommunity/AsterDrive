@@ -317,11 +317,37 @@ mod tests {
             self.backend_name
         }
 
+        fn scope(&self) -> aster_forge_cache::CacheScope {
+            aster_forge_cache::CacheScope::Process
+        }
+
+        async fn increment(&self, _key: &str, _delta: u64, _ttl_secs: Option<u64>) -> Option<u64> {
+            None
+        }
+
+        async fn check_gcra_support(
+            &self,
+            _eviction: aster_forge_cache::RedisEvictionPolicy,
+        ) -> std::result::Result<(), aster_forge_cache::GcraStartupError> {
+            Ok(())
+        }
+
+        async fn gcra_acquire(
+            &self,
+            _ready: &aster_forge_cache::GcraReady,
+            _key: &str,
+            _limit: aster_forge_cache::GcraLimit,
+            _clock: &dyn aster_forge_utils::time::Clock,
+            _fallback: aster_forge_cache::GcraFallback,
+        ) -> std::result::Result<aster_forge_cache::GcraOutcome, aster_forge_cache::GcraError> {
+            Err(aster_forge_cache::GcraError::Unsupported)
+        }
+
         async fn health_check(&self) -> cache::Result<()> {
             if self.healthy {
                 Ok(())
             } else {
-                Err(CacheError::RedisHealthCheck("probe failed".to_string()))
+                Err(CacheError::RedisHealthCheckTimeout { timeout_ms: 1 })
             }
         }
 
@@ -413,11 +439,14 @@ mod tests {
         let db = crate::db::connection::open(
             &DatabaseConfig {
                 url: "sqlite::memory:".into(),
-                ..Default::default()
-            }, &aster_drive_metrics::NoopMetrics::arc())
+                pool_size: 1,
+                retry_count: 0,
+            },
+            &aster_drive_metrics::NoopMetrics::arc(),
+        )
         .await
         .expect("health test db should connect").writer().clone();
-        crate::storage::connectors::test_support::migrate_current_storage_test_schema(&db).await;
+        let forge_stores = crate::storage::connectors::test_support::migrate_current_storage_test_schema(&db).await;
 
         let driver_registry =
             Arc::new(DriverRegistry::noop().expect("built-in storage connector registry"));
@@ -514,15 +543,17 @@ mod tests {
         let runtime_config = Arc::new(RuntimeConfig::new());
         let cache = cache::create_cache(&CacheConfig {
             ..Default::default()
-        })
+        }, aster_forge_cache::CacheMetrics::disabled())
         .await;
         let storage_change_bus = crate::services::events::storage_change::StorageChangeBus::new(
             crate::services::events::storage_change::STORAGE_CHANGE_CHANNEL_CAPACITY,
         );
 
         PrimaryAppState {
-            audit_writer: crate::runtime::test_support::audit_writer(&db).await,
+            audit_writer: crate::runtime::test_support::audit_writer(&forge_stores).await,
             db_handles: aster_forge_db::DbHandles::single(db),
+            forge_stores: forge_stores.clone(),
+            rate_limiter: crate::runtime::test_support::memory_rate_limiter().await,
             driver_registry,
             runtime_config: runtime_config.clone(),
             policy_snapshot,

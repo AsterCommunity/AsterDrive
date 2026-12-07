@@ -1,15 +1,15 @@
 //! 认证服务子模块：`tokens`。
 
 use aster_forge_auth::{
-    AuthError as ForgeAuthError, AuthTokenType as ForgeTokenType, JwtKey, JwtPolicy, JwtSigner,
-    JwtVerifier, Restriction as ForgeRestriction, SessionId as ForgeSessionId,
-    SessionVersion as ForgeSessionVersion, Subject as ForgeSubject, TokenClaims,
+    AccountPublicId, AuthError as ForgeAuthError, AuthTokenType as ForgeTokenType, JwtKey,
+    JwtPolicy, JwtSigner, JwtVerifier, Restriction as ForgeRestriction,
+    SessionId as ForgeSessionId, SessionVersion as ForgeSessionVersion, TokenClaims,
 };
 use chrono::Utc;
-use sea_orm::{ActiveValue::Set, ConnectionTrait};
+use sea_orm::{ActiveValue::Set, ConnectionTrait, DatabaseConnection};
 
 use crate::config::auth_runtime::RuntimeAuthPolicy;
-use crate::db::repository::auth_session_repo;
+use crate::db::repository::{auth_session_repo, user_repo};
 use crate::errors::{AsterError, Result};
 use crate::runtime::SharedRuntimeState;
 use aster_drive_model::entities::{auth_session, user};
@@ -86,7 +86,7 @@ pub async fn authenticate_access_token(
     .verify(token, ForgeTokenType::Access)
     .map_err(map_forge_auth_error)?
     .into_claims();
-    let claims = product_claims(claims)?;
+    let claims = product_claims(state.writer_db(), claims).await?;
 
     // Authorization uses writer state. The retired auth cache and the reader, which may lag by
     // contract, are never consulted, so a late legacy cache fill cannot restore permission.
@@ -127,7 +127,7 @@ pub async fn authenticate_access_token(
 
 /// Builds Forge credentials from validated Drive identifiers; persistence must precede delivery.
 fn issue_tokens(
-    user_id: i64,
+    public_id: &str,
     session_version: i64,
     jwt_secret: &str,
     auth_policy: RuntimeAuthPolicy,
@@ -142,8 +142,9 @@ fn issue_tokens(
     let signer = JwtSigner::with_system_clock(key, policy);
     let pair = signer
         .issue(
-            ForgeSubject::new(user_id.to_string())
-                .map_err(|_| AsterError::internal_error("invalid user subject"))?,
+            public_id
+                .parse::<AccountPublicId>()
+                .map_err(|_| AsterError::internal_error("invalid account public id"))?,
             ForgeSessionId::new(session_id.clone())
                 .map_err(|_| AsterError::internal_error("invalid session id"))?,
             ForgeSessionVersion::new(
@@ -211,7 +212,7 @@ pub async fn issue_tokens_for_user<C: ConnectionTrait>(
 ) -> Result<(String, String)> {
     let tokens = issue_tokens_for_session_id(
         state,
-        user.id,
+        &user.public_id,
         user.session_version,
         None,
         super::password_change_required_for_login(state, user),
@@ -223,14 +224,14 @@ pub async fn issue_tokens_for_user<C: ConnectionTrait>(
 /// Injects the current Drive TTL configuration and signing key into the shared issuer.
 fn issue_tokens_for_session_id(
     state: &impl SharedRuntimeState,
-    user_id: i64,
+    public_id: &str,
     session_version: i64,
     session_id: Option<&str>,
     password_change: bool,
 ) -> Result<IssuedTokens> {
     let auth_policy = RuntimeAuthPolicy::from_runtime_config(state.runtime_config());
     issue_tokens(
-        user_id,
+        public_id,
         session_version,
         &state.config().auth.jwt_secret,
         auth_policy,
@@ -239,19 +240,21 @@ fn issue_tokens_for_session_id(
     )
 }
 
-/// Creates an unrestricted session through the writer connection. The caller supplies the current
-/// validated account generation; credentials are returned only after session persistence succeeds.
+/// Creates an unrestricted session for account `user_id` (public id `public_id`) through the
+/// writer connection. The caller supplies the current validated account generation; credentials
+/// are returned only after session persistence succeeds.
 ///
 /// # Errors
 /// Returns signing/configuration or persistence errors without releasing replacement credentials.
 pub async fn issue_tokens_for_session(
     state: &impl SharedRuntimeState,
     user_id: i64,
+    public_id: &str,
     session_version: i64,
     ip_address: Option<&str>,
     user_agent: Option<&str>,
 ) -> Result<(String, String)> {
-    let tokens = issue_tokens_for_session_id(state, user_id, session_version, None, false)?;
+    let tokens = issue_tokens_for_session_id(state, public_id, session_version, None, false)?;
     persist_auth_session(state.writer_db(), user_id, &tokens, ip_address, user_agent).await?;
     Ok((tokens.access_token, tokens.refresh_token))
 }
@@ -264,7 +267,9 @@ pub async fn issue_tokens_for_session(
 /// # Errors
 /// Returns product signing-policy or writer persistence errors.
 pub async fn revoke_refresh_token(state: &impl SharedRuntimeState, token: &str) -> Result<bool> {
-    let claims = match verify_token(token, &state.config().auth.jwt_secret) {
+    let claims = match verify_token(state.writer_db(), token, &state.config().auth.jwt_secret)
+        .await
+    {
         Ok(claims) => claims,
         Err(AsterError::AuthTokenExpired(_) | AsterError::AuthTokenInvalid(_)) => return Ok(false),
         Err(error) => return Err(error),
@@ -303,13 +308,15 @@ fn signing_policy(policy: RuntimeAuthPolicy) -> Result<JwtPolicy> {
     .map_err(|_| AsterError::internal_error("invalid auth signing policy"))
 }
 
-/// Validates either local token purpose for logout/session-identification callers. Protected-route
-/// authentication instead passes its exact expected purpose directly to the Forge verifier.
+/// Validates either local token purpose for logout/session-identification callers, and resolves
+/// its subject (the account's public id) to the account on `db`. Protected-route authentication
+/// instead passes its exact expected purpose directly to the Forge verifier.
 ///
 /// # Errors
-/// Rejects old formats, invalid signatures, namespace, identifiers, or time boundaries. No account
-/// or permission check is performed here; those remain the caller's product responsibility.
-pub fn verify_token(token: &str, secret: &str) -> Result<Claims> {
+/// Rejects old formats (an integer subject included), invalid signatures, namespace, identifiers,
+/// time boundaries, or a subject no account has. No account state or permission check is
+/// performed here; those remain the caller's product responsibility.
+pub async fn verify_token(db: &DatabaseConnection, token: &str, secret: &str) -> Result<Claims> {
     let policy = JwtPolicy::new("aster-drive", "aster-drive-web", 1, 1)
         .map_err(|_| AsterError::internal_error("invalid auth verification policy"))?;
     let key = JwtKey::hmac(secret.as_bytes()).map_err(map_forge_auth_error)?;
@@ -319,20 +326,20 @@ pub fn verify_token(token: &str, secret: &str) -> Result<Claims> {
         other => other,
     }
     .map_err(map_forge_auth_error)?;
-    product_claims(verified.into_claims())
+    product_claims(db, verified.into_claims()).await
 }
 
-/// Converts generic verified claims into Drive's typed account projection. There is only one
-/// subject source and one restriction source, so duplicate legacy fields cannot disagree.
-fn product_claims(claims: TokenClaims) -> Result<Claims> {
-    let user_id = claims
-        .sub
-        .as_str()
-        .parse::<i64>()
-        .map_err(|_| AsterError::auth_token_invalid("invalid token subject"))?;
+/// Converts generic verified claims into Drive's typed account projection, resolving the subject
+/// (the account's public id) to the internal account id on `db`. There is only one subject source
+/// and one restriction source, so duplicate legacy fields cannot disagree.
+async fn product_claims(db: &DatabaseConnection, claims: TokenClaims) -> Result<Claims> {
+    let sub = claims.sub.to_string();
+    let user_id = user_repo::find_id_by_public_id(db, &sub)
+        .await?
+        .ok_or_else(|| AsterError::auth_token_invalid("account unavailable"))?;
     Ok(Claims {
         sid: claims.sid.as_str().to_string(),
-        sub: claims.sub.as_str().to_string(),
+        sub,
         user_id,
         session_version: i64::try_from(claims.session_version.value())
             .map_err(|_| AsterError::auth_token_invalid("invalid session version"))?,
@@ -355,10 +362,7 @@ fn map_forge_auth_error(error: ForgeAuthError) -> AsterError {
             "auth.jwt_secret must be at least {} bytes for HS256: {error}",
             aster_forge_auth::JwtAlgorithm::Hs256.minimum_key_bytes()
         )),
-        ForgeAuthError::InvalidPolicy
-        | ForgeAuthError::Encoding
-        | ForgeAuthError::CryptoProviderNotInitialized
-        | ForgeAuthError::CryptoProviderAlreadyInstalled => {
+        ForgeAuthError::InvalidPolicy | ForgeAuthError::Encoding => {
             AsterError::internal_error("authentication policy failure")
         }
         ForgeAuthError::ResourceLimit => {
@@ -374,32 +378,93 @@ fn map_forge_auth_error(error: ForgeAuthError) -> AsterError {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use sea_orm::ActiveModelTrait;
 
     const SECRET: &str = "test_secret_32bytes_xxxxxxxxxxxxxxxxx";
+    /// A canonical UUID v4 no account has.
+    const UNKNOWN_PUBLIC_ID: &str = "7d0c6a3e-9b1f-4e2a-8c5d-1f2e3a4b5c6d";
 
-    #[test]
-    fn short_signing_keys_report_safe_configuration_diagnostics() {
+    fn policy() -> RuntimeAuthPolicy {
+        RuntimeAuthPolicy {
+            cookie_secure: true,
+            allow_user_registration: true,
+            passkey_login_enabled: true,
+            password_login_enabled: true,
+            register_activation_enabled: false,
+            access_token_ttl_secs: 900,
+            refresh_token_ttl_secs: 604800,
+        }
+    }
+
+    /// A migrated in-memory database with one account; returns it with the account.
+    async fn account_db() -> (DatabaseConnection, user::Model) {
+        let db = crate::db::connection::open(
+            &aster_forge_db::DatabaseConfig {
+                url: "sqlite::memory:".into(),
+                pool_size: 1,
+                retry_count: 0,
+            },
+            &aster_drive_metrics::NoopMetrics::arc(),
+        )
+        .await
+        .unwrap()
+        .writer()
+        .clone();
+        crate::db::connection::migrate(&db, aster_forge_utils::id::RuntimeId::generate())
+            .await
+            .unwrap();
+        let now = Utc::now();
+        let user = user::ActiveModel {
+            username: Set("token-user".to_string()),
+            email: Set("token-user@example.com".to_string()),
+            password_hash: Set("unused".to_string()),
+            role: Set(aster_drive_model::types::UserRole::User),
+            status: Set(aster_drive_model::types::UserStatus::Active),
+            session_version: Set(7),
+            email_verified_at: Set(Some(now)),
+            pending_email: Set(None),
+            storage_used: Set(0),
+            storage_quota: Set(0),
+            policy_group_id: Set(None),
+            created_at: Set(now),
+            updated_at: Set(now),
+            config: Set(None),
+            ..Default::default()
+        }
+        .insert(&db)
+        .await
+        .unwrap();
+        (db, user)
+    }
+
+    fn pair(public_id: &str, password_change: bool) -> IssuedTokens {
+        issue_tokens(
+            public_id,
+            7,
+            SECRET,
+            policy(),
+            Some("session-1"),
+            password_change,
+        )
+        .unwrap()
+    }
+
+    #[tokio::test]
+    async fn short_signing_keys_report_safe_configuration_diagnostics() {
+        let (db, user) = account_db().await;
         let secret = "short-private-key";
         for error in [
             issue_tokens(
-                1,
+                &user.public_id,
                 1,
                 secret,
-                RuntimeAuthPolicy {
-                    cookie_secure: true,
-                    allow_user_registration: true,
-                    passkey_login_enabled: true,
-                    password_login_enabled: true,
-                    register_activation_enabled: false,
-                    access_token_ttl_secs: 900,
-                    refresh_token_ttl_secs: 604800,
-                },
+                policy(),
                 Some("session-1"),
                 false,
             )
             .err()
             .unwrap(),
-            verify_token("invalid-token", secret).unwrap_err(),
+            verify_token(&db, "invalid-token", secret).await.unwrap_err(),
         ] {
             let message = error.to_string();
             assert!(message.contains("auth.jwt_secret"));
@@ -413,30 +478,18 @@ mod tests {
         ));
     }
 
-    fn pair(password_change: bool) -> IssuedTokens {
-        crate::runtime::test_support::initialize_jwt_crypto_provider();
-        issue_tokens(
-            1,
-            7,
-            SECRET,
-            RuntimeAuthPolicy {
-                cookie_secure: true,
-                allow_user_registration: true,
-                passkey_login_enabled: true,
-                password_login_enabled: true,
-                register_activation_enabled: false,
-                access_token_ttl_secs: 900,
-                refresh_token_ttl_secs: 604800,
-            },
-            Some("session-1"),
-            password_change,
-        )
-        .unwrap()
+    #[tokio::test]
+    async fn new_accounts_get_a_canonical_v4_public_id() {
+        let (_db, user) = account_db().await;
+        let parsed = uuid::Uuid::parse_str(&user.public_id).unwrap();
+        assert_eq!(parsed.get_version_num(), 4);
+        assert_eq!(parsed.hyphenated().to_string(), user.public_id);
     }
 
-    #[test]
-    fn issued_pair_uses_runtime_lifetimes_and_one_session_identity() {
-        let tokens = pair(false);
+    #[tokio::test]
+    async fn issued_pair_carries_the_public_id_and_resolves_the_account() {
+        let (db, user) = account_db().await;
+        let tokens = pair(&user.public_id, false);
         let verifier = JwtVerifier::with_system_clock(
             JwtKey::hmac(SECRET.as_bytes()).unwrap(),
             JwtPolicy::new("aster-drive", "aster-drive-web", 900, 604800).unwrap(),
@@ -453,17 +506,24 @@ mod tests {
         assert_eq!(refresh.exp - refresh.iat, 604800);
         assert_eq!(access.sid, refresh.sid);
         assert_eq!(access.sid.as_str(), "session-1");
+        assert_eq!(access.sub.to_string(), user.public_id);
+        assert_eq!(refresh.sub.to_string(), user.public_id);
         assert_eq!(refresh.jti.unwrap().as_str(), tokens.refresh_jti);
-        assert_eq!(
-            verify_token(&tokens.access_token, SECRET).unwrap().user_id,
-            1
-        );
+
+        for token in [&tokens.access_token, &tokens.refresh_token] {
+            let claims = verify_token(&db, token, SECRET).await.unwrap();
+            assert_eq!(claims.user_id, user.id);
+            assert_eq!(claims.sub, user.public_id);
+        }
     }
 
-    #[test]
-    fn restriction_maps_from_one_verified_source_and_purpose_cannot_cross() {
-        let tokens = pair(true);
-        let claims = verify_token(&tokens.access_token, SECRET).unwrap();
+    #[tokio::test]
+    async fn restriction_maps_from_one_verified_source_and_purpose_cannot_cross() {
+        let (db, user) = account_db().await;
+        let tokens = pair(&user.public_id, true);
+        let claims = verify_token(&db, &tokens.access_token, SECRET)
+            .await
+            .unwrap();
         assert!(claims.password_change);
         assert!(ensure_token_type(&claims, TokenType::Refresh).is_err());
         let snapshot = AuthSnapshot {
@@ -487,23 +547,64 @@ mod tests {
         assert!(ensure_password_change_scope(&claims, false).is_err());
     }
 
-    #[test]
-    fn legacy_format_and_wrong_signature_are_rejected() {
-        crate::runtime::test_support::initialize_jwt_crypto_provider();
-        let old = serde_json::json!({"sub":"1","user_id":1,"session_version":7,
-            "password_change":false,"token_type":"access","exp":4102444800_u64});
-        let old = jsonwebtoken::encode(
-            &jsonwebtoken::Header::default(),
-            &old,
+    #[tokio::test]
+    async fn a_public_id_no_account_has_is_rejected() {
+        let (db, _user) = account_db().await;
+        let tokens = pair(UNKNOWN_PUBLIC_ID, false);
+        let error = verify_token(&db, &tokens.access_token, SECRET)
+            .await
+            .unwrap_err();
+        assert!(matches!(error, AsterError::AuthTokenInvalid(_)), "{error}");
+    }
+
+    #[tokio::test]
+    async fn integer_subjects_from_before_the_upgrade_are_rejected() {
+        use base64::Engine as _;
+        let (db, user) = account_db().await;
+        // A token valid in every respect but its subject: the integer account id every token
+        // issued before the upgrade carries.
+        let valid = pair(&user.public_id, false).access_token;
+        let payload = valid.split('.').nth(1).unwrap();
+        let mut claims: serde_json::Value = serde_json::from_slice(
+            &base64::engine::general_purpose::URL_SAFE_NO_PAD
+                .decode(payload)
+                .unwrap(),
+        )
+        .unwrap();
+        claims["sub"] = serde_json::Value::String(user.id.to_string());
+        let token = jsonwebtoken::encode(
+            &jsonwebtoken::Header::new(jsonwebtoken::Algorithm::HS256),
+            &claims,
             &jsonwebtoken::EncodingKey::from_secret(SECRET.as_bytes()).unwrap(),
         )
         .unwrap();
-        assert!(verify_token(&old, SECRET).is_err());
+        // The same claims with the public id restored verify, so only the subject differs.
+        claims["sub"] = serde_json::Value::String(user.public_id.clone());
+        let control = jsonwebtoken::encode(
+            &jsonwebtoken::Header::new(jsonwebtoken::Algorithm::HS256),
+            &claims,
+            &jsonwebtoken::EncodingKey::from_secret(SECRET.as_bytes()).unwrap(),
+        )
+        .unwrap();
+        assert_eq!(
+            verify_token(&db, &control, SECRET).await.unwrap().user_id,
+            user.id
+        );
+
+        let error = verify_token(&db, &token, SECRET).await.unwrap_err();
+        assert!(matches!(error, AsterError::AuthTokenInvalid(_)), "{error}");
+    }
+
+    #[tokio::test]
+    async fn wrong_signature_is_rejected() {
+        let (db, user) = account_db().await;
         assert!(
             verify_token(
-                &pair(false).access_token,
+                &db,
+                &pair(&user.public_id, false).access_token,
                 "a_different_secret_32bytes_xxxxxxxxxxx"
             )
+            .await
             .is_err()
         );
     }

@@ -90,6 +90,7 @@ pub(super) async fn process_archive_compress_task(
     task: &background_task::Model,
     context: TaskExecutionContext,
 ) -> Result<()> {
+    let clock = state.forge_stores.clock.as_ref();
     let lease_guard = context.lease_guard().clone();
     context.ensure_active()?;
     let publication =
@@ -115,7 +116,7 @@ pub(super) async fn process_archive_compress_task(
             TASK_STEP_PREPARE_SOURCES,
             TASK_STEP_BUILD_ARCHIVE,
         ] {
-            set_task_step_succeeded(&mut steps, step, Some("Archive is ready"), None)?;
+            set_task_step_succeeded(&mut steps, step, Some("Archive is ready"), None, clock)?;
         }
         return finish_archive_result(
             state,
@@ -136,12 +137,14 @@ pub(super) async fn process_archive_compress_task(
             TASK_STEP_WAITING,
             Some("Worker claimed task"),
             None,
+            clock,
         )?;
         set_task_step_active(
             &mut steps,
             TASK_STEP_PREPARE_SOURCES,
             Some("Validating archive selection"),
             None,
+            clock,
         )?;
         mark_task_progress(
             state,
@@ -180,12 +183,14 @@ pub(super) async fn process_archive_compress_task(
             TASK_STEP_PREPARE_SOURCES,
             Some("Archive sources are ready"),
             None,
+            clock,
         )?;
         set_task_step_active(
             &mut steps,
             TASK_STEP_BUILD_ARCHIVE,
             Some("Packing archive"),
             Some((0, progress_total)),
+            clock,
         )?;
         mark_task_progress(
             state,
@@ -211,6 +216,7 @@ pub(super) async fn process_archive_compress_task(
         let policy_snapshot = state.policy_snapshot().clone();
         let context_for_worker = context.clone();
         let steps_for_worker = steps.clone();
+        let clock_for_worker = state.forge_stores.clock.clone();
 
         let (archive_size, mut steps) =
             tokio::task::spawn_blocking(move || -> Result<(i64, Vec<TaskStepInfo>)> {
@@ -220,6 +226,7 @@ pub(super) async fn process_archive_compress_task(
                 )?;
                 let writer = std::io::BufWriter::new(file);
                 let mut steps = steps_for_worker;
+                let clock = clock_for_worker.as_ref();
                 let (writer, _) = write_archive_to_sink(
                     ArchiveSinkContext {
                         handle: &handle,
@@ -239,6 +246,7 @@ pub(super) async fn process_archive_compress_task(
                             TASK_STEP_BUILD_ARCHIVE,
                             Some(&status_text),
                             Some((current, progress_total)),
+                            clock,
                         )?;
                         handle.block_on(async {
                             update_task_progress_db(
@@ -258,6 +266,7 @@ pub(super) async fn process_archive_compress_task(
                     TASK_STEP_BUILD_ARCHIVE,
                     Some("Archive file created"),
                     Some((progress_total, progress_total)),
+                    clock,
                 )?;
                 writer
                     .into_inner()
@@ -284,6 +293,7 @@ pub(super) async fn process_archive_compress_task(
             TASK_STEP_STORE_RESULT,
             Some("Saving archive to workspace"),
             None,
+            clock,
         )?;
         mark_task_progress(
             state,
@@ -342,11 +352,13 @@ async fn finish_archive_result(
     steps: &mut [TaskStepInfo],
     progress_total: i64,
 ) -> Result<()> {
+    let clock = state.forge_stores.clock.as_ref();
     set_task_step_succeeded(
         steps,
         TASK_STEP_STORE_RESULT,
         Some("Archive is ready"),
         None,
+        clock,
     )?;
     let result = ArchiveCompressTaskResult {
         target_file_id: stored.id,

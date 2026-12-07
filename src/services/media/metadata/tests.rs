@@ -676,7 +676,7 @@ async fn test_state_with_driver_and_options(
         }, &aster_drive_metrics::NoopMetrics::arc())
     .await
     .expect("test database should connect").writer().clone();
-    crate::storage::connectors::test_support::migrate_current_storage_test_schema(&db).await;
+    let forge_stores = crate::storage::connectors::test_support::migrate_current_storage_test_schema(&db).await;
 
     let mut policy =
         crate::storage::connectors::test_support::local_policy_with_behavior("", behavior);
@@ -700,15 +700,17 @@ async fn test_state_with_driver_and_options(
     let runtime_config = Arc::new(crate::config::RuntimeConfig::new());
     let cache = aster_forge_cache::create_cache(&aster_forge_cache::CacheConfig {
         ..Default::default()
-    })
+    }, aster_forge_cache::CacheMetrics::disabled())
     .await;
     let storage_change_bus = crate::services::events::storage_change::StorageChangeBus::new(
         crate::services::events::storage_change::STORAGE_CHANGE_CHANNEL_CAPACITY,
     );
 
     PrimaryAppState {
-        audit_writer: crate::runtime::test_support::audit_writer(&db).await,
+        audit_writer: crate::runtime::test_support::audit_writer(&forge_stores).await,
         db_handles: aster_forge_db::DbHandles::single(db),
+        forge_stores: forge_stores.clone(),
+        rate_limiter: crate::runtime::test_support::memory_rate_limiter().await,
         driver_registry,
         runtime_config,
         policy_snapshot,

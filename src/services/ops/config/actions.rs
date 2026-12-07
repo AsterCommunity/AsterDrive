@@ -330,8 +330,8 @@ async fn execute_mail_action(
                 }
                 Err(error) => {
                     let error_message = error.to_string();
-                    mail_audit::log_delivery_failed_with_db(
-                        state.writer_db(),
+                    mail_audit::log_delivery_failed_with_writer(
+                        state.audit_writer(),
                         state.runtime_config(),
                         mail_audit::MailAuditInput {
                             actor_user_id,

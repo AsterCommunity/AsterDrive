@@ -11,7 +11,7 @@ use tokio::time::{Duration, sleep};
 
 use aster_forge_db::DatabaseConfig;
 use crate::db::repository::background_task_repo;
-use crate::db::{self, repository::config_repo};
+use crate::db::{self};
 use crate::errors::AsterError;
 use crate::services::files::batch as batch_service;
 use crate::services::files::file as file_service;
@@ -21,7 +21,6 @@ use crate::services::task::{
     SystemRuntimeTaskKind, is_task_lease_lost, is_task_worker_shutdown_requested,
 };
 use crate::services::workspace::storage::WorkspaceStorageScope;
-use aster_drive_migration::Migrator;
 use aster_drive_model::entities::{background_task, file, file_blob, folder, user};
 use aster_drive_model::types::{
     BackgroundTaskKind, BackgroundTaskStatus, EntityType, LockDepth, LockMode, LockOrigin,
@@ -39,7 +38,10 @@ use super::lane::{TaskLane, TaskLaneConfig, task_lane};
 #[path = "tests/metrics.rs"]
 mod metrics;
 
-async fn build_dispatch_test_db() -> sea_orm::DatabaseConnection {
+async fn build_dispatch_test_db() -> (
+    sea_orm::DatabaseConnection,
+    crate::db::forge_stores::ForgeStores,
+) {
     let db = db::connection::open(
         &DatabaseConfig {
             url: "sqlite::memory:".into(),
@@ -48,17 +50,17 @@ async fn build_dispatch_test_db() -> sea_orm::DatabaseConnection {
         }, &aster_drive_metrics::NoopMetrics::arc())
     .await
     .expect("dispatch test DB should connect").writer().clone();
-    crate::db::connection::migrate(&db, aster_forge_utils::id::RuntimeId::generate())
+    let forge_stores = crate::db::connection::migrate(&db, aster_forge_utils::id::RuntimeId::generate())
         .await
         .expect("dispatch test migrations should succeed");
-    config_repo::ensure_defaults_with_env(&db, &|_| None)
+    crate::db::repository::config_repo::ensure_defaults_with_env(&db, &forge_stores.system_config, &|_| None)
         .await
         .expect("dispatch test config defaults should exist");
-    db
+    (db, forge_stores)
 }
 
 pub(super) async fn build_dispatch_test_state() -> crate::runtime::PrimaryAppState {
-    let db = build_dispatch_test_db().await;
+    let (db, forge_stores) = build_dispatch_test_db().await;
     // Existing dispatch fixtures model owner-backed tasks as creator #1. Provision that actor
     // explicitly so the new worker-time authority check exercises a real active user instead of
     // silently depending on a missing foreign-row sentinel.
@@ -83,11 +85,11 @@ pub(super) async fn build_dispatch_test_state() -> crate::runtime::PrimaryAppSta
     .expect("dispatch owner should exist for worker authorization");
     let cache = aster_forge_cache::create_cache(&aster_forge_cache::CacheConfig {
         ..Default::default()
-    })
+    }, aster_forge_cache::CacheMetrics::disabled())
     .await;
     let runtime_config = Arc::new(crate::config::RuntimeConfig::new());
     runtime_config
-        .reload(&db)
+        .reload(&forge_stores.system_config)
         .await
         .expect("dispatch test runtime config should reload");
     let storage_change_bus = crate::services::events::storage_change::StorageChangeBus::new(
@@ -95,8 +97,10 @@ pub(super) async fn build_dispatch_test_state() -> crate::runtime::PrimaryAppSta
     );
 
     crate::runtime::PrimaryAppState {
-        audit_writer: crate::runtime::test_support::audit_writer(&db).await,
+        audit_writer: crate::runtime::test_support::audit_writer(&forge_stores).await,
         db_handles: aster_forge_db::DbHandles::single(db),
+        forge_stores: forge_stores.clone(),
+        rate_limiter: crate::runtime::test_support::memory_rate_limiter().await,
         driver_registry: Arc::new(
             crate::storage::DriverRegistry::noop().expect("built-in storage connector registry"),
         ),
@@ -827,6 +831,7 @@ async fn task_heartbeat_can_stop_while_sqlite_writer_pool_is_busy() {
         stop_token.clone(),
         Duration::from_millis(10),
         |now| aster_forge_tasks::task_lease_expires_at(now, super::TASK_PROCESSING_STALE_SECS),
+        state.forge_stores.clock.clone(),
     );
     sleep(Duration::from_millis(30)).await;
 
@@ -899,7 +904,7 @@ fn available_lane_capacity_saturates_when_active_exceeds_limit() {
 
 #[tokio::test]
 async fn claim_candidates_for_lane_claims_batch_up_to_rechecked_capacity() {
-    let db = build_dispatch_test_db().await;
+    let (db, forge_stores) = build_dispatch_test_db().await;
     let tasks = [
         insert_dispatch_test_task(
             &db,
@@ -935,6 +940,7 @@ async fn claim_candidates_for_lane_claims_batch_up_to_rechecked_capacity() {
     let claimed_at = Utc::now();
     let claimed = claim_candidates_for_lane(
         &db,
+        &forge_stores.system_config,
         test_lane_config(TaskLane::Archive, 2, true),
         2,
         &candidates,
@@ -967,7 +973,7 @@ async fn claim_candidates_for_lane_claims_batch_up_to_rechecked_capacity() {
 
 #[tokio::test]
 async fn claim_candidates_for_lane_skips_claim_when_rechecked_capacity_is_full() {
-    let db = build_dispatch_test_db().await;
+    let (db, forge_stores) = build_dispatch_test_db().await;
     let now = Utc::now();
     insert_dispatch_test_task(
         &db,
@@ -990,6 +996,7 @@ async fn claim_candidates_for_lane_skips_claim_when_rechecked_capacity_is_full()
     let claimed_at = Utc::now();
     let claimed = claim_candidates_for_lane(
         &db,
+        &forge_stores.system_config,
         test_lane_config(TaskLane::Thumbnail, 1, true),
         2,
         &candidates,
@@ -1010,7 +1017,7 @@ async fn claim_candidates_for_lane_skips_claim_when_rechecked_capacity_is_full()
 
 #[tokio::test]
 async fn claim_candidates_for_lane_continues_after_stale_candidate_loses_cas() {
-    let db = build_dispatch_test_db().await;
+    let (db, forge_stores) = build_dispatch_test_db().await;
     let stale = insert_dispatch_test_task(
         &db,
         BackgroundTaskKind::ArchiveCompress,
@@ -1040,6 +1047,7 @@ async fn claim_candidates_for_lane_continues_after_stale_candidate_loses_cas() {
     let claimed_at = Utc::now();
     let claimed = claim_candidates_for_lane(
         &db,
+        &forge_stores.system_config,
         test_lane_config(TaskLane::Archive, 1, true),
         2,
         &candidates,
@@ -1159,7 +1167,7 @@ fn archive_transient_storage_errors_are_auto_retryable() {
 
 #[tokio::test]
 async fn local_claim_capacity_is_independent_from_cluster_active_count() {
-    let db = build_dispatch_test_db().await;
+    let (db, forge_stores) = build_dispatch_test_db().await;
     let now = Utc::now();
     insert_dispatch_test_task(
         &db,
@@ -1181,6 +1189,7 @@ async fn local_claim_capacity_is_independent_from_cluster_active_count() {
     config.cluster_limit = None;
     let claimed = claim_candidates_for_lane(
         &db,
+        &forge_stores.system_config,
         config,
         1,
         &[claim_candidate(0, &pending)],
@@ -1195,7 +1204,7 @@ async fn local_claim_capacity_is_independent_from_cluster_active_count() {
 
 #[tokio::test]
 async fn zero_available_slots_never_claim_and_cluster_limit_is_atomic() {
-    let db = build_dispatch_test_db().await;
+    let (db, forge_stores) = build_dispatch_test_db().await;
     let now = Utc::now();
     let pending = insert_dispatch_test_task(
         &db,
@@ -1210,6 +1219,7 @@ async fn zero_available_slots_never_claim_and_cluster_limit_is_atomic() {
     assert!(
         claim_candidates_for_lane(
             &db,
+            &forge_stores.system_config,
             config,
             0,
             &candidates,
@@ -1224,6 +1234,7 @@ async fn zero_available_slots_never_claim_and_cluster_limit_is_atomic() {
     let (a, b) = tokio::join!(
         claim_candidates_for_lane(
             &db,
+            &forge_stores.system_config,
             config,
             1,
             &candidates,
@@ -1233,6 +1244,7 @@ async fn zero_available_slots_never_claim_and_cluster_limit_is_atomic() {
         ),
         claim_candidates_for_lane(
             &db,
+            &forge_stores.system_config,
             config,
             1,
             &candidates,
@@ -1414,7 +1426,7 @@ async fn task_publication_is_transactional_and_survives_owner_takeover() {
     use crate::db::repository::task_resource_publication_repo::TaskResourcePublication;
     use aster_drive_model::types::file_blob::FileBlobBacking;
     use sea_orm::{ColumnTrait, IntoActiveModel, QueryFilter, sea_query::Expr};
-    let db = build_dispatch_test_db().await;
+    let (db, _forge_stores) = build_dispatch_test_db().await;
     let task = insert_dispatch_test_task(
         &db,
         BackgroundTaskKind::ArchiveExtract,
@@ -1446,7 +1458,9 @@ async fn task_publication_is_transactional_and_survives_owner_takeover() {
         .exec(&db)
         .await
         .unwrap();
-    assert!(publication.lock_owner(&db).await.is_err());
+    let txn = aster_forge_db::transaction::begin(&db).await.unwrap();
+    assert!(publication.lock_owner(&txn).await.is_err());
+    aster_forge_db::transaction::rollback(txn).await.unwrap();
     let successor = TaskResourcePublication::new(
         TaskLease::new(task.id, task.processing_token + 1),
         "directory:root",
@@ -1555,7 +1569,7 @@ async fn corrupt_publication_is_an_error_instead_of_permission_to_repeat_a_side_
     use crate::db::repository::task_resource_publication_repo::TaskResourcePublication;
     use aster_drive_model::entities::task_resource_publication;
     use sea_orm::{ColumnTrait, QueryFilter, sea_query::Expr};
-    let db = build_dispatch_test_db().await;
+    let (db, _forge_stores) = build_dispatch_test_db().await;
     let task = insert_dispatch_test_task(
         &db,
         BackgroundTaskKind::ArchiveExtract,
@@ -1607,7 +1621,7 @@ async fn stale_runtime_snapshot_cannot_bypass_the_authoritative_cluster_quota() 
     )
     .await;
     let key = crate::config::definitions::TASK_THUMBNAIL_CLUSTER_CONCURRENCY_KEY;
-    config_repo::upsert_with_actor(state.writer_db(), key, "1", None)
+    state.forge_stores.system_config.upsert(aster_forge_config::SystemConfigUpsert { key: key, value: "1", visibility: None, sensitivity: None, updated_by: None })
         .await
         .unwrap();
     // Deliberately leave the in-memory snapshot at its old unlimited value.
@@ -1622,7 +1636,7 @@ async fn stale_runtime_snapshot_cannot_bypass_the_authoritative_cluster_quota() 
             .unwrap()
             .is_empty()
     );
-    config_repo::upsert_with_actor(state.writer_db(), key, "2", None)
+    state.forge_stores.system_config.upsert(aster_forge_config::SystemConfigUpsert { key: key, value: "2", visibility: None, sensitivity: None, updated_by: None })
         .await
         .unwrap();
     let claimed = claim_due_for_lane(&state, config, 1).await.unwrap();

@@ -110,13 +110,9 @@ async fn load_discovery_with_runtime_config(
 }
 
 async fn parse_discovery_response(response: reqwest::Response) -> Result<WopiDiscovery> {
-    let body = read_reqwest_body_limited(
-        response,
-        "WOPI discovery response body",
-        WOPI_DISCOVERY_XML_MAX_BYTES,
-        AsterError::validation_error,
-    )
-    .await?;
+    let body = read_reqwest_body_limited(response, WOPI_DISCOVERY_XML_MAX_BYTES)
+    .await
+        .map_err(|error| AsterError::validation_error(format!("WOPI discovery response body: {error}")))?;
     let body = std::str::from_utf8(&body).map_aster_err_ctx(
         "WOPI discovery response is not UTF-8",
         AsterError::validation_error,

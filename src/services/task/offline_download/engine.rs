@@ -104,6 +104,7 @@ pub(super) async fn download_with_enabled_engines(
     selection: OfflineDownloadEngineSelection<'_>,
     request: OfflineDownloadStartRequest,
 ) -> Result<OfflineDownloadComplete> {
+    let clock = state.forge_stores.clock.as_ref();
     let mut last_error = None;
     let mut request = request;
     let task_dir = request
@@ -219,7 +220,7 @@ pub(super) async fn download_with_enabled_engines(
                 }
                 let next_engine = selection.engine_kinds[index + 1].as_str();
                 let status_text = format!("{} failed; trying {next_engine}", engine_kind.as_str());
-                set_task_step_active(steps, TASK_STEP_DOWNLOAD_SOURCE, Some(&status_text), None)?;
+                set_task_step_active(steps, TASK_STEP_DOWNLOAD_SOURCE, Some(&status_text), None, clock)?;
                 mark_task_progress(state, lease_guard, 0, 0, Some(&status_text), steps).await?;
                 last_error = Some(error);
             }

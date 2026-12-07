@@ -9,16 +9,17 @@ use super::{
         resolve_value_entry, system_config_to_view,
     },
 };
-use crate::cli::common::database::DatabaseAccess;
+use crate::cli::common::database::{DatabaseAccess, existing_system_config_store};
 use crate::cli::common::{
     context::CliContext, database::connect_existing_database, error::CliResult,
 };
-use crate::db::repository::config_repo;
 use crate::errors::{AsterError, Result};
 use crate::services::ops::config::SystemConfig;
-use aster_forge_config::ConfigSource;
-use aster_forge_db::transaction::{TransactionEffects, TransactionOutcome};
-use aster_forge_db::{system_config, transaction};
+use aster_forge_config::{
+    ConfigSensitivity, ConfigSource, SystemConfigEntry, SystemConfigStore, SystemConfigStoreError,
+    SystemConfigUpsert,
+};
+use aster_forge_db::transaction::{self, InTransaction, TransactionEffects, TransactionOutcome};
 
 /// Executes a runtime configuration subcommand against the target database.
 pub async fn execute_config_command(
@@ -44,30 +45,31 @@ async fn execute_config_command_with_runtime(
         DatabaseAccess::ReadOnly
     };
     let db = connect_existing_database(database, access).await?;
+    let store = existing_system_config_store(&db).await?;
 
     match command {
         ConfigCommand::List => Ok(ConfigCommandReport::list(
             ConfigCommandKind::List,
-            load_config_views(&db).await?,
+            load_config_views(&store).await?,
         )),
         ConfigCommand::Export(args) => Ok(ConfigCommandReport {
             kind: ConfigCommandKind::Export,
             payload: ConfigCommandPayload::Backup(ConfigBackup::from_models(
-                config_repo::find_all(&db).await?,
+                store.list_all().await.map_err(AsterError::from)?,
                 args.include_sensitive,
             )?),
             changes: Vec::new(),
         }),
         ConfigCommand::Get(args) => {
             let key = args.required()?;
-            let config = config_repo::find_by_key(&db, &key)
-                .await?
+            let config = store.find(&key)
+                .await.map_err(AsterError::from)?
                 .map(system_config_to_view)
                 .ok_or_else(|| AsterError::record_not_found(format!("config key '{key}'")))?;
             Ok(ConfigCommandReport::config(ConfigCommandKind::Get, config))
         }
         ConfigCommand::Set(args) => {
-            let current = config_repo::find_all(&db).await?;
+            let current = store.list_all().await.map_err(AsterError::from)?;
             let key = match args.key.resolve()? {
                 Some(key) => key,
                 None => interaction::select_key(&current)?,
@@ -78,7 +80,7 @@ async fn execute_config_command_with_runtime(
                     interaction::unchanged_view(&key, &current)?,
                 ));
             };
-            let current = config_repo::find_all(&db).await?;
+            let current = store.list_all().await.map_err(AsterError::from)?;
             let normalized = normalize_entries(&current, std::slice::from_ref(&entry))?;
             let normalized_item = normalized.into_iter().next().ok_or_else(|| {
                 AsterError::internal_error("single config entry normalization returned no item")
@@ -99,14 +101,7 @@ async fn execute_config_command_with_runtime(
                 &db,
                 CliConfigReload::new(config_sync, &mut reload),
                 async |txn, effects| {
-                    let current = config_repo::find_all(txn).await?;
-                    let normalized = normalize_entries(&current, std::slice::from_ref(&entry))?;
-                    let normalized_item = normalized.into_iter().next().ok_or_else(|| {
-                        AsterError::internal_error(
-                            "single config entry normalization returned no item",
-                        )
-                    })?;
-                    let saved = save_item(txn, &normalized_item).await?;
+                    let saved = save_item(&store, txn, &normalized_item).await?;
                     effects.keys.push(saved.key.clone());
                     Ok::<_, AsterError>(saved)
                 },
@@ -120,8 +115,8 @@ async fn execute_config_command_with_runtime(
         }
         ConfigCommand::Delete(args) => {
             let key = args.key.required()?;
-            let existing = config_repo::find_by_key(&db, &key)
-                .await?
+            let existing = store.find(&key)
+                .await.map_err(AsterError::from)?
                 .ok_or_else(|| AsterError::record_not_found(format!("config key '{key}'")))?;
             if existing.source == ConfigSource::System {
                 return Err(
@@ -138,12 +133,14 @@ async fn execute_config_command_with_runtime(
                 args.yes,
             )?;
             let config_sync = required_cli_config_sync(config_sync)?;
-            config_repo::delete_by_key(&db, &key).await?;
+            let txn = transaction::begin(&db).await.map_err(AsterError::from)?;
+            store.delete_custom_in(&txn, &key).await.map_err(AsterError::from)?;
+            transaction::commit(txn).await.map_err(AsterError::from)?;
             publish_cli_config_reload(config_sync, [key.clone()]).await?;
             Ok(ConfigCommandReport::delete(key))
         }
         ConfigCommand::Validate(args) => {
-            let current = config_repo::find_all(&db).await?;
+            let current = store.list_all().await.map_err(AsterError::from)?;
             let entries = resolve_validate_entries(args, &current)?;
             let normalized = normalize_entries(&current, &entries)?;
             let previews: Vec<SystemConfig> = normalized
@@ -157,7 +154,7 @@ async fn execute_config_command_with_runtime(
         }
         ConfigCommand::Import(args) => {
             let entries = read_import_items(&args.input_file)?;
-            let current = config_repo::find_all(&db).await?;
+            let current = store.list_all().await.map_err(AsterError::from)?;
             let normalized = normalize_entries(&current, &entries)?;
             {
                 let changes = normalized
@@ -191,11 +188,9 @@ async fn execute_config_command_with_runtime(
                 &db,
                 CliConfigReload::new(config_sync, &mut reload),
                 async |txn, effects| {
-                    let current = config_repo::find_all(txn).await?;
-                    let normalized = normalize_entries(&current, &entries)?;
                     let mut saved = Vec::with_capacity(normalized.len());
-                    for item in normalized {
-                        let model = save_item(txn, &item).await?;
+                    for item in &normalized {
+                        let model = save_item(&store, txn, item).await?;
                         effects.keys.push(model.key.clone());
                         saved.push(system_config_to_view(model));
                     }
@@ -216,40 +211,41 @@ fn required_cli_config_sync(
 }
 
 async fn save_item(
-    txn: &sea_orm::DatabaseTransaction,
+    store: &SystemConfigStore,
+    txn: &impl InTransaction,
     item: &NormalizedImportItem,
 ) -> Result<SystemConfigEntry> {
-    use sea_orm::{ActiveModelTrait, Set};
-    if let Some(existing) = config_repo::find_by_key(txn, &item.key).await?
-        && existing.is_sensitive
-        && !item.is_sensitive
-    {
-        return Err(AsterError::validation_error(
-            "cannot remove sensitivity from an existing configuration",
-        ));
-    }
-    let model =
-        config_repo::upsert_with_options(txn, &item.key, &item.value, Some(item.visibility), None)
-            .await
-            .map_err(|error| {
-                if item.is_sensitive {
-                    AsterError::database_operation(
-                        "failed to write sensitive configuration (values redacted)",
-                    )
-                } else {
-                    error
-                }
-            })?;
-    if model.source == ConfigSource::Custom && model.is_sensitive != item.is_sensitive {
-        let mut active: system_config::ActiveModel = model.into();
-        active.is_sensitive = Set(item.is_sensitive);
-        return active.update(txn).await.map_err(|_| {
-            AsterError::database_operation(
-                "failed to persist configuration sensitivity (values redacted)",
-            )
-        });
-    }
-    Ok(model)
+    // The registry decides the sensitivity of system keys; a custom key keeps the imported one.
+    let sensitivity = (!crate::config::definitions::CONFIG_REGISTRY.contains_key(&item.key)).then(
+        || {
+            if item.is_sensitive {
+                ConfigSensitivity::Sensitive
+            } else {
+                ConfigSensitivity::NotSensitive
+            }
+        },
+    );
+    store
+        .upsert_in(
+            txn,
+            SystemConfigUpsert {
+                key: &item.key,
+                value: &item.value,
+                visibility: Some(item.visibility),
+                sensitivity,
+                updated_by: None,
+            },
+        )
+        .await
+        .map_err(|error| match error {
+            SystemConfigStoreError::SensitivityRemoval { .. } => AsterError::validation_error(
+                "cannot remove sensitivity from an existing configuration",
+            ),
+            _ if item.is_sensitive => AsterError::database_operation(
+                "failed to write sensitive configuration (values redacted)",
+            ),
+            error => error.into(),
+        })
 }
 
 fn build_cli_config_sync_runtime(

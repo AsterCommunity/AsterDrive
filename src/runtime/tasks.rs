@@ -93,6 +93,7 @@ pub fn spawn_primary_background_tasks(
             jitter_cap: Some(MAINTENANCE_CLEANUP_JITTER_CAP),
             shutdown_token: shutdown_token.clone(),
             state: state.clone(),
+            clock: state.forge_stores.clock.clone(),
             hooks: aster_forge_tasks::RecordedTaskHooks::new(
                 cleanup_local_task_artifacts,
                 |panic| {
@@ -589,7 +590,7 @@ pub fn spawn_follower_background_tasks(
                 crate::services::ops::metrics::sample_capacity(state.get_ref()).await;
                 state
                     .db_handles
-                    .record_pool_metrics("main", state.metrics.forge_recorder().as_ref());
+                    .record_pool_metrics("main");
             },
         ));
     }
@@ -691,16 +692,16 @@ pub(crate) mod test_support {
             }, &aster_drive_metrics::NoopMetrics::arc())
         .await
         .expect("runtime task test database should connect").writer().clone();
-        crate::storage::connectors::test_support::migrate_current_storage_test_schema(&db).await;
-        crate::db::repository::config_repo::ensure_defaults_with_env(&db, &|_| None)
+        let forge_stores = crate::storage::connectors::test_support::migrate_current_storage_test_schema(&db).await;
+        crate::db::repository::config_repo::ensure_defaults_with_env(&db, &forge_stores.system_config, &|_| None)
             .await
             .expect("runtime config defaults should initialize");
 
         let cache =
-            aster_forge_cache::create_cache(&aster_forge_cache::CacheConfig::default()).await;
+            aster_forge_cache::create_cache(&aster_forge_cache::CacheConfig::default(), aster_forge_cache::CacheMetrics::disabled()).await;
         let runtime_config = Arc::new(crate::config::RuntimeConfig::new());
         runtime_config
-            .reload(&db)
+            .reload(&forge_stores.system_config)
             .await
             .expect("runtime config should load");
         let storage_change_bus = crate::services::events::storage_change::StorageChangeBus::new(
@@ -708,8 +709,10 @@ pub(crate) mod test_support {
         );
 
         web::Data::new(PrimaryAppState {
-            audit_writer: crate::runtime::test_support::audit_writer(&db).await,
+            audit_writer: crate::runtime::test_support::audit_writer(&forge_stores).await,
             db_handles: aster_forge_db::DbHandles::single(db),
+            forge_stores: forge_stores.clone(),
+            rate_limiter: crate::runtime::test_support::memory_rate_limiter().await,
             driver_registry: Arc::new(
                 crate::storage::DriverRegistry::noop()
                     .expect("built-in storage connector registry"),

@@ -7,19 +7,17 @@ use crate::errors::Result;
 use crate::runtime::PrimaryAppState;
 use crate::services::ops::audit;
 use actix_web::{HttpResponse, web};
-use aster_forge_api::LimitOffsetQuery;
-#[cfg(all(debug_assertions, feature = "openapi"))]
-use aster_forge_api::OffsetPage;
 
-/// Lists system audit log entries with pagination, filtering, and sorting.
+/// Lists system audit log entries in cursor pages, with filtering and sorting.
 #[aster_forge_api_docs_macros::path(
     get,
     path = "/api/v1/admin/audit-logs",
     tag = "admin",
     operation_id = "list_audit_logs",
-    params(LimitOffsetQuery, audit::AuditLogFilterQuery, AdminAuditLogSortQuery),
+    params(audit::AuditLogPageQuery, audit::AuditLogFilterQuery, AdminAuditLogSortQuery),
     responses(
-        (status = 200, description = "Audit log entries", body = inline(ApiResponse<OffsetPage<audit::AuditLogEntry>>)),
+        (status = 200, description = "Audit log entries", body = inline(ApiResponse<aster_forge_api::CursorPage<audit::AuditLogEntry, String>>)),
+        (status = 400, description = "Invalid cursor, or a cursor from another sort order"),
         (status = 401, description = crate::api::constants::OPENAPI_UNAUTHORIZED),
         (status = 403, description = "Forbidden"),
     ),
@@ -27,7 +25,7 @@ use aster_forge_api::OffsetPage;
 )]
 pub async fn list_audit_logs(
     state: web::Data<PrimaryAppState>,
-    page: web::Query<LimitOffsetQuery>,
+    page: web::Query<audit::AuditLogPageQuery>,
     query: web::Query<audit::AuditLogFilterQuery>,
     sort: web::Query<AdminAuditLogSortQuery>,
 ) -> Result<HttpResponse> {
@@ -35,8 +33,8 @@ pub async fn list_audit_logs(
     let page = audit::query(
         state.get_ref(),
         filters,
-        page.limit_or(50, 200),
-        page.offset(),
+        page.limit_or(50),
+        page.cursor.as_deref(),
         sort.sort_by(),
         sort.sort_order(),
     )

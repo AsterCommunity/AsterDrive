@@ -78,6 +78,7 @@ async fn fixture() -> (PrimaryAppState, String, String, i64) {
     let (access, refresh) = local::issue_tokens_for_session(
         &state,
         admin.id,
+        &common::public_id(&state, admin.id).await,
         admin.session_version,
         Some("127.0.0.1"),
         Some("browser"),
@@ -110,12 +111,11 @@ async fn refresh(
 
 /// Counts the security facts persisted by the same transaction as reuse revocation.
 async fn audit_count(state: &PrimaryAppState, id: i64) -> u64 {
-    audit_log::Entity::find()
-        .filter(audit_log::Column::UserId.eq(id))
-        .filter(audit_log::Column::Action.eq(AuditAction::UserRefreshTokenReuseDetected.as_str()))
-        .count(state.writer_db())
+    common::audit_entries(&state.forge_stores.audit_logs, None)
         .await
-        .unwrap()
+        .into_iter()
+        .filter(|entry| entry.user_id == id && entry.action == AsRef::<str>::as_ref(&(AuditAction::UserRefreshTokenReuseDetected.as_str())))
+        .count() as u64
 }
 
 /// Verifies the actual refresh route returns only committed, session-bound credentials and
@@ -334,7 +334,7 @@ async fn exhausted_account_generation_fails_without_partial_reuse_effects() {
     user.session_version = Set(i64::MAX);
     user.update(state.writer_db()).await.unwrap();
     let (access, token) =
-        local::issue_tokens_for_session(&state, id, i64::MAX, Some("127.0.0.1"), Some("browser"))
+        local::issue_tokens_for_session(&state, id, &common::public_id(&state, id).await, i64::MAX, Some("127.0.0.1"), Some("browser"))
             .await
             .unwrap();
     refresh(&state, &token).await.unwrap();
@@ -464,11 +464,11 @@ async fn committed_reuse_invalidates_access_even_if_an_old_cache_fill_arrives_la
             .code(),
         "E012"
     );
-    let record = audit_log::Entity::find()
-        .filter(audit_log::Column::Action.eq(AuditAction::UserRefreshTokenReuseDetected.as_str()))
-        .one(state.writer_db())
+    let record = common::audit_entries(&state.forge_stores.audit_logs, None)
         .await
-        .unwrap()
+        .into_iter()
+        .filter(|entry| entry.action == AsRef::<str>::as_ref(&(AuditAction::UserRefreshTokenReuseDetected.as_str())))
+        .max_by_key(|entry| entry.id)
         .unwrap();
     let old_jti = claims(&state, &token, AuthTokenType::Refresh).jti.unwrap();
     let details = record.details.unwrap();
@@ -643,10 +643,7 @@ async fn password_login_toggle_keeps_the_current_password_change_policy() {
         .into_active_model();
     account.must_change_password = Set(true);
     account.update(state.writer_db()).await.unwrap();
-    let mut toggle = aster_drive::db::repository::config_repo::find_by_key(
-        state.writer_db(),
-        aster_drive::config::auth_runtime::AUTH_PASSWORD_LOGIN_ENABLED_KEY,
-    )
+    let mut toggle = state.forge_stores.system_config.find(aster_drive::config::auth_runtime::AUTH_PASSWORD_LOGIN_ENABLED_KEY)
     .await
     .unwrap()
     .unwrap();
@@ -898,7 +895,7 @@ async fn sqlite_cas_failure_preserves_old_credential_and_returns_no_replacement_
 async fn logout_revokes_rotated_session_and_delayed_access_without_affecting_other_devices() {
     let (state, access, original, id) = fixture().await;
     let (late_access, successor) = refresh(&state, &original).await.unwrap();
-    let (other_access, other_refresh) = local::issue_tokens_for_session(&state, id, 1, None, None)
+    let (other_access, other_refresh) = local::issue_tokens_for_session(&state, id, &common::public_id(&state, id).await, 1, None, None)
         .await
         .unwrap();
     let before = auth_session_repo::list_active_for_user(state.writer_db(), id)
@@ -963,7 +960,7 @@ async fn revoke_other_sessions_rejects_unowned_missing_and_revoked_current_ident
     )
     .await
     .unwrap();
-    let (_, foreign) = local::issue_tokens_for_session(&state, other.id, 1, None, None)
+    let (_, foreign) = local::issue_tokens_for_session(&state, other.id, &common::public_id(&state, other.id).await, 1, None, None)
         .await
         .unwrap();
     let foreign_jti = claims(&state, &foreign, AuthTokenType::Refresh)

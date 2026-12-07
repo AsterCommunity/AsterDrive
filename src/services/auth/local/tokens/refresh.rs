@@ -2,12 +2,12 @@
 //! policy, session persistence, and transactional security audit.
 
 use aster_forge_auth::{
-    ClientContext, RefreshDecision, RefreshError, RefreshJti, RefreshOutcome, RefreshPolicy,
-    RefreshRejection, RefreshRotationRequest, RefreshSession, RefreshSessionStore,
-    RefreshStoreOutcome, RefreshTokenService, Restriction, SessionId, Subject, classify_refresh,
+    AccountPublicId, ClientContext, RefreshDecision, RefreshError, RefreshJti, RefreshOutcome,
+    RefreshPolicy, RefreshRejection, RefreshRotationRequest, RefreshSession, RefreshSessionStore,
+    RefreshStoreOutcome, RefreshTokenService, Restriction, SessionId, classify_refresh,
 };
 use chrono::Utc;
-use sea_orm::ConnectionTrait;
+use sea_orm::DatabaseTransaction;
 use std::sync::Arc;
 
 use super::{auth_policy, map_forge_auth_error};
@@ -15,7 +15,7 @@ use crate::api::api_error_code::ApiErrorCode;
 use crate::db::repository::{auth_session_repo, user_repo};
 use crate::errors::{AsterError, Result, auth_forbidden_with_code};
 use crate::runtime::{PrimaryAppState, SharedRuntimeState};
-use crate::services::ops::audit::AuditEntityType;
+use crate::services::ops::audit::{AuditContext, AuditEntityType, AuditLogInput};
 use aster_drive_model::entities::auth_session;
 use aster_drive_model::types::AuditAction;
 
@@ -45,7 +45,7 @@ pub async fn refresh_tokens(
             Arc::new(DriveRefreshStore {
                 state: state.clone(),
             }),
-            Arc::new(aster_forge_auth::SystemClock),
+            Arc::new(aster_forge_utils::time::SystemClock),
             // This is a rejection-classification window, never a second-success grace period.
             RefreshPolicy::SameClientWithin { seconds: 15 },
             state.runtime_config().refresh_coordinator().clone(),
@@ -99,20 +99,26 @@ impl DriveRefreshStore {
     /// Rechecks product account state before inspecting current/old JTIs. The account row lock
     /// serializes rotation with password/revocation writes on PostgreSQL/MySQL; SQLite's writer
     /// transaction and the conditional session mutation remain the authority on SQLite.
-    async fn decide<C: ConnectionTrait>(
+    ///
+    /// Returns the account id with the decision; `None` when no account has the subject.
+    async fn decide<C: aster_forge_db::transaction::InTransaction>(
         &self,
         db: &C,
         request: &RefreshRotationRequest,
-    ) -> Result<RefreshDecision> {
-        let user_id = subject_id(&request.subject)?;
+    ) -> Result<(Option<i64>, RefreshDecision)> {
         // Missing subjects are rejected, not reported as a successful security revocation.
+        let unavailable = (None, RefreshDecision::Reject(RefreshRejection::Unavailable));
+        let Some(user_id) =
+            user_repo::find_id_by_public_id(db, &request.subject.to_string()).await?
+        else {
+            return Ok(unavailable);
+        };
         let user = match user_repo::lock_by_id(db, user_id).await {
             Ok(user) => user,
-            Err(AsterError::RecordNotFound(_)) => {
-                return Ok(RefreshDecision::Reject(RefreshRejection::Unavailable));
-            }
+            Err(AsterError::RecordNotFound(_)) => return Ok(unavailable),
             Err(error) => return Err(error),
         };
+        let decided = |decision| Ok((Some(user_id), decision));
         // Coordinator admission precedes the database lock; refresh the decision clock after the
         // lock wait, without extending the presented credential's verified expiry or skew.
         let request = RefreshRotationRequest {
@@ -120,56 +126,64 @@ impl DriveRefreshStore {
             ..request.clone()
         };
         if !user.status.is_active() {
-            return Ok(RefreshDecision::Reject(RefreshRejection::AccountDisabled));
+            return decided(RefreshDecision::Reject(RefreshRejection::AccountDisabled));
         }
         if u64::try_from(user.session_version).ok() != Some(request.session_version.value()) {
-            return Ok(RefreshDecision::Reject(RefreshRejection::Unavailable));
+            return decided(RefreshDecision::Reject(RefreshRejection::Unavailable));
         }
         if crate::services::auth::local::password_change_required_for_login(&self.state, &user)
             || request.restriction != Restriction::None
         {
-            return Ok(RefreshDecision::Reject(RefreshRejection::Restricted));
+            return decided(RefreshDecision::Reject(RefreshRejection::Restricted));
         }
         let session =
             auth_session_repo::find_by_id_for_user(db, user_id, request.session_id.as_str())
                 .await?;
-        let snapshot = session.as_ref().map(session_snapshot).transpose()?;
-        Ok(classify_refresh(&request, snapshot.as_ref()))
+        let snapshot = session
+            .as_ref()
+            .map(|session| session_snapshot(session, &user.public_id))
+            .transpose()?;
+        decided(classify_refresh(&request, snapshot.as_ref()))
     }
 
     /// Applies confirmed reuse atomically with its required security audit. Returning an `Ok`
     /// rejection allows the caller's transaction to commit instead of rolling back on HTTP 401.
-    async fn reject<C: ConnectionTrait>(
+    /// `user_id` is the account [`Self::decide`] resolved; reuse is only ever detected for one.
+    async fn reject(
         &self,
-        db: &C,
+        txn: &DatabaseTransaction,
+        user_id: Option<i64>,
         request: &RefreshRotationRequest,
         reason: RefreshRejection,
     ) -> Result<RefreshRejection> {
         if reason == RefreshRejection::ReuseDetected {
-            let user_id = subject_id(&request.subject)?;
-            user_repo::bump_session_version(db, user_id).await?;
-            auth_session_repo::delete_all_for_user(db, user_id).await?;
-            // Required security records bypass the optional buffered audit manager. No token or
+            let user_id = user_id.ok_or_else(|| {
+                AsterError::internal_error("refresh reuse detected without an account")
+            })?;
+            user_repo::bump_session_version(txn, user_id).await?;
+            auth_session_repo::delete_all_for_user(txn, user_id).await?;
+            // Required security records bypass the optional buffered audit writer. No token or
             // refresh JTI enters details; actor and stable session identity are sufficient.
             let details = serde_json::json!({
                 "session_id": request.session_id.as_str(),
                 "reason": "refresh_reuse",
             });
-            aster_forge_db::create_audit_log_row(
-                db,
-                aster_forge_db::AuditLogCreate {
-                    user_id,
-                    action: AuditAction::UserRefreshTokenReuseDetected
-                        .as_str()
-                        .to_string(),
-                    entity_type: AuditEntityType::User.as_str().to_string(),
+            let ctx = AuditContext {
+                user_id,
+                ip_address: request.client.ip_address.clone(),
+                user_agent: request.client.user_agent.clone(),
+            };
+            crate::services::ops::audit::record_in(
+                &self.state.forge_stores.audit_logs,
+                txn,
+                AuditLogInput {
+                    ctx: &ctx,
+                    action: AuditAction::UserRefreshTokenReuseDetected,
+                    entity_type: AuditEntityType::User,
                     entity_id: Some(user_id),
                     entity_name: None,
-                    details: Some(details.to_string()),
-                    ip_address: request.client.ip_address.clone(),
-                    user_agent: request.client.user_agent.clone(),
-                    created_at: timestamp(request.now)?,
                 },
+                Some(details),
             )
             .await?;
         }
@@ -188,14 +202,17 @@ impl RefreshSessionStore for DriveRefreshStore {
         aster_forge_db::transaction::with_transaction::<_, _, _, AsterError>(
             self.state.writer_db(),
             async |txn| match self.decide(txn, request).await? {
-                RefreshDecision::Reject(reason) => Ok(RefreshStoreOutcome::Rejected(
-                    self.reject(txn, request, reason).await?,
+                (user_id, RefreshDecision::Reject(reason)) => Ok(RefreshStoreOutcome::Rejected(
+                    self.reject(txn, user_id, request, reason).await?,
                 )),
-                RefreshDecision::Rotate => {
+                (None, RefreshDecision::Rotate) => Err(AsterError::internal_error(
+                    "refresh rotation decided without an account",
+                )),
+                (Some(user_id), RefreshDecision::Rotate) => {
                     let rotated = auth_session_repo::rotate_refresh_fenced(
                         txn,
                         auth_session_repo::RefreshRotation {
-                            user_id: subject_id(&request.subject)?,
+                            user_id,
                             session_id: request.session_id.as_str(),
                             current_refresh_jti: request.current_refresh_jti.as_str(),
                             next_refresh_jti: request.next_refresh_jti.as_str(),
@@ -221,29 +238,32 @@ impl RefreshSessionStore for DriveRefreshStore {
         aster_forge_db::transaction::with_transaction::<_, _, _, AsterError>(
             self.state.writer_db(),
             async |txn| {
-                let reason = match self.decide(txn, request).await? {
-                    RefreshDecision::Reject(reason) => reason,
+                let (user_id, reason) = match self.decide(txn, request).await? {
+                    (user_id, RefreshDecision::Reject(reason)) => (user_id, reason),
                     // CAS conflict followed by unchanged current state is unresolved; never rotate the
                     // losing candidate again or misreport a confirmed replay.
-                    RefreshDecision::Rotate => {
+                    (_, RefreshDecision::Rotate) => {
                         return Err(AsterError::database_operation(
                             "unresolved refresh rotation conflict",
                         ));
                     }
                 };
-                self.reject(txn, request, reason).await
+                self.reject(txn, user_id, request, reason).await
             },
         )
         .await
     }
 }
 
-/// Maps Drive entity fields into the product-neutral transaction snapshot; persisted invalid IDs
-/// are infrastructure corruption, not client-authentication errors.
-fn session_snapshot(session: &auth_session::Model) -> Result<RefreshSession> {
+/// Maps Drive entity fields into the product-neutral transaction snapshot of the session owned by
+/// the account with `public_id`; persisted invalid IDs are infrastructure corruption, not
+/// client-authentication errors.
+fn session_snapshot(session: &auth_session::Model, public_id: &str) -> Result<RefreshSession> {
     let invalid = |_| AsterError::internal_error("invalid persisted authentication session");
     Ok(RefreshSession {
-        subject: Subject::new(session.user_id.to_string()).map_err(invalid)?,
+        subject: public_id
+            .parse::<AccountPublicId>()
+            .map_err(|_| AsterError::internal_error("invalid persisted account public id"))?,
         session_id: SessionId::new(session.id.clone()).map_err(invalid)?,
         current_refresh_jti: RefreshJti::new(session.current_refresh_jti.clone())
             .map_err(invalid)?,
@@ -261,13 +281,6 @@ fn session_snapshot(session: &auth_session::Model) -> Result<RefreshSession> {
             user_agent: session.user_agent.clone(),
         },
     })
-}
-
-fn subject_id(subject: &Subject) -> Result<i64> {
-    subject
-        .as_str()
-        .parse()
-        .map_err(|_| AsterError::auth_token_invalid("invalid token subject"))
 }
 
 fn timestamp(seconds: i64) -> Result<chrono::DateTime<Utc>> {

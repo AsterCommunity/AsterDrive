@@ -395,7 +395,7 @@ fn map_folder_lookup_error(folder_id: i64, error: AsterError) -> AsterError {
     }
 }
 
-pub(crate) async fn lock_folder_access_on<C: ConnectionTrait>(
+pub(crate) async fn lock_folder_access_on<C: aster_forge_db::transaction::InTransaction + crate::db::authority::AuthorityConnection>(
     db: &C,
     scope: WorkspaceStorageScope,
     folder_id: i64,
@@ -495,12 +495,12 @@ mod tests {
             }, &aster_drive_metrics::NoopMetrics::arc())
         .await
         .expect("test database should connect").writer().clone();
-        crate::storage::connectors::test_support::migrate_current_storage_test_schema(&db).await;
+        let forge_stores = crate::storage::connectors::test_support::migrate_current_storage_test_schema(&db).await;
 
         let cache = cache::create_cache(&CacheConfig {
             backend: "memory".to_string(),
             ..Default::default()
-        })
+        }, aster_forge_cache::CacheMetrics::disabled())
         .await;
         let runtime_config = Arc::new(RuntimeConfig::new());
         let storage_change_bus = crate::services::events::storage_change::StorageChangeBus::new(
@@ -508,8 +508,10 @@ mod tests {
         );
 
         PrimaryAppState {
-            audit_writer: crate::runtime::test_support::audit_writer(&db).await,
+            audit_writer: crate::runtime::test_support::audit_writer(&forge_stores).await,
             db_handles: aster_forge_db::DbHandles::single(db),
+            forge_stores: forge_stores.clone(),
+            rate_limiter: crate::runtime::test_support::memory_rate_limiter().await,
             driver_registry: Arc::new(
                 DriverRegistry::noop().expect("built-in storage connector registry"),
             ),

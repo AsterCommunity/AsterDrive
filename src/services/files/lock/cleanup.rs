@@ -111,7 +111,7 @@ pub async fn cleanup_expired_with_audit(
     Ok(count)
 }
 
-pub(crate) async fn delete_all_held_by_on<C: ConnectionTrait>(
+pub(crate) async fn delete_all_held_by_on<C: aster_forge_db::transaction::InTransaction>(
     db: &C,
     holder_user_id: i64,
 ) -> Result<u64> {

@@ -295,7 +295,7 @@ async fn test_force_delete_user_preserves_team_upload_and_blob_ref() {
     );
 
     let mut max_versions =
-        aster_drive::db::repository::config_repo::find_by_key(&db, "max_versions_per_file")
+        config_store.find("max_versions_per_file")
             .await
             .unwrap()
             .unwrap();

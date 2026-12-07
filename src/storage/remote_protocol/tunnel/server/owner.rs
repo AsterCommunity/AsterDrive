@@ -494,9 +494,8 @@ fn lease_expires_at(now: DateTime<Utc>) -> DateTime<Utc> {
 mod tests {
     use super::*;
     use crate::config::{Config, DeploymentProfile};
-    use aster_drive_migration::Migrator;
     use aster_drive_model::entities::managed_follower;
-    use sea_orm::{ActiveModelTrait, Set};
+    use sea_orm::{ActiveModelTrait, EntityTrait, Set};
 
     async fn setup() -> (sea_orm::DatabaseConnection, RuntimeLeaseDbStore, Config) {
         let db = crate::db::connection::open(

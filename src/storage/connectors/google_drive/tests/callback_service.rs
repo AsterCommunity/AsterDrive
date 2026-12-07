@@ -78,13 +78,13 @@ impl StorageConnector for LocalOAuthEndpoint {
 
     async fn load_runtime_credential(
         &self,
-        db: &sea_orm::DatabaseConnection,
+        persistence: &crate::services::storage_policy::credential::OauthCredentialPersistence,
         config: &crate::config::Config,
         policy: &storage_policy::Model,
         credential: &storage_policy_connector_credential::Model,
     ) -> Result<Option<StorageConnectorRuntimeCredential>> {
         GoogleDriveConnector
-            .load_runtime_credential(db, config, policy, credential)
+            .load_runtime_credential(persistence, config, policy, credential)
             .await
     }
 
@@ -135,17 +135,13 @@ async fn service_callback_commits_credentials_once_and_reloads_the_runtime() {
         .get_ref()
         .clone();
     state.db_handles = aster_forge_db::DbHandles::single(context.db.clone());
-    state.audit_writer = crate::runtime::test_support::audit_writer(&context.db).await;
+    state.forge_stores = context.forge_stores.clone();
+    state.audit_writer = crate::runtime::test_support::audit_writer(&context.forge_stores).await;
     state.config = Arc::new(context.config.clone());
-    crate::db::repository::config_repo::upsert(
-        &context.db,
-        crate::config::site_url::PUBLIC_SITE_URL_KEY,
-        r#"["https://drive.test"]"#,
-        user.id,
-    )
+    context.forge_stores.system_config.upsert(aster_forge_config::SystemConfigUpsert { key: crate::config::site_url::PUBLIC_SITE_URL_KEY, value: r#"["https://drive.test"]"#, visibility: None, sensitivity: None, updated_by: Some(user.id) })
     .await
     .unwrap();
-    state.runtime_config.reload(&context.db).await.unwrap();
+    state.runtime_config.reload(&context.forge_stores.system_config).await.unwrap();
     state.driver_registry = Arc::new(crate::storage::DriverRegistry::with_connectors(
         aster_drive_metrics::NoopMetrics::arc(),
         Arc::new(

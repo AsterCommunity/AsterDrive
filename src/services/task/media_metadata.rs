@@ -99,6 +99,7 @@ pub(super) async fn process_media_metadata_extract_task(
     task: &background_task::Model,
     context: TaskExecutionContext,
 ) -> Result<()> {
+    let clock = state.forge_stores.clock.as_ref();
     let lease_guard = context.lease_guard().clone();
     let payload = decode_payload_as::<MediaMetadataExtractTask>(task)?;
     let mut steps = parse_task_steps_json(task.steps_json.as_ref().map(|raw| raw.as_ref()))?;
@@ -107,12 +108,14 @@ pub(super) async fn process_media_metadata_extract_task(
         TASK_STEP_WAITING,
         Some("Worker claimed task"),
         Some((1, 4)),
+        clock,
     )?;
     set_task_step_active(
         &mut steps,
         TASK_STEP_INSPECT_SOURCE,
         Some("Loading source blob"),
         Some((1, 4)),
+        clock,
     )?;
     mark_task_progress(
         state,
@@ -137,12 +140,14 @@ pub(super) async fn process_media_metadata_extract_task(
         TASK_STEP_INSPECT_SOURCE,
         Some("Source blob is ready"),
         Some((2, 4)),
+        clock,
     )?;
     set_task_step_active(
         &mut steps,
         TASK_STEP_EXTRACT_METADATA,
         Some("Extracting media metadata"),
         Some((2, 4)),
+        clock,
     )?;
     mark_task_progress(
         state,
@@ -180,12 +185,14 @@ pub(super) async fn process_media_metadata_extract_task(
         TASK_STEP_EXTRACT_METADATA,
         Some(metadata::result_status_text(extracted.status)),
         Some((3, 4)),
+        clock,
     )?;
     set_task_step_active(
         &mut steps,
         TASK_STEP_PERSIST_METADATA,
         Some("Persisting media metadata"),
         Some((3, 4)),
+        clock,
     )?;
     mark_task_progress(
         state,
@@ -204,6 +211,7 @@ pub(super) async fn process_media_metadata_extract_task(
         TASK_STEP_PERSIST_METADATA,
         Some("Media metadata cached"),
         Some((4, 4)),
+        clock,
     )?;
 
     let result_json =

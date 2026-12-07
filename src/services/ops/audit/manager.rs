@@ -101,7 +101,7 @@ async fn record_prechecked(
     if let Err(error) = writer.record(request).await {
         use aster_forge_audit::AuditRecordError;
         match error {
-            AuditRecordError::NotRunning(_) => {
+            AuditRecordError::NotRunning => {
                 tracing::warn!(
                     action = action.as_str(),
                     "audit record rejected: writer not running"
@@ -113,7 +113,7 @@ async fn record_prechecked(
                     "audit record rejected: invalid fields"
                 );
             }
-            AuditRecordError::Full(_) => {
+            AuditRecordError::Full => {
                 tracing::warn!(
                     action = action.as_str(),
                     "audit record rejected: writer full"
@@ -226,8 +226,11 @@ pub async fn record_in(
         input.entity_name,
         details,
     )?;
-    store.create_in(txn, request).await?;
-    Ok(())
+    match store.create_in(txn, request).await? {
+        // A replay of the same key finds the row its first attempt wrote: recorded either way.
+        aster_forge_audit::AuditLogCreateOutcome::Created(_)
+        | aster_forge_audit::AuditLogCreateOutcome::AlreadyPresent(_) => Ok(()),
+    }
 }
 
 /// Like [`log`], but builds the details payload lazily via `details`.

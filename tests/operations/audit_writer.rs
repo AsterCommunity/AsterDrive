@@ -3,7 +3,6 @@
 use crate::common;
 use actix_web::test;
 use aster_drive::{api::pagination::AdminAuditLogSortBy, services::ops::audit};
-use aster_drive_model::entities::audit_log;
 use aster_forge_api::SortOrder;
 use aster_forge_audit::{AuditLogBufferConfig, AuditWriter};
 use aster_forge_runtime::{BufferedWriterState, OverflowPolicy};
@@ -42,20 +41,20 @@ async fn writers_and_follower_views_have_explicit_instance_ownership() {
     assert_eq!(second.audit_writer.snapshot().queued, 0);
     audit::flush(&second).await.unwrap();
     assert_eq!(
-        audit_log::Entity::find()
-            .count(second.writer_db())
-            .await
-            .unwrap(),
+        common::audit_entries(&second.forge_stores.audit_logs, None)
+        .await
+        .into_iter()
+        .count() as u64,
         0
     );
     audit::flush(&first).await.unwrap();
     record(&first).await;
     audit::flush(&first).await.unwrap();
     assert_eq!(
-        audit_log::Entity::find()
-            .count(first.writer_db())
-            .await
-            .unwrap(),
+        common::audit_entries(&first.forge_stores.audit_logs, None)
+        .await
+        .into_iter()
+        .count() as u64,
         2
     );
     first
@@ -263,10 +262,10 @@ async fn direct_failure_stays_owned_and_does_not_replay_successful_batch_records
     state.audit_writer.retry_failed();
     state.audit_writer.stop(Instant::now()).await;
     assert_eq!(
-        audit_log::Entity::find()
-            .count(state.writer_db())
-            .await
-            .unwrap(),
+        common::audit_entries(&state.forge_stores.audit_logs, None)
+        .await
+        .into_iter()
+        .count() as u64,
         1
     );
 }
@@ -312,10 +311,10 @@ async fn query_and_export_deadlines_leave_records_owned_and_join_before_database
     tokio::time::resume();
     transaction.rollback().await.unwrap();
     assert_eq!(
-        audit_log::Entity::find()
-            .count(state.writer_db())
-            .await
-            .unwrap(),
+        common::audit_entries(&state.forge_stores.audit_logs, None)
+        .await
+        .into_iter()
+        .count() as u64,
         0
     );
 }
@@ -379,10 +378,10 @@ async fn best_effort_failures_log_safe_action_and_reason_without_request_details
         .await;
     assert_eq!(report.snapshot.persisted, 1);
     assert_eq!(
-        audit_log::Entity::find()
-            .count(state.writer_db())
-            .await
-            .unwrap(),
+        common::audit_entries(&state.forge_stores.audit_logs, None)
+        .await
+        .into_iter()
+        .count() as u64,
         1
     );
 }

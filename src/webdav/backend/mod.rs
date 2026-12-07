@@ -1920,7 +1920,7 @@ struct AtomicTargetRevalidation<'a> {
     deep: bool,
 }
 
-async fn revalidate_atomic_target<C: ConnectionTrait>(
+async fn revalidate_atomic_target<C: aster_forge_db::transaction::InTransaction>(
     db: &C,
     namespace_id: i64,
     scope: WorkspaceStorageScope,
@@ -2034,8 +2034,9 @@ mod tests {
             http_target: &path,
         };
 
-        revalidate_atomic_target(
-            &db,
+        let txn = aster_forge_db::transaction::begin(&db).await.unwrap();
+        let result = revalidate_atomic_target(
+            &txn,
             0,
             WorkspaceStorageScope::Personal { user_id: 1 },
             None,
@@ -2046,7 +2047,9 @@ mod tests {
             },
             &conditions,
         )
-        .await
+        .await;
+        aster_forge_db::transaction::rollback(txn).await.unwrap();
+        result
     }
 
     #[tokio::test]

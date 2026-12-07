@@ -40,16 +40,21 @@ impl<S: SharedRuntimeState + Sync>
                 let key = lane_lock_key(request.lane.lane);
                 let started = std::time::Instant::now();
                 tracing::trace!(phase = "quota_lock", "task claim phase started");
-                config_repo::lock_by_key(txn, key).await?;
+                let setting = config_repo::find_locked_in(
+                    &self.state.forge_stores().system_config,
+                    txn,
+                    key,
+                )
+                .await?
+                .ok_or_else(|| {
+                    AsterError::config_error(format!("missing shared task quota {key}"))
+                })?;
                 tracing::trace!(
                     phase = "quota_lock",
                     elapsed_seconds = started.elapsed().as_secs_f64(),
                     "task claim phase finished"
                 );
                 let request = request.at(Utc::now());
-                let setting = config_repo::find_by_key(txn, key).await?.ok_or_else(|| {
-                    AsterError::config_error(format!("missing shared task quota {key}"))
-                })?;
                 let limit =
                     crate::config::operations::parse_cluster_concurrency(key, &setting.value)?;
                 let available = if let Some(limit) = limit {
@@ -133,6 +138,7 @@ pub(super) async fn claim_due_for_lane(
         available,
         TASK_PROCESSING_STALE_SECS,
         task_lane,
+        state.forge_stores().clock.as_ref(),
     )
     .await
 }
@@ -180,8 +186,9 @@ async fn claim_candidates_on<C: ConnectionTrait>(
 }
 
 #[cfg(test)]
-pub(super) async fn claim_candidates_for_lane<C: sea_orm::TransactionTrait>(
-    db: &C,
+pub(super) async fn claim_candidates_for_lane(
+    db: &sea_orm::DatabaseConnection,
+    store: &aster_forge_config::SystemConfigStore,
     lane: TaskLaneConfig,
     max_claim: usize,
     candidates: &[TaskClaimCandidate],
@@ -190,7 +197,7 @@ pub(super) async fn claim_candidates_for_lane<C: sea_orm::TransactionTrait>(
     expires_at: DateTime<Utc>,
 ) -> Result<Vec<ClaimedTask>> {
     transaction::with_transaction(db, async |txn| {
-        config_repo::lock_by_key(txn, lane_lock_key(lane.lane)).await?;
+        config_repo::find_locked_in(store, txn, lane_lock_key(lane.lane)).await?;
         let available = if let Some(limit) = lane.cluster_limit {
             let active =
                 background_task_repo::count_active_processing_by_kinds(txn, claimed_at, lane.kinds)

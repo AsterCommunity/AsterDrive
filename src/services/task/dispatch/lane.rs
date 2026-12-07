@@ -13,6 +13,18 @@ pub(crate) enum TaskLane {
     Fallback,
 }
 
+impl aster_forge_tasks::DispatchLane for TaskLane {
+    fn as_str(self) -> &'static str {
+        match self {
+            Self::Archive => "archive",
+            Self::Thumbnail => "thumbnail",
+            Self::OfflineDownload => "offline_download",
+            Self::StorageMigration => "storage_migration",
+            Self::Fallback => "fallback",
+        }
+    }
+}
+
 pub(super) type TaskLaneConfig = aster_forge_tasks::TaskLaneConfig<BackgroundTaskKind, TaskLane>;
 
 pub(super) const TASK_LANES: [TaskLane; 5] = [

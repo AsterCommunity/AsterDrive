@@ -1006,12 +1006,7 @@ async fn test_cleanup_expired_falls_back_to_default_retention_for_invalid_config
     file::delete(&state, root_file.id, user.id).await.unwrap();
     folder::delete(&state, folder.id, user.id).await.unwrap();
 
-    config_repo::upsert(
-        state.writer_db(),
-        "trash_retention_days",
-        "not-a-number",
-        user.id,
-    )
+    state.forge_stores.system_config.upsert(aster_forge_config::SystemConfigUpsert { key: "trash_retention_days", value: "not-a-number", visibility: None, sensitivity: None, updated_by: Some(user.id) })
     .await
     .unwrap();
 

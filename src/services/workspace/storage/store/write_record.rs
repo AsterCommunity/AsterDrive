@@ -1,5 +1,5 @@
 use chrono::Utc;
-use sea_orm::{ActiveModelTrait, ConnectionTrait, Set};
+use sea_orm::{ActiveModelTrait, Set};
 
 use crate::errors::{AsterError, Result};
 use crate::services::workspace::storage::{
@@ -29,7 +29,7 @@ pub(super) struct WriteFileRecordFromTempParams<'a> {
     pub revision_etag: Option<&'a str>,
 }
 
-pub(super) async fn write_file_record_from_temp<C: ConnectionTrait>(
+pub(super) async fn write_file_record_from_temp<C: aster_forge_db::transaction::InTransaction>(
     access: crate::services::workspace::scope::AuthorizedWorkspaceAccess<'_, C>,
     params: WriteFileRecordFromTempParams<'_>,
 ) -> Result<file::Model> {

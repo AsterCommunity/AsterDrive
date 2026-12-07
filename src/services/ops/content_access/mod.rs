@@ -12,7 +12,7 @@ pub use workspace::{
 
 use crate::{
     api::api_error_code::ApiErrorCode,
-    db::repository::{admin_content_access_repo, config_repo, team_repo, user_repo},
+    db::repository::{admin_content_access_repo, team_repo, user_repo},
     errors::{Result, auth_forbidden_with_code},
     runtime::SharedRuntimeState,
     services::{auth::local::Claims, ops::audit, workspace::scope::WorkspaceResourceScope},
@@ -30,11 +30,11 @@ fn denied(code: ApiErrorCode) -> crate::errors::AsterError {
 
 /// Read the authority, not a potentially stale per-instance configuration projection.
 pub async fn is_enabled(state: &impl SharedRuntimeState) -> Result<bool> {
-    Ok(config_repo::find_by_key(
-        state.writer_db(),
-        ADMIN_WORKSPACE_CONTENT_ACCESS_ENABLED_KEY,
-    )
-    .await?
+    Ok(state
+        .forge_stores()
+        .system_config
+        .find(ADMIN_WORKSPACE_CONTENT_ACCESS_ENABLED_KEY)
+        .await?
     .and_then(|m| crate::config::bool_like::parse_bool_like(&m.value))
     .unwrap_or(false))
 }
@@ -118,6 +118,7 @@ pub async fn create(
     )
     .await?;
     record(
+        &state.forge_stores().audit_logs,
         &txn,
         ctx,
         &payload.scope,
@@ -155,8 +156,9 @@ async fn persist<C: sea_orm::ConnectionTrait>(
     Ok(AdminContentAccessInfo { id, expires_at })
 }
 
-async fn record<C: sea_orm::ConnectionTrait>(
-    db: &C,
+async fn record(
+    audit_logs: &aster_forge_audit::AuditLogStore,
+    db: &impl aster_forge_db::transaction::InTransaction,
     ctx: &audit::AuditContext,
     scope: &AccessScope,
     inspection: Option<&WorkspaceAccess>,
@@ -185,6 +187,7 @@ async fn record<C: sea_orm::ConnectionTrait>(
         }
     }
     audit::log_required(
+        audit_logs,
         db,
         audit::AuditLogInput {
             ctx,

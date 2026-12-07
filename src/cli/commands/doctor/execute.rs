@@ -360,7 +360,11 @@ async fn load_runtime_config_checks(
     checks: &mut Vec<DoctorCheck>,
 ) -> Option<crate::config::RuntimeConfig> {
     let runtime_config = crate::config::RuntimeConfig::new();
-    match runtime_config.reload(db).await {
+    let loaded = match crate::cli::common::database::existing_system_config_store(db).await {
+        Ok(store) => runtime_config.reload(&store).await,
+        Err(error) => Err(error),
+    };
+    match loaded {
         Ok(()) => {
             checks.push(doctor_check(
                 "runtime_config",
@@ -380,7 +384,7 @@ async fn load_runtime_config_checks(
                 "failed to load runtime config snapshot",
                 vec![err.message().to_string()],
                 Some(
-                    "Check whether the system_config schema and stored values are complete."
+                    "Check whether the aster_forge_system_config schema and stored values are complete."
                         .to_string(),
                 ),
             ));

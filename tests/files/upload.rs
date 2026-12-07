@@ -1527,7 +1527,8 @@ async fn create_dead_remote_policy(
         .expect("driver registry should reload managed followers after creating dead remote node");
     state
         .driver_registry
-        .reload_storage_policy_credentials(state.writer_db(), state.config())
+        .reload_storage_policy_credentials(
+            &aster_drive::services::storage_policy::credential::OauthCredentialPersistence::of(state), state.config())
         .await
         .expect("driver registry should reload storage policy credentials after creating dead remote policy");
     state
@@ -6162,7 +6163,14 @@ async fn test_relay_chunk_endpoint_rejects_missing_object_temp_key() {
     .await
     .unwrap();
     let (access_token, _) =
-        local::issue_tokens_for_session(&state, user.id, user.session_version, None, None)
+        local::issue_tokens_for_session(
+            &state,
+            user.id,
+            &user.public_id,
+            user.session_version,
+            None,
+            None,
+        )
             .await
             .unwrap();
     let upload_id = new_test_upload_id();
@@ -7325,7 +7333,14 @@ async fn test_sqlite_reader_queries_stay_independent_but_auth_waits_for_writer_r
             .await
             .unwrap();
     let (access_token, _) =
-        local::issue_tokens_for_session(&state, user.id, user.session_version, None, None)
+        local::issue_tokens_for_session(
+            &state,
+            user.id,
+            &user.public_id,
+            user.session_version,
+            None,
+            None,
+        )
             .await
             .unwrap();
     let upload_id = new_test_upload_id();
@@ -9422,12 +9437,7 @@ async fn test_admin_download_init_preserves_s3_presigned_current_and_historical_
         );
     }
     // A direct URL already issued by init remains content access, even if the switch changes.
-    aster_drive::db::repository::config_repo::upsert(
-        state.writer_db(),
-        "admin_workspace_content_access_enabled",
-        "false",
-        user.id,
-    )
+    state.forge_stores.system_config.upsert(aster_forge_config::SystemConfigUpsert { key: "admin_workspace_content_access_enabled", value: "false", visibility: None, sensitivity: None, updated_by: Some(user.id) })
     .await
     .unwrap();
     assert_eq!(

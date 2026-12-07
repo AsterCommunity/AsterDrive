@@ -1107,7 +1107,7 @@ mod tests {
         FileResourceHandle, FileResourcePurpose, FileResourceRedirectPolicy,
         FileResourceRepresentation,
     };
-    use crate::config::{Config, RateLimitConfig, RuntimeConfig};
+    use crate::config::{Config, RuntimeConfig};
     use aster_forge_db::DatabaseConfig;
     use crate::db::repository::{background_task_repo, file_repo};
     use crate::runtime::PrimaryAppState;
@@ -1148,7 +1148,6 @@ mod tests {
     }
 
     async fn build_image_preview_route_state() -> (PrimaryAppState, user::Model, file::Model) {
-        crate::runtime::test_support::initialize_jwt_crypto_provider();
         let temp_root = std::env::temp_dir().join(format!(
             "asterdrive-image-preview-route-{}",
             uuid::Uuid::new_v4()
@@ -1165,7 +1164,7 @@ mod tests {
             }, &aster_drive_metrics::NoopMetrics::arc())
         .await
         .expect("image preview route database should connect").writer().clone();
-        crate::storage::connectors::test_support::migrate_current_storage_test_schema(&db).await;
+        let forge_stores = crate::storage::connectors::test_support::migrate_current_storage_test_schema(&db).await;
 
         let now = Utc::now();
         let storage_root = temp_root.join("storage");
@@ -1275,7 +1274,7 @@ mod tests {
         let runtime_config = Arc::new(RuntimeConfig::new());
         let cache = cache::create_cache(&CacheConfig {
             ..Default::default()
-        })
+        }, aster_forge_cache::CacheMetrics::disabled())
         .await;
         let mut config = Config::default();
         config.server.temp_dir = temp_root.join(".tmp").to_string_lossy().into_owned();
@@ -1286,8 +1285,10 @@ mod tests {
         );
 
         let state = PrimaryAppState {
-            audit_writer: crate::runtime::test_support::audit_writer(&db).await,
+            audit_writer: crate::runtime::test_support::audit_writer(&forge_stores).await,
             db_handles: aster_forge_db::DbHandles::single(db),
+            forge_stores: forge_stores.clone(),
+            rate_limiter: crate::runtime::test_support::memory_rate_limiter().await,
             driver_registry,
             runtime_config: runtime_config.clone(),
             policy_snapshot,
@@ -1381,11 +1382,7 @@ mod tests {
         let token = access_token_for(&state, &user).await;
         let app = test::init_service(App::new().app_data(web::Data::new(state.clone())).service(
             web::scope("/api/v1").service(crate::api::routes::files::routes(
-                &RateLimitConfig {
-                    enabled: false,
-                    ..Default::default()
-                },
-                &crate::config::NetworkTrustConfig::default(),
+                &crate::runtime::test_support::disabled_route_limiters().await,
             )),
         ))
         .await;
@@ -1446,11 +1443,7 @@ mod tests {
         let token = access_token_for(&state, &user).await;
         let app = test::init_service(App::new().app_data(web::Data::new(state.clone())).service(
             web::scope("/api/v1").service(crate::api::routes::teams::routes(
-                &RateLimitConfig {
-                    enabled: false,
-                    ..Default::default()
-                },
-                &crate::config::NetworkTrustConfig::default(),
+                &crate::runtime::test_support::disabled_route_limiters().await,
             )),
         ))
         .await;
@@ -1587,11 +1580,7 @@ mod tests {
         let token = access_token_for(&state, &user).await;
         let app = test::init_service(App::new().app_data(web::Data::new(state.clone())).service(
             web::scope("/api/v1").service(crate::api::routes::files::routes(
-                &RateLimitConfig {
-                    enabled: false,
-                    ..Default::default()
-                },
-                &crate::config::NetworkTrustConfig::default(),
+                &crate::runtime::test_support::disabled_route_limiters().await,
             )),
         ))
         .await;
@@ -1652,11 +1641,7 @@ mod tests {
 
         let app = test::init_service(App::new().app_data(web::Data::new(state.clone())).service(
             web::scope("/api/v1").service(crate::api::routes::files::routes(
-                &RateLimitConfig {
-                    enabled: false,
-                    ..Default::default()
-                },
-                &crate::config::NetworkTrustConfig::default(),
+                &crate::runtime::test_support::disabled_route_limiters().await,
             )),
         ))
         .await;

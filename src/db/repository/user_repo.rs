@@ -85,6 +85,21 @@ pub async fn find_by_id<C: ConnectionTrait>(db: &C, id: i64) -> Result<user::Mod
         .ok_or_else(|| AsterError::record_not_found(format!("user #{id}")))
 }
 
+/// The internal id of the account whose public id is `public_id`, if one exists.
+pub async fn find_id_by_public_id<C: ConnectionTrait>(
+    db: &C,
+    public_id: &str,
+) -> Result<Option<i64>> {
+    User::find()
+        .select_only()
+        .column(user::Column::Id)
+        .filter(user::Column::PublicId.eq(public_id))
+        .into_tuple::<i64>()
+        .one(db)
+        .await
+        .map_err(AsterError::from)
+}
+
 /// Authorization reads must not materialize unrelated, account-controlled config data.
 #[derive(sea_orm::FromQueryResult)]
 pub(crate) struct UserAuthorizationFields {
@@ -117,10 +132,11 @@ pub(crate) async fn find_authorization_fields<C: ConnectionTrait>(
 ///
 /// Other backends fall back to an unlocked read. Errors with `RecordNotFound` when the
 /// account does not exist.
-pub async fn lock_by_id<C: ConnectionTrait>(db: &C, id: i64) -> Result<user::Model> {
+pub async fn lock_by_id<C: aster_forge_db::transaction::InTransaction>(db: &C, id: i64) -> Result<user::Model> {
     User::find_by_id(id)
         .one_for_update(db)
         .await
+        .map(crate::db::repository::locked::found_row)
         .map_err(AsterError::from)?
         .ok_or_else(|| AsterError::record_not_found(format!("user #{id}")))
 }
@@ -734,6 +750,7 @@ mod tests {
             id,
             username: format!("user{id}"),
             email: format!("user{id}@example.com"),
+            public_id: uuid::Uuid::new_v4().to_string(),
             password_hash: "x".to_string(),
             role: UserRole::User,
             status: UserStatus::Active,

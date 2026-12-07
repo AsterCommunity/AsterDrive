@@ -313,7 +313,7 @@ pub(super) async fn create_first_admin<C: ConnectionTrait + TransactionTrait>(
     .await
 }
 
-pub(super) async fn issue_contact_verification_token<C: ConnectionTrait + TransactionTrait>(
+pub(super) async fn issue_contact_verification_token<C: aster_forge_db::transaction::InTransaction + sea_orm::TransactionTrait>(
     db: &C,
     user_id: i64,
     purpose: VerificationPurpose,
@@ -479,7 +479,6 @@ mod tests {
     use aster_forge_db::DatabaseConfig;
     use crate::db::repository::contact_verification_token_repo;
     use crate::errors::AsterError;
-    use aster_drive_migration::Migrator;
     use aster_drive_model::entities::{contact_verification_token, user};
     use aster_drive_model::types::{
         UserRole, UserStatus, VerificationChannel, VerificationPurpose,

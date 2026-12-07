@@ -117,13 +117,9 @@ impl TencentCosDriver {
             status if status.is_success() => COS_CORS_XML_MAX_BYTES,
             _ => COS_ERROR_XML_MAX_BYTES,
         };
-        let body = read_reqwest_body_limited(
-            response,
-            "COS GET Bucket cors response body",
-            body_limit,
-            AsterError::storage_driver_error,
-        )
+        let body = read_reqwest_body_limited(response, body_limit)
         .await
+        .map_err(|error| AsterError::storage_driver_error(format!("COS GET Bucket cors response body: {error}")))
         .map_err(|error| {
             if status.is_success() {
                 error
@@ -189,12 +185,7 @@ impl TencentCosDriver {
         if status.is_success() {
             return Ok(request_id);
         }
-        let body = read_reqwest_body_limited(
-            response,
-            "COS PUT Bucket cors response body",
-            COS_ERROR_XML_MAX_BYTES,
-            AsterError::storage_driver_error,
-        )
+        let body = read_reqwest_body_limited(response, COS_ERROR_XML_MAX_BYTES)
         .await
         .map_err(|_| {
             cos_cors_response_error(status, "", "PUT Bucket cors", request_id.as_deref())

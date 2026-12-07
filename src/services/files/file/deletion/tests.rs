@@ -302,7 +302,7 @@ async fn build_deletion_test_state() -> (
         }, &aster_drive_metrics::NoopMetrics::arc())
     .await
     .expect("deletion test DB should connect").writer().clone();
-    crate::storage::connectors::test_support::migrate_current_storage_test_schema(&db).await;
+    let forge_stores = crate::storage::connectors::test_support::migrate_current_storage_test_schema(&db).await;
 
     let now = Utc::now();
     let mut policy = crate::storage::connectors::test_support::local_policy(
@@ -339,7 +339,7 @@ async fn build_deletion_test_state() -> (
     let runtime_config = Arc::new(RuntimeConfig::new());
     let cache = cache::create_cache(&CacheConfig {
         ..Default::default()
-    })
+    }, aster_forge_cache::CacheMetrics::disabled())
     .await;
     let mut config = Config::default();
     config.server.temp_dir = temp_root.join(".tmp").to_string_lossy().into_owned();
@@ -360,8 +360,10 @@ async fn build_deletion_test_state() -> (
     );
 
     let state = PrimaryAppState {
-        audit_writer: crate::runtime::test_support::audit_writer(&db).await,
+        audit_writer: crate::runtime::test_support::audit_writer(&forge_stores).await,
         db_handles: aster_forge_db::DbHandles::single(db),
+        forge_stores: forge_stores.clone(),
+        rate_limiter: crate::runtime::test_support::memory_rate_limiter().await,
         driver_registry,
         runtime_config: runtime_config.clone(),
         policy_snapshot,
@@ -1014,8 +1016,9 @@ async fn batch_purge_aggregates_repeated_revision_blob_refs_and_logical_quota_on
         driver.insert_object(&path);
         let file = create_file(db, user.id, blob.id, size, &format!("file-{index}")).await;
         for _ in 0..2 {
+            let txn = aster_forge_db::transaction::begin(db).await.unwrap();
             revision_repo::append(
-                db,
+                &txn,
                 file.id,
                 None,
                 NewRevision {
@@ -1033,6 +1036,7 @@ async fn batch_purge_aggregates_repeated_revision_blob_refs_and_logical_quota_on
             )
             .await
             .unwrap();
+            aster_forge_db::transaction::commit(txn).await.unwrap();
         }
         logical_bytes += size * 3;
         files.push(file);

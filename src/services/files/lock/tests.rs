@@ -44,7 +44,7 @@ struct ProjectionCacheSpy {
 impl ProjectionCacheSpy {
     fn new(fail_reads: bool) -> Self {
         Self {
-            inner: MemoryCache::new(300),
+            inner: MemoryCache::new(300, aster_forge_cache::CacheMetrics::disabled()),
             get_calls: AtomicUsize::new(0),
             set_calls: AtomicUsize::new(0),
             fail_reads,
@@ -56,6 +56,32 @@ impl ProjectionCacheSpy {
 impl CacheBackend for ProjectionCacheSpy {
     fn backend_name(&self) -> &'static str {
         "resource-lock-test"
+    }
+
+    fn scope(&self) -> aster_forge_cache::CacheScope {
+        aster_forge_cache::CacheScope::Process
+    }
+
+    async fn increment(&self, _key: &str, _delta: u64, _ttl_secs: Option<u64>) -> Option<u64> {
+        None
+    }
+
+    async fn check_gcra_support(
+        &self,
+        _eviction: aster_forge_cache::RedisEvictionPolicy,
+    ) -> std::result::Result<(), aster_forge_cache::GcraStartupError> {
+        Ok(())
+    }
+
+    async fn gcra_acquire(
+        &self,
+        _ready: &aster_forge_cache::GcraReady,
+        _key: &str,
+        _limit: aster_forge_cache::GcraLimit,
+        _clock: &dyn aster_forge_utils::time::Clock,
+        _fallback: aster_forge_cache::GcraFallback,
+    ) -> std::result::Result<aster_forge_cache::GcraOutcome, aster_forge_cache::GcraError> {
+        Err(aster_forge_cache::GcraError::Unsupported)
     }
 
     async fn health_check(&self) -> aster_forge_cache::Result<()> {
@@ -213,6 +239,9 @@ async fn build_lock_test_fixture_with_pool_size(pool_size: u32) -> LockTestFixtu
         drop((first, second));
         db
     };
+    // Verifies the migrated schema and builds the stores on the test pool.
+    let forge_stores =
+        crate::storage::connectors::test_support::migrate_current_storage_test_schema(&db).await;
 
     let now = Utc::now();
     let mut policy = crate::storage::connectors::test_support::local_policy(
@@ -329,7 +358,7 @@ async fn build_lock_test_fixture_with_pool_size(pool_size: u32) -> LockTestFixtu
     .expect("lock test file should insert");
 
     let runtime_config = Arc::new(RuntimeConfig::new());
-    let cache = cache::create_cache(&CacheConfig::default()).await;
+    let cache = cache::create_cache(&CacheConfig::default(), aster_forge_cache::CacheMetrics::disabled()).await;
     let mut config = Config::default();
     config.server.temp_dir = temp_root.join(".tmp").to_string_lossy().into_owned();
     config.server.upload_temp_dir = temp_root.join(".uploads").to_string_lossy().into_owned();
@@ -338,8 +367,10 @@ async fn build_lock_test_fixture_with_pool_size(pool_size: u32) -> LockTestFixtu
     );
 
     let state = PrimaryAppState {
-        audit_writer: crate::runtime::test_support::audit_writer(&db).await,
+        audit_writer: crate::runtime::test_support::audit_writer(&forge_stores).await,
         db_handles: aster_forge_db::DbHandles::single(db),
+        forge_stores: forge_stores.clone(),
+        rate_limiter: crate::runtime::test_support::memory_rate_limiter().await,
         driver_registry: Arc::new(
             DriverRegistry::noop().expect("built-in storage connector registry"),
         ),
@@ -516,13 +547,17 @@ async fn expired_cleanup_is_idempotent_and_empty_database_needs_no_namespace() {
         .unwrap()
         .is_none()
     );
+    let txn = aster_forge_db::transaction::begin(fixture.state.writer_db())
+        .await
+        .unwrap();
     let orphan_namespace = lock_namespace_repo::ensure_and_lock(
-        fixture.state.writer_db(),
+        &txn,
         LockWorkspaceType::Personal,
         fixture.user.id + 500_000,
     )
     .await
     .unwrap();
+    aster_forge_db::transaction::commit(txn).await.unwrap();
     assert_eq!(orphan_namespace.generation, 0);
     assert_eq!(cleanup_expired(&fixture.state).await.unwrap(), 0);
     assert_eq!(
@@ -1029,7 +1064,7 @@ async fn concurrent_webdav_locks_share_one_owner_quota_across_workspaces() {
 #[tokio::test]
 async fn lock_null_quota_failure_cleans_staged_empty_file() {
     let fixture = build_lock_test_fixture().await;
-    crate::services::storage_policy::policy::ensure_policy_groups_seeded(fixture.state.writer_db())
+    crate::services::storage_policy::policy::ensure_policy_groups_seeded(fixture.state.writer_db(), &fixture.state.forge_stores.system_config)
         .await
         .expect("policy groups should be seeded for lock-null storage");
     fixture

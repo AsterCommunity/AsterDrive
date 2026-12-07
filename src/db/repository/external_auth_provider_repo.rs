@@ -98,7 +98,7 @@ pub async fn find_by_id<C: ConnectionTrait>(
 
 /// Hold current provider settings through an identity-association transaction. Admin edits and
 /// deletion update the same row, so policy approval and the new sign-in method commit in order.
-pub async fn lock_by_id<C: ConnectionTrait>(
+pub async fn lock_by_id<C: aster_forge_db::transaction::InTransaction>(
     db: &C,
     id: i64,
 ) -> Result<external_auth_provider::Model> {
@@ -106,6 +106,7 @@ pub async fn lock_by_id<C: ConnectionTrait>(
     ExternalAuthProvider::find_by_id(id)
         .one_for_update(db)
         .await
+        .map(crate::db::repository::locked::found_row)
         .map_err(AsterError::from)?
         .ok_or_else(|| AsterError::record_not_found(format!("external auth provider #{id}")))
 }

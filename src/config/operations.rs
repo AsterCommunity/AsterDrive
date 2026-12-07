@@ -267,7 +267,10 @@ pub fn task_cluster_concurrency(runtime: &RuntimeConfig, key: &str) -> Option<us
 pub fn normalize_concurrency_config_value(key: &str, value: &str) -> Result<String> {
     let parsed = parse_positive_u64(value)
         .ok_or_else(|| AsterError::validation_error(format!("{key} must be a positive integer")))?;
-    if parsed > usize_to_u64(MAX_BACKGROUND_TASK_CONCURRENCY, key).unwrap_or(u64::MAX) {
+    if parsed
+        > usize_to_u64(MAX_BACKGROUND_TASK_CONCURRENCY, "maximum task concurrency")
+            .unwrap_or(u64::MAX)
+    {
         return Err(AsterError::validation_error(format!(
             "{key} cannot exceed {MAX_BACKGROUND_TASK_CONCURRENCY}"
         )));
@@ -1047,7 +1050,7 @@ pub fn archive_build_max_temp_bytes(runtime_config: &RuntimeConfig) -> i64 {
 
 fn read_positive_i64_bytes(
     runtime_config: &RuntimeConfig,
-    key: &str,
+    key: &'static str,
     default: u64,
     overflow_message: &str,
 ) -> i64 {
@@ -1136,7 +1139,7 @@ fn read_bool(runtime_config: &RuntimeConfig, key: &str, default: bool) -> bool {
     }
 }
 
-fn read_concurrency(runtime_config: &RuntimeConfig, key: &str, default: usize) -> usize {
+fn read_concurrency(runtime_config: &RuntimeConfig, key: &'static str, default: usize) -> usize {
     let default_value = usize_to_u64(default, key).unwrap_or(u64::MAX);
     let value = usize::try_from(read_positive_u64(runtime_config, key, default_value))
         .unwrap_or_else(|_| {

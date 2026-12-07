@@ -1193,12 +1193,7 @@ async fn audit_configuration_schema_and_legacy_values_exclude_workspace_mutation
         json!({"value":["file_upload"]})
     );
     assert_eq!(status, 400);
-    aster_drive::db::repository::config_repo::upsert_with_actor(
-        state.writer_db(),
-        "audit_log_recorded_actions",
-        r#"["file_upload","user_login"]"#,
-        None,
-    )
+    state.forge_stores.system_config.upsert(aster_forge_config::SystemConfigUpsert { key: "audit_log_recorded_actions", value: r#"["file_upload","user_login"]"#, visibility: None, sensitivity: None, updated_by: None })
     .await
     .unwrap();
     let (_, config) = request!(

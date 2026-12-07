@@ -380,21 +380,25 @@ impl DbLockSystem {
         webdav::max_active_locks_per_user(self.state.runtime_config())
     }
 
-    async fn ensure_lock_quota<C: ConnectionTrait>(
+    /// In a write transaction the owner row is locked before counting; on a pool (the LOCK
+    /// preflight) the count is a pre-check that the acquiring transaction repeats.
+    async fn ensure_lock_quota<C: crate::db::authority::AuthorityConnection>(
         &self,
         db: &C,
         now: chrono::DateTime<Utc>,
     ) -> Result<(), DavLockPreflightError> {
         let owner_id = self.scope.actor_user_id();
         let max_active_locks = self.max_active_locks_per_owner();
-        user_repo::lock_by_id(db, owner_id).await.map_err(|error| {
-            tracing::warn!(
-                owner_id,
-                error = %error,
-                "failed to lock WebDAV lock owner row"
-            );
-            DavLockPreflightError::GeneralFailure
-        })?;
+        if let Some(txn) = db.write_transaction() {
+            user_repo::lock_by_id(txn, owner_id).await.map_err(|error| {
+                tracing::warn!(
+                    owner_id,
+                    error = %error,
+                    "failed to lock WebDAV lock owner row"
+                );
+                DavLockPreflightError::GeneralFailure
+            })?;
+        }
         let active_locks = lock_repo::count_active_by_owner(db, owner_id, now)
             .await
             .map_err(|error| {
@@ -1042,7 +1046,7 @@ fn root_lock_target(
     }
 }
 
-async fn lock_target_entity<C: ConnectionTrait>(
+async fn lock_target_entity<C: aster_forge_db::transaction::InTransaction>(
     db: &C,
     entity_type: ResourceLockTargetType,
     entity_id: i64,
@@ -1068,7 +1072,7 @@ async fn lock_target_entity<C: ConnectionTrait>(
 ///
 /// Lock roots sharing the same path are satisfied when any active shared-lock token for that root
 /// was submitted. Backend lookup errors remain typed and fail closed.
-pub(crate) async fn revalidate_mutation_locks<C: ConnectionTrait>(
+pub(crate) async fn revalidate_mutation_locks<C: aster_forge_db::transaction::InTransaction>(
     db: &C,
     namespace_id: i64,
     scope: WorkspaceStorageScope,
@@ -1139,7 +1143,7 @@ pub(crate) enum LockMutationAncestorError {
     Backend,
 }
 
-pub(crate) struct WebDavLockMutation<'a, C: ConnectionTrait> {
+pub(crate) struct WebDavLockMutation<'a, C: aster_forge_db::transaction::InTransaction> {
     db: &'a C,
     namespace: resource_lock_namespace::Model,
     projection_changed: bool,
@@ -1148,7 +1152,7 @@ pub(crate) struct WebDavLockMutation<'a, C: ConnectionTrait> {
     projected_before: Vec<resource_lock::Model>,
 }
 
-impl<'a, C: ConnectionTrait> WebDavLockMutation<'a, C> {
+impl<'a, C: aster_forge_db::transaction::InTransaction> WebDavLockMutation<'a, C> {
     pub(crate) async fn begin(
         db: &'a C,
         scope: WorkspaceStorageScope,

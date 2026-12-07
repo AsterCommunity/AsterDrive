@@ -262,7 +262,7 @@ async fn cached_access_token_does_not_refresh_before_expiry() {
     let (db, policy, credential) = setup_credential(&payload).await;
     let refresher = Arc::new(TestTokenRefresher::new(Vec::new()));
     let provider = build_microsoft_graph_credential_token_provider_with_refresher(
-        db,
+        crate::storage::connectors::test_support::credential_persistence(&db).await,
         KEY.to_string(),
         &policy,
         &credential,
@@ -288,7 +288,7 @@ async fn refresh_success_rotates_tokens_and_revision() {
         3600,
     ))]));
     let provider = build_microsoft_graph_credential_token_provider_with_refresher(
-        db.clone(),
+        crate::storage::connectors::test_support::credential_persistence(&db).await,
         KEY.to_string(),
         &policy,
         &credential,
@@ -321,7 +321,7 @@ async fn missing_refresh_token_marks_reauthorization_required() {
     let payload = credential_payload("expired", None, Some(Utc::now() - Duration::minutes(1)));
     let (db, policy, credential) = setup_credential(&payload).await;
     let provider = build_microsoft_graph_credential_token_provider_with_refresher(
-        db.clone(),
+        crate::storage::connectors::test_support::credential_persistence(&db).await,
         KEY.to_string(),
         &policy,
         &credential,
@@ -357,7 +357,7 @@ async fn transient_refresh_failure_preserves_authorized_status() {
     );
     let (db, policy, credential) = setup_credential(&payload).await;
     let provider = build_microsoft_graph_credential_token_provider_with_refresher(
-        db.clone(),
+        crate::storage::connectors::test_support::credential_persistence(&db).await,
         KEY.to_string(),
         &policy,
         &credential,

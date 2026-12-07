@@ -26,13 +26,7 @@ async fn restricted_optional_identity_never_receives_authenticated_custom_config
     let user = user_repo::find_by_id(state.writer_db(), account.id)
         .await
         .unwrap();
-    config_repo::upsert_with_options(
-        state.writer_db(),
-        "custom.member_hint",
-        "members-only",
-        Some(ConfigVisibility::Authenticated),
-        None,
-    )
+    state.forge_stores.system_config.upsert(aster_forge_config::SystemConfigUpsert { key: "custom.member_hint", value: "members-only", visibility: Some(ConfigVisibility::Authenticated), sensitivity: None, updated_by: None })
     .await
     .unwrap();
     let mut active: user::ActiveModel = user.into();
@@ -42,7 +36,7 @@ async fn restricted_optional_identity_never_receives_authenticated_custom_config
         .await
         .unwrap();
     assert!(
-        local::verify_token(&access, &state.config.auth.jwt_secret)
+        local::verify_token(state.writer_db(), &access, &state.config.auth.jwt_secret).await
             .unwrap()
             .password_change
     );
@@ -98,7 +92,7 @@ async fn password_change_rejects_revoked_generation_and_revoked_session() {
             local::issue_tokens_for_user(state.writer_db(), &state, &user, None, None)
                 .await
                 .unwrap();
-        let claims = local::verify_token(&access, &state.config.auth.jwt_secret).unwrap();
+        let claims = local::verify_token(state.writer_db(), &access, &state.config.auth.jwt_secret).await.unwrap();
         match revoke_all {
             true => {
                 local::revoke_user_sessions(&state, user.id).await.unwrap();
@@ -141,7 +135,7 @@ async fn concurrent_password_changes_cannot_both_replace_the_verified_password()
     let (access, _) = local::issue_tokens_for_user(state.writer_db(), &state, &user, None, None)
         .await
         .unwrap();
-    let claims = local::verify_token(&access, &state.config.auth.jwt_secret).unwrap();
+    let claims = local::verify_token(state.writer_db(), &access, &state.config.auth.jwt_secret).await.unwrap();
     let (first, second) = tokio::join!(
         local::change_password(&state, &claims, "password123", "first-new-password-123"),
         local::change_password(&state, &claims, "password123", "second-new-password-123"),
@@ -227,7 +221,7 @@ async fn email_confirmation_rechecks_blocklist_without_reapplying_allowlist() {
                 },
             ),
         ] {
-            let value = config_repo::upsert_with_options(state.writer_db(), key, value, None, None)
+            let value = state.forge_stores.system_config.upsert(aster_forge_config::SystemConfigUpsert { key: key, value: value, visibility: None, sensitivity: None, updated_by: None })
                 .await
                 .unwrap();
             state.runtime_config.apply(value);
@@ -284,7 +278,7 @@ async fn established_storage_stream_closes_at_the_verified_access_expiry() {
     let (access, _) = local::issue_tokens_for_user(state.writer_db(), &state, &user, None, None)
         .await
         .unwrap();
-    let claims = local::verify_token(&access, &state.config.auth.jwt_secret).unwrap();
+    let claims = local::verify_token(state.writer_db(), &access, &state.config.auth.jwt_secret).await.unwrap();
     let app = create_test_app!(state.clone());
     let response = test::call_service(
         &app,

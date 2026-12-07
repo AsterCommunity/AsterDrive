@@ -6,7 +6,7 @@ use aster_forge_tasks::{
     set_task_step_succeeded,
 };
 use chrono::Utc;
-use sea_orm::{ActiveModelTrait, ConnectionTrait, Set};
+use sea_orm::{ActiveModelTrait, Set};
 
 use crate::db::repository::{
     background_task_repo, file_repo, folder_repo, folder_tree_operation_repo, lock_namespace_repo,
@@ -212,6 +212,7 @@ pub(crate) async fn process_folder_tree_mutation_task(
     task: &background_task::Model,
     context: TaskExecutionContext,
 ) -> Result<()> {
+    let clock = state.forge_stores.clock.as_ref();
     let lease_guard = context.lease_guard().clone();
     let payload = decode_payload_as::<FolderTreeMutationTask>(task)?;
     let scope = task_scope(task)?;
@@ -226,12 +227,14 @@ pub(crate) async fn process_folder_tree_mutation_task(
             TASK_STEP_WAITING,
             Some("Worker claimed task"),
             None,
+            clock,
         )?;
         set_task_step_active(
             &mut steps,
             TASK_STEP_FOLDER_TREE,
             Some("Scanning folder tree"),
             None,
+            clock,
         )?;
         mark_task_progress(
             state,
@@ -533,6 +536,7 @@ async fn finalize_operation(
     token: &str,
     steps: &mut [TaskStepInfo],
 ) -> Result<()> {
+    let clock = state.forge_stores.clock.as_ref();
     let lock_tokens = [token.to_string()];
     context.ensure_active()?;
     let now = Utc::now();
@@ -693,6 +697,7 @@ async fn finalize_operation(
                     TASK_STEP_FOLDER_TREE,
                     Some("Folder tree mutation finished"),
                     Some((progress, progress)),
+                    clock,
                 )?;
                 let task_result = FolderTreeMutationTaskResult {
                     file_count,
@@ -883,7 +888,7 @@ async fn cleanup_operation(state: &PrimaryAppState, task_id: i64, token: &str) {
 ///
 /// Callers must provide a transaction-backed connection because lock deletion and namespace
 /// generation changes form one atomic cleanup operation.
-pub(super) async fn cleanup_terminal_operation_on<C: ConnectionTrait>(
+pub(super) async fn cleanup_terminal_operation_on<C: aster_forge_db::transaction::InTransaction>(
     db: &C,
     task: &background_task::Model,
 ) -> Result<()> {
@@ -917,7 +922,7 @@ pub(super) async fn cleanup_terminal_operation_on<C: ConnectionTrait>(
     Ok(())
 }
 
-async fn enforce_task_root_lock<C: ConnectionTrait>(
+async fn enforce_task_root_lock<C: aster_forge_db::transaction::InTransaction>(
     db: &C,
     root: &folder_entity::Model,
     tokens: &[String],
@@ -995,14 +1000,13 @@ mod tests {
         ensure_background_depth, should_preserve_resumable_state, take_next_child_frame,
     };
     use aster_forge_db::DatabaseConfig;
-    use crate::db::repository::{background_task_repo, config_repo, folder_repo, lock_repo};
+    use crate::db::repository::{background_task_repo, folder_repo, lock_repo};
     use crate::services::task::spec::{self, FolderTreeMutationTask};
     use crate::services::task::types::{
         FolderTreeMutationOperation, FolderTreeMutationTaskPayload, FolderTreeMutationTaskResult,
         TaskPayload, TaskResult,
     };
     use crate::services::workspace::storage::WorkspaceStorageScope;
-    use aster_drive_migration::Migrator;
     use aster_drive_model::entities::{
         background_task, file, file_blob, folder, resource_lock, user,
     };
@@ -1022,28 +1026,30 @@ mod tests {
             }, &aster_drive_metrics::NoopMetrics::arc())
         .await
         .expect("folder-tree memory test DB should connect").writer().clone();
-        crate::db::connection::migrate(&db, aster_forge_utils::id::RuntimeId::generate())
+        let forge_stores = crate::db::connection::migrate(&db, aster_forge_utils::id::RuntimeId::generate())
             .await
             .expect("folder-tree memory test migrations should apply");
-        config_repo::ensure_defaults_with_env(&db, &|_| None)
+        crate::db::repository::config_repo::ensure_defaults_with_env(&db, &forge_stores.system_config, &|_| None)
             .await
             .expect("folder-tree memory test config defaults should exist");
         let runtime_config = Arc::new(crate::config::RuntimeConfig::new());
         runtime_config
-            .reload(&db)
+            .reload(&forge_stores.system_config)
             .await
             .expect("folder-tree memory test runtime config should reload");
         let cache = aster_forge_cache::create_cache(&aster_forge_cache::CacheConfig {
             ..Default::default()
-        })
+        }, aster_forge_cache::CacheMetrics::disabled())
         .await;
         let storage_change_bus = crate::services::events::storage_change::StorageChangeBus::new(
             crate::services::events::storage_change::STORAGE_CHANGE_CHANNEL_CAPACITY,
         );
 
         crate::runtime::PrimaryAppState {
-            audit_writer: crate::runtime::test_support::audit_writer(&db).await,
+            audit_writer: crate::runtime::test_support::audit_writer(&forge_stores).await,
             db_handles: aster_forge_db::DbHandles::single(db),
+            forge_stores: forge_stores.clone(),
+            rate_limiter: crate::runtime::test_support::memory_rate_limiter().await,
             driver_registry: Arc::new(
                 crate::storage::DriverRegistry::noop()
                     .expect("built-in storage connector registry"),
@@ -2167,9 +2173,13 @@ mod tests {
         let task = background_task_repo::find_by_id(state.writer_db(), created.id)
             .await
             .expect("folder-tree task should reload for terminal cleanup");
-        super::cleanup_terminal_operation_on(state.writer_db(), &task)
+        let txn = aster_forge_db::transaction::begin(state.writer_db())
+            .await
+            .unwrap();
+        super::cleanup_terminal_operation_on(&txn, &task)
             .await
             .expect("terminal cleanup should ignore unrelated locks");
+        aster_forge_db::transaction::commit(txn).await.unwrap();
         assert!(
             lock_repo::find_by_token(state.writer_db(), &unrelated_lock.token)
                 .await

@@ -6,14 +6,14 @@ use crate::services::workspace::scope::{WorkspaceResourceScope, WorkspaceStorage
 
 /// Locks the authoritative quota row before child rows with owner foreign keys are written.
 /// This avoids InnoDB shared-to-exclusive lock upgrades during concurrent file finalization.
-pub(crate) async fn lock_storage_usage<C: ConnectionTrait>(
+pub(crate) async fn lock_storage_usage<C: aster_forge_db::transaction::InTransaction>(
     db: &C,
     scope: WorkspaceStorageScope,
 ) -> Result<()> {
     lock_storage_usage_for_resource_scope(db, scope.into()).await
 }
 
-pub(crate) async fn lock_storage_usage_for_resource_scope<C: ConnectionTrait>(
+pub(crate) async fn lock_storage_usage_for_resource_scope<C: aster_forge_db::transaction::InTransaction>(
     db: &C,
     scope: WorkspaceResourceScope,
 ) -> Result<()> {

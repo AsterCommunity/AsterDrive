@@ -4,7 +4,6 @@
 use crate::config::branding;
 use crate::config::site_url;
 use crate::config::{auth_runtime, media_processing, operations};
-use crate::db::repository::config_repo;
 use crate::errors::Result;
 use crate::runtime::SharedRuntimeState;
 use crate::services::preview::apps;
@@ -160,7 +159,15 @@ pub async fn get_public_custom_config(
     state: &impl SharedRuntimeState,
     include_authenticated: bool,
 ) -> Result<PublicCustomConfig> {
-    let entries = config_repo::find_visible_custom(state.reader_db(), include_authenticated)
+    let audience = if include_authenticated {
+        aster_forge_config::ConfigAudience::Authenticated
+    } else {
+        aster_forge_config::ConfigAudience::Public
+    };
+    let entries = state
+        .forge_stores()
+        .system_config
+        .list_visible_custom(audience)
         .await?
         .into_iter()
         .map(|config| (config.key, config.value))

@@ -11,6 +11,8 @@ mod lifecycle;
 /// tests, so direct trait calls do not accidentally bypass registry validation.
 struct TestContext {
     db: sea_orm::DatabaseConnection,
+    forge_stores: crate::db::forge_stores::ForgeStores,
+    persistence: crate::services::storage_policy::credential::OauthCredentialPersistence,
     policy: storage_policy::Model,
     config: crate::config::Config,
     runtime: crate::config::RuntimeConfig,
@@ -21,7 +23,11 @@ impl TestContext {
     async fn new(values: serde_json::Value, credential: Option<GoogleDriveCredentialV1>) -> Self {
         use sea_orm::ActiveModelTrait;
         let db = sea_orm::Database::connect("sqlite::memory:").await.unwrap();
-        test_support::migrate_current_storage_test_schema(&db).await;
+        let forge_stores = test_support::migrate_current_storage_test_schema(&db).await;
+        let persistence = crate::services::storage_policy::credential::OauthCredentialPersistence {
+            db: db.clone(),
+            audit_logs: forge_stores.audit_logs.clone(),
+        };
         let policy = test_support::insertable_policy(test_support::policy(
             GoogleDriveConnector::ID,
             1,
@@ -47,6 +53,8 @@ impl TestContext {
         }
         Self {
             db,
+            forge_stores,
+            persistence,
             policy,
             config,
             runtime: crate::config::RuntimeConfig::new(),
@@ -212,7 +220,7 @@ async fn encrypted_credential_info_failure_states_and_runtime_revocation() {
     );
     assert!(
         GoogleDriveConnector
-            .load_runtime_credential(&db, &config, &policy, &row)
+            .load_runtime_credential(&test_support::credential_persistence(&db).await, &config, &policy, &row)
             .await
             .unwrap()
             .is_none()
@@ -281,7 +289,7 @@ async fn encrypted_credential_info_failure_states_and_runtime_revocation() {
             .is_none()
     );
     let provider = GoogleTokenProvider::new(
-        Some(db.clone()),
+        Some(test_support::credential_persistence(&db).await),
         KEY.into(),
         policy.id,
         payload(),

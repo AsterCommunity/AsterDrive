@@ -8,8 +8,9 @@ use aster_forge_mail::{MailOutboxCreate, MailOutboxDelivery, MailOutboxEntry, Ma
 use aster_forge_utils::idempotency_key::IdempotencyKey;
 use chrono::Utc;
 
+use crate::config::mail::MailTemplate;
 use crate::config::{RuntimeConfig, mail};
-use crate::errors::Result;
+use crate::errors::{AsterError, Result};
 use crate::runtime::MailRuntimeState;
 use crate::services::{
     mail::audit,
@@ -45,16 +46,16 @@ pub(crate) async fn enqueue(
     payload: MailTemplatePayload,
 ) -> Result<MailOutboxEntry> {
     crate::services::auth::local::validate_email(to_address)?;
-    let template_code = payload.template_code();
+    let template = payload.template_code();
     let idempotency_key =
-        IdempotencyKey::parse(&format!("{}:{}", template_code.as_str(), uuid::Uuid::now_v7()))?;
+        IdempotencyKey::parse(&format!("{}:{}", template.as_str(), uuid::Uuid::now_v7()))?;
     let now = Utc::now();
     let outcome = store
         .create_in(
             txn,
             MailOutboxCreate {
                 idempotency_key,
-                template_code,
+                template_code: template.code(),
                 to_address: to_address.to_string(),
                 to_name: to_name.map(str::to_string),
                 payload_json: payload.to_stored()?,
@@ -177,11 +178,14 @@ async fn deliver_one(
     delivery: MailOutboxDelivery<MailOutboxEntry>,
 ) -> Result<()> {
     let row = delivery.row();
-    let rendered = template::render(
-        runtime_config,
-        row.template_code.clone(),
-        &row.payload_json,
-    )?;
+    let template = MailTemplate::from_code(&row.template_code).ok_or_else(|| {
+        AsterError::internal_error(format!(
+            "mail outbox row #{} has a template code Drive does not send: {}",
+            row.id,
+            row.template_code.as_str()
+        ))
+    })?;
+    let rendered = template::render(runtime_config, template, &row.payload_json)?;
     delivery
         .send(&mail::runtime_mail_settings(runtime_config), rendered)
         .await?;

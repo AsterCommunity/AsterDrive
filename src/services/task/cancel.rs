@@ -59,7 +59,8 @@ pub(crate) async fn request(
             .await?;
             let task = background_task::Entity::find_by_id(id)
                 .one_for_update(txn)
-                .await?
+                .await
+        .map(crate::db::repository::locked::found_row)?
                 .ok_or_else(|| AsterError::record_not_found("task not found"))?;
             super::ensure_task_in_scope(&task, scope)?;
             if task.kind == BackgroundTaskKind::SystemRuntime {

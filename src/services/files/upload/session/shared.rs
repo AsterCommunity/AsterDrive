@@ -421,7 +421,6 @@ pub(crate) async fn handle_completion_error<C: ConnectionTrait>(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use aster_drive_migration::Migrator;
     use aster_drive_model::types::UploadSessionStatus;
     use std::sync::{
         Arc, Mutex,

@@ -42,6 +42,7 @@ pub(super) async fn materialize_archive_extract_stage(
     root_folder: &folder::Model,
     steps: &mut [TaskStepInfo],
 ) -> Result<ArchiveExtractImportSummary> {
+    let clock = state.forge_stores.clock.as_ref();
     let lease_guard = context.lease_guard();
     context.ensure_active()?;
     let tree = collect_staged_archive_tree(stage_root)?;
@@ -147,6 +148,7 @@ pub(super) async fn materialize_archive_extract_stage(
             TASK_STEP_IMPORT_RESULT,
             Some(&status_text),
             Some((imported_bytes, extracted_bytes)),
+            clock,
         )?;
         mark_task_progress(
             state,

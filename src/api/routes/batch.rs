@@ -4,12 +4,10 @@ use crate::api::api_error_code::ApiErrorCode;
 pub use crate::api::dto::batch::*;
 use crate::api::dto::validate_request;
 use crate::api::middleware::auth::JwtAuth;
-use crate::api::middleware::rate_limit;
 #[cfg(all(debug_assertions, feature = "openapi"))]
 use crate::api::response::ApiResponse;
 use crate::api::routes::team_scope;
 use crate::config::operations;
-use crate::config::{NetworkTrustConfig, RateLimitConfig};
 use crate::errors::{Result, auth_forbidden_with_code};
 use crate::runtime::PrimaryAppState;
 use crate::services::{
@@ -27,14 +25,13 @@ use aster_forge_middleware::actix::rate_limit::RateLimit;
 /// Builds the personal `/api/v1/batch` route scope (delete, move, copy, archive)
 /// behind JWT auth and the write rate limiter.
 pub fn routes(
-    rl: &RateLimitConfig,
-    network_trust: &NetworkTrustConfig,
+    limiters: &crate::api::middleware::rate_limit::RouteLimiters,
 ) -> impl actix_web::dev::HttpServiceFactory + use<> {
-    let limiter = rate_limit::build_rate_limit(&rl.write, &network_trust.trusted_proxies);
+    let limiter = limiters.write.clone();
 
     web::scope("/batch")
         .wrap(JwtAuth)
-        .wrap(Condition::new(rl.enabled, RateLimit::new(&limiter)))
+        .wrap(Condition::new(limiters.enabled, RateLimit::new(&limiter)))
         .route("/delete", web::post().to(batch_delete))
         .route("/move", web::post().to(batch_move))
         .route("/copy", web::post().to(batch_copy))

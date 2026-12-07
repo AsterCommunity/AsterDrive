@@ -120,8 +120,10 @@ pub async fn init_download(
     .await;
     if result.is_err() {
         file::record_download_failure_metric(state, "admin");
+        let txn = aster_forge_db::transaction::begin(state.writer_db()).await?;
         record(
-            state.writer_db(),
+            &state.forge_stores.audit_logs,
+            &txn,
             ctx,
             &scope,
             inspection.as_ref(),
@@ -130,6 +132,7 @@ pub async fn init_download(
             "failed",
         )
         .await?;
+        aster_forge_db::transaction::commit(txn).await?;
     }
     result
 }
@@ -181,6 +184,7 @@ async fn prepare(
     let txn = aster_forge_db::transaction::begin(state.writer_db()).await?;
     let grant = persist(&txn, claims, &download_payload, &grant_id).await?;
     record(
+        &state.forge_stores.audit_logs,
         &txn,
         ctx,
         scope,

@@ -110,7 +110,7 @@ pub async fn run_cross_instance_subscription(
         }
     };
 
-    bus.run_subscription(shutdown, Some(&observer), move |payload| {
+    bus.run_subscription("storage_change", shutdown, Some(&observer), move |payload| {
         let state = state.clone();
         let runtime_id = runtime_id.clone();
         async move {

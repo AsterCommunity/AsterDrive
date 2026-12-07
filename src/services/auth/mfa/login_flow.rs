@@ -156,6 +156,7 @@ pub async fn complete_primary_login_or_start_mfa(
         let password_change_required = local::password_change_required_for_login(state, &current);
         if let Some(pending) = pending_link {
             crate::services::auth::external::complete_pending_link(
+                &state.forge_stores().audit_logs,
                 &txn,
                 pending,
                 &current,
@@ -398,8 +399,8 @@ pub async fn send_email_code(
     {
         let error_message = error.to_string();
         consume_email_code_after_mail_failure(state, record.id).await;
-        mail_audit::log_delivery_failed_with_db(
-            state.writer_db(),
+        mail_audit::log_delivery_failed_with_writer(
+            state.audit_writer(),
             state.runtime_config(),
             mail_audit::MailAuditInput {
                 actor_user_id: user.id,
@@ -688,6 +689,7 @@ pub async fn verify_challenge(
 
         if let Some(flow_id) = flow.external_recovery_flow_id {
             crate::services::auth::external::complete_pending_link(
+                &state.forge_stores().audit_logs,
                 &txn,
                 &crate::services::auth::external::PendingExternalLink {
                     flow_id,

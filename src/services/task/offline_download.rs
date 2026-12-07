@@ -106,6 +106,7 @@ pub(super) async fn process_offline_download_task(
     task: &background_task::Model,
     context: TaskExecutionContext,
 ) -> Result<()> {
+    let clock = state.forge_stores.clock.as_ref();
     // 延迟执行不能继承排队时的团队资格；在读取重放结果、创建临时目录或网络请求前
     // 先检查当前 actor。真正发布时 storage transaction 仍会重新取得 mutation grant。
     crate::services::workspace::scope::authorize_workspace_on(
@@ -136,7 +137,7 @@ pub(super) async fn process_offline_download_task(
             TASK_STEP_VERIFY_SOURCE,
             TASK_STEP_STORE_RESULT,
         ] {
-            set_task_step_succeeded(&mut steps, step, Some("File imported"), None)?;
+            set_task_step_succeeded(&mut steps, step, Some("File imported"), None, clock)?;
         }
         let result = OfflineDownloadTaskResult {
             file_id: stored.id,
@@ -184,12 +185,14 @@ pub(super) async fn process_offline_download_task(
             TASK_STEP_WAITING,
             Some("Worker claimed task"),
             None,
+            clock,
         )?;
         set_task_step_active(
             &mut steps,
             TASK_STEP_VALIDATE_SOURCE,
             Some("Validating source URL"),
             None,
+            clock,
         )?;
         mark_task_progress(
             state,
@@ -233,12 +236,14 @@ pub(super) async fn process_offline_download_task(
             TASK_STEP_VALIDATE_SOURCE,
             Some("Source URL accepted"),
             None,
+            clock,
         )?;
         set_task_step_active(
             &mut steps,
             TASK_STEP_DOWNLOAD_SOURCE,
             Some("Downloading source file"),
             None,
+            clock,
         )?;
         mark_task_progress(
             state,
@@ -279,12 +284,14 @@ pub(super) async fn process_offline_download_task(
             TASK_STEP_DOWNLOAD_SOURCE,
             Some("Source file downloaded"),
             Some((downloaded.bytes_written, downloaded.progress_total())),
+            clock,
         )?;
         set_task_step_active(
             &mut steps,
             TASK_STEP_VERIFY_SOURCE,
             Some("Verifying downloaded file"),
             Some((downloaded.bytes_written, downloaded.progress_total())),
+            clock,
         )?;
         mark_task_progress(
             state,
@@ -300,6 +307,7 @@ pub(super) async fn process_offline_download_task(
             TASK_STEP_VERIFY_SOURCE,
             Some("Downloaded file verified"),
             Some((downloaded.bytes_written, downloaded.progress_total())),
+            clock,
         )?;
 
         context.ensure_active()?;
@@ -313,6 +321,7 @@ pub(super) async fn process_offline_download_task(
             TASK_STEP_STORE_RESULT,
             Some("Importing file to workspace"),
             Some((downloaded.bytes_written, downloaded.progress_total())),
+            clock,
         )?;
         mark_task_progress(
             state,
@@ -358,6 +367,7 @@ pub(super) async fn process_offline_download_task(
             TASK_STEP_STORE_RESULT,
             Some(&format!("Imported as {}", stored.name)),
             Some((downloaded.bytes_written, downloaded.progress_total())),
+            clock,
         )?;
         let result_json =
             spec::serialize_result::<OfflineDownloadTask>(&OfflineDownloadTaskResult {

@@ -49,7 +49,7 @@ impl ConfigBackup {
             omitted_sensitive_keys: Vec::new(),
         };
         for model in models {
-            let model = crate::config::system_config::apply_definition(model);
+            let model = crate::config::definitions::CONFIG_REGISTRY.apply_definition(model);
             if model.is_sensitive && !include_sensitive {
                 backup.omitted_sensitive_keys.push(model.key);
                 continue;

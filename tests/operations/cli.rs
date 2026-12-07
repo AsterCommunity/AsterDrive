@@ -65,7 +65,7 @@ async fn setup_database_url() -> String {
     .await
     .unwrap().writer().clone();
     aster_drive::db::connection::migrate(&db, aster_forge_utils::id::RuntimeId::generate()).await.unwrap();
-    aster_drive::db::repository::config_repo::ensure_defaults_with_env(&db, &|_| None)
+    aster_drive::db::repository::config_repo::ensure_defaults_with_env(&db, &config_store, &|_| None)
         .await
         .unwrap();
     db.close().await.unwrap();

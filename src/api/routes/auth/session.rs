@@ -31,10 +31,15 @@ use super::cookies::{
     clear_access_cookie, clear_csrf_cookie, clear_refresh_cookie,
 };
 
-fn refresh_cookie_jti(state: &PrimaryAppState, req: &HttpRequest) -> Option<String> {
+async fn refresh_cookie_jti(state: &PrimaryAppState, req: &HttpRequest) -> Option<String> {
     let refresh_token = req.cookie_0_18(REFRESH_COOKIE)?.value().to_string();
-    let claims =
-        local::verify_token(&refresh_token, state.config().auth.jwt_secret.as_str()).ok()?;
+    let claims = local::verify_token(
+        state.writer_db(),
+        &refresh_token,
+        state.config().auth.jwt_secret.as_str(),
+    )
+    .await
+    .ok()?;
     if claims.token_type != TokenType::Refresh {
         return None;
     }
@@ -508,7 +513,7 @@ pub async fn list_sessions(
     let sessions = local::list_auth_sessions(
         state.get_ref(),
         claims.user_id,
-        refresh_cookie_jti(state.get_ref(), &req).as_deref(),
+        refresh_cookie_jti(state.get_ref(), &req).await.as_deref(),
     )
     .await?;
     Ok(HttpResponse::Ok().json(crate::api::response::success(sessions)))
@@ -533,6 +538,7 @@ pub async fn delete_other_sessions(
     claims: web::ReqData<Claims>,
 ) -> Result<HttpResponse> {
     let current_refresh_jti = refresh_cookie_jti(state.get_ref(), &req)
+        .await
         .ok_or_else(|| AsterError::auth_token_invalid("missing current refresh session"))?;
     let removed =
         local::revoke_other_auth_sessions(state.get_ref(), claims.user_id, &current_refresh_jti)
@@ -582,7 +588,7 @@ pub async fn delete_session(
     claims: web::ReqData<Claims>,
     path: web::Path<String>,
 ) -> Result<HttpResponse> {
-    let current_refresh_jti = refresh_cookie_jti(state.get_ref(), &req);
+    let current_refresh_jti = refresh_cookie_jti(state.get_ref(), &req).await;
     let revoked_current = local::revoke_auth_session(
         state.get_ref(),
         claims.user_id,
@@ -654,6 +660,7 @@ pub async fn put_password(
     let (access_token, refresh_token) = local::issue_tokens_for_session(
         state.get_ref(),
         user.id,
+        &claims.sub,
         user.session_version,
         ctx.ip_address.as_deref(),
         ctx.user_agent.as_deref(),

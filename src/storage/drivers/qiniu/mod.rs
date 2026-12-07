@@ -150,20 +150,20 @@ impl QiniuDriver {
                 .read_timeout(config.read_timeout)
                 .timeout(config.operation_timeout)
                 .build()
-                .map_err(http::transport_error)?;
+                .map_err(http::client_build_error)?;
         let download_client = aster_drive_outbound::ClientConfig::new(
             aster_drive_outbound::Profile::ProviderDownload,
         )
         .connect_timeout(config.connect_timeout)
         .read_timeout(config.read_timeout)
         .build()
-        .map_err(http::transport_error)?;
+        .map_err(http::client_build_error)?;
         // Upload progress/acknowledgement watchdogs remain in send_upload.
         let upload_client =
             aster_drive_outbound::ClientConfig::new(aster_drive_outbound::Profile::ProviderUpload)
                 .connect_timeout(config.connect_timeout)
                 .build()
-                .map_err(http::transport_error)?;
+                .map_err(http::client_build_error)?;
         Ok(Self {
             config,
             credentials,

@@ -7,7 +7,8 @@ use super::{GoogleDriveConnector, GoogleDriveCredentialV1};
 use crate::services::storage_policy::credential::{
     OAUTH_AUDIT_EVENT_AUTHORIZATION_FAILED, OAUTH_AUDIT_EVENT_CREDENTIAL_REFRESHED,
     OAUTH_AUDIT_EVENT_REAUTH_REQUIRED, OAUTH_AUDIT_RESULT_FAILED, OAUTH_AUDIT_RESULT_SUCCESS,
-    StorageCredentialOauthAuditDetails, write_storage_credential_oauth_audit,
+    OauthCredentialPersistence, StorageCredentialOauthAuditDetails,
+    write_storage_credential_oauth_audit,
 };
 use crate::{
     db::repository::storage_policy_connector_credential_repo as repo,
@@ -72,7 +73,7 @@ pub(super) enum CredentialUse {
 pub(super) struct GoogleTokenProvider {
     // Runtime uses the authoritative encrypted row; cleanup uses an encrypted snapshot
     // decoded by the connector after the policy and its credential row have been removed.
-    db: Option<sea_orm::DatabaseConnection>,
+    persistence: Option<OauthCredentialPersistence>,
     key: String,
     policy_id: i64,
     cache: Mutex<GoogleDriveCredentialV1>,
@@ -91,14 +92,14 @@ impl std::fmt::Debug for GoogleTokenProvider {
 
 impl GoogleTokenProvider {
     pub(super) fn new(
-        db: Option<sea_orm::DatabaseConnection>,
+        persistence: Option<OauthCredentialPersistence>,
         key: String,
         policy_id: i64,
         payload: GoogleDriveCredentialV1,
         usage: CredentialUse,
     ) -> Result<Arc<Self>> {
         Ok(Arc::new(Self {
-            db,
+            persistence,
             key,
             policy_id,
             cache: Mutex::new(payload),
@@ -116,9 +117,9 @@ impl GoogleTokenProvider {
     }
 
     async fn audit(&self, event: &str, result: &str) {
-        if let Some(db) = &self.db {
+        if let Some(persistence) = &self.persistence {
             write_storage_credential_oauth_audit(
-                db,
+                persistence,
                 0,
                 StorageCredentialOauthAuditDetails {
                     event,
@@ -138,7 +139,7 @@ impl GoogleTokenProvider {
     async fn resolve(&self) -> Result<String> {
         let mut cache = self.cache.lock().await;
         for _ in 0..3 {
-            let row = if let Some(db) = &self.db {
+            let row = if let Some(db) = self.persistence.as_ref().map(|persistence| &persistence.db) {
                 let row = repo::find_by_policy(db, self.policy_id)
                     .await?
                     .ok_or_else(|| {
@@ -223,7 +224,7 @@ impl GoogleTokenProvider {
                     })?;
                     auth.status = next_status;
                     auth.status_reason = Some(failure.reason.into());
-                    if let (Some(db), Some(row)) = (&self.db, row.as_ref())
+                    if let (Some(db), Some(row)) = (self.persistence.as_ref().map(|persistence| &persistence.db), row.as_ref())
                         && !persist(db, &self.key, row, &failed).await?
                     {
                         continue;
@@ -267,7 +268,7 @@ impl GoogleTokenProvider {
             auth.last_refreshed_at = Some(now);
             auth.status_reason = None;
             let access = auth.access_token.clone();
-            if let (Some(db), Some(row)) = (&self.db, row.as_ref())
+            if let (Some(db), Some(row)) = (self.persistence.as_ref().map(|persistence| &persistence.db), row.as_ref())
                 && !persist(db, &self.key, row, &updated).await?
             {
                 continue;

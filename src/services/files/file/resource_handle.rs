@@ -578,7 +578,7 @@ mod tests {
             }, &aster_drive_metrics::NoopMetrics::arc())
         .await
         .expect("resource handle database should connect").writer().clone();
-        crate::storage::connectors::test_support::migrate_current_storage_test_schema(&db).await;
+        let forge_stores = crate::storage::connectors::test_support::migrate_current_storage_test_schema(&db).await;
 
         let now = Utc::now();
         let mut policy = policy.unwrap_or_else(|| {
@@ -615,7 +615,7 @@ mod tests {
         .await
         .expect("resource handle user should be inserted");
 
-        policy::ensure_policy_groups_seeded(&db)
+        policy::ensure_policy_groups_seeded(&db, &forge_stores.system_config)
             .await
             .expect("resource handle policy groups should be seeded");
 
@@ -631,7 +631,7 @@ mod tests {
         let runtime_config = Arc::new(RuntimeConfig::new());
         let cache = cache::create_cache(&CacheConfig {
             ..Default::default()
-        })
+        }, aster_forge_cache::CacheMetrics::disabled())
         .await;
 
         let mut config = Config::default();
@@ -643,8 +643,10 @@ mod tests {
         );
 
         let state = PrimaryAppState {
-            audit_writer: crate::runtime::test_support::audit_writer(&db).await,
+            audit_writer: crate::runtime::test_support::audit_writer(&forge_stores).await,
             db_handles: aster_forge_db::DbHandles::single(db.clone()),
+            forge_stores: forge_stores.clone(),
+            rate_limiter: crate::runtime::test_support::memory_rate_limiter().await,
             driver_registry,
             runtime_config: runtime_config.clone(),
             policy_snapshot,

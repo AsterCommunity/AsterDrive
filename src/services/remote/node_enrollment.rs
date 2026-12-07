@@ -364,6 +364,7 @@ mod tests {
                 ..Default::default()
             },
             NodeRuntimeMode::Follower,
+            aster_forge_utils::id::RuntimeId::generate(),
         )
         .await
         .expect("node enrollment test db should initialize");

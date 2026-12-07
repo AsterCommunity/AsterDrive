@@ -260,7 +260,10 @@ async fn retry_task_record(
     cleanup_task_temp_dir_for_task_kind(state, task.kind, task.id).await?;
     // 手动重试会复用同一条任务记录，而不是新建“子任务”。
     // 这样前端和审计侧只需要跟踪一个稳定 task_id。
-    let steps_json = serialize_task_steps(&registry::initial_task_steps(task.kind))?;
+    let steps_json = serialize_task_steps(&registry::initial_task_steps(
+        task.kind,
+        state.forge_stores().clock.as_ref(),
+    ))?;
     let max_attempts = registry::max_attempts(state.runtime_config().as_ref(), task.kind);
 
     let now = Utc::now();
@@ -648,9 +651,12 @@ impl<S: BackgroundTaskSpec> TypedTaskCreate<S> {
         self
     }
 
-    fn steps_json(&self) -> Result<Option<StoredTaskSteps>> {
+    fn steps_json(
+        &self,
+        clock: &dyn aster_forge_utils::time::Clock,
+    ) -> Result<Option<StoredTaskSteps>> {
         if self.include_steps {
-            serialize_task_steps(&registry::initial_task_steps(S::KIND)).map(Some)
+            serialize_task_steps(&registry::initial_task_steps(S::KIND, clock)).map(Some)
         } else {
             Ok(None)
         }
@@ -669,7 +675,7 @@ impl<S: BackgroundTaskSpec> TypedTaskCreate<S> {
         state: &impl SharedRuntimeState,
     ) -> Result<background_task::ActiveModel> {
         let payload_json = spec::serialize_payload::<S>(&self.payload)?;
-        let steps_json = self.steps_json()?;
+        let steps_json = self.steps_json(state.forge_stores().clock.as_ref())?;
         let status_text = self.status_text_for_insert();
         let last_error = self.last_error_for_insert();
 

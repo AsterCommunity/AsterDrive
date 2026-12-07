@@ -290,7 +290,6 @@ mod tests {
     use crate::storage::{DriverRegistry, PolicySnapshot};
     use actix_web::http::header::{self, HeaderValue};
     use actix_web::{HttpRequest, test, web};
-    use aster_drive_migration::Migrator;
     use aster_drive_model::entities::{user, webdav_account};
     use aster_drive_model::types::{UserRole, UserStatus};
     use aster_forge_cache as cache;
@@ -322,7 +321,7 @@ mod tests {
             }, &aster_drive_metrics::NoopMetrics::arc())
         .await
         .expect("webdav auth test database should connect").writer().clone();
-        crate::db::connection::migrate(&db, aster_forge_utils::id::RuntimeId::generate())
+        let forge_stores = crate::db::connection::migrate(&db, aster_forge_utils::id::RuntimeId::generate())
             .await
             .expect("webdav auth test migrations should succeed");
 
@@ -330,14 +329,16 @@ mod tests {
             RuntimeConfig::with_password_hash_policy(1, password_hash_policy(16))
                 .expect("webdav auth test password hash policy should be valid"),
         );
-        let cache = cache::create_cache(&CacheConfig::default()).await;
+        let cache = cache::create_cache(&CacheConfig::default(), aster_forge_cache::CacheMetrics::disabled()).await;
         let storage_change_bus = crate::services::events::storage_change::StorageChangeBus::new(
             crate::services::events::storage_change::STORAGE_CHANGE_CHANNEL_CAPACITY,
         );
 
         PrimaryAppState {
-            audit_writer: crate::runtime::test_support::audit_writer(&db).await,
+            audit_writer: crate::runtime::test_support::audit_writer(&forge_stores).await,
             db_handles: aster_forge_db::DbHandles::single(db),
+            forge_stores: forge_stores.clone(),
+            rate_limiter: crate::runtime::test_support::memory_rate_limiter().await,
             driver_registry: Arc::new(
                 DriverRegistry::noop().expect("built-in storage connector registry"),
             ),
@@ -424,17 +425,18 @@ mod tests {
     }
 
     fn default_protection() -> WebdavAuthProtection {
-        WebdavAuthProtection::new(true, &RateLimitTier::default(), &[])
+        WebdavAuthProtection::new(true, &RateLimitTier::default(), &Default::default())
     }
 
-    fn strict_protection(trusted_proxies: &[String]) -> WebdavAuthProtection {
+    fn strict_protection(trusted_proxies: &[&str]) -> WebdavAuthProtection {
         WebdavAuthProtection::new(
             true,
             &RateLimitTier {
                 seconds_per_request: NonZeroU64::new(60).unwrap(),
                 burst_size: NonZeroU32::new(1).unwrap(),
             },
-            trusted_proxies,
+            &aster_forge_utils::net::TrustedProxies::parse(trusted_proxies)
+                .expect("test trusted proxies should parse"),
         )
     }
 
@@ -445,7 +447,7 @@ mod tests {
                 seconds_per_request: NonZeroU64::new(1).unwrap(),
                 burst_size: NonZeroU32::new(100).unwrap(),
             },
-            &[],
+            &Default::default(),
         )
     }
 
@@ -730,7 +732,7 @@ mod tests {
     async fn ip_limiter_uses_forwarded_ip_only_for_trusted_proxy() {
         let state = build_auth_test_state().await;
         let (username, _, _, _, _) = seed_webdav_account(&state).await;
-        let protection = strict_protection(&["10.0.0.0/8".to_string()]);
+        let protection = strict_protection(&["10.0.0.0/8"]);
 
         let first = request_with_auth(
             HeaderValue::from_str(&format!(
@@ -812,7 +814,7 @@ mod tests {
     async fn untrusted_peer_cannot_merge_ip_buckets_with_forwarded_header() {
         let state = build_auth_test_state().await;
         let (username, _, _, _, _) = seed_webdav_account(&state).await;
-        let protection = strict_protection(&["10.0.0.0/8".to_string()]);
+        let protection = strict_protection(&["10.0.0.0/8"]);
 
         for (password, peer) in [
             ("wrong-one", "198.51.100.10:12345"),
@@ -1015,7 +1017,7 @@ mod tests {
                 seconds_per_request: NonZeroU64::new(60).unwrap(),
                 burst_size: NonZeroU32::new(1).unwrap(),
             },
-            &[],
+            &aster_forge_utils::net::TrustedProxies::default(),
         );
 
         for index in 0..10 {

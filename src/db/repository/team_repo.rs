@@ -87,10 +87,11 @@ pub async fn find_by_id<C: ConnectionTrait>(db: &C, id: i64) -> Result<team::Mod
 }
 
 /// Locks a team row for quota-authoritative transaction ordering.
-pub async fn lock_by_id<C: ConnectionTrait>(db: &C, id: i64) -> Result<team::Model> {
+pub async fn lock_by_id<C: aster_forge_db::transaction::InTransaction>(db: &C, id: i64) -> Result<team::Model> {
     Team::find_by_id(id)
         .one_for_update(db)
         .await
+        .map(crate::db::repository::locked::found_row)
         .map_err(AsterError::from)?
         .ok_or_else(|| AsterError::record_not_found(format!("team #{id}")))
 }
@@ -125,12 +126,13 @@ pub async fn find_archived_by_id<C: ConnectionTrait>(db: &C, id: i64) -> Result<
 ///
 /// Other backends fall back to an unlocked read. Errors with `RecordNotFound` when the
 /// team does not exist or is archived.
-pub async fn lock_active_by_id<C: ConnectionTrait>(db: &C, id: i64) -> Result<team::Model> {
+pub async fn lock_active_by_id<C: aster_forge_db::transaction::InTransaction>(db: &C, id: i64) -> Result<team::Model> {
     Team::find()
         .filter(team::Column::Id.eq(id))
         .filter(team::Column::ArchivedAt.is_null())
         .one_for_update(db)
         .await
+        .map(crate::db::repository::locked::found_row)
         .map_err(AsterError::from)?
         .ok_or_else(|| AsterError::record_not_found(format!("team #{id}")))
 }
@@ -139,12 +141,13 @@ pub async fn lock_active_by_id<C: ConnectionTrait>(db: &C, id: i64) -> Result<te
 ///
 /// Other backends fall back to an unlocked read. Errors with `RecordNotFound` when the
 /// team does not exist or is not archived.
-pub async fn lock_archived_by_id<C: ConnectionTrait>(db: &C, id: i64) -> Result<team::Model> {
+pub async fn lock_archived_by_id<C: aster_forge_db::transaction::InTransaction>(db: &C, id: i64) -> Result<team::Model> {
     Team::find()
         .filter(team::Column::Id.eq(id))
         .filter(team::Column::ArchivedAt.is_not_null())
         .one_for_update(db)
         .await
+        .map(crate::db::repository::locked::found_row)
         .map_err(AsterError::from)?
         .ok_or_else(|| AsterError::record_not_found(format!("team #{id}")))
 }

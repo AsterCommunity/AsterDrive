@@ -925,7 +925,6 @@ mod tests {
     use aster_forge_db::DatabaseConfig;
     use crate::db;
     use crate::storage::{DriverRegistry, PolicySnapshot};
-    use aster_drive_migration::Migrator;
     use aster_drive_model::types::RemoteNodeTransportMode;
     use aster_forge_cache::CacheConfig;
     use async_trait::async_trait;
@@ -943,16 +942,20 @@ mod tests {
             _message: aster_forge_config::ConfigReloadMessage,
         ) -> aster_forge_config::Result<()> {
             self.publish_attempts.fetch_add(1, Ordering::SeqCst);
-            Err(aster_forge_config::ConfigCoreError::notification(
-                "injected config notification failure",
+            Err(aster_forge_config::ConfigCoreError::Notification(
+                aster_forge_config::ConfigNotificationError::Channel(
+                    tokio::sync::broadcast::error::RecvError::Closed,
+                ),
             ))
         }
 
         async fn subscribe(
             &self,
         ) -> aster_forge_config::Result<aster_forge_config::ConfigNotification> {
-            Err(aster_forge_config::ConfigCoreError::notification(
-                "injected config subscription failure",
+            Err(aster_forge_config::ConfigCoreError::Notification(
+                aster_forge_config::ConfigNotificationError::Channel(
+                    tokio::sync::broadcast::error::RecvError::Closed,
+                ),
             ))
         }
     }
@@ -968,22 +971,24 @@ mod tests {
             }, &aster_drive_metrics::NoopMetrics::arc())
         .await
         .expect("remote node service test database should connect").writer().clone();
-        crate::db::connection::migrate(&database, aster_forge_utils::id::RuntimeId::generate())
+        let forge_stores = crate::db::connection::migrate(&database, aster_forge_utils::id::RuntimeId::generate())
             .await
             .expect("remote node service migrations should succeed");
         let runtime_config = Arc::new(RuntimeConfig::new());
         let cache = aster_forge_cache::create_cache(&CacheConfig {
             backend: "memory".to_string(),
             ..Default::default()
-        })
+        }, aster_forge_cache::CacheMetrics::disabled())
         .await;
         let storage_change_bus = crate::services::events::storage_change::StorageChangeBus::new(
             crate::services::events::storage_change::STORAGE_CHANGE_CHANNEL_CAPACITY,
         );
 
         crate::runtime::PrimaryAppState {
-            audit_writer: crate::runtime::test_support::audit_writer(&database).await,
+            audit_writer: crate::runtime::test_support::audit_writer(&forge_stores).await,
             db_handles: aster_forge_db::DbHandles::single(database),
+            forge_stores: forge_stores.clone(),
+            rate_limiter: crate::runtime::test_support::memory_rate_limiter().await,
             driver_registry: Arc::new(
                 DriverRegistry::noop().expect("built-in storage connector registry"),
             ),

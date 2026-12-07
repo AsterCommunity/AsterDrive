@@ -24,6 +24,12 @@ pub struct Model {
     /// verification and notifications.
     #[sea_orm(unique)]
     pub email: String,
+    /// Public account identity: a canonical lowercase UUID v4, unique and never changed. It is
+    /// the subject of every session JWT (`AccountPublicId`); inserts generate it
+    /// ([`ActiveModelBehavior::before_save`]). Not part of API responses.
+    #[sea_orm(unique)]
+    #[serde(skip_serializing)]
+    pub public_id: String,
     /// Local password hash (algorithm-tagged string); never serialized to
     /// API responses.
     #[serde(skip_serializing)]
@@ -111,4 +117,16 @@ impl Related<super::storage_policy_group::Entity> for Entity {
     }
 }
 
-impl ActiveModelBehavior for ActiveModel {}
+#[async_trait::async_trait]
+impl ActiveModelBehavior for ActiveModel {
+    /// Every new account gets a fresh public id unless the caller supplied one.
+    async fn before_save<C>(mut self, _db: &C, insert: bool) -> Result<Self, DbErr>
+    where
+        C: ConnectionTrait,
+    {
+        if insert && self.public_id.is_not_set() {
+            self.public_id = sea_orm::ActiveValue::Set(uuid::Uuid::new_v4().to_string());
+        }
+        Ok(self)
+    }
+}

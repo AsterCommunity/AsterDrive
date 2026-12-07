@@ -9,7 +9,6 @@ use aes_gcm::{
     Aes256Gcm, Nonce,
     aead::{Aead, Generate, KeyInit},
 };
-use aster_drive_migration::Migrator;
 use aster_forge_test::postgres::{PostgresTestContainer, PostgresTestDatabase};
 use aster_forge_test::process::{TestProcess, available_loopback_port};
 use aster_forge_test::redis::RedisTestContainer;
@@ -611,10 +610,7 @@ impl SharedServices {
 }
 
 async fn seed_runtime_config(database: &DatabaseConnection, smtp_port: u16) {
-    aster_drive::db::repository::config_repo::ensure_defaults_with_env(
-        database,
-        &|_| None::<String>,
-    )
+    aster_drive::db::repository::config_repo::ensure_defaults_with_env(database, &config_store, &|_| None::<String>)
     .await
     .expect("seed runtime config defaults");
 
@@ -657,7 +653,7 @@ async fn seed_runtime_config(database: &DatabaseConnection, smtp_port: u16) {
         ),
     ];
     for (key, value) in values {
-        aster_drive::db::repository::config_repo::upsert_with_actor(database, key, &value, None)
+        config_store.upsert(aster_forge_config::SystemConfigUpsert { key: key, value: &value, visibility: None, sensitivity: None, updated_by: None })
             .await
             .unwrap_or_else(|error| panic!("seed runtime config {key}: {error}"));
     }
@@ -1318,7 +1314,7 @@ async fn create_due_invitation_mail(
     aster_forge_db::create_mail_outbox_row(
         database,
         aster_forge_db::MailOutboxCreate {
-            template_code: aster_forge_mail::MailTemplateCode::UserInvitation,
+            template_code: aster_drive::config::mail::MailTemplate::UserInvitation,
             to_address: "e2e@example.com".to_string(),
             to_name: Some("E2E Recipient".to_string()),
             payload_json: payload,
@@ -1444,12 +1440,7 @@ async fn seed_reverse_tunnel_node(
 }
 
 async fn defer_remote_node_health_tests(database: &DatabaseConnection) {
-    aster_drive::db::repository::config_repo::upsert_with_actor(
-        database,
-        aster_drive::config::definitions::REMOTE_NODE_HEALTH_TEST_INTERVAL_SECS_KEY,
-        "3600",
-        None,
-    )
+    config_store.upsert(aster_forge_config::SystemConfigUpsert { key: aster_drive::config::definitions::REMOTE_NODE_HEALTH_TEST_INTERVAL_SECS_KEY, value: "3600", visibility: None, sensitivity: None, updated_by: None })
     .await
     .expect("defer automatic remote-node health tests during tunnel routing E2E");
 }
@@ -1796,12 +1787,7 @@ async fn cluster_local_filesystem_upload_is_cross_primary_and_race_safe() {
     let database = services.connect_database().await;
     let policy_id =
         configure_default_local_policy(&database, &services.filesystem_root, true).await;
-    aster_drive::db::repository::config_repo::upsert_with_actor(
-        &database,
-        aster_drive::config::definitions::MAINTENANCE_CLEANUP_INTERVAL_SECS_KEY,
-        "1",
-        None,
-    )
+    config_store.upsert(aster_forge_config::SystemConfigUpsert { key: aster_drive::config::definitions::MAINTENANCE_CLEANUP_INTERVAL_SECS_KEY, value: "1", visibility: None, sensitivity: None, updated_by: None })
     .await
     .expect("accelerate upload cleanup for cluster filesystem E2E");
     let client = aster_forge_http::HttpClient::builder()
@@ -2736,12 +2722,7 @@ async fn config_sync_propagates_and_reconciles_after_redis_outage() {
 
     services.redis.stop().await;
     let database = services.connect_database().await;
-    aster_drive::db::repository::config_repo::upsert(
-        &database,
-        "auth_allow_user_registration",
-        "true",
-        1,
-    )
+    config_store.upsert(aster_forge_config::SystemConfigUpsert { key: "auth_allow_user_registration", value: "true", visibility: None, sensitivity: None, updated_by: Some(1) })
     .await
     .expect("update authoritative config while notification transport is offline");
     tokio::time::sleep(Duration::from_millis(750)).await;
@@ -3252,7 +3233,7 @@ async fn split_roles_isolate_consumption_and_recover_a_zero_worker_backlog() {
         ("cors_enabled", "true"),
         ("cors_allowed_origins", r#"["https://allowed.example.com"]"#),
     ] {
-        aster_drive::db::repository::config_repo::upsert_with_actor(&db, key, value, None)
+        config_store.upsert(aster_forge_config::SystemConfigUpsert { key: key, value: value, visibility: None, sensitivity: None, updated_by: None })
             .await
             .unwrap();
     }

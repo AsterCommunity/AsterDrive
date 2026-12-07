@@ -28,7 +28,8 @@ pub async fn reconcile_storage_topology(state: &impl SharedRuntimeState) -> Resu
         crate::config::node_mode::NodeRuntimeMode::Primary => {
             state
                 .driver_registry()
-                .reload_primary_state(state.writer_db(), state.config())
+                .reload_primary_state(
+            &crate::services::storage_policy::credential::OauthCredentialPersistence::of(state), state.config())
                 .await?;
         }
         crate::config::node_mode::NodeRuntimeMode::Follower => {
@@ -227,16 +228,12 @@ where
                 );
                 state
                     .runtime_config()
-                    .reload(state.writer_db())
+                    .reload(&state.forge_stores().system_config)
                     .await
-                    .map_err(|error| {
-                        aster_forge_config::ConfigCoreError::store(error.to_string())
-                    })?;
+                    .map_err(aster_forge_config::ConfigCoreError::store)?;
                 reconcile_storage_topology(state.as_ref())
                     .await
-                    .map_err(|error| {
-                        aster_forge_config::ConfigCoreError::store(error.to_string())
-                    })?;
+                    .map_err(aster_forge_config::ConfigCoreError::store)?;
                 super::system::invalidate_all_dependent_public_config_caches();
                 Ok(())
             }
@@ -251,11 +248,9 @@ where
                 );
                 state
                     .runtime_config()
-                    .reload(state.writer_db())
+                    .reload(&state.forge_stores().system_config)
                     .await
-                    .map_err(|error| {
-                        aster_forge_config::ConfigCoreError::store(error.to_string())
-                    })?;
+                    .map_err(aster_forge_config::ConfigCoreError::store)?;
                 if message
                     .keys
                     .iter()
@@ -263,15 +258,11 @@ where
                 {
                     reconcile_storage_topology(state.as_ref())
                         .await
-                        .map_err(|error| {
-                            aster_forge_config::ConfigCoreError::store(error.to_string())
-                        })?;
+                        .map_err(aster_forge_config::ConfigCoreError::store)?;
                 }
                 reconcile_user_policy_groups(state.as_ref(), &message.keys)
                     .await
-                    .map_err(|error| {
-                        aster_forge_config::ConfigCoreError::store(error.to_string())
-                    })?;
+                    .map_err(aster_forge_config::ConfigCoreError::store)?;
                 if message.keys.is_empty() {
                     super::system::invalidate_all_dependent_public_config_caches();
                 } else {
@@ -336,6 +327,7 @@ mod tests {
     struct ReloadTestState {
         audit_writer: Arc<aster_forge_audit::AuditWriter>,
         db: sea_orm::DatabaseConnection,
+        forge_stores: crate::db::forge_stores::ForgeStores,
         runtime_config: Arc<crate::config::RuntimeConfig>,
         driver_registry: Arc<crate::storage::DriverRegistry>,
         policy_snapshot: Arc<crate::storage::PolicySnapshot>,
@@ -348,6 +340,10 @@ mod tests {
     impl StorageConnectorRuntimeState for ReloadTestState {
         fn writer_db(&self) -> &sea_orm::DatabaseConnection {
             &self.db
+        }
+
+        fn forge_stores(&self) -> &crate::db::forge_stores::ForgeStores {
+            &self.forge_stores
         }
 
         fn driver_registry(&self) -> &Arc<crate::storage::DriverRegistry> {
@@ -473,8 +469,8 @@ mod tests {
             }, &aster_drive_metrics::NoopMetrics::arc())
         .await
         .expect("config reload test database should connect").writer().clone();
-        crate::storage::connectors::test_support::migrate_current_storage_test_schema(&db).await;
-        crate::db::repository::config_repo::ensure_defaults_with_env(&db, &|_| None)
+        let forge_stores = crate::storage::connectors::test_support::migrate_current_storage_test_schema(&db).await;
+        crate::db::repository::config_repo::ensure_defaults_with_env(&db, &forge_stores.system_config, &|_| None)
             .await
             .expect("config reload test defaults should load");
         let now = chrono::Utc::now();
@@ -493,13 +489,13 @@ mod tests {
         let policy = crate::db::repository::policy_repo::create(&db, policy.into_active_model())
             .await
             .expect("config reload test policy should insert");
-        crate::services::storage_policy::policy::ensure_policy_groups_seeded(&db)
+        crate::services::storage_policy::policy::ensure_policy_groups_seeded(&db, &forge_stores.system_config)
             .await
             .expect("config reload test policy groups should seed");
 
         let runtime_config = Arc::new(crate::config::RuntimeConfig::new());
         runtime_config
-            .reload(&db)
+            .reload(&forge_stores.system_config)
             .await
             .expect("initial runtime config should load");
         let config = Arc::new(crate::config::Config::default());
@@ -507,7 +503,13 @@ mod tests {
             crate::storage::DriverRegistry::noop().expect("built-in storage connector registry"),
         );
         driver_registry
-            .reload_primary_state(&db, config.as_ref())
+            .reload_primary_state(
+                &crate::services::storage_policy::credential::OauthCredentialPersistence {
+                    db: db.clone(),
+                    audit_logs: forge_stores.audit_logs.clone(),
+                },
+                config.as_ref(),
+            )
             .await
             .expect("initial driver registry state should load");
         let policy_snapshot = Arc::new(crate::storage::PolicySnapshot::new());
@@ -516,13 +518,14 @@ mod tests {
             .await
             .expect("initial policy snapshot should load");
         let state = Arc::new(ReloadTestState {
-            audit_writer: crate::runtime::test_support::audit_writer(&db).await,
+            audit_writer: crate::runtime::test_support::audit_writer(&forge_stores).await,
             db: db.clone(),
+            forge_stores: forge_stores.clone(),
             runtime_config: runtime_config.clone(),
             driver_registry,
             policy_snapshot: policy_snapshot.clone(),
             config,
-            cache: aster_forge_cache::create_cache(&aster_forge_cache::CacheConfig::default())
+            cache: aster_forge_cache::create_cache(&aster_forge_cache::CacheConfig::default(), aster_forge_cache::CacheMetrics::disabled())
                 .await,
             config_sync: aster_forge_config::ConfigSyncRuntime::disabled_for_test("aster_drive"),
             metrics: aster_drive_metrics::NoopMetrics::arc(),
@@ -562,12 +565,7 @@ mod tests {
         ));
         tokio::task::yield_now().await;
 
-        crate::db::repository::config_repo::upsert(
-            &db,
-            "gravatar_base_url",
-            "https://config-sync.example/avatar",
-            1,
-        )
+        state.forge_stores.system_config.upsert(aster_forge_config::SystemConfigUpsert { key: "gravatar_base_url", value: "https://config-sync.example/avatar", visibility: None, sensitivity: None, updated_by: Some(1) })
         .await
         .expect("authoritative config should update");
         tokio::time::timeout(Duration::from_secs(2), async {
@@ -693,12 +691,7 @@ mod tests {
         );
         let shutdown = tokio_util::sync::CancellationToken::new();
         // Observe a DB-only marker to prove initial reconciliation has completed.
-        crate::db::repository::config_repo::upsert(
-            &state.db,
-            "gravatar_base_url",
-            "https://periodic-initial.example/avatar",
-            1,
-        )
+        state.forge_stores.system_config.upsert(aster_forge_config::SystemConfigUpsert { key: "gravatar_base_url", value: "https://periodic-initial.example/avatar", visibility: None, sensitivity: None, updated_by: Some(1) })
         .await
         .unwrap();
         let worker = tokio::spawn(super::run_config_reload_subscription(
@@ -772,7 +765,7 @@ mod tests {
     /// Failed initial reconciliation is retried without requiring a transport reconnect or message.
     #[tokio::test]
     async fn initial_config_read_failure_recovers_from_authoritative_database() {
-        use aster_forge_config::SystemConfigEntry;
+        
         use sea_orm::{
             ConnectionTrait, ExprTrait,
             sea_query::{Alias, Expr, Query},
@@ -787,11 +780,11 @@ mod tests {
         );
         state
             .db
-            .execute_unprepared("ALTER TABLE system_config RENAME TO unavailable_config")
+            .execute_unprepared("ALTER TABLE aster_forge_system_config RENAME TO unavailable_config")
             .await
             .unwrap();
         let shutdown = tokio_util::sync::CancellationToken::new();
-        let logs = Arc::new(aster_forge_test::logs::CapturedLogs::default());
+        let logs = Arc::new(aster_forge_logging::test_support::CapturedLogs::default());
         let worker_logs = logs.clone();
         let reload =
             super::run_config_reload_subscription(state.clone(), runtime, shutdown.clone());
@@ -815,10 +808,10 @@ mod tests {
                 &Query::update()
                     .table(Alias::new("unavailable_config"))
                     .value(
-                        system_config::Column::Value,
+                        Alias::new("value"),
                         "https://initial-retry.example/avatar",
                     )
-                    .and_where(Expr::col(system_config::Column::Key).eq("gravatar_base_url"))
+                    .and_where(Expr::col(Alias::new("key")).eq("gravatar_base_url"))
                     .to_owned(),
             )
             .await
@@ -827,9 +820,9 @@ mod tests {
             .db
             .query_one(
                 &Query::select()
-                    .column(system_config::Column::Value)
+                    .column(Alias::new("value"))
                     .from(Alias::new("unavailable_config"))
-                    .and_where(Expr::col(system_config::Column::Key).eq("gravatar_base_url"))
+                    .and_where(Expr::col(Alias::new("key")).eq("gravatar_base_url"))
                     .to_owned(),
             )
             .await
@@ -840,7 +833,7 @@ mod tests {
         assert_eq!(marker, "https://initial-retry.example/avatar");
         state
             .db
-            .execute_unprepared("ALTER TABLE unavailable_config RENAME TO system_config")
+            .execute_unprepared("ALTER TABLE unavailable_config RENAME TO aster_forge_system_config")
             .await
             .unwrap();
         tokio::time::timeout(Duration::from_secs(20), async {
@@ -948,7 +941,7 @@ mod tests {
             assert_eq!(observed.recv().await, Some(("reloaded", "ok")));
             let mut previous_size = policy.max_file_size;
             for (table, expected_size) in
-                [("system_config", 744), ("storage_policy_group_rules", 745)]
+                [("aster_forge_system_config", 744), ("storage_policy_group_rules", 745)]
             {
                 state
                     .db

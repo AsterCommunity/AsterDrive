@@ -651,7 +651,6 @@ mod tests {
     use crate::config::{Config, DeploymentProfile};
     use crate::runtime::tasks::test_support::setup_primary_state;
     use crate::storage::remote_protocol::tunnel::server::RemoteTunnelOwnerLease;
-    use aster_drive_migration::Migrator;
     use aster_drive_model::entities::managed_follower;
     use sea_orm::{ActiveModelTrait, Set};
 

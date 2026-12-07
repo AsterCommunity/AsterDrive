@@ -17,13 +17,18 @@ pub async fn prepare_primary(role: crate::runtime::role::ServeRole) -> Result<Pr
         .reload(&common.forge_stores.system_config)
         .await?;
     let mail_sender = crate::services::mail::sender::runtime_sender(runtime_config.clone());
+    let rate_limiter = crate::api::middleware::rate_limit::start_rate_limiter(
+        common.cache.clone(),
+        &common.cfg.rate_limit,
+    )
+    .await?;
     let storage_change_bus =
         crate::services::events::storage_change::build_storage_change_bus(&common.cfg.config_sync)?;
 
     let remote_protocol = crate::runtime::PrimaryAppState::new_remote_protocol();
     remote_protocol.set_metrics(common.metrics.clone());
     remote_protocol.set_persistence_db(common.db_handles.writer().clone());
-    remote_protocol.set_audit_runtime_config(runtime_config.clone());
+    remote_protocol.set_audit_runtime(runtime_config.clone(), common.audit_writer.clone());
     remote_protocol.configure_tunnel_owner_directory(
         common.db_handles.writer().clone(),
         common.forge_stores.runtime_leases.clone(),
@@ -48,6 +53,7 @@ pub async fn prepare_primary(role: crate::runtime::role::ServeRole) -> Result<Pr
         policy_snapshot: common.policy_snapshot,
         config: common.cfg,
         cache: common.cache,
+        rate_limiter,
         config_sync: common.config_sync,
         metrics: common.metrics,
         mail_sender,

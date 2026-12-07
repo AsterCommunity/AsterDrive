@@ -174,6 +174,7 @@ impl Aria2OfflineDownloadEngine {
         steps: &mut [TaskStepInfo],
         gid: &str,
     ) -> Result<OfflineDownloadComplete> {
+        let clock = state.forge_stores.clock.as_ref();
         let lease_guard = context.lease_guard();
         let started_at = Instant::now();
         let mut last_progress = Instant::now()
@@ -244,6 +245,7 @@ impl Aria2OfflineDownloadEngine {
                             TASK_STEP_DOWNLOAD_SOURCE,
                             Some(&status_text),
                             Some((completed, progress_total)),
+                            clock,
                         )?;
                         mark_task_progress(
                             state,
@@ -884,7 +886,7 @@ fn extract_http_status_code(message: &str) -> Option<u16> {
     None
 }
 
-pub(super) fn parse_aria2_length(value: &str, field: &str) -> Result<i64> {
+pub(super) fn parse_aria2_length(value: &str, field: &'static str) -> Result<i64> {
     if value.trim().is_empty() {
         tracing::warn!(field, "aria2 RPC length field was empty; treating as zero");
         return Ok(0);

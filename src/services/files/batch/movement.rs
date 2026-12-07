@@ -4,7 +4,6 @@ use aster_forge_db::transaction;
 use std::collections::{BTreeSet, HashMap, HashSet};
 
 use chrono::Utc;
-use sea_orm::ConnectionTrait;
 
 use crate::db::repository::{file_repo, folder_repo};
 use crate::errors::{AsterError, Result};
@@ -390,7 +389,7 @@ pub(crate) async fn batch_move_in_scope(
     Ok(result)
 }
 
-async fn revalidate_batch_folder_move<C: ConnectionTrait>(
+async fn revalidate_batch_folder_move<C: aster_forge_db::transaction::InTransaction>(
     db: &C,
     scope: WorkspaceStorageScope,
     folder_ids_to_move: &[i64],
@@ -443,7 +442,7 @@ async fn revalidate_batch_folder_move<C: ConnectionTrait>(
     Ok(before)
 }
 
-async fn lock_folder_ids_in_order<C: ConnectionTrait>(db: &C, ids: &[i64]) -> Result<()> {
+async fn lock_folder_ids_in_order<C: aster_forge_db::transaction::InTransaction>(db: &C, ids: &[i64]) -> Result<()> {
     let mut ids: Vec<i64> = ids.to_vec();
     ids.sort_unstable();
     ids.dedup();

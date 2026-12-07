@@ -6,7 +6,7 @@ use crate::services::workspace::storage::{
     persist_preuploaded_blob,
 };
 use aster_drive_model::entities::{file, file_blob};
-use sea_orm::{ConnectionTrait, DbBackend};
+use sea_orm::DbBackend;
 
 use super::TempBlobPlan;
 use super::contract::{
@@ -429,7 +429,7 @@ async fn delete_owned_dedup_candidate(
     }
 }
 
-async fn resolve_publication_blob<C: ConnectionTrait>(
+async fn resolve_publication_blob<C: aster_forge_db::transaction::InTransaction>(
     txn: &C,
     publication: &TempBlobPublication,
 ) -> Result<Option<file_blob::Model>> {

@@ -43,6 +43,7 @@ impl OfflineDownloadEngine for BuiltinHttpOfflineDownloadEngine {
         request: OfflineDownloadStartRequest,
         steps: &mut [TaskStepInfo],
     ) -> Result<OfflineDownloadComplete> {
+        let clock = state.forge_stores.clock.as_ref();
         let lease_guard = context.lease_guard();
         let resolved = resolve_source_host(&request.url).await?;
         let client =
@@ -135,6 +136,7 @@ impl OfflineDownloadEngine for BuiltinHttpOfflineDownloadEngine {
                     TASK_STEP_DOWNLOAD_SOURCE,
                     Some(&status_text),
                     Some((written, progress_total.max(written))),
+                    clock,
                 )?;
                 mark_task_progress(
                     state,

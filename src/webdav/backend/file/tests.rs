@@ -181,7 +181,7 @@ async fn build_s3_direct_test_state() -> (
         }, &aster_drive_metrics::NoopMetrics::arc())
     .await
     .expect("test database connection should succeed").writer().clone();
-    crate::storage::connectors::test_support::migrate_current_storage_test_schema(&db).await;
+    let forge_stores = crate::storage::connectors::test_support::migrate_current_storage_test_schema(&db).await;
 
     let now = Utc::now();
     let mut policy = crate::storage::connectors::test_support::s3_policy(
@@ -220,14 +220,14 @@ async fn build_s3_direct_test_state() -> (
     .await
     .expect("test user should be inserted");
 
-    crate::services::storage_policy::policy::ensure_policy_groups_seeded(&db)
+    crate::services::storage_policy::policy::ensure_policy_groups_seeded(&db, &forge_stores.system_config)
         .await
         .expect("policy groups should be seeded for direct S3 test");
 
     let runtime_config = Arc::new(RuntimeConfig::new());
     let cache = cache::create_cache(&CacheConfig {
         ..Default::default()
-    })
+    }, aster_forge_cache::CacheMetrics::disabled())
     .await;
 
     let mut config = Config::default();
@@ -249,8 +249,10 @@ async fn build_s3_direct_test_state() -> (
     );
 
     let state = PrimaryAppState {
-        audit_writer: crate::runtime::test_support::audit_writer(&db).await,
+        audit_writer: crate::runtime::test_support::audit_writer(&forge_stores).await,
         db_handles: aster_forge_db::DbHandles::single(db),
+        forge_stores: forge_stores.clone(),
+        rate_limiter: crate::runtime::test_support::memory_rate_limiter().await,
         driver_registry,
         runtime_config: runtime_config.clone(),
         policy_snapshot,

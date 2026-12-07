@@ -5,7 +5,6 @@ use std::sync::{Arc, Mutex};
 
 use aster_drive::config::{audit, mail, site_url};
 use aster_drive::services::{mail::outbox, mail::sender};
-use aster_drive_model::entities::audit_log;
 use aster_drive_model::types::AuditAction;
 use aster_forge_db::mail_outbox;
 use aster_forge_mail::{
@@ -71,7 +70,7 @@ fn outbox_model(
 ) -> mail_outbox::ActiveModel {
     let now = Utc::now();
     mail_outbox::ActiveModel {
-        template_code: Set(MailTemplateCode::RegisterActivation),
+        template_code: Set(aster_drive::config::mail::MailTemplate::RegisterActivation),
         to_address: Set("user@example.com".to_string()),
         to_name: Set(Some("User".to_string())),
         payload_json: Set(payload_json),
@@ -104,7 +103,7 @@ async fn test_historical_outbox_controls_are_escaped_by_pinned_forge_dispatcher(
         row.to_address = Set("legacy\r\nforged@example.com".to_string());
         insert_outbox(state.writer_db(), row).await.unwrap();
         let sender: Arc<dyn MailSender> = FailingMailSender::new("smtp\nforged");
-        let logs = aster_forge_test::logs::CapturedLogs::default();
+        let logs = aster_forge_logging::test_support::CapturedLogs::default();
         let stats = logs
             .capture_future(outbox::dispatch_due_with(
                 state.writer_db(),
@@ -137,28 +136,25 @@ async fn insert_outbox(
 }
 
 async fn latest_mail_audit_entry(
-    db: &sea_orm::DatabaseConnection,
+    store: &aster_forge_audit::AuditLogStore,
     action: AuditAction,
-) -> audit_log::Model {
-    use sea_orm::{ColumnTrait, QueryFilter, QueryOrder};
+) -> aster_forge_audit::AuditLogEntry {
 
-    audit_log::Entity::find()
-        .filter(audit_log::Column::Action.eq(action))
-        .order_by_desc(audit_log::Column::Id)
-        .one(db)
+    common::audit_entries(store, None)
         .await
-        .expect("mail audit lookup should succeed")
+        .into_iter()
+        .filter(|entry| entry.action == AsRef::<str>::as_ref(&(action)))
+        .max_by_key(|entry| entry.id)
         .expect("mail audit entry should exist")
 }
 
-async fn mail_audit_count(db: &sea_orm::DatabaseConnection, action: AuditAction) -> u64 {
-    use sea_orm::{ColumnTrait, PaginatorTrait, QueryFilter};
+async fn mail_audit_count(store: &aster_forge_audit::AuditLogStore, action: AuditAction) -> u64 {
 
-    audit_log::Entity::find()
-        .filter(audit_log::Column::Action.eq(action))
-        .count(db)
+    common::audit_entries(store, None)
         .await
-        .expect("mail audit count should succeed")
+        .into_iter()
+        .filter(|entry| entry.action == AsRef::<str>::as_ref(&(action)))
+        .count() as u64
 }
 
 #[tokio::test]
@@ -316,7 +312,7 @@ async fn test_mail_outbox_dispatch_sends_due_message_and_clears_payload() {
     assert!(message.text_body.contains("alice"));
     assert!(message.text_body.contains("https://drive.example.com"));
 
-    let audit_entry = latest_mail_audit_entry(state.writer_db(), AuditAction::MailSend).await;
+    let audit_entry = latest_mail_audit_entry(&state.forge_stores.audit_logs, AuditAction::MailSend).await;
     assert_eq!(audit_entry.user_id, 0);
     assert_eq!(audit_entry.entity_type, "mail");
     assert_eq!(audit_entry.entity_id, Some(row.id));
@@ -399,11 +395,11 @@ async fn test_mail_outbox_dispatch_retries_failed_delivery_with_truncated_error(
     assert!(stored.next_attempt_at > Utc::now());
     assert_eq!(stored.last_error.as_deref().unwrap().chars().count(), 1024);
     assert_eq!(
-        mail_audit_count(state.writer_db(), AuditAction::MailDeliveryFailed).await,
+        mail_audit_count(&state.forge_stores.audit_logs, AuditAction::MailDeliveryFailed).await,
         0
     );
     assert_eq!(
-        mail_audit_count(state.writer_db(), AuditAction::MailSend).await,
+        mail_audit_count(&state.forge_stores.audit_logs, AuditAction::MailSend).await,
         0
     );
 }
@@ -430,7 +426,7 @@ async fn test_mail_outbox_dispatch_success_after_retries_records_current_attempt
 
     assert_eq!(stats.claimed, 1);
     assert_eq!(stats.sent, 1);
-    let audit_entry = latest_mail_audit_entry(state.writer_db(), AuditAction::MailSend).await;
+    let audit_entry = latest_mail_audit_entry(&state.forge_stores.audit_logs, AuditAction::MailSend).await;
     assert_eq!(audit_entry.entity_id, Some(row.id));
     let details: serde_json::Value =
         serde_json::from_str(audit_entry.details.as_deref().unwrap()).unwrap();
@@ -463,7 +459,7 @@ async fn test_mail_outbox_dispatch_respects_mail_audit_action_scope() {
 
     assert_eq!(stats.sent, 1);
     assert_eq!(
-        mail_audit_count(state.writer_db(), AuditAction::MailSend).await,
+        mail_audit_count(&state.forge_stores.audit_logs, AuditAction::MailSend).await,
         0
     );
 }
@@ -509,7 +505,7 @@ async fn test_mail_outbox_dispatch_marks_final_failure_and_clears_payload() {
     );
 
     let audit_entry =
-        latest_mail_audit_entry(state.writer_db(), AuditAction::MailDeliveryFailed).await;
+        latest_mail_audit_entry(&state.forge_stores.audit_logs, AuditAction::MailDeliveryFailed).await;
     assert_eq!(audit_entry.user_id, 0);
     assert_eq!(audit_entry.entity_type, "mail");
     assert_eq!(audit_entry.entity_id, Some(row.id));
@@ -550,7 +546,7 @@ async fn test_mail_outbox_final_failure_audit_error_is_truncated() {
     assert_eq!(stored.last_error.as_deref().unwrap().chars().count(), 1024);
 
     let audit_entry =
-        latest_mail_audit_entry(state.writer_db(), AuditAction::MailDeliveryFailed).await;
+        latest_mail_audit_entry(&state.forge_stores.audit_logs, AuditAction::MailDeliveryFailed).await;
     let details: serde_json::Value =
         serde_json::from_str(audit_entry.details.as_deref().unwrap()).unwrap();
     assert_eq!(details["error"].as_str().unwrap().chars().count(), 1024);

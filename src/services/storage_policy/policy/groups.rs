@@ -2,7 +2,7 @@
 
 use aster_forge_db::transaction;
 use chrono::Utc;
-use sea_orm::{Set, TransactionTrait};
+use sea_orm::Set;
 
 use super::placement::{PlacementMatcher, PlacementPayloadEnvelope};
 use crate::api::pagination::{AdminPolicyGroupSortBy, load_offset_page};
@@ -33,10 +33,10 @@ use super::shared::{
 /// previously unassigned users are moved onto it. All steps run in one
 /// transaction after serializing on the default-group assignment lock, so
 /// concurrent Primaries cannot create competing default groups.
-pub async fn ensure_policy_groups_seeded<C>(db: &C) -> Result<()>
-where
-    C: sea_orm::ConnectionTrait + TransactionTrait,
-{
+pub async fn ensure_policy_groups_seeded(
+    db: &sea_orm::DatabaseConnection,
+    config_store: &aster_forge_config::SystemConfigStore,
+) -> Result<()> {
     if policy_repo::find_default(db).await?.is_none() {
         return Ok(());
     }
@@ -47,7 +47,7 @@ where
         // reading or creating a group. Multiple Primaries run this same startup
         // path, so locking only after group creation would still allow them to
         // create competing default groups.
-        lock_default_group_assignment(&txn).await?;
+        lock_default_group_assignment(config_store, &txn).await?;
         let default_policy = policy_repo::find_default(&txn).await?.ok_or_else(|| {
             AsterError::internal_error(
                 "default storage policy disappeared while reconciling its policy group",
@@ -204,7 +204,7 @@ pub async fn create_group(
             .await?;
             replace_placement_rules(txn, group.id, &rules).await?;
             if is_default {
-                lock_default_group_assignment(txn).await?;
+                lock_default_group_assignment(&state.forge_stores().system_config, txn).await?;
                 policy_group_repo::set_only_default_group(txn, group.id).await?;
             }
             effects.reload_storage_topology(
@@ -327,7 +327,7 @@ pub async fn update_group(
             }
 
             if is_default == Some(true) {
-                lock_default_group_assignment(txn).await?;
+                lock_default_group_assignment(&state.forge_stores().system_config, txn).await?;
                 policy_group_repo::set_only_default_group(txn, group.id).await?;
             }
             effects.reload_storage_topology(
@@ -352,7 +352,7 @@ pub async fn delete_group(state: &impl SharedRuntimeState, id: i64) -> Result<()
         state.writer_db(),
         CommitEffects::new(state),
         async |txn, effects| {
-            lock_default_group_assignment(txn).await?;
+            lock_default_group_assignment(&state.forge_stores().system_config, txn).await?;
             let group = policy_group_repo::find_group_by_id(txn, id).await?;
             tracing::debug!(
                 policy_group_id = id,

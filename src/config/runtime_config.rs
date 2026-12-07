@@ -187,12 +187,11 @@ mod tests {
     use aster_forge_db::DatabaseConfig;
     use crate::config::definitions::CONFIG_CATEGORY_SITE;
     use crate::db;
-        use aster_drive_migration::Migrator;
     use aster_forge_config::{ConfigSource, ConfigValueType};
     use aster_forge_config::SystemConfigEntry;
     use chrono::Utc;
 
-    async fn setup_db() -> sea_orm::DatabaseConnection {
+    async fn setup_db() -> crate::db::forge_stores::ForgeStores {
         let db = db::connection::open(
             &DatabaseConfig {
                 url: "sqlite::memory:".into(),
@@ -201,11 +200,11 @@ mod tests {
             }, &aster_drive_metrics::NoopMetrics::arc())
         .await
         .unwrap().writer().clone();
-        crate::db::connection::migrate(&db, aster_forge_utils::id::RuntimeId::generate()).await.unwrap();
-        config_repo::ensure_defaults_with_env(&db, &|_| None)
+        let forge_stores = crate::db::connection::migrate(&db, aster_forge_utils::id::RuntimeId::generate()).await.unwrap();
+        crate::db::repository::config_repo::ensure_defaults_with_env(&db, &forge_stores.system_config, &|_| None)
             .await
             .unwrap();
-        db
+        forge_stores
     }
 
     fn model(key: &str, value: &str, requires_restart: bool) -> SystemConfigEntry {
@@ -228,10 +227,10 @@ mod tests {
 
     #[tokio::test]
     async fn reload_loads_defaults_and_remove_hides_values() {
-        let db = setup_db().await;
+        let forge_stores = setup_db().await;
         let runtime_config = RuntimeConfig::new();
 
-        runtime_config.reload(&db).await.unwrap();
+        runtime_config.reload(&forge_stores.system_config).await.unwrap();
         assert_eq!(runtime_config.get_bool("webdav_enabled"), Some(true));
         assert_eq!(runtime_config.get_i64("max_versions_per_file"), Some(10));
 
@@ -241,11 +240,11 @@ mod tests {
 
     #[tokio::test]
     async fn reload_preserves_shared_refresh_coordination_and_shutdown_state() {
-        let db = setup_db().await;
+        let forge_stores = setup_db().await;
         let runtime_config = RuntimeConfig::new();
         let coordinator = runtime_config.refresh_coordinator().clone();
         coordinator.close();
-        runtime_config.reload(&db).await.unwrap();
+        runtime_config.reload(&forge_stores.system_config).await.unwrap();
         assert!(runtime_config.refresh_coordinator().is_closed());
         assert_eq!(coordinator.active_requests(), 0);
         assert_eq!(coordinator.tracked_ids(), 0);
@@ -253,11 +252,11 @@ mod tests {
 
     #[tokio::test]
     async fn apply_updates_existing_runtime_values() {
-        let db = setup_db().await;
+        let forge_stores = setup_db().await;
         let runtime_config = RuntimeConfig::new();
-        runtime_config.reload(&db).await.unwrap();
+        runtime_config.reload(&forge_stores.system_config).await.unwrap();
 
-        let mut updated = config_repo::find_by_key(&db, "gravatar_base_url")
+        let mut updated = forge_stores.system_config.find("gravatar_base_url")
             .await
             .unwrap()
             .unwrap();
@@ -273,9 +272,9 @@ mod tests {
 
     #[tokio::test]
     async fn reload_and_apply_keep_precompiled_audit_scope_current() {
-        let db = setup_db().await;
+        let forge_stores = setup_db().await;
         let runtime_config = RuntimeConfig::new();
-        runtime_config.reload(&db).await.unwrap();
+        runtime_config.reload(&forge_stores.system_config).await.unwrap();
 
         assert!(
             runtime_config

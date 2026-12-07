@@ -328,11 +328,11 @@ pub async fn create(
             if let (Some(remote_binding), Some(remote_client)) =
                 (remote_binding.as_ref(), remote_client.as_ref())
             {
-                lock_default_group_assignment(txn).await?;
+                lock_default_group_assignment(&state.forge_stores().system_config, txn).await?;
                 validate_remote_policy_target(remote_client, remote_binding).await?;
             }
             if creates_initial_default_policy {
-                system_initialization_repo::acquire_setup_lock(txn).await?;
+                system_initialization_repo::acquire_setup_lock(&state.forge_stores().system_config, txn).await?;
                 crate::services::system_setup::require_needs_storage(txn).await?;
             }
             let now = Utc::now();
@@ -359,7 +359,7 @@ pub async fn create(
             )
             .await?;
             if is_default {
-                set_default_policy_and_group(txn, result.id).await?;
+                set_default_policy_and_group(&state.forge_stores().system_config, txn, result.id).await?;
             }
             effects.reload_storage_topology(
                 StorageTopologyReload::notify("create", "storage_policy", result.id)
@@ -450,7 +450,7 @@ pub async fn delete(state: &(impl TaskRuntimeState + Sync), id: i64, force: bool
         state.writer_db(),
         CommitEffects::new(state),
         async |txn, effects| {
-            lock_default_group_assignment(txn).await?;
+            lock_default_group_assignment(&state.forge_stores().system_config, txn).await?;
             let policy = policy_repo::find_by_id(txn, id).await?;
 
             let blob_count =
@@ -634,7 +634,7 @@ pub async fn update(
                 legacy_target_binding.as_ref(),
                 legacy_target_client.as_ref(),
             ) {
-                lock_default_group_assignment(txn).await?;
+                lock_default_group_assignment(&state.forge_stores().system_config, txn).await?;
                 validate_remote_policy_target(client, binding).await?;
             }
             if let Some(false) = is_default
@@ -740,7 +740,7 @@ pub async fn update(
             }
 
             if is_default == Some(true) {
-                set_default_policy_and_group(txn, result.id).await?;
+                set_default_policy_and_group(&state.forge_stores().system_config, txn, result.id).await?;
             }
             // The driver is invalidated before the snapshot reload: in the reverse order a
             // reader could pair the new policy model with the old cached driver and send
@@ -865,12 +865,12 @@ mod tests {
             }, &aster_drive_metrics::NoopMetrics::arc())
         .await
         .expect("policy service test DB should connect").writer().clone();
-        crate::storage::connectors::test_support::migrate_current_storage_test_schema(&db).await;
+        let forge_stores = crate::storage::connectors::test_support::migrate_current_storage_test_schema(&db).await;
         let runtime_config = Arc::new(RuntimeConfig::new());
         let cache = aster_forge_cache::create_cache(&CacheConfig {
             backend: "memory".to_string(),
             ..Default::default()
-        })
+        }, aster_forge_cache::CacheMetrics::disabled())
         .await;
         let mut config = Config::default();
         config.auth.storage_credential_secret_key =
@@ -880,8 +880,10 @@ mod tests {
         );
 
         crate::runtime::PrimaryAppState {
-            audit_writer: crate::runtime::test_support::audit_writer(&db).await,
+            audit_writer: crate::runtime::test_support::audit_writer(&forge_stores).await,
             db_handles: aster_forge_db::DbHandles::single(db),
+            forge_stores: forge_stores.clone(),
+            rate_limiter: crate::runtime::test_support::memory_rate_limiter().await,
             driver_registry: Arc::new(
                 DriverRegistry::noop().expect("built-in storage connector registry"),
             ),
@@ -1027,9 +1029,11 @@ mod tests {
                 }
             };
             if failed {
-                Err(aster_forge_config::ConfigCoreError::notification(
-                    "injected notification failure",
-                ))
+                Err(aster_forge_config::ConfigCoreError::Notification(
+                aster_forge_config::ConfigNotificationError::Channel(
+                    tokio::sync::broadcast::error::RecvError::Closed,
+                ),
+            ))
             } else {
                 Ok(())
             }
@@ -1038,8 +1042,10 @@ mod tests {
         async fn subscribe(
             &self,
         ) -> aster_forge_config::Result<aster_forge_config::ConfigNotification> {
-            Err(aster_forge_config::ConfigCoreError::notification(
-                "subscription is not used",
+            Err(aster_forge_config::ConfigCoreError::Notification(
+                aster_forge_config::ConfigNotificationError::Channel(
+                    tokio::sync::broadcast::error::RecvError::Closed,
+                ),
             ))
         }
     }

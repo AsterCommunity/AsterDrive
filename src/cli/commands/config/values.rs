@@ -6,8 +6,7 @@ use super::{
 };
 use crate::cli::common::error::CliResult;
 use crate::cli::common::input::{SecretArg, read_secret};
-use crate::config::{definitions::CONFIG_REGISTRY, system_config as shared_system_config};
-use crate::db::repository::config_repo;
+use crate::config::definitions::CONFIG_REGISTRY;
 use crate::errors::{AsterError, Result};
 use crate::services::ops::config::SystemConfig;
 use aster_forge_config::{ConfigSource, ConfigValue, ConfigValueType};
@@ -40,9 +39,10 @@ impl NormalizedImportItem {
 }
 
 pub(super) async fn load_config_views(
-    db: &sea_orm::DatabaseConnection,
+    store: &aster_forge_config::SystemConfigStore,
 ) -> Result<Vec<SystemConfig>> {
-    Ok(config_repo::find_all(db)
+    Ok(store
+        .list_all()
         .await?
         .into_iter()
         .map(system_config_to_view)
@@ -50,7 +50,7 @@ pub(super) async fn load_config_views(
 }
 
 pub(super) fn system_config_to_view(model: SystemConfigEntry) -> SystemConfig {
-    shared_system_config::apply_definition(model).into()
+    CONFIG_REGISTRY.apply_definition(model).into()
 }
 
 pub(super) fn normalize_entries(

@@ -1,5 +1,5 @@
 use super::*;
-use crate::db::repository::{background_task_repo, config_repo};
+use crate::db::repository::background_task_repo;
 use crate::runtime::TaskRuntimeState;
 use crate::services::workspace::storage::WorkspaceStorageScope;
 use aster_drive_model::entities::{background_task, user};
@@ -18,21 +18,16 @@ async fn exercise_real_consumers(
         crate::config::definitions::BACKGROUND_TASK_DISPATCH_INTERVAL_SECS_KEY,
         crate::config::definitions::BACKGROUND_TASK_DISPATCH_IDLE_MAX_INTERVAL_SECS_KEY,
     ] {
-        config_repo::upsert_with_actor(state.writer_db(), key, "60", None)
+        state.forge_stores.system_config.upsert(aster_forge_config::SystemConfigUpsert { key: key, value: "60", visibility: None, sensitivity: None, updated_by: None })
             .await
             .unwrap();
     }
-    config_repo::upsert_with_actor(
-        state.writer_db(),
-        crate::config::definitions::TASK_FALLBACK_CLUSTER_CONCURRENCY_KEY,
-        "1",
-        None,
-    )
+    state.forge_stores.system_config.upsert(aster_forge_config::SystemConfigUpsert { key: crate::config::definitions::TASK_FALLBACK_CLUSTER_CONCURRENCY_KEY, value: "1", visibility: None, sensitivity: None, updated_by: None })
     .await
     .unwrap();
     state
         .runtime_config
-        .reload(state.writer_db())
+        .reload(&state.forge_stores.system_config)
         .await
         .unwrap();
     let now = Utc::now();
@@ -192,7 +187,7 @@ async fn real_consumer_diagnostics_preserve_lane_identity_and_safe_failure_bound
     use crate::services::task::types::TrashPurgeAllTaskPayload;
     use crate::services::task::{create_typed_task_record, retry_task_in_scope};
     use aster_forge_tasks::TaskClaimCandidate;
-    use aster_forge_test::logs::CapturedLogs;
+    use aster_forge_logging::test_support::CapturedLogs;
 
     struct SamplingEnabled;
 
@@ -236,6 +231,7 @@ async fn real_consumer_diagnostics_preserve_lane_identity_and_safe_failure_bound
         // A stale selection must lose CAS without changing the queued task/token.
         let claimed = super::super::claim::claim_candidates_for_lane(
             state.writer_db(),
+            &state.forge_stores.system_config,
             consumer.config(),
             1,
             &[TaskClaimCandidate {
@@ -256,12 +252,7 @@ async fn real_consumer_diagnostics_preserve_lane_identity_and_safe_failure_bound
             .unwrap();
         assert_eq!(untouched.status, BackgroundTaskStatus::Pending);
         assert_eq!(untouched.processing_token, 0);
-        config_repo::upsert_with_actor(
-            state.writer_db(),
-            crate::config::definitions::TASK_FALLBACK_CLUSTER_CONCURRENCY_KEY,
-            "SECRET-quota-canary",
-            None,
-        )
+        state.forge_stores.system_config.upsert(aster_forge_config::SystemConfigUpsert { key: crate::config::definitions::TASK_FALLBACK_CLUSTER_CONCURRENCY_KEY, value: "SECRET-quota-canary", visibility: None, sensitivity: None, updated_by: None })
         .await
         .unwrap();
         let error = consumer.claim(1).await.unwrap_err();

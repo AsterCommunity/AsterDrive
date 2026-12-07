@@ -62,11 +62,14 @@ impl ValidatableConfig for Config {
         if issues.is_empty() {
             Ok(())
         } else {
-            Err(ConfigCoreError::invalid_value(format!(
-                "invalid deployment profile '{}': {}",
-                self.deployment.profile.as_str(),
-                issues.join("; ")
-            )))
+            Err(ConfigCoreError::invalid_section(
+                "deployment",
+                crate::errors::AsterError::config_error(format!(
+                    "invalid deployment profile '{}': {}",
+                    self.deployment.profile.as_str(),
+                    issues.join("; ")
+                )),
+            ))
         }
     }
 }
@@ -322,7 +325,7 @@ impl ValidatableConfig for ServerConfig {
 impl ValidatableConfig for AuthConfig {
     fn validate(&self) -> aster_forge_config::Result<()> {
         self.validate()
-            .map_err(|error| ConfigCoreError::invalid_value(error.message().to_string()))
+            .map_err(|error| ConfigCoreError::invalid_section("auth", error))
     }
 }
 
@@ -379,9 +382,10 @@ impl ValidatableConfig for WebDavConfig {
 /// 这组受信代理信息会影响真实客户端 IP 的判定，供限流、认证审计等模块共用。
 #[derive(Debug, Deserialize, Serialize, Clone, Default)]
 pub struct NetworkTrustConfig {
-    /// 受信任的上游代理 IP 列表（CIDR 格式或单 IP）。
+    /// 受信任的上游代理 IP 列表（CIDR 格式或单 IP）。An entry that is not an address refuses the
+    /// configuration at load.
     #[serde(default)]
-    pub trusted_proxies: Vec<String>,
+    pub trusted_proxies: aster_forge_utils::net::TrustedProxies,
 }
 
 impl ValidatableConfig for NetworkTrustConfig {
@@ -395,14 +399,14 @@ impl ValidatableConfig for NetworkTrustConfig {
 /// `X-Forwarded-For` 一律忽略，只记 TCP peer 地址。
 #[derive(Clone)]
 pub struct TrustedClientNetworks {
-    proxies: std::sync::Arc<[ipnet::IpNet]>,
+    proxies: aster_forge_utils::net::TrustedProxies,
 }
 
 impl TrustedClientNetworks {
-    /// 坏条目解析失败时由 Forge helper 记 warn 并跳过，不阻断启动。
+    /// The validated proxies of the loaded configuration; a bad entry already refused the load.
     pub fn from_config(config: &NetworkTrustConfig) -> Self {
         Self {
-            proxies: aster_forge_utils::net::parse_trusted_proxies(&config.trusted_proxies).into(),
+            proxies: config.trusted_proxies.clone(),
         }
     }
 
@@ -410,7 +414,7 @@ impl TrustedClientNetworks {
     pub fn real_ip(&self, req: &actix_web::HttpRequest) -> Option<std::net::IpAddr> {
         let peer = req.peer_addr()?.ip();
         Some(
-            aster_forge_middleware::actix::client_ip::real_ip_from_trusted_headers(
+            aster_forge_middleware::actix::client_ip::real_ip_from_headers(
                 req.headers(),
                 peer,
                 &self.proxies,
@@ -443,6 +447,11 @@ pub struct RateLimitConfig {
     /// Tier for expensive bulk or admin write operations.
     #[serde(default = "RateLimitConfig::default_write")]
     pub write: RateLimitTier,
+    /// How rate limiting treats a Redis cache that may evict keys: `require_no_eviction` (the
+    /// default) refuses to start unless Redis never evicts; `accept_eviction_risk` starts anyway,
+    /// and an evicted bucket may admit up to one extra burst.
+    #[serde(default)]
+    pub redis_eviction: aster_forge_cache::RedisEvictionPolicy,
 }
 
 impl Default for RateLimitConfig {
@@ -453,6 +462,7 @@ impl Default for RateLimitConfig {
             public: Self::default_public(),
             api: Self::default_api(),
             write: Self::default_write(),
+            redis_eviction: aster_forge_cache::RedisEvictionPolicy::default(),
         }
     }
 }
@@ -586,15 +596,26 @@ mod trusted_networks_tests {
 
     fn config_for(entries: &[&str]) -> NetworkTrustConfig {
         NetworkTrustConfig {
-            trusted_proxies: entries.iter().map(|s| s.to_string()).collect(),
+            trusted_proxies: aster_forge_utils::net::TrustedProxies::parse(entries)
+                .expect("test trusted proxies should parse"),
         }
     }
 
     #[test]
-    fn from_config_skips_invalid_entries_and_accepts_plain_ips() {
+    fn invalid_trusted_proxy_entries_refuse_the_config_load() {
+        for entry in ["not-a-network", " 10.0.0.0/8", "10.0.0.0/33", ""] {
+            let toml = format!("[network_trust]\ntrusted_proxies = [\"{entry}\"]\n");
+            assert!(
+                toml::from_str::<super::Config>(&toml).is_err(),
+                "trusted proxy entry {entry:?} must refuse the configuration"
+            );
+        }
+    }
+
+    #[test]
+    fn from_config_accepts_cidr_and_plain_ip_entries() {
         let trusted = TrustedClientNetworks::from_config(&config_for(&[
             "10.0.0.0/8",
-            "not-a-network",
             "172.16.5.9",
         ]));
         let req = actix_test::TestRequest::default()

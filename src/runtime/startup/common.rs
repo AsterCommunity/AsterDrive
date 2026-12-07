@@ -75,13 +75,19 @@ pub(super) async fn prepare_common(
     match mode {
         NodeRuntimeMode::Primary => {
             driver_registry
-                .reload_primary_state(&database, cfg.as_ref())
+                .reload_primary_state(
+                    &crate::services::storage_policy::credential::OauthCredentialPersistence {
+                        db: database.clone(),
+                        audit_logs: initialized.forge_stores.audit_logs.clone(),
+                    },
+                    cfg.as_ref(),
+                )
                 .await?
         }
         NodeRuntimeMode::Follower => driver_registry.reload_follower_state(&database).await?,
     }
 
-    let cache = create_runtime_cache(cfg.as_ref()).await?;
+    let cache = create_runtime_cache(cfg.as_ref(), &metrics).await?;
 
     Ok(CommonRuntimeParts {
         cfg,
@@ -100,6 +106,7 @@ pub(super) async fn prepare_common(
 
 async fn create_runtime_cache(
     cfg: &crate::config::Config,
+    metrics: &SharedMetricsRecorder,
 ) -> Result<Arc<dyn aster_forge_cache::CacheBackend>> {
     let failure_policy = if cfg.deployment.requires_shared_runtime() {
         aster_forge_cache::CacheBackendFailurePolicy::ReturnError
@@ -107,7 +114,14 @@ async fn create_runtime_cache(
         aster_forge_cache::CacheBackendFailurePolicy::FallbackToMemory
     };
 
-    aster_forge_cache::create_cache_with_policy(&cfg.cache, failure_policy)
+    let cache_metrics = match metrics.forge_recorder().provider() {
+        Some(provider) => aster_forge_cache::CacheMetrics::new(Arc::new(
+            aster_forge_metrics::CacheClientMetrics::new(&provider)
+                .map_err(|error| AsterError::config_error(error.to_string()))?,
+        )),
+        None => aster_forge_cache::CacheMetrics::disabled(),
+    };
+    aster_forge_cache::create_cache_with_policy(&cfg.cache, failure_policy, cache_metrics)
         .await
         .map_err(|error| {
             AsterError::config_error(format!(
@@ -147,7 +161,11 @@ pub async fn initialize_database_state(
     }
 
     if matches!(mode, NodeRuntimeMode::Primary) {
-        crate::services::storage_policy::policy::ensure_policy_groups_seeded(database).await?;
+        crate::services::storage_policy::policy::ensure_policy_groups_seeded(
+            database,
+            &forge_stores.system_config,
+        )
+        .await?;
     }
 
     let bootstrap_cookie_secure = (!cfg.auth.bootstrap_insecure_cookies).to_string();
@@ -223,7 +241,7 @@ mod tests {
         config.cache.endpoint = unavailable_endpoint.into();
 
         config.deployment.profile = crate::config::DeploymentProfile::Single;
-        let cache = create_runtime_cache(&config)
+        let cache = create_runtime_cache(&config, &aster_drive_metrics::NoopMetrics::arc())
             .await
             .expect("single profile should fall back when Redis is unavailable");
         assert_eq!(cache.backend_name(), "memory");
@@ -233,7 +251,7 @@ mod tests {
             .expect("single profile memory fallback should be healthy");
 
         config.deployment.profile = crate::config::DeploymentProfile::Cluster;
-        let error = create_runtime_cache(&config)
+        let error = create_runtime_cache(&config, &aster_drive_metrics::NoopMetrics::arc())
             .await
             .map(|_| ())
             .expect_err("cluster profile should require the configured Redis backend");
@@ -268,9 +286,15 @@ mod tests {
                 ..Default::default()
             };
 
-            initialize_database_state(&db, &config, NodeRuntimeMode::Primary)
-                .await
-                .unwrap();
+            let forge_stores = initialize_database_state(
+                &db,
+                &config,
+                NodeRuntimeMode::Primary,
+                aster_forge_utils::id::RuntimeId::generate(),
+            )
+            .await
+            .unwrap()
+            .forge_stores;
 
             assert!(
                 crate::db::repository::policy_repo::find_all(&db)
@@ -279,18 +303,23 @@ mod tests {
                     .is_empty()
             );
             let auth_cookie_secure =
-                crate::db::repository::config_repo::find_by_key(&db, AUTH_COOKIE_SECURE_KEY)
+                forge_stores.system_config.find(AUTH_COOKIE_SECURE_KEY)
                     .await
                     .unwrap()
                     .unwrap();
             assert_eq!(auth_cookie_secure.value, "false");
 
             config.auth.bootstrap_insecure_cookies = false;
-            initialize_database_state(&db, &config, NodeRuntimeMode::Primary)
-                .await
-                .unwrap();
+            initialize_database_state(
+                &db,
+                &config,
+                NodeRuntimeMode::Primary,
+                aster_forge_utils::id::RuntimeId::generate(),
+            )
+            .await
+            .unwrap();
             let preserved_auth_cookie_secure =
-                crate::db::repository::config_repo::find_by_key(&db, AUTH_COOKIE_SECURE_KEY)
+                forge_stores.system_config.find(AUTH_COOKIE_SECURE_KEY)
                     .await
                     .unwrap()
                     .unwrap();
@@ -302,12 +331,15 @@ mod tests {
                 .unwrap();
             assert!(groups.is_empty());
 
-            let obsolete = aster_forge_db::system_config::Entity::find()
-                .filter(aster_forge_db::system_config::Column::Source.eq(ConfigSource::Custom))
-                .all(&db)
+            let obsolete = forge_stores
+                .system_config
+                .list_all()
                 .await
-                .unwrap();
-            assert!(obsolete.is_empty());
+                .unwrap()
+                .into_iter()
+                .filter(|entry| entry.source == ConfigSource::Custom)
+                .count();
+            assert_eq!(obsolete, 0);
 
             let schema = aster_drive_migration::SchemaManager::new(&db);
             for legacy_column in [
@@ -381,12 +413,18 @@ mod tests {
             ..Default::default()
         };
 
-        initialize_database_state(&db, &config, NodeRuntimeMode::Primary)
-            .await
-            .unwrap();
+        let forge_stores = initialize_database_state(
+            &db,
+            &config,
+            NodeRuntimeMode::Primary,
+            aster_forge_utils::id::RuntimeId::generate(),
+        )
+        .await
+        .unwrap()
+        .forge_stores;
 
         let auth_cookie_secure =
-            crate::db::repository::config_repo::find_by_key(&db, AUTH_COOKIE_SECURE_KEY)
+            forge_stores.system_config.find(AUTH_COOKIE_SECURE_KEY)
                 .await
                 .unwrap()
                 .unwrap();

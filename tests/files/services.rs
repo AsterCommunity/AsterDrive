@@ -200,10 +200,10 @@ async fn test_auth_local_change_password() {
             .await
             .unwrap();
     let login = common::expect_authenticated_login(login);
-    let claims = aster_drive::services::auth::local::verify_token(
+    let claims = aster_drive::services::auth::local::verify_token(state.writer_db(), 
         &login.access_token,
         &state.config.auth.jwt_secret,
-    )
+    ).await
     .unwrap();
     aster_drive::services::auth::local::change_password(
         &state,
@@ -265,18 +265,18 @@ async fn test_auth_local_verify_token() {
     let login_result = common::expect_authenticated_login(login_result);
 
     // 验证 access token
-    let claims = aster_drive::services::auth::local::verify_token(
+    let claims = aster_drive::services::auth::local::verify_token(state.writer_db(), 
         &login_result.access_token,
         &state.config.auth.jwt_secret,
-    )
+    ).await
     .unwrap();
     assert_eq!(claims.sub, claims.user_id.to_string());
 
     // 假 token
-    let err = aster_drive::services::auth::local::verify_token(
+    let err = aster_drive::services::auth::local::verify_token(state.writer_db(), 
         "fake.token.here",
         &state.config.auth.jwt_secret,
-    );
+    ).await;
     assert!(err.is_err());
 }
 
@@ -1202,10 +1202,7 @@ async fn test_version_cleanup_excess_reclaims_storage_used() {
     .await
     .unwrap();
 
-    let mut max_versions = aster_drive::db::repository::config_repo::find_by_key(
-        state.writer_db(),
-        "max_versions_per_file",
-    )
+    let mut max_versions = state.forge_stores.system_config.find("max_versions_per_file")
     .await
     .unwrap()
     .unwrap();
@@ -1320,10 +1317,7 @@ async fn test_version_restore_honors_zero_history_limit() {
     .await
     .unwrap();
 
-    let mut max_versions = aster_drive::db::repository::config_repo::find_by_key(
-        state.writer_db(),
-        "max_versions_per_file",
-    )
+    let mut max_versions = state.forge_stores.system_config.find("max_versions_per_file")
     .await
     .unwrap()
     .unwrap();
@@ -3334,10 +3328,7 @@ async fn test_team_service_clamps_negative_default_storage_quota() {
             .await
             .unwrap();
 
-    let mut updated = aster_drive::db::repository::config_repo::find_by_key(
-        state.writer_db(),
-        "default_storage_quota",
-    )
+    let mut updated = state.forge_stores.system_config.find("default_storage_quota")
     .await
     .unwrap()
     .unwrap();
@@ -4449,10 +4440,7 @@ async fn test_team_archive_cleanup_respects_configured_retention() {
     .await
     .unwrap();
 
-    let mut config = aster_drive::db::repository::config_repo::find_by_key(
-        state.writer_db(),
-        "team_archive_retention_days",
-    )
+    let mut config = state.forge_stores.system_config.find("team_archive_retention_days")
     .await
     .unwrap()
     .unwrap();

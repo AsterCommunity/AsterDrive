@@ -17,6 +17,7 @@ pub(crate) use oauth::audit::{
     OAUTH_AUDIT_RESULT_SUCCESS, StorageCredentialOauthAuditDetails,
     write_storage_credential_oauth_audit,
 };
+pub use oauth::audit::OauthCredentialPersistence;
 pub(crate) use oauth::finish_authorization_callback;
 pub use oauth::{
     StorageAuthorizationCallbackOutcome, StorageAuthorizationCallbackQuery,

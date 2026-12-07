@@ -71,6 +71,7 @@ pub(super) async fn process_blob_maintenance_task(
     task: &background_task::Model,
     context: TaskExecutionContext,
 ) -> Result<()> {
+    let clock = state.forge_stores.clock.as_ref();
     let lease_guard = context.lease_guard().clone();
     let _scope = task_scope(task)?;
     let payload = decode_payload_as::<BlobMaintenanceTask>(task)?;
@@ -81,12 +82,14 @@ pub(super) async fn process_blob_maintenance_task(
         TASK_STEP_WAITING,
         Some("Worker claimed task"),
         None,
+        clock,
     )?;
     set_task_step_active(
         &mut steps,
         TASK_STEP_SCAN_BLOBS,
         Some("Loading blob records"),
         None,
+        clock,
     )?;
     mark_task_progress(
         state,
@@ -105,6 +108,7 @@ pub(super) async fn process_blob_maintenance_task(
         TASK_STEP_SCAN_BLOBS,
         Some("Blob targets counted"),
         Some((total, total)),
+        clock,
     )?;
 
     let mut result = BlobMaintenanceTaskResult {
@@ -132,13 +136,14 @@ pub(super) async fn process_blob_maintenance_task(
                 &mut driver_cache,
             )
             .await?;
-            skip_reconcile_and_cleanup_steps(&mut steps)?;
+            skip_reconcile_and_cleanup_steps(&mut steps, clock)?;
         }
         BlobMaintenanceAction::RefCountReconcile => {
             set_task_step_skipped(
                 &mut steps,
                 TASK_STEP_CHECK_BLOBS,
                 Some("Storage object check not requested"),
+                clock,
             )?;
             run_ref_count_reconcile(
                 state,
@@ -154,6 +159,7 @@ pub(super) async fn process_blob_maintenance_task(
                 &mut steps,
                 TASK_STEP_CLEANUP_OBJECTS,
                 Some("Orphan cleanup not requested"),
+                clock,
             )?;
         }
         BlobMaintenanceAction::OrphanCleanup => {
@@ -161,6 +167,7 @@ pub(super) async fn process_blob_maintenance_task(
                 &mut steps,
                 TASK_STEP_CHECK_BLOBS,
                 Some("Storage object check not requested"),
+                clock,
             )?;
             let mut tally = FailureTally::new(&mut result);
             run_ref_count_reconcile(
@@ -191,6 +198,7 @@ pub(super) async fn process_blob_maintenance_task(
         TASK_STEP_FINISH,
         Some("Blob maintenance finished"),
         Some((total, total)),
+        clock,
     )?;
     let result_json = spec::serialize_result::<BlobMaintenanceTask>(&result)?;
     mark_task_succeeded(
@@ -214,6 +222,7 @@ async fn run_integrity_check(
     result: &mut BlobMaintenanceTaskResult,
     driver_cache: &mut MaintenanceDriverCache,
 ) -> Result<()> {
+    let clock = state.forge_stores.clock.as_ref();
     let lease_guard = context.lease_guard();
     context.ensure_active()?;
     set_task_step_active(
@@ -221,6 +230,7 @@ async fn run_integrity_check(
         TASK_STEP_CHECK_BLOBS,
         Some("Checking storage objects"),
         Some((0, total)),
+        clock,
     )?;
     mark_task_progress(state, lease_guard, 0, total, Some("Checking blobs"), steps).await?;
 
@@ -277,6 +287,7 @@ async fn run_integrity_check(
         TASK_STEP_CHECK_BLOBS,
         Some("Storage object check finished"),
         Some((total, total)),
+        clock,
     )?;
     Ok(())
 }
@@ -290,6 +301,7 @@ async fn run_ref_count_reconcile(
     tally: &mut FailureTally<'_>,
     _driver_cache: &mut MaintenanceDriverCache,
 ) -> Result<()> {
+    let clock = state.forge_stores.clock.as_ref();
     let lease_guard = context.lease_guard();
     context.ensure_active()?;
     set_task_step_active(
@@ -297,6 +309,7 @@ async fn run_ref_count_reconcile(
         TASK_STEP_RECONCILE_REFS,
         Some("Reconciling reference counts"),
         Some((0, total)),
+        clock,
     )?;
     mark_task_progress(
         state,
@@ -423,6 +436,7 @@ async fn run_ref_count_reconcile(
         TASK_STEP_RECONCILE_REFS,
         Some("Reference counts reconciled"),
         Some((total, total)),
+        clock,
     )?;
     Ok(())
 }
@@ -436,6 +450,7 @@ async fn run_orphan_cleanup(
     tally: &mut FailureTally<'_>,
     driver_cache: &mut MaintenanceDriverCache,
 ) -> Result<()> {
+    let clock = state.forge_stores.clock.as_ref();
     let lease_guard = context.lease_guard();
     context.ensure_active()?;
     set_task_step_active(
@@ -443,6 +458,7 @@ async fn run_orphan_cleanup(
         TASK_STEP_CLEANUP_OBJECTS,
         Some("Cleaning orphan blobs"),
         Some((0, total)),
+        clock,
     )?;
     mark_task_progress(
         state,
@@ -577,6 +593,7 @@ async fn run_orphan_cleanup(
         TASK_STEP_CLEANUP_OBJECTS,
         Some("Orphan cleanup finished"),
         Some((total, total)),
+        clock,
     )?;
     Ok(())
 }
@@ -836,16 +853,21 @@ fn normalize_blob_ids(blob_ids: Vec<i64>) -> Result<Vec<i64>> {
     Ok(normalized)
 }
 
-fn skip_reconcile_and_cleanup_steps(steps: &mut [TaskStepInfo]) -> Result<()> {
+fn skip_reconcile_and_cleanup_steps(
+    steps: &mut [TaskStepInfo],
+    clock: &dyn aster_forge_utils::time::Clock,
+) -> Result<()> {
     set_task_step_skipped(
         steps,
         TASK_STEP_RECONCILE_REFS,
         Some("Reference reconcile not requested"),
+        clock,
     )?;
     set_task_step_skipped(
         steps,
         TASK_STEP_CLEANUP_OBJECTS,
         Some("Orphan cleanup not requested"),
+        clock,
     )?;
     Ok(())
 }

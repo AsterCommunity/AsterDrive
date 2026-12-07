@@ -158,7 +158,6 @@ mod tests {
         validate_remote_node_transport, validate_storage_policy_driver,
     };
     use crate::config::{Config, DeploymentProfile};
-    use aster_drive_migration::Migrator;
     use aster_drive_model::entities::managed_follower;
     use aster_drive_model::types::RemoteNodeTransportMode;
     use sea_orm::{ActiveModelTrait, Set};

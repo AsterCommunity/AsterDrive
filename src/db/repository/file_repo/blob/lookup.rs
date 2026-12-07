@@ -918,7 +918,7 @@ pub async fn find_admin_blobs_paginated(
 /// across workers: `SELECT ... FOR UPDATE` on PostgreSQL/MySQL, a no-op UPDATE on SQLite
 /// to take the writer lock before the authoritative read. Fails with record-not-found
 /// when the row is missing.
-pub async fn lock_blob_by_id<C: ConnectionTrait>(db: &C, id: i64) -> Result<file_blob::Model> {
+pub async fn lock_blob_by_id<C: aster_forge_db::transaction::InTransaction>(db: &C, id: i64) -> Result<file_blob::Model> {
     if db.get_database_backend() == DbBackend::Sqlite {
         // SQLite has no SELECT FOR UPDATE. Acquire its write lock before
         // reading reference truth, rather than upgrading a stale read snapshot.
@@ -935,6 +935,7 @@ pub async fn lock_blob_by_id<C: ConnectionTrait>(db: &C, id: i64) -> Result<file
     FileBlob::find_by_id(id)
         .one_for_update(db)
         .await
+        .map(crate::db::repository::locked::found_row)
         .map_err(AsterError::from)?
         .ok_or_else(|| AsterError::record_not_found(format!("file_blob #{id}")))
 }

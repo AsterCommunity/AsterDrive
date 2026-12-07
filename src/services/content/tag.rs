@@ -508,7 +508,7 @@ enum TagMutation {
     Replace(Vec<i64>),
 }
 
-async fn mutate_tags_on<C: sea_orm::ConnectionTrait>(
+async fn mutate_tags_on<C: aster_forge_db::transaction::InTransaction>(
     db: &C,
     scope: WorkspaceStorageScope,
     ctx: &crate::services::workspace::activity::ActivityContext,

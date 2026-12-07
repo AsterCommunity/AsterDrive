@@ -5,11 +5,9 @@ use crate::api::dto::webdav::{
     CreateWebdavAccountReq, SetWebdavAccessModeReq, TestConnectionReq, WebdavSettingsInfo,
 };
 use crate::api::middleware::auth::JwtAuth;
-use crate::api::middleware::rate_limit;
 #[cfg(all(debug_assertions, feature = "openapi"))]
 use crate::api::response::ApiResponse;
 use crate::config::site_url;
-use crate::config::{NetworkTrustConfig, RateLimitConfig};
 use crate::errors::Result;
 use crate::runtime::PrimaryAppState;
 use crate::services::{auth::local::Claims, ops::audit, webdav::account};
@@ -24,43 +22,42 @@ use serde_json::json;
 /// Builds the `/api/v1/webdav-accounts` route scope behind JWT auth; credential
 /// testing uses the stricter auth-tier rate limit.
 pub fn routes(
-    rl: &RateLimitConfig,
-    network_trust: &NetworkTrustConfig,
+    limiters: &crate::api::middleware::rate_limit::RouteLimiters,
 ) -> impl actix_web::dev::HttpServiceFactory + use<> {
-    let api_limiter = rate_limit::build_rate_limit(&rl.api, &network_trust.trusted_proxies);
-    let auth_limiter = rate_limit::build_rate_limit(&rl.auth, &network_trust.trusted_proxies);
+    let api_limiter = limiters.api.clone();
+    let auth_limiter = limiters.auth.clone();
 
     web::scope("/webdav-accounts")
         .wrap(JwtAuth)
         .service(
             web::resource("")
-                .wrap(Condition::new(rl.enabled, RateLimit::new(&api_limiter)))
+                .wrap(Condition::new(limiters.enabled, RateLimit::new(&api_limiter)))
                 .route(web::get().to(list_accounts))
                 .route(web::post().to(create_account)),
         )
         .service(
             web::resource("/settings")
-                .wrap(Condition::new(rl.enabled, RateLimit::new(&api_limiter)))
+                .wrap(Condition::new(limiters.enabled, RateLimit::new(&api_limiter)))
                 .route(web::get().to(get_settings)),
         )
         .service(
             web::resource("/test")
-                .wrap(Condition::new(rl.enabled, RateLimit::new(&auth_limiter)))
+                .wrap(Condition::new(limiters.enabled, RateLimit::new(&auth_limiter)))
                 .route(web::post().to(test_connection)),
         )
         .service(
             web::resource("/{id}")
-                .wrap(Condition::new(rl.enabled, RateLimit::new(&api_limiter)))
+                .wrap(Condition::new(limiters.enabled, RateLimit::new(&api_limiter)))
                 .route(web::delete().to(delete_account)),
         )
         .service(
             web::resource("/{id}/toggle")
-                .wrap(Condition::new(rl.enabled, RateLimit::new(&api_limiter)))
+                .wrap(Condition::new(limiters.enabled, RateLimit::new(&api_limiter)))
                 .route(web::post().to(toggle_account)),
         )
         .service(
             web::resource("/{id}/access-mode")
-                .wrap(Condition::new(rl.enabled, RateLimit::new(&api_limiter)))
+                .wrap(Condition::new(limiters.enabled, RateLimit::new(&api_limiter)))
                 .route(web::post().to(set_account_access_mode)),
         )
 }

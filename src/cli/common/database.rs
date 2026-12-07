@@ -293,7 +293,32 @@ pub(in crate::cli) async fn connect_existing_database(
             .await
             .map_err(Into::into);
     }
-    db::connect_with_metrics(&database, aster_drive_metrics::NoopMetrics::arc()).await
+    Ok(
+        db::connection::open(&database, &aster_drive_metrics::NoopMetrics::arc())
+            .await?
+            .writer()
+            .clone(),
+    )
+}
+
+/// The system config store over an existing instance's database, after checking its schema.
+pub(in crate::cli) async fn existing_system_config_store(
+    db: &sea_orm::DatabaseConnection,
+) -> Result<aster_forge_config::SystemConfigStore> {
+    use aster_forge_db::schema::ForgeStore as _;
+    let ready = aster_forge_db::schema::SchemaPreflight::new(db)
+        .require::<aster_forge_config::SystemConfigStore>()
+        .run()
+        .await
+        .map_err(|error| crate::errors::AsterError::database_operation(error.to_string()))?;
+    aster_forge_config::SystemConfigStore::connect_with(
+        &ready,
+        aster_forge_config::SystemConfigStoreConfig::new(
+            &crate::config::definitions::CONFIG_REGISTRY,
+            crate::config::definitions::DEPRECATED_SYSTEM_CONFIG_KEYS,
+        ),
+    )
+    .map_err(|error| crate::errors::AsterError::database_operation(error.to_string()))
 }
 
 pub(in crate::cli) async fn prepare_database_config(
@@ -305,11 +330,15 @@ pub(in crate::cli) async fn prepare_database_config(
         pool_size: 1,
         retry_count: 0,
     };
-    let db = db::connect_with_metrics(&database, aster_drive_metrics::NoopMetrics::arc()).await?;
+    let db = db::connection::open(&database, &aster_drive_metrics::NoopMetrics::arc())
+        .await?
+        .writer()
+        .clone();
     crate::runtime::startup::initialize_database_state(
         &db,
         config,
         crate::config::node_mode::start_mode(config),
+        aster_forge_utils::id::RuntimeId::generate(),
     )
     .await?;
     Ok(db)

@@ -3,7 +3,6 @@ use crate::common;
 use actix_web::{body::MessageBody, http::StatusCode, test};
 use aster_drive::config::{auth_runtime, mail};
 use aster_drive::services::auth::mfa::totp;
-use aster_drive_model::entities::audit_log;
 use aster_drive_model::entities::{mfa_factor, mfa_totp_used_step};
 use aster_drive_model::types::AuditAction;
 use chrono::{Duration, Utc};
@@ -249,23 +248,26 @@ async fn find_mfa_flow_by_token(
 }
 
 async fn audit_entries(
-    db: &sea_orm::DatabaseConnection,
+    store: &aster_forge_audit::AuditLogStore,
     action: AuditAction,
-) -> Vec<audit_log::Model> {
-    audit_log::Entity::find()
-        .filter(audit_log::Column::Action.eq(action))
-        .order_by_asc(audit_log::Column::Id)
-        .all(db)
+) -> Vec<aster_forge_audit::AuditLogEntry> {
+    {
+        let mut entries: Vec<_> = common::audit_entries(store, None)
         .await
-        .expect("audit query should succeed")
+        .into_iter()
+        .filter(|entry| entry.action == AsRef::<str>::as_ref(&(action)))
+        .collect();
+        entries.sort_by_key(|entry| entry.id);
+        entries
+    }
 }
 
-async fn audit_count(db: &sea_orm::DatabaseConnection, action: AuditAction) -> u64 {
-    audit_log::Entity::find()
-        .filter(audit_log::Column::Action.eq(action))
-        .count(db)
+async fn audit_count(store: &aster_forge_audit::AuditLogStore, action: AuditAction) -> u64 {
+    common::audit_entries(store, None)
         .await
-        .expect("audit count should succeed")
+        .into_iter()
+        .filter(|entry| entry.action == AsRef::<str>::as_ref(&(action)))
+        .count() as u64
 }
 
 async fn account_budget(
@@ -875,7 +877,7 @@ async fn test_email_code_send_records_mail_delivery_and_security_audits() {
     aster_drive::services::ops::audit::flush(&state)
         .await
         .unwrap();
-    let mail_entries = audit_entries(&db, AuditAction::MailSend).await;
+    let mail_entries = audit_entries(&state.forge_stores.audit_logs, AuditAction::MailSend).await;
     assert_eq!(mail_entries.len(), 1);
     let mail_entry = &mail_entries[0];
     assert_eq!(mail_entry.user_id, flow.user_id);
@@ -889,7 +891,7 @@ async fn test_email_code_send_records_mail_delivery_and_security_audits() {
     assert!(details.get("attempt_count").is_none());
     assert!(details.get("error").is_none());
 
-    let security_entries = audit_entries(&db, AuditAction::UserMfaEmailCodeSend).await;
+    let security_entries = audit_entries(&state.forge_stores.audit_logs, AuditAction::UserMfaEmailCodeSend).await;
     assert_eq!(security_entries.len(), 1);
     assert_eq!(security_entries[0].user_id, flow.user_id);
     assert_eq!(security_entries[0].entity_type, "mfa_factor");
@@ -1220,7 +1222,7 @@ async fn test_email_code_delivery_failure_consumes_created_code() {
         .unwrap();
     assert!(code_row.consumed_at.is_some());
 
-    let failed_entries = audit_entries(&db, AuditAction::MailDeliveryFailed).await;
+    let failed_entries = audit_entries(&state.forge_stores.audit_logs, AuditAction::MailDeliveryFailed).await;
     assert_eq!(failed_entries.len(), 1);
     let details: Value =
         serde_json::from_str(failed_entries[0].details.as_deref().unwrap()).unwrap();
@@ -1230,8 +1232,8 @@ async fn test_email_code_delivery_failure_consumes_created_code() {
         details["error"],
         "Mail Delivery Failed: forced mail delivery failure"
     );
-    assert_eq!(audit_count(&db, AuditAction::MailSend).await, 0);
-    assert_eq!(audit_count(&db, AuditAction::UserMfaEmailCodeSend).await, 0);
+    assert_eq!(audit_count(&state.forge_stores.audit_logs, AuditAction::MailSend).await, 0);
+    assert_eq!(audit_count(&state.forge_stores.audit_logs, AuditAction::UserMfaEmailCodeSend).await, 0);
 }
 
 #[tokio::test]

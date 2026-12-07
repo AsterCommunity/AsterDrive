@@ -381,8 +381,9 @@ pub(super) fn ensure_recovery_browser(
 /// The final full-authentication transaction owns the identity change. It holds the account and
 /// flow guards, rechecks provider/domain/identity ownership and consumes the flow exactly once.
 /// Errors roll back factor consumption and session creation in the caller's transaction too.
-pub(crate) async fn complete_pending_link<C: sea_orm::ConnectionTrait>(
-    db: &C,
+pub(crate) async fn complete_pending_link(
+    audit_logs: &aster_forge_audit::AuditLogStore,
+    db: &impl aster_forge_db::transaction::InTransaction,
     pending: &super::PendingExternalLink,
     user: &aster_drive_model::entities::user::Model,
     audit_info: &crate::services::ops::audit::AuditRequestInfo,
@@ -436,13 +437,30 @@ pub(crate) async fn complete_pending_link<C: sea_orm::ConnectionTrait>(
     if resolved.linked {
         // A pending first-factor flow is not a completed link. Persist the security event only
         // with the identity/session transaction, so cancellation and rollback leave no false audit.
-        aster_forge_db::create_audit_log_row(db, aster_forge_db::AuditLogCreate {
+        let ctx = crate::services::ops::audit::AuditContext {
             user_id: user.id,
-            action: aster_drive_model::types::AuditAction::UserExternalAuthLink.as_str().to_string(),
-            entity_type: crate::services::ops::audit::AuditEntityType::ExternalAuthIdentity.as_str().to_string(), entity_id: None, entity_name: Some(provider.key.clone()),
-            details: Some(serde_json::json!({"provider_key":provider.key,"issuer":flow.identity_namespace,"subject":flow.subject,"linked":true,"auto_provisioned":false}).to_string()),
-            ip_address: audit_info.ip_address.clone(), user_agent: audit_info.user_agent.clone(), created_at: Utc::now(),
-        }).await?;
+            ip_address: audit_info.ip_address.clone(),
+            user_agent: audit_info.user_agent.clone(),
+        };
+        crate::services::ops::audit::record_in(
+            audit_logs,
+            db,
+            crate::services::ops::audit::AuditLogInput {
+                ctx: &ctx,
+                action: aster_drive_model::types::AuditAction::UserExternalAuthLink,
+                entity_type: crate::services::ops::audit::AuditEntityType::ExternalAuthIdentity,
+                entity_id: None,
+                entity_name: Some(&provider.key),
+            },
+            Some(serde_json::json!({
+                "provider_key": provider.key,
+                "issuer": flow.identity_namespace,
+                "subject": flow.subject,
+                "linked": true,
+                "auto_provisioned": false,
+            })),
+        )
+        .await?;
     }
     match external_auth_email_verification_flow_repo::mark_consumed_if_unused(db, flow.id).await? {
         true => Ok(()),

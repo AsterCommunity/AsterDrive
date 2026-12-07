@@ -3,7 +3,6 @@
 use crate::db::repository::background_task_repo;
 use aster_drive_model::types::{BackgroundTaskKind, BackgroundTaskStatus};
 use aster_forge_tasks::TaskLease;
-use sea_orm::ConnectionTrait;
 
 use crate::{
     api::api_error_code::ApiErrorCode,
@@ -15,7 +14,7 @@ use crate::{
 };
 
 /// Hold this lock until the enclosing product/admission transaction commits.
-pub(crate) async fn lock_scope_on<C: ConnectionTrait>(
+pub(crate) async fn lock_scope_on<C: aster_forge_db::transaction::InTransaction>(
     db: &C,
     scope: WorkspaceResourceScope,
 ) -> Result<()> {
@@ -27,7 +26,7 @@ pub(crate) async fn lock_scope_on<C: ConnectionTrait>(
     Ok(())
 }
 
-pub(crate) async fn admit_mutation_on<C: ConnectionTrait>(
+pub(crate) async fn admit_mutation_on<C: aster_forge_db::transaction::InTransaction>(
     db: &C,
     scope: impl Into<WorkspaceResourceScope>,
 ) -> Result<()> {
@@ -56,7 +55,7 @@ pub(crate) async fn admit_mutation_on<C: ConnectionTrait>(
 }
 
 /// Fence every destructive transaction, including an old worker after lease takeover.
-pub(crate) async fn fence_purge_on<C: ConnectionTrait>(
+pub(crate) async fn fence_purge_on<C: aster_forge_db::transaction::InTransaction>(
     db: &C,
     scope: WorkspaceResourceScope,
     lease: TaskLease,
@@ -106,7 +105,7 @@ pub(crate) enum PurgeGuard {
 }
 
 impl PurgeGuard {
-    pub(crate) async fn enforce_on<C: ConnectionTrait>(
+    pub(crate) async fn enforce_on<C: aster_forge_db::transaction::InTransaction>(
         self,
         db: &C,
         scope: WorkspaceResourceScope,

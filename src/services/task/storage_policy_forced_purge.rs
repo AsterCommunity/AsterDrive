@@ -176,6 +176,7 @@ pub async fn create_storage_policy_forced_purge_task(
         )
         .await?;
         crate::services::ops::audit::log_with_transaction(
+            &state.forge_stores().audit_logs,
             txn,
             state.runtime_config(),
             crate::services::ops::audit::AuditLogInput {
@@ -213,6 +214,7 @@ pub(super) async fn process_storage_policy_forced_purge_task(
     task: &background_task::Model,
     context: TaskExecutionContext,
 ) -> Result<()> {
+    let clock = state.forge_stores.clock.as_ref();
     let lease_guard = context.lease_guard().clone();
     let payload = decode_payload_as::<StoragePolicyForcedPurgeTask>(task)?;
     let mut runtime = decode_runtime(task.runtime_json.as_ref().map(AsRef::as_ref))?;
@@ -222,12 +224,14 @@ pub(super) async fn process_storage_policy_forced_purge_task(
         TASK_STEP_WAITING,
         Some("Worker claimed task"),
         None,
+        clock,
     )?;
     set_task_step_active(
         &mut steps,
         TASK_STEP_PREPARE_SOURCES,
         Some("Validating forced purge plan"),
         None,
+        clock,
     )?;
     mark_task_progress(
         state,
@@ -265,12 +269,14 @@ pub(super) async fn process_storage_policy_forced_purge_task(
         TASK_STEP_PREPARE_SOURCES,
         Some("Forced purge plan validated"),
         None,
+        clock,
     )?;
     set_task_step_active(
         &mut steps,
         TASK_STEP_PURGE_FILES,
         Some("Purging affected file histories"),
         None,
+        clock,
     )?;
 
     loop {
@@ -320,12 +326,14 @@ pub(super) async fn process_storage_policy_forced_purge_task(
         TASK_STEP_PURGE_FILES,
         Some("Affected file histories purged"),
         None,
+        clock,
     )?;
     set_task_step_active(
         &mut steps,
         TASK_STEP_CLEANUP_OBJECTS,
         Some("Removing unreferenced blob records"),
         None,
+        clock,
     )?;
     loop {
         let blobs = file_repo::find_blobs_by_policy_paginated(
@@ -362,12 +370,14 @@ pub(super) async fn process_storage_policy_forced_purge_task(
         TASK_STEP_CLEANUP_OBJECTS,
         Some("Unreferenced blob records removed"),
         None,
+        clock,
     )?;
     set_task_step_active(
         &mut steps,
         TASK_STEP_FINISH,
         Some("Deleting storage policy"),
         None,
+        clock,
     )?;
     // Upload sessions were abandoned locally above, but retain ordinary policy-delete
     // guards so a newly-created reference can never be silently bypassed.
@@ -378,6 +388,7 @@ pub(super) async fn process_storage_policy_forced_purge_task(
         TASK_STEP_FINISH,
         Some("Storage policy permanently deleted"),
         None,
+        clock,
     )?;
     let result = StoragePolicyForcedPurgeTaskResult {
         policy_id: payload.policy_id,

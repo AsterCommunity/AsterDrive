@@ -51,6 +51,7 @@ pub(super) async fn process_trash_purge_all_task(
     task: &background_task::Model,
     context: TaskExecutionContext,
 ) -> Result<()> {
+    let clock = state.forge_stores.clock.as_ref();
     let lease_guard = context.lease_guard().clone();
     let scope = task_scope(task)?;
     let _payload = decode_payload_as::<TrashPurgeAllTask>(task)?;
@@ -60,6 +61,7 @@ pub(super) async fn process_trash_purge_all_task(
         TASK_STEP_WAITING,
         Some("Worker claimed task"),
         None,
+        clock,
     )?;
     context.ensure_active()?;
     set_task_step_active(
@@ -67,6 +69,7 @@ pub(super) async fn process_trash_purge_all_task(
         TASK_STEP_PURGE_TRASH,
         Some("Purging trash contents"),
         None,
+        clock,
     )?;
     mark_task_progress(state, &lease_guard, 0, 0, Some("Purging trash"), &steps).await?;
 
@@ -83,6 +86,7 @@ pub(super) async fn process_trash_purge_all_task(
         TASK_STEP_PURGE_TRASH,
         Some("Trash purged"),
         Some((progress, progress)),
+        clock,
     )?;
     let result_json =
         spec::serialize_result::<TrashPurgeAllTask>(&TrashPurgeAllTaskResult { purged })?;

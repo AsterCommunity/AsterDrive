@@ -240,7 +240,10 @@ impl<'db, C: ConnectionTrait> AuthorizedWorkspaceAccess<'db, C> {
         self,
         folder_id: Option<i64>,
         credentials: &crate::services::files::lock::SubmittedLockCredentials<'_>,
-    ) -> Result<AuthorizedFileCreation<'db, C>> {
+    ) -> Result<AuthorizedFileCreation<'db, C>>
+    where
+        C: aster_forge_db::transaction::InTransaction,
+    {
         match self.operation {
             WorkspaceOperation::CreateFile
             | WorkspaceOperation::Copy
@@ -260,7 +263,10 @@ impl<'db, C: ConnectionTrait> AuthorizedWorkspaceAccess<'db, C> {
         &self,
         folder_id: Option<i64>,
         credentials: &crate::services::files::lock::SubmittedLockCredentials<'_>,
-    ) -> Result<()> {
+    ) -> Result<()>
+    where
+        C: aster_forge_db::transaction::InTransaction,
+    {
         self.parent(folder_id).await?;
         let workspace = match self.scope {
             WorkspaceStorageScope::Personal { user_id } => {
@@ -399,9 +405,11 @@ pub(crate) async fn require_task_control_on<C: ConnectionTrait>(
     }
 }
 
-/// Check current product authority. Mutation callers use their writer transaction. Namespace
-/// serialization precedes owner/actor/credential rows, matching file publication lock order.
-pub(crate) async fn authorize_workspace_on<'db, C: ConnectionTrait>(
+/// Check current product authority. Mutation callers use their writer transaction, which locks
+/// the authority rows; on a pool a mutating check is a pre-check without locks (see
+/// [`crate::db::authority`]). Namespace serialization precedes owner/actor/credential rows,
+/// matching file publication lock order.
+pub(crate) async fn authorize_workspace_on<'db, C: crate::db::authority::AuthorityConnection>(
     db: &'db C,
     scope: WorkspaceStorageScope,
     operation: WorkspaceOperation,
@@ -425,7 +433,10 @@ pub(crate) async fn authorize_workspace_on<'db, C: ConnectionTrait>(
     // Cancellation records task intent while a worker may hold the namespace.
     // Keep current actor/member locking; queued folder cleanup locks its namespace
     // in the cancellation service before acquiring these authority rows.
-    if mutates && operation != WorkspaceOperation::CancelTask {
+    let locking = db.write_transaction().filter(|_| mutates);
+    if let Some(txn) = locking
+        && operation != WorkspaceOperation::CancelTask
+    {
         let workspace = match scope {
             WorkspaceStorageScope::Personal { user_id } => {
                 crate::services::files::lock::LockWorkspace::Personal { user_id }
@@ -434,7 +445,7 @@ pub(crate) async fn authorize_workspace_on<'db, C: ConnectionTrait>(
                 crate::services::files::lock::LockWorkspace::Team { team_id }
             }
         };
-        crate::services::files::lock::lock_workspace_for_mutation_on(db, workspace).await?;
+        crate::services::files::lock::lock_workspace_for_mutation_on(txn, workspace).await?;
     }
     match scope {
         WorkspaceStorageScope::Personal { .. } => {}
@@ -442,11 +453,11 @@ pub(crate) async fn authorize_workspace_on<'db, C: ConnectionTrait>(
             team_id,
             actor_user_id,
         } => {
-            match mutates {
-                true => {
-                    team_repo::lock_active_by_id(db, team_id).await?;
+            match locking {
+                Some(txn) => {
+                    team_repo::lock_active_by_id(txn, team_id).await?;
                 }
-                false => {
+                None => {
                     team_repo::find_active_by_id(db, team_id).await?;
                 }
             }
@@ -456,7 +467,7 @@ pub(crate) async fn authorize_workspace_on<'db, C: ConnectionTrait>(
                 db,
                 team_id,
                 actor_user_id,
-                mutates,
+                locking.is_some(),
             )
             .await?
             {
@@ -504,9 +515,9 @@ pub(crate) async fn authorize_workspace_on<'db, C: ConnectionTrait>(
         }
         _ => {}
     }
-    let actor = match mutates {
-        true => user_repo::lock_by_id(db, scope.actor_user_id()).await?,
-        false => user_repo::find_by_id(db, scope.actor_user_id()).await?,
+    let actor = match locking {
+        Some(txn) => user_repo::lock_by_id(txn, scope.actor_user_id()).await?,
+        None => user_repo::find_by_id(db, scope.actor_user_id()).await?,
     };
     match actor.status.is_active() {
         true => {}
@@ -521,7 +532,7 @@ pub(crate) async fn authorize_workspace_on<'db, C: ConnectionTrait>(
         None => {}
         Some(binding) => {
             let account =
-                webdav_account_repo::find_for_authorization(db, binding.account_id, mutates)
+                webdav_account_repo::find_for_authorization(db, binding.account_id, locking.is_some())
                     .await?
                     .ok_or_else(|| scope_denied("WebDAV credential revoked"))?;
             // 比较 verifier 指纹而非持有密码。改密/停用/改归属/改挂载范围后，旧请求
@@ -553,7 +564,7 @@ pub(crate) async fn authorize_workspace_on<'db, C: ConnectionTrait>(
             let session = crate::db::repository::wopi_session_repo::find_for_authorization(
                 db,
                 binding.session_id,
-                mutates,
+                locking.is_some(),
             )
             .await?
             .ok_or_else(|| scope_denied("WOPI session revoked"))?;

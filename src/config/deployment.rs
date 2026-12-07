@@ -108,8 +108,9 @@ pub fn static_issues(config: &Config, database_url_override: Option<&str>) -> Ve
     }
 
     let database_url = database_url_override.unwrap_or_else(|| match &config.database.url {
-        aster_forge_db::DatabaseUrl::Url(url) => url,
-        aster_forge_db::DatabaseUrl::Credentials { base_url, .. } => base_url,
+        Some(aster_forge_db::DatabaseUrl::Url(url)) => url,
+        Some(aster_forge_db::DatabaseUrl::Credentials { base_url, .. }) => base_url,
+        None => crate::config::paths::DEFAULT_CONFIG_SQLITE_DATABASE_URL,
     });
     let mut issues = Vec::new();
     if database_url
@@ -247,7 +248,7 @@ mod tests {
     fn cluster_profile_accepts_shared_dependencies() {
         let mut config = Config::default();
         config.deployment.profile = DeploymentProfile::Cluster;
-        config.database.url = "postgres://aster:secret@db/asterdrive".into();
+        config.database.url = Some("postgres://aster:secret@db/asterdrive".into());
         config.cache.backend = "redis".to_string();
         config.cache.endpoint = "redis://redis:6379/0".into();
         config.config_sync.backend = "redis".to_string();
@@ -262,7 +263,7 @@ mod tests {
     fn cluster_internal_proxy_requires_a_complete_valid_pair() {
         let mut config = Config::default();
         config.deployment.profile = DeploymentProfile::Cluster;
-        config.database.url = "postgres://aster:secret@db/asterdrive".into();
+        config.database.url = Some("postgres://aster:secret@db/asterdrive".into());
         config.cache.backend = "redis".to_string();
         config.cache.endpoint = "redis://redis:6379/0".into();
         config.config_sync.backend = "redis".to_string();
@@ -291,7 +292,7 @@ mod tests {
     fn cluster_internal_proxy_rejects_short_shared_secret() {
         let mut config = Config::default();
         config.deployment.profile = DeploymentProfile::Cluster;
-        config.database.url = "postgres://aster:secret@db/asterdrive".into();
+        config.database.url = Some("postgres://aster:secret@db/asterdrive".into());
         config.cache.backend = "redis".to_string();
         config.cache.endpoint = "redis://redis:6379/0".into();
         config.config_sync.backend = "redis".to_string();
@@ -331,7 +332,7 @@ mod tests {
     fn cluster_profile_matches_sqlite_and_redis_case_insensitively() {
         let mut config = Config::default();
         config.deployment.profile = DeploymentProfile::Cluster;
-        config.database.url = " \nSQLITE://data/aster.db".into();
+        config.database.url = Some(" \nSQLITE://data/aster.db".into());
         config.cache.backend = " ReDiS ".to_string();
         config.cache.endpoint = "redis://cache:6379/0".into();
         config.config_sync.backend = " REDIS ".to_string();
@@ -348,7 +349,7 @@ mod tests {
     fn cluster_profile_requires_non_blank_redis_endpoints() {
         let mut config = Config::default();
         config.deployment.profile = DeploymentProfile::Cluster;
-        config.database.url = "mysql://aster:secret@db/asterdrive".into();
+        config.database.url = Some("mysql://aster:secret@db/asterdrive".into());
         config.cache.backend = "redis".to_string();
         config.cache.endpoint = " \n\t".into();
         config.config_sync.backend = "redis".to_string();
@@ -367,7 +368,7 @@ mod tests {
     fn explicit_database_url_override_is_authoritative() {
         let mut config = Config::default();
         config.deployment.profile = DeploymentProfile::Cluster;
-        config.database.url = "sqlite::memory:".into();
+        config.database.url = Some("sqlite::memory:".into());
         config.cache.backend = "redis".to_string();
         config.cache.endpoint = "redis://cache:6379/0".into();
         config.config_sync.backend = "redis".to_string();
@@ -375,7 +376,7 @@ mod tests {
 
         assert!(static_issues(&config, Some("postgres://aster:secret@db/asterdrive")).is_empty());
 
-        config.database.url = "postgres://aster:secret@db/asterdrive".into();
+        config.database.url = Some("postgres://aster:secret@db/asterdrive".into());
         assert_eq!(
             static_issues(&config, Some(" sqlite::memory:")),
             vec!["cluster profile requires a shared PostgreSQL or MySQL database"]

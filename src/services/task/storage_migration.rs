@@ -568,6 +568,7 @@ pub(super) async fn process_storage_policy_migration_task(
     task: &background_task::Model,
     context: TaskExecutionContext,
 ) -> Result<()> {
+    let clock = state.forge_stores.clock.as_ref();
     let lease_guard = context.lease_guard().clone();
     let payload = decode_payload_as::<StoragePolicyMigrationTask>(task)?;
     let mut steps = parse_task_steps_json(task.steps_json.as_ref().map(|raw| raw.as_ref()))?;
@@ -576,12 +577,14 @@ pub(super) async fn process_storage_policy_migration_task(
         TASK_STEP_WAITING,
         Some("Worker claimed task"),
         None,
+        clock,
     )?;
     set_task_step_active(
         &mut steps,
         TASK_STEP_PREPARE_SOURCES,
         Some("Loading storage policies"),
         None,
+        clock,
     )?;
     mark_task_progress(
         state,
@@ -637,12 +640,14 @@ pub(super) async fn process_storage_policy_migration_task(
         TASK_STEP_PREPARE_SOURCES,
         Some("Storage policies are ready"),
         None,
+        clock,
     )?;
     set_task_step_active(
         &mut steps,
         TASK_STEP_SCAN_BLOBS,
         Some("Scanning source blobs"),
         None,
+        clock,
     )?;
     mark_task_progress(
         state,
@@ -708,12 +713,14 @@ pub(super) async fn process_storage_policy_migration_task(
                 TASK_STEP_SCAN_BLOBS,
                 Some("Source blob batch loaded"),
                 None,
+                clock,
             )?;
             set_task_step_active(
                 &mut steps,
                 TASK_STEP_MIGRATE_BLOBS,
                 Some("Migrating blobs"),
                 None,
+                clock,
             )?;
 
             for blob in blobs {
@@ -786,12 +793,14 @@ pub(super) async fn process_storage_policy_migration_task(
         TASK_STEP_MIGRATE_BLOBS,
         Some("Blob migration finished"),
         None,
+        clock,
     )?;
     set_task_step_active(
         &mut steps,
         TASK_STEP_FINISH,
         Some("Finalizing migration"),
         None,
+        clock,
     )?;
     let remaining_blobs = i64::try_from(
         file_repo::count_blobs_by_policy(state.writer_db(), payload.source_policy_id).await?,
@@ -815,6 +824,7 @@ pub(super) async fn process_storage_policy_migration_task(
         TASK_STEP_FINISH,
         Some("Storage migration completed"),
         None,
+        clock,
     )?;
     let current = checkpoint
         .migrated_blobs

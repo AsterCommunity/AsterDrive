@@ -40,11 +40,16 @@ struct TestFollowerState {
     cache: Arc<dyn aster_forge_cache::CacheBackend>,
     config_sync: aster_forge_config::ConfigSyncRuntime,
     metrics: SharedMetricsRecorder,
+    forge_stores: crate::db::forge_stores::ForgeStores,
 }
 
 impl StorageConnectorRuntimeState for TestFollowerState {
     fn writer_db(&self) -> &DatabaseConnection {
         &self.db
+    }
+
+    fn forge_stores(&self) -> &crate::db::forge_stores::ForgeStores {
+        &self.forge_stores
     }
 
     fn driver_registry(&self) -> &Arc<crate::storage::DriverRegistry> {
@@ -101,7 +106,7 @@ async fn setup_state() -> TestFollowerState {
         }, &aster_drive_metrics::NoopMetrics::arc())
     .await
     .unwrap().writer().clone();
-    crate::db::connection::migrate(&db, aster_forge_utils::id::RuntimeId::generate())
+    let forge_stores = crate::db::connection::migrate(&db, aster_forge_utils::id::RuntimeId::generate())
         .await
         .unwrap();
 
@@ -122,12 +127,12 @@ async fn setup_state() -> TestFollowerState {
     });
     let cache = aster_forge_cache::create_cache(&aster_forge_cache::CacheConfig {
         ..Default::default()
-    })
+    }, aster_forge_cache::CacheMetrics::disabled())
     .await;
 
     TestFollowerState {
         binding_health: Default::default(),
-        audit_writer: crate::runtime::test_support::audit_writer(&db).await,
+        audit_writer: crate::runtime::test_support::audit_writer(&forge_stores).await,
         db,
         driver_registry: Arc::new(
             crate::storage::DriverRegistry::noop().expect("built-in storage connector registry"),
@@ -138,6 +143,7 @@ async fn setup_state() -> TestFollowerState {
         cache,
         config_sync: aster_forge_config::ConfigSyncRuntime::disabled_for_test("aster_drive"),
         metrics: aster_drive_metrics::NoopMetrics::arc(),
+        forge_stores,
     }
 }
 

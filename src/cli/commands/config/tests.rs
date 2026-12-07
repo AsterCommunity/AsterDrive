@@ -1,7 +1,6 @@
 use crate::cli::common::database::DatabaseAccess;
 use std::sync::Arc;
 
-use aster_drive_migration::Migrator;
 use aster_forge_config::{ConfigChangeNotifier, ConfigNotificationSource};
 
 use super::{
@@ -71,20 +70,20 @@ async fn dry_runs_preserve_config_rows_and_publish_no_reload() {
     let db = super::connect_existing_database(&database, DatabaseAccess::ReadWrite)
         .await
         .unwrap();
+    let store = crate::cli::common::database::existing_system_config_store(&db)
+        .await
+        .unwrap();
     let (runtime, mut subscription) = test_runtime().await;
-    let mut seeded = super::config_repo::upsert_with_options(
-        &db,
-        "custom.secret",
-        "credential-marker",
-        None,
-        None,
-    )
-    .await
-    .unwrap();
-    use sea_orm::{ActiveModelTrait, Set};
-    let mut active: aster_forge_db::system_config::ActiveModel = seeded.clone().into();
-    active.is_sensitive = Set(true);
-    seeded = active.update(&db).await.unwrap();
+    let seeded = store
+        .upsert(aster_forge_config::SystemConfigUpsert {
+            key: "custom.secret",
+            value: "credential-marker",
+            visibility: None,
+            sensitivity: Some(aster_forge_config::ConfigSensitivity::Sensitive),
+            updated_by: None,
+        })
+        .await
+        .unwrap();
     let input = aster_forge_utils::raii::TempFileGuard::new(
         std::env::temp_dir().join(format!("aster-cli-preview-{}.json", uuid::Uuid::new_v4())),
         "CLI dry-run backup",
@@ -135,7 +134,7 @@ async fn dry_runs_preserve_config_rows_and_publish_no_reload() {
                     .contains("credential-marker")
             );
         }
-        let rows = super::config_repo::find_all(&db).await.unwrap();
+        let rows = store.list_all().await.unwrap();
         assert_eq!(rows.len(), 1);
         assert_eq!(rows[0], seeded);
     }
@@ -290,6 +289,9 @@ async fn database_failure_rolls_back_prior_import_writes_and_publishes_no_reload
     let db = super::connect_existing_database(&database, DatabaseAccess::ReadWrite)
         .await
         .unwrap();
+    let store = crate::cli::common::database::existing_system_config_store(&db)
+        .await
+        .unwrap();
     db.execute_raw(Statement::from_string(DbBackend::Sqlite,
             "CREATE TRIGGER reject_cli_import BEFORE INSERT ON system_config WHEN NEW.key = 'custom.reject' BEGIN SELECT RAISE(ABORT, 'database rejects second item'); END"))
             .await.unwrap();
@@ -322,7 +324,7 @@ async fn database_failure_rolls_back_prior_import_writes_and_publishes_no_reload
     let error = result.unwrap_err();
     assert!(!format!("{error:?}").contains("credential-marker"));
     assert!(
-        crate::db::repository::config_repo::find_by_key(&db, "custom.first")
+        store.find("custom.first")
             .await
             .unwrap()
             .is_none()
@@ -347,8 +349,11 @@ async fn read_commands_and_validate_do_not_insert_defaults_or_mutate_rows() {
     let db = super::connect_existing_database(&database, DatabaseAccess::ReadWrite)
         .await
         .unwrap();
+    let store = crate::cli::common::database::existing_system_config_store(&db)
+        .await
+        .unwrap();
     assert!(
-        crate::db::repository::config_repo::find_all(&db)
+        store.list_all()
             .await
             .unwrap()
             .is_empty()
@@ -374,7 +379,7 @@ async fn read_commands_and_validate_do_not_insert_defaults_or_mutate_rows() {
             .await
             .unwrap();
         assert!(
-            crate::db::repository::config_repo::find_all(&db)
+            store.list_all()
                 .await
                 .unwrap()
                 .is_empty()
@@ -399,7 +404,7 @@ async fn read_commands_and_validate_do_not_insert_defaults_or_mutate_rows() {
     )
     .await;
     assert!(
-        crate::db::repository::config_repo::find_all(&db)
+        store.list_all()
             .await
             .unwrap()
             .is_empty()

@@ -690,14 +690,14 @@ pub(crate) fn credential_validation_failure_payload(
 
 pub(crate) async fn validate_credential(
     registry: &StorageConnectorRegistry,
-    db: &sea_orm::DatabaseConnection,
+    persistence: &crate::services::storage_policy::credential::OauthCredentialPersistence,
     config: &crate::config::Config,
     policy: &storage_policy::Model,
     credential: &aster_drive_model::entities::storage_policy_connector_credential::Model,
 ) -> Result<StorageCredentialValidationOutcome> {
     registry
         .require_policy(policy)?
-        .validate_credential(db, config, policy, credential)
+        .validate_credential(persistence, config, policy, credential)
         .await
 }
 

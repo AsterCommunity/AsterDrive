@@ -80,6 +80,7 @@ struct EffectHandles<B = ()> {
     cache: Arc<dyn aster_forge_cache::CacheBackend>,
     config_sync: aster_forge_config::ConfigSyncRuntime,
     metrics: SharedMetricsRecorder,
+    forge_stores: crate::db::forge_stores::ForgeStores,
     storage_change_bus: B,
 }
 
@@ -95,6 +96,7 @@ impl EffectHandles {
             cache: Arc::clone(state.cache()),
             config_sync: state.config_sync().clone(),
             metrics: state.metrics().clone(),
+            forge_stores: state.forge_stores().clone(),
             storage_change_bus: (),
         }
     }
@@ -113,6 +115,7 @@ impl EffectHandles {
             cache: self.cache,
             config_sync: self.config_sync,
             metrics: self.metrics,
+            forge_stores: self.forge_stores,
             storage_change_bus,
         }
     }
@@ -121,6 +124,10 @@ impl EffectHandles {
 impl<B> StorageConnectorRuntimeState for EffectHandles<B> {
     fn writer_db(&self) -> &DatabaseConnection {
         &self.writer
+    }
+
+    fn forge_stores(&self) -> &crate::db::forge_stores::ForgeStores {
+        &self.forge_stores
     }
 
     fn driver_registry(&self) -> &Arc<DriverRegistry> {
@@ -544,7 +551,8 @@ where
     if reload_credentials
         && let Err(error) = state
             .driver_registry()
-            .reload_storage_policy_credentials(state.writer_db(), state.config())
+            .reload_storage_policy_credentials(
+            &crate::services::storage_policy::credential::OauthCredentialPersistence::of(state), state.config())
             .await
     {
         // Nothing reloads credentials periodically: the drivers of this

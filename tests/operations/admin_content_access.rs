@@ -3,7 +3,7 @@ use crate::common;
 use actix_web::{http::StatusCode, test};
 use aster_drive::db::repository::{config_repo, revision_repo, user_repo};
 use aster_drive_model::{
-    entities::{admin_content_access, audit_log, file},
+    entities::{admin_content_access, file},
     types::UserStatus,
 };
 use sea_orm::{
@@ -13,12 +13,7 @@ use sea_orm::{
 use serde_json::{Value, json};
 
 async fn enable(state: &aster_drive::runtime::PrimaryAppState) {
-    config_repo::upsert(
-        state.writer_db(),
-        "admin_workspace_content_access_enabled",
-        "true",
-        0,
-    )
+    state.forge_stores.system_config.upsert(aster_forge_config::SystemConfigUpsert { key: "admin_workspace_content_access_enabled", value: "true", visibility: None, sensitivity: None, updated_by: Some(0) })
     .await
     .unwrap();
 }
@@ -106,11 +101,15 @@ async fn access_defaults_off_requires_reason_and_rejects_invalid_input() {
     )
     .await;
     assert_eq!(response.status(), 200);
-    let records = audit_log::Entity::find()
-        .filter(audit_log::Column::Action.eq("admin_workspace_inspect"))
-        .all(state.writer_db())
+    let records = {
+        let mut entries: Vec<_> = common::audit_entries(&state.forge_stores.audit_logs, None)
         .await
-        .unwrap();
+        .into_iter()
+        .filter(|entry| entry.action == AsRef::<str>::as_ref(&("admin_workspace_inspect")))
+        .collect();
+        entries.sort_by_key(|entry| entry.id);
+        entries
+    };
     assert_eq!(records.len(), 1);
     assert!(
         records[0]
@@ -131,7 +130,7 @@ async fn access_cannot_cross_sessions_targets_or_revocation_and_audit_is_mandato
     let uid = me["data"]["id"].as_i64().unwrap();
     enable(&state).await;
     // Optional system logging may be off; administrator access evidence remains compulsory.
-    config_repo::upsert(state.writer_db(), "audit_log_enabled", "false", 0)
+    state.forge_stores.system_config.upsert(aster_forge_config::SystemConfigUpsert { key: "audit_log_enabled", value: "false", visibility: None, sensitivity: None, updated_by: Some(0) })
         .await
         .unwrap();
     state
@@ -169,11 +168,11 @@ async fn access_cannot_cross_sessions_targets_or_revocation_and_audit_is_mandato
     .await;
     assert!(response.is_err() || response.unwrap().status().is_client_error());
     assert_eq!(
-        audit_log::Entity::find()
-            .filter(audit_log::Column::Action.eq("admin_workspace_inspect"))
-            .count(state.writer_db())
-            .await
-            .unwrap(),
+        common::audit_entries(&state.forge_stores.audit_logs, None)
+        .await
+        .into_iter()
+        .filter(|entry| entry.action == AsRef::<str>::as_ref(&("admin_workspace_inspect")))
+        .count() as u64,
         1
     );
 }
@@ -322,11 +321,15 @@ async fn download_current_revision_range_etag_and_init_snapshot_are_consistent()
     assert_ne!(current["revision_id"], revision_id);
     let response = test::call_service(&app, get(&token, &stream_uri(&current)).to_request()).await;
     assert_eq!(test::read_body(response).await.as_ref(), b"new content");
-    let audits = audit_log::Entity::find()
-        .filter(audit_log::Column::Action.is_in(["admin_revision_download", "admin_file_download"]))
-        .all(state.writer_db())
+    let audits = {
+        let mut entries: Vec<_> = common::audit_entries(&state.forge_stores.audit_logs, None)
         .await
-        .unwrap();
+        .into_iter()
+        .filter(|entry| ["admin_revision_download", "admin_file_download"].iter().any(|action| entry.action == AsRef::<str>::as_ref(action)))
+        .collect();
+        entries.sort_by_key(|entry| entry.id);
+        entries
+    };
     assert_eq!(
         audits.len(),
         3,
@@ -350,11 +353,11 @@ async fn download_current_revision_range_etag_and_init_snapshot_are_consistent()
         .await
         .unwrap();
     assert!(
-        audit_log::Entity::find()
-            .filter(audit_log::Column::Action.eq("file_download"))
-            .count(state.writer_db())
-            .await
-            .unwrap()
+        common::audit_entries(&state.forge_stores.audit_logs, None)
+        .await
+        .into_iter()
+        .filter(|entry| entry.action == AsRef::<str>::as_ref(&("file_download")))
+        .count() as u64
             > 0
     );
 }
@@ -655,12 +658,7 @@ async fn expiration_disabled_switch_and_revoked_session_invalidate_existing_cont
     enable(&state).await;
     let access = grant!(app, token, uid);
     let uri = format!("/api/v1/admin/content-access/workspace?access_id={access}");
-    config_repo::upsert(
-        state.writer_db(),
-        "admin_workspace_content_access_enabled",
-        "false",
-        uid,
-    )
+    state.forge_stores.system_config.upsert(aster_forge_config::SystemConfigUpsert { key: "admin_workspace_content_access_enabled", value: "false", visibility: None, sensitivity: None, updated_by: Some(uid) })
     .await
     .unwrap();
     let response = test::call_service(&app, get(&token, &uri).to_request()).await;
@@ -955,11 +953,15 @@ async fn missing_storage_object_fails_without_returning_a_content_body_and_is_au
     let error: Value = test::read_body_json(response).await;
     assert_eq!(error["code"], "storage.not_found");
     assert!(error.get("data").is_none_or(Value::is_null));
-    let audits = audit_log::Entity::find()
-        .filter(audit_log::Column::Action.eq("admin_file_download"))
-        .all(state.writer_db())
+    let audits = {
+        let mut entries: Vec<_> = common::audit_entries(&state.forge_stores.audit_logs, None)
         .await
-        .unwrap();
+        .into_iter()
+        .filter(|entry| entry.action == AsRef::<str>::as_ref(&("admin_file_download")))
+        .collect();
+        entries.sort_by_key(|entry| entry.id);
+        entries
+    };
     assert_eq!(audits.len(), 1);
     assert!(
         audits[0]
@@ -990,11 +992,11 @@ async fn audit_access_keeps_target_snapshots_and_never_rewrites_missing_names() 
     enable(&state).await;
     let response = test::call_service(&app, post(&token, "/api/v1/admin/content-access", json!({"scope_kind":"personal", "target_id": target_id, "reason":"security_investigation", "remark":"用户报告缺少文件 <case-42>"})).to_request()).await;
     assert_eq!(response.status(), 200);
-    let record = audit_log::Entity::find()
-        .filter(audit_log::Column::Action.eq("admin_workspace_inspect"))
-        .one(state.writer_db())
+    let record = common::audit_entries(&state.forge_stores.audit_logs, None)
         .await
-        .unwrap()
+        .into_iter()
+        .filter(|entry| entry.action == AsRef::<str>::as_ref(&("admin_workspace_inspect")))
+        .max_by_key(|entry| entry.id)
         .unwrap();
     assert_eq!(record.entity_name.as_deref(), Some("supporttarget"));
     let response = test::call_service(
@@ -1174,11 +1176,11 @@ async fn workspace_file_and_revision_reads_reuse_access_without_reauthorization(
     }
     // No new workspace inspection is created by details/history navigation or transfer retries.
     assert_eq!(
-        audit_log::Entity::find()
-            .filter(audit_log::Column::Action.eq("admin_workspace_inspect"))
-            .count(state.writer_db())
-            .await
-            .unwrap(),
+        common::audit_entries(&state.forge_stores.audit_logs, None)
+        .await
+        .into_iter()
+        .filter(|entry| entry.action == AsRef::<str>::as_ref(&("admin_workspace_inspect")))
+        .count() as u64,
         1
     );
     assert_ne!(uid, other_id);
@@ -1370,20 +1372,15 @@ async fn recycle_bin_lists_all_target_directories_with_scope_and_top_level_bound
         "a file-download grant cannot be reused to enumerate the recycle bin"
     );
     assert_eq!(
-        audit_log::Entity::find()
-            .filter(audit_log::Column::Action.eq("admin_workspace_inspect"))
-            .count(state.writer_db())
-            .await
-            .unwrap(),
+        common::audit_entries(&state.forge_stores.audit_logs, None)
+        .await
+        .into_iter()
+        .filter(|entry| entry.action == AsRef::<str>::as_ref(&("admin_workspace_inspect")))
+        .count() as u64,
         2,
         "recycle-bin reads reuse the two existing personal/team contexts"
     );
-    config_repo::upsert(
-        state.writer_db(),
-        "admin_workspace_content_access_enabled",
-        "false",
-        uid,
-    )
+    state.forge_stores.system_config.upsert(aster_forge_config::SystemConfigUpsert { key: "admin_workspace_content_access_enabled", value: "false", visibility: None, sensitivity: None, updated_by: Some(uid) })
     .await
     .unwrap();
     let response = test::call_service(&app, get(&token, &root).to_request()).await;
@@ -1598,21 +1595,16 @@ async fn thumbnails_reuse_inspection_for_personal_team_and_trash_and_recheck_con
         assert_eq!(response.status(), 403);
     }
     assert_eq!(
-        audit_log::Entity::find()
-            .filter(audit_log::Column::Action.eq("admin_workspace_inspect"))
-            .count(state.writer_db())
-            .await
-            .unwrap(),
+        common::audit_entries(&state.forge_stores.audit_logs, None)
+        .await
+        .into_iter()
+        .filter(|entry| entry.action == AsRef::<str>::as_ref(&("admin_workspace_inspect")))
+        .count() as u64,
         2,
         "thumbnail reads reuse the original inspection audit"
     );
     // Even cached 304 requests must revalidate the live access authority.
-    config_repo::upsert(
-        state.writer_db(),
-        "admin_workspace_content_access_enabled",
-        "false",
-        uid,
-    )
+    state.forge_stores.system_config.upsert(aster_forge_config::SystemConfigUpsert { key: "admin_workspace_content_access_enabled", value: "false", visibility: None, sensitivity: None, updated_by: Some(uid) })
     .await
     .unwrap();
     let response = test::call_service(
@@ -1866,11 +1858,11 @@ async fn folder_details_reuse_projection_and_context_without_impersonating_works
         );
     }
     assert_eq!(
-        audit_log::Entity::find()
-            .filter(audit_log::Column::Action.eq("admin_workspace_inspect"))
-            .count(state.writer_db())
-            .await
-            .unwrap(),
+        common::audit_entries(&state.forge_stores.audit_logs, None)
+        .await
+        .into_iter()
+        .filter(|entry| entry.action == AsRef::<str>::as_ref(&("admin_workspace_inspect")))
+        .count() as u64,
         2
     );
     let grant = admin_content_access::Entity::find_by_id(access)
@@ -1957,11 +1949,15 @@ async fn direct_download_uses_minimal_grant_and_init_audit_without_workspace_acc
             403
         );
     }
-    let audits = audit_log::Entity::find()
-        .filter(audit_log::Column::Action.is_in(["admin_file_download", "admin_revision_download"]))
-        .all(state.writer_db())
+    let audits = {
+        let mut entries: Vec<_> = common::audit_entries(&state.forge_stores.audit_logs, None)
         .await
-        .unwrap();
+        .into_iter()
+        .filter(|entry| ["admin_file_download", "admin_revision_download"].iter().any(|action| entry.action == AsRef::<str>::as_ref(action)))
+        .collect();
+        entries.sort_by_key(|entry| entry.id);
+        entries
+    };
     assert_eq!(audits.len(), 2);
     for row in &audits {
         let detail: Value = serde_json::from_str(row.details.as_deref().unwrap()).unwrap();
@@ -1971,11 +1967,11 @@ async fn direct_download_uses_minimal_grant_and_init_audit_without_workspace_acc
         assert!(detail.get("remark").is_none());
     }
     assert_eq!(
-        audit_log::Entity::find()
-            .filter(audit_log::Column::Action.eq("admin_workspace_inspect"))
-            .count(state.writer_db())
-            .await
-            .unwrap(),
+        common::audit_entries(&state.forge_stores.audit_logs, None)
+        .await
+        .into_iter()
+        .filter(|entry| entry.action == AsRef::<str>::as_ref(&("admin_workspace_inspect")))
+        .count() as u64,
         0
     );
     for id in ["", "unknown"] {

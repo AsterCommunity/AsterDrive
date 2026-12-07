@@ -1021,8 +1021,7 @@ async fn test_admin_storage_driver_descriptors_expose_capability_matrix() {
 #[actix_web::test]
 async fn test_policy_connector_promotion_preserves_namespace_and_rekeys_credential() {
     use aster_drive::db::repository::{policy_repo, storage_policy_connector_credential_repo};
-    use aster_drive_model::entities::audit_log;
-    use aster_drive_model::types::AuditAction;
+        use aster_drive_model::types::AuditAction;
     use sea_orm::{ColumnTrait, EntityTrait, QueryFilter, QueryOrder};
 
     let state = common::setup().await;
@@ -1085,13 +1084,11 @@ async fn test_policy_connector_promotion_preserves_namespace_and_rekeys_credenti
     assert_eq!(credential_after.revision, credential_before.revision + 1);
     assert_ne!(credential_after.ciphertext, credential_before.ciphertext);
 
-    let audit = audit_log::Entity::find()
-        .filter(audit_log::Column::Action.eq(AuditAction::AdminUpdatePolicy.as_str()))
-        .filter(audit_log::Column::EntityId.eq(policy_id))
-        .order_by_desc(audit_log::Column::CreatedAt)
-        .one(&db)
+    let audit = common::audit_entries(&state.forge_stores.audit_logs, None)
         .await
-        .unwrap()
+        .into_iter()
+        .filter(|entry| entry.action == AsRef::<str>::as_ref(&(AuditAction::AdminUpdatePolicy.as_str())) && entry.entity_id == Some(policy_id))
+        .max_by_key(|entry| entry.id)
         .expect("promotion should write an atomic policy audit row");
     let details: Value = serde_json::from_str(audit.details.as_deref().unwrap()).unwrap();
     assert_eq!(details["promotion_id"], "promote_from_s3");

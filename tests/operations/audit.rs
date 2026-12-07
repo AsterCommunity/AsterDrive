@@ -4,7 +4,7 @@ use crate::common;
 
 use actix_web::test;
 use aster_drive::services::ops::audit;
-use aster_drive_model::entities::{audit_log, workspace_activity};
+use aster_drive_model::entities::{workspace_activity};
 use aster_drive_model::types::AuditAction;
 use sea_orm::{
     ActiveModelTrait, ColumnTrait, EntityTrait, PaginatorTrait, QueryFilter, QueryOrder, Set,
@@ -127,11 +127,11 @@ async fn test_audit_log_persists_long_entity_type_values() {
         .await
         .unwrap();
 
-    let entry = audit_log::Entity::find()
-        .filter(audit_log::Column::Action.eq(AuditAction::AdminTestExternalAuthProvider))
-        .one(state.writer_db())
+    let entry = common::audit_entries(&state.forge_stores.audit_logs, None)
         .await
-        .expect("audit log query should succeed")
+        .into_iter()
+        .filter(|entry| entry.action == AsRef::<str>::as_ref(&(AuditAction::AdminTestExternalAuthProvider)))
+        .max_by_key(|entry| entry.id)
         .expect("long entity_type audit log should persist");
 
     assert_eq!(entry.entity_type, "external_auth_provider");
@@ -362,11 +362,11 @@ async fn test_audit_cleanup_retention_zero_keeps_logs() {
     let deleted = audit::cleanup_expired(&state).await.unwrap();
     assert_eq!(deleted, 0);
 
-    let remaining = audit_log::Entity::find()
-        .filter(audit_log::Column::Action.eq(AuditAction::FileUpload))
-        .count(state.writer_db())
+    let remaining = common::audit_entries(&state.forge_stores.audit_logs, None)
         .await
-        .unwrap();
+        .into_iter()
+        .filter(|entry| entry.action == AsRef::<str>::as_ref(&(AuditAction::FileUpload)))
+        .count() as u64;
     assert_eq!(remaining, 1);
 }
 
@@ -1536,12 +1536,11 @@ async fn test_audit_ip_ignores_client_forwarded_headers_without_trusted_proxies(
         .await
         .unwrap();
 
-    let stored = audit_log::Entity::find()
-        .filter(audit_log::Column::Action.eq(AuditAction::TeamCreate))
-        .order_by_desc(audit_log::Column::Id)
-        .one(state.writer_db())
+    let stored = common::audit_entries(&state.forge_stores.audit_logs, None)
         .await
-        .unwrap()
+        .into_iter()
+        .filter(|entry| entry.action == AsRef::<str>::as_ref(&(AuditAction::TeamCreate)))
+        .max_by_key(|entry| entry.id)
         .expect("team create should be audited");
     assert_eq!(
         stored.ip_address.as_deref(),

@@ -112,7 +112,7 @@ pub async fn run_primary(
         &[aster_forge_tasks::BACKGROUND_TASKS_COMPONENT]
     };
     let runtime = runtime
-        .component(aster_forge_audit::audit_component_with_writer_after(
+        .component(aster_forge_audit::audit_component_with_writer(
             audit_state.clone(),
             audit_state.audit_writer.clone(),
             std::time::Duration::from_secs(5),
@@ -126,7 +126,7 @@ pub async fn run_primary(
                 Ok(())
             },
         ))
-        .component(aster_forge_db::database_component_after(
+        .component(aster_forge_runtime::database_component_after(
             db_handles,
             &[aster_forge_audit::AUDIT_MANAGER_COMPONENT],
         ))
@@ -196,7 +196,7 @@ pub async fn run_follower(
                 },
             ),
         )
-        .component(aster_forge_audit::audit_component_with_writer_after(
+        .component(aster_forge_audit::audit_component_with_writer(
             audit_state.clone(),
             audit_state.audit_writer.clone(),
             std::time::Duration::from_secs(5),
@@ -210,7 +210,7 @@ pub async fn run_follower(
                 Ok(())
             },
         ))
-        .component(aster_forge_db::database_component_after(
+        .component(aster_forge_runtime::database_component_after(
             db_handles,
             &[aster_forge_audit::AUDIT_MANAGER_COMPONENT],
         ));
@@ -279,7 +279,7 @@ mod tests {
         .await
         .unwrap_err();
         assert_eq!(error.to_string(), "runtime failed");
-        assert_eq!(provider.shutdown_result(), Some(Ok(())));
+        assert!(matches!(provider.shutdown_result(), Some(Ok(()))));
         assert!(!provider.enabled());
         finish_metrics(Ok(()), Some(provider)).await.unwrap();
         finish_metrics(Ok(()), None).await.unwrap();

@@ -631,10 +631,10 @@ async fn test_register_and_login() {
     assert_eq!(csrf_cookie_path.as_deref(), Some("/"));
     assert_eq!(csrf_cookie_same_site, Some(SameSite::Lax));
     assert_ne!(csrf_cookie_http_only, Some(true));
-    let refresh_claims = local::verify_token(
+    let refresh_claims = local::verify_token(state.writer_db(), 
         refresh.as_deref().expect("refresh cookie should exist"),
         &state.config.auth.jwt_secret,
-    )
+    ).await
     .expect("refresh token should verify");
     let refresh_jti = refresh_claims.jti.expect("refresh token should carry jti");
     let auth_session = auth_session_repo::find_by_refresh_jti(state.writer_db(), &refresh_jti)
@@ -1448,7 +1448,7 @@ async fn test_refresh_accepts_matching_csrf_token_and_rotates_cookie() {
         common::extract_cookie(&resp, "aster_csrf").expect("rotated csrf cookie missing");
     assert_ne!(rotated_refresh, refresh);
     assert_ne!(rotated_csrf, csrf);
-    let rotated_claims = local::verify_token(&rotated_refresh, &state.config.auth.jwt_secret)
+    let rotated_claims = local::verify_token(state.writer_db(), &rotated_refresh, &state.config.auth.jwt_secret).await
         .expect("rotated refresh token should verify");
     let rotated_jti = rotated_claims
         .jti
@@ -1479,7 +1479,7 @@ async fn test_refresh_accepts_matching_csrf_token_and_rotates_cookie() {
     let next_refresh =
         common::extract_cookie(&resp, "aster_refresh").expect("next refresh cookie missing");
     assert_ne!(next_refresh, rotated_refresh);
-    let next_claims = local::verify_token(&next_refresh, &state.config.auth.jwt_secret)
+    let next_claims = local::verify_token(state.writer_db(), &next_refresh, &state.config.auth.jwt_secret).await
         .expect("next refresh token should verify");
     let next_jti = next_claims
         .jti
@@ -1545,7 +1545,7 @@ async fn test_refresh_reuse_detected_revokes_all_sessions() {
     let (_, refresh_a) = register_and_login!(app);
     let (access_b, refresh_b) = login_user_with_auth_cookies!(app, "testuser", "password123");
 
-    let original_claims = local::verify_token(&refresh_a, &state.config.auth.jwt_secret)
+    let original_claims = local::verify_token(state.writer_db(), &refresh_a, &state.config.auth.jwt_secret).await
         .expect("refresh token should verify");
     let original_jti = original_claims
         .jti
@@ -1566,7 +1566,7 @@ async fn test_refresh_reuse_detected_revokes_all_sessions() {
     let resp = test::call_service(&app, req).await;
     assert_eq!(resp.status(), 200);
     let rotated_a = common::extract_cookie(&resp, "aster_refresh").unwrap();
-    let rotated_claims = local::verify_token(&rotated_a, &state.config.auth.jwt_secret)
+    let rotated_claims = local::verify_token(state.writer_db(), &rotated_a, &state.config.auth.jwt_secret).await
         .expect("rotated refresh should verify");
     let rotated_jti = rotated_claims
         .jti
@@ -1932,20 +1932,14 @@ async fn test_https_setup_bootstraps_public_site_url_and_secure_auth_cookies() {
     let resp = test::call_service(&app, req).await;
     assert_eq!(resp.status(), 201);
 
-    let stored = aster_drive::db::repository::config_repo::find_by_key(
-        state.writer_db(),
-        aster_drive::config::site_url::PUBLIC_SITE_URL_KEY,
-    )
+    let stored = state.forge_stores.system_config.find(aster_drive::config::site_url::PUBLIC_SITE_URL_KEY)
     .await
     .unwrap()
     .expect("public_site_url should exist");
     assert_eq!(stored.value, format!(r#"["{TEST_PUBLIC_SITE_ORIGIN}"]"#));
     assert_eq!(stored.updated_by, Some(1));
 
-    let cookie_config = aster_drive::db::repository::config_repo::find_by_key(
-        state.writer_db(),
-        aster_drive::config::auth_runtime::AUTH_COOKIE_SECURE_KEY,
-    )
+    let cookie_config = state.forge_stores.system_config.find(aster_drive::config::auth_runtime::AUTH_COOKIE_SECURE_KEY)
     .await
     .unwrap()
     .expect("auth_cookie_secure should exist");
@@ -1994,10 +1988,7 @@ async fn test_http_setup_keeps_auth_cookies_http_compatible() {
     let resp = test::call_service(&app, req).await;
     assert_eq!(resp.status(), 201);
 
-    let cookie_config = aster_drive::db::repository::config_repo::find_by_key(
-        state.writer_db(),
-        aster_drive::config::auth_runtime::AUTH_COOKIE_SECURE_KEY,
-    )
+    let cookie_config = state.forge_stores.system_config.find(aster_drive::config::auth_runtime::AUTH_COOKIE_SECURE_KEY)
     .await
     .unwrap()
     .expect("auth_cookie_secure should exist");
@@ -2058,19 +2049,13 @@ async fn test_setup_does_not_overwrite_existing_public_site_url() {
     let resp = test::call_service(&app, req).await;
     assert_eq!(resp.status(), 201);
 
-    let stored = aster_drive::db::repository::config_repo::find_by_key(
-        state.writer_db(),
-        aster_drive::config::site_url::PUBLIC_SITE_URL_KEY,
-    )
+    let stored = state.forge_stores.system_config.find(aster_drive::config::site_url::PUBLIC_SITE_URL_KEY)
     .await
     .unwrap()
     .expect("public_site_url should exist");
     assert_eq!(stored.value, r#"["https://pan-cloudreve.esaps.net"]"#);
 
-    let cookie_config = aster_drive::db::repository::config_repo::find_by_key(
-        state.writer_db(),
-        aster_drive::config::auth_runtime::AUTH_COOKIE_SECURE_KEY,
-    )
+    let cookie_config = state.forge_stores.system_config.find(aster_drive::config::auth_runtime::AUTH_COOKIE_SECURE_KEY)
     .await
     .unwrap()
     .expect("auth_cookie_secure should exist");
@@ -3009,8 +2994,7 @@ async fn test_password_reset_request_is_generic_for_unknown_email() {
 
 #[actix_web::test]
 async fn test_password_reset_rotates_session_and_sends_notice_and_records_audit_logs() {
-    use aster_drive_model::entities::audit_log;
-    use sea_orm::EntityTrait;
+        use sea_orm::EntityTrait;
 
     let state = common::setup().await;
     let db = state.writer_db().clone();
@@ -3109,10 +3093,14 @@ async fn test_password_reset_rotates_session_and_sends_notice_and_records_audit_
     aster_drive::services::ops::audit::flush(&state)
         .await
         .unwrap();
-    let actions: Vec<String> = audit_log::Entity::find()
-        .all(&db)
+    let actions: Vec<String> = {
+        let mut entries: Vec<_> = common::audit_entries(&state.forge_stores.audit_logs, None)
         .await
-        .unwrap()
+        .into_iter()
+        .collect();
+        entries.sort_by_key(|entry| entry.id);
+        entries
+    }
         .into_iter()
         .map(|entry| entry.action.to_string())
         .collect();
@@ -4134,7 +4122,7 @@ async fn test_logout_clears_cookies_and_revokes_refresh_token() {
     let app = create_test_app!(state.clone());
 
     let (access, refresh) = register_and_login!(app);
-    let refresh_claims = local::verify_token(&refresh, &state.config.auth.jwt_secret)
+    let refresh_claims = local::verify_token(state.writer_db(), &refresh, &state.config.auth.jwt_secret).await
         .expect("refresh token should verify");
     let refresh_jti = refresh_claims.jti.expect("refresh token should carry jti");
     assert!(
@@ -4295,7 +4283,7 @@ async fn test_auth_sessions_list_and_revoke_specific_device() {
     assert_eq!(resp.status(), 200);
     let access_a = common::extract_cookie(&resp, "aster_access").unwrap();
     let refresh_a = common::extract_cookie(&resp, "aster_refresh").unwrap();
-    let refresh_a_claims = local::verify_token(&refresh_a, &state.config.auth.jwt_secret)
+    let refresh_a_claims = local::verify_token(state.writer_db(), &refresh_a, &state.config.auth.jwt_secret).await
         .expect("current refresh token should verify");
     assert_eq!(refresh_a_claims.session_version, 1);
     let refresh_a_jti = refresh_a_claims
@@ -4404,7 +4392,7 @@ async fn test_auth_sessions_can_revoke_other_devices() {
     let app = create_test_app!(state.clone());
 
     let (access_a, refresh_a) = register_and_login!(app);
-    let refresh_a_claims = local::verify_token(&refresh_a, &state.config.auth.jwt_secret)
+    let refresh_a_claims = local::verify_token(state.writer_db(), &refresh_a, &state.config.auth.jwt_secret).await
         .expect("current refresh token should verify");
     assert_eq!(refresh_a_claims.session_version, 1);
     let refresh_a_jti = refresh_a_claims
@@ -4471,7 +4459,7 @@ async fn test_auth_sessions_can_revoke_current_device_and_clear_cookies() {
     let app = create_test_app!(state.clone());
 
     let (access, refresh) = register_and_login!(app);
-    let refresh_claims = local::verify_token(&refresh, &state.config.auth.jwt_secret)
+    let refresh_claims = local::verify_token(state.writer_db(), &refresh, &state.config.auth.jwt_secret).await
         .expect("refresh token should verify");
     let refresh_jti = refresh_claims.jti.expect("refresh token should carry jti");
     let current_session = auth_session_repo::find_by_refresh_jti(state.writer_db(), &refresh_jti)
@@ -4564,7 +4552,7 @@ async fn test_auth_middleware_ignores_legacy_status_cache_and_rechecks_writer() 
     let state = common::setup_with_memory_cache().await;
     let app = create_test_app!(state.clone());
     let (token, _) = register_and_login!(app);
-    let id = local::verify_token(&token, &state.config.auth.jwt_secret)
+    let id = local::verify_token(state.writer_db(), &token, &state.config.auth.jwt_secret).await
         .unwrap()
         .user_id;
     let current = local::get_current_auth_snapshot(&state, id).await.unwrap();
@@ -4604,7 +4592,7 @@ async fn test_disable_user_rejects_old_tokens_with_memory_cache() {
         default_ttl: 60,
         ..Default::default()
     };
-    let cache = aster_forge_cache::create_cache(&cache_config).await;
+    let cache = aster_forge_cache::create_cache(&cache_config, aster_forge_cache::CacheMetrics::disabled()).await;
 
     let base = common::setup().await;
     let state = aster_drive::runtime::PrimaryAppState {
@@ -4980,7 +4968,7 @@ async fn test_change_password_rotates_session_and_updates_login_secret() {
     let body: Value = test::read_body_json(resp).await;
     assert_eq!(body["code"], "success");
     assert_eq!(body["data"]["expires_in"], 900);
-    let rotated_claims = local::verify_token(&rotated_refresh, &state.config.auth.jwt_secret)
+    let rotated_claims = local::verify_token(state.writer_db(), &rotated_refresh, &state.config.auth.jwt_secret).await
         .expect("rotated refresh token should verify");
     let rotated_jti = rotated_claims
         .jti
@@ -5195,19 +5183,19 @@ async fn test_forced_password_change_restricts_session_and_clears_after_update()
     assert_eq!(body["data"]["status"], "password_change_required");
     assert_eq!(body["data"]["expires_in"], 900);
 
-    let claims = local::verify_token(
+    let claims = local::verify_token(state.writer_db(), 
         &password_change_access,
         state.config.auth.jwt_secret.as_str(),
-    )
+    ).await
     .expect("password-change access token should verify");
     assert!(
         claims.password_change,
         "access token should be scoped to password change"
     );
-    let password_change_refresh_claims = local::verify_token(
+    let password_change_refresh_claims = local::verify_token(state.writer_db(), 
         &password_change_refresh,
         state.config.auth.jwt_secret.as_str(),
-    )
+    ).await
     .expect("password-change refresh token should verify");
     let password_change_refresh_jti = password_change_refresh_claims
         .jti

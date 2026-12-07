@@ -164,7 +164,7 @@ async fn test_admin_rejects_invalid_frontend_preview_preference() {
     let (token, _) = register_and_login!(app);
 
     let key = "frontend_image_preview_preference";
-    let before = aster_drive::db::repository::config_repo::find_by_key(&db, key)
+    let before = config_store.find(key)
         .await
         .expect("config lookup should succeed")
         .expect("frontend preview preference config should exist");
@@ -180,7 +180,7 @@ async fn test_admin_rejects_invalid_frontend_preview_preference() {
     let body: Value = test::read_body_json(resp).await;
     assert!(status.is_client_error(), "{body:#?}");
 
-    let after = aster_drive::db::repository::config_repo::find_by_key(&db, key)
+    let after = config_store.find(key)
         .await
         .expect("config lookup should succeed")
         .expect("frontend preview preference config should exist");

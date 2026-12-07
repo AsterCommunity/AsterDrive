@@ -4,7 +4,7 @@ use crate::common;
 
 use actix_web::test;
 use aster_drive::config::{auth_runtime, local_email_policy, site_url};
-use aster_drive_model::entities::{audit_log, user_invitation};
+use aster_drive_model::entities::{user_invitation};
 use aster_drive_model::types::{AuditAction, UserInvitationStatus};
 use aster_forge_db::mail_outbox;
 use aster_forge_mail::MailTemplateCode;
@@ -117,7 +117,7 @@ async fn count_invitations_by_status(
 
 async fn latest_invitation_outbox(db: &sea_orm::DatabaseConnection) -> mail_outbox::Model {
     mail_outbox::Entity::find()
-        .filter(mail_outbox::Column::TemplateCode.eq(MailTemplateCode::UserInvitation))
+        .filter(mail_outbox::Column::TemplateCode.eq(aster_drive::config::mail::MailTemplate::UserInvitation))
         .order_by_desc(mail_outbox::Column::Id)
         .one(db)
         .await
@@ -171,7 +171,7 @@ async fn test_invitation_lifecycle_accepts_and_marks_user_email_verified() {
 
     let outbox = latest_invitation_outbox(&db).await;
     assert_eq!(outbox.to_address, "invited@example.com");
-    assert_eq!(outbox.template_code, MailTemplateCode::UserInvitation);
+    assert_eq!(outbox.template_code, aster_drive::config::mail::MailTemplate::UserInvitation);
     assert!(
         outbox.payload_json.as_ref().contains(&token),
         "stored payload should contain the plaintext token only for mail delivery"
@@ -356,15 +356,18 @@ async fn test_invitation_create_and_revoke_audit_invitation_entity() {
     aster_drive::services::ops::audit::flush(&state)
         .await
         .unwrap();
-    let entries = audit_log::Entity::find()
-        .filter(audit_log::Column::Action.is_in([
+    let entries = {
+        let mut entries: Vec<_> = common::audit_entries(&state.forge_stores.audit_logs, None)
+        .await
+        .into_iter()
+        .filter(|entry| [
             AuditAction::AdminCreateInvitation,
             AuditAction::AdminRevokeInvitation,
-        ]))
-        .order_by_asc(audit_log::Column::Id)
-        .all(&db)
-        .await
-        .expect("audit log query should succeed");
+        ].iter().any(|action| entry.action == AsRef::<str>::as_ref(action)))
+        .collect();
+        entries.sort_by_key(|entry| entry.id);
+        entries
+    };
 
     let create = entries
         .iter()

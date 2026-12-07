@@ -11,7 +11,7 @@ use aster_drive::db::repository::{
 };
 use aster_drive::services::auth::{external, mfa::totp};
 use aster_drive_model::entities::{
-    audit_log, external_auth_email_verification_flow, external_auth_identity,
+    external_auth_email_verification_flow, external_auth_identity,
     external_auth_login_flow, external_auth_provider, user,
 };
 use aster_drive_model::types::AuditAction;
@@ -167,7 +167,7 @@ async fn admin_cannot_remove_last_external_provider_when_local_methods_are_disab
         auth_runtime::AUTH_PASSWORD_LOGIN_ENABLED_KEY,
         auth_runtime::AUTH_PASSKEY_LOGIN_ENABLED_KEY,
     ] {
-        config_repo::upsert(state.writer_db(), key, "false", 1)
+        state.forge_stores.system_config.upsert(aster_forge_config::SystemConfigUpsert { key: key, value: "false", visibility: None, sensitivity: None, updated_by: Some(1) })
             .await
             .expect("login method config should update in the authoritative database");
     }
@@ -849,12 +849,11 @@ async fn admin_tests_external_auth_provider_draft_params_without_persisting() {
     aster_drive::services::ops::audit::flush(&state)
         .await
         .unwrap();
-    let audit_entry = audit_log::Entity::find()
-        .filter(audit_log::Column::Action.eq(AuditAction::AdminTestExternalAuthProvider))
-        .order_by_desc(audit_log::Column::Id)
-        .one(state.writer_db())
+    let audit_entry = common::audit_entries(&state.forge_stores.audit_logs, None)
         .await
-        .expect("audit log should query")
+        .into_iter()
+        .filter(|entry| entry.action == AsRef::<str>::as_ref(&(AuditAction::AdminTestExternalAuthProvider)))
+        .max_by_key(|entry| entry.id)
         .expect("draft test should write an audit log");
     assert_eq!(audit_entry.user_id, 1);
     assert_eq!(audit_entry.entity_type, "external_auth_provider");
@@ -884,12 +883,11 @@ async fn admin_tests_external_auth_provider_draft_params_without_persisting() {
     aster_drive::services::ops::audit::flush(&state)
         .await
         .unwrap();
-    let audit_entry = audit_log::Entity::find()
-        .filter(audit_log::Column::Action.eq(AuditAction::AdminTestExternalAuthProvider))
-        .order_by_desc(audit_log::Column::Id)
-        .one(state.writer_db())
+    let audit_entry = common::audit_entries(&state.forge_stores.audit_logs, None)
         .await
-        .expect("audit log should query")
+        .into_iter()
+        .filter(|entry| entry.action == AsRef::<str>::as_ref(&(AuditAction::AdminTestExternalAuthProvider)))
+        .max_by_key(|entry| entry.id)
         .expect("failed draft test should write an audit log");
     let details: Value = serde_json::from_str(
         audit_entry
@@ -3072,10 +3070,10 @@ async fn external_auth_identity_lookup_uses_namespace_subject_not_provider_id() 
         let app = create_test_app!(state.clone());
         register_and_login!(app)
     };
-    let claims = aster_drive::services::auth::local::verify_token(
+    let claims = aster_drive::services::auth::local::verify_token(state.writer_db(), 
         &admin_token,
         &state.config.auth.jwt_secret,
-    )
+    ).await
     .expect("admin token should verify");
 
     external_auth_identity_repo::create_identity(

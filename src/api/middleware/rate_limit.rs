@@ -1,52 +1,116 @@
-//! AsterDrive rate-limit response adapter.
+//! AsterDrive rate-limit tiers and their response adapter.
+//!
+//! Every tier runs on the process's one [`GcraLimiter`]: on a Redis cache one limit holds across
+//! every instance, on the memory cache (or a Redis configuration that fell back to memory at
+//! startup) each instance keeps its own buckets.
 
 use actix_web::{HttpResponse, HttpResponseBuilder};
-
-use crate::api::api_error_code::ApiErrorCode;
-use crate::config::RateLimitTier;
+use aster_forge_cache::{GcraFallback, GcraLimitConfig, GcraLimiter};
 use aster_forge_middleware::actix::rate_limit::{
-    RateLimiterConfig, TrustedProxyIpKeyExtractor,
+    RateLimitTier, RateLimiterConfig, TrustedProxyIpKeyExtractor,
     build_ip_rate_limit_config_with_rejection_response,
 };
+use aster_forge_middleware::shared::rate_limit::{RateLimitClientMetrics, RateLimitMetrics};
+use aster_forge_utils::reverse_dns::ReverseDns;
 
-/// Builds a trusted-proxy-aware limiter config with AsterDrive's API envelope.
-pub fn build_rate_limit(
-    tier: &RateLimitTier,
-    trusted_proxies: &[String],
-) -> RateLimiterConfig<TrustedProxyIpKeyExtractor> {
-    build_ip_rate_limit_config_with_rejection_response(
-        tier.seconds_per_request,
-        tier.burst_size,
-        trusted_proxies,
-        rate_limit_response,
-    )
-}
+use crate::api::api_error_code::ApiErrorCode;
+use crate::errors::{AsterError, Result};
 
-/// Construct once per server, then clone the shared governor counters into each HTTP worker.
+const AUTH_TIER: ReverseDns = ReverseDns::new("com.astercosm.drive.rate-limit.auth");
+const PUBLIC_TIER: ReverseDns = ReverseDns::new("com.astercosm.drive.rate-limit.public");
+const API_TIER: ReverseDns = ReverseDns::new("com.astercosm.drive.rate-limit.api");
+const WRITE_TIER: ReverseDns = ReverseDns::new("com.astercosm.drive.rate-limit.write");
+
+/// The rate-limit tiers of the HTTP routes, built once per server and cloned into every worker,
+/// so all workers (and, on a shared cache, all instances) consume the same allowance.
 #[derive(Clone)]
-pub struct AuthRouteLimiters {
+pub struct RouteLimiters {
+    /// Whether the tiers are enforced (`[rate_limit] enabled`).
+    pub(crate) enabled: bool,
+    /// Authentication and password verification. Refuses while the shared store is unavailable:
+    /// it guards credentials, and a per-instance fallback would multiply the guessing budget by
+    /// the number of instances.
     pub(crate) auth: RateLimiterConfig<TrustedProxyIpKeyExtractor>,
+    /// Anonymous public share access. Falls back to per-instance buckets: it is abuse protection,
+    /// and refusing would take every public share offline while the shared store is unavailable.
+    pub(crate) public: RateLimiterConfig<TrustedProxyIpKeyExtractor>,
+    /// Authenticated general API traffic. Falls back to per-instance buckets (abuse protection).
     pub(crate) api: RateLimiterConfig<TrustedProxyIpKeyExtractor>,
+    /// Expensive bulk and admin writes by authenticated users. Falls back to per-instance
+    /// buckets: abuse protection behind authentication, not a credential guard.
+    pub(crate) write: RateLimiterConfig<TrustedProxyIpKeyExtractor>,
 }
 
-impl AuthRouteLimiters {
-    /// Builds the auth-tier and api-tier limiters from the configured rate
-    /// limits and trusted-proxy list.
+impl RouteLimiters {
+    /// Builds every tier from the configured limits and trusted proxies on `limiter`.
+    ///
+    /// # Errors
+    ///
+    /// A configured limit GCRA cannot represent.
     pub fn new(
+        limiter: &GcraLimiter,
         config: &crate::config::RateLimitConfig,
         trust: &crate::config::NetworkTrustConfig,
-    ) -> Self {
-        Self {
-            auth: build_rate_limit(&config.auth, &trust.trusted_proxies),
-            api: build_rate_limit(&config.api, &trust.trusted_proxies),
-        }
+        metrics: &RateLimitMetrics,
+    ) -> Result<Self> {
+        let tier = |id, tier: &crate::config::RateLimitTier, fallback| {
+            let limit = GcraLimitConfig::new(tier.seconds_per_request, tier.burst_size)
+                .map_err(|error| AsterError::config_error(format!("rate limit {id}: {error}")))?;
+            Ok::<_, AsterError>(build_ip_rate_limit_config_with_rejection_response(
+                limiter,
+                RateLimitTier::new(id, limit, fallback, metrics.clone()),
+                trust.trusted_proxies.clone(),
+                rate_limit_response,
+            ))
+        };
+        Ok(Self {
+            enabled: config.enabled,
+            auth: tier(AUTH_TIER, &config.auth, GcraFallback::Refuse)?,
+            public: tier(PUBLIC_TIER, &config.public, GcraFallback::Local)?,
+            api: tier(API_TIER, &config.api, GcraFallback::Local)?,
+            write: tier(WRITE_TIER, &config.write, GcraFallback::Local)?,
+        })
     }
 }
 
-impl Default for AuthRouteLimiters {
-    fn default() -> Self {
-        Self::new(&Default::default(), &Default::default())
-    }
+/// Builds the process's one limiter on `cache`, running its GCRA startup checks once: on Redis,
+/// the server version and the eviction setting `config.redis_eviction` accepts. A Redis
+/// configuration that fell back to the memory cache at startup yields an in-process limiter
+/// (`CacheScope::Process`), logged here so per-instance limits are visible.
+///
+/// # Errors
+///
+/// A configuration error when a check fails: the server refuses to start.
+pub async fn start_rate_limiter(
+    cache: std::sync::Arc<dyn aster_forge_cache::CacheBackend>,
+    config: &crate::config::RateLimitConfig,
+) -> Result<GcraLimiter> {
+    let limiter = GcraLimiter::new(cache, config.redis_eviction)
+        .await
+        .map_err(|error| AsterError::config_error(format!("rate limiting cannot start: {error}")))?;
+    tracing::info!(
+        scope = limiter.scope().as_str(),
+        backend = limiter.backend_name(),
+        "rate limiting started"
+    );
+    Ok(limiter)
+}
+
+/// The rate-limit decision metrics of `recorder`'s provider, or none without one.
+///
+/// # Errors
+///
+/// The provider refused the instruments (registered twice).
+pub fn route_limit_metrics(
+    recorder: &aster_drive_metrics::SharedMetricsRecorder,
+) -> Result<RateLimitMetrics> {
+    Ok(match recorder.forge_recorder().provider() {
+        Some(provider) => RateLimitMetrics::new(std::sync::Arc::new(
+            RateLimitClientMetrics::new(&provider)
+                .map_err(|error| AsterError::config_error(error.to_string()))?,
+        )),
+        None => RateLimitMetrics::disabled(),
+    })
 }
 
 fn rate_limit_response(wait_time: u64, mut response: HttpResponseBuilder) -> HttpResponse {
@@ -61,150 +125,4 @@ fn rate_limit_response(wait_time: u64, mut response: HttpResponseBuilder) -> Htt
 }
 
 #[cfg(test)]
-mod tests {
-    use super::{ApiErrorCode, AuthRouteLimiters, build_rate_limit};
-    use actix_web::{App, HttpResponse, http::StatusCode, middleware::Condition, test, web};
-    use aster_forge_middleware::actix::rate_limit::RateLimit;
-    use std::num::{NonZeroU32, NonZeroU64};
-
-    #[actix_web::test]
-    async fn limiter_preserves_burst_and_trusted_proxy_ip_buckets() {
-        let limiter = build_rate_limit(
-            &crate::config::RateLimitTier {
-                seconds_per_request: NonZeroU64::new(3600).unwrap(),
-                burst_size: NonZeroU32::new(2).unwrap(),
-            },
-            &["10.0.0.0/8".into()],
-        );
-        let app = test::init_service(
-            App::new().service(
-                web::resource("/probe")
-                    .wrap(RateLimit::new(&limiter))
-                    .route(web::post().to(HttpResponse::Ok)),
-            ),
-        )
-        .await;
-        // Trusted peers share client buckets; untrusted or absent peers ignore forwarded headers.
-        for (peer, forwarded, expected) in [
-            (Some("10.0.0.1:1234"), "192.0.2.10, 10.1.0.1", 200),
-            (Some("10.0.0.2:1234"), "192.0.2.10", 200),
-            (Some("10.0.0.1:1234"), "192.0.2.10", 429),
-            (Some("10.0.0.1:1234"), "192.0.2.11", 200),
-            (Some("192.0.2.10:1234"), "192.0.2.11", 429),
-            (None, "192.0.2.10", 200),
-        ] {
-            let mut request = test::TestRequest::post()
-                .uri("/probe")
-                .insert_header(("X-Forwarded-For", forwarded));
-            if let Some(peer) = peer {
-                request = request.peer_addr(peer.parse().unwrap());
-            }
-            let response = test::call_service(&app, request.to_request()).await;
-            assert_eq!(
-                response.status(),
-                expected,
-                "peer={peer:?}, xff={forwarded}"
-            );
-            if response.status() == StatusCode::TOO_MANY_REQUESTS {
-                let retry_after = response.headers().get("Retry-After").unwrap();
-                assert_eq!(
-                    response.headers().get("X-RateLimit-After"),
-                    Some(retry_after)
-                );
-                let delay: u64 = retry_after.to_str().unwrap().parse().unwrap();
-                assert!((1..=3600).contains(&delay));
-                let payload: serde_json::Value = test::read_body_json(response).await;
-                assert_eq!(payload["code"], ApiErrorCode::RateLimited.as_str());
-                assert_eq!(
-                    payload["msg"],
-                    format!("Too Many Requests, retry after {delay}s")
-                );
-            } else {
-                assert!(!response.headers().contains_key("Retry-After"));
-                assert!(!response.headers().contains_key("X-RateLimit-After"));
-            }
-        }
-    }
-
-    #[actix_web::test]
-    async fn independent_worker_apps_consume_the_same_auth_allowance() {
-        let config = crate::config::RateLimitConfig {
-            enabled: true,
-            auth: crate::config::RateLimitTier {
-                seconds_per_request: NonZeroU64::new(3600).unwrap(),
-                burst_size: NonZeroU32::new(1).unwrap(),
-            },
-            ..Default::default()
-        };
-        let shared = AuthRouteLimiters::new(&config, &Default::default());
-        let worker_one = shared.clone();
-        let worker_two = shared.clone();
-        let app_one = test::init_service(
-            App::new().service(
-                web::resource("/probe")
-                    .wrap(Condition::new(
-                        config.enabled,
-                        RateLimit::new(&worker_one.auth),
-                    ))
-                    .route(web::post().to(|| async { HttpResponse::Ok().finish() })),
-            ),
-        )
-        .await;
-        let app_two = test::init_service(
-            App::new().service(
-                web::resource("/probe")
-                    .wrap(Condition::new(
-                        config.enabled,
-                        RateLimit::new(&worker_two.auth),
-                    ))
-                    .route(web::post().to(|| async { HttpResponse::Ok().finish() })),
-            ),
-        )
-        .await;
-        let peer = "192.0.2.10:1234".parse().unwrap();
-        assert_eq!(
-            test::call_service(
-                &app_one,
-                test::TestRequest::post()
-                    .uri("/probe")
-                    .peer_addr(peer)
-                    .to_request()
-            )
-            .await
-            .status(),
-            200
-        );
-        assert_eq!(
-            test::call_service(
-                &app_two,
-                test::TestRequest::post()
-                    .uri("/probe")
-                    .peer_addr(peer)
-                    .to_request()
-            )
-            .await
-            .status(),
-            429
-        );
-        let disabled = test::init_service(
-            App::new().service(
-                web::resource("/probe")
-                    .wrap(Condition::new(false, RateLimit::new(&shared.auth)))
-                    .route(web::post().to(|| async { HttpResponse::Ok().finish() })),
-            ),
-        )
-        .await;
-        assert_eq!(
-            test::call_service(
-                &disabled,
-                test::TestRequest::post()
-                    .uri("/probe")
-                    .peer_addr(peer)
-                    .to_request()
-            )
-            .await
-            .status(),
-            200
-        );
-    }
-}
+mod tests;

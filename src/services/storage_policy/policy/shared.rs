@@ -291,10 +291,11 @@ pub(super) fn serialize_admission(admission: StorageAdmissionConstraints) -> Res
     Ok(payload)
 }
 
-pub(super) async fn lock_default_group_assignment<C: sea_orm::ConnectionTrait>(
-    db: &C,
+pub(super) async fn lock_default_group_assignment(
+    store: &aster_forge_config::SystemConfigStore,
+    txn: &impl aster_forge_db::transaction::InTransaction,
 ) -> Result<()> {
-    system_initialization_repo::acquire_storage_topology_lock(db).await
+    system_initialization_repo::acquire_storage_topology_lock(store, txn).await
 }
 
 #[cfg(test)]
@@ -417,11 +418,12 @@ pub(super) async fn ensure_singleton_group_for_policy<C: sea_orm::ConnectionTrai
     Ok(group.id)
 }
 
-pub(super) async fn set_default_policy_and_group<C: sea_orm::ConnectionTrait>(
-    db: &C,
+pub(super) async fn set_default_policy_and_group(
+    store: &aster_forge_config::SystemConfigStore,
+    db: &impl aster_forge_db::transaction::InTransaction,
     policy_id: i64,
 ) -> Result<i64> {
-    lock_default_group_assignment(db).await?;
+    lock_default_group_assignment(store, db).await?;
     policy_repo::set_only_default(db, policy_id).await?;
     let default_group_id = ensure_singleton_group_for_policy(db, policy_id).await?;
     policy_group_repo::set_only_default_group(db, default_group_id).await?;

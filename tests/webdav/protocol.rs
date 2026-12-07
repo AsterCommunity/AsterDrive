@@ -7,7 +7,7 @@ use actix_web::{App, HttpServer, web};
 use aster_drive::config::{RateLimitConfig, RateLimitTier, WebDavConfig};
 use aster_drive::db::repository::{file_repo, folder_repo, lock_repo, property_repo, user_repo};
 use aster_drive::runtime::PrimaryAppState;
-use aster_drive_model::entities::{audit_log, folder, user, webdav_account};
+use aster_drive_model::entities::{folder, user, webdav_account};
 use aster_drive_model::types::{AuditAction, EntityType, UserRole, UserStatus};
 use aster_forge_config::{ConfigSource, ConfigValueType, ConfigVisibility};
 use aster_forge_config::SystemConfigEntry;
@@ -173,12 +173,11 @@ async fn count_file_download_audit_rows(state: &PrimaryAppState, entity_name: &s
     aster_drive::services::ops::audit::flush(state)
         .await
         .unwrap();
-    audit_log::Entity::find()
-        .filter(audit_log::Column::Action.eq(AuditAction::FileDownload))
-        .filter(audit_log::Column::EntityName.eq(entity_name))
-        .count(state.writer_db())
+    common::audit_entries(&state.forge_stores.audit_logs, None)
         .await
-        .expect("file download audit count should query successfully")
+        .into_iter()
+        .filter(|entry| entry.action == AsRef::<str>::as_ref(&(AuditAction::FileDownload)) && entry.entity_name.as_deref() == Some(AsRef::<str>::as_ref(&(entity_name))))
+        .count() as u64
 }
 
 fn runtime_number_config(key: &str, value: &str) -> SystemConfigEntry {
@@ -5706,7 +5705,7 @@ async fn test_webdav_hides_and_rejects_system_property_namespace() {
     .await;
 
     let (token, _) = register_and_login!(app);
-    let claims = local::verify_token(&token, &state.config.auth.jwt_secret)
+    let claims = local::verify_token(state.writer_db(), &token, &state.config.auth.jwt_secret).await
         .expect("access token should verify");
     let auth = create_webdav_basic_auth!(app, token);
 

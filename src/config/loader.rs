@@ -388,13 +388,22 @@ fn resolve_loaded_paths(base_dir: &Path, config_path: &Path, cfg: &mut Config) -
     cfg.server.temp_dir = resolve_config_relative_path(base_dir, config_dir, &cfg.server.temp_dir)?;
     cfg.server.upload_temp_dir =
         resolve_config_relative_path(base_dir, config_dir, &cfg.server.upload_temp_dir)?;
-    cfg.logging.file = resolve_config_relative_path(base_dir, config_dir, &cfg.logging.file)?;
+    for output in &mut cfg.logging.outputs {
+        if let aster_forge_logging::OutputConfig::File { path, .. } = output {
+            let value = path
+                .to_str()
+                .ok_or_else(|| AsterError::config_error("logging file output path must be UTF-8"))?;
+            *path = PathBuf::from(resolve_config_relative_path(base_dir, config_dir, value)?);
+        }
+    }
     cfg.server.follower.remote_storage_target_local_root = resolve_config_relative_path(
         base_dir,
         config_dir,
         &cfg.server.follower.remote_storage_target_local_root,
     )?;
-    resolve_config_relative_database_url(base_dir, config_dir, &mut cfg.database.url)?;
+    if let Some(url) = cfg.database.url.as_mut() {
+        resolve_config_relative_database_url(base_dir, config_dir, url)?;
+    }
     Ok(())
 }
 
@@ -454,13 +463,19 @@ impl ConfigLocation {
             &mut config.server.temp_dir,
             &mut config.server.upload_temp_dir,
             &mut config.server.follower.remote_storage_target_local_root,
-            &mut config.logging.file,
         ] {
             if !path.is_empty() && Path::new(path).is_relative() {
                 *path = self.base_dir().join(&*path).to_string_lossy().into_owned();
             }
         }
-        if let aster_forge_db::DatabaseUrl::Url(url) = &mut config.database.url
+        for output in &mut config.logging.outputs {
+            if let aster_forge_logging::OutputConfig::File { path, .. } = output
+                && path.is_relative()
+            {
+                *path = self.base_dir().join(&*path);
+            }
+        }
+        if let Some(aster_forge_db::DatabaseUrl::Url(url)) = &mut config.database.url
             && let Some(rest) = url.strip_prefix("sqlite://")
         {
             let (path, query) = rest.split_once('?').map_or((rest, ""), |(p, q)| (p, q));
@@ -701,7 +716,7 @@ mod tests {
         let cfg = loaded.config;
         let generated = std::fs::read_to_string(dir.join(DEFAULT_CONFIG_PATH)).unwrap();
 
-        assert_eq!(cfg.database.url.as_url(), Some(DEFAULT_SQLITE_DATABASE_URL));
+        assert_eq!(cfg.database.url.as_ref().and_then(aster_forge_db::DatabaseUrl::as_url), Some(DEFAULT_SQLITE_DATABASE_URL));
         assert_eq!(cfg.deployment.profile, DeploymentProfile::Single);
         assert_eq!(cfg.server.start_mode, NodeRuntimeMode::Primary);
         assert_eq!(cfg.server.temp_dir, DEFAULT_TEMP_DIR);
@@ -711,7 +726,10 @@ mod tests {
             cfg.server.follower.remote_storage_target_local_root,
             "data/remote-storage-targets"
         );
-        assert!(cfg.network_trust.trusted_proxies.is_empty());
+        assert_eq!(
+            cfg.network_trust.trusted_proxies,
+            aster_forge_utils::net::TrustedProxies::default()
+        );
         assert!(dir.join(DEFAULT_CONFIG_PATH).exists());
         assert!(generated.contains("[server]"));
         assert!(generated.contains("[deployment]"));
@@ -1025,7 +1043,7 @@ url = "sqlite://custom.db?mode=rwc"
             .unwrap()
             .config;
 
-        assert_eq!(cfg.database.url.as_url(), Some(DEFAULT_SQLITE_DATABASE_URL));
+        assert_eq!(cfg.database.url.as_ref().and_then(aster_forge_db::DatabaseUrl::as_url), Some(DEFAULT_SQLITE_DATABASE_URL));
         assert!(dir.join("config.toml").exists());
         assert!(dir.join(DEFAULT_CONFIG_PATH).exists());
 
@@ -1041,7 +1059,7 @@ url = "sqlite://custom.db?mode=rwc"
             .unwrap()
             .config;
 
-        assert_eq!(cfg.database.url.as_url(), Some(DEFAULT_SQLITE_DATABASE_URL));
+        assert_eq!(cfg.database.url.as_ref().and_then(aster_forge_db::DatabaseUrl::as_url), Some(DEFAULT_SQLITE_DATABASE_URL));
         assert!(dir.join("asterdrive.db").exists());
         assert!(!dir.join(DEFAULT_SQLITE_DATABASE_PATH).exists());
 
@@ -1069,7 +1087,7 @@ remote_storage_target_local_root = "data/remote-storage-targets"
             .unwrap()
             .config;
 
-        assert_eq!(cfg.database.url.as_url(), Some(DEFAULT_SQLITE_DATABASE_URL));
+        assert_eq!(cfg.database.url.as_ref().and_then(aster_forge_db::DatabaseUrl::as_url), Some(DEFAULT_SQLITE_DATABASE_URL));
         assert_eq!(cfg.server.temp_dir, DEFAULT_TEMP_DIR);
         assert_eq!(cfg.server.upload_temp_dir, DEFAULT_UPLOAD_TEMP_DIR);
         assert_eq!(
@@ -1109,11 +1127,11 @@ topic = "aster_drive.config_reload"
             .config;
         assert_eq!(
             cfg.database.url,
-            aster_forge_db::DatabaseUrl::credentials(
+            Some(aster_forge_db::DatabaseUrl::credentials(
                 "postgres://database.internal:5432/asterdrive",
                 Some(raw_username.to_string()),
                 Some(raw_password.to_string()),
-            )
+            ))
         );
         assert_eq!(
             cfg.cache.endpoint,
@@ -1165,7 +1183,7 @@ topic = "aster_drive.config_reload"
             .unwrap()
             .config;
         assert_eq!(
-            cfg.database.url.as_url(),
+            cfg.database.url.as_ref().and_then(aster_forge_db::DatabaseUrl::as_url),
             Some("postgres://encoded-user:encoded-password@database.internal:5432/asterdrive")
         );
         assert_eq!(
@@ -1226,11 +1244,11 @@ topic = "aster_drive.config_reload"
             .config;
         assert_eq!(
             cfg.database.url,
-            aster_forge_db::DatabaseUrl::credentials(
+            Some(aster_forge_db::DatabaseUrl::credentials(
                 "postgres://database.internal:5432/asterdrive",
                 Some(raw_username.to_string()),
                 Some(raw_password.to_string()),
-            )
+            ))
         );
         assert_eq!(
             cfg.cache.endpoint,
@@ -1292,7 +1310,7 @@ managed_ingress_local_root = "data/remote-storage-targets"
         .config;
 
         assert_eq!(
-            cfg.database.url.as_url(),
+            cfg.database.url.as_ref().and_then(aster_forge_db::DatabaseUrl::as_url),
             Some("sqlite://data/custom.db?mode=rwc")
         );
         assert!(dir.join(DEFAULT_CONFIG_PATH).exists());
@@ -1316,7 +1334,7 @@ managed_ingress_local_root = "data/remote-storage-targets"
         .config;
 
         assert_eq!(
-            cfg.database.url.as_url(),
+            cfg.database.url.as_ref().and_then(aster_forge_db::DatabaseUrl::as_url),
             Some("sqlite://data/custom.db?mode=rwc")
         );
 
@@ -1337,7 +1355,7 @@ managed_ingress_local_root = "data/remote-storage-targets"
         .unwrap()
         .config;
 
-        assert_eq!(cfg.database.url.as_url(), Some(DEFAULT_SQLITE_DATABASE_URL));
+        assert_eq!(cfg.database.url.as_ref().and_then(aster_forge_db::DatabaseUrl::as_url), Some(DEFAULT_SQLITE_DATABASE_URL));
 
         let _ = std::fs::remove_dir_all(dir);
     }
@@ -1356,7 +1374,7 @@ managed_ingress_local_root = "data/remote-storage-targets"
         .unwrap()
         .config;
 
-        assert_eq!(cfg.database.url.as_url(), Some(DEFAULT_SQLITE_DATABASE_URL));
+        assert_eq!(cfg.database.url.as_ref().and_then(aster_forge_db::DatabaseUrl::as_url), Some(DEFAULT_SQLITE_DATABASE_URL));
 
         let _ = std::fs::remove_dir_all(dir);
     }

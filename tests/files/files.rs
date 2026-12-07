@@ -432,7 +432,7 @@ async fn test_file_preview_link_supports_public_inline_access_without_request_li
     let mut state = common::setup().await;
     state.cache = aster_forge_cache::create_cache(&aster_forge_cache::CacheConfig {
         ..Default::default()
-    })
+    }, aster_forge_cache::CacheMetrics::disabled())
     .await;
     let app = create_test_app!(state);
 
@@ -513,7 +513,7 @@ async fn test_file_preview_link_honors_single_range_header() {
     let mut state = common::setup().await;
     state.cache = aster_forge_cache::create_cache(&aster_forge_cache::CacheConfig {
         ..Default::default()
-    })
+    }, aster_forge_cache::CacheMetrics::disabled())
     .await;
     let app = create_test_app!(state);
 
@@ -713,7 +713,7 @@ async fn test_dangerous_svg_preview_link_stays_inline_with_csp_sandbox() {
     let mut state = common::setup().await;
     state.cache = aster_forge_cache::create_cache(&aster_forge_cache::CacheConfig {
         ..Default::default()
-    })
+    }, aster_forge_cache::CacheMetrics::disabled())
     .await;
     let app = create_test_app!(state);
 

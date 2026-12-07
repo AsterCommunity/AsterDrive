@@ -8,7 +8,7 @@ use aster_drive::db::repository::{background_task_repo, config_repo};
 use aster_drive::services::task;
 use aster_drive_model::entities::background_task;
 use aster_drive_model::types::BackgroundTaskStatus;
-use aster_forge_test::logs::CapturedLogs;
+use aster_forge_logging::test_support::CapturedLogs;
 use sea_orm::{ActiveModelTrait, EntityTrait, NotSet, Set};
 use serde_json::Value;
 
@@ -39,12 +39,7 @@ async fn claim_diagnostics_distinguish_quota_from_empty_queue_and_keep_transacti
     occupied.lease_expires_at = Set(Some(chrono::Utc::now() + chrono::Duration::minutes(1)));
     occupied.processing_token = Set(1);
     let occupied = occupied.insert(state.writer_db()).await.unwrap();
-    config_repo::upsert_with_actor(
-        state.writer_db(),
-        "task_fallback_cluster_concurrency",
-        "1",
-        None,
-    )
+    state.forge_stores.system_config.upsert(aster_forge_config::SystemConfigUpsert { key: "task_fallback_cluster_concurrency", value: "1", visibility: None, sensitivity: None, updated_by: None })
     .await
     .unwrap();
     state
@@ -72,12 +67,7 @@ async fn claim_diagnostics_distinguish_quota_from_empty_queue_and_keep_transacti
         let mut retryable: background_task::ActiveModel = pending.clone().into();
         retryable.id = NotSet;
         let retryable = retryable.insert(state.writer_db()).await.unwrap();
-        config_repo::upsert_with_actor(
-            state.writer_db(),
-            "task_fallback_cluster_concurrency",
-            "SECRET-quota-canary",
-            None,
-        )
+        state.forge_stores.system_config.upsert(aster_forge_config::SystemConfigUpsert { key: "task_fallback_cluster_concurrency", value: "SECRET-quota-canary", visibility: None, sensitivity: None, updated_by: None })
         .await
         .unwrap();
         assert!(task::dispatch_due(&state).await.is_err());

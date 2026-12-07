@@ -5,7 +5,7 @@ use crate::common;
 use actix_web::{App, test, web};
 use aster_drive::config::{RateLimitConfig, RateLimitTier};
 use aster_drive::db::repository::webdav_account_repo;
-use aster_drive_model::entities::{audit_log, team, team_member, user, webdav_account};
+use aster_drive_model::entities::{team, team_member, user, webdav_account};
 use aster_drive_model::types::{AuditAction, TeamMemberRole, UserRole, UserStatus};
 use chrono::Utc;
 use sea_orm::{
@@ -112,11 +112,11 @@ async fn webdav_audit_action_count(
     aster_drive::services::ops::audit::flush(state)
         .await
         .unwrap();
-    audit_log::Entity::find()
-        .filter(audit_log::Column::Action.eq(action))
-        .count(state.writer_db())
+    common::audit_entries(&state.forge_stores.audit_logs, None)
         .await
-        .expect("audit log query should succeed")
+        .into_iter()
+        .filter(|entry| entry.action == AsRef::<str>::as_ref(&(action)))
+        .count() as u64
 }
 
 #[actix_web::test]

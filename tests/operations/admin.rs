@@ -2019,10 +2019,7 @@ async fn test_admin_team_quota_uses_default_when_omitted_and_allows_zero() {
         .system_default_policy_group()
         .expect("default policy group should exist")
         .id;
-    let mut default_quota = aster_drive::db::repository::config_repo::find_by_key(
-        state.writer_db(),
-        "default_storage_quota",
-    )
+    let mut default_quota = state.forge_stores.system_config.find("default_storage_quota")
     .await
     .unwrap()
     .expect("default_storage_quota should exist");

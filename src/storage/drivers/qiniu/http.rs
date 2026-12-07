@@ -124,6 +124,13 @@ impl QiniuDriver {
     }
 }
 
+/// The HTTP client configuration was refused before any request was sent.
+pub(super) fn client_build_error(error: aster_forge_http::HttpClientBuildError) -> StorageError {
+    match error {
+        aster_forge_http::HttpClientBuildError::Transport(error) => transport_error(error),
+    }
+}
+
 pub(super) fn transport_error(error: reqwest::Error) -> StorageError {
     // Never retain reqwest's complete request URL, which may be a bearer credential.
     let mut source = std::error::Error::source(&error);
