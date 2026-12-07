@@ -643,10 +643,8 @@ mod trusted_networks_tests {
 
     #[test]
     fn from_config_accepts_cidr_and_plain_ip_entries() {
-        let trusted = TrustedClientNetworks::from_config(&config_for(&[
-            "10.0.0.0/8",
-            "172.16.5.9",
-        ]));
+        let trusted =
+            TrustedClientNetworks::from_config(&config_for(&["10.0.0.0/8", "172.16.5.9"]));
         let req = actix_test::TestRequest::default()
             .peer_addr("10.1.2.3:40000".parse().unwrap())
             .insert_header(("X-Forwarded-For", "203.0.113.7"))

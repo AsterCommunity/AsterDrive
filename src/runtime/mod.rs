@@ -12,10 +12,10 @@ pub mod tasks;
 pub(crate) mod test_logs;
 
 use crate::config::{Config, RuntimeConfig};
+use crate::db::forge_stores::ForgeStores;
 use crate::services::events::storage_change::StorageChangeBus;
 use crate::storage::{DriverRegistry, PolicySnapshot, remote_protocol::RemoteProtocolRuntime};
 use aster_drive_metrics::SharedMetricsRecorder;
-use crate::db::forge_stores::ForgeStores;
 use aster_forge_db::DbHandles;
 use aster_forge_mail::MailSender;
 use sea_orm::DatabaseConnection;
@@ -459,14 +459,19 @@ pub(crate) mod test_support {
 
     /// A rate limiter on its own memory cache.
     pub(crate) async fn memory_rate_limiter() -> aster_forge_cache::GcraLimiter {
-        let cache = aster_forge_cache::create_cache(
+        let cache = aster_forge_cache::create_cache_with_policy(
             &CacheConfig::default(),
+            aster_forge_cache::CacheBackendFailurePolicy::ReturnError,
             aster_forge_cache::CacheMetrics::disabled(),
         )
-        .await;
-        aster_forge_cache::GcraLimiter::new(cache, aster_forge_cache::RedisEvictionPolicy::default())
-            .await
-            .expect("memory rate limiter")
+        .await
+        .expect("the test cache should build");
+        aster_forge_cache::GcraLimiter::new(
+            cache,
+            aster_forge_cache::RedisEvictionPolicy::default(),
+        )
+        .await
+        .expect("memory rate limiter")
     }
 
     pub(crate) struct CacheOnlyState {
@@ -478,11 +483,16 @@ pub(crate) mod test_support {
     impl CacheOnlyState {
         pub(crate) async fn new() -> Self {
             Self {
-                cache: aster_forge_cache::create_cache(&CacheConfig {
-                    backend: "memory".to_string(),
-                    ..Default::default()
-                }, aster_forge_cache::CacheMetrics::disabled())
-                .await,
+                cache: aster_forge_cache::create_cache_with_policy(
+                    &CacheConfig {
+                        backend: "memory".to_string(),
+                        ..Default::default()
+                    },
+                    aster_forge_cache::CacheBackendFailurePolicy::ReturnError,
+                    aster_forge_cache::CacheMetrics::disabled(),
+                )
+                .await
+                .expect("the test cache should build"),
                 config: Arc::new(Config::default()),
                 config_sync: aster_forge_config::ConfigSyncRuntime::disabled_for_test(
                     "aster_drive",
@@ -554,15 +564,30 @@ mod tests {
                 url: "sqlite::memory:".into(),
                 pool_size: 1,
                 retry_count: 0,
-            }, &aster_drive_metrics::NoopMetrics::arc())
+            },
+            &aster_drive_metrics::NoopMetrics::arc(),
+        )
         .await
-        .unwrap().writer().clone();
-        let forge_stores = crate::db::connection::migrate(&db, aster_forge_utils::id::RuntimeId::generate(), &aster_forge_crypto::MasterKey::generate()).await.unwrap();
+        .unwrap()
+        .writer()
+        .clone();
+        let forge_stores = crate::db::connection::migrate(
+            &db,
+            aster_forge_utils::id::RuntimeId::generate(),
+            &aster_forge_crypto::MasterKey::generate(),
+        )
+        .await
+        .unwrap();
 
-        let cache = aster_forge_cache::create_cache(&CacheConfig {
-            ..Default::default()
-        }, aster_forge_cache::CacheMetrics::disabled())
-        .await;
+        let cache = aster_forge_cache::create_cache_with_policy(
+            &CacheConfig {
+                ..Default::default()
+            },
+            aster_forge_cache::CacheBackendFailurePolicy::ReturnError,
+            aster_forge_cache::CacheMetrics::disabled(),
+        )
+        .await
+        .expect("the test cache should build");
         let runtime_config = Arc::new(RuntimeConfig::new());
         let storage_change_bus = crate::services::events::storage_change::StorageChangeBus::new(
             crate::services::events::storage_change::STORAGE_CHANGE_CHANNEL_CAPACITY,

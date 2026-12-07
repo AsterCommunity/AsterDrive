@@ -957,7 +957,7 @@ async fn test_restore_folder_moves_to_root_when_parent_is_deleted() {
 
 #[actix_web::test]
 async fn test_cleanup_expired_falls_back_to_default_retention_for_invalid_config() {
-    use aster_drive::db::repository::{config_repo, file_repo, folder_repo};
+    use aster_drive::db::repository::{file_repo, folder_repo};
     use aster_drive::services::{files::file, files::folder, files::trash};
     use chrono::{Duration, Utc};
     use sea_orm::{ActiveModelTrait, Set};
@@ -1006,9 +1006,18 @@ async fn test_cleanup_expired_falls_back_to_default_retention_for_invalid_config
     file::delete(&state, root_file.id, user.id).await.unwrap();
     folder::delete(&state, folder.id, user.id).await.unwrap();
 
-    state.forge_stores.system_config.upsert(aster_forge_config::SystemConfigUpsert { key: "trash_retention_days", value: "not-a-number", visibility: None, sensitivity: None, updated_by: Some(user.id) })
-    .await
-    .unwrap();
+    state
+        .forge_stores
+        .system_config
+        .upsert(aster_forge_config::SystemConfigUpsert {
+            key: "trash_retention_days",
+            value: "not-a-number",
+            visibility: None,
+            sensitivity: None,
+            updated_by: Some(user.id),
+        })
+        .await
+        .unwrap();
 
     let expired_at = Utc::now() - Duration::days(8);
 

@@ -51,7 +51,8 @@ impl RemoteProtocolRuntime {
         runtime_config: Arc<crate::config::RuntimeConfig>,
         writer: Arc<aster_forge_audit::AuditWriter>,
     ) {
-        self.tunnel_registry.set_audit_runtime(runtime_config, writer);
+        self.tunnel_registry
+            .set_audit_runtime(runtime_config, writer);
     }
 
     /// Shared follower connection registry backing both poll and stream transports.
@@ -269,10 +270,14 @@ mod tests {
         .writer()
         .clone();
         let instance = aster_forge_utils::id::RuntimeId::generate();
-        let leases = crate::db::connection::migrate(&db, instance.clone(), &aster_forge_crypto::MasterKey::generate())
-            .await
-            .unwrap()
-            .runtime_leases;
+        let leases = crate::db::connection::migrate(
+            &db,
+            instance.clone(),
+            &aster_forge_crypto::MasterKey::generate(),
+        )
+        .await
+        .unwrap()
+        .runtime_leases;
         runtime
             .configure_tunnel_owner_directory(db, leases, &deployment, instance.clone())
             .unwrap();

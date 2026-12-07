@@ -118,15 +118,19 @@ impl TencentCosDriver {
             _ => COS_ERROR_XML_MAX_BYTES,
         };
         let body = read_reqwest_body_limited(response, body_limit)
-        .await
-        .map_err(|error| AsterError::storage_driver_error(format!("COS GET Bucket cors response body: {error}")))
-        .map_err(|error| {
-            if status.is_success() {
-                error
-            } else {
-                cos_cors_response_error(status, "", "GET Bucket cors", request_id.as_deref())
-            }
-        })?;
+            .await
+            .map_err(|error| {
+                AsterError::storage_driver_error(format!(
+                    "COS GET Bucket cors response body: {error}"
+                ))
+            })
+            .map_err(|error| {
+                if status.is_success() {
+                    error
+                } else {
+                    cos_cors_response_error(status, "", "GET Bucket cors", request_id.as_deref())
+                }
+            })?;
         // Error status and request identity remain authoritative even when an
         // intermediary returns a binary or otherwise malformed response body.
         if !status.is_success() {
@@ -186,10 +190,10 @@ impl TencentCosDriver {
             return Ok(request_id);
         }
         let body = read_reqwest_body_limited(response, COS_ERROR_XML_MAX_BYTES)
-        .await
-        .map_err(|_| {
-            cos_cors_response_error(status, "", "PUT Bucket cors", request_id.as_deref())
-        })?;
+            .await
+            .map_err(|_| {
+                cos_cors_response_error(status, "", "PUT Bucket cors", request_id.as_deref())
+            })?;
         let body = String::from_utf8_lossy(&body);
 
         Err(cos_cors_response_error(

@@ -158,9 +158,13 @@ mod tests {
                 url: "sqlite::memory:".into(),
                 pool_size: 1,
                 retry_count: 0,
-            }, &aster_drive_metrics::NoopMetrics::arc())
+            },
+            &aster_drive_metrics::NoopMetrics::arc(),
+        )
         .await
-        .expect("setup state test database should connect").writer().clone();
+        .expect("setup state test database should connect")
+        .writer()
+        .clone();
         crate::storage::connectors::test_support::migrate_current_storage_test_schema(&db).await;
         db
     }

@@ -104,10 +104,10 @@ One-time bootstrap inputs such as enrollment tokens can be removed after success
 | [auth](/en/reference/config/auth/) | Login signing secret, MFA encryption key, first plain-HTTP bootstrap |
 | [cache](/en/reference/config/cache/) | Memory cache / Redis |
 | [config_sync](/en/reference/config/config-sync/) | Multi-instance runtime configuration reload notifications, disabled by default |
-| [logging](/en/reference/config/logging/) | Log level, format, output file, rotation |
+| [logging](/en/reference/config/logging/) | Log level, per-module filtering, console/file outputs, rotation and retention |
 | [webdav](/en/reference/config/webdav/) | WebDAV path prefix and hard upload size limit |
-| `[network_trust]` | Trusted reverse proxy addresses, affecting real client IP detection |
-| [rate_limit](/en/reference/config/rate-limit/) | Rate limiting rules for login, public shares, and general access |
+| `[network_trust]` | Trusted reverse proxy addresses (single IPs or CIDRs; an invalid entry fails load), affecting real client IP detection; see [Rate Limiting](/en/reference/config/rate-limit/#how-to-configure-it-behind-a-reverse-proxy) |
+| [rate_limit](/en/reference/config/rate-limit/) | Rate limiting rules for authentication, public shares, general access, and writes; Redis eviction requirement |
 
 ## Current Admin System Settings Groups
 
@@ -156,7 +156,7 @@ See [storage policies](/en/admin/storage-policies/) for details.
 If you write relative paths, remember that config-file paths and storage-policy paths use different semantics:
 
 - Location of `data/config.toml` - **relative to the current working directory**
-- Relative paths in `[database]` and `[server]` - **relative to the directory containing `data/config.toml`**, meaning `./data/`
+- Relative paths in `[database]` and `[server]`, and the `path` of a `[logging]` file output - **relative to the directory containing `data/config.toml`**, meaning `./data/`
 - A local storage policy `base_path` created manually in the admin panel - **relative to the current working directory**. For long-running deployments, prefer an absolute path such as `/data/uploads` in Docker
 
 In other words, the generated `[server].temp_dir = ".tmp"` resolves to `data/.tmp` at runtime. Storage policies do not live in `config.toml`, so their relative paths are not joined against the `data/config.toml` directory. First startup does not create a local storage policy automatically.

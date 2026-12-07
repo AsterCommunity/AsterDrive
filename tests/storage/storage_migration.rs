@@ -945,23 +945,27 @@ async fn create_version_for_blob(
     blob_id: i64,
 ) -> file_revision::Model {
     {
-        let txn = aster_forge_db::transaction::begin(state.writer_db()).await.unwrap();
-        let result = revision_repo::append(&txn,
-        file_id,
-        None,
-        revision_repo::NewRevision {
-            blob_id,
-            logical_size: 1,
-            mime_type: "text/plain",
-            content_sha256: None,
-            creator_user_id: None,
-            creator_display_name: "tester",
-            comment: None,
-            reason: revision_repo::RevisionReason::Overwrite,
-            created_at: Utc::now(),
-            etag: None,
-        },
-    ).await;
+        let txn = aster_forge_db::transaction::begin(state.writer_db())
+            .await
+            .unwrap();
+        let result = revision_repo::append(
+            &txn,
+            file_id,
+            None,
+            revision_repo::NewRevision {
+                blob_id,
+                logical_size: 1,
+                mime_type: "text/plain",
+                content_sha256: None,
+                creator_user_id: None,
+                creator_display_name: "tester",
+                comment: None,
+                reason: revision_repo::RevisionReason::Overwrite,
+                created_at: Utc::now(),
+                etag: None,
+            },
+        )
+        .await;
         match &result {
             Ok(_) => aster_forge_db::transaction::commit(txn).await.unwrap(),
             Err(_) => aster_forge_db::transaction::rollback(txn).await.unwrap(),
@@ -1497,7 +1501,10 @@ async fn confirmed_forced_purge_removes_file_quota_blob_and_policy_through_backg
     let audit = common::audit_entries(&state.forge_stores.audit_logs, None)
         .await
         .into_iter()
-        .filter(|entry| entry.action == AuditAction::AdminCreateStoragePolicyForcedPurgeTask.as_str() && entry.entity_id == Some(source.id))
+        .filter(|entry| {
+            entry.action == AuditAction::AdminCreateStoragePolicyForcedPurgeTask.as_str()
+                && entry.entity_id == Some(source.id)
+        })
         .max_by_key(|entry| entry.id)
         .expect("forced purge task creation should atomically write an audit row");
     let audit_details: Value = serde_json::from_str(audit.details.as_deref().unwrap()).unwrap();

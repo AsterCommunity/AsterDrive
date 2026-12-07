@@ -158,9 +158,13 @@ impl AzureBlobDriver {
             _ => {}
         }
         let bytes = match read_reqwest_body_limited(response, AZURE_CORS_XML_MAX_BYTES)
-        .await
-        .map_err(|error| storage_driver_error(StorageErrorKind::Unknown, format!("Azure Blob service properties: {error}")))
-        {
+            .await
+            .map_err(|error| {
+                storage_driver_error(
+                    StorageErrorKind::Unknown,
+                    format!("Azure Blob service properties: {error}"),
+                )
+            }) {
             Ok(bytes) => bytes,
             Err(_) if !status.is_success() => {
                 return Err(azure_cors_response_error(status, "", request_id.as_deref()));

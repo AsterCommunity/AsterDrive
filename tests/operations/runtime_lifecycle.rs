@@ -5,7 +5,7 @@ use std::{process::Command, time::Duration};
 use crate::common;
 use aster_drive_model::types::AuditAction;
 use aster_forge_test::process::{TestProcess, available_loopback_port};
-use sea_orm::{ColumnTrait, ConnectionTrait, EntityTrait, PaginatorTrait, QueryFilter};
+use sea_orm::{ColumnTrait, ConnectionTrait, PaginatorTrait, QueryFilter};
 
 async fn lifecycle(mode: &str, fail_shutdown_audit: bool, role: Option<&str>) {
     let port = available_loopback_port();
@@ -71,14 +71,27 @@ async fn lifecycle(mode: &str, fail_shutdown_audit: bool, role: Option<&str>) {
     }
     // Readiness alone does not prove the audit worker started. Wait for the partial batch.
     tokio::time::timeout(Duration::from_secs(10), async {
-        while count(&common::existing_audit_store(&db).await, AuditAction::ServerStart).await != 1 {
+        while count(
+            &common::existing_audit_store(&db).await,
+            AuditAction::ServerStart,
+        )
+        .await
+            != 1
+        {
             process.assert_running();
             tokio::time::sleep(Duration::from_millis(25)).await;
         }
     })
     .await
     .unwrap_or_else(|error| panic!("startup audit missing: {error}\n{}", process.diagnostics()));
-    assert_eq!(count(&common::existing_audit_store(&db).await, AuditAction::ServerShutdown).await, 0);
+    assert_eq!(
+        count(
+            &common::existing_audit_store(&db).await,
+            AuditAction::ServerShutdown
+        )
+        .await,
+        0
+    );
     if fail_shutdown_audit {
         db.execute_unprepared(
             "CREATE TRIGGER fail_shutdown_audit BEFORE INSERT ON audit_logs \
@@ -94,9 +107,20 @@ async fn lifecycle(mode: &str, fail_shutdown_audit: bool, role: Option<&str>) {
         "{}",
         process.diagnostics()
     );
-    assert_eq!(count(&common::existing_audit_store(&db).await, AuditAction::ServerStart).await, 1);
     assert_eq!(
-        count(&common::existing_audit_store(&db).await, AuditAction::ServerShutdown).await,
+        count(
+            &common::existing_audit_store(&db).await,
+            AuditAction::ServerStart
+        )
+        .await,
+        1
+    );
+    assert_eq!(
+        count(
+            &common::existing_audit_store(&db).await,
+            AuditAction::ServerShutdown
+        )
+        .await,
         u64::from(!fail_shutdown_audit)
     );
     let recovery_dir = process.runtime_dir().join("data/audit-recovery");
@@ -133,9 +157,20 @@ async fn lifecycle(mode: &str, fail_shutdown_audit: bool, role: Option<&str>) {
     let reopened = sea_orm::Database::connect(format!("sqlite://{}", db_path.display()))
         .await
         .unwrap();
-    assert_eq!(count(&common::existing_audit_store(&reopened).await, AuditAction::ServerStart).await, 1);
     assert_eq!(
-        count(&common::existing_audit_store(&reopened).await, AuditAction::ServerShutdown).await,
+        count(
+            &common::existing_audit_store(&reopened).await,
+            AuditAction::ServerStart
+        )
+        .await,
+        1
+    );
+    assert_eq!(
+        count(
+            &common::existing_audit_store(&reopened).await,
+            AuditAction::ServerShutdown
+        )
+        .await,
         u64::from(!fail_shutdown_audit)
     );
     reopened.close().await.unwrap();

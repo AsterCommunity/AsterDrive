@@ -13,8 +13,8 @@ use aster_forge_api::OffsetPage;
 use aster_forge_config::{ConfigSource, ConfigValueType, ConfigVisibility};
 use aster_forge_config::{ConfigValue, config_value_audit_string};
 use aster_forge_config::{SystemConfigEntry, SystemConfigStore, SystemConfigUpsert};
-use aster_forge_db::transaction::InTransaction;
 use aster_forge_db::transaction;
+use aster_forge_db::transaction::InTransaction;
 use aster_forge_external_auth::default_registry;
 use serde::Serialize;
 #[cfg(all(debug_assertions, feature = "openapi"))]
@@ -578,22 +578,39 @@ mod tests {
                 url: "sqlite::memory:".into(),
                 pool_size: 1,
                 retry_count: 0,
-            }, &aster_drive_metrics::NoopMetrics::arc())
+            },
+            &aster_drive_metrics::NoopMetrics::arc(),
+        )
         .await
-        .expect("config sync service test database should connect").writer().clone();
-        let forge_stores = crate::db::connection::migrate(&db, aster_forge_utils::id::RuntimeId::generate(), &aster_forge_crypto::MasterKey::generate())
-            .await
-            .expect("config sync service test migrations should apply");
-        crate::db::repository::config_repo::ensure_defaults_with_env(&db, &forge_stores.system_config, &|_| None)
-            .await
-            .expect("config sync service test defaults should load");
+        .expect("config sync service test database should connect")
+        .writer()
+        .clone();
+        let forge_stores = crate::db::connection::migrate(
+            &db,
+            aster_forge_utils::id::RuntimeId::generate(),
+            &aster_forge_crypto::MasterKey::generate(),
+        )
+        .await
+        .expect("config sync service test migrations should apply");
+        crate::db::repository::config_repo::ensure_defaults_with_env(
+            &db,
+            &forge_stores.system_config,
+            &|_| None,
+        )
+        .await
+        .expect("config sync service test defaults should load");
         let runtime_config = Arc::new(crate::config::RuntimeConfig::new());
         runtime_config
             .reload(&forge_stores.system_config)
             .await
             .expect("config sync service runtime config should load");
-        let cache =
-            aster_forge_cache::create_cache(&aster_forge_cache::CacheConfig::default(), aster_forge_cache::CacheMetrics::disabled()).await;
+        let cache = aster_forge_cache::create_cache_with_policy(
+            &aster_forge_cache::CacheConfig::default(),
+            aster_forge_cache::CacheBackendFailurePolicy::ReturnError,
+            aster_forge_cache::CacheMetrics::disabled(),
+        )
+        .await
+        .expect("the test cache should build");
         let notifier = Arc::new(aster_forge_config::InMemoryConfigNotifier::default());
         let subscription = notifier
             .subscribe()
@@ -661,9 +678,18 @@ mod tests {
     #[tokio::test]
     async fn delete_publishes_api_reload_for_deleted_key() {
         let (state, mut subscription) = test_state().await;
-        state.forge_stores.system_config.upsert(aster_forge_config::SystemConfigUpsert { key: "custom.delete_me", value: "value", visibility: None, sensitivity: None, updated_by: Some(1) })
-        .await
-        .expect("custom config should seed");
+        state
+            .forge_stores
+            .system_config
+            .upsert(aster_forge_config::SystemConfigUpsert {
+                key: "custom.delete_me",
+                value: "value",
+                visibility: None,
+                sensitivity: None,
+                updated_by: Some(1),
+            })
+            .await
+            .expect("custom config should seed");
 
         delete(&state, "custom.delete_me")
             .await
@@ -690,10 +716,18 @@ mod tests {
                 "true",
             ),
         ] {
-            let model =
-                state.forge_stores.system_config.upsert(aster_forge_config::SystemConfigUpsert { key: key, value: value, visibility: None, sensitivity: None, updated_by: Some(1) })
-                    .await
-                    .expect("dependent config should seed");
+            let model = state
+                .forge_stores
+                .system_config
+                .upsert(aster_forge_config::SystemConfigUpsert {
+                    key: key,
+                    value: value,
+                    visibility: None,
+                    sensitivity: None,
+                    updated_by: Some(1),
+                })
+                .await
+                .expect("dependent config should seed");
             state.runtime_config().apply(model);
         }
 
@@ -739,10 +773,18 @@ mod tests {
             (crate::config::mail::MAIL_SMTP_USERNAME_KEY, "drive"),
             (crate::config::mail::MAIL_SMTP_PASSWORD_KEY, "secret"),
         ] {
-            let model =
-                state.forge_stores.system_config.upsert(aster_forge_config::SystemConfigUpsert { key: key, value: value, visibility: None, sensitivity: None, updated_by: Some(1) })
-                    .await
-                    .unwrap();
+            let model = state
+                .forge_stores
+                .system_config
+                .upsert(aster_forge_config::SystemConfigUpsert {
+                    key: key,
+                    value: value,
+                    visibility: None,
+                    sensitivity: None,
+                    updated_by: Some(1),
+                })
+                .await
+                .unwrap();
             state.runtime_config().apply(model);
         }
 
@@ -793,9 +835,18 @@ mod tests {
     #[tokio::test]
     async fn login_method_values_use_shared_bool_parsing_and_defaults() {
         let (state, _subscription) = test_state().await;
-        state.forge_stores.system_config.upsert(aster_forge_config::SystemConfigUpsert { key: auth_runtime::AUTH_PASSKEY_LOGIN_ENABLED_KEY, value: "on", visibility: None, sensitivity: None, updated_by: Some(1) })
-        .await
-        .unwrap();
+        state
+            .forge_stores
+            .system_config
+            .upsert(aster_forge_config::SystemConfigUpsert {
+                key: auth_runtime::AUTH_PASSKEY_LOGIN_ENABLED_KEY,
+                value: "on",
+                visibility: None,
+                sensitivity: None,
+                updated_by: Some(1),
+            })
+            .await
+            .unwrap();
         let txn = aster_forge_db::transaction::begin(state.writer_db())
             .await
             .unwrap();

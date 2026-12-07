@@ -109,7 +109,11 @@ pub async fn update_remote<S: RemoteProtocolRuntimeState>(
                 &connection.connector_config.connector_id,
             )?;
         let txn = aster_forge_db::transaction::begin(state.writer_db()).await?;
-        system_initialization_repo::acquire_storage_topology_lock(&state.forge_stores().system_config, &txn).await?;
+        system_initialization_repo::acquire_storage_topology_lock(
+            &state.forge_stores().system_config,
+            &txn,
+        )
+        .await?;
         let policy_ids = referencing_policy_ids(state, &txn, remote_node_id, target_key).await?;
         let existing = remote_node::remote_storage_client_for_node(state, &node)?
             .list_storage_targets()
@@ -164,7 +168,11 @@ pub async fn delete_remote<S: RemoteProtocolRuntimeState>(
     );
     let client = remote_client_for_node(state, remote_node_id).await?;
     let txn = aster_forge_db::transaction::begin(state.writer_db()).await?;
-    system_initialization_repo::acquire_storage_topology_lock(&state.forge_stores().system_config, &txn).await?;
+    system_initialization_repo::acquire_storage_topology_lock(
+        &state.forge_stores().system_config,
+        &txn,
+    )
+    .await?;
     let policy_ids = referencing_policy_ids(state, &txn, remote_node_id, target_key).await?;
     if !policy_ids.is_empty() {
         return Err(referenced_target_error(target_key, &policy_ids));

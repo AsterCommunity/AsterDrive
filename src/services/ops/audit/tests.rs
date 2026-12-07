@@ -29,10 +29,13 @@ async fn in_memory_db() -> (
     let db = sea_orm::Database::connect("sqlite::memory:")
         .await
         .expect("in-memory db should connect");
-    let forge_stores =
-        crate::db::connection::migrate(&db, aster_forge_utils::id::RuntimeId::generate(), &aster_forge_crypto::MasterKey::generate())
-            .await
-            .expect("migrations should run");
+    let forge_stores = crate::db::connection::migrate(
+        &db,
+        aster_forge_utils::id::RuntimeId::generate(),
+        &aster_forge_crypto::MasterKey::generate(),
+    )
+    .await
+    .expect("migrations should run");
     (db, forge_stores)
 }
 
@@ -341,10 +344,15 @@ async fn log_uses_owned_writer_and_flush_keeps_admission_open() {
         .reload(&forge_stores.system_config)
         .await
         .expect("runtime config should load");
-    let cache = aster_forge_cache::create_cache(&aster_forge_cache::CacheConfig {
-        ..Default::default()
-    }, aster_forge_cache::CacheMetrics::disabled())
-    .await;
+    let cache = aster_forge_cache::create_cache_with_policy(
+        &aster_forge_cache::CacheConfig {
+            ..Default::default()
+        },
+        aster_forge_cache::CacheBackendFailurePolicy::ReturnError,
+        aster_forge_cache::CacheMetrics::disabled(),
+    )
+    .await
+    .expect("the test cache should build");
     let storage_change_bus = crate::services::events::storage_change::StorageChangeBus::new(
         crate::services::events::storage_change::STORAGE_CHANGE_CHANNEL_CAPACITY,
     );
@@ -457,10 +465,15 @@ async fn follower_state_can_record_allowed_audit_log() {
         .reload(&forge_stores.system_config)
         .await
         .expect("runtime config should load");
-    let cache = aster_forge_cache::create_cache(&aster_forge_cache::CacheConfig {
-        ..Default::default()
-    }, aster_forge_cache::CacheMetrics::disabled())
-    .await;
+    let cache = aster_forge_cache::create_cache_with_policy(
+        &aster_forge_cache::CacheConfig {
+            ..Default::default()
+        },
+        aster_forge_cache::CacheBackendFailurePolicy::ReturnError,
+        aster_forge_cache::CacheMetrics::disabled(),
+    )
+    .await
+    .expect("the test cache should build");
     let state = crate::runtime::FollowerAppState {
         forge_stores: forge_stores.clone(),
         binding_health: Default::default(),
@@ -518,10 +531,15 @@ async fn log_with_details_skips_details_when_action_scope_excludes_action() {
         updated_at: chrono::Utc::now(),
         updated_by: None,
     });
-    let cache = aster_forge_cache::create_cache(&aster_forge_cache::CacheConfig {
-        ..Default::default()
-    }, aster_forge_cache::CacheMetrics::disabled())
-    .await;
+    let cache = aster_forge_cache::create_cache_with_policy(
+        &aster_forge_cache::CacheConfig {
+            ..Default::default()
+        },
+        aster_forge_cache::CacheBackendFailurePolicy::ReturnError,
+        aster_forge_cache::CacheMetrics::disabled(),
+    )
+    .await
+    .expect("the test cache should build");
     let storage_change_bus = crate::services::events::storage_change::StorageChangeBus::new(
         crate::services::events::storage_change::STORAGE_CHANGE_CHANNEL_CAPACITY,
     );

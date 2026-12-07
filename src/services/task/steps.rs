@@ -108,48 +108,94 @@ mod tests {
 
     #[test]
     fn forge_step_helpers_integrate_with_product_error_mapping() {
-        let mut steps = initial_task_steps_from_specs(&[
-            TaskStepSpec {
-                key: "prepare",
-                title: "Prepare",
-            },
-            TaskStepSpec {
-                key: "finish",
-                title: "Finish",
-            },
-        ], &aster_forge_utils::time::SystemClock);
+        let mut steps = initial_task_steps_from_specs(
+            &[
+                TaskStepSpec {
+                    key: "prepare",
+                    title: "Prepare",
+                },
+                TaskStepSpec {
+                    key: "finish",
+                    title: "Finish",
+                },
+            ],
+            &aster_forge_utils::time::SystemClock,
+        );
         assert_eq!(steps[0].status, TaskStepStatus::Active);
         assert_eq!(steps[1].status, TaskStepStatus::Pending);
 
-        let error = set_task_step_active(&mut steps, "missing", None, None, &aster_forge_utils::time::SystemClock)
-            .map_err(AsterError::from)
-            .unwrap_err();
+        let error = set_task_step_active(
+            &mut steps,
+            "missing",
+            None,
+            None,
+            &aster_forge_utils::time::SystemClock,
+        )
+        .map_err(AsterError::from)
+        .unwrap_err();
         assert!(matches!(error, AsterError::InternalError(_)));
-        assert!(error.message().contains("task step 'missing' not found"));
+        assert!(
+            error.message().contains("task step missing not found"),
+            "{error}"
+        );
     }
 
     #[test]
     fn forge_step_mutations_round_trip_through_product_persistence() {
-        let mut steps = initial_task_steps_from_specs(&[
-            TaskStepSpec {
-                key: "prepare",
-                title: "Prepare",
-            },
-            TaskStepSpec {
-                key: "optional",
-                title: "Optional",
-            },
-            TaskStepSpec {
-                key: "finish",
-                title: "Finish",
-            },
-        ], &aster_forge_utils::time::SystemClock);
+        let mut steps = initial_task_steps_from_specs(
+            &[
+                TaskStepSpec {
+                    key: "prepare",
+                    title: "Prepare",
+                },
+                TaskStepSpec {
+                    key: "optional",
+                    title: "Optional",
+                },
+                TaskStepSpec {
+                    key: "finish",
+                    title: "Finish",
+                },
+            ],
+            &aster_forge_utils::time::SystemClock,
+        );
 
-        set_task_step_active(&mut steps, "prepare", Some("running"), Some((2, 5)), &aster_forge_utils::time::SystemClock).unwrap();
-        set_task_step_succeeded(&mut steps, "prepare", Some("done"), None, &aster_forge_utils::time::SystemClock).unwrap();
-        set_task_step_skipped(&mut steps, "optional", Some("not needed"), &aster_forge_utils::time::SystemClock).unwrap();
-        set_task_step_active(&mut steps, "finish", Some("finishing"), None, &aster_forge_utils::time::SystemClock).unwrap();
-        mark_active_step_failed(&mut steps, Some("failed"), &aster_forge_utils::time::SystemClock);
+        set_task_step_active(
+            &mut steps,
+            "prepare",
+            Some("running"),
+            Some((2, 5)),
+            &aster_forge_utils::time::SystemClock,
+        )
+        .unwrap();
+        set_task_step_succeeded(
+            &mut steps,
+            "prepare",
+            Some("done"),
+            None,
+            &aster_forge_utils::time::SystemClock,
+        )
+        .unwrap();
+        set_task_step_skipped(
+            &mut steps,
+            "optional",
+            Some("not needed"),
+            &aster_forge_utils::time::SystemClock,
+        )
+        .unwrap();
+        set_task_step_active(
+            &mut steps,
+            "finish",
+            Some("finishing"),
+            None,
+            &aster_forge_utils::time::SystemClock,
+        )
+        .unwrap();
+        mark_active_step_failed(
+            &mut steps,
+            Some("failed"),
+            &aster_forge_utils::time::SystemClock,
+        );
 
         let stored = serialize_task_steps(&steps).unwrap();
         let parsed = parse_task_steps_json(Some(stored.as_ref())).unwrap();
@@ -174,7 +220,11 @@ mod tests {
             step("third", TaskStepStatus::Pending),
         ];
 
-        mark_active_step_failed(&mut steps, Some("worker failed before activation"), &aster_forge_utils::time::SystemClock);
+        mark_active_step_failed(
+            &mut steps,
+            Some("worker failed before activation"),
+            &aster_forge_utils::time::SystemClock,
+        );
 
         assert_eq!(steps[1].status, TaskStepStatus::Pending);
         assert_eq!(steps[2].status, TaskStepStatus::Failed);

@@ -87,7 +87,12 @@ pub async fn start_rate_limiter(
 ) -> Result<GcraLimiter> {
     let limiter = GcraLimiter::new(cache, config.redis_eviction)
         .await
-        .map_err(|error| AsterError::config_error(format!("rate limiting cannot start: {error}")))?;
+        .map_err(|error| {
+            AsterError::config_error(format!(
+                "the shared rate limiter cannot start (these checks run even with \
+                 [rate_limit] enabled = false): {error}"
+            ))
+        })?;
     tracing::info!(
         scope = limiter.scope().as_str(),
         backend = limiter.backend_name(),

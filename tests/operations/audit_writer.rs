@@ -42,9 +42,9 @@ async fn writers_and_follower_views_have_explicit_instance_ownership() {
     audit::flush(&second).await.unwrap();
     assert_eq!(
         common::audit_entries(&second.forge_stores.audit_logs, None)
-        .await
-        .into_iter()
-        .count() as u64,
+            .await
+            .into_iter()
+            .count() as u64,
         0
     );
     audit::flush(&first).await.unwrap();
@@ -52,9 +52,9 @@ async fn writers_and_follower_views_have_explicit_instance_ownership() {
     audit::flush(&first).await.unwrap();
     assert_eq!(
         common::audit_entries(&first.forge_stores.audit_logs, None)
-        .await
-        .into_iter()
-        .count() as u64,
+            .await
+            .into_iter()
+            .count() as u64,
         2
     );
     first
@@ -264,9 +264,9 @@ async fn direct_failure_stays_owned_and_does_not_replay_successful_batch_records
     state.audit_writer.stop(Instant::now()).await;
     assert_eq!(
         common::audit_entries(&state.forge_stores.audit_logs, None)
-        .await
-        .into_iter()
-        .count() as u64,
+            .await
+            .into_iter()
+            .count() as u64,
         1
     );
 }
@@ -313,9 +313,9 @@ async fn query_and_export_deadlines_leave_records_owned_and_join_before_database
     transaction.rollback().await.unwrap();
     assert_eq!(
         common::audit_entries(&state.forge_stores.audit_logs, None)
-        .await
-        .into_iter()
-        .count() as u64,
+            .await
+            .into_iter()
+            .count() as u64,
         0
     );
 }
@@ -380,9 +380,9 @@ async fn best_effort_failures_log_safe_action_and_reason_without_request_details
     assert_eq!(report.snapshot.persisted, 1);
     assert_eq!(
         common::audit_entries(&state.forge_stores.audit_logs, None)
-        .await
-        .into_iter()
-        .count() as u64,
+            .await
+            .into_iter()
+            .count() as u64,
         1
     );
 }

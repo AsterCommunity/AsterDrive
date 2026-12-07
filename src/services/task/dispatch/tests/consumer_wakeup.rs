@@ -18,13 +18,31 @@ async fn exercise_real_consumers(
         crate::config::definitions::BACKGROUND_TASK_DISPATCH_INTERVAL_SECS_KEY,
         crate::config::definitions::BACKGROUND_TASK_DISPATCH_IDLE_MAX_INTERVAL_SECS_KEY,
     ] {
-        state.forge_stores.system_config.upsert(aster_forge_config::SystemConfigUpsert { key: key, value: "60", visibility: None, sensitivity: None, updated_by: None })
+        state
+            .forge_stores
+            .system_config
+            .upsert(aster_forge_config::SystemConfigUpsert {
+                key: key,
+                value: "60",
+                visibility: None,
+                sensitivity: None,
+                updated_by: None,
+            })
             .await
             .unwrap();
     }
-    state.forge_stores.system_config.upsert(aster_forge_config::SystemConfigUpsert { key: crate::config::definitions::TASK_FALLBACK_CLUSTER_CONCURRENCY_KEY, value: "1", visibility: None, sensitivity: None, updated_by: None })
-    .await
-    .unwrap();
+    state
+        .forge_stores
+        .system_config
+        .upsert(aster_forge_config::SystemConfigUpsert {
+            key: crate::config::definitions::TASK_FALLBACK_CLUSTER_CONCURRENCY_KEY,
+            value: "1",
+            visibility: None,
+            sensitivity: None,
+            updated_by: None,
+        })
+        .await
+        .unwrap();
     state
         .runtime_config
         .reload(&state.forge_stores.system_config)
@@ -186,8 +204,8 @@ async fn real_consumer_diagnostics_preserve_lane_identity_and_safe_failure_bound
     use crate::services::task::spec::TrashPurgeAllTask;
     use crate::services::task::types::TrashPurgeAllTaskPayload;
     use crate::services::task::{create_typed_task_record, retry_task_in_scope};
-    use aster_forge_tasks::TaskClaimCandidate;
     use aster_forge_logging::test_support::CapturedLogs;
+    use aster_forge_tasks::TaskClaimCandidate;
 
     struct SamplingEnabled;
 
@@ -252,9 +270,18 @@ async fn real_consumer_diagnostics_preserve_lane_identity_and_safe_failure_bound
             .unwrap();
         assert_eq!(untouched.status, BackgroundTaskStatus::Pending);
         assert_eq!(untouched.processing_token, 0);
-        state.forge_stores.system_config.upsert(aster_forge_config::SystemConfigUpsert { key: crate::config::definitions::TASK_FALLBACK_CLUSTER_CONCURRENCY_KEY, value: "SECRET-quota-canary", visibility: None, sensitivity: None, updated_by: None })
-        .await
-        .unwrap();
+        state
+            .forge_stores
+            .system_config
+            .upsert(aster_forge_config::SystemConfigUpsert {
+                key: crate::config::definitions::TASK_FALLBACK_CLUSTER_CONCURRENCY_KEY,
+                value: "SECRET-quota-canary",
+                visibility: None,
+                sensitivity: None,
+                updated_by: None,
+            })
+            .await
+            .unwrap();
         let error = consumer.claim(1).await.unwrap_err();
         let kind = consumer.error_kind(&error);
         assert!(!kind.contains("SECRET"));
@@ -268,7 +295,7 @@ async fn real_consumer_diagnostics_preserve_lane_identity_and_safe_failure_bound
             lane: TaskLane::Fallback,
         };
         let error = consumer.claim(1).await.unwrap_err();
-        assert_eq!(consumer.error_kind(&error), "database_operation");
+        assert_eq!(consumer.error_kind(&error), "database_connection");
         tracing::warn!(
             error_kind = consumer.error_kind(&error),
             "consumer database operation rejected"
@@ -290,7 +317,7 @@ async fn real_consumer_diagnostics_preserve_lane_identity_and_safe_failure_bound
         "fallback",
     ] {
         assert!(
-            text.contains(&format!("consumer=\"{name}\"")),
+            text.contains(&format!("consumer={name} ")),
             "missing consumer {name}: {text}"
         );
     }

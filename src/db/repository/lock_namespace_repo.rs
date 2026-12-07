@@ -41,7 +41,11 @@ pub async fn ensure_and_lock<C: aster_forge_db::transaction::InTransaction>(
         .filter(resource_lock_namespace::Column::WorkspaceId.eq(workspace_id))
         .one_for_update(db)
         .await
-        .map(crate::db::repository::locked::found_row)
+        .map(|locked| {
+            locked
+                .into_option()
+                .map(aster_forge_db::lock::Locked::into_row)
+        })
         .map_err(AsterError::from)?
         .ok_or_else(|| AsterError::internal_error("resource lock namespace disappeared"))
 }
@@ -94,7 +98,11 @@ pub async fn lock_by_id<C: aster_forge_db::transaction::InTransaction>(
     resource_lock_namespace::Entity::find_by_id(namespace_id)
         .one_for_update(db)
         .await
-        .map(crate::db::repository::locked::found_row)
+        .map(|locked| {
+            locked
+                .into_option()
+                .map(aster_forge_db::lock::Locked::into_row)
+        })
         .map_err(AsterError::from)?
         .ok_or_else(|| AsterError::record_not_found("resource lock namespace"))
 }

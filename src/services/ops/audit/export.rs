@@ -513,8 +513,10 @@ mod tests {
     fn entry(details: Option<&str>) -> AuditLogEntry {
         AuditLogEntry {
             id: 1,
-            idempotency_key: aster_forge_utils::idempotency_key::IdempotencyKey::parse("drive:test")
-                .unwrap(),
+            idempotency_key: aster_forge_utils::idempotency_key::IdempotencyKey::parse(
+                "drive:test",
+            )
+            .unwrap(),
             user_id: 7,
             action: "team_member_update".to_string(),
             entity_type: "team".to_string(),

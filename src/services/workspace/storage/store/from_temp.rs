@@ -1,6 +1,5 @@
 use super::*;
 
-
 #[path = "contract.rs"]
 mod contract;
 #[path = "persist.rs"]

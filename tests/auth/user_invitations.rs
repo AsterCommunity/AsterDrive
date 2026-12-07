@@ -4,7 +4,7 @@ use crate::common;
 
 use actix_web::test;
 use aster_drive::config::{auth_runtime, local_email_policy, site_url};
-use aster_drive_model::entities::{user_invitation};
+use aster_drive_model::entities::user_invitation;
 use aster_drive_model::types::{AuditAction, UserInvitationStatus};
 use chrono::{DateTime, Duration, Utc};
 use sea_orm::{
@@ -178,7 +178,8 @@ async fn test_invitation_lifecycle_accepts_and_marks_user_email_verified() {
     let pending_row = latest_invitation_row(&db, "invited@example.com").await;
     assert_ne!(pending_row.token_hash, token);
 
-    common::flush_mail_outbox_with(&forge_stores, &audit_writer, &runtime_config, &mail_sender).await;
+    common::flush_mail_outbox_with(&forge_stores, &audit_writer, &runtime_config, &mail_sender)
+        .await;
     let memory_sender = aster_forge_mail::memory_sender_ref(&mail_sender)
         .expect("memory mail sender should be available in tests");
     let message = memory_sender
@@ -335,7 +336,6 @@ async fn test_invitation_revoke_blocks_accept_and_rejects_non_pending_revoke() {
 #[actix_web::test]
 async fn test_invitation_create_and_revoke_audit_invitation_entity() {
     let state = common::setup().await;
-    let db = state.writer_db().clone();
     let app = create_test_app!(state.clone());
     let (admin_token, _) = register_and_login!(app);
 
@@ -357,13 +357,17 @@ async fn test_invitation_create_and_revoke_audit_invitation_entity() {
         .unwrap();
     let entries = {
         let mut entries: Vec<_> = common::audit_entries(&state.forge_stores.audit_logs, None)
-        .await
-        .into_iter()
-        .filter(|entry| [
-            AuditAction::AdminCreateInvitation,
-            AuditAction::AdminRevokeInvitation,
-        ].iter().any(|action| entry.action == AsRef::<str>::as_ref(action)))
-        .collect();
+            .await
+            .into_iter()
+            .filter(|entry| {
+                [
+                    AuditAction::AdminCreateInvitation,
+                    AuditAction::AdminRevokeInvitation,
+                ]
+                .iter()
+                .any(|action| entry.action == AsRef::<str>::as_ref(action))
+            })
+            .collect();
         entries.sort_by_key(|entry| entry.id);
         entries
     };

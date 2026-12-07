@@ -66,7 +66,9 @@ pub(crate) async fn parse_relative_upload_path(
     })
 }
 
-pub(crate) async fn ensure_upload_parent_path_with_created<C: aster_forge_db::transaction::InTransaction + crate::db::authority::AuthorityConnection>(
+pub(crate) async fn ensure_upload_parent_path_with_created<
+    C: aster_forge_db::transaction::InTransaction + crate::db::authority::AuthorityConnection,
+>(
     state: &PrimaryAppState,
     db: &C,
     scope: WorkspaceStorageScope,
@@ -256,7 +258,9 @@ pub(crate) async fn resolve_existing_upload_parent(
     })
 }
 
-pub(crate) async fn ensure_upload_parent_path_on<C: aster_forge_db::transaction::InTransaction + crate::db::authority::AuthorityConnection>(
+pub(crate) async fn ensure_upload_parent_path_on<
+    C: aster_forge_db::transaction::InTransaction + crate::db::authority::AuthorityConnection,
+>(
     state: &PrimaryAppState,
     db: &C,
     scope: WorkspaceStorageScope,

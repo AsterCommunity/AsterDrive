@@ -7,11 +7,31 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Breaking Changes
+
+- **所有用户都会被登出一次** — 每个账号获得一个公开 ID（随机 UUID v4，迁移 `m20261208_000006_add_user_public_ids`），访问令牌和刷新令牌的主体（`sub`）改为这个公开 ID。升级前签发的令牌携带数字账号 ID，会被拒绝；迁移同时删除所有已保存的会话，所以升级后每个用户都需要重新登录一次。公开 ID 不会改变，也不出现在任何 API 响应中。(#749，部分)
+
+- **基础设施表归 Forge 所有** — `system_config`、`audit_logs`、`mail_outbox`、`scheduled_tasks` 和 `runtime_leases` 迁入 AsterForge 0.1.0-beta.1 自己维护和迁移的 `aster_forge_*` 表（迁移历史在 `aster_forge_migrations`）。迁移 `m20261208_000001` 到 `m20261208_000005` 复制旧表的行并删除旧表。这是硬切换：新实例迁移前必须停掉所有旧实例。(#822)
+
+- **审计日志列表改为游标分页（API 破坏性变更）** — `GET /api/v1/admin/audit-logs`、`GET /api/v1/teams/{id}/audit-logs` 和 `GET /api/v1/admin/teams/{id}/audit-logs` 用 `limit` 和 `cursor` 代替 `offset`（管理员列表保留 `sort_by` 和 `sort_order`），返回 `next_cursor`，最后一页为 `null`。用另一种排序取得的游标会被拒绝，返回 `400 validation.audit_cursor_invalid`。面板对这些列表改用上一页/下一页翻页。
+
+- **`[logging]` 段的新结构** — `level`、按 target 设置级别的 `targets`，以及 `outputs` 列表（`{ kind = "console", format }`、`{ kind = "file", path, format, rotation, retention }`）。旧键 `format`、`file`、`enable_rotation` 和 `max_backups` 在加载时被拒绝。日志文件无法打开或 `RUST_LOG` 无效时，启动直接失败，不再只是警告。文件输出的相对 `path` 仍按配置目录解析。(#827, #834)
+
+- **启动时检查 Redis** — `[cache] backend = "redis"` 时，Redis 版本低于 5.0，或 `maxmemory-policy` 可能淘汰键而未设置 `[rate_limit] redis_eviction = "accept_eviction_risk"`，主实例拒绝启动。这些检查保护共享的限流器，`[rate_limit] enabled = false` 时同样执行。(#839)
+
+- **可信代理会被校验** — `[network_trust] trusted_proxies` 中既不是 IP 地址也不是 CIDR 网段的条目会让配置加载失败，不再被跳过。(#824)
+
 ### Security
 
 - **先校验密码再判断账号状态** — 网页登录和 WebDAV Basic Auth 先校验密码（未知标识符和 WebDAV 用户名校验 dummy hash），再看账号状态，未知、密码错误、禁用、待激活四种拒绝都做一次 Argon2 校验，不再按账号状态提前返回。响应不变：网页登录四种情况仍返回 `401 auth.credentials_failed`，WebDAV 返回 `401`。透明的密码哈希升级只在登录成功时执行。(#792)
 
 ### Changed
+
+- **AsterForge 0.1.0-beta.1** — 所有 `aster_forge_*` crate 升级到 `0.1.0-beta.1`。数据库后端只在迁移 crate 上选择一次（#825）；TLS 统一使用 rustls 的 aws-lc-rs provider，配置需要的 TLS 本构建不支持时启动失败（#820）。`[database]` 的 `url` 可省略（默认 SQLite），`pool_size`（10）和 `retry_count`（3）默认值不变（#821）。
+
+- **共享缓存上的限流** — auth、public、api、write 四档改为配置缓存上的 GCRA 桶，使用 Redis 时一个限额在所有实例间共享；Redis 配置在启动时回退到内存缓存后，与内存缓存一样按实例限流。Redis 不可用期间，auth 档拒绝请求（它保护凭据），public、api、write 档回退到实例本地的桶。Redis 版本低于 5.0，或可能淘汰键而未设置 `[rate_limit] redis_eviction = "accept_eviction_risk"` 时，启动被拒绝。限流决策和缓存操作导出为指标。(#839)
+
+- **来自 Forge 的类型化错误** — 配置、邮件、任务、外部认证和数据库错误改由 Forge 的类型化错误映射，错误信息不再回显被拒绝的值。迁移失败时驱动的详细信息只打印到 stderr。(#833)
 
 - **经过校验的主密钥（破坏性变更，所有实例需一起升级）** — `auth.mfa_secret_key` 改名为 `auth.master_key`（环境变量 `ASTER__AUTH__MASTER_KEY`）；`config.toml` 或环境变量里仍使用旧名字时，服务会在生成或写入任何内容之前拒绝启动。`auth.master_key` 和 `auth.storage_credential_secret_key` 现在必须是 32 到 1024 个可打印 ASCII 字符，首尾不能有空白，且至少包含 8 个不同字符；其他值会在启动时被拒绝，错误信息会指出配置项和修复方法（AsterDrive 自动生成的 64 位十六进制密钥本身就符合要求）。MFA 密钥和存储凭据改由 Forge 的 `MasterKey` 和 `SecretSealer` 加密，缺失的 `[auth]` 密钥改由 Forge 的 `ensure_generated_secrets` 生成并写回（原子写入、`0600` 权限，由环境变量提供的密钥不会写回；空值现在视为缺失）。升级步骤：先改名，值保持不变。如果启动时拒绝这个值，把它移到新的 `auth.legacy_mfa_secret_key`，把 `auth.master_key` 设为符合规则的新密钥（或删掉它让服务生成），启动一次，启动步骤会用新密钥重新加密所有 MFA 密钥（日志记录数量，两把密钥都解不开的按 id 列出），之后删掉 `auth.legacy_mfa_secret_key`。如果 MFA 密钥解不开又没有设置旧密钥，服务会拒绝启动并列出 factor id；密钥无法恢复的用户需要管理员重置 MFA 后重新绑定。存储凭据密钥只是首尾带空白时，删掉空白即可：早期版本会先裁掉空白，已保存的凭据仍可解密。(#816)
 

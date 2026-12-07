@@ -200,11 +200,13 @@ fn folder_tree_dedupe_key(
         FolderTreeMutationOperation::Delete => "delete",
         FolderTreeMutationOperation::Restore => "restore",
     };
-    Ok(aster_forge_utils::idempotency_key::IdempotencyKey::parse(&format!(
-        "folder-tree:{scope_key}:{}:{operation_key}:{}",
-        root.id,
-        root.updated_at.timestamp_micros()
-    ))?)
+    Ok(aster_forge_utils::idempotency_key::IdempotencyKey::parse(
+        &format!(
+            "folder-tree:{scope_key}:{}:{operation_key}:{}",
+            root.id,
+            root.updated_at.timestamp_micros()
+        ),
+    )?)
 }
 
 pub(crate) async fn process_folder_tree_mutation_task(
@@ -999,7 +1001,6 @@ mod tests {
         Frame, MAX_BACKGROUND_DEPTH, TASK_STEP_FOLDER_TREE, TASK_STEP_WAITING,
         ensure_background_depth, should_preserve_resumable_state, take_next_child_frame,
     };
-    use aster_forge_db::DatabaseConfig;
     use crate::db::repository::{background_task_repo, folder_repo, lock_repo};
     use crate::services::task::spec::{self, FolderTreeMutationTask};
     use crate::services::task::types::{
@@ -1015,6 +1016,7 @@ mod tests {
         LockRootKind, StoredLockOwnerInfo, StoredTaskPayload, StoredTaskSteps, UserRole,
         UserStatus,
     };
+    use aster_forge_db::DatabaseConfig;
     use aster_forge_file_classification::FileCategory;
 
     async fn build_test_state() -> crate::runtime::PrimaryAppState {
@@ -1023,24 +1025,41 @@ mod tests {
                 url: "sqlite::memory:".into(),
                 pool_size: 1,
                 retry_count: 0,
-            }, &aster_drive_metrics::NoopMetrics::arc())
+            },
+            &aster_drive_metrics::NoopMetrics::arc(),
+        )
         .await
-        .expect("folder-tree memory test DB should connect").writer().clone();
-        let forge_stores = crate::db::connection::migrate(&db, aster_forge_utils::id::RuntimeId::generate(), &aster_forge_crypto::MasterKey::generate())
-            .await
-            .expect("folder-tree memory test migrations should apply");
-        crate::db::repository::config_repo::ensure_defaults_with_env(&db, &forge_stores.system_config, &|_| None)
-            .await
-            .expect("folder-tree memory test config defaults should exist");
+        .expect("folder-tree memory test DB should connect")
+        .writer()
+        .clone();
+        let forge_stores = crate::db::connection::migrate(
+            &db,
+            aster_forge_utils::id::RuntimeId::generate(),
+            &aster_forge_crypto::MasterKey::generate(),
+        )
+        .await
+        .expect("folder-tree memory test migrations should apply");
+        crate::db::repository::config_repo::ensure_defaults_with_env(
+            &db,
+            &forge_stores.system_config,
+            &|_| None,
+        )
+        .await
+        .expect("folder-tree memory test config defaults should exist");
         let runtime_config = Arc::new(crate::config::RuntimeConfig::new());
         runtime_config
             .reload(&forge_stores.system_config)
             .await
             .expect("folder-tree memory test runtime config should reload");
-        let cache = aster_forge_cache::create_cache(&aster_forge_cache::CacheConfig {
-            ..Default::default()
-        }, aster_forge_cache::CacheMetrics::disabled())
-        .await;
+        let cache = aster_forge_cache::create_cache_with_policy(
+            &aster_forge_cache::CacheConfig {
+                ..Default::default()
+            },
+            aster_forge_cache::CacheBackendFailurePolicy::ReturnError,
+            aster_forge_cache::CacheMetrics::disabled(),
+        )
+        .await
+        .expect("the test cache should build");
         let storage_change_bus = crate::services::events::storage_change::StorageChangeBus::new(
             crate::services::events::storage_change::STORAGE_CHANGE_CHANNEL_CAPACITY,
         );

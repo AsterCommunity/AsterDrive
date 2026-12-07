@@ -3,7 +3,6 @@
 use crate::config::RuntimeConfig;
 use aster_forge_mail::{MailRuntimeSettings, MailTemplateCode};
 
-
 pub use crate::config::definitions::{
     MAIL_FROM_ADDRESS_KEY, MAIL_FROM_NAME_KEY, MAIL_SECURITY_KEY, MAIL_SMTP_HOST_KEY,
     MAIL_SMTP_PASSWORD_KEY, MAIL_SMTP_PORT_KEY, MAIL_SMTP_USERNAME_KEY,
@@ -169,14 +168,10 @@ pub fn default_template_subject(code: MailTemplate) -> &'static str {
             include_str!("mail_templates/external_auth_email_verification.subject.txt")
                 .trim_end_matches(['\r', '\n'])
         }
-        MailTemplate::LoginEmailCode => {
-            include_str!("mail_templates/login_email_code.subject.txt")
-                .trim_end_matches(['\r', '\n'])
-        }
-        MailTemplate::UserInvitation => {
-            include_str!("mail_templates/user_invitation.subject.txt")
-                .trim_end_matches(['\r', '\n'])
-        }
+        MailTemplate::LoginEmailCode => include_str!("mail_templates/login_email_code.subject.txt")
+            .trim_end_matches(['\r', '\n']),
+        MailTemplate::UserInvitation => include_str!("mail_templates/user_invitation.subject.txt")
+            .trim_end_matches(['\r', '\n']),
     }
 }
 
@@ -233,6 +228,7 @@ pub fn template_html(runtime_config: &RuntimeConfig, code: MailTemplate) -> Stri
 
 #[cfg(test)]
 mod tests {
+    use super::MailTemplate;
     use super::{
         MAIL_SECURITY_KEY, MAIL_SMTP_PORT_KEY, default_template_subject, runtime_mail_settings,
         template_html, template_subject,
@@ -240,7 +236,6 @@ mod tests {
     use crate::config::RuntimeConfig;
     use crate::config::definitions::CONFIG_CATEGORY_MAIL_CONFIG;
     use aster_forge_config::SystemConfigEntry;
-    use super::MailTemplate;
     use chrono::Utc;
 
     fn config_model(key: &str, value: &str) -> SystemConfigEntry {
@@ -318,16 +313,14 @@ mod tests {
     #[test]
     fn normalize_mail_template_subject_rejects_newlines() {
         assert!(
-            aster_forge_mail::normalize_mail_template_subject_config_value("hello\nworld")
-            .is_err()
+            aster_forge_mail::normalize_mail_template_subject_config_value("hello\nworld").is_err()
         );
     }
 
     #[test]
     fn normalize_mail_template_body_normalizes_crlf() {
         assert_eq!(
-            aster_forge_mail::normalize_mail_template_body_config_value("line1\r\nline2")
-                .unwrap(),
+            aster_forge_mail::normalize_mail_template_body_config_value("line1\r\nline2").unwrap(),
             "line1\nline2"
         );
     }

@@ -6,9 +6,7 @@
 
 use super::{WorkspaceResourceScope, ensure_file_resource_scope, ensure_folder_resource_scope};
 use crate::api::api_error_code::ApiErrorCode;
-use crate::db::repository::{
-    admin_content_access_repo, auth_session_repo, team_repo, user_repo,
-};
+use crate::db::repository::{admin_content_access_repo, auth_session_repo, team_repo, user_repo};
 use crate::errors::{AsterError, Result, auth_forbidden_with_code};
 use crate::runtime::SharedRuntimeState;
 use crate::services::auth::local::Claims;
@@ -251,8 +249,8 @@ pub(crate) async fn authorize_admin_actor(
         .system_config
         .find(crate::config::definitions::ADMIN_WORKSPACE_CONTENT_ACCESS_ENABLED_KEY)
         .await?
-    .and_then(|entry| crate::config::bool_like::parse_bool_like(&entry.value))
-    .unwrap_or(false);
+        .and_then(|entry| crate::config::bool_like::parse_bool_like(&entry.value))
+        .unwrap_or(false);
     match enabled {
         true => {}
         false => return Err(admin_denied(ApiErrorCode::AdminContentDisabled)),

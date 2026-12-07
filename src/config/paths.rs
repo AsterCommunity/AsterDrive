@@ -86,6 +86,9 @@ mod tests {
         .expect_err("path outside the Drive data root should fail");
 
         assert_eq!(error.code(), "E003");
-        assert!(error.message().contains("outside data base_dir"));
+        assert_eq!(
+            error.message(),
+            aster_forge_utils::UtilsError::PathOutsideBaseDir.to_string()
+        );
     }
 }

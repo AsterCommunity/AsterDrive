@@ -470,21 +470,25 @@ async fn test_conflicting_folder_insert_reloads_existing_personal_and_team_paren
     .await
     .expect("personal conflict parent should be inserted");
     let personal_result = {
-        let txn = aster_forge_db::transaction::begin(state.writer_db()).await.unwrap();
-        let result = folder_repo::create_or_find_by_name_in_parent(&txn,
-        folder::ActiveModel {
-            name: Set(personal.name.clone()),
-            owner_user_id: Set(Some(owner.id)),
-            created_by_user_id: Set(Some(owner.id)),
-            created_by_username: Set(owner.username.clone()),
-            created_at: Set(now),
-            updated_at: Set(now),
-            ..Default::default()
-        },
-        owner.id,
-        None,
-        &personal.name,
-    ).await;
+        let txn = aster_forge_db::transaction::begin(state.writer_db())
+            .await
+            .unwrap();
+        let result = folder_repo::create_or_find_by_name_in_parent(
+            &txn,
+            folder::ActiveModel {
+                name: Set(personal.name.clone()),
+                owner_user_id: Set(Some(owner.id)),
+                created_by_user_id: Set(Some(owner.id)),
+                created_by_username: Set(owner.username.clone()),
+                created_at: Set(now),
+                updated_at: Set(now),
+                ..Default::default()
+            },
+            owner.id,
+            None,
+            &personal.name,
+        )
+        .await;
         match &result {
             Ok(_) => aster_forge_db::transaction::commit(txn).await.unwrap(),
             Err(_) => aster_forge_db::transaction::rollback(txn).await.unwrap(),
@@ -517,21 +521,25 @@ async fn test_conflicting_folder_insert_reloads_existing_personal_and_team_paren
     .await
     .expect("team conflict parent should be inserted");
     let team_result = {
-        let txn = aster_forge_db::transaction::begin(state.writer_db()).await.unwrap();
-        let result = folder_repo::create_or_find_by_name_in_team_parent(&txn,
-        folder::ActiveModel {
-            name: Set(team_folder.name.clone()),
-            team_id: Set(Some(team.id)),
-            created_by_user_id: Set(Some(owner.id)),
-            created_by_username: Set(owner.username),
-            created_at: Set(now),
-            updated_at: Set(now),
-            ..Default::default()
-        },
-        team.id,
-        None,
-        &team_folder.name,
-    ).await;
+        let txn = aster_forge_db::transaction::begin(state.writer_db())
+            .await
+            .unwrap();
+        let result = folder_repo::create_or_find_by_name_in_team_parent(
+            &txn,
+            folder::ActiveModel {
+                name: Set(team_folder.name.clone()),
+                team_id: Set(Some(team.id)),
+                created_by_user_id: Set(Some(owner.id)),
+                created_by_username: Set(owner.username),
+                created_at: Set(now),
+                updated_at: Set(now),
+                ..Default::default()
+            },
+            team.id,
+            None,
+            &team_folder.name,
+        )
+        .await;
         match &result {
             Ok(_) => aster_forge_db::transaction::commit(txn).await.unwrap(),
             Err(_) => aster_forge_db::transaction::rollback(txn).await.unwrap(),

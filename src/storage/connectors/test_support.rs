@@ -23,9 +23,34 @@ use super::{StorageConnector, StorageConnectorCredentialInput, StoragePolicyConn
 pub(crate) async fn migrate_current_storage_test_schema(
     database: &DatabaseConnection,
 ) -> crate::db::forge_stores::ForgeStores {
-    crate::db::connection::migrate(database, aster_forge_utils::id::RuntimeId::generate(), &aster_forge_crypto::MasterKey::generate())
+    crate::db::connection::migrate(
+        database,
+        aster_forge_utils::id::RuntimeId::generate(),
+        &aster_forge_crypto::MasterKey::generate(),
+    )
+    .await
+    .expect("test database migrations should succeed")
+}
+
+/// The Forge stores over `database`, whose schema an earlier connection migrated: a concurrency
+/// pool of several SQLite connections cannot run the migrations itself.
+pub(crate) async fn existing_forge_stores(
+    database: &DatabaseConnection,
+) -> crate::db::forge_stores::ForgeStores {
+    let ready = aster_forge_db::schema::SchemaPreflight::new(database)
+        .require::<aster_forge_config::SystemConfigStore>()
+        .require::<aster_forge_audit::AuditLogStore>()
+        .require::<aster_forge_mail::MailOutboxStore>()
+        .require::<aster_forge_tasks::ScheduledTaskDbStore>()
+        .require::<aster_forge_runtime::RuntimeLeaseDbStore>()
+        .run()
         .await
-        .expect("test database migrations should succeed")
+        .expect("the test database should already be migrated");
+    crate::db::forge_stores::ForgeStores::connect(
+        ready,
+        aster_forge_utils::id::RuntimeId::generate(),
+    )
+    .expect("the Forge stores should connect to the migrated test database")
 }
 
 /// The persistence of storage credential token providers over a migrated test `database`.
@@ -34,7 +59,9 @@ pub(crate) async fn credential_persistence(
 ) -> crate::services::storage_policy::credential::OauthCredentialPersistence {
     crate::services::storage_policy::credential::OauthCredentialPersistence {
         db: database.clone(),
-        audit_logs: migrate_current_storage_test_schema(database).await.audit_logs,
+        audit_logs: migrate_current_storage_test_schema(database)
+            .await
+            .audit_logs,
     }
 }
 

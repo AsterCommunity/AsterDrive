@@ -138,10 +138,23 @@ async fn service_callback_commits_credentials_once_and_reloads_the_runtime() {
     state.forge_stores = context.forge_stores.clone();
     state.audit_writer = crate::runtime::test_support::audit_writer(&context.forge_stores).await;
     state.config = Arc::new(context.config.clone());
-    context.forge_stores.system_config.upsert(aster_forge_config::SystemConfigUpsert { key: crate::config::site_url::PUBLIC_SITE_URL_KEY, value: r#"["https://drive.test"]"#, visibility: None, sensitivity: None, updated_by: Some(user.id) })
-    .await
-    .unwrap();
-    state.runtime_config.reload(&context.forge_stores.system_config).await.unwrap();
+    context
+        .forge_stores
+        .system_config
+        .upsert(aster_forge_config::SystemConfigUpsert {
+            key: crate::config::site_url::PUBLIC_SITE_URL_KEY,
+            value: r#"["https://drive.test"]"#,
+            visibility: None,
+            sensitivity: None,
+            updated_by: Some(user.id),
+        })
+        .await
+        .unwrap();
+    state
+        .runtime_config
+        .reload(&context.forge_stores.system_config)
+        .await
+        .unwrap();
     state.driver_registry = Arc::new(crate::storage::DriverRegistry::with_connectors(
         aster_drive_metrics::NoopMetrics::arc(),
         Arc::new(
