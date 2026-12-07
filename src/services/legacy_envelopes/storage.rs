@@ -54,7 +54,9 @@ impl EnvelopeSource for ConnectorCredentials {
     type Row = storage_policy_connector_credential::Model;
 
     const NAME: &'static str = "storage_policy_connector_credentials";
+    const ID_NAME: &'static str = "policy_id";
     const PERSISTENT: bool = true;
+    const UNREADABLE_ADVICE: &'static str = "enter the credentials of these storage policies again";
 
     async fn page(
         &self,
@@ -67,6 +69,10 @@ impl EnvelopeSource for ConnectorCredentials {
 
     fn id(row: &Self::Row) -> i64 {
         row.id
+    }
+
+    fn reported_id(row: &Self::Row) -> i64 {
+        row.policy_id
     }
 
     fn reseal(&self, keys: &EnvelopeKeys, row: &Self::Row) -> Result<RowReseal<String>> {
@@ -92,7 +98,10 @@ impl EnvelopeSource for RemoteTargetCredentials {
     type Row = remote_storage_target_credential::Model;
 
     const NAME: &'static str = "remote_storage_target_credentials";
+    const ID_NAME: &'static str = "target_id";
     const PERSISTENT: bool = true;
+    const UNREADABLE_ADVICE: &'static str =
+        "enter the credentials of these remote storage targets again";
 
     async fn page(
         &self,
@@ -105,6 +114,10 @@ impl EnvelopeSource for RemoteTargetCredentials {
 
     fn id(row: &Self::Row) -> i64 {
         row.id
+    }
+
+    fn reported_id(row: &Self::Row) -> i64 {
+        row.target_id
     }
 
     fn reseal(&self, keys: &EnvelopeKeys, row: &Self::Row) -> Result<RowReseal<String>> {
@@ -127,15 +140,35 @@ impl EnvelopeSource for RemoteTargetCredentials {
     }
 }
 
-/// Storage cleanup tasks that may still run: their credential snapshot lets the cleanup reach
-/// the provider after the policy is gone, so an unreadable one leaves provider objects behind.
+/// What an operator does about cleanup tasks whose credentials cannot be opened: no endpoint
+/// cancels or deletes one task, so they fail when they run and are removed in bulk.
+const CLEANUP_TASK_REMOVAL: &str = "these storage cleanup tasks fail when they run, as their \
+     credentials cannot be opened; then remove them with the administrator task cleanup (kind \
+     storage_policy_temp_cleanup, status failed; one status per call, and leaving the status out \
+     also removes succeeded tasks). It removes every task of that kind and status finished \
+     before the chosen cutoff, and the temporary objects those tasks would have deleted stay at \
+     the provider";
+
+/// What an operator does about cleanup tasks written before v0.5.0.
+const PRE_CONNECTOR_TASK: &str = "these storage cleanup tasks were written before v0.5.0 in a \
+     format no release can run, and hold no secret to reseal; they fail when they run. Then \
+     remove them with the administrator task cleanup (kind storage_policy_temp_cleanup, status \
+     failed; one status per call, and leaving the status out also removes succeeded tasks). It \
+     removes every task of that kind and status finished before the chosen cutoff, and the \
+     temporary objects those tasks would have deleted stay at the provider";
+
+/// Storage cleanup tasks that may still run, including failed and canceled ones an administrator
+/// can retry: their credential snapshot lets the cleanup reach the provider after the policy is
+/// gone, so an unreadable one leaves provider objects behind.
 pub(super) struct CleanupTasks;
 
 impl EnvelopeSource for CleanupTasks {
     type Row = background_task::Model;
 
     const NAME: &'static str = "background_tasks (storage cleanup credential snapshots)";
+    const ID_NAME: &'static str = "task_id";
     const PERSISTENT: bool = true;
+    const UNREADABLE_ADVICE: &'static str = CLEANUP_TASK_REMOVAL;
 
     async fn page(
         &self,
@@ -150,9 +183,22 @@ impl EnvelopeSource for CleanupTasks {
         row.id
     }
 
+    fn reported_id(row: &Self::Row) -> i64 {
+        row.id
+    }
+
+    /// A task written before v0.5.0 (#469): its policy snapshot names a driver type and no
+    /// connector. No release since can run it, and it holds no secret to reseal.
+    fn obsolete(&self, row: &Self::Row) -> Option<&'static str> {
+        let payload = serde_json::from_str::<Value>(row.payload_json.as_ref()).ok()?;
+        let policy = payload.get("policy")?;
+        (policy.get("driver_type").is_some() && policy.get("connector_id").is_none())
+            .then_some(PRE_CONNECTOR_TASK)
+    }
+
     fn reseal(&self, keys: &EnvelopeKeys, row: &Self::Row) -> Result<RowReseal<String>> {
         let Ok(mut payload) = serde_json::from_str::<Value>(row.payload_json.as_ref()) else {
-            return Ok(RowReseal::Unreadable);
+            return Ok(RowReseal::Malformed);
         };
         let Some(policy_id) = payload.pointer("/policy/id").and_then(Value::as_i64) else {
             return Ok(RowReseal::Current);
@@ -168,15 +214,16 @@ impl EnvelopeSource for CleanupTasks {
             .and_then(Value::as_str)
             .map(str::to_owned)
         else {
-            return Ok(RowReseal::Unreadable);
+            return Ok(RowReseal::Malformed);
         };
         let Some(snapshot_payload) = snapshot.get_mut("payload") else {
-            return Ok(RowReseal::Unreadable);
+            return Ok(RowReseal::Malformed);
         };
         match reseal_snapshot(keys, &connector_id, policy_id, snapshot_payload)? {
             RowReseal::Replace(()) => Ok(RowReseal::Replace(payload.to_string())),
             RowReseal::Current => Ok(RowReseal::Current),
             RowReseal::Unreadable => Ok(RowReseal::Unreadable),
+            RowReseal::Malformed => Ok(RowReseal::Malformed),
         }
     }
 
@@ -197,14 +244,17 @@ impl EnvelopeSource for CleanupTasks {
 }
 
 /// Reseals every sealed field of a connector's cleanup snapshot payload in place.
-fn reseal_snapshot(
+pub(super) fn reseal_snapshot(
     keys: &EnvelopeKeys,
     connector_id: &str,
     policy_id: i64,
     payload: &mut Value,
 ) -> Result<RowReseal<()>> {
+    let Some(envelopes) = cleanup_snapshot_envelopes(connector_id, policy_id, payload) else {
+        return Ok(RowReseal::Malformed);
+    };
     let mut changed = false;
-    for envelope in cleanup_snapshot_envelopes(connector_id, policy_id, payload) {
+    for envelope in envelopes {
         let (field, resealed) = match &envelope {
             CleanupSnapshotEnvelope::ConnectorCredential(field) => {
                 let Some(sealed) = payload.get(*field).and_then(Value::as_str) else {
@@ -229,6 +279,7 @@ fn reseal_snapshot(
                 changed = true;
             }
             Resealed::Unreadable => return Ok(RowReseal::Unreadable),
+            Resealed::Malformed => return Ok(RowReseal::Malformed),
         }
     }
     Ok(if changed {
@@ -246,6 +297,7 @@ pub(super) struct PendingAuthorizations {
 
 impl ShortLivedSource for PendingAuthorizations {
     const NAME: &'static str = "storage_policy_authorization_flows";
+    const ID_NAME: &'static str = "authorization id";
     const ADVICE: &'static str = "storage provider authorizations started before the upgrade may \
                                   fail; start them again from the storage policy";
 
@@ -265,6 +317,7 @@ pub(super) struct ProviderUploads;
 
 impl ShortLivedSource for ProviderUploads {
     const NAME: &'static str = "upload_sessions";
+    const ID_NAME: &'static str = "upload session id";
     const ADVICE: &'static str = "provider uploads started before the upgrade may fail to resume \
                                   or complete; upload those files again";
 

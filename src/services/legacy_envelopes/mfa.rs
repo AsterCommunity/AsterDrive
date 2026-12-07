@@ -33,7 +33,10 @@ impl EnvelopeSource for Factors {
     type Row = mfa_factor::Model;
 
     const NAME: &'static str = "mfa_factors";
+    const ID_NAME: &'static str = "user_id";
     const PERSISTENT: bool = true;
+    const UNREADABLE_ADVICE: &'static str =
+        "an administrator resets MFA for these users, who then enroll again";
 
     async fn page(
         &self,
@@ -46,6 +49,10 @@ impl EnvelopeSource for Factors {
 
     fn id(row: &Self::Row) -> i64 {
         row.id
+    }
+
+    fn reported_id(row: &Self::Row) -> i64 {
+        row.user_id
     }
 
     fn reseal(&self, keys: &EnvelopeKeys, row: &Self::Row) -> Result<RowReseal<String>> {
@@ -83,7 +90,10 @@ impl EnvelopeSource for SetupFlows {
     type Row = mfa_totp_setup_flow::Model;
 
     const NAME: &'static str = "mfa_totp_setup_flows";
+    const ID_NAME: &'static str = "user_id";
     const PERSISTENT: bool = false;
+    const UNREADABLE_ADVICE: &'static str =
+        "these TOTP setups cannot be completed; their users start the setup again";
 
     async fn page(
         &self,
@@ -96,6 +106,10 @@ impl EnvelopeSource for SetupFlows {
 
     fn id(row: &Self::Row) -> i64 {
         row.id
+    }
+
+    fn reported_id(row: &Self::Row) -> i64 {
+        row.user_id
     }
 
     fn reseal(&self, keys: &EnvelopeKeys, row: &Self::Row) -> Result<RowReseal<String>> {

@@ -11,7 +11,9 @@ use crate::config::AuthConfig;
 use crate::config::auth_secrets::MasterKeySetting;
 use crate::services::auth::mfa::crypto;
 
+mod startup;
 mod storage;
+mod storage_paths;
 
 /// A key the pre-adoption wrappers accepted and `MasterKey` refuses: surrounding whitespace and
 /// too short.
@@ -279,9 +281,11 @@ async fn a_rerun_is_a_no_op_with_or_without_the_legacy_key() {
 #[tokio::test]
 async fn unreadable_persistent_rows_refuse_startup_without_a_legacy_key() {
     let db = database().await;
+    insert_user(&db, "unrelated").await;
     let user_id = insert_user(&db, "missing-key").await;
     let legacy = legacy_mfa_seal(LEGACY_KEY, &factor_aad(user_id));
     let factor_id = insert_factor(&db, user_id, legacy.clone()).await;
+    assert_ne!(factor_id, user_id);
 
     let reports = reseal_mfa(&db, None).await;
     let error = finish(&mfa_keys(None), &reports, &[])
@@ -290,7 +294,7 @@ async fn unreadable_persistent_rows_refuse_startup_without_a_legacy_key() {
 
     assert!(error.contains("auth.legacy_mfa_secret_key"), "{error}");
     assert!(
-        error.contains(&format!("mfa_factors (ids {factor_id})")),
+        error.contains(&format!("mfa_factors (user_id {user_id})")),
         "{error}"
     );
     assert!(!error.contains(LEGACY_KEY.trim()), "{error}");
@@ -300,6 +304,9 @@ async fn unreadable_persistent_rows_refuse_startup_without_a_legacy_key() {
 #[tokio::test]
 async fn unreadable_rows_are_listed_and_startup_continues_with_a_legacy_key() {
     let db = database().await;
+    // Users without secrets first, so user ids differ from factor and setup row ids.
+    insert_user(&db, "unrelated-1").await;
+    insert_user(&db, "unrelated-2").await;
     let user_id = insert_user(&db, "unreadable").await;
     let foreign = legacy_mfa_seal("another-lost-key", &factor_aad(user_id));
     let factor_id = insert_factor(&db, user_id, foreign.clone()).await;
@@ -321,8 +328,11 @@ async fn unreadable_rows_are_listed_and_startup_continues_with_a_legacy_key() {
 
     let reports = reseal_mfa(&db, Some(LEGACY_KEY)).await;
 
-    assert_eq!(reports[0].unreadable, vec![factor_id]);
-    assert_eq!(reports[1].unreadable, vec![flow_id]);
+    // Rows are named by the user an administrator acts on, not the row id.
+    assert_eq!(reports[0].unreadable, vec![user_id]);
+    assert_eq!(reports[1].unreadable, vec![user_id]);
+    assert_ne!(factor_id, user_id);
+    assert_ne!(flow_id, user_id);
     finish(&mfa_keys(Some(LEGACY_KEY)), &reports, &[]).expect("listed, not fatal");
     assert_eq!(factor_ciphertext(&db, factor_id).await, foreign);
 }
@@ -331,7 +341,7 @@ async fn unreadable_rows_are_listed_and_startup_continues_with_a_legacy_key() {
 async fn unreadable_short_lived_rows_alone_never_refuse_startup() {
     let db = database().await;
     let user_id = insert_user(&db, "pending-setup").await;
-    let flow_id = insert_setup_flow(
+    insert_setup_flow(
         &db,
         user_id,
         legacy_mfa_seal(LEGACY_KEY, &crypto::setup_flow_aad(user_id)),
@@ -341,7 +351,7 @@ async fn unreadable_short_lived_rows_alone_never_refuse_startup() {
 
     let reports = reseal_mfa(&db, None).await;
 
-    assert_eq!(reports[1].unreadable, vec![flow_id]);
+    assert_eq!(reports[1].unreadable, vec![user_id]);
     finish(&mfa_keys(None), &reports, &[]).expect("short-lived rows never refuse startup");
 }
 
@@ -361,4 +371,59 @@ async fn a_concurrently_replaced_envelope_is_not_overwritten() {
         "a reseal of the envelope it read must not overwrite a newer secret"
     );
     assert_eq!(factor_ciphertext(&db, factor_id).await, newer);
+}
+
+#[tokio::test]
+async fn a_value_that_is_not_an_envelope_is_malformed_even_with_a_legacy_key() {
+    let db = database().await;
+    let user_id = insert_user(&db, "malformed-mfa").await;
+    insert_factor(&db, user_id, "not an envelope".to_owned()).await;
+
+    for legacy in [Some(LEGACY_KEY), None] {
+        let reports = reseal_mfa(&db, legacy).await;
+        assert_eq!(reports[0].malformed, vec![user_id]);
+        assert!(reports[0].unreadable.is_empty());
+        let error = finish(&mfa_keys(legacy), &reports, &[])
+            .expect_err("a malformed row refuses startup whatever key is configured")
+            .to_string();
+        assert!(
+            error.contains(&format!("mfa_factors (user_id {user_id})")),
+            "{error}"
+        );
+        assert!(error.contains("Repair or delete these rows"), "{error}");
+    }
+    assert_eq!(
+        mfa_keys(Some(LEGACY_KEY))
+            .reseal(b"aad", "v9:AAAA:AAAA")
+            .unwrap(),
+        Resealed::Malformed
+    );
+}
+
+/// Fail fast covers every source: a malformed short-lived row (a pending TOTP setup whose secret
+/// is not an envelope) refuses startup too, with or without the legacy key.
+#[tokio::test]
+async fn a_malformed_short_lived_row_refuses_startup() {
+    let db = database().await;
+    insert_user(&db, "unrelated").await;
+    let user_id = insert_user(&db, "malformed-setup").await;
+    insert_setup_flow(
+        &db,
+        user_id,
+        "not an envelope".to_owned(),
+        Duration::minutes(5),
+    )
+    .await;
+
+    for legacy in [Some(LEGACY_KEY), None] {
+        let reports = reseal_mfa(&db, legacy).await;
+        assert_eq!(reports[1].malformed, vec![user_id]);
+        let error = finish(&mfa_keys(legacy), &reports, &[])
+            .expect_err("a malformed short-lived row refuses startup")
+            .to_string();
+        assert!(
+            error.contains(&format!("mfa_totp_setup_flows (user_id {user_id})")),
+            "{error}"
+        );
+    }
 }

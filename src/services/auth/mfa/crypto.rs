@@ -19,7 +19,10 @@ pub fn token_hash(token: &str) -> String {
 fn sealer(auth: &AuthConfig) -> Result<SecretSealer> {
     Ok(SecretSealer::new(
         MFA_SECRET_CONTEXT,
-        master_key(MasterKeySetting::Master, &auth.master_key)?,
+        master_key(
+            MasterKeySetting::Master,
+            auth.envelope_key(MasterKeySetting::Master),
+        )?,
     ))
 }
 

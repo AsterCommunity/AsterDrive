@@ -145,7 +145,7 @@ pub(crate) fn open_connector_credential(
 
 /// Reseals the inner envelope of a connector credential ciphertext envelope (JSON) owned by
 /// `owner_id` (a storage policy or a remote storage target), for the startup reseal of legacy
-/// envelopes. A value that is not such an envelope cannot be opened by any key.
+/// envelopes. A value that is not such an envelope is malformed: no key opens it.
 // TODO(v1.0.0): remove legacy storage credential envelope migration
 pub(crate) fn reseal_connector_credential(
     keys: &crate::services::legacy_envelopes::EnvelopeKeys,
@@ -156,7 +156,7 @@ pub(crate) fn reseal_connector_credential(
 
     let Ok(mut envelope) = serde_json::from_str::<ConnectorCredentialCiphertextEnvelope>(raw)
     else {
-        return Ok(Resealed::Unreadable);
+        return Ok(Resealed::Malformed);
     };
     let aad = connector_credential_aad(owner_id, &envelope.connector_id, envelope.schema_version);
     match keys.reseal(aad.as_bytes(), &envelope.ciphertext)? {

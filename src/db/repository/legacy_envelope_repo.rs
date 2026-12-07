@@ -153,8 +153,8 @@ pub async fn replace_remote_target_credential<C: ConnectionTrait>(
     )
 }
 
-/// Storage cleanup tasks that may still run (not succeeded or canceled), after `after_id`: their
-/// payloads may carry sealed credential snapshots.
+/// Storage cleanup tasks that may still run, after `after_id`: every one not succeeded, as a
+/// failed or canceled task can be retried. Their payloads may carry sealed credential snapshots.
 pub async fn pending_storage_cleanup_tasks_after<C: ConnectionTrait>(
     db: &C,
     after_id: i64,
@@ -166,10 +166,7 @@ pub async fn pending_storage_cleanup_tasks_after<C: ConnectionTrait>(
         after_id,
         limit,
         background_task::Column::Kind.eq(BackgroundTaskKind::StoragePolicyTempCleanup),
-        background_task::Column::Status.is_not_in([
-            BackgroundTaskStatus::Succeeded,
-            BackgroundTaskStatus::Canceled
-        ])
+        background_task::Column::Status.ne(BackgroundTaskStatus::Succeeded)
     )
 }
 
