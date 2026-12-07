@@ -42,6 +42,7 @@ pub(crate) struct StorageConnectorContext<'a> {
     config: &'a Config,
     runtime_config: &'a RuntimeConfig,
     driver_registry: &'a DriverRegistry,
+    clock: Arc<dyn aster_forge_utils::time::Clock>,
     remote_protocol: Option<&'a RemoteProtocolRuntime>,
 }
 
@@ -51,6 +52,7 @@ impl<'a> StorageConnectorContext<'a> {
         config: &'a Config,
         runtime_config: &'a RuntimeConfig,
         driver_registry: &'a DriverRegistry,
+        clock: Arc<dyn aster_forge_utils::time::Clock>,
         remote_protocol: Option<&'a RemoteProtocolRuntime>,
     ) -> Self {
         Self {
@@ -58,6 +60,7 @@ impl<'a> StorageConnectorContext<'a> {
             config,
             runtime_config,
             driver_registry,
+            clock,
             remote_protocol,
         }
     }
@@ -76,6 +79,11 @@ impl<'a> StorageConnectorContext<'a> {
 
     pub(crate) fn driver_registry(&self) -> &'a DriverRegistry {
         self.driver_registry
+    }
+
+    /// The process clock; token providers built from this context keep a handle to it.
+    pub(crate) fn clock(&self) -> &Arc<dyn aster_forge_utils::time::Clock> {
+        &self.clock
     }
 
     pub(crate) fn remote_protocol(&self) -> Result<&'a RemoteProtocolRuntime> {

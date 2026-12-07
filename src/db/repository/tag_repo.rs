@@ -22,6 +22,7 @@ pub async fn create(
     normalized_name: &str,
     color: &str,
 ) -> Result<tag::Model> {
+    // Wall clock: informational stamp; no decision reads it.
     let now = SystemClock.now();
     tag::ActiveModel {
         scope_type: Set(scope_type),
@@ -186,6 +187,7 @@ pub async fn update(
     if let Some(color) = color {
         active.color = Set(color.to_string());
     }
+    // Wall clock: informational stamp; no decision reads it.
     active.updated_at = Set(SystemClock.now());
     active.update(db).await.map_err(AsterError::from)
 }
@@ -206,6 +208,7 @@ pub async fn count(db: &DatabaseConnection) -> Result<u64> {
 
 /// Refreshes a tag's `updated_at` to now; succeeds even when the id is absent.
 pub async fn touch(db: &DatabaseConnection, id: i64) -> Result<()> {
+    // Wall clock: informational stamp; no decision reads it.
     Tag::update_many()
         .col_expr(tag::Column::UpdatedAt, Expr::value(SystemClock.now()))
         .filter(tag::Column::Id.eq(id))

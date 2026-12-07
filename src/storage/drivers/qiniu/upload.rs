@@ -138,6 +138,7 @@ impl QiniuDriver {
         let key = self.key(path)?;
         let token = self.upload_token(
             &key,
+            // Wall clock: sent to the provider, which checks it against its own clock.
             SystemClock.now().timestamp() + 3600,
             Some(size),
             false,

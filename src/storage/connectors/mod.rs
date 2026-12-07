@@ -166,6 +166,7 @@ pub(crate) fn shared_connector_context<'a>(
         state.config(),
         state.runtime_config(),
         state.driver_registry(),
+        state.forge_stores().clock.clone(),
         None,
     )
 }
@@ -178,6 +179,7 @@ pub(crate) fn remote_connector_context<'a>(
         state.config(),
         state.runtime_config(),
         state.driver_registry(),
+        state.forge_stores().clock.clone(),
         Some(state.remote_protocol()),
     )
 }

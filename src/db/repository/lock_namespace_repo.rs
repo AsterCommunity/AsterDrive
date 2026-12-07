@@ -20,6 +20,7 @@ pub async fn ensure_and_lock<C: aster_forge_db::transaction::InTransaction>(
     workspace_type: LockWorkspaceType,
     workspace_id: i64,
 ) -> Result<resource_lock_namespace::Model> {
+    // Wall clock: informational stamp; no decision reads it.
     let now = SystemClock.now();
     resource_lock_namespace::Entity::insert(resource_lock_namespace::ActiveModel {
         workspace_type: Set(workspace_type),
@@ -121,6 +122,7 @@ pub async fn increment_generation<C: ConnectionTrait>(
         .ok_or_else(|| AsterError::internal_error("resource lock generation overflow"))?;
     let mut active = namespace.into_active_model();
     active.generation = Set(generation);
+    // Wall clock: informational stamp; no decision reads it.
     active.updated_at = Set(SystemClock.now());
     active.update(db).await.map_err(AsterError::from)
 }

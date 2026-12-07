@@ -59,6 +59,7 @@ impl QiniuDriver {
                 "Kodo upload session does not belong to this object/bucket",
             ));
         }
+        // Wall clock: provider-issued expiry, compared in the provider's wall-clock domain.
         if session.expires_at <= SystemClock.now().timestamp() {
             return Err(storage_driver_error(
                 StorageErrorKind::NotFound,
@@ -97,6 +98,7 @@ impl QiniuDriver {
         let session = self.session(path, id)?;
         let token = self.upload_token(
             &session.key,
+            // Wall clock: sent to the provider, which checks it against its own clock.
             session.expires_at.min(SystemClock.now().timestamp() + 3600),
             None,
             false,
@@ -177,6 +179,7 @@ impl QiniuDriver {
             i64::try_from(expires.as_secs()).map_err(|_| invalid("Kodo token TTL overflow"))?;
         let token = self.upload_token(
             &session.key,
+            // Wall clock: sent to the provider, which checks it against its own clock.
             session
                 .expires_at
                 .min(SystemClock.now().timestamp() + seconds),
@@ -254,6 +257,7 @@ impl MultipartStorageDriver for QiniuDriver {
 
     async fn create_multipart_upload(&self, path: &str) -> Result<String> {
         let key = self.key(path)?;
+        // Wall clock: sent to the provider, which checks it against its own clock.
         let token = self.upload_token(&key, SystemClock.now().timestamp() + 3600, None, false)?;
         let url = self.multipart_url(&key, None).await?;
         let response: Initiated = http::decode(
@@ -265,6 +269,7 @@ impl MultipartStorageDriver for QiniuDriver {
                 .map_err(http::transport_error)?,
         )
         .await?;
+        // Wall clock: provider-issued expiry, compared in the provider's wall-clock domain.
         if response.upload_id.is_empty() || response.expires_at <= SystemClock.now().timestamp() {
             return Err(invalid("Kodo returned an invalid multipart session"));
         }

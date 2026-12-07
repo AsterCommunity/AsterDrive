@@ -206,6 +206,7 @@ impl ObsCorsClient {
             self.use_cname,
             &self.credentials,
             md5.as_deref(),
+            // Wall clock: sent to the provider, which checks it against its own clock.
             std::time::SystemTime::from(SystemClock.now()),
         )
         .map_aster_err_ctx("sign OBS CORS request", AsterError::storage_driver_error)?;

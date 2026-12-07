@@ -246,6 +246,7 @@ pub(super) fn preview_system_config(key: &str, value: &str) -> SystemConfig {
             namespace: String::new(),
             category: def.category.to_string(),
             description: def.description.to_string(),
+            // Wall clock: the offline CLI has no runtime state; its process clock is the system clock.
             updated_at: SystemClock.now(),
             updated_by: None,
         }
@@ -262,6 +263,7 @@ pub(super) fn preview_system_config(key: &str, value: &str) -> SystemConfig {
             namespace: String::new(),
             category: String::new(),
             description: String::new(),
+            // Wall clock: the offline CLI has no runtime state; its process clock is the system clock.
             updated_at: SystemClock.now(),
             updated_by: None,
         }

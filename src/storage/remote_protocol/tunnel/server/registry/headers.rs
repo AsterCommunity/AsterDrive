@@ -44,6 +44,7 @@ fn signed_headers(
     body_sha256: &str,
     nonce: &str,
 ) -> Vec<(String, String)> {
+    // Wall clock: inter-node signature timestamp; the peer checks it against its own clock.
     let timestamp = SystemClock.now().timestamp();
     let signature = sign_internal_request(
         &remote_node.secret_key,

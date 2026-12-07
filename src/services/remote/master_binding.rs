@@ -73,6 +73,7 @@ pub async fn upsert_from_enrollment<C: ConnectionTrait>(
     input: UpsertMasterBindingInput,
 ) -> Result<(master_binding::Model, &'static str)> {
     let normalized = normalize_upsert_input(input)?;
+    // Wall clock: informational stamp; no decision reads it.
     let now = SystemClock.now();
 
     match master_binding_repo::find_by_access_key(db, &normalized.access_key).await? {

@@ -1,6 +1,5 @@
 //! 上传服务子模块：`shared`。
 
-use aster_forge_utils::time::{Clock as _, SystemClock};
 use chrono::Utc;
 use sea_orm::{ConnectionTrait, Set};
 use std::future::Future;
@@ -444,20 +443,14 @@ mod tests {
 
     #[tokio::test]
     async fn upload_session_ids_are_standard_uuid_v7_with_current_timestamp() {
-        let before = std::time::SystemTime::now()
-            .duration_since(std::time::UNIX_EPOCH)
-            .unwrap()
-            .as_millis();
+        let before = u128::try_from(SystemClock.now().timestamp_millis()).unwrap();
         let upload_id =
             with_unique_upload_id(
                 |candidate| async move { Ok(UniqueUuidAttempt::Accepted(candidate)) },
             )
             .await
             .unwrap();
-        let after = std::time::SystemTime::now()
-            .duration_since(std::time::UNIX_EPOCH)
-            .unwrap()
-            .as_millis();
+        let after = u128::try_from(SystemClock.now().timestamp_millis()).unwrap();
 
         let parsed = uuid::Uuid::parse_str(&upload_id).unwrap();
         assert_eq!(upload_id.len(), 36);

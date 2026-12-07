@@ -118,6 +118,7 @@ impl ClusterRemoteTunnelBroker {
             Some(query) => format!("{}?{query}", url.path()),
             None => url.path().to_string(),
         };
+        // Wall clock: inter-node signature timestamp; the peer checks it against its own clock.
         let timestamp = SystemClock.now().timestamp();
         let nonce = aster_forge_utils::id::new_uuid();
         // proxy body 是流式转发，无法预计算 digest，签空串占位
@@ -1212,9 +1213,13 @@ mod tests {
         let owner_handle = owner_server.handle();
         actix_web::rt::spawn(owner_server);
         let directory = Arc::new(claimed_directory().await);
-        let broker =
-            ClusterRemoteTunnelBroker::new(Arc::new(RemoteTunnelRegistry::new()), directory)
-                .unwrap();
+        let broker = ClusterRemoteTunnelBroker::new(
+            Arc::new(RemoteTunnelRegistry::new(Arc::new(
+                aster_forge_utils::time::SystemClock,
+            ))),
+            directory,
+        )
+        .unwrap();
         let owner = RemoteTunnelOwnerLease {
             remote_node_id: 7,
             runtime_id: "runtime-owner".into(),
@@ -1245,7 +1250,9 @@ mod tests {
     async fn proxy_stream_preserves_marked_follower_errors_and_rejects_owner_errors() {
         let directory = Arc::new(claimed_directory().await);
         let broker = ClusterRemoteTunnelBroker::new(
-            Arc::new(RemoteTunnelRegistry::new()),
+            Arc::new(RemoteTunnelRegistry::new(Arc::new(
+                aster_forge_utils::time::SystemClock,
+            ))),
             directory.clone(),
         )
         .unwrap();

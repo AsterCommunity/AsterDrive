@@ -94,6 +94,7 @@ pub async fn update_reconciliation_if_revision<C: ConnectionTrait>(
         )
         .col_expr(
             remote_storage_target::Column::UpdatedAt,
+            // Wall clock: informational stamp; no decision reads it.
             Expr::value(SystemClock.now()),
         );
     if let Some(applied_revision) = applied_revision {

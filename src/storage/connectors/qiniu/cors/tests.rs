@@ -108,7 +108,14 @@ async fn draft_and_saved_actions_fail_before_provider_io_for_bad_values_or_missi
     let config = crate::config::Config::default();
     let registry = crate::storage::DriverRegistry::noop().unwrap();
     let runtime = crate::config::RuntimeConfig::new();
-    let context = StorageConnectorContext::new(&db, &config, &runtime, &registry, None);
+    let context = StorageConnectorContext::new(
+        &db,
+        &config,
+        &runtime,
+        &registry,
+        std::sync::Arc::new(aster_forge_utils::time::SystemClock),
+        None,
+    );
     let policy = test_support::policy(
         QiniuConnector::ID,
         2,
@@ -167,7 +174,14 @@ async fn edited_draft_credentials_keep_saved_secret_accept_rotation_and_reject_o
     config.auth.storage_credential_secret_key = "qiniu-cors-tests-encryption-master-key-32".into();
     let registry = crate::storage::DriverRegistry::noop().unwrap();
     let runtime = runtime(r#"["https://drive.test"]"#);
-    let context = StorageConnectorContext::new(&db, &config, &runtime, &registry, None);
+    let context = StorageConnectorContext::new(
+        &db,
+        &config,
+        &runtime,
+        &registry,
+        std::sync::Arc::new(aster_forge_utils::time::SystemClock),
+        None,
+    );
     let policy = test_support::insertable_policy(test_support::policy(
         QiniuConnector::ID,
         2,

@@ -100,6 +100,7 @@ where
     let raw_signature = limits.raw_signature.clone();
     let deadline =
         Instant::now().checked_add(std::time::Duration::from_secs(limits.max_duration_secs));
+    // Wall clock: display only.
     let generated_at = SystemClock.now().to_rfc3339();
     let manifest_source_hash = source_hash.clone();
 

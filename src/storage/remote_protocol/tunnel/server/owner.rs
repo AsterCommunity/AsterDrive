@@ -1,4 +1,3 @@
-use aster_forge_utils::time::{Clock as _, SystemClock};
 use std::collections::HashMap;
 use std::future::Future;
 use std::sync::Arc;
@@ -250,7 +249,7 @@ impl RemoteTunnelOwnerDirectory {
                     },
                 );
                 let owner = self
-                    .persist_owner(remote_node_id, lease_expires_at(SystemClock.now()))
+                    .persist_owner(remote_node_id, lease_expires_at(Utc::now()))
                     .await?;
                 Ok(RemoteTunnelOwnerClaim::Owned(owner))
             }
@@ -303,7 +302,7 @@ impl RemoteTunnelOwnerDirectory {
             return Ok(false);
         }
 
-        self.persist_owner(remote_node_id, lease_expires_at(SystemClock.now()))
+        self.persist_owner(remote_node_id, lease_expires_at(Utc::now()))
             .await?;
         Ok(true)
     }
@@ -382,7 +381,7 @@ impl RemoteTunnelOwnerDirectory {
         &self,
         remote_node_id: i64,
     ) -> Result<Option<RemoteTunnelOwnerLease>> {
-        let now = SystemClock.now();
+        let now = Utc::now();
         let Some(lease) = self
             .leases
             .current_holder(&owner_lease_id(remote_node_id))
@@ -458,7 +457,7 @@ impl RemoteTunnelOwnerDirectory {
                 internal_endpoint: self.internal_endpoint.clone(),
                 fencing_token: self.fencing_token.clone(),
                 lease_expires_at: expires_at,
-                updated_at: SystemClock.now(),
+                updated_at: Utc::now(),
             },
         )
         .await?;
@@ -496,7 +495,6 @@ mod tests {
     use super::*;
     use crate::config::{Config, DeploymentProfile};
     use aster_drive_model::entities::managed_follower;
-    use aster_forge_utils::time::{Clock as _, SystemClock};
     use sea_orm::{ActiveModelTrait, EntityTrait, Set};
 
     async fn setup() -> (sea_orm::DatabaseConnection, RuntimeLeaseDbStore, Config) {
@@ -535,8 +533,8 @@ mod tests {
             tunnel_last_handshake_at: Set(None),
             binding_revision: Set(1),
             binding_applied_revision: Set(0),
-            created_at: Set(SystemClock.now()),
-            updated_at: Set(SystemClock.now()),
+            created_at: Set(Utc::now()),
+            updated_at: Set(Utc::now()),
         }
         .insert(&db)
         .await

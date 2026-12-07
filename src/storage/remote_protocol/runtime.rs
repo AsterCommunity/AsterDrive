@@ -22,12 +22,12 @@ pub struct RemoteProtocolRuntime {
 }
 
 impl RemoteProtocolRuntime {
-    /// Creates a runtime with no metrics, registry persistence, or owner directory;
-    /// wire those up through the setters before serving remote traffic.
-    pub fn new() -> Self {
+    /// Creates a runtime reading the process `clock`, with no metrics, registry persistence, or
+    /// owner directory; wire those up through the setters before serving remote traffic.
+    pub fn new(clock: Arc<dyn aster_forge_utils::time::Clock>) -> Self {
         Self {
             metrics: Arc::new(parking_lot::RwLock::new(None)),
-            tunnel_registry: Arc::new(RemoteTunnelRegistry::new()),
+            tunnel_registry: Arc::new(RemoteTunnelRegistry::new(clock)),
             tunnel_owner_directory: Arc::new(parking_lot::RwLock::new(None)),
         }
     }
@@ -172,7 +172,7 @@ mod tests {
 
     #[test]
     fn direct_mode_requires_base_url() {
-        let runtime = RemoteProtocolRuntime::new();
+        let runtime = RemoteProtocolRuntime::new(Arc::new(aster_forge_utils::time::SystemClock));
         let node = build_node(RemoteNodeTransportMode::Direct, "");
 
         let error = match runtime.client_for_node(&node) {
@@ -185,7 +185,7 @@ mod tests {
 
     #[test]
     fn reverse_tunnel_mode_accepts_empty_base_url_and_disables_presigned_urls() {
-        let runtime = RemoteProtocolRuntime::new();
+        let runtime = RemoteProtocolRuntime::new(Arc::new(aster_forge_utils::time::SystemClock));
         let node = build_node(RemoteNodeTransportMode::ReverseTunnel, "");
         let client = runtime
             .client_for_node(&node)
@@ -204,7 +204,7 @@ mod tests {
 
     #[test]
     fn auto_mode_without_base_url_resolves_to_reverse_tunnel() {
-        let runtime = RemoteProtocolRuntime::new();
+        let runtime = RemoteProtocolRuntime::new(Arc::new(aster_forge_utils::time::SystemClock));
         let node = build_node(RemoteNodeTransportMode::Auto, "   ");
         let client = runtime
             .client_for_node(&node)
@@ -227,7 +227,7 @@ mod tests {
 
     #[test]
     fn auto_mode_with_base_url_resolves_to_direct_transport() {
-        let runtime = RemoteProtocolRuntime::new();
+        let runtime = RemoteProtocolRuntime::new(Arc::new(aster_forge_utils::time::SystemClock));
         let node = build_node(
             RemoteNodeTransportMode::Auto,
             "http://storage.example.com/root/",
@@ -252,7 +252,7 @@ mod tests {
 
     #[tokio::test]
     async fn clustered_runtime_constructs_auto_client_without_database_io() {
-        let runtime = RemoteProtocolRuntime::new();
+        let runtime = RemoteProtocolRuntime::new(Arc::new(aster_forge_utils::time::SystemClock));
         let mut deployment = crate::config::DeploymentConfig::default();
         deployment.profile = crate::config::deployment::DeploymentProfile::Cluster;
         deployment.internal_endpoint = "http://primary-a:3000".into();

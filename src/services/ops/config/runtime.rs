@@ -525,6 +525,7 @@ mod tests {
                 &crate::services::storage_policy::credential::OauthCredentialPersistence {
                     db: db.clone(),
                     audit_logs: forge_stores.audit_logs.clone(),
+                    clock: forge_stores.clock.clone(),
                 },
                 config.as_ref(),
             )

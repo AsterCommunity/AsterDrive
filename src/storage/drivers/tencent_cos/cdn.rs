@@ -52,6 +52,7 @@ impl TencentCosDriver {
         expires: Duration,
         options: &DirectDownloadOptions,
     ) -> Result<Option<DirectDownloadRequest>> {
+        // Wall clock: sent to the provider, which checks it against its own clock.
         let now = std::time::SystemTime::from(SystemClock.now())
             .duration_since(UNIX_EPOCH)
             .map_err(|_| {

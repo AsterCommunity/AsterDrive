@@ -1851,7 +1851,8 @@ async fn setup_with_database_url_and_pool_size(
         aster_drive::services::events::storage_change::STORAGE_CHANGE_CHANNEL_CAPACITY,
     );
 
-    let remote_protocol = aster_drive::runtime::PrimaryAppState::new_remote_protocol();
+    let remote_protocol =
+        aster_drive::runtime::PrimaryAppState::new_remote_protocol(forge_stores.clock.clone());
     remote_protocol.set_persistence_db(db.clone());
     driver_registry.set_remote_protocol(remote_protocol.clone());
 

@@ -160,6 +160,7 @@ pub(in crate::services::remote::storage_target) async fn build_driver_from_targe
         state.config(),
         state.runtime_config(),
         state.driver_registry(),
+        state.forge_stores().clock.clone(),
         None,
     );
     connector

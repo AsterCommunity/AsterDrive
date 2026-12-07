@@ -182,6 +182,7 @@ impl StorageDriver for LocalDriver {
                         .map_storage_err(StorageErrorKind::Misconfigured)?,
                 ),
                 source: "local_filesystem".to_string(),
+                // Wall clock: display only.
                 observed_at: SystemClock.now(),
             })
         })

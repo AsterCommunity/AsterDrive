@@ -274,6 +274,7 @@ impl TencentCosDriver {
             params.push(("response-content-type".to_string(), value.clone()));
         }
 
+        // Wall clock: sent to the provider, which checks it against its own clock.
         let start = std::time::SystemTime::from(SystemClock.now())
             .duration_since(UNIX_EPOCH)
             .map_aster_err_ctx("read system time", AsterError::storage_driver_error)?

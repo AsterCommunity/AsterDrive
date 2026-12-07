@@ -75,6 +75,7 @@ impl QiniuDriver {
         );
         let seconds =
             i64::try_from(ttl.as_secs()).map_err(|_| invalid("Kodo source expiry overflow"))?;
+        // Wall clock: sent to the provider, which checks it against its own clock.
         SystemClock
             .now()
             .timestamp()
@@ -157,6 +158,7 @@ impl DirectDownloadStorageDriver for QiniuDriver {
         let expires = self.download_ttl(domain, expires);
         let seconds =
             i64::try_from(expires.as_secs()).map_err(|_| invalid("Kodo download TTL overflow"))?;
+        // Wall clock: sent to the provider, which checks it against its own clock.
         let deadline = SystemClock
             .now()
             .timestamp()

@@ -955,6 +955,7 @@ fn default_archive_name(selection: &batch::NormalizedSelection) -> String {
         return file.name.clone();
     }
 
+    // Wall clock: display only; names the archive.
     format!("archive-{}", SystemClock.now().format("%Y%m%d-%H%M%S"))
 }
 

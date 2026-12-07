@@ -278,6 +278,7 @@ impl RemoteTransport for DirectHttpTransport {
         let content_length = request.body.content_length()?;
         let body_sha256 = request.body.body_sha256();
         let url = self.url_for_request(&request.path_and_query)?;
+        // Wall clock: inter-node signature timestamp; the peer checks it against its own clock.
         let request_timestamp = SystemClock.now().timestamp();
         let request_nonce = uuid::Uuid::new_v4().to_string();
         let mut builder = signed_request(
@@ -864,6 +865,7 @@ fn presigned_expires_at(expires: Duration) -> Result<i64> {
         ));
     }
 
+    // Wall clock: presigned expiry checked by the follower against its own clock.
     SystemClock
         .now()
         .timestamp()

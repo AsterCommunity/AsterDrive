@@ -740,7 +740,9 @@ pub(crate) mod test_support {
             storage_change_bus,
             storage_event_streams: Default::default(),
             background_task_dispatch_wakeup: aster_forge_tasks::TaskWakeup::default(),
-            remote_protocol: crate::runtime::PrimaryAppState::new_remote_protocol(),
+            remote_protocol: crate::runtime::PrimaryAppState::new_remote_protocol(
+                forge_stores.clock.clone(),
+            ),
         })
     }
 }

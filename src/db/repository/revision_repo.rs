@@ -618,6 +618,7 @@ pub async fn activate_deltav<C: ConnectionTrait>(
     FileRevisionHistory::update_many()
         .col_expr(
             file_revision_history::Column::DeltavControlledAt,
+            // Wall clock: informational stamp; no decision reads it.
             Expr::value(Some(SystemClock.now())),
         )
         .col_expr(
@@ -1069,6 +1070,7 @@ pub async fn tombstone<C: ConnectionTrait>(db: &C, revision: file_revision::Mode
     }
     let mut active: file_revision::ActiveModel = revision.into();
     active.blob_id = Set(None);
+    // Wall clock: informational stamp; no decision reads it.
     let now = SystemClock.now();
     active.retired_at = Set(Some(now));
     active.purged_at = Set(Some(now));
@@ -1110,6 +1112,7 @@ pub async fn retire_histories<C: ConnectionTrait>(
                 .map(|blob_id| (blob_id, revision.logical_size))
         })
         .collect();
+    // Wall clock: informational stamp; no decision reads it.
     let now = SystemClock.now();
     FileRevision::update_many()
         .col_expr(

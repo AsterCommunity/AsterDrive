@@ -897,8 +897,14 @@ async fn static_credential_cleanup_snapshot_survives_policy_row_deletion_without
     let runtime_config = crate::config::RuntimeConfig::default();
     let driver_registry =
         crate::storage::DriverRegistry::noop().expect("built-in storage connector registry");
-    let context =
-        StorageConnectorContext::new(&db, &config, &runtime_config, &driver_registry, None);
+    let context = StorageConnectorContext::new(
+        &db,
+        &config,
+        &runtime_config,
+        &driver_registry,
+        std::sync::Arc::new(aster_forge_utils::time::SystemClock),
+        None,
+    );
     let snapshot = connector(super::s3::S3Connector::ID)
         .cleanup_snapshot_for_policy(&context, &policy)
         .await
@@ -2844,8 +2850,14 @@ async fn connector_neutral_factory_builds_native_qiniu_without_a_policy_entity()
     let application_config = crate::config::Config::default();
     let runtime_config = crate::config::RuntimeConfig::default();
     let registry = crate::storage::DriverRegistry::noop().unwrap();
-    let context =
-        StorageConnectorContext::new(&db, &application_config, &runtime_config, &registry, None);
+    let context = StorageConnectorContext::new(
+        &db,
+        &application_config,
+        &runtime_config,
+        &registry,
+        std::sync::Arc::new(aster_forge_utils::time::SystemClock),
+        None,
+    );
     let driver = connector
         .build_driver_from_connection(&context, &config, &credential)
         .await

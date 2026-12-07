@@ -18,7 +18,7 @@ use crate::{
 };
 use aster_drive_model::types::StorageCredentialStatus;
 use aster_drive_storage::{ConnectorId, StorageErrorKind};
-use aster_forge_utils::time::{Clock as _, SystemClock};
+use aster_forge_utils::time::Clock;
 use chrono::{DateTime, Utc};
 use serde::Deserialize;
 use std::sync::Arc;
@@ -34,13 +34,14 @@ pub(super) struct TokenResponse {
 }
 
 impl TokenResponse {
-    pub fn validate(&self) -> Result<()> {
+    /// Checks the token metadata; `now` is the decision time its expiry is computed from.
+    pub fn validate(&self, now: DateTime<Utc>) -> Result<()> {
         if self.access_token.is_empty()
             || self
                 .access_token
                 .bytes()
                 .any(|byte| !byte.is_ascii_graphic())
-            || self.expires_at(SystemClock.now()).is_none()
+            || self.expires_at(now).is_none()
             || self
                 .token_type
                 .as_deref()
@@ -81,6 +82,8 @@ pub(super) struct GoogleTokenProvider {
     token_url: String,
     http: aster_forge_http::HttpClient,
     usage: CredentialUse,
+    /// The process clock: access-token freshness and refresh stamps read it.
+    clock: Arc<dyn Clock>,
 }
 
 impl std::fmt::Debug for GoogleTokenProvider {
@@ -98,6 +101,7 @@ impl GoogleTokenProvider {
         policy_id: i64,
         payload: GoogleDriveCredentialV1,
         usage: CredentialUse,
+        clock: Arc<dyn Clock>,
     ) -> Result<Arc<Self>> {
         Ok(Arc::new(Self {
             persistence,
@@ -114,6 +118,7 @@ impl GoogleTokenProvider {
             .build()
             .map_err(|_| AsterError::internal_error("build Google token refresh HTTP client"))?,
             usage,
+            clock,
         }))
     }
 
@@ -181,7 +186,7 @@ impl GoogleTokenProvider {
             if !auth.access_token.is_empty()
                 && auth
                     .expires_at
-                    .is_some_and(|s| s > SystemClock.now() + chrono::Duration::seconds(60))
+                    .is_some_and(|s| s > self.clock.now() + chrono::Duration::seconds(60))
             {
                 return Ok(auth.access_token.clone());
             }
@@ -252,8 +257,8 @@ impl GoogleTokenProvider {
                     "invalid Google OAuth token response",
                 )
             })?;
-            token.validate()?;
-            let now = SystemClock.now();
+            let now = self.clock.now();
+            token.validate(now)?;
             let mut updated = cache.clone();
             let auth = updated.authorization.as_mut().ok_or_else(|| {
                 storage_driver_error(

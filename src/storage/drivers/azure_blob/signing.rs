@@ -24,8 +24,10 @@ impl AzureBlobDriver {
         response_headers: AzureBlobResponseHeaders<'_>,
         signed_protocol: &str,
     ) -> Result<String> {
-        let starts_on = SystemClock.now() - chrono::Duration::minutes(5);
-        let expires_on = SystemClock.now()
+        // Wall clock: sent to the provider, which checks it against its own clock.
+        let now = SystemClock.now();
+        let starts_on = now - chrono::Duration::minutes(5);
+        let expires_on = now
             + chrono::Duration::from_std(expires).map_err(|error| {
                 storage_driver_error(
                     StorageErrorKind::Misconfigured,

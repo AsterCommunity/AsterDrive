@@ -374,6 +374,7 @@ impl QiniuDriver {
         let url = self.private_url(
             &self.config.download_origin,
             path,
+            // Wall clock: sent to the provider, which checks it against its own clock.
             SystemClock.now().timestamp() + 60,
             &[],
         )?;

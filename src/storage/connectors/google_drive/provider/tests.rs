@@ -4,7 +4,7 @@ use crate::storage::{
     connectors::test_support,
     test_support::{HttpFixture, HttpReply, ResponseGate},
 };
-use aster_forge_utils::time::{Clock as _, SystemClock};
+use aster_forge_utils::time::{Clock as _, ManualClock, SystemClock};
 use sea_orm::ActiveModelTrait;
 use serde_json::json;
 
@@ -66,6 +66,7 @@ fn new_provider(
         id,
         payload,
         CredentialUse::Runtime,
+        persistence.clock.clone(),
     )
     .unwrap();
     Arc::get_mut(&mut provider).unwrap().token_url = format!("{}/token", peer.base);
@@ -108,6 +109,39 @@ async fn refresh_is_single_flight_and_persists_rotated_tokens_encrypted() {
     assert_eq!(auth.refresh_token.as_deref(), Some("rotated-refresh"));
     assert!(auth.last_refreshed_at.is_some());
     assert!(!format!("{provider:?}").contains("private-"));
+    peer.stop().await;
+}
+
+/// Freshness is judged against the persistence clock: the cached access token is served until
+/// that clock enters the 60-second refresh margin, and only then is the token endpoint called.
+#[tokio::test]
+async fn cached_token_is_refreshed_only_when_the_clock_enters_the_refresh_margin() {
+    let (db, id, mut persistence) = database().await;
+    let clock = ManualClock::new(SystemClock.now());
+    persistence.clock = Arc::new(clock.clone());
+    let mut payload = super::super::tests::payload();
+    payload.authorization.as_mut().unwrap().expires_at =
+        Some(clock.now() + chrono::Duration::minutes(10));
+    store(&db, id, &payload).await;
+    let peer = HttpFixture::new([HttpReply::json(200, token())]).await;
+    let provider = new_provider(&persistence, id, payload, &peer);
+
+    clock.advance(chrono::Duration::minutes(9) - chrono::Duration::seconds(1));
+    assert_eq!(provider.access_token().await.unwrap(), "private-access");
+    assert!(peer.requests().is_empty());
+
+    clock.advance(chrono::Duration::seconds(1));
+    assert_eq!(provider.access_token().await.unwrap(), "rotated-access");
+    assert_eq!(peer.requests().len(), 1);
+    let auth = super::super::decode(KEY, &repo::find_by_policy(&db, id).await.unwrap().unwrap())
+        .unwrap()
+        .authorization
+        .unwrap();
+    assert_eq!(auth.last_refreshed_at, Some(clock.now()));
+    assert_eq!(
+        auth.expires_at,
+        Some(clock.now() + chrono::Duration::hours(1))
+    );
     peer.stop().await;
 }
 
@@ -494,8 +528,15 @@ async fn cleanup_snapshot_refreshes_without_a_live_policy_row() {
     let payload = save(&db, id).await;
     repo::delete_by_policy(&db, id).await.unwrap();
     let peer = HttpFixture::new([HttpReply::json(200, token())]).await;
-    let mut provider =
-        GoogleTokenProvider::new(None, KEY.into(), id, payload, CredentialUse::Runtime).unwrap();
+    let mut provider = GoogleTokenProvider::new(
+        None,
+        KEY.into(),
+        id,
+        payload,
+        CredentialUse::Runtime,
+        Arc::new(SystemClock),
+    )
+    .unwrap();
     Arc::get_mut(&mut provider).unwrap().token_url = format!("{}/token", peer.base);
     assert_eq!(provider.access_token().await.unwrap(), "rotated-access");
     assert_eq!(provider.access_token().await.unwrap(), "rotated-access");
@@ -568,6 +609,7 @@ async fn transport_disconnects_and_timeouts_preserve_saved_authorization() {
         id,
         payload.clone(),
         CredentialUse::Runtime,
+        persistence.clock.clone(),
     )
     .unwrap();
     Arc::get_mut(&mut provider).unwrap().token_url = url;
@@ -583,6 +625,7 @@ async fn transport_disconnects_and_timeouts_preserve_saved_authorization() {
         id,
         payload,
         CredentialUse::Runtime,
+        persistence.clock.clone(),
     )
     .unwrap();
     let inner = Arc::get_mut(&mut provider).unwrap();
@@ -612,7 +655,7 @@ fn token_expiry_handles_overflow_and_uses_the_provider_duration() {
             scope: None,
             token_type: Some("Bearer".into()),
         };
-        assert!(token.validate().is_err());
+        assert!(token.validate(SystemClock.now()).is_err());
         assert!(token.expires_at(SystemClock.now()).is_none());
     }
     let now = SystemClock.now();
@@ -623,7 +666,7 @@ fn token_expiry_handles_overflow_and_uses_the_provider_duration() {
         scope: None,
         token_type: Some("Bearer".into()),
     };
-    token.validate().unwrap();
+    token.validate(now).unwrap();
     assert_eq!(token.expires_at(now), Some(now + chrono::Duration::days(2)));
 }
 
@@ -646,6 +689,7 @@ async fn explicit_validation_can_probe_repaired_permissions_without_enabling_run
             id,
             payload,
             CredentialUse::Validation,
+            persistence.clock.clone(),
         )
         .unwrap();
         Arc::get_mut(&mut probe).unwrap().token_url = format!("{}/token", peer.base);

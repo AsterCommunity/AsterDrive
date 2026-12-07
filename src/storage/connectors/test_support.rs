@@ -58,11 +58,11 @@ pub(crate) async fn existing_forge_stores(
 pub(crate) async fn credential_persistence(
     database: &DatabaseConnection,
 ) -> crate::services::storage_policy::credential::OauthCredentialPersistence {
+    let forge_stores = migrate_current_storage_test_schema(database).await;
     crate::services::storage_policy::credential::OauthCredentialPersistence {
         db: database.clone(),
-        audit_logs: migrate_current_storage_test_schema(database)
-            .await
-            .audit_logs,
+        audit_logs: forge_stores.audit_logs,
+        clock: forge_stores.clock,
     }
 }
 

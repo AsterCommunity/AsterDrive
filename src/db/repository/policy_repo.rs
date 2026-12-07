@@ -182,6 +182,7 @@ pub async fn promote_connector<C: ConnectionTrait>(
     let mut active: storage_policy::ActiveModel = policy.into();
     active.connector_id = Set(target_connector_id);
     active.storage_config = Set(storage_config);
+    // Wall clock: informational stamp; no decision reads it.
     active.updated_at = Set(SystemClock.now());
     active.update(db).await.map_err(AsterError::from)
 }

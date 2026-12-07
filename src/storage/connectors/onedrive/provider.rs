@@ -1,4 +1,4 @@
-use aster_forge_utils::time::{Clock as _, SystemClock};
+use aster_forge_utils::time::Clock;
 use chrono::{Duration, Utc};
 use secrecy::{ExposeSecret, SecretString};
 use std::{fmt, sync::Arc};
@@ -44,6 +44,8 @@ pub(crate) struct MicrosoftGraphCleanupTokenProvider {
     client_secret: Option<SecretString>,
     cache: Mutex<MicrosoftGraphCredentialTokenCache>,
     token_refresher: Arc<dyn MicrosoftGraphTokenRefresher>,
+    /// The process clock: access-token freshness and refresh expiry read it.
+    clock: Arc<dyn Clock>,
 }
 
 #[derive(Clone, Debug)]
@@ -169,12 +171,14 @@ pub(crate) fn build_microsoft_graph_cleanup_token_provider(
     encryption_key: String,
     policy: &storage_policy::Model,
     snapshot: MicrosoftGraphCleanupTokenSnapshot,
+    clock: Arc<dyn Clock>,
 ) -> Result<Arc<dyn MicrosoftGraphAccessTokenProvider>> {
     build_microsoft_graph_cleanup_token_provider_with_refresher(
         encryption_key,
         policy,
         snapshot,
         Arc::new(DefaultMicrosoftGraphTokenRefresher),
+        clock,
     )
 }
 
@@ -183,6 +187,7 @@ pub(super) fn build_microsoft_graph_cleanup_token_provider_with_refresher(
     policy: &storage_policy::Model,
     snapshot: MicrosoftGraphCleanupTokenSnapshot,
     token_refresher: Arc<dyn MicrosoftGraphTokenRefresher>,
+    clock: Arc<dyn Clock>,
 ) -> Result<Arc<dyn MicrosoftGraphAccessTokenProvider>> {
     let access_token = decrypt_oauth_token(
         &encryption_key,
@@ -228,6 +233,7 @@ pub(super) fn build_microsoft_graph_cleanup_token_provider_with_refresher(
             refresh_token_ciphertext: snapshot.refresh_token_ciphertext,
         }),
         token_refresher,
+        clock,
     }))
 }
 
@@ -315,7 +321,8 @@ impl MicrosoftGraphAccessTokenProvider for MicrosoftGraphCredentialTokenProvider
                     "OneDrive connector credential has not been authorized",
                 )
             })?;
-            if cached_access_token_is_fresh(authorization.expires_at) {
+            if cached_access_token_is_fresh(authorization.expires_at, self.persistence.clock.now())
+            {
                 return Ok(authorization.access_token.clone());
             }
         }
@@ -396,7 +403,7 @@ impl MicrosoftGraphAccessTokenProvider for MicrosoftGraphCredentialTokenProvider
                 ));
             }
         };
-        let now = SystemClock.now();
+        let now = self.persistence.clock.now();
         let expires_at = token
             .expires_in
             .and_then(|seconds| (seconds > 0).then(|| now + Duration::seconds(seconds)));
@@ -497,7 +504,7 @@ impl MicrosoftGraphAccessTokenProvider for MicrosoftGraphCleanupTokenProvider {
     async fn access_token(&self) -> Result<String> {
         {
             let cache = self.cache.lock().await;
-            if cached_access_token_is_fresh(cache.expires_at) {
+            if cached_access_token_is_fresh(cache.expires_at, self.clock.now()) {
                 return Ok(cache.access_token.clone());
             }
         }
@@ -551,7 +558,7 @@ impl MicrosoftGraphAccessTokenProvider for MicrosoftGraphCleanupTokenProvider {
                     format!("refresh Microsoft Graph cleanup access token: {error}"),
                 )
             })?;
-        let now = SystemClock.now();
+        let now = self.clock.now();
         cache.access_token = token.access_token;
         cache.expires_at = token
             .expires_in
@@ -643,7 +650,7 @@ impl MicrosoftGraphCredentialTokenProvider {
         let expires_at = authorization.expires_at;
         cache.credential = payload;
         cache.revision = credential.revision;
-        if cached_access_token_is_fresh(expires_at) {
+        if cached_access_token_is_fresh(expires_at, self.persistence.clock.now()) {
             return Ok(Some(access_token));
         }
 
@@ -693,8 +700,11 @@ impl MicrosoftGraphCredentialTokenProvider {
     }
 }
 
-fn cached_access_token_is_fresh(expires_at: Option<chrono::DateTime<Utc>>) -> bool {
-    expires_at.is_some_and(|expires_at| expires_at > SystemClock.now() + Duration::seconds(60))
+fn cached_access_token_is_fresh(
+    expires_at: Option<chrono::DateTime<Utc>>,
+    now: chrono::DateTime<Utc>,
+) -> bool {
+    expires_at.is_some_and(|expires_at| expires_at > now + Duration::seconds(60))
 }
 
 fn microsoft_graph_audit_fields(

@@ -20,6 +20,7 @@ impl TencentCosDriver {
     ) -> Result<String> {
         let width = max_width.max(1);
         let height = max_height.max(1);
+        // Wall clock: sent to the provider, which checks it against its own clock.
         let now = SystemClock.now();
         let start = now.timestamp();
         let end = (now

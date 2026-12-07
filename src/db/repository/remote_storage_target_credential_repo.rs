@@ -34,6 +34,7 @@ pub async fn upsert<C: ConnectionTrait>(
     schema_version: i32,
     ciphertext: String,
 ) -> Result<remote_storage_target_credential::Model> {
+    // Wall clock: informational stamp; no decision reads it.
     let now = SystemClock.now();
     let active = remote_storage_target_credential::ActiveModel {
         target_id: Set(target_id),

@@ -285,7 +285,9 @@ fn policy_model_from_snapshot(
         allowed_types: StoredStoragePolicyAllowedTypes(policy.allowed_types.clone()),
         is_default: policy.is_default,
         chunk_size: policy.chunk_size,
+        // Wall clock: informational stamp of a transient snapshot model; never persisted.
         created_at: SystemClock.now(),
+        // Wall clock: informational stamp of a transient snapshot model; never persisted.
         updated_at: SystemClock.now(),
     }
 }

@@ -1372,6 +1372,7 @@ fn signed_master_ws_request(
     binding: &master_binding::Model,
     url: &str,
 ) -> Result<tokio_tungstenite::tungstenite::handshake::client::Request> {
+    // Wall clock: inter-node signature timestamp; the peer checks it against its own clock.
     let timestamp = SystemClock.now().timestamp();
     let nonce = aster_forge_utils::id::new_uuid();
     let signature = sign_internal_request(

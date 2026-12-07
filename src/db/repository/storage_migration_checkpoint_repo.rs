@@ -50,6 +50,7 @@ pub async fn create<C: ConnectionTrait>(
     db: &C,
     input: CreateCheckpointInput<'_>,
 ) -> Result<storage_migration_checkpoint::Model> {
+    // Wall clock: informational stamp; no decision reads it.
     let now = SystemClock.now();
     storage_migration_checkpoint::ActiveModel {
         task_id: Set(input.task_id),
@@ -110,6 +111,7 @@ pub async fn advance<C: ConnectionTrait>(
     delta: CheckpointDelta,
     last_error: Option<&str>,
 ) -> Result<storage_migration_checkpoint::Model> {
+    // Wall clock: informational stamp; no decision reads it.
     let updated = SystemClock.now();
     let result = StorageMigrationCheckpoint::update_many()
         .col_expr(
@@ -197,6 +199,7 @@ pub async fn set_stage(
         )
         .col_expr(
             storage_migration_checkpoint::Column::UpdatedAt,
+            // Wall clock: informational stamp; no decision reads it.
             Expr::value(SystemClock.now()),
         )
         .filter(storage_migration_checkpoint::Column::TaskId.eq(task_id))

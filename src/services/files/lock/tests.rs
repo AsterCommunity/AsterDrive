@@ -398,7 +398,9 @@ async fn build_lock_test_fixture_with_pool_size(pool_size: u32) -> LockTestFixtu
         storage_change_bus,
         storage_event_streams: Default::default(),
         background_task_dispatch_wakeup: aster_forge_tasks::TaskWakeup::default(),
-        remote_protocol: crate::runtime::PrimaryAppState::new_remote_protocol(),
+        remote_protocol: crate::runtime::PrimaryAppState::new_remote_protocol(
+            forge_stores.clock.clone(),
+        ),
     };
 
     LockTestFixture {

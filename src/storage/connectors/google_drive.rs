@@ -8,7 +8,6 @@ use crate::db::repository::storage_policy_connector_credential_repo as repo;
 use crate::services::storage_policy::credential::crypto;
 use async_trait::async_trait;
 use base64::Engine as _;
-use chrono::Utc;
 use provider::{CredentialUse, GoogleTokenProvider};
 use rand::RngExt;
 use serde::{Deserialize, Serialize};
@@ -539,6 +538,7 @@ impl StorageConnector for GoogleDriveConnector {
                     credential.policy_id,
                     payload,
                     CredentialUse::Runtime,
+                    persistence.clock.clone(),
                 )?,
             },
         )))
@@ -625,6 +625,7 @@ impl StorageConnector for GoogleDriveConnector {
             _policy.id,
             payload,
             CredentialUse::Validation,
+            persistence.clock.clone(),
         )?;
         let config = Self::decode_config(_policy)?;
         let driver = GoogleDriveDriver::new(
@@ -668,7 +669,7 @@ impl StorageConnector for GoogleDriveConnector {
         }
         auth.status = StorageCredentialStatus::Authorized;
         auth.status_reason = None;
-        auth.last_validated_at = Some(Utc::now());
+        auth.last_validated_at = Some(persistence.clock.now());
         Ok(StorageCredentialValidationOutcome {
             credential: current,
             credential_payload: encode(&payload)?,
@@ -755,6 +756,7 @@ impl StorageConnector for GoogleDriveConnector {
                 policy.id,
                 payload,
                 CredentialUse::Runtime,
+                context.clock().clone(),
             )?,
             config.root_folder_id,
             config.shared_drive_id,

@@ -63,6 +63,7 @@ pub async fn ensure_policy_groups_seeded(
                         &txn,
                         group.id,
                         default_policy.id,
+                        // Wall clock: informational stamp; no decision reads it.
                         SystemClock.now(),
                     )
                     .await?;
@@ -70,6 +71,7 @@ pub async fn ensure_policy_groups_seeded(
                 group
             }
             None => {
+                // Wall clock: informational stamp; no decision reads it.
                 let now = SystemClock.now();
                 let group = policy_group_repo::create_group(
                     &txn,
@@ -104,6 +106,7 @@ pub async fn ensure_policy_groups_seeded(
         };
         policy_group_repo::set_only_default_group(&txn, default_group.id).await?;
 
+        // Wall clock: informational stamp; no decision reads it.
         user_repo::assign_policy_group_to_unassigned(&txn, default_group.id, SystemClock.now())
             .await
             .map_aster_err(AsterError::database_operation)?;

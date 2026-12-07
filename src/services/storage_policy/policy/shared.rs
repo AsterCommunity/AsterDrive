@@ -230,6 +230,7 @@ pub(super) async fn replace_placement_rules<C: sea_orm::ConnectionTrait>(
 ) -> Result<()> {
     validate_placement_rules(db, rules).await?;
     policy_placement_repo::delete_rules_by_group(db, group_id).await?;
+    // Wall clock: informational stamp; no decision reads it.
     let now = SystemClock.now();
     for rule in rules {
         let matcher = serialize_matcher(rule.matcher.clone())?;

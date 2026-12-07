@@ -472,7 +472,9 @@ impl StorageConnector for RemoteConnector {
             tunnel_last_handshake_at: None,
             binding_revision: 1,
             binding_applied_revision: 0,
+            // Wall clock: informational stamp of a transient model; never persisted.
             created_at: SystemClock.now(),
+            // Wall clock: informational stamp of a transient model; never persisted.
             updated_at: SystemClock.now(),
         };
         let config = Self::decode_config(policy)?;

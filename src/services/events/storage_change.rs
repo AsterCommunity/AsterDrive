@@ -246,6 +246,7 @@ impl StorageChangeEvent {
             root_affected,
             affects_quota: false,
             storage_delta: None,
+            // Wall clock: display only.
             at: SystemClock.now(),
         }
     }
@@ -280,6 +281,7 @@ impl StorageChangeEvent {
             root_affected,
             affects_quota: false,
             storage_delta: None,
+            // Wall clock: display only.
             at: SystemClock.now(),
         }
     }
@@ -311,6 +313,7 @@ impl StorageChangeEvent {
             root_affected: false,
             affects_quota: true,
             storage_delta: None,
+            // Wall clock: display only.
             at: SystemClock.now(),
         }
     }

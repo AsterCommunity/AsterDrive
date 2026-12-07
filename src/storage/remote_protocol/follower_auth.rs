@@ -43,6 +43,7 @@ pub async fn send_signed_master_request(
             format!("parse remote master request url: {error}"),
         )
     })?;
+    // Wall clock: inter-node signature timestamp; the peer checks it against its own clock.
     let timestamp = SystemClock.now().timestamp();
     let nonce = aster_forge_utils::id::new_uuid();
     let signature = sign_internal_request(

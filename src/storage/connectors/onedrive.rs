@@ -1,5 +1,4 @@
 //! Provider evidence: developer-docs/zh-CN/reference/storage-provider-evidence.md#onedrive
-use aster_forge_utils::time::{Clock as _, SystemClock};
 use async_trait::async_trait;
 use sea_orm::ConnectionTrait;
 use secrecy::{ExposeSecret, SecretString};
@@ -1698,7 +1697,7 @@ impl StorageConnector for OneDriveConnector {
         authorization.subject = Some(root_item.id.clone());
         authorization.status = StorageCredentialStatus::Authorized;
         authorization.status_reason = None;
-        authorization.last_validated_at = Some(SystemClock.now());
+        authorization.last_validated_at = Some(persistence.clock.now());
         authorization.metadata = OneDriveAuthorizationMetadataV1 {
             cloud: connector_config.cloud,
             drive_id: location.drive_id.clone(),
@@ -1762,6 +1761,7 @@ impl StorageConnector for OneDriveConnector {
                 refresh_token_ciphertext: credential.refresh_token_ciphertext.clone(),
                 expires_at: credential.expires_at,
             },
+            context.clock().clone(),
         )?;
         let client = MicrosoftGraphClient::new(MicrosoftGraphClientConfig::with_token_provider(
             credential.cloud.graph_base_url(),

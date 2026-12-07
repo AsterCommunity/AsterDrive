@@ -82,6 +82,7 @@ pub(super) async fn prepare_common(
                     &crate::services::storage_policy::credential::OauthCredentialPersistence {
                         db: database.clone(),
                         audit_logs: initialized.forge_stores.audit_logs.clone(),
+                        clock: initialized.forge_stores.clock.clone(),
                     },
                     cfg.as_ref(),
                 )

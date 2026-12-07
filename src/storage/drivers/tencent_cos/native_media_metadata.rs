@@ -30,6 +30,7 @@ fn media_info_xml_options() -> ParseOptions {
 
 impl TencentCosDriver {
     pub(super) fn signed_ci_media_info_url(&self, path: &str) -> Result<String> {
+        // Wall clock: sent to the provider, which checks it against its own clock.
         let now = SystemClock.now();
         let start = now.timestamp();
         let end = (now

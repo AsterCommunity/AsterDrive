@@ -474,7 +474,9 @@ async fn presigned_urls_include_base_path_response_options_and_signature() {
 
 #[tokio::test]
 async fn reverse_tunnel_driver_rejects_presigned_browser_urls() {
-    let remote_protocol = crate::runtime::PrimaryAppState::new_remote_protocol();
+    let remote_protocol = crate::runtime::PrimaryAppState::new_remote_protocol(
+        std::sync::Arc::new(aster_forge_utils::time::SystemClock),
+    );
     let follower = build_reverse_follower_with_capabilities(
         r#"{
             "protocol_version":"v7",

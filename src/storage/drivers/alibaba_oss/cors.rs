@@ -204,6 +204,7 @@ impl OssCorsClient {
                 region: &self.region,
                 access_key: &self.access_key,
                 secret_key: &self.secret_key,
+                // Wall clock: sent to the provider, which checks it against its own clock.
                 now: SystemClock.now(),
             },
             xml.as_ref().map(|_| "application/xml"),

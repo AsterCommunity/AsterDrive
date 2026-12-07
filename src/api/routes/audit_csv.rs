@@ -30,6 +30,7 @@ pub(crate) fn response(export: PreparedAuditCsvExport) -> HttpResponse {
     let filename = format!(
         "asterdrive_audit_{}_{}.csv",
         safe_filename_component(&export_name),
+        // Wall clock: display only.
         SystemClock.now().format("%Y%m%dT%H%M%SZ")
     );
 

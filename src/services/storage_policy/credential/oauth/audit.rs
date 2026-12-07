@@ -74,14 +74,17 @@ pub(crate) async fn log_storage_credential_oauth_audit(
     .await;
 }
 
-/// The writer connection and audit store a storage credential token provider persists through:
-/// its rotated tokens on `db`, its OAuth audit through `audit_logs`.
+/// The writer connection, audit store and clock a storage credential token provider persists
+/// through: its rotated tokens on `db`, its OAuth audit through `audit_logs`, token freshness and
+/// refresh stamps from `clock`.
 #[derive(Clone)]
 pub struct OauthCredentialPersistence {
     /// The writer connection.
     pub(crate) db: sea_orm::DatabaseConnection,
     /// The audit log store on the same writer pool.
     pub(crate) audit_logs: aster_forge_audit::AuditLogStore,
+    /// The process clock.
+    pub(crate) clock: std::sync::Arc<dyn aster_forge_utils::time::Clock>,
 }
 
 impl OauthCredentialPersistence {
@@ -90,6 +93,7 @@ impl OauthCredentialPersistence {
         Self {
             db: state.writer_db().clone(),
             audit_logs: state.forge_stores().audit_logs.clone(),
+            clock: state.forge_stores().clock.clone(),
         }
     }
 }

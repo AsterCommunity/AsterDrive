@@ -28,6 +28,7 @@ impl TestContext {
         let persistence = crate::services::storage_policy::credential::OauthCredentialPersistence {
             db: db.clone(),
             audit_logs: forge_stores.audit_logs.clone(),
+            clock: forge_stores.clock.clone(),
         };
         let policy = test_support::insertable_policy(test_support::policy(
             GoogleDriveConnector::ID,
@@ -69,6 +70,7 @@ impl TestContext {
             &self.config,
             &self.runtime,
             &self.registry,
+            std::sync::Arc::new(aster_forge_utils::time::SystemClock),
             None,
         )
     }
@@ -300,6 +302,7 @@ async fn encrypted_credential_info_failure_states_and_runtime_revocation() {
         policy.id,
         payload(),
         CredentialUse::Runtime,
+        Arc::new(SystemClock),
     )
     .unwrap();
     assert_eq!(provider.access_token().await.unwrap(), "private-access");

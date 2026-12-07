@@ -555,6 +555,7 @@ impl StorageCapacityInfo {
             available_bytes: None,
             used_bytes: None,
             source: source.into(),
+            // Wall clock: display only.
             observed_at: SystemClock.now(),
         }
     }
@@ -567,6 +568,7 @@ impl StorageCapacityInfo {
             available_bytes: None,
             used_bytes: None,
             source: source.into(),
+            // Wall clock: display only.
             observed_at: SystemClock.now(),
         }
     }

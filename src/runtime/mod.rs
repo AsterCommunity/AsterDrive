@@ -171,10 +171,12 @@ pub trait FollowerRuntimeState: SharedRuntimeState {
 }
 
 impl PrimaryAppState {
-    /// Creates the remote protocol runtime handed to the driver registry;
-    /// one instance per process.
-    pub fn new_remote_protocol() -> Arc<RemoteProtocolRuntime> {
-        Arc::new(RemoteProtocolRuntime::new())
+    /// Creates the remote protocol runtime handed to the driver registry, reading the process
+    /// `clock`; one instance per process.
+    pub fn new_remote_protocol(
+        clock: Arc<dyn aster_forge_utils::time::Clock>,
+    ) -> Arc<RemoteProtocolRuntime> {
+        Arc::new(RemoteProtocolRuntime::new(clock))
     }
 
     /// Whether SQLite storage is configured with separate reader/writer handles.
@@ -611,7 +613,9 @@ mod tests {
             storage_change_bus,
             storage_event_streams: Default::default(),
             background_task_dispatch_wakeup: aster_forge_tasks::TaskWakeup::default(),
-            remote_protocol: crate::runtime::PrimaryAppState::new_remote_protocol(),
+            remote_protocol: crate::runtime::PrimaryAppState::new_remote_protocol(
+                forge_stores.clock.clone(),
+            ),
         };
         state
             .driver_registry

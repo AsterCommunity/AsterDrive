@@ -344,6 +344,7 @@ fn default_extract_output_folder_name(source_file_name: &str) -> String {
     {
         return stripped.to_string();
     }
+    // Wall clock: display only; names the output folder.
     format!("extracted-{}", SystemClock.now().format("%Y%m%d-%H%M%S"))
 }
 

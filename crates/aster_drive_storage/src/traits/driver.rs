@@ -102,6 +102,7 @@ impl DirectDownloadRequest {
     /// resulting timestamp overflows, `expires_at` stays `None` rather than
     /// failing the constructor.
     pub fn temporary_url(url: impl Into<String>, expires_in: std::time::Duration) -> Self {
+        // Wall clock: informational expiry of a provider URL; the provider enforces it.
         let expires_at = chrono::Duration::from_std(expires_in)
             .ok()
             .and_then(|duration| SystemClock.now().checked_add_signed(duration));

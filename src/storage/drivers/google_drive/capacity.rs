@@ -42,6 +42,7 @@ impl GoogleDriveDriver {
             available_bytes: None,
             used_bytes: None,
             source: "google_drive_account".into(),
+            // Wall clock: display only.
             observed_at: SystemClock.now(),
         };
         if self.shared_drive_id.is_some() {

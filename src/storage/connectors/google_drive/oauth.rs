@@ -129,7 +129,7 @@ impl GoogleDriveConnector {
                 "invalid Google OAuth token response",
             )
         })?;
-        token.validate()?;
+        token.validate(now)?;
         let current = repo::find_by_policy(context.writer_db(), policy.id)
             .await?
             .ok_or_else(|| AsterError::record_not_found("Google Drive credential"))?;

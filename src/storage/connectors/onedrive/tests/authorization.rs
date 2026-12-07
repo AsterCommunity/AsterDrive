@@ -56,6 +56,7 @@ impl Fixture {
             &self.config,
             &self.runtime,
             &self.registry,
+            std::sync::Arc::new(aster_forge_utils::time::SystemClock),
             None,
         )
     }

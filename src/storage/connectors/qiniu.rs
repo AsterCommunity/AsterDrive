@@ -561,7 +561,14 @@ mod tests {
         let runtime_driver = registry.get_driver(&policy).unwrap();
         assert!(runtime_driver.extensions().multipart.is_some());
         assert!(runtime_driver.extensions().provider_resumable.is_some());
-        let context = StorageConnectorContext::new(&db, &config, &runtime, &registry, None);
+        let context = StorageConnectorContext::new(
+            &db,
+            &config,
+            &runtime,
+            &registry,
+            std::sync::Arc::new(aster_forge_utils::time::SystemClock),
+            None,
+        );
         let snapshot = QiniuConnector
             .cleanup_snapshot_for_policy(&context, &policy)
             .await

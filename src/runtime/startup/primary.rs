@@ -25,7 +25,8 @@ pub async fn prepare_primary(role: crate::runtime::role::ServeRole) -> Result<Pr
     let storage_change_bus =
         crate::services::events::storage_change::build_storage_change_bus(&common.cfg.config_sync)?;
 
-    let remote_protocol = crate::runtime::PrimaryAppState::new_remote_protocol();
+    let remote_protocol =
+        crate::runtime::PrimaryAppState::new_remote_protocol(common.forge_stores.clock.clone());
     remote_protocol.set_metrics(common.metrics.clone());
     remote_protocol.set_persistence_db(common.db_handles.writer().clone());
     remote_protocol.set_audit_runtime(runtime_config.clone(), common.audit_writer.clone());

@@ -44,6 +44,7 @@ impl QiniuDriver {
     }
 
     pub(super) fn sign_management(&self, request: &mut reqwest::Request) -> Result<()> {
+        // Wall clock: sent to the provider, which checks it against its own clock.
         let date = SystemClock.now().format("%Y%m%dT%H%M%SZ").to_string();
         let content_type = request
             .headers()
