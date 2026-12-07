@@ -4,10 +4,10 @@ mod import;
 mod staging;
 
 use aster_forge_tasks::TaskExecutionContext;
+use aster_forge_utils::time::{Clock as _, SystemClock};
 use std::path::Path;
 
 use aster_forge_tasks::{set_task_step_active, set_task_step_succeeded};
-use chrono::Utc;
 
 use super::common::{build_folder_display_path, create_unique_folder_in_scope};
 use crate::config::operations;
@@ -343,7 +343,7 @@ fn default_extract_output_folder_name(source_file_name: &str) -> String {
     {
         return stripped.to_string();
     }
-    format!("extracted-{}", Utc::now().format("%Y%m%d-%H%M%S"))
+    format!("extracted-{}", SystemClock.now().format("%Y%m%d-%H%M%S"))
 }
 
 fn ensure_source_archive_allowed(

@@ -50,6 +50,7 @@ pub(crate) mod trash;
 pub mod types;
 
 use aster_forge_db::transaction;
+use aster_forge_utils::time::{Clock as _, SystemClock};
 use chrono::{Duration, Utc};
 use sea_orm::{ConnectionTrait, DatabaseConnection, Set};
 use std::collections::HashMap;
@@ -537,7 +538,7 @@ impl<S: BackgroundTaskSpec> TypedTaskCreate<S> {
         display_name: impl Into<String>,
         payload: S::Payload,
     ) -> Self {
-        let now = Utc::now();
+        let now = SystemClock.now();
         Self {
             display_name: display_name.into(),
             payload,

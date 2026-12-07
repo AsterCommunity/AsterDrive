@@ -1,4 +1,4 @@
-use chrono::Utc;
+use aster_forge_utils::time::{Clock as _, SystemClock};
 use sea_orm::{ConnectionTrait, Set};
 
 use crate::db::repository::file_repo;
@@ -18,7 +18,7 @@ pub(crate) async fn create_nondedup_blob_with_key<C: ConnectionTrait>(
         ));
     }
 
-    let now = Utc::now();
+    let now = SystemClock.now();
 
     file_repo::create_blob(
         db,
@@ -48,7 +48,7 @@ pub(crate) async fn create_opaque_nondedup_blob<C: ConnectionTrait>(
     object_id: &str,
     storage_path: &str,
 ) -> Result<file_blob::Model> {
-    let now = Utc::now();
+    let now = SystemClock.now();
     let file_hash = format!("{hash_prefix}-{object_id}");
 
     file_repo::create_blob(

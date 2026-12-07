@@ -1,5 +1,6 @@
 //! 存储策略服务子模块：`shared`。
 
+use aster_forge_utils::time::{Clock as _, SystemClock};
 use chrono::Utc;
 use sea_orm::Set;
 
@@ -229,7 +230,7 @@ pub(super) async fn replace_placement_rules<C: sea_orm::ConnectionTrait>(
 ) -> Result<()> {
     validate_placement_rules(db, rules).await?;
     policy_placement_repo::delete_rules_by_group(db, group_id).await?;
-    let now = Utc::now();
+    let now = SystemClock.now();
     for rule in rules {
         let matcher = serialize_matcher(rule.matcher.clone())?;
         let created = policy_placement_repo::create_rule(

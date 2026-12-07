@@ -6,6 +6,7 @@ use crate::{
 };
 use aster_drive_model::entities::{file, folder, workspace_activity};
 use aster_drive_model::types::AuditAction;
+use aster_forge_utils::time::{Clock as _, SystemClock};
 pub(crate) use batch::ActivityBatch;
 use chrono::Utc;
 use sea_orm::{ColumnTrait, ConnectionTrait, EntityTrait, QueryFilter, Set, sea_query::Expr};
@@ -354,7 +355,7 @@ pub(crate) async fn file_created<C: ConnectionTrait>(
             ActivityResource::File(f),
             action,
             serde_json::json!({"folder_id":f.folder_id}),
-            Utc::now(),
+            SystemClock.now(),
         ),
     )
     .await
@@ -374,7 +375,7 @@ pub(crate) async fn folder_created<C: ConnectionTrait>(
             ActivityResource::Folder(f),
             AuditAction::FolderCreate,
             serde_json::json!({"parent_id":f.parent_id}),
-            Utc::now(),
+            SystemClock.now(),
         ),
     )
     .await
@@ -401,7 +402,7 @@ pub(crate) async fn file_changed<C: ConnectionTrait>(
             .await?,
         );
     }
-    let now = Utc::now();
+    let now = SystemClock.now();
     file::Entity::update_many()
         .col_expr(
             file::Column::ModifiedByUserId,
@@ -442,7 +443,7 @@ pub(crate) async fn file_changed<C: ConnectionTrait>(
                 })?,
                 change.details,
             ),
-            Utc::now(),
+            SystemClock.now(),
         ),
     )
     .await
@@ -469,7 +470,7 @@ pub(crate) async fn folder_changed<C: ConnectionTrait>(
             .await?,
         );
     }
-    let now = Utc::now();
+    let now = SystemClock.now();
     folder::Entity::update_many()
         .col_expr(
             folder::Column::ModifiedByUserId,
@@ -510,7 +511,7 @@ pub(crate) async fn folder_changed<C: ConnectionTrait>(
                 })?,
                 change.details,
             ),
-            Utc::now(),
+            SystemClock.now(),
         ),
     )
     .await
@@ -751,7 +752,7 @@ pub(crate) async fn file_copied<C: ConnectionTrait>(
     target: &file::Model,
 ) -> Result<()> {
     let mut records = Vec::with_capacity(2);
-    file_copy_records(&mut records, ctx, source, target, Utc::now());
+    file_copy_records(&mut records, ctx, source, target, SystemClock.now());
     workspace_activity_repo::append_many(db, records).await
 }
 
@@ -791,7 +792,7 @@ pub(crate) async fn folder_copied<C: ConnectionTrait>(
     target: &folder::Model,
 ) -> Result<()> {
     let mut records = Vec::with_capacity(2);
-    folder_copy_records(&mut records, ctx, source, target, Utc::now());
+    folder_copy_records(&mut records, ctx, source, target, SystemClock.now());
     workspace_activity_repo::append_many(db, records).await
 }
 

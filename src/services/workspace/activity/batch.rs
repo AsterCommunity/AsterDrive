@@ -1,6 +1,7 @@
 //! Bulk persistence on the caller's transaction. Buffers contain event projections, never
 //! duplicate file/folder models (which can include large owned strings).
 use super::*;
+use aster_forge_utils::time::{Clock as _, SystemClock};
 
 struct PendingChange {
     model: workspace_activity::ActiveModel,
@@ -41,7 +42,7 @@ impl<'a> ActivityBatch<'a> {
                 ActivityResource::File(before),
                 action,
                 serde_json::Value::Null,
-                Utc::now(),
+                SystemClock.now(),
             ),
             details,
             location: target.map(|parent| (before.folder_id, parent, before.name.clone())),
@@ -62,7 +63,7 @@ impl<'a> ActivityBatch<'a> {
                 ActivityResource::Folder(before),
                 action,
                 serde_json::Value::Null,
-                Utc::now(),
+                SystemClock.now(),
             ),
             details,
             location: target.map(|parent| (before.parent_id, parent, before.name.clone())),
@@ -174,11 +175,23 @@ impl<'a> ActivityBatch<'a> {
     }
 
     pub fn file_copied(&mut self, source: &file::Model, target: &file::Model) {
-        file_copy_records(&mut self.copies, self.context, source, target, Utc::now());
+        file_copy_records(
+            &mut self.copies,
+            self.context,
+            source,
+            target,
+            SystemClock.now(),
+        );
     }
 
     pub fn folder_copied(&mut self, source: &folder::Model, target: &folder::Model) {
-        folder_copy_records(&mut self.copies, self.context, source, target, Utc::now());
+        folder_copy_records(
+            &mut self.copies,
+            self.context,
+            source,
+            target,
+            SystemClock.now(),
+        );
     }
 
     /// Producers bound the batch by the API selection or staged tree page. Shared parent
@@ -194,7 +207,7 @@ impl<'a> ActivityBatch<'a> {
             .into_iter()
             .collect::<Vec<_>>();
         let paths = crate::services::files::folder::build_folder_paths(db, &parents).await?;
-        let now = Utc::now();
+        let now = SystemClock.now();
         let mut records = self.copies;
         records.reserve(self.changes.len());
         for mut change in self.changes {

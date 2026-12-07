@@ -340,7 +340,7 @@ pub async fn create(
                 .await?;
                 crate::services::system_setup::require_needs_storage(txn).await?;
             }
-            let now = Utc::now();
+            let now = state.forge_stores().clock.now();
             let model = storage_policy::ActiveModel {
                 name: Set(name),
                 max_file_size: Set(max_file_size),
@@ -717,7 +717,7 @@ pub async fn update(
                 active.allowed_types = Set(serialize_allowed_types(&v)?);
             }
             active.storage_config = Set(storage_config);
-            active.updated_at = Set(Utc::now());
+            active.updated_at = Set(state.forge_stores().clock.now());
             let result = active
                 .update(txn)
                 .await

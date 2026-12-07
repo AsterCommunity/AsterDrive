@@ -1,12 +1,12 @@
 //! 文件服务子模块：`transfer`。
 
 use aster_forge_db::transaction;
+use aster_forge_utils::time::{Clock as _, SystemClock};
 use std::{
     borrow::Cow,
     collections::{BTreeMap, HashMap},
 };
 
-use chrono::Utc;
 use sea_orm::{ActiveModelTrait, Set};
 
 use crate::db::repository::{file_repo, property_repo};
@@ -354,7 +354,7 @@ pub(crate) async fn duplicate_file_record_without_initial_revision_in_scope_on<
     let scope = creation.scope();
     let dest_folder_id = creation.folder_id();
     let blob = file_repo::find_blob_by_id(db, src.blob_id).await?;
-    let now = Utc::now();
+    let now = SystemClock.now();
     let blob_size = blob.size;
 
     storage::lock_storage_usage(db, scope).await?;

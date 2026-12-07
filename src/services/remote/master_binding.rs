@@ -15,6 +15,7 @@ use crate::storage::remote_protocol::{
 use aster_drive_model::entities::master_binding;
 use aster_drive_model::types::ResolvedRemoteTransport;
 use aster_drive_storage::StorageDriver;
+use aster_forge_utils::time::{Clock as _, SystemClock};
 use chrono::Utc;
 use sea_orm::{ConnectionTrait, Set};
 use std::sync::Arc;
@@ -72,7 +73,7 @@ pub async fn upsert_from_enrollment<C: ConnectionTrait>(
     input: UpsertMasterBindingInput,
 ) -> Result<(master_binding::Model, &'static str)> {
     let normalized = normalize_upsert_input(input)?;
-    let now = Utc::now();
+    let now = SystemClock.now();
 
     match master_binding_repo::find_by_access_key(db, &normalized.access_key).await? {
         Some(existing) => update_existing_from_enrollment(db, existing, &normalized, now).await,

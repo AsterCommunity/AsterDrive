@@ -1,7 +1,8 @@
 //! 存储策略删除后的临时对象兜底清理任务。
 
 use aster_forge_tasks::TaskExecutionContext;
-use chrono::{Duration, Utc};
+use aster_forge_utils::time::{Clock as _, SystemClock};
+use chrono::Duration;
 
 use crate::constants::HOUR_SECS;
 use crate::errors::{AsterError, Result};
@@ -61,7 +62,7 @@ pub(crate) async fn create_storage_policy_temp_cleanup_task(
         multipart_uploads: dedup_multipart_targets(multipart_uploads.iter().cloned()),
     };
 
-    let cleanup_after = chrono::Utc::now()
+    let cleanup_after = state.forge_stores().clock.now()
         + Duration::seconds(u64_to_i64(
             TEMP_CLEANUP_GRACE_SECS,
             "storage policy temp cleanup grace",
@@ -283,8 +284,8 @@ fn policy_model_from_snapshot(
         allowed_types: StoredStoragePolicyAllowedTypes(policy.allowed_types.clone()),
         is_default: policy.is_default,
         chunk_size: policy.chunk_size,
-        created_at: Utc::now(),
-        updated_at: Utc::now(),
+        created_at: SystemClock.now(),
+        updated_at: SystemClock.now(),
     }
 }
 

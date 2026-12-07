@@ -6,6 +6,7 @@
 //! - 详情接口额外计算 `storage_used`，但列表接口不走这段递归统计。
 
 use aster_forge_db::transaction;
+use aster_forge_utils::time::{Clock as _, SystemClock};
 use std::collections::BTreeSet;
 
 use chrono::Utc;
@@ -775,7 +776,7 @@ async fn update_folder_row_on<
         NullablePatch::Null => active.policy_id = Set(None),
         NullablePatch::Value(pid) => active.policy_id = Set(Some(pid)),
     }
-    active.updated_at = Set(Utc::now());
+    active.updated_at = Set(SystemClock.now());
     let mut updated = active
         .update(txn)
         .await

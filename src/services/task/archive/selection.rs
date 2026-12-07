@@ -1,5 +1,6 @@
 //! 归档任务子模块：`selection`。
 
+use aster_forge_utils::time::{Clock as _, SystemClock};
 use std::{
     collections::{HashMap, HashSet},
     io::{self, Write},
@@ -7,7 +8,6 @@ use std::{
 };
 
 use actix_web::HttpResponse;
-use chrono::Utc;
 use futures::{Stream, StreamExt};
 
 use super::common::{
@@ -954,7 +954,7 @@ fn default_archive_name(selection: &batch::NormalizedSelection) -> String {
         return file.name.clone();
     }
 
-    format!("archive-{}", Utc::now().format("%Y%m%d-%H%M%S"))
+    format!("archive-{}", SystemClock.now().format("%Y%m%d-%H%M%S"))
 }
 
 #[cfg(test)]

@@ -1,5 +1,6 @@
 //! 上传服务子模块：`shared`。
 
+use aster_forge_utils::time::{Clock as _, SystemClock};
 use chrono::Utc;
 use sea_orm::{ConnectionTrait, Set};
 use std::future::Future;
@@ -289,7 +290,7 @@ pub(crate) async fn mark_session_failed<C: ConnectionTrait>(db: &C, upload_id: &
     if let Ok(session) = upload_session_repo::find_by_id(db, upload_id).await {
         let mut active: upload_session::ActiveModel = session.into();
         active.status = Set(UploadSessionStatus::Failed);
-        active.updated_at = Set(Utc::now());
+        active.updated_at = Set(SystemClock.now());
         if let Err(error) = upload_session_repo::update(db, active).await {
             tracing::warn!("failed to mark session {upload_id} as failed: {error}");
         }
