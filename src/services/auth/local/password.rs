@@ -158,7 +158,10 @@ pub(crate) async fn verify_account_password(
                 password,
                 source: client_source(ip_address),
             },
-            |parsed| find_local_account(state.writer_db(), parsed),
+            |parsed| {
+                let parsed = parsed.clone();
+                async move { find_local_account(state.writer_db(), &parsed).await }
+            },
         )
         .await
         .map_err(credential_error)?;

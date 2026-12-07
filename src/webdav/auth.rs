@@ -216,7 +216,10 @@ async fn authenticate_basic(
                 password,
                 source: client_ip,
             },
-            |parsed| find_webdav_account(state.writer_db(), parsed),
+            |parsed| {
+                let parsed = parsed.clone();
+                async move { find_webdav_account(state.writer_db(), &parsed).await }
+            },
         )
         .await
         .map_err(credential_error)?;
