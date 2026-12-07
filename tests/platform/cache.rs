@@ -71,9 +71,24 @@ async fn test_memory_cache_round_trips_json_and_ignores_invalid_json() {
 }
 
 #[tokio::test]
+async fn test_unknown_cache_backend_is_a_configuration_error() {
+    let refused = aster_forge_cache::create_cache_with_policy(
+        &cache_config("unknown-backend", 60),
+        aster_forge_cache::CacheBackendFailurePolicy::ReturnError,
+        CacheMetrics::disabled(),
+    )
+    .await;
+
+    assert!(matches!(
+        refused,
+        Err(aster_forge_cache::CacheError::InvalidConfiguration { .. })
+    ));
+}
+
+#[tokio::test]
 async fn test_memory_cache_delete_and_invalidate_prefix_remove_entries_and_reservations() {
     let cache = aster_forge_cache::create_cache_with_policy(
-        &cache_config("unknown-backend", 60),
+        &cache_config("memory", 60),
         aster_forge_cache::CacheBackendFailurePolicy::ReturnError,
         CacheMetrics::disabled(),
     )
