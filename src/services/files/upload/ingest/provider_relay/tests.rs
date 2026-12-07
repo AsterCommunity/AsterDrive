@@ -1,3 +1,4 @@
+use aster_forge_utils::time::{Clock as _, SystemClock};
 use std::collections::VecDeque;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -365,7 +366,7 @@ impl Fixture {
     async fn new(behaviors: impl IntoIterator<Item = FragmentBehavior>) -> Self {
         let state = crate::runtime::tasks::test_support::setup_primary_state().await;
         let state = Arc::new(state.get_ref().clone());
-        let now = Utc::now();
+        let now = SystemClock.now();
         let user = user::ActiveModel {
             username: Set(format!("relay-test-{}", uuid::Uuid::new_v4())),
             email: Set(format!("relay-{}@test.invalid", uuid::Uuid::new_v4())),
@@ -614,7 +615,7 @@ async fn invalid_expired_and_out_of_order_ranges_never_reach_provider() {
     }
 
     let mut expired = fixture.session.clone();
-    expired.expires_at = Utc::now() - Duration::seconds(1);
+    expired.expires_at = SystemClock.now() - Duration::seconds(1);
     assert!(
         upload_bytes_with_context(
             fixture.state.as_ref(),
@@ -859,7 +860,7 @@ async fn stale_claim_is_recovered_only_when_provider_still_expects_same_offset()
     upload_session_part::Entity::update_many()
         .col_expr(
             upload_session_part::Column::UpdatedAt,
-            Expr::value(Utc::now() - Duration::minutes(10)),
+            Expr::value(SystemClock.now() - Duration::minutes(10)),
         )
         .filter(upload_session_part::Column::UploadId.eq(&fixture.session.id))
         .filter(upload_session_part::Column::PartNumber.eq(1))

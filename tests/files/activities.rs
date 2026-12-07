@@ -3,6 +3,7 @@ use crate::common;
 use actix_web::{http::StatusCode, test};
 use aster_drive::db::repository::{file_repo, folder_repo, workspace_activity_repo};
 use aster_drive_model::entities::{file, workspace_activity};
+use aster_forge_utils::time::{Clock as _, SystemClock};
 use sea_orm::{
     ActiveModelTrait, ColumnTrait, ConnectionTrait, EntityTrait, QueryFilter, QueryOrder, Set,
 };
@@ -316,7 +317,7 @@ async fn historical_unknown_attribution_and_retention_do_not_fabricate_an_author
     let before = file_repo::find_by_id(state.writer_db(), id).await.unwrap();
     workspace_activity_repo::delete_before(
         state.writer_db(),
-        chrono::Utc::now() + chrono::Duration::days(1),
+        SystemClock.now() + chrono::Duration::days(1),
     )
     .await
     .unwrap();
@@ -906,7 +907,7 @@ async fn retention_config_is_independent_bounded_and_keeps_current_attribution()
     let id = common::create_empty_file_via_api(&app, &token, "retention-657.txt", None).await;
     let first = events(&state, "file", id).await.remove(0);
     let mut old: workspace_activity::ActiveModel = first.into();
-    old.created_at = Set(chrono::Utc::now() - chrono::Duration::days(2));
+    old.created_at = Set(SystemClock.now() - chrono::Duration::days(2));
     old.update(state.writer_db()).await.unwrap();
     request!(
         app,
@@ -1107,7 +1108,7 @@ async fn overview_counts_one_deletion_operation_for_a_batch_tree() {
         overview["data"]["daily_reports"][0]["deletions"], 1,
         "{overview}"
     );
-    let now = chrono::Utc::now();
+    let now = SystemClock.now();
     let counts = workspace_activity_repo::action_counts_in_windows(
         state.writer_db(),
         &[(

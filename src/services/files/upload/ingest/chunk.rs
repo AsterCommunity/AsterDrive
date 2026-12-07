@@ -1260,6 +1260,7 @@ pub mod test_support {
 mod tests {
     use super::*;
     use actix_web::FromRequest;
+    use aster_forge_utils::time::{Clock as _, SystemClock};
     use std::time::Duration;
 
     /// Build an upload-session fixture with required placement bindings and the state under test.
@@ -1267,7 +1268,7 @@ mod tests {
         object_temp_key: Option<&str>,
         object_multipart_id: Option<&str>,
     ) -> upload_session::Model {
-        let now = chrono::Utc::now();
+        let now = SystemClock.now();
         upload_session::Model {
             id: "chunk-test".to_string(),
             user_id: 1,
@@ -1492,7 +1493,7 @@ mod tests {
                     0
                 }
                 1 => {
-                    session.expires_at = Utc::now() - chrono::Duration::seconds(1);
+                    session.expires_at = SystemClock.now() - chrono::Duration::seconds(1);
                     0
                 }
                 2 => -1,

@@ -20,6 +20,7 @@ mod tests {
     use super::*;
     use aster_forge_audit::AuditLogCreate;
     use aster_forge_runtime::{BufferedWriterState, WriteFailureClass};
+    use aster_forge_utils::time::{Clock as _, SystemClock};
     use sea_orm::ConnectionTrait;
 
     /// An audit store over a migrated in-memory database. With `drop_table`, its table is gone
@@ -69,7 +70,7 @@ mod tests {
                 details: Some(r#"{"safe":true}"#.into()),
                 ip_address: None,
                 user_agent: None,
-                created_at: chrono::Utc::now(),
+                created_at: SystemClock.now(),
             })
             .await
             .unwrap();

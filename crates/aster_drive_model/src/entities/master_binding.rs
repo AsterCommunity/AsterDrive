@@ -87,10 +87,11 @@ impl ActiveModelBehavior for ActiveModel {}
 #[cfg(test)]
 mod tests {
     use super::*;
+    use aster_forge_utils::time::{Clock as _, SystemClock};
 
     #[test]
     fn debug_redacts_master_binding_credentials() {
-        let now = chrono::Utc::now();
+        let now = SystemClock.now();
         let model = Model {
             id: 1,
             name: "master".to_string(),

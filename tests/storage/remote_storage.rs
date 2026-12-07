@@ -1,6 +1,7 @@
 //! 远端存储集成测试。
 
 use crate::common;
+use aster_forge_utils::time::{Clock as _, SystemClock};
 
 use std::io::Cursor;
 use std::path::{Path, PathBuf};
@@ -478,7 +479,7 @@ async fn send_signed_tunnel_json_raw(
 ) -> (reqwest::StatusCode, serde_json::Value) {
     let body = serde_json::to_vec(&value).expect("tunnel JSON body should encode");
     let url = format!("{master_url}{path}");
-    let timestamp = Utc::now().timestamp();
+    let timestamp = SystemClock.now().timestamp();
     let nonce = uuid::Uuid::new_v4().to_string();
     let digest = body_sha256_hex(&body);
     let signature = aster_drive::storage::remote_protocol::sign_internal_request(
@@ -563,7 +564,7 @@ fn signed_tunnel_http_headers(
     path: &str,
     content_length: Option<u64>,
 ) -> reqwest::header::HeaderMap {
-    let timestamp = Utc::now().timestamp();
+    let timestamp = SystemClock.now().timestamp();
     let nonce = uuid::Uuid::new_v4().to_string();
     let signature = sign_internal_request(
         &remote_node.secret_key,
@@ -732,7 +733,7 @@ async fn insert_remote_policy_fixture_with_options(
         aster_drive_storage::StoragePolicyBehaviorConfig::default(),
     )
     .unwrap();
-    let now = Utc::now();
+    let now = SystemClock.now();
     let policy = policy_repo::create(
         state.writer_db(),
         storage_policy::ActiveModel {
@@ -775,8 +776,8 @@ async fn seed_remote_capabilities(
     remote_node.last_capabilities =
         Set(serde_json::to_string(&capabilities).expect("remote capabilities should serialize"));
     remote_node.last_probe_error = Set(String::new());
-    remote_node.last_probe_at = Set(Some(Utc::now()));
-    remote_node.updated_at = Set(Utc::now());
+    remote_node.last_probe_at = Set(Some(SystemClock.now()));
+    remote_node.updated_at = Set(SystemClock.now());
     remote_node
         .update(state.writer_db())
         .await
@@ -802,7 +803,7 @@ async fn set_policy_max_file_size(
 ) {
     let mut active: storage_policy::ActiveModel = policy.clone().into();
     active.max_file_size = Set(max_file_size);
-    active.updated_at = Set(Utc::now());
+    active.updated_at = Set(SystemClock.now());
     active
         .update(state.writer_db())
         .await
@@ -901,7 +902,7 @@ async fn mark_remote_node_enrollment_completed(
         return;
     }
 
-    let now = Utc::now();
+    let now = SystemClock.now();
     follower_enrollment_session_repo::create(
         state.writer_db(),
         follower_enrollment_session::ActiveModel {
@@ -2037,8 +2038,8 @@ async fn test_remote_policy_uses_selected_remote_storage_target_key() {
                 "[]".to_string(),
             )),
             is_default: Set(false),
-            created_at: Set(Utc::now()),
-            updated_at: Set(Utc::now()),
+            created_at: Set(SystemClock.now()),
+            updated_at: Set(SystemClock.now()),
             ..Default::default()
         },
     )
@@ -3057,7 +3058,7 @@ async fn test_internal_storage_presigned_put_rejects_payload_exceeding_ingress_l
         "{path}?target_key={}&max_file_size=8",
         urlencoding::encode(&target.target_key)
     );
-    let expires_at = Utc::now().timestamp() + 300;
+    let expires_at = SystemClock.now().timestamp() + 300;
     let signature =
         sign_presigned_request(secret_key, "PUT", &request_target, access_key, expires_at);
     let req = test::TestRequest::put()
@@ -3124,7 +3125,7 @@ async fn test_internal_storage_presigned_put_ignores_bytes_beyond_declared_conte
         "{path}?target_key={}&max_file_size=0",
         urlencoding::encode(&target.target_key)
     );
-    let expires_at = Utc::now().timestamp() + 300;
+    let expires_at = SystemClock.now().timestamp() + 300;
     let signature = sign_presigned_request(secret_key, "PUT", &signed_path, access_key, expires_at);
     let request_target = format!(
         "{signed_path}&aster_access_key={access_key}&aster_expires={expires_at}&aster_signature={signature}"
@@ -3195,7 +3196,7 @@ async fn test_internal_storage_rejects_tampered_json_body() {
     assert_eq!(signed_body.len(), tampered_body.len());
 
     let path = "/api/v1/internal/storage/targets";
-    let timestamp = Utc::now().timestamp();
+    let timestamp = SystemClock.now().timestamp();
     let nonce = "tampered-json-nonce";
     let signature = aster_drive::storage::remote_protocol::sign_internal_request(
         &secret_key,
@@ -3253,7 +3254,7 @@ async fn test_internal_storage_rejects_put_object_digest_mismatch() {
         "/api/v1/internal/storage/objects/mismatch.bin?target_key={}&max_file_size=1048576",
         urlencoding::encode(&target.target_key)
     );
-    let timestamp = Utc::now().timestamp();
+    let timestamp = SystemClock.now().timestamp();
     let nonce = "digest-mismatch-put-nonce";
     // primary 先承诺 declared（canonical 第 6 行），链路把 body 换成 body：
     // follower 收完 tee 对账必须失败。
@@ -3344,7 +3345,7 @@ async fn test_internal_storage_placeholder_upload_returns_signed_digest() {
         "/api/v1/internal/storage/objects/placeholder.bin?target_key={}&max_file_size=1048576",
         urlencoding::encode(&target.target_key)
     );
-    let timestamp = Utc::now().timestamp();
+    let timestamp = SystemClock.now().timestamp();
     let nonce = "placeholder-digest-nonce";
     // 占位签：canonical 第 6 行为空串，声明头同为空串。
     let signature = aster_drive::storage::remote_protocol::sign_internal_request(
@@ -3427,7 +3428,7 @@ async fn test_internal_storage_truncated_put_aborts_attempt_staging() {
         "/api/v1/internal/storage/objects/{object_key}?target_key={}&max_file_size=1048576",
         urlencoding::encode(&target.target_key)
     );
-    let timestamp = Utc::now().timestamp();
+    let timestamp = SystemClock.now().timestamp();
     let nonce = "truncated-attempt-nonce";
     let body_sha256 = body_sha256_hex(b"short payload");
     let signature = aster_drive::storage::remote_protocol::sign_internal_request(
@@ -3463,7 +3464,7 @@ async fn test_internal_storage_truncated_put_aborts_attempt_staging() {
             .contains("declared 64 bytes, received 13 bytes")
     );
     // Exercise the browser-facing presigned path with the same truncated body.
-    let expires_at = Utc::now().timestamp() + 300;
+    let expires_at = SystemClock.now().timestamp() + 300;
     let signature = sign_presigned_request(&secret_key, "PUT", &path, &access_key, expires_at);
     let request = test::TestRequest::put()
         .uri(&format!("{path}&aster_access_key={access_key}&aster_expires={expires_at}&aster_signature={signature}"))
@@ -3538,7 +3539,7 @@ async fn test_internal_storage_commit_failure_aborts_local_attempt_staging() {
         "/api/v1/internal/storage/objects/{object_key}?target_key={}",
         urlencoding::encode(&target.target_key)
     );
-    let timestamp = Utc::now().timestamp();
+    let timestamp = SystemClock.now().timestamp();
     let nonce = "commit-failure-attempt-nonce";
     let signature = sign_internal_request(&secret_key, "PUT", &path, timestamp, nonce, None);
     let request = test::TestRequest::put()
@@ -3860,7 +3861,7 @@ async fn test_internal_storage_compose_rejects_expected_size_exceeding_ingress_l
         "/api/v1/internal/storage/compose?target_key={}&max_file_size=8",
         urlencoding::encode(&target.target_key)
     );
-    let timestamp = Utc::now().timestamp();
+    let timestamp = SystemClock.now().timestamp();
     let nonce = "compose-limit-test";
     // compose 的 body 整体入签，覆盖真实 digest。
     let signature = aster_drive::storage::remote_protocol::sign_internal_request(
@@ -4188,7 +4189,7 @@ async fn test_internal_storage_capabilities_probe_does_not_require_ingress_profi
     .await;
 
     let path = "/api/v1/internal/storage/capabilities";
-    let timestamp = Utc::now().timestamp();
+    let timestamp = SystemClock.now().timestamp();
     let nonce = "capabilities-no-ingress-test";
     let signature = sign_internal_request(secret_key, "GET", path, timestamp, nonce, None);
     let req = test::TestRequest::get()
@@ -4246,7 +4247,7 @@ async fn test_internal_storage_rejects_replayed_hmac_nonce() {
     .await;
 
     let path = "/api/v1/internal/storage/capabilities";
-    let timestamp = Utc::now().timestamp();
+    let timestamp = SystemClock.now().timestamp();
     let nonce = "capabilities-replay-test";
     let signature = sign_internal_request(&secret_key, "GET", path, timestamp, nonce, None);
     let signed_request = || {
@@ -4284,7 +4285,7 @@ async fn test_internal_storage_invalid_signature_does_not_consume_hmac_nonce() {
     .await;
 
     let path = "/api/v1/internal/storage/capabilities";
-    let timestamp = Utc::now().timestamp();
+    let timestamp = SystemClock.now().timestamp();
     let nonce = "capabilities-bad-signature-test";
     let bad_req = test::TestRequest::get()
         .uri(path)
@@ -4336,7 +4337,7 @@ async fn test_internal_storage_hmac_nonce_is_scoped_by_access_key() {
     .await;
 
     let path = "/api/v1/internal/storage/capabilities";
-    let timestamp = Utc::now().timestamp();
+    let timestamp = SystemClock.now().timestamp();
     let nonce = "capabilities-shared-nonce-test";
     let signature_a = sign_internal_request(&secret_key_a, "GET", path, timestamp, nonce, None);
     let signature_b = sign_internal_request(&secret_key_b, "GET", path, timestamp, nonce, None);
@@ -4370,7 +4371,7 @@ async fn test_internal_storage_rejects_concurrent_replayed_hmac_nonce() {
 
     let path = "/api/v1/internal/storage/capabilities";
     let url = Arc::new(format!("{}{}", provider_server.base_url, path));
-    let timestamp = Utc::now().timestamp();
+    let timestamp = SystemClock.now().timestamp();
     let timestamp_header = Arc::new(timestamp.to_string());
     let nonce = Arc::new("capabilities-concurrent-replay-test".to_string());
     let signature = Arc::new(sign_internal_request(
@@ -5618,7 +5619,7 @@ async fn test_reverse_tunnel_records_offline_error_and_clears_on_poll() {
         node.id,
         "{}".to_string(),
         "capability probe failed".to_string(),
-        Some(chrono::Utc::now()),
+        Some(SystemClock.now()),
     )
     .await
     .expect("probe result should be persisted before tunnel lifecycle test");
@@ -6470,7 +6471,7 @@ async fn test_binding_state_endpoint_rejects_primary_auth_failures() {
     assert_eq!(status, reqwest::StatusCode::UNAUTHORIZED);
     assert_eq!(response["code"], ApiErrorCode::TokenInvalid.as_str());
 
-    let stale_timestamp = Utc::now().timestamp() - INTERNAL_AUTH_SKEW_SECS - 1;
+    let stale_timestamp = SystemClock.now().timestamp() - INTERNAL_AUTH_SKEW_SECS - 1;
     let stale_nonce = "stale-binding-auth";
     let stale_signature = sign_internal_request(
         &node_model.secret_key,
@@ -6495,7 +6496,7 @@ async fn test_binding_state_endpoint_rejects_primary_auth_failures() {
     assert_eq!(status, reqwest::StatusCode::UNAUTHORIZED);
     assert_eq!(response["code"], ApiErrorCode::TokenInvalid.as_str());
 
-    let unknown_timestamp = Utc::now().timestamp();
+    let unknown_timestamp = SystemClock.now().timestamp();
     let unknown_nonce = "unknown-binding-auth";
     let unknown_signature = sign_internal_request(
         "unknown-secret",
@@ -6520,7 +6521,7 @@ async fn test_binding_state_endpoint_rejects_primary_auth_failures() {
     assert_eq!(status, reqwest::StatusCode::UNAUTHORIZED);
     assert_eq!(response["code"], ApiErrorCode::CredentialsFailed.as_str());
 
-    let mismatch_timestamp = Utc::now().timestamp();
+    let mismatch_timestamp = SystemClock.now().timestamp();
     let (status, response) = send_remote_node_control_get_raw(
         &client,
         &primary_server.base_url,
@@ -6536,7 +6537,7 @@ async fn test_binding_state_endpoint_rejects_primary_auth_failures() {
     assert_eq!(status, reqwest::StatusCode::UNAUTHORIZED);
     assert_eq!(response["code"], ApiErrorCode::CredentialsFailed.as_str());
 
-    let replay_timestamp = Utc::now().timestamp();
+    let replay_timestamp = SystemClock.now().timestamp();
     let replay_nonce = "replayed-binding-auth";
     let replay_signature = sign_internal_request(
         &node_model.secret_key,
@@ -8070,7 +8071,7 @@ async fn test_force_delete_policy_cleans_late_remote_presigned_put_e2e() {
         .expect("force delete should schedule delayed cleanup");
     assert_eq!(cleanup_task.status, BackgroundTaskStatus::Pending);
     let mut due_task: background_task::ActiveModel = cleanup_task.clone().into();
-    due_task.next_run_at = Set(Utc::now() - ChronoDuration::seconds(1));
+    due_task.next_run_at = Set(SystemClock.now() - ChronoDuration::seconds(1));
     due_task.update(consumer_state.writer_db()).await.unwrap();
 
     let stats = task::dispatch_due(&consumer_state)
@@ -8747,7 +8748,7 @@ async fn test_internal_storage_get_honors_range_header() {
         "/api/v1/internal/storage/objects/{object_key}?target_key={}",
         urlencoding::encode(&target.target_key)
     );
-    let timestamp = Utc::now().timestamp();
+    let timestamp = SystemClock.now().timestamp();
     let nonce = "range-header-test";
     let signature = sign_internal_request(secret_key, "GET", &path, timestamp, nonce, None);
     let req = test::TestRequest::get()
@@ -10002,7 +10003,7 @@ async fn test_reverse_tunnel_completion_rejects_tampering_before_dispatch() {
     )
     .unwrap();
     assert_eq!(honest.len(), tampered.len());
-    let timestamp = Utc::now().timestamp();
+    let timestamp = SystemClock.now().timestamp();
     let nonce = uuid::Uuid::new_v4().to_string();
     let digest = body_sha256_hex(&honest);
     let signature = aster_drive::storage::remote_protocol::sign_internal_request(

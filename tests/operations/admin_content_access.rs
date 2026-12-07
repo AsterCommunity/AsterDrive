@@ -6,6 +6,7 @@ use aster_drive_model::{
     entities::{admin_content_access, file},
     types::UserStatus,
 };
+use aster_forge_utils::time::{Clock as _, SystemClock};
 use sea_orm::{
     ActiveModelTrait, ColumnTrait, ConnectionTrait, EntityTrait, IntoActiveModel, PaginatorTrait,
     QueryFilter, Set,
@@ -418,7 +419,7 @@ async fn deleted_files_empty_content_foreign_revisions_and_missing_blob_are_boun
         .unwrap()
         .unwrap()
         .into_active_model();
-    deleted.deleted_at = Set(Some(chrono::Utc::now()));
+    deleted.deleted_at = Set(Some(SystemClock.now()));
     deleted.update(state.writer_db()).await.unwrap();
     let init = init_download!(app, token, access, file_id, None::<i64>);
     let response = test::call_service(&app, get(&token, &stream_uri(&init)).to_request()).await;
@@ -444,7 +445,7 @@ async fn deleted_files_empty_content_foreign_revisions_and_missing_blob_are_boun
         .await
         .unwrap();
     let mut purged = current.into_active_model();
-    purged.purged_at = Set(Some(chrono::Utc::now()));
+    purged.purged_at = Set(Some(SystemClock.now()));
     purged.blob_id = Set(None);
     purged.update(state.writer_db()).await.unwrap();
     let response = test::call_service(
@@ -661,7 +662,7 @@ async fn team_access_needs_no_membership_but_cannot_cross_personal_scope_and_is_
         .await
         .unwrap()
         .into_active_model();
-    team.archived_at = Set(Some(chrono::Utc::now()));
+    team.archived_at = Set(Some(SystemClock.now()));
     team.update(state.writer_db()).await.unwrap();
     let response = test::call_service(&app, get(&token, &stream_uri(&init)).to_request()).await;
     assert_eq!(response.status(), 403);
@@ -702,14 +703,14 @@ async fn expiration_disabled_switch_and_revoked_session_invalidate_existing_cont
         .unwrap();
     let sid = grant.session_id.clone();
     let mut expired = grant.into_active_model();
-    expired.expires_at = Set(chrono::Utc::now() - chrono::Duration::seconds(1));
+    expired.expires_at = Set(SystemClock.now() - chrono::Duration::seconds(1));
     expired.update(state.writer_db()).await.unwrap();
     let response = test::call_service(&app, get(&token, &uri).to_request()).await;
     assert_eq!(response.status(), 403);
     assert_eq!(
         aster_drive::db::repository::admin_content_access_repo::delete_expired(
             state.writer_db(),
-            chrono::Utc::now()
+            SystemClock.now()
         )
         .await
         .unwrap(),
@@ -720,7 +721,7 @@ async fn expiration_disabled_switch_and_revoked_session_invalidate_existing_cont
         state.writer_db(),
         uid,
         &sid,
-        chrono::Utc::now(),
+        SystemClock.now(),
     )
     .await
     .unwrap();
@@ -818,7 +819,7 @@ async fn invalid_navigation_cycles_deleted_views_and_missing_contexts_do_not_lea
         .unwrap()
         .unwrap()
         .into_active_model();
-    file.deleted_at = Set(Some(chrono::Utc::now()));
+    file.deleted_at = Set(Some(SystemClock.now()));
     file.update(state.writer_db()).await.unwrap();
     for (deleted, expected) in [(false, 0), (true, 1)] {
         let response = test::call_service(
@@ -1280,7 +1281,7 @@ async fn recycle_bin_lists_all_target_directories_with_scope_and_top_level_bound
         .unwrap()
         .unwrap()
         .into_active_model();
-    deleted.deleted_at = Set(Some(chrono::Utc::now()));
+    deleted.deleted_at = Set(Some(SystemClock.now()));
     deleted.update(state.writer_db()).await.unwrap();
     let own = upload_test_file_named!(app, token, "admin-trash.txt");
     aster_drive::services::files::file::delete(&state, own, uid)
@@ -1366,7 +1367,7 @@ async fn recycle_bin_lists_all_target_directories_with_scope_and_top_level_bound
         .unwrap()
         .unwrap()
         .into_active_model();
-    deleted.deleted_at = Set(Some(chrono::Utc::now()));
+    deleted.deleted_at = Set(Some(SystemClock.now()));
     deleted.update(state.writer_db()).await.unwrap();
     let response = test::call_service(
         &app,
@@ -1527,7 +1528,7 @@ async fn thumbnails_reuse_inspection_for_personal_team_and_trash_and_recheck_con
     assert!(test::read_body(response).await.is_empty());
     // Retained files in the target recycle bin use the same derivative pipeline.
     let mut deleted = model.into_active_model();
-    deleted.deleted_at = Set(Some(chrono::Utc::now()));
+    deleted.deleted_at = Set(Some(SystemClock.now()));
     deleted.update(state.writer_db()).await.unwrap();
     let response = test::call_service(&app, get(&admin, &uri).to_request()).await;
     assert_eq!(response.status(), 200);
@@ -1689,7 +1690,7 @@ async fn thumbnails_reuse_inspection_for_personal_team_and_trash_and_recheck_con
         .unwrap()
         .unwrap();
     let mut expired = grant.into_active_model();
-    expired.expires_at = Set(chrono::Utc::now() - chrono::Duration::seconds(1));
+    expired.expires_at = Set(SystemClock.now() - chrono::Duration::seconds(1));
     expired.update(state.writer_db()).await.unwrap();
     let response = test::call_service(&app, get(&admin, &uri).to_request()).await;
     assert_eq!(response.status(), 403);
@@ -1849,7 +1850,7 @@ async fn folder_details_reuse_projection_and_context_without_impersonating_works
             .await
             .unwrap();
         let mut deleted = folder.into_active_model();
-        deleted.deleted_at = Set(Some(chrono::Utc::now()));
+        deleted.deleted_at = Set(Some(SystemClock.now()));
         deleted.update(state.writer_db()).await.unwrap();
     }
     let file = file::Entity::find_by_id(file_id)
@@ -1858,7 +1859,7 @@ async fn folder_details_reuse_projection_and_context_without_impersonating_works
         .unwrap()
         .unwrap();
     let mut deleted = file.into_active_model();
-    deleted.deleted_at = Set(Some(chrono::Utc::now()));
+    deleted.deleted_at = Set(Some(SystemClock.now()));
     deleted.update(state.writer_db()).await.unwrap();
     let response = test::call_service(&app, get(&admin, &uri).to_request()).await;
     assert_eq!(response.status(), 200);
@@ -1938,7 +1939,7 @@ async fn folder_details_reuse_projection_and_context_without_impersonating_works
         .unwrap()
         .unwrap();
     let mut expired = grant.into_active_model();
-    expired.expires_at = Set(chrono::Utc::now() - chrono::Duration::seconds(1));
+    expired.expires_at = Set(SystemClock.now() - chrono::Duration::seconds(1));
     expired.update(state.writer_db()).await.unwrap();
     assert_eq!(
         test::call_service(&app, get(&admin, &uri).to_request())

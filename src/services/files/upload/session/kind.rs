@@ -136,6 +136,7 @@ mod tests {
     };
     use aster_drive_model::entities::upload_session;
     use aster_drive_model::types::{UploadSessionKind, UploadSessionStatus, UploadTransport};
+    use aster_forge_utils::time::{Clock as _, SystemClock};
 
     /// Build an upload-session fixture with required placement bindings and the state under test.
     fn session(
@@ -143,7 +144,7 @@ mod tests {
         object_temp_key: Option<&str>,
         object_multipart_id: Option<&str>,
     ) -> upload_session::Model {
-        let now = chrono::Utc::now();
+        let now = SystemClock.now();
         upload_session::Model {
             id: "kind-test".to_string(),
             user_id: 1,

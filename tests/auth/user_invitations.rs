@@ -1,6 +1,7 @@
 //! 集成测试：`user_invitations`。
 
 use crate::common;
+use aster_forge_utils::time::{Clock as _, SystemClock};
 
 use actix_web::test;
 use aster_drive::config::{auth_runtime, local_email_policy, site_url};
@@ -126,7 +127,7 @@ async fn expire_invitation(db: &sea_orm::DatabaseConnection, id: i64) {
         .expect("invitation lookup should succeed")
         .expect("invitation row should exist")
         .into_active_model();
-    active.expires_at = Set(Utc::now() - Duration::minutes(1));
+    active.expires_at = Set(SystemClock.now() - Duration::minutes(1));
     active
         .update(db)
         .await

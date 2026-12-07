@@ -844,6 +844,7 @@ pub async fn execute_draft_action<S: RemoteProtocolRuntimeState + Sync>(
 
 #[cfg(test)]
 mod tests {
+    use aster_forge_utils::time::{Clock as _, SystemClock};
     use std::sync::Arc;
     use std::sync::atomic::{AtomicUsize, Ordering};
 
@@ -1099,7 +1100,7 @@ mod tests {
     #[tokio::test]
     async fn remote_policy_descriptor_requires_explicit_target_key() {
         let state = setup_state().await;
-        let now = Utc::now();
+        let now = SystemClock.now();
         let remote_node = crate::db::repository::managed_follower_repo::create(
             state.writer_db(),
             aster_drive_model::entities::managed_follower::ActiveModel {

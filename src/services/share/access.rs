@@ -470,6 +470,7 @@ pub async fn verify_password_and_sign(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use aster_forge_utils::time::{Clock as _, SystemClock};
 
     const SECRET: &str = "share_secret_12345";
     const PASSWORD_HASH: &str = "$argon2id$v=19$m=65536,t=3,p=4$test$saltvalue";
@@ -483,7 +484,7 @@ mod tests {
             token,
             binding,
             Some(PASSWORD_HASH),
-            chrono::Utc::now().timestamp(),
+            SystemClock.now().timestamp(),
             SECRET,
         )
     }
@@ -498,7 +499,12 @@ mod tests {
         let binding = binding();
         let cookie = sign(token, &binding);
         assert!(!cookie.is_empty());
-        assert!(verify(token, &cookie, &binding, Utc::now().timestamp()));
+        assert!(verify(
+            token,
+            &cookie,
+            &binding,
+            SystemClock.now().timestamp()
+        ));
     }
 
     #[test]
@@ -521,7 +527,7 @@ mod tests {
             "token_b",
             &cookie,
             &binding,
-            Utc::now().timestamp()
+            SystemClock.now().timestamp()
         ));
     }
 
@@ -535,7 +541,7 @@ mod tests {
             &cookie,
             &binding,
             Some(PASSWORD_HASH),
-            Utc::now().timestamp(),
+            SystemClock.now().timestamp(),
             "wrong_secret"
         ));
     }
@@ -548,7 +554,7 @@ mod tests {
             token,
             &binding,
             Some(PASSWORD_HASH),
-            chrono::Utc::now().timestamp(),
+            SystemClock.now().timestamp(),
             "dedicated-share-cookie-secret",
         );
 
@@ -557,7 +563,7 @@ mod tests {
             &cookie,
             &binding,
             Some(PASSWORD_HASH),
-            Utc::now().timestamp(),
+            SystemClock.now().timestamp(),
             "jwt-secret"
         ));
     }
@@ -567,15 +573,30 @@ mod tests {
         let token = "token";
         // 旧格式（纯 hex、无时间戳前缀）升级后一律失效
         let legacy = "a".repeat(64);
-        assert!(!verify(token, &legacy, &binding(), Utc::now().timestamp()));
-        assert!(!verify(token, "short", &binding(), Utc::now().timestamp()));
+        assert!(!verify(
+            token,
+            &legacy,
+            &binding(),
+            SystemClock.now().timestamp()
+        ));
+        assert!(!verify(
+            token,
+            "short",
+            &binding(),
+            SystemClock.now().timestamp()
+        ));
     }
 
     #[test]
     fn verify_share_cookie_rejects_non_hex_signature() {
         let token = "token";
-        let bad = format!("{}.{}", Utc::now().timestamp(), "z".repeat(64));
-        assert!(!verify(token, &bad, &binding(), Utc::now().timestamp()));
+        let bad = format!("{}.{}", SystemClock.now().timestamp(), "z".repeat(64));
+        assert!(!verify(
+            token,
+            &bad,
+            &binding(),
+            SystemClock.now().timestamp()
+        ));
     }
 
     #[test]
@@ -609,7 +630,7 @@ mod tests {
     fn verify_share_cookie_rejects_extreme_timestamps_without_overflow() {
         let token = "token";
         let binding = binding();
-        let now = Utc::now().timestamp();
+        let now = SystemClock.now().timestamp();
         for timestamp in [i64::MIN, i64::MAX] {
             let malformed = format!("{timestamp}.{}", "0".repeat(64));
             assert!(!verify(token, &malformed, &binding, now));
@@ -640,17 +661,22 @@ mod tests {
             token,
             &binding,
             Some("old-password-hash"),
-            chrono::Utc::now().timestamp(),
+            SystemClock.now().timestamp(),
             SECRET,
         );
 
         // 分享者改密码后，旧 cookie 必须立即失效
-        assert!(!verify(token, &cookie, &binding, Utc::now().timestamp()));
+        assert!(!verify(
+            token,
+            &cookie,
+            &binding,
+            SystemClock.now().timestamp()
+        ));
         let new_hash_cookie = sign_share_cookie(
             token,
             &binding,
             Some("new-password-hash"),
-            chrono::Utc::now().timestamp(),
+            SystemClock.now().timestamp(),
             SECRET,
         );
         assert!(!verify_share_cookie(
@@ -658,7 +684,7 @@ mod tests {
             &new_hash_cookie,
             &binding,
             Some("old-password-hash"),
-            Utc::now().timestamp(),
+            SystemClock.now().timestamp(),
             SECRET
         ));
     }
@@ -669,10 +695,15 @@ mod tests {
         let binding = binding();
         let cookie = sign(token, &binding);
         let (_, signature) = cookie.split_once('.').unwrap();
-        let forged = format!("{}.{signature}", Utc::now().timestamp() - 120);
+        let forged = format!("{}.{signature}", SystemClock.now().timestamp() - 120);
 
         // 时间戳改了但签名还是原签名：MAC 覆盖 issued_at，必须拒绝
-        assert!(!verify(token, &forged, &binding, Utc::now().timestamp()));
+        assert!(!verify(
+            token,
+            &forged,
+            &binding,
+            SystemClock.now().timestamp()
+        ));
     }
 
     #[test]
@@ -687,7 +718,7 @@ mod tests {
         let same_ipv4_subnet =
             ShareCookieBinding::from_request_parts(Some("Browser A"), Some("203.0.113.99"));
         let cookie = sign(token, &original);
-        let now = Utc::now().timestamp();
+        let now = SystemClock.now().timestamp();
 
         assert!(!verify(token, &cookie, &different_user_agent, now));
         assert!(!verify(token, &cookie, &different_ipv4_subnet, now));
@@ -724,8 +755,8 @@ mod tests {
             storage_used: 0,
             storage_quota: 0,
             policy_group_id: None,
-            created_at: chrono::Utc::now(),
-            updated_at: chrono::Utc::now(),
+            created_at: SystemClock.now(),
+            updated_at: SystemClock.now(),
             config: None,
         };
         let profile = aster_drive_model::entities::user_profile::Model {
@@ -735,8 +766,8 @@ mod tests {
             avatar_source: aster_drive_model::types::AvatarSource::None,
             avatar_key: None,
             avatar_version: 0,
-            created_at: chrono::Utc::now(),
-            updated_at: chrono::Utc::now(),
+            created_at: SystemClock.now(),
+            updated_at: SystemClock.now(),
         };
         let name = resolve_share_owner_name(&user, Some(&profile));
         assert_eq!(name, "Alicia");
@@ -759,8 +790,8 @@ mod tests {
             storage_used: 0,
             storage_quota: 0,
             policy_group_id: None,
-            created_at: chrono::Utc::now(),
-            updated_at: chrono::Utc::now(),
+            created_at: SystemClock.now(),
+            updated_at: SystemClock.now(),
             config: None,
         };
         let name = resolve_share_owner_name(&user, None);
@@ -784,8 +815,8 @@ mod tests {
             storage_used: 0,
             storage_quota: 0,
             policy_group_id: None,
-            created_at: chrono::Utc::now(),
-            updated_at: chrono::Utc::now(),
+            created_at: SystemClock.now(),
+            updated_at: SystemClock.now(),
             config: None,
         };
         let profile = aster_drive_model::entities::user_profile::Model {
@@ -795,8 +826,8 @@ mod tests {
             avatar_source: aster_drive_model::types::AvatarSource::None,
             avatar_key: None,
             avatar_version: 0,
-            created_at: chrono::Utc::now(),
-            updated_at: chrono::Utc::now(),
+            created_at: SystemClock.now(),
+            updated_at: SystemClock.now(),
         };
         let name = resolve_share_owner_name(&user, Some(&profile));
         assert_eq!(name, "charlie");

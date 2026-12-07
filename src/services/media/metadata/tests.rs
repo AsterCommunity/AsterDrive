@@ -1,3 +1,4 @@
+use aster_forge_utils::time::{Clock as _, SystemClock};
 use std::io::Cursor;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicUsize, Ordering};
@@ -200,8 +201,8 @@ fn test_blob(size: usize) -> file_blob::Model {
         thumbnail_processor: None,
         thumbnail_version: None,
         ref_count: 1,
-        created_at: Utc::now(),
-        updated_at: Utc::now(),
+        created_at: SystemClock.now(),
+        updated_at: SystemClock.now(),
     }
 }
 

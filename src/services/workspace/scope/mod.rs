@@ -484,6 +484,7 @@ mod tests {
     use aster_drive_model::types::{TeamMemberRole, UserRole, UserStatus, WebdavAccessMode};
     use aster_forge_cache as cache;
     use aster_forge_cache::CacheConfig;
+    use aster_forge_utils::time::{Clock as _, SystemClock};
     use chrono::Utc;
     use sea_orm::{ActiveModelTrait, IntoActiveModel, Set};
     use std::sync::Arc;
@@ -567,7 +568,7 @@ mod tests {
     }
 
     async fn create_user(state: &impl SharedRuntimeState, username: &str) -> user::Model {
-        let now = Utc::now();
+        let now = SystemClock.now();
         user::ActiveModel {
             username: Set(username.to_string()),
             email: Set(format!("{username}@example.test")),
@@ -594,7 +595,7 @@ mod tests {
         state: &impl SharedRuntimeState,
         name: &str,
     ) -> storage_policy_group::Model {
-        let now = Utc::now();
+        let now = SystemClock.now();
         let mut policy = crate::storage::connectors::test_support::local_policy(format!(
             "/tmp/asterdrive-{name}"
         ));
@@ -672,7 +673,7 @@ mod tests {
         member: &user::Model,
         policy_group_id: i64,
     ) -> (team::Model, team_member::Model) {
-        let now = Utc::now();
+        let now = SystemClock.now();
         let team = team_repo::create(
             state.writer_db(),
             team::ActiveModel {
@@ -774,7 +775,7 @@ mod tests {
     async fn folder_path_cache_hit_rebuilds_path_from_database_names() {
         let state = build_cached_state().await;
         let user = create_user(&state, "folder-owner").await;
-        let now = Utc::now();
+        let now = SystemClock.now();
         let parent = crate::db::repository::folder_repo::create(
             state.writer_db(),
             aster_drive_model::entities::folder::ActiveModel {
@@ -822,7 +823,7 @@ mod tests {
 
         let mut active = parent.into_active_model();
         active.name = Set("Renamed".to_string());
-        active.updated_at = Set(Utc::now());
+        active.updated_at = Set(SystemClock.now());
         active
             .update(state.writer_db())
             .await
@@ -859,7 +860,7 @@ mod tests {
 
         let team_id = team.id;
         let mut active = team.into_active_model();
-        active.archived_at = Set(Some(Utc::now()));
+        active.archived_at = Set(Some(SystemClock.now()));
         team_repo::update(state.writer_db(), active)
             .await
             .expect("team should archive");
@@ -888,7 +889,7 @@ mod tests {
         user_id: i64,
         access_mode: WebdavAccessMode,
     ) -> webdav_account::Model {
-        let now = Utc::now();
+        let now = SystemClock.now();
         webdav_account::ActiveModel {
             user_id: Set(user_id),
             username: Set(format!("dav-scope-{user_id}-{}", now.timestamp_millis())),
@@ -1001,7 +1002,7 @@ mod tests {
 
         let mut active = account.clone().into_active_model();
         active.access_mode = Set(WebdavAccessMode::ReadWrite);
-        active.updated_at = Set(Utc::now());
+        active.updated_at = Set(SystemClock.now());
         let updated = active
             .update(state.writer_db())
             .await

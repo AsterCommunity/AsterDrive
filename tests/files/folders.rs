@@ -1,6 +1,7 @@
 //! 集成测试：`folders`。
 
 use crate::common;
+use aster_forge_utils::time::{Clock as _, SystemClock};
 
 use actix_web::test;
 use aster_drive::db::repository::{
@@ -419,7 +420,7 @@ async fn test_large_folder_delete_and_restore_dispatch_bounded_tasks() {
         .await
         .unwrap()
         .expect("default policy should exist");
-    let now = Utc::now();
+    let now = SystemClock.now();
     let blob = file_blob::ActiveModel {
         hash: Set("folder-tree-task-fixture".to_string()),
         size: Set(0),
@@ -772,7 +773,7 @@ async fn test_large_folder_delete_and_restore_dispatch_bounded_tasks() {
 #[actix_web::test]
 async fn test_folder_tree_staging_is_idempotent_and_cascades_with_task_record() {
     let state = common::setup().await;
-    let now = Utc::now();
+    let now = SystemClock.now();
     let task = background_task_repo::create(
         state.writer_db(),
         background_task::ActiveModel {
@@ -872,7 +873,7 @@ async fn test_rest_folder_tree_frontier_and_depth_exact_boundaries() {
         .await
         .unwrap()
         .expect("registered test user should exist");
-    let now = Utc::now();
+    let now = SystemClock.now();
 
     let frontier_root = aster_drive::services::files::folder::create(
         &state,
@@ -2062,7 +2063,7 @@ async fn test_live_name_unique_conflicts_map_to_duplicate_name_errors() {
             .await
             .unwrap();
     let policy = policy_repo::find_default(db).await.unwrap().unwrap();
-    let now = Utc::now();
+    let now = SystemClock.now();
     let folder = |name: &str, parent_id: Option<i64>| folder_entity::ActiveModel {
         name: Set(name.to_string()),
         parent_id: Set(parent_id),

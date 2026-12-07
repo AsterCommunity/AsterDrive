@@ -1,6 +1,7 @@
 //! 集成测试：`trash`。
 
 use crate::common;
+use aster_forge_utils::time::{Clock as _, SystemClock};
 
 use actix_web::test;
 use serde_json::Value;
@@ -1019,7 +1020,7 @@ async fn test_cleanup_expired_falls_back_to_default_retention_for_invalid_config
         .await
         .unwrap();
 
-    let expired_at = Utc::now() - Duration::days(8);
+    let expired_at = SystemClock.now() - Duration::days(8);
 
     let mut deleted_root: aster_drive_model::entities::file::ActiveModel =
         file_repo::find_by_id(state.writer_db(), root_file.id)
@@ -1086,7 +1087,7 @@ async fn test_cleanup_expired_only_counts_top_level_deleted_folders() {
 
     folder::delete(&state, parent.id, user.id).await.unwrap();
 
-    let expired_at = Utc::now() - Duration::days(8);
+    let expired_at = SystemClock.now() - Duration::days(8);
     for folder_id in [parent.id, child.id] {
         let mut folder: aster_drive_model::entities::folder::ActiveModel =
             folder_repo::find_by_id(state.writer_db(), folder_id)

@@ -1,6 +1,7 @@
 //! 集成测试：`files`。
 
 use crate::common;
+use aster_forge_utils::time::{Clock as _, SystemClock};
 
 use actix_web::http::{StatusCode, header};
 use actix_web::test;
@@ -1615,7 +1616,7 @@ async fn test_folder_detail_storage_used_handles_paginated_file_batches() {
         .await
         .unwrap()
         .expect("default policy should exist");
-    let now = Utc::now();
+    let now = SystemClock.now();
     let blob = file_blob::ActiveModel {
         hash: Set("storage-used-pagination-blob".to_string()),
         size: Set(3),

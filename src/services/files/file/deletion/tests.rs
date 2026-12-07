@@ -1,3 +1,4 @@
+use aster_forge_utils::time::{Clock as _, SystemClock};
 use std::collections::HashSet;
 use std::sync::{
     Arc, Mutex,
@@ -77,7 +78,7 @@ async fn cleanup_metrics_distinguish_failed_retry_and_retire_backing_bytes_once(
         .await
         .unwrap()
         .into();
-    retry.updated_at = Set(Utc::now() - chrono::Duration::minutes(11));
+    retry.updated_at = Set(SystemClock.now() - chrono::Duration::minutes(11));
     retry.update(state.writer_db()).await.unwrap();
 
     assert_eq!(
@@ -309,7 +310,7 @@ async fn build_deletion_test_state() -> (
     let forge_stores =
         crate::storage::connectors::test_support::migrate_current_storage_test_schema(&db).await;
 
-    let now = Utc::now();
+    let now = SystemClock.now();
     let mut policy = crate::storage::connectors::test_support::local_policy(
         temp_root.join("uploads").to_string_lossy().into_owned(),
     );
@@ -398,7 +399,7 @@ async fn create_blob(
     size: i64,
     ref_count: i32,
 ) -> file_blob::Model {
-    let now = Utc::now();
+    let now = SystemClock.now();
     // Through the production insert, so a claimed fixture (`ref_count = -1`)
     // leaves the dedup key (`adoptable = NULL`) exactly as a real claim does.
     file_repo::create_blob(
@@ -429,7 +430,7 @@ async fn create_file(
     size: i64,
     name: &str,
 ) -> file::Model {
-    let now = Utc::now();
+    let now = SystemClock.now();
     let file = file::ActiveModel {
         name: Set(name.to_string()),
         folder_id: Set(None),
@@ -610,7 +611,7 @@ async fn set_user_storage_used(
 ) {
     let mut active: user::ActiveModel = user_model.clone().into();
     active.storage_used = Set(storage_used);
-    active.updated_at = Set(Utc::now());
+    active.updated_at = Set(SystemClock.now());
     active
         .update(db)
         .await
@@ -644,7 +645,7 @@ async fn ensure_blob_cleanup_if_unreferenced_deletes_zero_ref_blob() {
 #[tokio::test]
 async fn ensure_blob_cleanup_if_unreferenced_deletes_virtual_empty_metadata_only() {
     let (state, _user, policy, driver) = build_deletion_test_state().await;
-    let now = Utc::now();
+    let now = SystemClock.now();
     let blob = file_blob::ActiveModel {
         hash: Set(file_blob::Model::EMPTY_SHA256.to_string()),
         size: Set(0),
@@ -1040,7 +1041,7 @@ async fn batch_purge_aggregates_repeated_revision_blob_refs_and_logical_quota_on
                     creator_display_name: "tester",
                     comment: None,
                     reason: RevisionReason::Overwrite,
-                    created_at: Utc::now(),
+                    created_at: SystemClock.now(),
                     etag: None,
                 },
             )

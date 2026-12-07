@@ -5,6 +5,7 @@ use aster_drive::{db::repository::user_repo, services::auth::local};
 use aster_drive_model::entities::{contact_verification_token, user};
 use aster_drive_model::types::{VerificationChannel, VerificationPurpose};
 use aster_forge_config::ConfigVisibility;
+use aster_forge_utils::time::{Clock as _, SystemClock};
 use chrono::{Duration, Utc};
 use sea_orm::{ActiveModelTrait, Set};
 use std::{future::poll_fn, pin::Pin};
@@ -211,9 +212,9 @@ async fn email_confirmation_rechecks_blocklist_without_reapplying_allowlist() {
             purpose: Set(VerificationPurpose::ContactChange),
             target: Set(target.to_string()),
             token_hash: Set(aster_forge_crypto::sha256_hex(b"contact-proof")),
-            expires_at: Set(Utc::now() + Duration::minutes(10)),
+            expires_at: Set(SystemClock.now() + Duration::minutes(10)),
             consumed_at: Set(None),
-            created_at: Set(Utc::now()),
+            created_at: Set(SystemClock.now()),
             ..Default::default()
         }
         .insert(state.writer_db())
@@ -321,7 +322,7 @@ async fn established_storage_stream_closes_at_the_verified_access_expiry() {
     tokio::time::pause();
     let remaining = u64::try_from(claims.exp)
         .unwrap()
-        .saturating_sub(u64::try_from(Utc::now().timestamp()).unwrap());
+        .saturating_sub(u64::try_from(SystemClock.now().timestamp()).unwrap());
     tokio::time::advance(std::time::Duration::from_secs(remaining + 1)).await;
     aster_drive::services::events::storage_change::publish(
         &state,

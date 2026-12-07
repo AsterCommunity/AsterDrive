@@ -302,6 +302,7 @@ pub(super) async fn lock_default_group_assignment(
 #[cfg(test)]
 mod validation_tests {
     use super::*;
+    use aster_forge_utils::time::{Clock as _, SystemClock};
 
     #[test]
     fn placement_rule_text_limits_count_unicode_characters() {
@@ -362,7 +363,7 @@ pub(super) async fn ensure_singleton_group_for_policy<C: sea_orm::ConnectionTrai
         }
     }
 
-    let now = Utc::now();
+    let now = SystemClock.now();
     let policy = policy_repo::find_by_id(db, policy_id).await?;
     let group = policy_group_repo::create_group(
         db,
@@ -428,7 +429,7 @@ pub(super) async fn set_default_policy_and_group(
     policy_repo::set_only_default(db, policy_id).await?;
     let default_group_id = ensure_singleton_group_for_policy(db, policy_id).await?;
     policy_group_repo::set_only_default_group(db, default_group_id).await?;
-    user_repo::assign_policy_group_to_unassigned(db, default_group_id, Utc::now()).await?;
+    user_repo::assign_policy_group_to_unassigned(db, default_group_id, SystemClock.now()).await?;
     Ok(default_group_id)
 }
 

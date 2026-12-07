@@ -1,6 +1,7 @@
 //! Background task integration tests
 
 use crate::common;
+use aster_forge_utils::time::{Clock as _, SystemClock};
 
 use actix_web::{App, test, web};
 use async_trait::async_trait;
@@ -896,7 +897,7 @@ fn healthy_system_health_result() -> RuntimeSystemHealthResult {
 }
 
 fn utc_now_at_db_precision() -> chrono::DateTime<chrono::Utc> {
-    chrono::DateTime::from_timestamp_micros(Utc::now().timestamp_micros())
+    chrono::DateTime::from_timestamp_micros(SystemClock.now().timestamp_micros())
         .expect("current timestamp should fit in chrono range")
 }
 
@@ -905,7 +906,7 @@ async fn insert_processing_task(
     processing_started_at: chrono::DateTime<chrono::Utc>,
     last_heartbeat_at: Option<chrono::DateTime<chrono::Utc>>,
 ) -> i64 {
-    let now = Utc::now();
+    let now = SystemClock.now();
     background_task_repo::create(
         state.writer_db(),
         background_task::ActiveModel {
@@ -947,7 +948,7 @@ async fn insert_pending_dispatch_task(
     kind: BackgroundTaskKind,
     max_attempts: i32,
 ) -> background_task::Model {
-    let now = Utc::now();
+    let now = SystemClock.now();
     let (display_name, payload_json) = match kind {
         BackgroundTaskKind::ArchiveCompress => (
             "dispatch-archive.zip",
@@ -1012,7 +1013,7 @@ async fn insert_pending_lane_task(
     display_name: &str,
     payload_json: &str,
 ) -> background_task::Model {
-    let now = Utc::now();
+    let now = SystemClock.now();
     background_task_repo::create(
         state.writer_db(),
         background_task::ActiveModel {
@@ -1483,7 +1484,7 @@ async fn test_offline_download_aria2_engine_imports_example_com_e2e() {
 #[actix_web::test]
 async fn test_processing_task_claimability_requires_explicit_lease_expiry() {
     let state = common::setup().await;
-    let now = Utc::now();
+    let now = SystemClock.now();
     let stale_before = now - Duration::seconds(60);
     let processing_started_at = now - Duration::seconds(180);
 
@@ -1515,7 +1516,7 @@ async fn test_processing_task_claimability_requires_explicit_lease_expiry() {
 #[actix_web::test]
 async fn test_processing_task_claimability_prefers_explicit_lease_expiry_when_present() {
     let state = common::setup().await;
-    let now = Utc::now();
+    let now = SystemClock.now();
     let stale_before = now - Duration::seconds(60);
 
     let fresh_lease = background_task_repo::create(
@@ -1598,12 +1599,12 @@ async fn test_processing_task_claimability_prefers_explicit_lease_expiry_when_pr
 #[actix_web::test]
 async fn test_touch_heartbeat_refreshes_processing_task_liveness() {
     let state = common::setup().await;
-    let now = Utc::now();
+    let now = SystemClock.now();
     let old_heartbeat = now - Duration::seconds(120);
     let task_id =
         insert_processing_task(&state, now - Duration::seconds(180), Some(old_heartbeat)).await;
 
-    let touched_at = Utc::now();
+    let touched_at = SystemClock.now();
     let touched = background_task_repo::touch_heartbeat(
         state.writer_db(),
         task_id,
@@ -1650,9 +1651,9 @@ async fn test_outcome_writes_atomically_fence_cancellation_and_processing_token(
             let mut update = task.into_active_model();
             update.status = Set(status);
             update.processing_token = Set(7);
-            update.processing_started_at = Set(Some(Utc::now()));
-            update.last_heartbeat_at = Set(Some(Utc::now()));
-            update.lease_expires_at = Set(Some(Utc::now() + Duration::seconds(60)));
+            update.processing_started_at = Set(Some(SystemClock.now()));
+            update.last_heartbeat_at = Set(Some(SystemClock.now()));
+            update.lease_expires_at = Set(Some(SystemClock.now() + Duration::seconds(60)));
             let task = update.update(state.writer_db()).await.unwrap();
             // Reload timestamps as stored by this backend before comparing the entire row.
             let before = background_task_repo::find_by_id(state.writer_db(), task.id)
@@ -1666,7 +1667,7 @@ async fn test_outcome_writes_atomically_fence_cancellation_and_processing_token(
                         task.id,
                         token,
                         1,
-                        Utc::now() + Duration::seconds(30),
+                        SystemClock.now() + Duration::seconds(30),
                         "retry outcome",
                         Some("[]"),
                     )
@@ -1680,8 +1681,8 @@ async fn test_outcome_writes_atomically_fence_cancellation_and_processing_token(
                             processing_token: token,
                             attempt_count: 1,
                             last_error: "failure outcome",
-                            finished_at: Utc::now(),
-                            expires_at: Utc::now() + Duration::hours(1),
+                            finished_at: SystemClock.now(),
+                            expires_at: SystemClock.now() + Duration::hours(1),
                             steps_json: Some("[]"),
                             failure_can_retry: false,
                         },
@@ -1693,7 +1694,7 @@ async fn test_outcome_writes_atomically_fence_cancellation_and_processing_token(
                         state.writer_db(),
                         task.id,
                         token,
-                        Utc::now(),
+                        SystemClock.now(),
                         BackgroundTaskStatus::Retry,
                     )
                     .await
@@ -1730,7 +1731,7 @@ async fn test_outcome_writes_atomically_fence_cancellation_and_processing_token(
 #[actix_web::test]
 async fn test_processing_token_fences_stale_worker_updates_after_reclaim() {
     let state = common::setup().await;
-    let now = Utc::now();
+    let now = SystemClock.now();
     let stale_before = now - Duration::seconds(60);
     let task = background_task_repo::create(
         state.writer_db(),
@@ -1770,10 +1771,10 @@ async fn test_processing_token_fences_stale_worker_updates_after_reclaim() {
         state.writer_db(),
         task.id,
         task.processing_token,
-        Utc::now(),
+        SystemClock.now(),
         stale_before,
         task.processing_token + 1,
-        Utc::now() + Duration::seconds(60),
+        SystemClock.now() + Duration::seconds(60),
     )
     .await
     .expect("stale processing task should be reclaimable");
@@ -1783,8 +1784,8 @@ async fn test_processing_token_fences_stale_worker_updates_after_reclaim() {
         state.writer_db(),
         task.id,
         task.processing_token,
-        Utc::now(),
-        Utc::now() + Duration::seconds(60),
+        SystemClock.now(),
+        SystemClock.now() + Duration::seconds(60),
     )
     .await
     .expect("stale worker heartbeat should be rejected");
@@ -1795,8 +1796,8 @@ async fn test_processing_token_fences_stale_worker_updates_after_reclaim() {
         background_task_repo::TaskProgressUpdate {
             id: task.id,
             processing_token: task.processing_token,
-            now: Utc::now(),
-            lease_expires_at: Utc::now() + Duration::seconds(60),
+            now: SystemClock.now(),
+            lease_expires_at: SystemClock.now() + Duration::seconds(60),
             current: 1,
             total: 2,
             status_text: Some("stale update"),
@@ -1811,8 +1812,8 @@ async fn test_processing_token_fences_stale_worker_updates_after_reclaim() {
         state.writer_db(),
         task.id,
         task.processing_token + 1,
-        Utc::now(),
-        Utc::now() + Duration::seconds(60),
+        SystemClock.now(),
+        SystemClock.now() + Duration::seconds(60),
     )
     .await
     .expect("current worker heartbeat should still succeed");
@@ -1829,7 +1830,7 @@ async fn test_processing_token_fences_stale_worker_updates_after_reclaim() {
 #[actix_web::test]
 async fn test_dispatch_due_reclaims_stale_processing_task_with_new_token() {
     let state = common::setup().await;
-    let now = Utc::now();
+    let now = SystemClock.now();
     let task = background_task_repo::create(
         state.writer_db(),
         background_task::ActiveModel {
@@ -1962,7 +1963,7 @@ async fn test_blob_maintenance_integrity_check_reports_missing_and_size_mismatch
     let healthy_blob = file_repo::find_blob_by_id(state.writer_db(), file.blob_id)
         .await
         .expect("uploaded blob should load");
-    let now = Utc::now();
+    let now = SystemClock.now();
     let missing_blob = file_blob::ActiveModel {
         hash: Set("missing-integrity-hash".to_string()),
         size: Set(12),
@@ -2301,7 +2302,7 @@ async fn test_blob_maintenance_orphan_cleanup_does_not_warm_shared_driver_cache(
         .put(&blob_path, b"orphan")
         .await
         .expect("orphan object should be written");
-    let now = Utc::now();
+    let now = SystemClock.now();
     let blob = file_blob::ActiveModel {
         hash: Set(format!("orphan-cache-cold-{}", uuid::Uuid::new_v4())),
         size: Set(6),
@@ -2532,7 +2533,7 @@ async fn test_blob_maintenance_orphan_cleanup_removes_unreferenced_blob_only() {
         .put(orphan_path, b"orphan content")
         .await
         .expect("orphan object should be stored");
-    let now = Utc::now();
+    let now = SystemClock.now();
     let orphan_blob = file_blob::ActiveModel {
         hash: Set("orphan-cleanup-hash".to_string()),
         size: Set(14),
@@ -2606,7 +2607,7 @@ async fn test_blob_maintenance_orphan_cleanup_removes_unreferenced_blob_only() {
 #[actix_web::test]
 async fn test_cleanup_expired_keeps_terminal_task_records() {
     let state = common::setup().await;
-    let now = Utc::now();
+    let now = SystemClock.now();
     let task = background_task_repo::create(
         state.writer_db(),
         background_task::ActiveModel {
@@ -2677,7 +2678,7 @@ async fn test_cleanup_expired_scans_offline_download_temp_dir() {
         &custom_temp_root,
     ));
 
-    let now = Utc::now();
+    let now = SystemClock.now();
     let task = background_task_repo::create(
         state.writer_db(),
         background_task::ActiveModel {
@@ -2801,8 +2802,8 @@ async fn test_runtime_task_payload_keeps_known_and_legacy_task_names() {
 #[actix_web::test]
 async fn test_record_runtime_task_run_skips_quiet_outcome() {
     let state = common::setup().await;
-    let started_at = Utc::now() - Duration::seconds(1);
-    let finished_at = Utc::now();
+    let started_at = SystemClock.now() - Duration::seconds(1);
+    let finished_at = SystemClock.now();
 
     let recorded = task::record_runtime_task_run(
         &state,
@@ -2876,8 +2877,8 @@ async fn test_record_runtime_task_run_keeps_health_failure_history_before_recove
     let failed = task::record_runtime_task_run(
         &state,
         SystemRuntimeTaskKind::SystemHealthCheck,
-        Utc::now() - Duration::seconds(5),
-        Utc::now() - Duration::seconds(4),
+        SystemClock.now() - Duration::seconds(5),
+        SystemClock.now() - Duration::seconds(4),
         &RuntimeTaskRunOutcome::failed_with_system_health(
             Some("cache degraded".to_string()),
             "cache=degraded: fallback active",
@@ -2904,8 +2905,8 @@ async fn test_record_runtime_task_run_keeps_health_failure_history_before_recove
     let recovered = task::record_runtime_task_run(
         &state,
         SystemRuntimeTaskKind::SystemHealthCheck,
-        Utc::now() - Duration::seconds(1),
-        Utc::now(),
+        SystemClock.now() - Duration::seconds(1),
+        SystemClock.now(),
         &RuntimeTaskRunOutcome::succeeded_with_system_health(
             Some("system healthy".to_string()),
             healthy_system_health_result(),
@@ -3941,7 +3942,7 @@ async fn manual_retry_of_administrative_task_rechecks_current_authority() {
     active.role = Set(aster_drive_model::types::UserRole::Admin);
     active.update(state.writer_db()).await.unwrap();
     let token = login_user!(app, "formeradmin", "password123");
-    let now = Utc::now();
+    let now = SystemClock.now();
     let payload_json = serde_json::to_string(
         &aster_drive::services::task::types::StoragePolicyForcedPurgeTaskPayload {
             policy_id: 1,
@@ -4050,7 +4051,7 @@ async fn test_retry_task_reloads_max_attempts_from_runtime_config() {
         .await
         .expect("background task max attempts config should update");
 
-    let now = Utc::now();
+    let now = SystemClock.now();
     let payload_json = serde_json::to_string(
         &aster_drive::services::task::types::ArchiveCompressTaskPayload {
             file_ids: Vec::new(),
@@ -4134,7 +4135,7 @@ async fn test_retry_task_rejects_non_failed_task_with_stable_code() {
             .expect("owner lookup should succeed")
             .expect("owner should exist");
 
-    let now = Utc::now();
+    let now = SystemClock.now();
     let payload_json = serde_json::to_string(
         &aster_drive::services::task::types::ArchiveCompressTaskPayload {
             file_ids: Vec::new(),
@@ -4201,7 +4202,7 @@ async fn test_retry_task_rejects_non_retryable_failure_with_stable_code() {
             .expect("owner lookup should succeed")
             .expect("owner should exist");
 
-    let now = Utc::now();
+    let now = SystemClock.now();
     let payload_json = serde_json::to_string(
         &aster_drive::services::task::types::ArchiveCompressTaskPayload {
             file_ids: Vec::new(),
@@ -5705,11 +5706,11 @@ async fn test_archive_publication_survives_terminal_failure_without_duplicate_qu
         .unwrap()
         .unwrap()
         .into_active_model();
-    source.deleted_at = Set(Some(Utc::now()));
+    source.deleted_at = Set(Some(SystemClock.now()));
     source.update(db).await.unwrap();
     let mut retry = failed.into_active_model();
     retry.status = Set(BackgroundTaskStatus::Pending);
-    retry.next_run_at = Set(Utc::now() - Duration::seconds(1));
+    retry.next_run_at = Set(SystemClock.now() - Duration::seconds(1));
     retry.update(db).await.unwrap();
     // A browser may have missed the first attempt's event after the output committed.
     let mut events = state.storage_change_bus.subscribe();
@@ -5865,7 +5866,7 @@ async fn test_cancel_after_committed_retry_or_failure_respects_the_committed_sta
         assert_eq!(response.status(), 200);
         let body: Value = test::read_body_json(response).await;
         let id = body["data"]["id"].as_i64().unwrap();
-        let now = Utc::now();
+        let now = SystemClock.now();
         assert!(
             background_task_repo::try_claim(
                 state.writer_db(),
@@ -6063,8 +6064,8 @@ async fn test_task_cancel_is_scoped_idempotent_and_does_not_execute_queued_work(
         team_id: Set(team_id),
         user_id: Set(member.id),
         role: Set(aster_drive_model::types::TeamMemberRole::Member),
-        created_at: Set(Utc::now()),
-        updated_at: Set(Utc::now()),
+        created_at: Set(SystemClock.now()),
+        updated_at: Set(SystemClock.now()),
         ..Default::default()
     }
     .insert(state.writer_db())
@@ -6268,7 +6269,7 @@ async fn test_blob_maintenance_reconcile_continues_past_a_failing_blob() {
         .await
         .unwrap()
         .expect("default policy");
-    let now = Utc::now();
+    let now = SystemClock.now();
     let mut blob_ids = Vec::new();
     for hash in ["failing-reconcile-hash", "healthy-reconcile-hash"] {
         let blob = file_blob::ActiveModel {
@@ -6354,7 +6355,7 @@ async fn test_blob_maintenance_orphan_cleanup_counts_storage_delete_failure() {
         .put(orphan_path, b"orphan content")
         .await
         .expect("orphan object should be stored");
-    let now = Utc::now();
+    let now = SystemClock.now();
     let orphan_blob = file_blob::ActiveModel {
         hash: Set("orphan-delete-fails-hash".to_string()),
         size: Set(14),

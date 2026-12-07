@@ -11,6 +11,7 @@ use aster_drive_model::types::{UserRole, UserStatus};
 use aster_forge_api::NullablePatch;
 use aster_forge_cache::CacheExt;
 use aster_forge_db::transaction::{test_support::fail_commit, with_effects};
+use aster_forge_utils::time::{Clock as _, SystemClock};
 use chrono::Utc;
 use sea_orm::{ActiveModelTrait, Set};
 use tokio::sync::broadcast::error::TryRecvError;
@@ -70,7 +71,7 @@ impl Ending {
 /// Inserts the folder row directly: the REST create path publishes an event
 /// whose asynchronous cache invalidation would race the cached entry below.
 async fn create_folder(state: &PrimaryAppState, user_id: i64, name: &str) -> folder_entity::Model {
-    let now = Utc::now();
+    let now = SystemClock.now();
     folder_entity::ActiveModel {
         name: Set(name.to_string()),
         parent_id: Set(None),
@@ -216,7 +217,7 @@ async fn folder_rename_invalidates_unless_the_transaction_rolled_back() {
 }
 
 async fn create_user(state: &PrimaryAppState, name: &str) -> user::Model {
-    let now = Utc::now();
+    let now = SystemClock.now();
     user::ActiveModel {
         username: Set(name.to_string()),
         email: Set(format!("{name}@example.com")),
@@ -245,7 +246,7 @@ async fn create_stored_blob(
     policy: &aster_drive_model::entities::storage_policy::Model,
     ref_count: i32,
 ) -> file_blob::Model {
-    let now = Utc::now();
+    let now = SystemClock.now();
     let path = format!("files/{}", uuid::Uuid::new_v4());
     let blob = file_blob::ActiveModel {
         hash: Set(format!("blob-{}", uuid::Uuid::new_v4())),
@@ -308,7 +309,7 @@ async fn force_delete_reloads_on_unknown_outcome_and_cleans_blobs_only_after_com
             .policy_snapshot()
             .set_user_policy_group(victim.id, i64::MAX);
         let file_blob = create_stored_blob(&state, &policy, 1).await;
-        let now = Utc::now();
+        let now = SystemClock.now();
         let victim_file = file::ActiveModel {
             name: Set("victim.bin".to_string()),
             folder_id: Set(None),

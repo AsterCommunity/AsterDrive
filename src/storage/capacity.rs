@@ -409,6 +409,7 @@ fn capacity_probe_timeout_error(context: &str) -> AsterError {
 
 #[cfg(test)]
 mod tests {
+    use aster_forge_utils::time::{Clock as _, SystemClock};
     use std::collections::VecDeque;
     use std::sync::atomic::{AtomicUsize, Ordering};
 
@@ -539,12 +540,12 @@ mod tests {
             available_bytes,
             used_bytes: None,
             source: "test".to_string(),
-            observed_at: chrono::Utc::now(),
+            observed_at: SystemClock.now(),
         }
     }
 
     fn policy(id: i64) -> storage_policy::Model {
-        let now = chrono::Utc::now();
+        let now = SystemClock.now();
         storage_policy::Model {
             id,
             name: format!("Policy {id}"),
@@ -1029,7 +1030,7 @@ mod tests {
             total_bytes: Some(100),
             used_bytes: Some(70),
             source: "test".into(),
-            observed_at: chrono::Utc::now(),
+            observed_at: SystemClock.now(),
         }));
         let second = coordinator.state_for(&policy(2));
         second.publish(Ok(StorageCapacityInfo {
@@ -1038,7 +1039,7 @@ mod tests {
             total_bytes: Some(200),
             used_bytes: None,
             source: "test".into(),
-            observed_at: chrono::Utc::now(),
+            observed_at: SystemClock.now(),
         }));
         assert_eq!(
             coordinator.observed_minima(),

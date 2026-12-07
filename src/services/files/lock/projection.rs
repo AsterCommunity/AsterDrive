@@ -305,6 +305,7 @@ impl From<resource_lock::Model> for CachedLockProjection {
 mod tests {
     use super::*;
     use crate::services::files::lock::{LockRootSummary, ResourceLockState};
+    use aster_forge_utils::time::{Clock as _, SystemClock};
 
     fn projected_lock(
         root_kind: LockRootKind,
@@ -326,7 +327,7 @@ mod tests {
 
     #[test]
     fn direct_lock_takes_precedence_over_inherited_lock() {
-        let now = Utc::now();
+        let now = SystemClock.now();
         let locks = vec![
             projected_lock(
                 LockRootKind::WorkspaceRoot,
@@ -357,7 +358,7 @@ mod tests {
 
     #[test]
     fn folder_infinity_lock_projects_to_descendant() {
-        let now = Utc::now();
+        let now = SystemClock.now();
         let locks = vec![projected_lock(
             LockRootKind::Folder,
             Some(3),
@@ -380,7 +381,7 @@ mod tests {
 
     #[test]
     fn expired_locks_are_not_projected() {
-        let now = Utc::now();
+        let now = SystemClock.now();
         let locks = vec![projected_lock(
             LockRootKind::File,
             None,

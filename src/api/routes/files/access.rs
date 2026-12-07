@@ -1126,6 +1126,7 @@ mod tests {
     use aster_forge_cache as cache;
     use aster_forge_cache::CacheConfig;
     use aster_forge_db::DatabaseConfig;
+    use aster_forge_utils::time::{Clock as _, SystemClock};
     use chrono::Utc;
     use image::codecs::png::PngEncoder;
     use image::{ColorType, ImageEncoder};
@@ -1172,7 +1173,7 @@ mod tests {
             crate::storage::connectors::test_support::migrate_current_storage_test_schema(&db)
                 .await;
 
-        let now = Utc::now();
+        let now = SystemClock.now();
         let storage_root = temp_root.join("storage");
         tokio::fs::create_dir_all(&storage_root)
             .await
@@ -1329,7 +1330,7 @@ mod tests {
         owner: &user::Model,
         original_file: &file::Model,
     ) -> (team::Model, file::Model) {
-        let now = Utc::now();
+        let now = SystemClock.now();
         let team = team::ActiveModel {
             name: Set("Resource Handle Route Team".to_string()),
             description: Set(String::new()),

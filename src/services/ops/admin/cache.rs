@@ -42,10 +42,11 @@ pub(super) async fn store_overview_core(
 mod tests {
     use super::*;
     use crate::runtime::test_support::CacheOnlyState;
+    use aster_forge_utils::time::{Clock as _, SystemClock};
 
     fn core(days: u32, timezone: &str, total_users: u64) -> AdminOverviewCore {
         AdminOverviewCore {
-            generated_at: chrono::Utc::now(),
+            generated_at: SystemClock.now(),
             timezone: timezone.to_string(),
             days,
             stats: super::super::AdminOverviewStats {

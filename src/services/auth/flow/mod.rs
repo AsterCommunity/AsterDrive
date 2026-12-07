@@ -307,6 +307,7 @@ const fn transition_allowed(kind: AuthFlowKind, from: AuthFlowState, to: AuthFlo
 #[cfg(test)]
 mod tests {
     use super::*;
+    use aster_forge_utils::time::{Clock as _, SystemClock};
     use chrono::Duration;
 
     fn snapshot(kind: AuthFlowKind, state: AuthFlowState) -> AuthFlowSnapshot {
@@ -317,13 +318,13 @@ mod tests {
             revision: 7,
             attempt_count: 0,
             max_attempts: Some(3),
-            expires_at: Utc::now() + Duration::minutes(5),
+            expires_at: SystemClock.now() + Duration::minutes(5),
         }
     }
 
     #[test]
     fn allows_each_primary_login_completion_path() {
-        let now = Utc::now();
+        let now = SystemClock.now();
         for (kind, from, targets) in [
             (
                 AuthFlowKind::PasswordLogin,
@@ -369,7 +370,7 @@ mod tests {
 
     #[test]
     fn rejects_cross_context_and_skipped_recovery_transitions() {
-        let now = Utc::now();
+        let now = SystemClock.now();
         for (kind, from, to) in [
             (
                 AuthFlowKind::MfaLogin,
@@ -403,7 +404,7 @@ mod tests {
 
     #[test]
     fn failure_exhausts_attempt_budget_without_overflow() {
-        let now = Utc::now();
+        let now = SystemClock.now();
         let mut flow = snapshot(AuthFlowKind::MfaLogin, AuthFlowState::SecondFactorPending);
         flow.attempt_count = 2;
         let result = plan_transition(
@@ -435,7 +436,7 @@ mod tests {
 
     #[test]
     fn expiry_precedes_cancel_and_normal_transition() {
-        let now = Utc::now();
+        let now = SystemClock.now();
         let mut flow = snapshot(AuthFlowKind::PasswordReset, AuthFlowState::RecoveryPending);
         flow.expires_at = now;
         for command in [
@@ -468,7 +469,7 @@ mod tests {
 
     #[test]
     fn revision_and_terminal_guards_are_stable() {
-        let now = Utc::now();
+        let now = SystemClock.now();
         let flow = snapshot(
             AuthFlowKind::ExternalEmailVerification,
             AuthFlowState::RecoveryPending,

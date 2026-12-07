@@ -175,11 +175,12 @@ pub fn auth_session_snapshot(
 mod tests {
     use super::*;
     use aster_drive_model::types::{UserInvitationStatus, VerificationChannel};
+    use aster_forge_utils::time::{Clock as _, SystemClock};
     use chrono::Duration;
 
     #[test]
     fn single_use_state_precedence_is_consumed_then_expired() {
-        let now = Utc::now();
+        let now = SystemClock.now();
         assert_eq!(
             state_from_single_use(
                 Some(now),
@@ -197,7 +198,7 @@ mod tests {
 
     #[test]
     fn contact_verification_purpose_maps_to_typed_kind_without_token_material() {
-        let now = Utc::now();
+        let now = SystemClock.now();
         let token = contact_verification_token::Model {
             id: 9,
             user_id: 3,
@@ -217,7 +218,7 @@ mod tests {
 
     #[test]
     fn invitation_terminal_states_are_distinct() {
-        let now = Utc::now();
+        let now = SystemClock.now();
         for (status, expected) in [
             (UserInvitationStatus::Accepted, AuthFlowState::Completed),
             (UserInvitationStatus::Expired, AuthFlowState::Expired),
@@ -242,7 +243,7 @@ mod tests {
 
     #[test]
     fn revoked_session_precedes_expiry() {
-        let now = Utc::now();
+        let now = SystemClock.now();
         let session = auth_session::Model {
             id: "session".to_string(),
             user_id: 4,

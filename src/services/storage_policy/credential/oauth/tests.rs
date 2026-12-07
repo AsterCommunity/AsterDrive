@@ -1,3 +1,4 @@
+use aster_forge_utils::time::{Clock as _, SystemClock};
 use std::collections::VecDeque;
 use std::sync::{Arc, Mutex as StdMutex};
 
@@ -111,7 +112,7 @@ fn credential_payload(
             status: StorageCredentialStatus::Authorized,
             status_reason: None,
             expires_at,
-            authorized_at: Some(Utc::now()),
+            authorized_at: Some(SystemClock.now()),
             last_refreshed_at: None,
             last_validated_at: None,
         }),
@@ -261,7 +262,7 @@ async fn cached_access_token_does_not_refresh_before_expiry() {
     let payload = credential_payload(
         "cached-token",
         Some("refresh-token"),
-        Some(Utc::now() + Duration::minutes(10)),
+        Some(SystemClock.now() + Duration::minutes(10)),
     );
     let (db, policy, credential) = setup_credential(&payload).await;
     let refresher = Arc::new(TestTokenRefresher::new(Vec::new()));
@@ -283,7 +284,7 @@ async fn refresh_success_rotates_tokens_and_revision() {
     let payload = credential_payload(
         "expired",
         Some("refresh-old"),
-        Some(Utc::now() - Duration::minutes(1)),
+        Some(SystemClock.now() - Duration::minutes(1)),
     );
     let (db, policy, credential) = setup_credential(&payload).await;
     let refresher = Arc::new(TestTokenRefresher::new(vec![Ok(token_response(
@@ -322,7 +323,11 @@ async fn refresh_success_rotates_tokens_and_revision() {
 
 #[tokio::test]
 async fn missing_refresh_token_marks_reauthorization_required() {
-    let payload = credential_payload("expired", None, Some(Utc::now() - Duration::minutes(1)));
+    let payload = credential_payload(
+        "expired",
+        None,
+        Some(SystemClock.now() - Duration::minutes(1)),
+    );
     let (db, policy, credential) = setup_credential(&payload).await;
     let provider = build_microsoft_graph_credential_token_provider_with_refresher(
         crate::storage::connectors::test_support::credential_persistence(&db).await,
@@ -357,7 +362,7 @@ async fn transient_refresh_failure_preserves_authorized_status() {
     let payload = credential_payload(
         "expired",
         Some("refresh-token"),
-        Some(Utc::now() - Duration::minutes(1)),
+        Some(SystemClock.now() - Duration::minutes(1)),
     );
     let (db, policy, credential) = setup_credential(&payload).await;
     let provider = build_microsoft_graph_credential_token_provider_with_refresher(

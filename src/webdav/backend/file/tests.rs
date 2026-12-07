@@ -1,5 +1,6 @@
 //! Tests for WebDAV file write handling.
 
+use aster_forge_utils::time::{Clock as _, SystemClock};
 #[path = "limit_tests.rs"]
 mod limit_tests;
 
@@ -188,7 +189,7 @@ async fn build_s3_direct_test_state() -> (
     let forge_stores =
         crate::storage::connectors::test_support::migrate_current_storage_test_schema(&db).await;
 
-    let now = Utc::now();
+    let now = SystemClock.now();
     let mut policy = crate::storage::connectors::test_support::s3_policy(
         "https://mock-s3.example",
         "mock-bucket",

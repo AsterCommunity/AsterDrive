@@ -5,6 +5,7 @@ use crate::storage::connectors::{
     StorageConnectorRegistry,
 };
 use crate::storage::test_support::{HttpFixture, HttpReply, ResponseGate};
+use aster_forge_utils::time::{Clock as _, SystemClock};
 use sea_orm::{ActiveModelTrait, Set};
 use serde_json::json;
 
@@ -107,7 +108,7 @@ async fn service_callback_commits_credentials_once_and_reloads_the_runtime() {
     // Pause the provider so a duplicate callback can race while the first one
     // is outside its consume transaction. Only the first may exchange a code.
     let context = TestContext::new(json!({}), Some(payload())).await;
-    let now = Utc::now();
+    let now = SystemClock.now();
     let user = aster_drive_model::entities::user::ActiveModel {
         username: Set("oauth-admin".into()),
         email: Set("oauth@example.test".into()),

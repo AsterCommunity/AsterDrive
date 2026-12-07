@@ -1,6 +1,7 @@
 //! 集成测试：`oidc`。
 
 use crate::{common, external_auth};
+use aster_forge_utils::time::{Clock as _, SystemClock};
 
 use actix_web::test;
 use aster_drive::api::api_error_code::ApiErrorCode;
@@ -1135,7 +1136,7 @@ async fn start_login_persists_pkce_flow_and_rejects_replayed_state() {
         state.writer_db(),
         &aster_forge_crypto::sha256_hex(authorize_request.state.as_bytes()),
         browser_binding_hash,
-        Utc::now(),
+        SystemClock.now(),
     )
     .await
     .expect("flow consume should succeed");
@@ -1144,7 +1145,7 @@ async fn start_login_persists_pkce_flow_and_rejects_replayed_state() {
         state.writer_db(),
         &aster_forge_crypto::sha256_hex(authorize_request.state.as_bytes()),
         browser_binding_hash,
-        Utc::now(),
+        SystemClock.now(),
     )
     .await
     .expect("flow replay should query");
@@ -1244,7 +1245,7 @@ async fn legacy_unbound_login_flow_cannot_be_consumed() {
     )
     .await
     .expect("provider should create");
-    let now = Utc::now();
+    let now = SystemClock.now();
     external_auth_login_flow_repo::create(
         state.writer_db(),
         external_auth_login_flow::ActiveModel {
@@ -1268,7 +1269,7 @@ async fn legacy_unbound_login_flow_cannot_be_consumed() {
         state.writer_db(),
         &aster_forge_crypto::sha256_hex(b"legacy-state"),
         &aster_forge_crypto::sha256_hex(b"browser-secret"),
-        Utc::now(),
+        SystemClock.now(),
     )
     .await
     .expect("legacy flow consume should query");
@@ -1350,7 +1351,8 @@ async fn mfa_required_callback_clears_binding_without_issuing_session_cookies() 
         .as_str()
         .expect("TOTP setup should return a secret");
     let secret_bytes = totp::decode_secret(secret).expect("TOTP secret should decode");
-    let code = totp::code_for_time(&secret_bytes, Utc::now()).expect("TOTP code should generate");
+    let code =
+        totp::code_for_time(&secret_bytes, SystemClock.now()).expect("TOTP code should generate");
 
     let req = test::TestRequest::post()
         .uri("/api/v1/auth/mfa/totp/setup/finish")
@@ -1547,7 +1549,7 @@ async fn expired_browser_bound_flow_is_rejected_and_cookie_is_cleared() {
         .expect("flow should query")
         .expect("flow should exist");
     let mut flow = flow.into_active_model();
-    flow.expires_at = Set(Utc::now() - Duration::seconds(1));
+    flow.expires_at = Set(SystemClock.now() - Duration::seconds(1));
     flow.update(state.writer_db())
         .await
         .expect("flow should expire");
@@ -1887,7 +1889,7 @@ async fn finish_callback_rejects_disabled_user_with_existing_identity() {
             subject: "disabled-subject",
             email_snapshot: Some("disabled@example.com"),
             display_name_snapshot: Some("Disabled User"),
-            now: Utc::now(),
+            now: SystemClock.now(),
         },
     )
     .await
@@ -1933,7 +1935,7 @@ async fn finish_callback_allows_existing_identity_without_email_claim() {
             subject: "linked-no-email-subject",
             email_snapshot: None,
             display_name_snapshot: Some("Linked No Email"),
-            now: Utc::now(),
+            now: SystemClock.now(),
         },
     )
     .await
@@ -2726,7 +2728,7 @@ async fn oidc_email_verification_rejects_expired_pending_flow() {
         .expect("flow should query")
         .expect("flow should exist")
         .into_active_model();
-    flow.expires_at = Set(Utc::now() - Duration::minutes(1));
+    flow.expires_at = Set(SystemClock.now() - Duration::minutes(1));
     flow.update(state.writer_db())
         .await
         .expect("flow should update");
@@ -3101,7 +3103,7 @@ async fn external_auth_identity_lookup_uses_namespace_subject_not_provider_id() 
             subject: "shared-subject",
             email_snapshot: Some("a@example.com"),
             display_name_snapshot: Some("Provider A"),
-            now: Utc::now(),
+            now: SystemClock.now(),
         },
     )
     .await
@@ -3132,7 +3134,7 @@ async fn external_auth_identity_lookup_uses_namespace_subject_not_provider_id() 
             subject: "shared-subject",
             email_snapshot: Some("b@example.com"),
             display_name_snapshot: Some("Provider B"),
-            now: Utc::now(),
+            now: SystemClock.now(),
         },
     )
     .await;
@@ -3148,7 +3150,7 @@ async fn cleanup_expired_flows_removes_only_expired_rows() {
     )
     .await
     .expect("provider should create");
-    let now = Utc::now();
+    let now = SystemClock.now();
     for (state_hash, expires_at) in [
         ("expired", now - Duration::minutes(1)),
         ("active", now + Duration::minutes(5)),

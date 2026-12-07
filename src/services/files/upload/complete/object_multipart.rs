@@ -679,6 +679,7 @@ mod tests {
     use aster_drive_storage::{
         BlobMetadata, MultipartStorageDriver, StorageDriver, StorageErrorKind, storage_driver_error,
     };
+    use aster_forge_utils::time::{Clock as _, SystemClock};
     use async_trait::async_trait;
     use std::sync::{Arc, Mutex};
     use std::time::Duration;
@@ -1073,9 +1074,9 @@ mod tests {
             object_multipart_id: Some("multipart".to_string()),
             provider_session_ciphertext: None,
             file_id: None,
-            created_at: chrono::Utc::now(),
-            expires_at: chrono::Utc::now(),
-            updated_at: chrono::Utc::now(),
+            created_at: SystemClock.now(),
+            expires_at: SystemClock.now(),
+            updated_at: SystemClock.now(),
         }
     }
 

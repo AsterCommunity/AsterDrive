@@ -496,6 +496,7 @@ mod tests {
     use super::*;
     use crate::config::{Config, DeploymentProfile};
     use aster_drive_model::entities::managed_follower;
+    use aster_forge_utils::time::{Clock as _, SystemClock};
     use sea_orm::{ActiveModelTrait, EntityTrait, Set};
 
     async fn setup() -> (sea_orm::DatabaseConnection, RuntimeLeaseDbStore, Config) {
@@ -534,8 +535,8 @@ mod tests {
             tunnel_last_handshake_at: Set(None),
             binding_revision: Set(1),
             binding_applied_revision: Set(0),
-            created_at: Set(Utc::now()),
-            updated_at: Set(Utc::now()),
+            created_at: Set(SystemClock.now()),
+            updated_at: Set(SystemClock.now()),
         }
         .insert(&db)
         .await

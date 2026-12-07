@@ -85,6 +85,7 @@ fn terminal_by_filters_query(
 
 #[cfg(test)]
 mod tests {
+    use aster_forge_utils::time::{Clock as _, SystemClock};
     use sea_orm::QueryTrait;
 
     use super::*;
@@ -92,7 +93,7 @@ mod tests {
     #[test]
     fn terminal_cleanup_query_locks_rows_only_on_row_locking_backends() {
         let filters = TerminalTaskCleanupFilters {
-            finished_before: Utc::now(),
+            finished_before: SystemClock.now(),
             kind: None,
             status: None,
         };

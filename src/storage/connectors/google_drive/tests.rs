@@ -1,6 +1,7 @@
 use super::super::test_support;
 use super::*;
 use aster_drive_storage::{ConnectorId, StoragePolicyBehaviorConfig};
+use aster_forge_utils::time::{Clock as _, SystemClock};
 
 mod acceptance;
 mod boundaries;
@@ -87,8 +88,8 @@ pub(super) fn payload() -> GoogleDriveCredentialV1 {
             scopes: vec!["https://www.googleapis.com/auth/drive".into()],
             status: StorageCredentialStatus::Authorized,
             status_reason: None,
-            expires_at: Some(Utc::now() + chrono::Duration::hours(1)),
-            authorized_at: Some(Utc::now()),
+            expires_at: Some(SystemClock.now() + chrono::Duration::hours(1)),
+            authorized_at: Some(SystemClock.now()),
             last_refreshed_at: None,
             last_validated_at: None,
         }),

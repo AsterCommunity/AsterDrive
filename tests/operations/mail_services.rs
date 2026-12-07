@@ -1,4 +1,5 @@
 use crate::common;
+use aster_forge_utils::time::{Clock as _, SystemClock};
 
 use std::any::Any;
 use std::sync::{Arc, Mutex};
@@ -397,7 +398,7 @@ async fn test_mail_outbox_undeliverable_rows_are_retried_without_sending() {
     ] {
         let state = common::setup().await;
         apply_mail_config(&state);
-        let now = chrono::Utc::now();
+        let now = SystemClock.now();
         let txn = aster_forge_db::transaction::begin(state.writer_db())
             .await
             .unwrap();

@@ -1,6 +1,7 @@
 //! 集成测试：`user_management`。
 
 use crate::common;
+use aster_forge_utils::time::{Clock as _, SystemClock};
 
 use actix_web::test;
 use sea_orm::EntityTrait;
@@ -593,7 +594,7 @@ async fn concurrent_registration_rejects_the_duplicate_as_an_account_conflict() 
     let winner = aster_forge_db::transaction::begin(state.writer_db())
         .await
         .unwrap();
-    let now = chrono::Utc::now();
+    let now = SystemClock.now();
     user_repo::create(
         &winner,
         user::ActiveModel {
@@ -677,7 +678,7 @@ async fn concurrent_password_reset_request_reports_the_active_request() {
     aster_drive::db::repository::user_repo::lock_by_id(&winner, account.id)
         .await
         .unwrap();
-    let now = chrono::Utc::now();
+    let now = SystemClock.now();
     contact_verification_token::ActiveModel {
         user_id: Set(account.id),
         channel: Set(VerificationChannel::Email),
@@ -881,7 +882,7 @@ async fn test_force_delete_upload_session_listing_blocks_concurrent_completion()
         "password123"
     );
     let policy = policy_repo::find_default(&db).await.unwrap().unwrap();
-    let now = chrono::Utc::now();
+    let now = SystemClock.now();
     let session_id = uuid::Uuid::new_v4().to_string();
     upload_session_repo::create(
         &db,
@@ -980,7 +981,7 @@ async fn an_account_insert_without_a_public_id_is_refused() {
     // `Entity::insert` skips `ActiveModelBehavior::before_save`, so nothing generates the id:
     // the schema must refuse the row (NOT NULL, and a trigger on SQLite's empty default).
     let state = common::setup().await;
-    let now = chrono::Utc::now();
+    let now = SystemClock.now();
     let refused = user::Entity::insert(user::ActiveModel {
         username: Set("noid".to_string()),
         email: Set("noid@example.com".to_string()),

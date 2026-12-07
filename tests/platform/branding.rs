@@ -1,6 +1,7 @@
 //! 集成测试：`branding`。
 
 use crate::common;
+use aster_forge_utils::time::{Clock as _, SystemClock};
 
 use actix_web::test;
 use serde_json::Value;
@@ -206,7 +207,7 @@ async fn test_public_frontend_config_falls_back_for_invalid_preview_preference()
             namespace: String::new(),
             category: String::new(),
             description: String::new(),
-            updated_at: chrono::Utc::now(),
+            updated_at: SystemClock.now(),
             updated_by: None,
         });
     let app = create_test_app!(state);

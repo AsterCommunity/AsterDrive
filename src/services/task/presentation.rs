@@ -874,6 +874,7 @@ mod tests {
         TaskPresentationCode, TaskResult, TrashPurgeAllTaskPayload,
     };
     use aster_drive_model::types::BackgroundTaskStatus;
+    use aster_forge_utils::time::{Clock as _, SystemClock};
     use serde_json::json;
 
     #[test]
@@ -978,7 +979,7 @@ mod tests {
         let payload = TaskPayload::StoragePolicyForcedPurge(StoragePolicyForcedPurgeTaskPayload {
             policy_id: 7,
             policy_name: "Lost storage".to_string(),
-            policy_updated_at: chrono::Utc::now(),
+            policy_updated_at: SystemClock.now(),
             impact_digest: "impact-hash".to_string(),
             reason: String::new(),
         });

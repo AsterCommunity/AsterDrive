@@ -5,6 +5,7 @@
 //! them explicitly while preserving per-suite artifacts.
 
 use crate::common;
+use aster_forge_utils::time::{Clock as _, SystemClock};
 
 use actix_web::dev::Service;
 use actix_web::{App, HttpServer, web};
@@ -363,7 +364,7 @@ fn litmus_database_url(group: &str) -> (String, aster_forge_utils::raii::TempDir
 }
 
 async fn seed_real_webdav_account(state: &PrimaryAppState) -> (String, String) {
-    let now = Utc::now();
+    let now = SystemClock.now();
     let default_policy_group =
         aster_drive::db::repository::policy_group_repo::find_default_group(state.writer_db())
             .await

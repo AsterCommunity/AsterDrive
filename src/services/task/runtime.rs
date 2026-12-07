@@ -500,6 +500,7 @@ mod tests {
         RuntimeTaskRunOutcome, SystemRuntimeTaskKind, record_runtime_task_run,
         record_scheduled_runtime_task_run, registered_system_runtime_tasks,
     };
+    use aster_forge_utils::time::{Clock as _, SystemClock};
     use chrono::{Duration, Utc};
     use sea_orm::{ColumnTrait, EntityTrait, PaginatorTrait, QueryFilter};
 
@@ -521,7 +522,7 @@ mod tests {
     #[tokio::test]
     async fn scheduled_runtime_record_deduplicates_same_firing() {
         let state = crate::runtime::tasks::test_support::setup_primary_state().await;
-        let scheduled_at = Utc::now() - Duration::minutes(1);
+        let scheduled_at = SystemClock.now() - Duration::minutes(1);
         let outcome = RuntimeTaskRunOutcome::succeeded(Some("completed".to_string()));
 
         let first = record_scheduled_runtime_task_run(
@@ -565,7 +566,7 @@ mod tests {
     #[tokio::test]
     async fn scheduled_runtime_record_distinguishes_firings_and_manual_records() {
         let state = crate::runtime::tasks::test_support::setup_primary_state().await;
-        let scheduled_at = Utc::now() - Duration::minutes(2);
+        let scheduled_at = SystemClock.now() - Duration::minutes(2);
         let outcome = RuntimeTaskRunOutcome::succeeded(Some("completed".to_string()));
 
         let first = record_scheduled_runtime_task_run(

@@ -23,6 +23,7 @@ mod tests {
         THUMBNAIL_MAX_DIMENSION_KEY,
     };
     use aster_forge_config::{ConfigSource, ConfigValueType, SystemConfigEntry};
+    use aster_forge_utils::time::{Clock as _, SystemClock};
     use chrono::Utc;
     use std::collections::HashMap;
 
@@ -39,7 +40,7 @@ mod tests {
             namespace: String::new(),
             category: String::new(),
             description: String::new(),
-            updated_at: Utc::now(),
+            updated_at: SystemClock.now(),
             updated_by: None,
         }
     }

@@ -2,13 +2,14 @@
 use crate::common;
 use aster_drive::db::repository::auth_once_state_repo::{consume, reserve};
 use aster_drive_model::entities::auth_once_state;
+use aster_forge_utils::time::{Clock as _, SystemClock};
 use chrono::{Duration, Utc};
 use sea_orm::{EntityTrait, PaginatorTrait, QueryOrder};
 
 #[tokio::test]
 async fn auth_once_state_concurrent_consumers_and_reservations_have_one_winner() {
     let state = common::setup_with_pool_size(4).await;
-    let expiry = Utc::now() + Duration::minutes(10);
+    let expiry = SystemClock.now() + Duration::minutes(10);
     let outcomes = futures::future::join_all(
         (0..12).map(|_| reserve(state.writer_db(), "nonce:node:123", "", expiry)),
     )
@@ -45,7 +46,7 @@ async fn auth_once_state_concurrent_consumers_and_reservations_have_one_winner()
 #[tokio::test]
 async fn auth_once_state_expiry_collection_is_indexed_and_bounded() {
     let state = common::setup().await;
-    let expired = Utc::now() - Duration::minutes(1);
+    let expired = SystemClock.now() - Duration::minutes(1);
     for i in 0..300 {
         // Insert fixtures directly: production reservation also collects expired rows.
         auth_once_state::Entity::insert(auth_once_state::ActiveModel {
@@ -61,7 +62,7 @@ async fn auth_once_state_expiry_collection_is_indexed_and_bounded() {
         state.writer_db(),
         "fresh",
         "value",
-        Utc::now() + Duration::minutes(5),
+        SystemClock.now() + Duration::minutes(5),
     )
     .await
     .unwrap();
@@ -91,13 +92,13 @@ async fn auth_once_state_expiry_collection_is_indexed_and_bounded() {
         .await
         .unwrap()
         .unwrap();
-    assert!(row.expires_at < Utc::now());
+    assert!(row.expires_at < SystemClock.now());
 }
 
 #[tokio::test]
 async fn auth_once_state_backend_errors_cannot_authorize_or_consume_again() {
     let state = common::setup().await;
-    let expiry = Utc::now() + Duration::minutes(5);
+    let expiry = SystemClock.now() + Duration::minutes(5);
     assert!(
         reserve(state.writer_db(), "challenge", "payload", expiry)
             .await
@@ -120,7 +121,7 @@ async fn auth_once_state_backend_errors_cannot_authorize_or_consume_again() {
 #[tokio::test]
 async fn auth_once_state_payload_budget_preserves_large_valid_challenges() {
     let state = common::setup().await;
-    let expiry = Utc::now() + Duration::minutes(5);
+    let expiry = SystemClock.now() + Duration::minutes(5);
     let payload = "x".repeat(256 * 1024);
     assert!(
         reserve(state.writer_db(), "large", &payload, expiry)

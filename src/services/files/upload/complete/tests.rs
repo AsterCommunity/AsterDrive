@@ -1,5 +1,6 @@
 use super::audit::should_log_upload_completion;
 use super::plan::{CompletionPlan, completion_plan_label, determine_completion_plan};
+use aster_forge_utils::time::{Clock as _, SystemClock};
 
 use crate::api::api_error_code::ApiErrorCode;
 use aster_drive_model::entities::upload_session;
@@ -30,9 +31,9 @@ fn mock_session(status: UploadSessionStatus) -> upload_session::Model {
         object_multipart_id: None,
         provider_session_ciphertext: None,
         file_id: None,
-        created_at: chrono::Utc::now(),
-        updated_at: chrono::Utc::now(),
-        expires_at: chrono::Utc::now() + chrono::Duration::hours(1),
+        created_at: SystemClock.now(),
+        updated_at: SystemClock.now(),
+        expires_at: SystemClock.now() + chrono::Duration::hours(1),
     }
 }
 
@@ -42,7 +43,7 @@ fn determine_completion_plan_marks_previous_failure_with_code() {
         &mock_session(UploadSessionStatus::Failed),
         UploadSessionKind::OffsetStaging,
         None,
-        chrono::Utc::now(),
+        SystemClock.now(),
     )
     .expect_err("failed session should not continue");
 
@@ -56,13 +57,13 @@ fn determine_completion_plan_marks_previous_failure_with_code() {
 #[test]
 fn determine_completion_plan_rejects_expired_active_session() {
     let mut session = mock_session(UploadSessionStatus::Presigned);
-    session.expires_at = chrono::Utc::now() - chrono::Duration::seconds(1);
+    session.expires_at = SystemClock.now() - chrono::Duration::seconds(1);
 
     let err = determine_completion_plan(
         &session,
         UploadSessionKind::ProviderPresignedSingle,
         None,
-        chrono::Utc::now(),
+        SystemClock.now(),
     )
     .expect_err("expired session should fail");
 
@@ -78,7 +79,7 @@ fn determine_completion_plan_requires_parts_for_presigned_multipart() {
         &session,
         UploadSessionKind::ProviderPresignedMultipart,
         None,
-        chrono::Utc::now(),
+        SystemClock.now(),
     )
     .expect_err("multipart complete needs parts");
 
@@ -98,7 +99,7 @@ fn determine_completion_plan_marks_incomplete_chunks_with_code() {
         &session,
         UploadSessionKind::OffsetStaging,
         None,
-        chrono::Utc::now(),
+        SystemClock.now(),
     )
     .expect_err("missing chunks should fail");
 
@@ -115,7 +116,7 @@ fn determine_completion_plan_returns_chunked_completion_when_all_chunks_arrived(
         &mock_session(UploadSessionStatus::Uploading),
         UploadSessionKind::OffsetStaging,
         None,
-        chrono::Utc::now(),
+        SystemClock.now(),
     )
     .expect("complete session should produce plan");
 
@@ -158,7 +159,7 @@ fn determine_completion_plan_maps_every_upload_transport() {
             "complete_presigned_multipart",
         ),
     ] {
-        let plan = determine_completion_plan(&uploading, kind, parts, chrono::Utc::now())
+        let plan = determine_completion_plan(&uploading, kind, parts, SystemClock.now())
             .unwrap_or_else(|error| panic!("{kind:?} should map to a completion plan: {error}"));
         assert_eq!(completion_plan_label(&plan), expected_label, "{kind:?}");
     }
@@ -170,7 +171,7 @@ fn determine_completion_plan_handles_completed_assembling_and_stream_states() {
         &mock_session(UploadSessionStatus::Completed),
         UploadSessionKind::Stream,
         None,
-        chrono::Utc::now(),
+        SystemClock.now(),
     )
     .expect("completed stream should replay its result");
     assert!(matches!(completed, CompletionPlan::ReturnCompleted));
@@ -180,7 +181,7 @@ fn determine_completion_plan_handles_completed_assembling_and_stream_states() {
         &mock_session(UploadSessionStatus::Assembling),
         UploadSessionKind::RemoteRelayMultipart,
         None,
-        chrono::Utc::now(),
+        SystemClock.now(),
     )
     .expect_err("assembling upload should ask the caller to retry");
     assert_eq!(assembling.code(), "E061");
@@ -190,7 +191,7 @@ fn determine_completion_plan_handles_completed_assembling_and_stream_states() {
         &mock_session(UploadSessionStatus::Uploading),
         UploadSessionKind::Stream,
         None,
-        chrono::Utc::now(),
+        SystemClock.now(),
     )
     .expect_err("stream completion requires the body endpoint first");
     assert_eq!(
@@ -211,7 +212,7 @@ fn provider_relay_resumable_requires_all_provider_ranges_before_finalization() {
             &session,
             UploadSessionKind::ProviderRelayResumable,
             None,
-            chrono::Utc::now(),
+            SystemClock.now(),
         )
         .is_err()
     );
@@ -221,7 +222,7 @@ fn provider_relay_resumable_requires_all_provider_ranges_before_finalization() {
         &session,
         UploadSessionKind::ProviderRelayResumable,
         None,
-        chrono::Utc::now(),
+        SystemClock.now(),
     )
     .expect("all provider ranges should finalize through provider resumable contract");
     assert!(matches!(plan, CompletionPlan::CompleteProviderResumable));
@@ -278,7 +279,7 @@ async fn explicit_provider_completion_validates_session_and_finishes_before_obje
         let mut session = mock_session(UploadSessionStatus::Uploading);
         session.policy_id = policy.id;
         session.object_temp_key = Some("object".into());
-        session.provider_session_ciphertext=Some(crate::services::files::upload::session::provider::encrypt_provider_session(state.get_ref(),&session.id,&crate::services::files::upload::session::provider::ProviderSessionSecret {provider:"qiniu_kodo".into(),upload_url:serde_json::json!({"upload_id":"session","bucket":"archive","key":"tenant/object","expires_at":chrono::Utc::now().timestamp()+60}).to_string(),browser:None}).unwrap());
+        session.provider_session_ciphertext=Some(crate::services::files::upload::session::provider::encrypt_provider_session(state.get_ref(),&session.id,&crate::services::files::upload::session::provider::ProviderSessionSecret {provider:"qiniu_kodo".into(),upload_url:serde_json::json!({"upload_id":"session","bucket":"archive","key":"tenant/object","expires_at":SystemClock.now().timestamp()+60}).to_string(),browser:None}).unwrap());
         match case {
             "missing-key" => session.object_temp_key = None,
             "negative-size" => session.total_size = -1,

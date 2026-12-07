@@ -883,6 +883,7 @@ mod tests {
         REMOTE_TUNNEL_POLL_BODY_LIMIT, RemoteTunnelHttpResponse, RemoteTunnelStreamHttpResponse,
     };
     use aster_drive_model::types::RemoteNodeTransportMode;
+    use aster_forge_utils::time::{Clock as _, SystemClock};
     use async_trait::async_trait;
     use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
     use std::sync::{Arc, Mutex};
@@ -1180,7 +1181,7 @@ mod tests {
     }
 
     fn build_remote_node() -> managed_follower::Model {
-        let now = chrono::Utc::now();
+        let now = SystemClock.now();
         managed_follower::Model {
             id: 9,
             name: "reverse-node".to_string(),

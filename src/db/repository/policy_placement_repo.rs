@@ -131,11 +131,12 @@ pub async fn count_targets_by_policy<C: ConnectionTrait>(db: &C, policy_id: i64)
 #[cfg(test)]
 mod tests {
     use super::*;
+    use aster_forge_utils::time::{Clock as _, SystemClock};
     use chrono::Utc;
     use sea_orm::{DbBackend, MockDatabase, MockExecResult};
 
     fn rule(id: i64, group_id: i64) -> storage_policy_group_rule::Model {
-        let now = Utc::now();
+        let now = SystemClock.now();
         storage_policy_group_rule::Model {
             id,
             group_id,
@@ -152,7 +153,7 @@ mod tests {
     }
 
     fn target(id: i64, rule_id: i64, policy_id: i64) -> storage_policy_group_rule_target::Model {
-        let now = Utc::now();
+        let now = SystemClock.now();
         storage_policy_group_rule_target::Model {
             id,
             rule_id,

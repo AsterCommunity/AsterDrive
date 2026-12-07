@@ -1,4 +1,5 @@
 use aster_forge_tasks::TaskExecutionContext;
+use aster_forge_utils::time::{Clock as _, SystemClock};
 use async_trait::async_trait;
 use base64::Engine as _;
 use chrono::Utc;
@@ -142,7 +143,7 @@ fn preview_test_limits_with_encoding(
 }
 
 fn preview_test_file(size: i64) -> file::Model {
-    let now = Utc::now();
+    let now = SystemClock.now();
     file::Model {
         id: 7,
         name: "bundle.zip".to_string(),
@@ -167,7 +168,7 @@ fn preview_test_file(size: i64) -> file::Model {
 }
 
 fn preview_test_blob(size: i64) -> file_blob::Model {
-    let now = Utc::now();
+    let now = SystemClock.now();
     file_blob::Model {
         cleanup_pending_since: None,
         adoptable: Some(true),
@@ -215,7 +216,7 @@ fn apply_runtime_config_value(
         namespace: String::new(),
         category: CONFIG_CATEGORY_FILE_PROCESSING_ARCHIVE_PREVIEW.to_string(),
         description: "test".to_string(),
-        updated_at: Utc::now(),
+        updated_at: SystemClock.now(),
         updated_by: Some(1),
     });
 }

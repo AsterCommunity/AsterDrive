@@ -1,6 +1,7 @@
 //! 集成测试：`health`。
 
 use crate::common;
+use aster_forge_utils::time::{Clock as _, SystemClock};
 
 use actix_web::test;
 use aster_drive::db::repository::policy_repo;
@@ -285,7 +286,7 @@ async fn test_health_ready_returns_503_when_default_storage_is_unavailable() {
         &default_policy,
         blocked_base_path.to_string_lossy().into_owned(),
     ));
-    active.updated_at = Set(Utc::now());
+    active.updated_at = Set(SystemClock.now());
     active.update(state.writer_db()).await.unwrap();
 
     state.driver_registry.invalidate(default_policy.id);
@@ -334,7 +335,7 @@ async fn test_health_ready_returns_needs_storage_when_default_policy_is_missing(
 
     let mut active: storage_policy::ActiveModel = default_policy.clone().into();
     active.is_default = Set(false);
-    active.updated_at = Set(Utc::now());
+    active.updated_at = Set(SystemClock.now());
     active.update(state.writer_db()).await.unwrap();
 
     state.driver_registry.invalidate(default_policy.id);

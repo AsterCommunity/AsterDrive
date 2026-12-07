@@ -4,6 +4,7 @@ use actix_web::test;
 use aster_drive::db::repository::{file_repo, observability_repo, policy_repo};
 use aster_drive_migration::{Migrator, MigratorTrait};
 use aster_drive_model::{entities::file_blob, types::file_blob::FileBlobBacking};
+use aster_forge_utils::time::{Clock as _, SystemClock};
 use chrono::Utc;
 use sea_orm::{ConnectionTrait, Set, Statement};
 
@@ -24,7 +25,7 @@ async fn backlog_aggregates_cleanup_interval_and_observation_migration_round_tri
     .await;
     assert_eq!(response.status(), 201);
     let db = state.writer_db();
-    let uploads = observability_repo::upload_backlog(db, Utc::now())
+    let uploads = observability_repo::upload_backlog(db, SystemClock.now())
         .await
         .unwrap();
     assert_eq!(uploads.iter().map(|row| row.count).sum::<i64>(), 1);
@@ -43,7 +44,7 @@ async fn backlog_aggregates_cleanup_interval_and_observation_migration_round_tri
             .is_empty()
     );
     let policy = policy_repo::find_default(db).await.unwrap().unwrap();
-    let now = Utc::now();
+    let now = SystemClock.now();
     let blob = file_repo::create_blob(
         db,
         file_blob::ActiveModel {

@@ -989,6 +989,7 @@ fn ensure_operation_state(
 
 #[cfg(test)]
 mod tests {
+    use aster_forge_utils::time::{Clock as _, SystemClock};
     use std::sync::Arc;
 
     use aster_forge_tasks::{TaskExecutionContext, TaskLease};
@@ -1092,7 +1093,7 @@ mod tests {
         fixture: &str,
         deleted_at: Option<chrono::DateTime<Utc>>,
     ) -> (user::Model, folder::Model) {
-        let now = Utc::now();
+        let now = SystemClock.now();
         let user = user::ActiveModel {
             username: Set(format!("folder-tree-{fixture}")),
             email: Set(format!("folder-tree-{fixture}@example.com")),
@@ -1136,7 +1137,7 @@ mod tests {
         state: &crate::runtime::PrimaryAppState,
         task_id: i64,
     ) -> (background_task::Model, TaskExecutionContext) {
-        let claimed_at = Utc::now();
+        let claimed_at = SystemClock.now();
         let previous = background_task_repo::find_by_id(state.writer_db(), task_id)
             .await
             .unwrap();
@@ -1170,7 +1171,7 @@ mod tests {
         use aster_forge_db::transaction;
         let state = build_test_state().await;
         let (user, root) =
-            insert_test_user_and_root(&state, "purge-restore", Some(Utc::now())).await;
+            insert_test_user_and_root(&state, "purge-restore", Some(SystemClock.now())).await;
         let scope = WorkspaceStorageScope::Personal { user_id: user.id };
         let restore = super::create_folder_tree_mutation_task_in_scope(
             &state,
@@ -1303,9 +1304,11 @@ mod tests {
         use crate::services::files::trash::coordination::{admit_mutation_on, fence_purge_on};
         use aster_forge_db::transaction;
         let state = build_test_state().await;
-        let (user, _) = insert_test_user_and_root(&state, "purge-fence", Some(Utc::now())).await;
-        let (other, _) = insert_test_user_and_root(&state, "purge-other", Some(Utc::now())).await;
-        let now = Utc::now();
+        let (user, _) =
+            insert_test_user_and_root(&state, "purge-fence", Some(SystemClock.now())).await;
+        let (other, _) =
+            insert_test_user_and_root(&state, "purge-other", Some(SystemClock.now())).await;
+        let now = SystemClock.now();
         let policy = crate::storage::connectors::test_support::insertable_policy(
             crate::storage::connectors::test_support::local_policy(
                 "/tmp/trash-fence-unused".to_string(),
@@ -1369,37 +1372,37 @@ mod tests {
             (
                 BackgroundTaskStatus::Processing,
                 lease.processing_token + 1,
-                Utc::now() + chrono::Duration::minutes(1),
+                SystemClock.now() + chrono::Duration::minutes(1),
                 ApiErrorCode::TaskLeaseLost,
             ),
             (
                 BackgroundTaskStatus::Processing,
                 lease.processing_token,
-                Utc::now() - chrono::Duration::minutes(1),
+                SystemClock.now() - chrono::Duration::minutes(1),
                 ApiErrorCode::TaskLeaseLost,
             ),
             (
                 BackgroundTaskStatus::Canceling,
                 lease.processing_token,
-                Utc::now() + chrono::Duration::minutes(1),
+                SystemClock.now() + chrono::Duration::minutes(1),
                 ApiErrorCode::TaskCancellationRequested,
             ),
             (
                 BackgroundTaskStatus::Succeeded,
                 lease.processing_token,
-                Utc::now() + chrono::Duration::minutes(1),
+                SystemClock.now() + chrono::Duration::minutes(1),
                 ApiErrorCode::TaskLeaseLost,
             ),
             (
                 BackgroundTaskStatus::Failed,
                 lease.processing_token,
-                Utc::now() + chrono::Duration::minutes(1),
+                SystemClock.now() + chrono::Duration::minutes(1),
                 ApiErrorCode::TaskLeaseLost,
             ),
             (
                 BackgroundTaskStatus::Canceled,
                 lease.processing_token,
-                Utc::now() + chrono::Duration::minutes(1),
+                SystemClock.now() + chrono::Duration::minutes(1),
                 ApiErrorCode::TaskLeaseLost,
             ),
         ] {
@@ -1538,7 +1541,7 @@ mod tests {
 
     #[test]
     fn folder_tree_scope_and_operation_state_reject_mismatches() {
-        let now = Utc::now();
+        let now = SystemClock.now();
         let mut root = folder::Model {
             id: 71,
             name: "scope-root".to_string(),
@@ -1598,7 +1601,7 @@ mod tests {
 
     #[test]
     fn restore_parent_resolution_keeps_only_active_parents_in_scope() {
-        let now = Utc::now();
+        let now = SystemClock.now();
         let scope = WorkspaceStorageScope::Personal { user_id: 7 };
         let mut parent = folder::Model {
             id: 71,
@@ -1669,7 +1672,7 @@ mod tests {
             )),
             timeout_at: None,
             lockroot_path: Some("/scope-root".to_string()),
-            created_at: Utc::now(),
+            created_at: SystemClock.now(),
         }
     }
 
@@ -1697,7 +1700,7 @@ mod tests {
             (
                 "dedupe-restore",
                 FolderTreeMutationOperation::Restore,
-                Some(Utc::now()),
+                Some(SystemClock.now()),
             ),
         ] {
             let state = build_test_state().await;
@@ -1824,10 +1827,15 @@ mod tests {
     async fn folder_tree_mutation_process_finishes_delete_restore_and_lock_takeover() {
         let state = build_test_state().await;
         let (user, parent) = insert_test_user_and_root(&state, "process-success", None).await;
-        let root = memory_folder(&user, parent.id, "process-child".to_string(), Utc::now())
-            .insert(state.writer_db())
-            .await
-            .expect("folder-tree process root should insert");
+        let root = memory_folder(
+            &user,
+            parent.id,
+            "process-child".to_string(),
+            SystemClock.now(),
+        )
+        .insert(state.writer_db())
+        .await
+        .expect("folder-tree process root should insert");
         let scope = WorkspaceStorageScope::Personal { user_id: user.id };
 
         let delete = super::create_folder_tree_mutation_task_in_scope(
@@ -1903,9 +1911,9 @@ mod tests {
             &user,
             parent.id,
             "process-detached-child".to_string(),
-            Utc::now(),
+            SystemClock.now(),
         );
-        detached_root.deleted_at = Set(Some(Utc::now()));
+        detached_root.deleted_at = Set(Some(SystemClock.now()));
         let detached_root = detached_root
             .insert(state.writer_db())
             .await
@@ -1919,7 +1927,7 @@ mod tests {
         .await
         .expect("detached restore task should create");
         let mut deleted_parent: folder::ActiveModel = parent.into();
-        deleted_parent.deleted_at = Set(Some(Utc::now()));
+        deleted_parent.deleted_at = Set(Some(SystemClock.now()));
         let deleted_parent = deleted_parent
             .update(state.writer_db())
             .await
@@ -2229,7 +2237,7 @@ mod tests {
         let first_model = background_task_repo::find_by_id(state.writer_db(), first.id)
             .await
             .expect("first folder-tree task should load");
-        let failed_at = Utc::now();
+        let failed_at = SystemClock.now();
         let mut failed: background_task::ActiveModel = first_model.into();
         failed.status = Set(BackgroundTaskStatus::Failed);
         failed.finished_at = Set(Some(failed_at));
@@ -2281,7 +2289,7 @@ mod tests {
         let first_model = background_task_repo::find_by_id(state.writer_db(), first.id)
             .await
             .expect("first folder-tree task should load");
-        let failed_at = Utc::now();
+        let failed_at = SystemClock.now();
         let mut failed: background_task::ActiveModel = first_model.into();
         failed.status = Set(BackgroundTaskStatus::Failed);
         failed.finished_at = Set(Some(failed_at));
@@ -2398,7 +2406,7 @@ mod tests {
         )
         .await
         .expect("folder-tree memory task should create");
-        let claimed_at = Utc::now();
+        let claimed_at = SystemClock.now();
         assert!(
             background_task_repo::try_claim(
                 state.writer_db(),
@@ -2469,7 +2477,7 @@ mod tests {
         let state = build_test_state().await;
         let (user, root) =
             insert_test_user_and_root(&state, &format!("memory-wide-{child_count}"), None).await;
-        let now = Utc::now();
+        let now = SystemClock.now();
         for batch_start in (0..child_count).step_by(INSERT_BATCH) {
             let batch_end = (batch_start + INSERT_BATCH).min(child_count);
             let children = (batch_start..batch_end).map(|index| {
@@ -2540,7 +2548,7 @@ mod tests {
         let state = build_test_state().await;
         let (user, root) =
             insert_test_user_and_root(&state, &format!("memory-deep-{depth}"), None).await;
-        let now = Utc::now();
+        let now = SystemClock.now();
         let mut parent_id = root.id;
         for level in 0..depth {
             let spine = memory_folder(
@@ -2710,7 +2718,7 @@ mod tests {
     #[tokio::test]
     async fn admin_terminal_cleanup_releases_staging_and_operation_lock() {
         let state = build_test_state().await;
-        let now = Utc::now();
+        let now = SystemClock.now();
         let user = user::ActiveModel {
             username: Set("folder-tree-terminal-cleanup".to_string()),
             email: Set("folder-tree-terminal-cleanup@example.com".to_string()),
@@ -2755,7 +2763,7 @@ mod tests {
         )
         .await
         .expect("terminal cleanup task should create");
-        let claimed_at = Utc::now();
+        let claimed_at = SystemClock.now();
         assert!(
             background_task_repo::try_claim(
                 state.writer_db(),
@@ -2847,7 +2855,7 @@ mod tests {
     #[tokio::test]
     async fn malformed_folder_tree_payload_does_not_block_admin_terminal_cleanup() {
         let state = build_test_state().await;
-        let now = Utc::now();
+        let now = SystemClock.now();
         let (first_user, first_root) =
             insert_test_user_and_root(&state, "cleanup-corrupt", None).await;
         let (second_user, second_root) =

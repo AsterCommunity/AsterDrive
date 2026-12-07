@@ -142,6 +142,7 @@ pub async fn configured_default_policy_group_id<C: ConnectionTrait>(db: &C) -> R
 #[cfg(test)]
 mod tests {
     use super::*;
+    use aster_forge_utils::time::{Clock as _, SystemClock};
     use chrono::Utc;
     use sea_orm::{ActiveModelTrait, IntoActiveModel, Set};
 
@@ -175,7 +176,7 @@ mod tests {
         role: UserRole,
         policy_group_id: Option<i64>,
     ) {
-        let now = Utc::now();
+        let now = SystemClock.now();
         user::ActiveModel {
             username: Set(username.to_string()),
             email: Set(format!("{username}@example.com")),
@@ -200,7 +201,7 @@ mod tests {
     }
 
     async fn insert_default_policy(db: &sea_orm::DatabaseConnection) -> i64 {
-        let now = Utc::now();
+        let now = SystemClock.now();
         let mut policy = crate::storage::connectors::test_support::s3_policy(
             "http://storage.test",
             "asterdrive",
@@ -227,7 +228,7 @@ mod tests {
         is_enabled: bool,
         with_item: bool,
     ) -> i64 {
-        let now = Utc::now();
+        let now = SystemClock.now();
         let group = storage_policy_group::ActiveModel {
             name: Set("Default Group".to_string()),
             description: Set(String::new()),

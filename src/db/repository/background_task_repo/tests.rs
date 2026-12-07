@@ -10,6 +10,7 @@ use aster_drive_model::types::{
 };
 use aster_forge_api::SortOrder;
 use aster_forge_db::DatabaseConfig;
+use aster_forge_utils::time::{Clock as _, SystemClock};
 use chrono::{Duration, Utc};
 use sea_orm::{ActiveModelTrait, EntityTrait, Set};
 
@@ -198,7 +199,7 @@ async fn set_task_lease(
 #[tokio::test]
 async fn release_processing_requeues_task_without_counting_attempt() {
     let db = build_test_db().await;
-    let now = Utc::now();
+    let now = SystemClock.now();
     let task = insert_task(
         &db,
         BackgroundTaskKind::OfflineDownload,
@@ -247,7 +248,7 @@ async fn release_processing_requeues_task_without_counting_attempt() {
 #[tokio::test]
 async fn release_processing_rejects_terminal_target_status() {
     let db = build_test_db().await;
-    let now = Utc::now();
+    let now = SystemClock.now();
     let task = insert_task(
         &db,
         BackgroundTaskKind::OfflineDownload,
@@ -273,7 +274,7 @@ async fn release_processing_rejects_terminal_target_status() {
 #[tokio::test]
 async fn release_processing_uses_processing_token_fence() {
     let db = build_test_db().await;
-    let now = Utc::now();
+    let now = SystemClock.now();
     let task = insert_task(
         &db,
         BackgroundTaskKind::OfflineDownload,
@@ -316,7 +317,7 @@ async fn release_processing_uses_processing_token_fence() {
 #[tokio::test]
 async fn release_processing_does_not_release_non_processing_task() {
     let db = build_test_db().await;
-    let now = Utc::now();
+    let now = SystemClock.now();
     let task = insert_task(
         &db,
         BackgroundTaskKind::OfflineDownload,
@@ -349,7 +350,7 @@ async fn release_processing_does_not_release_non_processing_task() {
 #[tokio::test]
 async fn find_paginated_all_filtered_applies_kind_and_status() {
     let db = build_test_db().await;
-    let now = Utc::now();
+    let now = SystemClock.now();
     let wanted = insert_task(
         &db,
         BackgroundTaskKind::ArchiveExtract,
@@ -397,7 +398,7 @@ async fn find_paginated_all_filtered_applies_kind_and_status() {
 #[tokio::test]
 async fn count_active_processing_by_kinds_only_counts_unexpired_leases() {
     let db = build_test_db().await;
-    let now = Utc::now();
+    let now = SystemClock.now();
     let active_archive = insert_task(
         &db,
         BackgroundTaskKind::ArchiveCompress,
@@ -456,7 +457,7 @@ async fn count_active_processing_by_kinds_only_counts_unexpired_leases() {
 #[tokio::test]
 async fn list_claimable_by_kinds_filters_lane_kinds() {
     let db = build_test_db().await;
-    let now = Utc::now();
+    let now = SystemClock.now();
     let archive = insert_task(
         &db,
         BackgroundTaskKind::ArchiveExtract,
@@ -498,7 +499,7 @@ async fn list_claimable_by_kinds_filters_lane_kinds() {
 #[tokio::test]
 async fn delete_terminal_by_filters_only_removes_matching_completed_tasks() {
     let db = build_test_db().await;
-    let now = Utc::now();
+    let now = SystemClock.now();
     let old_succeeded = insert_task(
         &db,
         BackgroundTaskKind::SystemRuntime,
@@ -571,7 +572,7 @@ async fn delete_terminal_by_filters_only_removes_matching_completed_tasks() {
 #[tokio::test]
 async fn delete_many_removes_only_the_preselected_task_ids() {
     let db = build_test_db().await;
-    let now = Utc::now();
+    let now = SystemClock.now();
     let selected = insert_task(
         &db,
         BackgroundTaskKind::SystemRuntime,

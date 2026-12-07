@@ -6,6 +6,7 @@ use super::ref_count::{
 };
 use aster_drive_model::entities::file_blob;
 use aster_drive_model::types::file_blob::FileBlobBacking;
+use aster_forge_utils::time::{Clock as _, SystemClock};
 use chrono::Utc;
 use sea_orm::{
     ColumnTrait, DbBackend, EntityTrait, ExprTrait, QueryFilter, QuerySelect, QueryTrait, Set,
@@ -44,7 +45,7 @@ fn find_or_create_blob_retry_delay_grows_exponentially_and_caps() {
 
 #[test]
 fn postgres_find_or_create_blob_insert_sql_uses_valid_on_conflict() {
-    let now = Utc::now();
+    let now = SystemClock.now();
     let sql = aster_drive_model::entities::file_blob::Entity::insert(file_blob::ActiveModel {
         hash: Set("hash".to_string()),
         size: Set(1),

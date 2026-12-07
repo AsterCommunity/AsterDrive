@@ -1,6 +1,7 @@
 use super::names::{add_normalization_query_variants, normalize_existing_filename};
 use crate::db::repository::file_repo::FileScope;
 use aster_drive_model::entities::file;
+use aster_forge_utils::time::{Clock as _, SystemClock};
 use chrono::Utc;
 use sea_orm::{
     ActiveModelTrait, ConnectOptions, ConnectionTrait, Database, DbBackend, Schema, Set,
@@ -30,7 +31,7 @@ async fn insert_test_file(
     owner_user_id: i64,
     deleted: bool,
 ) {
-    let now = Utc::now();
+    let now = SystemClock.now();
     file::ActiveModel {
         id: Set(id),
         name: Set(format!("file-{id}.txt")),

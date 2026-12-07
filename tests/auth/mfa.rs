@@ -1,4 +1,5 @@
 use crate::common;
+use aster_forge_utils::time::{Clock as _, SystemClock};
 
 use actix_web::{body::MessageBody, http::StatusCode, test};
 use aster_drive::config::{auth_runtime, mail};
@@ -227,7 +228,7 @@ fn extract_email_code_from_message(message: &aster_forge_mail::MailMessage) -> S
 
 fn totp_code(secret: &str) -> String {
     let secret_bytes = totp::decode_secret(secret).unwrap();
-    totp::code_for_time(&secret_bytes, chrono::Utc::now()).unwrap()
+    totp::code_for_time(&secret_bytes, SystemClock.now()).unwrap()
 }
 
 fn different_email_code(code: &str) -> String {
@@ -333,7 +334,7 @@ async fn mfa_account_login_budget_survives_new_flows_and_recovers_after_cooldown
     );
 
     let mut expired = blocked.into_active_model();
-    expired.blocked_until = Set(Some(Utc::now() - Duration::seconds(1)));
+    expired.blocked_until = Set(Some(SystemClock.now() - Duration::seconds(1)));
     expired.update(&db).await.unwrap();
     let response = verify_mfa(&app, token, "recovery_code", &recovery[0]).await;
     let status = response.status();
@@ -398,7 +399,7 @@ async fn mfa_sensitive_budget_is_shared_by_actions_but_independent_of_login() {
     assert_eq!(body["code"], "auth.mfa_attempts_exceeded");
     assert_eq!(account_budget(&db, user_id, "sensitive").await, blocked);
     let mut expired = blocked.into_active_model();
-    expired.blocked_until = Set(Some(Utc::now() - Duration::seconds(1)));
+    expired.blocked_until = Set(Some(SystemClock.now() - Duration::seconds(1)));
     expired.update(&db).await.unwrap();
     let request = test::TestRequest::delete()
         .uri(&format!("/api/v1/auth/mfa/factors/{factor_id}"))
@@ -544,7 +545,7 @@ async fn mfa_account_budget_parallel_new_flows_cannot_multiply_attempts() {
     assert!(outcomes.into_iter().all(|outcome| outcome.is_err()));
     let budget = account_budget(&db, user_id, "login").await;
     assert_eq!(budget.failure_count, 5);
-    assert!(budget.blocked_until.unwrap() > Utc::now());
+    assert!(budget.blocked_until.unwrap() > SystemClock.now());
 }
 
 #[actix_web::test]
@@ -573,7 +574,7 @@ async fn mfa_account_budget_window_expires_and_success_resets_only_its_scope() {
     let row = account_budget(&db, user_id, "login").await;
     let mut old_window = row.into_active_model();
     old_window.failure_count = Set(4);
-    old_window.window_started_at = Set(Utc::now() - Duration::minutes(16));
+    old_window.window_started_at = Set(SystemClock.now() - Duration::minutes(16));
     old_window.update(&db).await.unwrap();
     assert_eq!(
         verify_mfa(&app, &token, "totp", "invalid").await.status(),
@@ -1002,7 +1003,7 @@ async fn test_email_code_rotation_rejects_old_code_and_keeps_new_code_available(
         .unwrap()
         .unwrap();
     let mut active = current.into_active_model();
-    active.created_at = Set(Utc::now() - Duration::minutes(10));
+    active.created_at = Set(SystemClock.now() - Duration::minutes(10));
     active.update(&db).await.unwrap();
     let mut reservation = aster_drive_model::entities::mfa_attempt_budget::Entity::find_by_id((
         flow.user_id,
@@ -1013,7 +1014,7 @@ async fn test_email_code_rotation_rejects_old_code_and_keeps_new_code_available(
     .unwrap()
     .unwrap()
     .into_active_model();
-    reservation.blocked_until = Set(Some(Utc::now() - Duration::seconds(1)));
+    reservation.blocked_until = Set(Some(SystemClock.now() - Duration::seconds(1)));
     reservation.update(&db).await.unwrap();
 
     let resp = send_email_code(&app, &flow_token).await;
@@ -1174,7 +1175,7 @@ async fn test_expired_email_code_returns_email_code_expired_code() {
         .unwrap();
     let code_row_id = code_row.id;
     let mut active = code_row.into_active_model();
-    active.expires_at = Set(Utc::now() - Duration::seconds(1));
+    active.expires_at = Set(SystemClock.now() - Duration::seconds(1));
     active.update(&db).await.unwrap();
 
     let resp = verify_mfa(&app, &flow_token, "email_code", &code).await;
@@ -1480,7 +1481,7 @@ async fn test_expired_mfa_flow_cannot_login() {
         .unwrap()
         .unwrap();
     let mut active = flow.into_active_model();
-    active.expires_at = Set(Utc::now() - Duration::seconds(1));
+    active.expires_at = Set(SystemClock.now() - Duration::seconds(1));
     active.update(&db).await.unwrap();
 
     let resp = verify_mfa(&app, &flow_token, "totp", "123456").await;
@@ -1599,7 +1600,7 @@ async fn test_recovery_code_consume_cas_checks_user_hash_and_unused_state() {
             row.id,
             row.user_id.saturating_add(1),
             &row.code_hash,
-            Utc::now(),
+            SystemClock.now(),
         )
         .await
         .unwrap()
@@ -1610,7 +1611,7 @@ async fn test_recovery_code_consume_cas_checks_user_hash_and_unused_state() {
             row.id,
             row.user_id,
             "stale-code-hash",
-            Utc::now(),
+            SystemClock.now(),
         )
         .await
         .unwrap()
@@ -1621,7 +1622,7 @@ async fn test_recovery_code_consume_cas_checks_user_hash_and_unused_state() {
             row.id,
             row.user_id,
             &row.code_hash,
-            Utc::now(),
+            SystemClock.now(),
         )
         .await
         .unwrap()
@@ -1632,7 +1633,7 @@ async fn test_recovery_code_consume_cas_checks_user_hash_and_unused_state() {
             row.id,
             row.user_id,
             &row.code_hash,
-            Utc::now(),
+            SystemClock.now(),
         )
         .await
         .unwrap()
@@ -1891,7 +1892,7 @@ async fn test_totp_sensitive_confirmation_rejects_code_replay() {
     // 新窗口的码仍然可用（清理与记录不影响合法使用者）。
     let fresh = totp::code_for_time(
         &totp::decode_secret(&secret).unwrap(),
-        Utc::now() + Duration::seconds(30),
+        SystemClock.now() + Duration::seconds(30),
     )
     .unwrap();
     let req = test::TestRequest::post()
@@ -2047,8 +2048,8 @@ async fn test_totp_used_steps_cascade_when_factor_is_deleted() {
 
     mfa_totp_used_step::Entity::insert(mfa_totp_used_step::ActiveModel {
         factor_id: Set(factor_id),
-        time_step: Set(Utc::now().timestamp() / 30),
-        used_at: Set(Utc::now()),
+        time_step: Set(SystemClock.now().timestamp() / 30),
+        used_at: Set(SystemClock.now()),
         ..Default::default()
     })
     .exec(state.writer_db())
@@ -2092,7 +2093,7 @@ async fn test_totp_used_step_unique_conflicts_are_replays_and_other_errors_propa
     let (access, _) = login_user!(app, "totpreplay", "password123");
     let (factor_id, _secret, _recovery_codes) = enable_totp(&app, &access).await;
     let db = state.writer_db();
-    let now = Utc::now();
+    let now = SystemClock.now();
     let step = now.timestamp() / 30;
 
     assert!(record_used_step(db, factor_id, step, now).await.unwrap());
@@ -2200,7 +2201,7 @@ async fn test_mfa_concurrent_failures_cannot_overrun_budget_or_consume_valid_fac
     let mut expired = account_budget(state.writer_db(), flow.user_id, "login")
         .await
         .into_active_model();
-    expired.blocked_until = Set(Some(Utc::now() - Duration::seconds(1)));
+    expired.blocked_until = Set(Some(SystemClock.now() - Duration::seconds(1)));
     expired.update(state.writer_db()).await.unwrap();
     mfa::verify_challenge(
         &state,

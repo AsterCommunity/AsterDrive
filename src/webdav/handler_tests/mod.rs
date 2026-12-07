@@ -17,6 +17,7 @@ use aster_drive_storage::{BlobMetadata, StorageDriver, StreamUploadDriver};
 use aster_forge_cache as cache;
 use aster_forge_cache::CacheConfig;
 use aster_forge_db::DatabaseConfig;
+use aster_forge_utils::time::{Clock as _, SystemClock};
 use aster_forge_webdav::{
     DavBackendError, DavEvent, DavEventSink, DavLock, DavLockAcquireRequest, DavLockError,
     DavLockSystem, DavMethod, DavMutationCredentials, DavMutationOperation, DavMutationTargetRole,
@@ -91,7 +92,7 @@ async fn build_webdav_test_state(
     let forge_stores =
         crate::storage::connectors::test_support::migrate_current_storage_test_schema(&db).await;
 
-    let now = Utc::now();
+    let now = SystemClock.now();
     let mut policy = policy.unwrap_or_else(|| {
         crate::storage::connectors::test_support::local_policy(
             temp_root.to_string_lossy().into_owned(),
@@ -1151,7 +1152,7 @@ async fn propfind_zero_duration_returns_503_before_streaming_with_no_store() {
 async fn propfind_child_lock_preload_timeout_ends_started_stream_with_error() {
     let driver = CountingDirectUploadDriver::default();
     let (state, user, _policy, temp_root) = build_webdav_test_state(None, Arc::new(driver)).await;
-    let now = Utc::now();
+    let now = SystemClock.now();
     folder_entity::ActiveModel {
         name: Set("deadline-child".to_string()),
         parent_id: Set(None),
@@ -1309,7 +1310,7 @@ async fn folder_tree_limits_bound_deleted_file_loading_before_collection() {
     file::ActiveModel {
         id: Set(deleted.id),
         folder_id: Set(Some(root.id)),
-        deleted_at: Set(Some(Utc::now())),
+        deleted_at: Set(Some(SystemClock.now())),
         ..Default::default()
     }
     .update(state.writer_db())
@@ -2278,7 +2279,7 @@ async fn read_only_webdav_account_rejects_write_methods_without_side_effects() {
     let driver = CountingDirectUploadDriver::default();
     let (state, user, policy, temp_root) =
         build_webdav_test_state(None, Arc::new(driver.clone())).await;
-    let now = Utc::now();
+    let now = SystemClock.now();
     let password = "read-only-password";
     let account = webdav_account::ActiveModel {
         user_id: Set(user.id),
@@ -2635,7 +2636,7 @@ async fn read_only_webdav_account_cannot_unlock_a_lock_it_holds() {
     let driver = CountingDirectUploadDriver::default();
     let (state, user, policy, temp_root) =
         build_webdav_test_state(None, Arc::new(driver.clone())).await;
-    let now = Utc::now();
+    let now = SystemClock.now();
     let password = "read-cvnt-krpszwom";
     let account = webdav_account::ActiveModel {
         user_id: Set(user.id),
@@ -2729,7 +2730,7 @@ async fn read_only_webdav_account_cannot_unlock_a_lock_it_holds() {
             .expect("account lookup should succeed");
     let mut active = account.into_active_model();
     active.access_mode = Set(WebdavAccessMode::ReadOnly);
-    active.updated_at = Set(Utc::now());
+    active.updated_at = Set(SystemClock.now());
     active
         .update(state.writer_db())
         .await

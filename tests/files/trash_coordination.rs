@@ -6,6 +6,7 @@ use aster_drive_model::{
     entities::{background_task, file, folder},
     types::BackgroundTaskStatus,
 };
+use aster_forge_utils::time::{Clock as _, SystemClock};
 use chrono::Utc;
 use sea_orm::{ActiveModelTrait, ColumnTrait, EntityTrait, QueryFilter, Set, sea_query::Expr};
 use serde_json::Value;
@@ -33,7 +34,7 @@ async fn set_status(
         // An expired lease must not admit restores: another worker can reclaim the task.
         .col_expr(
             background_task::Column::LeaseExpiresAt,
-            Expr::value(Some(Utc::now() - chrono::Duration::hours(1))),
+            Expr::value(Some(SystemClock.now() - chrono::Duration::hours(1))),
         )
         .filter(background_task::Column::Id.eq(id))
         .exec(state.writer_db())
@@ -78,7 +79,7 @@ async fn lifecycle(team: bool) {
     .await;
     assert_eq!(status, 201);
     let file_id = body["data"]["id"].as_i64().unwrap();
-    let now = Utc::now();
+    let now = SystemClock.now();
     let root = folder::ActiveModel {
         name: Set("small".into()),
         parent_id: Set(None),
@@ -316,7 +317,7 @@ async fn race(team: bool, folder_mode: bool) {
             stats.succeeded,
             1,
             "iteration={iteration}, now={}, stats={stats:?}, tasks={:?}",
-            Utc::now(),
+            SystemClock.now(),
             background_task::Entity::find()
                 .all(state.writer_db())
                 .await
@@ -418,7 +419,7 @@ async fn team_scope_blocks_every_member_but_not_other_workspaces() {
         .await
         .unwrap()
         .unwrap();
-    let now = Utc::now();
+    let now = SystemClock.now();
     team_member::ActiveModel {
         team_id: Set(teams[0]),
         user_id: Set(member.id),
@@ -570,7 +571,7 @@ async fn processing_purge_cancellation_retains_remaining_items_and_unlocks_resto
         .await
         .unwrap()
         .unwrap();
-    let now = Utc::now();
+    let now = SystemClock.now();
     folder_repo::create_many(
         state.writer_db(),
         (0..101)
@@ -729,7 +730,7 @@ async fn lease_takeover_keeps_restores_blocked_until_the_current_owner_finishes(
     let response = request!(app, token, delete, "/api/v1/trash").await;
     let body: Value = test::read_body_json(response).await;
     let task_id = body["data"]["id"].as_i64().unwrap();
-    let now = Utc::now();
+    let now = SystemClock.now();
     assert!(
         background_task_repo::try_claim(
             state.writer_db(),
@@ -877,7 +878,7 @@ async fn deletion_lifecycle(team: bool) {
         None
     };
     let base = team_id.map_or("/api/v1".into(), |id| format!("/api/v1/teams/{id}"));
-    let now = Utc::now();
+    let now = SystemClock.now();
     let mut folders = Vec::new();
     for (name, deleted) in [
         ("active", false),

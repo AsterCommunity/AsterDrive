@@ -1,6 +1,7 @@
 //! Storage policy blob migration integration tests.
 
 use crate::common;
+use aster_forge_utils::time::{Clock as _, SystemClock};
 
 use std::collections::{BTreeMap, HashMap};
 use std::io::Cursor;
@@ -799,7 +800,7 @@ async fn create_blob_with_object(
     tokio::fs::write(&full_path, bytes)
         .await
         .expect("blob object should be written");
-    let now = Utc::now();
+    let now = SystemClock.now();
     file_blob::ActiveModel {
         hash: Set(hash),
         size: Set(i64::try_from(bytes.len()).expect("test bytes len should fit i64")),
@@ -823,7 +824,7 @@ async fn create_virtual_empty_blob(
     policy: &storage_policy::Model,
     ref_count: i32,
 ) -> file_blob::Model {
-    let now = Utc::now();
+    let now = SystemClock.now();
     file_blob::ActiveModel {
         hash: Set(file_blob::Model::EMPTY_SHA256.to_string()),
         size: Set(0),
@@ -851,7 +852,7 @@ async fn create_blob_record_with_storage_path(
     bytes: &[u8],
     ref_count: i32,
 ) -> file_blob::Model {
-    let now = Utc::now();
+    let now = SystemClock.now();
     file_blob::ActiveModel {
         hash: Set(hash.to_string()),
         size: Set(i64::try_from(bytes.len()).expect("test bytes len should fit i64")),
@@ -887,7 +888,7 @@ async fn create_opaque_blob_with_object(
     tokio::fs::write(&full_path, bytes)
         .await
         .expect("blob object should be written");
-    let now = Utc::now();
+    let now = SystemClock.now();
     file_blob::ActiveModel {
         hash: Set(blob_key.to_string()),
         size: Set(i64::try_from(bytes.len()).expect("test bytes len should fit i64")),
@@ -907,7 +908,7 @@ async fn create_opaque_blob_with_object(
 }
 
 async fn create_file_for_blob(state: &PrimaryAppState, blob_id: i64, name: &str) -> file::Model {
-    let now = Utc::now();
+    let now = SystemClock.now();
     let file = file::ActiveModel {
         name: Set(name.to_string()),
         folder_id: Set(None),
@@ -961,7 +962,7 @@ async fn create_version_for_blob(
                 creator_display_name: "tester",
                 comment: None,
                 reason: revision_repo::RevisionReason::Overwrite,
-                created_at: Utc::now(),
+                created_at: SystemClock.now(),
                 etag: None,
             },
         )
@@ -1096,7 +1097,7 @@ async fn set_background_task_status(
             .into();
     task_update.status = Set(status);
     if status.is_terminal() {
-        task_update.finished_at = Set(Some(Utc::now()));
+        task_update.finished_at = Set(Some(SystemClock.now()));
     }
     task_update
         .update(state.writer_db())
@@ -3148,7 +3149,7 @@ async fn test_storage_migration_fails_when_policy_changes_after_task_creation() 
         &target,
         format!("{}-changed", common::local_policy_base_path(&target)),
     ));
-    target_update.updated_at = Set(Utc::now() + chrono::Duration::seconds(1));
+    target_update.updated_at = Set(SystemClock.now() + chrono::Duration::seconds(1));
     target_update
         .update(state.writer_db())
         .await

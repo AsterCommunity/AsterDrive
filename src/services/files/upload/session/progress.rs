@@ -486,13 +486,14 @@ mod tests {
     use super::presigned_multipart_fields;
     use aster_drive_model::entities::upload_session;
     use aster_drive_model::types::{UploadSessionKind, UploadSessionStatus};
+    use aster_forge_utils::time::{Clock as _, SystemClock};
 
     /// Build an upload-session fixture with required placement bindings and the state under test.
     fn session(
         object_temp_key: Option<&str>,
         object_multipart_id: Option<&str>,
     ) -> upload_session::Model {
-        let now = chrono::Utc::now();
+        let now = SystemClock.now();
         upload_session::Model {
             id: "progress-test".to_string(),
             user_id: 1,

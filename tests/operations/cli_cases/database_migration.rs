@@ -1,5 +1,6 @@
 //! CLI database migration integration contracts.
 use super::*;
+use aster_forge_utils::time::{Clock as _, SystemClock};
 
 #[tokio::test]
 async fn database_migration_dry_run_does_not_create_or_change_target() {
@@ -283,7 +284,7 @@ async fn test_migration_backfills_storage_migration_result_renamed_opaque_count(
         "failed_blobs": 0,
         "migrated_bytes": 4096
     });
-    let now = Utc::now();
+    let now = SystemClock.now();
     let payload_json = serde_json::json!({
         "source_policy_id": 1,
         "target_policy_id": 2,

@@ -144,6 +144,7 @@ pub(in crate::services::task) fn task_lane_kinds(lane: TaskLane) -> &'static [Ba
 mod tests {
     use super::*;
     use aster_drive_model::types::{StoredTaskPayload, StoredTaskResult};
+    use aster_forge_utils::time::{Clock as _, SystemClock};
     use chrono::{Duration, Utc};
 
     #[test]
@@ -217,7 +218,7 @@ mod tests {
         payload_json: serde_json::Value,
         result_json: Option<serde_json::Value>,
     ) -> background_task::Model {
-        let now = Utc::now();
+        let now = SystemClock.now();
         background_task::Model {
             id: 9001,
             kind,

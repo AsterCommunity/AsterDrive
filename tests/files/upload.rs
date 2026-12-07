@@ -1,6 +1,7 @@
 //! 上传集成测试（分片 + presigned）
 
 use crate::common;
+use aster_forge_utils::time::{Clock as _, SystemClock};
 
 use actix_web::test;
 use aster_drive::api::api_error_code::ApiErrorCode;
@@ -163,7 +164,7 @@ impl StorageDriver for UploadDataPlaneProbe {
                 available_bytes: self.capacity_available,
                 used_bytes: None,
                 source: "test".to_string(),
-                observed_at: chrono::Utc::now(),
+                observed_at: SystemClock.now(),
             });
         }
         let Some(available_bytes) = self.capacity_available else {
@@ -178,7 +179,7 @@ impl StorageDriver for UploadDataPlaneProbe {
             available_bytes: Some(available_bytes),
             used_bytes: Some(0),
             source: "test".to_string(),
-            observed_at: chrono::Utc::now(),
+            observed_at: SystemClock.now(),
         })
     }
 }
@@ -862,7 +863,7 @@ async fn install_probe_remote_policy_with_upload_strategy(
     use aster_drive_model::entities::{follower_enrollment_session, managed_follower};
     use sea_orm::{ActiveModelTrait, Set};
 
-    let now = chrono::Utc::now();
+    let now = SystemClock.now();
     let remote_node = managed_follower_repo::create(
         state.writer_db(),
         managed_follower::ActiveModel {
@@ -1130,7 +1131,7 @@ async fn create_upload_session(
         .unwrap()
         .expect("default policy should exist in test setup");
     let policy_id = spec.policy_id.unwrap_or(policy.id);
-    let now = chrono::Utc::now();
+    let now = SystemClock.now();
     upload_session_repo::create(
         state.writer_db(),
         aster_drive_model::entities::upload_session::ActiveModel {
@@ -1202,7 +1203,7 @@ async fn test_upload_session_try_create_reports_id_conflict() {
         .unwrap()
         .expect("default policy should exist");
     let upload_id = new_test_upload_id();
-    let now = chrono::Utc::now();
+    let now = SystemClock.now();
 
     let build_model = || aster_drive_model::entities::upload_session::ActiveModel {
         id: Set(upload_id.clone()),
@@ -1271,7 +1272,7 @@ async fn test_upload_session_try_create_preserves_non_id_unique_conflict() {
         .unwrap()
         .expect("default policy should exist");
     let filename = format!("try-create-unique-{}.bin", new_test_upload_id());
-    let now = chrono::Utc::now();
+    let now = SystemClock.now();
 
     let build_model =
         |upload_id: String| aster_drive_model::entities::upload_session::ActiveModel {
@@ -1333,7 +1334,7 @@ async fn provider_relay_progress_only_advances_from_the_expected_chunk() {
         UploadSessionSpec::new(
             &upload_id,
             aster_drive_model::types::UploadSessionStatus::Uploading,
-            chrono::Utc::now() + chrono::Duration::hours(1),
+            SystemClock.now() + chrono::Duration::hours(1),
             UploadSessionKind::ProviderRelayResumable,
         )
         .chunks(2, 0)
@@ -1389,7 +1390,7 @@ async fn provider_relay_claim_heartbeat_only_touches_active_claims() {
         UploadSessionSpec::new(
             &upload_id,
             aster_drive_model::types::UploadSessionStatus::Uploading,
-            chrono::Utc::now() + chrono::Duration::hours(1),
+            SystemClock.now() + chrono::Duration::hours(1),
             UploadSessionKind::ProviderRelayResumable,
         )
         .chunks(1, 0)
@@ -1444,7 +1445,7 @@ async fn create_dead_remote_policy(
     use aster_drive_model::types::StoredStoragePolicyAllowedTypes;
     use sea_orm::Set;
 
-    let now = chrono::Utc::now();
+    let now = SystemClock.now();
     let remote_node = managed_follower_repo::create(
         state.writer_db(),
         managed_follower::ActiveModel {
@@ -3373,7 +3374,7 @@ async fn test_expired_stream_body_is_rejected_before_storage_side_effects() {
         .await
         .unwrap();
     let mut active: aster_drive_model::entities::upload_session::ActiveModel = session.into();
-    active.expires_at = Set(chrono::Utc::now() - chrono::Duration::seconds(1));
+    active.expires_at = Set(SystemClock.now() - chrono::Duration::seconds(1));
     active.update(&db).await.unwrap();
 
     let body_req = test::TestRequest::put()
@@ -4459,7 +4460,7 @@ async fn test_offset_staging_rejects_corrupted_receipt_on_retry_and_complete() {
             None,
             None,
             100,
-            chrono::Utc::now(),
+            SystemClock.now(),
         )
         .await
         .unwrap()
@@ -5496,7 +5497,7 @@ async fn resumed_staged_chunk_recovers_physical_reservation_for_active_sparse_se
         UploadSessionSpec::new(
             &old_upload_id,
             UploadSessionStatus::Uploading,
-            chrono::Utc::now() + chrono::Duration::hours(1),
+            SystemClock.now() + chrono::Duration::hours(1),
             UploadSessionKind::OffsetStaging,
         )
         .chunks(2, 0),
@@ -5548,7 +5549,7 @@ async fn resumed_staged_chunk_recreates_unstarted_reservation_after_init_crash()
         UploadSessionSpec::new(
             &upload_id,
             UploadSessionStatus::Uploading,
-            chrono::Utc::now() + chrono::Duration::hours(1),
+            SystemClock.now() + chrono::Duration::hours(1),
             UploadSessionKind::OffsetStaging,
         )
         .chunks(2, 0),
@@ -5598,7 +5599,7 @@ async fn staged_completion_is_not_blocked_by_another_unrecoverable_reservation()
             UploadSessionSpec::new(
                 upload_id,
                 UploadSessionStatus::Uploading,
-                chrono::Utc::now() + chrono::Duration::hours(1),
+                SystemClock.now() + chrono::Duration::hours(1),
                 UploadSessionKind::OffsetStaging,
             )
             .chunks(2, if upload_id == &current_id { 2 } else { 0 }),
@@ -5672,7 +5673,7 @@ async fn staged_completion_recovers_current_sparse_physical_reservation() {
         UploadSessionSpec::new(
             &upload_id,
             UploadSessionStatus::Uploading,
-            chrono::Utc::now() + chrono::Duration::hours(1),
+            SystemClock.now() + chrono::Duration::hours(1),
             UploadSessionKind::OffsetStaging,
         )
         .sizes(SIZE, SIZE)
@@ -5737,7 +5738,7 @@ async fn staged_completion_capacity_failure_marks_current_session_failed() {
         UploadSessionSpec::new(
             &upload_id,
             UploadSessionStatus::Uploading,
-            chrono::Utc::now() + chrono::Duration::hours(1),
+            SystemClock.now() + chrono::Duration::hours(1),
             UploadSessionKind::OffsetStaging,
         )
         .sizes(SIZE, SIZE)
@@ -5802,7 +5803,7 @@ async fn failed_global_recovery_is_retried_before_a_staged_chunk_write() {
         UploadSessionSpec::new(
             &blocked_upload_id,
             UploadSessionStatus::Uploading,
-            chrono::Utc::now() + chrono::Duration::hours(1),
+            SystemClock.now() + chrono::Duration::hours(1),
             UploadSessionKind::OffsetStaging,
         )
         .sizes(SIZE, SIZE)
@@ -5816,7 +5817,7 @@ async fn failed_global_recovery_is_retried_before_a_staged_chunk_write() {
         UploadSessionSpec::new(
             &request_upload_id,
             UploadSessionStatus::Uploading,
-            chrono::Utc::now() + chrono::Duration::hours(1),
+            SystemClock.now() + chrono::Duration::hours(1),
             UploadSessionKind::OffsetStaging,
         )
         .sizes(SIZE, SIZE)
@@ -5877,7 +5878,7 @@ async fn staged_chunk_rejects_receipts_without_their_reservation_file() {
         UploadSessionSpec::new(
             &upload_id,
             UploadSessionStatus::Uploading,
-            chrono::Utc::now() + chrono::Duration::hours(1),
+            SystemClock.now() + chrono::Duration::hours(1),
             UploadSessionKind::OffsetStaging,
         )
         .chunks(2, 1),
@@ -6100,7 +6101,7 @@ async fn test_explicit_session_kind_rejects_incompatible_fields() {
         UploadSessionSpec::new(
             &upload_id,
             UploadSessionStatus::Uploading,
-            chrono::Utc::now() + chrono::Duration::hours(1),
+            SystemClock.now() + chrono::Duration::hours(1),
             UploadSessionKind::ProviderRelayMultipart,
         )
         .chunks(1, 0),
@@ -6137,7 +6138,7 @@ async fn test_relay_kind_rejects_missing_object_temp_key() {
         UploadSessionSpec::new(
             &upload_id,
             UploadSessionStatus::Uploading,
-            chrono::Utc::now() + chrono::Duration::hours(1),
+            SystemClock.now() + chrono::Duration::hours(1),
             UploadSessionKind::ProviderRelayMultipart,
         )
         .chunks(1, 0)
@@ -6184,7 +6185,7 @@ async fn test_relay_chunk_endpoint_rejects_missing_object_temp_key() {
         UploadSessionSpec::new(
             &upload_id,
             UploadSessionStatus::Uploading,
-            chrono::Utc::now() + chrono::Duration::hours(1),
+            SystemClock.now() + chrono::Duration::hours(1),
             UploadSessionKind::ProviderRelayMultipart,
         )
         .chunks(1, 0)
@@ -6228,7 +6229,7 @@ async fn test_relay_progress_rejects_zero_and_out_of_range_part_numbers() {
             UploadSessionSpec::new(
                 &upload_id,
                 UploadSessionStatus::Uploading,
-                chrono::Utc::now() + chrono::Duration::hours(1),
+                SystemClock.now() + chrono::Duration::hours(1),
                 UploadSessionKind::ProviderRelayMultipart,
             )
             .chunks(2, 1)
@@ -6275,7 +6276,7 @@ async fn test_explicit_staging_kind_does_not_fall_back_when_file_is_missing() {
         UploadSessionSpec::new(
             &upload_id,
             UploadSessionStatus::Uploading,
-            chrono::Utc::now() + chrono::Duration::hours(1),
+            SystemClock.now() + chrono::Duration::hours(1),
             UploadSessionKind::OffsetStaging,
         )
         .chunks(1, 1),
@@ -6323,7 +6324,7 @@ async fn test_presigned_session_kind_rejects_server_chunk_put() {
         UploadSessionSpec::new(
             &upload_id,
             UploadSessionStatus::Uploading,
-            chrono::Utc::now() + chrono::Duration::hours(1),
+            SystemClock.now() + chrono::Duration::hours(1),
             UploadSessionKind::ProviderPresignedMultipart,
         )
         .chunks(1, 0)
@@ -6345,7 +6346,7 @@ async fn test_presigned_session_kind_rejects_server_chunk_put() {
         UploadSessionSpec::new(
             &payload_upload_id,
             UploadSessionStatus::Uploading,
-            chrono::Utc::now() + chrono::Duration::hours(1),
+            SystemClock.now() + chrono::Duration::hours(1),
             UploadSessionKind::ProviderPresignedMultipart,
         )
         .chunks(1, 0)
@@ -6389,7 +6390,7 @@ async fn test_concurrent_chunk_upload_idempotent() {
         UploadSessionSpec::new(
             &upload_id,
             aster_drive_model::types::UploadSessionStatus::Uploading,
-            chrono::Utc::now() + chrono::Duration::hours(1),
+            SystemClock.now() + chrono::Duration::hours(1),
             UploadSessionKind::OffsetStaging,
         )
         .chunks(2, 0),
@@ -6498,7 +6499,7 @@ async fn test_upload_session_part_upsert_updates_existing_row_without_duplicates
         UploadSessionSpec::new(
             &upload_id,
             aster_drive_model::types::UploadSessionStatus::Uploading,
-            chrono::Utc::now() + chrono::Duration::hours(1),
+            SystemClock.now() + chrono::Duration::hours(1),
             UploadSessionKind::OffsetStaging,
         )
         .chunks(2, 0),
@@ -6976,7 +6977,7 @@ async fn test_complete_upload_keeps_presigned_multipart_session_retryable_after_
         UploadSessionSpec::new(
             &upload_id,
             UploadSessionStatus::Presigned,
-            chrono::Utc::now() + chrono::Duration::hours(1),
+            SystemClock.now() + chrono::Duration::hours(1),
             UploadSessionKind::RemotePresignedMultipart,
         )
         .chunks(2, 0)
@@ -7038,7 +7039,7 @@ async fn test_complete_offset_staging_stream_relay_remains_retryable_after_stora
         UploadSessionSpec::new(
             &upload_id,
             UploadSessionStatus::Uploading,
-            chrono::Utc::now() + chrono::Duration::hours(1),
+            SystemClock.now() + chrono::Duration::hours(1),
             UploadSessionKind::OffsetStaging,
         )
         .chunks(2, 0)
@@ -7108,7 +7109,7 @@ async fn test_file_upload_complete_rejects_assembling_session() {
         UploadSessionSpec::new(
             &upload_id,
             aster_drive_model::types::UploadSessionStatus::Assembling,
-            chrono::Utc::now() + chrono::Duration::hours(1),
+            SystemClock.now() + chrono::Duration::hours(1),
             UploadSessionKind::OffsetStaging,
         )
         .chunks(2, 2),
@@ -7137,7 +7138,7 @@ async fn test_file_upload_complete_completed_without_file_id_returns_refresh_hin
         UploadSessionSpec::new(
             &upload_id,
             aster_drive_model::types::UploadSessionStatus::Completed,
-            chrono::Utc::now() + chrono::Duration::hours(1),
+            SystemClock.now() + chrono::Duration::hours(1),
             UploadSessionKind::OffsetStaging,
         )
         .chunks(0, 0),
@@ -7171,7 +7172,7 @@ async fn test_file_upload_complete_presigned_multipart_requires_parts() {
         UploadSessionSpec::new(
             &upload_id,
             aster_drive_model::types::UploadSessionStatus::Presigned,
-            chrono::Utc::now() + chrono::Duration::hours(1),
+            SystemClock.now() + chrono::Duration::hours(1),
             UploadSessionKind::ProviderPresignedMultipart,
         )
         .chunks(2, 0)
@@ -7202,7 +7203,7 @@ async fn test_file_upload_get_progress_lists_and_sorts_staging_receipts() {
         UploadSessionSpec::new(
             &upload_id,
             aster_drive_model::types::UploadSessionStatus::Uploading,
-            chrono::Utc::now() + chrono::Duration::hours(1),
+            SystemClock.now() + chrono::Duration::hours(1),
             UploadSessionKind::OffsetStaging,
         )
         .chunks(2, 2),
@@ -7265,7 +7266,7 @@ async fn test_file_upload_get_progress_uses_db_parts_for_terminal_relay_multipar
         ("failed", UploadSessionStatus::Failed),
     ] {
         let upload_id = new_test_upload_id();
-        let now = Utc::now();
+        let now = SystemClock.now();
         upload_session_repo::create(
             state.writer_db(),
             aster_drive_model::entities::upload_session::ActiveModel {
@@ -7357,7 +7358,7 @@ async fn test_sqlite_reader_queries_stay_independent_but_auth_waits_for_writer_r
         UploadSessionSpec::new(
             &upload_id,
             aster_drive_model::types::UploadSessionStatus::Uploading,
-            chrono::Utc::now() + chrono::Duration::hours(1),
+            SystemClock.now() + chrono::Duration::hours(1),
             UploadSessionKind::OffsetStaging,
         )
         .chunks(3, 2),
@@ -7450,7 +7451,7 @@ async fn test_file_upload_presign_parts_rejects_non_multipart_session() {
         UploadSessionSpec::new(
             &upload_id,
             aster_drive_model::types::UploadSessionStatus::Presigned,
-            chrono::Utc::now() + chrono::Duration::hours(1),
+            SystemClock.now() + chrono::Duration::hours(1),
             UploadSessionKind::ProviderPresignedSingle,
         )
         .chunks(1, 0)
@@ -7485,7 +7486,7 @@ async fn test_file_upload_presign_parts_validates_part_number_batch() {
         UploadSessionSpec::new(
             &upload_id,
             aster_drive_model::types::UploadSessionStatus::Presigned,
-            chrono::Utc::now() + chrono::Duration::hours(1),
+            SystemClock.now() + chrono::Duration::hours(1),
             UploadSessionKind::ProviderPresignedMultipart,
         )
         .chunks(3, 0)
@@ -7527,7 +7528,7 @@ async fn test_file_upload_presign_parts_validates_part_number_batch() {
             None,
             None,
             10,
-            chrono::Utc::now(),
+            SystemClock.now(),
         )
         .await
         .unwrap()
@@ -7558,7 +7559,7 @@ async fn assert_presign_parts_terminal_cleanup(
     let mut session = UploadSessionSpec::new(
         &upload_id,
         UploadSessionStatus::Presigned,
-        chrono::Utc::now() + chrono::Duration::hours(1),
+        SystemClock.now() + chrono::Duration::hours(1),
         UploadSessionKind::ProviderPresignedMultipart,
     )
     .chunks(2, 0)
@@ -7669,7 +7670,7 @@ async fn test_file_upload_cleanup_expired_removes_local_sessions_only() {
         UploadSessionSpec::new(
             &expired_id,
             aster_drive_model::types::UploadSessionStatus::Uploading,
-            chrono::Utc::now() - chrono::Duration::minutes(5),
+            SystemClock.now() - chrono::Duration::minutes(5),
             UploadSessionKind::OffsetStaging,
         )
         .chunks(2, 1),
@@ -7683,7 +7684,7 @@ async fn test_file_upload_cleanup_expired_removes_local_sessions_only() {
         UploadSessionSpec::new(
             &completed_id,
             aster_drive_model::types::UploadSessionStatus::Completed,
-            chrono::Utc::now() - chrono::Duration::minutes(5),
+            SystemClock.now() - chrono::Duration::minutes(5),
             UploadSessionKind::OffsetStaging,
         )
         .chunks(0, 0)
@@ -7698,7 +7699,7 @@ async fn test_file_upload_cleanup_expired_removes_local_sessions_only() {
         UploadSessionSpec::new(
             &assembling_id,
             aster_drive_model::types::UploadSessionStatus::Assembling,
-            chrono::Utc::now() - chrono::Duration::minutes(5),
+            SystemClock.now() - chrono::Duration::minutes(5),
             UploadSessionKind::OffsetStaging,
         )
         .chunks(2, 2),
@@ -7712,7 +7713,7 @@ async fn test_file_upload_cleanup_expired_removes_local_sessions_only() {
         UploadSessionSpec::new(
             &stream_assembling_id,
             aster_drive_model::types::UploadSessionStatus::Assembling,
-            chrono::Utc::now() - chrono::Duration::minutes(5),
+            SystemClock.now() - chrono::Duration::minutes(5),
             UploadSessionKind::OffsetStaging,
         ),
     )
@@ -7722,7 +7723,7 @@ async fn test_file_upload_cleanup_expired_removes_local_sessions_only() {
             .await
             .unwrap()
             .into_active_model();
-    stale_assembly.updated_at = Set(chrono::Utc::now() - chrono::Duration::minutes(5));
+    stale_assembly.updated_at = Set(SystemClock.now() - chrono::Duration::minutes(5));
     stale_assembly.update(state.writer_db()).await.unwrap();
 
     let expired_dir = aster_drive::services::files::upload::temp_layout::session_dir(
@@ -7798,7 +7799,7 @@ async fn test_cancel_assembling_stream_marks_session_failed_for_cleanup() {
         UploadSessionSpec::new(
             &upload_id,
             UploadSessionStatus::Assembling,
-            chrono::Utc::now() + chrono::Duration::hours(1),
+            SystemClock.now() + chrono::Duration::hours(1),
             UploadSessionKind::Stream,
         ),
     )
@@ -7811,7 +7812,7 @@ async fn test_cancel_assembling_stream_marks_session_failed_for_cleanup() {
         .await
         .expect("canceled stream session should remain for cleanup retry");
     assert_eq!(session.status, UploadSessionStatus::Failed);
-    assert!(session.expires_at <= chrono::Utc::now() + chrono::Duration::seconds(61));
+    assert!(session.expires_at <= SystemClock.now() + chrono::Duration::seconds(61));
 }
 
 #[actix_web::test]
@@ -7834,7 +7835,7 @@ async fn test_file_upload_cleanup_expired_keeps_remote_sessions_when_storage_is_
         UploadSessionSpec::new(
             &upload_id,
             UploadSessionStatus::Uploading,
-            chrono::Utc::now() - chrono::Duration::minutes(5),
+            SystemClock.now() - chrono::Duration::minutes(5),
             UploadSessionKind::RemoteRelayMultipart,
         )
         .chunks(2, 1)
@@ -8035,7 +8036,7 @@ async fn test_cancel_upload_keeps_remote_session_when_object_cleanup_is_unavaila
         UploadSessionSpec::new(
             &upload_id,
             UploadSessionStatus::Uploading,
-            chrono::Utc::now() + chrono::Duration::hours(1),
+            SystemClock.now() + chrono::Duration::hours(1),
             UploadSessionKind::RemotePresignedSingle,
         )
         .chunks(2, 0)
@@ -8053,11 +8054,11 @@ async fn test_cancel_upload_keeps_remote_session_when_object_cleanup_is_unavaila
         .await
         .unwrap();
 
-    let canceled_at = chrono::Utc::now();
+    let canceled_at = SystemClock.now();
     upload::cancel_upload(&state, &upload_id, user.id)
         .await
         .unwrap();
-    let cancel_completed_at = chrono::Utc::now();
+    let cancel_completed_at = SystemClock.now();
 
     let session = upload_session_repo::find_by_id(state.writer_db(), &upload_id)
         .await
@@ -8099,7 +8100,7 @@ async fn test_upload_chunk_returns_session_expired_for_failed_multipart_session(
         UploadSessionSpec::new(
             &upload_id,
             UploadSessionStatus::Failed,
-            chrono::Utc::now() + chrono::Duration::hours(1),
+            SystemClock.now() + chrono::Duration::hours(1),
             UploadSessionKind::ProviderRelayMultipart,
         )
         .chunks(2, 0)
@@ -8375,7 +8376,7 @@ async fn test_force_delete_policy_cleans_late_s3_presigned_put_e2e() {
         .expect("force delete should schedule delayed cleanup");
     assert_eq!(cleanup_task.status, BackgroundTaskStatus::Pending);
     let mut due_task: background_task::ActiveModel = cleanup_task.clone().into();
-    due_task.next_run_at = Set(chrono::Utc::now() - chrono::Duration::seconds(1));
+    due_task.next_run_at = Set(SystemClock.now() - chrono::Duration::seconds(1));
     due_task.update(state.writer_db()).await.unwrap();
 
     let stats = task::dispatch_due(&state).await.unwrap();
@@ -9767,7 +9768,7 @@ async fn test_upload_session_try_create_reports_id_conflict_inside_a_transaction
         .unwrap()
         .expect("default policy should exist");
     let upload_id = new_test_upload_id();
-    let now = chrono::Utc::now();
+    let now = SystemClock.now();
     let build_model = || aster_drive_model::entities::upload_session::ActiveModel {
         id: Set(upload_id.clone()),
         user_id: Set(user.id),

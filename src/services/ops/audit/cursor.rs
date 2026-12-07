@@ -117,10 +117,11 @@ pub(super) fn decode(raw: &str) -> Result<AuditLogCursor> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use aster_forge_utils::time::{Clock as _, SystemClock};
 
     #[test]
     fn every_sort_value_round_trips() {
-        let at = chrono::Utc::now();
+        let at = SystemClock.now();
         for value in [
             AuditLogSortValue::Id,
             AuditLogSortValue::CreatedAt(at),

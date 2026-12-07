@@ -1,6 +1,7 @@
 //! 集成测试：`auth`。
 
 use crate::common;
+use aster_forge_utils::time::{Clock as _, SystemClock};
 
 use actix_web::body::{MessageBody, to_bytes};
 use actix_web::cookie_0_18::SameSite;
@@ -1608,7 +1609,7 @@ async fn test_refresh_reuse_detected_revokes_all_sessions() {
         .unwrap()
         .expect("rotated auth session should exist");
     let mut active = rotated_session.into_active_model();
-    active.last_seen_at = Set(chrono::Utc::now() - chrono::Duration::seconds(60));
+    active.last_seen_at = Set(SystemClock.now() - chrono::Duration::seconds(60));
     active.update(state.writer_db()).await.unwrap();
 
     let req = test::TestRequest::post()
@@ -1624,7 +1625,7 @@ async fn test_refresh_reuse_detected_revokes_all_sessions() {
         .expect("user should exist");
     assert_eq!(user.session_version, 2);
     assert!(
-        auth_session_repo::list_active_for_user(state.writer_db(), user.id, chrono::Utc::now())
+        auth_session_repo::list_active_for_user(state.writer_db(), user.id, SystemClock.now())
             .await
             .unwrap()
             .is_empty()
@@ -1728,7 +1729,7 @@ async fn test_concurrent_refresh_same_token_has_single_winner() {
         .expect("user should exist");
     assert_eq!(user.session_version, 1);
     assert!(
-        auth_session_repo::list_active_for_user(state.writer_db(), user.id, chrono::Utc::now())
+        auth_session_repo::list_active_for_user(state.writer_db(), user.id, SystemClock.now())
             .await
             .unwrap()
             .len()
@@ -1779,7 +1780,7 @@ async fn test_recent_refresh_reuse_from_different_client_revokes_all_sessions() 
         .expect("user should exist");
     assert_eq!(user.session_version, 2);
     assert!(
-        auth_session_repo::list_active_for_user(state.writer_db(), user.id, chrono::Utc::now())
+        auth_session_repo::list_active_for_user(state.writer_db(), user.id, SystemClock.now())
             .await
             .unwrap()
             .is_empty()
@@ -1849,7 +1850,7 @@ async fn test_recent_refresh_reuse_from_spoofed_forwarded_ip_stays_stale() {
         .expect("user should exist");
     assert_eq!(user.session_version, 1);
     assert_eq!(
-        auth_session_repo::list_active_for_user(state.writer_db(), user.id, chrono::Utc::now())
+        auth_session_repo::list_active_for_user(state.writer_db(), user.id, SystemClock.now())
             .await
             .unwrap()
             .len(),
@@ -1890,7 +1891,7 @@ async fn test_recent_refresh_reuse_without_client_evidence_revokes_all_sessions(
         .expect("user should exist");
     assert_eq!(user.session_version, 2);
     assert!(
-        auth_session_repo::list_active_for_user(state.writer_db(), user.id, chrono::Utc::now())
+        auth_session_repo::list_active_for_user(state.writer_db(), user.id, SystemClock.now())
             .await
             .unwrap()
             .is_empty()
@@ -3321,7 +3322,7 @@ async fn test_password_reset_confirm_rejects_expired_token() {
         .unwrap()
         .expect("password reset token record should exist");
     let mut active = record.into_active_model();
-    active.expires_at = Set(chrono::Utc::now() - chrono::Duration::seconds(1));
+    active.expires_at = Set(SystemClock.now() - chrono::Duration::seconds(1));
     active.update(&db).await.unwrap();
 
     let req = test::TestRequest::post()
@@ -3433,7 +3434,7 @@ async fn test_contact_verification_tokens_allow_only_one_unconsumed_token_per_pu
         .await
         .unwrap()
         .expect("test user should exist");
-    let now = chrono::Utc::now();
+    let now = SystemClock.now();
 
     contact_verification_token_repo::create(
         &db,
@@ -3474,12 +3475,12 @@ async fn test_contact_verification_tokens_allow_only_one_unconsumed_token_per_pu
         user.id,
         VerificationChannel::Email,
         VerificationPurpose::PasswordReset,
-        chrono::Utc::now(),
+        SystemClock.now(),
     )
     .await
     .unwrap()
     .expect("first token should still be active");
-    contact_verification_token_repo::mark_consumed(&db, first, chrono::Utc::now())
+    contact_verification_token_repo::mark_consumed(&db, first, SystemClock.now())
         .await
         .unwrap();
 
@@ -6466,7 +6467,7 @@ async fn test_passkey_register_login_and_replay_protection() {
     assert_eq!(body["code"], "success");
 
     let sessions =
-        auth_session_repo::list_active_for_user(state.writer_db(), user_id, chrono::Utc::now())
+        auth_session_repo::list_active_for_user(state.writer_db(), user_id, SystemClock.now())
             .await
             .unwrap();
     assert_eq!(sessions.len(), 2);
@@ -6494,7 +6495,7 @@ async fn test_passkey_login_rejects_invalid_assertions_without_updating_credenti
         .unwrap()
         .unwrap();
     let sessions =
-        auth_session_repo::list_active_for_user(state.writer_db(), user_id, chrono::Utc::now())
+        auth_session_repo::list_active_for_user(state.writer_db(), user_id, SystemClock.now())
             .await
             .unwrap();
 
@@ -6525,7 +6526,7 @@ async fn test_passkey_login_rejects_invalid_assertions_without_updating_credenti
         assert_eq!(after.credential, stored.credential);
         assert_eq!(after.last_used_at, stored.last_used_at);
         assert_eq!(
-            auth_session_repo::list_active_for_user(state.writer_db(), user_id, chrono::Utc::now())
+            auth_session_repo::list_active_for_user(state.writer_db(), user_id, SystemClock.now())
                 .await
                 .unwrap()
                 .len(),

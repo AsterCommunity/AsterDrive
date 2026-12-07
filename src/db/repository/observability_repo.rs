@@ -143,6 +143,7 @@ pub async fn remote_node_counts<C: ConnectionTrait>(db: &C) -> Result<Vec<Remote
 #[cfg(test)]
 mod tests {
     use super::*;
+    use aster_forge_utils::time::{Clock as _, SystemClock};
     use sea_orm::{Database, DbBackend, QueryTrait, Statement};
 
     #[test]
@@ -152,7 +153,9 @@ mod tests {
             (DbBackend::Postgres, "bigint"),
             (DbBackend::MySql, "signed"),
         ] {
-            let sql = upload_backlog_query(backend, Utc::now()).build(backend).sql;
+            let sql = upload_backlog_query(backend, SystemClock.now())
+                .build(backend)
+                .sql;
             assert!(sql.contains(&format!(" AS {integer})")), "{sql}");
             assert_eq!(
                 sql.matches("CASE").count(),
@@ -206,7 +209,7 @@ mod tests {
         db.execute_unprepared("DELETE FROM file_blobs")
             .await
             .unwrap();
-        let now = Utc::now();
+        let now = SystemClock.now();
         let statement = upload_backlog_query(DbBackend::Sqlite, now).build(DbBackend::Sqlite);
         let plan = db
             .query_all_raw(Statement::from_sql_and_values(

@@ -427,6 +427,7 @@ mod tests {
     use super::*;
     use aster_drive_model::entities::share;
     use aster_drive_model::types::EntityType;
+    use aster_forge_utils::time::{Clock as _, SystemClock};
     use std::collections::HashMap;
 
     fn mock_share_file(file_id: i64) -> share::Model {
@@ -442,8 +443,8 @@ mod tests {
             max_downloads: 0,
             download_count: 0,
             view_count: 0,
-            created_at: chrono::Utc::now(),
-            updated_at: chrono::Utc::now(),
+            created_at: SystemClock.now(),
+            updated_at: SystemClock.now(),
         }
     }
 
@@ -460,8 +461,8 @@ mod tests {
             max_downloads: 0,
             download_count: 0,
             view_count: 0,
-            created_at: chrono::Utc::now(),
-            updated_at: chrono::Utc::now(),
+            created_at: SystemClock.now(),
+            updated_at: SystemClock.now(),
         }
     }
 
@@ -483,8 +484,8 @@ mod tests {
             extension: "txt".to_string(),
             compound_extension: None,
             file_category: aster_forge_file_classification::FileCategory::Document,
-            created_at: chrono::Utc::now(),
-            updated_at: chrono::Utc::now(),
+            created_at: SystemClock.now(),
+            updated_at: SystemClock.now(),
             deleted_at: None,
         }
     }
@@ -504,8 +505,8 @@ mod tests {
             policy_id: None,
             icon_kind: aster_drive_model::types::FolderIconKind::Default,
             icon_value: None,
-            created_at: chrono::Utc::now(),
-            updated_at: chrono::Utc::now(),
+            created_at: SystemClock.now(),
+            updated_at: SystemClock.now(),
             deleted_at: None,
         }
     }
@@ -525,7 +526,7 @@ mod tests {
     fn resolve_share_status_active() {
         let share = mock_share_file(1);
         assert_eq!(
-            resolve_share_status(&share, false, Utc::now()),
+            resolve_share_status(&share, false, SystemClock.now()),
             ShareStatus::Active
         );
     }
@@ -534,7 +535,7 @@ mod tests {
     fn resolve_share_status_deleted() {
         let share = mock_share_file(1);
         assert_eq!(
-            resolve_share_status(&share, true, Utc::now()),
+            resolve_share_status(&share, true, SystemClock.now()),
             ShareStatus::Deleted
         );
     }
@@ -542,9 +543,9 @@ mod tests {
     #[test]
     fn resolve_share_status_expired() {
         let mut share = mock_share_file(1);
-        share.expires_at = Some(chrono::Utc::now() - chrono::Duration::hours(1));
+        share.expires_at = Some(SystemClock.now() - chrono::Duration::hours(1));
         assert_eq!(
-            resolve_share_status(&share, false, Utc::now()),
+            resolve_share_status(&share, false, SystemClock.now()),
             ShareStatus::Expired
         );
     }
@@ -555,7 +556,7 @@ mod tests {
         share.max_downloads = 5;
         share.download_count = 5;
         assert_eq!(
-            resolve_share_status(&share, false, Utc::now()),
+            resolve_share_status(&share, false, SystemClock.now()),
             ShareStatus::Exhausted
         );
     }
@@ -579,7 +580,7 @@ mod tests {
     fn resolve_share_resource_returns_file_name_and_deleted_state() {
         let share = mock_share_file(7);
         let mut file = mock_file(7, "report.txt");
-        file.deleted_at = Some(chrono::Utc::now());
+        file.deleted_at = Some(SystemClock.now());
 
         let file_map = HashMap::from([(file.id, file)]);
         let folder_map = HashMap::new();
@@ -597,7 +598,7 @@ mod tests {
     fn resolve_share_resource_returns_folder_name_and_deleted_state() {
         let share = mock_share_folder(9);
         let mut folder = mock_folder(9, "designs");
-        folder.deleted_at = Some(chrono::Utc::now());
+        folder.deleted_at = Some(SystemClock.now());
 
         let file_map = HashMap::new();
         let folder_map = HashMap::from([(folder.id, folder)]);

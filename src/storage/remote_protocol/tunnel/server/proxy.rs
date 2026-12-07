@@ -655,6 +655,7 @@ mod tests {
     use crate::runtime::tasks::test_support::setup_primary_state;
     use crate::storage::remote_protocol::tunnel::server::RemoteTunnelOwnerLease;
     use aster_drive_model::entities::managed_follower;
+    use aster_forge_utils::time::{Clock as _, SystemClock};
     use sea_orm::{ActiveModelTrait, Set};
 
     #[test]
@@ -751,7 +752,7 @@ mod tests {
         .await
         .unwrap()
         .runtime_leases;
-        let now = chrono::Utc::now();
+        let now = SystemClock.now();
         managed_follower::ActiveModel {
             id: Set(7),
             name: Set("proxy follower".to_string()),
@@ -791,7 +792,7 @@ mod tests {
     }
 
     fn proxy_remote_node() -> managed_follower::Model {
-        let now = chrono::Utc::now();
+        let now = SystemClock.now();
         managed_follower::Model {
             id: 7,
             name: "proxy follower".to_string(),
@@ -902,7 +903,7 @@ mod tests {
     async fn proxy_auth_accepts_once_and_rejects_nonce_replay() {
         let state = setup_primary_state().await.get_ref().clone();
         let directory = claimed_directory().await;
-        let timestamp = chrono::Utc::now().timestamp();
+        let timestamp = SystemClock.now().timestamp();
         let request = proxy_auth_request(
             directory.proxy_secret(),
             timestamp,
@@ -947,7 +948,7 @@ mod tests {
     async fn proxy_auth_rejects_missing_expired_wrong_and_short_signatures() {
         let state = setup_primary_state().await.get_ref().clone();
         let directory = claimed_directory().await;
-        let now = chrono::Utc::now().timestamp();
+        let now = SystemClock.now().timestamp();
 
         let missing = actix_web::test::TestRequest::post()
             .uri(&format!("{REMOTE_TUNNEL_PROXY_PATH_PREFIX}/7"))
@@ -1047,7 +1048,7 @@ mod tests {
     async fn proxy_auth_binds_runtime_identity_and_uses_cluster_wide_nonce() {
         let state = setup_primary_state().await.get_ref().clone();
         let directory = claimed_directory().await;
-        let timestamp = chrono::Utc::now().timestamp();
+        let timestamp = SystemClock.now().timestamp();
         let signed = proxy_auth_request(
             directory.proxy_secret(),
             timestamp,
@@ -1126,7 +1127,7 @@ mod tests {
     async fn legacy_proxy_auth_remains_rollout_compatible_without_reopening_replay() {
         let state = setup_primary_state().await.get_ref().clone();
         let directory = claimed_directory().await;
-        let timestamp = chrono::Utc::now().timestamp();
+        let timestamp = SystemClock.now().timestamp();
         let first = proxy_auth_request_with_identity(
             directory.proxy_secret(),
             timestamp,
@@ -1219,7 +1220,7 @@ mod tests {
             runtime_id: "runtime-owner".into(),
             internal_endpoint: format!("http://{owner_address}"),
             fencing_token: "fencing-token".into(),
-            lease_expires_at: chrono::Utc::now(),
+            lease_expires_at: SystemClock.now(),
         };
         let response = broker
             .send_proxy_stream(
@@ -1256,7 +1257,7 @@ mod tests {
             runtime_id: "runtime-owner".to_string(),
             internal_endpoint: proxied_endpoint,
             fencing_token: "owner-fencing".to_string(),
-            lease_expires_at: chrono::Utc::now() + chrono::Duration::minutes(1),
+            lease_expires_at: SystemClock.now() + chrono::Duration::minutes(1),
         };
         let mut response = broker
             .send_proxy_stream(

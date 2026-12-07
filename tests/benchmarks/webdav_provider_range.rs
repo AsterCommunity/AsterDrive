@@ -1,6 +1,7 @@
 //! Range-read benchmarks for the storage drivers (local, S3, SFTP, OneDrive,
 //! and remote followers), with artifact output and baseline regression gates.
 
+use aster_forge_utils::time::{Clock as _, SystemClock};
 use std::collections::BTreeMap;
 use std::error::Error;
 use std::path::{Path, PathBuf};
@@ -355,7 +356,7 @@ async fn main() -> BenchResult<()> {
         } => {
             let artifact = BenchmarkArtifact {
                 schema_version: ARTIFACT_SCHEMA_VERSION,
-                generated_at: chrono::Utc::now().to_rfc3339(),
+                generated_at: SystemClock.now().to_rfc3339(),
                 git_revision: command_output("git", &["rev-parse", "HEAD"]),
                 git_dirty: git_dirty(),
                 status: "skipped",
@@ -432,7 +433,7 @@ async fn main() -> BenchResult<()> {
 
         let artifact = BenchmarkArtifact {
             schema_version: ARTIFACT_SCHEMA_VERSION,
-            generated_at: chrono::Utc::now().to_rfc3339(),
+            generated_at: SystemClock.now().to_rfc3339(),
             git_revision: command_output("git", &["rev-parse", "HEAD"]),
             git_dirty: git_dirty(),
             status: "completed",
@@ -703,7 +704,7 @@ fn build_remote_provider() -> BenchResult<ProviderBuild> {
         None => RemoteStorageCapabilities::current(),
     };
     let stored_capabilities = serde_json::to_string(&capabilities)?;
-    let now = chrono::Utc::now();
+    let now = SystemClock.now();
     let follower = managed_follower::Model {
         id: 1,
         name: "provider-range-benchmark".to_string(),

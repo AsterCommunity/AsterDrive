@@ -1,6 +1,7 @@
 //! 集成测试：`migration`。
 
 use crate::common;
+use aster_forge_utils::time::{Clock as _, SystemClock};
 
 use aster_drive_migration::{CurrentMigrator, MigratorTrait};
 use sea_orm::{
@@ -2464,8 +2465,8 @@ async fn insert_legacy_storage_policy(
             remote_node_id.into(),
             remote_storage_target_key.into(),
             options.into(),
-            chrono::Utc::now().into(),
-            chrono::Utc::now().into(),
+            SystemClock.now().into(),
+            SystemClock.now().into(),
         ],
     ))
     .await
@@ -2550,8 +2551,8 @@ async fn insert_current_storage_policy(db: &DatabaseConnection, name: &str) -> R
             name.into(),
             r#"{"format_version":1,"connector":{"format_version":1,"connector_id":"asterdrive.storage.local","schema_version":1,"values":{"base_path":"./data/uploads","content_dedup":false}},"behavior":{"format_version":1,"schema_version":1,"values":{}}}"#
                 .into(),
-            chrono::Utc::now().into(),
-            chrono::Utc::now().into(),
+            SystemClock.now().into(),
+            SystemClock.now().into(),
         ],
     ))
     .await
@@ -3064,7 +3065,7 @@ async fn forge_audit_columns_match_shared_contract_and_preserve_rows() {
             "file_upload".into(),
             "file".into(),
             "2001:db8::7".into(),
-            chrono::Utc::now().into(),
+            SystemClock.now().into(),
         ],
     ))
     .await
@@ -3118,7 +3119,7 @@ async fn forge_system_config_contract_preserves_rows_and_named_index() {
             "drive".into(),
             "custom".into(),
             "custom viewer flag".into(),
-            chrono::Utc::now().into(),
+            SystemClock.now().into(),
         ],
     ))
     .await
@@ -3180,9 +3181,9 @@ async fn forge_mail_outbox_contract_preserves_rows_and_named_indexes() {
             r#"{"token":"preserved"}"#.into(),
             "retry".into(),
             2_i32.into(),
-            chrono::Utc::now().into(),
-            chrono::Utc::now().into(),
-            chrono::Utc::now().into(),
+            SystemClock.now().into(),
+            SystemClock.now().into(),
+            SystemClock.now().into(),
         ],
     ))
     .await

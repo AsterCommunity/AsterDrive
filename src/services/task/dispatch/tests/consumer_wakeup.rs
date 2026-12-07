@@ -4,6 +4,7 @@ use crate::runtime::TaskRuntimeState;
 use crate::services::workspace::storage::WorkspaceStorageScope;
 use aster_drive_model::entities::{background_task, user};
 use aster_drive_model::types::{BackgroundTaskKind, BackgroundTaskStatus, UserRole, UserStatus};
+use aster_forge_utils::time::{Clock as _, SystemClock};
 use chrono::Utc;
 use sea_orm::{ActiveModelTrait, EntityTrait, Set};
 use std::sync::Arc;
@@ -48,7 +49,7 @@ async fn exercise_real_consumers(
         .reload(&state.forge_stores.system_config)
         .await
         .unwrap();
-    let now = Utc::now();
+    let now = SystemClock.now();
     let owner = user::ActiveModel {
         username: Set("wakeup-owner".into()),
         email: Set("wakeup@example.test".into()),
@@ -237,7 +238,7 @@ async fn real_consumer_diagnostics_preserve_lane_identity_and_safe_failure_bound
         let mut failed: background_task::ActiveModel = task.clone().into();
         failed.status = Set(BackgroundTaskStatus::Failed);
         failed.failure_can_retry = Set(Some(true));
-        failed.finished_at = Set(Some(Utc::now()));
+        failed.finished_at = Set(Some(SystemClock.now()));
         failed.update(state.writer_db()).await.unwrap();
         retry_task_in_scope(state.get_ref(), scope, task.id)
             .await
@@ -258,9 +259,9 @@ async fn real_consumer_diagnostics_preserve_lane_identity_and_safe_failure_bound
                 expected_processing_token: 99,
                 next_processing_token: 100,
             }],
-            Utc::now() - chrono::Duration::minutes(1),
-            Utc::now(),
-            Utc::now() + chrono::Duration::minutes(1),
+            SystemClock.now() - chrono::Duration::minutes(1),
+            SystemClock.now(),
+            SystemClock.now() + chrono::Duration::minutes(1),
         )
         .await
         .unwrap();

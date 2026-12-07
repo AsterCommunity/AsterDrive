@@ -4,6 +4,7 @@
     reason = "shared integration-test support exposes helpers used by different test binaries"
 )]
 
+use aster_forge_utils::time::{Clock as _, SystemClock};
 pub mod accounts;
 pub mod task_wakeup;
 
@@ -1756,7 +1757,7 @@ async fn setup_with_database_url_and_pool_size(
     };
     use chrono::Utc;
     use sea_orm::Set;
-    let now = Utc::now();
+    let now = SystemClock.now();
     let storage_config = encode_storage_policy_config(
         ConnectorConfigEnvelope::new(
             ConnectorId::declared("asterdrive.storage.local"),
@@ -2072,7 +2073,7 @@ pub fn system_config_model(key: &str, value: &str) -> aster_forge_config::System
         namespace: String::new(),
         category: aster_drive::config::definitions::CONFIG_CATEGORY_SITE.to_string(),
         description: "test".to_string(),
-        updated_at: chrono::Utc::now(),
+        updated_at: SystemClock.now(),
         updated_by: None,
     }
 }

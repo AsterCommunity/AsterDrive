@@ -23,6 +23,7 @@ use aster_drive_storage::{
     MultipartStorageCapabilities, MultipartStorageDriver, MultipartUploadMode,
     PresignedUploadRequest, Result as StorageResult, StorageErrorKind, UploadedMultipartPart,
 };
+use aster_forge_utils::time::{Clock as _, SystemClock};
 use async_trait::async_trait;
 use chrono::Utc;
 use sea_orm::{ActiveModelTrait, DatabaseConnection, Set};
@@ -226,7 +227,7 @@ impl MultipartStorageDriver for CapabilityMultipartDriver {
 }
 
 async fn create_binding(state: &TestFollowerState, access_key: &str) -> master_binding::Model {
-    let now = Utc::now();
+    let now = SystemClock.now();
     master_binding_repo::create(
         state.writer_db(),
         master_binding::ActiveModel {
@@ -293,7 +294,7 @@ fn s3_create(
 
 /// Build a connector-owned S3 target fixture without retired flat configuration fields.
 fn s3_model() -> remote_storage_target::Model {
-    let now = Utc::now();
+    let now = SystemClock.now();
     remote_storage_target::Model {
         id: 1,
         master_binding_id: 1,

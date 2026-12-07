@@ -1,6 +1,7 @@
 //! 集成测试：`webdav_path_resolver`。
 
 use crate::common;
+use aster_forge_utils::time::{Clock as _, SystemClock};
 
 use std::time::Duration;
 
@@ -402,8 +403,8 @@ async fn test_path_resolver_hides_deleted_intermediate_folders() {
             .await
             .unwrap();
     let mut deleted_docs: aster_drive_model::entities::folder::ActiveModel = docs_model.into();
-    deleted_docs.deleted_at = Set(Some(chrono::Utc::now()));
-    deleted_docs.updated_at = Set(chrono::Utc::now());
+    deleted_docs.deleted_at = Set(Some(SystemClock.now()));
+    deleted_docs.updated_at = Set(SystemClock.now());
     deleted_docs.update(state.writer_db()).await.unwrap();
 
     let file_path = DavPath::new("/projects/docs/reports/q1.txt").unwrap();
@@ -576,7 +577,7 @@ async fn test_aster_dav_fs_directory_keyset_paging_boundaries() {
         .unwrap();
 
     for (id, deleted_at) in [
-        (deleted_folder.id, Some(Utc::now())),
+        (deleted_folder.id, Some(SystemClock.now())),
         (folder_a.id, None),
         (folder_c.id, None),
     ] {
@@ -645,7 +646,7 @@ async fn test_aster_dav_fs_directory_keyset_paging_boundaries() {
             .unwrap()
             .unwrap()
             .into();
-    deleted_cursor_folder.deleted_at = Set(Some(Utc::now()));
+    deleted_cursor_folder.deleted_at = Set(Some(SystemClock.now()));
     deleted_cursor_folder
         .update(state.writer_db())
         .await

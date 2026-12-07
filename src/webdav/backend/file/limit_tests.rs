@@ -7,6 +7,7 @@ use aster_drive_model::entities::{
     folder, storage_policy_group_rule as rule, storage_policy_group_rule_target as target, team,
     team_member,
 };
+use aster_forge_utils::time::{Clock as _, SystemClock};
 use sea_orm::{ActiveValue::NotSet, ColumnTrait, EntityTrait, QueryFilter};
 
 async fn reload(state: &PrimaryAppState) {
@@ -491,7 +492,7 @@ async fn inherited_folder_policy_bounds_unknown_length_upload() {
         .unwrap();
     let mut parent_id = None;
     for name in ["parent", "child"] {
-        let now = Utc::now();
+        let now = SystemClock.now();
         let folder = folder::ActiveModel {
             name: Set(name.into()),
             parent_id: Set(parent_id),
@@ -534,7 +535,7 @@ async fn team_upload_uses_team_quota_instead_of_actor_quota() {
         .policy_snapshot
         .require_user_policy_group_id(user.id)
         .unwrap();
-    let now = Utc::now();
+    let now = SystemClock.now();
     let team = team::ActiveModel {
         name: Set("Quota team".into()),
         description: Set(String::new()),

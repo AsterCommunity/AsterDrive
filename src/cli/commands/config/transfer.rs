@@ -191,6 +191,7 @@ pub fn validate_item(item: &ImportItem) -> Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use aster_forge_utils::time::{Clock as _, SystemClock};
     use serde_json::{Value, json};
 
     fn valid_backup() -> Value {
@@ -293,7 +294,7 @@ mod tests {
             namespace: String::new(),
             category: String::new(),
             description: String::new(),
-            updated_at: chrono::Utc::now(),
+            updated_at: SystemClock.now(),
             updated_by: None,
         };
         let error = ConfigBackup::from_models(vec![model], true).unwrap_err();

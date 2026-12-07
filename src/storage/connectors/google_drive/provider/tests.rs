@@ -4,6 +4,7 @@ use crate::storage::{
     connectors::test_support,
     test_support::{HttpFixture, HttpReply, ResponseGate},
 };
+use aster_forge_utils::time::{Clock as _, SystemClock};
 use sea_orm::ActiveModelTrait;
 use serde_json::json;
 
@@ -44,7 +45,7 @@ async fn store(db: &sea_orm::DatabaseConnection, id: i64, payload: &GoogleDriveC
 async fn save(db: &sea_orm::DatabaseConnection, id: i64) -> GoogleDriveCredentialV1 {
     let mut payload = super::super::tests::payload();
     payload.authorization.as_mut().unwrap().expires_at =
-        Some(Utc::now() - chrono::Duration::minutes(1));
+        Some(SystemClock.now() - chrono::Duration::minutes(1));
     store(db, id, &payload).await;
     payload
 }
@@ -612,9 +613,9 @@ fn token_expiry_handles_overflow_and_uses_the_provider_duration() {
             token_type: Some("Bearer".into()),
         };
         assert!(token.validate().is_err());
-        assert!(token.expires_at(Utc::now()).is_none());
+        assert!(token.expires_at(SystemClock.now()).is_none());
     }
-    let now = Utc::now();
+    let now = SystemClock.now();
     let token = TokenResponse {
         access_token: "x".into(),
         refresh_token: None,

@@ -2,6 +2,7 @@
 
 use crate::common;
 use aster_drive::runtime::SharedRuntimeState;
+use aster_forge_utils::time::{Clock as _, SystemClock};
 
 use actix_web::{App, HttpResponse, HttpServer, test, web};
 use chrono::{Duration, Utc};
@@ -616,7 +617,7 @@ async fn test_admin_files_and_file_blobs_observability() {
         file::ActiveModel {
             id: Set(copy_id),
             blob_id: Set(blob_id),
-            updated_at: Set(Utc::now()),
+            updated_at: Set(SystemClock.now()),
             ..Default::default()
         }
         .update(state.writer_db())
@@ -713,8 +714,8 @@ async fn test_admin_files_and_file_blobs_observability() {
         thumbnail_processor: Set(None),
         thumbnail_version: Set(None),
         ref_count: Set(0),
-        created_at: Set(Utc::now()),
-        updated_at: Set(Utc::now()),
+        created_at: Set(SystemClock.now()),
+        updated_at: Set(SystemClock.now()),
         ..Default::default()
     }
     .insert(state.writer_db())
@@ -729,8 +730,8 @@ async fn test_admin_files_and_file_blobs_observability() {
         thumbnail_processor: Set(None),
         thumbnail_version: Set(None),
         ref_count: Set(0),
-        created_at: Set(Utc::now()),
-        updated_at: Set(Utc::now()),
+        created_at: Set(SystemClock.now()),
+        updated_at: Set(SystemClock.now()),
         ..Default::default()
     }
     .insert(state.writer_db())
@@ -830,7 +831,7 @@ async fn test_admin_file_blob_health_states_and_reference_boundaries() {
     );
     assert_blob_ref_health(&live_blob_detail["data"], 1, 1, 0, "healthy");
 
-    let now = Utc::now();
+    let now = SystemClock.now();
     let version_only_blob = file_blob::ActiveModel {
         hash: Set("version-only-hash".to_string()),
         size: Set(33),
@@ -2622,7 +2623,7 @@ async fn test_admin_locks_support_explicit_sorting() {
     let state = common::setup().await;
     let app = create_test_app!(state.clone());
     let (token, _) = register_and_login!(app);
-    let now = Utc::now();
+    let now = SystemClock.now();
     let txn = aster_forge_db::transaction::begin(state.writer_db())
         .await
         .unwrap();
@@ -2687,7 +2688,7 @@ async fn test_admin_tasks_support_explicit_sorting_and_id_tiebreaker() {
     let state = common::setup().await;
     let app = create_test_app!(state.clone());
     let (token, _) = register_and_login!(app);
-    let now = Utc::now();
+    let now = SystemClock.now();
     let mut inserted_ids = Vec::new();
 
     for display_name in ["Task Sort Zeta", "Task Sort Alpha", "Task Sort Beta"] {
@@ -2757,7 +2758,7 @@ async fn test_admin_audit_logs_support_explicit_sorting() {
     let state = common::setup().await;
     let app = create_test_app!(state.clone());
     let (token, _) = register_and_login!(app);
-    let now = Utc::now();
+    let now = SystemClock.now();
     let marker = uuid::Uuid::new_v4();
 
     for (entity_name, ip_address) in [
@@ -2834,7 +2835,7 @@ async fn test_admin_audit_logs_skip_invalid_entity_type_rows() {
     let state = common::setup().await;
     let app = create_test_app!(state.clone());
     let (token, _) = register_and_login!(app);
-    let now = Utc::now();
+    let now = SystemClock.now();
     let marker = uuid::Uuid::new_v4();
 
     for (entity_type, entity_name) in [
@@ -2882,7 +2883,7 @@ async fn test_admin_overview() {
     let state = common::setup().await;
     let app = create_test_app!(state.clone());
     let (token, _) = register_and_login!(app);
-    let now = Utc::now();
+    let now = SystemClock.now();
 
     let req = test::TestRequest::post()
         .uri("/api/v1/auth/register")
@@ -3057,7 +3058,8 @@ async fn test_admin_overview() {
 
     let reports = data["daily_reports"].as_array().unwrap();
     assert_eq!(reports.len(), 3);
-    let shanghai_today = chrono::Utc::now()
+    let shanghai_today = SystemClock
+        .now()
         .with_timezone(&chrono_tz::Asia::Shanghai)
         .date_naive();
     assert_eq!(
@@ -3116,7 +3118,7 @@ async fn test_admin_overview_batches_large_audit_daily_reports() {
     let state = common::setup().await;
     let app = create_test_app!(state.clone());
     let (token, _) = register_and_login!(app);
-    let target_day = Utc::now().date_naive() - Duration::days(1);
+    let target_day = SystemClock.now().date_naive() - Duration::days(1);
     let target_at = target_day
         .and_hms_opt(12, 0, 0)
         .expect("midday should be valid")
@@ -3166,7 +3168,7 @@ async fn test_admin_tasks_lists_all_recorded_tasks() {
     let state = common::setup().await;
     let app = create_test_app!(state.clone());
     let (token, _) = register_and_login!(app);
-    let now = Utc::now();
+    let now = SystemClock.now();
 
     let req = test::TestRequest::post()
         .uri("/api/v1/teams")
@@ -3342,7 +3344,7 @@ async fn test_admin_tasks_cleanup_uses_explicit_finished_before() {
     let state = common::setup().await;
     let app = create_test_app!(state.clone());
     let (token, _) = register_and_login!(app);
-    let now = Utc::now();
+    let now = SystemClock.now();
 
     let insert_task = |kind: BackgroundTaskKind,
                        status: BackgroundTaskStatus,
@@ -5546,7 +5548,7 @@ async fn test_admin_blob_hash_kind_sql_matches_rendered_classification() {
     .enumerate()
     {
         let is_content = hash.len() == 64 && hash.bytes().all(|byte| byte.is_ascii_hexdigit());
-        let now = Utc::now();
+        let now = SystemClock.now();
         let blob = file_blob::ActiveModel {
             hash: Set(hash),
             size: Set(index as i64 + 1),
@@ -5710,7 +5712,7 @@ async fn test_admin_share_filters_and_batch_target_names() {
     // A soft-deleted target still exists in the database, but is unavailable in the admin list.
     file::ActiveModel {
         id: Set(file_ids[0]),
-        deleted_at: Set(Some(Utc::now())),
+        deleted_at: Set(Some(SystemClock.now())),
         ..Default::default()
     }
     .update(state.writer_db())

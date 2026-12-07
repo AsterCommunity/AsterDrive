@@ -14,6 +14,7 @@ use aster_forge_external_auth::{
     ExternalAuthProviderKind as Kind, ExternalAuthProviderRegistry, ExternalAuthProviderTestResult,
     Result, default_registry,
 };
+use aster_forge_utils::time::{Clock as _, SystemClock};
 use sea_orm::{ActiveModelTrait, EntityTrait, Set};
 use serde_json::Value;
 use std::sync::{
@@ -307,8 +308,8 @@ async fn existing_identity_survives_missing_provider_email() {
             identity_namespace: Set(format!("provider://{}", kind.as_str())),
             subject: Set("stable-subject".into()),
             email_snapshot: Set(Some("linked@example.com".into())),
-            created_at: Set(chrono::Utc::now()),
-            updated_at: Set(chrono::Utc::now()),
+            created_at: Set(SystemClock.now()),
+            updated_at: Set(SystemClock.now()),
             ..Default::default()
         }
         .insert(state.writer_db())

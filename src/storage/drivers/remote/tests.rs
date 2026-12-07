@@ -16,6 +16,7 @@ use aster_drive_storage::traits::extensions::{
     StreamUploadDriver,
 };
 use aster_drive_storage::traits::multipart::MultipartStorageDriver;
+use aster_forge_utils::time::{Clock as _, SystemClock};
 use std::collections::HashMap;
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
@@ -55,7 +56,7 @@ fn build_follower_with_capabilities(
     base_url: &str,
     last_capabilities: &str,
 ) -> managed_follower::Model {
-    let now = chrono::Utc::now();
+    let now = SystemClock.now();
     managed_follower::Model {
         id: 7,
         name: "follower".to_string(),

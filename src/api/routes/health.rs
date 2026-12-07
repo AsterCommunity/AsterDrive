@@ -250,6 +250,7 @@ mod tests {
     use aster_forge_cache::{CacheBackend, CacheConfig, CacheError};
     use aster_forge_db::DatabaseConfig;
     use aster_forge_metrics::ObservabilityConfig;
+    use aster_forge_utils::time::{Clock as _, SystemClock};
     use async_trait::async_trait;
     use chrono::Utc;
     use sea_orm::{ActiveModelTrait, EntityTrait, IntoActiveModel, Set};
@@ -455,7 +456,7 @@ mod tests {
 
         let driver_registry =
             Arc::new(DriverRegistry::noop().expect("built-in storage connector registry"));
-        let now = Utc::now();
+        let now = SystemClock.now();
         let policy_group_id = if let Some(driver) = driver.clone() {
             let mut policy = crate::storage::connectors::test_support::local_policy("");
             policy.name = "Default Policy".to_string();
@@ -615,7 +616,7 @@ mod tests {
                 state.metrics =
                     aster_drive_metrics::create_metrics_recorder(provider.clone()).unwrap();
                 let follower_binding_id = if follower {
-                    let now = Utc::now();
+                    let now = SystemClock.now();
                     let binding = master_binding::ActiveModel {
                         name: Set("ready-test".into()),
                         master_url: Set("https://master.invalid".into()),

@@ -190,6 +190,7 @@ pub async fn delete_by_policy<C: ConnectionTrait>(db: &C, policy_id: i64) -> Res
 #[cfg(test)]
 mod tests {
     use super::*;
+    use aster_forge_utils::time::{Clock as _, SystemClock};
     use sea_orm::{ConnectOptions, Database, DbBackend, Schema};
 
     async fn build_test_db() -> sea_orm::DatabaseConnection {
@@ -212,7 +213,7 @@ mod tests {
         db: &sea_orm::DatabaseConnection,
         policy_id: i64,
     ) -> storage_policy_connector_credential::Model {
-        let now = Utc::now();
+        let now = SystemClock.now();
         storage_policy_connector_credential::ActiveModel {
             id: Default::default(),
             policy_id: Set(policy_id),

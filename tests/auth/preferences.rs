@@ -1,6 +1,7 @@
 //! 集成测试：`preferences`。
 
 use crate::common;
+use aster_forge_utils::time::{Clock as _, SystemClock};
 
 use actix_web::test;
 use aster_drive::db::repository::user_repo;
@@ -235,7 +236,7 @@ async fn test_preferences_patch_preserves_custom_user_config_keys() {
     active.config = Set(Some(StoredUserConfig(
         r#"{"theme_mode":"light","custom_ui":"nebula","sidebar":{"collapsed":true}}"#.to_string(),
     )));
-    active.updated_at = Set(chrono::Utc::now());
+    active.updated_at = Set(SystemClock.now());
     active.update(&db).await.unwrap();
 
     let req = test::TestRequest::patch()
@@ -436,7 +437,7 @@ async fn test_preferences_color_preset_normalizes_legacy_names() {
     active.config = Set(Some(StoredUserConfig(
         r#"{"color_preset":"green"}"#.to_string(),
     )));
-    active.updated_at = Set(chrono::Utc::now());
+    active.updated_at = Set(SystemClock.now());
     active.update(&db).await.unwrap();
 
     let req = test::TestRequest::get()

@@ -1,6 +1,7 @@
 use super::*;
 use aster_forge_metrics::MetricsProvider;
 use aster_forge_tasks::ClaimedTaskExecutionStore;
+use aster_forge_utils::time::{Clock as _, SystemClock};
 
 async fn state_with_metrics() -> (crate::runtime::PrimaryAppState, MetricsProvider) {
     let mut state = build_dispatch_test_state().await;
@@ -36,7 +37,7 @@ async fn sample(provider: &MetricsProvider, name: &str, labels: &[&str]) -> f64 
 async fn claimed_empty_trash_task(
     state: &crate::runtime::PrimaryAppState,
 ) -> (background_task::Model, TaskLease) {
-    let now = Utc::now();
+    let now = SystemClock.now();
     let user = user::ActiveModel {
         username: Set("handler-metrics".into()),
         email: Set("handler-metrics@example.test".into()),

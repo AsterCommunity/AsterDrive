@@ -143,6 +143,7 @@ pub async fn delete_by_workspace<C: ConnectionTrait>(
 
 #[cfg(test)]
 mod tests {
+    use aster_forge_utils::time::{Clock as _, SystemClock};
     use chrono::Utc;
     use sea_orm::{DbBackend, EntityTrait, QueryTrait, Set};
 
@@ -150,7 +151,7 @@ mod tests {
 
     #[test]
     fn ensure_namespace_insert_uses_valid_mysql_conflict_syntax() {
-        let now = Utc::now();
+        let now = SystemClock.now();
         let sql = resource_lock_namespace::Entity::insert(resource_lock_namespace::ActiveModel {
             workspace_type: Set(LockWorkspaceType::Personal),
             workspace_id: Set(42),

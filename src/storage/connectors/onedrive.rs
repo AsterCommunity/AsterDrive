@@ -1919,6 +1919,7 @@ fn non_empty_string(value: String) -> Option<String> {
 mod tests {
     use super::*;
     use aster_drive_storage::StoragePolicyBehaviorConfig;
+    use aster_forge_utils::time::{Clock as _, SystemClock};
     use sea_orm::{ActiveModelTrait, IntoActiveModel};
 
     mod authorization;
@@ -2549,7 +2550,7 @@ mod tests {
             status: StorageCredentialStatus::Authorized,
             status_reason: None,
             expires_at: None,
-            authorized_at: Some(chrono::Utc::now()),
+            authorized_at: Some(SystemClock.now()),
             last_refreshed_at: None,
             last_validated_at: None,
         });

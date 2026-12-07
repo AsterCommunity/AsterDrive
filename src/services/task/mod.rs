@@ -1069,6 +1069,7 @@ mod tests {
         BackgroundTaskKind, BackgroundTaskStatus, StoredTaskPayload, StoredTaskResult,
         StoredTaskRuntime,
     };
+    use aster_forge_utils::time::{Clock as _, SystemClock};
     use chrono::{Duration, Utc};
 
     #[test]
@@ -1092,7 +1093,7 @@ mod tests {
 
     #[test]
     fn task_info_hides_persisted_error_api_code_wrapper() {
-        let now = Utc::now();
+        let now = SystemClock.now();
         let task = background_task::Model {
             id: 41,
             kind: BackgroundTaskKind::ArchiveCompress,
@@ -1140,7 +1141,7 @@ mod tests {
 
     #[test]
     fn task_info_includes_structured_thumbnail_presentation_from_result() {
-        let now = Utc::now();
+        let now = SystemClock.now();
         let task = background_task::Model {
             id: 44,
             kind: BackgroundTaskKind::ThumbnailGenerate,
@@ -1211,7 +1212,7 @@ mod tests {
 
     #[test]
     fn task_info_includes_structured_image_preview_presentation_from_result() {
-        let now = Utc::now();
+        let now = SystemClock.now();
         let task = background_task::Model {
             id: 45,
             kind: BackgroundTaskKind::ImagePreviewGenerate,
@@ -1285,7 +1286,7 @@ mod tests {
 
     #[test]
     fn task_info_includes_offline_download_engine_presentation_from_runtime() {
-        let now = Utc::now();
+        let now = SystemClock.now();
         let task = background_task::Model {
             id: 46,
             kind: BackgroundTaskKind::OfflineDownload,
@@ -1351,7 +1352,7 @@ mod tests {
 
     #[test]
     fn task_info_includes_offline_download_engine_presentation_from_result() {
-        let now = Utc::now();
+        let now = SystemClock.now();
         let task = background_task::Model {
             id: 48,
             kind: BackgroundTaskKind::OfflineDownload,
@@ -1426,7 +1427,7 @@ mod tests {
 
     #[test]
     fn task_info_leaves_runtime_summary_status_to_fallback() {
-        let now = Utc::now();
+        let now = SystemClock.now();
         let task = background_task::Model {
             id: 45,
             kind: BackgroundTaskKind::SystemRuntime,
@@ -1490,7 +1491,7 @@ mod tests {
 
     #[test]
     fn task_info_tolerates_legacy_runtime_result_without_duration() {
-        let now = Utc::now();
+        let now = SystemClock.now();
         let task = background_task::Model {
             id: 49,
             kind: BackgroundTaskKind::SystemRuntime,
@@ -1555,7 +1556,7 @@ mod tests {
 
     #[test]
     fn task_info_leaves_legacy_runtime_task_name_to_raw_title_fallback() {
-        let now = Utc::now();
+        let now = SystemClock.now();
         let task = background_task::Model {
             id: 47,
             kind: BackgroundTaskKind::SystemRuntime,
@@ -1617,7 +1618,7 @@ mod tests {
 
     #[test]
     fn task_presentation_does_not_parse_static_status_text_for_business_tasks() {
-        let now = Utc::now();
+        let now = SystemClock.now();
         let mut policy = crate::storage::connectors::test_support::local_policy("/tmp/storage");
         policy.id = 7;
         policy.name = "Deleted policy".to_string();
@@ -1686,7 +1687,7 @@ mod tests {
 
     #[test]
     fn task_info_uses_structured_system_health_issue_presentation() {
-        let now = Utc::now();
+        let now = SystemClock.now();
         let task = background_task::Model {
             id: 48,
             kind: BackgroundTaskKind::SystemRuntime,
@@ -1771,7 +1772,7 @@ mod tests {
 
     #[test]
     fn decode_result_as_checks_kind_before_absent_result() {
-        let now = Utc::now();
+        let now = SystemClock.now();
         let task = background_task::Model {
             id: 50,
             kind: BackgroundTaskKind::ThumbnailGenerate,
@@ -1895,7 +1896,7 @@ mod tests {
 
     #[test]
     fn personal_task_scope_rejects_missing_creator_without_zero_sentinel() {
-        let now = Utc::now();
+        let now = SystemClock.now();
         let task = background_task::Model {
             id: 42,
             kind: BackgroundTaskKind::ArchiveCompress,
@@ -1937,7 +1938,7 @@ mod tests {
 
     #[test]
     fn team_task_scope_accepts_missing_creator_without_actor_sentinel() {
-        let now = Utc::now();
+        let now = SystemClock.now();
         let task = background_task::Model {
             id: 43,
             kind: BackgroundTaskKind::ArchiveCompress,

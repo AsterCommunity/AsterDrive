@@ -7,6 +7,7 @@ use aster_drive::runtime::PrimaryAppState;
 use aster_drive::services::files::folder as folders;
 use aster_drive_model::entities::folder;
 use aster_drive_model::types::folder::MAX_FOLDER_DEPTH;
+use aster_forge_utils::time::{Clock as _, SystemClock};
 use chrono::Utc;
 use sea_orm::{ActiveModelTrait, ColumnTrait, EntityTrait, PaginatorTrait, QueryFilter, Set};
 use serde_json::Value;
@@ -21,7 +22,7 @@ async fn insert_chain(
     let ids = (0..depth)
         .map(|index| start_id + index as i64)
         .collect::<Vec<_>>();
-    let now = Utc::now();
+    let now = SystemClock.now();
     for chunk in ids.chunks(250) {
         let models = chunk
             .iter()
@@ -103,8 +104,8 @@ async fn folder_depth_4096_allows_exact_boundary_and_rejects_new_levels_atomical
         owner_user_id: Set(Some(user.id)),
         created_by_user_id: Set(Some(user.id)),
         created_by_username: Set(user.username.clone()),
-        created_at: Set(Utc::now()),
-        updated_at: Set(Utc::now()),
+        created_at: Set(SystemClock.now()),
+        updated_at: Set(SystemClock.now()),
         ..Default::default()
     }
     .insert(state.writer_db())
@@ -315,7 +316,7 @@ async fn folder_depth_4096_restore_checks_the_final_parent_before_writing() {
     folder::Entity::update_many()
         .col_expr(
             folder::Column::DeletedAt,
-            sea_orm::sea_query::Expr::value(Some(Utc::now())),
+            sea_orm::sea_query::Expr::value(Some(SystemClock.now())),
         )
         .filter(folder::Column::Id.is_in([root.id, child.id]))
         .exec(state.writer_db())
@@ -395,8 +396,8 @@ async fn folder_depth_4096_existing_deeper_tree_can_still_be_deleted() {
         owner_user_id: Set(Some(user.id)),
         created_by_user_id: Set(Some(user.id)),
         created_by_username: Set(user.username.clone()),
-        created_at: Set(Utc::now()),
-        updated_at: Set(Utc::now()),
+        created_at: Set(SystemClock.now()),
+        updated_at: Set(SystemClock.now()),
         ..Default::default()
     }
     .insert(state.writer_db())

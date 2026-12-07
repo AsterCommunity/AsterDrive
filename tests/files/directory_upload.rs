@@ -1,6 +1,7 @@
 //! 目录上传集成测试
 
 use crate::common;
+use aster_forge_utils::time::{Clock as _, SystemClock};
 
 use actix_web::test;
 use aster_drive::db::repository::folder_repo;
@@ -455,7 +456,7 @@ async fn test_conflicting_folder_insert_reloads_existing_personal_and_team_paren
     )
     .await
     .expect("folder conflict owner should be created");
-    let now = chrono::Utc::now();
+    let now = SystemClock.now();
 
     let personal = folder::ActiveModel {
         name: Set("personal-conflict-parent".to_string()),

@@ -7,6 +7,7 @@
 //! DELETE and INSERT.
 
 use crate::common;
+use aster_forge_utils::time::{Clock as _, SystemClock};
 
 use aster_drive::api::api_error_code::ApiErrorCode;
 use aster_drive::db::repository::user_repo;
@@ -83,7 +84,7 @@ async fn seed_token_recreated_on_delete(
     expires_at: chrono::DateTime<chrono::Utc>,
 ) {
     // Created long ago, so the cooldown pre-checks let the request through.
-    let created_at = chrono::Utc::now() - chrono::Duration::days(1);
+    let created_at = SystemClock.now() - chrono::Duration::days(1);
     contact_verification_token::ActiveModel {
         user_id: Set(user_id),
         channel: Set(VerificationChannel::Email),
@@ -140,7 +141,7 @@ async fn password_reset_losing_the_active_token_reports_the_active_request() {
         alice.id,
         VerificationPurpose::PasswordReset,
         &alice.email,
-        chrono::Utc::now() + chrono::Duration::hours(1),
+        SystemClock.now() + chrono::Duration::hours(1),
     )
     .await;
 
@@ -165,7 +166,7 @@ async fn password_reset_unique_conflict_without_an_active_token_passes_through()
         alice.id,
         VerificationPurpose::PasswordReset,
         &alice.email,
-        chrono::Utc::now() - chrono::Duration::minutes(1),
+        SystemClock.now() - chrono::Duration::minutes(1),
     )
     .await;
 
@@ -214,7 +215,7 @@ async fn email_change_losing_the_active_token_reports_the_active_request() {
         alice.id,
         VerificationPurpose::ContactChange,
         "alice-next@example.com",
-        chrono::Utc::now() + chrono::Duration::hours(1),
+        SystemClock.now() + chrono::Duration::hours(1),
     )
     .await;
 
@@ -255,7 +256,7 @@ async fn register_activation_resend_losing_the_active_token_reports_cooldown() {
         alice.id,
         VerificationPurpose::RegisterActivation,
         &alice.email,
-        chrono::Utc::now() + chrono::Duration::hours(1),
+        SystemClock.now() + chrono::Duration::hours(1),
     )
     .await;
 

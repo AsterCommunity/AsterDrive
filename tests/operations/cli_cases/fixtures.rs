@@ -1,6 +1,7 @@
 //! Product migration fixture construction and assertions.
 use super::*;
 use aster_drive_model::entities::{auth_once_state, mfa_attempt_budget};
+use aster_forge_utils::time::{Clock as _, SystemClock};
 
 pub(super) async fn seed_migration_fixture(database_url: &str) -> i64 {
     let state = common::setup_with_database_url(database_url).await;
@@ -33,7 +34,7 @@ pub(super) async fn seed_migration_fixture(database_url: &str) -> i64 {
     seed_runtime_coordination_fixture(state.writer_db()).await;
     seed_admin_content_access_fixture(state.writer_db(), file_id).await;
     // A nonempty receipt proves migration preserves recovery state, not just its table.
-    let now = Utc::now();
+    let now = SystemClock.now();
     let task = aster_drive_model::entities::background_task::ActiveModel {
         kind: Set(aster_drive_model::types::BackgroundTaskKind::ArchiveCompress),
         status: Set(aster_drive_model::types::BackgroundTaskStatus::Canceled),
@@ -114,7 +115,7 @@ async fn seed_file_create_idempotency_fixture(db: &DatabaseConnection, file_id: 
         .await
         .unwrap()
         .expect("seed user should exist");
-    let now = Utc::now();
+    let now = SystemClock.now();
     let claim = file_create_idempotency_repo::create_claim(
         db,
         file_create_idempotency_repo::FileCreateIdempotencyScope {
@@ -216,7 +217,7 @@ async fn seed_passkey_fixture(db: &DatabaseConnection) {
         .await
         .unwrap()
         .expect("seed user should exist");
-    let now = Utc::now();
+    let now = SystemClock.now();
 
     passkey::ActiveModel {
         user_id: Set(user.id),
@@ -250,7 +251,7 @@ async fn seed_mfa_fixture(db: &DatabaseConnection) {
         .await
         .unwrap()
         .expect("seed user should exist");
-    let now = Utc::now();
+    let now = SystemClock.now();
     let state_time = chrono::DateTime::parse_from_rfc3339("2026-11-07T01:02:03Z")
         .unwrap()
         .with_timezone(&Utc);
@@ -360,7 +361,7 @@ async fn seed_mfa_fixture(db: &DatabaseConnection) {
 }
 
 async fn seed_remote_node_fixture(db: &DatabaseConnection) {
-    let now = Utc::now();
+    let now = SystemClock.now();
 
     let remote_node = managed_follower_repo::create(
         db,
@@ -462,7 +463,7 @@ async fn seed_user_invitation_fixture(db: &DatabaseConnection) {
         .await
         .unwrap()
         .expect("seed user should exist");
-    let now = Utc::now();
+    let now = SystemClock.now();
 
     user_invitation::ActiveModel {
         email: Set("migrated-invitee@example.com".to_string()),
@@ -528,7 +529,7 @@ pub(super) async fn seed_contact_verification_history(database_url: &str) {
         .await
         .unwrap()
         .expect("seed user should exist");
-    let now = Utc::now();
+    let now = SystemClock.now();
 
     for (index, consumed_at) in [
         (1, Some(now - Duration::minutes(30))),

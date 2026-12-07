@@ -646,6 +646,7 @@ fn ensure_promotion_policy_unchanged(
 
 #[cfg(test)]
 mod tests {
+    use aster_forge_utils::time::{Clock as _, SystemClock};
     use async_trait::async_trait;
     use tokio::io::AsyncRead;
 
@@ -708,7 +709,7 @@ mod tests {
     }
 
     fn promotion_blob(size: i64) -> aster_drive_model::entities::file_blob::Model {
-        let now = chrono::Utc::now();
+        let now = SystemClock.now();
         aster_drive_model::entities::file_blob::Model {
             cleanup_pending_since: None,
             adoptable: Some(true),

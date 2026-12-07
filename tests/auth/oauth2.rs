@@ -1,6 +1,7 @@
 //! 集成测试：`generic_oauth2` 外部认证 provider。
 
 use crate::{common, external_auth};
+use aster_forge_utils::time::{Clock as _, SystemClock};
 
 use actix_web::test;
 use aster_drive::db::repository::external_auth_provider_repo;
@@ -758,8 +759,8 @@ async fn finish_callback_rejects_disabled_user_with_existing_identity() {
         subject: Set("disabled-user-subject".to_string()),
         email_snapshot: Set(Some("disabled-oauth2@example.com".to_string())),
         display_name_snapshot: Set(None),
-        created_at: Set(chrono::Utc::now()),
-        updated_at: Set(chrono::Utc::now()),
+        created_at: Set(SystemClock.now()),
+        updated_at: Set(SystemClock.now()),
         last_login_at: Set(None),
         ..Default::default()
     }

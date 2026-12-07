@@ -1,6 +1,7 @@
 //! 集成测试：`wopi`。
 
 use crate::common;
+use aster_forge_utils::time::{Clock as _, SystemClock};
 
 use actix_web::{FromRequest, test};
 use bytes::Bytes;
@@ -265,7 +266,7 @@ async fn insert_test_resource_lock(
     owner_info: Option<StoredLockOwnerInfo>,
     timeout_at: Option<DateTime<Utc>>,
 ) -> resource_lock::Model {
-    let now = Utc::now();
+    let now = SystemClock.now();
     let file = file_repo::find_by_id(db, file_id)
         .await
         .expect("test lock file should query");
@@ -320,7 +321,7 @@ async fn insert_active_wopi_locks(db: &DatabaseConnection, file_id: i64, lock_va
             file_id,
             lock_value,
             Some(stored_wopi_owner(lock_value)),
-            Some(Utc::now() + Duration::minutes(30)),
+            Some(SystemClock.now() + Duration::minutes(30)),
         )
         .await;
     }
@@ -381,7 +382,7 @@ async fn test_open_wopi_session_persists_token_and_check_file_info_succeeds() {
         "action_url should include encoded WOPISrc, got {action_url}"
     );
     assert_eq!(launch["mode"], "iframe");
-    let now = Utc::now().timestamp_millis();
+    let now = SystemClock.now().timestamp_millis();
     let ttl = launch["access_token_ttl"]
         .as_i64()
         .expect("launch session should return access token ttl");
@@ -871,7 +872,7 @@ async fn test_wopi_get_lock_returns_outside_conflict_for_single_non_wopi_lock() 
         file_id,
         "manual-lock",
         Some(stored_text_owner("manual lock")),
-        Some(Utc::now() + Duration::minutes(30)),
+        Some(SystemClock.now() + Duration::minutes(30)),
     )
     .await;
 
@@ -905,7 +906,7 @@ async fn test_wopi_get_lock_prunes_expired_locks_and_returns_empty_current_lock(
         file_id,
         "expired-wopi-lock",
         Some(stored_wopi_owner("expired-lock")),
-        Some(Utc::now() - Duration::minutes(1)),
+        Some(SystemClock.now() - Duration::minutes(1)),
     )
     .await;
 
@@ -953,7 +954,7 @@ async fn test_wopi_expiry_snapshot_cannot_remove_a_completed_renewal() {
         TEST_WOPI_APP_KEY
     );
     let access = session["data"]["access_token"].as_str().unwrap();
-    let cutoff = Utc::now();
+    let cutoff = SystemClock.now();
     let expired = insert_test_resource_lock(
         state.writer_db(),
         file_id,
@@ -2641,7 +2642,7 @@ async fn test_expired_wopi_access_token_is_rejected_and_removed() {
         .expect("launch session should be persisted");
 
     let mut expired_session: wopi_session::ActiveModel = stored_session.into();
-    expired_session.expires_at = Set(Utc::now() - Duration::minutes(5));
+    expired_session.expires_at = Set(SystemClock.now() - Duration::minutes(5));
     expired_session.update(&db).await.unwrap();
 
     let req = test::TestRequest::get()

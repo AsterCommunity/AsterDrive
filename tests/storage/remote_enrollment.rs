@@ -1,6 +1,7 @@
 //! 远程节点接入测试。
 
 use crate::common;
+use aster_forge_utils::time::{Clock as _, SystemClock};
 
 use actix_web::{body::to_bytes, test};
 use aster_drive::api::api_error_code::ApiErrorCode;
@@ -190,7 +191,7 @@ async fn test_remote_enrollment_preserves_replaced_and_expired_errors() {
             .expect("enrollment session lookup should succeed")
             .expect("enrollment session should exist");
     let mut active = session.into_active_model();
-    active.expires_at = Set(chrono::Utc::now() - chrono::Duration::seconds(1));
+    active.expires_at = Set(SystemClock.now() - chrono::Duration::seconds(1));
     active
         .update(state.writer_db())
         .await
@@ -395,7 +396,7 @@ async fn test_master_binding_insert_conflicts_read_as_not_created() {
     let state = common::setup().await;
     let db = state.writer_db();
     let binding = |access_key: &str, storage_namespace: &str| {
-        let now = chrono::Utc::now();
+        let now = SystemClock.now();
         master_binding::ActiveModel {
             name: Set("master".to_string()),
             master_url: Set("https://master.example.com".to_string()),

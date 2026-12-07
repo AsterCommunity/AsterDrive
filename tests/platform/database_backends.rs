@@ -1,6 +1,7 @@
 //! PostgreSQL / MySQL 生产数据库 smoke tests（使用 testcontainers）
 
 use crate::common;
+use aster_forge_utils::time::{Clock as _, SystemClock};
 
 use actix_web::test;
 use sea_orm::{
@@ -31,7 +32,7 @@ async fn current_schema_enforces_virtual_empty_and_file_create_idempotency_const
         .await
         .expect("default policy lookup should succeed")
         .expect("default policy should exist");
-    let now = chrono::Utc::now();
+    let now = SystemClock.now();
 
     let invalid_virtual = file_blob::ActiveModel {
         hash: Set(file_blob::Model::EMPTY_SHA256.to_string()),
@@ -166,7 +167,7 @@ async fn assert_revision_expected_head_serializes_concurrent_appends(
             creator_display_name: &file.created_by_username,
             comment: Some("database-backend concurrency winner"),
             reason: revision_repo::RevisionReason::Overwrite,
-            created_at: chrono::Utc::now(),
+            created_at: SystemClock.now(),
             etag: None,
         },
     )
@@ -192,7 +193,7 @@ async fn assert_revision_expected_head_serializes_concurrent_appends(
                 creator_display_name: &second_file.created_by_username,
                 comment: Some("database-backend concurrency loser"),
                 reason: revision_repo::RevisionReason::Overwrite,
-                created_at: chrono::Utc::now(),
+                created_at: SystemClock.now(),
                 etag: None,
             },
         )
@@ -262,7 +263,7 @@ async fn assert_revision_expected_etag_serializes_concurrent_appends(
         creator_display_name: &file.created_by_username,
         comment: Some(comment),
         reason: revision_repo::RevisionReason::Overwrite,
-        created_at: chrono::Utc::now(),
+        created_at: SystemClock.now(),
         etag: None,
     };
 
@@ -295,7 +296,7 @@ async fn assert_revision_expected_etag_serializes_concurrent_appends(
                 creator_display_name: &second_file.created_by_username,
                 comment: Some("ETag concurrency loser"),
                 reason: revision_repo::RevisionReason::Overwrite,
-                created_at: chrono::Utc::now(),
+                created_at: SystemClock.now(),
                 etag: None,
             },
         )
@@ -467,7 +468,7 @@ async fn assert_revision_property_namespace_case_sensitivity<S, B, E>(
             creator_display_name: &user.username,
             comment: Some("property namespace case-sensitivity fixture"),
             reason: revision_repo::RevisionReason::Overwrite,
-            created_at: chrono::Utc::now(),
+            created_at: SystemClock.now(),
             etag: None,
         },
     )
@@ -763,7 +764,7 @@ async fn assert_background_task_display_name_column_len(
 }
 
 async fn assert_background_task_display_name_accepts_expanded_len(db: &DatabaseConnection) {
-    let now = chrono::Utc::now();
+    let now = SystemClock.now();
     let display_name = "x".repeat(OLD_BACKGROUND_TASK_DISPLAY_NAME_LIMIT + 1);
     assert!(display_name.len() <= EXPANDED_BACKGROUND_TASK_DISPLAY_NAME_LIMIT);
 
@@ -811,7 +812,7 @@ async fn assert_background_task_display_name_accepts_expanded_len(db: &DatabaseC
 }
 
 async fn assert_folder_tree_staging_primary_key_and_task_cascade(db: &DatabaseConnection) {
-    let now = chrono::Utc::now();
+    let now = SystemClock.now();
     let task = background_task_repo::create(
         db,
         background_task::ActiveModel {

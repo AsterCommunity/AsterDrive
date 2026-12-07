@@ -331,6 +331,7 @@ fn parse_bool_str(value: &str) -> Option<bool> {
 
 #[cfg(test)]
 mod tests {
+    use aster_forge_utils::time::{Clock as _, SystemClock};
     use chrono::Utc;
 
     use crate::config::RuntimeConfig;
@@ -361,7 +362,7 @@ mod tests {
             namespace: String::new(),
             category: CONFIG_CATEGORY_NETWORK.to_string(),
             description: "test".to_string(),
-            updated_at: Utc::now(),
+            updated_at: SystemClock.now(),
             updated_by: None,
         }
     }

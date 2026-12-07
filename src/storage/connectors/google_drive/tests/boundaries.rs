@@ -1,5 +1,6 @@
 use super::*;
 use crate::storage::test_support::{HttpFixture, HttpReply, ResponseGate};
+use aster_forge_utils::time::{Clock as _, SystemClock};
 use serde_json::json;
 
 fn input(value: serde_json::Value) -> StorageConnectorCredentialInput {
@@ -151,7 +152,7 @@ async fn flow(
     );
     assert!(!start.context.contains("private-secret"));
     assert!(!start.authorization_url.contains("private-secret"));
-    let now = Utc::now();
+    let now = SystemClock.now();
     aster_drive_model::entities::storage_policy_authorization_flow::Model {
         id: 1,
         provider: start.provider,
@@ -193,7 +194,7 @@ async fn exchange_rejects_authenticated_but_malformed_application_snapshot_and_d
             &context.policy,
             &flow,
             "code",
-            Utc::now(),
+            SystemClock.now(),
             &endpoint,
         )
         .await
@@ -214,7 +215,7 @@ async fn exchange_rejects_authenticated_but_malformed_application_snapshot_and_d
             &context.policy,
             &valid_flow,
             "code",
-            Utc::now(),
+            SystemClock.now(),
             &endpoint,
         )
         .await
@@ -252,7 +253,7 @@ async fn real_flow_exchange_binds_pkce_scope_and_application_before_final_cas_pe
                 &context.policy,
                 &flow,
                 "private-code",
-                Utc::now(),
+                SystemClock.now(),
                 &format!("{}/token", peer.base),
             )
             .await
@@ -333,7 +334,7 @@ async fn invalid_flow_binding_and_changed_application_are_rejected_without_netwo
                     &context.policy,
                     &flow,
                     "code",
-                    Utc::now(),
+                    SystemClock.now(),
                     &format!("{}/token", peer.base)
                 )
                 .await
@@ -368,7 +369,7 @@ async fn finish_authorization_distinguishes_invalid_state_from_server_failures_b
                 &context.policy,
                 &flow,
                 "code",
-                Utc::now(),
+                SystemClock.now(),
             )
             .await
             .err()
@@ -456,7 +457,7 @@ async fn exchange_rejects_missing_offline_grant_missing_scope_and_malformed_toke
                 &context.policy,
                 &flow,
                 "code",
-                Utc::now(),
+                SystemClock.now(),
                 &format!("{}/token", peer.base),
             )
             .await
@@ -522,7 +523,7 @@ async fn application_changes_during_exchange_and_before_final_commit_are_both_pr
                     &context.policy,
                     &flow,
                     "code",
-                    Utc::now(),
+                    SystemClock.now(),
                     &url
                 ),
                 edit
@@ -535,7 +536,7 @@ async fn application_changes_during_exchange_and_before_final_commit_are_both_pr
                     &context.policy,
                     &flow,
                     "code",
-                    Utc::now(),
+                    SystemClock.now(),
                     &url,
                 )
                 .await
@@ -617,7 +618,7 @@ async fn final_authorization_persistence_rejects_pool_changes_and_deleted_creden
                 &context.policy,
                 &flow,
                 "code",
-                Utc::now(),
+                SystemClock.now(),
                 &format!("{}/token", peer.base),
             )
             .await
@@ -675,7 +676,7 @@ async fn authorization_result_rolls_back_with_the_callers_transaction() {
             &context.policy,
             &flow,
             "code",
-            Utc::now(),
+            SystemClock.now(),
             &format!("{}/token", peer.base),
         )
         .await

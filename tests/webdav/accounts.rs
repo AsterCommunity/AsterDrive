@@ -1,6 +1,7 @@
 //! WebDAV 账号管理测试
 
 use crate::common;
+use aster_forge_utils::time::{Clock as _, SystemClock};
 
 use actix_web::{App, test, web};
 use aster_drive::config::{RateLimitConfig, RateLimitTier};
@@ -22,7 +23,7 @@ async fn seed_team_for_webdav_account_test(
     state: &aster_drive::runtime::PrimaryAppState,
     user_id: i64,
 ) -> i64 {
-    let now = Utc::now();
+    let now = SystemClock.now();
     let default_policy_group =
         aster_drive::db::repository::policy_group_repo::find_default_group(state.writer_db())
             .await
@@ -63,7 +64,7 @@ async fn add_team_member_for_webdav_account_test(
     user_id: i64,
     role: TeamMemberRole,
 ) {
-    let now = Utc::now();
+    let now = SystemClock.now();
     team_member::ActiveModel {
         team_id: Set(team_id),
         user_id: Set(user_id),
@@ -81,7 +82,7 @@ async fn seed_active_user_for_webdav_account_test(
     state: &aster_drive::runtime::PrimaryAppState,
     username: &str,
 ) -> user::Model {
-    let now = Utc::now();
+    let now = SystemClock.now();
     user::ActiveModel {
         username: Set(username.to_string()),
         email: Set(format!("{username}@example.com")),
@@ -555,7 +556,7 @@ async fn test_team_webdav_account_visibility_and_management_boundaries() {
 #[actix_web::test]
 async fn test_team_webdav_accounts_are_deleted_when_archived_team_is_purged() {
     let state = common::setup().await;
-    let now = Utc::now();
+    let now = SystemClock.now();
     let owner = seed_active_user_for_webdav_account_test(&state, "team-webdav-cleanup-owner").await;
     let team_id = seed_team_for_webdav_account_test(&state, owner.id).await;
 
@@ -1075,8 +1076,8 @@ async fn test_webdav_account_test_connection_enforces_account_management_boundar
             .expect("team boundary password should hash")),
         root_folder_id: Set(None),
         is_active: Set(true),
-        created_at: Set(Utc::now()),
-        updated_at: Set(Utc::now()),
+        created_at: Set(SystemClock.now()),
+        updated_at: Set(SystemClock.now()),
         ..Default::default()
     }
     .insert(account_state.writer_db())
@@ -1116,8 +1117,8 @@ async fn test_webdav_account_test_connection_enforces_account_management_boundar
             .expect("member-owned team password should hash")),
         root_folder_id: Set(None),
         is_active: Set(true),
-        created_at: Set(Utc::now()),
-        updated_at: Set(Utc::now()),
+        created_at: Set(SystemClock.now()),
+        updated_at: Set(SystemClock.now()),
         ..Default::default()
     }
     .insert(account_state.writer_db())
@@ -1485,8 +1486,8 @@ async fn test_webdav_account_access_mode_rejects_foreign_and_team_mismatches() {
         root_folder_id: Set(None),
         access_mode: Set(aster_drive_model::types::WebdavAccessMode::ReadWrite),
         is_active: Set(true),
-        created_at: Set(Utc::now()),
-        updated_at: Set(Utc::now()),
+        created_at: Set(SystemClock.now()),
+        updated_at: Set(SystemClock.now()),
         ..Default::default()
     }
     .insert(account_state.writer_db())

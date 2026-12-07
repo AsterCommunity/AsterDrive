@@ -53,6 +53,7 @@ fn ends_with_ignore_ascii_case(value: &str, suffix: &str) -> bool {
 
 #[cfg(test)]
 mod tests {
+    use aster_forge_utils::time::{Clock as _, SystemClock};
     use chrono::Utc;
 
     use super::*;
@@ -75,8 +76,8 @@ mod tests {
             extension: String::new(),
             compound_extension: None,
             file_category: aster_forge_file_classification::FileCategory::Archive,
-            created_at: Utc::now(),
-            updated_at: Utc::now(),
+            created_at: SystemClock.now(),
+            updated_at: SystemClock.now(),
             deleted_at: None,
         }
     }

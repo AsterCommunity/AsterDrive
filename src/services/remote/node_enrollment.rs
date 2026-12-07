@@ -321,6 +321,7 @@ mod tests {
     use super::*;
     use crate::config::node_mode::NodeRuntimeMode;
     use actix_web::{App, HttpResponse, HttpServer, web};
+    use aster_forge_utils::time::{Clock as _, SystemClock};
     use sea_orm::{ActiveModelTrait, DatabaseConnection, Set};
     use std::sync::{
         Arc,
@@ -573,8 +574,8 @@ mod tests {
             secret_key: Set("sk_existing".to_string()),
             storage_namespace: Set("mb_existing".to_string()),
             is_enabled: Set(true),
-            created_at: Set(chrono::Utc::now()),
-            updated_at: Set(chrono::Utc::now()),
+            created_at: Set(SystemClock.now()),
+            updated_at: Set(SystemClock.now()),
             ..Default::default()
         }
         .insert(&db)

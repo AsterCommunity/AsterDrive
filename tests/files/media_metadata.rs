@@ -1,6 +1,7 @@
 //! 集成测试：`media_metadata`。
 
 use crate::common;
+use aster_forge_utils::time::{Clock as _, SystemClock};
 
 use actix_web::test;
 use aster_drive::db::repository::{background_task_repo, file_repo, media_metadata_repo};
@@ -351,7 +352,7 @@ async fn duplicate_file_for_same_blob(
     let source = file_repo::find_by_id(state.writer_db(), source_file_id)
         .await
         .unwrap();
-    let now = chrono::Utc::now();
+    let now = SystemClock.now();
     file_repo::increment_blob_ref_count(state.writer_db(), source.blob_id)
         .await
         .unwrap();
@@ -435,7 +436,7 @@ async fn insert_synthetic_media_file(
     let hash = hex::encode(Sha256::digest(bytes));
     let storage_path = aster_forge_validation::filename::storage_path_from_blob_key(&hash).unwrap();
     driver.put(&storage_path, bytes).await.unwrap();
-    let now = chrono::Utc::now();
+    let now = SystemClock.now();
     let blob = file_blob::ActiveModel {
         hash: Set(hash),
         size: Set(bytes.len() as i64),

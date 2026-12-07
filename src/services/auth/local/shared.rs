@@ -494,6 +494,7 @@ mod tests {
         UserRole, UserStatus, VerificationChannel, VerificationPurpose,
     };
     use aster_forge_db::DatabaseConfig;
+    use aster_forge_utils::time::{Clock as _, SystemClock};
     use chrono::{Duration, Utc};
     use sea_orm::{ActiveModelTrait, DatabaseConnection, IntoActiveModel, Set};
 
@@ -517,7 +518,7 @@ mod tests {
         )
         .await
         .expect("migrations should succeed");
-        let now = Utc::now();
+        let now = SystemClock.now();
         let user = user::ActiveModel {
             username: Set("alice".to_string()),
             email: Set("alice@example.com".to_string()),
@@ -542,7 +543,7 @@ mod tests {
     }
 
     fn token(user_id: i64, hash: &str) -> contact_verification_token::ActiveModel {
-        let now = Utc::now();
+        let now = SystemClock.now();
         contact_verification_token::ActiveModel {
             user_id: Set(user_id),
             channel: Set(VerificationChannel::Email),
@@ -573,7 +574,7 @@ mod tests {
             unique().await,
             user.id,
             VerificationPurpose::PasswordReset,
-            Utc::now(),
+            SystemClock.now(),
         )
         .await;
         assert!(is_active_verification_request_error(&mapped), "{mapped:?}");
@@ -584,7 +585,7 @@ mod tests {
             unique().await,
             user.id,
             VerificationPurpose::ContactChange,
-            Utc::now(),
+            SystemClock.now(),
         )
         .await;
         assert_eq!(
@@ -595,14 +596,14 @@ mod tests {
 
         // An expired, unconsumed token still holds the index but is no active request.
         let mut expired = active.into_active_model();
-        expired.expires_at = Set(Utc::now() - Duration::minutes(1));
+        expired.expires_at = Set(SystemClock.now() - Duration::minutes(1));
         expired.update(&db).await.expect("token should expire");
         let mapped = map_contact_token_create_err(
             &db,
             unique().await,
             user.id,
             VerificationPurpose::PasswordReset,
-            Utc::now(),
+            SystemClock.now(),
         )
         .await;
         assert_eq!(
@@ -624,7 +625,7 @@ mod tests {
             AsterError::internal_error("injected failure"),
             user.id,
             VerificationPurpose::PasswordReset,
-            Utc::now(),
+            SystemClock.now(),
         )
         .await;
         assert_eq!(

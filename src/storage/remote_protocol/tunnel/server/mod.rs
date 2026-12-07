@@ -126,7 +126,11 @@ pub async fn poll<S: RemoteProtocolRuntimeState>(
     let registry = state.remote_protocol().tunnel_registry();
     let (request_rx, _registration) = registry.register_poll(remote_node);
     registry.record_handshake(remote_node, None);
-    persist_poll_handshake(state.writer_db().clone(), remote_node.id, Utc::now());
+    persist_poll_handshake(
+        state.writer_db().clone(),
+        remote_node.id,
+        state.forge_stores().clock.now(),
+    );
     // A successful control-plane handshake means the runtime path recovered. This clears only
     // transient tunnel telemetry and leaves the separate probe `last_probe_error` untouched.
     registry.clear_error(remote_node.id);
@@ -255,8 +259,12 @@ async fn run_connected_stream<S: RemoteProtocolRuntimeState>(
         lane_id = %lane_id,
         "reverse tunnel streaming lane connected"
     );
-    managed_follower_repo::touch_tunnel_success(state.writer_db(), remote_node.id, Utc::now())
-        .await?;
+    managed_follower_repo::touch_tunnel_success(
+        state.writer_db(),
+        remote_node.id,
+        state.forge_stores().clock.now(),
+    )
+    .await?;
     // Stream registration is the same successful tunnel handshake as poll registration, so it
     // clears only transient tunnel telemetry and leaves capability-probe state untouched.
     registry.clear_error(remote_node.id);

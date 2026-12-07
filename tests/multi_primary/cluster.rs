@@ -1,6 +1,7 @@
 //! Real multi-primary acceptance tests backed by PostgreSQL and Redis.
 
 use crate::common;
+use aster_forge_utils::time::{Clock as _, SystemClock};
 use std::path::PathBuf;
 use std::process::Command;
 use std::sync::OnceLock;
@@ -294,7 +295,7 @@ async fn create_multi_primary_s3_policy(
     max_file_size: i64,
     is_default: bool,
 ) -> aster_drive_model::entities::storage_policy::Model {
-    let now = Utc::now();
+    let now = SystemClock.now();
     let policy = aster_drive::db::repository::policy_repo::create(
         database,
         aster_drive_model::entities::storage_policy::ActiveModel {
@@ -1228,7 +1229,7 @@ async fn assert_single_live_runtime_lease(
 ) -> aster_forge_runtime::RuntimeLeaseOwner {
     let lease = load_single_runtime_lease(database).await;
     assert!(
-        lease.expires_at > Utc::now(),
+        lease.expires_at > SystemClock.now(),
         "active runtime lease must not be expired"
     );
     lease
@@ -1251,7 +1252,7 @@ async fn wait_for_new_runtime_owner(
             && lease.owner_id != previous_owner
         {
             assert!(
-                lease.expires_at > Utc::now(),
+                lease.expires_at > SystemClock.now(),
                 "new runtime lease owner must publish a live expiration"
             );
             return lease;
@@ -1415,7 +1416,7 @@ impl SyntheticTunnelFollower {
 async fn seed_reverse_tunnel_node(
     database: &DatabaseConnection,
 ) -> aster_drive_model::entities::managed_follower::Model {
-    let now = Utc::now();
+    let now = SystemClock.now();
     let node = aster_drive_model::entities::managed_follower::ActiveModel {
         name: Set("multi-primary reverse tunnel follower".to_string()),
         base_url: Set(String::new()),
@@ -1503,7 +1504,7 @@ async fn run_synthetic_tunnel_connection(
         primary_url.replacen("http://", "ws://", 1),
         REMOTE_TUNNEL_CONNECT_PATH
     );
-    let timestamp = Utc::now().timestamp();
+    let timestamp = SystemClock.now().timestamp();
     let nonce = uuid::Uuid::new_v4().to_string();
     let signature = sign_internal_request(
         &remote_node.secret_key,
@@ -1708,7 +1709,7 @@ async fn wait_for_tunnel_owner(
                 .await
                 .expect("query reverse tunnel owner directory")
             && owner.internal_endpoint == expected_endpoint
-            && owner.lease_expires_at > Utc::now()
+            && owner.lease_expires_at > SystemClock.now()
         {
             return owner;
         }
@@ -1772,7 +1773,7 @@ async fn stale_fencing_proxy_response(
         .append_pair("runtime_id", "stale-e2e-runtime")
         .append_pair("headers", "W10");
     let request_target = format!("{}?{}", url.path(), url.query().unwrap_or_default());
-    let timestamp = Utc::now().timestamp();
+    let timestamp = SystemClock.now().timestamp();
     let nonce = uuid::Uuid::new_v4().to_string();
     let signature = sign_internal_request(
         INTERNAL_PROXY_SECRET,
@@ -2045,7 +2046,7 @@ async fn cluster_local_filesystem_upload_is_cross_primary_and_race_safe() {
             .expect("load session before forcing expiry");
     let mut expired_session: aster_drive_model::entities::upload_session::ActiveModel =
         session.into();
-    expired_session.expires_at = Set(Utc::now() - chrono::Duration::seconds(1));
+    expired_session.expires_at = Set(SystemClock.now() - chrono::Duration::seconds(1));
     expired_session
         .update(&database)
         .await
@@ -2560,7 +2561,7 @@ async fn user_policy_group_assignment_propagates_to_second_primary_without_resta
     let _guard = e2e_lock().lock().await;
     let services = SharedServices::start().await;
     let database = services.connect_database().await;
-    let now = Utc::now();
+    let now = SystemClock.now();
     let constrained_policy =
         create_multi_primary_s3_policy(&database, "E2E User Policy Group Limit", 1, false).await;
     let constrained_group = aster_drive::db::repository::policy_group_repo::create_group(
@@ -2824,7 +2825,7 @@ async fn scheduler_has_one_owner_and_standby_takes_over_after_owner_crash() {
         let lease = load_single_runtime_lease(&database).await;
         if lease.owner_id != initial_lease.owner_id {
             assert!(
-                lease.expires_at > Utc::now(),
+                lease.expires_at > SystemClock.now(),
                 "new runtime lease owner must publish a live expiration"
             );
             assert!(
@@ -3030,8 +3031,8 @@ async fn background_task_claim_is_fenced_across_primaries() {
                 current: 1,
                 total: 1,
                 status_text: Some("stale worker completion"),
-                finished_at: Utc::now(),
-                expires_at: Utc::now() + chrono::Duration::hours(1),
+                finished_at: SystemClock.now(),
+                expires_at: SystemClock.now() + chrono::Duration::hours(1),
             },
         )
         .await

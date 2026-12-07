@@ -3,6 +3,7 @@ use super::*;
 use crate::storage::remote_protocol::{
     INTERNAL_AUTH_ACCESS_KEY_HEADER, REMOTE_CONTROL_PLANE_BODY_LIMIT,
 };
+use aster_forge_utils::time::{Clock as _, SystemClock};
 use bytes::Bytes;
 use http::{Method, StatusCode};
 use std::sync::Arc;
@@ -10,7 +11,7 @@ use std::time::{Duration, Instant};
 use tokio::io::AsyncReadExt as _;
 
 fn build_remote_node(id: i64, access_key: &str) -> managed_follower::Model {
-    let now = chrono::Utc::now();
+    let now = SystemClock.now();
     managed_follower::Model {
         id,
         name: format!("node-{id}"),

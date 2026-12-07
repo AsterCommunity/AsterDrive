@@ -189,6 +189,7 @@ mod tests {
     use aster_forge_config::SystemConfigEntry;
     use aster_forge_config::{ConfigSource, ConfigValueType};
     use aster_forge_db::DatabaseConfig;
+    use aster_forge_utils::time::{Clock as _, SystemClock};
     use chrono::Utc;
 
     async fn setup_db() -> crate::db::forge_stores::ForgeStores {
@@ -234,7 +235,7 @@ mod tests {
             namespace: String::new(),
             category: CONFIG_CATEGORY_SITE.to_string(),
             description: "test".to_string(),
-            updated_at: Utc::now(),
+            updated_at: SystemClock.now(),
             updated_by: None,
         }
     }

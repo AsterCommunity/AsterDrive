@@ -555,6 +555,7 @@ mod tests {
     use aster_drive_storage::error::{
         Result as StorageResult, StorageErrorKind, storage_driver_error,
     };
+    use aster_forge_utils::time::{Clock as _, SystemClock};
     use parking_lot::Mutex;
     use std::sync::atomic::{AtomicUsize, Ordering};
     use std::time::Duration;
@@ -754,7 +755,7 @@ mod tests {
     }
 
     fn managed_follower(is_enabled: bool) -> aster_drive_model::entities::managed_follower::Model {
-        let now = chrono::Utc::now();
+        let now = SystemClock.now();
         aster_drive_model::entities::managed_follower::Model {
             id: 7,
             name: "follower".to_string(),

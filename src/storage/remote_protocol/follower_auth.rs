@@ -86,6 +86,7 @@ mod tests {
     use super::*;
     use actix_web::{App, HttpRequest, HttpResponse, HttpServer, web};
     use aster_drive_model::types::ResolvedRemoteTransport;
+    use aster_forge_utils::time::{Clock as _, SystemClock};
     use std::sync::{Arc, Mutex};
 
     #[derive(Debug)]
@@ -158,7 +159,7 @@ mod tests {
         .run();
         let handle = server.handle();
         let task = tokio::spawn(server);
-        let now = chrono::Utc::now();
+        let now = SystemClock.now();
         let binding = master_binding::Model {
             id: 1,
             name: "binding".to_string(),

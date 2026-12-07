@@ -837,6 +837,7 @@ mod tests {
         StreamUploadCleanup, StreamUploadDriver, checked_upload_size,
     };
     use crate::error::{Result, StorageErrorKind};
+    use aster_forge_utils::time::{Clock as _, SystemClock};
     use async_trait::async_trait;
     use std::io::Cursor;
     use std::pin::Pin;
@@ -897,7 +898,7 @@ mod tests {
             available_bytes,
             used_bytes: None,
             source: "test".to_string(),
-            observed_at: chrono::Utc::now(),
+            observed_at: SystemClock.now(),
         }
     }
 

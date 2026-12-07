@@ -507,6 +507,7 @@ pub fn avatar_image_response(bytes: Vec<u8>) -> HttpResponse {
 
 #[cfg(test)]
 mod tests {
+    use aster_forge_utils::time::{Clock as _, SystemClock};
     use std::time::Duration;
 
     use chrono::Utc;
@@ -526,8 +527,8 @@ mod tests {
             avatar_source: source,
             avatar_key: None,
             avatar_version: version,
-            created_at: Utc::now(),
-            updated_at: Utc::now(),
+            created_at: SystemClock.now(),
+            updated_at: SystemClock.now(),
         }
     }
 

@@ -1,5 +1,6 @@
 use super::owner_info::{deserialize_resource_lock_owner_info, serialize_resource_lock_owner_info};
 use super::*;
+use aster_forge_utils::time::{Clock as _, SystemClock};
 
 use std::sync::{
     Arc,
@@ -147,7 +148,7 @@ fn sample_lock(owner_info: Option<StoredLockOwnerInfo>) -> resource_lock::Model 
         owner_info,
         timeout_at: None,
         lockroot_path: Some("/docs/report.txt".to_string()),
-        created_at: Utc::now(),
+        created_at: SystemClock.now(),
     }
 }
 
@@ -250,7 +251,7 @@ async fn build_lock_test_fixture_with_pool_size(pool_size: u32) -> LockTestFixtu
     // Verifies the migrated schema and builds the stores on the test pool.
     let forge_stores = crate::storage::connectors::test_support::existing_forge_stores(&db).await;
 
-    let now = Utc::now();
+    let now = SystemClock.now();
     let mut policy = crate::storage::connectors::test_support::local_policy(
         temp_root.join("uploads").to_string_lossy().into_owned(),
     );
@@ -452,7 +453,7 @@ fn apply_webdav_lock_limit(fixture: &LockTestFixture, value: &str) {
             namespace: String::new(),
             category: crate::config::definitions::CONFIG_CATEGORY_WEBDAV.to_string(),
             description: "test".to_string(),
-            updated_at: Utc::now(),
+            updated_at: SystemClock.now(),
             updated_by: None,
         });
 }
@@ -634,7 +635,7 @@ async fn expiry_cleanup_rechecks_a_lock_renewed_after_the_candidate_snapshot() {
     )
     .await
     .unwrap();
-    let cutoff = Utc::now();
+    let cutoff = SystemClock.now();
     let mut expired: resource_lock::ActiveModel = acquired.clone().into();
     expired.timeout_at = Set(Some(cutoff - Duration::seconds(1)));
     let snapshot = expired.update(fixture.state.writer_db()).await.unwrap();
@@ -692,7 +693,7 @@ async fn active_entity_lock_projection_stays_one_query() {
         &fixture.state,
         EntityType::File,
         fixture.file.id,
-        Utc::now(),
+        SystemClock.now(),
     )
     .await
     .unwrap();
@@ -1067,9 +1068,13 @@ async fn concurrent_webdav_locks_share_one_owner_quota_across_workspaces() {
         1
     );
     assert_eq!(
-        lock_repo::count_active_by_owner(fixture.state.writer_db(), fixture.user.id, Utc::now())
-            .await
-            .unwrap(),
+        lock_repo::count_active_by_owner(
+            fixture.state.writer_db(),
+            fixture.user.id,
+            SystemClock.now()
+        )
+        .await
+        .unwrap(),
         1
     );
 }
@@ -1168,9 +1173,13 @@ async fn lock_null_quota_failure_cleans_staged_empty_file() {
         "quota rejection must not create the lock-null file"
     );
     assert_eq!(
-        lock_repo::count_active_by_owner(fixture.state.writer_db(), fixture.user.id, Utc::now(),)
-            .await
-            .unwrap(),
+        lock_repo::count_active_by_owner(
+            fixture.state.writer_db(),
+            fixture.user.id,
+            SystemClock.now(),
+        )
+        .await
+        .unwrap(),
         1
     );
     assert_eq!(
@@ -1245,9 +1254,13 @@ async fn expired_webdav_lock_does_not_consume_owner_quota() {
 
     assert_ne!(active.token, expired.token);
     assert_eq!(
-        lock_repo::count_active_by_owner(fixture.state.writer_db(), fixture.user.id, Utc::now())
-            .await
-            .unwrap(),
+        lock_repo::count_active_by_owner(
+            fixture.state.writer_db(),
+            fixture.user.id,
+            SystemClock.now()
+        )
+        .await
+        .unwrap(),
         1
     );
     assert!(
@@ -1413,13 +1426,13 @@ async fn token_unlock_force_unlock_refresh_and_replace_update_generation() {
     )
     .await
     .expect("file lock should acquire");
-    let refreshed_at = Utc::now() + Duration::minutes(5);
+    let refreshed_at = SystemClock.now() + Duration::minutes(5);
     let refreshed =
         refresh_by_token_on(fixture.state.writer_db(), &first.token, Some(refreshed_at))
             .await
             .expect("lock should refresh");
     assert_eq!(refreshed.timeout_at, Some(refreshed_at));
-    let replaced_at = Utc::now() + Duration::minutes(10);
+    let replaced_at = SystemClock.now() + Duration::minutes(10);
     let replacement_owner = ResourceLockOwnerInfo::Wopi(WopiLockOwnerInfo {
         app_key: "onlyoffice".to_string(),
         lock: "replacement-lock".to_string(),
@@ -1556,7 +1569,7 @@ async fn lock_projection_generation_change_ignores_stale_cached_timeout() {
     .await
     .expect("file lock should acquire");
     let first_state = projected_file_state(&fixture).await;
-    let refreshed_at = Utc::now() + Duration::minutes(10);
+    let refreshed_at = SystemClock.now() + Duration::minutes(10);
     refresh_by_token_on(fixture.state.writer_db(), &lock.token, Some(refreshed_at))
         .await
         .expect("lock should refresh");

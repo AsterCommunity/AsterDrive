@@ -2,6 +2,7 @@ use super::*;
 use crate::storage::connectors::{
     StorageConnectorContext, StorageConnectorCredentialInput, test_support,
 };
+use aster_forge_utils::time::{Clock as _, SystemClock};
 use serde_json::json;
 
 fn runtime(value: &str) -> crate::config::RuntimeConfig {
@@ -18,7 +19,7 @@ fn runtime(value: &str) -> crate::config::RuntimeConfig {
         namespace: String::new(),
         category: String::new(),
         description: String::new(),
-        updated_at: chrono::Utc::now(),
+        updated_at: SystemClock.now(),
         updated_by: None,
     });
     runtime

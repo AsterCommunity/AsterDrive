@@ -239,6 +239,7 @@ impl fmt::Debug for StaticMicrosoftGraphAccessTokenProvider {
 #[cfg(test)]
 mod static_provider_tests {
     use super::*;
+    use aster_forge_utils::time::{Clock as _, SystemClock};
 
     #[test]
     fn debug_redacts_static_access_token() {
@@ -712,7 +713,7 @@ impl MicrosoftGraphClient {
                 available_bytes: None,
                 used_bytes: None,
                 source: "microsoft_graph".to_string(),
-                observed_at: Utc::now(),
+                observed_at: SystemClock.now(),
             });
         };
         Ok(StorageCapacityInfo {
@@ -721,7 +722,7 @@ impl MicrosoftGraphClient {
             available_bytes: quota.remaining,
             used_bytes: quota.used,
             source: "microsoft_graph".to_string(),
-            observed_at: Utc::now(),
+            observed_at: SystemClock.now(),
         })
     }
 

@@ -6,6 +6,7 @@
 //! pre-check and the write inside the same statement, so the conflict paths run on SQLite too.
 
 use crate::common;
+use aster_forge_utils::time::{Clock as _, SystemClock};
 
 use actix_web::test;
 use aster_drive::api::api_error_code::ApiErrorCode;
@@ -513,9 +514,9 @@ async fn registration_racing_an_email_change_for_the_same_address_loses_to_the_c
         purpose: Set(VerificationPurpose::ContactChange),
         target: Set("alice-old-request@example.com".to_string()),
         token_hash: Set("held-token-hash".to_string()),
-        expires_at: Set(chrono::Utc::now() + chrono::Duration::hours(1)),
+        expires_at: Set(SystemClock.now() + chrono::Duration::hours(1)),
         consumed_at: Set(None),
-        created_at: Set(chrono::Utc::now() - chrono::Duration::days(1)),
+        created_at: Set(SystemClock.now() - chrono::Duration::days(1)),
         ..Default::default()
     }
     .insert(state.writer_db())
@@ -606,7 +607,7 @@ async fn email_change_racing_a_registration_for_the_same_address_loses_to_the_cl
     let winner = aster_forge_db::transaction::begin(state.writer_db())
         .await
         .unwrap();
-    let now = chrono::Utc::now();
+    let now = SystemClock.now();
     let racer = user_repo::create(
         &winner,
         user::ActiveModel {

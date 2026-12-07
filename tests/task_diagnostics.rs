@@ -1,4 +1,5 @@
 //! Keep diagnostic capture isolated from unrelated concurrent integration tests.
+use aster_forge_utils::time::{Clock as _, SystemClock};
 #[macro_use]
 #[path = "common/mod.rs"]
 mod common;
@@ -36,7 +37,7 @@ async fn claim_diagnostics_distinguish_quota_from_empty_queue_and_keep_transacti
     occupied.id = NotSet;
     occupied.display_name = Set("SECRET-task-title-canary".into());
     occupied.status = Set(BackgroundTaskStatus::Processing);
-    occupied.lease_expires_at = Set(Some(chrono::Utc::now() + chrono::Duration::minutes(1)));
+    occupied.lease_expires_at = Set(Some(SystemClock.now() + chrono::Duration::minutes(1)));
     occupied.processing_token = Set(1);
     let occupied = occupied.insert(state.writer_db()).await.unwrap();
     state

@@ -1,6 +1,7 @@
 //! 集成测试：`services`。
 
 use crate::common;
+use aster_forge_utils::time::{Clock as _, SystemClock};
 
 use aster_drive::services::files::file::StoreFromTempRequest;
 use std::collections::BTreeSet;
@@ -1855,7 +1856,7 @@ async fn test_revision_append_rejects_stale_expected_head_without_side_effects()
                 creator_display_name: &user.username,
                 comment: None,
                 reason: aster_drive::db::repository::revision_repo::RevisionReason::Overwrite,
-                created_at: chrono::Utc::now(),
+                created_at: SystemClock.now(),
                 etag: None,
             },
         )
@@ -3218,7 +3219,7 @@ async fn test_share_target_check_constraint_rejects_zero_or_multiple_targets() {
     let folder = aster_drive::services::files::folder::create(&state, user.id, "CheckFolder", None)
         .await
         .unwrap();
-    let now = chrono::Utc::now();
+    let now = SystemClock.now();
 
     let err = aster_drive_model::entities::share::ActiveModel {
         token: Set(uuid::Uuid::new_v4().simple().to_string()),
@@ -3276,7 +3277,7 @@ async fn test_share_token_length_constraint_rejects_tokens_longer_than_32_chars(
     .unwrap();
 
     let file_id = store_service_file(&state, user.id, None, "token-length.txt", "body").await;
-    let now = chrono::Utc::now();
+    let now = SystemClock.now();
 
     let err = aster_drive_model::entities::share::ActiveModel {
         token: Set("x".repeat(33)),
@@ -3512,7 +3513,7 @@ async fn test_folder_repo_find_expired_deleted_includes_team_folders() {
     .await
     .unwrap();
 
-    let deleted_at = Utc::now() - Duration::days(10);
+    let deleted_at = SystemClock.now() - Duration::days(10);
     let created = aster_drive::db::repository::folder_repo::create(
         state.writer_db(),
         aster_drive_model::entities::folder::ActiveModel {
@@ -3534,7 +3535,7 @@ async fn test_folder_repo_find_expired_deleted_includes_team_folders() {
 
     let expired = aster_drive::db::repository::folder_repo::find_expired_deleted(
         state.writer_db(),
-        Utc::now(),
+        SystemClock.now(),
     )
     .await
     .unwrap();
@@ -3581,7 +3582,7 @@ async fn test_folder_repo_find_all_by_user_excludes_team_folders() {
     .await
     .unwrap();
 
-    let now = Utc::now();
+    let now = SystemClock.now();
     let personal = aster_drive::db::repository::folder_repo::create(
         state.writer_db(),
         aster_drive_model::entities::folder::ActiveModel {
@@ -3640,7 +3641,7 @@ async fn test_folder_repo_top_level_deleted_pagination_is_stable_for_equal_times
             .await
             .unwrap();
 
-    let deleted_at = Utc::now();
+    let deleted_at = SystemClock.now();
     let first = aster_drive::db::repository::folder_repo::create(
         state.writer_db(),
         aster_drive_model::entities::folder::ActiveModel {
@@ -3867,7 +3868,7 @@ async fn test_team_archive_cleanup_deletes_expired_team_data() {
             .unwrap()
             .expect("default policy should exist")
             .id;
-    let now = Utc::now();
+    let now = SystemClock.now();
     let folder = aster_drive::db::repository::folder_repo::create(
         state.writer_db(),
         aster_drive_model::entities::folder::ActiveModel {
@@ -4016,8 +4017,8 @@ async fn test_team_archive_cleanup_deletes_expired_team_data() {
             .await
             .unwrap()
             .into_active_model();
-    archived_team.archived_at = Set(Some(Utc::now() - Duration::days(8)));
-    archived_team.updated_at = Set(Utc::now() - Duration::days(8));
+    archived_team.archived_at = Set(Some(SystemClock.now() - Duration::days(8)));
+    archived_team.updated_at = Set(SystemClock.now() - Duration::days(8));
     aster_drive::db::repository::team_repo::update(state.writer_db(), archived_team)
         .await
         .unwrap();
@@ -4127,7 +4128,7 @@ async fn test_team_archive_cleanup_keeps_team_when_upload_temp_delete_fails() {
     let upload_id = uuid::Uuid::new_v4().to_string();
     let temp_key = format!("tmp/team-cleanup-fails/{upload_id}.bin");
     driver.put(&temp_key, b"stale team upload").await.unwrap();
-    let now = Utc::now();
+    let now = SystemClock.now();
     aster_drive::db::repository::upload_session_repo::create(
         state.writer_db(),
         aster_drive_model::entities::upload_session::ActiveModel {
@@ -4169,8 +4170,8 @@ async fn test_team_archive_cleanup_keeps_team_when_upload_temp_delete_fails() {
             .await
             .unwrap()
             .into_active_model();
-    archived_team.archived_at = Set(Some(Utc::now() - Duration::days(8)));
-    archived_team.updated_at = Set(Utc::now() - Duration::days(8));
+    archived_team.archived_at = Set(Some(SystemClock.now() - Duration::days(8)));
+    archived_team.updated_at = Set(SystemClock.now() - Duration::days(8));
     aster_drive::db::repository::team_repo::update(state.writer_db(), archived_team)
         .await
         .unwrap();
@@ -4252,7 +4253,7 @@ async fn test_team_archive_cleanup_processes_multiple_file_and_folder_batches() 
             .unwrap()
             .expect("default policy should exist")
             .id;
-    let now = Utc::now();
+    let now = SystemClock.now();
     let blob = aster_drive::db::repository::file_repo::create_blob(
         state.writer_db(),
         aster_drive_model::entities::file_blob::ActiveModel {
@@ -4357,8 +4358,8 @@ async fn test_team_archive_cleanup_processes_multiple_file_and_folder_batches() 
             .await
             .unwrap()
             .into_active_model();
-    archived_team.archived_at = Set(Some(Utc::now() - Duration::days(8)));
-    archived_team.updated_at = Set(Utc::now() - Duration::days(8));
+    archived_team.archived_at = Set(Some(SystemClock.now() - Duration::days(8)));
+    archived_team.updated_at = Set(SystemClock.now() - Duration::days(8));
     aster_drive::db::repository::team_repo::update(state.writer_db(), archived_team)
         .await
         .unwrap();
@@ -4484,8 +4485,8 @@ async fn test_team_archive_cleanup_respects_configured_retention() {
             .await
             .unwrap()
             .into_active_model();
-    archived_team.archived_at = Set(Some(Utc::now() - Duration::days(8)));
-    archived_team.updated_at = Set(Utc::now() - Duration::days(8));
+    archived_team.archived_at = Set(Some(SystemClock.now() - Duration::days(8)));
+    archived_team.updated_at = Set(SystemClock.now() - Duration::days(8));
     aster_drive::db::repository::team_repo::update(state.writer_db(), archived_team)
         .await
         .unwrap();
@@ -4546,7 +4547,7 @@ async fn test_team_archive_cleanup_keeps_permanent_provider_object_shared_with_p
     let bytes = b"permanent-provider-bytes";
     let key = format!("files/{}", uuid::Uuid::new_v4());
     driver.put(&key, bytes).await.unwrap();
-    let now = Utc::now();
+    let now = SystemClock.now();
     let blob = file_repo::create_blob(
         state.writer_db(),
         file_blob::ActiveModel {

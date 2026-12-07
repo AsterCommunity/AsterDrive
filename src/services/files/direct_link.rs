@@ -334,6 +334,7 @@ pub(crate) fn validate_public_file_name(file: &file::Model, requested_name: &str
 #[cfg(test)]
 mod tests {
     use super::*;
+    use aster_forge_utils::time::{Clock as _, SystemClock};
 
     #[test]
     fn legacy_tokens_reject_unicode_before_suffix_slicing() {
@@ -360,8 +361,8 @@ mod tests {
             extension: "txt".to_string(),
             compound_extension: None,
             file_category: aster_forge_file_classification::FileCategory::Document,
-            created_at: chrono::Utc::now(),
-            updated_at: chrono::Utc::now(),
+            created_at: SystemClock.now(),
+            updated_at: SystemClock.now(),
             deleted_at: None,
         }
     }

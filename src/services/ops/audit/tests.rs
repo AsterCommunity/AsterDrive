@@ -1,3 +1,4 @@
+use aster_forge_utils::time::{Clock as _, SystemClock};
 use std::sync::atomic::{AtomicUsize, Ordering};
 
 use super::AuditAction;
@@ -432,7 +433,7 @@ async fn log_uses_owned_writer_and_flush_keeps_admission_open() {
                 outage_generation: 0,
                 active_lanes: 1,
                 lane_count: 1,
-                observed_at: chrono::Utc::now(),
+                observed_at: SystemClock.now(),
                 first_lane_id: Some("lane-0"),
             })
         },
@@ -528,7 +529,7 @@ async fn log_with_details_skips_details_when_action_scope_excludes_action() {
         namespace: String::new(),
         category: crate::config::definitions::CONFIG_CATEGORY_AUDIT.to_string(),
         description: String::new(),
-        updated_at: chrono::Utc::now(),
+        updated_at: SystemClock.now(),
         updated_by: None,
     });
     let cache = aster_forge_cache::create_cache_with_policy(

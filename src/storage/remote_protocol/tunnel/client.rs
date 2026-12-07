@@ -1560,6 +1560,7 @@ mod tests {
     };
     use actix_web::{App, HttpResponse, HttpServer, web};
     use aster_drive_model::entities::master_binding;
+    use aster_forge_utils::time::{Clock as _, SystemClock};
     use bytes::Bytes;
     use futures::{Sink, Stream};
     use std::collections::HashMap;
@@ -1964,7 +1965,7 @@ mod tests {
     }
 
     fn build_binding() -> master_binding::Model {
-        let now = chrono::Utc::now();
+        let now = SystemClock.now();
         master_binding::Model {
             id: 1,
             name: "binding".to_string(),

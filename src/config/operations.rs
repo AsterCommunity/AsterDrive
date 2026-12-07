@@ -1258,6 +1258,7 @@ mod tests {
     use crate::config::RuntimeConfig;
     use crate::config::definitions::{ALL_CONFIGS, CONFIG_CATEGORY_RUNTIME_MAINTENANCE};
     use aster_forge_config::SystemConfigEntry;
+    use aster_forge_utils::time::{Clock as _, SystemClock};
     use chrono::Utc;
 
     fn config_model(key: &str, value: &str) -> SystemConfigEntry {
@@ -1279,7 +1280,7 @@ mod tests {
             namespace: String::new(),
             category: category.to_string(),
             description: "test".to_string(),
-            updated_at: Utc::now(),
+            updated_at: SystemClock.now(),
             updated_by: None,
         }
     }

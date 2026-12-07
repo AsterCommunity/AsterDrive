@@ -1,6 +1,7 @@
 //! Remote-target audit names migrate logs and action selection as one DML transaction.
 use crate::common;
 use aster_drive_migration::{CurrentMigrator, MigratorTrait};
+use aster_forge_utils::time::{Clock as _, SystemClock};
 use sea_orm::sea_query::{Alias, Expr, ExprTrait, Order, Query};
 use sea_orm::{ConnectionTrait, Database, DatabaseConnection};
 
@@ -53,7 +54,7 @@ async fn insert_legacy_audit(
                 snapshot.then_some(DETAILS).into(),
                 snapshot.then_some("127.0.0.1").into(),
                 snapshot.then_some("historic-agent").into(),
-                chrono::Utc::now().into(),
+                SystemClock.now().into(),
             ])
             .to_owned(),
     )
@@ -123,7 +124,7 @@ async fn fixture(db: &DatabaseConnection, config: &str) {
                 config.into(),
                 "audit".into(),
                 "Stored action selection".into(),
-                chrono::Utc::now().into(),
+                SystemClock.now().into(),
             ])
             .to_owned(),
     )

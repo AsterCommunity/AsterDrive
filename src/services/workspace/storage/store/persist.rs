@@ -473,6 +473,7 @@ mod tests {
     use crate::services::workspace::storage::store::from_temp::prepare::prepare_store_from_temp;
     use crate::services::workspace::storage::tests::{build_test_state, replace_test_policy};
     use crate::services::workspace::storage::{StoreFromTempHints, StoreFromTempParams};
+    use aster_forge_utils::time::{Clock as _, SystemClock};
 
     async fn stage_candidate(
         state: &PrimaryAppState,
@@ -628,7 +629,7 @@ mod tests {
         let driver = state.driver_registry().get_driver(&policy).unwrap();
         let old_path = format!("files/{}", uuid::Uuid::new_v4());
         driver.put(&old_path, payload).await.unwrap();
-        let now = chrono::Utc::now();
+        let now = SystemClock.now();
         let old = file_repo::create_blob(
             state.writer_db(),
             aster_drive_model::entities::file_blob::ActiveModel {

@@ -4,6 +4,7 @@
 use crate::common;
 use actix_web::test;
 use aster_drive::db::repository::storage_policy_connector_credential_repo as credentials;
+use aster_forge_utils::time::{Clock as _, SystemClock};
 use serde_json::{Value, json};
 
 fn connection(secret: Option<&str>) -> Value {
@@ -451,7 +452,7 @@ async fn google_drive_location_changes_cannot_hide_blobs_or_unfinished_cleanup()
             if kind == "failed" {
                 active.status = Set(aster_drive_model::types::UploadSessionStatus::Failed);
             }
-            active.expires_at = Set(chrono::Utc::now() - chrono::Duration::minutes(1));
+            active.expires_at = Set(SystemClock.now() - chrono::Duration::minutes(1));
             active.update(state.writer_db()).await.unwrap();
         }
         let original =
@@ -842,7 +843,7 @@ async fn browser_coordination_checks_owner_scope_expiry_terminal_status_and_repo
             .await
             .unwrap()
             .into();
-    row.expires_at = Set(chrono::Utc::now() - chrono::Duration::seconds(1));
+    row.expires_at = Set(SystemClock.now() - chrono::Duration::seconds(1));
     row.update(state.writer_db()).await.unwrap();
     let error = upload::coordinate_browser_upload(&state, &id, user, report())
         .await

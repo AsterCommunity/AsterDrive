@@ -6,6 +6,7 @@
 //! `cargo nextest run --profile external --test webdav client_e2e:: -- --ignored --nocapture`
 
 use crate::common;
+use aster_forge_utils::time::{Clock as _, SystemClock};
 
 use actix_web::{App, HttpServer, web};
 use aster_drive::config::WebDavConfig;
@@ -116,7 +117,7 @@ pub(crate) async fn start_real_webdav_server(state: PrimaryAppState) -> RunningW
 }
 
 async fn seed_real_webdav_account(state: &PrimaryAppState) -> (String, String) {
-    let now = Utc::now();
+    let now = SystemClock.now();
     let default_policy_group =
         aster_drive::db::repository::policy_group_repo::find_default_group(state.writer_db())
             .await

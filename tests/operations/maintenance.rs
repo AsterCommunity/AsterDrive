@@ -1,6 +1,7 @@
 //! 集成测试：`maintenance`。
 
 use crate::common;
+use aster_forge_utils::time::{Clock as _, SystemClock};
 
 use chrono::{Duration, Utc};
 use sea_orm::{ActiveModelTrait, EntityTrait, IntoActiveModel, PaginatorTrait, Set};
@@ -103,7 +104,7 @@ async fn create_upload_session(
     use aster_drive::db::repository::upload_session_repo;
 
     let policy = default_policy(state).await;
-    let now = chrono::Utc::now();
+    let now = SystemClock.now();
     upload_session_repo::create(
         state.writer_db(),
         aster_drive_model::entities::upload_session::ActiveModel {
@@ -207,7 +208,7 @@ async fn create_blob(
     let driver = state.driver_registry.get_driver(&policy).unwrap();
     driver.put(storage_path, bytes).await.unwrap();
 
-    let now = Utc::now();
+    let now = SystemClock.now();
     file_repo::create_blob(
         state.writer_db(),
         aster_drive_model::entities::file_blob::ActiveModel {
@@ -244,7 +245,7 @@ async fn create_wopi_session(
             file_id: Set(file_id),
             app_key: Set("onlyoffice".to_string()),
             expires_at: Set(expires_at),
-            created_at: Set(Utc::now()),
+            created_at: Set(SystemClock.now()),
             ..Default::default()
         },
     )
@@ -272,7 +273,7 @@ async fn test_cleanup_expired_completed_upload_sessions_removes_broken_temp_obje
         UploadSessionSpec::new(
             "broken-completed",
             aster_drive_model::types::UploadSessionStatus::Completed,
-            Utc::now() - Duration::hours(1),
+            SystemClock.now() - Duration::hours(1),
         )
         .object_upload(Some(temp_key), None),
     )
@@ -317,7 +318,7 @@ async fn test_cleanup_expired_completed_upload_sessions_removes_broken_completed
         UploadSessionSpec::new(
             "broken-completed-multipart",
             aster_drive_model::types::UploadSessionStatus::Completed,
-            Utc::now() - Duration::hours(1),
+            SystemClock.now() - Duration::hours(1),
         )
         .object_upload(Some(temp_key), Some("already-completed-upload")),
     )
@@ -359,7 +360,7 @@ async fn test_cleanup_expired_completed_upload_sessions_keeps_session_when_temp_
         UploadSessionSpec::new(
             "broken-completed-delete-fails",
             aster_drive_model::types::UploadSessionStatus::Completed,
-            Utc::now() - Duration::hours(1),
+            SystemClock.now() - Duration::hours(1),
         )
         .object_upload(Some(temp_key), None),
     )
@@ -424,7 +425,7 @@ async fn test_cleanup_expired_completed_upload_sessions_keeps_live_blob() {
         UploadSessionSpec::new(
             "completed-with-file",
             aster_drive_model::types::UploadSessionStatus::Completed,
-            Utc::now() - Duration::hours(1),
+            SystemClock.now() - Duration::hours(1),
         )
         .object_upload(
             Some(blob.storage_path_for_connector().expect("stored blob path")),
@@ -488,7 +489,7 @@ async fn test_cleanup_expired_completed_upload_sessions_removes_stale_temp_for_c
         UploadSessionSpec::new(
             "completed-file-stale-temp",
             aster_drive_model::types::UploadSessionStatus::Completed,
-            Utc::now() - Duration::hours(1),
+            SystemClock.now() - Duration::hours(1),
         )
         .object_upload(Some(temp_key), None)
         .file_id(file.id),
@@ -538,7 +539,7 @@ async fn test_cleanup_expired_wopi_sessions_removes_only_expired_rows() {
         user.id,
         file.id,
         "expired-wopi-token",
-        Utc::now() - Duration::minutes(10),
+        SystemClock.now() - Duration::minutes(10),
     )
     .await;
     create_wopi_session(
@@ -546,7 +547,7 @@ async fn test_cleanup_expired_wopi_sessions_removes_only_expired_rows() {
         user.id,
         file.id,
         "live-wopi-token",
-        Utc::now() + Duration::minutes(10),
+        SystemClock.now() + Duration::minutes(10),
     )
     .await;
 
@@ -603,14 +604,14 @@ async fn test_cleanup_expired_completed_upload_sessions_processes_all_batches() 
                     UploadSessionSpec::new(
                         &upload_id,
                         aster_drive_model::types::UploadSessionStatus::Completed,
-                        Utc::now() - Duration::hours(1),
+                        SystemClock.now() - Duration::hours(1),
                     )
                 },
                 |file_id| {
                     UploadSessionSpec::new(
                         &upload_id,
                         aster_drive_model::types::UploadSessionStatus::Completed,
-                        Utc::now() - Duration::hours(1),
+                        SystemClock.now() - Duration::hours(1),
                     )
                     .file_id(file_id)
                 },
@@ -648,7 +649,7 @@ async fn test_completed_upload_maintenance_prunes_only_expired_file_create_idemp
     )
     .await
     .unwrap();
-    let now = Utc::now();
+    let now = SystemClock.now();
     for index in 0..=1_001 {
         let (key_hash, expires_at) = if index == 1_001 {
             ("retained-key".to_string(), now + Duration::hours(1))
@@ -715,7 +716,7 @@ async fn test_cleanup_expired_completed_upload_sessions_cleans_team_sessions() {
         UploadSessionSpec::new(
             "team-broken-completed",
             aster_drive_model::types::UploadSessionStatus::Completed,
-            Utc::now() - Duration::hours(1),
+            SystemClock.now() - Duration::hours(1),
         )
         .team(team.id)
         .object_upload(Some(temp_key), None),
@@ -755,7 +756,7 @@ async fn test_reconcile_blob_state_deletes_orphans_and_fixes_ref_counts() {
     let mut live_blob_active: aster_drive_model::entities::file_blob::ActiveModel =
         live_blob.clone().into();
     live_blob_active.ref_count = Set(7);
-    live_blob_active.updated_at = Set(Utc::now());
+    live_blob_active.updated_at = Set(SystemClock.now());
     live_blob_active.update(state.writer_db()).await.unwrap();
 
     let version_hash = "b".repeat(64);
@@ -787,7 +788,7 @@ async fn test_reconcile_blob_state_deletes_orphans_and_fixes_ref_counts() {
                 creator_display_name: &user.username,
                 comment: None,
                 reason: revision_repo::RevisionReason::Overwrite,
-                created_at: Utc::now(),
+                created_at: SystemClock.now(),
                 etag: None,
             },
         )
@@ -910,7 +911,7 @@ async fn test_reconcile_blob_state_recovers_stale_cleanup_claim() {
     )
     .await;
     let mut active: aster_drive_model::entities::file_blob::ActiveModel = blob.clone().into();
-    active.updated_at = Set(Utc::now() - Duration::minutes(11));
+    active.updated_at = Set(SystemClock.now() - Duration::minutes(11));
     active.update(state.writer_db()).await.unwrap();
 
     let stats = maintenance::reconcile_blob_state(&state).await.unwrap();
@@ -976,7 +977,7 @@ async fn test_purge_keeps_blob_row_when_storage_delete_fails_then_maintenance_re
 
     let age_claim = |blob: aster_drive_model::entities::file_blob::Model| {
         let mut retry: aster_drive_model::entities::file_blob::ActiveModel = blob.into();
-        retry.updated_at = Set(Utc::now() - Duration::minutes(11));
+        retry.updated_at = Set(SystemClock.now() - Duration::minutes(11));
         retry
     };
     age_claim(blob_after_purge)
@@ -1251,7 +1252,7 @@ async fn test_integrity_audit_detects_storage_and_tree_inconsistencies() {
 
     let mut blob_active: file_blob::ActiveModel = live_blob.clone().into();
     blob_active.ref_count = Set(7);
-    blob_active.updated_at = Set(Utc::now());
+    blob_active.updated_at = Set(SystemClock.now());
     blob_active.update(state.writer_db()).await.unwrap();
 
     driver
@@ -1285,7 +1286,7 @@ async fn test_integrity_audit_detects_storage_and_tree_inconsistencies() {
         .await
         .unwrap();
 
-    let now = Utc::now();
+    let now = SystemClock.now();
     common::set_foreign_key_checks(state.writer_db(), false)
         .await
         .unwrap();
@@ -1348,7 +1349,7 @@ async fn test_integrity_audit_detects_storage_and_tree_inconsistencies() {
 
     let mut cycle_a_active: folder::ActiveModel = cycle_a.clone().into();
     cycle_a_active.parent_id = Set(Some(cycle_b.id));
-    cycle_a_active.updated_at = Set(Utc::now());
+    cycle_a_active.updated_at = Set(SystemClock.now());
     cycle_a_active.update(state.writer_db()).await.unwrap();
 
     let usage_drifts = integrity::audit_storage_usage(state.writer_db())
@@ -1488,8 +1489,8 @@ async fn test_integrity_audit_detects_storage_and_tree_inconsistencies() {
             created_by_user_id: Set(Some(other_user.id)),
             created_by_username: Set(other_user.username.clone()),
             policy_id: Set(None),
-            created_at: Set(Utc::now()),
-            updated_at: Set(Utc::now()),
+            created_at: Set(SystemClock.now()),
+            updated_at: Set(SystemClock.now()),
             ..Default::default()
         },
     )
@@ -1505,8 +1506,8 @@ async fn test_integrity_audit_detects_storage_and_tree_inconsistencies() {
             created_by_user_id: Set(Some(user.id)),
             created_by_username: Set(user.username.clone()),
             policy_id: Set(None),
-            created_at: Set(Utc::now()),
-            updated_at: Set(Utc::now()),
+            created_at: Set(SystemClock.now()),
+            updated_at: Set(SystemClock.now()),
             ..Default::default()
         },
     )
@@ -1547,7 +1548,7 @@ async fn test_integrity_fix_repairs_storage_usage_and_blob_ref_counts() {
 
     let mut blob_active: file_blob::ActiveModel = blob.clone().into();
     blob_active.ref_count = Set(0);
-    blob_active.updated_at = Set(Utc::now());
+    blob_active.updated_at = Set(SystemClock.now());
     blob_active.update(state.writer_db()).await.unwrap();
 
     let usage_drifts = integrity::audit_storage_usage(state.writer_db())
@@ -1676,8 +1677,8 @@ async fn healthy_quota_repair_keeps_query_count_constant_with_more_owners() {
                 status: Set(UserStatus::Active),
                 storage_used: Set(0),
                 storage_quota: Set(0),
-                created_at: Set(Utc::now()),
-                updated_at: Set(Utc::now()),
+                created_at: Set(SystemClock.now()),
+                updated_at: Set(SystemClock.now()),
                 ..Default::default()
             }
             .insert(state.writer_db())
@@ -1825,7 +1826,7 @@ async fn test_integrity_ref_count_repair_preserves_cleanup_claims() {
     use aster_drive::services::ops::integrity;
     let state = common::setup().await;
     let policy = default_policy(&state).await;
-    let now = Utc::now();
+    let now = SystemClock.now();
     let blob = aster_drive_model::entities::file_blob::ActiveModel {
         hash: Set("repair-cleanup-claim".to_string()),
         size: Set(1),
@@ -1998,7 +1999,7 @@ async fn test_expired_upload_sweep_continues_past_a_failing_session() {
             UploadSessionSpec::new(
                 upload_id,
                 UploadSessionStatus::Assembling,
-                Utc::now() - Duration::hours(expired_hours),
+                SystemClock.now() - Duration::hours(expired_hours),
             ),
         )
         .await;

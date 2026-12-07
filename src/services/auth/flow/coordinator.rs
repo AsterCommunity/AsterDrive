@@ -54,11 +54,12 @@ pub fn new_primary_flow(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use aster_forge_utils::time::{Clock as _, SystemClock};
     use chrono::Duration;
 
     #[test]
     fn executable_primary_boundary_requires_processing_before_completion() {
-        let now = Utc::now();
+        let now = SystemClock.now();
         let flow = new_primary_flow(
             AuthFlowKind::ExternalLogin,
             "external-login:1",
@@ -93,7 +94,7 @@ mod tests {
 
     #[test]
     fn recovery_boundary_is_single_use_and_expiry_aware() {
-        let now = Utc::now();
+        let now = SystemClock.now();
         let flow = AuthFlowSnapshot {
             flow_id: "contact-verification:4".to_string(),
             kind: AuthFlowKind::PasswordReset,
@@ -132,7 +133,7 @@ mod tests {
 
     #[test]
     fn cancel_and_consume_are_distinct_terminal_commands() {
-        let now = Utc::now();
+        let now = SystemClock.now();
         let mut flow = new_primary_flow(
             AuthFlowKind::PasskeyLogin,
             "passkey:1",

@@ -316,6 +316,7 @@ mod tests {
     use aster_drive_model::entities::file_blob;
     use aster_drive_storage::object_path::{image_preview_path, thumbnail_path};
     use aster_drive_storage::{BlobMetadata, LocalPathStorageDriver, StorageDriver};
+    use aster_forge_utils::time::{Clock as _, SystemClock};
     use async_trait::async_trait;
     use chrono::Utc;
     use image::{GenericImageView, ImageFormat, Rgb, RgbImage};
@@ -359,8 +360,8 @@ mod tests {
             thumbnail_processor: None,
             thumbnail_version: None,
             ref_count: 1,
-            created_at: Utc::now(),
-            updated_at: Utc::now(),
+            created_at: SystemClock.now(),
+            updated_at: SystemClock.now(),
         }
     }
 

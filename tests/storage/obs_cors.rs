@@ -1,3 +1,4 @@
+use aster_forge_utils::time::{Clock as _, SystemClock};
 use std::sync::{Arc, Mutex};
 
 use actix_web::{App, HttpRequest, HttpResponse, HttpServer, test, web};
@@ -22,7 +23,7 @@ fn configure_origins(state: &impl SharedRuntimeState, value: &str) {
         namespace: String::new(),
         category: "site".into(),
         description: "test".into(),
-        updated_at: Utc::now(),
+        updated_at: SystemClock.now(),
         updated_by: None,
     });
 }
@@ -349,7 +350,7 @@ async fn obs_cors_rejects_missing_and_invalid_origins_before_network() {
                 namespace: String::new(),
                 category: "site".into(),
                 description: "test".into(),
-                updated_at: Utc::now(),
+                updated_at: SystemClock.now(),
                 updated_by: None,
             });
         }

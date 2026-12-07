@@ -192,6 +192,7 @@ mod tests {
     use aster_drive_model::entities::master_binding;
     use aster_drive_model::types::ResolvedRemoteTransport;
     use aster_drive_storage::StorageErrorKind;
+    use aster_forge_utils::time::{Clock as _, SystemClock};
 
     #[tokio::test]
     async fn reconciliation_health_requires_valid_responses_and_recovers_after_failure() {
@@ -327,7 +328,7 @@ mod tests {
         .run();
         let handle = server.handle();
         let task = tokio::spawn(server);
-        let now = chrono::Utc::now();
+        let now = SystemClock.now();
         let binding = master_binding::Model {
             id: 1,
             name: "binding".to_string(),

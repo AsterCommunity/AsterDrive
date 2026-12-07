@@ -234,6 +234,7 @@ fn dotnet_ticks(value: DateTime<Utc>) -> i64 {
 
 #[cfg(test)]
 mod tests {
+    use aster_forge_utils::time::{Clock as _, SystemClock};
     use std::sync::OnceLock;
 
     use base64::{Engine as _, engine::general_purpose::STANDARD};
@@ -344,7 +345,7 @@ mod tests {
     #[test]
     fn validate_wopi_proof_accepts_current_signature() {
         let (current, _old, proof_keys) = build_test_keys();
-        let now = Utc::now();
+        let now = SystemClock.now();
         let timestamp = dotnet_ticks(now);
         let payload = build_reference_payload(
             "wopi_token",
@@ -367,7 +368,7 @@ mod tests {
     #[test]
     fn validate_wopi_proof_accepts_old_key_rotation_window() {
         let (_current, old, proof_keys) = build_test_keys();
-        let now = Utc::now();
+        let now = SystemClock.now();
         let timestamp = dotnet_ticks(now);
         let payload = build_reference_payload(
             "wopi_token",
@@ -390,7 +391,7 @@ mod tests {
     #[test]
     fn validate_wopi_proof_accepts_proof_old_signed_by_current_key() {
         let (current, _old, proof_keys) = build_test_keys();
-        let now = Utc::now();
+        let now = SystemClock.now();
         let timestamp = dotnet_ticks(now);
         let payload = build_reference_payload(
             "wopi_token",
@@ -413,7 +414,7 @@ mod tests {
     #[test]
     fn validate_wopi_proof_rejects_proof_old_signed_by_old_key() {
         let (_current, old, proof_keys) = build_test_keys();
-        let now = Utc::now();
+        let now = SystemClock.now();
         let timestamp = dotnet_ticks(now);
         let payload = build_reference_payload(
             "wopi_token",
@@ -438,7 +439,7 @@ mod tests {
     #[test]
     fn validate_wopi_proof_rejects_stale_timestamp() {
         let (current, _old, proof_keys) = build_test_keys();
-        let now = Utc::now();
+        let now = SystemClock.now();
         let timestamp = dotnet_ticks(now - Duration::minutes(21));
         let payload = build_reference_payload(
             "wopi_token",
@@ -466,7 +467,7 @@ mod tests {
     #[test]
     fn validate_wopi_proof_rejects_future_timestamp() {
         let (current, _old, proof_keys) = build_test_keys();
-        let now = Utc::now();
+        let now = SystemClock.now();
         let timestamp = dotnet_ticks(now + Duration::minutes(21));
         let payload = build_reference_payload(
             "wopi_token",

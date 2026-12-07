@@ -142,13 +142,14 @@ mod tests {
     use super::*;
     use aster_drive_storage::error::StorageErrorKind;
     use aster_drive_storage::traits::driver::DirectDownloadOptions;
+    use aster_forge_utils::time::{Clock as _, SystemClock};
     use std::time::Duration;
 
     fn build_node(
         transport_mode: RemoteNodeTransportMode,
         base_url: &str,
     ) -> managed_follower::Model {
-        let now = chrono::Utc::now();
+        let now = SystemClock.now();
         managed_follower::Model {
             id: 11,
             name: "runtime-node".to_string(),

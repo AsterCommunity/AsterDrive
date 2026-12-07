@@ -93,6 +93,7 @@ mod tests {
     use aster_drive_storage::{
         BlobMetadata, NativeThumbnailRequest, NativeThumbnailStorageDriver, StorageDriver,
     };
+    use aster_forge_utils::time::{Clock as _, SystemClock};
     use async_trait::async_trait;
     use chrono::Utc;
     use std::sync::Mutex;
@@ -195,8 +196,8 @@ mod tests {
             thumbnail_processor: None,
             thumbnail_version: None,
             ref_count: 1,
-            created_at: Utc::now(),
-            updated_at: Utc::now(),
+            created_at: SystemClock.now(),
+            updated_at: SystemClock.now(),
         }
     }
 

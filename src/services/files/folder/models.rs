@@ -253,6 +253,7 @@ pub fn build_folder_list_items_with_tags_and_lock_states(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use aster_forge_utils::time::{Clock as _, SystemClock};
     use std::collections::{HashMap, HashSet};
 
     fn mock_file(
@@ -279,8 +280,8 @@ mod tests {
             extension: extension.to_string(),
             compound_extension: compound_extension.map(ToOwned::to_owned),
             file_category,
-            created_at: chrono::Utc::now(),
-            updated_at: chrono::Utc::now(),
+            created_at: SystemClock.now(),
+            updated_at: SystemClock.now(),
             deleted_at: None,
         }
     }
@@ -300,8 +301,8 @@ mod tests {
             policy_id: None,
             icon_kind: aster_drive_model::types::FolderIconKind::Default,
             icon_value: None,
-            created_at: chrono::Utc::now(),
-            updated_at: chrono::Utc::now(),
+            created_at: SystemClock.now(),
+            updated_at: SystemClock.now(),
             deleted_at: None,
         }
     }

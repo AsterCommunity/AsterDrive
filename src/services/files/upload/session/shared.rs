@@ -423,6 +423,7 @@ pub(crate) async fn handle_completion_error<C: ConnectionTrait>(
 mod tests {
     use super::*;
     use aster_drive_model::types::UploadSessionStatus;
+    use aster_forge_utils::time::{Clock as _, SystemClock};
     use std::sync::{
         Arc, Mutex,
         atomic::{AtomicUsize, Ordering},
@@ -610,9 +611,9 @@ mod tests {
             object_multipart_id: None,
             provider_session_ciphertext: None,
             file_id: None,
-            created_at: chrono::Utc::now(),
-            updated_at: chrono::Utc::now(),
-            expires_at: chrono::Utc::now() + chrono::Duration::hours(1),
+            created_at: SystemClock.now(),
+            updated_at: SystemClock.now(),
+            expires_at: SystemClock.now() + chrono::Duration::hours(1),
         }
     }
 

@@ -486,6 +486,7 @@ fn percent_encode_blob_path(value: &str) -> String {
 
 #[cfg(test)]
 mod tests {
+    use aster_forge_utils::time::{Clock as _, SystemClock};
     use std::collections::HashMap;
     use std::time::Duration;
 
@@ -763,8 +764,8 @@ mod tests {
             Some("r"),
             "download SAS should remain read-only"
         );
-        assert!(expiry > &Utc::now().to_rfc3339_opts(SecondsFormat::Secs, true));
-        let latest_expiry = (Utc::now() + chrono::Duration::seconds(301))
+        assert!(expiry > &SystemClock.now().to_rfc3339_opts(SecondsFormat::Secs, true));
+        let latest_expiry = (SystemClock.now() + chrono::Duration::seconds(301))
             .to_rfc3339_opts(SecondsFormat::Secs, true);
         assert!(expiry.as_str() <= latest_expiry.as_str());
     }

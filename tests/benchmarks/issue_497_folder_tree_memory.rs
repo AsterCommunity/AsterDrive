@@ -1,5 +1,6 @@
 //! Large-fixture memory benchmark for issue #497 folder delete and restore.
 
+use aster_forge_utils::time::{Clock as _, SystemClock};
 #[macro_use]
 #[path = "../common/mod.rs"]
 mod common;
@@ -314,7 +315,7 @@ async fn insert_wide_files(
         .await
         .unwrap()
         .expect("default policy should exist");
-    let now = Utc::now();
+    let now = SystemClock.now();
     let blob = file_blob::ActiveModel {
         hash: Set(format!("issue-497-benchmark-{revision}-{resource_count}")),
         size: Set(0),
@@ -365,7 +366,7 @@ async fn insert_wide_folders(
     root_id: i64,
 ) {
     const INSERT_BATCH: usize = 400;
-    let now = Utc::now();
+    let now = SystemClock.now();
 
     for batch_start in (0..FixtureScenario::WIDE_FOLDER_CHILDREN).step_by(INSERT_BATCH) {
         let batch_end = (batch_start + INSERT_BATCH).min(FixtureScenario::WIDE_FOLDER_CHILDREN);
@@ -395,7 +396,7 @@ async fn insert_deep_chain(
     user: &aster_drive_model::entities::user::Model,
     root_id: i64,
 ) {
-    let now = Utc::now();
+    let now = SystemClock.now();
     let mut parent_id = root_id;
     for depth in 1..=FixtureScenario::DEEP_CHAIN_CHILDREN {
         parent_id = folder_repo::create(

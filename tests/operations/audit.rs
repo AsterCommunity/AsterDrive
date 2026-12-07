@@ -1,6 +1,7 @@
 //! 集成测试：`audit`。
 
 use crate::common;
+use aster_forge_utils::time::{Clock as _, SystemClock};
 
 use actix_web::test;
 use aster_drive::services::ops::audit;
@@ -323,7 +324,7 @@ async fn test_audit_log_recorded_on_admin_task_cleanup() {
         .insert_header(("Cookie", common::access_cookie_header(&token)))
         .insert_header(common::csrf_header_for(&token))
         .set_json(serde_json::json!({
-            "finished_before": chrono::Utc::now().to_rfc3339()
+            "finished_before": SystemClock.now().to_rfc3339()
         }))
         .to_request();
     let resp = test::call_service(&app, req).await;
@@ -344,7 +345,7 @@ async fn test_audit_cleanup_retention_zero_keeps_logs() {
         .runtime_config
         .apply(common::system_config_model("audit_log_retention_days", "0"));
 
-    let old_created_at = chrono::Utc::now() - chrono::Duration::days(365);
+    let old_created_at = SystemClock.now() - chrono::Duration::days(365);
     state
         .forge_stores
         .audit_logs
@@ -439,7 +440,7 @@ async fn test_audit_csv_export_streams_fixed_schema_filters_and_redacts_secrets(
     for (entity_name, created_at, details) in [
         (
             format!("CSV {marker} first"),
-            chrono::Utc::now() - chrono::Duration::seconds(2),
+            SystemClock.now() - chrono::Duration::seconds(2),
             Some(serde_json::json!({
                 "password": "plain-secret",
                 "nested": {"access_token": "token-secret", "safe": "kept"},
@@ -450,7 +451,7 @@ async fn test_audit_csv_export_streams_fixed_schema_filters_and_redacts_secrets(
         ),
         (
             format!("CSV {marker}, \"quoted\"\nname"),
-            chrono::Utc::now() - chrono::Duration::seconds(1),
+            SystemClock.now() - chrono::Duration::seconds(1),
             Some(serde_json::json!({"note": "unicode 猫\nline"})),
         ),
     ] {
@@ -486,7 +487,7 @@ async fn test_audit_csv_export_streams_fixed_schema_filters_and_redacts_secrets(
                 details: None,
                 ip_address: None,
                 user_agent: None,
-                created_at: chrono::Utc::now(),
+                created_at: SystemClock.now(),
             }])
             .await
             .expect("cursor boundary audit fixture should insert");
@@ -506,7 +507,7 @@ async fn test_audit_csv_export_streams_fixed_schema_filters_and_redacts_secrets(
             details: None,
             ip_address: None,
             user_agent: None,
-            created_at: chrono::Utc::now(),
+            created_at: SystemClock.now(),
         }])
         .await
         .expect("formula audit fixture should insert");
@@ -526,7 +527,7 @@ aster_forge_audit::AuditLogCreate {
             ),
             ip_address: None,
             user_agent: None,
-            created_at: chrono::Utc::now(),
+            created_at: SystemClock.now(),
         }
 ])
     .await
@@ -670,7 +671,7 @@ async fn test_audit_csv_export_preserves_admin_and_team_permissions() {
             details: None,
             ip_address: None,
             user_agent: None,
-            created_at: chrono::Utc::now(),
+            created_at: SystemClock.now(),
         }])
         .await
         .expect("team export bait audit fixture should insert");
@@ -738,7 +739,7 @@ async fn test_audit_csv_export_nullable_sort_cursors_cover_both_directions() {
                 details: None,
                 ip_address: (index % 3 == 0).then(|| format!("192.0.2.{index}")),
                 user_agent: None,
-                created_at: chrono::Utc::now(),
+                created_at: SystemClock.now(),
             }])
             .await
             .expect("nullable cursor fixture should insert");
@@ -1496,7 +1497,7 @@ async fn test_audit_log_recorded_on_team_archive_cleanup() {
             .await
             .unwrap()
             .into_active_model();
-    let archived_at = Utc::now() - Duration::days(10);
+    let archived_at = SystemClock.now() - Duration::days(10);
     archived_team.archived_at = Set(Some(archived_at));
     archived_team.updated_at = Set(archived_at);
     aster_drive::db::repository::team_repo::update(state.writer_db(), archived_team)
@@ -1572,7 +1573,7 @@ async fn test_migrated_remote_target_audit_supports_filters_presentation_and_csv
             details: Some(r#"{"target_key":"rst_historical","driver_type":"s3"}"#.into()),
             ip_address: None,
             user_agent: None,
-            created_at: chrono::Utc::now(),
+            created_at: SystemClock.now(),
         }])
         .await
         .unwrap();

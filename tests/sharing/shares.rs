@@ -1,6 +1,7 @@
 //! 集成测试：`shares`。
 
 use crate::common;
+use aster_forge_utils::time::{Clock as _, SystemClock};
 
 use actix_web::test;
 use actix_web::{
@@ -1280,12 +1281,12 @@ async fn test_share_stream_session_uses_configured_ttl() {
     let body: Value = test::read_body_json(resp).await;
     let share_token = body["data"]["token"].as_str().unwrap().to_string();
 
-    let before = Utc::now().timestamp();
+    let before = SystemClock.now().timestamp();
     let req = test::TestRequest::post()
         .uri(&format!("/api/v1/s/{share_token}/stream-session"))
         .to_request();
     let resp = test::call_service(&app, req).await;
-    let after = Utc::now().timestamp();
+    let after = SystemClock.now().timestamp();
     assert_eq!(resp.status(), 200);
     let body: Value = test::read_body_json(resp).await;
     let expires_at = body["data"]["expires_at"].as_str().unwrap();

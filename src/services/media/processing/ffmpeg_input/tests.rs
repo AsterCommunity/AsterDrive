@@ -1,4 +1,5 @@
 use super::*;
+use aster_forge_utils::time::{Clock as _, SystemClock};
 use async_trait::async_trait;
 use std::sync::atomic::{AtomicU64, Ordering};
 use tokio::io::AsyncRead;
@@ -90,8 +91,8 @@ fn blob(size: u64) -> file_blob::Model {
         ref_count: 1,
         cleanup_pending_since: None,
         adoptable: Some(true),
-        created_at: chrono::Utc::now(),
-        updated_at: chrono::Utc::now(),
+        created_at: SystemClock.now(),
+        updated_at: SystemClock.now(),
     }
 }
 

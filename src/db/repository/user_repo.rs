@@ -640,6 +640,7 @@ pub async fn bump_session_version<C: ConnectionTrait>(db: &C, id: i64) -> Result
 mod tests {
     use super::*;
     use crate::api::api_error_code::ApiErrorCode;
+    use aster_forge_utils::time::{Clock as _, SystemClock};
     use sea_orm::{DbBackend, QueryTrait};
 
     #[test]
@@ -752,7 +753,7 @@ mod tests {
     }
 
     fn identity_row(id: i64) -> user::Model {
-        let now = chrono::Utc::now();
+        let now = SystemClock.now();
         user::Model {
             id,
             username: format!("user{id}"),

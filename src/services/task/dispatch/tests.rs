@@ -1,3 +1,4 @@
+use aster_forge_utils::time::{Clock as _, SystemClock};
 use std::sync::Arc;
 
 use aster_forge_db::transaction;
@@ -76,7 +77,7 @@ pub(super) async fn build_dispatch_test_state() -> crate::runtime::PrimaryAppSta
     // Existing dispatch fixtures model owner-backed tasks as creator #1. Provision that actor
     // explicitly so the new worker-time authority check exercises a real active user instead of
     // silently depending on a missing foreign-row sentinel.
-    let now = Utc::now();
+    let now = SystemClock.now();
     user::ActiveModel {
         id: Set(1),
         username: Set("dispatch-owner".to_owned()),
@@ -142,7 +143,7 @@ pub(super) async fn insert_dispatch_test_task(
     created_offset_secs: i64,
     lease_expires_at: Option<chrono::DateTime<Utc>>,
 ) -> background_task::Model {
-    let now = Utc::now();
+    let now = SystemClock.now();
     background_task::ActiveModel {
         kind: Set(kind),
         status: Set(status),
@@ -193,7 +194,7 @@ pub(super) async fn insert_dispatch_test_task(
 async fn insert_processing_system_runtime_task(
     db: &sea_orm::DatabaseConnection,
 ) -> background_task::Model {
-    let now = Utc::now();
+    let now = SystemClock.now();
     background_task::ActiveModel {
         kind: Set(BackgroundTaskKind::SystemRuntime),
         status: Set(BackgroundTaskStatus::Processing),
@@ -321,7 +322,7 @@ async fn folder_tree_task_blocks_membership_changes_and_cleans_up_after_shutdown
     const INSERT_BATCH: usize = 400;
 
     let state = build_dispatch_test_state().await;
-    let now = Utc::now();
+    let now = SystemClock.now();
     let user = user::ActiveModel {
         username: Set("folder-tree-dispatch-user".to_string()),
         email: Set("folder-tree-dispatch@example.com".to_string()),
@@ -781,7 +782,7 @@ async fn folder_tree_task_blocks_membership_changes_and_cleans_up_after_shutdown
             state.writer_db(),
             task.id,
             lost_lease.processing_token,
-            Utc::now(),
+            SystemClock.now(),
             BackgroundTaskStatus::Retry,
         )
         .await
@@ -954,7 +955,7 @@ async fn claim_candidates_for_lane_claims_batch_up_to_rechecked_capacity() {
         .map(|(index, task)| claim_candidate(index, task))
         .collect::<Vec<_>>();
 
-    let claimed_at = Utc::now();
+    let claimed_at = SystemClock.now();
     let claimed = claim_candidates_for_lane(
         &db,
         &forge_stores.system_config,
@@ -991,7 +992,7 @@ async fn claim_candidates_for_lane_claims_batch_up_to_rechecked_capacity() {
 #[tokio::test]
 async fn claim_candidates_for_lane_skips_claim_when_rechecked_capacity_is_full() {
     let (db, forge_stores) = build_dispatch_test_db().await;
-    let now = Utc::now();
+    let now = SystemClock.now();
     insert_dispatch_test_task(
         &db,
         BackgroundTaskKind::ThumbnailGenerate,
@@ -1010,7 +1011,7 @@ async fn claim_candidates_for_lane_skips_claim_when_rechecked_capacity_is_full()
     .await;
     let candidates = vec![claim_candidate(0, &pending)];
 
-    let claimed_at = Utc::now();
+    let claimed_at = SystemClock.now();
     let claimed = claim_candidates_for_lane(
         &db,
         &forge_stores.system_config,
@@ -1061,7 +1062,7 @@ async fn claim_candidates_for_lane_continues_after_stale_candidate_loses_cas() {
         claim_candidate(1, &next),
     ];
 
-    let claimed_at = Utc::now();
+    let claimed_at = SystemClock.now();
     let claimed = claim_candidates_for_lane(
         &db,
         &forge_stores.system_config,
@@ -1185,7 +1186,7 @@ fn archive_transient_storage_errors_are_auto_retryable() {
 #[tokio::test]
 async fn local_claim_capacity_is_independent_from_cluster_active_count() {
     let (db, forge_stores) = build_dispatch_test_db().await;
-    let now = Utc::now();
+    let now = SystemClock.now();
     insert_dispatch_test_task(
         &db,
         BackgroundTaskKind::ThumbnailGenerate,
@@ -1222,7 +1223,7 @@ async fn local_claim_capacity_is_independent_from_cluster_active_count() {
 #[tokio::test]
 async fn zero_available_slots_never_claim_and_cluster_limit_is_atomic() {
     let (db, forge_stores) = build_dispatch_test_db().await;
-    let now = Utc::now();
+    let now = SystemClock.now();
     let pending = insert_dispatch_test_task(
         &db,
         BackgroundTaskKind::ThumbnailGenerate,
@@ -1274,7 +1275,7 @@ async fn zero_available_slots_never_claim_and_cluster_limit_is_atomic() {
 }
 
 fn publication_folder_snapshot() -> folder::Model {
-    let now = Utc::now();
+    let now = SystemClock.now();
     folder::Model {
         id: 99,
         name: "published".into(),
@@ -1303,7 +1304,7 @@ async fn reused_temp_file_receipts_refresh_scoped_quota_without_replaying_storag
     let state = build_dispatch_test_state().await;
     // Recovery receipt 是幂等写入证据，不能替代当前 actor/workspace 资格。
     // 使用真实用户、团队和成员关系，让本测试继续只验证重放与 quota event 语义。
-    let now = Utc::now();
+    let now = SystemClock.now();
     user::ActiveModel {
         id: Set(11),
         username: Set("receipt-owner".into()),
@@ -1359,10 +1360,10 @@ async fn reused_temp_file_receipts_refresh_scoped_quota_without_replaying_storag
             BackgroundTaskKind::ArchiveCompress,
             BackgroundTaskStatus::Processing,
             0,
-            Some(Utc::now() + chrono::Duration::seconds(60)),
+            Some(SystemClock.now() + chrono::Duration::seconds(60)),
         )
         .await;
-        let now = Utc::now();
+        let now = SystemClock.now();
         let file = file::Model {
             id: 99,
             name: "published.zip".into(),
@@ -1449,7 +1450,7 @@ async fn task_publication_is_transactional_and_survives_owner_takeover() {
         BackgroundTaskKind::ArchiveExtract,
         BackgroundTaskStatus::Processing,
         0,
-        Some(Utc::now() + chrono::Duration::seconds(60)),
+        Some(SystemClock.now() + chrono::Duration::seconds(60)),
     )
     .await;
     let publication = TaskResourcePublication::new(
@@ -1496,7 +1497,7 @@ async fn task_publication_is_transactional_and_survives_owner_takeover() {
         created_by_username: Set("fixture".to_string()),
         created_at: Set(snapshot.created_at),
         updated_at: Set(snapshot.updated_at),
-        deleted_at: Set(Some(Utc::now())),
+        deleted_at: Set(Some(SystemClock.now())),
         ..Default::default()
     }
     .insert(&db)
@@ -1514,7 +1515,7 @@ async fn task_publication_is_transactional_and_survives_owner_takeover() {
         Some(snapshot),
         "an active live resource should remain reusable"
     );
-    let now = Utc::now();
+    let now = SystemClock.now();
     let mut policy = crate::storage::connectors::test_support::local_policy(
         std::env::temp_dir()
             .join(format!("task-publication-{}", task.id))
@@ -1592,7 +1593,7 @@ async fn corrupt_publication_is_an_error_instead_of_permission_to_repeat_a_side_
         BackgroundTaskKind::ArchiveExtract,
         BackgroundTaskStatus::Processing,
         0,
-        Some(Utc::now() + chrono::Duration::seconds(60)),
+        Some(SystemClock.now() + chrono::Duration::seconds(60)),
     )
     .await;
     let publication = TaskResourcePublication::new(TaskLease::new(task.id, 0), "directory:root");
@@ -1620,7 +1621,7 @@ async fn corrupt_publication_is_an_error_instead_of_permission_to_repeat_a_side_
 #[tokio::test]
 async fn stale_runtime_snapshot_cannot_bypass_the_authoritative_cluster_quota() {
     let state = build_dispatch_test_state().await;
-    let now = Utc::now();
+    let now = SystemClock.now();
     insert_dispatch_test_task(
         state.writer_db(),
         BackgroundTaskKind::ThumbnailGenerate,
@@ -1688,7 +1689,7 @@ async fn reclaiming_a_canceling_task_acknowledges_without_running_its_invalid_pa
         BackgroundTaskKind::ArchiveCompress,
         BackgroundTaskStatus::Processing,
         -3,
-        Some(Utc::now() - chrono::Duration::seconds(1)),
+        Some(SystemClock.now() - chrono::Duration::seconds(1)),
     )
     .await;
     background_task::Entity::update_many()
@@ -1729,7 +1730,7 @@ async fn cancellation_acknowledgement_is_fenced_to_the_current_owner() {
         BackgroundTaskKind::ArchiveCompress,
         BackgroundTaskStatus::Processing,
         0,
-        Some(Utc::now() + chrono::Duration::seconds(60)),
+        Some(SystemClock.now() + chrono::Duration::seconds(60)),
     )
     .await;
     background_task::Entity::update_many()
@@ -1742,7 +1743,7 @@ async fn cancellation_acknowledgement_is_fenced_to_the_current_owner() {
         .exec(state.writer_db())
         .await
         .unwrap();
-    let expiry = Utc::now() + chrono::Duration::hours(1);
+    let expiry = SystemClock.now() + chrono::Duration::hours(1);
     assert!(
         !crate::services::task::cancel::acknowledge(
             state.writer_db(),
@@ -1830,7 +1831,7 @@ async fn success_confirmation_requires_terminal_state_and_current_token() {
         BackgroundTaskKind::ArchiveCompress,
         BackgroundTaskStatus::Processing,
         0,
-        Some(Utc::now() + chrono::Duration::seconds(60)),
+        Some(SystemClock.now() + chrono::Duration::seconds(60)),
     )
     .await;
     let store = BackgroundTaskExecutionStore::new(state.clone());
@@ -1882,7 +1883,7 @@ async fn cancellation_fences_outcome_adapters_and_defers_cleanup_to_acknowledgem
         BackgroundTaskKind::FolderTreeMutation,
         BackgroundTaskStatus::Processing,
         0,
-        Some(Utc::now() + chrono::Duration::seconds(60)),
+        Some(SystemClock.now() + chrono::Duration::seconds(60)),
     )
     .await;
     let mut update = task.into_active_model();
@@ -1918,7 +1919,7 @@ async fn cancellation_fences_outcome_adapters_and_defers_cleanup_to_acknowledgem
                 lease,
                 TaskRetryUpdate {
                     attempt_count: 1,
-                    retry_at: Utc::now(),
+                    retry_at: SystemClock.now(),
                     storage_error: "retry must not win",
                     display_error: "retry must not win",
                     failed_steps_json: Some("[]"),
@@ -1938,7 +1939,7 @@ async fn cancellation_fences_outcome_adapters_and_defers_cleanup_to_acknowledgem
                     display_error: "failure must not win",
                     failed_steps_json: Some("[]"),
                     failure_can_retry: false,
-                    finished_at: Utc::now(),
+                    finished_at: SystemClock.now(),
                 },
             )
             .await

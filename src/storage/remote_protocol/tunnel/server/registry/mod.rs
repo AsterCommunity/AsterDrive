@@ -449,9 +449,10 @@ pub fn reverse_tunnel_offline_error(remote_node_id: i64) -> crate::errors::Aster
 mod tests {
     use super::*;
     use aster_drive_model::types::RemoteNodeTransportMode;
+    use aster_forge_utils::time::{Clock as _, SystemClock};
 
     fn test_remote_node() -> managed_follower::Model {
-        let now = chrono::Utc::now();
+        let now = SystemClock.now();
         managed_follower::Model {
             id: 42,
             name: "edge-a".to_string(),
@@ -474,8 +475,8 @@ mod tests {
 
     #[test]
     fn persisted_tunnel_handshake_time_obeys_online_ttl_boundary() {
-        assert!(is_recent_tunnel_handshake_at(chrono::Utc::now()));
-        let expired = chrono::Utc::now()
+        assert!(is_recent_tunnel_handshake_at(SystemClock.now()));
+        let expired = SystemClock.now()
             - chrono::Duration::from_std(REMOTE_TUNNEL_ONLINE_TTL).unwrap()
             - chrono::Duration::milliseconds(1);
         assert!(!is_recent_tunnel_handshake_at(expired));
@@ -485,7 +486,7 @@ mod tests {
     fn online_status_uses_the_newer_local_or_persisted_handshake() {
         let registry = RemoteTunnelRegistry::new();
         let mut node = test_remote_node();
-        let now = chrono::Utc::now();
+        let now = SystemClock.now();
         node.tunnel_last_handshake_at = Some(now);
         registry.last_handshake_at.insert(
             node.id,
@@ -668,7 +669,7 @@ mod tests {
             outage_generation: state.outage_generation,
             active_lanes: state.active_lanes,
             lane_count: state.lane_count,
-            observed_at: chrono::Utc::now(),
+            observed_at: SystemClock.now(),
             first_lane_id: state.first_lane_id.as_deref(),
         })
         .expect("details should serialize");

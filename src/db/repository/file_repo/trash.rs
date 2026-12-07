@@ -299,6 +299,7 @@ pub async fn find_all_by_team_paginated<C: ConnectionTrait>(
 mod cursor_budget_tests {
     use super::*;
     use aster_drive_model::entities::folder;
+    use aster_forge_utils::time::{Clock as _, SystemClock};
     use sea_orm::{ActiveModelTrait, Database, DbBackend, Schema, Set};
     use std::sync::{Arc, Mutex};
 
@@ -315,7 +316,7 @@ mod cursor_budget_tests {
         db.execute(&schema.create_table_from_entity(folder::Entity))
             .await
             .unwrap();
-        let now = Utc::now();
+        let now = SystemClock.now();
         for id in 1..=5 {
             file::ActiveModel {
                 id: Set(id),

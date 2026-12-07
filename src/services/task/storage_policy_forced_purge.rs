@@ -548,6 +548,7 @@ fn build_forced_purge_preview(
 mod tests {
     use super::*;
     use aster_drive_model::types::{StoredStoragePolicyAllowedTypes, StoredStoragePolicyConfig};
+    use aster_forge_utils::time::{Clock as _, SystemClock};
 
     /// Builds a stable policy model for digest and confirmation boundary tests.
     fn policy(name: &str) -> storage_policy::Model {
@@ -560,7 +561,7 @@ mod tests {
             allowed_types: StoredStoragePolicyAllowedTypes::from("[]".to_string()),
             is_default: false,
             chunk_size: 1,
-            created_at: chrono::Utc::now(),
+            created_at: SystemClock.now(),
             updated_at: chrono::DateTime::UNIX_EPOCH,
         }
     }

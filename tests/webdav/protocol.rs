@@ -1,6 +1,7 @@
 //! 集成测试：`webdav`。
 
 use crate::common;
+use aster_forge_utils::time::{Clock as _, SystemClock};
 
 use actix_web::test;
 use actix_web::{App, HttpServer, web};
@@ -196,7 +197,7 @@ fn runtime_number_config(key: &str, value: &str) -> SystemConfigEntry {
         namespace: String::new(),
         category: "webdav".to_string(),
         description: "test runtime config".to_string(),
-        updated_at: Utc::now(),
+        updated_at: SystemClock.now(),
         updated_by: None,
     }
 }
@@ -214,7 +215,7 @@ fn runtime_bool_config(key: &str, value: &str) -> SystemConfigEntry {
         namespace: String::new(),
         category: "webdav".to_string(),
         description: "test runtime config".to_string(),
-        updated_at: Utc::now(),
+        updated_at: SystemClock.now(),
         updated_by: None,
     }
 }
@@ -406,7 +407,7 @@ async fn start_real_webdav_server(state: PrimaryAppState) -> RunningWebdavServer
 }
 
 async fn seed_real_webdav_account(state: &PrimaryAppState) -> (String, String) {
-    let now = Utc::now();
+    let now = SystemClock.now();
     let default_policy_group =
         aster_drive::db::repository::policy_group_repo::find_default_group(state.writer_db())
             .await
@@ -461,7 +462,7 @@ async fn seed_real_webdav_account(state: &PrimaryAppState) -> (String, String) {
 async fn seed_real_team_webdav_accounts(
     state: &PrimaryAppState,
 ) -> (String, String, String, String, i64) {
-    let now = Utc::now();
+    let now = SystemClock.now();
     let default_policy_group =
         aster_drive::db::repository::policy_group_repo::find_default_group(state.writer_db())
             .await
@@ -1792,7 +1793,7 @@ async fn test_webdav_propfind_lockdiscovery_chunks_large_depth_one_directories()
         .await
         .expect("test user query should succeed")
         .expect("test user should exist");
-    let now = Utc::now();
+    let now = SystemClock.now();
     let parent = folder::ActiveModel {
         name: Set("large-lockdiscovery".to_string()),
         parent_id: Set(None),

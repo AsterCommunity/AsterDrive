@@ -1,5 +1,6 @@
 //! Azure Blob 存储驱动集成测试（使用 testcontainers + Azurite）
 
+use aster_forge_utils::time::{Clock as _, SystemClock};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Duration;
@@ -67,7 +68,10 @@ fn shared_key_signature(string_to_sign: &str) -> String {
 }
 
 async fn create_container_if_needed(endpoint: &str, container: &str) -> Result<(), String> {
-    let date = Utc::now().format("%a, %d %b %Y %H:%M:%S GMT").to_string();
+    let date = SystemClock
+        .now()
+        .format("%a, %d %b %Y %H:%M:%S GMT")
+        .to_string();
     let canonicalized_headers = format!("x-ms-date:{date}\nx-ms-version:{AZURE_STORAGE_VERSION}\n");
     let canonicalized_resource =
         format!("/{AZURITE_ACCOUNT}/{AZURITE_ACCOUNT}/{container}\nrestype:container");

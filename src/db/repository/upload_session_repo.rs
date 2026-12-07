@@ -673,6 +673,7 @@ pub(crate) async fn install_reserved_provider_session<C: sea_orm::ConnectionTrai
 #[cfg(test)]
 mod tests {
     use super::*;
+    use aster_forge_utils::time::{Clock as _, SystemClock};
     use chrono::{Duration, Utc};
     use sea_orm::{ActiveModelTrait, ConnectOptions, Database, DbBackend, IntoActiveModel, Schema};
 
@@ -694,7 +695,7 @@ mod tests {
 
     /// Build an upload-session fixture with required placement bindings and the state under test.
     fn session(id: &str, status: UploadSessionStatus) -> upload_session::Model {
-        let now = Utc::now();
+        let now = SystemClock.now();
         upload_session::Model {
             id: id.to_string(),
             user_id: 7,
@@ -766,7 +767,7 @@ mod tests {
             .unwrap()
             .into_active_model();
         active.status = sea_orm::Set(UploadSessionStatus::Uploading);
-        active.expires_at = sea_orm::Set(Utc::now() - Duration::seconds(1));
+        active.expires_at = sea_orm::Set(SystemClock.now() - Duration::seconds(1));
         active.update(&db).await.unwrap();
         assert!(
             !compare_exchange_provider_session(&db, "browser", &current, "expired")
@@ -802,13 +803,13 @@ mod tests {
                 None,
                 model.frontend_client_id.as_deref(),
                 10,
-                chrono::Utc::now(),
+                SystemClock.now(),
             )
             .await
             .expect("active session lookup should succeed");
             assert_eq!(recoverable.len(), 1);
 
-            let short_expiry = Utc::now() + Duration::seconds(15);
+            let short_expiry = SystemClock.now() + Duration::seconds(15);
             assert!(
                 try_fail_with_expiration(&db, &model.id, initial_status, short_expiry)
                     .await
@@ -827,7 +828,7 @@ mod tests {
                     None,
                     model.frontend_client_id.as_deref(),
                     10,
-                    chrono::Utc::now(),
+                    SystemClock.now(),
                 )
                 .await
                 .expect("recoverable lookup should succeed")
@@ -873,17 +874,17 @@ mod tests {
         active.folder_id = Some(42);
         active.into_active_model().insert(&db).await.unwrap();
         assert!(
-            exists_by_folder_id(&db, 42, chrono::Utc::now())
+            exists_by_folder_id(&db, 42, SystemClock.now())
                 .await
                 .unwrap()
         );
 
         let mut expired = session("folder-expired", UploadSessionStatus::Assembling);
         expired.folder_id = Some(44);
-        expired.expires_at = Utc::now() - Duration::seconds(1);
+        expired.expires_at = SystemClock.now() - Duration::seconds(1);
         expired.into_active_model().insert(&db).await.unwrap();
         assert!(
-            !exists_by_folder_id(&db, 44, chrono::Utc::now())
+            !exists_by_folder_id(&db, 44, SystemClock.now())
                 .await
                 .unwrap(),
             "expired sessions must not prevent empty-directory compensation"
@@ -893,7 +894,7 @@ mod tests {
         completed.folder_id = Some(43);
         completed.into_active_model().insert(&db).await.unwrap();
         assert!(
-            !exists_by_folder_id(&db, 43, chrono::Utc::now())
+            !exists_by_folder_id(&db, 43, SystemClock.now())
                 .await
                 .unwrap()
         );
@@ -916,7 +917,7 @@ mod tests {
                 &db,
                 &model.id,
                 UploadSessionStatus::Uploading,
-                Utc::now() + Duration::seconds(15),
+                SystemClock.now() + Duration::seconds(15),
             )
             .await
             .expect("stale terminal transition should execute")
@@ -959,9 +960,14 @@ mod tests {
             assert_eq!(completed.file_id, Some(123));
             assert!(completed.object_temp_key.is_none());
             assert!(
-                !try_fail_with_expiration(&db, &id, UploadSessionStatus::Assembling, Utc::now())
-                    .await
-                    .unwrap()
+                !try_fail_with_expiration(
+                    &db,
+                    &id,
+                    UploadSessionStatus::Assembling,
+                    SystemClock.now()
+                )
+                .await
+                .unwrap()
             );
         }
     }
@@ -983,7 +989,7 @@ mod tests {
                 &db,
                 &model.id,
                 UploadSessionStatus::Assembling,
-                Utc::now() + Duration::seconds(15),
+                SystemClock.now() + Duration::seconds(15),
             )
             .await
             .unwrap(),
@@ -998,18 +1004,22 @@ mod tests {
     async fn stale_assembly_failure_requires_lease_timestamp_match() {
         let db = build_test_db().await;
         let mut model = session("lease-race", UploadSessionStatus::Assembling);
-        model.updated_at = Utc::now();
+        model.updated_at = SystemClock.now();
         model.clone().into_active_model().insert(&db).await.unwrap();
 
         let lease_deadline = model.updated_at - Duration::seconds(1);
-        assert!(touch_assembling(&db, &model.id, Utc::now()).await.unwrap());
+        assert!(
+            touch_assembling(&db, &model.id, SystemClock.now())
+                .await
+                .unwrap()
+        );
 
         assert!(
             !try_fail_with_expiration_if_lease_stale(
                 &db,
                 &model.id,
                 lease_deadline,
-                Utc::now() + Duration::seconds(15),
+                SystemClock.now() + Duration::seconds(15),
             )
             .await
             .unwrap()
@@ -1046,7 +1056,7 @@ mod tests {
                 &db,
                 &model.id,
                 UploadSessionStatus::Assembling,
-                Utc::now() + Duration::seconds(60),
+                SystemClock.now() + Duration::seconds(60),
             )
             .await
             .unwrap(),

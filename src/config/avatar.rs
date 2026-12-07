@@ -65,6 +65,7 @@ pub fn resolve_local_avatar_root_dir(runtime_config: &RuntimeConfig) -> Result<P
 
 #[cfg(test)]
 mod tests {
+    use aster_forge_utils::time::{Clock as _, SystemClock};
     use std::path::PathBuf;
 
     use super::{
@@ -89,7 +90,7 @@ mod tests {
             namespace: String::new(),
             category: CONFIG_CATEGORY_USER_AVATAR.to_string(),
             description: "test".to_string(),
-            updated_at: Utc::now(),
+            updated_at: SystemClock.now(),
             updated_by: None,
         }
     }

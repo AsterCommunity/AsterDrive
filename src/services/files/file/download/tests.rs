@@ -1,3 +1,4 @@
+use aster_forge_utils::time::{Clock as _, SystemClock};
 use std::collections::HashMap;
 use std::sync::{
     Arc, RwLock,
@@ -321,7 +322,7 @@ where
     let forge_stores =
         crate::storage::connectors::test_support::migrate_current_storage_test_schema(&db).await;
 
-    let now = Utc::now();
+    let now = SystemClock.now();
     let mut policy = policy.unwrap_or_else(|| {
         crate::storage::connectors::test_support::local_policy(
             temp_root.to_string_lossy().into_owned(),
@@ -572,7 +573,7 @@ async fn download_reloads_content_and_etag_from_one_current_snapshot() {
         stale_bytes,
     );
 
-    let now = Utc::now() + chrono::Duration::seconds(1);
+    let now = SystemClock.now() + chrono::Duration::seconds(1);
     let current_blob = file_repo::create_blob(
         state.writer_db(),
         file_blob::ActiveModel {

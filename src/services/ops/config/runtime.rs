@@ -319,6 +319,7 @@ pub(crate) fn map_config_core_error(error: aster_forge_config::ConfigCoreError) 
 
 #[cfg(test)]
 mod tests {
+    use aster_forge_utils::time::{Clock as _, SystemClock};
     use std::sync::Arc;
     use std::sync::atomic::{AtomicU32, Ordering};
     use std::time::Duration;
@@ -487,7 +488,7 @@ mod tests {
         )
         .await
         .expect("config reload test defaults should load");
-        let now = chrono::Utc::now();
+        let now = SystemClock.now();
         let mut policy = crate::storage::connectors::test_support::s3_policy(
             "https://old.example.com",
             "test",

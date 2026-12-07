@@ -2,6 +2,7 @@
 
 // Issue #37 refactor contract tests — 验证 service 层 API 契约未因重构破坏
 use crate::common;
+use aster_forge_utils::time::{Clock as _, SystemClock};
 
 use actix_web::test;
 use serde_json::Value;
@@ -97,21 +98,21 @@ async fn test_share_cookie_signatures_are_token_specific_and_deterministic() {
         "token-alpha",
         &binding,
         None,
-        chrono::Utc::now().timestamp(),
+        SystemClock.now().timestamp(),
         secret,
     );
     let sig2 = aster_drive::services::share::sign_share_cookie(
         "token-beta",
         &binding,
         None,
-        chrono::Utc::now().timestamp(),
+        SystemClock.now().timestamp(),
         secret,
     );
     let sig1_replay = aster_drive::services::share::sign_share_cookie(
         "token-alpha",
         &binding,
         None,
-        chrono::Utc::now().timestamp(),
+        SystemClock.now().timestamp(),
         secret,
     );
 
@@ -119,7 +120,7 @@ async fn test_share_cookie_signatures_are_token_specific_and_deterministic() {
         sig1, sig2,
         "different tokens should produce different signatures"
     );
-    let now = chrono::Utc::now().timestamp();
+    let now = SystemClock.now().timestamp();
     assert!(
         aster_drive::services::share::verify_share_cookie(
             "token-alpha",
@@ -152,7 +153,7 @@ async fn test_share_cookie_signature_format_is_sha256_hex() {
         "any-token",
         &binding,
         None,
-        chrono::Utc::now().timestamp(),
+        SystemClock.now().timestamp(),
         secret,
     );
 
@@ -184,7 +185,7 @@ async fn test_share_cookie_forged_signature_rejected() {
         "wrong-token",
         &binding,
         None,
-        chrono::Utc::now().timestamp(),
+        SystemClock.now().timestamp(),
         secret,
     );
 
@@ -193,7 +194,7 @@ async fn test_share_cookie_forged_signature_rejected() {
         &sig_wrong,
         &binding,
         None,
-        chrono::Utc::now().timestamp(),
+        SystemClock.now().timestamp(),
         secret,
     );
     assert!(

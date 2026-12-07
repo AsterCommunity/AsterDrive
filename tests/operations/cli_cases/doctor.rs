@@ -1,5 +1,6 @@
 //! CLI doctor integration contracts.
 use super::*;
+use aster_forge_utils::time::{Clock as _, SystemClock};
 
 #[tokio::test]
 async fn test_root_binary_doctor_defaults_to_json_output() {
@@ -267,7 +268,7 @@ async fn test_root_binary_doctor_deep_fix_repairs_counters() {
 
     let mut blob_active: aster_drive_model::entities::file_blob::ActiveModel = blob.into();
     blob_active.ref_count = Set(0);
-    blob_active.updated_at = Set(Utc::now());
+    blob_active.updated_at = Set(SystemClock.now());
     blob_active.update(&db).await.unwrap();
 
     let preview = run_aster_drive(&[
@@ -354,7 +355,7 @@ async fn test_root_binary_doctor_scope_and_policy_filter_limit_deep_checks() {
 
     let mut blob_active: aster_drive_model::entities::file_blob::ActiveModel = blob.into();
     blob_active.ref_count = Set(0);
-    blob_active.updated_at = Set(Utc::now());
+    blob_active.updated_at = Set(SystemClock.now());
     blob_active.update(&db).await.unwrap();
 
     let output = run_aster_drive(&[

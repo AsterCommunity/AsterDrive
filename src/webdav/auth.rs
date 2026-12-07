@@ -298,6 +298,7 @@ mod tests {
         hash_password_with_policy,
     };
     use aster_forge_db::DatabaseConfig;
+    use aster_forge_utils::time::{Clock as _, SystemClock};
     use base64::Engine;
     use chrono::Utc;
     use sea_orm::{ActiveModelTrait, IntoActiveModel, Set};
@@ -373,7 +374,7 @@ mod tests {
     async fn seed_webdav_account(
         state: &PrimaryAppState,
     ) -> (String, String, i64, i64, Option<i64>) {
-        let now = Utc::now();
+        let now = SystemClock.now();
         let user = user::ActiveModel {
             username: Set("webdav-auth-user".to_string()),
             email: Set("webdav-auth-user@example.com".to_string()),

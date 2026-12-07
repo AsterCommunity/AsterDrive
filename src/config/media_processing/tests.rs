@@ -7,6 +7,7 @@ use crate::config::operations::{
 use aster_drive_model::types::MediaProcessorKind;
 use aster_forge_config::SystemConfigEntry;
 use aster_forge_config::{ConfigSource, ConfigValueType};
+use aster_forge_utils::time::{Clock as _, SystemClock};
 use chrono::Utc;
 
 use super::{
@@ -43,7 +44,7 @@ fn config_model(key: &str, value: &str) -> SystemConfigEntry {
         namespace: String::new(),
         category: CONFIG_CATEGORY_FILE_PROCESSING_MEDIA.to_string(),
         description: "test".to_string(),
-        updated_at: Utc::now(),
+        updated_at: SystemClock.now(),
         updated_by: None,
     }
 }

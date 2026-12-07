@@ -347,6 +347,7 @@ fn verify_shared_payload(
 mod tests {
     use super::{ShareStreamSubject, build_payload, decode_payload, encode_payload, stream_path};
     use crate::config::RuntimeConfig;
+    use aster_forge_utils::time::{Clock as _, SystemClock};
     use chrono::Utc;
 
     #[test]
@@ -356,7 +357,7 @@ mod tests {
             ShareStreamSubject::ShareFile {
                 share_token: "share".into(),
             },
-            Utc::now(),
+            SystemClock.now(),
             3600,
         ))
         .unwrap();
@@ -377,7 +378,7 @@ mod tests {
                 share_token: "share_token".to_string(),
                 file_id: 42,
             },
-            Utc::now(),
+            SystemClock.now(),
             3600,
         );
         let encoded = encode_payload(&payload).unwrap();
@@ -397,14 +398,14 @@ mod tests {
 
     #[test]
     fn payload_uses_supplied_ttl() {
-        let before = Utc::now().timestamp();
+        let before = SystemClock.now().timestamp();
         let payload = build_payload(
             ShareStreamSubject::ShareFile {
                 share_token: "share_token".to_string(),
             },
             7200,
         );
-        let after = Utc::now().timestamp();
+        let after = SystemClock.now().timestamp();
 
         assert!(payload.exp >= before + 7200);
         assert!(payload.exp <= after + 7200);

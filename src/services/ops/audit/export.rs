@@ -463,6 +463,7 @@ impl Drop for ExportProgress {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use aster_forge_utils::time::{Clock as _, SystemClock};
 
     #[test]
     fn sensitive_detail_keys_are_removed_recursively_without_dropping_safe_flags() {
@@ -525,7 +526,7 @@ mod tests {
             details: details.map(str::to_string),
             ip_address: None,
             user_agent: None,
-            created_at: chrono::Utc::now(),
+            created_at: SystemClock.now(),
         }
     }
 

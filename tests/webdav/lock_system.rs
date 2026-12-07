@@ -1,6 +1,7 @@
 //! 集成测试：`webdav_lock_system`。
 
 use crate::common;
+use aster_forge_utils::time::{Clock as _, SystemClock};
 use aster_forge_webdav::{DavLockAcquireRequest, DavLockError, DavMutationCredentials};
 
 use std::io::Cursor;
@@ -1037,7 +1038,7 @@ async fn test_db_lock_system_scopes_same_path_to_workspace_namespace() {
             .await
             .unwrap()
             .expect("foreign lock must survive rejected lifecycle requests");
-    assert!(retained.timeout_at.unwrap() < chrono::Utc::now() + chrono::Duration::seconds(120));
+    assert!(retained.timeout_at.unwrap() < SystemClock.now() + chrono::Duration::seconds(120));
 }
 
 /// 同 workspace 的两个受限挂载都能有 `/same.txt`，呈现路径相等不代表同一资源。

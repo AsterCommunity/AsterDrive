@@ -385,6 +385,7 @@ fn can_browser_render_image(file: &file::Model) -> bool {
 
 #[cfg(test)]
 mod tests {
+    use aster_forge_utils::time::{Clock as _, SystemClock};
     use std::sync::Arc;
 
     use async_trait::async_trait;
@@ -586,7 +587,7 @@ mod tests {
             crate::storage::connectors::test_support::migrate_current_storage_test_schema(&db)
                 .await;
 
-        let now = Utc::now();
+        let now = SystemClock.now();
         let mut policy = policy.unwrap_or_else(|| {
             crate::storage::connectors::test_support::local_policy(
                 temp_root.to_string_lossy().into_owned(),
@@ -1294,8 +1295,8 @@ mod tests {
             extension: "jpg".to_string(),
             compound_extension: None,
             file_category: aster_forge_file_classification::FileCategory::Image,
-            created_at: Utc::now(),
-            updated_at: Utc::now(),
+            created_at: SystemClock.now(),
+            updated_at: SystemClock.now(),
             deleted_at: None,
         };
 
@@ -1430,7 +1431,7 @@ mod tests {
             handle
                 .lifecycle
                 .as_ref()
-                .is_some_and(|value| value.expires_at > chrono::Utc::now())
+                .is_some_and(|value| value.expires_at > SystemClock.now())
         );
 
         let parsed =

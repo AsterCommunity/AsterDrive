@@ -8,6 +8,7 @@ use crate::errors::AsterError;
 use actix_web::{App, HttpRequest, HttpResponse, HttpServer, web};
 use aster_drive_storage::error::StorageErrorKind;
 use aster_drive_storage::{DirectDownloadOptions, StorageCapacityInfo, StorageCapacityStatus};
+use aster_forge_utils::time::{Clock as _, SystemClock};
 use std::collections::HashMap;
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
@@ -85,7 +86,7 @@ fn log_request(req: &HttpRequest, body: &[u8], log: &web::Data<Arc<ProtocolLog>>
 }
 
 fn profile_json(target_key: &str) -> serde_json::Value {
-    let now = chrono::Utc::now();
+    let now = SystemClock.now();
     serde_json::json!({
         "target_key": target_key,
         "name": "Local ingress",
@@ -147,7 +148,7 @@ async fn spawn_protocol_server() -> (TestHttpServer, Arc<ProtocolLog>) {
                     available_bytes: Some(600),
                     used_bytes: Some(400),
                     source: "remote_test".to_string(),
-                    observed_at: chrono::Utc::now(),
+                    observed_at: SystemClock.now(),
                 }
             }
         }))
@@ -1453,7 +1454,7 @@ fn remote_storage_target_capabilities_require_enabled_and_matching_connector() {
 
 #[test]
 fn v6_target_info_contains_only_connector_owned_configuration() {
-    let now = chrono::Utc::now();
+    let now = SystemClock.now();
     let info = RemoteStorageTargetInfo {
         target_key: "rst_v6".into(),
         name: "V6 target".into(),

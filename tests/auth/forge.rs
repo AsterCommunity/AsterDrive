@@ -1,5 +1,6 @@
 //! Forge adapter regressions with the real Drive writer transaction, schema, and HTTP router.
 use crate::common;
+use aster_forge_utils::time::{Clock as _, SystemClock};
 
 use actix_web::test;
 use aster_drive::{
@@ -199,7 +200,7 @@ async fn runtime_ttl_reload_changes_issuance_without_replacing_the_instance_coor
             "4567",
         ),
     ] {
-        let now = chrono::Utc::now();
+        let now = SystemClock.now();
         state
             .runtime_config
             .apply(aster_forge_config::SystemConfigEntry {
@@ -252,7 +253,7 @@ async fn stale_retry_has_no_mutation_or_audit_and_older_replay_remains_identifia
     );
     assert_eq!(audit_count(&state, id).await, 1);
     assert!(
-        auth_session_repo::list_active_for_user(state.writer_db(), id, chrono::Utc::now())
+        auth_session_repo::list_active_for_user(state.writer_db(), id, SystemClock.now())
             .await
             .unwrap()
             .is_empty()
@@ -300,7 +301,7 @@ async fn database_cas_checks_every_fence_and_keeps_subsecond_last_seen_monotonic
                 .await
                 .unwrap()
                 .unwrap();
-        let now = chrono::Utc::now();
+        let now = SystemClock.now();
         if case == 3 || case == 4 {
             let mut active = stored.into_active_model();
             if case == 3 {
@@ -375,7 +376,7 @@ async fn exhausted_account_generation_fails_without_partial_reuse_effects() {
     .await
     .unwrap();
     refresh(&state, &token).await.unwrap();
-    let before = auth_session_repo::list_active_for_user(state.writer_db(), id, chrono::Utc::now())
+    let before = auth_session_repo::list_active_for_user(state.writer_db(), id, SystemClock.now())
         .await
         .unwrap();
     assert!(matches!(
@@ -390,7 +391,7 @@ async fn exhausted_account_generation_fails_without_partial_reuse_effects() {
         i64::MAX
     );
     assert_eq!(
-        auth_session_repo::list_active_for_user(state.writer_db(), id, chrono::Utc::now())
+        auth_session_repo::list_active_for_user(state.writer_db(), id, SystemClock.now())
             .await
             .unwrap(),
         before
@@ -414,7 +415,7 @@ async fn exhausted_generation_rejects_account_revoke_and_password_changes_atomic
     user.session_version = Set(i64::MAX);
     let original = user.update(state.writer_db()).await.unwrap();
     let sessions =
-        auth_session_repo::list_active_for_user(state.writer_db(), id, chrono::Utc::now())
+        auth_session_repo::list_active_for_user(state.writer_db(), id, SystemClock.now())
             .await
             .unwrap();
     assert!(matches!(
@@ -430,7 +431,7 @@ async fn exhausted_generation_rejects_account_revoke_and_password_changes_atomic
         original
     );
     assert_eq!(
-        auth_session_repo::list_active_for_user(state.writer_db(), id, chrono::Utc::now())
+        auth_session_repo::list_active_for_user(state.writer_db(), id, SystemClock.now())
             .await
             .unwrap(),
         sessions
@@ -457,7 +458,7 @@ async fn concurrent_account_revoke_and_refresh_reuse_never_lose_generation_updat
     assert_eq!(version, if code == "E062" { 3 } else { 2 });
     assert_eq!(audit_count(&state, id).await, u64::from(code == "E062"));
     assert!(
-        auth_session_repo::list_active_for_user(state.writer_db(), id, chrono::Utc::now())
+        auth_session_repo::list_active_for_user(state.writer_db(), id, SystemClock.now())
             .await
             .unwrap()
             .is_empty()
@@ -634,7 +635,7 @@ async fn refresh_and_authorization_never_touch_the_obsolete_auth_cache() {
     assert_eq!(audit_count(&state, id).await, 1);
     assert_eq!(cache.accesses.load(Ordering::SeqCst), 0);
     assert!(
-        auth_session_repo::list_active_for_user(state.writer_db(), id, chrono::Utc::now())
+        auth_session_repo::list_active_for_user(state.writer_db(), id, SystemClock.now())
             .await
             .unwrap()
             .is_empty()
@@ -756,7 +757,7 @@ async fn foreign_account_session_and_expired_persistence_do_not_rotate_or_revoke
             .unwrap()
             .unwrap()
             .into_active_model();
-    session.refresh_expires_at = Set(chrono::Utc::now() - chrono::Duration::seconds(1));
+    session.refresh_expires_at = Set(SystemClock.now() - chrono::Duration::seconds(1));
     session.update(state.writer_db()).await.unwrap();
     assert!(matches!(
         refresh(&state, &token).await,
@@ -840,7 +841,7 @@ async fn sqlite_audit_failure_rolls_back_reuse_version_and_session_purge() {
         1
     );
     assert_eq!(
-        auth_session_repo::list_active_for_user(state.writer_db(), id, chrono::Utc::now())
+        auth_session_repo::list_active_for_user(state.writer_db(), id, SystemClock.now())
             .await
             .unwrap()
             .len(),
@@ -863,7 +864,7 @@ async fn sqlite_commit_failure_rolls_back_completed_reuse_writes_and_preserves_a
     }
     refresh(&state, &token).await.unwrap();
     let sessions =
-        auth_session_repo::list_active_for_user(state.writer_db(), id, chrono::Utc::now())
+        auth_session_repo::list_active_for_user(state.writer_db(), id, SystemClock.now())
             .await
             .unwrap();
     state
@@ -893,7 +894,7 @@ async fn sqlite_commit_failure_rolls_back_completed_reuse_writes_and_preserves_a
         1
     );
     assert_eq!(
-        auth_session_repo::list_active_for_user(state.writer_db(), id, chrono::Utc::now())
+        auth_session_repo::list_active_for_user(state.writer_db(), id, SystemClock.now())
             .await
             .unwrap(),
         sessions
@@ -951,13 +952,13 @@ async fn logout_revokes_rotated_session_and_delayed_access_without_affecting_oth
     )
     .await
     .unwrap();
-    let before = auth_session_repo::list_active_for_user(state.writer_db(), id, chrono::Utc::now())
+    let before = auth_session_repo::list_active_for_user(state.writer_db(), id, SystemClock.now())
         .await
         .unwrap();
     for rejected in [&access, "not-a-jwt"] {
         assert!(!local::revoke_refresh_token(&state, rejected).await.unwrap());
         assert_eq!(
-            auth_session_repo::list_active_for_user(state.writer_db(), id, chrono::Utc::now())
+            auth_session_repo::list_active_for_user(state.writer_db(), id, SystemClock.now())
                 .await
                 .unwrap(),
             before
@@ -1026,11 +1027,11 @@ async fn revoke_other_sessions_rejects_unowned_missing_and_revoked_current_ident
     let foreign_jti = claims(&state, &foreign, AuthTokenType::Refresh)
         .jti
         .unwrap();
-    let before = auth_session_repo::list_active_for_user(state.writer_db(), id, chrono::Utc::now())
+    let before = auth_session_repo::list_active_for_user(state.writer_db(), id, SystemClock.now())
         .await
         .unwrap();
     let foreign_before =
-        auth_session_repo::list_active_for_user(state.writer_db(), other.id, chrono::Utc::now())
+        auth_session_repo::list_active_for_user(state.writer_db(), other.id, SystemClock.now())
             .await
             .unwrap();
     assert!(matches!(
@@ -1047,13 +1048,13 @@ async fn revoke_other_sessions_rejects_unowned_missing_and_revoked_current_ident
         Err(AsterError::RecordNotFound(_))
     ));
     assert_eq!(
-        auth_session_repo::list_active_for_user(state.writer_db(), id, chrono::Utc::now())
+        auth_session_repo::list_active_for_user(state.writer_db(), id, SystemClock.now())
             .await
             .unwrap(),
         before
     );
     assert_eq!(
-        auth_session_repo::list_active_for_user(state.writer_db(), other.id, chrono::Utc::now())
+        auth_session_repo::list_active_for_user(state.writer_db(), other.id, SystemClock.now())
             .await
             .unwrap(),
         foreign_before
@@ -1078,7 +1079,7 @@ async fn revoke_other_sessions_rejects_unowned_missing_and_revoked_current_ident
         Some(revoked)
     );
     assert_eq!(
-        auth_session_repo::list_active_for_user(state.writer_db(), other.id, chrono::Utc::now())
+        auth_session_repo::list_active_for_user(state.writer_db(), other.id, SystemClock.now())
             .await
             .unwrap(),
         foreign_before
@@ -1100,11 +1101,11 @@ async fn revoke_other_sessions_rejects_unowned_missing_and_revoked_current_ident
 async fn session_cleanup_only_deletes_expired_rows_and_is_idempotent() {
     let (state, access, token, id) = fixture().await;
     let original =
-        auth_session_repo::list_active_for_user(state.writer_db(), id, chrono::Utc::now())
+        auth_session_repo::list_active_for_user(state.writer_db(), id, SystemClock.now())
             .await
             .unwrap()
             .remove(0);
-    let now = chrono::Utc::now();
+    let now = SystemClock.now();
     let mut retained_tombstone = String::new();
     for (expired, revoked) in [(true, false), (true, true), (false, true)] {
         let session_id = uuid::Uuid::new_v4().to_string();
@@ -1140,7 +1141,7 @@ async fn session_cleanup_only_deletes_expired_rows_and_is_idempotent() {
         2
     );
     assert_eq!(
-        auth_session_repo::list_active_for_user(state.writer_db(), id, chrono::Utc::now())
+        auth_session_repo::list_active_for_user(state.writer_db(), id, SystemClock.now())
             .await
             .unwrap(),
         vec![original]
@@ -1176,7 +1177,7 @@ async fn invalid_persisted_refresh_identifiers_fail_closed_without_reuse_side_ef
 
     let (state, access, token, id) = fixture().await;
     let original =
-        auth_session_repo::list_active_for_user(state.writer_db(), id, chrono::Utc::now())
+        auth_session_repo::list_active_for_user(state.writer_db(), id, SystemClock.now())
             .await
             .unwrap()
             .remove(0);
@@ -1228,7 +1229,7 @@ async fn sqlite_unresolved_cas_conflict_returns_no_tokens_and_allows_retry_after
     if state.writer_db().get_database_backend() != sea_orm::DbBackend::Sqlite {
         return;
     }
-    let before = auth_session_repo::list_active_for_user(state.writer_db(), id, chrono::Utc::now())
+    let before = auth_session_repo::list_active_for_user(state.writer_db(), id, SystemClock.now())
         .await
         .unwrap();
     state.writer_db().execute_unprepared(
@@ -1249,7 +1250,7 @@ async fn sqlite_unresolved_cas_conflict_returns_no_tokens_and_allows_retry_after
     let body: serde_json::Value = test::read_body_json(response).await;
     assert_eq!(body["code"], "database.error");
     assert_eq!(
-        auth_session_repo::list_active_for_user(state.writer_db(), id, chrono::Utc::now())
+        auth_session_repo::list_active_for_user(state.writer_db(), id, SystemClock.now())
             .await
             .unwrap(),
         before
@@ -1274,7 +1275,7 @@ async fn sqlite_unresolved_cas_conflict_returns_no_tokens_and_allows_retry_after
 #[actix_web::test]
 async fn signed_claims_outside_drive_account_bounds_are_rejected_without_mutation() {
     let (state, access, token, id) = fixture().await;
-    let before = auth_session_repo::list_active_for_user(state.writer_db(), id, chrono::Utc::now())
+    let before = auth_session_repo::list_active_for_user(state.writer_db(), id, SystemClock.now())
         .await
         .unwrap();
     for (subject, version) in [
@@ -1323,7 +1324,7 @@ async fn signed_claims_outside_drive_account_bounds_are_rejected_without_mutatio
         Err(aster_drive::errors::AsterError::AuthTokenInvalid(_))
     ));
     assert_eq!(
-        auth_session_repo::list_active_for_user(state.writer_db(), id, chrono::Utc::now())
+        auth_session_repo::list_active_for_user(state.writer_db(), id, SystemClock.now())
             .await
             .unwrap(),
         before

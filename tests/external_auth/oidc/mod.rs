@@ -1,3 +1,4 @@
+use aster_forge_utils::time::{Clock as _, SystemClock};
 pub mod dex;
 pub mod mock;
 
@@ -187,7 +188,7 @@ fn oidc_external_auth_provider_model(
     enabled: bool,
     scopes: &str,
 ) -> external_auth_provider::ActiveModel {
-    let now = Utc::now();
+    let now = SystemClock.now();
     external_auth_provider::ActiveModel {
         key: Set(key.to_string()),
         display_name: Set(format!("{key} provider")),
@@ -529,7 +530,7 @@ pub async fn latest_oidc_email_verification_token(
         "/api/v1/auth/external-auth/email-verification/confirm?token=",
     )
     .expect("OIDC email verification token should be present");
-    let flow = aster_drive::db::repository::external_auth_email_verification_flow_repo::find_active_by_verification_token_hash(state.writer_db(), &aster_forge_crypto::sha256_hex(token.as_bytes()), chrono::Utc::now()).await.unwrap().unwrap();
+    let flow = aster_drive::db::repository::external_auth_email_verification_flow_repo::find_active_by_verification_token_hash(state.writer_db(), &aster_forge_crypto::sha256_hex(token.as_bytes()), SystemClock.now()).await.unwrap().unwrap();
     super::remember_recovery_cookie(&token, super::recovery_cookie(&flow.flow_token_hash));
     token
 }

@@ -160,6 +160,7 @@ mod tests {
     use crate::config::{Config, DeploymentProfile};
     use aster_drive_model::entities::managed_follower;
     use aster_drive_model::types::RemoteNodeTransportMode;
+    use aster_forge_utils::time::{Clock as _, SystemClock};
     use sea_orm::{ActiveModelTrait, Set};
 
     async fn setup_db() -> sea_orm::DatabaseConnection {
@@ -247,7 +248,7 @@ mod tests {
     #[tokio::test]
     async fn cluster_topology_detects_enabled_reverse_tunnel_nodes() {
         let db = setup_db().await;
-        let now = chrono::Utc::now();
+        let now = SystemClock.now();
         managed_follower::ActiveModel {
             name: Set("follower-a".to_string()),
             base_url: Set(String::new()),

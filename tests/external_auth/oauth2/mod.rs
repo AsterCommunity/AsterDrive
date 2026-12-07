@@ -1,3 +1,4 @@
+use aster_forge_utils::time::{Clock as _, SystemClock};
 pub mod mock;
 
 pub use mock::{TokenAuthObservation, start_mock_oauth2_provider};
@@ -214,7 +215,7 @@ pub fn external_auth_provider_model(
     base_url: &str,
     enabled: bool,
 ) -> external_auth_provider::ActiveModel {
-    let now = Utc::now();
+    let now = SystemClock.now();
     external_auth_provider::ActiveModel {
         key: Set(key.to_string()),
         display_name: Set(format!("{key} provider")),

@@ -8,6 +8,7 @@ use aster_drive::services::storage_policy::policy::placement::{
     StoragePlacementContext, resolve_placement,
 };
 use aster_forge_file_classification::FileCategory;
+use aster_forge_utils::time::{Clock as _, SystemClock};
 
 use actix_web::test;
 use async_trait::async_trait;
@@ -1520,7 +1521,7 @@ async fn test_policy_connector_promotion_ignores_expired_uploads_and_virtual_emp
             user_id: user.id,
             object_temp_key: None,
             status: None,
-            expires_at: Some(Utc::now() - Duration::minutes(1)),
+            expires_at: Some(SystemClock.now() - Duration::minutes(1)),
         },
     )
     .await;
@@ -2091,7 +2092,7 @@ async fn create_policy_upload_session(
     use aster_drive::db::repository::upload_session_repo;
     use sea_orm::Set;
 
-    let now = Utc::now();
+    let now = SystemClock.now();
     upload_session_repo::create(
         state.writer_db(),
         aster_drive_model::entities::upload_session::ActiveModel {
@@ -2912,7 +2913,7 @@ async fn test_policy_force_delete_schedules_late_temp_object_cleanup() {
     );
 
     let mut active: background_task::ActiveModel = cleanup_task.clone().into();
-    active.next_run_at = Set(Utc::now() - Duration::seconds(1));
+    active.next_run_at = Set(SystemClock.now() - Duration::seconds(1));
     active.update(&db).await.unwrap();
 
     let stats = task::dispatch_due(&state).await.unwrap();
@@ -4636,7 +4637,7 @@ async fn test_resolve_policy_fails_without_user_policy_group() {
         .unwrap();
     let mut active: aster_drive_model::entities::user::ActiveModel = model.into();
     active.policy_group_id = Set(None);
-    active.updated_at = Set(chrono::Utc::now());
+    active.updated_at = Set(SystemClock.now());
     active.update(state.writer_db()).await.unwrap();
     state
         .driver_registry
@@ -4703,7 +4704,7 @@ async fn test_resolve_policy_fails_for_disabled_assigned_policy_group() {
         .unwrap();
     let mut user_active: aster_drive_model::entities::user::ActiveModel = user_model.into();
     user_active.policy_group_id = Set(Some(group.id));
-    user_active.updated_at = Set(chrono::Utc::now());
+    user_active.updated_at = Set(SystemClock.now());
     user_active.update(state.writer_db()).await.unwrap();
 
     let group_model = policy_group_repo::find_group_by_id(state.writer_db(), group.id)
@@ -4712,7 +4713,7 @@ async fn test_resolve_policy_fails_for_disabled_assigned_policy_group() {
     let mut group_active: aster_drive_model::entities::storage_policy_group::ActiveModel =
         group_model.into();
     group_active.is_enabled = Set(false);
-    group_active.updated_at = Set(chrono::Utc::now());
+    group_active.updated_at = Set(SystemClock.now());
     group_active.update(state.writer_db()).await.unwrap();
 
     state
@@ -4816,7 +4817,7 @@ async fn test_resolve_policy_fails_when_policy_group_has_no_matching_rule() {
     .await
     .unwrap();
 
-    let now = chrono::Utc::now();
+    let now = SystemClock.now();
     let user_model = user_repo::find_by_id(state.writer_db(), user.id)
         .await
         .unwrap();

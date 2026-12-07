@@ -1827,6 +1827,7 @@ mod tests {
     use crate::services::task::is_task_worker_shutdown_requested;
     use aster_drive_storage::{StorageCapacityInfo, StorageCapacityStatus};
     use aster_forge_tasks::TaskLease;
+    use aster_forge_utils::time::{Clock as _, SystemClock};
     use tokio_util::sync::CancellationToken;
 
     fn capacity(
@@ -1839,7 +1840,7 @@ mod tests {
             available_bytes,
             used_bytes: None,
             source: "test".to_string(),
-            observed_at: chrono::Utc::now(),
+            observed_at: SystemClock.now(),
         }
     }
 

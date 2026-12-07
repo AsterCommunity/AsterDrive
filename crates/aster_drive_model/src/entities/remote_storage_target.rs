@@ -89,11 +89,12 @@ impl ActiveModelBehavior for ActiveModel {}
 #[cfg(test)]
 mod tests {
     use super::*;
+    use aster_forge_utils::time::{Clock as _, SystemClock};
 
     /// Verify debug uses only connector owned storage fields.
     #[test]
     fn debug_uses_only_connector_owned_storage_fields() {
-        let now = chrono::Utc::now();
+        let now = SystemClock.now();
         let model = Model {
             id: 1,
             master_binding_id: 2,

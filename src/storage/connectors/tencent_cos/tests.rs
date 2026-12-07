@@ -1,4 +1,5 @@
 use super::*;
+use aster_forge_utils::time::{Clock as _, SystemClock};
 
 #[test]
 fn cos_descriptor_advertises_server_upload_without_browser_write_capabilities() {
@@ -72,7 +73,7 @@ fn runtime(value: &str) -> crate::config::RuntimeConfig {
         namespace: String::new(),
         category: String::new(),
         description: String::new(),
-        updated_at: chrono::Utc::now(),
+        updated_at: SystemClock.now(),
         updated_by: None,
     });
     runtime

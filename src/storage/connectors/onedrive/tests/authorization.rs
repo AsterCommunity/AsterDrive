@@ -1,5 +1,6 @@
 //! OneDrive's real flow snapshot and shared final-write concurrency boundary.
 use super::*;
+use aster_forge_utils::time::{Clock as _, SystemClock};
 
 struct Fixture {
     db: sea_orm::DatabaseConnection,
@@ -64,7 +65,7 @@ impl Fixture {
             .start_authorization(&self.context(), &self.policy, "https://drive.test/callback")
             .await
             .unwrap();
-        let now = chrono::Utc::now();
+        let now = SystemClock.now();
         aster_drive_model::entities::storage_policy_authorization_flow::Model {
             id: 1,
             provider: start.provider,
@@ -181,7 +182,7 @@ async fn callback_reports_writer_failure_without_attempting_token_exchange() {
             &fixture.policy,
             &flow,
             "unused-code",
-            chrono::Utc::now(),
+            SystemClock.now(),
         )
         .await
         .err()
@@ -242,7 +243,7 @@ async fn changed_deleted_and_legacy_flows_fail_before_any_token_exchange() {
                 &fixture.policy,
                 &flow,
                 "never-send-this-code",
-                chrono::Utc::now(),
+                SystemClock.now(),
             )
             .await
             .err()

@@ -495,6 +495,7 @@ mod tests {
     use crate::config::RuntimeConfig;
     use crate::config::definitions::CONFIG_CATEGORY_SITE;
     use aster_forge_config::SystemConfigEntry;
+    use aster_forge_utils::time::{Clock as _, SystemClock};
     use base64::Engine;
     use chrono::Utc;
 
@@ -511,7 +512,7 @@ mod tests {
             namespace: String::new(),
             category: CONFIG_CATEGORY_SITE.to_string(),
             description: "test".to_string(),
-            updated_at: Utc::now(),
+            updated_at: SystemClock.now(),
             updated_by: None,
         }
     }
@@ -587,8 +588,8 @@ mod tests {
 
     #[test]
     fn preview_payload_nonce_makes_each_token_unique() {
-        let payload_a = build_payload(PreviewSubject::File { file_id: 1 }, chrono::Utc::now());
-        let payload_b = build_payload(PreviewSubject::File { file_id: 1 }, chrono::Utc::now());
+        let payload_a = build_payload(PreviewSubject::File { file_id: 1 }, SystemClock.now());
+        let payload_b = build_payload(PreviewSubject::File { file_id: 1 }, SystemClock.now());
 
         let encoded_a = encode_payload(&payload_a).expect("preview payload should encode");
         let encoded_b = encode_payload(&payload_b).expect("preview payload should encode");
@@ -606,7 +607,7 @@ mod tests {
                     "kind": "file",
                     "file_id": 1
                 },
-                "exp": Utc::now().timestamp() + 60,
+                "exp": SystemClock.now().timestamp() + 60,
                 "max_uses": 5
             })
             .to_string(),

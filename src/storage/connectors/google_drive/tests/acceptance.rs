@@ -2,6 +2,7 @@
 //! Google permissions, indexing behavior, session cancellation or OAuth consent.
 use super::*;
 use aster_drive_storage::StreamUploadAttempt;
+use aster_forge_utils::time::{Clock as _, SystemClock};
 use futures::FutureExt;
 use serde_json::json;
 use tokio::io::AsyncReadExt;
@@ -39,7 +40,7 @@ async fn google_drive_real_provider_acceptance() {
     let auth = credential.authorization.as_mut().unwrap();
     auth.access_token.clear();
     auth.refresh_token = Some(required("ASTER_TEST_GOOGLE_DRIVE_REFRESH_TOKEN"));
-    auth.expires_at = Some(Utc::now());
+    auth.expires_at = Some(SystemClock.now());
     auth.scopes = vec![
         if appdata {
             "https://www.googleapis.com/auth/drive.appdata"
