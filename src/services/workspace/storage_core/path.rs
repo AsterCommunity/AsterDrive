@@ -92,6 +92,7 @@ pub(crate) async fn ensure_upload_parent_path_with_created<
         state.forge_stores.clock.now(),
     )
     .await?;
+    let now = access.now();
     crate::services::files::folder::hierarchy::ensure_insertion_depth_on(
         db,
         scope,
@@ -130,14 +131,13 @@ pub(crate) async fn ensure_upload_parent_path_with_created<
                 workspace,
                 current_parent,
                 &crate::services::files::lock::SubmittedLockCredentials::none(),
-                state.forge_stores.clock.now(),
+                now,
             )
             .await?;
             let created_by_username = match actor_username {
                 Some(username) => username.to_string(),
                 None => load_scope_actor_username_cached(state, scope).await?,
             };
-            let now = state.forge_stores.clock.now();
             let model = match scope {
                 WorkspaceStorageScope::Personal { user_id } => folder::ActiveModel {
                     name: Set(segment.clone()),

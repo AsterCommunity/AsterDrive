@@ -136,6 +136,7 @@ impl DbLockSystem {
         path: &DavPath,
         deep: bool,
         visible_only: bool,
+        now: chrono::DateTime<chrono::Utc>,
     ) -> Result<Vec<resource_lock::Model>, DavBackendError> {
         let db = self.state.writer_db();
         crate::services::workspace::scope::authorize_workspace_on(
@@ -143,7 +144,7 @@ impl DbLockSystem {
             self.scope,
             crate::services::workspace::scope::WorkspaceOperation::ReadMetadata,
             &self.access_constraints,
-            self.state.forge_stores.clock.now(),
+            now,
         )
         .await
         .map_err(|error| match error {
@@ -180,10 +181,7 @@ impl DbLockSystem {
             .await
             .map_err(|_| DavBackendError::new(DavBackendErrorKind::Internal))?
         {
-            if lock
-                .timeout_at
-                .is_some_and(|expires| expires <= self.state.forge_stores.clock.now())
-            {
+            if lock.timeout_at.is_some_and(|expires| expires <= now) {
                 continue;
             }
             // 不存在子资源上的 If 状态不能直接借父集合 Resource 锁变成 true。
@@ -543,10 +541,12 @@ crate::services::workspace::activity::ActivitySource::Webdav,
                         txn, workspace,
                     )
                     .await?;
+                    // One decision time, read after the namespace lock.
+                    let now = self.state.forge_stores.clock.now();
                     crate::services::workspace::scope::authorize_workspace_on(
-                        txn, self.scope, crate::services::workspace::scope::WorkspaceOperation::ManageLock, &self.access_constraints, self.state.forge_stores.clock.now(),
+                        txn, self.scope, crate::services::workspace::scope::WorkspaceOperation::ManageLock, &self.access_constraints, now,
                     ).await?;
-                    self.ensure_lock_quota(txn, self.state.forge_stores.clock.now())
+                    self.ensure_lock_quota(txn, now)
                         .await
                         .map_err(|error| match error {
                             DavLockPreflightError::LimitExceeded => {
@@ -585,7 +585,7 @@ crate::services::workspace::activity::ActivitySource::Webdav,
                                 txn,
                                 workspace,
                                 prepared.folder_id(),
-                                &submitted.submitted(), self.state.forge_stores.clock.now(),
+                                &submitted.submitted(), now,
                             )
                             .await
                             .map_err(LockAcquireTransactionError::from)?;
@@ -594,11 +594,11 @@ crate::services::workspace::activity::ActivitySource::Webdav,
                                 .await
                                 .map_err(LockAcquireTransactionError::from)?;
                             let blob = prepared
-                                .persist_blob_on(txn)
+                                .persist_blob_on(txn, now)
                                 .await
                                 .map_err(LockAcquireTransactionError::from)?;
                             let created = prepared
-                                .create_file_on(txn, &blob, &submitted.submitted(), self.state.forge_stores.clock.now())
+                                .create_file_on(txn, &blob, &submitted.submitted(), now)
                                 .await
                                 .map_err(LockAcquireTransactionError::from)?;
                             (
@@ -636,7 +636,7 @@ crate::services::workspace::activity::ActivitySource::Webdav,
                             owner_info: owner_info.clone(),
                             timeout,
                             presentation_path: Some(path_str.clone()),
-                        }, self.state.forge_stores.clock.now(),
+                        }, now,
                     )
                     .await
                     .map_err(LockAcquireTransactionError::from)?;
@@ -684,14 +684,17 @@ crate::services::workspace::activity::ActivitySource::Webdav,
                         if matches!(error, crate::errors::AsterError::ResourceLocked(_)) {
                             // 冲突响应也必须遵守 canonical namespace/root 可见性，
                             // 不能在错误分支退回历史 path 查询而泄露另一个挂载的 token。
-                            let conflict =
-                                match self.matching_locks(&path_owned, deep, false).await {
-                                    Ok(locks) => locks.first().map(model_to_dav_lock),
-                                    Err(_) => None,
-                                }
-                                .unwrap_or_else(|| {
-                                    dav_lock_conflict_for_request(&path_owned, shared, deep)
-                                });
+                            let now = self.state.forge_stores.clock.now();
+                            let conflict = match self
+                                .matching_locks(&path_owned, deep, false, now)
+                                .await
+                            {
+                                Ok(locks) => locks.first().map(|lock| model_to_dav_lock(lock, now)),
+                                Err(_) => None,
+                            }
+                            .unwrap_or_else(|| {
+                                dav_lock_conflict_for_request(&path_owned, shared, deep)
+                            });
                             return Err(DavLockError::Conflict(Box::new(conflict)));
                         }
                         // A read-only account ceiling is a policy decision, not a
@@ -791,8 +794,9 @@ crate::services::workspace::activity::ActivitySource::Webdav,
         let path = path.clone();
         let tokens = submitted_tokens.to_vec();
         Box::pin(async move {
+            let now = self.state.forge_stores.clock.now();
             let locks = self
-                .matching_locks(&path, deep, false)
+                .matching_locks(&path, deep, false, now)
                 .await
                 .map_err(|_| DavLockError::Backend)?;
             for lock in &locks {
@@ -805,8 +809,7 @@ crate::services::workspace::activity::ActivitySource::Webdav,
                     true => {}
                     false => {
                         return Err(DavLockError::Conflict(Box::new(model_to_dav_lock(
-                            lock,
-                            self.state.forge_stores.clock.now(),
+                            lock, now,
                         ))));
                     }
                 }
@@ -818,11 +821,12 @@ crate::services::workspace::activity::ActivitySource::Webdav,
     fn discover(&self, path: &DavPath) -> LsFuture<'_, Result<Vec<DavLock>, DavBackendError>> {
         let path = path.clone();
         Box::pin(async move {
+            let now = self.state.forge_stores.clock.now();
             Ok(self
-                .matching_locks(&path, false, true)
+                .matching_locks(&path, false, true, now)
                 .await?
                 .iter()
-                .map(model_to_dav_lock)
+                .map(|lock| model_to_dav_lock(lock, now))
                 .collect())
         })
     }
@@ -914,11 +918,12 @@ crate::services::workspace::activity::ActivitySource::Webdav,
     ) -> LsFuture<'_, Result<Vec<DavLock>, DavBackendError>> {
         let path = path.clone();
         Box::pin(async move {
+            let now = self.state.forge_stores.clock.now();
             Ok(self
-                .matching_locks(&path, deep, false)
+                .matching_locks(&path, deep, false, now)
                 .await?
                 .iter()
-                .map(model_to_dav_lock)
+                .map(|lock| model_to_dav_lock(lock, now))
                 .collect())
         })
     }
@@ -935,7 +940,12 @@ crate::services::workspace::activity::ActivitySource::Webdav,
                 .await
                 .map_err(|_| DavLockError::Backend)?;
             mutation
-                .lock_ancestor_entities(self.scope, self.root_folder_id, &path_owned)
+                .lock_ancestor_entities(
+                    self.scope,
+                    self.root_folder_id,
+                    &path_owned,
+                    self.state.forge_stores.clock.now(),
+                )
                 .await
                 .map_err(|_| DavLockError::Backend)?;
             mutation.delete_rooted_locks(&path_owned).await?;
@@ -1204,16 +1214,13 @@ impl<'a, C: aster_forge_db::transaction::InTransaction> WebDavLockMutation<'a, C
         scope: WorkspaceStorageScope,
         root_folder_id: Option<i64>,
         path: &DavPath,
+
+        now: chrono::DateTime<chrono::Utc>,
     ) -> Result<(), LockMutationAncestorError> {
-        let projected = canonical::projected_locks_on(
-            self.db,
-            self.namespace.id,
-            scope,
-            root_folder_id,
-            self.state.forge_stores.clock.now(),
-        )
-        .await
-        .map_err(|_| LockMutationAncestorError::Backend)?;
+        let projected =
+            canonical::projected_locks_on(self.db, self.namespace.id, scope, root_folder_id, now)
+                .await
+                .map_err(|_| LockMutationAncestorError::Backend)?;
         self.projected_before = projected;
         let target = path.as_str();
         for ancestor in dav_path_ancestors(path) {

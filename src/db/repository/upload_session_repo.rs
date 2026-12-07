@@ -724,8 +724,20 @@ mod tests {
         row.provider_session_ciphertext = Some("revision-zero".into());
         row.into_active_model().insert(&db).await.unwrap();
         let (a, b) = tokio::join!(
-            compare_exchange_provider_session(&db, "browser", "revision-zero", "revision-one"),
-            compare_exchange_provider_session(&db, "browser", "revision-zero", "revision-two"),
+            compare_exchange_provider_session(
+                &db,
+                "browser",
+                "revision-zero",
+                "revision-one",
+                Utc::now()
+            ),
+            compare_exchange_provider_session(
+                &db,
+                "browser",
+                "revision-zero",
+                "revision-two",
+                Utc::now()
+            ),
         );
         assert_ne!(
             a.unwrap(),
@@ -738,9 +750,15 @@ mod tests {
             .provider_session_ciphertext
             .unwrap();
         assert!(
-            !compare_exchange_provider_session(&db, "browser", "revision-zero", "replayed")
-                .await
-                .unwrap()
+            !compare_exchange_provider_session(
+                &db,
+                "browser",
+                "revision-zero",
+                "replayed",
+                Utc::now()
+            )
+            .await
+            .unwrap()
         );
         let mut active = find_by_id(&db, "browser")
             .await
@@ -749,9 +767,15 @@ mod tests {
         active.status = sea_orm::Set(UploadSessionStatus::Completed);
         active.update(&db).await.unwrap();
         assert!(
-            !compare_exchange_provider_session(&db, "browser", &current, "after-complete")
-                .await
-                .unwrap()
+            !compare_exchange_provider_session(
+                &db,
+                "browser",
+                &current,
+                "after-complete",
+                Utc::now()
+            )
+            .await
+            .unwrap()
         );
         let mut active = find_by_id(&db, "browser")
             .await
@@ -761,13 +785,13 @@ mod tests {
         active.expires_at = sea_orm::Set(Utc::now() - Duration::seconds(1));
         active.update(&db).await.unwrap();
         assert!(
-            !compare_exchange_provider_session(&db, "browser", &current, "expired")
+            !compare_exchange_provider_session(&db, "browser", &current, "expired", Utc::now())
                 .await
                 .unwrap()
         );
         delete(&db, "browser").await.unwrap();
         assert!(
-            !compare_exchange_provider_session(&db, "browser", &current, "cancelled")
+            !compare_exchange_provider_session(&db, "browser", &current, "cancelled", Utc::now())
                 .await
                 .unwrap()
         );
@@ -802,7 +826,7 @@ mod tests {
 
             let short_expiry = Utc::now() + Duration::seconds(15);
             assert!(
-                try_fail_with_expiration(&db, &model.id, initial_status, short_expiry)
+                try_fail_with_expiration(&db, &model.id, initial_status, short_expiry, Utc::now())
                     .await
                     .expect("terminal transition should execute")
             );
@@ -826,7 +850,7 @@ mod tests {
                 .is_empty()
             );
             assert!(
-                !increment_received_count_if_uploading(&db, &model.id)
+                !increment_received_count_if_uploading(&db, &model.id, Utc::now())
                     .await
                     .expect("late receipt guard should execute")
             );
@@ -909,6 +933,7 @@ mod tests {
                 &model.id,
                 UploadSessionStatus::Uploading,
                 Utc::now() + Duration::seconds(15),
+                Utc::now(),
             )
             .await
             .expect("stale terminal transition should execute")
@@ -933,7 +958,11 @@ mod tests {
             row.provider_session_ciphertext = Some("encrypted-protocol-state".into());
             row.into_active_model().insert(&db).await.unwrap();
             let txn = aster_forge_db::transaction::begin(&db).await.unwrap();
-            assert!(complete_if_assembling(&txn, &id, 123).await.unwrap());
+            assert!(
+                complete_if_assembling(&txn, &id, 123, Utc::now())
+                    .await
+                    .unwrap()
+            );
             assert!(
                 find_by_id(&txn, &id)
                     .await
@@ -945,15 +974,25 @@ mod tests {
             let rolled_back = find_by_id(&db, &id).await.unwrap();
             assert_eq!(rolled_back.status, UploadSessionStatus::Assembling);
             assert!(rolled_back.object_temp_key.is_some());
-            assert!(complete_if_assembling(&db, &id, 123).await.unwrap());
+            assert!(
+                complete_if_assembling(&db, &id, 123, Utc::now())
+                    .await
+                    .unwrap()
+            );
             let completed = find_by_id(&db, &id).await.unwrap();
             assert_eq!(completed.status, UploadSessionStatus::Completed);
             assert_eq!(completed.file_id, Some(123));
             assert!(completed.object_temp_key.is_none());
             assert!(
-                !try_fail_with_expiration(&db, &id, UploadSessionStatus::Assembling, Utc::now())
-                    .await
-                    .unwrap()
+                !try_fail_with_expiration(
+                    &db,
+                    &id,
+                    UploadSessionStatus::Assembling,
+                    Utc::now(),
+                    Utc::now()
+                )
+                .await
+                .unwrap()
             );
         }
     }
@@ -968,7 +1007,11 @@ mod tests {
             .insert(&db)
             .await
             .expect("assembling session should insert");
-        assert!(complete_if_assembling(&db, &model.id, 99).await.unwrap());
+        assert!(
+            complete_if_assembling(&db, &model.id, 99, Utc::now())
+                .await
+                .unwrap()
+        );
 
         assert!(
             !try_fail_with_expiration(
@@ -976,6 +1019,7 @@ mod tests {
                 &model.id,
                 UploadSessionStatus::Assembling,
                 Utc::now() + Duration::seconds(15),
+                Utc::now(),
             )
             .await
             .unwrap(),
@@ -1002,6 +1046,7 @@ mod tests {
                 &model.id,
                 lease_deadline,
                 Utc::now() + Duration::seconds(15),
+                Utc::now(),
             )
             .await
             .unwrap()
@@ -1027,7 +1072,7 @@ mod tests {
         let completion = tokio::spawn(async move {
             started.notify_one();
             release.notified().await;
-            complete_if_assembling(&completion_db, &completion_id, 123)
+            complete_if_assembling(&completion_db, &completion_id, 123, Utc::now())
                 .await
                 .unwrap()
         });
@@ -1039,6 +1084,7 @@ mod tests {
                 &model.id,
                 UploadSessionStatus::Assembling,
                 Utc::now() + Duration::seconds(60),
+                Utc::now(),
             )
             .await
             .unwrap(),

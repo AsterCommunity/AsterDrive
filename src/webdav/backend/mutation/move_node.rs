@@ -70,7 +70,7 @@ impl AsterDavFs {
                 lock_paths.sort_by(|left, right| left.as_str().cmp(right.as_str()));
                 for path in lock_paths {
                     lock_mutation
-                        .lock_ancestor_entities(self.scope, self.root_folder_id, path)
+                        .lock_ancestor_entities(self.scope, self.root_folder_id, path, now)
                         .await
                         .map_err(map_ancestor_lock_error)?;
                 }

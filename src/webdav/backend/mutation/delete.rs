@@ -59,7 +59,7 @@ impl AsterDavFs {
                 .map_err(super::super::map_product_mutation_error)?;
 
                 lock_mutation
-                    .lock_ancestor_entities(self.scope, self.root_folder_id, path)
+                    .lock_ancestor_entities(self.scope, self.root_folder_id, path, now)
                     .await
                     .map_err(map_ancestor_lock_error)?;
 

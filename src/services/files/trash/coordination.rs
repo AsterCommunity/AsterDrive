@@ -59,10 +59,13 @@ pub(crate) async fn fence_purge_on<C: aster_forge_db::transaction::InTransaction
     db: &C,
     scope: WorkspaceResourceScope,
     lease: TaskLease,
-    now: chrono::DateTime<chrono::Utc>,
+    clock: &dyn aster_forge_utils::time::Clock,
 ) -> Result<()> {
     lock_scope_on(db, scope).await?;
     let task = background_task_repo::find_by_id_for_update(db, lease.task_id).await?;
+    // Read the decision time after the scope lock and the task row lock: a lease that expired
+    // while this transaction waited must count as lost.
+    let now = clock.now();
     if task.as_ref().is_some_and(|task| {
         task.processing_token == lease.processing_token
             && task.status == BackgroundTaskStatus::Canceling
@@ -108,11 +111,11 @@ impl PurgeGuard {
         self,
         db: &C,
         scope: WorkspaceResourceScope,
-        now: chrono::DateTime<chrono::Utc>,
+        clock: &dyn aster_forge_utils::time::Clock,
     ) -> Result<()> {
         match self {
             Self::Mutation => admit_mutation_on(db, scope).await,
-            Self::Task(lease) => fence_purge_on(db, scope, lease, now).await,
+            Self::Task(lease) => fence_purge_on(db, scope, lease, clock).await,
             Self::Maintenance => lock_scope_on(db, scope).await,
         }
     }

@@ -434,7 +434,13 @@ pub async fn force_delete(
         state.writer_db(),
         StorageCommitEffects::new(state),
         async |txn, effects| {
-            force_delete_on(txn, effects, target_user_id, state.forge_stores.clock.now()).await
+            force_delete_on(
+                txn,
+                effects,
+                target_user_id,
+                state.forge_stores.clock.as_ref(),
+            )
+            .await
         },
     )
     .await?;
@@ -458,7 +464,7 @@ pub(crate) async fn force_delete_on<C>(
     txn: &C,
     effects: &mut StorageCommitEffects,
     target_user_id: i64,
-    now: chrono::DateTime<chrono::Utc>,
+    clock: &dyn aster_forge_utils::time::Clock,
 ) -> Result<ForceDeleteSummary>
 where
     C: aster_forge_db::transaction::InTransaction,
@@ -466,7 +472,8 @@ where
     let scope = WorkspaceResourceScope::Personal {
         user_id: target_user_id,
     };
-    PurgeGuard::Mutation.enforce_on(txn, scope, now).await?;
+    PurgeGuard::Mutation.enforce_on(txn, scope, clock).await?;
+    let now = clock.now();
     let user = user_repo::lock_by_id(txn, target_user_id).await?;
     ensure_force_deletable(&user)?;
 

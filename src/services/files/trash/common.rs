@@ -303,7 +303,7 @@ pub(super) async fn purge_folder_forest_in_resource_scope(
         StorageCommitEffects::new(state),
         async |txn, effects| {
             guard
-                .enforce_on(txn, scope, state.forge_stores.clock.now())
+                .enforce_on(txn, scope, state.forge_stores.clock.as_ref())
                 .await?;
             let root_folders: Vec<_> = folder_repo::find_by_ids(txn, folder_ids)
                 .await?
