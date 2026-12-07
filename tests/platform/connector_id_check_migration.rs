@@ -30,7 +30,7 @@ async fn insert_policy(db: &DatabaseConnection, id: i64, column_id: &str, envelo
     let storage_config = format!(
         r#"{{"format_version":1,"connector":{{"format_version":1,"connector_id":"{envelope_id}","schema_version":1,"values":{{}}}},"behavior":{{"format_version":1,"schema_version":1,"values":{{}}}}}}"#
     );
-    let now = chrono::Utc::now();
+    let now = chrono::DateTime::from_timestamp(1_800_000_000, 0).unwrap();
     db.execute(
         &Query::insert()
             .into_table(Alias::new("storage_policies"))

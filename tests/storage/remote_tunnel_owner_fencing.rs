@@ -24,6 +24,11 @@ const BEFORE_DIRECTORY_WRITE: &str = "remote_tunnel_owner.before_directory_write
 /// `REMOTE_TUNNEL_OWNER_LEASE_TTL`: the owner lease's lifetime after an acquisition or renewal.
 const LEASE_TTL: TimeDelta = TimeDelta::seconds(45);
 
+/// A fixed wall-clock start for the fixture (the lease store reads only its manual clock).
+fn fixture_time() -> chrono::DateTime<Utc> {
+    chrono::DateTime::from_timestamp(1_800_000_000, 0).expect("fixture time is representable")
+}
+
 struct Fixture {
     state: PrimaryAppState,
     clock: ManualClock,
@@ -35,13 +40,13 @@ impl Fixture {
     /// test moves.
     async fn new() -> Self {
         let state = common::setup().await;
-        let clock = ManualClock::new(Utc::now());
+        let clock = ManualClock::new(fixture_time());
         let ready = aster_drive_migration::run(state.writer_db())
             .await
             .expect("migrations should be current")
             .with_clock(Arc::new(clock.clone()));
         let leases = RuntimeLeaseDbStore::connect(&ready).expect("lease store should connect");
-        let now = Utc::now();
+        let now = fixture_time();
         managed_follower::ActiveModel {
             id: Set(FOLLOWER_ID),
             name: Set("follower".to_string()),
@@ -79,6 +84,7 @@ impl Fixture {
         RemoteTunnelOwnerDirectory::from_deployment(
             self.state.writer_db().clone(),
             self.leases.clone(),
+            Arc::new(self.clock.clone()),
             &config.deployment,
             RuntimeId::generate(),
         )

@@ -32,6 +32,7 @@ pub async fn prepare_primary(role: crate::runtime::role::ServeRole) -> Result<Pr
     remote_protocol.configure_tunnel_owner_directory(
         common.db_handles.writer().clone(),
         common.forge_stores.runtime_leases.clone(),
+        common.forge_stores.clock.clone(),
         &common.cfg.deployment,
         common.forge_stores.instance.clone(),
     )?;

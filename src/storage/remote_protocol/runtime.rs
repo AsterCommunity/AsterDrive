@@ -66,11 +66,12 @@ impl RemoteProtocolRuntime {
         &self,
         db: DatabaseConnection,
         leases: aster_forge_runtime::RuntimeLeaseDbStore,
+        clock: Arc<dyn aster_forge_utils::time::Clock>,
         deployment: &crate::config::DeploymentConfig,
         instance: aster_forge_utils::id::RuntimeId,
     ) -> Result<()> {
         *self.tunnel_owner_directory.write() =
-            RemoteTunnelOwnerDirectory::from_deployment(db, leases, deployment, instance)?
+            RemoteTunnelOwnerDirectory::from_deployment(db, leases, clock, deployment, instance)?
                 .map(Arc::new);
         Ok(())
     }
@@ -275,7 +276,13 @@ mod tests {
             .unwrap()
             .runtime_leases;
         runtime
-            .configure_tunnel_owner_directory(db, leases, &deployment, instance.clone())
+            .configure_tunnel_owner_directory(
+                db,
+                leases,
+                Arc::new(aster_forge_utils::time::SystemClock),
+                &deployment,
+                instance.clone(),
+            )
             .unwrap();
         assert_eq!(
             runtime.tunnel_owner_directory().unwrap().runtime_id(),
