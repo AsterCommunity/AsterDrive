@@ -1417,8 +1417,9 @@ where
         password,
     )
     .await;
+    let outbox = existing_mail_outbox_store(db).await;
     if let Some(token) =
-        extract_verification_token_from_mail_sender_or_outbox(db, mail_sender).await
+        extract_verification_token_from_mail_sender_or_outbox(&outbox, mail_sender).await
     {
         let request = actix_web::test::TestRequest::get()
             .uri(&format!(
@@ -1980,47 +1981,22 @@ pub fn extract_verification_token_from_mail_sender(
 }
 
 pub async fn extract_verification_token_from_mail_sender_or_outbox(
-    db: &sea_orm::DatabaseConnection,
+    store: &aster_forge_mail::MailOutboxStore,
     sender: &Arc<dyn aster_forge_mail::MailSender>,
 ) -> Option<String> {
     if let Some(token) = extract_verification_token_from_mail_sender(sender) {
         return Some(token);
     }
 
-    use sea_orm::ConnectionTrait;
-
-    // TODO(AF #377): the outbox store has no read API; tests read its table for a mail not
-    // sent yet.
-    let backend = db.get_database_backend();
-    let row = db
-        .query_one_raw(sea_orm::Statement::from_sql_and_values(
-            backend,
-            match backend {
-                sea_orm::DbBackend::Postgres => {
-                    "SELECT payload_json FROM aster_forge_mail_outbox \
-                     WHERE template_code IN ($1, $2) ORDER BY id DESC LIMIT 1"
-                }
-                _ => {
-                    "SELECT payload_json FROM aster_forge_mail_outbox \
-                     WHERE template_code IN (?, ?) ORDER BY id DESC LIMIT 1"
-                }
-            },
-            [
-                aster_drive::config::mail::MailTemplate::RegisterActivation
-                    .as_str()
-                    .into(),
-                aster_drive::config::mail::MailTemplate::ContactChangeConfirmation
-                    .as_str()
-                    .into(),
-            ],
-        ))
+    // A mail not sent yet: its payload is still in the outbox (a sent row's payload is `{}`).
+    let entry = store
+        .find_latest(&[
+            aster_drive::config::mail::MailTemplate::RegisterActivation.code(),
+            aster_drive::config::mail::MailTemplate::ContactChangeConfirmation.code(),
+        ])
         .await
         .expect("mail outbox lookup should succeed")?;
-    let payload_json: String = row
-        .try_get_by_index(0)
-        .expect("mail outbox payload should be text");
-
-    serde_json::from_str::<serde_json::Value>(&payload_json)
+    serde_json::from_str::<serde_json::Value>(entry.payload_json.as_ref())
         .expect("mail outbox payload should be valid json")
         .get("token")
         .and_then(|value| value.as_str())
@@ -2674,45 +2650,6 @@ pub async fn existing_mail_outbox_store(
 }
 
 /// One mail row of the outbox, as a test reads it back.
-#[derive(Debug, Clone)]
-pub struct OutboxMail {
-    pub to_address: String,
-    pub template_code: String,
-    pub payload_json: String,
-}
-
-/// The newest outbox mail with `template`, if any.
-// TODO(AF #377): the outbox store has no read API yet; this reads its table.
-pub async fn latest_outbox_mail(
-    db: &sea_orm::DatabaseConnection,
-    template: aster_drive::config::mail::MailTemplate,
-) -> Option<OutboxMail> {
-    use sea_orm::ConnectionTrait;
-    let backend = db.get_database_backend();
-    let row = db
-        .query_one_raw(sea_orm::Statement::from_sql_and_values(
-            backend,
-            match backend {
-                sea_orm::DbBackend::Postgres => {
-                    "SELECT to_address, template_code, payload_json FROM aster_forge_mail_outbox \
-                     WHERE template_code = $1 ORDER BY id DESC LIMIT 1"
-                }
-                _ => {
-                    "SELECT to_address, template_code, payload_json FROM aster_forge_mail_outbox \
-                     WHERE template_code = ? ORDER BY id DESC LIMIT 1"
-                }
-            },
-            [template.as_str().into()],
-        ))
-        .await
-        .expect("mail outbox lookup should succeed")?;
-    Some(OutboxMail {
-        to_address: row.try_get_by_index(0).expect("to_address"),
-        template_code: row.try_get_by_index(1).expect("template_code"),
-        payload_json: row.try_get_by_index(2).expect("payload_json"),
-    })
-}
-
 /// The system config store over a database another process migrated, after checking its schema.
 pub async fn existing_system_config_store(
     db: &sea_orm::DatabaseConnection,
