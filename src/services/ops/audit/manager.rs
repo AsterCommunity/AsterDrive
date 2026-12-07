@@ -73,6 +73,7 @@ fn audit_log_request(
         details: details.map(|value| value.to_string()),
         ip_address: ctx.ip_address.clone(),
         user_agent: ctx.user_agent.clone(),
+        // TODO(AF #394): drop once AuditLogCreate loses `created_at`; the store stamps the row from its own clock.
         created_at: Utc::now(),
     })
 }
