@@ -668,15 +668,14 @@ pub async fn abandon_for_disaster_policy_purge(
 
 /// 清理过期的上传 session（后台任务调用）
 pub async fn cleanup_expired(state: &PrimaryAppState) -> Result<u32> {
-    let expired =
-        upload_session_repo::find_expired(state.writer_db(), state.forge_stores.clock.now())
-            .await?;
+    // One decision time for the whole sweep: expiry, lease staleness and the deferred grace.
+    let now = state.forge_stores.clock.now();
+    let expired = upload_session_repo::find_expired(state.writer_db(), now).await?;
     let mut cleaned = 0usize;
     let mut failed = 0usize;
     for session in expired {
         if session.status == UploadSessionStatus::Failed
-            && session.updated_at
-                > state.forge_stores.clock.now() - Duration::seconds(ASSEMBLY_LEASE_TIMEOUT_SECS)
+            && session.updated_at > now - Duration::seconds(ASSEMBLY_LEASE_TIMEOUT_SECS)
         {
             tracing::debug!(
                 session_id = %session.id,
@@ -685,8 +684,7 @@ pub async fn cleanup_expired(state: &PrimaryAppState) -> Result<u32> {
             continue;
         }
         if session.status == UploadSessionStatus::Assembling {
-            let lease_deadline =
-                state.forge_stores.clock.now() - Duration::seconds(ASSEMBLY_LEASE_TIMEOUT_SECS);
+            let lease_deadline = now - Duration::seconds(ASSEMBLY_LEASE_TIMEOUT_SECS);
             if session.updated_at > lease_deadline {
                 tracing::debug!(
                     session_id = %session.id,
@@ -699,9 +697,8 @@ pub async fn cleanup_expired(state: &PrimaryAppState) -> Result<u32> {
                 state.writer_db(),
                 &session.id,
                 lease_deadline,
-                state.forge_stores.clock.now()
-                    + Duration::seconds(DEFERRED_UPLOAD_SESSION_CLEANUP_GRACE_SECS),
-                state.forge_stores.clock.now(),
+                now + Duration::seconds(DEFERRED_UPLOAD_SESSION_CLEANUP_GRACE_SECS),
+                now,
             )
             .await
             {
