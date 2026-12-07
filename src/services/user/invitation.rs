@@ -163,9 +163,10 @@ pub async fn list_invitations(
     offset: u64,
 ) -> Result<OffsetPage<AdminUserInvitationInfo>> {
     let (items, total) = user_invitation_repo::list(state.writer_db(), limit, offset).await?;
+    let now = state.forge_stores().clock.now();
     let mut infos = Vec::with_capacity(items.len());
     for item in items {
-        let invitation = invitation_list_view(item);
+        let invitation = invitation_list_view(item, now);
         infos.push(to_admin_info(invitation, None, false));
     }
     Ok(OffsetPage::new(infos, total, limit, offset))
@@ -179,12 +180,14 @@ pub async fn revoke_invitation(
     id: i64,
 ) -> Result<AdminUserInvitationInfo> {
     let invitation = user_invitation_repo::find_by_id(state.writer_db(), id).await?;
-    let invitation = refresh_expired_status(state.writer_db(), invitation).await?;
+    let now = state.forge_stores().clock.now();
+    let invitation = refresh_expired_status(state.writer_db(), invitation, now).await?;
     if invitation.status != UserInvitationStatus::Pending {
         return Err(invitation_status_error(invitation.status));
     }
 
-    if !user_invitation_repo::mark_revoked_if_pending(state.writer_db(), invitation.id).await? {
+    if !user_invitation_repo::mark_revoked_if_pending(state.writer_db(), invitation.id, now).await?
+    {
         return Err(current_invitation_status_error(state.writer_db(), invitation.id).await);
     }
 
@@ -198,7 +201,9 @@ pub async fn verify_public_invitation(
     state: &impl SharedRuntimeState,
     token: &str,
 ) -> Result<PublicUserInvitationInfo> {
-    let invitation = find_valid_invitation_by_token(state.writer_db(), token).await?;
+    let invitation =
+        find_valid_invitation_by_token(state.writer_db(), token, state.forge_stores().clock.now())
+            .await?;
     Ok(PublicUserInvitationInfo {
         email: invitation.email,
         expires_at: invitation.expires_at,
@@ -220,7 +225,9 @@ pub async fn accept_invitation(
 ) -> Result<user::Model> {
     ensure_password_login_enabled(state)?;
     let token_hash = invitation_token_hash(token)?;
-    let invitation = find_valid_invitation_by_token(state.writer_db(), token).await?;
+    let invitation =
+        find_valid_invitation_by_token(state.writer_db(), token, state.forge_stores().clock.now())
+            .await?;
     LocalEmailPolicy::from_runtime_config(state.runtime_config()).check(&invitation.email)?;
     ensure_email_available(state.writer_db(), &invitation.email).await?;
     let password_hash = hash_new_password(state, password).await?;
@@ -234,9 +241,11 @@ pub async fn accept_invitation(
             else {
                 return Err(invitation_invalid_error());
             };
-            let invitation = refresh_expired_status(txn, invitation).await?;
-            ensure_invitation_flow_active(&invitation)?;
-            ensure_invitation_not_expired(txn, &invitation).await?;
+            // Read after the invitation row: the expiry is decided at the time of the decision.
+            let now = state.forge_stores().clock.now();
+            let invitation = refresh_expired_status(txn, invitation, now).await?;
+            ensure_invitation_flow_active(&invitation, now)?;
+            ensure_invitation_not_expired(txn, &invitation, now).await?;
             LocalEmailPolicy::from_runtime_config(state.runtime_config())
                 .check(&invitation.email)?;
             ensure_email_available(txn, &invitation.email).await?;
@@ -251,11 +260,13 @@ pub async fn accept_invitation(
                     role: UserRole::User,
                     status: UserStatus::Active,
                     must_change_password: false,
-                    email_verified_at: Some(state.forge_stores().clock.now()),
+                    email_verified_at: Some(now),
                 },
             )
             .await?;
-            if !user_invitation_repo::mark_accepted_if_pending(txn, invitation.id, user.id).await? {
+            if !user_invitation_repo::mark_accepted_if_pending(txn, invitation.id, user.id, now)
+                .await?
+            {
                 return Err(current_invitation_status_error(txn, invitation.id).await);
             }
             if user.policy_group_id.is_some() {
@@ -275,33 +286,38 @@ pub async fn accept_invitation(
 async fn find_valid_invitation_by_token<C: ConnectionTrait>(
     db: &C,
     token: &str,
+    now: DateTime<Utc>,
 ) -> Result<user_invitation::Model> {
     let token_hash = invitation_token_hash(token)?;
     let Some(invitation) = user_invitation_repo::find_by_token_hash(db, &token_hash).await? else {
         return Err(invitation_invalid_error());
     };
-    let invitation = refresh_expired_status(db, invitation).await?;
-    ensure_invitation_flow_active(&invitation)?;
-    ensure_invitation_not_expired(db, &invitation).await?;
+    let invitation = refresh_expired_status(db, invitation, now).await?;
+    ensure_invitation_flow_active(&invitation, now)?;
+    ensure_invitation_not_expired(db, &invitation, now).await?;
     Ok(invitation)
 }
 
 async fn refresh_expired_status<C: ConnectionTrait>(
     db: &C,
     mut invitation: user_invitation::Model,
+    now: DateTime<Utc>,
 ) -> Result<user_invitation::Model> {
-    if invitation.status == UserInvitationStatus::Pending && invitation.expires_at <= Utc::now() {
-        if !user_invitation_repo::mark_expired_if_pending(db, invitation.id).await? {
+    if invitation.status == UserInvitationStatus::Pending && invitation.expires_at <= now {
+        if !user_invitation_repo::mark_expired_if_pending(db, invitation.id, now).await? {
             return user_invitation_repo::find_by_id(db, invitation.id).await;
         }
         invitation.status = UserInvitationStatus::Expired;
-        invitation.updated_at = Utc::now();
+        invitation.updated_at = now;
     }
     Ok(invitation)
 }
 
-fn invitation_list_view(mut invitation: user_invitation::Model) -> user_invitation::Model {
-    if invitation.status == UserInvitationStatus::Pending && invitation.expires_at <= Utc::now() {
+fn invitation_list_view(
+    mut invitation: user_invitation::Model,
+    now: DateTime<Utc>,
+) -> user_invitation::Model {
+    if invitation.status == UserInvitationStatus::Pending && invitation.expires_at <= now {
         invitation.status = UserInvitationStatus::Expired;
     }
     invitation
@@ -310,18 +326,22 @@ fn invitation_list_view(mut invitation: user_invitation::Model) -> user_invitati
 async fn ensure_invitation_not_expired<C: ConnectionTrait>(
     db: &C,
     invitation: &user_invitation::Model,
+    now: DateTime<Utc>,
 ) -> Result<()> {
-    if invitation.expires_at > Utc::now() {
+    if invitation.expires_at > now {
         return Ok(());
     }
-    if !user_invitation_repo::mark_expired_if_pending(db, invitation.id).await? {
+    if !user_invitation_repo::mark_expired_if_pending(db, invitation.id, now).await? {
         return Err(current_invitation_status_error(db, invitation.id).await);
     }
     Err(invitation_status_error(UserInvitationStatus::Expired))
 }
 
-fn ensure_invitation_flow_active(invitation: &user_invitation::Model) -> Result<()> {
-    match invitation_snapshot(invitation, Utc::now()).state {
+fn ensure_invitation_flow_active(
+    invitation: &user_invitation::Model,
+    now: DateTime<Utc>,
+) -> Result<()> {
+    match invitation_snapshot(invitation, now).state {
         AuthFlowState::RecoveryPending => Ok(()),
         AuthFlowState::Expired => Err(invitation_status_error(UserInvitationStatus::Expired)),
         AuthFlowState::Cancelled => Err(invitation_status_error(UserInvitationStatus::Revoked)),

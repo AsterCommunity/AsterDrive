@@ -62,7 +62,8 @@ pub(crate) async fn create_archive_download_ticket_in_scope(
     params: &task::types::CreateArchiveTaskParams,
 ) -> Result<StreamTicketInfo> {
     let prepared = task::archive::prepare_archive_download_in_scope(state, scope, params).await?;
-    let expires_at = state.forge_stores().clock.now() + Duration::seconds(STREAM_TICKET_TTL_SECS);
+    let now = state.forge_stores().clock.now();
+    let expires_at = now + Duration::seconds(STREAM_TICKET_TTL_SECS);
     let token = format!("st_{}", aster_forge_utils::id::new_short_token());
     let payload = StreamTicketPayload {
         actor_user_id: scope.actor_user_id(),
@@ -75,7 +76,7 @@ pub(crate) async fn create_archive_download_ticket_in_scope(
         },
     };
 
-    cache::store_ticket(state, &token, &payload, ttl_secs_until(expires_at)?).await?;
+    cache::store_ticket(state, &token, &payload, ttl_secs_until(expires_at, now)?).await?;
 
     Ok(StreamTicketInfo {
         download_path: stream_download_path(state.runtime_config(), scope, &token),
@@ -91,7 +92,8 @@ pub(crate) async fn create_shared_archive_download_ticket(
 ) -> Result<StreamTicketInfo> {
     let prepared =
         task::archive::prepare_shared_archive_download(state, share_token, params).await?;
-    let expires_at = state.forge_stores().clock.now() + Duration::seconds(STREAM_TICKET_TTL_SECS);
+    let now = state.forge_stores().clock.now();
+    let expires_at = now + Duration::seconds(STREAM_TICKET_TTL_SECS);
     let token = format!("st_{}", aster_forge_utils::id::new_short_token());
     let payload = StreamTicketPayload {
         actor_user_id: 0,
@@ -105,7 +107,7 @@ pub(crate) async fn create_shared_archive_download_ticket(
         },
     };
 
-    cache::store_ticket(state, &token, &payload, ttl_secs_until(expires_at)?).await?;
+    cache::store_ticket(state, &token, &payload, ttl_secs_until(expires_at, now)?).await?;
 
     Ok(StreamTicketInfo {
         download_path: shared_stream_download_path(state.runtime_config(), share_token, &token),
@@ -189,8 +191,8 @@ pub(crate) async fn resolve_shared_archive_download_ticket(
     }
 }
 
-fn ttl_secs_until(expires_at: DateTime<Utc>) -> Result<u64> {
-    let ttl_secs = (expires_at - Utc::now()).num_seconds().max(1);
+fn ttl_secs_until(expires_at: DateTime<Utc>, now: DateTime<Utc>) -> Result<u64> {
+    let ttl_secs = (expires_at - now).num_seconds().max(1);
     u64::try_from(ttl_secs)
         .map_aster_err_with(|| AsterError::internal_error("stream ticket ttl overflow"))
 }

@@ -148,7 +148,8 @@ pub async fn register(
 
     let policy = RuntimeContactVerificationPolicy::from_runtime_config(state.runtime_config());
     let site_name = branding::title_or_default(state.runtime_config());
-    let email_verified_at = (!auth_policy.register_activation_enabled).then_some(state.forge_stores().clock.now());
+    let email_verified_at =
+        (!auth_policy.register_activation_enabled).then_some(state.forge_stores().clock.now());
     let user = transaction::with_effects(
         state.writer_db(),
         CommitEffects::new(state),

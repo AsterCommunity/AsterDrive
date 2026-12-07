@@ -2,7 +2,6 @@
 
 use std::sync::Arc;
 
-
 use crate::config::RuntimeConfig;
 use crate::config::{mail, site_url};
 use crate::errors::Result;

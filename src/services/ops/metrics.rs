@@ -157,9 +157,11 @@ pub(crate) async fn sample_capacity(state: &impl SharedRuntimeState) {
             false
         }
     };
-    state
-        .metrics()
-        .snapshot_status("staging_filesystem", success, state.forge_stores().clock.now().timestamp() as f64);
+    state.metrics().snapshot_status(
+        "staging_filesystem",
+        success,
+        state.forge_stores().clock.now().timestamp() as f64,
+    );
     if !success {
         tracing::warn!("metrics staging capacity sampling failed");
     }

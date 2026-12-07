@@ -1,4 +1,4 @@
-use chrono::{Duration};
+use chrono::Duration;
 use std::collections::{HashMap, HashSet};
 
 use crate::api::pagination::AdminAuditLogSortBy;

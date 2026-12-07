@@ -1,6 +1,6 @@
 //! 仓储模块：`user_invitation_repo`。
 
-use chrono::Utc;
+use chrono::{DateTime, Utc};
 use sea_orm::{
     ActiveModelTrait, ColumnTrait, ConnectionTrait, DatabaseConnection, EntityTrait,
     IntoActiveModel, PaginatorTrait, QueryFilter, QueryOrder, QuerySelect, sea_query::Expr,
@@ -88,8 +88,11 @@ pub async fn count_all(db: &DatabaseConnection) -> Result<u64> {
 /// Conditionally revokes an invitation. Returns `false` when the invitation is
 /// absent or no longer pending; a pending invitation is transitioned to
 /// `Revoked` with the revocation time recorded.
-pub async fn mark_revoked_if_pending<C: ConnectionTrait>(db: &C, id: i64) -> Result<bool> {
-    let now = Utc::now();
+pub async fn mark_revoked_if_pending<C: ConnectionTrait>(
+    db: &C,
+    id: i64,
+    now: DateTime<Utc>,
+) -> Result<bool> {
     let result = UserInvitation::update_many()
         .col_expr(
             user_invitation::Column::Status,
@@ -107,13 +110,17 @@ pub async fn mark_revoked_if_pending<C: ConnectionTrait>(db: &C, id: i64) -> Res
 
 /// Conditionally marks an invitation expired. Returns `false` when the
 /// invitation is absent or no longer pending.
-pub async fn mark_expired_if_pending<C: ConnectionTrait>(db: &C, id: i64) -> Result<bool> {
+pub async fn mark_expired_if_pending<C: ConnectionTrait>(
+    db: &C,
+    id: i64,
+    now: DateTime<Utc>,
+) -> Result<bool> {
     let result = UserInvitation::update_many()
         .col_expr(
             user_invitation::Column::Status,
             Expr::value(UserInvitationStatus::Expired),
         )
-        .col_expr(user_invitation::Column::UpdatedAt, Expr::value(Utc::now()))
+        .col_expr(user_invitation::Column::UpdatedAt, Expr::value(now))
         .filter(user_invitation::Column::Id.eq(id))
         .filter(user_invitation::Column::Status.eq(UserInvitationStatus::Pending))
         .exec(db)
@@ -129,8 +136,8 @@ pub async fn mark_accepted_if_pending<C: ConnectionTrait>(
     db: &C,
     id: i64,
     accepted_user_id: i64,
+    now: DateTime<Utc>,
 ) -> Result<bool> {
-    let now = Utc::now();
     let result = UserInvitation::update_many()
         .col_expr(
             user_invitation::Column::Status,

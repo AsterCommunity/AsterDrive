@@ -54,6 +54,7 @@ pub(crate) async fn create_session_for_shared_file_for_origin(
         ShareStreamSubject::ShareFile {
             share_token: share.token.clone(),
         },
+        state.forge_stores().clock.now(),
         share_stream_session_ttl_secs_i64(state)?,
     );
     let info = build_session_for_shared_file(state, &share, &file, &payload, Some(request_origin))?;
@@ -73,6 +74,7 @@ pub(crate) async fn create_session_for_shared_folder_file_for_origin(
             share_token: share.token.clone(),
             file_id: file.id,
         },
+        state.forge_stores().clock.now(),
         share_stream_session_ttl_secs_i64(state)?,
     );
     let info = build_session_for_shared_file(state, &share, &file, &payload, Some(request_origin))?;
@@ -122,11 +124,15 @@ fn share_stream_session_ttl_secs_i64(state: &impl SharedRuntimeState) -> Result<
     )?)
 }
 
-fn build_payload(subject: ShareStreamSubject, ttl_secs: i64) -> ShareStreamSessionPayload {
+fn build_payload(
+    subject: ShareStreamSubject,
+    now: chrono::DateTime<Utc>,
+    ttl_secs: i64,
+) -> ShareStreamSessionPayload {
     ShareStreamSessionPayload {
         version: 2,
         subject,
-        exp: (Utc::now() + Duration::seconds(ttl_secs)).timestamp(),
+        exp: (now + Duration::seconds(ttl_secs)).timestamp(),
         nonce: aster_forge_utils::id::new_short_token(),
     }
 }
@@ -350,6 +356,7 @@ mod tests {
             ShareStreamSubject::ShareFile {
                 share_token: "share".into(),
             },
+            Utc::now(),
             3600,
         ))
         .unwrap();
@@ -370,6 +377,7 @@ mod tests {
                 share_token: "share_token".to_string(),
                 file_id: 42,
             },
+            Utc::now(),
             3600,
         );
         let encoded = encode_payload(&payload).unwrap();

@@ -91,7 +91,9 @@ pub(crate) async fn create_share_in_scope(
             };
 
             if let Some(existing) = existing {
-                let is_expired = existing.expires_at.is_some_and(|exp| exp < state.forge_stores().clock.now());
+                let is_expired = existing
+                    .expires_at
+                    .is_some_and(|exp| exp < state.forge_stores().clock.now());
                 if !is_expired {
                     return Err(AsterError::validation_error(
                         "an active share already exists for this resource",
@@ -188,7 +190,9 @@ pub(crate) async fn list_shares_paginated_in_scope(
                     .await?
             }
         };
-        let items = build_my_share_infos(state.reader_db(), shares).await?;
+        let items =
+            build_my_share_infos(state.reader_db(), shares, state.forge_stores().clock.now())
+                .await?;
         Ok((items, total))
     })
     .await?;
@@ -635,6 +639,7 @@ async fn load_share_resources(
 async fn build_my_share_infos(
     db: &DatabaseConnection,
     shares: Vec<share::Model>,
+    now: chrono::DateTime<chrono::Utc>,
 ) -> Result<Vec<MyShareInfo>> {
     let (file_map, folder_map) = load_share_resources(db, &shares).await?;
 
@@ -642,7 +647,7 @@ async fn build_my_share_infos(
     for share in shares {
         let (resource_id, resource_name, resource_type, resource_deleted) =
             resolve_share_resource(&share, &file_map, &folder_map)?;
-        let status = resolve_share_status(&share, resource_deleted);
+        let status = resolve_share_status(&share, resource_deleted, now);
         let remaining_downloads = remaining_downloads(share.max_downloads, share.download_count);
 
         items.push(MyShareInfo {

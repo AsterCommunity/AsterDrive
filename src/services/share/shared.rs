@@ -7,7 +7,7 @@
 
 use std::collections::HashMap;
 
-use chrono::Utc;
+use chrono::{DateTime, Utc};
 use sea_orm::DatabaseConnection;
 
 use crate::api::api_error_code::ApiErrorCode;
@@ -102,7 +102,7 @@ pub(super) async fn load_valid_share(
     token: &str,
 ) -> Result<share::Model> {
     let share = load_share_record(state, token).await?;
-    validate_share(&share)?;
+    validate_share(&share, state.forge_stores().clock.now())?;
     Ok(share)
 }
 
@@ -111,7 +111,7 @@ pub(crate) async fn load_usable_share_ignoring_download_limit(
     token: &str,
 ) -> Result<share::Model> {
     let share = load_share_record(state, token).await?;
-    validate_share_without_download_limit(&share)?;
+    validate_share_without_download_limit(&share, state.forge_stores().clock.now())?;
     Ok(share)
 }
 
@@ -289,19 +289,19 @@ pub(super) async fn load_shared_subfolder_target(
     Ok((share, target))
 }
 
-pub(super) fn validate_share(share: &share::Model) -> Result<()> {
+pub(super) fn validate_share(share: &share::Model, now: DateTime<Utc>) -> Result<()> {
     // 这里仅验证 share 自身状态是否还能继续使用。
     // 目标资源是否存在、是否仍在分享范围内，由具体 file / folder 加载函数负责。
-    validate_share_without_download_limit(share)?;
+    validate_share_without_download_limit(share, now)?;
     validate_share_download_limit(share)?;
     Ok(())
 }
 
-fn validate_share_without_download_limit(share: &share::Model) -> Result<()> {
+fn validate_share_without_download_limit(share: &share::Model, now: DateTime<Utc>) -> Result<()> {
     share_target_for_share(share)?;
 
     if let Some(exp) = share.expires_at
-        && exp < Utc::now()
+        && exp < now
     {
         return Err(AsterError::share_expired("share has expired"));
     }
@@ -358,14 +358,15 @@ pub(super) fn resolve_share_resource(
     }
 }
 
-pub(super) fn resolve_share_status(share: &share::Model, resource_deleted: bool) -> ShareStatus {
+pub(super) fn resolve_share_status(
+    share: &share::Model,
+    resource_deleted: bool,
+    now: DateTime<Utc>,
+) -> ShareStatus {
     if resource_deleted {
         return ShareStatus::Deleted;
     }
-    if share
-        .expires_at
-        .is_some_and(|expires_at| expires_at < Utc::now())
-    {
+    if share.expires_at.is_some_and(|expires_at| expires_at < now) {
         return ShareStatus::Expired;
     }
     if share.max_downloads > 0 && share.download_count >= share.max_downloads {
@@ -523,20 +524,29 @@ mod tests {
     #[test]
     fn resolve_share_status_active() {
         let share = mock_share_file(1);
-        assert_eq!(resolve_share_status(&share, false), ShareStatus::Active);
+        assert_eq!(
+            resolve_share_status(&share, false, Utc::now()),
+            ShareStatus::Active
+        );
     }
 
     #[test]
     fn resolve_share_status_deleted() {
         let share = mock_share_file(1);
-        assert_eq!(resolve_share_status(&share, true), ShareStatus::Deleted);
+        assert_eq!(
+            resolve_share_status(&share, true, Utc::now()),
+            ShareStatus::Deleted
+        );
     }
 
     #[test]
     fn resolve_share_status_expired() {
         let mut share = mock_share_file(1);
         share.expires_at = Some(chrono::Utc::now() - chrono::Duration::hours(1));
-        assert_eq!(resolve_share_status(&share, false), ShareStatus::Expired);
+        assert_eq!(
+            resolve_share_status(&share, false, Utc::now()),
+            ShareStatus::Expired
+        );
     }
 
     #[test]
@@ -544,7 +554,10 @@ mod tests {
         let mut share = mock_share_file(1);
         share.max_downloads = 5;
         share.download_count = 5;
-        assert_eq!(resolve_share_status(&share, false), ShareStatus::Exhausted);
+        assert_eq!(
+            resolve_share_status(&share, false, Utc::now()),
+            ShareStatus::Exhausted
+        );
     }
 
     #[test]

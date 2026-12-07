@@ -48,7 +48,9 @@ pub async fn get_share_info(
     };
     let shared_by = resolve_share_owner_info(state, &share).await?;
 
-    let is_expired = share.expires_at.is_some_and(|exp| exp < state.forge_stores().clock.now());
+    let is_expired = share
+        .expires_at
+        .is_some_and(|exp| exp < state.forge_stores().clock.now());
 
     let info = SharePublicInfo {
         token: share.token,
@@ -208,14 +210,15 @@ fn share_cookie_mac(
 ///
 /// `password_hash` 传入分享当前的密码 hash（无密码分享传 None），使密码
 /// 变更后已发 cookie 立即失效。
+/// `issued_at` is the signing time in Unix seconds, read from the state clock.
 pub fn sign_share_cookie(
     token: &str,
     binding: &ShareCookieBinding,
     password_hash: Option<&str>,
+    issued_at: i64,
     secret: &str,
 ) -> String {
     use hmac::Mac;
-    let issued_at = Utc::now().timestamp();
     let bytes = share_cookie_mac(
         token,
         binding,
@@ -458,6 +461,7 @@ pub async fn verify_password_and_sign(
             token,
             binding,
             Some(&effective_hash),
+            state.forge_stores().clock.now().timestamp(),
             &state.config().auth.share_cookie_secret,
         ),
     })
@@ -475,7 +479,13 @@ mod tests {
     }
 
     fn sign(token: &str, binding: &ShareCookieBinding) -> String {
-        sign_share_cookie(token, binding, Some(PASSWORD_HASH), SECRET)
+        sign_share_cookie(
+            token,
+            binding,
+            Some(PASSWORD_HASH),
+            chrono::Utc::now().timestamp(),
+            SECRET,
+        )
     }
 
     fn verify(token: &str, value: &str, binding: &ShareCookieBinding, now: i64) -> bool {
@@ -538,6 +548,7 @@ mod tests {
             token,
             &binding,
             Some(PASSWORD_HASH),
+            chrono::Utc::now().timestamp(),
             "dedicated-share-cookie-secret",
         );
 
@@ -625,11 +636,23 @@ mod tests {
     fn verify_share_cookie_rejects_value_signed_with_different_password_hash() {
         let token = "token";
         let binding = binding();
-        let cookie = sign_share_cookie(token, &binding, Some("old-password-hash"), SECRET);
+        let cookie = sign_share_cookie(
+            token,
+            &binding,
+            Some("old-password-hash"),
+            chrono::Utc::now().timestamp(),
+            SECRET,
+        );
 
         // 分享者改密码后，旧 cookie 必须立即失效
         assert!(!verify(token, &cookie, &binding, Utc::now().timestamp()));
-        let new_hash_cookie = sign_share_cookie(token, &binding, Some("new-password-hash"), SECRET);
+        let new_hash_cookie = sign_share_cookie(
+            token,
+            &binding,
+            Some("new-password-hash"),
+            chrono::Utc::now().timestamp(),
+            SECRET,
+        );
         assert!(!verify_share_cookie(
             token,
             &new_hash_cookie,

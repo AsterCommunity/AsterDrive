@@ -93,12 +93,27 @@ async fn test_share_cookie_signatures_are_token_specific_and_deterministic() {
         Some("203.0.113.42"),
     );
 
-    let sig1 =
-        aster_drive::services::share::sign_share_cookie("token-alpha", &binding, None, secret);
-    let sig2 =
-        aster_drive::services::share::sign_share_cookie("token-beta", &binding, None, secret);
-    let sig1_replay =
-        aster_drive::services::share::sign_share_cookie("token-alpha", &binding, None, secret);
+    let sig1 = aster_drive::services::share::sign_share_cookie(
+        "token-alpha",
+        &binding,
+        None,
+        chrono::Utc::now().timestamp(),
+        secret,
+    );
+    let sig2 = aster_drive::services::share::sign_share_cookie(
+        "token-beta",
+        &binding,
+        None,
+        chrono::Utc::now().timestamp(),
+        secret,
+    );
+    let sig1_replay = aster_drive::services::share::sign_share_cookie(
+        "token-alpha",
+        &binding,
+        None,
+        chrono::Utc::now().timestamp(),
+        secret,
+    );
 
     assert_ne!(
         sig1, sig2,
@@ -133,7 +148,13 @@ async fn test_share_cookie_signature_format_is_sha256_hex() {
         Some("AsterDrive Test/1.0"),
         Some("203.0.113.42"),
     );
-    let sig = aster_drive::services::share::sign_share_cookie("any-token", &binding, None, secret);
+    let sig = aster_drive::services::share::sign_share_cookie(
+        "any-token",
+        &binding,
+        None,
+        chrono::Utc::now().timestamp(),
+        secret,
+    );
 
     let (issued_at, digest) = sig.split_once('.').expect("value must be ts.hex");
     assert!(
@@ -159,8 +180,13 @@ async fn test_share_cookie_forged_signature_rejected() {
         Some("AsterDrive Test/1.0"),
         Some("203.0.113.42"),
     );
-    let sig_wrong =
-        aster_drive::services::share::sign_share_cookie("wrong-token", &binding, None, secret);
+    let sig_wrong = aster_drive::services::share::sign_share_cookie(
+        "wrong-token",
+        &binding,
+        None,
+        chrono::Utc::now().timestamp(),
+        secret,
+    );
 
     let valid = aster_drive::services::share::verify_share_cookie(
         "correct-token",

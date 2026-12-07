@@ -1,5 +1,5 @@
 use base64::Engine as _;
-use chrono::{Duration};
+use chrono::Duration;
 use sea_orm::ActiveValue::Set;
 
 use crate::db::repository::{external_auth_login_flow_repo, external_auth_provider_repo};
@@ -185,7 +185,11 @@ pub async fn finish_callback(
     plan_transition(
         &external_login_snapshot(&candidate, state.forge_stores().clock.now()),
         AuthFlowCommand::Transition {
-            expected_revision: external_login_snapshot(&candidate, state.forge_stores().clock.now()).revision,
+            expected_revision: external_login_snapshot(
+                &candidate,
+                state.forge_stores().clock.now(),
+            )
+            .revision,
             to: AuthFlowState::Processing,
         },
         state.forge_stores().clock.now(),

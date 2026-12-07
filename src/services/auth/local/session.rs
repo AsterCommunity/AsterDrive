@@ -75,7 +75,13 @@ pub async fn revoke_auth_session(
         let session = auth_session_repo::find_by_id_for_user(&txn, user_id, session_id)
             .await?
             .ok_or_else(|| AsterError::record_not_found(format!("auth session '{session_id}'")))?;
-        auth_session_repo::revoke_by_id_for_user(&txn, user_id, session_id, state.forge_stores().clock.now()).await?;
+        auth_session_repo::revoke_by_id_for_user(
+            &txn,
+            user_id,
+            session_id,
+            state.forge_stores().clock.now(),
+        )
+        .await?;
         Ok::<bool, AsterError>(
             current_refresh_jti
                 .is_some_and(|refresh_jti| refresh_jti == session.current_refresh_jti),

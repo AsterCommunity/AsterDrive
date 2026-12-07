@@ -1,4 +1,3 @@
-
 use crate::db::repository::{
     external_auth_email_verification_flow_repo, external_auth_provider_repo,
 };
@@ -46,7 +45,9 @@ pub async fn link_with_password(
         AsterError::contact_verification_invalid("external auth email verification flow is invalid")
     })?;
     super::verification::ensure_recovery_browser(&flow, browser_proof)?;
-    if external_recovery_snapshot(&flow, state.forge_stores().clock.now()).state != AuthFlowState::RecoveryPending {
+    if external_recovery_snapshot(&flow, state.forge_stores().clock.now()).state
+        != AuthFlowState::RecoveryPending
+    {
         return Err(AsterError::contact_verification_invalid(
             "external auth recovery flow is no longer active",
         ));
