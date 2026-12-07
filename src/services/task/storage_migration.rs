@@ -300,6 +300,7 @@ pub(crate) async fn create_storage_policy_migration_task(
                     input.source_policy_id, input.target_policy_id
                 ),
                 payload.clone(),
+                state.forge_stores.clock.now(),
             )
             .creator_user_id(Some(input.creator_user_id)),
         )
@@ -884,12 +885,19 @@ async fn migrate_recovery_virtual_empty(
                         target_locked.id
                     )));
                 }
-                file_repo::replace_file_blob_refs(txn, source_locked.id, target_locked.id).await?;
+                file_repo::replace_file_blob_refs(
+                    txn,
+                    source_locked.id,
+                    target_locked.id,
+                    migration.state.forge_stores.clock.now(),
+                )
+                .await?;
                 revision_repo::replace_blob_refs(txn, source_locked.id, target_locked.id).await?;
                 file_repo::increment_blob_ref_count_by(
                     txn,
                     target_locked.id,
                     source_locked.ref_count,
+                    migration.state.forge_stores.clock.now(),
                 )
                 .await?;
                 file_repo::delete_blob_by_id(txn, source_locked.id).await?;
@@ -905,6 +913,7 @@ async fn migrate_recovery_virtual_empty(
                 source_blob.id,
                 migration.source_policy_id,
                 migration.target_policy_id,
+                migration.state.forge_stores.clock.now(),
             )
             .await?;
             if moved {
@@ -996,6 +1005,7 @@ async fn migrate_one_blob(
                 latest.id,
                 source_policy_id,
                 target_policy_id,
+                migration.state.forge_stores.clock.now(),
             )
             .await?;
             let outcome = if moved {
@@ -1079,6 +1089,7 @@ async fn migrate_one_blob(
             target_policy_id,
             &target_hash,
             &target_path,
+            migration.state.forge_stores.clock.now(),
         )
         .await?;
         let outcome = if moved {
@@ -1189,9 +1200,21 @@ async fn merge_blob_records(
                 "target blob no longer matches source blob",
             ));
         }
-        file_repo::replace_file_blob_refs(txn, old_locked.id, target_locked.id).await?;
+        file_repo::replace_file_blob_refs(
+            txn,
+            old_locked.id,
+            target_locked.id,
+            state.forge_stores.clock.now(),
+        )
+        .await?;
         revision_repo::replace_blob_refs(txn, old_locked.id, target_locked.id).await?;
-        file_repo::increment_blob_ref_count_by(txn, target_locked.id, old_locked.ref_count).await?;
+        file_repo::increment_blob_ref_count_by(
+            txn,
+            target_locked.id,
+            old_locked.ref_count,
+            state.forge_stores.clock.now(),
+        )
+        .await?;
         file_repo::delete_blob_by_id(txn, old_locked.id).await?;
         let outcome = BlobMigrationOutcome {
             scanned: 1,

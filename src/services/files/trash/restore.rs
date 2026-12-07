@@ -30,6 +30,7 @@ async fn restore_file_in_scope(
         scope,
         crate::services::workspace::scope::WorkspaceOperation::ReadMetadata,
         &crate::services::workspace::scope::WorkspaceAccessConstraints::default(),
+        state.forge_stores().clock.now(),
     )
     .await?;
     let restored = transaction::with_effects(
@@ -43,6 +44,7 @@ async fn restore_file_in_scope(
                     scope,
                     crate::services::workspace::scope::WorkspaceOperation::Restore,
                     &crate::services::workspace::scope::WorkspaceAccessConstraints::default(),
+                    state.forge_stores().clock.now(),
                 )
                 .await?;
                 let file = file_repo::find_by_id(txn, id).await?;
@@ -87,6 +89,7 @@ async fn restore_file_in_scope(
                     txn,
                     scope.actor_user_id(),
                     crate::services::workspace::activity::ActivitySource::Rest,
+                    access.now(),
                 )
                 .await?;
                 crate::services::workspace::activity::file_changed(
@@ -139,6 +142,7 @@ async fn restore_folder_in_scope(
         scope,
         crate::services::workspace::scope::WorkspaceOperation::ReadMetadata,
         &crate::services::workspace::scope::WorkspaceAccessConstraints::default(),
+        state.forge_stores().clock.now(),
     )
     .await?;
     let restored_parent_id = transaction::with_effects(
@@ -152,6 +156,7 @@ async fn restore_folder_in_scope(
                     scope,
                     crate::services::workspace::scope::WorkspaceOperation::Restore,
                     &crate::services::workspace::scope::WorkspaceAccessConstraints::default(),
+                    state.forge_stores().clock.now(),
                 )
                 .await?;
                 let folder = folder_repo::find_by_id(txn, id).await?;
@@ -203,6 +208,7 @@ async fn restore_folder_in_scope(
                         workspace,
                         parent,
                         &crate::services::files::lock::SubmittedLockCredentials::none(),
+                        state.forge_stores().clock.now(),
                     )
                     .await?;
                 }
@@ -234,6 +240,7 @@ async fn restore_folder_in_scope(
                     txn,
                     scope.actor_user_id(),
                     crate::services::workspace::activity::ActivitySource::Rest,
+                    access.now(),
                 )
                 .await?;
                 crate::services::workspace::activity::folder_changed(

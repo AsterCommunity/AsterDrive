@@ -420,6 +420,7 @@ where
             updated_at: Set(now),
             ..Default::default()
         },
+        now,
     )
     .await
     .expect("download test blob should be inserted");
@@ -586,6 +587,7 @@ async fn download_reloads_content_and_etag_from_one_current_snapshot() {
             updated_at: Set(now),
             ..Default::default()
         },
+        now,
     )
     .await
     .unwrap();

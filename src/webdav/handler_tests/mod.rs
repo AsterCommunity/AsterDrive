@@ -202,6 +202,7 @@ async fn create_root_file(
             updated_at: Set(now),
             ..Default::default()
         },
+        now,
     )
     .await
     .expect("webdav handler blob should be inserted");

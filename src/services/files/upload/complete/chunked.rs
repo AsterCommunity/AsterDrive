@@ -69,6 +69,7 @@ pub(super) async fn complete_chunked_upload_with_actor_username(
             )
             .await
         },
+        state.forge_stores.clock.now(),
     )
     .await?;
     cleanup_upload_temp_dir(state, &session.id).await;
@@ -403,6 +404,7 @@ async fn publish_chunked_upload(
                     workspace_scope_from_session(&session),
                     crate::services::workspace::scope::WorkspaceOperation::CreateFile,
                     &crate::services::workspace::scope::WorkspaceAccessConstraints::default(),
+                    now,
                 )
                 .await?;
                 storage::lock_storage_usage(txn, workspace_scope_from_session(&session)).await?;
@@ -415,7 +417,7 @@ async fn publish_chunked_upload(
                         policy_id,
                     } => {
                         let Some(blob) = storage::try_adopt_existing_dedup_blob_on(
-                            txn, *blob_id, hash, *size, *policy_id,
+                            txn, *blob_id, hash, *size, *policy_id, now,
                         )
                         .await?
                         else {
@@ -432,12 +434,13 @@ async fn publish_chunked_upload(
                                 verified.size(),
                                 verified.policy_id(),
                                 verified.storage_path(),
+                                now,
                             )
                             .await?
                             .model
                         }
                         VerifiedUploadSource::PreuploadedNonDedup { prepared } => {
-                            storage::persist_preuploaded_blob(txn, prepared).await?
+                            storage::persist_preuploaded_blob(txn, prepared, now).await?
                         }
                     },
                 };

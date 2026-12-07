@@ -77,6 +77,7 @@ async fn authorize_account(
         scope,
         crate::services::workspace::scope::WorkspaceOperation::ReadMetadata,
         &access_constraints,
+        state.forge_stores().clock.now(),
     )
     .await?;
     Ok(WebdavAuthResult {
@@ -1084,6 +1085,7 @@ mod tests {
             scope,
             WorkspaceOperation::ReadMetadata,
             &result.access_constraints,
+            state.forge_stores.clock.now(),
         )
         .await
         .expect("read-only accounts keep read access");
@@ -1092,6 +1094,7 @@ mod tests {
             scope,
             WorkspaceOperation::UpdateContent,
             &result.access_constraints,
+            state.forge_stores.clock.now(),
         )
         .await;
         let error = match error {
@@ -1111,6 +1114,7 @@ mod tests {
                 },
                 WorkspaceOperation::UpdateMetadata,
                 &cached.access_constraints,
+                state.forge_stores.clock.now(),
             )
             .await
             .is_err()
@@ -1133,6 +1137,7 @@ mod tests {
             },
             WorkspaceOperation::UpdateMetadata,
             &flipped.access_constraints,
+            state.forge_stores.clock.now(),
         )
         .await
         .expect("a flip back to read_write must take effect on the next request");

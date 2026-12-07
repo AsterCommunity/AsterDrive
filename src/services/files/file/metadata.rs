@@ -26,6 +26,7 @@ pub(crate) async fn get_info_with_storage_used_in_scope(
         scope,
         crate::services::workspace::scope::WorkspaceOperation::ReadMetadata,
         &crate::services::workspace::scope::WorkspaceAccessConstraints::default(),
+        state.forge_stores().clock.now(),
     )
     .await?;
     let file = crate::db::repository::file_repo::find_by_id(state.reader_db(), id).await?;
@@ -39,7 +40,9 @@ pub(crate) async fn build_authorized_file_info(
     access: &crate::services::workspace::scope::AuthorizedResourceRead,
     file: file::Model,
 ) -> Result<FileInfo> {
-    access.file_on(state.writer_db(), &file).await?;
+    access
+        .file_on(state.writer_db(), &file, state.forge_stores().clock.now())
+        .await?;
     let scope = access.scope();
     tracing::trace!(actor_user_id = ?access.audit_actor(), file_id = file.id, "building authorized file projection");
     let version_bytes =
@@ -109,12 +112,14 @@ pub(crate) async fn update_in_scope(
                     scope,
                     crate::services::workspace::scope::WorkspaceOperation::Move,
                     &access_constraints,
+                    state.forge_stores().clock.now(),
                 )
                 .await?;
                 let f = crate::services::files::lock::enforce_file_mutation_on(
                     txn,
                     &snapshot,
                     &crate::services::files::lock::SubmittedLockCredentials::none(),
+                    state.forge_stores().clock.now(),
                 )
                 .await?;
 
@@ -130,7 +135,13 @@ pub(crate) async fn update_in_scope(
                     false => {}
                     true => {
                         if let Some(target_folder_id) = target_folder {
-                            storage::lock_folder_access_on(txn, scope, target_folder_id).await?;
+                            storage::lock_folder_access_on(
+                                txn,
+                                scope,
+                                target_folder_id,
+                                state.forge_stores().clock.now(),
+                            )
+                            .await?;
                         }
                         let workspace = crate::services::files::lock::LockWorkspace::from_file(&f)?;
                         crate::services::files::lock::enforce_collection_membership_mutation_on(
@@ -138,6 +149,7 @@ pub(crate) async fn update_in_scope(
                             workspace,
                             f.folder_id,
                             &crate::services::files::lock::SubmittedLockCredentials::none(),
+                            state.forge_stores().clock.now(),
                         )
                         .await?;
                         crate::services::files::lock::enforce_collection_membership_mutation_on(
@@ -145,6 +157,7 @@ pub(crate) async fn update_in_scope(
                             workspace,
                             target_folder,
                             &crate::services::files::lock::SubmittedLockCredentials::none(),
+                            state.forge_stores().clock.now(),
                         )
                         .await?;
                     }
@@ -208,6 +221,7 @@ pub(crate) async fn update_in_scope(
                     txn,
                     scope.actor_user_id(),
                     source,
+                    access.now(),
                 )
                 .await?;
                 let action = if before.folder_id != updated.folder_id {

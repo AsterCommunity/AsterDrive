@@ -1,7 +1,6 @@
 //! WebDAV 子模块：`db_lock_system`。
 
 use aster_forge_db::transaction;
-use aster_forge_utils::time::{Clock as _, SystemClock};
 use std::collections::HashMap;
 use std::time::{Duration, SystemTime};
 
@@ -144,6 +143,7 @@ impl DbLockSystem {
             self.scope,
             crate::services::workspace::scope::WorkspaceOperation::ReadMetadata,
             &self.access_constraints,
+            self.state.forge_stores.clock.now(),
         )
         .await
         .map_err(|error| match error {
@@ -233,6 +233,7 @@ impl DbLockSystem {
             self.scope,
             crate::services::workspace::scope::WorkspaceOperation::ManageLock,
             &self.access_constraints,
+            self.state.forge_stores.clock.now(),
         )
         .await
         .map_err(|error| match error {
@@ -543,7 +544,7 @@ crate::services::workspace::activity::ActivitySource::Webdav,
                     )
                     .await?;
                     crate::services::workspace::scope::authorize_workspace_on(
-                        txn, self.scope, crate::services::workspace::scope::WorkspaceOperation::ManageLock, &self.access_constraints,
+                        txn, self.scope, crate::services::workspace::scope::WorkspaceOperation::ManageLock, &self.access_constraints, self.state.forge_stores.clock.now(),
                     ).await?;
                     self.ensure_lock_quota(txn, self.state.forge_stores.clock.now())
                         .await
@@ -584,7 +585,7 @@ crate::services::workspace::activity::ActivitySource::Webdav,
                                 txn,
                                 workspace,
                                 prepared.folder_id(),
-                                &submitted.submitted(),
+                                &submitted.submitted(), self.state.forge_stores.clock.now(),
                             )
                             .await
                             .map_err(LockAcquireTransactionError::from)?;
@@ -597,7 +598,7 @@ crate::services::workspace::activity::ActivitySource::Webdav,
                                 .await
                                 .map_err(LockAcquireTransactionError::from)?;
                             let created = prepared
-                                .create_file_on(txn, &blob, &submitted.submitted())
+                                .create_file_on(txn, &blob, &submitted.submitted(), self.state.forge_stores.clock.now())
                                 .await
                                 .map_err(LockAcquireTransactionError::from)?;
                             (
@@ -772,7 +773,7 @@ crate::services::workspace::activity::ActivitySource::Webdav,
                     crate::services::files::lock::AuthorizedLockMutation::Refresh { timeout_at },
                 )
                 .await?;
-            let mut result = model_to_dav_lock(&lock);
+            let mut result = model_to_dav_lock(&lock, self.state.forge_stores.clock.now());
             result.path = Box::new(path);
             result.timeout = timeout;
             Ok(result)
@@ -802,7 +803,12 @@ crate::services::workspace::activity::ActivitySource::Webdav,
                 });
                 match satisfied {
                     true => {}
-                    false => return Err(DavLockError::Conflict(Box::new(model_to_dav_lock(lock)))),
+                    false => {
+                        return Err(DavLockError::Conflict(Box::new(model_to_dav_lock(
+                            lock,
+                            self.state.forge_stores.clock.now(),
+                        ))));
+                    }
                 }
             }
             Ok(())
@@ -827,11 +833,13 @@ crate::services::workspace::activity::ActivitySource::Webdav,
     ) -> LsFuture<'a, Result<HashMap<DavPath, Vec<DavLock>>, DavBackendError>> {
         Box::pin(async move {
             let db = self.state.writer_db();
+            let now = self.state.forge_stores.clock.now();
             crate::services::workspace::scope::authorize_workspace_on(
                 db,
                 self.scope,
                 crate::services::workspace::scope::WorkspaceOperation::ReadMetadata,
                 &self.access_constraints,
+                now,
             )
             .await
             .map_err(|error| match error {
@@ -844,11 +852,15 @@ crate::services::workspace::activity::ActivitySource::Webdav,
                 .await
                 .map_err(|_| DavBackendError::new(DavBackendErrorKind::Internal))?
             {
-                Some(namespace) => {
-                    canonical::projected_locks_on(db, namespace.id, self.scope, self.root_folder_id)
-                        .await
-                        .map_err(|_| DavBackendError::new(DavBackendErrorKind::Internal))?
-                }
+                Some(namespace) => canonical::projected_locks_on(
+                    db,
+                    namespace.id,
+                    self.scope,
+                    self.root_folder_id,
+                    now,
+                )
+                .await
+                .map_err(|_| DavBackendError::new(DavBackendErrorKind::Internal))?,
                 None => Vec::new(),
             };
             // Parse each owner once, then reserve the complete materialized projection
@@ -861,7 +873,7 @@ crate::services::workspace::activity::ActivitySource::Webdav,
                 }) {
                     continue;
                 }
-                let projected = model_to_dav_lock(lock);
+                let projected = model_to_dav_lock(lock, now);
                 let cost = dav_lock_allocation_cost(&projected);
                 reserve_lock_metadata(&mut remaining_metadata, cost)?;
                 materialized.push((lock, projected, cost));
@@ -1086,6 +1098,7 @@ pub(crate) async fn revalidate_mutation_locks<C: aster_forge_db::transaction::In
     path: &DavPath,
     deep: bool,
     conditions: &super::DavMutationConditions<'_>,
+    now: chrono::DateTime<chrono::Utc>,
 ) -> Result<(), DavLockError> {
     let resolved = resolve_path_to_entity(db, scope, root_folder_id, path)
         .await
@@ -1099,10 +1112,7 @@ pub(crate) async fn revalidate_mutation_locks<C: aster_forge_db::transaction::In
         .await
         .map_err(|_| DavLockError::Backend)?
     {
-        if lock
-            .timeout_at
-            .is_some_and(|expires| expires <= SystemClock.now())
-        {
+        if lock.timeout_at.is_some_and(|expires| expires <= now) {
             continue;
         }
         if !crate::services::files::lock::lock_overlaps_target_on(db, &lock, target)
@@ -1138,7 +1148,11 @@ pub(crate) async fn revalidate_mutation_locks<C: aster_forge_db::transaction::In
             same_lock_root(candidate, lock) && submitted.contains(&candidate.token)
         }) {
             true => {}
-            false => return Err(DavLockError::Conflict(Box::new(model_to_dav_lock(lock)))),
+            false => {
+                return Err(DavLockError::Conflict(Box::new(model_to_dav_lock(
+                    lock, now,
+                ))));
+            }
         }
     }
     Ok(())
@@ -1191,10 +1205,15 @@ impl<'a, C: aster_forge_db::transaction::InTransaction> WebDavLockMutation<'a, C
         root_folder_id: Option<i64>,
         path: &DavPath,
     ) -> Result<(), LockMutationAncestorError> {
-        let projected =
-            canonical::projected_locks_on(self.db, self.namespace.id, scope, root_folder_id)
-                .await
-                .map_err(|_| LockMutationAncestorError::Backend)?;
+        let projected = canonical::projected_locks_on(
+            self.db,
+            self.namespace.id,
+            scope,
+            root_folder_id,
+            self.state.forge_stores.clock.now(),
+        )
+        .await
+        .map_err(|_| LockMutationAncestorError::Backend)?;
         self.projected_before = projected;
         let target = path.as_str();
         for ancestor in dav_path_ancestors(path) {
@@ -1440,7 +1459,7 @@ fn dav_xml_allocation_cost(element: &DavXmlElement) -> usize {
     cost
 }
 
-fn model_to_dav_lock(lock: &resource_lock::Model) -> DavLock {
+fn model_to_dav_lock(lock: &resource_lock::Model, now: chrono::DateTime<chrono::Utc>) -> DavLock {
     let dav_path = DavPath::new(&encode_href(lock.path())).unwrap_or_else(|_| DavPath::root());
 
     DavLock {
@@ -1453,10 +1472,10 @@ fn model_to_dav_lock(lock: &resource_lock::Model) -> DavLock {
             .and_then(deserialize_element)
             .map(Box::new),
         timeout_at: lock.timeout_at.map(SystemTime::from),
-        // The remaining time for the `Timeout` header; no state is in scope here.
+        // The remaining time for the `Timeout` header, relative to the request's decision time.
         timeout: lock
             .timeout_at
-            .map(|t| (t - SystemClock.now()).to_std().unwrap_or(Duration::ZERO)),
+            .map(|t| (t - now).to_std().unwrap_or(Duration::ZERO)),
         shared: lock.shared(),
         deep: lock.deep(),
     }

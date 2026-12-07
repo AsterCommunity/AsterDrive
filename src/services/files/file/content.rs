@@ -293,7 +293,13 @@ pub(crate) async fn update_content_in_scope(
     let actor_username = storage::load_scope_actor_username_cached(state, scope).await?;
 
     let submitted = lock_credentials.submitted();
-    crate::services::files::lock::enforce_file_mutation(db, &f, &submitted).await?;
+    crate::services::files::lock::enforce_file_mutation(
+        db,
+        &f,
+        &submitted,
+        state.forge_stores.clock.now(),
+    )
+    .await?;
 
     let expected_revision = if let Some(etag) = if_match {
         let expected = etag.trim_matches('"');
@@ -454,7 +460,13 @@ pub(crate) async fn update_content_stream_in_scope(
     let actor_username = storage::load_scope_actor_username_cached(state, scope).await?;
 
     let submitted = lock_credentials.submitted();
-    crate::services::files::lock::enforce_file_mutation(db, &f, &submitted).await?;
+    crate::services::files::lock::enforce_file_mutation(
+        db,
+        &f,
+        &submitted,
+        state.forge_stores.clock.now(),
+    )
+    .await?;
 
     let expected_revision = if let Some(etag) = if_match {
         let expected = etag.trim_matches('"');

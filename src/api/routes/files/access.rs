@@ -1240,6 +1240,7 @@ mod tests {
                 updated_at: Set(now),
                 ..Default::default()
             },
+            now,
         )
         .await
         .expect("image preview route blob should insert");

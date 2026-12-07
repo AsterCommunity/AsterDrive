@@ -1670,6 +1670,7 @@ async fn test_outcome_writes_atomically_fence_cancellation_and_processing_token(
                         SystemClock.now() + Duration::seconds(30),
                         "retry outcome",
                         Some("[]"),
+                        state.forge_stores.clock.now(),
                     )
                     .await
                 }
@@ -5889,6 +5890,7 @@ async fn test_cancel_after_committed_retry_or_failure_respects_the_committed_sta
                 now + Duration::seconds(30),
                 "committed retry",
                 None,
+                now,
             )
             .await
         } else {

@@ -4,7 +4,6 @@ use crate::errors::{AsterError, Result};
 use aster_drive_model::entities::upload_session::{self, Entity as UploadSession};
 use aster_drive_model::types::{UploadSessionKind, UploadSessionStatus};
 use aster_forge_db::lock::LockingSelect;
-use aster_forge_utils::time::{Clock as _, SystemClock};
 use chrono::{DateTime, Utc};
 use sea_orm::{
     ActiveModelTrait, ColumnTrait, ConnectionTrait, EntityTrait, ExprTrait, PaginatorTrait,
@@ -166,16 +165,14 @@ pub async fn exists_by_folder_id<C: ConnectionTrait>(
 pub async fn increment_received_count_if_uploading<C: ConnectionTrait>(
     db: &C,
     id: &str,
+    now: chrono::DateTime<chrono::Utc>,
 ) -> Result<bool> {
     let result = UploadSession::update_many()
         .col_expr(
             upload_session::Column::ReceivedCount,
             Expr::col(upload_session::Column::ReceivedCount).add(1),
         )
-        .col_expr(
-            upload_session::Column::UpdatedAt,
-            Expr::value(SystemClock.now()),
-        )
+        .col_expr(upload_session::Column::UpdatedAt, Expr::value(now))
         .filter(upload_session::Column::Id.eq(id))
         .filter(upload_session::Column::Status.eq(UploadSessionStatus::Uploading))
         .exec(db)
@@ -192,16 +189,14 @@ pub async fn advance_provider_relay_received_count<C: ConnectionTrait>(
     db: &C,
     id: &str,
     expected_received_count: i32,
+    now: chrono::DateTime<chrono::Utc>,
 ) -> Result<bool> {
     let result = UploadSession::update_many()
         .col_expr(
             upload_session::Column::ReceivedCount,
             Expr::col(upload_session::Column::ReceivedCount).add(1),
         )
-        .col_expr(
-            upload_session::Column::UpdatedAt,
-            Expr::value(SystemClock.now()),
-        )
+        .col_expr(upload_session::Column::UpdatedAt, Expr::value(now))
         .filter(upload_session::Column::Id.eq(id))
         .filter(upload_session::Column::SessionKind.eq(UploadSessionKind::ProviderRelayResumable))
         .filter(upload_session::Column::Status.eq(UploadSessionStatus::Uploading))
@@ -221,6 +216,7 @@ pub async fn complete_if_assembling<C: ConnectionTrait>(
     db: &C,
     id: &str,
     file_id: i64,
+    now: chrono::DateTime<chrono::Utc>,
 ) -> Result<bool> {
     use sea_orm::ActiveEnum;
 
@@ -243,10 +239,7 @@ pub async fn complete_if_assembling<C: ConnectionTrait>(
                 .finally(Expr::col(upload_session::Column::ObjectTempKey))
                 .into(),
         )
-        .col_expr(
-            upload_session::Column::UpdatedAt,
-            Expr::value(SystemClock.now()),
-        )
+        .col_expr(upload_session::Column::UpdatedAt, Expr::value(now))
         .filter(upload_session::Column::Id.eq(id))
         .filter(upload_session::Column::Status.eq(UploadSessionStatus::Assembling))
         .exec(db)
@@ -262,6 +255,7 @@ pub async fn try_transition_status<C: ConnectionTrait>(
     id: &str,
     expected: UploadSessionStatus,
     new_status: UploadSessionStatus,
+    now: chrono::DateTime<chrono::Utc>,
 ) -> Result<bool> {
     use sea_orm::ActiveEnum;
     let result = UploadSession::update_many()
@@ -271,7 +265,7 @@ pub async fn try_transition_status<C: ConnectionTrait>(
         )
         .col_expr(
             upload_session::Column::UpdatedAt,
-            sea_orm::sea_query::Expr::value(SystemClock.now()),
+            sea_orm::sea_query::Expr::value(now),
         )
         .filter(upload_session::Column::Id.eq(id))
         .filter(upload_session::Column::Status.eq(expected))
@@ -290,9 +284,9 @@ pub async fn try_fail_with_expiration<C: ConnectionTrait>(
     id: &str,
     expected: UploadSessionStatus,
     expires_at: chrono::DateTime<chrono::Utc>,
+    now: chrono::DateTime<chrono::Utc>,
 ) -> Result<bool> {
     use sea_orm::ActiveEnum;
-    let now = SystemClock.now();
     let result = UploadSession::update_many()
         .col_expr(
             upload_session::Column::Status,
@@ -320,9 +314,9 @@ pub async fn try_fail_with_expiration_if_lease_stale<C: ConnectionTrait>(
     id: &str,
     lease_deadline: chrono::DateTime<chrono::Utc>,
     expires_at: chrono::DateTime<chrono::Utc>,
+    now: chrono::DateTime<chrono::Utc>,
 ) -> Result<bool> {
     use sea_orm::ActiveEnum;
-    let now = SystemClock.now();
     let result = UploadSession::update_many()
         .col_expr(
             upload_session::Column::Status,
@@ -620,8 +614,8 @@ pub async fn compare_exchange_provider_session<C: ConnectionTrait>(
     id: &str,
     previous: &str,
     next: &str,
+    now: chrono::DateTime<chrono::Utc>,
 ) -> Result<bool> {
-    let now = SystemClock.now();
     let result = UploadSession::update_many()
         .col_expr(
             upload_session::Column::ProviderSessionCiphertext,
@@ -648,6 +642,7 @@ pub(crate) async fn install_reserved_provider_session<C: sea_orm::ConnectionTrai
     temp_key: &str,
     ciphertext: &str,
     expires_at: chrono::DateTime<chrono::Utc>,
+    now: chrono::DateTime<chrono::Utc>,
 ) -> Result<bool> {
     use sea_orm::{ColumnTrait, EntityTrait, QueryFilter, sea_query::Expr};
     let result = upload_session::Entity::update_many()
@@ -656,10 +651,7 @@ pub(crate) async fn install_reserved_provider_session<C: sea_orm::ConnectionTrai
             Expr::value(ciphertext),
         )
         .col_expr(upload_session::Column::ExpiresAt, Expr::value(expires_at))
-        .col_expr(
-            upload_session::Column::UpdatedAt,
-            Expr::value(SystemClock.now()),
-        )
+        .col_expr(upload_session::Column::UpdatedAt, Expr::value(now))
         .filter(upload_session::Column::Id.eq(upload_id))
         .filter(upload_session::Column::Status.eq(UploadSessionStatus::Uploading))
         .filter(upload_session::Column::ObjectTempKey.eq(temp_key))

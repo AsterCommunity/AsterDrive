@@ -151,9 +151,13 @@ async fn assert_revision_expected_head_serializes_concurrent_appends(
     let expected_head = history.current_revision_id.unwrap();
 
     let first_txn = aster_forge_db::transaction::begin(&first_db).await.unwrap();
-    file_repo::increment_blob_ref_count(&first_txn, file.blob_id)
-        .await
-        .unwrap();
+    file_repo::increment_blob_ref_count(
+        &first_txn,
+        file.blob_id,
+        aster_forge_utils::time::Clock::now(&aster_forge_utils::time::SystemClock),
+    )
+    .await
+    .unwrap();
     let first_revision = revision_repo::append(
         &first_txn,
         file_id,
@@ -452,9 +456,13 @@ async fn assert_revision_property_namespace_case_sensitivity<S, B, E>(
     let txn = aster_forge_db::transaction::begin(state.writer_db())
         .await
         .unwrap();
-    file_repo::increment_blob_ref_count(&txn, file_model.blob_id)
-        .await
-        .unwrap();
+    file_repo::increment_blob_ref_count(
+        &txn,
+        file_model.blob_id,
+        aster_forge_utils::time::Clock::now(&aster_forge_utils::time::SystemClock),
+    )
+    .await
+    .unwrap();
     let revision = revision_repo::append(
         &txn,
         file.id,
@@ -1612,11 +1620,24 @@ async fn test_mysql_blob_publication_adopts_winner_after_snapshot_is_opened() {
 
         let winner = match backing {
             FileBlobBacking::Stored => {
-                file_repo::find_or_create_blob(&competitor, hash, 1, policy.id, "objects/winner")
-                    .await
+                file_repo::find_or_create_blob(
+                    &competitor,
+                    hash,
+                    1,
+                    policy.id,
+                    "objects/winner",
+                    state.forge_stores.clock.now(),
+                )
+                .await
             }
             FileBlobBacking::VirtualEmpty => {
-                file_repo::find_or_create_virtual_empty_blob(&competitor, hash, policy.id).await
+                file_repo::find_or_create_virtual_empty_blob(
+                    &competitor,
+                    hash,
+                    policy.id,
+                    state.forge_stores.clock.now(),
+                )
+                .await
             }
         }
         .unwrap();
@@ -1624,11 +1645,24 @@ async fn test_mysql_blob_publication_adopts_winner_after_snapshot_is_opened() {
 
         let adopted = match backing {
             FileBlobBacking::Stored => {
-                file_repo::find_or_create_blob(&losing_txn, hash, 1, policy.id, "objects/loser")
-                    .await
+                file_repo::find_or_create_blob(
+                    &losing_txn,
+                    hash,
+                    1,
+                    policy.id,
+                    "objects/loser",
+                    state.forge_stores.clock.now(),
+                )
+                .await
             }
             FileBlobBacking::VirtualEmpty => {
-                file_repo::find_or_create_virtual_empty_blob(&losing_txn, hash, policy.id).await
+                file_repo::find_or_create_virtual_empty_blob(
+                    &losing_txn,
+                    hash,
+                    policy.id,
+                    state.forge_stores.clock.now(),
+                )
+                .await
             }
         }
         .unwrap();
@@ -1683,10 +1717,24 @@ async fn test_mysql_blob_publication_returns_its_own_generation_after_a_claim() 
     ] {
         let old_generation = match backing {
             FileBlobBacking::Stored => {
-                file_repo::find_or_create_blob(&competitor, hash, 1, policy.id, "objects/old").await
+                file_repo::find_or_create_blob(
+                    &competitor,
+                    hash,
+                    1,
+                    policy.id,
+                    "objects/old",
+                    state.forge_stores.clock.now(),
+                )
+                .await
             }
             FileBlobBacking::VirtualEmpty => {
-                file_repo::find_or_create_virtual_empty_blob(&competitor, hash, policy.id).await
+                file_repo::find_or_create_virtual_empty_blob(
+                    &competitor,
+                    hash,
+                    policy.id,
+                    state.forge_stores.clock.now(),
+                )
+                .await
             }
         }
         .unwrap()
@@ -1719,11 +1767,24 @@ async fn test_mysql_blob_publication_returns_its_own_generation_after_a_claim() 
 
         let published = match backing {
             FileBlobBacking::Stored => {
-                file_repo::find_or_create_blob(&publishing_txn, hash, 1, policy.id, "objects/new")
-                    .await
+                file_repo::find_or_create_blob(
+                    &publishing_txn,
+                    hash,
+                    1,
+                    policy.id,
+                    "objects/new",
+                    state.forge_stores.clock.now(),
+                )
+                .await
             }
             FileBlobBacking::VirtualEmpty => {
-                file_repo::find_or_create_virtual_empty_blob(&publishing_txn, hash, policy.id).await
+                file_repo::find_or_create_virtual_empty_blob(
+                    &publishing_txn,
+                    hash,
+                    policy.id,
+                    state.forge_stores.clock.now(),
+                )
+                .await
             }
         }
         .unwrap();

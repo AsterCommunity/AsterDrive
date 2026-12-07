@@ -186,8 +186,8 @@ pub(crate) async fn transition_upload_session_to_assembling<C: ConnectionTrait>(
     upload_id: &str,
     actual_status: UploadSessionStatus,
     expected_status: UploadSessionStatus,
+    now: chrono::DateTime<chrono::Utc>,
 ) -> Result<()> {
-    let now = SystemClock.now();
     let transitioned = upload_session_repo::try_transition_status_before_expiry(
         db,
         upload_id,
@@ -220,6 +220,7 @@ pub(crate) async fn run_upload_completion_stage<C, Fut>(
     expected_status: UploadSessionStatus,
     success_log_message: &'static str,
     completion_future: Fut,
+    now: chrono::DateTime<chrono::Utc>,
 ) -> Result<file::Model>
 where
     C: ConnectionTrait,
@@ -228,7 +229,8 @@ where
     let upload_id = session.id.as_str();
     let stage_started_at = Instant::now();
     let transition_started_at = Instant::now();
-    transition_upload_session_to_assembling(db, upload_id, session.status, expected_status).await?;
+    transition_upload_session_to_assembling(db, upload_id, session.status, expected_status, now)
+        .await?;
     let transition_elapsed_ms = transition_started_at.elapsed().as_millis();
 
     let completion_started_at = Instant::now();
@@ -251,7 +253,7 @@ where
         }
         Err(error) => {
             let completion_elapsed_ms = completion_started_at.elapsed().as_millis();
-            handle_completion_error(db, upload_id, expected_status, &error).await;
+            handle_completion_error(db, upload_id, expected_status, &error, now).await;
             tracing::debug!(
                 upload_id,
                 expected_status = ?expected_status,
@@ -286,11 +288,15 @@ pub(crate) async fn find_file_by_session<C: ConnectionTrait>(
 }
 
 /// 将 session 标记为 Failed（best-effort，失败只记录日志）
-pub(crate) async fn mark_session_failed<C: ConnectionTrait>(db: &C, upload_id: &str) {
+pub(crate) async fn mark_session_failed<C: ConnectionTrait>(
+    db: &C,
+    upload_id: &str,
+    now: chrono::DateTime<chrono::Utc>,
+) {
     if let Ok(session) = upload_session_repo::find_by_id(db, upload_id).await {
         let mut active: upload_session::ActiveModel = session.into();
         active.status = Set(UploadSessionStatus::Failed);
-        active.updated_at = Set(SystemClock.now());
+        active.updated_at = Set(now);
         if let Err(error) = upload_session_repo::update(db, active).await {
             tracing::warn!("failed to mark session {upload_id} as failed: {error}");
         }
@@ -354,12 +360,14 @@ async fn restore_session_status_after_retryable_completion_error<C: ConnectionTr
     db: &C,
     upload_id: &str,
     restore_status: UploadSessionStatus,
+    now: chrono::DateTime<chrono::Utc>,
 ) -> Result<()> {
     if upload_session_repo::try_transition_status(
         db,
         upload_id,
         UploadSessionStatus::Assembling,
         restore_status,
+        now,
     )
     .await?
     {
@@ -401,11 +409,16 @@ pub(crate) async fn handle_completion_error<C: ConnectionTrait>(
     upload_id: &str,
     restore_status: UploadSessionStatus,
     error: &AsterError,
+    now: chrono::DateTime<chrono::Utc>,
 ) {
     if upload_completion_error_is_retryable(error) {
-        if let Err(restore_error) =
-            restore_session_status_after_retryable_completion_error(db, upload_id, restore_status)
-                .await
+        if let Err(restore_error) = restore_session_status_after_retryable_completion_error(
+            db,
+            upload_id,
+            restore_status,
+            now,
+        )
+        .await
         {
             tracing::warn!(
                 upload_id,
@@ -416,7 +429,7 @@ pub(crate) async fn handle_completion_error<C: ConnectionTrait>(
         return;
     }
 
-    mark_session_failed(db, upload_id).await;
+    mark_session_failed(db, upload_id, now).await;
 }
 
 #[cfg(test)]
@@ -481,6 +494,7 @@ mod tests {
             "concurrently-deleted-session",
             UploadSessionStatus::Uploading,
             UploadSessionStatus::Uploading,
+            aster_forge_utils::time::Clock::now(&aster_forge_utils::time::SystemClock),
         )
         .await
         .expect_err("a deleted session cannot acquire the assembly claim");

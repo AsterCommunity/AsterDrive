@@ -20,6 +20,7 @@ pub(crate) async fn try_adopt_existing_dedup_blob_on<
     hash: &str,
     size: i64,
     policy_id: i64,
+    now: chrono::DateTime<chrono::Utc>,
 ) -> Result<Option<file_blob::Model>> {
     let mut current = match crate::db::repository::file_repo::lock_blob_by_id(db, blob_id).await {
         Ok(current) => current,
@@ -42,7 +43,7 @@ pub(crate) async fn try_adopt_existing_dedup_blob_on<
         .ref_count
         .checked_add(1)
         .ok_or_else(|| AsterError::internal_error("blob reference count overflow"))?;
-    match crate::db::repository::file_repo::increment_blob_ref_count(db, current.id).await {
+    match crate::db::repository::file_repo::increment_blob_ref_count(db, current.id, now).await {
         Ok(()) => {
             current.ref_count = next_count;
             current.cleanup_pending_since = None;
@@ -540,6 +541,7 @@ fn prepared_size(prepared: &PreparedNonDedupBlobUpload) -> i64 {
 pub(crate) async fn persist_preuploaded_blob<C: ConnectionTrait>(
     db: &C,
     prepared: &PreparedNonDedupBlobUpload,
+    now: chrono::DateTime<chrono::Utc>,
 ) -> Result<file_blob::Model> {
     match prepared {
         PreparedNonDedupBlobUpload::Local {
@@ -548,7 +550,9 @@ pub(crate) async fn persist_preuploaded_blob<C: ConnectionTrait>(
             size,
             policy_id,
             ..
-        } => create_nondedup_blob_with_key(db, *size, *policy_id, blob_key, storage_path).await,
+        } => {
+            create_nondedup_blob_with_key(db, *size, *policy_id, blob_key, storage_path, now).await
+        }
         PreparedNonDedupBlobUpload::Opaque {
             upload_id,
             hash_prefix,
@@ -557,8 +561,16 @@ pub(crate) async fn persist_preuploaded_blob<C: ConnectionTrait>(
             policy_id,
             ..
         } => {
-            create_opaque_nondedup_blob(db, *size, *policy_id, hash_prefix, upload_id, storage_path)
-                .await
+            create_opaque_nondedup_blob(
+                db,
+                *size,
+                *policy_id,
+                hash_prefix,
+                upload_id,
+                storage_path,
+                now,
+            )
+            .await
         }
     }
 }

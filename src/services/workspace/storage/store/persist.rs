@@ -185,6 +185,7 @@ async fn publish_temp_store(
                     scope,
                     crate::services::workspace::scope::WorkspaceOperation::UpdateContent,
                     &access_constraints,
+                    now,
                 )
                 .await?;
                 if existing_file_id.is_some() {
@@ -249,7 +250,8 @@ async fn publish_temp_store(
                 }
                 operation_context.checkpoint()?;
 
-                let Some(blob) = resolve_publication_blob(txn, &publication_source).await? else {
+                let Some(blob) = resolve_publication_blob(txn, &publication_source, now).await?
+                else {
                     // Cleanup or migration won the row before the adoption lock.
                     // The caller will materialize a private candidate outside this Tx.
                     return Ok(None);
@@ -279,7 +281,7 @@ async fn publish_temp_store(
                 .await?;
                 if let Some(upload_id) = complete_upload_id.as_deref()
                     && !crate::db::repository::upload_session_repo::complete_if_assembling(
-                        txn, upload_id, result.id,
+                        txn, upload_id, result.id, now,
                     )
                     .await?
                 {
@@ -432,6 +434,7 @@ async fn delete_owned_dedup_candidate(
 async fn resolve_publication_blob<C: aster_forge_db::transaction::InTransaction>(
     txn: &C,
     publication: &TempBlobPublication,
+    now: chrono::DateTime<chrono::Utc>,
 ) -> Result<Option<file_blob::Model>> {
     match publication {
         TempBlobPublication::ExistingDedup {
@@ -441,7 +444,7 @@ async fn resolve_publication_blob<C: aster_forge_db::transaction::InTransaction>
             policy_id,
         } => {
             crate::services::workspace::storage::try_adopt_existing_dedup_blob_on(
-                txn, *blob_id, hash, *size, *policy_id,
+                txn, *blob_id, hash, *size, *policy_id, now,
             )
             .await
         }
@@ -454,12 +457,13 @@ async fn resolve_publication_blob<C: aster_forge_db::transaction::InTransaction>
                         verified_blob.size(),
                         verified_blob.policy_id(),
                         verified_blob.storage_path(),
+                        now,
                     )
                     .await?
                     .model
                 }
                 VerifiedTempStoreBlobSource::PreuploadedNonDedup { prepared } => {
-                    persist_preuploaded_blob(txn, prepared).await?
+                    persist_preuploaded_blob(txn, prepared, now).await?
                 }
             };
             Ok(Some(blob))
@@ -642,11 +646,12 @@ mod tests {
                 updated_at: sea_orm::Set(now),
                 ..Default::default()
             },
+            now,
         )
         .await
         .unwrap();
         assert!(
-            file_repo::claim_blob_cleanup(state.writer_db(), old.id)
+            file_repo::claim_blob_cleanup(state.writer_db(), old.id, now)
                 .await
                 .unwrap()
         );

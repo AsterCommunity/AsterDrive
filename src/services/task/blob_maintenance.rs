@@ -387,6 +387,7 @@ async fn run_ref_count_reconcile(
                 state.writer_db(),
                 blob.id,
                 integrity::BlobReconcileIntent::Repair,
+                state.forge_stores.clock.now(),
             )
             .await
             .inspect_err(|error| {
@@ -535,6 +536,7 @@ async fn run_orphan_cleanup(
                 state.writer_db(),
                 blob.id,
                 integrity::BlobReconcileIntent::Repair,
+                state.forge_stores.clock.now(),
             )
             .await
             {

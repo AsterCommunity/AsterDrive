@@ -1,5 +1,4 @@
 use aster_forge_db::lock::LockingSelect;
-use aster_forge_utils::time::{Clock as _, SystemClock};
 use sea_orm::{
     ActiveModelTrait, ActiveValue, ColumnTrait, ConnectionTrait, DatabaseConnection, DbBackend,
     EntityTrait, ExprTrait, FromQueryResult, PaginatorTrait, QueryFilter, QueryOrder, QuerySelect,
@@ -496,6 +495,7 @@ pub async fn summarize_missing_blobs_between_policies<C: ConnectionTrait>(
 pub async fn create_blob<C: ConnectionTrait>(
     db: &C,
     mut model: file_blob::ActiveModel,
+    now: chrono::DateTime<chrono::Utc>,
 ) -> Result<file_blob::Model> {
     validate_blob_active_model_backing(&model)?;
     if matches!(&model.ref_count, ActiveValue::Set(value) | ActiveValue::Unchanged(value) if *value <= 0)
@@ -504,7 +504,7 @@ pub async fn create_blob<C: ConnectionTrait>(
             ActiveValue::NotSet | ActiveValue::Set(None) | ActiveValue::Unchanged(None)
         )
     {
-        model.cleanup_pending_since = Set(Some(SystemClock.now()));
+        model.cleanup_pending_since = Set(Some(now));
     }
     if matches!(&model.ref_count, ActiveValue::Set(value) | ActiveValue::Unchanged(value) if *value == super::BLOB_CLEANUP_CLAIMED_REF_COUNT)
     {
@@ -561,6 +561,7 @@ pub async fn find_or_create_blob<C: ConnectionTrait>(
     size: i64,
     policy_id: i64,
     storage_path: &str,
+    now: chrono::DateTime<chrono::Utc>,
 ) -> Result<FindOrCreateBlobResult> {
     validate_blob_backing(FileBlobBacking::Stored, Some(storage_path), size, hash)?;
     for attempt in 0..FIND_OR_CREATE_BLOB_MAX_ATTEMPTS {
@@ -574,7 +575,7 @@ pub async fn find_or_create_blob<C: ConnectionTrait>(
                     existing.id, existing.ref_count
                 ))
             })?;
-            match increment_blob_ref_count(db, blob_id).await {
+            match increment_blob_ref_count(db, blob_id, now).await {
                 Ok(()) => {
                     return Ok(FindOrCreateBlobResult {
                         model: find_blob_by_id(db, blob_id).await?,
@@ -591,8 +592,6 @@ pub async fn find_or_create_blob<C: ConnectionTrait>(
                 Err(e) => return Err(e),
             }
         }
-
-        let now = SystemClock.now();
         let inserted = match FileBlob::insert(file_blob::ActiveModel {
             hash: Set(hash.to_string()),
             size: Set(size),
@@ -656,6 +655,7 @@ pub async fn find_or_create_virtual_empty_blob<C: ConnectionTrait>(
     db: &C,
     hash: &str,
     policy_id: i64,
+    now: chrono::DateTime<chrono::Utc>,
 ) -> Result<FindOrCreateBlobResult> {
     validate_blob_backing(FileBlobBacking::VirtualEmpty, None, 0, hash)?;
     for attempt in 0..FIND_OR_CREATE_BLOB_MAX_ATTEMPTS {
@@ -668,7 +668,7 @@ pub async fn find_or_create_virtual_empty_blob<C: ConnectionTrait>(
                     existing.id, existing.ref_count
                 ))
             })?;
-            match increment_blob_ref_count(db, existing.id).await {
+            match increment_blob_ref_count(db, existing.id, now).await {
                 Ok(()) => {
                     return Ok(FindOrCreateBlobResult {
                         model: find_blob_by_id(db, existing.id).await?,
@@ -683,7 +683,6 @@ pub async fn find_or_create_virtual_empty_blob<C: ConnectionTrait>(
                 Err(error) => return Err(error),
             }
         } else {
-            let now = SystemClock.now();
             let inserted = FileBlob::insert(file_blob::ActiveModel {
                 hash: Set(hash.to_string()),
                 size: Set(0),

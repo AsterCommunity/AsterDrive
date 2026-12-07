@@ -59,6 +59,7 @@ pub(crate) async fn ensure_blob_cleanup_if_unreferenced(
         state.writer_db(),
         current_blob.id,
         crate::services::ops::integrity::BlobReconcileIntent::Cleanup,
+        state.forge_stores().clock.now(),
     )
     .await
     {
@@ -129,6 +130,7 @@ where
             state.writer_db(),
             current_blob.id,
             crate::services::ops::integrity::BlobReconcileIntent::Cleanup,
+            state.forge_stores().clock.now(),
         )
         .await;
         return match eligible {
@@ -162,6 +164,7 @@ where
         state.writer_db(),
         current_blob.id,
         crate::services::ops::integrity::BlobReconcileIntent::Cleanup,
+        state.forge_stores().clock.now(),
     )
     .await
     {

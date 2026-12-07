@@ -89,6 +89,7 @@ pub(crate) async fn ensure_upload_parent_path_with_created<
         scope,
         crate::services::workspace::scope::WorkspaceOperation::CreateFolder,
         &crate::services::workspace::scope::WorkspaceAccessConstraints::default(),
+        state.forge_stores.clock.now(),
     )
     .await?;
     crate::services::files::folder::hierarchy::ensure_insertion_depth_on(
@@ -129,6 +130,7 @@ pub(crate) async fn ensure_upload_parent_path_with_created<
                 workspace,
                 current_parent,
                 &crate::services::files::lock::SubmittedLockCredentials::none(),
+                state.forge_stores.clock.now(),
             )
             .await?;
             let created_by_username = match actor_username {
@@ -193,6 +195,7 @@ pub(crate) async fn ensure_upload_parent_path_with_created<
                 db,
                 &folder,
                 crate::services::workspace::activity::ActivitySource::Rest,
+                now,
             )
             .await?;
             created.push(folder.id);

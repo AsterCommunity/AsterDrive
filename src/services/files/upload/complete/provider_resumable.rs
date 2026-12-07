@@ -74,6 +74,7 @@ pub(super) async fn complete_provider_resumable_upload(
             )
             .await
         },
+        state.forge_stores.clock.now(),
     )
     .await
 }

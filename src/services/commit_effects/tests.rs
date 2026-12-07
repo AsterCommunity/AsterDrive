@@ -146,6 +146,7 @@ async fn folder_trash_invalidates_unless_the_transaction_rolled_back() {
                     None,
                     ActivitySource::Rest,
                     &WorkspaceAccessConstraints::default(),
+                    state.forge_stores.clock.now(),
                 )
                 .await?;
                 ending.apply(txn).await
@@ -194,6 +195,7 @@ async fn folder_rename_invalidates_unless_the_transaction_rolled_back() {
                     NullablePatch::Absent,
                     NullablePatch::Absent,
                     ActivitySource::Rest,
+                    state.forge_stores.clock.now(),
                 )
                 .await?;
                 ending.apply(txn).await
@@ -344,7 +346,8 @@ async fn force_delete_reloads_on_unknown_outcome_and_cleans_blobs_only_after_com
             state.writer_db(),
             StorageCommitEffects::new(&observed),
             async |txn, effects| {
-                crate::services::user::account::force_delete_on(txn, effects, victim.id).await?;
+                crate::services::user::account::force_delete_on(txn, effects, victim.id, now)
+                    .await?;
                 effects.cleanup_blobs_after_commit([orphan.id]);
                 ending.apply(txn).await
             },

@@ -127,6 +127,7 @@ pub(crate) async fn create_file_from_blob<C: ConnectionTrait>(
                     &created,
                     creation_action,
                     activity_source,
+                    now,
                 )
                 .await?;
                 return Ok(created);

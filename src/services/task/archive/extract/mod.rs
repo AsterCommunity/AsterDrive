@@ -53,6 +53,7 @@ pub(crate) async fn create_archive_extract_task_in_scope(
         scope,
         crate::services::workspace::scope::WorkspaceOperation::ReadMetadata,
         &crate::services::workspace::scope::WorkspaceAccessConstraints::default(),
+        state.forge_stores.clock.now(),
     )
     .await?;
     let source_file = storage::verify_file_access(state, scope, file_id).await?;

@@ -224,6 +224,7 @@ impl AsterDavFs {
             self.scope,
             operation,
             &self.access_constraints,
+            self.state.forge_stores.clock.now(),
         )
         .await
         .map(|_| ())
@@ -708,6 +709,7 @@ impl AsterDavFs {
             self.scope,
             crate::services::workspace::scope::WorkspaceOperation::UpdateContent,
             &self.access_constraints,
+            self.state.forge_stores.clock.now(),
         )
         .await
         .map_err(to_fs_error)
@@ -824,6 +826,7 @@ impl DavFileSystem for AsterDavFs {
                 self.scope,
                 crate::services::workspace::scope::WorkspaceOperation::CreateFolder,
                 &self.access_constraints,
+                self.state.forge_stores.clock.now(),
             )
             .await
             .map_err(to_fs_error)?;
@@ -878,6 +881,7 @@ impl DavFileSystem for AsterDavFs {
                 self.scope,
                 crate::services::workspace::scope::WorkspaceOperation::Delete,
                 &self.access_constraints,
+                self.state.forge_stores.clock.now(),
             )
             .await
             .map_err(to_fs_error)?;
@@ -1345,6 +1349,7 @@ impl AsterDavFs {
                 self.scope,
                 crate::services::workspace::scope::WorkspaceOperation::UpdateMetadata,
                 &self.access_constraints,
+                self.state.forge_stores.clock.now(),
             )
             .await
             .map_err(to_fs_error)?;
@@ -1354,6 +1359,7 @@ impl AsterDavFs {
                     self.scope,
                     self.root_folder_id,
                     conditions,
+                    access.now(),
                 )
                 .await
                 .map_err(to_fs_error)?,
@@ -1369,6 +1375,7 @@ impl AsterDavFs {
                         &txn,
                         &file,
                         &credentials.submitted(),
+                        self.state.forge_stores.clock.now(),
                     )
                     .await
                     .map_err(to_fs_error)?;
@@ -1383,6 +1390,7 @@ impl AsterDavFs {
                         &folder,
                         aster_drive_model::types::LockDepth::Resource,
                         &credentials.submitted(),
+                        self.state.forge_stores.clock.now(),
                     )
                     .await
                     .map_err(to_fs_error)?;
@@ -1465,7 +1473,7 @@ impl AsterDavFs {
                         )
                         .await
                         .map_err(|_| FsError::GeneralFailure)?;
-                    file_repo::increment_blob_ref_count(&txn, file.blob_id)
+                    file_repo::increment_blob_ref_count(&txn, file.blob_id, access.now())
                         .await
                         .map_err(to_fs_error)?;
                     crate::db::repository::revision_repo::append(
@@ -1504,6 +1512,7 @@ impl AsterDavFs {
                     &txn,
                     self.scope.actor_user_id(),
                     crate::services::workspace::activity::ActivitySource::Webdav,
+                    access.now(),
                 )
                 .await
                 .map_err(to_fs_error)?;
@@ -1810,6 +1819,7 @@ async fn delete_existing_destination_for_overwrite(
                     existing.id,
                     &crate::services::files::lock::SubmittedLockCredentials::none(),
                     crate::services::workspace::activity::ActivitySource::Webdav,
+                    state.forge_stores.clock.now(),
                 )
                 .await?;
                 effects.publish_storage_change(storage_change::StorageChangeEvent::new(
@@ -1926,6 +1936,7 @@ async fn revalidate_atomic_target<C: aster_forge_db::transaction::InTransaction>
     root_folder_id: Option<i64>,
     target: AtomicTargetRevalidation<'_>,
     conditions: &DavMutationConditions<'_>,
+    now: chrono::DateTime<chrono::Utc>,
 ) -> Result<(), AsterDavMutationError> {
     if target.check_locks {
         lock::revalidate_mutation_locks(
@@ -1936,6 +1947,7 @@ async fn revalidate_atomic_target<C: aster_forge_db::transaction::InTransaction>
             target.path,
             target.deep,
             conditions,
+            now,
         )
         .await
         .map_err(map_atomic_lock_error)?;
@@ -2049,6 +2061,7 @@ mod tests {
                 deep: false,
             },
             &conditions,
+            aster_forge_utils::time::Clock::now(&aster_forge_utils::time::SystemClock),
         )
         .await;
         aster_forge_db::transaction::rollback(txn).await.unwrap();

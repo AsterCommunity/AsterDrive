@@ -27,6 +27,8 @@ impl AsterDavFs {
         destination: &DavPath,
         conditions: DavMutationConditions<'_>,
     ) -> Result<(), AsterDavMutationError> {
+        // One decision time for every lock, expiry and timestamp check of this request.
+        let now = self.state.forge_stores.clock.now();
         enum Moved {
             File {
                 previous: file_entity::Model,
@@ -50,6 +52,7 @@ impl AsterDavFs {
                     self.scope,
                     crate::services::workspace::scope::WorkspaceOperation::Move,
                     &self.access_constraints,
+                    now,
                 )
                 .await
                 .map_err(super::super::map_product_mutation_error)?;
@@ -58,6 +61,7 @@ impl AsterDavFs {
                     self.scope,
                     self.root_folder_id,
                     &conditions,
+                    now,
                 )
                 .await
                 .map_err(super::super::map_product_mutation_error)?;
@@ -107,6 +111,7 @@ impl AsterDavFs {
                             Some(MUTATION_FOLDER_TREE_LIMITS),
                             &lock_credentials.submitted(),
                             &self.access_constraints,
+                            now,
                         )
                         .await
                         .map_err(super::super::map_product_mutation_error)?,
@@ -127,6 +132,7 @@ impl AsterDavFs {
                         deep: source_is_collection,
                     },
                     &conditions,
+                    now,
                 )
                 .await?;
                 if let Some(parent) = source.parent() {
@@ -141,6 +147,7 @@ impl AsterDavFs {
                             deep: false,
                         },
                         &conditions,
+                        now,
                     )
                     .await?;
                 }
@@ -154,6 +161,7 @@ impl AsterDavFs {
                             Some(MUTATION_FOLDER_TREE_LIMITS),
                             &lock_credentials.submitted(),
                             &self.access_constraints,
+                            now,
                         )
                         .await
                         .map_err(super::super::map_product_mutation_error)?,
@@ -172,6 +180,7 @@ impl AsterDavFs {
                             deep: matches!(node, ResolvedNode::Folder(_)),
                         },
                         &conditions,
+                        now,
                     )
                     .await?;
                 }
@@ -187,6 +196,7 @@ impl AsterDavFs {
                             deep: false,
                         },
                         &conditions,
+                        now,
                     )
                     .await?;
                 }
@@ -200,6 +210,7 @@ impl AsterDavFs {
                                 file.id,
                                 &lock_credentials.submitted(),
                                 crate::services::workspace::activity::ActivitySource::Webdav,
+                                now,
                             )
                             .await
                             .map_err(super::super::map_product_mutation_error)?;
@@ -208,7 +219,7 @@ impl AsterDavFs {
                             folder::apply_locked_tree_deletion_on(
                                 txn,
                                 locked,
-                                self.state.forge_stores.clock.now(),
+                                now,
                                 crate::services::workspace::activity::ActivitySource::Webdav,
                             )
                             .await
@@ -236,7 +247,7 @@ impl AsterDavFs {
                         let mut active: file_entity::ActiveModel = file.clone().into();
                         active.name = Set(destination_name);
                         active.folder_id = Set(destination_parent_id);
-                        active.updated_at = Set(self.state.forge_stores.clock.now());
+                        active.updated_at = Set(now);
                         let mut moved = active
                             .update(txn)
                             .await
@@ -246,6 +257,7 @@ impl AsterDavFs {
                             txn,
                             self.scope.actor_user_id(),
                             crate::services::workspace::activity::ActivitySource::Webdav,
+                            now,
                         )
                         .await
                         .map_err(super::super::map_product_mutation_error)?;
@@ -279,7 +291,7 @@ impl AsterDavFs {
                             folder.clone().into();
                         active.name = Set(destination_name);
                         active.parent_id = Set(destination_parent_id);
-                        active.updated_at = Set(self.state.forge_stores.clock.now());
+                        active.updated_at = Set(now);
                         let mut moved = active
                             .update(txn)
                             .await
@@ -289,6 +301,7 @@ impl AsterDavFs {
                             txn,
                             self.scope.actor_user_id(),
                             crate::services::workspace::activity::ActivitySource::Webdav,
+                            now,
                         )
                         .await
                         .map_err(super::super::map_product_mutation_error)?;

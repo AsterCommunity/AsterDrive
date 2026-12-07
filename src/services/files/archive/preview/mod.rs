@@ -97,6 +97,7 @@ pub(crate) async fn preview_file_in_scope(
         scope,
         crate::services::workspace::scope::WorkspaceOperation::ReadMetadata,
         &crate::services::workspace::scope::WorkspaceAccessConstraints::default(),
+        state.forge_stores().clock.now(),
     )
     .await?;
     let source_file = storage::verify_file_access_for_read(state, scope, file_id).await?;

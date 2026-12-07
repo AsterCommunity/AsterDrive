@@ -133,6 +133,7 @@ pub async fn set(
         scope,
         entity_type,
         entity_id,
+        state.forge_stores().clock.now(),
     )
     .await?;
     let current = property_repo::find_by_key(&txn, entity_type, entity_id, namespace, name).await?;
@@ -146,6 +147,7 @@ pub async fn set(
         &txn,
         user_id,
         crate::services::workspace::activity::ActivitySource::Rest,
+        state.forge_stores().clock.now(),
     )
     .await?;
     before
@@ -182,6 +184,7 @@ pub async fn delete(
         scope,
         entity_type,
         entity_id,
+        state.forge_stores().clock.now(),
     )
     .await?;
     if property_repo::find_by_key(&txn, entity_type, entity_id, namespace, name)
@@ -193,6 +196,7 @@ pub async fn delete(
             &txn,
             user_id,
             crate::services::workspace::activity::ActivitySource::Rest,
+            state.forge_stores().clock.now(),
         )
         .await?;
         before

@@ -168,6 +168,7 @@ pub(super) async fn verify_file_in_trash_in_scope(
         scope,
         crate::services::workspace::scope::WorkspaceOperation::ReadMetadata,
         &crate::services::workspace::scope::WorkspaceAccessConstraints::default(),
+        state.forge_stores().clock.now(),
     )
     .await?;
     let file = file_repo::find_by_id(state.writer_db(), file_id).await?;
@@ -188,6 +189,7 @@ pub(super) async fn verify_folder_in_trash_in_scope(
         scope,
         crate::services::workspace::scope::WorkspaceOperation::ReadMetadata,
         &crate::services::workspace::scope::WorkspaceAccessConstraints::default(),
+        state.forge_stores().clock.now(),
     )
     .await?;
     let folder = folder_repo::find_by_id(state.writer_db(), folder_id).await?;
@@ -300,7 +302,9 @@ pub(super) async fn purge_folder_forest_in_resource_scope(
         state.writer_db(),
         StorageCommitEffects::new(state),
         async |txn, effects| {
-            guard.enforce_on(txn, scope).await?;
+            guard
+                .enforce_on(txn, scope, state.forge_stores.clock.now())
+                .await?;
             let root_folders: Vec<_> = folder_repo::find_by_ids(txn, folder_ids)
                 .await?
                 .into_iter()
@@ -325,7 +329,14 @@ pub(super) async fn purge_folder_forest_in_resource_scope(
             .await?;
             let file_count = all_files.len();
             let folder_count = all_folder_ids.len();
-            let file_summary = file_ops::purge_files_on(txn, effects, scope, all_files).await?;
+            let file_summary = file_ops::purge_files_on(
+                txn,
+                effects,
+                scope,
+                all_files,
+                state.forge_stores.clock.now(),
+            )
+            .await?;
             property_repo::delete_all_for_entities(txn, EntityType::Folder, &all_folder_ids)
                 .await?;
             let deleted_shares = share_repo::delete_by_folder_ids(txn, &all_folder_ids).await?;

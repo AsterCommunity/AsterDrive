@@ -260,7 +260,7 @@ where
                 if !upload_session_part_repo::touch_claimed_part(
                     state.writer_db(),
                     upload_id,
-                    chunk_number + 1,
+                    chunk_number + 1, state.forge_stores.clock.now(),
                 )
                 .await?
                 {
@@ -409,8 +409,13 @@ async fn claim_or_reconcile(
         if chunk_number > current.received_count {
             return Err(out_of_order_error(chunk_number, current.received_count));
         }
-        let claimed =
-            upload_session_part_repo::try_claim_part(&txn, &current.id, chunk_number + 1).await?;
+        let claimed = upload_session_part_repo::try_claim_part(
+            &txn,
+            &current.id,
+            chunk_number + 1,
+            state.forge_stores.clock.now(),
+        )
+        .await?;
         transaction::commit(txn).await?;
         if claimed {
             return Ok(ClaimOutcome::Claimed);
@@ -547,13 +552,19 @@ async fn finalize_receipt(
         chunk_number + 1,
         PROVIDER_RANGE_RECEIPT,
         expected_size,
+        state.forge_stores.clock.now(),
     )
     .await?
     {
         validate_completed_receipt(&txn, &session.id, chunk_number, expected_size).await?;
     }
-    if !upload_session_repo::advance_provider_relay_received_count(&txn, &session.id, chunk_number)
-        .await?
+    if !upload_session_repo::advance_provider_relay_received_count(
+        &txn,
+        &session.id,
+        chunk_number,
+        state.forge_stores.clock.now(),
+    )
+    .await?
     {
         return Err(corrupted(
             "failed to advance provider relay upload progress",

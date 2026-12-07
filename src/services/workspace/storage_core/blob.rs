@@ -1,4 +1,3 @@
-use aster_forge_utils::time::{Clock as _, SystemClock};
 use sea_orm::{ConnectionTrait, Set};
 
 use crate::db::repository::file_repo;
@@ -11,14 +10,13 @@ pub(crate) async fn create_nondedup_blob_with_key<C: ConnectionTrait>(
     policy_id: i64,
     blob_key: &str,
     storage_path: &str,
+    now: chrono::DateTime<chrono::Utc>,
 ) -> Result<file_blob::Model> {
     if is_content_sha256_blob_key(blob_key) {
         return Err(AsterError::validation_error(
             "non-deduplicated blob keys must not be 64-character hexadecimal content hashes",
         ));
     }
-
-    let now = SystemClock.now();
 
     file_repo::create_blob(
         db,
@@ -32,6 +30,7 @@ pub(crate) async fn create_nondedup_blob_with_key<C: ConnectionTrait>(
             updated_at: Set(now),
             ..Default::default()
         },
+        now,
     )
     .await
 }
@@ -47,8 +46,8 @@ pub(crate) async fn create_opaque_nondedup_blob<C: ConnectionTrait>(
     hash_prefix: &str,
     object_id: &str,
     storage_path: &str,
+    now: chrono::DateTime<chrono::Utc>,
 ) -> Result<file_blob::Model> {
-    let now = SystemClock.now();
     let file_hash = format!("{hash_prefix}-{object_id}");
 
     file_repo::create_blob(
@@ -63,6 +62,7 @@ pub(crate) async fn create_opaque_nondedup_blob<C: ConnectionTrait>(
             updated_at: Set(now),
             ..Default::default()
         },
+        now,
     )
     .await
 }

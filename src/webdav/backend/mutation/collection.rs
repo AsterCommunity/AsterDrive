@@ -25,6 +25,8 @@ impl AsterDavFs {
         operation: DavMutationOperation,
         conditions: DavMutationConditions<'_>,
     ) -> Result<(), AsterDavMutationError> {
+        // One decision time for every lock, expiry and timestamp check of this request.
+        let now = self.state.forge_stores.clock.now();
         let (_, destination_folder, overwritten, source_folder) = transaction::with_effects(
             self.state.writer_db(),
             StorageCommitEffects::new(&self.state),
@@ -37,6 +39,7 @@ impl AsterDavFs {
                     self.scope,
                     crate::services::workspace::scope::WorkspaceOperation::CreateFolder,
                     &self.access_constraints,
+                    now,
                 )
                 .await
                 .map_err(super::super::map_product_mutation_error)?;
@@ -45,6 +48,7 @@ impl AsterDavFs {
                     self.scope,
                     self.root_folder_id,
                     &conditions,
+                    now,
                 )
                 .await
                 .map_err(super::super::map_product_mutation_error)?;
@@ -79,6 +83,7 @@ impl AsterDavFs {
                         deep: false,
                     },
                     &conditions,
+                    now,
                 )
                 .await?;
                 let destination_node = match path_resolver::resolve_path_in_scope(
@@ -109,6 +114,7 @@ impl AsterDavFs {
                             deep: false,
                         },
                         &conditions,
+                        now,
                     )
                     .await?;
                 }
@@ -124,6 +130,7 @@ impl AsterDavFs {
                             deep: false,
                         },
                         &conditions,
+                        now,
                     )
                     .await?;
                 }
@@ -145,6 +152,7 @@ impl AsterDavFs {
                             file.id,
                             &lock_credentials.submitted(),
                             crate::services::workspace::activity::ActivitySource::Webdav,
+                            now,
                         )
                         .await
                         .map_err(super::super::map_product_mutation_error)?;
@@ -164,7 +172,6 @@ impl AsterDavFs {
                         )
                         .await
                         .map_err(super::super::map_product_mutation_error)?;
-                    let now = self.state.forge_stores.clock.now();
                     let folder = crate::services::workspace::activity::create_folder(
                         txn,
                         aster_drive_model::entities::folder::ActiveModel {
@@ -180,6 +187,7 @@ impl AsterDavFs {
                             ..Default::default()
                         },
                         crate::services::workspace::activity::ActivitySource::Webdav,
+                        now,
                     )
                     .await
                     .map_err(super::super::map_product_mutation_error)?;

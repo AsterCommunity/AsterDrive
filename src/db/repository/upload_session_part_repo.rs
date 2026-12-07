@@ -1,6 +1,5 @@
 //! 仓储模块：`upload_session_part_repo`。
 
-use aster_forge_utils::time::{Clock as _, SystemClock};
 use chrono::Utc;
 use sea_orm::{
     ColumnTrait, ConnectionTrait, EntityTrait, QueryFilter, QueryOrder, QuerySelect, Set,
@@ -25,8 +24,8 @@ pub async fn try_claim_part<C: ConnectionTrait>(
     db: &C,
     upload_id: &str,
     part_number: i32,
+    now: chrono::DateTime<chrono::Utc>,
 ) -> Result<bool> {
-    let now = SystemClock.now();
     match UploadSessionPart::insert(upload_session_part::ActiveModel {
         upload_id: Set(upload_id.to_string()),
         part_number: Set(part_number),
@@ -62,8 +61,8 @@ pub async fn upsert_part<C: ConnectionTrait>(
     part_number: i32,
     etag: &str,
     size: i64,
+    now: chrono::DateTime<chrono::Utc>,
 ) -> Result<UpsertPartResult> {
-    let now = SystemClock.now();
     let upload_id_owned = upload_id.to_string();
     let etag_owned = etag.to_string();
 
@@ -150,6 +149,7 @@ pub async fn finalize_claimed_part<C: ConnectionTrait>(
     part_number: i32,
     etag: &str,
     size: i64,
+    now: chrono::DateTime<chrono::Utc>,
 ) -> Result<bool> {
     let result = UploadSessionPart::update_many()
         .col_expr(
@@ -157,10 +157,7 @@ pub async fn finalize_claimed_part<C: ConnectionTrait>(
             Expr::value(etag.to_string()),
         )
         .col_expr(upload_session_part::Column::Size, Expr::value(size))
-        .col_expr(
-            upload_session_part::Column::UpdatedAt,
-            Expr::value(SystemClock.now()),
-        )
+        .col_expr(upload_session_part::Column::UpdatedAt, Expr::value(now))
         .filter(upload_session_part::Column::UploadId.eq(upload_id))
         .filter(upload_session_part::Column::PartNumber.eq(part_number))
         .filter(upload_session_part::Column::Etag.eq(""))
@@ -177,6 +174,7 @@ pub async fn touch_claimed_part<C: ConnectionTrait>(
     db: &C,
     upload_id: &str,
     part_number: i32,
+    now: chrono::DateTime<chrono::Utc>,
 ) -> Result<bool> {
     let claim_exists = UploadSessionPart::find()
         .filter(upload_session_part::Column::UploadId.eq(upload_id))
@@ -191,10 +189,7 @@ pub async fn touch_claimed_part<C: ConnectionTrait>(
     }
 
     UploadSessionPart::update_many()
-        .col_expr(
-            upload_session_part::Column::UpdatedAt,
-            Expr::value(SystemClock.now()),
-        )
+        .col_expr(upload_session_part::Column::UpdatedAt, Expr::value(now))
         .filter(upload_session_part::Column::UploadId.eq(upload_id))
         .filter(upload_session_part::Column::PartNumber.eq(part_number))
         .filter(upload_session_part::Column::Etag.eq(""))
@@ -277,8 +272,8 @@ pub async fn insert_part_if_missing<C: ConnectionTrait>(
     part_number: i32,
     etag: &str,
     size: i64,
+    now: chrono::DateTime<chrono::Utc>,
 ) -> Result<bool> {
-    let now = SystemClock.now();
     match UploadSessionPart::insert(upload_session_part::ActiveModel {
         upload_id: Set(upload_id.to_string()),
         part_number: Set(part_number),

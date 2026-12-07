@@ -16,7 +16,6 @@ use aster_drive_model::{
 use aster_forge_db::lock::LockingSelect;
 use aster_forge_db::transaction;
 use aster_forge_tasks::TaskLease;
-use aster_forge_utils::time::{Clock as _, SystemClock};
 use chrono::Utc;
 use sea_orm::{
     ActiveModelTrait, ColumnTrait, DatabaseConnection, EntityTrait, IntoActiveModel, QueryFilter,
@@ -56,6 +55,7 @@ pub(crate) async fn request(
                 scope,
                 crate::services::workspace::scope::WorkspaceOperation::CancelTask,
                 &crate::services::workspace::scope::WorkspaceAccessConstraints::default(),
+                state.forge_stores().clock.now(),
             )
             .await?;
             let task = background_task::Entity::find_by_id(id)
@@ -162,6 +162,7 @@ pub(crate) async fn acknowledge(
     task: &background_task::Model,
     lease: TaskLease,
     expires_at: chrono::DateTime<Utc>,
+    now: chrono::DateTime<chrono::Utc>,
 ) -> Result<bool> {
     transaction::with_transaction(db, async |txn| {
         let updated = background_task::Entity::update_many()
@@ -169,14 +170,8 @@ pub(crate) async fn acknowledge(
                 background_task::Column::Status,
                 Expr::value(BackgroundTaskStatus::Canceled),
             )
-            .col_expr(
-                background_task::Column::FinishedAt,
-                Expr::value(Some(SystemClock.now())),
-            )
-            .col_expr(
-                background_task::Column::UpdatedAt,
-                Expr::value(SystemClock.now()),
-            )
+            .col_expr(background_task::Column::FinishedAt, Expr::value(Some(now)))
+            .col_expr(background_task::Column::UpdatedAt, Expr::value(now))
             .col_expr(background_task::Column::ExpiresAt, Expr::value(expires_at))
             .col_expr(
                 background_task::Column::StatusText,

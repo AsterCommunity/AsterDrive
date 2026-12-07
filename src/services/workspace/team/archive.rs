@@ -61,6 +61,7 @@ async fn cleanup_team_upload_sessions(
                 &session.id,
                 session.status,
                 state.forge_stores.clock.now(),
+                state.forge_stores.clock.now(),
             )
             .await?
         {

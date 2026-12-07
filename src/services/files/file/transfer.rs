@@ -1,7 +1,6 @@
 //! 文件服务子模块：`transfer`。
 
 use aster_forge_db::transaction;
-use aster_forge_utils::time::{Clock as _, SystemClock};
 use std::{
     borrow::Cow,
     collections::{BTreeMap, HashMap},
@@ -181,6 +180,7 @@ pub(crate) async fn batch_duplicate_file_records_with_specs_in_scope(
         scope,
         crate::services::workspace::scope::WorkspaceOperation::Copy,
         &crate::services::workspace::scope::WorkspaceAccessConstraints::default(),
+        now,
     )
     .await?;
     access
@@ -200,7 +200,7 @@ pub(crate) async fn batch_duplicate_file_records_with_specs_in_scope(
         copy_specs.iter().map(|spec| spec.src.blob_id),
         "batch copy",
     )?;
-    file_repo::increment_blob_ref_counts_by(&txn, &blob_counts).await?;
+    file_repo::increment_blob_ref_counts_by(&txn, &blob_counts, now).await?;
 
     let models: Vec<file::ActiveModel> = copy_specs
         .iter()
@@ -255,6 +255,7 @@ pub(crate) async fn batch_duplicate_file_records_with_specs_in_scope(
                 &txn,
                 scope.actor_user_id(),
                 crate::services::workspace::activity::ActivitySource::Rest,
+                now,
             )
             .await?
         }
@@ -291,9 +292,16 @@ pub(crate) async fn duplicate_file_record_in_scope(
     source: crate::services::workspace::activity::ActivitySource,
 ) -> Result<file::Model> {
     let txn = transaction::begin(state.writer_db()).await?;
-    let new_file =
-        duplicate_file_record_in_scope_on(&txn, scope, src, dest_folder_id, dest_name, source)
-            .await?;
+    let new_file = duplicate_file_record_in_scope_on(
+        &txn,
+        scope,
+        src,
+        dest_folder_id,
+        dest_name,
+        source,
+        state.forge_stores.clock.now(),
+    )
+    .await?;
     transaction::commit(txn).await?;
     Ok(new_file)
 }
@@ -307,12 +315,14 @@ pub(crate) async fn duplicate_file_record_in_scope_on<
     dest_folder_id: Option<i64>,
     dest_name: &str,
     source: crate::services::workspace::activity::ActivitySource,
+    now: chrono::DateTime<chrono::Utc>,
 ) -> Result<file::Model> {
     let access = crate::services::workspace::scope::authorize_workspace_on(
         db,
         scope,
         crate::services::workspace::scope::WorkspaceOperation::Copy,
         &crate::services::workspace::scope::WorkspaceAccessConstraints::default(),
+        now,
     )
     .await?;
     let creation = access
@@ -354,14 +364,14 @@ pub(crate) async fn duplicate_file_record_without_initial_revision_in_scope_on<
     let scope = creation.scope();
     let dest_folder_id = creation.folder_id();
     let blob = file_repo::find_blob_by_id(db, src.blob_id).await?;
-    let now = SystemClock.now();
+    let now = creation.now();
     let blob_size = blob.size;
 
     storage::lock_storage_usage(db, scope).await?;
     let created_by_username = load_scope_actor_username(db, scope).await?;
     storage::check_quota(db, scope, blob_size).await?;
 
-    file_repo::increment_blob_ref_count(db, blob.id).await?;
+    file_repo::increment_blob_ref_count(db, blob.id, now).await?;
     let classification = aster_forge_file_classification::classify_file(dest_name, &src.mime_type);
 
     let new_file = file::ActiveModel {
@@ -388,6 +398,7 @@ pub(crate) async fn duplicate_file_record_without_initial_revision_in_scope_on<
     let mut context = crate::services::workspace::activity::ActivityContext::creator(
         new_file.created_by_user_id,
         &new_file.created_by_username,
+        now,
     );
     context.source = source;
     crate::services::workspace::activity::file_copied(db, &context, src, &new_file).await?;
@@ -486,6 +497,7 @@ pub(crate) async fn batch_duplicate_file_records_to_mixed_folders_in_scope(
         scope,
         crate::services::workspace::scope::WorkspaceOperation::Copy,
         &crate::services::workspace::scope::WorkspaceAccessConstraints::default(),
+        now,
     )
     .await?;
     let mut affected_collections: Vec<_> =
@@ -508,7 +520,7 @@ pub(crate) async fn batch_duplicate_file_records_to_mixed_folders_in_scope(
         copy_specs.iter().map(|spec| spec.src.blob_id),
         "folder copy",
     )?;
-    file_repo::increment_blob_ref_counts_by(&txn, &blob_counts).await?;
+    file_repo::increment_blob_ref_counts_by(&txn, &blob_counts, now).await?;
 
     let models: Vec<file::ActiveModel> = copy_specs
         .iter()

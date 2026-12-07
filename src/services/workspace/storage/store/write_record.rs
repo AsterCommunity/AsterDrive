@@ -60,6 +60,7 @@ pub(super) async fn write_file_record_from_temp<C: aster_forge_db::transaction::
             &old_file,
             lock_credentials,
             file_precondition,
+            now,
         )
         .await?;
         // 接收 body 期间文件可能被移走；发布必须验证当前实体的挂载范围。
@@ -85,6 +86,7 @@ pub(super) async fn write_file_record_from_temp<C: aster_forge_db::transaction::
             txn,
             scope.actor_user_id(),
             activity_source,
+            now,
         )
         .await?;
         crate::services::workspace::activity::file_changed(

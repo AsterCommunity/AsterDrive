@@ -433,7 +433,9 @@ pub async fn force_delete(
     let summary = transaction::with_effects(
         state.writer_db(),
         StorageCommitEffects::new(state),
-        async |txn, effects| force_delete_on(txn, effects, target_user_id).await,
+        async |txn, effects| {
+            force_delete_on(txn, effects, target_user_id, state.forge_stores.clock.now()).await
+        },
     )
     .await?;
     tracing::info!(
@@ -456,6 +458,7 @@ pub(crate) async fn force_delete_on<C>(
     txn: &C,
     effects: &mut StorageCommitEffects,
     target_user_id: i64,
+    now: chrono::DateTime<chrono::Utc>,
 ) -> Result<ForceDeleteSummary>
 where
     C: aster_forge_db::transaction::InTransaction,
@@ -463,7 +466,7 @@ where
     let scope = WorkspaceResourceScope::Personal {
         user_id: target_user_id,
     };
-    PurgeGuard::Mutation.enforce_on(txn, scope).await?;
+    PurgeGuard::Mutation.enforce_on(txn, scope, now).await?;
     let user = user_repo::lock_by_id(txn, target_user_id).await?;
     ensure_force_deletable(&user)?;
 
@@ -477,7 +480,7 @@ where
     let file_count = all_files.len();
     let parent_ids: Vec<Option<i64>> = all_files.iter().map(|file| file.folder_id).collect();
     let purged =
-        crate::services::files::file::purge_files_on(txn, effects, scope, all_files).await?;
+        crate::services::files::file::purge_files_on(txn, effects, scope, all_files, now).await?;
     if purged.purged > 0 {
         effects.publish_storage_change(
             storage_change::StorageChangeEvent::new_for_resource_scope(

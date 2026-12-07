@@ -133,6 +133,7 @@ async fn create_folder_tree_mutation_task_in_scope_with_failed_barrier<
         scope,
         crate::services::workspace::scope::WorkspaceOperation::ReadMetadata,
         &crate::services::workspace::scope::WorkspaceAccessConstraints::default(),
+        state.forge_stores().clock.now(),
     )
     .await?;
     let txn = transaction::begin(state.writer_db()).await?;
@@ -150,9 +151,13 @@ async fn create_folder_tree_mutation_task_in_scope_with_failed_barrier<
     };
     let dedupe_key = folder_tree_dedupe_key(scope, &root, operation)?;
     let create_request = || {
-        TypedTaskCreate::<FolderTreeMutationTask>::new(display_name, payload.clone())
-            .in_scope(scope)
-            .dedupe_key(dedupe_key.clone())
+        TypedTaskCreate::<FolderTreeMutationTask>::new(
+            display_name,
+            payload.clone(),
+            state.forge_stores().clock.now(),
+        )
+        .in_scope(scope)
+        .dedupe_key(dedupe_key.clone())
     };
     // Scope serialization lets us resolve dedupe before INSERT. A uniqueness error would
     // abort a PostgreSQL transaction, making the generic post-error lookup unusable here.
@@ -372,7 +377,8 @@ async fn process_staging(
         if !frame.entered {
             let folder_id = frame.folder_id;
             let staged_total = transaction::with_transaction(state.writer_db(), async |txn| {
-                enforce_task_root_lock(txn, &root, &lock_tokens).await?;
+                enforce_task_root_lock(txn, &root, &lock_tokens, state.forge_stores.clock.now())
+                    .await?;
                 folder_tree_operation_repo::stage_ids(
                     txn,
                     task.id,
@@ -393,7 +399,8 @@ async fn process_staging(
             let folder_id = frame.folder_id;
             let after = frame.next_file_after;
             let ids = transaction::with_transaction(state.writer_db(), async |txn| {
-                enforce_task_root_lock(txn, &root, &lock_tokens).await?;
+                enforce_task_root_lock(txn, &root, &lock_tokens, state.forge_stores.clock.now())
+                    .await?;
                 file_repo::find_ids_by_folder_after_id_in_scope(
                     txn,
                     file_scope,
@@ -414,7 +421,13 @@ async fn process_staging(
                 }
                 let last = ids[ids.len() - 1];
                 let staged_total = transaction::with_transaction(state.writer_db(), async |txn| {
-                    enforce_task_root_lock(txn, &root, &lock_tokens).await?;
+                    enforce_task_root_lock(
+                        txn,
+                        &root,
+                        &lock_tokens,
+                        state.forge_stores.clock.now(),
+                    )
+                    .await?;
                     folder_tree_operation_repo::stage_ids(txn, task.id, EntityType::File, &ids)
                         .await
                 })
@@ -433,7 +446,8 @@ async fn process_staging(
             let parent_id = frame.folder_id;
             let after = frame.next_child_after;
             let mut child_page = transaction::with_transaction(state.writer_db(), async |txn| {
-                enforce_task_root_lock(txn, &root, &lock_tokens).await?;
+                enforce_task_root_lock(txn, &root, &lock_tokens, state.forge_stores.clock.now())
+                    .await?;
                 folder_repo::find_child_ids_after_id_in_scope(
                     txn,
                     folder_scope,
@@ -562,11 +576,12 @@ async fn finalize_operation(
                     scope,
                     operation,
                     &crate::services::workspace::scope::WorkspaceAccessConstraints::default(),
+                    now,
                 )
                 .await?;
                 let root = folder_repo::find_by_id(txn, payload.folder_id).await?;
                 ensure_root_scope(&root, scope)?;
-                enforce_task_root_lock(txn, &root, &lock_tokens).await?;
+                enforce_task_root_lock(txn, &root, &lock_tokens, now).await?;
                 let original_parent_id = root.parent_id;
                 let mut restored_parent_id = match payload.operation {
                     FolderTreeMutationOperation::Delete => root.parent_id,
@@ -608,6 +623,7 @@ async fn finalize_operation(
                     txn,
                     scope.actor_user_id(),
                     crate::services::workspace::activity::ActivitySource::Task,
+                    now,
                 )
                 .await?;
                 activity.operation_id = format!("folder-tree:{}", task.id);
@@ -928,6 +944,7 @@ async fn enforce_task_root_lock<C: aster_forge_db::transaction::InTransaction>(
     db: &C,
     root: &folder_entity::Model,
     tokens: &[String],
+    now: chrono::DateTime<chrono::Utc>,
 ) -> Result<()> {
     lock::enforce_folder_mutation_on(
         db,
@@ -937,6 +954,7 @@ async fn enforce_task_root_lock<C: aster_forge_db::transaction::InTransaction>(
             holder_user_id: None,
             tokens,
         },
+        now,
     )
     .await
     .map(|_| ())
@@ -1360,7 +1378,9 @@ mod tests {
         let (task, context) = claim_task_with_context(&state, task.id).await;
         let lease = context.lease_guard().lease();
         let txn = transaction::begin(state.writer_db()).await.unwrap();
-        fence_purge_on(&txn, scope.into(), lease).await.unwrap();
+        fence_purge_on(&txn, scope.into(), lease, now)
+            .await
+            .unwrap();
         transaction::commit(txn).await.unwrap();
         // Another personal scope is unaffected even when it shares this database/process.
         let txn = transaction::begin(state.writer_db()).await.unwrap();
@@ -1412,7 +1432,9 @@ mod tests {
             active.lease_expires_at = Set(Some(expires));
             active.update(state.writer_db()).await.unwrap();
             let txn = transaction::begin(state.writer_db()).await.unwrap();
-            let error = fence_purge_on(&txn, scope.into(), lease).await.unwrap_err();
+            let error = fence_purge_on(&txn, scope.into(), lease, now)
+                .await
+                .unwrap_err();
             assert_eq!(error.api_error_code(), expected);
             txn.rollback().await.unwrap();
             // Exercise the real deletion transaction with the old worker's cached file list.
@@ -1751,6 +1773,7 @@ mod tests {
                 super::TypedTaskCreate::<FolderTreeMutationTask>::new(
                     format!("{operation_label} folder tree"),
                     payload.clone(),
+                    state.forge_stores.clock.now(),
                 )
                 .status(BackgroundTaskStatus::Succeeded)
                 .result(&result)

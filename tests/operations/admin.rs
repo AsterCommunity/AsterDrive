@@ -945,6 +945,7 @@ async fn test_admin_file_blob_health_states_and_reference_boundaries() {
             updated_at: Set(now),
             ..Default::default()
         },
+        now,
     )
     .await
     .expect("cleanup-claimed blob should insert");

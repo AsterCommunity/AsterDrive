@@ -195,6 +195,7 @@ pub async fn reconcile_blob_state(state: &PrimaryAppState) -> Result<BlobMainten
                 state.writer_db(),
                 blob.id,
                 super::integrity::BlobReconcileIntent::Repair,
+                state.forge_stores.clock.now(),
             )
             .await
             {

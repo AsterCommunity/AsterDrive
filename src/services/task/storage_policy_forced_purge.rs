@@ -168,7 +168,7 @@ pub async fn create_storage_policy_forced_purge_task(
             txn,
             TypedTaskCreate::<StoragePolicyForcedPurgeTask>::new(
                 format!("Permanently purge storage policy #{}", input.policy_id),
-                payload,
+                payload, state.forge_stores().clock.now(),
             )
             .dedupe_key(aster_forge_utils::idempotency_key::IdempotencyKey::parse(&format!(
                 "storage-policy-forced-purge:{}:{}",

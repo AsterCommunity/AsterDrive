@@ -3,7 +3,6 @@
 
 use super::*;
 use crate::services::workspace::scope::{ensure_file_scope, ensure_folder_scope};
-use aster_forge_utils::time::{Clock as _, SystemClock};
 
 /// namespace 先限定 workspace，实体归属再防止损坏/漂移的锁根跨空间出现。
 /// root 限制依据当前实体 ancestry 对应的真实路径计算；返回 None 的锁不向该挂载
@@ -88,6 +87,7 @@ pub(super) async fn projected_locks_on<C: ConnectionTrait>(
     namespace_id: i64,
     scope: WorkspaceStorageScope,
     root_folder_id: Option<i64>,
+    now: chrono::DateTime<chrono::Utc>,
 ) -> crate::errors::Result<Vec<resource_lock::Model>> {
     use aster_drive_model::types::LockRootKind;
     let locks = lock_repo::find_all_by_namespace(db, namespace_id).await?;
@@ -131,10 +131,7 @@ pub(super) async fn projected_locks_on<C: ConnectionTrait>(
     };
     let mut projected = Vec::new();
     for lock in locks {
-        if lock
-            .timeout_at
-            .is_some_and(|expires| expires <= SystemClock.now())
-        {
+        if lock.timeout_at.is_some_and(|expires| expires <= now) {
             continue;
         }
         let path = match lock.root_kind {
@@ -196,13 +193,14 @@ pub(crate) async fn submitted_credentials_on<C: ConnectionTrait>(
     scope: WorkspaceStorageScope,
     root_folder_id: Option<i64>,
     conditions: &super::super::DavMutationConditions<'_>,
+    now: chrono::DateTime<chrono::Utc>,
 ) -> crate::errors::Result<LockMutationCredentials> {
     let namespace = match find_lock_namespace(db, scope).await? {
         Some(namespace) => namespace,
         None => return Ok(LockMutationCredentials::None),
     };
     let mut tokens = Vec::new();
-    for lock in projected_locks_on(db, namespace.id, scope, root_folder_id).await? {
+    for lock in projected_locks_on(db, namespace.id, scope, root_folder_id, now).await? {
         let href = href_for_relative(conditions.prefix, lock.path());
         let submitted = conditions.if_header.map_or_else(Vec::new, |header| {
             submitted_lock_tokens(

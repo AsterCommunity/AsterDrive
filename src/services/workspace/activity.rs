@@ -6,7 +6,6 @@ use crate::{
 };
 use aster_drive_model::entities::{file, folder, workspace_activity};
 use aster_drive_model::types::AuditAction;
-use aster_forge_utils::time::{Clock as _, SystemClock};
 pub(crate) use batch::ActivityBatch;
 use chrono::Utc;
 use sea_orm::{ColumnTrait, ConnectionTrait, EntityTrait, QueryFilter, Set, sea_query::Expr};
@@ -206,6 +205,9 @@ pub struct ActivityContext {
     pub source: ActivitySource,
     /// UUID shared by all records of this mutation; copied entities therefore correlate both sides.
     pub operation_id: String,
+    /// Decision time of this mutation, read once from the state clock: every record and
+    /// `modified_at` stamp of the operation uses it, and retention later compares against it.
+    pub now: chrono::DateTime<Utc>,
 }
 
 #[derive(Serialize)]
@@ -238,6 +240,7 @@ impl ActivityContext {
         db: &C,
         user_id: i64,
         source: ActivitySource,
+        now: chrono::DateTime<Utc>,
     ) -> Result<Self> {
         let user = user_repo::find_by_id(db, user_id).await?;
         Ok(Self {
@@ -245,16 +248,18 @@ impl ActivityContext {
             actor_name: user.username,
             source,
             operation_id: uuid::Uuid::new_v4().to_string(),
+            now,
         })
     }
 
     /// Builds the context from the denormalized creator snapshot stored on the created row.
-    pub fn creator(user_id: Option<i64>, name: &str) -> Self {
+    pub fn creator(user_id: Option<i64>, name: &str, now: chrono::DateTime<Utc>) -> Self {
         Self {
             actor_user_id: user_id,
             actor_name: name.to_owned(),
             source: ActivitySource::Service,
             operation_id: uuid::Uuid::new_v4().to_string(),
+            now,
         }
     }
 }
@@ -304,7 +309,6 @@ fn activity_model(
     resource: ActivityResource<'_>,
     action: AuditAction,
     details: serde_json::Value,
-    now: chrono::DateTime<Utc>,
 ) -> workspace_activity::ActiveModel {
     let (team_id, owner_user_id, kind, id, name) = match resource {
         ActivityResource::File(file) => (
@@ -335,7 +339,7 @@ fn activity_model(
         action: Set(action.as_str().to_owned()),
         source: Set(ctx.source.as_str().to_owned()),
         details: Set(details.to_string()),
-        created_at: Set(now),
+        created_at: Set(ctx.now),
         ..Default::default()
     }
 }
@@ -345,8 +349,9 @@ pub(crate) async fn file_created<C: ConnectionTrait>(
     f: &file::Model,
     action: AuditAction,
     source: ActivitySource,
+    now: chrono::DateTime<Utc>,
 ) -> Result<()> {
-    let mut ctx = ActivityContext::creator(f.created_by_user_id, &f.created_by_username);
+    let mut ctx = ActivityContext::creator(f.created_by_user_id, &f.created_by_username, now);
     ctx.source = source;
     workspace_activity_repo::append(
         db,
@@ -355,7 +360,6 @@ pub(crate) async fn file_created<C: ConnectionTrait>(
             ActivityResource::File(f),
             action,
             serde_json::json!({"folder_id":f.folder_id}),
-            SystemClock.now(),
         ),
     )
     .await
@@ -365,8 +369,9 @@ pub(crate) async fn folder_created<C: ConnectionTrait>(
     db: &C,
     f: &folder::Model,
     source: ActivitySource,
+    now: chrono::DateTime<Utc>,
 ) -> Result<()> {
-    let mut ctx = ActivityContext::creator(f.created_by_user_id, &f.created_by_username);
+    let mut ctx = ActivityContext::creator(f.created_by_user_id, &f.created_by_username, now);
     ctx.source = source;
     workspace_activity_repo::append(
         db,
@@ -375,7 +380,6 @@ pub(crate) async fn folder_created<C: ConnectionTrait>(
             ActivityResource::Folder(f),
             AuditAction::FolderCreate,
             serde_json::json!({"parent_id":f.parent_id}),
-            SystemClock.now(),
         ),
     )
     .await
@@ -402,7 +406,7 @@ pub(crate) async fn file_changed<C: ConnectionTrait>(
             .await?,
         );
     }
-    let now = SystemClock.now();
+    let now = ctx.now;
     file::Entity::update_many()
         .col_expr(
             file::Column::ModifiedByUserId,
@@ -443,7 +447,6 @@ pub(crate) async fn file_changed<C: ConnectionTrait>(
                 })?,
                 change.details,
             ),
-            SystemClock.now(),
         ),
     )
     .await
@@ -470,7 +473,7 @@ pub(crate) async fn folder_changed<C: ConnectionTrait>(
             .await?,
         );
     }
-    let now = SystemClock.now();
+    let now = ctx.now;
     folder::Entity::update_many()
         .col_expr(
             folder::Column::ModifiedByUserId,
@@ -511,7 +514,6 @@ pub(crate) async fn folder_changed<C: ConnectionTrait>(
                 })?,
                 change.details,
             ),
-            SystemClock.now(),
         ),
     )
     .await
@@ -522,9 +524,10 @@ pub(crate) async fn create_folder<C: ConnectionTrait>(
     db: &C,
     model: folder::ActiveModel,
     source: ActivitySource,
+    now: chrono::DateTime<Utc>,
 ) -> Result<folder::Model> {
     let folder = crate::db::repository::folder_repo::create(db, model).await?;
-    folder_created(db, &folder, source).await?;
+    folder_created(db, &folder, source, now).await?;
     Ok(folder)
 }
 
@@ -638,13 +641,14 @@ impl ResourceSnapshot {
         scope: super::scope::WorkspaceStorageScope,
         kind: aster_drive_model::types::EntityType,
         id: i64,
+        now: chrono::DateTime<chrono::Utc>,
     ) -> Result<Self> {
         use crate::services::files::lock::{self, SubmittedLockCredentials};
         match kind {
             aster_drive_model::types::EntityType::File => {
                 let file = crate::db::repository::file_repo::lock_by_id(db, id).await?;
                 super::scope::ensure_active_file_scope(&file, scope)?;
-                lock::enforce_file_mutation_on(db, &file, &SubmittedLockCredentials::none())
+                lock::enforce_file_mutation_on(db, &file, &SubmittedLockCredentials::none(), now)
                     .await?;
                 Ok(Self::File(file))
             }
@@ -656,6 +660,7 @@ impl ResourceSnapshot {
                     &folder,
                     aster_drive_model::types::LockDepth::Resource,
                     &SubmittedLockCredentials::none(),
+                    now,
                 )
                 .await?;
                 Ok(Self::Folder(folder))
@@ -752,7 +757,7 @@ pub(crate) async fn file_copied<C: ConnectionTrait>(
     target: &file::Model,
 ) -> Result<()> {
     let mut records = Vec::with_capacity(2);
-    file_copy_records(&mut records, ctx, source, target, SystemClock.now());
+    file_copy_records(&mut records, ctx, source, target);
     workspace_activity_repo::append_many(db, records).await
 }
 
@@ -761,7 +766,6 @@ fn file_copy_records(
     ctx: &ActivityContext,
     source: &file::Model,
     target: &file::Model,
-    now: chrono::DateTime<Utc>,
 ) {
     let same = source.team_id == target.team_id && source.owner_user_id == target.owner_user_id;
     let details = if same {
@@ -772,7 +776,6 @@ fn file_copy_records(
             ActivityResource::File(source),
             AuditAction::FileCopy,
             serde_json::json!({"direction":"outgoing","destination_workspace":"external"}),
-            now,
         ));
         serde_json::json!({"direction":"incoming","source_workspace":"external","target_folder_id":target.folder_id})
     };
@@ -781,7 +784,6 @@ fn file_copy_records(
         ActivityResource::File(target),
         AuditAction::FileCopy,
         details,
-        now,
     ));
 }
 
@@ -792,7 +794,7 @@ pub(crate) async fn folder_copied<C: ConnectionTrait>(
     target: &folder::Model,
 ) -> Result<()> {
     let mut records = Vec::with_capacity(2);
-    folder_copy_records(&mut records, ctx, source, target, SystemClock.now());
+    folder_copy_records(&mut records, ctx, source, target);
     workspace_activity_repo::append_many(db, records).await
 }
 
@@ -801,7 +803,6 @@ fn folder_copy_records(
     ctx: &ActivityContext,
     source: &folder::Model,
     target: &folder::Model,
-    now: chrono::DateTime<Utc>,
 ) {
     let same = source.team_id == target.team_id && source.owner_user_id == target.owner_user_id;
     let details = if same {
@@ -812,7 +813,6 @@ fn folder_copy_records(
             ActivityResource::Folder(source),
             AuditAction::FolderCopy,
             serde_json::json!({"direction":"outgoing","destination_workspace":"external"}),
-            now,
         ));
         serde_json::json!({"direction":"incoming","source_workspace":"external","target_parent_id":target.parent_id})
     };
@@ -821,6 +821,5 @@ fn folder_copy_records(
         ActivityResource::Folder(target),
         AuditAction::FolderCopy,
         details,
-        now,
     ));
 }

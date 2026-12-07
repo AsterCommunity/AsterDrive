@@ -12,7 +12,7 @@ use crate::runtime::SharedRuntimeState;
 use crate::services::auth::local::Claims;
 use crate::services::ops::content_access::{AccessPayload, AdminScopeKind, WorkspaceAccess};
 use aster_drive_model::entities::{file, folder};
-use aster_forge_utils::time::{Clock as _, SystemClock};
+use chrono::{DateTime, Utc};
 use sea_orm::ConnectionTrait;
 
 /// 这些是目前真实存在的管理权限边界，#663 可替换此处的角色决策，不改协议调用方。
@@ -85,6 +85,7 @@ impl AuthorizedResourceRead {
         &self,
         db: &C,
         file: &file::Model,
+        now: DateTime<Utc>,
     ) -> Result<()> {
         // 资源凭证不是可长期复用的权限缓存；访问具体文件前仍拒绝已删除的 grant。
         match &self.authority {
@@ -95,8 +96,7 @@ impl AuthorizedResourceRead {
                 let grant = admin_content_access_repo::find(db, access_id)
                     .await?
                     .ok_or_else(|| admin_denied(ApiErrorCode::AdminContentContextInvalid))?;
-                match grant.actor_user_id == *actor_user_id && grant.expires_at > SystemClock.now()
-                {
+                match grant.actor_user_id == *actor_user_id && grant.expires_at > now {
                     true => {}
                     false => return Err(admin_denied(ApiErrorCode::AdminContentContextInvalid)),
                 }
@@ -124,6 +124,7 @@ impl AuthorizedResourceRead {
                     scope,
                     super::WorkspaceOperation::ReadMetadata,
                     constraints,
+                    now,
                 )
                 .await?;
                 access.file(file).await?;
@@ -150,6 +151,7 @@ impl AuthorizedResourceRead {
         &self,
         db: &C,
         folder: &folder::Model,
+        now: DateTime<Utc>,
     ) -> Result<()> {
         match &self.authority {
             ReadAuthority::User {
@@ -172,6 +174,7 @@ impl AuthorizedResourceRead {
                     scope,
                     super::WorkspaceOperation::ReadMetadata,
                     constraints,
+                    now,
                 )
                 .await?;
                 access.folder(folder).await?;
@@ -364,6 +367,7 @@ pub(crate) async fn authorize_resource_lifecycle_on<C: ConnectionTrait>(
 pub(crate) async fn authorize_share_resources_on<C: ConnectionTrait>(
     db: &C,
     share: &aster_drive_model::entities::share::Model,
+    now: DateTime<Utc>,
 ) -> Result<AuthorizedResourceRead> {
     let current = crate::db::repository::share_repo::find_by_id(db, share.id).await?;
     match current.token == share.token
@@ -380,10 +384,7 @@ pub(crate) async fn authorize_share_resources_on<C: ConnectionTrait>(
             ));
         }
     }
-    if current
-        .expires_at
-        .is_some_and(|expiry| expiry < SystemClock.now())
-    {
+    if current.expires_at.is_some_and(|expiry| expiry < now) {
         return Err(AsterError::share_expired("share has expired"));
     }
     let scope = match share.team_id {

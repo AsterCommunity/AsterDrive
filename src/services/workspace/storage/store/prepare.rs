@@ -95,6 +95,7 @@ pub(super) async fn prepare_store_from_temp(
         scope,
         crate::services::workspace::scope::WorkspaceOperation::ReadMetadata,
         &access_constraints,
+        state.forge_stores.clock.now(),
     )
     .await?;
     match existing_file_id {
@@ -306,8 +307,13 @@ async fn load_overwrite_context(
 
     let old_file = verify_file_access(state, scope, existing_id).await?;
     let submitted = lock_credentials.submitted();
-    crate::services::files::lock::enforce_file_mutation(state.writer_db(), &old_file, &submitted)
-        .await?;
+    crate::services::files::lock::enforce_file_mutation(
+        state.writer_db(),
+        &old_file,
+        &submitted,
+        state.forge_stores.clock.now(),
+    )
+    .await?;
 
     let old_blob = file_repo::find_blob_by_id(state.writer_db(), old_file.blob_id).await?;
     if let Err(err) = crate::services::media::processing::delete_thumbnail(state, &old_blob).await {

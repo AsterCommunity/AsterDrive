@@ -1,7 +1,6 @@
 //! 仓储模块：`lock_repo`。
 
 use aster_forge_db::lock::LockingSelect;
-use aster_forge_utils::time::{Clock as _, SystemClock};
 use chrono::Utc;
 use sea_orm::{
     ActiveModelTrait, ColumnTrait, Condition, ConnectionTrait, DatabaseConnection, EntityTrait,
@@ -213,8 +212,8 @@ pub async fn find_active_by_entity<C: ConnectionTrait>(
     db: &C,
     entity_type: EntityType,
     entity_id: i64,
+    now: chrono::DateTime<chrono::Utc>,
 ) -> Result<Option<resource_lock::Model>> {
-    let now = SystemClock.now();
     Ok(find_all_by_entity(db, entity_type, entity_id)
         .await?
         .into_iter()

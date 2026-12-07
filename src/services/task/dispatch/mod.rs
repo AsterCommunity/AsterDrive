@@ -91,6 +91,7 @@ async fn refresh_pending_metric(state: &impl SharedRuntimeState) {
             state.metrics().set_background_tasks_pending(pending);
             match crate::db::repository::background_task_repo::oldest_pending_age_seconds(
                 state.writer_db(),
+                state.forge_stores().clock.now(),
             )
             .await
             {
@@ -103,9 +104,11 @@ async fn refresh_pending_metric(state: &impl SharedRuntimeState) {
                     "failed to sample oldest pending task age"
                 ),
             }
-            state
-                .metrics()
-                .snapshot_status("tasks", true, chrono::Utc::now().timestamp() as f64);
+            state.metrics().snapshot_status(
+                "tasks",
+                true,
+                state.forge_stores().clock.now().timestamp() as f64,
+            );
         }
         Err(error) => {
             state.metrics().snapshot_status("tasks", false, 0.0);
