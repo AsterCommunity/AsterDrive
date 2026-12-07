@@ -37,7 +37,7 @@ async fn refresh_cookie_jti(state: &PrimaryAppState, req: &HttpRequest) -> Optio
         state.writer_db(),
         &refresh_token,
         state.config().auth.jwt_secret.as_str(),
-        std::sync::Arc::new(aster_forge_utils::time::SystemClock),
+        state.forge_stores.clock.clone(),
     )
     .await
     .ok()?;
