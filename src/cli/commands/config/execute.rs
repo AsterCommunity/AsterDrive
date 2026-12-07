@@ -82,7 +82,7 @@ async fn execute_config_command_with_runtime(
                     interaction::unchanged_view(&key, &current)?,
                 ));
             };
-            // TODO(forge-gap): read inside the write transaction once the store offers an
+            // TODO(AF #377): read inside the write transaction once the store offers an
             // in-transaction read; a pool read inside a SQLite writer transaction deadlocks.
             let current = store.list_all().await.map_err(AsterError::from)?;
             let normalized = normalize_entries(&current, std::slice::from_ref(&entry))?;
@@ -163,7 +163,7 @@ async fn execute_config_command_with_runtime(
         }
         ConfigCommand::Import(args) => {
             let entries = read_import_items(&args.input_file)?;
-            // TODO(forge-gap): read inside the write transaction once the store offers an
+            // TODO(AF #377): read inside the write transaction once the store offers an
             // in-transaction read; a pool read inside a SQLite writer transaction deadlocks.
             let current = store.list_all().await.map_err(AsterError::from)?;
             let normalized = normalize_entries(&current, &entries)?;
