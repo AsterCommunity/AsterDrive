@@ -49,7 +49,7 @@ async fn list_versions_in_scope(
         scope,
         crate::services::workspace::scope::WorkspaceOperation::ReadMetadata,
         &crate::services::workspace::scope::WorkspaceAccessConstraints::default(),
-        state.forge_stores().clock.now(),
+        state.forge_stores().clock.as_ref(),
     )
     .await?;
     list_authorized_versions(state, &access.into_resource_read(), file_id, query).await
@@ -64,7 +64,11 @@ pub(crate) async fn list_authorized_versions(
 ) -> Result<Vec<FileVersion>> {
     let file = file_repo::find_by_id(state.writer_db(), file_id).await?;
     access
-        .file_on(state.writer_db(), &file, state.forge_stores().clock.now())
+        .file_on(
+            state.writer_db(),
+            &file,
+            state.forge_stores().clock.as_ref(),
+        )
         .await?;
     // A successful restore must be visible to the immediate follow-up history refresh.
     // Version history includes the authoritative current-head projection, so the reader, which
@@ -93,7 +97,6 @@ async fn restore_version_inner(
     file: aster_drive_model::entities::file::Model,
     revision_id: i64,
 ) -> Result<aster_drive_model::entities::file::Model> {
-    let now = state.forge_stores.clock.now();
     let (updated, _, target_blob_was_changed) = transaction::with_effects(
         state.writer_db(),
         StorageCommitEffects::new(state),
@@ -104,16 +107,17 @@ async fn restore_version_inner(
                     scope,
                     crate::services::workspace::scope::WorkspaceOperation::Restore,
                     &crate::services::workspace::scope::WorkspaceAccessConstraints::default(),
-                    now,
+                    state.forge_stores.clock.as_ref(),
                 )
                 .await?;
+                let now = access.now();
                 access.file(&file).await?;
                 let actor_username = storage::load_scope_actor_username(txn, scope).await?;
                 let current = crate::services::files::lock::enforce_file_mutation_on(
                     txn,
                     &file,
                     &crate::services::files::lock::SubmittedLockCredentials::none(),
-                    state.forge_stores.clock.now(),
+                    state.forge_stores.clock.as_ref(),
                 )
                 .await?;
                 if current.blob_id != file.blob_id {
@@ -292,7 +296,7 @@ async fn restore_version_in_scope(
         scope,
         crate::services::workspace::scope::WorkspaceOperation::ManageWorkspace,
         &crate::services::workspace::scope::WorkspaceAccessConstraints::default(),
-        state.forge_stores.clock.now(),
+        state.forge_stores.clock.as_ref(),
     )
     .await?;
     let restored = restore_version_inner(state, scope, file, version_id).await?;
@@ -312,7 +316,7 @@ async fn delete_version_in_scope(
         scope,
         crate::services::workspace::scope::WorkspaceOperation::ManageWorkspace,
         &crate::services::workspace::scope::WorkspaceAccessConstraints::default(),
-        state.forge_stores.clock.now(),
+        state.forge_stores.clock.as_ref(),
     )
     .await?;
     delete_version_inner(state, scope, &file, version_id).await

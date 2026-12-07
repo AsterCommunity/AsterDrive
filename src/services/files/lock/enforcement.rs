@@ -1,5 +1,4 @@
 use aster_forge_db::transaction;
-use chrono::{DateTime, Utc};
 use sea_orm::{ConnectionTrait, DatabaseConnection};
 
 use crate::db::repository::{folder_repo, lock_namespace_repo, lock_repo, team_repo, user_repo};
@@ -71,7 +70,7 @@ pub async fn enforce_file_mutation_on<C: aster_forge_db::transaction::InTransact
     txn: &C,
     file: &file::Model,
     credentials: &SubmittedLockCredentials<'_>,
-    now: DateTime<Utc>,
+    clock: &dyn aster_forge_utils::time::Clock,
 ) -> Result<file::Model> {
     let target = LockTarget {
         workspace: LockWorkspace::from_file(file)?,
@@ -91,7 +90,7 @@ pub async fn enforce_file_mutation_on<C: aster_forge_db::transaction::InTransact
         target,
         current.folder_id,
         credentials,
-        now,
+        clock,
     )
     .await?;
     Ok(current)
@@ -108,7 +107,7 @@ pub async fn enforce_folder_mutation_on<C: aster_forge_db::transaction::InTransa
     folder: &folder::Model,
     depth: LockDepth,
     credentials: &SubmittedLockCredentials<'_>,
-    now: DateTime<Utc>,
+    clock: &dyn aster_forge_utils::time::Clock,
 ) -> Result<folder::Model> {
     let target = LockTarget {
         workspace: LockWorkspace::from_folder(folder)?,
@@ -130,7 +129,7 @@ pub async fn enforce_folder_mutation_on<C: aster_forge_db::transaction::InTransa
         target,
         current.parent_id,
         credentials,
-        now,
+        clock,
     )
     .await?;
     Ok(current)
@@ -149,7 +148,7 @@ pub async fn enforce_collection_membership_mutation_on<
     workspace: LockWorkspace,
     parent_folder_id: Option<i64>,
     credentials: &SubmittedLockCredentials<'_>,
-    now: DateTime<Utc>,
+    clock: &dyn aster_forge_utils::time::Clock,
 ) -> Result<()> {
     let namespace = lock_workspace_for_mutation_on(txn, workspace).await?;
     let (root, ancestor_parent_id) = match parent_folder_id {
@@ -184,7 +183,7 @@ pub async fn enforce_collection_membership_mutation_on<
         },
         ancestor_parent_id,
         credentials,
-        now,
+        clock,
     )
     .await
 }
@@ -194,10 +193,10 @@ pub async fn enforce_file_mutation(
     db: &DatabaseConnection,
     file: &file::Model,
     credentials: &SubmittedLockCredentials<'_>,
-    now: DateTime<Utc>,
+    clock: &dyn aster_forge_utils::time::Clock,
 ) -> Result<()> {
     transaction::with_transaction(db, async |txn| {
-        enforce_file_mutation_on(txn, file, credentials, now).await?;
+        enforce_file_mutation_on(txn, file, credentials, clock).await?;
         Ok(())
     })
     .await
@@ -209,10 +208,10 @@ pub async fn enforce_folder_mutation(
     folder: &folder::Model,
     depth: LockDepth,
     credentials: &SubmittedLockCredentials<'_>,
-    now: DateTime<Utc>,
+    clock: &dyn aster_forge_utils::time::Clock,
 ) -> Result<()> {
     transaction::with_transaction(db, async |txn| {
-        enforce_folder_mutation_on(txn, folder, depth, credentials, now).await?;
+        enforce_folder_mutation_on(txn, folder, depth, credentials, clock).await?;
         Ok(())
     })
     .await
@@ -235,11 +234,14 @@ async fn enforce_mutation_locks_in_namespace_on<C: aster_forge_db::transaction::
     target: LockTarget,
     parent_folder_id: Option<i64>,
     credentials: &SubmittedLockCredentials<'_>,
-    now: DateTime<Utc>,
+    clock: &dyn aster_forge_utils::time::Clock,
 ) -> Result<()> {
     let ancestor_ids = load_ancestor_ids(txn, target.workspace, parent_folder_id).await?;
 
     let locks = lock_repo::find_all_by_namespace_for_update(txn, namespace_id).await?;
+    // The decision time, read after the namespace, target and lock-row locks this check holds:
+    // a lock that expired while the transaction waited counts as expired.
+    let now = clock.now();
     for lock in &locks {
         let expired_or_satisfied = lock.timeout_at.is_some_and(|expires_at| expires_at <= now)
             || locks.iter().any(|candidate| {

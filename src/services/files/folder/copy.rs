@@ -249,7 +249,7 @@ async fn create_frontier_children_from_plans_in_scope(
         scope,
         crate::services::workspace::scope::WorkspaceOperation::Copy,
         &crate::services::workspace::scope::WorkspaceAccessConstraints::default(),
-        now,
+        state.forge_stores.clock.as_ref(),
     )
     .await?;
     for parent_id in &dest_parent_ids {
@@ -400,7 +400,6 @@ async fn copy_folder_tree_between_scopes(
     options: FolderTreeCopyOptions,
 ) -> Result<(folder::Model, i64)> {
     let db = state.writer_db();
-    let now = state.forge_stores.clock.now();
     let src_folder = folder_repo::find_by_id(db, src_folder_id).await?;
     ensure_folder_model_in_scope(&src_folder, source_scope)?;
     // Freeze a bounded source inventory before publishing any output. A live
@@ -453,9 +452,10 @@ async fn copy_folder_tree_between_scopes(
         dest_scope,
         crate::services::workspace::scope::WorkspaceOperation::Copy,
         &crate::services::workspace::scope::WorkspaceAccessConstraints::default(),
-        now,
+        state.forge_stores.clock.as_ref(),
     )
     .await?;
+    let now = access.now();
     access
         .collection(
             dest_parent_id,

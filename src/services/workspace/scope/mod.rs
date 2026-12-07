@@ -141,7 +141,7 @@ async fn load_team_access<C: ConnectionTrait>(
         },
         WorkspaceOperation::ReadMetadata,
         &WorkspaceAccessConstraints::default(),
-        state.forge_stores().clock.now(),
+        state.forge_stores().clock.as_ref(),
     )
     .await?;
     if let Some(cached) = cache::load_team_access(state, team_id, user_id).await {
@@ -377,7 +377,7 @@ async fn verify_folder_access_with_db<C: ConnectionTrait>(
         scope,
         crate::services::workspace::scope::WorkspaceOperation::ReadMetadata,
         &crate::services::workspace::scope::WorkspaceAccessConstraints::default(),
-        state.forge_stores().clock.now(),
+        state.forge_stores().clock.as_ref(),
     )
     .await?;
     let folder = folder_repo::find_by_id(db, folder_id)
@@ -403,14 +403,14 @@ pub(crate) async fn lock_folder_access_on<
     db: &C,
     scope: WorkspaceStorageScope,
     folder_id: i64,
-    now: chrono::DateTime<chrono::Utc>,
+    clock: &dyn aster_forge_utils::time::Clock,
 ) -> Result<folder::Model> {
     let access = authorize_workspace_on(
         db,
         scope,
         WorkspaceOperation::UpdateMetadata,
         &WorkspaceAccessConstraints::default(),
-        now,
+        clock,
     )
     .await?;
     let folder = folder_repo::lock_by_id(db, folder_id).await?;
@@ -447,7 +447,7 @@ async fn verify_file_access_with_db<C: ConnectionTrait>(
         scope,
         crate::services::workspace::scope::WorkspaceOperation::ReadMetadata,
         &crate::services::workspace::scope::WorkspaceAccessConstraints::default(),
-        state.forge_stores().clock.now(),
+        state.forge_stores().clock.as_ref(),
     )
     .await?;
     let file = file_repo::find_by_id(db, file_id).await?;
@@ -743,7 +743,7 @@ mod tests {
             },
             crate::services::workspace::scope::WorkspaceOperation::ReadMetadata,
             &crate::services::workspace::scope::WorkspaceAccessConstraints::default(),
-            state.forge_stores.clock.now(),
+            state.forge_stores.clock.as_ref(),
         )
         .await
         .expect("first access should populate cache");
@@ -769,7 +769,7 @@ mod tests {
             },
             crate::services::workspace::scope::WorkspaceOperation::ReadMetadata,
             &crate::services::workspace::scope::WorkspaceAccessConstraints::default(),
-            state.forge_stores.clock.now(),
+            state.forge_stores.clock.as_ref(),
         )
         .await
         .err()
@@ -860,7 +860,7 @@ mod tests {
             },
             crate::services::workspace::scope::WorkspaceOperation::ReadMetadata,
             &crate::services::workspace::scope::WorkspaceAccessConstraints::default(),
-            state.forge_stores.clock.now(),
+            state.forge_stores.clock.as_ref(),
         )
         .await
         .expect("first access should populate cache");
@@ -881,7 +881,7 @@ mod tests {
             scope,
             crate::services::workspace::scope::WorkspaceOperation::ReadMetadata,
             &crate::services::workspace::scope::WorkspaceAccessConstraints::default(),
-            state.forge_stores.clock.now(),
+            state.forge_stores.clock.as_ref(),
         )
         .await
         .err()
@@ -947,7 +947,7 @@ mod tests {
                 scope,
                 operation,
                 &constraints,
-                state.forge_stores.clock.now(),
+                state.forge_stores.clock.as_ref(),
             )
             .await
             .unwrap_or_else(|error| {
@@ -970,7 +970,7 @@ mod tests {
                 scope,
                 operation,
                 &constraints,
-                state.forge_stores.clock.now(),
+                state.forge_stores.clock.as_ref(),
             )
             .await
             .err()
@@ -1001,7 +1001,7 @@ mod tests {
             scope,
             crate::services::workspace::scope::WorkspaceOperation::UpdateMetadata,
             &stale_write_snapshot,
-            state.forge_stores.clock.now(),
+            state.forge_stores.clock.as_ref(),
         )
         .await
         .err()
@@ -1025,7 +1025,7 @@ mod tests {
             scope,
             crate::services::workspace::scope::WorkspaceOperation::UpdateMetadata,
             &live_write_snapshot,
-            state.forge_stores.clock.now(),
+            state.forge_stores.clock.as_ref(),
         )
         .await
         .expect("read_write accounts must keep write access after the row flips");

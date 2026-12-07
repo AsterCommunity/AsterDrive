@@ -34,7 +34,7 @@ pub(crate) async fn store_from_temp_internal(
         params.scope,
         crate::services::workspace::scope::WorkspaceOperation::ReadMetadata,
         &params.access_constraints,
-        state.forge_stores.clock.now(),
+        state.forge_stores.clock.as_ref(),
     )
     .await?;
     if let Some(publication) = &hints.task_publication
@@ -107,11 +107,11 @@ pub(super) async fn revalidate_overwrite_target<C: aster_forge_db::transaction::
     old_file: &file::Model,
     lock_credentials: &crate::services::files::lock::LockMutationCredentials,
     file_precondition: Option<&super::FileWritePrecondition>,
-    now: chrono::DateTime<chrono::Utc>,
+    clock: &dyn aster_forge_utils::time::Clock,
 ) -> Result<file::Model> {
     let credentials = lock_credentials.submitted();
     let current_file =
-        crate::services::files::lock::enforce_file_mutation_on(txn, old_file, &credentials, now)
+        crate::services::files::lock::enforce_file_mutation_on(txn, old_file, &credentials, clock)
             .await?;
     crate::services::workspace::storage::ensure_active_file_scope(&current_file, scope)?;
 

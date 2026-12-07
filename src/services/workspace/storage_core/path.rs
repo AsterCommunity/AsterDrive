@@ -89,7 +89,7 @@ pub(crate) async fn ensure_upload_parent_path_with_created<
         scope,
         crate::services::workspace::scope::WorkspaceOperation::CreateFolder,
         &crate::services::workspace::scope::WorkspaceAccessConstraints::default(),
-        state.forge_stores.clock.now(),
+        state.forge_stores.clock.as_ref(),
     )
     .await?;
     let now = access.now();
@@ -131,7 +131,7 @@ pub(crate) async fn ensure_upload_parent_path_with_created<
                 workspace,
                 current_parent,
                 &crate::services::files::lock::SubmittedLockCredentials::none(),
-                now,
+                access.clock(),
             )
             .await?;
             let created_by_username = match actor_username {

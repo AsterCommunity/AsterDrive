@@ -133,7 +133,7 @@ async fn create_folder_tree_mutation_task_in_scope_with_failed_barrier<
         scope,
         crate::services::workspace::scope::WorkspaceOperation::ReadMetadata,
         &crate::services::workspace::scope::WorkspaceAccessConstraints::default(),
-        state.forge_stores().clock.now(),
+        state.forge_stores().clock.as_ref(),
     )
     .await?;
     let txn = transaction::begin(state.writer_db()).await?;
@@ -377,7 +377,7 @@ async fn process_staging(
         if !frame.entered {
             let folder_id = frame.folder_id;
             let staged_total = transaction::with_transaction(state.writer_db(), async |txn| {
-                enforce_task_root_lock(txn, &root, &lock_tokens, state.forge_stores.clock.now())
+                enforce_task_root_lock(txn, &root, &lock_tokens, state.forge_stores.clock.as_ref())
                     .await?;
                 folder_tree_operation_repo::stage_ids(
                     txn,
@@ -399,7 +399,7 @@ async fn process_staging(
             let folder_id = frame.folder_id;
             let after = frame.next_file_after;
             let ids = transaction::with_transaction(state.writer_db(), async |txn| {
-                enforce_task_root_lock(txn, &root, &lock_tokens, state.forge_stores.clock.now())
+                enforce_task_root_lock(txn, &root, &lock_tokens, state.forge_stores.clock.as_ref())
                     .await?;
                 file_repo::find_ids_by_folder_after_id_in_scope(
                     txn,
@@ -425,7 +425,7 @@ async fn process_staging(
                         txn,
                         &root,
                         &lock_tokens,
-                        state.forge_stores.clock.now(),
+                        state.forge_stores.clock.as_ref(),
                     )
                     .await?;
                     folder_tree_operation_repo::stage_ids(txn, task.id, EntityType::File, &ids)
@@ -446,7 +446,7 @@ async fn process_staging(
             let parent_id = frame.folder_id;
             let after = frame.next_child_after;
             let mut child_page = transaction::with_transaction(state.writer_db(), async |txn| {
-                enforce_task_root_lock(txn, &root, &lock_tokens, state.forge_stores.clock.now())
+                enforce_task_root_lock(txn, &root, &lock_tokens, state.forge_stores.clock.as_ref())
                     .await?;
                 folder_repo::find_child_ids_after_id_in_scope(
                     txn,
@@ -555,7 +555,6 @@ async fn finalize_operation(
     let clock = state.forge_stores.clock.as_ref();
     let lock_tokens = [token.to_string()];
     context.ensure_active()?;
-    let now = state.forge_stores.clock.now();
     let marker = operation_lock_marker(task.id);
     transaction::with_effects(
         state.writer_db(),
@@ -576,12 +575,13 @@ async fn finalize_operation(
                     scope,
                     operation,
                     &crate::services::workspace::scope::WorkspaceAccessConstraints::default(),
-                    now,
+                    state.forge_stores.clock.as_ref(),
                 )
                 .await?;
+                let now = access.now();
                 let root = folder_repo::find_by_id(txn, payload.folder_id).await?;
                 ensure_root_scope(&root, scope)?;
-                enforce_task_root_lock(txn, &root, &lock_tokens, now).await?;
+                enforce_task_root_lock(txn, &root, &lock_tokens, access.clock()).await?;
                 let original_parent_id = root.parent_id;
                 let mut restored_parent_id = match payload.operation {
                     FolderTreeMutationOperation::Delete => root.parent_id,
@@ -944,7 +944,7 @@ async fn enforce_task_root_lock<C: aster_forge_db::transaction::InTransaction>(
     db: &C,
     root: &folder_entity::Model,
     tokens: &[String],
-    now: chrono::DateTime<chrono::Utc>,
+    clock: &dyn aster_forge_utils::time::Clock,
 ) -> Result<()> {
     lock::enforce_folder_mutation_on(
         db,
@@ -954,7 +954,7 @@ async fn enforce_task_root_lock<C: aster_forge_db::transaction::InTransaction>(
             holder_user_id: None,
             tokens,
         },
-        now,
+        clock,
     )
     .await
     .map(|_| ())

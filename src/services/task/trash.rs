@@ -23,7 +23,7 @@ pub(crate) async fn create_trash_purge_all_task_in_scope(
         scope,
         crate::services::workspace::scope::WorkspaceOperation::ReadMetadata,
         &crate::services::workspace::scope::WorkspaceAccessConstraints::default(),
-        state.forge_stores.clock.now(),
+        state.forge_stores.clock.as_ref(),
     )
     .await?;
     let payload = TrashPurgeAllTaskPayload {};

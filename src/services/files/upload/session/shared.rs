@@ -219,7 +219,7 @@ pub(crate) async fn run_upload_completion_stage<C, Fut>(
     expected_status: UploadSessionStatus,
     success_log_message: &'static str,
     completion_future: Fut,
-    now: chrono::DateTime<chrono::Utc>,
+    clock: &dyn aster_forge_utils::time::Clock,
 ) -> Result<file::Model>
 where
     C: ConnectionTrait,
@@ -228,8 +228,14 @@ where
     let upload_id = session.id.as_str();
     let stage_started_at = Instant::now();
     let transition_started_at = Instant::now();
-    transition_upload_session_to_assembling(db, upload_id, session.status, expected_status, now)
-        .await?;
+    transition_upload_session_to_assembling(
+        db,
+        upload_id,
+        session.status,
+        expected_status,
+        clock.now(),
+    )
+    .await?;
     let transition_elapsed_ms = transition_started_at.elapsed().as_millis();
 
     let completion_started_at = Instant::now();
@@ -252,7 +258,8 @@ where
         }
         Err(error) => {
             let completion_elapsed_ms = completion_started_at.elapsed().as_millis();
-            handle_completion_error(db, upload_id, expected_status, &error, now).await;
+            // The failure is stamped when it happens, not when the stage started.
+            handle_completion_error(db, upload_id, expected_status, &error, clock.now()).await;
             tracing::debug!(
                 upload_id,
                 expected_status = ?expected_status,

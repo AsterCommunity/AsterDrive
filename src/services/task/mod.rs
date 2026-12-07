@@ -123,7 +123,7 @@ pub(crate) async fn list_tasks_paginated_in_scope(
         scope,
         crate::services::workspace::scope::WorkspaceOperation::ReadMetadata,
         &crate::services::workspace::scope::WorkspaceAccessConstraints::default(),
-        state.forge_stores().clock.now(),
+        state.forge_stores().clock.as_ref(),
     )
     .await?;
 
@@ -204,7 +204,7 @@ pub(crate) async fn get_task_in_scope(
         scope,
         crate::services::workspace::scope::WorkspaceOperation::ReadMetadata,
         &crate::services::workspace::scope::WorkspaceAccessConstraints::default(),
-        state.forge_stores().clock.now(),
+        state.forge_stores().clock.as_ref(),
     )
     .await?;
     let task = background_task_repo::find_by_id(state.writer_db(), task_id).await?;
@@ -222,7 +222,7 @@ pub(crate) async fn retry_task_in_scope(
         scope,
         crate::services::workspace::scope::WorkspaceOperation::ReadMetadata,
         &crate::services::workspace::scope::WorkspaceAccessConstraints::default(),
-        state.forge_stores().clock.now(),
+        state.forge_stores().clock.as_ref(),
     )
     .await?;
     let task = background_task_repo::find_by_id(state.writer_db(), task_id).await?;
@@ -276,7 +276,7 @@ async fn retry_task_record(
         scope,
         crate::services::workspace::scope::WorkspaceOperation::RetryTask,
         &crate::services::workspace::scope::WorkspaceAccessConstraints::default(),
-        now,
+        state.forge_stores().clock.as_ref(),
     )
     .await?;
     crate::services::workspace::scope::require_task_control_on(

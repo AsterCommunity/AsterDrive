@@ -72,7 +72,7 @@ pub(crate) async fn create_offline_download_task_in_scope(
         scope,
         crate::services::workspace::scope::WorkspaceOperation::ReadMetadata,
         &crate::services::workspace::scope::WorkspaceAccessConstraints::default(),
-        state.forge_stores.clock.now(),
+        state.forge_stores.clock.as_ref(),
     )
     .await?;
     let request = normalize_offline_download_request(params)?;
@@ -115,7 +115,7 @@ pub(super) async fn process_offline_download_task(
         task_scope(task)?,
         crate::services::workspace::scope::WorkspaceOperation::ReadMetadata,
         &crate::services::workspace::scope::WorkspaceAccessConstraints::default(),
-        state.forge_stores.clock.now(),
+        state.forge_stores.clock.as_ref(),
     )
     .await?;
     let lease_guard = context.lease_guard().clone();

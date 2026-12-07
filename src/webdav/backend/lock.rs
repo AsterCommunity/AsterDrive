@@ -144,7 +144,7 @@ impl DbLockSystem {
             self.scope,
             crate::services::workspace::scope::WorkspaceOperation::ReadMetadata,
             &self.access_constraints,
-            now,
+            self.state.forge_stores.clock.as_ref(),
         )
         .await
         .map_err(|error| match error {
@@ -231,7 +231,7 @@ impl DbLockSystem {
             self.scope,
             crate::services::workspace::scope::WorkspaceOperation::ManageLock,
             &self.access_constraints,
-            self.state.forge_stores.clock.now(),
+            self.state.forge_stores.clock.as_ref(),
         )
         .await
         .map_err(|error| match error {
@@ -544,7 +544,7 @@ crate::services::workspace::activity::ActivitySource::Webdav,
                     // One decision time, read after the namespace lock.
                     let now = self.state.forge_stores.clock.now();
                     crate::services::workspace::scope::authorize_workspace_on(
-                        txn, self.scope, crate::services::workspace::scope::WorkspaceOperation::ManageLock, &self.access_constraints, now,
+                        txn, self.scope, crate::services::workspace::scope::WorkspaceOperation::ManageLock, &self.access_constraints, self.state.forge_stores.clock.as_ref(),
                     ).await?;
                     self.ensure_lock_quota(txn, now)
                         .await
@@ -585,7 +585,7 @@ crate::services::workspace::activity::ActivitySource::Webdav,
                                 txn,
                                 workspace,
                                 prepared.folder_id(),
-                                &submitted.submitted(), now,
+                                &submitted.submitted(), self.state.forge_stores.clock.as_ref(),
                             )
                             .await
                             .map_err(LockAcquireTransactionError::from)?;
@@ -598,7 +598,7 @@ crate::services::workspace::activity::ActivitySource::Webdav,
                                 .await
                                 .map_err(LockAcquireTransactionError::from)?;
                             let created = prepared
-                                .create_file_on(txn, &blob, &submitted.submitted(), now)
+                                .create_file_on(txn, &blob, &submitted.submitted(), self.state.forge_stores.clock.as_ref())
                                 .await
                                 .map_err(LockAcquireTransactionError::from)?;
                             (
@@ -843,7 +843,7 @@ crate::services::workspace::activity::ActivitySource::Webdav,
                 self.scope,
                 crate::services::workspace::scope::WorkspaceOperation::ReadMetadata,
                 &self.access_constraints,
-                now,
+                self.state.forge_stores.clock.as_ref(),
             )
             .await
             .map_err(|error| match error {

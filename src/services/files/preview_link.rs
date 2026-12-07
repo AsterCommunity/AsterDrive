@@ -344,7 +344,11 @@ async fn resolve_token(
             )
             .await?;
             access
-                .file_on(state.writer_db(), &file, state.forge_stores().clock.now())
+                .file_on(
+                    state.writer_db(),
+                    &file,
+                    state.forge_stores().clock.as_ref(),
+                )
                 .await?;
             Ok(ResolvedPreviewTarget::Shared { file })
         }

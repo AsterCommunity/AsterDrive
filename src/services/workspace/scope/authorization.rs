@@ -147,9 +147,12 @@ pub(crate) struct AuthorizedWorkspaceAccess<'db, C: ConnectionTrait> {
     root_folder_id: Option<i64>,
     wopi_session: Option<WopiSessionBinding>,
     constraints: WorkspaceAccessConstraints,
-    /// The operation's decision time, read once at authorization: every expiry and lock check
-    /// made through this grant compares against it.
+    /// The operation's decision time, read once at authorization after its authority locks:
+    /// every expiry and lock check made through this grant compares against it.
     now: DateTime<Utc>,
+    /// The process clock, for checks that take further locks (lock enforcement reads it after
+    /// them).
+    clock: &'db dyn aster_forge_utils::time::Clock,
 }
 
 /// 新增文件的提交凭证同时绑定数据库事务和父集合。底层 record writer 不再接收
@@ -199,6 +202,10 @@ impl<'db, C: ConnectionTrait> AuthorizedWorkspaceAccess<'db, C> {
     /// The decision time captured at authorization.
     pub(crate) fn now(&self) -> DateTime<Utc> {
         self.now
+    }
+    /// The process clock, for checks that take further locks after authorization.
+    pub(crate) fn clock(&self) -> &'db dyn aster_forge_utils::time::Clock {
+        self.clock
     }
     /// 读取 projection 消费受约束的资源凭证，而非可随意拼装的资源 owner ID。
     pub(crate) fn into_resource_read(self) -> super::AuthorizedResourceRead {
@@ -294,7 +301,7 @@ impl<'db, C: ConnectionTrait> AuthorizedWorkspaceAccess<'db, C> {
             workspace,
             folder_id,
             credentials,
-            self.now,
+            self.clock,
         )
         .await?;
         Ok(())
@@ -426,7 +433,7 @@ pub(crate) async fn authorize_workspace_on<'db, C: crate::db::authority::Authori
     scope: WorkspaceStorageScope,
     operation: WorkspaceOperation,
     constraints: &WorkspaceAccessConstraints,
-    now: DateTime<Utc>,
+    clock: &'db dyn aster_forge_utils::time::Clock,
 ) -> Result<AuthorizedWorkspaceAccess<'db, C>> {
     let mutates = operation.mutates();
     // The WebDAV account access mode is an account-level ceiling: a read-only
@@ -574,16 +581,26 @@ pub(crate) async fn authorize_workspace_on<'db, C: crate::db::authority::Authori
             }
         }
     }
-    match &constraints.wopi_session {
-        None => {}
-        Some(binding) => {
-            let session = crate::db::repository::wopi_session_repo::find_for_authorization(
+    let wopi_session = match &constraints.wopi_session {
+        None => None,
+        Some(binding) => Some((
+            binding,
+            crate::db::repository::wopi_session_repo::find_for_authorization(
                 db,
                 binding.session_id,
                 locking.is_some(),
             )
             .await?
-            .ok_or_else(|| scope_denied("WOPI session revoked"))?;
+            .ok_or_else(|| scope_denied("WOPI session revoked"))?,
+        )),
+    };
+    // The operation's decision time, read after every authority lock above (workspace
+    // namespace, team, membership, actor, WebDAV account and WOPI session rows): a session or
+    // lock that expired while this operation waited counts as expired.
+    let now = clock.now();
+    match wopi_session {
+        None => {}
+        Some((binding, session)) => {
             match session.actor_user_id == actor.id
                 && session.team_id == scope.team_id()
                 && session.file_id == binding.file_id
@@ -617,5 +634,6 @@ pub(crate) async fn authorize_workspace_on<'db, C: crate::db::authority::Authori
         wopi_session: constraints.wopi_session.clone(),
         constraints: constraints.clone(),
         now,
+        clock,
     })
 }

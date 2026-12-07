@@ -57,7 +57,7 @@ pub(crate) async fn batch_delete_in_scope(
             state.writer_db(),
             file,
             &crate::services::files::lock::SubmittedLockCredentials::none(),
-            state.forge_stores.clock.now(),
+            state.forge_stores.clock.as_ref(),
         )
         .await
         {
@@ -86,7 +86,7 @@ pub(crate) async fn batch_delete_in_scope(
             folder,
             aster_drive_model::types::LockDepth::Infinity,
             &crate::services::files::lock::SubmittedLockCredentials::none(),
-            state.forge_stores.clock.now(),
+            state.forge_stores.clock.as_ref(),
         )
         .await
         {
@@ -114,7 +114,6 @@ pub(crate) async fn batch_delete_in_scope(
         })
         .collect();
     if !file_ids_to_delete.is_empty() || !root_folder_ids_to_delete.is_empty() {
-        let now = state.forge_stores.clock.now();
         let direct_file_count = direct_file_ids_deleted.len();
         let root_folder_count = root_folder_ids_to_delete.len();
 
@@ -143,7 +142,7 @@ pub(crate) async fn batch_delete_in_scope(
                         None,
                         &crate::services::files::lock::SubmittedLockCredentials::none(),
                         &crate::services::workspace::scope::WorkspaceAccessConstraints::default(),
-                        now,
+                        state.forge_stores.clock.as_ref(),
                     )
                     .await?;
                     file_ids_to_delete.extend(locked.file_ids);
@@ -161,7 +160,7 @@ pub(crate) async fn batch_delete_in_scope(
                         txn,
                         &snapshot,
                         &crate::services::files::lock::SubmittedLockCredentials::none(),
-                        state.forge_stores.clock.now(),
+                        state.forge_stores.clock.as_ref(),
                     )
                     .await?;
                     before_files.push(current);
@@ -179,7 +178,7 @@ pub(crate) async fn batch_delete_in_scope(
                         &snapshot,
                         aster_drive_model::types::LockDepth::Resource,
                         &crate::services::files::lock::SubmittedLockCredentials::none(),
-                        state.forge_stores.clock.now(),
+                        state.forge_stores.clock.as_ref(),
                     )
                     .await?;
                     before_folders.push(current);
@@ -190,9 +189,10 @@ pub(crate) async fn batch_delete_in_scope(
                     scope,
                     crate::services::workspace::scope::WorkspaceOperation::Delete,
                     &crate::services::workspace::scope::WorkspaceAccessConstraints::default(),
-                    now,
+                    state.forge_stores.clock.as_ref(),
                 )
                 .await?;
+                let now = access.now();
                 let mut parents: Vec<_> = before_files
                     .iter()
                     .map(|file| file.folder_id)

@@ -69,7 +69,7 @@ pub(super) async fn complete_chunked_upload_with_actor_username(
             )
             .await
         },
-        state.forge_stores.clock.now(),
+        state.forge_stores.clock.as_ref(),
     )
     .await?;
     cleanup_upload_temp_dir(state, &session.id).await;
@@ -404,7 +404,7 @@ async fn publish_chunked_upload(
                     workspace_scope_from_session(&session),
                     crate::services::workspace::scope::WorkspaceOperation::CreateFile,
                     &crate::services::workspace::scope::WorkspaceAccessConstraints::default(),
-                    now,
+                    state.forge_stores.clock.as_ref(),
                 )
                 .await?;
                 storage::lock_storage_usage(txn, workspace_scope_from_session(&session)).await?;
@@ -449,7 +449,7 @@ async fn publish_chunked_upload(
                     txn,
                     &session,
                     &blob,
-                    now,
+                    state.forge_stores.clock.as_ref(),
                     actor_username.as_deref(),
                 )
                 .await?;

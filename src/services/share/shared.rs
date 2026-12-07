@@ -90,7 +90,7 @@ pub(super) async fn load_share_in_scope(
         scope,
         crate::services::workspace::scope::WorkspaceOperation::ReadMetadata,
         &crate::services::workspace::scope::WorkspaceAccessConstraints::default(),
-        state.forge_stores().clock.now(),
+        state.forge_stores().clock.as_ref(),
     )
     .await?;
     let share = share_repo::find_by_id(state.writer_db(), share_id).await?;
@@ -161,7 +161,11 @@ pub(super) async fn load_share_file_resource(
     )
     .await?;
     access
-        .file_on(state.writer_db(), &file, state.forge_stores().clock.now())
+        .file_on(
+            state.writer_db(),
+            &file,
+            state.forge_stores().clock.as_ref(),
+        )
         .await?;
     if file.deleted_at.is_some() {
         return Err(AsterError::file_not_found(format!(
@@ -197,7 +201,11 @@ pub(super) async fn load_share_folder_resource(
     )
     .await?;
     access
-        .folder_on(state.writer_db(), &folder, state.forge_stores().clock.now())
+        .folder_on(
+            state.writer_db(),
+            &folder,
+            state.forge_stores().clock.as_ref(),
+        )
         .await?;
     if folder.deleted_at.is_some() {
         return Err(AsterError::folder_not_found(format!(
@@ -239,7 +247,11 @@ pub(super) async fn load_shared_folder_file_target(
     )
     .await?;
     access
-        .file_on(state.writer_db(), &file, state.forge_stores().clock.now())
+        .file_on(
+            state.writer_db(),
+            &file,
+            state.forge_stores().clock.as_ref(),
+        )
         .await?;
     if file.deleted_at.is_some() {
         return Err(AsterError::file_not_found(format!(
@@ -273,7 +285,11 @@ pub(crate) async fn load_shared_folder_file_target_ignoring_download_limit(
     )
     .await?;
     access
-        .file_on(state.writer_db(), &file, state.forge_stores().clock.now())
+        .file_on(
+            state.writer_db(),
+            &file,
+            state.forge_stores().clock.as_ref(),
+        )
         .await?;
     if file.deleted_at.is_some() {
         return Err(AsterError::file_not_found(format!(
@@ -304,7 +320,11 @@ pub(super) async fn load_shared_subfolder_target(
     )
     .await?;
     access
-        .folder_on(state.writer_db(), &target, state.forge_stores().clock.now())
+        .folder_on(
+            state.writer_db(),
+            &target,
+            state.forge_stores().clock.as_ref(),
+        )
         .await?;
     if target.deleted_at.is_some() {
         return Err(AsterError::folder_not_found(format!(
@@ -408,7 +428,7 @@ pub(super) fn remaining_downloads(max_downloads: i64, download_count: i64) -> Op
 pub(super) async fn resolve_share_name(
     db: &DatabaseConnection,
     share: &share::Model,
-    now: chrono::DateTime<chrono::Utc>,
+    clock: &dyn aster_forge_utils::time::Clock,
 ) -> Result<(String, String, Option<String>, Option<i64>)> {
     match share_target_for_share(share)? {
         ShareTarget {
@@ -416,10 +436,13 @@ pub(super) async fn resolve_share_name(
             id: file_id,
         } => {
             let file = file_repo::find_by_id(db, file_id).await?;
-            let access =
-                crate::services::workspace::scope::authorize_share_resources_on(db, share, now)
-                    .await?;
-            access.file_on(db, &file, now).await?;
+            let access = crate::services::workspace::scope::authorize_share_resources_on(
+                db,
+                share,
+                clock.now(),
+            )
+            .await?;
+            access.file_on(db, &file, clock).await?;
             if file.deleted_at.is_some() {
                 return Err(AsterError::file_not_found(format!(
                     "file #{file_id} is in trash"
@@ -437,10 +460,13 @@ pub(super) async fn resolve_share_name(
             id: folder_id,
         } => {
             let folder = folder_repo::find_by_id(db, folder_id).await?;
-            let access =
-                crate::services::workspace::scope::authorize_share_resources_on(db, share, now)
-                    .await?;
-            access.folder_on(db, &folder, now).await?;
+            let access = crate::services::workspace::scope::authorize_share_resources_on(
+                db,
+                share,
+                clock.now(),
+            )
+            .await?;
+            access.folder_on(db, &folder, clock).await?;
             if folder.deleted_at.is_some() {
                 return Err(AsterError::folder_not_found(format!(
                     "folder #{folder_id} is in trash"

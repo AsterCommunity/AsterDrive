@@ -71,7 +71,7 @@ impl AsterDavFs {
             self.scope,
             crate::services::workspace::scope::WorkspaceOperation::ReadContent,
             &self.access_constraints,
-            self.state.forge_stores.clock.now(),
+            self.state.forge_stores.clock.as_ref(),
         )
         .await
         .map_err(|error| match error {
@@ -332,7 +332,7 @@ impl AsterDavFs {
                         scope,
                         crate::services::workspace::scope::WorkspaceOperation::UpdateMetadata,
                         &constraints,
-                        self.state.forge_stores.clock.now(),
+                        self.state.forge_stores.clock.as_ref(),
                     )
                     .await?;
                     let file = file_repo::find_by_id(txn, file_id).await?;

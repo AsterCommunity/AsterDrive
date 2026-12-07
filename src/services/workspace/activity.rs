@@ -641,14 +641,14 @@ impl ResourceSnapshot {
         scope: super::scope::WorkspaceStorageScope,
         kind: aster_drive_model::types::EntityType,
         id: i64,
-        now: chrono::DateTime<chrono::Utc>,
+        clock: &dyn aster_forge_utils::time::Clock,
     ) -> Result<Self> {
         use crate::services::files::lock::{self, SubmittedLockCredentials};
         match kind {
             aster_drive_model::types::EntityType::File => {
                 let file = crate::db::repository::file_repo::lock_by_id(db, id).await?;
                 super::scope::ensure_active_file_scope(&file, scope)?;
-                lock::enforce_file_mutation_on(db, &file, &SubmittedLockCredentials::none(), now)
+                lock::enforce_file_mutation_on(db, &file, &SubmittedLockCredentials::none(), clock)
                     .await?;
                 Ok(Self::File(file))
             }
@@ -660,7 +660,7 @@ impl ResourceSnapshot {
                     &folder,
                     aster_drive_model::types::LockDepth::Resource,
                     &SubmittedLockCredentials::none(),
-                    now,
+                    clock,
                 )
                 .await?;
                 Ok(Self::Folder(folder))
