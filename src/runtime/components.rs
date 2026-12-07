@@ -523,11 +523,7 @@ mod tests {
                                         .len(),
                                         2
                                     );
-                                    close_state
-                                        .writer_db()
-                                        .clone()
-                                        .close()
-                                        .await?;
+                                    close_state.writer_db().clone().close().await?;
                                     close_flag.store(true, std::sync::atomic::Ordering::SeqCst);
                                     Ok(())
                                 }

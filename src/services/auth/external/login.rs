@@ -371,3 +371,63 @@ pub async fn finish_callback(
         },
     ))
 }
+
+#[cfg(test)]
+mod tests {
+    use super::sign_in_error;
+    use aster_forge_external_auth::{
+        ExternalAuthError, ExternalAuthFieldProblem, ProviderFailure, ProviderProblem, ProviderStep,
+    };
+
+    fn provider(step: ProviderStep, problem: ProviderProblem) -> ExternalAuthError {
+        ExternalAuthError::Provider(ProviderFailure::new(step, problem))
+    }
+
+    #[test]
+    fn sign_in_reports_refused_stored_provider_settings_as_configuration() {
+        for error in [
+            ExternalAuthError::InvalidInput {
+                field: "issuer_url",
+                problem: ExternalAuthFieldProblem::Empty,
+            },
+            provider(ProviderStep::Discovery, ProviderProblem::InvalidResponse),
+            provider(
+                ProviderStep::Jwks,
+                ProviderProblem::MissingField { field: "keys" },
+            ),
+        ] {
+            assert_eq!(sign_in_error(error).code(), "E003");
+        }
+    }
+
+    #[test]
+    fn sign_in_keeps_unavailable_rejected_and_stored_state_classes() {
+        let cases = [
+            (
+                provider(ProviderStep::Discovery, ProviderProblem::Request),
+                "E067",
+            ),
+            (
+                provider(ProviderStep::TokenExchange, ProviderProblem::Request),
+                "E067",
+            ),
+            (
+                provider(
+                    ProviderStep::TokenExchange,
+                    ProviderProblem::Refused { error_code: None },
+                ),
+                "E010",
+            ),
+            (
+                ExternalAuthError::InvalidStored {
+                    field: "pkce_verifier",
+                    problem: ExternalAuthFieldProblem::Missing,
+                },
+                "E002",
+            ),
+        ];
+        for (error, code) in cases {
+            assert_eq!(sign_in_error(error).code(), code);
+        }
+    }
+}

@@ -1418,6 +1418,9 @@ impl From<aster_forge_auth::PasswordWorkError> for AsterError {
 }
 
 #[cfg(test)]
+mod forge_tests;
+
+#[cfg(test)]
 mod tests {
     use super::{
         AsterError, MapAsterErr, ResponseLogLevel, auth_forbidden_with_code,
@@ -1526,75 +1529,6 @@ mod tests {
         let err = AsterError::internal_error("db pool poisoned");
         assert_eq!(err.response_log_level(), ResponseLogLevel::Error);
         assert_eq!(err.client_message(), "Internal Server Error");
-    }
-
-    #[test]
-    fn forge_external_auth_errors_preserve_product_error_categories() {
-        use aster_forge_external_auth::{
-            ExternalAuthError, ExternalAuthFieldProblem, ExternalAuthProviderKind, ProviderFailure,
-            ProviderProblem, ProviderStep,
-        };
-        let provider = |problem| {
-            ExternalAuthError::Provider(ProviderFailure::new(ProviderStep::TokenExchange, problem))
-        };
-        let cases = [
-            (
-                ExternalAuthError::InvalidInput {
-                    field: "client_id",
-                    problem: ExternalAuthFieldProblem::Empty,
-                },
-                "E005",
-            ),
-            (
-                ExternalAuthError::DriverNotRegistered {
-                    kind: ExternalAuthProviderKind::Oidc,
-                },
-                "E003",
-            ),
-            (
-                provider(ProviderProblem::Refused { error_code: None }),
-                "E010",
-            ),
-            (
-                provider(ProviderProblem::InvalidClaim { claim: "aud" }),
-                "E010",
-            ),
-            (provider(ProviderProblem::Request), "E004"),
-            (
-                ExternalAuthError::InvalidStored {
-                    field: "client_secret",
-                    problem: ExternalAuthFieldProblem::Missing,
-                },
-                "E004",
-            ),
-        ];
-
-        for (forge_error, expected_code) in cases {
-            let error = AsterError::from(forge_error);
-            assert_eq!(error.code(), expected_code);
-        }
-    }
-
-    #[test]
-    fn forge_database_errors_preserve_classification_and_commit_uncertainty() {
-        let classified = AsterError::from(aster_forge_db::DbError::Inferred {
-            kind: aster_forge_db::DatabaseErrorKind::Deadlock,
-            what: "deadlock",
-        });
-        assert_eq!(
-            classified.database_error_kind(),
-            Some(aster_forge_db::DatabaseErrorKind::Deadlock)
-        );
-        assert!(!classified.database_commit_outcome_uncertain());
-
-        let uncertain = AsterError::from(aster_forge_db::DbError::CommitOutcomeUnknown(
-            aster_forge_db::DriverError::new(
-                aster_forge_db::DriverStage::Commit,
-                sea_orm::DbErr::Custom("connection lost after commit".to_string()),
-            ),
-        ));
-        assert!(uncertain.database_commit_outcome_uncertain());
-        assert_eq!(uncertain.database_error_kind(), None);
     }
 
     #[test]
