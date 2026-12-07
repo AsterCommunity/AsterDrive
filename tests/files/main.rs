@@ -7,6 +7,7 @@ mod common;
 mod archive_preview;
 mod authorization_contract;
 mod batch;
+mod clock_decisions;
 mod directory_upload;
 mod edit;
 mod files;
