@@ -131,7 +131,6 @@ async fn publish_temp_store(
         storage_delta,
         quota_prechecked: _,
         mime,
-        now,
         actor_username,
         lock_credentials,
         file_precondition,
@@ -156,7 +155,6 @@ async fn publish_temp_store(
     let transaction_expected_current_revision_etag = expected_current_revision_etag;
     let transaction_revision_etag = revision_etag;
     let transaction_complete_upload_id = complete_upload_id;
-    let transaction_now = now;
     let transaction_policy_snapshot = state.policy_snapshot.clone();
     let create_result = aster_forge_db::transaction::with_transaction_retry(
         state.writer_db(),
@@ -175,7 +173,6 @@ async fn publish_temp_store(
             let expected_current_revision_etag = transaction_expected_current_revision_etag.clone();
             let revision_etag = transaction_revision_etag.clone();
             let complete_upload_id = transaction_complete_upload_id.clone();
-            let now = transaction_now;
             let policy_snapshot = transaction_policy_snapshot.clone();
             let publication = task_publication.clone();
             Box::pin(async move {
@@ -185,9 +182,10 @@ async fn publish_temp_store(
                     scope,
                     crate::services::workspace::scope::WorkspaceOperation::UpdateContent,
                     &access_constraints,
-                    now,
+                    state.forge_stores.clock.as_ref(),
                 )
                 .await?;
+                let now = access.now();
                 if existing_file_id.is_some() {
                     crate::services::workspace::storage::ensure_blob_write_admission(
                         &policy_snapshot,

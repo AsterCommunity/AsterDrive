@@ -168,7 +168,7 @@ pub(super) async fn verify_file_in_trash_in_scope(
         scope,
         crate::services::workspace::scope::WorkspaceOperation::ReadMetadata,
         &crate::services::workspace::scope::WorkspaceAccessConstraints::default(),
-        state.forge_stores().clock.now(),
+        state.forge_stores().clock.as_ref(),
     )
     .await?;
     let file = file_repo::find_by_id(state.writer_db(), file_id).await?;
@@ -189,7 +189,7 @@ pub(super) async fn verify_folder_in_trash_in_scope(
         scope,
         crate::services::workspace::scope::WorkspaceOperation::ReadMetadata,
         &crate::services::workspace::scope::WorkspaceAccessConstraints::default(),
-        state.forge_stores().clock.now(),
+        state.forge_stores().clock.as_ref(),
     )
     .await?;
     let folder = folder_repo::find_by_id(state.writer_db(), folder_id).await?;

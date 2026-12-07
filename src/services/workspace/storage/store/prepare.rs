@@ -1,6 +1,5 @@
 use std::sync::Arc;
 
-use chrono::Utc;
 use sha2::{Digest, Sha256};
 
 use super::{DedupTarget, TempBlobPlan};
@@ -35,7 +34,6 @@ pub(super) struct PreparedStoreFromTemp {
     pub storage_delta: i64,
     pub quota_prechecked: bool,
     pub mime: String,
-    pub now: chrono::DateTime<Utc>,
     pub actor_username: Option<String>,
     pub lock_credentials: crate::services::files::lock::LockMutationCredentials,
     pub file_precondition: Option<super::FileWritePrecondition>,
@@ -95,7 +93,7 @@ pub(super) async fn prepare_store_from_temp(
         scope,
         crate::services::workspace::scope::WorkspaceOperation::ReadMetadata,
         &access_constraints,
-        state.forge_stores.clock.now(),
+        state.forge_stores.clock.as_ref(),
     )
     .await?;
     match existing_file_id {
@@ -243,7 +241,6 @@ pub(super) async fn prepare_store_from_temp(
         storage_delta,
         quota_prechecked,
         mime: mime_type,
-        now: state.forge_stores.clock.now(),
         actor_username: actor_username.map(ToOwned::to_owned),
         lock_credentials,
         file_precondition,
@@ -311,7 +308,7 @@ async fn load_overwrite_context(
         state.writer_db(),
         &old_file,
         &submitted,
-        state.forge_stores.clock.now(),
+        state.forge_stores.clock.as_ref(),
     )
     .await?;
 

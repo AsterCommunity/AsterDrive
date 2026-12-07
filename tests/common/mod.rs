@@ -2022,7 +2022,7 @@ pub async fn extract_verification_token_from_mail_sender_or_outbox(
 
     use sea_orm::ConnectionTrait;
 
-    // TODO(forge-gap): the outbox store has no read API; tests read its table for a mail not
+    // TODO(AF #377): the outbox store has no read API; tests read its table for a mail not
     // sent yet.
     let backend = db.get_database_backend();
     let row = db
@@ -2715,7 +2715,7 @@ pub struct OutboxMail {
 }
 
 /// The newest outbox mail with `template`, if any.
-// TODO(forge-gap): the outbox store has no read API yet; this reads its table.
+// TODO(AF #377): the outbox store has no read API yet; this reads its table.
 pub async fn latest_outbox_mail(
     db: &sea_orm::DatabaseConnection,
     template: aster_drive::config::mail::MailTemplate,

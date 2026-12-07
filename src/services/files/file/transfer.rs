@@ -172,7 +172,6 @@ pub(crate) async fn batch_duplicate_file_records_with_specs_in_scope(
             AsterError::internal_error("total copied byte count overflow during batch copy")
         })
     })?;
-    let now = state.forge_stores.clock.now();
 
     let txn = transaction::begin(state.writer_db()).await?;
     let access = crate::services::workspace::scope::authorize_workspace_on(
@@ -180,9 +179,10 @@ pub(crate) async fn batch_duplicate_file_records_with_specs_in_scope(
         scope,
         crate::services::workspace::scope::WorkspaceOperation::Copy,
         &crate::services::workspace::scope::WorkspaceAccessConstraints::default(),
-        now,
+        state.forge_stores.clock.as_ref(),
     )
     .await?;
+    let now = access.now();
     access
         .collection(
             dest_folder_id,
@@ -299,7 +299,7 @@ pub(crate) async fn duplicate_file_record_in_scope(
         dest_folder_id,
         dest_name,
         source,
-        state.forge_stores.clock.now(),
+        state.forge_stores.clock.as_ref(),
     )
     .await?;
     transaction::commit(txn).await?;
@@ -315,14 +315,14 @@ pub(crate) async fn duplicate_file_record_in_scope_on<
     dest_folder_id: Option<i64>,
     dest_name: &str,
     source: crate::services::workspace::activity::ActivitySource,
-    now: chrono::DateTime<chrono::Utc>,
+    clock: &dyn aster_forge_utils::time::Clock,
 ) -> Result<file::Model> {
     let access = crate::services::workspace::scope::authorize_workspace_on(
         db,
         scope,
         crate::services::workspace::scope::WorkspaceOperation::Copy,
         &crate::services::workspace::scope::WorkspaceAccessConstraints::default(),
-        now,
+        clock,
     )
     .await?;
     let creation = access
@@ -487,7 +487,6 @@ pub(crate) async fn batch_duplicate_file_records_to_mixed_folders_in_scope(
             AsterError::internal_error("total copied byte count overflow during folder copy")
         })
     })?;
-    let now = state.forge_stores.clock.now();
 
     storage::check_quota(state.writer_db(), scope, total_size).await?;
 
@@ -497,9 +496,10 @@ pub(crate) async fn batch_duplicate_file_records_to_mixed_folders_in_scope(
         scope,
         crate::services::workspace::scope::WorkspaceOperation::Copy,
         &crate::services::workspace::scope::WorkspaceAccessConstraints::default(),
-        now,
+        state.forge_stores.clock.as_ref(),
     )
     .await?;
+    let now = access.now();
     let mut affected_collections: Vec<_> =
         copy_specs.iter().map(|spec| spec.dest_folder_id).collect();
     affected_collections.sort_unstable();

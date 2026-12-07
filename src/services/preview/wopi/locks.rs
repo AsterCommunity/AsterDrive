@@ -263,7 +263,7 @@ pub async fn unlock_file(
                 super::session::scope_from_payload(&resolved.payload),
                 crate::services::workspace::scope::WorkspaceOperation::ManageLock,
                 &resolved.access_constraints,
-                state.forge_stores().clock.now(),
+                state.forge_stores().clock.as_ref(),
             )
             .await?
             .for_resource_lock(active_lock.lock.clone())
@@ -497,7 +497,7 @@ async fn refresh_lock_model(
         super::session::scope_from_payload(&resolved.payload),
         crate::services::workspace::scope::WorkspaceOperation::ManageLock,
         &resolved.access_constraints,
-        state.forge_stores().clock.now(),
+        state.forge_stores().clock.as_ref(),
     )
     .await?
     .for_resource_lock(lock.clone())
@@ -530,7 +530,7 @@ async fn replace_wopi_lock_model(
         super::session::scope_from_payload(&resolved.payload),
         crate::services::workspace::scope::WorkspaceOperation::ManageLock,
         &resolved.access_constraints,
-        state.forge_stores().clock.now(),
+        state.forge_stores().clock.as_ref(),
     )
     .await?
     .for_resource_lock(lock.clone())

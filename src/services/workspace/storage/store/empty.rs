@@ -78,7 +78,7 @@ impl PreparedEmptyFile {
                     txn,
                     self.scope,
                     folder_id,
-                    state.forge_stores.clock.now(),
+                    state.forge_stores.clock.as_ref(),
                 )
                 .await?;
                 Some(resolve_verified_folder_policy_hint_on(txn, self.scope, folder).await?)
@@ -135,16 +135,17 @@ impl PreparedEmptyFile {
         txn: &C,
         blob: &file_blob::Model,
         credentials: &crate::services::files::lock::SubmittedLockCredentials<'_>,
-        now: chrono::DateTime<chrono::Utc>,
+        clock: &dyn aster_forge_utils::time::Clock,
     ) -> Result<file::Model> {
         let access = crate::services::workspace::scope::authorize_workspace_on(
             txn,
             self.scope,
             crate::services::workspace::scope::WorkspaceOperation::CreateFile,
             &crate::services::workspace::scope::WorkspaceAccessConstraints::default(),
-            now,
+            clock,
         )
         .await?;
+        let now = access.now();
         let creation = access
             .for_file_creation(self.folder_id, credentials)
             .await?;

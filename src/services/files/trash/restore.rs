@@ -30,7 +30,7 @@ async fn restore_file_in_scope(
         scope,
         crate::services::workspace::scope::WorkspaceOperation::ReadMetadata,
         &crate::services::workspace::scope::WorkspaceAccessConstraints::default(),
-        state.forge_stores().clock.now(),
+        state.forge_stores().clock.as_ref(),
     )
     .await?;
     let restored = transaction::with_effects(
@@ -44,7 +44,7 @@ async fn restore_file_in_scope(
                     scope,
                     crate::services::workspace::scope::WorkspaceOperation::Restore,
                     &crate::services::workspace::scope::WorkspaceAccessConstraints::default(),
-                    state.forge_stores().clock.now(),
+                    state.forge_stores().clock.as_ref(),
                 )
                 .await?;
                 let file = file_repo::find_by_id(txn, id).await?;
@@ -142,7 +142,7 @@ async fn restore_folder_in_scope(
         scope,
         crate::services::workspace::scope::WorkspaceOperation::ReadMetadata,
         &crate::services::workspace::scope::WorkspaceAccessConstraints::default(),
-        state.forge_stores().clock.now(),
+        state.forge_stores().clock.as_ref(),
     )
     .await?;
     let restored_parent_id = transaction::with_effects(
@@ -156,7 +156,7 @@ async fn restore_folder_in_scope(
                     scope,
                     crate::services::workspace::scope::WorkspaceOperation::Restore,
                     &crate::services::workspace::scope::WorkspaceAccessConstraints::default(),
-                    state.forge_stores().clock.now(),
+                    state.forge_stores().clock.as_ref(),
                 )
                 .await?;
                 let folder = folder_repo::find_by_id(txn, id).await?;
@@ -208,7 +208,7 @@ async fn restore_folder_in_scope(
                         workspace,
                         parent,
                         &crate::services::files::lock::SubmittedLockCredentials::none(),
-                        state.forge_stores().clock.now(),
+                        state.forge_stores().clock.as_ref(),
                     )
                     .await?;
                 }

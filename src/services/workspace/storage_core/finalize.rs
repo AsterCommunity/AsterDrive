@@ -24,7 +24,7 @@ pub(crate) async fn finalize_upload_session_blob_with_actor_username<
     db: &C,
     session: &upload_session::Model,
     blob: &file_blob::Model,
-    now: chrono::DateTime<Utc>,
+    clock: &dyn aster_forge_utils::time::Clock,
     actor_username: Option<&str>,
 ) -> Result<file::Model> {
     // “最终完成一个 upload session”在数据库侧必须保持固定顺序：
@@ -39,9 +39,10 @@ pub(crate) async fn finalize_upload_session_blob_with_actor_username<
         scope,
         WorkspaceOperation::CreateFile,
         &WorkspaceAccessConstraints::default(),
-        now,
+        clock,
     )
     .await?;
+    let now = access.now();
     let creation = access
         .for_file_creation(
             session.folder_id,
@@ -144,7 +145,7 @@ async fn finalize_upload_session_file_impl(
                     scope,
                     WorkspaceOperation::CreateFile,
                     &WorkspaceAccessConstraints::default(),
-                    state.forge_stores.clock.now(),
+                    state.forge_stores.clock.as_ref(),
                 )
                 .await?;
                 super::quota::lock_storage_usage(txn, scope).await?;
@@ -161,7 +162,7 @@ async fn finalize_upload_session_file_impl(
                     txn,
                     session,
                     &blob.model,
-                    now,
+                    state.forge_stores.clock.as_ref(),
                     actor_username,
                 )
                 .await?;

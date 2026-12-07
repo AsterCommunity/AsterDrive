@@ -407,12 +407,14 @@ rustix = { workspace = true, features = ["fs", "process"] }
 
 [dev-dependencies]
 jsonwebtoken = { workspace = true, features = ["aws_lc_rs"] }
-# TODO(forge-gap): only to build a permanent mail delivery failure in a test sender.
+# TODO(AF #377): only to build a permanent mail delivery failure in a test sender.
 lettre = { version = "0.11.25", default-features = false }
 aes-gcm = { workspace = true }
 # `transaction::test_support::fail_commit` injects an unknown commit outcome.
 aster_forge_db = { workspace = true, features = ["test-support"] }
 aster_forge_logging = { workspace = true, features = ["test-support"] }
+# `SmtpFailure::refused` for test senders that stand in for an SMTP server.
+aster_forge_mail = { workspace = true, features = ["test-support"] }
 aster_forge_test = { workspace = true, features = ["mysql", "postgres", "process", "redis", "smtp"] }
 # `time::ManualClock` for tests that assert time behaviour.
 aster_forge_utils = { workspace = true, features = ["serde", "test-support"] }

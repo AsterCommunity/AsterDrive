@@ -75,7 +75,11 @@ pub async fn list_workspace(
         let item = folder_repo::find_by_id(state.writer_db(), folder_id).await?;
         grant
             .read
-            .folder_on(state.writer_db(), &item, state.forge_stores().clock.now())
+            .folder_on(
+                state.writer_db(),
+                &item,
+                state.forge_stores().clock.as_ref(),
+            )
             .await?;
         // A deleted folder may be navigated only in the explicit deleted view.
         if item.deleted_at.is_some() && !query.deleted {
@@ -179,7 +183,11 @@ pub async fn list_versions(
     let file = file_repo::find_by_id(state.writer_db(), file_id).await?;
     grant
         .read
-        .file_on(state.writer_db(), &file, state.forge_stores().clock.now())
+        .file_on(
+            state.writer_db(),
+            &file,
+            state.forge_stores().clock.as_ref(),
+        )
         .await?;
     crate::services::content::version::list_authorized_versions(state, &grant.read, file_id, query)
         .await
@@ -232,7 +240,7 @@ pub async fn get_thumbnail(
     let file = file_repo::find_by_id(state.writer_db(), file_id).await?;
     grant
         .read
-        .file_on(state.writer_db(), &file, state.forge_stores.clock.now())
+        .file_on(state.writer_db(), &file, state.forge_stores.clock.as_ref())
         .await?;
     crate::services::files::file::thumbnail_for_file(state, &file).await
 }
@@ -272,7 +280,11 @@ pub async fn get_folder(
     let model = folder_repo::find_by_id(state.writer_db(), folder_id).await?;
     grant
         .read
-        .folder_on(state.writer_db(), &model, state.forge_stores().clock.now())
+        .folder_on(
+            state.writer_db(),
+            &model,
+            state.forge_stores().clock.as_ref(),
+        )
         .await?;
     let deleted = model.deleted_at.is_some();
     let (file_scope, folder_scope) = match scope {

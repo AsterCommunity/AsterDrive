@@ -693,12 +693,15 @@ pub async fn cleanup_expired(state: &PrimaryAppState) -> Result<u32> {
                 );
                 continue;
             }
+            // The lease check keeps the sweep's decision time (the stricter cut); the failure
+            // stamps and the deferred grace start when this session is actually transitioned.
+            let transitioned_at = state.forge_stores.clock.now();
             let transitioned = match upload_session_repo::try_fail_with_expiration_if_lease_stale(
                 state.writer_db(),
                 &session.id,
                 lease_deadline,
-                now + Duration::seconds(DEFERRED_UPLOAD_SESSION_CLEANUP_GRACE_SECS),
-                now,
+                transitioned_at + Duration::seconds(DEFERRED_UPLOAD_SESSION_CLEANUP_GRACE_SECS),
+                transitioned_at,
             )
             .await
             {

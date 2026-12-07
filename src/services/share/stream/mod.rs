@@ -397,17 +397,16 @@ mod tests {
 
     #[test]
     fn payload_uses_supplied_ttl() {
-        let before = SystemClock.now().timestamp();
+        let now = chrono::DateTime::from_timestamp(1_800_000_000, 0).expect("a valid timestamp");
         let payload = build_payload(
             ShareStreamSubject::ShareFile {
                 share_token: "share_token".to_string(),
             },
+            now,
             7200,
         );
-        let after = SystemClock.now().timestamp();
 
-        assert!(payload.exp >= before + 7200);
-        assert!(payload.exp <= after + 7200);
+        assert_eq!(payload.exp, 1_800_000_000 + 7200);
     }
 
     #[test]

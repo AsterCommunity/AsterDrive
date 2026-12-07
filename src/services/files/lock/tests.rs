@@ -35,6 +35,8 @@ use aster_forge_webdav::{
 };
 use tokio::sync::Barrier;
 
+mod lock_wait;
+
 struct ProjectionCacheSpy {
     inner: MemoryCache,
     get_calls: AtomicUsize,
@@ -1358,6 +1360,7 @@ async fn protocol_locks_require_their_internal_token_not_a_matching_holder() {
         fixture.state.writer_db(),
         &fixture.file,
         &LockMutationCredentials::HolderUser(fixture.user.id).submitted(),
+        fixture.state.forge_stores.clock.as_ref(),
     )
     .await
     .expect_err("matching holder must not authorize a WebDAV lock");
@@ -1370,6 +1373,7 @@ async fn protocol_locks_require_their_internal_token_not_a_matching_holder() {
         fixture.state.writer_db(),
         &fixture.file,
         &LockMutationCredentials::SubmittedTokens(vec![webdav_lock.token]).submitted(),
+        fixture.state.forge_stores.clock.as_ref(),
     )
     .await
     .expect("the internal WebDAV lock token should authorize the mutation");

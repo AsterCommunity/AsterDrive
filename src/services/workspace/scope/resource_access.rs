@@ -85,7 +85,7 @@ impl AuthorizedResourceRead {
         &self,
         db: &C,
         file: &file::Model,
-        now: DateTime<Utc>,
+        clock: &dyn aster_forge_utils::time::Clock,
     ) -> Result<()> {
         // 资源凭证不是可长期复用的权限缓存；访问具体文件前仍拒绝已删除的 grant。
         match &self.authority {
@@ -96,7 +96,7 @@ impl AuthorizedResourceRead {
                 let grant = admin_content_access_repo::find(db, access_id)
                     .await?
                     .ok_or_else(|| admin_denied(ApiErrorCode::AdminContentContextInvalid))?;
-                match grant.actor_user_id == *actor_user_id && grant.expires_at > now {
+                match grant.actor_user_id == *actor_user_id && grant.expires_at > clock.now() {
                     true => {}
                     false => return Err(admin_denied(ApiErrorCode::AdminContentContextInvalid)),
                 }
@@ -124,7 +124,7 @@ impl AuthorizedResourceRead {
                     scope,
                     super::WorkspaceOperation::ReadMetadata,
                     constraints,
-                    now,
+                    clock,
                 )
                 .await?;
                 access.file(file).await?;
@@ -151,7 +151,7 @@ impl AuthorizedResourceRead {
         &self,
         db: &C,
         folder: &folder::Model,
-        now: DateTime<Utc>,
+        clock: &dyn aster_forge_utils::time::Clock,
     ) -> Result<()> {
         match &self.authority {
             ReadAuthority::User {
@@ -174,7 +174,7 @@ impl AuthorizedResourceRead {
                     scope,
                     super::WorkspaceOperation::ReadMetadata,
                     constraints,
-                    now,
+                    clock,
                 )
                 .await?;
                 access.folder(folder).await?;

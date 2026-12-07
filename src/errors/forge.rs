@@ -344,3 +344,15 @@ impl From<aster_forge_auth::PasswordWorkError> for AsterError {
         Self::internal_error(error.to_string())
     }
 }
+
+impl From<aster_forge_cache::GcraStartupError> for AsterError {
+    /// A refused rate-limiter startup check: the deployment or the configuration must change, so
+    /// startup stops with a configuration error. Forge's text names the check and the value it
+    /// read (versions, eviction settings), never Redis's reply.
+    fn from(error: aster_forge_cache::GcraStartupError) -> Self {
+        Self::config_error(format!(
+            "the shared rate limiter cannot start (these checks run even with \
+             [rate_limit] enabled = false): {error}"
+        ))
+    }
+}

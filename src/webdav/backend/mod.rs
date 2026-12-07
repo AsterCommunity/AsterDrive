@@ -224,7 +224,7 @@ impl AsterDavFs {
             self.scope,
             operation,
             &self.access_constraints,
-            self.state.forge_stores.clock.now(),
+            self.state.forge_stores.clock.as_ref(),
         )
         .await
         .map(|_| ())
@@ -709,7 +709,7 @@ impl AsterDavFs {
             self.scope,
             crate::services::workspace::scope::WorkspaceOperation::UpdateContent,
             &self.access_constraints,
-            self.state.forge_stores.clock.now(),
+            self.state.forge_stores.clock.as_ref(),
         )
         .await
         .map_err(to_fs_error)
@@ -826,7 +826,7 @@ impl DavFileSystem for AsterDavFs {
                 self.scope,
                 crate::services::workspace::scope::WorkspaceOperation::CreateFolder,
                 &self.access_constraints,
-                self.state.forge_stores.clock.now(),
+                self.state.forge_stores.clock.as_ref(),
             )
             .await
             .map_err(to_fs_error)?;
@@ -881,7 +881,7 @@ impl DavFileSystem for AsterDavFs {
                 self.scope,
                 crate::services::workspace::scope::WorkspaceOperation::Delete,
                 &self.access_constraints,
-                self.state.forge_stores.clock.now(),
+                self.state.forge_stores.clock.as_ref(),
             )
             .await
             .map_err(to_fs_error)?;
@@ -1349,7 +1349,7 @@ impl AsterDavFs {
                 self.scope,
                 crate::services::workspace::scope::WorkspaceOperation::UpdateMetadata,
                 &self.access_constraints,
-                self.state.forge_stores.clock.now(),
+                self.state.forge_stores.clock.as_ref(),
             )
             .await
             .map_err(to_fs_error)?;
@@ -1375,7 +1375,7 @@ impl AsterDavFs {
                         &txn,
                         &file,
                         &credentials.submitted(),
-                        access.now(),
+                        access.clock(),
                     )
                     .await
                     .map_err(to_fs_error)?;
@@ -1390,7 +1390,7 @@ impl AsterDavFs {
                         &folder,
                         aster_drive_model::types::LockDepth::Resource,
                         &credentials.submitted(),
-                        access.now(),
+                        access.clock(),
                     )
                     .await
                     .map_err(to_fs_error)?;
@@ -1819,7 +1819,7 @@ async fn delete_existing_destination_for_overwrite(
                     existing.id,
                     &crate::services::files::lock::SubmittedLockCredentials::none(),
                     crate::services::workspace::activity::ActivitySource::Webdav,
-                    state.forge_stores.clock.now(),
+                    state.forge_stores.clock.as_ref(),
                 )
                 .await?;
                 effects.publish_storage_change(storage_change::StorageChangeEvent::new(

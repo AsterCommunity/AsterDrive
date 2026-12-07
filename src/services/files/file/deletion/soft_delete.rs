@@ -25,7 +25,7 @@ pub(crate) async fn delete_in_scope(
                 id,
                 &crate::services::files::lock::SubmittedLockCredentials::none(),
                 source,
-                state.forge_stores.clock.now(),
+                state.forge_stores.clock.as_ref(),
             )
             .await?;
             effects.publish_storage_change(storage_change::StorageChangeEvent::new(
@@ -60,7 +60,7 @@ pub(crate) async fn delete_in_scope_on<
     id: i64,
     credentials: &crate::services::files::lock::SubmittedLockCredentials<'_>,
     source: crate::services::workspace::activity::ActivitySource,
-    now: chrono::DateTime<chrono::Utc>,
+    clock: &dyn aster_forge_utils::time::Clock,
 ) -> Result<file::Model> {
     crate::services::files::trash::coordination::admit_mutation_on(db, scope).await?;
     let access = crate::services::workspace::scope::authorize_workspace_on(
@@ -68,21 +68,26 @@ pub(crate) async fn delete_in_scope_on<
         scope,
         crate::services::workspace::scope::WorkspaceOperation::Delete,
         &crate::services::workspace::scope::WorkspaceAccessConstraints::default(),
-        now,
+        clock,
     )
     .await?;
+    let now = access.now();
     let snapshot = file_repo::find_by_id(db, id).await?;
     access.file(&snapshot).await?;
-    let file =
-        crate::services::files::lock::enforce_file_mutation_on(db, &snapshot, credentials, now)
-            .await?;
+    let file = crate::services::files::lock::enforce_file_mutation_on(
+        db,
+        &snapshot,
+        credentials,
+        access.clock(),
+    )
+    .await?;
     let workspace = crate::services::files::lock::LockWorkspace::from_file(&file)?;
     crate::services::files::lock::enforce_collection_membership_mutation_on(
         db,
         workspace,
         file.folder_id,
         credentials,
-        now,
+        access.clock(),
     )
     .await?;
     file_repo::soft_delete(db, id, now).await?;

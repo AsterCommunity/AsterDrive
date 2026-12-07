@@ -180,7 +180,7 @@ pub(crate) async fn load_normalized_selection_in_scope(
         scope,
         crate::services::workspace::scope::WorkspaceOperation::ReadMetadata,
         &crate::services::workspace::scope::WorkspaceAccessConstraints::default(),
-        state.forge_stores().clock.now(),
+        state.forge_stores().clock.as_ref(),
     )
     .await?;
     validate_batch_ids(file_ids, folder_ids)?;

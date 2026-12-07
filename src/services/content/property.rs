@@ -133,7 +133,7 @@ pub async fn set(
         scope,
         entity_type,
         entity_id,
-        state.forge_stores().clock.now(),
+        state.forge_stores().clock.as_ref(),
     )
     .await?;
     let current = property_repo::find_by_key(&txn, entity_type, entity_id, namespace, name).await?;
@@ -184,7 +184,7 @@ pub async fn delete(
         scope,
         entity_type,
         entity_id,
-        state.forge_stores().clock.now(),
+        state.forge_stores().clock.as_ref(),
     )
     .await?;
     if property_repo::find_by_key(&txn, entity_type, entity_id, namespace, name)

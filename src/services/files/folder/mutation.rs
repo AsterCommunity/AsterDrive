@@ -207,7 +207,7 @@ pub(crate) async fn create_in_scope(
             },
             crate::services::workspace::scope::WorkspaceOperation::ReadMetadata,
             access_constraints,
-            state.forge_stores().clock.now(),
+            state.forge_stores().clock.as_ref(),
         )
         .await?;
     }
@@ -219,7 +219,6 @@ pub(crate) async fn create_in_scope(
         ensure_folder_model_in_scope(&parent, scope)?;
     }
 
-    let now = state.forge_stores().clock.now();
     let created = transaction::with_effects(
         state.writer_db(),
         StorageCommitEffects::new(state),
@@ -230,9 +229,10 @@ pub(crate) async fn create_in_scope(
                     scope,
                     crate::services::workspace::scope::WorkspaceOperation::CreateFolder,
                     access_constraints,
-                    now,
+                    state.forge_stores().clock.as_ref(),
                 )
                 .await?;
+                let now = access.now();
                 access
                     .collection(parent_id, &lock_credentials.submitted())
                     .await?;
@@ -250,7 +250,7 @@ pub(crate) async fn create_in_scope(
                     workspace,
                     parent_id,
                     &submitted,
-                    state.forge_stores().clock.now(),
+                    state.forge_stores().clock.as_ref(),
                 )
                 .await?;
                 if let Some(pid) = parent_id {
@@ -397,7 +397,7 @@ pub(crate) async fn lock_tree_for_deletion_on<
     traversal_limits: Option<super::FolderTreeTraversalLimits>,
     credentials: &crate::services::files::lock::SubmittedLockCredentials<'_>,
     access_constraints: &crate::services::workspace::scope::WorkspaceAccessConstraints,
-    now: chrono::DateTime<chrono::Utc>,
+    clock: &dyn aster_forge_utils::time::Clock,
 ) -> Result<LockedFolderTreeDeletion> {
     crate::services::files::trash::coordination::admit_mutation_on(db, scope).await?;
     let access = crate::services::workspace::scope::authorize_workspace_on(
@@ -405,7 +405,7 @@ pub(crate) async fn lock_tree_for_deletion_on<
         scope,
         crate::services::workspace::scope::WorkspaceOperation::Delete,
         access_constraints,
-        now,
+        clock,
     )
     .await?;
     let snapshot = folder_repo::find_by_id(db, folder_id).await?;
@@ -416,7 +416,7 @@ pub(crate) async fn lock_tree_for_deletion_on<
         &snapshot,
         aster_drive_model::types::LockDepth::Infinity,
         credentials,
-        now,
+        access.clock(),
     )
     .await?;
     let workspace = crate::services::files::lock::LockWorkspace::from_folder(&folder)?;
@@ -425,7 +425,7 @@ pub(crate) async fn lock_tree_for_deletion_on<
         workspace,
         folder.parent_id,
         credentials,
-        now,
+        access.clock(),
     )
     .await?;
     let (files, folder_ids) =
@@ -491,7 +491,7 @@ pub(crate) async fn delete_tree_on<C>(
     traversal_limits: Option<super::FolderTreeTraversalLimits>,
     source: crate::services::workspace::activity::ActivitySource,
     access_constraints: &crate::services::workspace::scope::WorkspaceAccessConstraints,
-    now: chrono::DateTime<chrono::Utc>,
+    clock: &dyn aster_forge_utils::time::Clock,
 ) -> Result<FolderTreeDeletion>
 where
     C: aster_forge_db::transaction::InTransaction + crate::db::authority::AuthorityConnection,
@@ -503,9 +503,11 @@ where
         traversal_limits,
         &crate::services::files::lock::SubmittedLockCredentials::none(),
         access_constraints,
-        now,
+        clock,
     )
     .await?;
+    // Decision time for the deletion stamps, read after the tree locks.
+    let now = clock.now();
     let deletion = apply_locked_tree_deletion_on(txn, locked, now, source).await?;
     effects.publish_storage_change(storage_change::StorageChangeEvent::new(
         storage_change::StorageChangeKind::FolderTrashed,
@@ -672,14 +674,14 @@ pub(crate) async fn update_in_scope_on<C>(
     parent_id: NullablePatch<i64>,
     policy_id: NullablePatch<i64>,
     source: crate::services::workspace::activity::ActivitySource,
-    now: chrono::DateTime<chrono::Utc>,
+    clock: &dyn aster_forge_utils::time::Clock,
 ) -> Result<folder::Model>
 where
     C: aster_forge_db::transaction::InTransaction + crate::db::authority::AuthorityConnection,
 {
     let renames_or_moves = name.is_some() || parent_id.is_present();
     let (updated, previous_parent_id) =
-        update_folder_row_on(txn, scope, id, name, parent_id, policy_id, source, now).await?;
+        update_folder_row_on(txn, scope, id, name, parent_id, policy_id, source, clock).await?;
     effects.publish_storage_change(storage_change::StorageChangeEvent::new(
         storage_change::StorageChangeKind::FolderUpdated,
         scope,
@@ -705,16 +707,17 @@ async fn update_folder_row_on<
     parent_id: NullablePatch<i64>,
     policy_id: NullablePatch<i64>,
     source: crate::services::workspace::activity::ActivitySource,
-    now: chrono::DateTime<chrono::Utc>,
+    clock: &dyn aster_forge_utils::time::Clock,
 ) -> Result<(folder::Model, Option<i64>)> {
     let access = crate::services::workspace::scope::authorize_workspace_on(
         txn,
         scope,
         crate::services::workspace::scope::WorkspaceOperation::Move,
         &crate::services::workspace::scope::WorkspaceAccessConstraints::default(),
-        now,
+        clock,
     )
     .await?;
+    let now = access.now();
     let preview = folder_repo::find_by_id(txn, id).await?;
     ensure_folder_model_in_scope(&preview, scope)?;
     let preview_target_parent = match parent_id {
@@ -734,7 +737,7 @@ async fn update_folder_row_on<
         &preview,
         aster_drive_model::types::LockDepth::Infinity,
         &crate::services::files::lock::SubmittedLockCredentials::none(),
-        now,
+        access.clock(),
     )
     .await?;
     ensure_folder_model_in_scope(&current, scope)?;
@@ -756,7 +759,7 @@ async fn update_folder_row_on<
                 workspace,
                 current.parent_id,
                 &crate::services::files::lock::SubmittedLockCredentials::none(),
-                now,
+                access.clock(),
             )
             .await?;
             crate::services::files::lock::enforce_collection_membership_mutation_on(
@@ -764,7 +767,7 @@ async fn update_folder_row_on<
                 workspace,
                 target_parent,
                 &crate::services::files::lock::SubmittedLockCredentials::none(),
-                now,
+                access.clock(),
             )
             .await?;
         }
@@ -849,7 +852,7 @@ pub(crate) async fn set_icon_in_scope(
                     scope,
                     crate::services::workspace::scope::WorkspaceOperation::UpdateMetadata,
                     &crate::services::workspace::scope::WorkspaceAccessConstraints::default(),
-                    state.forge_stores().clock.now(),
+                    state.forge_stores().clock.as_ref(),
                 )
                 .await?;
                 let preview = folder_repo::find_by_id(txn, folder_id).await?;
@@ -859,7 +862,7 @@ pub(crate) async fn set_icon_in_scope(
                     &preview,
                     aster_drive_model::types::LockDepth::Resource,
                     &crate::services::files::lock::SubmittedLockCredentials::none(),
-                    state.forge_stores().clock.now(),
+                    state.forge_stores().clock.as_ref(),
                 )
                 .await?;
                 ensure_folder_model_in_scope(&current, scope)?;
@@ -938,7 +941,7 @@ pub(crate) async fn admin_set_policy(
                     &snapshot,
                     aster_drive_model::types::LockDepth::Resource,
                     &crate::services::files::lock::SubmittedLockCredentials::none(),
-                    state.forge_stores().clock.now(),
+                    state.forge_stores().clock.as_ref(),
                 )
                 .await?;
                 if current.deleted_at.is_some() {

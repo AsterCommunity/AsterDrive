@@ -88,7 +88,7 @@ pub(super) async fn complete_presigned_upload(
             }
             Ok(file)
         },
-        state.forge_stores.clock.now(),
+        state.forge_stores.clock.as_ref(),
     )
     .await
 }
@@ -495,7 +495,7 @@ async fn complete_object_multipart_upload_session(
             )
             .await
         },
-        state.forge_stores.clock.now(),
+        state.forge_stores.clock.as_ref(),
     )
     .await
 }
