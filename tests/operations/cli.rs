@@ -68,10 +68,13 @@ async fn setup_database_url() -> String {
     .unwrap()
     .writer()
     .clone();
-    let forge_stores =
-        aster_drive::db::connection::migrate(&db, aster_forge_utils::id::RuntimeId::generate())
-            .await
-            .unwrap();
+    let forge_stores = aster_drive::db::connection::migrate(
+        &db,
+        aster_forge_utils::id::RuntimeId::generate(),
+        std::sync::Arc::new(aster_forge_utils::time::SystemClock),
+    )
+    .await
+    .unwrap();
     aster_drive::db::repository::config_repo::ensure_defaults_with_env(
         &db,
         &forge_stores.system_config,

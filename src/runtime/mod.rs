@@ -571,10 +571,13 @@ mod tests {
         .unwrap()
         .writer()
         .clone();
-        let forge_stores =
-            crate::db::connection::migrate(&db, aster_forge_utils::id::RuntimeId::generate())
-                .await
-                .unwrap();
+        let forge_stores = crate::db::connection::migrate(
+            &db,
+            aster_forge_utils::id::RuntimeId::generate(),
+            std::sync::Arc::new(aster_forge_utils::time::SystemClock),
+        )
+        .await
+        .unwrap();
 
         let cache = aster_forge_cache::create_cache_with_policy(
             &CacheConfig {

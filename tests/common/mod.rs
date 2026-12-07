@@ -1034,9 +1034,13 @@ async fn ensure_postgres_template_locked(
         .expect("postgres template database connection should succeed")
         .writer()
         .clone();
-    aster_drive::db::connection::migrate(&db, aster_forge_utils::id::RuntimeId::generate())
-        .await
-        .expect("postgres template database migrations should succeed");
+    aster_drive::db::connection::migrate(
+        &db,
+        aster_forge_utils::id::RuntimeId::generate(),
+        std::sync::Arc::new(aster_forge_utils::time::SystemClock),
+    )
+    .await
+    .expect("postgres template database migrations should succeed");
     db.close()
         .await
         .expect("postgres template database should close cleanly");
@@ -1112,7 +1116,22 @@ pub async fn setup() -> PrimaryAppState {
 /// 指定的连接数，以便集成测试覆盖真实并发事务。
 pub async fn setup_with_pool_size(pool_size: u32) -> PrimaryAppState {
     let database_url = resolve_test_database_url().await;
-    setup_with_database_url_and_pool_size(&database_url, pool_size).await
+    setup_with_database_url_and_pool_size(
+        &database_url,
+        pool_size,
+        std::sync::Arc::new(aster_forge_utils::time::SystemClock),
+    )
+    .await
+}
+
+/// A clean test state whose one clock (`state.forge_stores.clock`) is `clock`, for tests that
+/// assert time behaviour: pass an `aster_forge_utils::time::ManualClock` and move it instead of
+/// sleeping. Every Forge store and every product rule of the state reads it.
+pub async fn setup_with_clock(
+    clock: std::sync::Arc<dyn aster_forge_utils::time::Clock>,
+) -> PrimaryAppState {
+    let database_url = resolve_test_database_url().await;
+    setup_with_database_url_and_pool_size(&database_url, 1, clock).await
 }
 
 /// 构建使用内存缓存的测试 PrimaryAppState。
@@ -1560,9 +1579,13 @@ async fn ensure_mysql_schema_template_locked(
         .expect("mysql schema template connection should succeed")
         .writer()
         .clone();
-    aster_drive::db::connection::migrate(&db, aster_forge_utils::id::RuntimeId::generate())
-        .await
-        .expect("mysql schema template migrations should succeed");
+    aster_drive::db::connection::migrate(
+        &db,
+        aster_forge_utils::id::RuntimeId::generate(),
+        std::sync::Arc::new(aster_forge_utils::time::SystemClock),
+    )
+    .await
+    .expect("mysql schema template migrations should succeed");
     let template = load_mysql_schema_template(&db).await;
     db.close()
         .await
@@ -1625,12 +1648,18 @@ async fn clone_mysql_schema_from_template(db: &sea_orm::DatabaseConnection) {
 
 /// 构建一个干净的测试 PrimaryAppState（指定数据库 URL）
 pub async fn setup_with_database_url(database_url: &str) -> PrimaryAppState {
-    setup_with_database_url_and_pool_size(database_url, 1).await
+    setup_with_database_url_and_pool_size(
+        database_url,
+        1,
+        std::sync::Arc::new(aster_forge_utils::time::SystemClock),
+    )
+    .await
 }
 
 async fn setup_with_database_url_and_pool_size(
     database_url: &str,
     pool_size: u32,
+    clock: std::sync::Arc<dyn aster_forge_utils::time::Clock>,
 ) -> PrimaryAppState {
     let pool_size = if database_url.starts_with("sqlite:") {
         1
@@ -1669,10 +1698,13 @@ async fn setup_with_database_url_and_pool_size(
             .expect("test writer pool should connect");
     let db = db_handles.writer().clone();
     // Migrates a fresh database; on a cloned template it only verifies the schema.
-    let forge_stores =
-        aster_drive::db::connection::migrate(&db, aster_forge_utils::id::RuntimeId::generate())
-            .await
-            .unwrap();
+    let forge_stores = aster_drive::db::connection::migrate(
+        &db,
+        aster_forge_utils::id::RuntimeId::generate(),
+        clock,
+    )
+    .await
+    .unwrap();
     db_handles.attach_reader().await.unwrap();
     let config_store = forge_stores.system_config.clone();
     // 每个测试用独立临时目录避免并行竞争

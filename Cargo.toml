@@ -414,6 +414,8 @@ aes-gcm = { workspace = true }
 aster_forge_db = { workspace = true, features = ["test-support"] }
 aster_forge_logging = { workspace = true, features = ["test-support"] }
 aster_forge_test = { workspace = true, features = ["mysql", "postgres", "process", "redis", "smtp"] }
+# `time::ManualClock` for tests that assert time behaviour.
+aster_forge_utils = { workspace = true, features = ["serde", "test-support"] }
 aws-smithy-http-client = { workspace = true, features = ["test-util"] }
 hkdf = { workspace = true }
 sea-orm = { workspace = true, features = ["mock"] }

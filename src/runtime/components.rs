@@ -287,10 +287,13 @@ mod tests {
         .expect("runtime graph database should connect")
         .writer()
         .clone();
-        let forge_stores =
-            crate::db::connection::migrate(&db, aster_forge_utils::id::RuntimeId::generate())
-                .await
-                .expect("runtime graph migrations should apply");
+        let forge_stores = crate::db::connection::migrate(
+            &db,
+            aster_forge_utils::id::RuntimeId::generate(),
+            std::sync::Arc::new(aster_forge_utils::time::SystemClock),
+        )
+        .await
+        .expect("runtime graph migrations should apply");
         let runtime_config = Arc::new(crate::config::RuntimeConfig::new());
         runtime_config
             .reload(&forge_stores.system_config)

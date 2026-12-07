@@ -339,6 +339,7 @@ pub(in crate::cli) async fn prepare_database_config(
         config,
         crate::config::node_mode::start_mode(config),
         aster_forge_utils::id::RuntimeId::generate(),
+        std::sync::Arc::new(aster_forge_utils::time::SystemClock),
     )
     .await?;
     Ok(db)

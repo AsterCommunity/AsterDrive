@@ -409,9 +409,13 @@ mod tests {
         .unwrap()
         .writer()
         .clone();
-        crate::db::connection::migrate(&db, aster_forge_utils::id::RuntimeId::generate())
-            .await
-            .unwrap();
+        crate::db::connection::migrate(
+            &db,
+            aster_forge_utils::id::RuntimeId::generate(),
+            std::sync::Arc::new(aster_forge_utils::time::SystemClock),
+        )
+        .await
+        .unwrap();
         let now = Utc::now();
         let user = user::ActiveModel {
             username: Set("token-user".to_string()),

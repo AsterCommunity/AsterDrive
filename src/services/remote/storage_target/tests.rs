@@ -110,10 +110,13 @@ async fn setup_state() -> TestFollowerState {
     .unwrap()
     .writer()
     .clone();
-    let forge_stores =
-        crate::db::connection::migrate(&db, aster_forge_utils::id::RuntimeId::generate())
-            .await
-            .unwrap();
+    let forge_stores = crate::db::connection::migrate(
+        &db,
+        aster_forge_utils::id::RuntimeId::generate(),
+        std::sync::Arc::new(aster_forge_utils::time::SystemClock),
+    )
+    .await
+    .unwrap();
 
     let root = std::env::temp_dir().join(format!(
         "aster-remote-storage-target-service-root-{}",

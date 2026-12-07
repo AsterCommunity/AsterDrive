@@ -976,10 +976,13 @@ mod tests {
         .expect("remote node service test database should connect")
         .writer()
         .clone();
-        let forge_stores =
-            crate::db::connection::migrate(&database, aster_forge_utils::id::RuntimeId::generate())
-                .await
-                .expect("remote node service migrations should succeed");
+        let forge_stores = crate::db::connection::migrate(
+            &database,
+            aster_forge_utils::id::RuntimeId::generate(),
+            std::sync::Arc::new(aster_forge_utils::time::SystemClock),
+        )
+        .await
+        .expect("remote node service migrations should succeed");
         let runtime_config = Arc::new(RuntimeConfig::new());
         let cache = aster_forge_cache::create_cache_with_policy(
             &CacheConfig {

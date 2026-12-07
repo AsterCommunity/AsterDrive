@@ -3,7 +3,9 @@
 use aster_drive_metrics::SharedMetricsRecorder;
 use aster_forge_db::{DatabaseConfig, DbHandles};
 use aster_forge_utils::id::RuntimeId;
+use aster_forge_utils::time::Clock;
 use sea_orm::DatabaseConnection;
+use std::sync::Arc;
 
 use crate::db::forge_stores::ForgeStores;
 use crate::errors::{AsterError, Result};
@@ -32,7 +34,11 @@ pub async fn open(cfg: &DatabaseConfig, metrics: &SharedMetricsRecorder) -> Resu
 /// # Errors
 ///
 /// The failed migration step, or a store whose tables the migrations did not verify.
-pub async fn migrate(writer: &DatabaseConnection, instance: RuntimeId) -> Result<ForgeStores> {
+pub async fn migrate(
+    writer: &DatabaseConnection,
+    instance: RuntimeId,
+    clock: Arc<dyn Clock>,
+) -> Result<ForgeStores> {
     let ready = match aster_drive_migration::run(writer).await {
         Ok(ready) => ready,
         Err(error) => {
@@ -40,7 +46,7 @@ pub async fn migrate(writer: &DatabaseConnection, instance: RuntimeId) -> Result
             return Err(AsterError::database_operation(error.to_string()));
         }
     };
-    ForgeStores::connect(ready, instance)
+    ForgeStores::connect(ready, instance, clock)
 }
 
 /// Writes the operator detail of failed migrations. Never send it to a client.
