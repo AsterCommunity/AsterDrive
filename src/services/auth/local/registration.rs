@@ -322,7 +322,11 @@ pub async fn setup(
         state.writer_db(),
         CommitEffects::new(state),
         async |txn, effects| {
-            system_initialization_repo::acquire_setup_lock(&state.forge_stores().system_config, txn).await?;
+            system_initialization_repo::acquire_setup_lock(
+                &state.forge_stores().system_config,
+                txn,
+            )
+            .await?;
             ensure_initial_admin_setup_required(txn).await?;
             let user = create_first_admin(txn, state, username, email, &password_hash)
                 .await

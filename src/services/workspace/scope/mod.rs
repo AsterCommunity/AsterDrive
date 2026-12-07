@@ -395,7 +395,9 @@ fn map_folder_lookup_error(folder_id: i64, error: AsterError) -> AsterError {
     }
 }
 
-pub(crate) async fn lock_folder_access_on<C: aster_forge_db::transaction::InTransaction + crate::db::authority::AuthorityConnection>(
+pub(crate) async fn lock_folder_access_on<
+    C: aster_forge_db::transaction::InTransaction + crate::db::authority::AuthorityConnection,
+>(
     db: &C,
     scope: WorkspaceStorageScope,
     folder_id: i64,
@@ -492,16 +494,27 @@ mod tests {
                 url: "sqlite::memory:".into(),
                 pool_size: 1,
                 retry_count: 0,
-            }, &aster_drive_metrics::NoopMetrics::arc())
+            },
+            &aster_drive_metrics::NoopMetrics::arc(),
+        )
         .await
-        .expect("test database should connect").writer().clone();
-        let forge_stores = crate::storage::connectors::test_support::migrate_current_storage_test_schema(&db).await;
+        .expect("test database should connect")
+        .writer()
+        .clone();
+        let forge_stores =
+            crate::storage::connectors::test_support::migrate_current_storage_test_schema(&db)
+                .await;
 
-        let cache = cache::create_cache(&CacheConfig {
-            backend: "memory".to_string(),
-            ..Default::default()
-        }, aster_forge_cache::CacheMetrics::disabled())
-        .await;
+        let cache = cache::create_cache_with_policy(
+            &CacheConfig {
+                backend: "memory".to_string(),
+                ..Default::default()
+            },
+            aster_forge_cache::CacheBackendFailurePolicy::ReturnError,
+            aster_forge_cache::CacheMetrics::disabled(),
+        )
+        .await
+        .expect("the test cache should build");
         let runtime_config = Arc::new(RuntimeConfig::new());
         let storage_change_bus = crate::services::events::storage_change::StorageChangeBus::new(
             crate::services::events::storage_change::STORAGE_CHANGE_CHANNEL_CAPACITY,

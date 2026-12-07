@@ -215,7 +215,9 @@ fn load_creates_default_config_under_data_dir() {
     assert!(generated.contains("[deployment]"));
     assert!(generated.contains(r#"profile = "single""#));
     assert!(generated.contains(r#"start_mode = "primary""#));
-    assert!(generated.contains(r#"url = "sqlite://asterdrive.db?mode=rwc""#));
+    // The generated file leaves `[database] url` out: absent, it is the default SQLite
+    // database beside the config file (resolved above).
+    assert!(!generated.contains("sqlite://"));
     assert!(generated.contains(r#"temp_dir = ".tmp""#));
     assert!(generated.contains(r#"upload_temp_dir = ".uploads""#));
     assert!(generated.contains("upload_temp_min_free_bytes = 268435456"));
@@ -673,7 +675,11 @@ temp_dir = "../../outside/.tmp"
     );
 
     let err = load_from_path(&dir, &dir.join(DEFAULT_CONFIG_PATH), None, false).unwrap_err();
-    assert!(err.to_string().contains("outside data base_dir"));
+    assert!(
+        err.message()
+            .contains(&aster_forge_utils::UtilsError::PathOutsideBaseDir.to_string()),
+        "{err}"
+    );
 
     let _ = std::fs::remove_dir_all(dir);
 }
@@ -689,7 +695,11 @@ url = "sqlite://../../outside/asterdrive.db?mode=rwc"
     );
 
     let err = load_from_path(&dir, &dir.join(DEFAULT_CONFIG_PATH), None, false).unwrap_err();
-    assert!(err.to_string().contains("outside data base_dir"));
+    assert!(
+        err.message()
+            .contains(&aster_forge_utils::UtilsError::PathOutsideBaseDir.to_string()),
+        "{err}"
+    );
 
     let _ = std::fs::remove_dir_all(dir);
 }

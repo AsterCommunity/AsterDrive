@@ -104,10 +104,10 @@ ASTER__WEBDAV__PREFIX=/dav
 | [auth](/reference/config/auth/) | 登录签名密钥、MFA 加密密钥、首次纯 HTTP 引导 |
 | [cache](/reference/config/cache/) | 内存缓存 / Redis |
 | [config_sync](/reference/config/config-sync/) | 多实例运行时配置 reload 通知，默认关闭 |
-| [logging](/reference/config/logging/) | 日志级别、格式、输出文件、轮转 |
+| [logging](/reference/config/logging/) | 日志级别、按模块过滤、控制台/文件输出、轮转与保留 |
 | [webdav](/reference/config/webdav/) | WebDAV 路径前缀、上传体积硬上限 |
-| `[network_trust]` | 受信任的反向代理地址，影响真实客户端 IP 判定 |
-| [rate_limit](/reference/config/rate-limit/) | 登录、公开分享和一般访问的限流规则 |
+| `[network_trust]` | 受信任的反向代理地址（单 IP 或 CIDR，写错会拒绝加载），影响真实客户端 IP 判定，见[访问限流](/reference/config/rate-limit/#反向代理后面怎么配) |
+| [rate_limit](/reference/config/rate-limit/) | 认证、公开分享、一般访问和写操作的限流规则，Redis 淘汰策略要求 |
 
 ## 后台系统设置当前的分组
 
@@ -156,7 +156,7 @@ ASTER__WEBDAV__PREFIX=/dav
 如果你写相对路径，记住配置文件路径和存储策略路径的语义不一样：
 
 - `data/config.toml` 的位置 —— **相对当前工作目录**
-- `[database]` 和 `[server]` 里的相对路径 —— **相对 `data/config.toml` 所在目录**（也就是 `./data/`）
+- `[database]`、`[server]` 里的相对路径和 `[logging]` 文件输出的 `path` —— **相对 `data/config.toml` 所在目录**（也就是 `./data/`）
 - 管理端手动创建的本地存储策略 `base_path` —— **相对当前工作目录**；长期部署更推荐直接填写绝对路径，例如 Docker 中的 `/data/uploads`
 
 也就是说，自动生成的 `[server].temp_dir = ".tmp"` 会在运行时落到 `data/.tmp`；存储策略不属于 `config.toml`，它的相对路径不会再按 `data/config.toml` 的目录拼接。首次启动也不会自动创建本地存储策略。

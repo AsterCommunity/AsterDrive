@@ -66,7 +66,9 @@ impl PreparedEmptyFile {
         })
     }
 
-    pub(crate) async fn resolve_policy_on<C: aster_forge_db::transaction::InTransaction + crate::db::authority::AuthorityConnection>(
+    pub(crate) async fn resolve_policy_on<
+        C: aster_forge_db::transaction::InTransaction + crate::db::authority::AuthorityConnection,
+    >(
         &self,
         state: &PrimaryAppState,
         txn: &C,
@@ -119,7 +121,9 @@ impl PreparedEmptyFile {
         .model)
     }
 
-    pub(crate) async fn create_file_on<C: aster_forge_db::transaction::InTransaction + crate::db::authority::AuthorityConnection>(
+    pub(crate) async fn create_file_on<
+        C: aster_forge_db::transaction::InTransaction + crate::db::authority::AuthorityConnection,
+    >(
         &self,
         txn: &C,
         blob: &file_blob::Model,

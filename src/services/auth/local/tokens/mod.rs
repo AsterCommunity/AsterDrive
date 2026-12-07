@@ -267,8 +267,7 @@ pub async fn issue_tokens_for_session(
 /// # Errors
 /// Returns product signing-policy or writer persistence errors.
 pub async fn revoke_refresh_token(state: &impl SharedRuntimeState, token: &str) -> Result<bool> {
-    let claims = match verify_token(state.writer_db(), token, &state.config().auth.jwt_secret)
-        .await
+    let claims = match verify_token(state.writer_db(), token, &state.config().auth.jwt_secret).await
     {
         Ok(claims) => claims,
         Err(AsterError::AuthTokenExpired(_) | AsterError::AuthTokenInvalid(_)) => return Ok(false),
@@ -464,7 +463,9 @@ mod tests {
             )
             .err()
             .unwrap(),
-            verify_token(&db, "invalid-token", secret).await.unwrap_err(),
+            verify_token(&db, "invalid-token", secret)
+                .await
+                .unwrap_err(),
         ] {
             let message = error.to_string();
             assert!(message.contains("auth.jwt_secret"));

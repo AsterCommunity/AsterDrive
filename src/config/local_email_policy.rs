@@ -118,8 +118,8 @@ fn read_policy_list(runtime_config: &RuntimeConfig, key: &str) -> EmailPolicyLis
 mod tests {
     use super::*;
     use crate::config::RuntimeConfig;
-    use aster_forge_config::{ConfigSource, ConfigValueType, ConfigVisibility};
     use aster_forge_config::SystemConfigEntry;
+    use aster_forge_config::{ConfigSource, ConfigValueType, ConfigVisibility};
     use chrono::Utc;
 
     fn config_model(key: &str, value: &str) -> SystemConfigEntry {

@@ -250,8 +250,10 @@ fn refuse_renamed_master_key(config_path: &Path, include_env: bool) -> Result<()
     super::auth_secrets::refuse_renamed_master_key(content.as_deref(), env_keys)
 }
 
+/// The loader only runs at startup and in the CLI, so its refusal carries the operator detail
+/// (the section, key and cause) that `Display` hides. Never route this error to a client.
 fn map_forge_config_error(error: aster_forge_config::ConfigCoreError) -> AsterError {
-    AsterError::config_error(error.to_string())
+    AsterError::config_error(error.operator_detail().to_string())
 }
 
 fn ensure_default_config_exists(config_path: &Path, default: &Config) -> Result<bool> {
@@ -364,9 +366,9 @@ fn resolve_loaded_paths(base_dir: &Path, config_path: &Path, cfg: &mut Config) -
         resolve_config_relative_path(base_dir, config_dir, &cfg.server.upload_temp_dir)?;
     for output in &mut cfg.logging.outputs {
         if let aster_forge_logging::OutputConfig::File { path, .. } = output {
-            let value = path
-                .to_str()
-                .ok_or_else(|| AsterError::config_error("logging file output path must be UTF-8"))?;
+            let value = path.to_str().ok_or_else(|| {
+                AsterError::config_error("logging file output path must be UTF-8")
+            })?;
             *path = PathBuf::from(resolve_config_relative_path(base_dir, config_dir, value)?);
         }
     }
@@ -375,9 +377,13 @@ fn resolve_loaded_paths(base_dir: &Path, config_path: &Path, cfg: &mut Config) -
         config_dir,
         &cfg.server.follower.remote_storage_target_local_root,
     )?;
-    if let Some(url) = cfg.database.url.as_mut() {
-        resolve_config_relative_database_url(base_dir, config_dir, url)?;
-    }
+    // An absent URL is the default SQLite database, which lives beside the config file like a
+    // configured relative one; resolving it here keeps it out of the process's cwd.
+    let url = cfg
+        .database
+        .url
+        .get_or_insert_with(|| crate::config::paths::DEFAULT_CONFIG_SQLITE_DATABASE_URL.into());
+    resolve_config_relative_database_url(base_dir, config_dir, url)?;
     Ok(())
 }
 

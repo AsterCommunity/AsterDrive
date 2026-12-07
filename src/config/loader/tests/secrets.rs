@@ -344,20 +344,11 @@ fn non_compliant_envelope_keys_refuse_startup_naming_the_setting_and_fix() {
             let error = result
                 .expect_err("non-compliant key must refuse")
                 .to_string();
-            assert!(error.contains("auth"), "{error}");
+            // The operator detail names the setting and the fix, never the key.
+            assert!(error.contains(&format!("auth.{key}")), "{error}");
+            assert!(error.contains(expected), "{error}");
             assert!(!error.contains(value.trim()), "{error}");
         }
-        // The section's own error names the setting and the fix; the loader passes it as the
-        // source of the section error, which the operator sees at startup.
-        let config: Config = toml::from_str(&original).unwrap();
-        let detail = config
-            .auth
-            .validate()
-            .expect_err("non-compliant key must refuse")
-            .to_string();
-        assert!(detail.contains(&format!("auth.{key}")), "{detail}");
-        assert!(detail.contains(expected), "{detail}");
-        assert!(!detail.contains(value.trim()), "{detail}");
         assert_eq!(std::fs::read_to_string(&path).unwrap(), original);
         std::fs::remove_dir_all(dir).unwrap();
     }

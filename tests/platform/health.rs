@@ -21,7 +21,7 @@ async fn follower_readiness_tracks_each_enabled_binding_and_setup() {
     };
 
     struct ReadinessProbe(Arc<AtomicBool>);
-        impl aster_forge_metrics::MetricsRecorder for ReadinessProbe {
+    impl aster_forge_metrics::MetricsRecorder for ReadinessProbe {
         fn enabled(&self) -> bool {
             true
         }

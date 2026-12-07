@@ -298,7 +298,9 @@ pub(crate) async fn duplicate_file_record_in_scope(
     Ok(new_file)
 }
 
-pub(crate) async fn duplicate_file_record_in_scope_on<C: aster_forge_db::transaction::InTransaction + crate::db::authority::AuthorityConnection>(
+pub(crate) async fn duplicate_file_record_in_scope_on<
+    C: aster_forge_db::transaction::InTransaction + crate::db::authority::AuthorityConnection,
+>(
     db: &C,
     scope: WorkspaceStorageScope,
     src: &file::Model,

@@ -106,7 +106,11 @@ pub async fn lock_by_id<C: aster_forge_db::transaction::InTransaction>(
     ExternalAuthProvider::find_by_id(id)
         .one_for_update(db)
         .await
-        .map(crate::db::repository::locked::found_row)
+        .map(|locked| {
+            locked
+                .into_option()
+                .map(aster_forge_db::lock::Locked::into_row)
+        })
         .map_err(AsterError::from)?
         .ok_or_else(|| AsterError::record_not_found(format!("external auth provider #{id}")))
 }

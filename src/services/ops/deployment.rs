@@ -168,9 +168,13 @@ mod tests {
                 url: "sqlite::memory:".into(),
                 pool_size: 1,
                 retry_count: 0,
-            }, &aster_drive_metrics::NoopMetrics::arc())
+            },
+            &aster_drive_metrics::NoopMetrics::arc(),
+        )
         .await
-        .expect("deployment topology test database should connect").writer().clone();
+        .expect("deployment topology test database should connect")
+        .writer()
+        .clone();
         crate::db::connection::migrate(&db, aster_forge_utils::id::RuntimeId::generate())
             .await
             .expect("deployment topology test migrations should run");

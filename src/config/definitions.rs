@@ -647,7 +647,8 @@ fn normalize_cors_allowed_origins(
     key: &str,
     value: &str,
 ) -> ConfigCoreResult<String> {
-    let normalized = map_normalizer_result(key, cors::normalize_allowed_origins_config_value(value))?;
+    let normalized =
+        map_normalizer_result(key, cors::normalize_allowed_origins_config_value(value))?;
     let parsed = cors::parse_allowed_origins_value(&normalized)
         .map_err(|error| ConfigCoreError::rejected_value(key, error))?;
     let allow_credentials = lookup
@@ -664,7 +665,8 @@ fn normalize_cors_allow_credentials(
     key: &str,
     value: &str,
 ) -> ConfigCoreResult<String> {
-    let normalized = map_normalizer_result(key, cors::normalize_allow_credentials_config_value(value))?;
+    let normalized =
+        map_normalizer_result(key, cors::normalize_allow_credentials_config_value(value))?;
     let current_origins = lookup
         .get_config_value(CORS_ALLOWED_ORIGINS_KEY)
         .unwrap_or_default();

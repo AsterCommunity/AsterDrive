@@ -442,7 +442,10 @@ async fn revalidate_batch_folder_move<C: aster_forge_db::transaction::InTransact
     Ok(before)
 }
 
-async fn lock_folder_ids_in_order<C: aster_forge_db::transaction::InTransaction>(db: &C, ids: &[i64]) -> Result<()> {
+async fn lock_folder_ids_in_order<C: aster_forge_db::transaction::InTransaction>(
+    db: &C,
+    ids: &[i64],
+) -> Result<()> {
     let mut ids: Vec<i64> = ids.to_vec();
     ids.sort_unstable();
     ids.dedup();

@@ -582,7 +582,9 @@ async fn set_sqlite_foreign_keys(
     Ok(())
 }
 
-async fn sqlite_foreign_keys_enabled(database: &DatabaseConnection) -> Result<bool, MigrationError> {
+async fn sqlite_foreign_keys_enabled(
+    database: &DatabaseConnection,
+) -> Result<bool, MigrationError> {
     let row = database
         .query_one_raw(Statement::from_string(
             DbBackend::Sqlite,
@@ -874,9 +876,7 @@ mod tests {
             .expect("fixture should disable foreign keys");
         assert!(!sqlite_foreign_keys_enabled(&db).await.unwrap());
 
-        run(&db)
-            .await
-            .expect("fresh SQLite schema should migrate");
+        run(&db).await.expect("fresh SQLite schema should migrate");
 
         assert!(
             !sqlite_foreign_keys_enabled(&db).await.unwrap(),

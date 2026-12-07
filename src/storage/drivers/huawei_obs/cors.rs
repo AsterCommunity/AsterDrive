@@ -146,13 +146,18 @@ impl ObsCorsClient {
         let response = self.request("GET", None).await?;
         let status = response.status();
         let request_id = response_request_id(&response);
-        let body = read_reqwest_body_limited(response, if status.is_success() {
+        let body = read_reqwest_body_limited(
+            response,
+            if status.is_success() {
                 CORS_XML_MAX_BYTES
             } else {
                 CORS_ERROR_MAX_BYTES
-            })
+            },
+        )
         .await
-        .map_err(|error| AsterError::storage_driver_error(format!("OBS GetBucketCors response: {error}")))?;
+        .map_err(|error| {
+            AsterError::storage_driver_error(format!("OBS GetBucketCors response: {error}"))
+        })?;
         if status == StatusCode::NOT_FOUND
             && error_code(&body).as_deref() == Some("NoSuchCORSConfiguration")
         {
@@ -177,8 +182,10 @@ impl ObsCorsClient {
             return Ok(request_id);
         }
         let body = read_reqwest_body_limited(response, CORS_ERROR_MAX_BYTES)
-        .await
-        .map_err(|error| AsterError::storage_driver_error(format!("OBS PutBucketCors response: {error}")))?;
+            .await
+            .map_err(|error| {
+                AsterError::storage_driver_error(format!("OBS PutBucketCors response: {error}"))
+            })?;
         Err(response_error(
             status,
             &body,

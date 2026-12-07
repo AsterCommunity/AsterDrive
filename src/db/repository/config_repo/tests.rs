@@ -42,7 +42,8 @@ async fn ensure_defaults_keeps_media_processing_registry_default_when_bootstrap_
         .await
         .expect("ensure_defaults should succeed");
 
-    let stored = store.find(MEDIA_PROCESSING_REGISTRY_JSON_KEY)
+    let stored = store
+        .find(MEDIA_PROCESSING_REGISTRY_JSON_KEY)
         .await
         .expect("media processing config lookup should succeed")
         .expect("media processing config should exist");
@@ -61,7 +62,8 @@ async fn ensure_defaults_uses_http_compatible_auth_cookie_default() {
         .await
         .expect("ensure_defaults should succeed");
 
-    let stored = store.find(crate::config::auth_runtime::AUTH_COOKIE_SECURE_KEY)
+    let stored = store
+        .find(crate::config::auth_runtime::AUTH_COOKIE_SECURE_KEY)
         .await
         .expect("auth cookie config lookup should succeed")
         .expect("auth cookie config should exist");
@@ -82,9 +84,8 @@ async fn ensure_defaults_bootstraps_cli_processors_without_losing_default_bindin
     .expect("ensure_defaults should succeed");
 
     let config = media_processing_registry_config(&store).await;
-    let vips =
-        media_processing::processor_config_for_kind(&config, MediaProcessorKind::VipsCli)
-            .expect("vips config should exist");
+    let vips = media_processing::processor_config_for_kind(&config, MediaProcessorKind::VipsCli)
+        .expect("vips config should exist");
     let ffmpeg =
         media_processing::processor_config_for_kind(&config, MediaProcessorKind::FfmpegCli)
             .expect("ffmpeg config should exist");
@@ -95,8 +96,7 @@ async fn ensure_defaults_bootstraps_cli_processors_without_losing_default_bindin
     assert!(vips.enabled);
     assert_eq!(
         vips.extensions,
-        media_processing::default_processor_config_for_kind(MediaProcessorKind::VipsCli)
-            .extensions
+        media_processing::default_processor_config_for_kind(MediaProcessorKind::VipsCli).extensions
     );
     assert_eq!(
         vips.config.command.as_deref(),
@@ -138,9 +138,8 @@ async fn ensure_defaults_ignores_invalid_bootstrap_media_processor_flags() {
     .expect("ensure_defaults should succeed");
 
     let config = media_processing_registry_config(&store).await;
-    let vips =
-        media_processing::processor_config_for_kind(&config, MediaProcessorKind::VipsCli)
-            .expect("vips config should exist");
+    let vips = media_processing::processor_config_for_kind(&config, MediaProcessorKind::VipsCli)
+        .expect("vips config should exist");
 
     assert!(!vips.enabled);
 }
@@ -178,7 +177,8 @@ async fn ensure_defaults_does_not_override_existing_media_processing_registry() 
   ]
 }"#;
 
-    store.ensure_system_value_if_missing(MEDIA_PROCESSING_REGISTRY_JSON_KEY, existing)
+    store
+        .ensure_system_value_if_missing(MEDIA_PROCESSING_REGISTRY_JSON_KEY, existing)
         .await
         .expect("initial media processing config insert should succeed");
 
@@ -192,15 +192,13 @@ async fn ensure_defaults_does_not_override_existing_media_processing_registry() 
     .expect("ensure_defaults should succeed");
 
     let config = media_processing_registry_config(&store).await;
-    let vips =
-        media_processing::processor_config_for_kind(&config, MediaProcessorKind::VipsCli)
-            .expect("vips config should exist");
+    let vips = media_processing::processor_config_for_kind(&config, MediaProcessorKind::VipsCli)
+        .expect("vips config should exist");
     let ffmpeg =
         media_processing::processor_config_for_kind(&config, MediaProcessorKind::FfmpegCli)
             .expect("ffmpeg config should exist");
-    let images =
-        media_processing::processor_config_for_kind(&config, MediaProcessorKind::Images)
-            .expect("images config should exist");
+    let images = media_processing::processor_config_for_kind(&config, MediaProcessorKind::Images)
+        .expect("images config should exist");
 
     assert_eq!(
         config.version,
@@ -303,7 +301,8 @@ async fn ensure_defaults_migrates_legacy_cors_origin_values_to_string_arrays() {
         .await
         .expect("ensure_defaults should migrate legacy CORS origins");
 
-    let stored = store.find(crate::config::cors::CORS_ALLOWED_ORIGINS_KEY)
+    let stored = store
+        .find(crate::config::cors::CORS_ALLOWED_ORIGINS_KEY)
         .await
         .expect("CORS config lookup should succeed")
         .expect("CORS config should exist");
@@ -320,17 +319,20 @@ async fn ensure_defaults_migrates_legacy_cors_origin_values_to_string_arrays() {
 #[tokio::test]
 async fn ensure_defaults_clears_invalid_legacy_cors_origin_values() {
     let (db, store) = setup_db().await;
-    store.ensure_system_value_if_missing(crate::config::cors::CORS_ALLOWED_ORIGINS_KEY,
-        "ftp://backup.example.com",
-    )
-    .await
-    .expect("invalid legacy CORS config insert should succeed");
+    store
+        .ensure_system_value_if_missing(
+            crate::config::cors::CORS_ALLOWED_ORIGINS_KEY,
+            "ftp://backup.example.com",
+        )
+        .await
+        .expect("invalid legacy CORS config insert should succeed");
 
     ensure_defaults_with_env(&db, &store, &|_| None)
         .await
         .expect("ensure_defaults should safely migrate invalid CORS origins");
 
-    let stored = store.find(crate::config::cors::CORS_ALLOWED_ORIGINS_KEY)
+    let stored = store
+        .find(crate::config::cors::CORS_ALLOWED_ORIGINS_KEY)
         .await
         .expect("CORS config lookup should succeed")
         .expect("CORS config should exist");
@@ -374,7 +376,8 @@ async fn ensure_defaults_restores_missing_preview_builtins_without_overwriting_e
   ]
 }"#;
 
-    store.ensure_system_value_if_missing(PREVIEW_APPS_CONFIG_KEY, existing)
+    store
+        .ensure_system_value_if_missing(PREVIEW_APPS_CONFIG_KEY, existing)
         .await
         .expect("initial preview app config insert should succeed");
 
@@ -382,7 +385,8 @@ async fn ensure_defaults_restores_missing_preview_builtins_without_overwriting_e
         .await
         .expect("ensure_defaults should succeed");
 
-    let stored = store.find(PREVIEW_APPS_CONFIG_KEY)
+    let stored = store
+        .find(PREVIEW_APPS_CONFIG_KEY)
         .await
         .expect("preview app config lookup should succeed")
         .expect("preview app config should exist");

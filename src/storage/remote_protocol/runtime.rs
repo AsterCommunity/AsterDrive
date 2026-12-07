@@ -51,7 +51,8 @@ impl RemoteProtocolRuntime {
         runtime_config: Arc<crate::config::RuntimeConfig>,
         writer: Arc<aster_forge_audit::AuditWriter>,
     ) {
-        self.tunnel_registry.set_audit_runtime(runtime_config, writer);
+        self.tunnel_registry
+            .set_audit_runtime(runtime_config, writer);
     }
 
     /// Shared follower connection registry backing both poll and stream transports.

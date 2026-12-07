@@ -47,8 +47,8 @@ mod tests {
         CONFIG_CATEGORY_WEBDAV, DEFAULT_WEBDAV_MAX_ACTIVE_LOCKS_PER_USER,
         WEBDAV_MAX_ACTIVE_LOCKS_PER_USER_KEY,
     };
-    use aster_forge_config::{ConfigSource, ConfigValueType};
     use aster_forge_config::SystemConfigEntry;
+    use aster_forge_config::{ConfigSource, ConfigValueType};
     use chrono::Utc;
 
     fn config_model(value: &str) -> SystemConfigEntry {

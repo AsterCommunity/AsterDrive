@@ -18,7 +18,9 @@ use crate::services::workspace::scope::{
     WorkspaceAccessConstraints, WorkspaceOperation, authorize_workspace_on,
 };
 
-pub(crate) async fn finalize_upload_session_blob_with_actor_username<C: aster_forge_db::transaction::InTransaction + crate::db::authority::AuthorityConnection>(
+pub(crate) async fn finalize_upload_session_blob_with_actor_username<
+    C: aster_forge_db::transaction::InTransaction + crate::db::authority::AuthorityConnection,
+>(
     db: &C,
     session: &upload_session::Model,
     blob: &file_blob::Model,

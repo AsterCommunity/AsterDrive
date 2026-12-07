@@ -138,7 +138,9 @@ pub async fn enforce_folder_mutation_on<C: aster_forge_db::transaction::InTransa
 ///
 /// `None` targets the workspace root, which additionally row-locks the
 /// owning user or team before evaluation.
-pub async fn enforce_collection_membership_mutation_on<C: aster_forge_db::transaction::InTransaction>(
+pub async fn enforce_collection_membership_mutation_on<
+    C: aster_forge_db::transaction::InTransaction,
+>(
     txn: &C,
     workspace: LockWorkspace,
     parent_folder_id: Option<i64>,

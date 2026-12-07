@@ -220,7 +220,12 @@ async fn encrypted_credential_info_failure_states_and_runtime_revocation() {
     );
     assert!(
         GoogleDriveConnector
-            .load_runtime_credential(&test_support::credential_persistence(&db).await, &config, &policy, &row)
+            .load_runtime_credential(
+                &test_support::credential_persistence(&db).await,
+                &config,
+                &policy,
+                &row
+            )
             .await
             .unwrap()
             .is_none()

@@ -3,9 +3,7 @@
 use aster_drive_model::entities::{background_task, file, storage_policy};
 use aster_forge_crypto::sha256_hex;
 use aster_forge_db::transaction;
-use aster_forge_tasks::{
-    TaskExecutionContext, set_task_step_active, set_task_step_succeeded,
-};
+use aster_forge_tasks::{TaskExecutionContext, set_task_step_active, set_task_step_succeeded};
 use serde::{Deserialize, Serialize};
 #[cfg(all(debug_assertions, feature = "openapi"))]
 use utoipa::ToSchema;

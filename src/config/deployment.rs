@@ -237,8 +237,13 @@ mod tests {
         let error = config
             .validate()
             .expect_err("invalid cluster config should fail root validation");
+        assert!(matches!(
+            &error,
+            aster_forge_config::ConfigCoreError::InvalidSection { section, .. } if *section == "deployment"
+        ));
         assert!(
             error
+                .operator_detail()
                 .to_string()
                 .contains("invalid deployment profile 'cluster'")
         );

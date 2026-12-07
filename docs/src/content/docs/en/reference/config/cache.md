@@ -54,9 +54,31 @@ ASTER__CACHE__ENDPOINT__USERNAME=
 ASTER__CACHE__ENDPOINT__PASSWORD=RAW_PASSWORD
 ```
 
+## Redis TLS
+
+Use `rediss://` to connect to a Redis that requires TLS:
+
+```toml
+endpoint = "rediss://cache.internal:6380/0"
+```
+
+TLS uses rustls with the aws-lc-rs crypto provider, the same as the database, SMTP, and outbound HTTP. In a build without a Redis TLS backend, a `rediss://` endpoint fails at startup instead of falling back to plaintext; AsterDrive builds always include TLS.
+
+## What Rate Limiting Requires From Redis
+
+With `backend = "redis"`, Primary startup checks that Redis can hold the shared counters of [rate limiting](/en/reference/config/rate-limit/), **whether or not `[rate_limit].enabled` is on**:
+
+- Redis older than 5.0: startup is refused
+- A Redis that may evict keys (`maxmemory` set and `maxmemory-policy` other than `noeviction`): startup is refused by default; set Redis to `noeviction` (or `maxmemory 0`), or accept the risk with `[rate_limit] redis_eviction = "accept_eviction_risk"`
+
+See [rate limiting](/en/reference/config/rate-limit/#redis-requirements) for details.
+
 ## What Happens If Redis Is Unreachable
 
-If `backend` is set to `redis` but Redis is unreachable during startup, AsterDrive asks the Forge cache constructor to use the `ReturnError` policy, returns the connection error, and exits. This keeps both single and cluster from silently using process-local cache when operators configured Redis, and lets the orchestrator retry after Redis recovers.
+If `backend` is set to `redis` but Redis is unreachable during startup, the behavior depends on [`[deployment].profile`](/en/reference/config/deployment/):
+
+- `cluster`: the connection error is returned and startup stops, so instances never silently use separate process-local caches; the orchestrator can retry after Redis recovers.
+- `single`: startup continues on the in-process memory cache, logged and counted in the `aster.cache.startup.fallbacks` metric. Rate limits are then counted per instance until the next startup that reaches Redis.
 
 After a Redis backend has been established successfully, a temporary runtime outage enters a controlled fallback/circuit state: `/health` still reports process liveness while `/health/ready` fails. The backend returns to ready after the connection recovers.
 

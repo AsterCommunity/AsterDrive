@@ -164,7 +164,8 @@ async fn test_admin_rejects_invalid_frontend_preview_preference() {
     let (token, _) = register_and_login!(app);
 
     let key = "frontend_image_preview_preference";
-    let before = config_store.find(key)
+    let before = config_store
+        .find(key)
         .await
         .expect("config lookup should succeed")
         .expect("frontend preview preference config should exist");
@@ -180,7 +181,8 @@ async fn test_admin_rejects_invalid_frontend_preview_preference() {
     let body: Value = test::read_body_json(resp).await;
     assert!(status.is_client_error(), "{body:#?}");
 
-    let after = config_store.find(key)
+    let after = config_store
+        .find(key)
         .await
         .expect("config lookup should succeed")
         .expect("frontend preview preference config should exist");

@@ -202,7 +202,8 @@ For multiple instances, confirm:
 - when avatar uploads are enabled, `avatar_dir` is shared read-write storage for every Primary
 - the load balancer sends traffic only to instances whose `/health/ready` succeeds and supports streaming, SSE, WebSocket Upgrade, and graceful traffic removal
 - reverse tunnels, migrations, Redis recovery, scheduler-owner takeover, background-task fencing, and cross-instance uploads have passed the authoritative acceptance checklist
-- strict global rate limits run at the Ingress/LB layer rather than treating per-process application counters as global quota
+- the cache Redis is 5.0 or later with `maxmemory-policy noeviction` (or `[rate_limit].redis_eviction = "accept_eviction_risk"` is set deliberately)
+- strict global rate limits that must not loosen during a Redis outage run at the Ingress/LB layer; while Redis is unavailable, application limits count per instance (except the `auth` tier, which refuses)
 
 See [Load Balancing and Multi-Instance Deployments](/en/deploy/multi-instance/) for the complete limits and acceptance steps, and [Configuration Synchronization](/en/reference/config/config-sync/) for notification failure behavior.
 

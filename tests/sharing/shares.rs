@@ -1141,7 +1141,9 @@ async fn test_share_download_limit_counter_is_atomic_under_concurrency() {
         dbs.push(
             aster_drive::db::connection::open(&cfg, &aster_drive_metrics::NoopMetrics::arc())
                 .await
-                .expect("share race test connection should open").writer().clone(),
+                .expect("share race test connection should open")
+                .writer()
+                .clone(),
         );
     }
 

@@ -298,9 +298,13 @@ async fn assert_concurrent_remote_enrollment_single_winner(database_url: String)
             url: database_url.into(),
             pool_size: 1,
             retry_count: 0,
-        }, &aster_drive_metrics::NoopMetrics::arc())
+        },
+        &aster_drive_metrics::NoopMetrics::arc(),
+    )
     .await
-    .expect("second writer connection should open").writer().clone();
+    .expect("second writer connection should open")
+    .writer()
+    .clone();
     let state_b = PrimaryAppState {
         audit_writer: common::audit_writer(&state_a.forge_stores).await,
         db_handles: aster_forge_db::DbHandles::single(second_db),

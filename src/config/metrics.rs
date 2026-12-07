@@ -45,7 +45,13 @@ pub fn create_provider(
             node_mode: Some(node_mode.as_str().into()),
             instance_id: instance_id.to_owned(),
         })
-        .map_err(|error| AsterError::config_error(error.to_string()))
+        .map_err(|error| {
+            // Startup only: the cause names the refused setting, which the error's own text
+            // leaves out.
+            AsterError::config_error(
+                aster_forge_utils::error::OperatorDetail::new(&error).to_string(),
+            )
+        })
 }
 
 #[cfg(test)]

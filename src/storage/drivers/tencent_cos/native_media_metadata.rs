@@ -75,8 +75,12 @@ impl NativeMediaMetadataStorageDriver for TencentCosDriver {
         }
 
         let body = read_reqwest_body_limited(response, COS_MEDIA_INFO_XML_MAX_BYTES)
-        .await
-        .map_err(|error| AsterError::storage_driver_error(format!("COS native media metadata response body: {error}")))?;
+            .await
+            .map_err(|error| {
+                AsterError::storage_driver_error(format!(
+                    "COS native media metadata response body: {error}"
+                ))
+            })?;
         parse_cos_media_info_xml(&body, request.kind).map(Some)
     }
 }

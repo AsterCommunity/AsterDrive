@@ -9,6 +9,7 @@ Which database to connect to, how large the connection pool should be, and how m
 
 ```toml
 [database]
+# url is optional: without it, AsterDrive uses SQLite "sqlite://asterdrive.db?mode=rwc" (relative to the config directory)
 url = "sqlite://asterdrive.db?mode=rwc"
 pool_size = 10
 retry_count = 3
@@ -38,9 +39,33 @@ AsterDrive does not block startup based on the version string returned by the da
 
 | Option | Default | Purpose |
 | --- | --- | --- |
-| `url` | `"sqlite://asterdrive.db?mode=rwc"` | Database connection string |
-| `pool_size` | `10` | Connection pool size |
+| `url` | Unset = `"sqlite://asterdrive.db?mode=rwc"` | Database connection string, or the structured `{ base_url, username, password }` form (see below) |
+| `pool_size` | `10` | Connection pool size, at least `1`; `0` fails configuration load |
 | `retry_count` | `3` | Number of retries when the database connection fails during startup |
+
+`url` accepts only `sqlite:`, `postgres://`, `postgresql://`, and `mysql://`. An empty string or any other scheme (including `mariadb://`) is refused when the configuration loads, before any connection retry.
+
+## The Database Backend Is Chosen at Build Time
+
+Which database backends are available is decided at compile time, not by a runtime switch. AsterDrive builds always include SQLite, PostgreSQL, and MySQL, plus database TLS. The underlying rule: a `url` for a backend the build lacks fails at startup and names the feature to enable, instead of failing on every connection retry.
+
+## TLS
+
+TLS connections to PostgreSQL / MySQL use rustls with the aws-lc-rs crypto provider; Redis, SMTP, and outbound HTTP use the same implementation.
+
+Require TLS in the connection string:
+
+```toml
+# PostgreSQL
+url = "postgres://user:password@db.internal:5432/asterdrive?sslmode=require"
+```
+
+```toml
+# MySQL
+url = "mysql://user:password@db.internal:3306/asterdrive?ssl-mode=REQUIRED"
+```
+
+PostgreSQL `require` / `verify-ca` / `verify-full` and MySQL `REQUIRED` / `VERIFY_CA` / `VERIFY_IDENTITY` make TLS mandatory; `prefer` / `PREFERRED` may fall back to plaintext. In a build without a TLS backend, a configuration that requires TLS fails at startup instead of silently using plaintext; AsterDrive builds always include TLS, so this does not happen in practice.
 
 ## Common Examples
 
@@ -130,6 +155,8 @@ For long-running deployments, write the SQLite path as a fixed directory or moun
 - Single-node or small-team deployment: keep the defaults
 - External database starts slowly, such as when orchestration starts the DB later than AsterDrive: increase `retry_count`
 - High concurrency and the database itself allows more connections: then consider increasing `pool_size`
+
+SQLite always uses a single writer connection so write transactions are serialized; for SQLite, `pool_size` only sizes the reader pool.
 
 ## Environment Variables
 

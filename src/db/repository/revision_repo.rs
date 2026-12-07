@@ -879,8 +879,15 @@ pub async fn lock_history_by_file_id<C: aster_forge_db::transaction::InTransacti
 ) -> Result<file_revision_history::Model> {
     let query =
         FileRevisionHistory::find().filter(file_revision_history::Column::FileId.eq(file_id));
-    let history = query.one_for_update(db).await
-        .map(crate::db::repository::locked::found_row).map_err(AsterError::from)?;
+    let history = query
+        .one_for_update(db)
+        .await
+        .map(|locked| {
+            locked
+                .into_option()
+                .map(aster_forge_db::lock::Locked::into_row)
+        })
+        .map_err(AsterError::from)?;
     history.ok_or_else(|| {
         AsterError::internal_error(format!("file #{file_id} has no revision history"))
     })
