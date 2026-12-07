@@ -555,7 +555,13 @@ pub async fn log_logout_for_token(
     token: &str,
     request_info: &AuditRequestInfo,
 ) -> bool {
-    let Ok(claims) = verify_token(state.writer_db(), token, &state.config().auth.jwt_secret).await
+    let Ok(claims) = verify_token(
+        state.writer_db(),
+        token,
+        &state.config().auth.jwt_secret,
+        state.forge_stores().clock.clone(),
+    )
+    .await
     else {
         return false;
     };

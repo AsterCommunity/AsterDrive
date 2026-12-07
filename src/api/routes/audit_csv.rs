@@ -1,5 +1,5 @@
 use actix_web::{HttpResponse, http::header};
-use chrono::Utc;
+use aster_forge_utils::time::{Clock as _, SystemClock};
 
 use crate::services::ops::audit::{AuditExportKind, PreparedAuditCsvExport};
 
@@ -30,7 +30,7 @@ pub(crate) fn response(export: PreparedAuditCsvExport) -> HttpResponse {
     let filename = format!(
         "asterdrive_audit_{}_{}.csv",
         safe_filename_component(&export_name),
-        Utc::now().format("%Y%m%dT%H%M%SZ")
+        SystemClock.now().format("%Y%m%dT%H%M%SZ")
     );
 
     HttpResponse::Ok()

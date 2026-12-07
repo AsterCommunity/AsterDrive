@@ -40,12 +40,16 @@ pub async fn refresh_tokens(
         let key = aster_forge_auth::JwtKey::hmac(state.config().auth.jwt_secret.as_bytes())
             .map_err(map_forge_auth_error)?;
         let service = RefreshTokenService::new(
-            aster_forge_auth::JwtSigner::with_system_clock(key.clone(), policy.clone()),
-            aster_forge_auth::JwtVerifier::with_system_clock(key, policy),
+            aster_forge_auth::JwtSigner::new(
+                key.clone(),
+                policy.clone(),
+                state.forge_stores.clock.clone(),
+            ),
+            aster_forge_auth::JwtVerifier::new(key, policy, state.forge_stores.clock.clone()),
             Arc::new(DriveRefreshStore {
                 state: state.clone(),
             }),
-            Arc::new(aster_forge_utils::time::SystemClock),
+            state.forge_stores.clock.clone(),
             // This is a rejection-classification window, never a second-success grace period.
             RefreshPolicy::SameClientWithin { seconds: 15 },
             state.runtime_config().refresh_coordinator().clone(),
@@ -122,7 +126,9 @@ impl DriveRefreshStore {
         // Coordinator admission precedes the database lock; refresh the decision clock after the
         // lock wait, without extending the presented credential's verified expiry or skew.
         let request = RefreshRotationRequest {
-            now: request.now.max(Utc::now().timestamp()),
+            now: request
+                .now
+                .max(self.state.forge_stores.clock.now().timestamp()),
             ..request.clone()
         };
         if !user.status.is_active() {

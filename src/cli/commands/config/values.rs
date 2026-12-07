@@ -11,7 +11,7 @@ use crate::errors::{AsterError, Result};
 use crate::services::ops::config::SystemConfig;
 use aster_forge_config::SystemConfigEntry;
 use aster_forge_config::{ConfigSource, ConfigValue, ConfigValueType};
-use chrono::Utc;
+use aster_forge_utils::time::{Clock as _, SystemClock};
 use secrecy::ExposeSecret;
 use std::{
     collections::{BTreeSet, HashMap},
@@ -246,7 +246,7 @@ pub(super) fn preview_system_config(key: &str, value: &str) -> SystemConfig {
             namespace: String::new(),
             category: def.category.to_string(),
             description: def.description.to_string(),
-            updated_at: Utc::now(),
+            updated_at: SystemClock.now(),
             updated_by: None,
         }
     } else {
@@ -262,7 +262,7 @@ pub(super) fn preview_system_config(key: &str, value: &str) -> SystemConfig {
             namespace: String::new(),
             category: String::new(),
             description: String::new(),
-            updated_at: Utc::now(),
+            updated_at: SystemClock.now(),
             updated_by: None,
         }
     };

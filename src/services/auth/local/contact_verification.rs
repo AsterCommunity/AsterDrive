@@ -93,6 +93,7 @@ pub async fn request_email_change(
         VerificationPurpose::ContactChange,
         &normalized_email,
         policy.contact_change_ttl_secs,
+        state.forge_stores().clock.as_ref(),
     )
     .await?;
     outbox::enqueue(
@@ -167,6 +168,7 @@ pub async fn resend_email_change(
         VerificationPurpose::ContactChange,
         &pending_email,
         policy.contact_change_ttl_secs,
+        state.forge_stores().clock.as_ref(),
     )
     .await
     {
@@ -241,6 +243,7 @@ pub async fn request_password_reset(
         VerificationPurpose::PasswordReset,
         &user.email,
         policy.password_reset_ttl_secs,
+        state.forge_stores().clock.as_ref(),
     )
     .await
     {
@@ -298,7 +301,7 @@ pub async fn confirm_password_reset(
             "password reset link is invalid",
         ));
     }
-    ensure_contact_verification_active(&record)?;
+    ensure_contact_verification_active(&record, state.forge_stores().clock.now())?;
 
     let new_password_hash = state
         .runtime_config()
@@ -325,7 +328,13 @@ pub async fn confirm_password_reset(
         ));
     }
 
-    let updated = update_password_in_connection(&txn, existing_user, new_password_hash).await?;
+    let updated = update_password_in_connection(
+        &txn,
+        existing_user,
+        new_password_hash,
+        state.forge_stores().clock.now(),
+    )
+    .await?;
     let site_name = branding::title_or_default(state.runtime_config());
     outbox::enqueue(
         &state.forge_stores().mail_outbox,
@@ -366,7 +375,7 @@ pub async fn confirm_contact_verification(
                 AsterError::contact_verification_invalid("contact verification link is invalid")
             })?;
 
-    ensure_contact_verification_active(&record)?;
+    ensure_contact_verification_active(&record, state.forge_stores().clock.now())?;
 
     let target = record.target.clone();
     let purpose = record.purpose;
@@ -492,8 +501,9 @@ pub async fn cleanup_expired_contact_verification_tokens(
 /// distinguish "request a new link" from "this link was replayed".
 fn ensure_contact_verification_active(
     record: &aster_drive_model::entities::contact_verification_token::Model,
+    now: chrono::DateTime<Utc>,
 ) -> Result<()> {
-    match contact_verification_snapshot(record, Utc::now()).state {
+    match contact_verification_snapshot(record, now).state {
         AuthFlowState::RecoveryPending => Ok(()),
         AuthFlowState::Expired => Err(AsterError::contact_verification_expired(
             "contact verification link has expired",

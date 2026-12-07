@@ -175,6 +175,7 @@ pub async fn register(
                     VerificationPurpose::RegisterActivation,
                     &user.email,
                     policy.register_activation_ttl_secs,
+                    state.forge_stores().clock.as_ref(),
                 )
                 .await?;
                 outbox::enqueue(
@@ -270,6 +271,7 @@ pub async fn resend_register_activation(
         VerificationPurpose::RegisterActivation,
         &user.email,
         policy.register_activation_ttl_secs,
+        state.forge_stores().clock.as_ref(),
     )
     .await
     {

@@ -1,5 +1,6 @@
 //! 存储变更事件广播和缓存失效服务。
 
+use aster_forge_utils::time::{Clock as _, SystemClock};
 use std::{
     collections::{BTreeSet, HashSet},
     sync::Arc,
@@ -245,7 +246,7 @@ impl StorageChangeEvent {
             root_affected,
             affects_quota: false,
             storage_delta: None,
-            at: Utc::now(),
+            at: SystemClock.now(),
         }
     }
 
@@ -279,7 +280,7 @@ impl StorageChangeEvent {
             root_affected,
             affects_quota: false,
             storage_delta: None,
-            at: Utc::now(),
+            at: SystemClock.now(),
         }
     }
 
@@ -310,7 +311,7 @@ impl StorageChangeEvent {
             root_affected: false,
             affects_quota: true,
             storage_delta: None,
-            at: Utc::now(),
+            at: SystemClock.now(),
         }
     }
 

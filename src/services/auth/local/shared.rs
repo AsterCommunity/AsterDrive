@@ -324,6 +324,7 @@ pub(super) async fn issue_contact_verification_token<
     purpose: VerificationPurpose,
     target: &str,
     ttl_secs: u64,
+    clock: &dyn aster_forge_utils::time::Clock,
 ) -> Result<String> {
     // Lock the user row first, inside the caller's transaction: the token insert takes a
     // foreign-key lock on it anyway, and taking it up front keeps the user-row -> token-row
@@ -331,7 +332,7 @@ pub(super) async fn issue_contact_verification_token<
     user_repo::lock_by_id(db, user_id).await?;
     // Timestamps come after the lock: a long wait must not backdate `created_at` (shortening
     // the cooldown) or `expires_at`.
-    let now = Utc::now();
+    let now = clock.now();
     let token = sender::build_verification_token();
     let token_hash = hash::sha256_hex(token.as_bytes());
     let ttl = u64_to_i64(ttl_secs, "contact verification ttl")?;
@@ -449,13 +450,14 @@ pub(super) async fn update_password_in_connection<C: ConnectionTrait>(
     db: &C,
     user: user::Model,
     new_password_hash: String,
+    now: chrono::DateTime<Utc>,
 ) -> Result<user::Model> {
     // Keep password writes and atomic generation invalidation in the caller transaction.
     user_repo::bump_session_version(db, user.id).await?;
     let mut active = user.into_active_model();
     active.password_hash = Set(new_password_hash);
     active.must_change_password = Set(false);
-    active.updated_at = Set(Utc::now());
+    active.updated_at = Set(now);
     active
         .update(db)
         .await
