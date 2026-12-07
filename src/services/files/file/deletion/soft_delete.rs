@@ -71,14 +71,20 @@ pub(crate) async fn delete_in_scope_on<
     .await?;
     let snapshot = file_repo::find_by_id(db, id).await?;
     access.file(&snapshot).await?;
-    let file =
-        crate::services::files::lock::enforce_file_mutation_on(db, &snapshot, credentials).await?;
+    let file = crate::services::files::lock::enforce_file_mutation_on(
+        db,
+        &snapshot,
+        credentials,
+        chrono::Utc::now(),
+    )
+    .await?;
     let workspace = crate::services::files::lock::LockWorkspace::from_file(&file)?;
     crate::services::files::lock::enforce_collection_membership_mutation_on(
         db,
         workspace,
         file.folder_id,
         credentials,
+        chrono::Utc::now(),
     )
     .await?;
     file_repo::soft_delete(db, id).await?;

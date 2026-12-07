@@ -529,6 +529,7 @@ async fn mutate_tags_on<C: aster_forge_db::transaction::InTransaction>(
                 db,
                 &f,
                 &crate::services::files::lock::SubmittedLockCredentials::none(),
+                chrono::Utc::now(),
             )
             .await?;
             Target::File(f)
@@ -541,6 +542,7 @@ async fn mutate_tags_on<C: aster_forge_db::transaction::InTransaction>(
                 &f,
                 aster_drive_model::types::LockDepth::Resource,
                 &crate::services::files::lock::SubmittedLockCredentials::none(),
+                chrono::Utc::now(),
             )
             .await?;
             Target::Folder(f)

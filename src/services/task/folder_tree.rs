@@ -937,6 +937,7 @@ async fn enforce_task_root_lock<C: aster_forge_db::transaction::InTransaction>(
             holder_user_id: None,
             tokens,
         },
+        chrono::Utc::now(),
     )
     .await
     .map(|_| ())

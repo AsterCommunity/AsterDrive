@@ -57,6 +57,7 @@ pub(crate) async fn batch_delete_in_scope(
             state.writer_db(),
             file,
             &crate::services::files::lock::SubmittedLockCredentials::none(),
+            state.forge_stores.clock.now(),
         )
         .await
         {
@@ -85,6 +86,7 @@ pub(crate) async fn batch_delete_in_scope(
             folder,
             aster_drive_model::types::LockDepth::Infinity,
             &crate::services::files::lock::SubmittedLockCredentials::none(),
+            state.forge_stores.clock.now(),
         )
         .await
         {
@@ -158,6 +160,7 @@ pub(crate) async fn batch_delete_in_scope(
                         txn,
                         &snapshot,
                         &crate::services::files::lock::SubmittedLockCredentials::none(),
+                        state.forge_stores.clock.now(),
                     )
                     .await?;
                     before_files.push(current);
@@ -175,6 +178,7 @@ pub(crate) async fn batch_delete_in_scope(
                         &snapshot,
                         aster_drive_model::types::LockDepth::Resource,
                         &crate::services::files::lock::SubmittedLockCredentials::none(),
+                        state.forge_stores.clock.now(),
                     )
                     .await?;
                     before_folders.push(current);

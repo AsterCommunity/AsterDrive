@@ -115,6 +115,7 @@ pub(crate) async fn update_in_scope(
                     txn,
                     &snapshot,
                     &crate::services::files::lock::SubmittedLockCredentials::none(),
+                    state.forge_stores().clock.now(),
                 )
                 .await?;
 
@@ -138,6 +139,7 @@ pub(crate) async fn update_in_scope(
                             workspace,
                             f.folder_id,
                             &crate::services::files::lock::SubmittedLockCredentials::none(),
+                            state.forge_stores().clock.now(),
                         )
                         .await?;
                         crate::services::files::lock::enforce_collection_membership_mutation_on(
@@ -145,6 +147,7 @@ pub(crate) async fn update_in_scope(
                             workspace,
                             target_folder,
                             &crate::services::files::lock::SubmittedLockCredentials::none(),
+                            state.forge_stores().clock.now(),
                         )
                         .await?;
                     }

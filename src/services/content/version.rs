@@ -109,6 +109,7 @@ async fn restore_version_inner(
                     txn,
                     &file,
                     &crate::services::files::lock::SubmittedLockCredentials::none(),
+                    state.forge_stores.clock.now(),
                 )
                 .await?;
                 if current.blob_id != file.blob_id {

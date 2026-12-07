@@ -245,7 +245,11 @@ pub(crate) async fn create_in_scope(
                 };
                 let submitted = lock_credentials.submitted();
                 crate::services::files::lock::enforce_collection_membership_mutation_on(
-                    txn, workspace, parent_id, &submitted,
+                    txn,
+                    workspace,
+                    parent_id,
+                    &submitted,
+                    state.forge_stores().clock.now(),
                 )
                 .await?;
                 if let Some(pid) = parent_id {
@@ -407,6 +411,7 @@ pub(crate) async fn lock_tree_for_deletion_on<
         &snapshot,
         aster_drive_model::types::LockDepth::Infinity,
         credentials,
+        chrono::Utc::now(),
     )
     .await?;
     let workspace = crate::services::files::lock::LockWorkspace::from_folder(&folder)?;
@@ -415,6 +420,7 @@ pub(crate) async fn lock_tree_for_deletion_on<
         workspace,
         folder.parent_id,
         credentials,
+        chrono::Utc::now(),
     )
     .await?;
     let (files, folder_ids) =
@@ -706,6 +712,7 @@ async fn update_folder_row_on<
         &preview,
         aster_drive_model::types::LockDepth::Infinity,
         &crate::services::files::lock::SubmittedLockCredentials::none(),
+        chrono::Utc::now(),
     )
     .await?;
     ensure_folder_model_in_scope(&current, scope)?;
@@ -727,6 +734,7 @@ async fn update_folder_row_on<
                 workspace,
                 current.parent_id,
                 &crate::services::files::lock::SubmittedLockCredentials::none(),
+                chrono::Utc::now(),
             )
             .await?;
             crate::services::files::lock::enforce_collection_membership_mutation_on(
@@ -734,6 +742,7 @@ async fn update_folder_row_on<
                 workspace,
                 target_parent,
                 &crate::services::files::lock::SubmittedLockCredentials::none(),
+                chrono::Utc::now(),
             )
             .await?;
         }
@@ -826,6 +835,7 @@ pub(crate) async fn set_icon_in_scope(
                     &preview,
                     aster_drive_model::types::LockDepth::Resource,
                     &crate::services::files::lock::SubmittedLockCredentials::none(),
+                    state.forge_stores().clock.now(),
                 )
                 .await?;
                 ensure_folder_model_in_scope(&current, scope)?;
@@ -903,6 +913,7 @@ pub(crate) async fn admin_set_policy(
                     &snapshot,
                     aster_drive_model::types::LockDepth::Resource,
                     &crate::services::files::lock::SubmittedLockCredentials::none(),
+                    state.forge_stores().clock.now(),
                 )
                 .await?;
                 if current.deleted_at.is_some() {

@@ -159,6 +159,7 @@ pub(crate) async fn batch_move_in_scope(
             state.writer_db(),
             file,
             &crate::services::files::lock::SubmittedLockCredentials::none(),
+            state.forge_stores.clock.now(),
         )
         .await
         {
@@ -209,6 +210,7 @@ pub(crate) async fn batch_move_in_scope(
             folder,
             aster_drive_model::types::LockDepth::Infinity,
             &crate::services::files::lock::SubmittedLockCredentials::none(),
+            state.forge_stores.clock.now(),
         )
         .await
         {
@@ -311,6 +313,7 @@ pub(crate) async fn batch_move_in_scope(
                         txn,
                         snapshot,
                         &crate::services::files::lock::SubmittedLockCredentials::none(),
+                        state.forge_stores.clock.now(),
                     )
                     .await?;
                     storage::ensure_active_file_scope(&current, scope)?;
@@ -418,6 +421,7 @@ async fn revalidate_batch_folder_move<C: aster_forge_db::transaction::InTransact
             &folder,
             aster_drive_model::types::LockDepth::Infinity,
             &crate::services::files::lock::SubmittedLockCredentials::none(),
+            chrono::Utc::now(),
         )
         .await?;
         if target_chain.iter().any(|ancestor| ancestor.id == folder_id) {

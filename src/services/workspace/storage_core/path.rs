@@ -129,6 +129,7 @@ pub(crate) async fn ensure_upload_parent_path_with_created<
                 workspace,
                 current_parent,
                 &crate::services::files::lock::SubmittedLockCredentials::none(),
+                state.forge_stores.clock.now(),
             )
             .await?;
             let created_by_username = match actor_username {

@@ -370,7 +370,7 @@ async fn create_empty_transactional(
                 txn,
                 workspace,
                 folder_id,
-                &crate::services::files::lock::SubmittedLockCredentials::none(),
+                &crate::services::files::lock::SubmittedLockCredentials::none(), state.forge_stores.clock.now(),
             )
             .await?;
             let (resolved_folder_id, resolved_folder) =
@@ -394,7 +394,7 @@ async fn create_empty_transactional(
                             txn,
                             workspace,
                             parent.folder_id,
-                            &crate::services::files::lock::SubmittedLockCredentials::none(),
+                            &crate::services::files::lock::SubmittedLockCredentials::none(), state.forge_stores.clock.now(),
                         )
                         .await?;
                     }
@@ -525,8 +525,13 @@ pub(crate) async fn store_preuploaded_nondedup(
     let overwrite_ctx = if let Some(existing_id) = existing_file_id {
         let old_file = verify_file_access(state, scope, existing_id).await?;
         let submitted = lock_credentials.submitted();
-        if let Err(error) =
-            crate::services::files::lock::enforce_file_mutation(db, &old_file, &submitted).await
+        if let Err(error) = crate::services::files::lock::enforce_file_mutation(
+            db,
+            &old_file,
+            &submitted,
+            state.forge_stores.clock.now(),
+        )
+        .await
         {
             cleanup_verified_preuploaded_nondedup_store_blob(
                 driver.as_ref(),
@@ -794,8 +799,13 @@ async fn revalidate_preuploaded_overwrite_target<C: aster_forge_db::transaction:
     lock_credentials: &crate::services::files::lock::LockMutationCredentials,
 ) -> Result<file::Model> {
     let credentials = lock_credentials.submitted();
-    let current_file =
-        crate::services::files::lock::enforce_file_mutation_on(txn, old_file, &credentials).await?;
+    let current_file = crate::services::files::lock::enforce_file_mutation_on(
+        txn,
+        old_file,
+        &credentials,
+        chrono::Utc::now(),
+    )
+    .await?;
     super::ensure_active_file_scope(&current_file, scope)?;
 
     if current_file.blob_id != old_file.blob_id {

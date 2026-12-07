@@ -240,6 +240,7 @@ pub(crate) async fn batch_move_between_scopes_with_audit(
                 state.writer_db(),
                 file,
                 &crate::services::files::lock::SubmittedLockCredentials::none(),
+                state.forge_stores.clock.now(),
             )
             .await
             .is_err()
@@ -254,6 +255,7 @@ pub(crate) async fn batch_move_between_scopes_with_audit(
                 folder,
                 aster_drive_model::types::LockDepth::Infinity,
                 &crate::services::files::lock::SubmittedLockCredentials::none(),
+                state.forge_stores.clock.now(),
             )
             .await
             .is_err()

@@ -108,8 +108,13 @@ pub(super) async fn revalidate_overwrite_target<C: aster_forge_db::transaction::
     file_precondition: Option<&super::FileWritePrecondition>,
 ) -> Result<file::Model> {
     let credentials = lock_credentials.submitted();
-    let current_file =
-        crate::services::files::lock::enforce_file_mutation_on(txn, old_file, &credentials).await?;
+    let current_file = crate::services::files::lock::enforce_file_mutation_on(
+        txn,
+        old_file,
+        &credentials,
+        chrono::Utc::now(),
+    )
+    .await?;
     crate::services::workspace::storage::ensure_active_file_scope(&current_file, scope)?;
 
     let expected_changed = match file_precondition {

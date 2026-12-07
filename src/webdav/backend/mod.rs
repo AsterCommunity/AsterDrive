@@ -1369,6 +1369,7 @@ impl AsterDavFs {
                         &txn,
                         &file,
                         &credentials.submitted(),
+                        self.state.forge_stores.clock.now(),
                     )
                     .await
                     .map_err(to_fs_error)?;
@@ -1383,6 +1384,7 @@ impl AsterDavFs {
                         &folder,
                         aster_drive_model::types::LockDepth::Resource,
                         &credentials.submitted(),
+                        self.state.forge_stores.clock.now(),
                     )
                     .await
                     .map_err(to_fs_error)?;

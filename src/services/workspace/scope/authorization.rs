@@ -284,6 +284,7 @@ impl<'db, C: ConnectionTrait> AuthorizedWorkspaceAccess<'db, C> {
             workspace,
             folder_id,
             credentials,
+            chrono::Utc::now(),
         )
         .await?;
         Ok(())

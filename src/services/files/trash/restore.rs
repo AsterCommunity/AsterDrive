@@ -203,6 +203,7 @@ async fn restore_folder_in_scope(
                         workspace,
                         parent,
                         &crate::services::files::lock::SubmittedLockCredentials::none(),
+                        state.forge_stores().clock.now(),
                     )
                     .await?;
                 }

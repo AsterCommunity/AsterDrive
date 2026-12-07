@@ -584,7 +584,7 @@ crate::services::workspace::activity::ActivitySource::Webdav,
                                 txn,
                                 workspace,
                                 prepared.folder_id(),
-                                &submitted.submitted(),
+                                &submitted.submitted(), self.state.forge_stores.clock.now(),
                             )
                             .await
                             .map_err(LockAcquireTransactionError::from)?;

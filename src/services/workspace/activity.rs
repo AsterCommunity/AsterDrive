@@ -644,8 +644,13 @@ impl ResourceSnapshot {
             aster_drive_model::types::EntityType::File => {
                 let file = crate::db::repository::file_repo::lock_by_id(db, id).await?;
                 super::scope::ensure_active_file_scope(&file, scope)?;
-                lock::enforce_file_mutation_on(db, &file, &SubmittedLockCredentials::none())
-                    .await?;
+                lock::enforce_file_mutation_on(
+                    db,
+                    &file,
+                    &SubmittedLockCredentials::none(),
+                    chrono::Utc::now(),
+                )
+                .await?;
                 Ok(Self::File(file))
             }
             aster_drive_model::types::EntityType::Folder => {
@@ -656,6 +661,7 @@ impl ResourceSnapshot {
                     &folder,
                     aster_drive_model::types::LockDepth::Resource,
                     &SubmittedLockCredentials::none(),
+                    chrono::Utc::now(),
                 )
                 .await?;
                 Ok(Self::Folder(folder))
