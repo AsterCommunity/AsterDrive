@@ -2,7 +2,8 @@
 
 use std::{process::Command, time::Duration};
 
-use aster_drive_model::{entities::audit_log, types::AuditAction};
+use crate::common;
+use aster_drive_model::types::AuditAction;
 use aster_forge_test::process::{TestProcess, available_loopback_port};
 use sea_orm::{ColumnTrait, ConnectionTrait, EntityTrait, PaginatorTrait, QueryFilter};
 

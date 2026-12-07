@@ -135,7 +135,7 @@ async fn access_cannot_cross_sessions_targets_or_revocation_and_audit_is_mandato
         .unwrap();
     state
         .runtime_config()
-        .reload(state.writer_db())
+        .reload(&state.forge_stores.system_config)
         .await
         .unwrap();
     let access = grant!(app, token, uid);
@@ -1042,9 +1042,24 @@ async fn audit_access_keeps_target_snapshots_and_never_rewrites_missing_names() 
     let body: Value = test::read_body_json(response).await;
     assert_eq!(body["data"]["items"][0]["entity_name"], "supporttarget");
     // Missing names are represented by stable IDs; do not reattribute history to the current account name.
-    let mut legacy = record.into_active_model();
-    legacy.entity_name = Set(None);
-    legacy.update(state.writer_db()).await.unwrap();
+    // Recorded without a name, newest first in the list.
+    state
+        .forge_stores
+        .audit_logs
+        .create_many(vec![aster_forge_audit::AuditLogCreate {
+            idempotency_key: common::audit_key(),
+            user_id: record.user_id,
+            action: record.action.clone(),
+            entity_type: record.entity_type.clone(),
+            entity_id: record.entity_id,
+            entity_name: None,
+            details: record.details.clone(),
+            ip_address: record.ip_address.clone(),
+            user_agent: record.user_agent.clone(),
+            created_at: record.created_at + chrono::Duration::seconds(1),
+        }])
+        .await
+        .unwrap();
     let response = test::call_service(
         &app,
         get(

@@ -44,7 +44,7 @@ async fn claim_diagnostics_distinguish_quota_from_empty_queue_and_keep_transacti
     .unwrap();
     state
         .runtime_config
-        .reload(state.writer_db())
+        .reload(&state.forge_stores.system_config)
         .await
         .unwrap();
     logs.capture_future(async {

@@ -6166,7 +6166,7 @@ async fn test_relay_chunk_endpoint_rejects_missing_object_temp_key() {
         local::issue_tokens_for_session(
             &state,
             user.id,
-            &user.public_id,
+            &common::public_id(&state, user.id).await,
             user.session_version,
             None,
             None,
@@ -7336,7 +7336,7 @@ async fn test_sqlite_reader_queries_stay_independent_but_auth_waits_for_writer_r
         local::issue_tokens_for_session(
             &state,
             user.id,
-            &user.public_id,
+            &common::public_id(&state, user.id).await,
             user.session_version,
             None,
             None,
@@ -9455,24 +9455,15 @@ async fn test_admin_download_init_preserves_s3_presigned_current_and_historical_
             .as_ref(),
         b"old content"
     );
-    let audits = aster_drive::db::repository::audit_log_repo::find_with_filters(
-        state.writer_db(),
-        aster_drive::db::repository::audit_log_repo::AuditLogQuery {
-            user_id: Some(user.id),
-            action: Some("admin_file_download"),
-            entity_type: None,
-            entity_id: None,
-            after: None,
-            before: None,
-            limit: 20,
-            offset: 0,
-            sort_by: aster_drive::api::pagination::AdminAuditLogSortBy::CreatedAt,
-            sort_order: aster_forge_api::SortOrder::Desc,
-        },
+    let audits: Vec<_> = common::audit_entries(
+        &state.forge_stores.audit_logs,
+        Some(aster_drive_model::types::AuditAction::AdminFileDownload),
     )
     .await
-    .unwrap()
-    .0;
+    .into_iter()
+    .filter(|entry| entry.user_id == user.id)
+    .take(20)
+    .collect();
     assert!(!audits.is_empty());
     assert!(audits.iter().all(|audit| {
         !audit

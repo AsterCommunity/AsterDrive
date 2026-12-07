@@ -84,7 +84,7 @@ async fn best_effort_admission_rejection_preserves_folder_creation() {
         .await;
     // A one-record rejecting buffer exercises Full as well as NotRunning/Stopped.
     let writer = Arc::new(AuditWriter::with_config(
-        state.writer_db().clone(),
+        state.forge_stores.audit_logs.clone(),
         AuditLogBufferConfig::new(1, 100, Duration::from_secs(3600)),
         OverflowPolicy::Reject,
         None,
@@ -122,17 +122,17 @@ async fn query_export_and_cleanup_reject_incomplete_persistence_without_exposing
     // A deterministic DB-level rejection is portable across supported databases.
     state
         .writer_db()
-        .execute_unprepared("DROP TABLE audit_logs")
+        .execute_unprepared("DROP TABLE aster_forge_audit_logs")
         .await
         .unwrap();
-    state.audit_writer = Arc::new(AuditWriter::new(state.writer_db().clone()));
+    state.audit_writer = Arc::new(AuditWriter::new(state.forge_stores.audit_logs.clone()));
     state.audit_writer.start().await.unwrap();
     record(&state).await;
     let error = audit::query(
         &state,
         Default::default(),
         10,
-        0,
+        None,
         AdminAuditLogSortBy::CreatedAt,
         SortOrder::Desc,
     )
@@ -176,6 +176,7 @@ async fn mandatory_audit_failure_rolls_back_the_product_transaction() {
         .unwrap();
     // Invalid request is rejected by the DB helper, without admission into memory.
     let error = audit::log_with_transaction(
+        &state.forge_stores.audit_logs,
         &transaction,
         &state.runtime_config,
         audit::AuditLogInput {
@@ -211,7 +212,7 @@ async fn direct_failure_stays_owned_and_does_not_replay_successful_batch_records
     let mut state = common::setup().await;
     state.audit_writer.stop(Instant::now()).await;
     state.audit_writer = Arc::new(AuditWriter::with_config(
-        state.writer_db().clone(),
+        state.forge_stores.audit_logs.clone(),
         AuditLogBufferConfig::new(1, 100, Duration::from_secs(3600)),
         OverflowPolicy::DirectWrite,
         None,
@@ -286,7 +287,7 @@ async fn query_and_export_deadlines_leave_records_owned_and_join_before_database
         &state,
         Default::default(),
         10,
-        0,
+        None,
         AdminAuditLogSortBy::CreatedAt,
         SortOrder::Desc,
     )
@@ -325,7 +326,7 @@ async fn best_effort_failures_log_safe_action_and_reason_without_request_details
     let mut state = common::setup().await;
     state.audit_writer.stop(Instant::now()).await;
     state.audit_writer = Arc::new(AuditWriter::with_config(
-        state.writer_db().clone(),
+        state.forge_stores.audit_logs.clone(),
         AuditLogBufferConfig::new(1, 100, Duration::from_secs(3600)),
         OverflowPolicy::Reject,
         None,
@@ -343,8 +344,8 @@ async fn best_effort_failures_log_safe_action_and_reason_without_request_details
         state.audit_writer.start().await.unwrap();
         record(&state).await;
         record(&state).await; // Full also rejects without direct fallback.
-        audit::log_with_db_and_config(
-            state.writer_db(),
+        audit::log_with_writer_and_config(
+            &state.audit_writer,
             &state.runtime_config,
             audit::AuditLogInput {
                 ctx: &audit::AuditContext::system(),

@@ -2055,6 +2055,7 @@ async fn production_sqlite_migrator_rolls_back_failed_parent_table_rebuild_and_r
 
     let error = aster_drive::db::connection::migrate(&db, aster_forge_utils::id::RuntimeId::generate())
         .await
+        .map(|_| ())
         .expect_err("production migration coordinator should surface the rebuild failure");
     assert!(
         error
@@ -2115,6 +2116,7 @@ async fn production_sqlite_migrator_rolls_back_when_foreign_key_check_finds_exis
 
     let error = aster_drive::db::connection::migrate(&db, aster_forge_utils::id::RuntimeId::generate())
         .await
+        .map(|_| ())
         .expect_err("foreign-key validation should reject the rebuilt schema");
     assert!(
         error.to_string().contains("foreign key violation"),
@@ -2162,6 +2164,7 @@ async fn production_sqlite_migrator_rejects_multi_connection_writer_pool() {
 
     let error = aster_drive::db::connection::migrate(&db, aster_forge_utils::id::RuntimeId::generate())
         .await
+        .map(|_| ())
         .expect_err("SQLite migration coordinator should require one physical connection");
     assert!(
         error.to_string().contains("single-connection writer pool"),
@@ -2873,8 +2876,8 @@ async fn sqlite_column_is_not_null(
 async fn forge_task_runtime_schema_uses_shared_tables_indexes_and_dedupe_column() {
     let db = setup_historical_schema_before_compat_cleanup().await;
 
-    assert!(sqlite_table_exists(&db, aster_forge_db::RUNTIME_LEASES_TABLE).await);
-    assert!(sqlite_table_exists(&db, aster_forge_db::SCHEDULED_TASKS_TABLE).await);
+    assert!(sqlite_table_exists(&db, aster_forge_runtime::legacy::RUNTIME_LEASES_TABLE).await);
+    assert!(sqlite_table_exists(&db, aster_forge_tasks::legacy::SCHEDULED_TASKS_TABLE).await);
     assert!(
         sqlite_table_columns(&db, "background_tasks")
             .await
@@ -2894,7 +2897,7 @@ async fn forge_task_runtime_schema_uses_shared_tables_indexes_and_dedupe_column(
         "idx_scheduled_tasks_next_run",
     ] {
         assert!(
-            sqlite_table_index_exists(&db, aster_forge_db::SCHEDULED_TASKS_TABLE, index).await,
+            sqlite_table_index_exists(&db, aster_forge_tasks::legacy::SCHEDULED_TASKS_TABLE, index).await,
             "scheduled task index {index} should exist"
         );
     }
@@ -2909,8 +2912,8 @@ async fn forge_task_runtime_migrations_roll_back_and_reapply_as_one_contract() {
     CurrentMigrator::down(&db, Some(steps))
         .await
         .expect("Forge task runtime migrations should roll back");
-    assert!(!sqlite_table_exists(&db, aster_forge_db::RUNTIME_LEASES_TABLE).await);
-    assert!(!sqlite_table_exists(&db, aster_forge_db::SCHEDULED_TASKS_TABLE).await);
+    assert!(!sqlite_table_exists(&db, aster_forge_runtime::legacy::RUNTIME_LEASES_TABLE).await);
+    assert!(!sqlite_table_exists(&db, aster_forge_tasks::legacy::SCHEDULED_TASKS_TABLE).await);
     assert!(
         !sqlite_table_columns(&db, "background_tasks")
             .await
@@ -2924,8 +2927,8 @@ async fn forge_task_runtime_migrations_roll_back_and_reapply_as_one_contract() {
     )
     .await
     .expect("Forge task runtime migrations should reapply");
-    assert!(sqlite_table_exists(&db, aster_forge_db::RUNTIME_LEASES_TABLE).await);
-    assert!(sqlite_table_exists(&db, aster_forge_db::SCHEDULED_TASKS_TABLE).await);
+    assert!(sqlite_table_exists(&db, aster_forge_runtime::legacy::RUNTIME_LEASES_TABLE).await);
+    assert!(sqlite_table_exists(&db, aster_forge_tasks::legacy::SCHEDULED_TASKS_TABLE).await);
     assert!(
         sqlite_table_columns(&db, "background_tasks")
             .await
@@ -3000,14 +3003,14 @@ async fn forge_audit_query_indexes_are_present_in_current_schema() {
 
     let db = setup_historical_schema_before_compat_cleanup().await;
     for index in [
-        aster_forge_db::AUDIT_LOG_ACTION_CREATED_USER_INDEX,
-        aster_forge_db::AUDIT_LOG_CREATED_ID_INDEX,
-        aster_forge_db::AUDIT_LOG_USER_CREATED_ID_INDEX,
-        aster_forge_db::AUDIT_LOG_ACTION_CREATED_ID_INDEX,
-        aster_forge_db::AUDIT_LOG_ENTITY_TYPE_CREATED_ID_INDEX,
+        aster_forge_audit::legacy::AUDIT_LOG_ACTION_CREATED_USER_INDEX,
+        aster_forge_audit::legacy::AUDIT_LOG_CREATED_ID_INDEX,
+        aster_forge_audit::legacy::AUDIT_LOG_USER_CREATED_ID_INDEX,
+        aster_forge_audit::legacy::AUDIT_LOG_ACTION_CREATED_ID_INDEX,
+        aster_forge_audit::legacy::AUDIT_LOG_ENTITY_TYPE_CREATED_ID_INDEX,
     ] {
         assert!(
-            sqlite_table_index_exists(&db, aster_forge_db::AUDIT_LOGS_TABLE, index).await,
+            sqlite_table_index_exists(&db, aster_forge_audit::legacy::AUDIT_LOGS_TABLE, index).await,
             "current audit schema should include {index}"
         );
     }
@@ -3115,8 +3118,8 @@ async fn forge_system_config_contract_preserves_rows_and_named_index() {
     assert!(
         sqlite_table_index_exists(
             &db,
-            aster_forge_db::SYSTEM_CONFIG_TABLE,
-            aster_forge_db::SYSTEM_CONFIG_KEY_UNIQUE_INDEX,
+            aster_forge_config::legacy::SYSTEM_CONFIG_TABLE,
+            aster_forge_config::legacy::SYSTEM_CONFIG_KEY_UNIQUE_INDEX,
         )
         .await
     );

@@ -199,15 +199,11 @@ struct CorsMetricsProbe {
     statuses: std::sync::Mutex<Vec<u16>>,
 }
 
-impl aster_forge_metrics::DbMetricsRecorder for CorsMetricsProbe {
+impl aster_forge_metrics::MetricsRecorder for CorsMetricsProbe {
     fn enabled(&self) -> bool {
         true
     }
 
-    fn record_db_query(&self, _: &aster_forge_metrics::DbQueryMetric) {}
-}
-
-impl aster_forge_metrics::MetricsRecorder for CorsMetricsProbe {
     fn record_http_request(&self, _: &str, _: &str, _: &str, status: u16, _: f64) {
         self.statuses.lock().unwrap().push(status);
     }
@@ -220,13 +216,22 @@ async fn test_runtime_cors_rejection_and_rate_limit_keep_outer_response_middlewa
     let state = configured_cors_state().await;
     let metrics = Arc::new(CorsMetricsProbe::default());
     let recorder: aster_forge_metrics::SharedMetricsRecorder = metrics.clone();
-    let limiter = aster_drive::api::middleware::rate_limit::build_rate_limit(
-        &aster_drive::config::RateLimitTier {
-            seconds_per_request: NonZeroU64::new(3600).unwrap(),
-            burst_size: NonZeroU32::new(1).unwrap(),
+    let tier = aster_drive::config::RateLimitTier {
+        seconds_per_request: NonZeroU64::new(3600).unwrap(),
+        burst_size: NonZeroU32::new(1).unwrap(),
+    };
+    let limiter = aster_drive::api::middleware::rate_limit::RouteLimiters::new(
+        &state.rate_limiter,
+        &aster_drive::config::RateLimitConfig {
+            enabled: true,
+            api: tier,
+            ..Default::default()
         },
-        &[],
-    );
+        &aster_drive::config::NetworkTrustConfig::default(),
+        &aster_forge_middleware::shared::rate_limit::RateLimitMetrics::disabled(),
+    )
+    .unwrap()
+    .api;
     let calls = Arc::new(AtomicUsize::new(0));
     let handler_calls = calls.clone();
     let app = test::init_service(
@@ -307,6 +312,7 @@ macro_rules! create_test_app_with_cors {
     ($state:expr) => {{
         let state = $state;
         let db = state.writer_db().clone();
+        let limiters = common::route_limiters(&state);
         test::init_service(
             App::new()
                 .wrap(aster_drive::api::middleware::cors::runtime_cors())
@@ -319,7 +325,7 @@ macro_rules! create_test_app_with_cors {
                         cfg,
                         &db,
                         &Default::default(),
-                        &Default::default(),
+                        &limiters,
                     )
                 }),
         )

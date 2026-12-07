@@ -944,8 +944,9 @@ async fn create_version_for_blob(
     file_id: i64,
     blob_id: i64,
 ) -> file_revision::Model {
-    revision_repo::append(
-        state.writer_db(),
+    {
+        let txn = aster_forge_db::transaction::begin(state.writer_db()).await.unwrap();
+        let result = revision_repo::append(&txn,
         file_id,
         None,
         revision_repo::NewRevision {
@@ -960,8 +961,13 @@ async fn create_version_for_blob(
             created_at: Utc::now(),
             etag: None,
         },
-    )
-    .await
+    ).await;
+        match &result {
+            Ok(_) => aster_forge_db::transaction::commit(txn).await.unwrap(),
+            Err(_) => aster_forge_db::transaction::rollback(txn).await.unwrap(),
+        }
+        result
+    }
     .expect("file version row should insert")
 }
 

@@ -98,8 +98,9 @@ async fn assert_current_schema(database_url: &str) {
                 .unwrap()
         );
     }
-    let rows = aster_forge_db::system_config::Entity::find()
-        .all(&database)
+    let rows = crate::common::existing_system_config_store(&database)
+        .await
+        .list_all()
         .await
         .unwrap();
     let config = rows

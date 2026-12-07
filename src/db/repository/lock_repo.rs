@@ -189,7 +189,11 @@ pub async fn find_all_by_entity_for_update<C: aster_forge_db::transaction::InTra
         .order_by_asc(resource_lock::Column::Id)
         .all_for_update(db)
         .await
-        .map(crate::db::repository::locked::locked_rows)
+        .map(|rows| {
+            rows.into_iter()
+                .map(aster_forge_db::lock::Locked::into_row)
+                .collect()
+        })
         .map_err(AsterError::from)
 }
 
@@ -478,7 +482,11 @@ pub async fn find_all_by_namespace_for_update<C: aster_forge_db::transaction::In
         .order_by_asc(resource_lock::Column::Id)
         .all_for_update(db)
         .await
-        .map(crate::db::repository::locked::locked_rows)
+        .map(|rows| {
+            rows.into_iter()
+                .map(aster_forge_db::lock::Locked::into_row)
+                .collect()
+        })
         .map_err(AsterError::from)
 }
 

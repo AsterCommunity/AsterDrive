@@ -26,19 +26,19 @@ const WRITE_TIER: ReverseDns = ReverseDns::new("com.astercosm.drive.rate-limit.w
 #[derive(Clone)]
 pub struct RouteLimiters {
     /// Whether the tiers are enforced (`[rate_limit] enabled`).
-    pub(crate) enabled: bool,
+    pub enabled: bool,
     /// Authentication and password verification. Refuses while the shared store is unavailable:
     /// it guards credentials, and a per-instance fallback would multiply the guessing budget by
     /// the number of instances.
-    pub(crate) auth: RateLimiterConfig<TrustedProxyIpKeyExtractor>,
+    pub auth: RateLimiterConfig<TrustedProxyIpKeyExtractor>,
     /// Anonymous public share access. Falls back to per-instance buckets: it is abuse protection,
     /// and refusing would take every public share offline while the shared store is unavailable.
-    pub(crate) public: RateLimiterConfig<TrustedProxyIpKeyExtractor>,
+    pub public: RateLimiterConfig<TrustedProxyIpKeyExtractor>,
     /// Authenticated general API traffic. Falls back to per-instance buckets (abuse protection).
-    pub(crate) api: RateLimiterConfig<TrustedProxyIpKeyExtractor>,
+    pub api: RateLimiterConfig<TrustedProxyIpKeyExtractor>,
     /// Expensive bulk and admin writes by authenticated users. Falls back to per-instance
     /// buckets: abuse protection behind authentication, not a credential guard.
-    pub(crate) write: RateLimiterConfig<TrustedProxyIpKeyExtractor>,
+    pub write: RateLimiterConfig<TrustedProxyIpKeyExtractor>,
 }
 
 impl RouteLimiters {

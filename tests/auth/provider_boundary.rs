@@ -104,7 +104,12 @@ impl ExternalAuthProviderDriver for ProfileDriver {
             .lock()
             .unwrap()
             .clone()
-            .map_err(ExternalAuthError::auth_invalid_credentials)
+            .map_err(|_| {
+                ExternalAuthError::Provider(aster_forge_external_auth::ProviderFailure::new(
+                    aster_forge_external_auth::ProviderStep::TokenExchange,
+                    aster_forge_external_auth::ProviderProblem::Refused { error_code: None },
+                ))
+            })
     }
 
     async fn test_provider(

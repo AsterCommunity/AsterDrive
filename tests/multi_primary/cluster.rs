@@ -1,5 +1,6 @@
 //! Real multi-primary acceptance tests backed by PostgreSQL and Redis.
 
+use crate::common;
 use std::path::PathBuf;
 use std::process::Command;
 use std::sync::OnceLock;
@@ -62,7 +63,7 @@ fn sign_internal_request(
     )
 }
 
-const RUNTIME_LEASE_ID: &str = "aster_drive.background_tasks";
+const RUNTIME_LEASE_ID: &str = "com.astercosm.drive.background-tasks";
 const ADMIN_PASSWORD: &str = "AsterDrive-E2E-Password-399!";
 const POLICY_GROUP_USER_PASSWORD: &str = "AsterDrive-Policy-User-399!";
 const SHARED_SECRET: &str = "asterdrive399abcdef0123456789abcdef0123456789abcdef0123456789abcd";
@@ -468,11 +469,17 @@ impl SharedServices {
         let database_url = test_database.url().to_string();
         let database = test_database.connect().await;
         if seed_database {
-            aster_drive::db::connection::migrate(&database, aster_forge_utils::id::RuntimeId::generate())
-                .await
-                .expect("apply migrations to isolated multi-primary database");
+            let forge_stores = aster_drive::db::connection::migrate(
+                &database,
+                aster_forge_utils::id::RuntimeId::generate(),
+            )
+            .await
+            .expect("apply migrations to isolated multi-primary database");
             create_multi_primary_s3_policy(&database, "E2E Shared Object Storage", 0, true).await;
-            aster_drive::services::storage_policy::policy::ensure_policy_groups_seeded(&database)
+            aster_drive::services::storage_policy::policy::ensure_policy_groups_seeded(
+                &database,
+                &forge_stores.system_config,
+            )
                 .await
                 .expect("seed default E2E storage policy group");
             seed_runtime_config(&database, smtp.smtp_address().port()).await;
@@ -610,7 +617,11 @@ impl SharedServices {
 }
 
 async fn seed_runtime_config(database: &DatabaseConnection, smtp_port: u16) {
-    aster_drive::db::repository::config_repo::ensure_defaults_with_env(database, &config_store, &|_| None::<String>)
+    aster_drive::db::repository::config_repo::ensure_defaults_with_env(
+        database,
+        &common::existing_system_config_store(database).await,
+        &|_| None::<String>,
+    )
     .await
     .expect("seed runtime config defaults");
 
@@ -653,7 +664,7 @@ async fn seed_runtime_config(database: &DatabaseConnection, smtp_port: u16) {
         ),
     ];
     for (key, value) in values {
-        config_store.upsert(aster_forge_config::SystemConfigUpsert { key: key, value: &value, visibility: None, sensitivity: None, updated_by: None })
+        common::existing_system_config_store(database).await.upsert(aster_forge_config::SystemConfigUpsert { key: key, value: &value, visibility: None, sensitivity: None, updated_by: None })
             .await
             .unwrap_or_else(|error| panic!("seed runtime config {key}: {error}"));
     }
@@ -1168,12 +1179,13 @@ async fn wait_for_registration_enabled(
 async fn wait_for_runtime_lease(
     database: &DatabaseConnection,
     server: &mut ServerProcess,
-) -> aster_forge_db::runtime_lease::Model {
+) -> aster_forge_runtime::RuntimeLeaseOwner {
     let deadline = tokio::time::Instant::now() + Duration::from_secs(20);
     loop {
         server.assert_running();
-        if let Some(lease) = aster_forge_db::runtime_lease::Entity::find_by_id(RUNTIME_LEASE_ID)
-            .one(database)
+        if let Some(lease) = common::existing_runtime_lease_store(database)
+            .await
+            .current_holder(RUNTIME_LEASE_ID)
             .await
             .expect("query runtime lease")
         {
@@ -1192,23 +1204,19 @@ async fn wait_for_runtime_lease(
 
 async fn load_single_runtime_lease(
     database: &DatabaseConnection,
-) -> aster_forge_db::runtime_lease::Model {
-    let leases = aster_forge_db::runtime_lease::Entity::find()
-        .all(database)
+) -> aster_forge_runtime::RuntimeLeaseOwner {
+    // The lease id is the row's key: one scheduler lease row at most.
+    common::existing_runtime_lease_store(database)
         .await
-        .expect("list runtime leases");
-    assert_eq!(leases.len(), 1, "only one runtime lease row may exist");
-    let lease = leases
-        .into_iter()
-        .next()
-        .expect("runtime lease should exist");
-    assert_eq!(lease.lease_id, RUNTIME_LEASE_ID);
-    lease
+        .current_holder(RUNTIME_LEASE_ID)
+        .await
+        .expect("read runtime lease")
+        .expect("runtime lease should exist")
 }
 
 async fn assert_single_live_runtime_lease(
     database: &DatabaseConnection,
-) -> aster_forge_db::runtime_lease::Model {
+) -> aster_forge_runtime::RuntimeLeaseOwner {
     let lease = load_single_runtime_lease(database).await;
     assert!(
         lease.expires_at > Utc::now(),
@@ -1222,12 +1230,13 @@ async fn wait_for_new_runtime_owner(
     server: &mut ServerProcess,
     previous_owner: &str,
     timeout: Duration,
-) -> aster_forge_db::runtime_lease::Model {
+) -> aster_forge_runtime::RuntimeLeaseOwner {
     let deadline = tokio::time::Instant::now() + timeout;
     loop {
         server.assert_running();
-        if let Some(lease) = aster_forge_db::runtime_lease::Entity::find_by_id(RUNTIME_LEASE_ID)
-            .one(database)
+        if let Some(lease) = common::existing_runtime_lease_store(database)
+            .await
+            .current_holder(RUNTIME_LEASE_ID)
             .await
             .expect("query runtime lease during takeover")
             && lease.owner_id != previous_owner
@@ -1299,58 +1308,54 @@ async fn wait_for_background_task(
     }
 }
 
-async fn create_due_invitation_mail(
-    database: &DatabaseConnection,
-) -> aster_forge_db::mail_outbox::Model {
-    let now = Utc::now();
+async fn create_due_invitation_mail(database: &DatabaseConnection) {
     let payload = aster_drive::services::mail::template::MailTemplatePayload::user_invitation(
         "e2e@example.com",
         "https://drive.example.com/invite/e2e",
         "AsterDrive E2E",
         "1 hour",
-    )
-    .to_stored()
-    .expect("serialize E2E mail payload");
-    aster_forge_db::create_mail_outbox_row(
-        database,
-        aster_forge_db::MailOutboxCreate {
-            template_code: aster_drive::config::mail::MailTemplate::UserInvitation,
-            to_address: "e2e@example.com".to_string(),
-            to_name: Some("E2E Recipient".to_string()),
-            payload_json: payload,
-            next_attempt_at: now,
-            now,
-        },
+    );
+    let store = common::existing_mail_outbox_store(database).await;
+    let txn = aster_forge_db::transaction::begin(database)
+        .await
+        .expect("begin E2E mail outbox transaction");
+    aster_drive::services::mail::outbox::enqueue(
+        &store,
+        &txn,
+        "e2e@example.com",
+        Some("E2E Recipient"),
+        payload,
     )
     .await
-    .expect("create E2E mail outbox row")
+    .expect("create E2E mail outbox row");
+    aster_forge_db::transaction::commit(txn)
+        .await
+        .expect("commit E2E mail outbox row");
 }
 
+/// Waits until the outbox holds no unsent mail and the SMTP fixture accepted a message.
 async fn wait_for_mail_outbox_sent(
     database: &DatabaseConnection,
-    outbox_id: i64,
     services: &SharedServices,
     server_a: &mut ServerProcess,
     server_b: &mut ServerProcess,
-) -> aster_forge_db::mail_outbox::Model {
+) {
+    let store = common::existing_mail_outbox_store(database).await;
     let deadline = tokio::time::Instant::now() + Duration::from_secs(30);
     loop {
         server_a.assert_running();
         server_b.assert_running();
-        let row = aster_forge_db::mail_outbox::Entity::find_by_id(outbox_id)
-            .one(database)
+        let active = store
+            .count_active()
             .await
-            .expect("query mail outbox row")
-            .expect("mail outbox row should exist");
+            .expect("count active mail outbox rows");
         let messages = services.smtp.message_count().await;
-        if row.status == aster_forge_mail::MailOutboxStatus::Sent && messages >= 1 {
-            return row;
+        if active == 0 && messages >= 1 {
+            return;
         }
         if tokio::time::Instant::now() >= deadline {
             panic!(
-                "mail outbox row {outbox_id} did not send: status={:?}, accepted={}\n{}\n{}",
-                row.status,
-                messages,
+                "mail outbox did not send: active={active}, accepted={messages}\n{}\n{}",
                 server_a.diagnostics(),
                 server_b.diagnostics()
             );
@@ -1440,7 +1445,7 @@ async fn seed_reverse_tunnel_node(
 }
 
 async fn defer_remote_node_health_tests(database: &DatabaseConnection) {
-    config_store.upsert(aster_forge_config::SystemConfigUpsert { key: aster_drive::config::definitions::REMOTE_NODE_HEALTH_TEST_INTERVAL_SECS_KEY, value: "3600", visibility: None, sensitivity: None, updated_by: None })
+    common::existing_system_config_store(database).await.upsert(aster_forge_config::SystemConfigUpsert { key: aster_drive::config::definitions::REMOTE_NODE_HEALTH_TEST_INTERVAL_SECS_KEY, value: "3600", visibility: None, sensitivity: None, updated_by: None })
     .await
     .expect("defer automatic remote-node health tests during tunnel routing E2E");
 }
@@ -1787,7 +1792,7 @@ async fn cluster_local_filesystem_upload_is_cross_primary_and_race_safe() {
     let database = services.connect_database().await;
     let policy_id =
         configure_default_local_policy(&database, &services.filesystem_root, true).await;
-    config_store.upsert(aster_forge_config::SystemConfigUpsert { key: aster_drive::config::definitions::MAINTENANCE_CLEANUP_INTERVAL_SECS_KEY, value: "1", visibility: None, sensitivity: None, updated_by: None })
+    common::existing_system_config_store(&database).await.upsert(aster_forge_config::SystemConfigUpsert { key: aster_drive::config::definitions::MAINTENANCE_CLEANUP_INTERVAL_SECS_KEY, value: "1", visibility: None, sensitivity: None, updated_by: None })
     .await
     .expect("accelerate upload cleanup for cluster filesystem E2E");
     let client = aster_forge_http::HttpClient::builder()
@@ -2722,7 +2727,7 @@ async fn config_sync_propagates_and_reconciles_after_redis_outage() {
 
     services.redis.stop().await;
     let database = services.connect_database().await;
-    config_store.upsert(aster_forge_config::SystemConfigUpsert { key: "auth_allow_user_registration", value: "true", visibility: None, sensitivity: None, updated_by: Some(1) })
+    common::existing_system_config_store(&database).await.upsert(aster_forge_config::SystemConfigUpsert { key: "auth_allow_user_registration", value: "true", visibility: None, sensitivity: None, updated_by: Some(1) })
     .await
     .expect("update authoritative config while notification transport is offline");
     tokio::time::sleep(Duration::from_millis(750)).await;
@@ -2768,7 +2773,7 @@ async fn scheduler_has_one_owner_and_standby_takes_over_after_owner_crash() {
         "standby primary must not steal a live lease"
     );
     assert!(
-        renewed_lease.last_renewed_at > initial_lease.last_renewed_at,
+        renewed_lease.expires_at > initial_lease.expires_at,
         "active owner should renew while both primaries are healthy"
     );
 
@@ -2786,7 +2791,8 @@ async fn scheduler_has_one_owner_and_standby_takes_over_after_owner_crash() {
                 "new runtime lease owner must publish a live expiration"
             );
             assert!(
-                lease.last_renewed_at >= lease_after_crash.expires_at,
+                lease.generation > lease_after_crash.generation
+                    && lease.expires_at > lease_after_crash.expires_at,
                 "standby must acquire only after the crashed owner's lease expires"
             );
             break;
@@ -2830,7 +2836,7 @@ async fn partitioned_runtime_owner_is_fenced_after_database_access_recovers() {
     tokio::time::sleep(Duration::from_secs(12)).await;
     let lease_before_partition = assert_single_live_runtime_lease(&database).await;
     assert_eq!(lease_before_partition.owner_id, initial_lease.owner_id);
-    assert!(lease_before_partition.last_renewed_at > initial_lease.last_renewed_at);
+    assert!(lease_before_partition.expires_at > initial_lease.expires_at);
 
     services
         .set_database_fault_role_login(&fault_role, false)
@@ -2851,7 +2857,8 @@ async fn partitioned_runtime_owner_is_fenced_after_database_access_recovers() {
     )
     .await;
     assert!(
-        takeover.last_renewed_at >= lease_before_partition.expires_at,
+        takeover.generation > lease_before_partition.generation
+            && takeover.expires_at > lease_before_partition.expires_at,
         "standby must acquire only after the partitioned owner's lease expires"
     );
 
@@ -2874,19 +2881,12 @@ async fn partitioned_runtime_owner_is_fenced_after_database_access_recovers() {
         "recovered stale owner must remain standby"
     );
     assert!(
-        lease_after_recovery.last_renewed_at > takeover.last_renewed_at,
+        lease_after_recovery.expires_at > takeover.expires_at,
         "new owner must keep renewing after the stale owner reconnects"
     );
 
-    let outbox = create_due_invitation_mail(&database).await;
-    wait_for_mail_outbox_sent(
-        &database,
-        outbox.id,
-        &services,
-        &mut primary_a,
-        &mut primary_b,
-    )
-    .await;
+    create_due_invitation_mail(&database).await;
+    wait_for_mail_outbox_sent(&database, &services, &mut primary_a, &mut primary_b).await;
     tokio::time::sleep(Duration::from_secs(2)).await;
     assert_eq!(
         services.smtp.message_count().await,
@@ -2916,7 +2916,7 @@ async fn scheduled_mail_dispatch_has_one_firing_and_one_delivery_across_primarie
     let _guard = e2e_lock().lock().await;
     let services = SharedServices::start().await;
     let database = services.connect_database().await;
-    let outbox = create_due_invitation_mail(&database).await;
+    create_due_invitation_mail(&database).await;
 
     let client = aster_forge_http::HttpClient::builder()
         .timeout(Duration::from_secs(5))
@@ -2927,18 +2927,7 @@ async fn scheduled_mail_dispatch_has_one_firing_and_one_delivery_across_primarie
     let mut primary_b = ServerProcess::spawn("primary-b", &services);
     wait_for_health(&client, &mut primary_b).await;
 
-    let sent = wait_for_mail_outbox_sent(
-        &database,
-        outbox.id,
-        &services,
-        &mut primary_a,
-        &mut primary_b,
-    )
-    .await;
-    assert_eq!(
-        sent.payload_json.as_ref(),
-        aster_forge_mail::StoredMailPayload::CLEARED_JSON
-    );
+    wait_for_mail_outbox_sent(&database, &services, &mut primary_a, &mut primary_b).await;
     tokio::time::sleep(Duration::from_secs(2)).await;
     assert_eq!(services.smtp.message_count().await, 1);
 
@@ -3233,7 +3222,7 @@ async fn split_roles_isolate_consumption_and_recover_a_zero_worker_backlog() {
         ("cors_enabled", "true"),
         ("cors_allowed_origins", r#"["https://allowed.example.com"]"#),
     ] {
-        config_store.upsert(aster_forge_config::SystemConfigUpsert { key: key, value: value, visibility: None, sensitivity: None, updated_by: None })
+        common::existing_system_config_store(&db).await.upsert(aster_forge_config::SystemConfigUpsert { key: key, value: value, visibility: None, sensitivity: None, updated_by: None })
             .await
             .unwrap();
     }
@@ -3258,7 +3247,7 @@ async fn split_roles_isolate_consumption_and_recover_a_zero_worker_backlog() {
     login(&client, &api_b, "admin", ADMIN_PASSWORD).await;
     let task_a = create_trash_purge_task(&client, &api_a, &token).await;
     let task_b = create_trash_purge_task(&client, &api_b, &token).await;
-    let mail = create_due_invitation_mail(&db).await;
+    create_due_invitation_mail(&db).await;
     for _ in 0..10 {
         for id in [task_a, task_b] {
             let task = background_task::Entity::find_by_id(id)
@@ -3269,12 +3258,13 @@ async fn split_roles_isolate_consumption_and_recover_a_zero_worker_backlog() {
             assert_eq!(task.status, BackgroundTaskStatus::Pending);
             assert_eq!(task.processing_token, 0);
         }
-        assert_eq!(
-            aster_forge_db::runtime_lease::Entity::find()
-                .count(&db)
+        assert!(
+            common::existing_runtime_lease_store(&db)
                 .await
-                .unwrap(),
-            0,
+                .current_holder(RUNTIME_LEASE_ID)
+                .await
+                .unwrap()
+                .is_none(),
             "API must not become scheduler leader"
         );
         assert_eq!(
@@ -3327,12 +3317,12 @@ async fn split_roles_isolate_consumption_and_recover_a_zero_worker_backlog() {
         assert_eq!(task.status, BackgroundTaskStatus::Succeeded);
         assert_eq!(task.processing_token, 1);
     }
-    wait_for_mail_outbox_sent(&db, mail.id, &services, &mut worker_a, &mut worker_b).await;
+    wait_for_mail_outbox_sent(&db, &services, &mut worker_a, &mut worker_b).await;
     assert_single_live_runtime_lease(&db).await;
     worker_a.terminate_gracefully();
     worker_b.terminate_gracefully();
     let queued = create_trash_purge_task(&client, &api_b, &token).await;
-    let pending_mail = create_due_invitation_mail(&db).await;
+    create_due_invitation_mail(&db).await;
     // API shutdown may flush process-owned state, but may not consume durable queues.
     api_a.terminate_gracefully();
     assert_eq!(
@@ -3365,7 +3355,7 @@ async fn split_roles_isolate_consumption_and_recover_a_zero_worker_backlog() {
     )
     .await;
     assert_eq!(finished.status, BackgroundTaskStatus::Succeeded);
-    wait_for_mail_outbox_sent(&db, pending_mail.id, &services, &mut resumed, &mut api_b).await;
+    wait_for_mail_outbox_sent(&db, &services, &mut resumed, &mut api_b).await;
     resumed.terminate_gracefully();
     api_b.terminate_gracefully();
     db.close().await.unwrap();

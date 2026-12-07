@@ -609,8 +609,7 @@ async fn setup_with_custom_webdav_config(
 > {
     let state = common::setup().await;
     let db = state.writer_db().clone();
-    let rl = RateLimitConfig::default();
-    let network_trust = state.config.network_trust.clone();
+    let limiters = common::route_limiters_with(&state, &RateLimitConfig::default());
 
     test::init_service(
         App::new()
@@ -622,17 +621,8 @@ async fn setup_with_custom_webdav_config(
                 aster_drive::webdav::configure(cfg, &webdav_config, &db);
                 cfg.service(
                     web::scope("/api/v1")
-                        .service(aster_drive::api::routes::auth::routes(
-                            &rl,
-                            &aster_drive::api::middleware::rate_limit::AuthRouteLimiters::new(
-                                &rl,
-                                &network_trust,
-                            ),
-                        ))
-                        .service(aster_drive::api::routes::webdav_accounts::routes(
-                            &rl,
-                            &network_trust,
-                        )),
+                        .service(aster_drive::api::routes::auth::routes(&limiters))
+                        .service(aster_drive::api::routes::webdav_accounts::routes(&limiters)),
                 );
             }),
     )
@@ -788,6 +778,7 @@ async fn setup_webdav_with_runtime_config(
         .runtime_config
         .apply(common::system_config_model(key, value));
     let db1 = state.writer_db().clone();
+    let limiters = common::route_limiters(&state);
     let db2 = state.writer_db().clone();
     let webdav_config = WebDavConfig::default();
 
@@ -803,7 +794,7 @@ async fn setup_webdav_with_runtime_config(
                     cfg,
                     &db1,
                     &Default::default(),
-                    &Default::default(),
+                    &limiters,
                 );
             }),
     )
@@ -1601,6 +1592,7 @@ async fn test_webdav_get_supports_binary_range_requests() {
 async fn test_webdav_virtual_empty_download_is_audited_without_storage_object() {
     let state = common::setup().await;
     let db1 = state.writer_db().clone();
+    let limiters = common::route_limiters(&state);
     let db2 = state.writer_db().clone();
     let webdav_config = WebDavConfig::default();
     let app = test::init_service(
@@ -1615,7 +1607,7 @@ async fn test_webdav_virtual_empty_download_is_audited_without_storage_object() 
                     cfg,
                     &db1,
                     &Default::default(),
-                    &Default::default(),
+                    &limiters,
                 );
             }),
     )
@@ -1670,6 +1662,7 @@ async fn test_webdav_virtual_empty_download_is_audited_without_storage_object() 
 async fn test_webdav_range_download_audit_is_coalesced_by_default() {
     let state = common::setup().await;
     let db1 = state.writer_db().clone();
+    let limiters = common::route_limiters(&state);
     let db2 = state.writer_db().clone();
     let webdav_config = WebDavConfig::default();
     let app = test::init_service(
@@ -1684,7 +1677,7 @@ async fn test_webdav_range_download_audit_is_coalesced_by_default() {
                     cfg,
                     &db1,
                     &Default::default(),
-                    &Default::default(),
+                    &limiters,
                 );
             }),
     )
@@ -1787,6 +1780,7 @@ async fn test_webdav_range_download_audit_is_coalesced_by_default() {
 async fn test_webdav_propfind_lockdiscovery_chunks_large_depth_one_directories() {
     let state = common::setup().await;
     let db1 = state.writer_db().clone();
+    let limiters = common::route_limiters(&state);
     let db2 = state.writer_db().clone();
     let webdav_config = WebDavConfig::default();
     let app = test::init_service(
@@ -1801,7 +1795,7 @@ async fn test_webdav_propfind_lockdiscovery_chunks_large_depth_one_directories()
                     cfg,
                     &db1,
                     &Default::default(),
-                    &Default::default(),
+                    &limiters,
                 );
             }),
     )
@@ -2643,6 +2637,7 @@ async fn test_webdav_get_and_head_do_not_create_runtime_temp_files() {
     let runtime_temp_dir =
         aster_forge_utils::paths::runtime_temp_dir(&state.config.server.temp_dir);
     let db1 = state.writer_db().clone();
+    let limiters = common::route_limiters(&state);
     let db2 = state.writer_db().clone();
     let webdav_config = aster_drive::config::WebDavConfig::default();
     let app = test::init_service(
@@ -2656,7 +2651,7 @@ async fn test_webdav_get_and_head_do_not_create_runtime_temp_files() {
                     cfg,
                     &db1,
                     &Default::default(),
-                    &Default::default(),
+                    &limiters,
                 );
             }),
     )
@@ -2713,6 +2708,7 @@ async fn test_webdav_put_local_fast_path_avoids_runtime_temp_files() {
     let runtime_temp_dir =
         aster_forge_utils::paths::runtime_temp_dir(&state.config.server.temp_dir);
     let db1 = state.writer_db().clone();
+    let limiters = common::route_limiters(&state);
     let db2 = state.writer_db().clone();
     let webdav_config = aster_drive::config::WebDavConfig::default();
     let app = test::init_service(
@@ -2726,7 +2722,7 @@ async fn test_webdav_put_local_fast_path_avoids_runtime_temp_files() {
                     cfg,
                     &db1,
                     &Default::default(),
-                    &Default::default(),
+                    &limiters,
                 );
             }),
     )
@@ -2778,6 +2774,7 @@ async fn test_webdav_put_without_content_length_avoids_runtime_temp_files() {
         aster_forge_utils::paths::runtime_temp_dir(&state.config.server.temp_dir);
     let upload_temp_dir = state.config.server.upload_temp_dir.clone();
     let db1 = state.writer_db().clone();
+    let limiters = common::route_limiters(&state);
     let db2 = state.writer_db().clone();
     let webdav_config = aster_drive::config::WebDavConfig::default();
     let app = test::init_service(
@@ -2791,7 +2788,7 @@ async fn test_webdav_put_without_content_length_avoids_runtime_temp_files() {
                     cfg,
                     &db1,
                     &Default::default(),
-                    &Default::default(),
+                    &limiters,
                 );
             }),
     )
@@ -2850,6 +2847,7 @@ async fn test_webdav_runtime_toggle_takes_effect_immediately() {
 
     let state = common::setup().await;
     let db1 = state.writer_db().clone();
+    let limiters = common::route_limiters(&state);
     let db2 = state.writer_db().clone();
     let webdav_config = aster_drive::config::WebDavConfig::default();
     let app = test::init_service(
@@ -2863,7 +2861,7 @@ async fn test_webdav_runtime_toggle_takes_effect_immediately() {
                     cfg,
                     &db1,
                     &Default::default(),
-                    &Default::default(),
+                    &limiters,
                 );
             }),
     )
@@ -4891,6 +4889,7 @@ async fn test_webdav_propfind_allprop_honors_include() {
 async fn test_webdav_quota_live_properties_follow_rfc_4331_boundaries() {
     let state = common::setup().await;
     let db1 = state.writer_db().clone();
+    let limiters = common::route_limiters(&state);
     let db2 = state.writer_db().clone();
     let app = test::init_service(
         App::new()
@@ -4906,7 +4905,7 @@ async fn test_webdav_quota_live_properties_follow_rfc_4331_boundaries() {
                     cfg,
                     &db1,
                     &Default::default(),
-                    &Default::default(),
+                    &limiters,
                 );
             }),
     )
@@ -5684,6 +5683,7 @@ async fn test_webdav_hides_and_rejects_system_property_namespace() {
 
     let state = common::setup().await;
     let db1 = state.writer_db().clone();
+    let limiters = common::route_limiters(&state);
     let db2 = state.writer_db().clone();
     let webdav_config = aster_drive::config::WebDavConfig::default();
     let app = test::init_service(
@@ -5698,7 +5698,7 @@ async fn test_webdav_hides_and_rejects_system_property_namespace() {
                     cfg,
                     &db1,
                     &Default::default(),
-                    &Default::default(),
+                    &limiters,
                 );
             }),
     )

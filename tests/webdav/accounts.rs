@@ -1195,12 +1195,9 @@ async fn test_webdav_account_test_connection_uses_auth_rate_limit_tier() {
         },
         ..RateLimitConfig::default()
     };
-    let network_trust = state.config.network_trust.clone();
+    let limiters = common::route_limiters_with(&state, &rate_limit);
     let app = test::init_service(App::new().app_data(web::Data::new(state)).service(
-        web::scope("/api/v1").service(aster_drive::api::routes::webdav_accounts::routes(
-            &rate_limit,
-            &network_trust,
-        )),
+        web::scope("/api/v1").service(aster_drive::api::routes::webdav_accounts::routes(&limiters)),
     ))
     .await;
 

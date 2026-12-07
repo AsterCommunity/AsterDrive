@@ -22,9 +22,11 @@ impl aster_forge_mail::MailSender for FailingMailSender {
         &self,
         _message: aster_forge_mail::MailMessage,
     ) -> aster_forge_mail::MailSendResult<()> {
-        Err(aster_forge_mail::MailDeliveryError::Delivery(
-            "forced mail delivery failure".to_string(),
-        ))
+        Err(aster_forge_mail::MailDeliveryError::NotSent)
+    }
+
+    fn send_timeout(&self) -> aster_forge_mail::MailSendTimeout {
+        aster_forge_mail::MailSendTimeout::DEFAULT
     }
 
     fn as_any(&self) -> &dyn Any {
@@ -861,6 +863,7 @@ async fn test_email_code_send_records_mail_delivery_and_security_audits() {
     let state = common::setup().await;
     apply_email_code_login_config(&state, false);
     let db = state.writer_db().clone();
+    let audit_logs = state.forge_stores.audit_logs.clone();
     let app = create_test_app!(state.clone());
     register_user(&app, "emailaudit", "emailaudit@example.com", "password123").await;
 
@@ -877,7 +880,7 @@ async fn test_email_code_send_records_mail_delivery_and_security_audits() {
     aster_drive::services::ops::audit::flush(&state)
         .await
         .unwrap();
-    let mail_entries = audit_entries(&state.forge_stores.audit_logs, AuditAction::MailSend).await;
+    let mail_entries = audit_entries(&audit_logs, AuditAction::MailSend).await;
     assert_eq!(mail_entries.len(), 1);
     let mail_entry = &mail_entries[0];
     assert_eq!(mail_entry.user_id, flow.user_id);
@@ -891,7 +894,7 @@ async fn test_email_code_send_records_mail_delivery_and_security_audits() {
     assert!(details.get("attempt_count").is_none());
     assert!(details.get("error").is_none());
 
-    let security_entries = audit_entries(&state.forge_stores.audit_logs, AuditAction::UserMfaEmailCodeSend).await;
+    let security_entries = audit_entries(&audit_logs, AuditAction::UserMfaEmailCodeSend).await;
     assert_eq!(security_entries.len(), 1);
     assert_eq!(security_entries[0].user_id, flow.user_id);
     assert_eq!(security_entries[0].entity_type, "mfa_factor");
@@ -1200,6 +1203,7 @@ async fn test_email_code_delivery_failure_consumes_created_code() {
     apply_email_code_login_config(&state, false);
     state.mail_sender = Arc::new(FailingMailSender);
     let db = state.writer_db().clone();
+    let audit_logs = state.forge_stores.audit_logs.clone();
     let app = create_test_app!(state);
     register_user(&app, "emailfail", "emailfail@example.com", "password123").await;
 
@@ -1222,7 +1226,7 @@ async fn test_email_code_delivery_failure_consumes_created_code() {
         .unwrap();
     assert!(code_row.consumed_at.is_some());
 
-    let failed_entries = audit_entries(&state.forge_stores.audit_logs, AuditAction::MailDeliveryFailed).await;
+    let failed_entries = audit_entries(&audit_logs, AuditAction::MailDeliveryFailed).await;
     assert_eq!(failed_entries.len(), 1);
     let details: Value =
         serde_json::from_str(failed_entries[0].details.as_deref().unwrap()).unwrap();
@@ -1232,8 +1236,8 @@ async fn test_email_code_delivery_failure_consumes_created_code() {
         details["error"],
         "Mail Delivery Failed: forced mail delivery failure"
     );
-    assert_eq!(audit_count(&state.forge_stores.audit_logs, AuditAction::MailSend).await, 0);
-    assert_eq!(audit_count(&state.forge_stores.audit_logs, AuditAction::UserMfaEmailCodeSend).await, 0);
+    assert_eq!(audit_count(&audit_logs, AuditAction::MailSend).await, 0);
+    assert_eq!(audit_count(&audit_logs, AuditAction::UserMfaEmailCodeSend).await, 0);
 }
 
 #[tokio::test]

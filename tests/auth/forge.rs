@@ -11,7 +11,6 @@ use aster_drive_model::entities::auth_session;
 use aster_drive_model::types::{AuditAction, UserStatus};
 use aster_forge_auth::{AuthTokenType, JwtKey, JwtPolicy, JwtVerifier, TokenClaims};
 use aster_forge_cache::{CacheBackend, CacheExt};
-use aster_forge_db::audit_log;
 use sea_orm::{
     ActiveModelTrait, ColumnTrait, ConnectionTrait, EntityTrait, IntoActiveModel, PaginatorTrait,
     QueryFilter, Set,
@@ -29,6 +28,32 @@ struct UnavailableLegacyAuthCache {
 impl CacheBackend for UnavailableLegacyAuthCache {
     fn backend_name(&self) -> &'static str {
         self.inner.backend_name()
+    }
+
+    fn scope(&self) -> aster_forge_cache::CacheScope {
+        self.inner.scope()
+    }
+
+    async fn increment(&self, key: &str, delta: u64, ttl_secs: Option<u64>) -> Option<u64> {
+        self.inner.increment(key, delta, ttl_secs).await
+    }
+
+    async fn check_gcra_support(
+        &self,
+        eviction: aster_forge_cache::RedisEvictionPolicy,
+    ) -> std::result::Result<(), aster_forge_cache::GcraStartupError> {
+        self.inner.check_gcra_support(eviction).await
+    }
+
+    async fn gcra_acquire(
+        &self,
+        ready: &aster_forge_cache::GcraReady,
+        key: &str,
+        limit: aster_forge_cache::GcraLimit,
+        clock: &dyn aster_forge_utils::time::Clock,
+        fallback: aster_forge_cache::GcraFallback,
+    ) -> std::result::Result<aster_forge_cache::GcraOutcome, aster_forge_cache::GcraError> {
+        self.inner.gcra_acquire(ready, key, limit, clock, fallback).await
     }
 
     async fn health_check(&self) -> aster_forge_cache::Result<()> {
@@ -695,8 +720,9 @@ async fn foreign_account_session_and_expired_persistence_do_not_rotate_or_revoke
     )
     .unwrap();
     assert_eq!(refresh(&state, &foreign).await.unwrap_err().code(), "E012");
-    let mut wire = claims(&state, &token, AuthTokenType::Refresh);
-    wire.sub = aster_forge_auth::Subject::new("9999999").unwrap();
+    // A subject no account has: the integer form every pre-upgrade token carries.
+    let mut wire = serde_json::to_value(claims(&state, &token, AuthTokenType::Refresh)).unwrap();
+    wire["sub"] = serde_json::Value::from("9999999");
     let foreign = jsonwebtoken::encode(
         &jsonwebtoken::Header::default(),
         &wire,
@@ -1206,8 +1232,8 @@ async fn sqlite_unresolved_cas_conflict_returns_no_tokens_and_allows_retry_after
     assert!(refresh(&state, &token).await.is_ok());
 }
 
-/// Forge's generic subjects/epochs still cross Drive's integer boundary: signed but unknown,
-/// nonnumeric or overflowing identities are authentication failures, without persistence effects.
+/// Signed claims whose subject no account has (not a public id, or the pre-upgrade integer form)
+/// or whose epoch overflows are authentication failures, without persistence effects.
 #[actix_web::test]
 async fn signed_claims_outside_drive_account_bounds_are_rejected_without_mutation() {
     let (state, access, token, id) = fixture().await;
@@ -1223,9 +1249,10 @@ async fn signed_claims_outside_drive_account_bounds_are_rejected_without_mutatio
             (&access, AuthTokenType::Access),
             (&token, AuthTokenType::Refresh),
         ] {
-            let mut wire = claims(&state, credential, kind);
-            wire.sub = aster_forge_auth::Subject::new(subject).unwrap();
-            wire.session_version = aster_forge_auth::SessionVersion::new(version);
+            let mut typed = claims(&state, credential, kind);
+            typed.session_version = aster_forge_auth::SessionVersion::new(version);
+            let mut wire = serde_json::to_value(typed).unwrap();
+            wire["sub"] = serde_json::Value::from(subject);
             let signed = jsonwebtoken::encode(
                 &jsonwebtoken::Header::default(),
                 &wire,

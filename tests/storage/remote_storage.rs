@@ -184,6 +184,7 @@ fn follower_view_with_server_port(
     aster_drive::runtime::FollowerAppState {
         binding_health: Default::default(),
         db_handles: state.db_handles.clone(),
+        forge_stores: state.forge_stores.clone(),
         audit_writer: state.audit_writer.clone(),
         driver_registry: state.driver_registry.clone(),
         runtime_config: state.runtime_config.clone(),
@@ -1667,11 +1668,12 @@ fn managed_ingress_object_path(
 async fn latest_audit_log(
     state: &impl aster_drive::runtime::SharedRuntimeState,
     action: aster_drive_model::types::AuditAction,
-) -> aster_drive_model::entities::audit_log::Model {
+) -> aster_forge_audit::AuditLogEntry {
+    use aster_drive::runtime::StorageConnectorRuntimeState as _;
     aster_drive::services::ops::audit::flush(state)
         .await
         .unwrap();
-    common::audit_entries(&state.forge_stores.audit_logs, None)
+    common::audit_entries(&state.forge_stores().audit_logs, None)
         .await
         .into_iter()
         .filter(|entry| entry.action == AsRef::<str>::as_ref(&(action)))
@@ -1679,7 +1681,7 @@ async fn latest_audit_log(
         .expect("audit log entry should exist")
 }
 
-fn audit_details(entry: &aster_drive_model::entities::audit_log::Model) -> serde_json::Value {
+fn audit_details(entry: &aster_forge_audit::AuditLogEntry) -> serde_json::Value {
     serde_json::from_str(
         entry
             .details
