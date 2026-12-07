@@ -13,7 +13,7 @@ title: "配置同步"
 [config_sync]
 backend = "disabled"
 endpoint = ""
-topic = "aster_drive.config_reload"
+topic = "com.astercosm.drive.config_reload"
 ```
 
 ## 它解决什么问题
@@ -44,7 +44,7 @@ Redis **不保存配置值**，也不替代数据库。通知中的 key 只用�
 [config_sync]
 backend = "disabled"
 endpoint = ""
-topic = "aster_drive.config_reload"
+topic = "com.astercosm.drive.config_reload"
 ```
 
 关闭时，后台系统设置和 CLI 写入仍然正常，只是不发送跨进程通知。
@@ -62,7 +62,7 @@ topic = "aster_drive.config_reload"
 [config_sync]
 backend = "redis"
 endpoint = "redis://127.0.0.1:6379/"
-topic = "aster_drive.config_reload"
+topic = "com.astercosm.drive.config_reload"
 ```
 
 如果 Redis 需要认证，完整 URL 字符串仍然兼容；用户名或密码含保留字符时，推荐使用原始结构化凭据：
@@ -91,17 +91,17 @@ ASTER__CONFIG_SYNC__ENDPOINT__PASSWORD=RAW_PASSWORD
 | --- | --- | --- |
 | `backend` | `"disabled"` | `disabled` 或 `redis` |
 | `endpoint` | `""` | Redis URL，仅 `backend = "redis"` 时使用 |
-| `topic` | `"aster_drive.config_reload"` | 产品级 reload topic；同一组实例必须一致 |
+| `topic` | `"com.astercosm.drive.config_reload"` | 产品级 reload topic；同一组实例必须一致 |
 
 对应环境变量：
 
 ```bash
 ASTER__CONFIG_SYNC__BACKEND=redis
 ASTER__CONFIG_SYNC__ENDPOINT=redis://127.0.0.1:6379/
-ASTER__CONFIG_SYNC__TOPIC=aster_drive.config_reload
+ASTER__CONFIG_SYNC__TOPIC=com.astercosm.drive.config_reload
 ```
 
-启用 Redis 配置同步时，AsterDrive 的跨实例 Storage SSE 会使用同一组实例配置派生出的独立 topic：`aster_drive.config_reload` 对应 `aster_drive.storage_events`。配置 reload 和文件/目录变更事件不会共用 Redis channel，所有实例必须保持相同的 `topic` 才能互相接收事件。
+启用 Redis 配置同步时，AsterDrive 的跨实例 Storage SSE 会使用同一组实例配置派生出的独立 topic：`com.astercosm.drive.config_reload` 对应 `com.astercosm.drive.storage_events`。配置 reload 和文件/目录变更事件不会共用 Redis channel，所有实例必须保持相同的 `topic` 才能互相接收事件。
 
 修改 `[config_sync]` 后需要重启进程。这一组是静态启动配置，不在后台系统设置里动态修改。
 

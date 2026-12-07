@@ -253,6 +253,7 @@ metrics = [
     "server",
     "aster_drive_metrics/prometheus",
     "aster_forge_metrics/basic-auth",
+    "aster_forge_middleware/metrics-auth",
     "dep:aster_forge_observability",
     "aster_forge_observability/prometheus",
 ]

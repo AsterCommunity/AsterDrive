@@ -351,10 +351,27 @@ fn transfer_strategy_options(
     ]
 }
 
+/// Parses the connector id a storage policy persists.
+///
+/// # Errors
+///
+/// A misconfigured-storage error naming the policy when the stored id is not a valid connector id.
+pub(crate) fn policy_connector_id(policy: &storage_policy::Model) -> Result<ConnectorId> {
+    ConnectorId::parse(&policy.connector_id).map_err(|error| {
+        crate::errors::storage_driver_error(
+            StorageErrorKind::Misconfigured,
+            format!(
+                "storage policy {} has invalid connector id '{}': {error}",
+                policy.id, policy.connector_id
+            ),
+        )
+    })
+}
+
 pub(super) fn runtime_static_credential<T: DeserializeOwned>(
     registry: &crate::storage::DriverRegistry,
     policy: &storage_policy::Model,
-    connector_id: &'static str,
+    connector_id: &ConnectorId,
 ) -> Result<T> {
     let credential = registry.get_runtime_credential(policy.id).ok_or_else(|| {
         crate::errors::storage_driver_error(
@@ -379,7 +396,7 @@ pub(super) fn runtime_static_credential<T: DeserializeOwned>(
 pub(super) async fn static_credential_cleanup_snapshot(
     context: &super::StorageConnectorContext<'_>,
     policy: &storage_policy::Model,
-    connector_id: &str,
+    connector_id: &ConnectorId,
     credential_schema_version: u32,
 ) -> Result<Option<super::StoragePolicyCleanupDriverSnapshot>> {
     let Some(credential) =
@@ -394,7 +411,7 @@ pub(super) async fn static_credential_cleanup_snapshot(
     let expected_schema_version = i32::try_from(credential_schema_version).map_err(|_| {
         AsterError::database_operation("connector schema version exceeds database range")
     })?;
-    if credential.connector_id != connector_id
+    if credential.connector_id != connector_id.as_str()
         || credential.schema_version != expected_schema_version
     {
         return Err(AsterError::database_operation(format!(
@@ -403,7 +420,7 @@ pub(super) async fn static_credential_cleanup_snapshot(
         )));
     }
     super::StoragePolicyCleanupDriverSnapshot::encode(
-        ConnectorId::declared(connector_id),
+        connector_id.clone(),
         STATIC_CREDENTIAL_CLEANUP_SNAPSHOT_SCHEMA_VERSION,
         &StaticCredentialCleanupSnapshotV1 {
             ciphertext: credential.ciphertext,
@@ -419,7 +436,7 @@ pub(super) fn static_credential_from_cleanup_snapshot<T: DeserializeOwned>(
     context: &super::StorageConnectorContext<'_>,
     policy: &storage_policy::Model,
     snapshots: super::StoragePolicyCleanupSnapshots<'_>,
-    connector_id: &str,
+    connector_id: &ConnectorId,
     credential_schema_version: u32,
 ) -> Result<T> {
     let snapshot = snapshots.driver_snapshot.ok_or_else(|| {
@@ -436,7 +453,7 @@ pub(super) fn static_credential_from_cleanup_snapshot<T: DeserializeOwned>(
         crate::services::storage_policy::credential::crypto::decrypt_connector_credential(
             &context.config().auth.storage_credential_secret_key,
             policy.id,
-            connector_id,
+            connector_id.as_str(),
             credential_schema_version,
             &payload.ciphertext,
         )?;
@@ -474,14 +491,6 @@ pub(super) fn encode_normalized_connector_config<T: Serialize>(
 /// JSON envelopes themselves.
 pub(super) fn decode_typed_policy_config<T: DeserializeOwned>(
     policy: &storage_policy::Model,
-    connector_id: &'static str,
-    schema_version: u32,
-) -> Result<(T, StoragePolicyBehaviorConfig)> {
-    decode_typed_policy_config_for_id(policy, &ConnectorId::declared(connector_id), schema_version)
-}
-
-pub(super) fn decode_typed_policy_config_for_id<T: DeserializeOwned>(
-    policy: &storage_policy::Model,
     connector_id: &ConnectorId,
     schema_version: u32,
 ) -> Result<(T, StoragePolicyBehaviorConfig)> {
@@ -517,7 +526,7 @@ pub(super) fn decode_normalized_connector_config<T: DeserializeOwned>(
 
 pub(super) fn decode_static_credential<T: DeserializeOwned>(
     credential: &StorageConnectorCredentialInput,
-    connector_id: &str,
+    connector_id: &ConnectorId,
 ) -> Result<T> {
     let StorageConnectorCredentialInput::Static(values) = credential else {
         return Err(AsterError::validation_error(format!(
@@ -533,7 +542,7 @@ pub(super) fn decode_static_credential<T: DeserializeOwned>(
 
 pub(super) fn decode_authorization_application<T: DeserializeOwned>(
     credential: &StorageConnectorCredentialInput,
-    connector_id: &str,
+    connector_id: &ConnectorId,
 ) -> Result<T> {
     let StorageConnectorCredentialInput::AuthorizationApplication(values) = credential else {
         return Err(AsterError::validation_error(format!(
@@ -550,7 +559,7 @@ pub(super) fn decode_authorization_application<T: DeserializeOwned>(
 pub(super) fn validate_required_credential_field(
     value: &str,
     field: &str,
-    connector_id: &str,
+    connector_id: &ConnectorId,
 ) -> Result<()> {
     if value.trim().is_empty() {
         return Err(AsterError::validation_error(format!(

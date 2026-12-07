@@ -600,7 +600,7 @@ mod tests {
             .await
             .expect("config sync service test should subscribe");
         let config_sync = aster_forge_config::ConfigSyncRuntime::with_notifier_for_test(
-            super::super::runtime::CONFIG_RELOAD_NAMESPACE,
+            crate::constants::PRODUCT_NAMESPACE.as_str(),
             "service-test-runtime",
             notifier as aster_forge_config::SharedConfigChangeNotifier,
         );

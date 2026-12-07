@@ -237,7 +237,7 @@ fn local_create(name: &str, base_path: &str) -> RemoteCreateStorageTargetRequest
         name: name.to_string(),
         connection: crate::storage::StorageConnectionInput {
             connector_config: aster_drive_storage::ConnectorConfigEnvelope::new(
-                aster_drive_storage::ConnectorId::declared("asterdrive.storage.local"),
+                aster_drive_storage::ConnectorId::new("asterdrive.storage.local"),
                 1,
                 [("base_path".to_string(), serde_json::json!(base_path))]
                     .into_iter()
@@ -258,7 +258,7 @@ fn s3_create(
         name: name.to_string(),
         connection: crate::storage::StorageConnectionInput {
             connector_config: aster_drive_storage::ConnectorConfigEnvelope::new(
-                aster_drive_storage::ConnectorId::declared("asterdrive.storage.s3"),
+                aster_drive_storage::ConnectorId::new("asterdrive.storage.s3"),
                 1,
                 [
                     ("endpoint".to_string(), serde_json::json!(endpoint)),
@@ -289,7 +289,7 @@ fn s3_model() -> remote_storage_target::Model {
         connector_id: Some("asterdrive.storage.s3".to_string()),
         connector_config: Some(
             aster_drive_storage::encode_connector_config(
-                aster_drive_storage::ConnectorId::declared("asterdrive.storage.s3"),
+                aster_drive_storage::ConnectorId::new("asterdrive.storage.s3"),
                 1,
                 serde_json::json!({
                     "endpoint": "https://s3.example.test",
@@ -750,7 +750,7 @@ async fn provider_target_registration_normalizes_through_the_same_contract() {
             name: " SFTP archive ".to_string(),
             connection: crate::storage::StorageConnectionInput {
                 connector_config: aster_drive_storage::ConnectorConfigEnvelope::new(
-                    aster_drive_storage::ConnectorId::declared("asterdrive.storage.sftp"),
+                    aster_drive_storage::ConnectorId::new("asterdrive.storage.sftp"),
                     1,
                     [
                         ("endpoint".to_string(), serde_json::json!("sftp://HOST:22")),
@@ -785,7 +785,7 @@ async fn connector_envelope_rejects_unknown_provider_without_s3_fallback() {
         name: "Future".to_string(),
         connection: crate::storage::StorageConnectionInput {
             connector_config: aster_drive_storage::ConnectorConfigEnvelope::new(
-                aster_drive_storage::ConnectorId::declared("com.example.future"),
+                aster_drive_storage::ConnectorId::new("com.example.future"),
                 1,
                 serde_json::from_value(serde_json::json!({"endpoint": "https://HOST"})).unwrap(),
             ),

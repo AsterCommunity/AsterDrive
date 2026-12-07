@@ -705,9 +705,6 @@ impl StorageConnectorRegistry {
         &self,
         connector_id: &ConnectorId,
     ) -> Result<&dyn StorageConnector> {
-        connector_id
-            .validate()
-            .map_err(|error| AsterError::validation_error(error.to_string()))?;
         self.by_connector_id
             .get(connector_id)
             .map(AsRef::as_ref)
@@ -728,16 +725,7 @@ impl StorageConnectorRegistry {
         &self,
         policy: &storage_policy::Model,
     ) -> Result<&dyn StorageConnector> {
-        let connector_id = ConnectorId::declared(policy.connector_id.clone());
-        connector_id.validate().map_err(|error| {
-            crate::errors::storage_driver_error(
-                StorageErrorKind::Misconfigured,
-                format!(
-                    "storage policy {} has invalid connector id '{}': {error}",
-                    policy.id, policy.connector_id
-                ),
-            )
-        })?;
+        let connector_id = super::common::policy_connector_id(policy)?;
         self.by_connector_id
             .get(&connector_id)
             .map(AsRef::as_ref)

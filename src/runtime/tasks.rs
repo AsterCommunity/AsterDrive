@@ -12,10 +12,6 @@ use crate::services::task::SystemRuntimeTaskKind;
 use aster_forge_tasks::BackgroundTasks;
 
 const MAINTENANCE_CLEANUP_JITTER_CAP: Duration = Duration::from_secs(30);
-/// AsterDrive's namespace in the scheduled task catalog. The adoption migration moved the legacy
-/// `aster_drive` rows here (`m20261208_000002_import_forge_scheduled_tasks`).
-const SCHEDULED_TASK_NAMESPACE: aster_forge_utils::reverse_dns::ReverseDns =
-    aster_forge_utils::reverse_dns::ReverseDns::new("com.astercosm.drive");
 /// The runtime lease electing the scheduler leader.
 const SCHEDULER_LEASE_ID: aster_forge_utils::reverse_dns::ReverseDns =
     aster_forge_utils::reverse_dns::ReverseDns::new("com.astercosm.drive.background-tasks");
@@ -173,7 +169,9 @@ async fn run_primary_runtime_group(
 ) {
     let stores = state.forge_stores.clone();
     let config = aster_forge_tasks::LeasedScheduledRuntimeConfig::new(
-        SCHEDULED_TASK_NAMESPACE,
+        // The scheduled task catalog namespace. The adoption migration moved the legacy
+        // `aster_drive` rows here (`m20261208_000002_import_forge_scheduled_tasks`).
+        crate::constants::PRODUCT_NAMESPACE,
         SCHEDULER_LEASE_ID,
         stores.instance,
         stores.runtime_leases,

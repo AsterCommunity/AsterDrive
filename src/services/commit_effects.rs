@@ -490,9 +490,10 @@ where
                         .set_user_policy_group(user_id, group_id),
                     None => state.policy_snapshot().remove_user_policy_group(user_id),
                 }
-            } else if let Err(error) =
-                crate::services::ops::config::runtime::refresh_user_policy_group(state, user_id)
-                    .await
+            } else if let Err(error) = state
+                .policy_snapshot()
+                .refresh_user_policy_group(state.writer_db(), user_id)
+                .await
             {
                 tracing::error!(
                     user_id,

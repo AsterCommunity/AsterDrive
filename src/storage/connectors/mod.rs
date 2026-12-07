@@ -47,7 +47,7 @@ use aster_drive_storage::connector_descriptor::{
 
 use alibaba_oss::AlibabaOssConnector;
 use azure_blob::AzureBlobConnector;
-pub(crate) use common::merge_saved_static_credential;
+pub(crate) use common::{merge_saved_static_credential, policy_connector_id};
 pub use common::unsupported_multipart_error;
 use google_drive::GoogleDriveConnector;
 use huawei_obs::HuaweiObsConnector;
@@ -633,7 +633,7 @@ pub(crate) fn resolve_remote_policy_binding(
 pub(crate) fn resolve_remote_policy_binding_from_config(
     connector_config: &aster_drive_storage::ConnectorConfigEnvelope,
 ) -> Result<Option<RemotePolicyBindingProjection>> {
-    if connector_config.connector_id.as_str() != RemoteConnector::ID {
+    if connector_config.connector_id != RemoteConnector::ID {
         return Ok(None);
     }
     RemoteConnector::binding_projection_from_config(connector_config).map(Some)

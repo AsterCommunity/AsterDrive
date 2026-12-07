@@ -336,10 +336,11 @@ impl std::fmt::Debug for AlibabaCdnAuthKey {
 }
 
 impl AlibabaOssConnector {
-    pub const ID: &'static str = "asterdrive.storage.alibaba_oss";
+    pub const ID: aster_drive_storage::ConnectorId =
+        aster_drive_storage::ConnectorId::new("asterdrive.storage.alibaba_oss");
 
     fn decode_config(policy: &storage_policy::Model) -> Result<AlibabaOssConnectorConfigV1> {
-        super::common::decode_typed_policy_config(policy, Self::ID, 1).map(|(config, _)| config)
+        super::common::decode_typed_policy_config(policy, &Self::ID, 1).map(|(config, _)| config)
     }
 
     fn driver_config(config: AlibabaOssConnectorConfigV1) -> AlibabaOssDriverConfig {
@@ -378,7 +379,7 @@ impl AlibabaOssConnector {
     fn descriptor_definition() -> StorageConnectorDescriptor {
         let mut descriptor =
             object_storage_connector_descriptor(ObjectStorageConnectorDescriptorInput {
-                connector_id: aster_drive_storage::ConnectorId::declared(Self::ID),
+                connector_id: Self::ID,
                 label: "Alibaba Cloud OSS",
                 description: "Alibaba Cloud Object Storage Service policy",
                 ui: StorageConnectorUiDescriptorInput {
@@ -426,7 +427,7 @@ impl StorageConnector for AlibabaOssConnector {
     fn localization(&self) -> Result<aster_drive_storage::StorageConnectorLocalization> {
         let descriptor = Self::descriptor_definition();
         super::localization::builtin_connector_localization(
-            Self::ID,
+            &Self::ID,
             &descriptor,
             localization::MESSAGES,
         )
@@ -457,16 +458,16 @@ impl StorageConnector for AlibabaOssConnector {
 
     fn validate_credential_input(&self, input: &StorageConnectorCredentialInput) -> Result<()> {
         let credential: AlibabaOssStaticCredentialsV1 =
-            super::common::decode_static_credential(input, Self::ID)?;
+            super::common::decode_static_credential(input, &Self::ID)?;
         super::common::validate_required_credential_field(
             &credential.aliyun_oss_access_key_id,
             "aliyun_oss_access_key_id",
-            Self::ID,
+            &Self::ID,
         )?;
         super::common::validate_required_credential_field(
             &credential.aliyun_oss_access_key_secret,
             "aliyun_oss_access_key_secret",
-            Self::ID,
+            &Self::ID,
         )?;
         match credential.oss_cdn_auth_key {
             Some(key) if !key.0.is_empty() => {
@@ -484,7 +485,7 @@ impl StorageConnector for AlibabaOssConnector {
         credential: &StorageConnectorCredentialInput,
     ) -> Result<()> {
         let config = super::common::decode_normalized_connector_config(config)?;
-        let credential = super::common::decode_static_credential(credential, Self::ID)?;
+        let credential = super::common::decode_static_credential(credential, &Self::ID)?;
         AlibabaOssDriver::validate_config(
             &Self::driver_config(config),
             &Self::driver_credentials(credential),
@@ -500,7 +501,7 @@ impl StorageConnector for AlibabaOssConnector {
     ) -> Result<Box<dyn StorageDriver>> {
         let _ = context;
         let config = super::common::decode_normalized_connector_config(connector_config)?;
-        let credentials = super::common::decode_static_credential(credential, Self::ID)?;
+        let credentials = super::common::decode_static_credential(credential, &Self::ID)?;
         Ok(Box::new(AlibabaOssDriver::new(
             Self::driver_config(config),
             Self::driver_credentials(credentials),
@@ -514,7 +515,7 @@ impl StorageConnector for AlibabaOssConnector {
     ) -> Result<super::StorageConnectorDriver> {
         let config = Self::decode_config(policy)?;
         let credentials: AlibabaOssStaticCredentialsV1 =
-            super::common::runtime_static_credential(registry, policy, Self::ID)?;
+            super::common::runtime_static_credential(registry, policy, &Self::ID)?;
         Ok(super::StorageConnectorDriver::multipart(
             std::sync::Arc::new(AlibabaOssDriver::new(
                 Self::driver_config(config),
@@ -535,7 +536,7 @@ impl StorageConnector for AlibabaOssConnector {
                 context,
                 policy,
                 snapshots,
-                Self::ID,
+                &Self::ID,
                 1,
             )?;
         Ok(std::sync::Arc::new(AlibabaOssDriver::new(
@@ -563,7 +564,7 @@ impl StorageConnector for AlibabaOssConnector {
                     super::common::runtime_static_credential(
                         context.driver_registry(),
                         policy,
-                        Self::ID,
+                        &Self::ID,
                     )?;
                 let config = Self::driver_config(config);
                 let credentials = Self::driver_credentials(credentials);
@@ -608,7 +609,7 @@ impl StorageConnector for AlibabaOssConnector {
                     self.validate_connector_config(&connection.storage.connector_config)?;
                 self.validate_connection_credential(&connector_config, &credential)?;
                 let config = super::common::decode_normalized_connector_config(&connector_config)?;
-                let credentials = super::common::decode_static_credential(&credential, Self::ID)?;
+                let credentials = super::common::decode_static_credential(&credential, &Self::ID)?;
                 let config = Self::driver_config(config);
                 let credentials = Self::driver_credentials(credentials);
                 let result =

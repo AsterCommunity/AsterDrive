@@ -250,7 +250,7 @@ mod tests {
     fn encoded() -> String {
         encode_storage_policy_config(
             ConnectorConfigEnvelope::new(
-                ConnectorId::declared("com.example.storage"),
+                ConnectorId::new("com.example.storage"),
                 3,
                 serde_json::to_value(TestConnectorConfig {
                     base_path: "archive".to_string(),
@@ -266,7 +266,7 @@ mod tests {
     fn combined_envelope_round_trips_owned_sections() {
         let (connector, behavior) = decode_storage_policy_config::<TestConnectorConfig>(
             &encoded(),
-            &ConnectorId::declared("com.example.storage"),
+            &ConnectorId::new("com.example.storage"),
             3,
         )
         .unwrap();
@@ -286,7 +286,7 @@ mod tests {
         assert!(matches!(
             decode_storage_policy_config::<TestConnectorConfig>(
                 unknown,
-                &ConnectorId::declared("com.example.storage"),
+                &ConnectorId::new("com.example.storage"),
                 3
             ),
             Err(StoragePolicyConfigCodecError::InvalidJson(_))
@@ -295,7 +295,7 @@ mod tests {
         assert!(matches!(
             decode_storage_policy_config::<TestConnectorConfig>(
                 &encoded(),
-                &ConnectorId::declared("com.example.other"),
+                &ConnectorId::new("com.example.other"),
                 3
             ),
             Err(StoragePolicyConfigCodecError::ConnectorIdMismatch { .. })

@@ -93,7 +93,9 @@ impl Config {
 fn default_config_sync() -> ConfigSyncConfig {
     ConfigSyncConfig {
         backend: aster_forge_config::CONFIG_SYNC_BACKEND_DISABLED.to_string(),
-        topic: "aster_drive.config_reload".to_string(),
+        topic: aster_forge_config::default_config_sync_topic(
+            crate::constants::PRODUCT_NAMESPACE.as_str(),
+        ),
         ..ConfigSyncConfig::default()
     }
 }

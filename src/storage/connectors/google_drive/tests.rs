@@ -44,7 +44,7 @@ impl TestContext {
                 &db,
                 KEY,
                 policy.id,
-                &ConnectorId::declared(GoogleDriveConnector::ID),
+                &GoogleDriveConnector::ID,
                 1,
                 &payload,
             )
@@ -205,7 +205,7 @@ async fn encrypted_credential_info_failure_states_and_runtime_revocation() {
         &db,
         KEY,
         policy.id,
-        &ConnectorId::declared(GoogleDriveConnector::ID),
+        &GoogleDriveConnector::ID,
         1,
         &p,
     )
@@ -229,7 +229,7 @@ async fn encrypted_credential_info_failure_states_and_runtime_revocation() {
         &db,
         KEY,
         policy.id,
-        &ConnectorId::declared(GoogleDriveConnector::ID),
+        &GoogleDriveConnector::ID,
         1,
         &payload(),
     )
@@ -315,7 +315,7 @@ async fn encrypted_credential_info_failure_states_and_runtime_revocation() {
         &db,
         KEY,
         policy.id,
-        &ConnectorId::declared(GoogleDriveConnector::ID),
+        &GoogleDriveConnector::ID,
         1,
         &payload(),
     )
@@ -343,7 +343,7 @@ fn cleanup_snapshot_contains_only_bound_ciphertext() {
         crypto::encrypt_connector_credential(KEY, 7, GoogleDriveConnector::ID, 1, &plaintext)
             .unwrap();
     let snapshot = super::super::StoragePolicyCleanupDriverSnapshot::encode(
-        ConnectorId::declared(GoogleDriveConnector::ID),
+        GoogleDriveConnector::ID,
         1,
         &GoogleDriveCleanupSnapshot {
             credential_ciphertext: ciphertext,

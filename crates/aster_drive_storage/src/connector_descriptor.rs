@@ -565,12 +565,6 @@ impl StorageConnectorPromotionDescriptor {
                 self.promotion_id.as_str()
             ))
         })?;
-        self.source_connector_id.validate().map_err(|error| {
-            StorageConnectorDescriptorError(format!(
-                "promotion '{}' has invalid source connector id: {error}",
-                self.promotion_id.as_str()
-            ))
-        })?;
         if self.description_key.trim().is_empty() || self.confirmation_key.trim().is_empty() {
             return Err(StorageConnectorDescriptorError(format!(
                 "promotion '{}' requires non-empty description and confirmation keys",
@@ -2440,9 +2434,6 @@ pub struct StorageConnectorDescriptor {
 impl StorageConnectorDescriptor {
     /// Validate the complete plugin-owned catalog contract before registration.
     pub fn validate(&self) -> Result<(), StorageConnectorDescriptorError> {
-        self.connector_id
-            .validate()
-            .map_err(|error| StorageConnectorDescriptorError(error.to_string()))?;
         if self.config_schema_version == 0 {
             return Err(StorageConnectorDescriptorError(
                 "config_schema_version must be greater than zero".to_string(),
@@ -3574,7 +3565,7 @@ mod tests {
         };
 
         object_storage_connector_descriptor(ObjectStorageConnectorDescriptorInput {
-            connector_id: ConnectorId::declared("asterdrive.storage.s3"),
+            connector_id: ConnectorId::new("asterdrive.storage.s3"),
             label: "S3",
             description: "test",
             ui: StorageConnectorUiDescriptorInput {
@@ -3609,7 +3600,7 @@ mod tests {
     fn promotion_descriptor() -> StorageConnectorPromotionDescriptor {
         StorageConnectorPromotionDescriptor {
             promotion_id: StorageConnectorPromotionId::declared("promote_from_source"),
-            source_connector_id: ConnectorId::declared("com.example.source"),
+            source_connector_id: ConnectorId::new("com.example.source"),
             description_key: "promotion_desc".to_string(),
             confirmation_key: "promotion_confirm".to_string(),
             requirements: vec![StorageConnectorPromotionRequirement {
@@ -3728,16 +3719,6 @@ mod tests {
                 .contains("DNS label boundary marker")
         );
 
-        let mut invalid_source_id = valid.clone();
-        invalid_source_id.promotions[0].source_connector_id = ConnectorId::declared("INVALID ID");
-        assert!(
-            invalid_source_id
-                .validate()
-                .expect_err("invalid source connector id must fail")
-                .to_string()
-                .contains("invalid source connector id")
-        );
-
         for clear_description in [true, false] {
             let mut empty_copy = valid.clone();
             if clear_description {
@@ -3828,7 +3809,7 @@ mod tests {
         let descriptor = s3_descriptor();
         let input = ConnectorConfigEnvelope {
             format_version: CONNECTOR_CONFIG_FORMAT_VERSION,
-            connector_id: ConnectorId::declared("asterdrive.storage.s3"),
+            connector_id: ConnectorId::new("asterdrive.storage.s3"),
             schema_version: 3,
             values: BTreeMap::from([(
                 "s3_region".to_string(),
@@ -4013,7 +3994,7 @@ mod tests {
                 &descriptor,
                 &ConnectorConfigEnvelope {
                     format_version: CONNECTOR_CONFIG_FORMAT_VERSION,
-                    connector_id: ConnectorId::declared("asterdrive.storage.s3"),
+                    connector_id: ConnectorId::new("asterdrive.storage.s3"),
                     schema_version: 3,
                     values,
                 },
@@ -4026,7 +4007,7 @@ mod tests {
             &descriptor,
             &ConnectorConfigEnvelope {
                 format_version: CONNECTOR_CONFIG_FORMAT_VERSION,
-                connector_id: ConnectorId::declared("asterdrive.storage.s3"),
+                connector_id: ConnectorId::new("asterdrive.storage.s3"),
                 schema_version: 3,
                 values: BTreeMap::from([("base_path".to_string(), serde_json::json!("tenant-a"))]),
             },
@@ -4041,7 +4022,7 @@ mod tests {
             &descriptor,
             &ConnectorConfigEnvelope {
                 format_version: CONNECTOR_CONFIG_FORMAT_VERSION,
-                connector_id: ConnectorId::declared("asterdrive.storage.s3"),
+                connector_id: ConnectorId::new("asterdrive.storage.s3"),
                 schema_version: 3,
                 values: BTreeMap::from([("base_path".to_string(), serde_json::json!(""))]),
             },
@@ -4112,7 +4093,7 @@ mod tests {
         let descriptor = s3_descriptor();
         let namespace = ConnectorConfigEnvelope {
             format_version: CONNECTOR_CONFIG_FORMAT_VERSION,
-            connector_id: ConnectorId::declared("asterdrive.storage.s3"),
+            connector_id: ConnectorId::new("asterdrive.storage.s3"),
             schema_version: 3,
             values: BTreeMap::new(),
         };
@@ -4120,7 +4101,7 @@ mod tests {
             normalize_storage_connector_config(
                 &descriptor,
                 &ConnectorConfigEnvelope {
-                    connector_id: ConnectorId::declared("wrong.namespace"),
+                    connector_id: ConnectorId::new("wrong.namespace"),
                     ..namespace.clone()
                 }
             ),

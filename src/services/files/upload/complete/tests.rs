@@ -221,7 +221,7 @@ async fn explicit_provider_completion_validates_session_and_finishes_before_obje
     use sea_orm::ActiveModelTrait;
     for case in ["missing-key", "negative-size", "provider-error", "complete"] {
         let state = crate::runtime::tasks::test_support::setup_primary_state().await;
-        let policy=crate::storage::connectors::test_support::insertable_policy(crate::storage::connectors::test_support::policy("asterdrive.storage.qiniu",2,serde_json::json!({"bucket":"archive","base_path":"tenant","download_origin":"https://origin.test","provider_resumable_upload_strategy":"server_relay","object_storage_download_strategy":"relay_stream"}),Default::default())).insert(state.writer_db()).await.unwrap();
+        let policy=crate::storage::connectors::test_support::insertable_policy(crate::storage::connectors::test_support::policy(crate::storage::connectors::qiniu::QiniuConnector::ID,2,serde_json::json!({"bucket":"archive","base_path":"tenant","download_origin":"https://origin.test","provider_resumable_upload_strategy":"server_relay","object_storage_download_strategy":"relay_stream"}),Default::default())).insert(state.writer_db()).await.unwrap();
         let replies = match case {
             "complete" => vec![
                 HttpReply::json(

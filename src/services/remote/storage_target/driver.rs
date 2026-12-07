@@ -178,16 +178,18 @@ pub(in crate::services::remote::storage_target) async fn load_connection_from_ta
     state: &S,
     target: &remote_storage_target::Model,
 ) -> Result<crate::storage::StorageConnectionInput> {
-    let connector_id = target
-        .connector_id
-        .as_deref()
-        .map(ConnectorId::declared)
-        .ok_or_else(|| {
-            AsterError::database_operation(format!(
-                "remote storage target #{} has no connector id",
-                target.id
-            ))
-        })?;
+    let connector_id = target.connector_id.as_deref().ok_or_else(|| {
+        AsterError::database_operation(format!(
+            "remote storage target #{} has no connector id",
+            target.id
+        ))
+    })?;
+    let connector_id = ConnectorId::parse(connector_id).map_err(|error| {
+        AsterError::database_operation(format!(
+            "remote storage target #{} has invalid connector id '{connector_id}': {error}",
+            target.id
+        ))
+    })?;
     let connector = state
         .driver_registry()
         .connectors()

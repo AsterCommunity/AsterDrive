@@ -180,7 +180,7 @@ async fn edited_draft_credentials_keep_saved_secret_accept_rotation_and_reject_o
         &db,
         &config.auth.storage_credential_secret_key,
         policy.id,
-        &aster_drive_storage::ConnectorId::declared(QiniuConnector::ID),
+        &QiniuConnector::ID,
         1,
         &json!({"qiniu_access_key":"SAVED_AK","qiniu_secret_key":"SAVED_SK"}),
     )

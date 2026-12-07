@@ -9515,7 +9515,7 @@ async fn native_numbered_resumable_pipeline_verifies_publication_quota_recovery_
         active.connector_id = Set("asterdrive.storage.qiniu".into());
         active.chunk_size = Set(1024 * 1024);
         let config = aster_drive_storage::ConnectorConfigEnvelope::new(
-            aster_drive_storage::ConnectorId::declared("asterdrive.storage.qiniu"),
+            aster_drive_storage::ConnectorId::new("asterdrive.storage.qiniu"),
             2,
             serde_json::json!({
                 "bucket":"native-bucket", "base_path":"tenant", "download_origin":"https://origin.example.test", "download_delivery":"origin", "download_base_url":null,

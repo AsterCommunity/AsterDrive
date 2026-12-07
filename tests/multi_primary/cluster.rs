@@ -165,7 +165,7 @@ fn encode_multi_primary_policy_config<T: Serialize>(
     let values = serde_json::to_value(config).expect("serialize multi-primary connector config");
     let encoded = aster_drive_storage::encode_storage_policy_config(
         aster_drive_storage::ConnectorConfigEnvelope::new(
-            aster_drive_storage::ConnectorId::declared(connector_id),
+            aster_drive_storage::ConnectorId::parse(connector_id).expect("test connector id"),
             CONNECTOR_SCHEMA_VERSION,
             values,
         ),
@@ -333,7 +333,7 @@ fn multi_primary_policy_fixtures_encode_current_connector_contracts() {
     let (decoded_s3, behavior) =
         aster_drive_storage::decode_storage_policy_config::<MultiPrimaryS3ConnectorConfigV1>(
             encoded_s3.as_ref(),
-            &aster_drive_storage::ConnectorId::declared(S3_CONNECTOR_ID),
+            &aster_drive_storage::ConnectorId::parse(S3_CONNECTOR_ID).expect("test connector id"),
             CONNECTOR_SCHEMA_VERSION,
         )
         .expect("decode multi-primary S3 policy fixture");
@@ -354,7 +354,7 @@ fn multi_primary_policy_fixtures_encode_current_connector_contracts() {
     let (decoded_sftp, _) =
         aster_drive_storage::decode_storage_policy_config::<MultiPrimarySftpConnectorConfigV1>(
             encoded_sftp.as_ref(),
-            &aster_drive_storage::ConnectorId::declared(SFTP_CONNECTOR_ID),
+            &aster_drive_storage::ConnectorId::parse(SFTP_CONNECTOR_ID).expect("test connector id"),
             CONNECTOR_SCHEMA_VERSION,
         )
         .expect("decode multi-primary SFTP policy fixture");

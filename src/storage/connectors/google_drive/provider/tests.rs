@@ -33,7 +33,7 @@ async fn store(db: &sea_orm::DatabaseConnection, id: i64, payload: &GoogleDriveC
         db,
         KEY,
         id,
-        &ConnectorId::declared(GoogleDriveConnector::ID),
+        &GoogleDriveConnector::ID,
         1,
         payload,
     )

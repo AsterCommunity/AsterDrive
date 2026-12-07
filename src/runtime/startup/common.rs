@@ -37,7 +37,7 @@ pub(super) async fn prepare_common(
     let instance = RuntimeId::generate();
     let config_sync = aster_forge_config::build_config_sync_runtime_with_runtime_id(
         &cfg.config_sync,
-        crate::services::ops::config::runtime::CONFIG_RELOAD_NAMESPACE,
+        crate::constants::PRODUCT_NAMESPACE.as_str(),
         instance.to_string(),
     )
     .map_err(crate::services::ops::config::runtime::map_config_core_error)?;

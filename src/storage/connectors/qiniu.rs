@@ -132,7 +132,8 @@ aster_drive_storage::storage_connector_schema! {
 }
 
 impl QiniuConnector {
-    pub const ID: &'static str = "asterdrive.storage.qiniu";
+    pub const ID: aster_drive_storage::ConnectorId =
+        aster_drive_storage::ConnectorId::new("asterdrive.storage.qiniu");
 
     async fn probe(driver: &QiniuDriver) -> Result<()> {
         let path = format!("_aster_connection_test-{}", uuid::Uuid::new_v4());
@@ -168,7 +169,7 @@ impl QiniuConnector {
     }
 
     fn decode_config(policy: &storage_policy::Model) -> Result<QiniuConnectorConfigV2> {
-        super::common::decode_typed_policy_config(policy, Self::ID, 2).map(|(config, _)| config)
+        super::common::decode_typed_policy_config(policy, &Self::ID, 2).map(|(config, _)| config)
     }
 
     fn driver_config(config: QiniuConnectorConfigV2) -> QiniuDriverConfig {
@@ -195,7 +196,7 @@ impl QiniuConnector {
     pub(super) fn descriptor_definition() -> StorageConnectorDescriptor {
         let mut descriptor =
             object_storage_connector_descriptor(ObjectStorageConnectorDescriptorInput {
-                connector_id: aster_drive_storage::ConnectorId::declared(Self::ID),
+                connector_id: Self::ID,
                 label: "Qiniu Kodo",
                 description: "Qiniu Cloud Kodo native object storage policy",
                 ui: StorageConnectorUiDescriptorInput {
@@ -273,7 +274,7 @@ impl StorageConnector for QiniuConnector {
         self.validate_policy_behavior(&connection.behavior.normalized())?;
         let driver = Self::build_driver(
             super::common::decode_normalized_connector_config(&config)?,
-            super::common::decode_static_credential(&credential, Self::ID)?,
+            super::common::decode_static_credential(&credential, &Self::ID)?,
         )?;
         super::StorageConnectorActionResult::with_output(
             input.action_id,
@@ -291,7 +292,7 @@ impl StorageConnector for QiniuConnector {
         let origins = cors::allowed_origins(context.runtime_config())?;
         let driver = Self::build_driver(
             Self::decode_config(policy)?,
-            super::common::runtime_static_credential(context.driver_registry(), policy, Self::ID)?,
+            super::common::runtime_static_credential(context.driver_registry(), policy, &Self::ID)?,
         )?;
         super::StorageConnectorActionResult::with_output(
             input.action_id,
@@ -313,7 +314,7 @@ impl StorageConnector for QiniuConnector {
         self.validate_policy_behavior(&connection.behavior.normalized())?;
         let driver = Self::build_driver(
             super::common::decode_normalized_connector_config(&config)?,
-            super::common::decode_static_credential(&credentials, Self::ID)?,
+            super::common::decode_static_credential(&credentials, &Self::ID)?,
         )?;
         Self::probe(&driver).await
     }
@@ -325,7 +326,7 @@ impl StorageConnector for QiniuConnector {
     ) -> Result<()> {
         let driver = Self::build_driver(
             Self::decode_config(policy)?,
-            super::common::runtime_static_credential(context.driver_registry(), policy, Self::ID)?,
+            super::common::runtime_static_credential(context.driver_registry(), policy, &Self::ID)?,
         )?;
         Self::probe(&driver).await
     }
@@ -345,7 +346,7 @@ impl StorageConnector for QiniuConnector {
     fn localization(&self) -> Result<aster_drive_storage::StorageConnectorLocalization> {
         let descriptor = Self::descriptor_definition();
         super::localization::builtin_connector_localization(
-            Self::ID,
+            &Self::ID,
             &descriptor,
             localization::MESSAGES,
         )
@@ -390,16 +391,16 @@ impl StorageConnector for QiniuConnector {
 
     fn validate_credential_input(&self, input: &StorageConnectorCredentialInput) -> Result<()> {
         let credential: QiniuStaticCredentialsV1 =
-            super::common::decode_static_credential(input, Self::ID)?;
+            super::common::decode_static_credential(input, &Self::ID)?;
         super::common::validate_required_credential_field(
             &credential.qiniu_access_key,
             "qiniu_access_key",
-            Self::ID,
+            &Self::ID,
         )?;
         super::common::validate_required_credential_field(
             &credential.qiniu_secret_key,
             "qiniu_secret_key",
-            Self::ID,
+            &Self::ID,
         )
     }
 
@@ -411,7 +412,7 @@ impl StorageConnector for QiniuConnector {
     ) -> Result<Box<dyn StorageDriver>> {
         let _ = context;
         let config = super::common::decode_normalized_connector_config(connector_config)?;
-        let credentials = super::common::decode_static_credential(credential, Self::ID)?;
+        let credentials = super::common::decode_static_credential(credential, &Self::ID)?;
         Ok(Box::new(Self::build_driver(config, credentials)?))
     }
 
@@ -422,7 +423,7 @@ impl StorageConnector for QiniuConnector {
     ) -> Result<super::StorageConnectorDriver> {
         let config = Self::decode_config(policy)?;
         let credentials: QiniuStaticCredentialsV1 =
-            super::common::runtime_static_credential(registry, policy, Self::ID)?;
+            super::common::runtime_static_credential(registry, policy, &Self::ID)?;
         Ok(super::StorageConnectorDriver::multipart(
             std::sync::Arc::new(Self::build_driver(config, credentials)?),
         ))
@@ -440,7 +441,7 @@ impl StorageConnector for QiniuConnector {
                 context,
                 policy,
                 snapshots,
-                Self::ID,
+                &Self::ID,
                 1,
             )?;
         Ok(std::sync::Arc::new(Self::build_driver(
@@ -545,7 +546,7 @@ mod tests {
             &db,
             &config.auth.storage_credential_secret_key,
             policy.id,
-            &ConnectorId::declared(QiniuConnector::ID),
+            &QiniuConnector::ID,
             1,
             &serde_json::json!({"qiniu_access_key":"AK","qiniu_secret_key":"SK"}),
         )

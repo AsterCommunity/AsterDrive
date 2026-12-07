@@ -65,15 +65,9 @@ pub fn primary_http_component(
         let role_health = web::Data::new(role_health);
         let app_state = state.clone();
         #[cfg(feature = "metrics")]
-        let metrics_auth = web::Data::new(crate::api::middleware::metrics_auth::MetricsAuth::new(
-            state
-                .config
-                .observability
-                .prometheus
-                .basic_auth
-                .clone()
-                .unwrap_or_default(),
-        ));
+        let metrics_auth =
+            crate::api::routes::health::metrics_basic_auth(&state.config.observability)
+                .map_err(io::Error::other)?;
         #[cfg(feature = "metrics")]
         let metrics_provider = state
             .metrics
@@ -166,15 +160,9 @@ pub fn follower_http_component(
         let shutdown_data = web::Data::new(shutdown_token.clone());
         let app_state = state.clone();
         #[cfg(feature = "metrics")]
-        let metrics_auth = web::Data::new(crate::api::middleware::metrics_auth::MetricsAuth::new(
-            state
-                .config
-                .observability
-                .prometheus
-                .basic_auth
-                .clone()
-                .unwrap_or_default(),
-        ));
+        let metrics_auth =
+            crate::api::routes::health::metrics_basic_auth(&state.config.observability)
+                .map_err(io::Error::other)?;
         #[cfg(feature = "metrics")]
         let metrics_provider = state
             .metrics

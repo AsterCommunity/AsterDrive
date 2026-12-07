@@ -13,7 +13,7 @@ This page explains notification and recovery behavior only. See [Load Balancing 
 [config_sync]
 backend = "disabled"
 endpoint = ""
-topic = "aster_drive.config_reload"
+topic = "com.astercosm.drive.config_reload"
 ```
 
 ## What It Solves
@@ -44,7 +44,7 @@ Single-host, NAS, and one-process deployments do not need Redis:
 [config_sync]
 backend = "disabled"
 endpoint = ""
-topic = "aster_drive.config_reload"
+topic = "com.astercosm.drive.config_reload"
 ```
 
 System settings and CLI writes continue to work when disabled; they simply do not emit cross-process notifications.
@@ -62,7 +62,7 @@ Every instance must:
 [config_sync]
 backend = "redis"
 endpoint = "redis://127.0.0.1:6379/"
-topic = "aster_drive.config_reload"
+topic = "com.astercosm.drive.config_reload"
 ```
 
 If Redis requires authentication, complete URL strings remain compatible. When a username or password contains reserved characters, prefer raw structured credentials:
@@ -91,17 +91,17 @@ Configuration synchronization does not replicate local SQLite files. Multiple in
 | --- | --- | --- |
 | `backend` | `"disabled"` | `disabled` or `redis` |
 | `endpoint` | `""` | Redis URL, used only with `backend = "redis"` |
-| `topic` | `"aster_drive.config_reload"` | Product reload topic; all instances in a group must match |
+| `topic` | `"com.astercosm.drive.config_reload"` | Product reload topic; all instances in a group must match |
 
 Environment variables:
 
 ```bash
 ASTER__CONFIG_SYNC__BACKEND=redis
 ASTER__CONFIG_SYNC__ENDPOINT=redis://127.0.0.1:6379/
-ASTER__CONFIG_SYNC__TOPIC=aster_drive.config_reload
+ASTER__CONFIG_SYNC__TOPIC=com.astercosm.drive.config_reload
 ```
 
-When Redis configuration synchronization is enabled, AsterDrive derives a separate topic for cross-instance Storage SSE from the same instance configuration: `aster_drive.config_reload` maps to `aster_drive.storage_events`. Configuration reloads and file/folder change events do not share a Redis channel. Every instance must use the same `topic` to receive each other's events.
+When Redis configuration synchronization is enabled, AsterDrive derives a separate topic for cross-instance Storage SSE from the same instance configuration: `com.astercosm.drive.config_reload` maps to `com.astercosm.drive.storage_events`. Configuration reloads and file/folder change events do not share a Redis channel. Every instance must use the same `topic` to receive each other's events.
 
 Restart the process after changing `[config_sync]`. It is static startup configuration and is not changed dynamically through system settings.
 

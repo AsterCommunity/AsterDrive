@@ -337,7 +337,7 @@ mod tests {
     }
 
     fn connector_id(value: &str) -> ConnectorId {
-        ConnectorId::declared(value)
+        ConnectorId::parse(value).expect("test connector id should parse")
     }
 
     #[test]

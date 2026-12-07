@@ -200,7 +200,7 @@ mod tests {
         validate_storage_policy_driver(
             &connectors,
             &config,
-            &aster_drive_storage::ConnectorId::declared("asterdrive.storage.local"),
+            &aster_drive_storage::ConnectorId::new("asterdrive.storage.local"),
         )
         .expect("cluster profile should accept deployment-managed filesystem storage");
         for connector_id in [
@@ -212,7 +212,8 @@ mod tests {
             "asterdrive.storage.remote",
             "asterdrive.storage.onedrive",
         ] {
-            let connector_id = aster_drive_storage::ConnectorId::declared(connector_id);
+            let connector_id =
+                aster_drive_storage::ConnectorId::parse(connector_id).expect("built-in connector id");
             validate_storage_policy_driver(&connectors, &config, &connector_id).unwrap_or_else(
                 |error| panic!("cluster profile rejected shared connector {connector_id}: {error}"),
             );

@@ -24,7 +24,7 @@ pub mod traits;
 
 pub use connector_config::{
     CONNECTOR_CONFIG_FORMAT_VERSION, ConnectorConfigCodecError, ConnectorConfigEnvelope,
-    ConnectorId, ConnectorIdError, StorageConnectorFieldValue, decode_connector_config,
+    ConnectorId, StorageConnectorFieldValue, decode_connector_config,
     encode_connector_config,
 };
 pub use connector_descriptor::{

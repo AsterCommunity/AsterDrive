@@ -35,7 +35,7 @@ endpoint = "redis://redis:6379/0"
 [config_sync]
 backend = "redis"
 endpoint = "redis://redis:6379/0"
-topic = "aster_drive.config_reload"
+topic = "com.astercosm.drive.config_reload"
 ```
 
 `internal_endpoint` 必须是当前 primary 可从其他 primary 直接访问、且唯一指向该实例的绝对 `http`/`https` URL，不能带 query 或 fragment；不要填写所有实例共用的负载均衡地址。`internal_proxy_secret` 至少 32 个字符，并且必须在所有 primary 上保持一致。两项都留空表示 direct-only cluster；只配置其中一项会在静态配置检查阶段失败。

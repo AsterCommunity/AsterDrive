@@ -174,11 +174,11 @@ mod tests {
 
         let drivers = connector_ids(&config, StorageConnectorCatalogContext::Create);
 
-        assert!(drivers.contains(&ConnectorId::declared("asterdrive.storage.local")));
-        assert!(drivers.contains(&ConnectorId::declared("asterdrive.storage.alibaba_oss")));
-        assert!(drivers.contains(&ConnectorId::declared("asterdrive.storage.huawei_obs")));
-        assert!(drivers.contains(&ConnectorId::declared("asterdrive.storage.onedrive")));
-        assert!(drivers.contains(&ConnectorId::declared("asterdrive.storage.google_drive")));
+        assert!(drivers.contains(&ConnectorId::new("asterdrive.storage.local")));
+        assert!(drivers.contains(&ConnectorId::new("asterdrive.storage.alibaba_oss")));
+        assert!(drivers.contains(&ConnectorId::new("asterdrive.storage.huawei_obs")));
+        assert!(drivers.contains(&ConnectorId::new("asterdrive.storage.onedrive")));
+        assert!(drivers.contains(&ConnectorId::new("asterdrive.storage.google_drive")));
         assert_eq!(drivers.len(), builtin_count());
     }
 
@@ -189,11 +189,11 @@ mod tests {
 
         let drivers = connector_ids(&config, StorageConnectorCatalogContext::Create);
 
-        assert!(drivers.contains(&ConnectorId::declared("asterdrive.storage.local")));
-        assert!(drivers.contains(&ConnectorId::declared("asterdrive.storage.alibaba_oss")));
-        assert!(drivers.contains(&ConnectorId::declared("asterdrive.storage.huawei_obs")));
-        assert!(drivers.contains(&ConnectorId::declared("asterdrive.storage.onedrive")));
-        assert!(drivers.contains(&ConnectorId::declared("asterdrive.storage.google_drive")));
+        assert!(drivers.contains(&ConnectorId::new("asterdrive.storage.local")));
+        assert!(drivers.contains(&ConnectorId::new("asterdrive.storage.alibaba_oss")));
+        assert!(drivers.contains(&ConnectorId::new("asterdrive.storage.huawei_obs")));
+        assert!(drivers.contains(&ConnectorId::new("asterdrive.storage.onedrive")));
+        assert!(drivers.contains(&ConnectorId::new("asterdrive.storage.google_drive")));
         assert_eq!(drivers.len(), builtin_count());
     }
 
@@ -201,22 +201,22 @@ mod tests {
     fn initial_setup_catalog_exposes_unavailable_connectors_for_presentation() {
         let single = Config::default();
         let single_drivers = connector_ids(&single, StorageConnectorCatalogContext::InitialSetup);
-        assert!(single_drivers.contains(&ConnectorId::declared("asterdrive.storage.local")));
-        assert!(single_drivers.contains(&ConnectorId::declared("asterdrive.storage.alibaba_oss")));
-        assert!(single_drivers.contains(&ConnectorId::declared("asterdrive.storage.huawei_obs")));
-        assert!(single_drivers.contains(&ConnectorId::declared("asterdrive.storage.onedrive")));
-        assert!(single_drivers.contains(&ConnectorId::declared("asterdrive.storage.google_drive")));
+        assert!(single_drivers.contains(&ConnectorId::new("asterdrive.storage.local")));
+        assert!(single_drivers.contains(&ConnectorId::new("asterdrive.storage.alibaba_oss")));
+        assert!(single_drivers.contains(&ConnectorId::new("asterdrive.storage.huawei_obs")));
+        assert!(single_drivers.contains(&ConnectorId::new("asterdrive.storage.onedrive")));
+        assert!(single_drivers.contains(&ConnectorId::new("asterdrive.storage.google_drive")));
         assert_eq!(single_drivers.len(), builtin_count());
 
         let mut cluster = Config::default();
         cluster.deployment.profile = DeploymentProfile::Cluster;
         let cluster_drivers = connector_ids(&cluster, StorageConnectorCatalogContext::InitialSetup);
-        assert!(cluster_drivers.contains(&ConnectorId::declared("asterdrive.storage.local")));
-        assert!(cluster_drivers.contains(&ConnectorId::declared("asterdrive.storage.alibaba_oss")));
-        assert!(cluster_drivers.contains(&ConnectorId::declared("asterdrive.storage.huawei_obs")));
-        assert!(cluster_drivers.contains(&ConnectorId::declared("asterdrive.storage.onedrive")));
+        assert!(cluster_drivers.contains(&ConnectorId::new("asterdrive.storage.local")));
+        assert!(cluster_drivers.contains(&ConnectorId::new("asterdrive.storage.alibaba_oss")));
+        assert!(cluster_drivers.contains(&ConnectorId::new("asterdrive.storage.huawei_obs")));
+        assert!(cluster_drivers.contains(&ConnectorId::new("asterdrive.storage.onedrive")));
         assert!(
-            cluster_drivers.contains(&ConnectorId::declared("asterdrive.storage.google_drive"))
+            cluster_drivers.contains(&ConnectorId::new("asterdrive.storage.google_drive"))
         );
         assert_eq!(cluster_drivers.len(), builtin_count());
     }
@@ -228,11 +228,11 @@ mod tests {
 
         let drivers = connector_ids(&config, StorageConnectorCatalogContext::Manage);
 
-        assert!(drivers.contains(&ConnectorId::declared("asterdrive.storage.local")));
-        assert!(drivers.contains(&ConnectorId::declared("asterdrive.storage.alibaba_oss")));
-        assert!(drivers.contains(&ConnectorId::declared("asterdrive.storage.huawei_obs")));
-        assert!(drivers.contains(&ConnectorId::declared("asterdrive.storage.onedrive")));
-        assert!(drivers.contains(&ConnectorId::declared("asterdrive.storage.google_drive")));
+        assert!(drivers.contains(&ConnectorId::new("asterdrive.storage.local")));
+        assert!(drivers.contains(&ConnectorId::new("asterdrive.storage.alibaba_oss")));
+        assert!(drivers.contains(&ConnectorId::new("asterdrive.storage.huawei_obs")));
+        assert!(drivers.contains(&ConnectorId::new("asterdrive.storage.onedrive")));
+        assert!(drivers.contains(&ConnectorId::new("asterdrive.storage.google_drive")));
         assert_eq!(drivers.len(), builtin_count());
     }
 

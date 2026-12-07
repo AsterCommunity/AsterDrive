@@ -229,10 +229,11 @@ aster_drive_storage::storage_connector_schema! {
 }
 
 impl AzureBlobConnector {
-    pub const ID: &'static str = "asterdrive.storage.azure_blob";
+    pub const ID: aster_drive_storage::ConnectorId =
+        aster_drive_storage::ConnectorId::new("asterdrive.storage.azure_blob");
 
     fn decode_config(policy: &storage_policy::Model) -> Result<AzureBlobConnectorConfigV1> {
-        super::common::decode_typed_policy_config(policy, Self::ID, 1)
+        super::common::decode_typed_policy_config(policy, &Self::ID, 1)
             .map(|(config, _behavior)| config)
     }
 
@@ -260,7 +261,7 @@ impl AzureBlobConnector {
     fn descriptor_definition() -> StorageConnectorDescriptor {
         let mut descriptor =
             object_storage_connector_descriptor(ObjectStorageConnectorDescriptorInput {
-                connector_id: aster_drive_storage::ConnectorId::declared(Self::ID),
+                connector_id: Self::ID,
                 label: "Azure Blob Storage",
                 description: "Azure Blob block blob storage policy",
                 ui: StorageConnectorUiDescriptorInput {
@@ -307,7 +308,7 @@ impl StorageConnector for AzureBlobConnector {
     fn localization(&self) -> Result<aster_drive_storage::StorageConnectorLocalization> {
         let descriptor = Self::descriptor_definition();
         super::localization::builtin_connector_localization(
-            Self::ID,
+            &Self::ID,
             &descriptor,
             localization::MESSAGES,
         )
@@ -359,16 +360,16 @@ impl StorageConnector for AzureBlobConnector {
 
     fn validate_credential_input(&self, input: &StorageConnectorCredentialInput) -> Result<()> {
         let credential: AzureBlobStaticCredentialsV1 =
-            super::common::decode_static_credential(input, Self::ID)?;
+            super::common::decode_static_credential(input, &Self::ID)?;
         super::common::validate_required_credential_field(
             &credential.azure_blob_account_name,
             "azure_blob_account_name",
-            Self::ID,
+            &Self::ID,
         )?;
         super::common::validate_required_credential_field(
             &credential.azure_blob_account_key,
             "azure_blob_account_key",
-            Self::ID,
+            &Self::ID,
         )
     }
 
@@ -380,7 +381,7 @@ impl StorageConnector for AzureBlobConnector {
     ) -> Result<Box<dyn StorageDriver>> {
         let _ = context;
         let config = super::common::decode_normalized_connector_config(connector_config)?;
-        let credentials = super::common::decode_static_credential(credential, Self::ID)?;
+        let credentials = super::common::decode_static_credential(credential, &Self::ID)?;
         Ok(Box::new(AzureBlobDriver::new(
             Self::driver_config(0, config),
             Self::driver_credentials(credentials),
@@ -394,7 +395,7 @@ impl StorageConnector for AzureBlobConnector {
     ) -> Result<super::StorageConnectorDriver> {
         let config = Self::decode_config(policy)?;
         let credentials: AzureBlobStaticCredentialsV1 =
-            super::common::runtime_static_credential(registry, policy, Self::ID)?;
+            super::common::runtime_static_credential(registry, policy, &Self::ID)?;
         Ok(super::StorageConnectorDriver::multipart(
             std::sync::Arc::new(AzureBlobDriver::new(
                 Self::driver_config(policy.chunk_size, config),
@@ -415,7 +416,7 @@ impl StorageConnector for AzureBlobConnector {
                 context,
                 policy,
                 snapshots,
-                Self::ID,
+                &Self::ID,
                 1,
             )?;
         Ok(std::sync::Arc::new(AzureBlobDriver::new(
@@ -446,7 +447,7 @@ impl StorageConnector for AzureBlobConnector {
             )?;
         let config = Self::decode_config(policy)?;
         let credentials =
-            super::common::runtime_static_credential(context.driver_registry(), policy, Self::ID)?;
+            super::common::runtime_static_credential(context.driver_registry(), policy, &Self::ID)?;
         let driver = AzureBlobDriver::new(
             Self::driver_config(policy.chunk_size, config),
             Self::driver_credentials(credentials),
@@ -481,7 +482,7 @@ impl StorageConnector for AzureBlobConnector {
         self.validate_credential_input(&credential)?;
         let config = self.validate_connector_config(&connection.storage.connector_config)?;
         let config = super::common::decode_normalized_connector_config(&config)?;
-        let credentials = super::common::decode_static_credential(&credential, Self::ID)?;
+        let credentials = super::common::decode_static_credential(&credential, &Self::ID)?;
         let driver = AzureBlobDriver::new(
             Self::driver_config(0, config),
             Self::driver_credentials(credentials),

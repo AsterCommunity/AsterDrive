@@ -151,7 +151,7 @@ impl GoogleTokenProvider {
                 *cache = super::super::decode_typed_connector_credential(
                     &self.key,
                     &row,
-                    &ConnectorId::declared(GoogleDriveConnector::ID),
+                    &GoogleDriveConnector::ID,
                     1,
                 )?;
                 Some(row)

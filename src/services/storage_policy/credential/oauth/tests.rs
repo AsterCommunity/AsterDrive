@@ -149,7 +149,7 @@ async fn setup_credential(
         &db,
         KEY,
         policy.id,
-        &ConnectorId::declared("asterdrive.storage.onedrive"),
+        &ConnectorId::new("asterdrive.storage.onedrive"),
         1,
         payload,
     )
@@ -168,7 +168,7 @@ fn decode_payload(
     crate::storage::connectors::decode_typed_connector_credential(
         KEY,
         credential,
-        &ConnectorId::declared("asterdrive.storage.onedrive"),
+        &ConnectorId::new("asterdrive.storage.onedrive"),
         1,
     )
     .unwrap()

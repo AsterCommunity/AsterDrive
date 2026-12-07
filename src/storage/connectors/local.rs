@@ -64,10 +64,11 @@ aster_drive_storage::storage_connector_schema! {
 }
 
 impl LocalConnector {
-    pub const ID: &'static str = "asterdrive.storage.local";
+    pub const ID: aster_drive_storage::ConnectorId =
+        aster_drive_storage::ConnectorId::new("asterdrive.storage.local");
 
     fn decode_config(policy: &storage_policy::Model) -> Result<LocalConnectorConfigV1> {
-        super::common::decode_typed_policy_config(policy, Self::ID, 1)
+        super::common::decode_typed_policy_config(policy, &Self::ID, 1)
             .map(|(config, _behavior)| config)
     }
 }
@@ -75,7 +76,7 @@ impl LocalConnector {
 impl LocalConnector {
     fn descriptor_definition() -> StorageConnectorDescriptor {
         StorageConnectorDescriptor {
-            connector_id: aster_drive_storage::ConnectorId::declared(Self::ID),
+            connector_id: Self::ID,
             label: "Local filesystem".to_string(),
             description: "Filesystem storage policy managed by the deployment".to_string(),
             ui: storage_connector_ui_descriptor(StorageConnectorUiDescriptorInput {
@@ -148,7 +149,7 @@ impl StorageConnector for LocalConnector {
     fn localization(&self) -> Result<aster_drive_storage::StorageConnectorLocalization> {
         let descriptor = Self::descriptor_definition();
         super::localization::builtin_connector_localization(
-            Self::ID,
+            &Self::ID,
             &descriptor,
             localization::MESSAGES,
         )

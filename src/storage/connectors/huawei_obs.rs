@@ -332,10 +332,11 @@ impl std::fmt::Debug for HuaweiCdnAuthKey {
 }
 
 impl HuaweiObsConnector {
-    pub const ID: &'static str = "asterdrive.storage.huawei_obs";
+    pub const ID: aster_drive_storage::ConnectorId =
+        aster_drive_storage::ConnectorId::new("asterdrive.storage.huawei_obs");
 
     fn decode_config(policy: &storage_policy::Model) -> Result<HuaweiObsConnectorConfigV1> {
-        super::common::decode_typed_policy_config(policy, Self::ID, 1).map(|(config, _)| config)
+        super::common::decode_typed_policy_config(policy, &Self::ID, 1).map(|(config, _)| config)
     }
 
     fn driver_config(config: HuaweiObsConnectorConfigV1) -> HuaweiObsDriverConfig {
@@ -372,7 +373,7 @@ impl HuaweiObsConnector {
     ) -> Result<HuaweiObsDriver> {
         let config = Self::decode_config(policy)?;
         let credentials: HuaweiObsStaticCredentialsV1 =
-            super::common::runtime_static_credential(registry, policy, Self::ID)?;
+            super::common::runtime_static_credential(registry, policy, &Self::ID)?;
         HuaweiObsDriver::new(
             Self::driver_config(config),
             Self::driver_credentials(credentials),
@@ -383,7 +384,7 @@ impl HuaweiObsConnector {
     fn descriptor_definition() -> StorageConnectorDescriptor {
         let mut descriptor =
             object_storage_connector_descriptor(ObjectStorageConnectorDescriptorInput {
-                connector_id: aster_drive_storage::ConnectorId::declared(Self::ID),
+                connector_id: Self::ID,
                 label: "Huawei Cloud OBS",
                 description: "Huawei Cloud OBS object storage policy with native OBS signatures",
                 ui: StorageConnectorUiDescriptorInput {
@@ -431,7 +432,7 @@ impl StorageConnector for HuaweiObsConnector {
     fn localization(&self) -> Result<aster_drive_storage::StorageConnectorLocalization> {
         let descriptor = Self::descriptor_definition();
         super::localization::builtin_connector_localization(
-            Self::ID,
+            &Self::ID,
             &descriptor,
             localization::MESSAGES,
         )
@@ -471,16 +472,16 @@ impl StorageConnector for HuaweiObsConnector {
 
     fn validate_credential_input(&self, input: &StorageConnectorCredentialInput) -> Result<()> {
         let credential: HuaweiObsStaticCredentialsV1 =
-            super::common::decode_static_credential(input, Self::ID)?;
+            super::common::decode_static_credential(input, &Self::ID)?;
         super::common::validate_required_credential_field(
             &credential.obs_access_key_id,
             "obs_access_key_id",
-            Self::ID,
+            &Self::ID,
         )?;
         super::common::validate_required_credential_field(
             &credential.obs_secret_access_key,
             "obs_secret_access_key",
-            Self::ID,
+            &Self::ID,
         )?;
         match credential.obs_cdn_auth_key {
             Some(key) if !key.0.is_empty() => {
@@ -498,7 +499,7 @@ impl StorageConnector for HuaweiObsConnector {
         credential: &StorageConnectorCredentialInput,
     ) -> Result<()> {
         let config = super::common::decode_normalized_connector_config(config)?;
-        let credential = super::common::decode_static_credential(credential, Self::ID)?;
+        let credential = super::common::decode_static_credential(credential, &Self::ID)?;
         HuaweiObsDriver::validate_config(
             &Self::driver_config(config),
             &Self::driver_credentials(credential),
@@ -514,7 +515,7 @@ impl StorageConnector for HuaweiObsConnector {
     ) -> Result<Box<dyn StorageDriver>> {
         let _ = context;
         let config = super::common::decode_normalized_connector_config(connector_config)?;
-        let credentials = super::common::decode_static_credential(credential, Self::ID)?;
+        let credentials = super::common::decode_static_credential(credential, &Self::ID)?;
         Ok(Box::new(HuaweiObsDriver::new(
             Self::driver_config(config),
             Self::driver_credentials(credentials),
@@ -543,7 +544,7 @@ impl StorageConnector for HuaweiObsConnector {
                 context,
                 policy,
                 snapshots,
-                Self::ID,
+                &Self::ID,
                 1,
             )?;
         Ok(std::sync::Arc::new(HuaweiObsDriver::new(
@@ -571,7 +572,7 @@ impl StorageConnector for HuaweiObsConnector {
                     super::common::runtime_static_credential(
                         context.driver_registry(),
                         policy,
-                        Self::ID,
+                        &Self::ID,
                     )?;
                 let config = Self::driver_config(config);
                 let credentials = Self::driver_credentials(credentials);
@@ -613,7 +614,7 @@ impl StorageConnector for HuaweiObsConnector {
                     self.validate_connector_config(&connection.storage.connector_config)?;
                 self.validate_connection_credential(&connector_config, &credential)?;
                 let config = super::common::decode_normalized_connector_config(&connector_config)?;
-                let credentials = super::common::decode_static_credential(&credential, Self::ID)?;
+                let credentials = super::common::decode_static_credential(&credential, &Self::ID)?;
                 let config = Self::driver_config(config);
                 let credentials = Self::driver_credentials(credentials);
                 let result = ObsCorsClient::new(&config, &credentials)?

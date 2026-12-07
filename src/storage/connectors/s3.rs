@@ -68,7 +68,7 @@ pub(super) fn s3_compatible_promotion_descriptor(
     }
     StorageConnectorPromotionDescriptor {
         promotion_id: StorageConnectorPromotionId::declared(input.promotion_id),
-        source_connector_id: aster_drive_storage::ConnectorId::declared(S3Connector::ID),
+        source_connector_id: S3Connector::ID,
         description_key: input.description_key.to_string(),
         confirmation_key: input.confirmation_key.to_string(),
         requirements: input.requirements,
@@ -185,7 +185,7 @@ impl S3Connector {
     pub const ID: &'static str = "asterdrive.storage.s3";
 
     fn decode_config(policy: &storage_policy::Model) -> Result<S3ConnectorConfigV1> {
-        super::common::decode_typed_policy_config(policy, Self::ID, 1)
+        super::common::decode_typed_policy_config(policy, &Self::ID, 1)
             .map(|(config, _behavior)| config)
     }
 
@@ -213,7 +213,7 @@ impl S3Connector {
 impl S3Connector {
     fn descriptor_definition() -> StorageConnectorDescriptor {
         object_storage_connector_descriptor(ObjectStorageConnectorDescriptorInput {
-            connector_id: aster_drive_storage::ConnectorId::declared(Self::ID),
+            connector_id: Self::ID,
             label: "S3-compatible object storage",
             description: "S3-compatible object storage policy",
             ui: StorageConnectorUiDescriptorInput {
@@ -257,7 +257,7 @@ impl StorageConnector for S3Connector {
     fn localization(&self) -> Result<aster_drive_storage::StorageConnectorLocalization> {
         let descriptor = Self::descriptor_definition();
         super::localization::builtin_connector_localization(
-            Self::ID,
+            &Self::ID,
             &descriptor,
             localization::MESSAGES,
         )
@@ -298,16 +298,16 @@ impl StorageConnector for S3Connector {
 
     fn validate_credential_input(&self, input: &StorageConnectorCredentialInput) -> Result<()> {
         let credential: S3StaticCredentialsV1 =
-            super::common::decode_static_credential(input, Self::ID)?;
+            super::common::decode_static_credential(input, &Self::ID)?;
         super::common::validate_required_credential_field(
             &credential.s3_access_key_id,
             "s3_access_key_id",
-            Self::ID,
+            &Self::ID,
         )?;
         super::common::validate_required_credential_field(
             &credential.s3_secret_access_key,
             "s3_secret_access_key",
-            Self::ID,
+            &Self::ID,
         )
     }
 
@@ -319,7 +319,7 @@ impl StorageConnector for S3Connector {
     ) -> Result<Box<dyn StorageDriver>> {
         let _ = context;
         let config = super::common::decode_normalized_connector_config(connector_config)?;
-        let credentials = super::common::decode_static_credential(credential, Self::ID)?;
+        let credentials = super::common::decode_static_credential(credential, &Self::ID)?;
         Ok(Box::new(S3Driver::new(
             Self::driver_config(config),
             Self::driver_credentials(credentials),
@@ -335,7 +335,7 @@ impl StorageConnector for S3Connector {
     ) -> Result<super::StorageConnectorDriver> {
         let config = Self::decode_config(policy)?;
         let credentials: S3StaticCredentialsV1 =
-            super::common::runtime_static_credential(registry, policy, Self::ID)?;
+            super::common::runtime_static_credential(registry, policy, &Self::ID)?;
         Ok(super::StorageConnectorDriver::multipart(
             std::sync::Arc::new(S3Driver::new(
                 Self::driver_config(config),
@@ -358,7 +358,7 @@ impl StorageConnector for S3Connector {
                 context,
                 policy,
                 snapshots,
-                Self::ID,
+                &Self::ID,
                 1,
             )?;
         Ok(std::sync::Arc::new(S3Driver::new(

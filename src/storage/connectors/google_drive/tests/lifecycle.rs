@@ -82,7 +82,7 @@ async fn runtime_factory_requires_authorization_and_reloads_revocation() {
             .build_authorized_driver(
                 &context.policy,
                 StorageConnectorRuntimeCredential::new(
-                    ConnectorId::declared(GoogleDriveConnector::ID),
+                    GoogleDriveConnector::ID,
                     ()
                 )
             )
@@ -144,7 +144,7 @@ async fn missing_authorization_cannot_start_a_flow_or_change_failure_state() {
         &context.db,
         KEY,
         context.policy.id,
-        &ConnectorId::declared(GoogleDriveConnector::ID),
+        &GoogleDriveConnector::ID,
         1,
         &value,
     )
@@ -209,7 +209,7 @@ async fn cleanup_factory_requires_a_bound_valid_snapshot_and_survives_row_deleti
         (context.policy.id + 1, "{}"),
     ] {
         let invalid = StoragePolicyCleanupDriverSnapshot::encode(
-            ConnectorId::declared(GoogleDriveConnector::ID),
+            GoogleDriveConnector::ID,
             1,
             &GoogleDriveCleanupSnapshot {
                 credential_ciphertext: crypto::encrypt_connector_credential(

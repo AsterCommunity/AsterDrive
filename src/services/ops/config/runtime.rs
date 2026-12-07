@@ -12,7 +12,6 @@ use tokio_util::sync::CancellationToken;
 use crate::errors::{AsterError, Result};
 use crate::runtime::SharedRuntimeState;
 
-pub const CONFIG_RELOAD_NAMESPACE: &str = "aster_drive";
 pub const STORAGE_TOPOLOGY_RELOAD_KEY: &str = "__aster_drive.storage_topology";
 pub(crate) const USER_POLICY_GROUP_RELOAD_KEY_PREFIX: &str = "__aster_drive.user_policy_group.";
 // Redis pub/sub is a prompt reload hint, not durable delivery. Every enabled
@@ -157,28 +156,10 @@ async fn reconcile_user_policy_groups(
         else {
             continue;
         };
-        refresh_user_policy_group(state, user_id).await?;
-    }
-    Ok(())
-}
-
-/// Re-reads one user's policy group assignment from the writer into the local
-/// policy snapshot; a deleted user or a cleared assignment removes the entry.
-pub(crate) async fn refresh_user_policy_group(
-    state: &impl SharedRuntimeState,
-    user_id: i64,
-) -> Result<()> {
-    match crate::db::repository::user_repo::find_by_id(state.writer_db(), user_id).await {
-        Ok(user) => match user.policy_group_id {
-            Some(group_id) => state
-                .policy_snapshot()
-                .set_user_policy_group(user_id, group_id),
-            None => state.policy_snapshot().remove_user_policy_group(user_id),
-        },
-        Err(crate::errors::AsterError::RecordNotFound(_)) => {
-            state.policy_snapshot().remove_user_policy_group(user_id);
-        }
-        Err(error) => return Err(error),
+        state
+            .policy_snapshot()
+            .refresh_user_policy_group(state.writer_db(), user_id)
+            .await?;
     }
     Ok(())
 }
@@ -389,12 +370,12 @@ mod tests {
     fn config_sync_settings_are_disabled_by_default() {
         let runtime = aster_forge_config::build_config_sync_runtime(
             &ConfigSyncConfig::default(),
-            super::CONFIG_RELOAD_NAMESPACE,
+            crate::constants::PRODUCT_NAMESPACE.as_str(),
         )
         .expect("default config sync should be valid");
 
         assert!(!runtime.enabled());
-        assert_eq!(runtime.namespace(), "aster_drive");
+        assert_eq!(runtime.namespace(), "com.astercosm.drive");
         assert!(runtime.runtime_id().starts_with("runtime-"));
     }
 
@@ -406,7 +387,7 @@ mod tests {
                 endpoint: aster_forge_config::ConfigSyncEndpoint::default(),
                 topic: "aster_drive.test".to_string(),
             },
-            super::CONFIG_RELOAD_NAMESPACE,
+            crate::constants::PRODUCT_NAMESPACE.as_str(),
         );
         let Err(error) = result else {
             panic!("redis config sync without endpoint should fail");
@@ -548,12 +529,12 @@ mod tests {
         let notifier: aster_forge_config::SharedConfigChangeNotifier =
             Arc::new(aster_forge_config::InMemoryConfigNotifier::default());
         let receiver = aster_forge_config::ConfigSyncRuntime::with_notifier_for_test(
-            super::CONFIG_RELOAD_NAMESPACE,
+            crate::constants::PRODUCT_NAMESPACE.as_str(),
             "receiver-runtime",
             notifier.clone(),
         );
         let publisher = aster_forge_config::ConfigSyncRuntime::with_notifier_for_test(
-            super::CONFIG_RELOAD_NAMESPACE,
+            crate::constants::PRODUCT_NAMESPACE.as_str(),
             "publisher-runtime",
             notifier,
         );
@@ -685,7 +666,7 @@ mod tests {
         let notifier: aster_forge_config::SharedConfigChangeNotifier =
             Arc::new(aster_forge_config::InMemoryConfigNotifier::default());
         let runtime = aster_forge_config::ConfigSyncRuntime::with_notifier_for_test(
-            super::CONFIG_RELOAD_NAMESPACE,
+            crate::constants::PRODUCT_NAMESPACE.as_str(),
             "periodic-recovery",
             notifier,
         );
@@ -774,7 +755,7 @@ mod tests {
         let notifier: aster_forge_config::SharedConfigChangeNotifier =
             Arc::new(aster_forge_config::InMemoryConfigNotifier::default());
         let runtime = aster_forge_config::ConfigSyncRuntime::with_notifier_for_test(
-            super::CONFIG_RELOAD_NAMESPACE,
+            crate::constants::PRODUCT_NAMESPACE.as_str(),
             "initial-recovery",
             notifier,
         );
@@ -910,12 +891,12 @@ mod tests {
         let notifier = Arc::new(SubscriptionProbe::default());
         let transport: aster_forge_config::SharedConfigChangeNotifier = notifier.clone();
         let receiver = aster_forge_config::ConfigSyncRuntime::with_notifier_for_test(
-            super::CONFIG_RELOAD_NAMESPACE,
+            crate::constants::PRODUCT_NAMESPACE.as_str(),
             "failure-receiver",
             transport.clone(),
         );
         let publisher = aster_forge_config::ConfigSyncRuntime::with_notifier_for_test(
-            super::CONFIG_RELOAD_NAMESPACE,
+            crate::constants::PRODUCT_NAMESPACE.as_str(),
             "failure-publisher",
             transport,
         );

@@ -41,7 +41,7 @@ async fn test_runtime() -> (
         .await
         .expect("config CLI test should subscribe");
     let runtime = aster_forge_config::ConfigSyncRuntime::with_notifier_for_test(
-        crate::services::ops::config::runtime::CONFIG_RELOAD_NAMESPACE,
+        crate::constants::PRODUCT_NAMESPACE.as_str(),
         "cli-test-runtime",
         notifier as aster_forge_config::SharedConfigChangeNotifier,
     );

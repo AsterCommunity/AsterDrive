@@ -13,6 +13,9 @@ use aster_forge_runtime::HealthStatus;
 const READY_DB_UNAVAILABLE_MESSAGE: &str = "Database unavailable";
 const READY_CACHE_UNAVAILABLE_MESSAGE: &str = "Cache unavailable";
 const READY_STORAGE_UNAVAILABLE_MESSAGE: &str = "Storage unavailable";
+/// Realm of the `/health/metrics` Basic challenge.
+#[cfg(feature = "metrics")]
+const METRICS_BASIC_AUTH_REALM: &str = "AsterDrive metrics";
 
 /// Builds the primary-node `/health` scope: liveness, readiness, and optional
 /// memory/metrics routes depending on feature flags and configuration.
@@ -51,9 +54,8 @@ fn attach_optional_routes(
             return scope;
         }
         scope.service(
-            aster_forge_observability::actix::prometheus_resource("/metrics").wrap(
-                actix_web::middleware::from_fn(crate::api::middleware::metrics_auth::middleware),
-            ),
+            aster_forge_observability::actix::prometheus_resource("/metrics")
+                .wrap(aster_forge_middleware::actix::metrics_auth::MetricsBasicAuthMiddleware),
         )
     }
     #[cfg(not(feature = "metrics"))]
@@ -61,6 +63,28 @@ fn attach_optional_routes(
         let _ = config;
         scope
     }
+}
+
+/// Builds the process-wide scrape credential checker the `/health/metrics` middleware reads from
+/// app data. Construct it once per process, outside the HTTP worker factory, so the password
+/// budget is not multiplied by the worker count; a missing `basic_auth` section disables it.
+///
+/// # Errors
+///
+/// [`MetricsBasicAuthError`](aster_forge_middleware::actix::metrics_auth::MetricsBasicAuthError)
+/// when the product realm cannot be sent in a challenge.
+#[cfg(feature = "metrics")]
+pub fn metrics_basic_auth(
+    config: &ObservabilityConfig,
+) -> Result<
+    web::Data<aster_forge_middleware::actix::metrics_auth::MetricsBasicAuth>,
+    aster_forge_middleware::actix::metrics_auth::MetricsBasicAuthError,
+> {
+    aster_forge_middleware::actix::metrics_auth::MetricsBasicAuth::new(
+        config.prometheus.basic_auth.clone().unwrap_or_default(),
+        METRICS_BASIC_AUTH_REALM,
+    )
+    .map(web::Data::new)
 }
 
 /// Liveness probe: reports whether this role is running and its local task workers
@@ -232,6 +256,9 @@ fn status_response(status: &str) -> HealthResponse {
         status: status.to_string(),
     }
 }
+
+#[cfg(all(test, feature = "metrics"))]
+mod metrics_auth_tests;
 
 #[cfg(test)]
 mod tests {

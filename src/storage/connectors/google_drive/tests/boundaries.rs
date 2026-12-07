@@ -317,7 +317,7 @@ async fn invalid_flow_binding_and_changed_application_are_rejected_without_netwo
                     &context.db,
                     KEY,
                     context.policy.id,
-                    &ConnectorId::declared(GoogleDriveConnector::ID),
+                    &GoogleDriveConnector::ID,
                     1,
                     &changed,
                 )
@@ -503,7 +503,7 @@ async fn application_changes_during_exchange_and_before_final_commit_are_both_pr
                 &context.db,
                 KEY,
                 context.policy.id,
-                &ConnectorId::declared(GoogleDriveConnector::ID),
+                &GoogleDriveConnector::ID,
                 1,
                 &changed,
             )

@@ -115,10 +115,11 @@ aster_drive_storage::storage_connector_schema! {
 }
 
 impl RemoteConnector {
-    pub const ID: &'static str = "asterdrive.storage.remote";
+    pub const ID: aster_drive_storage::ConnectorId =
+        aster_drive_storage::ConnectorId::new("asterdrive.storage.remote");
 
     fn decode_config(policy: &storage_policy::Model) -> Result<RemoteConnectorConfigV1> {
-        super::common::decode_typed_policy_config(policy, Self::ID, 1)
+        super::common::decode_typed_policy_config(policy, &Self::ID, 1)
             .map(|(config, _behavior)| config)
     }
 
@@ -165,7 +166,7 @@ impl RemoteConnector {
 impl RemoteConnector {
     fn descriptor_definition() -> StorageConnectorDescriptor {
         StorageConnectorDescriptor {
-            connector_id: aster_drive_storage::ConnectorId::declared(Self::ID),
+            connector_id: Self::ID,
             label: "Remote node".to_string(),
             description: "Remote follower node storage policy".to_string(),
             ui: storage_connector_ui_descriptor(StorageConnectorUiDescriptorInput {
@@ -242,7 +243,7 @@ impl StorageConnector for RemoteConnector {
     fn localization(&self) -> Result<aster_drive_storage::StorageConnectorLocalization> {
         let descriptor = Self::descriptor_definition();
         super::localization::builtin_connector_localization(
-            Self::ID,
+            &Self::ID,
             &descriptor,
             localization::MESSAGES,
         )
@@ -402,7 +403,7 @@ impl StorageConnector for RemoteConnector {
         let remote = managed_follower_repo::find_by_id(context.writer_db(), remote_node_id).await?;
         let encryption_key = &context.config().auth.storage_credential_secret_key;
         StoragePolicyCleanupDriverSnapshot::encode(
-            aster_drive_storage::ConnectorId::declared(Self::ID),
+            Self::ID,
             CLEANUP_SNAPSHOT_SCHEMA_VERSION,
             &RemoteCleanupSnapshotV1 {
                 id: remote.id,
@@ -491,7 +492,7 @@ fn remote_snapshot_from_cleanup_input(
         .ok_or_else(|| {
             AsterError::validation_error("remote storage policy cleanup missing remote snapshot")
         })?
-        .decode(RemoteConnector::ID, CLEANUP_SNAPSHOT_SCHEMA_VERSION)
+        .decode(&RemoteConnector::ID, CLEANUP_SNAPSHOT_SCHEMA_VERSION)
 }
 
 fn remote_snapshot_secret_aad(policy_id: i64, remote_node_id: i64, field: &str) -> String {

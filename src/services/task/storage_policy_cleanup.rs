@@ -396,7 +396,7 @@ mod tests {
         }
 
         let snapshot = StoragePolicyCleanupDriverSnapshot::encode(
-            ConnectorId::declared("asterdrive.storage.onedrive"),
+            ConnectorId::new("asterdrive.storage.onedrive"),
             1,
             &serde_json::json!({ "credential": "snapshot" }),
         )
@@ -418,7 +418,7 @@ mod tests {
         assert!(!can_create_cleanup_task_with_snapshot(&registry, &remote, &None).unwrap());
 
         let snapshot = StoragePolicyCleanupDriverSnapshot::encode(
-            ConnectorId::declared("asterdrive.storage.remote"),
+            ConnectorId::new("asterdrive.storage.remote"),
             1,
             &serde_json::json!({ "remote_node": 7 }),
         )

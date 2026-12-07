@@ -372,7 +372,7 @@ impl MicrosoftGraphAccessTokenProvider for MicrosoftGraphCredentialTokenProvider
                             event: OAUTH_AUDIT_EVENT_CREDENTIAL_REFRESHED,
                             result: OAUTH_AUDIT_RESULT_RECOVERED,
                             policy_id: Some(self.policy_id),
-                            connector_id: Some(super::OneDriveConnector::ID),
+                            connector_id: Some(super::OneDriveConnector::ID.as_str()),
                             provider: Some(StorageCredentialProvider::MicrosoftGraph),
                             reason: Some(
                                 "refresh token was already rotated by another provider instance",
@@ -448,7 +448,7 @@ impl MicrosoftGraphAccessTokenProvider for MicrosoftGraphCredentialTokenProvider
                         event: OAUTH_AUDIT_EVENT_CREDENTIAL_REFRESHED,
                         result: OAUTH_AUDIT_RESULT_RECOVERED,
                         policy_id: Some(self.policy_id),
-                        connector_id: Some(super::OneDriveConnector::ID),
+                        connector_id: Some(super::OneDriveConnector::ID.as_str()),
                         provider: Some(StorageCredentialProvider::MicrosoftGraph),
                         reason: Some(
                             "refresh token was already rotated by another provider instance",
@@ -480,7 +480,7 @@ impl MicrosoftGraphAccessTokenProvider for MicrosoftGraphCredentialTokenProvider
                 event: OAUTH_AUDIT_EVENT_CREDENTIAL_REFRESHED,
                 result: OAUTH_AUDIT_RESULT_SUCCESS,
                 policy_id: Some(self.policy_id),
-                connector_id: Some(super::OneDriveConnector::ID),
+                connector_id: Some(super::OneDriveConnector::ID.as_str()),
                 provider: Some(StorageCredentialProvider::MicrosoftGraph),
                 fields: Some(&fields),
                 ..Default::default()
@@ -594,14 +594,14 @@ impl MicrosoftGraphCredentialTokenProvider {
         let ciphertext = crypto::encrypt_connector_credential(
             &self.encryption_key,
             self.policy_id,
-            super::OneDriveConnector::ID,
+            super::OneDriveConnector::ID.as_str(),
             1,
             &plaintext,
         )?;
         storage_policy_connector_credential_repo::update_if_revision(
             &self.persistence.db,
             self.policy_id,
-            super::OneDriveConnector::ID,
+            super::OneDriveConnector::ID.as_str(),
             1,
             expected_revision,
             ciphertext,
@@ -627,7 +627,7 @@ impl MicrosoftGraphCredentialTokenProvider {
             crate::storage::connectors::decode_typed_connector_credential(
                 &self.encryption_key,
                 &credential,
-                &aster_drive_storage::ConnectorId::declared(super::OneDriveConnector::ID),
+                &super::OneDriveConnector::ID,
                 1,
             )?;
         let Some(authorization) = payload.authorization.as_ref() else {
@@ -679,7 +679,7 @@ impl MicrosoftGraphCredentialTokenProvider {
                 event: OAUTH_AUDIT_EVENT_REAUTH_REQUIRED,
                 result: OAUTH_AUDIT_RESULT_FAILED,
                 policy_id: Some(self.policy_id),
-                connector_id: Some(super::OneDriveConnector::ID),
+                connector_id: Some(super::OneDriveConnector::ID.as_str()),
                 provider: Some(StorageCredentialProvider::MicrosoftGraph),
                 fields: Some(&fields),
                 reason: Some(reason),

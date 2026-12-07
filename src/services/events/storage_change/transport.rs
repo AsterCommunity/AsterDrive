@@ -182,8 +182,8 @@ mod tests {
     #[test]
     fn derives_storage_topic_without_reusing_config_channel() {
         assert_eq!(
-            storage_change_topic("aster_drive.config_reload"),
-            "aster_drive.storage_events"
+            storage_change_topic("com.astercosm.drive.config_reload"),
+            "com.astercosm.drive.storage_events"
         );
         assert_eq!(
             storage_change_topic("custom.notifications"),
@@ -281,14 +281,14 @@ mod tests {
         let config = ConfigSyncConfig {
             backend: "redis".to_string(),
             endpoint: "redis://127.0.0.1:6379/0".into(),
-            topic: "aster_drive.config_reload".to_string(),
+            topic: "com.astercosm.drive.config_reload".to_string(),
         };
         let bus = build_storage_change_bus(&config).expect("valid Redis config should be accepted");
         assert_eq!(
             bus.transport()
                 .expect("Redis backend should create a transport")
                 .topic(),
-            "aster_drive.storage_events"
+            "com.astercosm.drive.storage_events"
         );
     }
 
@@ -298,7 +298,7 @@ mod tests {
             let config = ConfigSyncConfig {
                 backend: "redis".to_string(),
                 endpoint: endpoint.into(),
-                topic: "aster_drive.config_reload".to_string(),
+                topic: "com.astercosm.drive.config_reload".to_string(),
             };
             let error = match build_storage_change_bus(&config) {
                 Ok(_) => panic!("invalid Redis endpoint should fail configuration"),
@@ -317,7 +317,7 @@ mod tests {
                 Some("raw user".to_string()),
                 Some("raw#password".to_string()),
             ),
-            topic: "aster_drive.config_reload".to_string(),
+            topic: "com.astercosm.drive.config_reload".to_string(),
         };
 
         let bus = build_storage_change_bus(&config)
@@ -326,7 +326,7 @@ mod tests {
             bus.transport()
                 .expect("Redis backend should create a transport")
                 .topic(),
-            "aster_drive.storage_events"
+            "com.astercosm.drive.storage_events"
         );
     }
 

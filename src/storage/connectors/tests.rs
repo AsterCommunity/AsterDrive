@@ -75,15 +75,16 @@ fn unified_registry_exposes_remote_target_scope_for_reusable_provider_connectors
         "asterdrive.storage.huawei_obs",
     ] {
         let connector = registry
-            .require_remote_target_connector(&aster_drive_storage::ConnectorId::declared(
-                connector_id,
-            ))
+            .require_remote_target_connector(
+                &aster_drive_storage::ConnectorId::parse(connector_id)
+                    .expect("built-in connector id"),
+            )
             .expect("provider should be reusable for remote targets");
         assert_eq!(connector.descriptor().connector_id.as_str(), connector_id);
     }
 
     let onedrive = registry
-        .require_connector(&aster_drive_storage::ConnectorId::declared(
+        .require_connector(&aster_drive_storage::ConnectorId::new(
             "asterdrive.storage.onedrive",
         ))
         .expect("OneDrive connector should remain available for policies");
@@ -137,13 +138,13 @@ fn registry() -> &'static StorageConnectorRegistry {
     &REGISTRY
 }
 
-fn connector(id: &'static str) -> &'static dyn StorageConnector {
+fn connector(id: ConnectorId) -> &'static dyn StorageConnector {
     registry()
-        .require_connector(&ConnectorId::declared(id))
+        .require_connector(&id)
         .expect("registered connector")
 }
 
-fn descriptor(id: &'static str) -> StorageConnectorDescriptor {
+fn descriptor(id: ConnectorId) -> StorageConnectorDescriptor {
     connector(id).descriptor()
 }
 
@@ -177,7 +178,7 @@ fn connector_icon_default_and_registry_lookup_are_explicit() {
     let connector_without_icon = contract_connector(descriptor(LocalConnector::ID));
     assert!(connector_without_icon.icon().is_none());
 
-    let connector_id = ConnectorId::declared(LocalConnector::ID);
+    let connector_id = LocalConnector::ID;
     let icon = registry()
         .icon(&connector_id)
         .expect("registered connector icon");
@@ -187,7 +188,7 @@ fn connector_icon_default_and_registry_lookup_are_explicit() {
     assert_eq!(icon.revision, "1");
     assert!(
         registry()
-            .icon(&ConnectorId::declared("example.storage.missing"))
+            .icon(&ConnectorId::new("example.storage.missing"))
             .is_none()
     );
 }
@@ -368,10 +369,10 @@ fn onedrive_config(
     }
 }
 
-fn policy<T: serde::Serialize>(connector_id: &'static str, values: T) -> storage_policy::Model {
+fn policy<T: serde::Serialize>(connector_id: ConnectorId, values: T) -> storage_policy::Model {
     super::test_support::policy(
-        connector_id,
-        descriptor(connector_id).config_schema_version,
+        connector_id.clone(),
+        descriptor(connector_id.clone()).config_schema_version,
         values,
         StoragePolicyBehaviorConfig::default(),
     )
@@ -546,23 +547,17 @@ fn registry_rejects_duplicate_and_unknown_connector_ids() {
     };
     assert!(error.to_string().contains("registered more than once"));
 
-    let error = match registry().require_connector(&ConnectorId::declared("com.example.missing")) {
+    let error = match registry().require_connector(&ConnectorId::new("com.example.missing")) {
         Ok(_) => panic!("unknown connector id must fail lookup"),
         Err(error) => error,
     };
     assert!(error.to_string().contains("is not registered"));
 
     let input_error = registry()
-        .require_input_connector(&ConnectorId::declared("com.example.missing"))
+        .require_input_connector(&ConnectorId::new("com.example.missing"))
         .err()
         .expect("unknown request connector id must be rejected as input");
     assert_eq!(input_error.code(), "E005");
-
-    let invalid_input_error = registry()
-        .require_input_connector(&ConnectorId::declared("INVALID ID"))
-        .err()
-        .expect("invalid request connector id must be rejected as input");
-    assert_eq!(invalid_input_error.code(), "E005");
 }
 
 #[test]
@@ -662,7 +657,7 @@ fn registry_rejects_invalid_cross_connector_promotion_contracts() {
 
     let mut incompatible_credentials = target;
     incompatible_credentials.promotions[0].source_connector_id =
-        ConnectorId::declared(LocalConnector::ID);
+        LocalConnector::ID;
     let error = match StorageConnectorRegistry::new(vec![
         Arc::new(LocalConnector),
         contract_connector(incompatible_credentials),
@@ -683,10 +678,10 @@ fn registry_accepts_credential_free_and_string_select_promotion_contracts() {
     };
 
     let mut credential_free_target = descriptor(LocalConnector::ID);
-    credential_free_target.connector_id = ConnectorId::declared("com.example.local_target");
+    credential_free_target.connector_id = ConnectorId::new("com.example.local_target");
     credential_free_target.promotions = vec![StorageConnectorPromotionDescriptor {
         promotion_id: StorageConnectorPromotionId::declared("promote_local"),
-        source_connector_id: ConnectorId::declared(LocalConnector::ID),
+        source_connector_id: LocalConnector::ID,
         description_key: "promotion_desc".to_string(),
         confirmation_key: "promotion_confirm".to_string(),
         requirements: Vec::new(),
@@ -718,7 +713,7 @@ fn registry_accepts_credential_free_and_string_select_promotion_contracts() {
     .expect("Text to Secret credential mapping should remain compatible");
 
     let mut select_source = descriptor(LocalConnector::ID);
-    select_source.connector_id = ConnectorId::declared("com.example.select_source");
+    select_source.connector_id = ConnectorId::new("com.example.select_source");
     select_source
         .fields
         .push(storage_connector_field_with_options(
@@ -730,7 +725,7 @@ fn registry_accepts_credential_free_and_string_select_promotion_contracts() {
             vec!["standard", "archive"],
         ));
     let mut select_target = descriptor(LocalConnector::ID);
-    select_target.connector_id = ConnectorId::declared("com.example.select_target");
+    select_target.connector_id = ConnectorId::new("com.example.select_target");
     select_target.promotions = vec![StorageConnectorPromotionDescriptor {
         promotion_id: StorageConnectorPromotionId::declared("promote_select"),
         source_connector_id: select_source.connector_id.clone(),
@@ -786,7 +781,7 @@ fn registry_rejects_localization_for_another_connector() {
         .expect("local localization");
     let bundle = source.bundle(&aster_drive_model::types::LocaleTag::parse("en").unwrap());
     let localization = aster_drive_storage::StorageConnectorLocalization::new(
-        ConnectorId::declared("com.example.other"),
+        ConnectorId::new("com.example.other"),
         bundle.resolved_locale,
         "test",
         BTreeMap::from([(bundle.requested_locale, bundle.messages)]),
@@ -881,7 +876,7 @@ async fn static_credential_cleanup_snapshot_survives_policy_row_deletion_without
         &db,
         KEY,
         policy.id,
-        &ConnectorId::declared(super::s3::S3Connector::ID),
+        &super::s3::S3Connector::ID,
         1,
         &credential,
     )
@@ -1092,13 +1087,13 @@ fn built_in_connector_capacity_claims_match_runtime_probe_support() {
 
     for connector_id in capacity_supported {
         assert!(
-            connector(connector_id).descriptor().capabilities.capacity,
+            connector(connector_id.clone()).descriptor().capabilities.capacity,
             "{connector_id} should advertise capacity probing"
         );
     }
     for connector_id in capacity_unsupported {
         assert!(
-            !connector(connector_id).descriptor().capabilities.capacity,
+            !connector(connector_id.clone()).descriptor().capabilities.capacity,
             "{connector_id} should not advertise a portable capacity probe"
         );
     }
@@ -1107,7 +1102,7 @@ fn built_in_connector_capacity_claims_match_runtime_probe_support() {
 #[test]
 fn network_capacity_probe_timeout_descriptor_is_shared_and_local_stays_fixed() {
     for connector_id in [OneDriveConnector::ID, RemoteConnector::ID] {
-        let descriptor = descriptor(connector_id);
+        let descriptor = descriptor(connector_id.clone());
         let field = descriptor
             .fields
             .iter()
@@ -1158,9 +1153,9 @@ fn network_capacity_probe_timeout_defaults_and_enforces_integer_boundaries() {
         let mut values = serde_json::from_value::<BTreeMap<String, serde_json::Value>>(config)
             .expect("typed config should serialize to a field map");
         values.remove("capacity_probe_timeout_secs");
-        let normalized = connector(connector_id)
+        let normalized = connector(connector_id.clone())
             .validate_connector_config(&ConnectorConfigEnvelope::new(
-                ConnectorId::declared(connector_id),
+                connector_id.clone(),
                 1,
                 values.clone(),
             ))
@@ -1176,9 +1171,9 @@ fn network_capacity_probe_timeout_defaults_and_enforces_integer_boundaries() {
                 "capacity_probe_timeout_secs".to_string(),
                 serde_json::json!(timeout),
             );
-            let normalized = connector(connector_id)
+            let normalized = connector(connector_id.clone())
                 .validate_connector_config(&ConnectorConfigEnvelope::new(
-                    ConnectorId::declared(connector_id),
+                    connector_id.clone(),
                     1,
                     values.clone(),
                 ))
@@ -1198,9 +1193,9 @@ fn network_capacity_probe_timeout_defaults_and_enforces_integer_boundaries() {
         ] {
             values.insert("capacity_probe_timeout_secs".to_string(), invalid.clone());
             assert!(
-                connector(connector_id)
+                connector(connector_id.clone())
                     .validate_connector_config(&ConnectorConfigEnvelope::new(
-                        ConnectorId::declared(connector_id),
+                        connector_id.clone(),
                         1,
                         values.clone(),
                     ))
@@ -1255,7 +1250,7 @@ fn transfer_strategy_descriptors_keep_upload_and_download_copy_distinct() {
     ] {
         match connector_id {
             TencentCosConnector::ID => {
-                let fields = descriptor(connector_id).fields;
+                let fields = descriptor(connector_id.clone()).fields;
                 let field = fields
                     .iter()
                     .find(|field| field.name == "object_storage_upload_strategy")
@@ -1269,7 +1264,7 @@ fn transfer_strategy_descriptors_keep_upload_and_download_copy_distinct() {
                 );
             }
             _ => assert_transfer_strategy_copy(
-                &descriptor(connector_id),
+                &descriptor(connector_id.clone()),
                 "object_storage_upload_strategy",
                 "upload_strategy_relay_stream",
                 "upload_strategy_relay_stream_desc",
@@ -1278,7 +1273,7 @@ fn transfer_strategy_descriptors_keep_upload_and_download_copy_distinct() {
             ),
         }
         assert_transfer_strategy_copy(
-            &descriptor(connector_id),
+            &descriptor(connector_id.clone()),
             "object_storage_download_strategy",
             "download_strategy_relay_stream",
             "download_strategy_relay_stream_desc",
@@ -1500,7 +1495,7 @@ fn typed_connector_config_round_trips_and_rejects_unknown_fields() {
     );
     values.insert("bucket".to_string(), serde_json::json!("archive"));
     values.insert("unknown".to_string(), serde_json::json!(true));
-    let unknown = ConnectorConfigEnvelope::new(ConnectorId::declared(S3Connector::ID), 1, values);
+    let unknown = ConnectorConfigEnvelope::new(S3Connector::ID, 1, values);
     let error = connector
         .validate_connector_config(&unknown)
         .expect_err("unknown connector field must fail");
@@ -2064,18 +2059,18 @@ fn persisted_huawei_obs_configs_default_to_origin_and_preserve_dormant_cdn_setti
 }
 
 fn assert_empty_base_path_normalizes<T>(
-    connector_id: &'static str,
+    connector_id: ConnectorId,
     config: T,
     expected_base_path: &str,
 ) where
     T: serde::Serialize + serde::de::DeserializeOwned,
 {
     let input = super::test_support::connection_config(
-        connector_id,
-        descriptor(connector_id).config_schema_version,
+        connector_id.clone(),
+        descriptor(connector_id.clone()).config_schema_version,
         config,
     );
-    let normalized = connector(connector_id)
+    let normalized = connector(connector_id.clone())
         .validate_connector_config(&input)
         .expect("an empty optional base_path should normalize");
     let typed: T = serde_json::from_value(
@@ -2127,7 +2122,7 @@ fn optional_empty_base_paths_decode_without_weakening_required_fields() {
     missing_required.remove("endpoint");
     let error = connector(S3Connector::ID)
         .validate_connector_config(&ConnectorConfigEnvelope::new(
-            ConnectorId::declared(S3Connector::ID),
+            S3Connector::ID,
             1,
             missing_required,
         ))
@@ -2657,7 +2652,7 @@ fn built_in_connector_descriptors_do_not_duplicate_core_native_behavior_state() 
     );
     for connector_id in [LocalConnector::ID, OneDriveConnector::ID, SftpConnector::ID] {
         assert!(
-            !descriptor(connector_id)
+            !descriptor(connector_id.clone())
                 .capabilities
                 .custom_download_base_url,
             "connector {connector_id} must not advertise a custom download base URL"

@@ -8,7 +8,7 @@ use aster_drive_storage::{
 use crate::errors::{AsterError, Result};
 
 pub(super) fn builtin_connector_localization(
-    connector_id: &'static str,
+    connector_id: ConnectorId,
     descriptor: &StorageConnectorDescriptor,
     connector_messages: &'static [StorageConnectorLocalizationMessage<'static>],
 ) -> Result<StorageConnectorLocalization> {
@@ -18,7 +18,7 @@ pub(super) fn builtin_connector_localization(
     // may need messages for credential state or other connector-owned views
     // that are not themselves descriptor fields.
     StorageConnectorLocalization::from_messages(
-        ConnectorId::declared(connector_id),
+        connector_id,
         "en",
         super::common::LOCALIZATION_MESSAGES
             .iter()

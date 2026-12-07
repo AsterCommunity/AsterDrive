@@ -277,10 +277,11 @@ impl std::fmt::Debug for TencentCdnAuthKey {
 }
 
 impl TencentCosConnector {
-    pub const ID: &'static str = "asterdrive.storage.tencent_cos";
+    pub const ID: aster_drive_storage::ConnectorId =
+        aster_drive_storage::ConnectorId::new("asterdrive.storage.tencent_cos");
 
     fn decode_config(policy: &storage_policy::Model) -> Result<TencentCosConnectorConfigV1> {
-        super::common::decode_typed_policy_config(policy, Self::ID, 1).map(|(config, _)| config)
+        super::common::decode_typed_policy_config(policy, &Self::ID, 1).map(|(config, _)| config)
     }
 
     fn driver_config(config: TencentCosConnectorConfigV1) -> TencentCosDriverConfig {
@@ -314,7 +315,7 @@ impl TencentCosConnector {
     ) -> Result<TencentCosDriver> {
         let config = Self::decode_config(policy)?;
         let credentials: TencentCosStaticCredentialsV1 =
-            super::common::runtime_static_credential(registry, policy, Self::ID)?;
+            super::common::runtime_static_credential(registry, policy, &Self::ID)?;
         Ok(TencentCosDriver::new(
             Self::driver_config(config),
             Self::driver_credentials(credentials),
@@ -326,7 +327,7 @@ impl TencentCosConnector {
     fn descriptor_definition() -> StorageConnectorDescriptor {
         let mut descriptor =
             object_storage_connector_descriptor(ObjectStorageConnectorDescriptorInput {
-                connector_id: aster_drive_storage::ConnectorId::declared(Self::ID),
+                connector_id: Self::ID,
                 label: "Tencent COS",
                 description: "Tencent Cloud COS object storage policy",
                 ui: StorageConnectorUiDescriptorInput {
@@ -417,7 +418,7 @@ impl StorageConnector for TencentCosConnector {
     fn localization(&self) -> Result<aster_drive_storage::StorageConnectorLocalization> {
         let descriptor = Self::descriptor_definition();
         super::localization::builtin_connector_localization(
-            Self::ID,
+            &Self::ID,
             &descriptor,
             localization::MESSAGES,
         )
@@ -468,16 +469,16 @@ impl StorageConnector for TencentCosConnector {
 
     fn validate_credential_input(&self, input: &StorageConnectorCredentialInput) -> Result<()> {
         let credential: TencentCosStaticCredentialsV1 =
-            super::common::decode_static_credential(input, Self::ID)?;
+            super::common::decode_static_credential(input, &Self::ID)?;
         super::common::validate_required_credential_field(
             &credential.tencent_cos_secret_id,
             "tencent_cos_secret_id",
-            Self::ID,
+            &Self::ID,
         )?;
         super::common::validate_required_credential_field(
             &credential.tencent_cos_secret_key,
             "tencent_cos_secret_key",
-            Self::ID,
+            &Self::ID,
         )?;
         if let Some(key) = credential
             .tencent_cdn_auth_key
@@ -495,7 +496,7 @@ impl StorageConnector for TencentCosConnector {
         credential: &StorageConnectorCredentialInput,
     ) -> Result<()> {
         let config = super::common::decode_normalized_connector_config(config)?;
-        let credential = super::common::decode_static_credential(credential, Self::ID)?;
+        let credential = super::common::decode_static_credential(credential, &Self::ID)?;
         TencentCosDriver::validate_config(
             &Self::driver_config(config),
             &Self::driver_credentials(credential),
@@ -511,7 +512,7 @@ impl StorageConnector for TencentCosConnector {
     ) -> Result<Box<dyn StorageDriver>> {
         let _ = context;
         let config = super::common::decode_normalized_connector_config(connector_config)?;
-        let credentials = super::common::decode_static_credential(credential, Self::ID)?;
+        let credentials = super::common::decode_static_credential(credential, &Self::ID)?;
         Ok(Box::new(TencentCosDriver::new(
             Self::driver_config(config),
             Self::driver_credentials(credentials),
@@ -540,7 +541,7 @@ impl StorageConnector for TencentCosConnector {
                 context,
                 policy,
                 snapshots,
-                Self::ID,
+                &Self::ID,
                 1,
             )?;
         Ok(std::sync::Arc::new(TencentCosDriver::new(
@@ -595,7 +596,7 @@ impl StorageConnector for TencentCosConnector {
                 let config = super::common::decode_normalized_connector_config(&connector_config)?;
                 let credentials = super::common::decode_static_credential(
                     &connection.storage.credential,
-                    Self::ID,
+                    &Self::ID,
                 )?;
                 let driver = TencentCosDriver::new(
                     Self::driver_config(config),

@@ -143,7 +143,7 @@ pub fn connector_envelope<T: Serialize>(
         .and_then(serde_json::from_value)
         .expect("typed integration connector config should serialize as a field map");
     aster_drive_storage::ConnectorConfigEnvelope::new(
-        aster_drive_storage::ConnectorId::declared(connector_id),
+        aster_drive_storage::ConnectorId::parse(connector_id).expect("test connector id"),
         1,
         values,
     )
@@ -158,7 +158,7 @@ pub fn connector_envelope_with_schema<T: Serialize>(
         .and_then(serde_json::from_value)
         .expect("typed integration connector config should serialize as a field map");
     aster_drive_storage::ConnectorConfigEnvelope::new(
-        aster_drive_storage::ConnectorId::declared(connector_id),
+        aster_drive_storage::ConnectorId::parse(connector_id).expect("test connector id"),
         schema_version,
         values,
     )
@@ -172,7 +172,7 @@ pub fn encoded_policy_config<T: Serialize>(
     aster_drive_model::types::StoredStoragePolicyConfig(
         aster_drive_storage::encode_storage_policy_config(
             aster_drive_storage::ConnectorConfigEnvelope::new(
-                aster_drive_storage::ConnectorId::declared(connector_id),
+                aster_drive_storage::ConnectorId::parse(connector_id).expect("test connector id"),
                 1,
                 serde_json::to_value(values)
                     .expect("typed integration connector config should serialize"),
@@ -378,7 +378,7 @@ pub fn local_policy_config(
 ) -> TestLocalConnectorConfigV1 {
     aster_drive_storage::decode_storage_policy_config::<TestLocalConnectorConfigV1>(
         policy.storage_config.as_ref(),
-        &aster_drive_storage::ConnectorId::declared("asterdrive.storage.local"),
+        &aster_drive_storage::ConnectorId::new("asterdrive.storage.local"),
         1,
     )
     .expect("typed local integration policy should decode")
@@ -392,7 +392,7 @@ pub fn with_local_policy_base_path(
     let (mut config, behavior) =
         aster_drive_storage::decode_storage_policy_config::<TestLocalConnectorConfigV1>(
             policy.storage_config.as_ref(),
-            &aster_drive_storage::ConnectorId::declared("asterdrive.storage.local"),
+            &aster_drive_storage::ConnectorId::new("asterdrive.storage.local"),
             1,
         )
         .expect("typed local integration policy should decode");
@@ -407,7 +407,7 @@ pub fn with_local_content_dedup(
     let (mut config, behavior) =
         aster_drive_storage::decode_storage_policy_config::<TestLocalConnectorConfigV1>(
             policy.storage_config.as_ref(),
-            &aster_drive_storage::ConnectorId::declared("asterdrive.storage.local"),
+            &aster_drive_storage::ConnectorId::new("asterdrive.storage.local"),
             1,
         )
         .expect("typed local integration policy should decode");
@@ -431,7 +431,7 @@ pub fn with_storage_policy_behavior(
 pub fn s3_policy_base_path(policy: &aster_drive_model::entities::storage_policy::Model) -> String {
     aster_drive_storage::decode_storage_policy_config::<TestS3ConnectorConfigV1>(
         policy.storage_config.as_ref(),
-        &aster_drive_storage::ConnectorId::declared("asterdrive.storage.s3"),
+        &aster_drive_storage::ConnectorId::new("asterdrive.storage.s3"),
         1,
     )
     .expect("typed S3 integration policy should decode")
@@ -444,7 +444,7 @@ pub fn remote_policy_config(
 ) -> TestRemoteConnectorConfigV1 {
     aster_drive_storage::decode_storage_policy_config::<TestRemoteConnectorConfigV1>(
         policy.storage_config.as_ref(),
-        &aster_drive_storage::ConnectorId::declared("asterdrive.storage.remote"),
+        &aster_drive_storage::ConnectorId::new("asterdrive.storage.remote"),
         1,
     )
     .expect("typed remote integration policy should decode")
@@ -1685,7 +1685,7 @@ async fn setup_with_database_url_and_pool_size(
     let now = Utc::now();
     let storage_config = encode_storage_policy_config(
         ConnectorConfigEnvelope::new(
-            ConnectorId::declared("asterdrive.storage.local"),
+            ConnectorId::new("asterdrive.storage.local"),
             1,
             serde_json::json!({
                 "base_path": test_dir.clone(),

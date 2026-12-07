@@ -14,6 +14,7 @@ mod qiniu;
 mod qiniu_cors;
 mod remote_enrollment;
 mod remote_storage;
+mod remote_tunnel_owner_fencing;
 mod s3;
 mod sftp;
 mod storage_migration;

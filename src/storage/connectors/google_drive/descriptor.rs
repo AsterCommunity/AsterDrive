@@ -4,7 +4,7 @@ use super::*;
 impl GoogleDriveConnector {
     pub(super) fn descriptor_definition() -> StorageConnectorDescriptor {
         StorageConnectorDescriptor {
-            connector_id: aster_drive_storage::ConnectorId::declared(Self::ID),
+            connector_id: Self::ID,
             label: "Google Drive".into(),
             description: "Administrator-managed Google Drive storage backend".into(),
             ui: aster_drive_storage::connector_descriptor::storage_connector_ui_descriptor(

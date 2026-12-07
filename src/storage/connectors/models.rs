@@ -181,11 +181,14 @@ impl StorageConnectorRuntimeCredential {
         }
     }
 
-    pub(crate) fn require<T>(&self, connector_id: &str) -> crate::errors::Result<&T>
+    pub(crate) fn require<T>(
+        &self,
+        connector_id: &aster_drive_storage::ConnectorId,
+    ) -> crate::errors::Result<&T>
     where
         T: Send + Sync + 'static,
     {
-        if self.connector_id.as_str() != connector_id {
+        if self.connector_id != *connector_id {
             return Err(crate::errors::AsterError::internal_error(format!(
                 "runtime credential for connector '{}' was supplied to connector '{}'",
                 self.connector_id.as_str(),
@@ -434,10 +437,10 @@ impl StoragePolicyCleanupDriverSnapshot {
 
     pub(crate) fn decode<T: serde::de::DeserializeOwned>(
         &self,
-        connector_id: &str,
+        connector_id: &aster_drive_storage::ConnectorId,
         schema_version: u32,
     ) -> crate::errors::Result<T> {
-        if self.connector_id.as_str() != connector_id {
+        if self.connector_id != *connector_id {
             return Err(crate::errors::AsterError::validation_error(format!(
                 "cleanup snapshot for connector '{}' was supplied to connector '{}'",
                 self.connector_id.as_str(),

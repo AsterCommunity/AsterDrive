@@ -212,7 +212,7 @@ fn decode(
     super::decode_typed_connector_credential(
         key,
         row,
-        &aster_drive_storage::ConnectorId::declared(GoogleDriveConnector::ID),
+        &GoogleDriveConnector::ID,
         1,
     )
 }
@@ -227,10 +227,11 @@ fn flow_aad(policy_id: i64, state_hash: &str) -> String {
 }
 
 impl GoogleDriveConnector {
-    pub const ID: &'static str = "asterdrive.storage.google_drive";
+    pub const ID: aster_drive_storage::ConnectorId =
+        aster_drive_storage::ConnectorId::new("asterdrive.storage.google_drive");
 
     fn decode_config(policy: &storage_policy::Model) -> Result<GoogleDriveConnectorConfigV1> {
-        super::common::decode_typed_policy_config(policy, Self::ID, 1).map(|(c, _)| c)
+        super::common::decode_typed_policy_config(policy, &Self::ID, 1).map(|(c, _)| c)
     }
 }
 
@@ -250,7 +251,7 @@ impl StorageConnector for GoogleDriveConnector {
 
     fn localization(&self) -> Result<aster_drive_storage::StorageConnectorLocalization> {
         super::localization::builtin_connector_localization(
-            Self::ID,
+            &Self::ID,
             &self.descriptor(),
             localization::MESSAGES,
         )
@@ -295,11 +296,11 @@ impl StorageConnector for GoogleDriveConnector {
 
     fn validate_credential_input(&self, input: &StorageConnectorCredentialInput) -> Result<()> {
         let c: GoogleDriveAuthorizationApplicationV1 =
-            super::common::decode_authorization_application(input, Self::ID)?;
+            super::common::decode_authorization_application(input, &Self::ID)?;
         // An edit can omit the secret. Creation and application replacement
         // enforce complete credentials after the saved payload has been loaded
         // inside persist_credential's transaction.
-        super::common::validate_required_credential_field(&c.client_id, "client_id", Self::ID)
+        super::common::validate_required_credential_field(&c.client_id, "client_id", &Self::ID)
     }
 
     async fn validate_policy_update(
@@ -356,7 +357,7 @@ impl StorageConnector for GoogleDriveConnector {
         input: StorageConnectorCredentialInput,
     ) -> Result<()> {
         let mut application: GoogleDriveAuthorizationApplicationV1 =
-            super::common::decode_authorization_application(&input, Self::ID)?;
+            super::common::decode_authorization_application(&input, &Self::ID)?;
         let existing = repo::find_by_policy(db, policy_id)
             .await?
             .as_ref()
@@ -392,7 +393,7 @@ impl StorageConnector for GoogleDriveConnector {
             db,
             key,
             policy_id,
-            &aster_drive_storage::ConnectorId::declared(Self::ID),
+            &Self::ID,
             1,
             &payload,
         )
@@ -432,7 +433,7 @@ impl StorageConnector for GoogleDriveConnector {
         credential: StorageConnectorRuntimeCredential,
     ) -> Result<Arc<dyn StorageDriver>> {
         let config = Self::decode_config(policy)?;
-        let credential = credential.require::<GoogleDriveRuntimeCredential>(Self::ID)?;
+        let credential = credential.require::<GoogleDriveRuntimeCredential>(&Self::ID)?;
         Ok(Arc::new(GoogleDriveDriver::new(
             credential.token_provider.clone(),
             config.root_folder_id,
@@ -531,7 +532,7 @@ impl StorageConnector for GoogleDriveConnector {
             return Ok(None);
         }
         Ok(Some(StorageConnectorRuntimeCredential::new(
-            aster_drive_storage::ConnectorId::declared(Self::ID),
+            Self::ID,
             GoogleDriveRuntimeCredential {
                 token_provider: GoogleTokenProvider::new(
                     Some(persistence.clone()),
@@ -711,7 +712,7 @@ impl StorageConnector for GoogleDriveConnector {
             return Ok(None);
         }
         super::StoragePolicyCleanupDriverSnapshot::encode(
-            aster_drive_storage::ConnectorId::declared(Self::ID),
+            Self::ID,
             1,
             &GoogleDriveCleanupSnapshot {
                 credential_ciphertext: row.ciphertext,
@@ -735,12 +736,12 @@ impl StorageConnector for GoogleDriveConnector {
             .ok_or_else(|| {
                 AsterError::validation_error("Google Drive cleanup credential snapshot is missing")
             })?
-            .decode(Self::ID, 1)?;
+            .decode(&Self::ID, 1)?;
         let key = &context.config().auth.storage_credential_secret_key;
         let plaintext = crypto::decrypt_connector_credential(
             key,
             policy.id,
-            Self::ID,
+            Self::ID.as_str(),
             1,
             &snapshot.credential_ciphertext,
         )?;

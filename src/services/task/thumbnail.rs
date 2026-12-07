@@ -5,11 +5,11 @@ use crate::errors::{AsterError, Result};
 use crate::runtime::{PrimaryAppState, TaskRuntimeState};
 use crate::services::media::processing;
 use aster_drive_model::entities::{background_task, file_blob};
-use aster_drive_model::types::{BackgroundTaskKind, BackgroundTaskStatus};
 use aster_drive_storage::StorageErrorKind;
 use aster_forge_tasks::TaskExecutionContext;
 use aster_forge_tasks::{
-    BackgroundTaskSpec, TaskRetryClass, set_task_step_active, set_task_step_succeeded,
+    BackgroundTaskSpec, EnsuredTask, TaskEnqueueOutcome, TaskRetryClass, set_task_step_active,
+    set_task_step_succeeded,
 };
 use aster_forge_utils::numbers::usize_to_i64;
 
@@ -72,31 +72,6 @@ pub(crate) async fn ensure_thumbnail_task(
         source_mime_type,
         "ensuring thumbnail background task"
     );
-    let display_name = thumbnail_task_display_name(blob.id, processor);
-    if let Some(existing) = background_task_repo::find_latest_by_kind_and_display_name(
-        state.writer_db(),
-        BackgroundTaskKind::ThumbnailGenerate,
-        &display_name,
-    )
-    .await?
-    {
-        match existing.status {
-            BackgroundTaskStatus::Pending
-            | BackgroundTaskStatus::Processing
-            | BackgroundTaskStatus::Canceling
-            | BackgroundTaskStatus::Retry => {
-                state.task_wakeup().notify();
-                return Ok(());
-            }
-            BackgroundTaskStatus::Failed => {
-                return Err(AsterError::record_not_found(
-                    "thumbnail is unavailable for this file",
-                ));
-            }
-            BackgroundTaskStatus::Succeeded | BackgroundTaskStatus::Canceled => {}
-        }
-    }
-
     let payload = ThumbnailGenerateTaskPayload {
         blob_id: blob.id,
         blob_hash: blob.hash.clone(),
@@ -104,23 +79,16 @@ pub(crate) async fn ensure_thumbnail_task(
         source_mime_type: source_mime_type.to_string(),
         processor,
     };
-    let task = insert_typed_task_record(
+    ensure_rendition_task(
         state,
-        state.writer_db(),
-        TypedTaskCreate::<ThumbnailGenerateTask>::new(display_name, payload)
-            .progress(0, thumbnail_step_count()?),
+        TypedTaskCreate::<ThumbnailGenerateTask>::new(
+            thumbnail_task_display_name(blob.id, processor),
+            payload,
+        )
+        .progress(0, thumbnail_step_count()?),
+        "thumbnail is unavailable for this file",
     )
-    .await?;
-
-    tracing::debug!(
-        task_id = task.id,
-        kind = task.kind.as_str(),
-        event = "enqueue_committed",
-        "background task enqueue committed"
-    );
-    state.task_wakeup().notify();
-
-    Ok(())
+    .await
 }
 
 pub(crate) async fn ensure_image_preview_task(
@@ -143,31 +111,6 @@ pub(crate) async fn ensure_image_preview_task(
         source_mime_type,
         "ensuring image preview background task"
     );
-    let display_name = image_preview_task_display_name(blob.id, processor);
-    if let Some(existing) = background_task_repo::find_latest_by_kind_and_display_name(
-        state.writer_db(),
-        BackgroundTaskKind::ImagePreviewGenerate,
-        &display_name,
-    )
-    .await?
-    {
-        match existing.status {
-            BackgroundTaskStatus::Pending
-            | BackgroundTaskStatus::Processing
-            | BackgroundTaskStatus::Canceling
-            | BackgroundTaskStatus::Retry => {
-                state.task_wakeup().notify();
-                return Ok(());
-            }
-            BackgroundTaskStatus::Failed => {
-                return Err(AsterError::record_not_found(
-                    "image preview is unavailable for this file",
-                ));
-            }
-            BackgroundTaskStatus::Succeeded | BackgroundTaskStatus::Canceled => {}
-        }
-    }
-
     let payload = ImagePreviewGenerateTaskPayload {
         blob_id: blob.id,
         blob_hash: blob.hash.clone(),
@@ -175,23 +118,75 @@ pub(crate) async fn ensure_image_preview_task(
         source_mime_type: source_mime_type.to_string(),
         processor,
     };
-    let task = insert_typed_task_record(
+    ensure_rendition_task(
         state,
-        state.writer_db(),
-        TypedTaskCreate::<ImagePreviewGenerateTask>::new(display_name, payload)
-            .progress(0, thumbnail_step_count()?),
+        TypedTaskCreate::<ImagePreviewGenerateTask>::new(
+            image_preview_task_display_name(blob.id, processor),
+            payload,
+        )
+        .progress(0, thumbnail_step_count()?),
+        "image preview is unavailable for this file",
+    )
+    .await
+}
+
+/// Ensures one live rendition task (thumbnail or image preview) for the target `request`
+/// names, through Forge [`aster_forge_tasks::ensure_active_task`]; the target is the task kind
+/// plus the display name, which encodes the blob and the processor.
+///
+/// - An active task (pending, processing, canceling, retry) is kept and the dispatcher woken.
+/// - A permanently failed task is not rebuilt by request traffic: the request gets
+///   `unavailable` as not found until an operator retries the task.
+/// - No task, or a succeeded or canceled one, enqueues a new task.
+///
+/// Rendition tasks carry no dedupe key. The work is idempotent: a second task for the same
+/// target finds the stored rendition and reuses it, so two concurrent first requests may each
+/// enqueue a task, which costs one redundant render. Without a key the enqueue never collides,
+/// so a `DedupeKeyHeld` outcome would mean a rendition task row gained a key somewhere; that is
+/// reported as an internal error rather than treated as enqueued.
+async fn ensure_rendition_task<S>(
+    state: &PrimaryAppState,
+    request: TypedTaskCreate<S>,
+    unavailable: &'static str,
+) -> Result<()>
+where
+    S: spec::BackgroundTaskSpec,
+{
+    let display_name = request.display_name.clone();
+    let ensured = aster_forge_tasks::ensure_active_task(
+        || {
+            background_task_repo::find_latest_by_kind_and_display_name(
+                state.writer_db(),
+                S::KIND,
+                &display_name,
+            )
+        },
+        || async {
+            insert_typed_task_record(state, state.writer_db(), request)
+                .await
+                .map(TaskEnqueueOutcome::Inserted)
+        },
+        || state.task_wakeup().notify(),
     )
     .await?;
-
-    tracing::debug!(
-        task_id = task.id,
-        kind = task.kind.as_str(),
-        event = "enqueue_committed",
-        "background task enqueue committed"
-    );
-    state.task_wakeup().notify();
-
-    Ok(())
+    match ensured {
+        EnsuredTask::Enqueued(task) => {
+            tracing::debug!(
+                task_id = task.id,
+                kind = task.kind.as_str(),
+                event = "enqueue_committed",
+                "background task enqueue committed"
+            );
+            Ok(())
+        }
+        EnsuredTask::AlreadyActive(_) => Ok(()),
+        EnsuredTask::PreviouslyFailed(_) => Err(AsterError::record_not_found(unavailable)),
+        EnsuredTask::DedupeKeyHeld(task) => Err(AsterError::internal_error(format!(
+            "{} task #{} holds a dedupe key, but rendition tasks are enqueued without one",
+            task.kind.as_str(),
+            task.id
+        ))),
+    }
 }
 
 pub(super) async fn process_thumbnail_generate_task(

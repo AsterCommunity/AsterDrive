@@ -13,6 +13,7 @@ mod files;
 mod folder_depth;
 mod folders;
 mod media_metadata;
+mod media_task_ensure;
 mod pagination;
 mod properties;
 mod search;

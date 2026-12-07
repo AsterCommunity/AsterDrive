@@ -5,9 +5,10 @@ use std::time::Duration;
 
 use aster_forge_runtime::{
     RuntimeLeaseAcquire, RuntimeLeaseClaim, RuntimeLeaseDbStore, RuntimeLeaseFence,
-    RuntimeLeaseStore,
+    RuntimeLeaseFenceError, RuntimeLeaseStore,
 };
 use aster_forge_utils::id::RuntimeId;
+use aster_forge_utils::reverse_dns::ReverseDns;
 use chrono::{DateTime, Utc};
 
 use crate::config::DeploymentConfig;
@@ -22,7 +23,9 @@ pub const REMOTE_TUNNEL_OWNER_LEASE_TTL: Duration = Duration::from_secs(45);
 /// Interval between owner lease renewals; renewals must run well inside
 /// `REMOTE_TUNNEL_OWNER_LEASE_TTL`.
 pub const REMOTE_TUNNEL_OWNER_RENEW_INTERVAL: Duration = Duration::from_secs(15);
-const REMOTE_TUNNEL_OWNER_LEASE_PREFIX: &str = "aster_drive.remote_tunnel";
+/// Namespace of the per-follower owner leases: `com.astercosm.drive.remote-tunnel.node-<id>`.
+const REMOTE_TUNNEL_OWNER_LEASE_NAMESPACE: ReverseDns =
+    ReverseDns::new("com.astercosm.drive.remote-tunnel");
 type RemoteTunnelStreamClaimCounter = Arc<tokio::sync::Mutex<usize>>;
 
 /// Snapshot of the primary runtime currently owning one follower's reverse tunnel.
@@ -240,18 +243,20 @@ impl RemoteTunnelOwnerDirectory {
 
         match self.leases.try_acquire(claim).await.map_err(lease_error)? {
             RuntimeLeaseAcquire::Acquired { generation } => {
-                self.fences.lock().insert(
-                    remote_node_id,
-                    RuntimeLeaseFence {
-                        lease_id,
-                        owner_id: self.instance.clone(),
-                        generation,
-                    },
-                );
-                let owner = self
-                    .persist_owner(remote_node_id, lease_expires_at(Utc::now()))
-                    .await?;
-                Ok(RemoteTunnelOwnerClaim::Owned(owner))
+                let fence = RuntimeLeaseFence {
+                    lease_id,
+                    owner_id: self.instance.clone(),
+                    generation,
+                };
+                self.fences.lock().insert(remote_node_id, fence.clone());
+                if let Some(owner) = self.persist_owner(remote_node_id, &fence).await? {
+                    return Ok(RemoteTunnelOwnerClaim::Owned(owner));
+                }
+                // Taken over between the acquisition and the directory write.
+                self.forget_fence(remote_node_id, &fence);
+                Ok(RemoteTunnelOwnerClaim::Standby(
+                    self.current_owner(remote_node_id).await?,
+                ))
             }
             RuntimeLeaseAcquire::Standby { .. } => Ok(RemoteTunnelOwnerClaim::Standby(
                 self.current_owner(remote_node_id).await?,
@@ -297,13 +302,10 @@ impl RemoteTunnelOwnerDirectory {
             .renew(&fence, REMOTE_TUNNEL_OWNER_LEASE_TTL)
             .await
             .map_err(lease_error)?;
-        if !renewed {
+        if !renewed || self.persist_owner(remote_node_id, &fence).await?.is_none() {
             self.forget_fence(remote_node_id, &fence);
             return Ok(false);
         }
-
-        self.persist_owner(remote_node_id, lease_expires_at(Utc::now()))
-            .await?;
         Ok(true)
     }
 
@@ -375,14 +377,15 @@ impl RemoteTunnelOwnerDirectory {
     }
 
     /// Reads the currently observable owner lease for one follower; `None`
-    /// when no valid, unexpired lease exists or the persisted directory row
-    /// does not match the lease fencing token.
+    /// when the lease store reports no holder (never acquired, released, or
+    /// expired by the store's clock, `expires_at <= now`) or the persisted
+    /// directory row does not belong to the holder. The returned expiry is the
+    /// lease's, not the row's.
     pub async fn current_owner(
         &self,
         remote_node_id: i64,
     ) -> Result<Option<RemoteTunnelOwnerLease>> {
-        let now = Utc::now();
-        let Some(lease) = self
+        let Some(holder) = self
             .leases
             .current_holder(&owner_lease_id(remote_node_id))
             .await
@@ -393,11 +396,12 @@ impl RemoteTunnelOwnerDirectory {
         let owner = remote_tunnel_owner_repo::find_by_remote_node_id(&self.db, remote_node_id)
             .await?
             .filter(|owner| {
-                owner.fencing_token == lease.owner_id
-                    && owner.lease_expires_at > now
-                    && !owner.internal_endpoint.trim().is_empty()
+                owner.fencing_token == holder.owner_id && !owner.internal_endpoint.trim().is_empty()
             });
-        Ok(owner.map(RemoteTunnelOwnerLease::from))
+        Ok(owner.map(|owner| RemoteTunnelOwnerLease {
+            lease_expires_at: holder.expires_at,
+            ..owner.into()
+        }))
     }
 
     /// Reports whether this runtime still holds the follower's tunnel lease
@@ -444,24 +448,40 @@ impl RemoteTunnelOwnerDirectory {
         }
     }
 
+    /// Writes this runtime's directory row for `remote_node_id` in one transaction that first
+    /// checks `fence` (the acquisition the caller just took or renewed). A takeover between that
+    /// lease step and this write supersedes the fence, so the write is skipped and `None`
+    /// returned: a former owner can never overwrite the new owner's row. The check holds the
+    /// lease row until the transaction ends, so a takeover waits for the write instead.
+    ///
+    /// The row's `lease_expires_at` is informational; [`Self::current_owner`] reports the
+    /// lease's own expiry.
     async fn persist_owner(
         &self,
         remote_node_id: i64,
-        expires_at: DateTime<Utc>,
-    ) -> Result<RemoteTunnelOwnerLease> {
-        let model = remote_tunnel_owner_repo::upsert(
-            &self.db,
-            remote_tunnel_owner::Model {
-                remote_node_id,
-                runtime_id: self.runtime_id.clone(),
-                internal_endpoint: self.internal_endpoint.clone(),
-                fencing_token: self.fencing_token.clone(),
-                lease_expires_at: expires_at,
-                updated_at: Utc::now(),
-            },
-        )
-        .await?;
-        Ok(model.into())
+        fence: &RuntimeLeaseFence,
+    ) -> Result<Option<RemoteTunnelOwnerLease>> {
+        aster_forge_db::pause_point!("remote_tunnel_owner.before_directory_write");
+        let now = Utc::now();
+        let row = remote_tunnel_owner::Model {
+            remote_node_id,
+            runtime_id: self.runtime_id.clone(),
+            internal_endpoint: self.internal_endpoint.clone(),
+            fencing_token: self.fencing_token.clone(),
+            lease_expires_at: lease_expires_at(now),
+            updated_at: now,
+        };
+        let leases = &self.leases;
+        aster_forge_db::transaction::with_transaction(&self.db, async |txn| {
+            match leases.check_fence_in(txn, fence).await {
+                Ok(()) => {}
+                Err(RuntimeLeaseFenceError::Superseded { .. }) => return Ok(None),
+                Err(RuntimeLeaseFenceError::Database(error)) => return Err(error.into()),
+            }
+            let model = remote_tunnel_owner_repo::upsert(txn, row).await?;
+            Ok::<_, AsterError>(Some(model.into()))
+        })
+        .await
     }
 }
 
@@ -480,7 +500,7 @@ fn owner_fenced_error(remote_node_id: i64) -> AsterError {
 }
 
 fn owner_lease_id(remote_node_id: i64) -> String {
-    format!("{REMOTE_TUNNEL_OWNER_LEASE_PREFIX}.{remote_node_id}")
+    format!("{REMOTE_TUNNEL_OWNER_LEASE_NAMESPACE}.node-{remote_node_id}")
 }
 
 fn lease_expires_at(now: DateTime<Utc>) -> DateTime<Utc> {

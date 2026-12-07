@@ -728,7 +728,7 @@ mod tests {
     ) -> StorageConnectorPromotionDescriptor {
         StorageConnectorPromotionDescriptor {
             promotion_id: StorageConnectorPromotionId::declared("test_promotion"),
-            source_connector_id: ConnectorId::declared("com.example.source"),
+            source_connector_id: ConnectorId::new("com.example.source"),
             description_key: "description".to_string(),
             confirmation_key: "confirmation".to_string(),
             requirements,

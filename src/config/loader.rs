@@ -1116,7 +1116,7 @@ endpoint = {{ base_url = "redis://cache.internal:6379/0", username = "{raw_usern
 [config_sync]
 backend = "redis"
 endpoint = {{ base_url = "redis://events.internal:6379/0", username = "{raw_username}", password = "{raw_password}" }}
-topic = "aster_drive.config_reload"
+topic = "com.astercosm.drive.config_reload"
 "#
             )
             .as_bytes(),
@@ -1175,7 +1175,7 @@ endpoint = "redis://encoded-user:encoded-password@cache.internal:6379/0"
 [config_sync]
 backend = "redis"
 endpoint = "redis://encoded-user:encoded-password@events.internal:6379/0"
-topic = "aster_drive.config_reload"
+topic = "com.astercosm.drive.config_reload"
 "#,
         );
 
