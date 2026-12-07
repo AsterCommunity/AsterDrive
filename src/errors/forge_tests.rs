@@ -448,3 +448,20 @@ fn crypto_errors_are_internal_errors_without_library_text() {
     );
     assert_eq!(error.api_error_code(), ApiErrorCode::InternalServerError);
 }
+
+#[test]
+fn a_refused_rate_limiter_startup_check_is_a_configuration_error() {
+    let error = aster_forge_cache::GcraStartupError::RedisVersionUnsupported {
+        found: "4.0.14".to_string(),
+        required: "5.0",
+    };
+    let display = error.to_string();
+    let startup = AsterError::from(error);
+
+    assert_eq!(startup.code(), "E003");
+    assert!(startup.message().ends_with(&display), "{startup}");
+    assert!(
+        startup.message().contains("[rate_limit] enabled = false"),
+        "{startup}"
+    );
+}
