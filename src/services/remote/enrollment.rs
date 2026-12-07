@@ -126,7 +126,8 @@ pub async fn create_enrollment_command<S: SharedRuntimeState>(
     let ack_token = format!("enr_ack_{}", aster_forge_utils::id::new_short_token());
     let token_hash = aster_forge_crypto::sha256_hex(token.as_bytes());
     let ack_token_hash = aster_forge_crypto::sha256_hex(ack_token.as_bytes());
-    let expires_at = state.forge_stores().clock.now() + Duration::minutes(DEFAULT_ENROLLMENT_TTL_MINUTES);
+    let expires_at =
+        state.forge_stores().clock.now() + Duration::minutes(DEFAULT_ENROLLMENT_TTL_MINUTES);
     let created_at = state.forge_stores().clock.now();
 
     transaction::with_transaction(state.writer_db(), async |txn| {

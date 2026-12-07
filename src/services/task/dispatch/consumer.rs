@@ -133,7 +133,7 @@ impl TaskConsumer for LaneConsumer {
             self.state.writer_db(),
             lease.task_id,
             lease.processing_token,
-            chrono::Utc::now(),
+            self.state.forge_stores.clock.now(),
             aster_drive_model::types::BackgroundTaskStatus::Retry,
         )
         .await?;

@@ -179,7 +179,10 @@ impl DbLockSystem {
             .await
             .map_err(|_| DavBackendError::new(DavBackendErrorKind::Internal))?
         {
-            if lock.timeout_at.is_some_and(|expires| expires <= Utc::now()) {
+            if lock
+                .timeout_at
+                .is_some_and(|expires| expires <= self.state.forge_stores.clock.now())
+            {
                 continue;
             }
             // 不存在子资源上的 If 状态不能直接借父集合 Resource 锁变成 true。
@@ -427,7 +430,7 @@ impl DbLockSystem {
 impl DavLockSystem for DbLockSystem {
     fn prepare_lock(&self, _path: &DavPath) -> LsFuture<'_, Result<(), DavLockPreflightError>> {
         Box::pin(async move {
-            self.ensure_lock_quota(self.state.writer_db(), Utc::now())
+            self.ensure_lock_quota(self.state.writer_db(), self.state.forge_stores.clock.now())
                 .await
         })
     }
@@ -541,7 +544,7 @@ crate::services::workspace::activity::ActivitySource::Webdav,
                     crate::services::workspace::scope::authorize_workspace_on(
                         txn, self.scope, crate::services::workspace::scope::WorkspaceOperation::ManageLock, &self.access_constraints,
                     ).await?;
-                    self.ensure_lock_quota(txn, Utc::now())
+                    self.ensure_lock_quota(txn, self.state.forge_stores.clock.now())
                         .await
                         .map_err(|error| match error {
                             DavLockPreflightError::LimitExceeded => {
@@ -759,8 +762,8 @@ crate::services::workspace::activity::ActivitySource::Webdav,
         let path = path.clone();
         let token = token.to_owned();
         Box::pin(async move {
-            let timeout_at =
-                lock_timeout_at(Utc::now(), timeout).map_err(|_| DavLockError::Backend)?;
+            let timeout_at = lock_timeout_at(self.state.forge_stores.clock.now(), timeout)
+                .map_err(|_| DavLockError::Backend)?;
             let lock = self
                 .mutate_token(
                     &path,

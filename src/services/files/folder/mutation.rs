@@ -838,9 +838,14 @@ pub(crate) async fn set_icon_in_scope(
                 if current.icon_kind == icon_kind && current.icon_value == icon_value {
                     return Ok((previous, current));
                 }
-                let mut updated =
-                    folder_repo::update_icon(txn, current, icon_kind, icon_value, state.forge_stores().clock.now())
-                        .await?;
+                let mut updated = folder_repo::update_icon(
+                    txn,
+                    current,
+                    icon_kind,
+                    icon_value,
+                    state.forge_stores().clock.now(),
+                )
+                .await?;
                 let _ = audit_context; // Request metadata stays in the security audit boundary.
                 let ctx = crate::services::workspace::activity::ActivityContext::actor(
                     txn,

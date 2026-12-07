@@ -51,7 +51,7 @@ impl<S: SharedRuntimeState + Sync>
                     elapsed_seconds = started.elapsed().as_secs_f64(),
                     "task claim phase finished"
                 );
-                let request = request.at(Utc::now());
+                let request = request.at(self.state.forge_stores().clock.now());
                 let limit =
                     crate::config::operations::parse_cluster_concurrency(key, &setting.value)?;
                 let available = if let Some(limit) = limit {

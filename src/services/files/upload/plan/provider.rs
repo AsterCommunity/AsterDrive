@@ -1,4 +1,4 @@
-use chrono::{Duration};
+use chrono::Duration;
 
 use crate::errors::{AsterError, Result};
 use crate::runtime::PrimaryAppState;

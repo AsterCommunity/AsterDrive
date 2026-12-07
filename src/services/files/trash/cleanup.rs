@@ -2,7 +2,7 @@
 
 use std::collections::{HashMap, HashSet};
 
-use chrono::{Duration};
+use chrono::Duration;
 
 use crate::db::repository::{file_repo, folder_repo};
 use crate::errors::Result;

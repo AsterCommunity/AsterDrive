@@ -164,7 +164,7 @@ impl AsterDavFs {
                         )
                         .await
                         .map_err(super::super::map_product_mutation_error)?;
-                    let now = chrono::Utc::now();
+                    let now = self.state.forge_stores.clock.now();
                     let folder = crate::services::workspace::activity::create_folder(
                         txn,
                         aster_drive_model::entities::folder::ActiveModel {

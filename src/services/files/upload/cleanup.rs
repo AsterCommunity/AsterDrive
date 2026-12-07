@@ -362,7 +362,8 @@ async fn terminate_upload_stage_session(
     }
 
     let upload_id = session.id.as_str();
-    let expires_at = state.forge_stores.clock.now() + Duration::seconds(DEFERRED_UPLOAD_SESSION_CLEANUP_GRACE_SECS);
+    let expires_at = state.forge_stores.clock.now()
+        + Duration::seconds(DEFERRED_UPLOAD_SESSION_CLEANUP_GRACE_SECS);
     match upload_session_repo::try_fail_with_expiration(
         state.writer_db(),
         upload_id,
@@ -485,7 +486,8 @@ async fn cancel_upload_impl(state: &PrimaryAppState, session: upload_session::Mo
         | UploadSessionStatus::Failed => {}
     }
 
-    let expires_at = state.forge_stores.clock.now() + Duration::seconds(DEFERRED_UPLOAD_SESSION_CLEANUP_GRACE_SECS);
+    let expires_at = state.forge_stores.clock.now()
+        + Duration::seconds(DEFERRED_UPLOAD_SESSION_CLEANUP_GRACE_SECS);
     let claimed = upload_session_repo::try_fail_with_expiration(
         state.writer_db(),
         upload_id,
@@ -668,7 +670,8 @@ pub async fn cleanup_expired(state: &PrimaryAppState) -> Result<u32> {
     let mut failed = 0usize;
     for session in expired {
         if session.status == UploadSessionStatus::Failed
-            && session.updated_at > state.forge_stores.clock.now() - Duration::seconds(ASSEMBLY_LEASE_TIMEOUT_SECS)
+            && session.updated_at
+                > state.forge_stores.clock.now() - Duration::seconds(ASSEMBLY_LEASE_TIMEOUT_SECS)
         {
             tracing::debug!(
                 session_id = %session.id,
@@ -677,7 +680,8 @@ pub async fn cleanup_expired(state: &PrimaryAppState) -> Result<u32> {
             continue;
         }
         if session.status == UploadSessionStatus::Assembling {
-            let lease_deadline = state.forge_stores.clock.now() - Duration::seconds(ASSEMBLY_LEASE_TIMEOUT_SECS);
+            let lease_deadline =
+                state.forge_stores.clock.now() - Duration::seconds(ASSEMBLY_LEASE_TIMEOUT_SECS);
             if session.updated_at > lease_deadline {
                 tracing::debug!(
                     session_id = %session.id,
@@ -690,7 +694,8 @@ pub async fn cleanup_expired(state: &PrimaryAppState) -> Result<u32> {
                 state.writer_db(),
                 &session.id,
                 lease_deadline,
-                state.forge_stores.clock.now() + Duration::seconds(DEFERRED_UPLOAD_SESSION_CLEANUP_GRACE_SECS),
+                state.forge_stores.clock.now()
+                    + Duration::seconds(DEFERRED_UPLOAD_SESSION_CLEANUP_GRACE_SECS),
             )
             .await
             {

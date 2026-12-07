@@ -1,4 +1,4 @@
-use chrono::{Duration};
+use chrono::Duration;
 
 use crate::constants::HOUR_SECS;
 use crate::errors::{AsterError, Result};

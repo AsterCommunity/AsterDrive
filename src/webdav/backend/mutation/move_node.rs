@@ -208,7 +208,7 @@ impl AsterDavFs {
                             folder::apply_locked_tree_deletion_on(
                                 txn,
                                 locked,
-                                chrono::Utc::now(),
+                                self.state.forge_stores.clock.now(),
                                 crate::services::workspace::activity::ActivitySource::Webdav,
                             )
                             .await
@@ -236,7 +236,7 @@ impl AsterDavFs {
                         let mut active: file_entity::ActiveModel = file.clone().into();
                         active.name = Set(destination_name);
                         active.folder_id = Set(destination_parent_id);
-                        active.updated_at = Set(chrono::Utc::now());
+                        active.updated_at = Set(self.state.forge_stores.clock.now());
                         let mut moved = active
                             .update(txn)
                             .await
@@ -279,7 +279,7 @@ impl AsterDavFs {
                             folder.clone().into();
                         active.name = Set(destination_name);
                         active.parent_id = Set(destination_parent_id);
-                        active.updated_at = Set(chrono::Utc::now());
+                        active.updated_at = Set(self.state.forge_stores.clock.now());
                         let mut moved = active
                             .update(txn)
                             .await

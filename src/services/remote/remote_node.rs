@@ -512,7 +512,10 @@ async fn enrollment_status_for_node<S: RemoteProtocolRuntimeState>(
         node_id,
     )
     .await?;
-    Ok(enrollment_status_from_latest(latest.as_ref(), state.forge_stores().clock.now()))
+    Ok(enrollment_status_from_latest(
+        latest.as_ref(),
+        state.forge_stores().clock.now(),
+    ))
 }
 
 fn enrollment_status_from_latest(

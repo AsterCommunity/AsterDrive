@@ -3,7 +3,6 @@
 use aster_forge_db::transaction;
 use std::collections::HashSet;
 
-
 use crate::db::repository::{file_repo, folder_repo};
 use crate::errors::{AsterError, Result};
 use crate::runtime::PrimaryAppState;

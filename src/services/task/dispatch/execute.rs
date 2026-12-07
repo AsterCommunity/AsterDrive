@@ -116,7 +116,7 @@ impl aster_forge_tasks::ClaimedTaskExecutionStore<background_task::Model, Backgr
             self.state.writer_db(),
             task,
             lease,
-            task_expiration_from(&self.state, Utc::now()),
+            task_expiration_from(&self.state, self.state.forge_stores.clock.now()),
         )
         .await
     }
@@ -290,7 +290,7 @@ impl aster_forge_tasks::ClaimedTaskExecutionStore<background_task::Model, Backgr
             self.state.writer_db(),
             task.id,
             lease.processing_token,
-            Utc::now(),
+            self.state.forge_stores.clock.now(),
             BackgroundTaskStatus::Retry,
         )
         .await

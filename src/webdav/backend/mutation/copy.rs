@@ -194,7 +194,7 @@ impl AsterDavFs {
                             folder::apply_locked_tree_deletion_on(
                                 txn,
                                 locked,
-                                chrono::Utc::now(),
+                                self.state.forge_stores.clock.now(),
                                 crate::services::workspace::activity::ActivitySource::Webdav,
                             )
                             .await

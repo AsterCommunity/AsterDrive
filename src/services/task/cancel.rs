@@ -115,7 +115,10 @@ pub(crate) async fn request(
             ));
             if queued {
                 update.finished_at = Set(Some(state.forge_stores().clock.now()));
-                update.expires_at = Set(super::task_expiration_from(state, state.forge_stores().clock.now()));
+                update.expires_at = Set(super::task_expiration_from(
+                    state,
+                    state.forge_stores().clock.now(),
+                ));
                 update.processing_started_at = Set(None);
                 update.last_heartbeat_at = Set(None);
                 update.lease_expires_at = Set(None);

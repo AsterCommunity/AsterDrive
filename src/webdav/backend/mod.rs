@@ -10,7 +10,6 @@ mod mutation;
 pub mod path_resolver;
 
 use aster_forge_db::transaction;
-use chrono::Utc;
 use std::{collections::HashMap, pin::Pin};
 
 use sea_orm::ConnectionTrait;
@@ -1483,7 +1482,7 @@ impl AsterDavFs {
                             comment: None,
                             reason:
                                 crate::db::repository::revision_repo::RevisionReason::PropertyChange,
-                            created_at: Utc::now(),
+                            created_at: self.state.forge_stores.clock.now(),
                             etag: None,
                         },
                     )
