@@ -154,7 +154,7 @@ pub(crate) fn cleanup_snapshot_envelopes(
     policy_id: i64,
     payload: &serde_json::Value,
 ) -> Vec<CleanupSnapshotEnvelope> {
-    let tokens = |aads: Vec<(&'static str, String)>| {
+    let tokens = |aads: Vec<(&'static str, String)>| -> Vec<CleanupSnapshotEnvelope> {
         aads.into_iter()
             .map(|(field, aad)| CleanupSnapshotEnvelope::Token(field, aad))
             .collect()
