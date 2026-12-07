@@ -501,7 +501,8 @@ async fn overtaken_user_refresh_rereads_instead_of_publishing_its_older_read() {
         let older = scenario.spawn("older refresh", {
             let snapshot = snapshot.clone();
             let db = db.clone();
-            async move { snapshot.refresh_user_policy_group(&db, user.id).await }
+            let user_id = user.id;
+            async move { snapshot.refresh_user_policy_group(&db, user_id).await }
         });
         let stalled = after_read.reached().await.unwrap();
         after_read.disarm();
