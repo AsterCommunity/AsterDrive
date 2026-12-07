@@ -153,14 +153,12 @@ pub async fn get_storage_events(
 ) -> Result<HttpResponse> {
     let user_id = claims.user_id;
     let session_version = claims.session_version;
-    let expires_at = std::time::UNIX_EPOCH
-        .checked_add(std::time::Duration::from_secs(
-            u64::try_from(claims.exp)
-                .map_err(|_| AsterError::auth_token_invalid("invalid credential expiry"))?,
-        ))
+    let expires_at = i64::try_from(claims.exp)
+        .ok()
+        .and_then(|exp| chrono::DateTime::from_timestamp(exp, 0))
         .ok_or_else(|| AsterError::auth_token_invalid("invalid credential expiry"))?;
-    let expires_in = expires_at
-        .duration_since(std::time::SystemTime::now())
+    let expires_in = (expires_at - state.forge_stores.clock.now())
+        .to_std()
         .map_err(|_| AsterError::auth_token_invalid("access token expired"))?;
     let expires_at = tokio::time::Instant::now()
         .checked_add(expires_in)
