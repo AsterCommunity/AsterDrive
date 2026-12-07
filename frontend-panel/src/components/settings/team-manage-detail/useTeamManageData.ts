@@ -20,8 +20,14 @@ interface TeamManageMemberFilters {
 	status?: UserStatus;
 }
 
+interface TeamManageAuditPosition {
+	cursor: string | undefined;
+	nextCursor: string | null;
+	teamId: number;
+}
+
 interface UseTeamManageDataArgs {
-	auditOffset: number;
+	auditCursor: string | undefined;
 	memberFilters: TeamManageMemberFilters;
 	memberOffset: number;
 	teamId: number;
@@ -29,7 +35,7 @@ interface UseTeamManageDataArgs {
 }
 
 export function useTeamManageData({
-	auditOffset,
+	auditCursor,
 	memberFilters,
 	memberOffset,
 	teamId,
@@ -37,6 +43,8 @@ export function useTeamManageData({
 }: UseTeamManageDataArgs) {
 	const [auditEntries, setAuditEntries] = useState<TeamAuditEntryInfo[]>([]);
 	const [auditLoading, setAuditLoading] = useState(false);
+	const [auditPosition, setAuditPosition] =
+		useState<TeamManageAuditPosition | null>(null);
 	const [auditTotal, setAuditTotal] = useState(0);
 	const [detailLoading, setDetailLoading] = useState(false);
 	const [memberLoading, setMemberLoading] = useState(false);
@@ -54,6 +62,11 @@ export function useTeamManageData({
 	const canAssignOwner = isTeamOwner(viewerRole);
 	const canArchiveTeam = isTeamOwner(viewerRole);
 	const detailRequestStarted = detailRequestIdRef.current > 0;
+	// The loaded page's next cursor only applies while the same team and page are shown.
+	const auditNextCursor =
+		auditPosition?.teamId === teamId && auditPosition.cursor === auditCursor
+			? auditPosition.nextCursor
+			: null;
 
 	const loadTeamDetail = useCallback(async (nextTeamId: number) => {
 		const requestId = ++detailRequestIdRef.current;
@@ -123,13 +136,13 @@ export function useTeamManageData({
 	);
 
 	const loadAuditEntries = useCallback(
-		async (nextTeamId: number, nextOffset = auditOffset) => {
+		async (nextTeamId: number, cursor = auditCursor) => {
 			const requestId = ++auditRequestIdRef.current;
 			setAuditLoading(true);
 			try {
 				const page = await teamService.listAuditLogs(nextTeamId, {
 					limit: TEAM_MANAGE_AUDIT_PAGE_SIZE,
-					offset: nextOffset,
+					cursor,
 				});
 				if (requestId !== auditRequestIdRef.current) {
 					return;
@@ -137,6 +150,11 @@ export function useTeamManageData({
 
 				setAuditEntries(page.items);
 				setAuditTotal(page.total);
+				setAuditPosition({
+					cursor,
+					nextCursor: page.next_cursor ?? null,
+					teamId: nextTeamId,
+				});
 			} catch (error) {
 				if (requestId !== auditRequestIdRef.current) {
 					return;
@@ -144,6 +162,7 @@ export function useTeamManageData({
 
 				setAuditEntries([]);
 				setAuditTotal(0);
+				setAuditPosition(null);
 				handleApiError(error);
 			} finally {
 				if (requestId === auditRequestIdRef.current) {
@@ -151,7 +170,7 @@ export function useTeamManageData({
 				}
 			}
 		},
-		[auditOffset],
+		[auditCursor],
 	);
 
 	useEffect(() => {
@@ -163,12 +182,13 @@ export function useTeamManageData({
 			auditRequestIdRef.current += 1;
 			setAuditEntries([]);
 			setAuditTotal(0);
+			setAuditPosition(null);
 			setAuditLoading(false);
 			return;
 		}
 
-		void loadAuditEntries(teamId, auditOffset);
-	}, [auditOffset, canManageTeam, loadAuditEntries, teamId]);
+		void loadAuditEntries(teamId, auditCursor);
+	}, [auditCursor, canManageTeam, loadAuditEntries, teamId]);
 
 	useEffect(() => {
 		void loadMembers(teamId, memberOffset, memberFilters);
@@ -177,6 +197,7 @@ export function useTeamManageData({
 	return {
 		auditEntries,
 		auditLoading,
+		auditNextCursor,
 		auditTotal,
 		canArchiveTeam,
 		canAssignOwner,

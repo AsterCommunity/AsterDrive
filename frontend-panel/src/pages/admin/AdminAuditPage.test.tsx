@@ -2,7 +2,12 @@ import { fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { MemoryRouter } from "react-router-dom";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import AdminAuditPage from "@/pages/admin/AdminAuditPage";
-import type { AuditLogEntry, UserSummary } from "@/types/api";
+import type {
+	AuditLogEntry,
+	AuditLogListQuery,
+	AuditLogPage,
+	UserSummary,
+} from "@/types/api";
 
 const mockState = vi.hoisted(() => ({
 	export: vi.fn(),
@@ -322,6 +327,26 @@ function createEntry(overrides: Partial<AuditLogEntry> = {}): AuditLogEntry {
 	};
 }
 
+function createPage(
+	items: AuditLogEntry[],
+	total: number,
+	nextCursor: string | null,
+): AuditLogPage {
+	return { items, limit: 20, next_cursor: nextCursor, total };
+}
+
+function listQuery(overrides: Partial<AuditLogListQuery> = {}) {
+	return {
+		action: undefined,
+		cursor: undefined,
+		entity_type: undefined,
+		limit: 20,
+		sort_by: "created_at",
+		sort_order: "desc",
+		...overrides,
+	};
+}
+
 function renderPage(initialEntry = "/admin/audit") {
 	render(
 		<MemoryRouter initialEntries={[initialEntry]}>
@@ -335,10 +360,7 @@ describe("AdminAuditPage", () => {
 		mockState.export.mockReset();
 		mockState.handleApiError.mockReset();
 		mockState.list.mockReset();
-		mockState.list.mockResolvedValue({
-			items: [createEntry()],
-			total: 1,
-		});
+		mockState.list.mockResolvedValue(createPage([createEntry()], 1, null));
 	});
 
 	it("exports the current filters and sort without using the visible page", async () => {
@@ -406,58 +428,76 @@ describe("AdminAuditPage", () => {
 		expect(screen.getByText("Scroll")).toBeInTheDocument();
 	});
 
-	it("renders entries, paginates, and refetches when filters change", async () => {
+	it("renders entries, pages by cursor, and restarts when filters change", async () => {
 		mockState.list
-			.mockResolvedValueOnce({
-				items: [createEntry()],
-				total: 21,
-			})
-			.mockResolvedValueOnce({
-				items: [createEntry({ id: 2, entity_name: null, ip_address: null })],
-				total: 21,
-			})
-			.mockResolvedValueOnce({
-				items: [createEntry({ id: 3, action: "file_delete" })],
-				total: 1,
-			})
-			.mockResolvedValueOnce({
-				items: [createEntry({ id: 4, entity_type: "folder" })],
-				total: 1,
-			});
+			.mockResolvedValueOnce(createPage([createEntry()], 21, "cursor-page-2"))
+			.mockResolvedValueOnce(
+				createPage(
+					[createEntry({ id: 2, entity_name: null, ip_address: null })],
+					21,
+					null,
+				),
+			)
+			.mockResolvedValueOnce(createPage([createEntry()], 21, "cursor-page-2"))
+			.mockResolvedValueOnce(createPage([createEntry({ id: 2 })], 21, null));
 
 		renderPage();
 
 		await waitFor(() => {
-			expect(mockState.list).toHaveBeenNthCalledWith(1, {
-				action: undefined,
-				entity_type: undefined,
-				limit: 20,
-				offset: 0,
-				sort_by: "created_at",
-				sort_order: "desc",
-			});
+			expect(mockState.list).toHaveBeenNthCalledWith(1, listQuery());
 		});
+		expect(mockState.list.mock.calls[0][0]).not.toHaveProperty(
+			"cursor",
+			expect.any(String),
+		);
 		expect(await screen.findByText("report.pdf")).toBeInTheDocument();
 		expect(screen.getByText("date:2026-03-28T00:00:00Z")).toBeInTheDocument();
 		expect(screen.getByText("entries:1/2/21")).toBeInTheDocument();
 		expect(screen.getByText("Uploaded file")).toHaveClass("border-emerald-200");
+		expect(screen.getByRole("button", { name: "CaretLeft" })).toBeDisabled();
 
 		fireEvent.click(screen.getByRole("button", { name: "CaretRight" }));
 
 		await waitFor(() => {
-			expect(mockState.list).toHaveBeenNthCalledWith(2, {
-				action: undefined,
-				entity_type: undefined,
-				limit: 20,
-				offset: 20,
-				sort_by: "created_at",
-				sort_order: "desc",
-			});
+			expect(mockState.list).toHaveBeenNthCalledWith(
+				2,
+				listQuery({ cursor: "cursor-page-2" }),
+			);
 		});
 		await waitFor(() => {
 			expect(screen.getByText("---")).toBeInTheDocument();
 		});
 		expect(screen.queryByText("report.pdf")).toBeNull();
+		expect(screen.getByText("entries:2/2/21")).toBeInTheDocument();
+		expect(screen.getByRole("button", { name: "CaretRight" })).toBeDisabled();
+		expect(screen.getByRole("button", { name: "CaretLeft" })).toBeEnabled();
+
+		fireEvent.click(screen.getByRole("button", { name: "CaretLeft" }));
+
+		await waitFor(() => {
+			expect(mockState.list).toHaveBeenNthCalledWith(3, listQuery());
+		});
+		expect(await screen.findByText("report.pdf")).toBeInTheDocument();
+		expect(screen.getByText("entries:1/2/21")).toBeInTheDocument();
+		expect(screen.getByRole("button", { name: "CaretLeft" })).toBeDisabled();
+
+		// Leave the first page so the filter change below has a cursor to drop.
+		fireEvent.click(screen.getByRole("button", { name: "CaretRight" }));
+		await waitFor(() => {
+			expect(mockState.list).toHaveBeenNthCalledWith(
+				4,
+				listQuery({ cursor: "cursor-page-2" }),
+			);
+		});
+		await screen.findByText("entries:2/2/21");
+		mockState.list.mockClear();
+		mockState.list
+			.mockResolvedValueOnce(
+				createPage([createEntry({ id: 3, action: "file_delete" })], 1, null),
+			)
+			.mockResolvedValueOnce(
+				createPage([createEntry({ id: 4, entity_type: "folder" })], 1, null),
+			);
 
 		fireEvent.click(screen.getByRole("button", { name: /show_filters/ }));
 		fireEvent.change(screen.getByPlaceholderText("audit_filter_action"), {
@@ -465,15 +505,13 @@ describe("AdminAuditPage", () => {
 		});
 
 		await waitFor(() => {
-			expect(mockState.list).toHaveBeenNthCalledWith(3, {
-				action: "file_delete",
-				entity_type: undefined,
-				limit: 20,
-				offset: 0,
-				sort_by: "created_at",
-				sort_order: "desc",
-			});
+			expect(mockState.list).toHaveBeenLastCalledWith(
+				listQuery({ action: "file_delete" }),
+			);
 		});
+		for (const [query] of mockState.list.mock.calls) {
+			expect(query.cursor).toBeUndefined();
+		}
 		expect(await screen.findByText("Deleted file")).toBeInTheDocument();
 		expect(screen.getByText("Deleted file")).toHaveClass("border-red-200");
 
@@ -482,18 +520,65 @@ describe("AdminAuditPage", () => {
 		);
 
 		await waitFor(() => {
-			expect(mockState.list).toHaveBeenNthCalledWith(4, {
-				action: "file_delete",
-				entity_type: "folder",
-				limit: 20,
-				offset: 0,
-				sort_by: "created_at",
-				sort_order: "desc",
-			});
+			expect(mockState.list).toHaveBeenLastCalledWith(
+				listQuery({ action: "file_delete", entity_type: "folder" }),
+			);
 		});
 		await waitFor(() => {
 			expect(screen.getAllByText("Folder").length).toBeGreaterThan(0);
 		});
+	});
+
+	it("restarts from the first page without a cursor when the sort or page size changes", async () => {
+		mockState.list.mockImplementation(
+			async (query: { cursor?: string; sort_by?: string }) =>
+				query.cursor === undefined
+					? createPage([createEntry()], 41, `cursor-${query.sort_by}`)
+					: createPage([createEntry({ id: 2 })], 41, null),
+		);
+
+		renderPage();
+
+		await screen.findByText("entries:1/3/41");
+		fireEvent.click(screen.getByRole("button", { name: "CaretRight" }));
+		await waitFor(() => {
+			expect(mockState.list).toHaveBeenLastCalledWith(
+				listQuery({ cursor: "cursor-created_at" }),
+			);
+		});
+		await screen.findByText("entries:2/3/41");
+
+		fireEvent.click(screen.getByRole("button", { name: /audit_action/i }));
+
+		await waitFor(() => {
+			expect(mockState.list).toHaveBeenLastCalledWith(
+				listQuery({ sort_by: "action", sort_order: "asc" }),
+			);
+		});
+		expect(mockState.list.mock.lastCall?.[0].cursor).toBeUndefined();
+		expect(await screen.findByText("entries:1/3/41")).toBeInTheDocument();
+		expect(screen.getByRole("button", { name: "CaretLeft" })).toBeDisabled();
+
+		fireEvent.click(screen.getByRole("button", { name: "CaretRight" }));
+		await waitFor(() => {
+			expect(mockState.list).toHaveBeenLastCalledWith(
+				listQuery({
+					cursor: "cursor-action",
+					sort_by: "action",
+					sort_order: "asc",
+				}),
+			);
+		});
+		await screen.findByText("entries:2/3/41");
+
+		fireEvent.click(screen.getAllByRole("button", { name: "select-50" })[0]);
+
+		await waitFor(() => {
+			expect(mockState.list).toHaveBeenLastCalledWith(
+				listQuery({ limit: 50, sort_by: "action", sort_order: "asc" }),
+			);
+		});
+		expect(mockState.list.mock.lastCall?.[0].cursor).toBeUndefined();
 	});
 
 	it("renders structured audit presentation detail when the backend provides it", async () => {
@@ -570,7 +655,6 @@ describe("AdminAuditPage", () => {
 				action: "file_delete",
 				entity_type: undefined,
 				limit: 20,
-				offset: 0,
 				sort_by: "created_at",
 				sort_order: "desc",
 			});
@@ -587,7 +671,6 @@ describe("AdminAuditPage", () => {
 				action: undefined,
 				entity_type: undefined,
 				limit: 20,
-				offset: 0,
 				sort_by: "created_at",
 				sort_order: "desc",
 			});
@@ -607,7 +690,6 @@ describe("AdminAuditPage", () => {
 				action: undefined,
 				entity_type: undefined,
 				limit: 20,
-				offset: 0,
 				sort_by: "created_at",
 				sort_order: "desc",
 			});
@@ -622,7 +704,6 @@ describe("AdminAuditPage", () => {
 				action: undefined,
 				entity_type: undefined,
 				limit: 50,
-				offset: 0,
 				sort_by: "created_at",
 				sort_order: "desc",
 			});
@@ -635,7 +716,6 @@ describe("AdminAuditPage", () => {
 				action: undefined,
 				entity_type: undefined,
 				limit: 50,
-				offset: 0,
 				sort_by: "action",
 				sort_order: "asc",
 			});
@@ -653,7 +733,6 @@ describe("AdminAuditPage", () => {
 			action: undefined,
 			entity_type: undefined,
 			limit: 50,
-			offset: 0,
 			sort_by: "action",
 			sort_order: "asc",
 		});

@@ -25,6 +25,7 @@ import type {
 	AdminSharePage,
 	AdminTaskCleanupRequest,
 	AdminTaskListQuery,
+	AdminTeamAuditLogExportQuery,
 	AdminTeamAuditLogListQuery,
 	AdminTeamInfo,
 	AdminTeamListQuery,
@@ -224,20 +225,17 @@ export const adminTeamService = {
 	restore: (id: number) =>
 		api.post<AdminTeamInfo>(`/admin/teams/${id}/restore`),
 	listAuditLogs: (id: number, params: AdminTeamAuditLogListQuery = {}) => {
-		const { limit, offset, ...filters } = params;
+		const { limit, cursor, ...filters } = params;
 
 		return api.get<TeamAuditPage>(
 			withQuery(`/admin/teams/${id}/audit-logs`, {
 				limit,
-				offset,
+				cursor,
 				...filters,
 			}),
 		);
 	},
-	exportAuditLogs: (
-		id: number,
-		params: Omit<AdminTeamAuditLogListQuery, "limit" | "offset"> = {},
-	) =>
+	exportAuditLogs: (id: number, params: AdminTeamAuditLogExportQuery = {}) =>
 		downloadFile(
 			withQuery(`/admin/teams/${id}/audit-logs/export`, params),
 			undefined,
