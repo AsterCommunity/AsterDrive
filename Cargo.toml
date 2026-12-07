@@ -284,7 +284,7 @@ jemalloc-profiling = ["jemalloc-stats", "tikv-jemallocator/profiling"]
 multi-primary-e2e = []
 
 [dependencies]
-aster_forge_auth = { workspace = true, features = ["password", "verification"] }
+aster_forge_auth = { workspace = true, features = ["credentials", "password", "verification"] }
 actix-http = { workspace = true }
 actix-multipart = { workspace = true }
 actix-web = { workspace = true, features = ["compress-brotli", "compress-gzip", "compress-zstd", "cookies-0_18", "macros", "unicode"] }
@@ -381,7 +381,7 @@ sha2 = { workspace = true }
 # crypto-glue/dev-graph rsa pin, so it is dropped explicitly.
 russh = { workspace = true, features = ["flate2", "aws-lc-rs"] }
 russh-sftp = { workspace = true }
-tokio = { workspace = true, features = ["macros", "rt-multi-thread", "signal", "fs", "io-util"] }
+tokio = { workspace = true, features = ["macros", "rt-multi-thread", "signal", "fs", "io-util", "sync"] }
 tokio-tungstenite = { workspace = true, features = ["rustls-tls-native-roots"] }
 tokio-util = { workspace = true, features = ["io", "io-util"] }
 toml = { workspace = true }

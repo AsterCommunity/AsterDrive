@@ -112,7 +112,7 @@ async fn password_change_rejects_revoked_generation_and_revoked_session() {
             }
         }
         assert!(
-            local::change_password(&state, &claims, "password123", "new-password-123")
+            local::change_password(&state, &claims, "password123", "new-password-123", None)
                 .await
                 .is_err()
         );
@@ -147,8 +147,20 @@ async fn concurrent_password_changes_cannot_both_replace_the_verified_password()
         .await
         .unwrap();
     let (first, second) = tokio::join!(
-        local::change_password(&state, &claims, "password123", "first-new-password-123"),
-        local::change_password(&state, &claims, "password123", "second-new-password-123"),
+        local::change_password(
+            &state,
+            &claims,
+            "password123",
+            "first-new-password-123",
+            None
+        ),
+        local::change_password(
+            &state,
+            &claims,
+            "password123",
+            "second-new-password-123",
+            None
+        ),
     );
     assert_ne!(
         first.is_ok(),

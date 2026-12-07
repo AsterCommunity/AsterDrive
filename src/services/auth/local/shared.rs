@@ -15,10 +15,6 @@ use aster_drive_model::types::{UserRole, UserStatus};
 
 use super::validation::{normalize_email, normalize_username, validate_password};
 
-/// Real-looking Argon2id hash verified against failed logins for unknown
-/// identifiers, keeping the response cost of "user not found" and "wrong
-/// password" indistinguishable. Must never match a real credential.
-pub(crate) const DUMMY_PASSWORD_HASH: &str = "$argon2id$v=19$m=65536,t=3,p=4$n0vXvx9kNno+7WMn3NjzQQ$HbceuAm7HxAF4IsSxoy8kD0+IYUK3T6broR+SRLVjrc";
 use super::INITIAL_SESSION_VERSION;
 
 fn username_exists_error() -> AsterError {

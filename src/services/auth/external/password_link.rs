@@ -16,14 +16,15 @@ use super::{
 /// Completes the password first factor of linking an external identity: verifies the
 /// browser binding and flow state, then the local account's password.
 ///
-/// Unknown identifiers still verify against a dummy hash to keep timing uniform. The
+/// The password goes through the account credential verifier, with the login backoff of the
+/// identifier and `ip_address`; account state is checked only after the password matched. The
 /// result carries a pending link that only commits after the account's required MFA
 /// succeeds in the route layer's completion transaction.
 pub async fn link_with_password(
     state: &impl SharedRuntimeState,
     input: ExternalAuthPasswordLinkRequest,
     browser_proof: Option<&str>,
-    _ip_address: Option<&str>,
+    ip_address: Option<&str>,
     _user_agent: Option<&str>,
 ) -> Result<ExternalAuthPasswordLinkResult> {
     local::ensure_password_login_enabled(state)?;
@@ -60,18 +61,19 @@ pub async fn link_with_password(
         ));
     }
 
-    let user = local::shared::find_user_by_identifier(state.writer_db(), identifier).await?;
-    let Some(user) = user else {
-        let _ = state
-            .runtime_config()
-            .password_hash_runtime()
-            .verify_password(&input.password, local::shared::DUMMY_PASSWORD_HASH)
-            .await?;
-        return Err(AsterError::auth_invalid_credentials("invalid credentials"));
+    let user = match local::verify_account_password(state, identifier, &input.password, ip_address)
+        .await?
+    {
+        local::Verified::Accepted { user, needs_rehash } => {
+            if needs_rehash {
+                local::upgrade_user_password_hash(state, &user, &input.password).await;
+            }
+            user
+        }
+        local::Verified::Rejected => {
+            return Err(AsterError::auth_invalid_credentials("invalid credentials"));
+        }
     };
-    if !local::verify_user_password(state, &user, &input.password).await? {
-        return Err(AsterError::auth_invalid_credentials("invalid credentials"));
-    }
     if !user.status.is_active() {
         return Err(AsterError::auth_forbidden("account is disabled"));
     }
@@ -98,23 +100,4 @@ pub async fn link_with_password(
             }),
         },
     })
-}
-
-#[cfg(test)]
-mod tests {
-    use aster_forge_auth::PasswordHashRuntime;
-
-    use crate::services::auth::local::shared::DUMMY_PASSWORD_HASH;
-
-    #[tokio::test]
-    async fn dummy_hash_tracks_and_verifies_with_the_production_argon2_profile() {
-        assert!(DUMMY_PASSWORD_HASH.starts_with("$argon2id$v=19$m=65536,t=3,p=4$"));
-        let verification = PasswordHashRuntime::new(1)
-            .unwrap()
-            .verify_password("asterdrive-external-auth-dummy", DUMMY_PASSWORD_HASH)
-            .await
-            .unwrap();
-        assert!(verification.is_valid);
-        assert!(!verification.needs_rehash);
-    }
 }

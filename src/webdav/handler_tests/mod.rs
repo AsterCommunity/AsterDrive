@@ -2319,11 +2319,14 @@ async fn read_only_webdav_account_rejects_write_methods_without_side_effects() {
         base64::engine::general_purpose::STANDARD.encode(format!("read-only-handler:{password}"));
     let auth_request = actix_web::test::TestRequest::default()
         .insert_header((header::AUTHORIZATION, format!("Basic {encoded}")))
-        .app_data(web::Data::new(WebdavAuthProtection::new(
-            true,
-            &crate::config::RateLimitTier::default(),
-            &aster_forge_utils::net::TrustedProxies::default(),
-        )))
+        .app_data(web::Data::new(
+            crate::webdav::auth::rate_limit::test_protection(
+                true,
+                crate::config::RateLimitTier::default(),
+                aster_forge_utils::net::TrustedProxies::default(),
+            )
+            .await,
+        ))
         .to_http_request();
     let auth = authenticate_webdav(&auth_request, &state)
         .await
@@ -2676,11 +2679,14 @@ async fn read_only_webdav_account_cannot_unlock_a_lock_it_holds() {
         .encode(format!("read-only-lock-holder:{password}"));
     let auth_request = actix_web::test::TestRequest::default()
         .insert_header((header::AUTHORIZATION, format!("Basic {encoded}")))
-        .app_data(web::Data::new(WebdavAuthProtection::new(
-            true,
-            &crate::config::RateLimitTier::default(),
-            &aster_forge_utils::net::TrustedProxies::default(),
-        )))
+        .app_data(web::Data::new(
+            crate::webdav::auth::rate_limit::test_protection(
+                true,
+                crate::config::RateLimitTier::default(),
+                aster_forge_utils::net::TrustedProxies::default(),
+            )
+            .await,
+        ))
         .to_http_request();
     let auth = authenticate_webdav(&auth_request, &state)
         .await

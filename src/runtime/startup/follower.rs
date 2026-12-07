@@ -19,8 +19,10 @@ pub async fn prepare_follower() -> Result<PreparedFollowerRuntime> {
     )
     .await?;
     let runtime_config = Arc::new(
+        // A follower checks no local passwords.
         crate::config::RuntimeConfig::with_password_hash_max_concurrency(
             common.cfg.auth.password_hash_max_concurrency,
+            aster_forge_auth::LoginBackoff::disabled(),
         )?,
     );
     runtime_config

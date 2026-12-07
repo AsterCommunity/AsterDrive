@@ -172,11 +172,11 @@ async fn configured_route_limit_prechecks_known_local_put_and_leaves_no_file() {
         payload_limit: 8,
         ..Default::default()
     };
-    let db = state.writer_db().clone();
+    let limiters = common::route_limiters(&state);
     let app = test::init_service(
         App::new()
             .app_data(web::Data::new(state.clone()))
-            .configure(move |cfg| aster_drive::webdav::configure(cfg, &config, &db)),
+            .configure(move |cfg| aster_drive::webdav::configure(cfg, &config, &limiters)),
     )
     .await;
     let req = test::TestRequest::put()

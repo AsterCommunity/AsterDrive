@@ -52,13 +52,7 @@ pub fn configure_primary(
     configure_openapi(cfg);
 
     if let Some(config) = crate::config::try_get_config() {
-        crate::webdav::configure_with_rate_limit(
-            cfg,
-            &config.webdav,
-            db,
-            &config.rate_limit,
-            &config.network_trust,
-        );
+        crate::webdav::configure(cfg, &config.webdav, limiters);
     }
 
     cfg.service(routes::frontend::routes());

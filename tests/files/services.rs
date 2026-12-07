@@ -212,6 +212,7 @@ async fn test_auth_local_change_password() {
         &claims,
         "password123",
         "newpass456",
+        None,
     )
     .await
     .unwrap();

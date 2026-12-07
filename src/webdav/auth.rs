@@ -3,7 +3,7 @@
 #[path = "auth/cache.rs"]
 mod cache;
 #[path = "auth/rate_limit.rs"]
-mod rate_limit;
+pub(crate) mod rate_limit;
 
 use base64::Engine;
 use serde::{Deserialize, Serialize};
@@ -11,8 +11,9 @@ use serde::{Deserialize, Serialize};
 use crate::db::repository::webdav_account_repo;
 use crate::errors::{AsterError, MapAsterErr};
 use crate::runtime::SharedRuntimeState;
-use crate::services::auth::local::shared::DUMMY_PASSWORD_HASH;
+use crate::services::auth::credentials::{credential_error, find_webdav_account};
 use crate::services::workspace::storage::WorkspaceStorageScope;
+use aster_forge_auth::{CredentialAttempt, CredentialOutcome};
 
 /// WebDAV 认证结果
 #[derive(Debug)]
@@ -197,44 +198,54 @@ async fn authenticate_basic(
     let protection = request
         .app_data::<actix_web::web::Data<WebdavAuthProtection>>()
         .ok_or_else(|| AsterError::internal_error("WebDAV auth protection is not configured"))?;
+    let client_ip = protection.client_ip(request);
     protection
-        .check_ip(request)
-        .map_err(|retry_after| WebdavAuthError::RateLimited { retry_after })?;
-    rate_limit::check_username_backoff(state, protection.enabled(), username)
+        .check(client_ip)
         .await
         .map_err(|retry_after| WebdavAuthError::RateLimited { retry_after })?;
 
-    // 查 WebDAV 专用账号。未知用户名先用 dummy hash 做同样的 Argon2 校验，再判断账号状态：
-    // 未知、禁用与密码错误的响应和退避计数一致，都做一次 Argon2 校验（耗时随存储哈希的参数，
-    // dummy 使用默认工作因子），不在校验前按账号状态提前返回。
-    let account = webdav_account_repo::find_by_username(state.writer_db(), username).await?;
-    let password_verification = state
-        .runtime_config()
-        .password_hash_runtime()
-        .verify_password(
-            password,
-            account.as_ref().map_or(DUMMY_PASSWORD_HASH, |account| {
-                account.password_hash.as_str()
-            }),
+    // The WebDAV credential verifier checks the backoff of the account name and the client
+    // source, verifies the password (a dummy hash for an unknown name) and only then hands the
+    // account back: unknown, disabled and wrong-password attempts cost and answer the same.
+    let verifiers = state.runtime_config().credential_verifiers().await?;
+    let outcome = verifiers
+        .webdav()
+        .verify(
+            CredentialAttempt {
+                identifier: username,
+                password,
+                source: client_ip,
+            },
+            |parsed| find_webdav_account(state.writer_db(), parsed),
         )
         .await
-        .map_err(AsterError::from)?;
-    let account = match account {
-        Some(account) if account.is_active && password_verification.is_valid => account,
-        account => {
-            if let Some(account) = account.filter(|account| !account.is_active) {
-                tracing::info!(
-                    webdav_account_id = account.id,
-                    "webdav login rejected: webdav account is disabled"
-                );
-            }
-            rate_limit::record_username_failure(state, protection.enabled(), username).await;
+        .map_err(credential_error)?;
+    let (account, needs_rehash) = match outcome {
+        CredentialOutcome::Accepted(credential) => {
+            let needs_rehash = credential.needs_rehash();
+            (credential.into_account().0, needs_rehash)
+        }
+        CredentialOutcome::Rejected(_) => {
             return Err(AsterError::auth_invalid_credentials("invalid WebDAV credentials").into());
         }
+        CredentialOutcome::Backoff {
+            retry_after_seconds,
+        } => {
+            return Err(WebdavAuthError::RateLimited {
+                retry_after: retry_after_seconds,
+            });
+        }
     };
+    if !account.is_active {
+        tracing::info!(
+            webdav_account_id = account.id,
+            "webdav login rejected: webdav account is disabled"
+        );
+        return Err(AsterError::auth_invalid_credentials("invalid WebDAV credentials").into());
+    }
 
     let verified_hash = account.password_hash.clone();
-    if password_verification.needs_rehash {
+    if needs_rehash {
         crate::services::webdav::account::upgrade_password_hash_if_needed(state, &account, password)
             .await
     }
@@ -272,7 +283,6 @@ async fn authenticate_basic(
     )
     .await
     .map_err(AsterError::from)?;
-    rate_limit::clear_username_failures(state, protection.enabled(), username).await;
     tracing::debug!(username_hash = %cache::username_cache_component(username), "webdav auth cache miss");
     Ok(result)
 }
@@ -313,6 +323,10 @@ mod tests {
     }
 
     async fn build_auth_test_state() -> PrimaryAppState {
+        build_auth_test_state_with_backoff(true).await
+    }
+
+    async fn build_auth_test_state_with_backoff(backoff: bool) -> PrimaryAppState {
         let db = crate::db::connection::open(
             &DatabaseConfig {
                 url: "sqlite::memory:".into(),
@@ -333,10 +347,6 @@ mod tests {
         .await
         .expect("webdav auth test migrations should succeed");
 
-        let runtime_config = Arc::new(
-            RuntimeConfig::with_password_hash_policy(1, password_hash_policy(16))
-                .expect("webdav auth test password hash policy should be valid"),
-        );
         let cache = cache::create_cache_with_policy(
             &CacheConfig::default(),
             aster_forge_cache::CacheBackendFailurePolicy::ReturnError,
@@ -344,6 +354,21 @@ mod tests {
         )
         .await
         .expect("the test cache should build");
+        let runtime_config = Arc::new(
+            RuntimeConfig::with_password_hash_policy(
+                1,
+                password_hash_policy(16),
+                crate::services::auth::credentials::login_backoff(
+                    &crate::config::RateLimitConfig {
+                        enabled: backoff,
+                        ..Default::default()
+                    },
+                    cache.clone(),
+                    forge_stores.clock.clone(),
+                ),
+            )
+            .expect("webdav auth test password hash policy should be valid"),
+        );
         let storage_change_bus = crate::services::events::storage_change::StorageChangeBus::new(
             crate::services::events::storage_change::STORAGE_CHANGE_CHANNEL_CAPACITY,
         );
@@ -438,35 +463,50 @@ mod tests {
         request.to_http_request()
     }
 
-    fn default_protection() -> WebdavAuthProtection {
-        WebdavAuthProtection::new(true, &RateLimitTier::default(), &Default::default())
-    }
-
-    fn strict_protection(trusted_proxies: &[&str]) -> WebdavAuthProtection {
-        WebdavAuthProtection::new(
-            true,
-            &RateLimitTier {
-                seconds_per_request: NonZeroU64::new(60).unwrap(),
-                burst_size: NonZeroU32::new(1).unwrap(),
+    async fn protection(
+        enabled: bool,
+        seconds_per_request: u64,
+        burst_size: u32,
+        trusted_proxies: &[&str],
+    ) -> WebdavAuthProtection {
+        super::rate_limit::test_protection(
+            enabled,
+            RateLimitTier {
+                seconds_per_request: NonZeroU64::new(seconds_per_request).unwrap(),
+                burst_size: NonZeroU32::new(burst_size).unwrap(),
             },
-            &aster_forge_utils::net::TrustedProxies::parse(trusted_proxies)
+            aster_forge_utils::net::TrustedProxies::parse(trusted_proxies)
                 .expect("test trusted proxies should parse"),
         )
+        .await
     }
 
-    fn wide_protection() -> WebdavAuthProtection {
-        WebdavAuthProtection::new(
+    async fn default_protection() -> WebdavAuthProtection {
+        let tier = RateLimitTier::default();
+        protection(
             true,
-            &RateLimitTier {
-                seconds_per_request: NonZeroU64::new(1).unwrap(),
-                burst_size: NonZeroU32::new(100).unwrap(),
-            },
-            &Default::default(),
+            tier.seconds_per_request.get(),
+            tier.burst_size.get(),
+            &[],
         )
+        .await
+    }
+
+    async fn strict_protection(trusted_proxies: &[&str]) -> WebdavAuthProtection {
+        protection(true, 60, 1, trusted_proxies).await
+    }
+
+    async fn wide_protection() -> WebdavAuthProtection {
+        protection(true, 1, 100, &[]).await
     }
 
     fn basic_request(username: &str, password: &str) -> HttpRequest {
-        basic_request_with(username, password, default_protection(), "127.0.0.1:12345")
+        basic_request_with(
+            username,
+            password,
+            default_protection().await,
+            "127.0.0.1:12345",
+        )
     }
 
     fn basic_request_with(
@@ -490,7 +530,7 @@ mod tests {
         request_with_auth(
             HeaderValue::from_str(&format!("Bearer {token}"))
                 .expect("bearer auth header should be valid"),
-            default_protection(),
+            default_protection().await,
             "127.0.0.1:12345",
             None,
         )
@@ -725,7 +765,7 @@ mod tests {
     async fn cached_success_bypasses_ip_limiter() {
         let state = build_auth_test_state().await;
         let (username, password, _, _, _) = seed_webdav_account(&state).await;
-        let protection = strict_protection(&[]);
+        let protection = strict_protection(&[]).await;
 
         authenticate_webdav(
             &basic_request_with(&username, &password, protection.clone(), "127.0.0.1:12345"),
@@ -746,7 +786,7 @@ mod tests {
     async fn ip_limiter_uses_forwarded_ip_only_for_trusted_proxy() {
         let state = build_auth_test_state().await;
         let (username, _, _, _, _) = seed_webdav_account(&state).await;
-        let protection = strict_protection(&["10.0.0.0/8"]);
+        let protection = strict_protection(&["10.0.0.0/8"]).await;
 
         let first = request_with_auth(
             HeaderValue::from_str(&format!(
@@ -793,7 +833,8 @@ mod tests {
         ];
 
         for value in variants {
-            let request = request_with_auth(value, wide_protection(), "127.0.0.1:12345", None);
+            let request =
+                request_with_auth(value, wide_protection().await, "127.0.0.1:12345", None);
             assert!(matches!(
                 authenticate_webdav(&request, &state).await,
                 Err(WebdavAuthError::Rejected)
@@ -805,7 +846,7 @@ mod tests {
     async fn missing_peer_falls_back_to_localhost_for_ip_limit() {
         let state = build_auth_test_state().await;
         let (username, _, _, _, _) = seed_webdav_account(&state).await;
-        let protection = strict_protection(&[]);
+        let protection = strict_protection(&[]).await;
 
         for (password, expected_rate_limit) in [("wrong-one", false), ("wrong-two", true)] {
             let encoded =
@@ -828,7 +869,7 @@ mod tests {
     async fn untrusted_peer_cannot_merge_ip_buckets_with_forwarded_header() {
         let state = build_auth_test_state().await;
         let (username, _, _, _, _) = seed_webdav_account(&state).await;
-        let protection = strict_protection(&["10.0.0.0/8"]);
+        let protection = strict_protection(&["10.0.0.0/8"]).await;
 
         for (password, peer) in [
             ("wrong-one", "198.51.100.10:12345"),
@@ -849,64 +890,49 @@ mod tests {
         }
     }
 
+    /// The backoff is keyed by the account name and the client source: three failures from one
+    /// address back that address off before the password is verified, while the same account
+    /// from another address is still checked.
     #[actix_web::test]
-    async fn username_backoff_applies_across_rotating_ips_before_password_verify() {
+    async fn the_backoff_holds_one_source_and_never_the_account_from_another() {
         let state = build_auth_test_state().await;
-        let (username, _, _, _, _) = seed_webdav_account(&state).await;
-        let protection = wide_protection();
+        let (username, password, _, _, _) = seed_webdav_account(&state).await;
+        let protection = wide_protection().await;
+        let from = |peer: &str, password: &str| {
+            basic_request_with(&username, password, protection.clone(), peer)
+        };
 
-        for (index, password) in ["wrong-one", "wrong-two", "wrong-three"]
-            .into_iter()
-            .enumerate()
-        {
-            let peer = format!("198.51.100.{}:12345", index + 10);
+        for password in ["wrong-one", "wrong-two", "wrong-three"] {
             assert!(matches!(
-                authenticate_webdav(
-                    &basic_request_with(&username, password, protection.clone(), &peer),
-                    &state,
-                )
-                .await,
+                authenticate_webdav(&from("198.51.100.10:12345", password), &state).await,
                 Err(WebdavAuthError::Rejected)
             ));
         }
-
-        let account = crate::db::repository::webdav_account_repo::find_by_username(
-            state.writer_db(),
-            &username,
-        )
-        .await
-        .unwrap()
-        .unwrap();
-        let mut active = account.into_active_model();
-        active.password_hash = Set("broken-password-hash".to_string());
-        active.update(state.writer_db()).await.unwrap();
-
         assert!(matches!(
-            authenticate_webdav(
-                &basic_request_with(
-                    &username,
-                    "would-trigger-hash-error",
-                    protection,
-                    "198.51.100.99:12345",
-                ),
-                &state,
-            )
-            .await,
+            authenticate_webdav(&from("198.51.100.10:12345", &password), &state).await,
             Err(WebdavAuthError::RateLimited { .. })
         ));
+        authenticate_webdav(&from("198.51.100.11:12345", &password), &state)
+            .await
+            .expect("another source is not held by the first one's backoff");
     }
 
-    /// Four Basic Auth attempts from rotating addresses: whether each was rate limited.
+    /// Four Basic Auth attempts from one address: whether each was rate limited.
     async fn backoff_transcript(
         state: &PrimaryAppState,
         username: &str,
         password: &str,
     ) -> Vec<bool> {
         let mut outcomes = Vec::new();
-        for index in 0..4 {
-            let peer = format!("198.51.100.{}:12345", index + 30);
+        let protection = wide_protection().await;
+        for _ in 0..4 {
             let outcome = authenticate_webdav(
-                &basic_request_with(username, password, wide_protection(), &peer),
+                &basic_request_with(
+                    username,
+                    password,
+                    protection.clone(),
+                    "198.51.100.30:12345",
+                ),
                 state,
             )
             .await;
@@ -976,7 +1002,7 @@ mod tests {
     async fn successful_authentication_clears_username_failure_state() {
         let state = build_auth_test_state().await;
         let (username, password, _, _, _) = seed_webdav_account(&state).await;
-        let protection = wide_protection();
+        let protection = wide_protection().await;
 
         for wrong_password in ["wrong-one", "wrong-two"] {
             assert!(matches!(
@@ -998,7 +1024,7 @@ mod tests {
                 &username,
                 &password,
                 protection.clone(),
-                "198.51.100.21:12345",
+                "198.51.100.20:12345",
             ),
             &state,
         )
@@ -1012,7 +1038,7 @@ mod tests {
                     &username,
                     "wrong-after-success",
                     protection,
-                    "198.51.100.22:12345",
+                    "198.51.100.20:12345",
                 ),
                 &state,
             )
@@ -1023,16 +1049,9 @@ mod tests {
 
     #[actix_web::test]
     async fn disabled_rate_limit_does_not_accumulate_ip_or_username_state() {
-        let state = build_auth_test_state().await;
+        let state = build_auth_test_state_with_backoff(false).await;
         let (username, _, _, _, _) = seed_webdav_account(&state).await;
-        let protection = WebdavAuthProtection::new(
-            false,
-            &RateLimitTier {
-                seconds_per_request: NonZeroU64::new(60).unwrap(),
-                burst_size: NonZeroU32::new(1).unwrap(),
-            },
-            &aster_forge_utils::net::TrustedProxies::default(),
-        );
+        let protection = protection(false, 60, 1, &[]).await;
 
         for index in 0..10 {
             assert!(matches!(

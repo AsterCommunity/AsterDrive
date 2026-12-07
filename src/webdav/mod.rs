@@ -14,7 +14,7 @@ pub mod system_file;
 
 use actix_web::{HttpRequest, HttpResponse, web};
 
-use crate::config::{NetworkTrustConfig, RateLimitConfig, WebDavConfig};
+use crate::config::WebDavConfig;
 use crate::runtime::PrimaryAppState;
 use crate::services::ops::audit;
 use aster_forge_utils::numbers::u64_to_usize;
@@ -436,33 +436,12 @@ pub(crate) fn ensure_system_file_name_allowed(
     Err(SystemFileNameBlocked)
 }
 
-/// 注册 WebDAV 路由
+/// Registers the WebDAV routes, with the Basic Auth limit of `limiters`, and builds the shared
+/// [`WebDavState`] from the WebDAV config.
 pub fn configure(
     cfg: &mut web::ServiceConfig,
     webdav_config: &WebDavConfig,
-    db: &sea_orm::DatabaseConnection,
-) {
-    let config = crate::config::try_get_config()
-        .map(|config| (*config).clone())
-        .unwrap_or_default();
-    configure_with_rate_limit(
-        cfg,
-        webdav_config,
-        db,
-        &config.rate_limit,
-        &config.network_trust,
-    );
-}
-
-/// Registers WebDAV routes with explicitly provided rate-limit and network
-/// trust settings; [`configure`] is the variant that reads them from global
-/// config. Also builds the shared [`WebDavState`] from the WebDAV config.
-pub fn configure_with_rate_limit(
-    cfg: &mut web::ServiceConfig,
-    webdav_config: &WebDavConfig,
-    _db: &sea_orm::DatabaseConnection,
-    rate_limit: &RateLimitConfig,
-    network_trust: &NetworkTrustConfig,
+    limiters: &crate::api::middleware::rate_limit::RouteLimiters,
 ) {
     let payload_limit = u64_to_usize(webdav_config.payload_limit, "webdav.payload_limit")
         .unwrap_or_else(|_| {
@@ -491,11 +470,7 @@ pub fn configure_with_rate_limit(
         event_sink: Arc::new(TracingDavEventSink),
     });
 
-    let auth_protection = web::Data::new(auth::WebdavAuthProtection::new(
-        rate_limit.enabled,
-        &rate_limit.auth,
-        &network_trust.trusted_proxies,
-    ));
+    let auth_protection = web::Data::new(auth::WebdavAuthProtection::new(limiters));
 
     cfg.app_data(webdav_state)
         .app_data(auth_protection)

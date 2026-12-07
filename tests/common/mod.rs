@@ -1231,6 +1231,36 @@ pub async fn configure_test_password_hash_runtime(
         aster_drive::config::RuntimeConfig::with_password_hash_policy(
             max_concurrency,
             test_password_hash_policy(memory_kib),
+            aster_drive::services::auth::credentials::login_backoff(
+                &state.config.rate_limit,
+                state.cache.clone(),
+                state.forge_stores.clock.clone(),
+            ),
+        )
+        .unwrap(),
+    );
+    runtime_config
+        .reload(&state.forge_stores.system_config)
+        .await
+        .unwrap();
+    state.runtime_config = runtime_config;
+}
+
+/// Rebuilds the state's runtime config with the login backoff `rate_limit` selects (tests run with
+/// rate limiting off by default).
+pub async fn use_login_backoff(
+    state: &mut PrimaryAppState,
+    rate_limit: &aster_drive::config::RateLimitConfig,
+) {
+    let runtime_config = std::sync::Arc::new(
+        aster_drive::config::RuntimeConfig::with_password_hash_policy(
+            1,
+            test_password_hash_policy(8),
+            aster_drive::services::auth::credentials::login_backoff(
+                rate_limit,
+                state.cache.clone(),
+                state.forge_stores.clock.clone(),
+            ),
         )
         .unwrap(),
     );
@@ -1784,8 +1814,16 @@ async fn setup_with_database_url_and_pool_size(
 
     let password_hash_policy = test_password_hash_policy(8);
     let runtime_config = std::sync::Arc::new(
-        aster_drive::config::RuntimeConfig::with_password_hash_policy(1, password_hash_policy)
-            .unwrap(),
+        aster_drive::config::RuntimeConfig::with_password_hash_policy(
+            1,
+            password_hash_policy,
+            aster_drive::services::auth::credentials::login_backoff(
+                &config.rate_limit,
+                cache.clone(),
+                forge_stores.clock.clone(),
+            ),
+        )
+        .unwrap(),
     );
     runtime_config.reload(&config_store).await.unwrap();
 
@@ -2373,7 +2411,7 @@ macro_rules! setup_with_webdav {
                 .app_data(web::JsonConfig::default().limit(1024 * 1024))
                 .app_data(web::Data::new(state.clone()))
                 .configure(move |cfg| {
-                    aster_drive::webdav::configure(cfg, &webdav_config, &db2);
+                    aster_drive::webdav::configure(cfg, &webdav_config, &limiters);
                     aster_drive::api::configure_primary(cfg, &db1, &Default::default(), &limiters);
                 }),
         )
@@ -2404,7 +2442,7 @@ macro_rules! setup_with_webdav_and_mail {
                 .app_data(web::JsonConfig::default().limit(1024 * 1024))
                 .app_data(web::Data::new(state))
                 .configure(move |cfg| {
-                    aster_drive::webdav::configure(cfg, &webdav_config, &db2);
+                    aster_drive::webdav::configure(cfg, &webdav_config, &limiters);
                     aster_drive::api::configure_primary(cfg, &db1, &Default::default(), &limiters);
                 }),
         )

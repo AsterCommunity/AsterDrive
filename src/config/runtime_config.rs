@@ -6,7 +6,8 @@ use parking_lot::RwLock;
 use crate::config::audit::{self, AuditLogRuntimeSettings};
 use crate::config::avatar_render::AvatarRenderRuntime;
 use crate::errors::Result;
-use aster_forge_auth::PasswordHashRuntime;
+use crate::services::auth::credentials::CredentialVerifiers;
+use aster_forge_auth::{LoginBackoff, PasswordHashRuntime};
 use aster_forge_config::SystemConfigEntry;
 
 /// Shared runtime configuration state for a running process.
@@ -20,27 +21,36 @@ pub struct RuntimeConfig {
     snapshot: SyncRuntimeConfig<SystemConfigEntry>,
     audit_log_settings: RwLock<AuditLogRuntimeSettings>,
     password_hash_runtime: PasswordHashRuntime,
+    login_backoff: LoginBackoff,
+    credential_verifiers: tokio::sync::OnceCell<CredentialVerifiers>,
     avatar_render_runtime: AvatarRenderRuntime,
 }
 
 impl RuntimeConfig {
-    /// Creates an empty runtime config with default instance resources.
+    /// Creates an empty runtime config with default instance resources and the login backoff
+    /// disabled.
     pub fn new() -> Self {
         Self {
             refresh_coordinator: aster_forge_auth::RefreshCoordinator::default(),
             snapshot: SyncRuntimeConfig::new(),
             audit_log_settings: RwLock::new(AuditLogRuntimeSettings::default()),
             password_hash_runtime: PasswordHashRuntime::default(),
+            login_backoff: LoginBackoff::disabled(),
+            credential_verifiers: tokio::sync::OnceCell::new(),
             avatar_render_runtime: AvatarRenderRuntime::default(),
         }
     }
 
     /// Like [`RuntimeConfig::new`], but caps concurrent password hashing at
-    /// `max_concurrency`.
-    pub fn with_password_hash_max_concurrency(max_concurrency: usize) -> Result<Self> {
+    /// `max_concurrency` and counts failed password checks in `login_backoff`.
+    pub fn with_password_hash_max_concurrency(
+        max_concurrency: usize,
+        login_backoff: LoginBackoff,
+    ) -> Result<Self> {
         Self::with_password_hash_policy(
             max_concurrency,
             aster_forge_crypto::PasswordHashPolicy::default(),
+            login_backoff,
         )
     }
 
@@ -49,12 +59,15 @@ impl RuntimeConfig {
     pub fn with_password_hash_policy(
         max_concurrency: usize,
         policy: aster_forge_crypto::PasswordHashPolicy,
+        login_backoff: LoginBackoff,
     ) -> Result<Self> {
         Ok(Self {
             refresh_coordinator: aster_forge_auth::RefreshCoordinator::default(),
             snapshot: SyncRuntimeConfig::new(),
             audit_log_settings: RwLock::new(AuditLogRuntimeSettings::default()),
             password_hash_runtime: PasswordHashRuntime::with_policy(max_concurrency, policy)?,
+            login_backoff,
+            credential_verifiers: tokio::sync::OnceCell::new(),
             avatar_render_runtime: AvatarRenderRuntime::default(),
         })
     }
@@ -127,6 +140,19 @@ impl RuntimeConfig {
     /// Bounded Argon2 hashing runtime shared by all verification requests.
     pub fn password_hash_runtime(&self) -> &PasswordHashRuntime {
         &self.password_hash_runtime
+    }
+
+    /// The credential verifiers every local password check goes through, built on first use
+    /// (startup builds them, so a failure refuses startup).
+    ///
+    /// # Errors
+    /// An internal error when a verifier's dummy password cannot be hashed.
+    pub(crate) async fn credential_verifiers(&self) -> Result<&CredentialVerifiers> {
+        self.credential_verifiers
+            .get_or_try_init(|| {
+                CredentialVerifiers::new(&self.password_hash_runtime, self.login_backoff.clone())
+            })
+            .await
     }
 
     /// Concurrency-bounded avatar rendering runtime shared by the process.

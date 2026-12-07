@@ -84,7 +84,7 @@ fn display_command(program: &str, args: &[String]) -> String {
 }
 
 pub(crate) async fn start_real_webdav_server(state: PrimaryAppState) -> RunningWebdavServer {
-    let db = state.writer_db().clone();
+    let limiters = common::route_limiters(&state);
     let webdav_config = WebDavConfig::default();
     let listener = std::net::TcpListener::bind(("127.0.0.1", 0))
         .expect("real WebDAV client test server should bind to a random local port");
@@ -92,7 +92,7 @@ pub(crate) async fn start_real_webdav_server(state: PrimaryAppState) -> RunningW
         .local_addr()
         .expect("real WebDAV client test server local addr should be available");
     let server = HttpServer::new(move || {
-        let db = db.clone();
+        let limiters = limiters.clone();
         let webdav_config = webdav_config.clone();
         App::new()
             .wrap(actix_web::middleware::Compress::default())
@@ -100,7 +100,7 @@ pub(crate) async fn start_real_webdav_server(state: PrimaryAppState) -> RunningW
             .app_data(web::PayloadConfig::new(10 * 1024 * 1024))
             .app_data(web::JsonConfig::default().limit(1024 * 1024))
             .app_data(web::Data::new(state.clone()))
-            .configure(move |cfg| aster_drive::webdav::configure(cfg, &webdav_config, &db))
+            .configure(move |cfg| aster_drive::webdav::configure(cfg, &webdav_config, &limiters))
     })
     .listen(listener)
     .expect("real WebDAV client test server should listen")

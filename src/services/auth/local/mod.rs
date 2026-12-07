@@ -27,7 +27,7 @@ pub use contact_verification::{
     resend_register_activation, revoke_verification_tokens_of_deleted_account,
 };
 pub(crate) use password::ensure_password_login_enabled;
-pub(crate) use password::verify_user_password;
+pub(crate) use password::{Verified, upgrade_user_password_hash, verify_account_password};
 pub use password::{change_password, login, set_password};
 pub use registration::{
     RegisterActivationResendOutcome, check_auth_state, create_user_by_admin, register, setup,
@@ -40,7 +40,9 @@ pub use tokens::{
     authenticate_access_token, issue_tokens_for_session, issue_tokens_for_user, refresh_tokens,
     revoke_refresh_token, verify_token,
 };
-pub(crate) use validation::{validate_email, validate_password, validate_username};
+pub(crate) use validation::{
+    USERNAME_POLICY, validate_email, validate_password, validate_username,
+};
 
 /// Session version assigned to every freshly created account; bumped to invalidate sessions.
 const INITIAL_SESSION_VERSION: i64 = 1;
@@ -504,7 +506,14 @@ pub async fn change_password_with_audit(
     new_password: &str,
     audit_ctx: &AuditContext,
 ) -> Result<AuthUserInfo> {
-    let user = change_password(state, claims, current_password, new_password).await?;
+    let user = change_password(
+        state,
+        claims,
+        current_password,
+        new_password,
+        audit_ctx.ip_address.as_deref(),
+    )
+    .await?;
     audit::log(
         state,
         audit_ctx,

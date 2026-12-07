@@ -10,7 +10,9 @@ use aster_forge_middleware::actix::rate_limit::{
     RateLimitTier, RateLimiterConfig, TrustedProxyIpKeyExtractor,
     build_ip_rate_limit_config_with_rejection_response,
 };
-use aster_forge_middleware::shared::rate_limit::{RateLimitClientMetrics, RateLimitMetrics};
+use aster_forge_middleware::shared::rate_limit::{
+    NormalizedStringRateLimiter, RateLimitClientMetrics, RateLimitMetrics,
+};
 use aster_forge_utils::reverse_dns::ReverseDns;
 
 use crate::api::api_error_code::ApiErrorCode;
@@ -20,6 +22,7 @@ const AUTH_TIER: ReverseDns = ReverseDns::new("com.astercosm.drive.rate-limit.au
 const PUBLIC_TIER: ReverseDns = ReverseDns::new("com.astercosm.drive.rate-limit.public");
 const API_TIER: ReverseDns = ReverseDns::new("com.astercosm.drive.rate-limit.api");
 const WRITE_TIER: ReverseDns = ReverseDns::new("com.astercosm.drive.rate-limit.write");
+const WEBDAV_AUTH_TIER: ReverseDns = ReverseDns::new("com.astercosm.drive.rate-limit.webdav-auth");
 
 /// The rate-limit tiers of the HTTP routes, built once per server and cloned into every worker,
 /// so all workers (and, on a shared cache, all instances) consume the same allowance.
@@ -39,6 +42,11 @@ pub struct RouteLimiters {
     /// Expensive bulk and admin writes by authenticated users. Falls back to per-instance
     /// buckets: abuse protection behind authentication, not a credential guard.
     pub write: RateLimiterConfig<TrustedProxyIpKeyExtractor>,
+    /// WebDAV Basic Auth password checks per client address, with the `auth` tier's quota in
+    /// its own buckets. Refuses while the shared store is unavailable, like `auth`.
+    pub webdav_auth: NormalizedStringRateLimiter,
+    /// The trusted proxies client addresses are resolved through.
+    pub trusted_proxies: aster_forge_utils::net::TrustedProxies,
 }
 
 impl RouteLimiters {
@@ -63,8 +71,23 @@ impl RouteLimiters {
                 rate_limit_response,
             ))
         };
+        let webdav_auth_limit =
+            GcraLimitConfig::new(config.auth.seconds_per_request, config.auth.burst_size).map_err(
+                |error| AsterError::config_error(format!("rate limit {WEBDAV_AUTH_TIER}: {error}")),
+            )?;
         Ok(Self {
             enabled: config.enabled,
+            webdav_auth: NormalizedStringRateLimiter::new(
+                config.enabled,
+                limiter,
+                RateLimitTier::new(
+                    WEBDAV_AUTH_TIER,
+                    webdav_auth_limit,
+                    GcraFallback::Refuse,
+                    metrics.clone(),
+                ),
+            ),
+            trusted_proxies: trust.trusted_proxies.clone(),
             auth: tier(AUTH_TIER, &config.auth, GcraFallback::Refuse)?,
             public: tier(PUBLIC_TIER, &config.public, GcraFallback::Local)?,
             api: tier(API_TIER, &config.api, GcraFallback::Local)?,

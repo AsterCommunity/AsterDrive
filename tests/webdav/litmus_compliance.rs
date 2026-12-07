@@ -268,7 +268,7 @@ async fn start_real_webdav_server(
     let request_log = Arc::new(Mutex::new(BufWriter::with_capacity(64 * 1024, request_log)));
     let request_log_for_server = Arc::clone(&request_log);
     let server_log_path = workspace.join("server.log");
-    let db = state.writer_db().clone();
+    let limiters = common::route_limiters(&state);
     let webdav_config = WebDavConfig::default();
     let listener = std::net::TcpListener::bind(("127.0.0.1", 0))
         .map_err(|error| format!("Litmus test server failed to bind: {error}"))?;
@@ -277,7 +277,7 @@ async fn start_real_webdav_server(
         .map_err(|error| format!("Litmus test server address lookup failed: {error}"))?;
 
     let server = HttpServer::new(move || {
-        let db = db.clone();
+        let limiters = limiters.clone();
         let webdav_config = webdav_config.clone();
         let request_log = Arc::clone(&request_log_for_server);
         App::new()
@@ -333,7 +333,7 @@ async fn start_real_webdav_server(
             .app_data(web::PayloadConfig::new(10 * 1024 * 1024))
             .app_data(web::JsonConfig::default().limit(1024 * 1024))
             .app_data(web::Data::new(state.clone()))
-            .configure(move |cfg| aster_drive::webdav::configure(cfg, &webdav_config, &db))
+            .configure(move |cfg| aster_drive::webdav::configure(cfg, &webdav_config, &limiters))
     })
     .listen(listener)
     .map_err(|error| format!("Litmus test server failed to listen: {error}"))?

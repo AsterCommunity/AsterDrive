@@ -7,9 +7,13 @@ use crate::errors::{AsterError, Result, auth_forbidden_with_code};
 use crate::runtime::SharedRuntimeState;
 use aster_forge_db::transaction;
 
-use super::shared::{DUMMY_PASSWORD_HASH, find_user_by_identifier, update_password_in_connection};
+use super::shared::update_password_in_connection;
 use super::validate_password;
+use crate::services::auth::credentials::{
+    LocalAccount, backing_off, client_source, credential_error, find_local_account,
+};
 use crate::services::auth::mfa::{self, PrimaryLoginCompletion};
+use aster_forge_auth::{CredentialAttempt, CredentialOutcome};
 
 use super::{AuthUserInfo, is_email_verified};
 
@@ -38,18 +42,17 @@ pub(crate) fn ensure_password_login_enabled(state: &impl SharedRuntimeState) -> 
 
 /// First-factor login by identifier (email or username) plus password.
 ///
-/// Every rejection path returns the same generic invalid-credentials error after one Argon2
-/// verification: unknown identifiers verify against a dummy hash, and the password of an existing
-/// account is verified before its state, so disabled and unactivated accounts pay for and answer
-/// exactly like a wrong password, even when the password is right. The verification cost follows
-/// the stored verifier's parameters (the dummy uses Argon2's default work factor), so timing only
-/// matches as closely as the stored hashes match that default. The precise reason is kept for
-/// the login metric only. On success the flow hands off to MFA: either session issuance (no
-/// second factor configured) or a pending `MfaChallengeStart` challenge.
+/// The password goes through the account credential verifier
+/// ([`crate::services::auth::credentials`]): the login failure backoff of the identifier and the
+/// client source is checked first, every rejection costs one password hash (a dummy one for an
+/// unknown identifier) and returns the same invalid-credentials error, and account state
+/// (disabled, unactivated) is looked at only after the password matched. The precise reason is
+/// kept for the login metric only. On success the flow hands off to MFA: either session
+/// issuance (no second factor configured) or a pending `MfaChallengeStart` challenge.
 ///
 /// # Errors
-/// Returns invalid credentials, disabled policy, or rate-limit/session errors; never reveals
-/// which check failed.
+/// Returns invalid credentials, disabled policy, rate-limited (backing off) or session errors;
+/// never reveals which check failed.
 pub async fn login(
     state: &impl SharedRuntimeState,
     identifier: &str,
@@ -67,33 +70,31 @@ pub async fn login(
     let mut failure_reason = None;
     let outcome = async {
         ensure_password_login_enabled(state)?;
-        let user = find_user_by_identifier(state.writer_db(), identifier).await?;
-        // One verification for every outcome: unknown identifiers burn the dummy hash, and the
-        // account state is only looked at afterwards.
-        let verification = state
-            .runtime_config()
-            .password_hash_runtime()
-            .verify_password(
-                password,
-                user.as_ref()
-                    .map_or(DUMMY_PASSWORD_HASH, |user| user.password_hash.as_str()),
-            )
-            .await?;
-        let rejection = match &user {
-            None => Some(LoginFailureReason::InvalidCredentials),
-            Some(_) if !verification.is_valid => Some(LoginFailureReason::InvalidCredentials),
-            Some(user) if !user.status.is_active() => Some(LoginFailureReason::AccountDisabled),
-            Some(user) if !is_email_verified(user) => Some(LoginFailureReason::PendingActivation),
-            Some(_) => None,
+        let (user, needs_rehash) =
+            match verify_account_password(state, identifier, password, ip_address).await? {
+                Verified::Accepted { user, needs_rehash } => (user, needs_rehash),
+                Verified::Rejected => {
+                    failure_reason = Some(LoginFailureReason::InvalidCredentials);
+                    return Err(AsterError::auth_invalid_credentials("Invalid Credentials"));
+                }
+            };
+        // Account state only after the password matched: disabled and unactivated accounts
+        // answer exactly like a wrong password.
+        let rejection = if !user.status.is_active() {
+            Some(LoginFailureReason::AccountDisabled)
+        } else if !is_email_verified(&user) {
+            Some(LoginFailureReason::PendingActivation)
+        } else {
+            None
         };
-        let (Some(user), None) = (user, rejection) else {
+        if rejection.is_some() {
             tracing::debug!(identifier_kind, reason = ?rejection, "login rejected");
             failure_reason = rejection;
             return Err(AsterError::auth_invalid_credentials("Invalid Credentials"));
-        };
+        }
         // Rehash only for a login that succeeds: upgrading a disabled account's hash would make
         // its right password slower to reject than a wrong one.
-        if verification.needs_rehash {
+        if needs_rehash {
             upgrade_user_password_hash(state, &user, password).await;
         }
 
@@ -120,6 +121,63 @@ pub async fn login(
 
     record_login_metric(state, &outcome, failure_reason);
     outcome
+}
+
+/// What the account credential verifier decided.
+pub(crate) enum Verified {
+    /// The password matched; the account's state is the caller's to check.
+    Accepted {
+        /// The account.
+        user: aster_drive_model::entities::user::Model,
+        /// Whether its stored hash uses an outdated work factor.
+        needs_rehash: bool,
+    },
+    /// Unknown identifier, wrong password, or no usable hash: one answer.
+    Rejected,
+}
+
+/// Checks `password` for the account `identifier` (username or email) names through the account
+/// credential verifier, bucketing the backoff under the client address `ip_address` (resolved
+/// through the trusted proxies). Every path that accepts an account password calls this.
+///
+/// # Errors
+/// A rate-limited error while the identifier and source are backing off, or lookup and hashing
+/// failures.
+pub(crate) async fn verify_account_password(
+    state: &impl SharedRuntimeState,
+    identifier: &str,
+    password: &str,
+    ip_address: Option<&str>,
+) -> Result<Verified> {
+    let verifiers = state.runtime_config().credential_verifiers().await?;
+    let outcome = verifiers
+        .accounts()
+        .verify(
+            CredentialAttempt {
+                identifier,
+                password,
+                source: client_source(ip_address),
+            },
+            |parsed| find_local_account(state.writer_db(), parsed),
+        )
+        .await
+        .map_err(credential_error)?;
+    match outcome {
+        CredentialOutcome::Accepted(credential) => {
+            let needs_rehash = credential.needs_rehash();
+            Ok(Verified::Accepted {
+                user: LocalAccount::into_user(credential.into_account()),
+                needs_rehash,
+            })
+        }
+        CredentialOutcome::Rejected(rejection) => {
+            tracing::debug!(reason = rejection.reason().as_str(), "password rejected");
+            Ok(Verified::Rejected)
+        }
+        CredentialOutcome::Backoff {
+            retry_after_seconds,
+        } => Err(backing_off(retry_after_seconds)),
+    }
 }
 
 #[derive(Debug, Clone, Copy)]
@@ -166,6 +224,7 @@ pub async fn change_password(
     claims: &super::Claims,
     current_password: &str,
     new_password: &str,
+    ip_address: Option<&str>,
 ) -> Result<AuthUserInfo> {
     let user_id = claims.user_id;
     tracing::debug!(user_id, "changing password");
@@ -178,15 +237,15 @@ pub async fn change_password(
         ));
     }
 
-    if !state
-        .runtime_config()
-        .password_hash_runtime()
-        .verify_password(current_password, &user.password_hash)
-        .await?
-        .is_valid
-    {
-        return Err(AsterError::auth_invalid_credentials("wrong password"));
-    }
+    // Through the account verifier by the account's own username, so guessing the current
+    // password from a stolen session backs off like a login.
+    let user =
+        match verify_account_password(state, &user.username, current_password, ip_address).await? {
+            Verified::Accepted { user: verified, .. } if verified.id == user.id => verified,
+            Verified::Accepted { .. } | Verified::Rejected => {
+                return Err(AsterError::auth_invalid_credentials("wrong password"));
+            }
+        };
 
     if new_password == current_password {
         return Err(AsterError::validation_error(
@@ -291,31 +350,7 @@ pub async fn set_password(
     Ok(AuthUserInfo::from(updated))
 }
 
-/// Verifies a candidate password against the stored hash.
-///
-/// On success with a stale hash parameter it also triggers a transparent rehash upgrade;
-/// verification therefore doubles as the migration hook for the configured hash policy.
-pub(crate) async fn verify_user_password(
-    state: &impl SharedRuntimeState,
-    user: &aster_drive_model::entities::user::Model,
-    password: &str,
-) -> Result<bool> {
-    let verification = state
-        .runtime_config()
-        .password_hash_runtime()
-        .verify_password(password, &user.password_hash)
-        .await?;
-    if !verification.is_valid {
-        return Ok(false);
-    }
-
-    if verification.needs_rehash {
-        upgrade_user_password_hash(state, user, password).await;
-    }
-    Ok(true)
-}
-
-async fn upgrade_user_password_hash(
+pub(crate) async fn upgrade_user_password_hash(
     state: &impl SharedRuntimeState,
     user: &aster_drive_model::entities::user::Model,
     password: &str,
