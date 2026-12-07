@@ -666,7 +666,7 @@ pub(crate) async fn install_reserved_provider_session<C: sea_orm::ConnectionTrai
 mod tests {
     use super::*;
     use aster_forge_utils::time::{Clock as _, SystemClock};
-    use chrono::{Duration, Utc};
+    use chrono::Duration;
     use sea_orm::{ActiveModelTrait, ConnectOptions, Database, DbBackend, IntoActiveModel, Schema};
 
     async fn build_test_db() -> sea_orm::DatabaseConnection {
