@@ -22,7 +22,7 @@ async fn test_database(label: &str) -> (String, std::path::PathBuf) {
         }, &aster_drive_metrics::NoopMetrics::arc())
     .await
     .expect("config CLI test database should connect").writer().clone();
-    crate::db::connection::migrate(&db, aster_forge_utils::id::RuntimeId::generate())
+    crate::db::connection::migrate(&db, aster_forge_utils::id::RuntimeId::generate(), &aster_forge_crypto::MasterKey::generate())
         .await
         .expect("config CLI test migrations should apply");
     db.close()

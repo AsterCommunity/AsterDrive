@@ -28,7 +28,7 @@ async fn database() -> DatabaseConnection {
     .expect("legacy MFA test database should connect")
     .writer()
     .clone();
-    crate::db::connection::migrate(&db, aster_forge_utils::id::RuntimeId::generate())
+    crate::db::connection::migrate(&db, aster_forge_utils::id::RuntimeId::generate(), &aster_forge_crypto::MasterKey::generate())
         .await
         .expect("legacy MFA test migrations should run");
     db

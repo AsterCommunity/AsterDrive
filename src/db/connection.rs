@@ -25,22 +25,32 @@ pub async fn open(cfg: &DatabaseConfig, metrics: &SharedMetricsRecorder) -> Resu
     open.open().await.map_err(Into::into)
 }
 
-/// Runs the Forge and AsterDrive migrations on `writer` and builds the Forge stores from the
-/// verified result. A failure writes its operator detail (the driver's own message, which may
-/// quote SQL and values) to stderr only; the returned error keeps the redacted text.
+/// Runs the Forge and AsterDrive migrations on `writer`, returning the proof the Forge stores are
+/// built from. A failure writes its operator detail (the driver's own message, which may quote
+/// SQL and values) to stderr only; the returned error keeps the redacted text.
+///
+/// # Errors
+///
+/// The failed migration step.
+pub async fn run_migrations(writer: &DatabaseConnection) -> Result<aster_forge_db::ForgeReady> {
+    aster_drive_migration::run(writer).await.map_err(|error| {
+        report_migration_failure(&error, &mut std::io::stderr());
+        AsterError::database_operation(error.to_string())
+    })
+}
+
+/// Runs the migrations ([`run_migrations`]) and builds the Forge stores from the verified result.
+/// `master_key` (`auth.master_key`) keys the verification code hashes and cooldown digests.
 ///
 /// # Errors
 ///
 /// The failed migration step, or a store whose tables the migrations did not verify.
-pub async fn migrate(writer: &DatabaseConnection, instance: RuntimeId) -> Result<ForgeStores> {
-    let ready = match aster_drive_migration::run(writer).await {
-        Ok(ready) => ready,
-        Err(error) => {
-            report_migration_failure(&error, &mut std::io::stderr());
-            return Err(AsterError::database_operation(error.to_string()));
-        }
-    };
-    ForgeStores::connect(ready, instance)
+pub async fn migrate(
+    writer: &DatabaseConnection,
+    instance: RuntimeId,
+    master_key: &aster_forge_crypto::MasterKey,
+) -> Result<ForgeStores> {
+    ForgeStores::connect(run_migrations(writer).await?, instance, master_key)
 }
 
 /// Writes the operator detail of failed migrations. Never send it to a client.

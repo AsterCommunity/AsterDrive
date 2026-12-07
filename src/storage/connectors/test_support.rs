@@ -23,7 +23,7 @@ use super::{StorageConnector, StorageConnectorCredentialInput, StoragePolicyConn
 pub(crate) async fn migrate_current_storage_test_schema(
     database: &DatabaseConnection,
 ) -> crate::db::forge_stores::ForgeStores {
-    crate::db::connection::migrate(database, aster_forge_utils::id::RuntimeId::generate())
+    crate::db::connection::migrate(database, aster_forge_utils::id::RuntimeId::generate(), &aster_forge_crypto::MasterKey::generate())
         .await
         .expect("test database migrations should succeed")
 }

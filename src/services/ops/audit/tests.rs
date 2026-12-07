@@ -30,7 +30,7 @@ async fn in_memory_db() -> (
         .await
         .expect("in-memory db should connect");
     let forge_stores =
-        crate::db::connection::migrate(&db, aster_forge_utils::id::RuntimeId::generate())
+        crate::db::connection::migrate(&db, aster_forge_utils::id::RuntimeId::generate(), &aster_forge_crypto::MasterKey::generate())
             .await
             .expect("migrations should run");
     (db, forge_stores)

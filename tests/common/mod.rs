@@ -1027,7 +1027,7 @@ async fn ensure_postgres_template_locked(
             .expect("postgres template database connection should succeed")
             .writer()
             .clone();
-    aster_drive::db::connection::migrate(&db, aster_forge_utils::id::RuntimeId::generate())
+    aster_drive::db::connection::run_migrations(&db)
         .await
         .expect("postgres template database migrations should succeed");
     db.close()
@@ -1095,6 +1095,9 @@ pub async fn mysql_empty_test_database_url() -> String {
 ///
 /// 默认使用内存 SQLite。若设置 `ASTER_TEST_DATABASE_BACKEND=postgres|mysql`，
 /// 会自动启动一个共享 testcontainers 容器，并为当前测试实例分配独立数据库。
+/// The `auth.master_key` of every test state; the Forge verification stores derive from it.
+pub const TEST_MASTER_KEY: &str = "test-master-key-for-integration-tests-0123456789";
+
 pub async fn setup() -> PrimaryAppState {
     setup_with_pool_size(1).await
 }
@@ -1526,7 +1529,7 @@ async fn ensure_mysql_schema_template_locked(
         aster_drive::db::connection::open(&db_cfg, &aster_drive_metrics::NoopMetrics::arc())
             .await
             .expect("mysql schema template connection should succeed").writer().clone();
-    aster_drive::db::connection::migrate(&db, aster_forge_utils::id::RuntimeId::generate())
+    aster_drive::db::connection::run_migrations(&db)
         .await
         .expect("mysql schema template migrations should succeed");
     let template = load_mysql_schema_template(&db).await;
@@ -1633,10 +1636,13 @@ async fn setup_with_database_url_and_pool_size(
             .expect("test writer pool should connect");
     let db = db_handles.writer().clone();
     // Migrates a fresh database; on a cloned template it only verifies the schema.
-    let forge_stores =
-        aster_drive::db::connection::migrate(&db, aster_forge_utils::id::RuntimeId::generate())
-            .await
-            .unwrap();
+    let forge_stores = aster_drive::db::connection::migrate(
+        &db,
+        aster_forge_utils::id::RuntimeId::generate(),
+        &aster_forge_crypto::MasterKey::new(TEST_MASTER_KEY).unwrap(),
+    )
+    .await
+    .unwrap();
     db_handles.attach_reader().await.unwrap();
     let config_store = forge_stores.system_config.clone();
     // 每个测试用独立临时目录避免并行竞争
@@ -1663,7 +1669,7 @@ async fn setup_with_database_url_and_pool_size(
             jwt_secret: "test-secret-key-for-integration-tests".to_string(),
             share_cookie_secret: "test-share-cookie-secret-for-integration-tests".to_string(),
             direct_link_secret: "test-direct-link-secret-for-integration-tests".to_string(),
-            master_key: "test-master-key-for-integration-tests-0123456789".to_string(),
+            master_key: TEST_MASTER_KEY.to_string(),
             legacy_mfa_secret_key: None,
             storage_credential_secret_key:
                 "test-storage-credential-secret-key-for-integration-tests".to_string(),

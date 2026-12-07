@@ -495,7 +495,7 @@ mod tests {
             }, &aster_drive_metrics::NoopMetrics::arc())
         .await
         .expect("test database should connect").writer().clone();
-        crate::db::connection::migrate(&db, aster_forge_utils::id::RuntimeId::generate())
+        crate::db::connection::migrate(&db, aster_forge_utils::id::RuntimeId::generate(), &aster_forge_crypto::MasterKey::generate())
             .await
             .expect("migrations should succeed");
         let now = Utc::now();

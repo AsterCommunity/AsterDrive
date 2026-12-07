@@ -1,12 +1,17 @@
 //! The AsterForge stores over Forge-owned tables, built once from the verified migrations.
 //!
 //! Forge owns `aster_forge_system_config`, `aster_forge_audit_logs`, `aster_forge_mail_outbox`,
-//! `aster_forge_scheduled_tasks` and `aster_forge_runtime_leases`; Drive reaches them only through
-//! these stores. [`ForgeStores::connect`] is the one constructor: it takes the `ForgeReady` proof
+//! `aster_forge_scheduled_tasks`, `aster_forge_runtime_leases`,
+//! `aster_forge_auth_verification_tokens` and `aster_forge_auth_verification_cooldowns`; Drive
+//! reaches them only through these stores. [`ForgeStores::connect`] is the one constructor: it takes the `ForgeReady` proof
 //! that `aster_drive_migration::run` returns, so a store never exists over an unmigrated database.
 
 use std::sync::Arc;
 
+use aster_forge_auth::verification::{
+    CodeHashKey, CooldownKey, CooldownStore, VerificationTokenStore,
+};
+use aster_forge_crypto::MasterKey;
 use aster_forge_db::ForgeReady;
 use aster_forge_db::schema::ForgeStore;
 use aster_forge_utils::id::RuntimeId;
@@ -28,6 +33,10 @@ pub struct ForgeStores {
     pub scheduled_tasks: aster_forge_tasks::ScheduledTaskDbStore,
     /// Runtime leases (singleton leaders and fenced owners).
     pub runtime_leases: aster_forge_runtime::RuntimeLeaseDbStore,
+    /// One-time verification links: register activation, password reset and email change.
+    pub verification_tokens: aster_forge_auth::verification::VerificationTokenStore,
+    /// How often a verification mail is sent per purpose and subject (account or address).
+    pub verification_cooldowns: aster_forge_auth::verification::CooldownStore,
     /// The clock every store reads after its locks, also handed to the Forge runtimes.
     pub clock: Arc<dyn Clock>,
     /// This process's runtime id: the mail outbox claimant and the lease and schedule owner.
@@ -35,12 +44,13 @@ pub struct ForgeStores {
 }
 
 impl ForgeStores {
-    /// Builds every store from the migrations' proof, with the system clock.
+    /// Builds every store from the migrations' proof, with the system clock. `master_key`
+    /// (`auth.master_key`) keys the verification code hashes and the cooldown digests.
     ///
     /// # Errors
     ///
     /// Fails when `ready` does not cover a store's tables (a migration set was not extended).
-    pub fn connect(ready: ForgeReady, instance: RuntimeId) -> Result<Self> {
+    pub fn connect(ready: ForgeReady, instance: RuntimeId, master_key: &MasterKey) -> Result<Self> {
         let clock: Arc<dyn Clock> = Arc::new(SystemClock);
         let ready = ready.with_clock(clock.clone());
         Ok(Self {
@@ -60,6 +70,16 @@ impl ForgeStores {
                 .map_err(store_not_ready)?,
             runtime_leases: aster_forge_runtime::RuntimeLeaseDbStore::connect(&ready)
                 .map_err(store_not_ready)?,
+            verification_tokens: VerificationTokenStore::connect_with(
+                &ready,
+                CodeHashKey::derive(master_key),
+            )
+            .map_err(store_not_ready)?,
+            verification_cooldowns: CooldownStore::connect_with(
+                &ready,
+                CooldownKey::derive(master_key),
+            )
+            .map_err(store_not_ready)?,
             clock,
             instance,
         })

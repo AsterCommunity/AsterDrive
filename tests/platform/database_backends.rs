@@ -942,7 +942,7 @@ async fn test_sqlite_folder_tree_staging_primary_key_and_task_cascade() {
     let db = aster_drive::db::connection::open(&cfg, &aster_drive_metrics::NoopMetrics::arc())
         .await
         .expect("SQLite folder-tree migration matrix database should connect").writer().clone();
-    aster_drive::db::connection::migrate(&db, aster_forge_utils::id::RuntimeId::generate())
+    aster_drive::db::connection::migrate(&db, aster_forge_utils::id::RuntimeId::generate(), &aster_forge_crypto::MasterKey::generate())
         .await
         .expect("SQLite folder-tree migration matrix should apply");
 
@@ -1377,7 +1377,7 @@ async fn test_postgres_migrations_keep_bounded_backfills_with_single_connection_
             .await
             .expect("single-connection PostgreSQL migration pool should connect").writer().clone();
 
-    aster_drive::db::connection::migrate(&database, aster_forge_utils::id::RuntimeId::generate())
+    aster_drive::db::connection::migrate(&database, aster_forge_utils::id::RuntimeId::generate(), &aster_forge_crypto::MasterKey::generate())
         .await
         .expect("dedicated migration connection must not deadlock the lock pool");
     let history = aster_drive_migration::inspect_migration_history(&database)
@@ -1736,8 +1736,8 @@ async fn test_mysql_concurrent_fresh_database_migrations_are_serialized() {
             .expect("second MySQL migration connection should succeed").writer().clone();
 
     let (migration_a, migration_b) = tokio::join!(
-        aster_drive::db::connection::migrate(&database_a, aster_forge_utils::id::RuntimeId::generate()),
-        aster_drive::db::connection::migrate(&database_b, aster_forge_utils::id::RuntimeId::generate()),
+        aster_drive::db::connection::migrate(&database_a, aster_forge_utils::id::RuntimeId::generate(), &aster_forge_crypto::MasterKey::generate()),
+        aster_drive::db::connection::migrate(&database_b, aster_forge_utils::id::RuntimeId::generate(), &aster_forge_crypto::MasterKey::generate()),
     );
     migration_a.expect("first concurrent MySQL migration should succeed");
     migration_b.expect("second concurrent MySQL migration should succeed");

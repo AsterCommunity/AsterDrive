@@ -248,7 +248,7 @@ async fn native_kodo_schema_only_upgrade_preserves_unverified_configuration() {
         .unwrap()
         .storage_config;
     assert!(
-        aster_drive::db::connection::migrate(db, aster_forge_utils::id::RuntimeId::generate())
+        aster_drive::db::connection::migrate(db, aster_forge_utils::id::RuntimeId::generate(), &aster_forge_crypto::MasterKey::generate())
             .await
             .is_err()
     );

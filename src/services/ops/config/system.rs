@@ -581,7 +581,7 @@ mod tests {
             }, &aster_drive_metrics::NoopMetrics::arc())
         .await
         .expect("config sync service test database should connect").writer().clone();
-        let forge_stores = crate::db::connection::migrate(&db, aster_forge_utils::id::RuntimeId::generate())
+        let forge_stores = crate::db::connection::migrate(&db, aster_forge_utils::id::RuntimeId::generate(), &aster_forge_crypto::MasterKey::generate())
             .await
             .expect("config sync service test migrations should apply");
         crate::db::repository::config_repo::ensure_defaults_with_env(&db, &forge_stores.system_config, &|_| None)

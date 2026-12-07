@@ -68,7 +68,7 @@ async fn test_migrations_use_current_baseline_for_fresh_install() {
         }, &aster_drive_metrics::NoopMetrics::arc())
     .await
     .unwrap().writer().clone();
-    aster_drive::db::connection::migrate(&db, aster_forge_utils::id::RuntimeId::generate()).await.unwrap();
+    aster_drive::db::connection::migrate(&db, aster_forge_utils::id::RuntimeId::generate(), &aster_forge_crypto::MasterKey::generate()).await.unwrap();
     let versions = applied_migration_versions(&db, DbBackend::Sqlite).await;
     assert_eq!(
         versions,
@@ -351,7 +351,7 @@ async fn test_migrations_reject_unsupported_historical_migration_history() {
         }, &aster_drive_metrics::NoopMetrics::arc())
     .await
     .unwrap().writer().clone();
-    aster_drive::db::connection::migrate(&db, aster_forge_utils::id::RuntimeId::generate()).await.unwrap();
+    aster_drive::db::connection::migrate(&db, aster_forge_utils::id::RuntimeId::generate(), &aster_forge_crypto::MasterKey::generate()).await.unwrap();
     db.execute_raw(Statement::from_sql_and_values(
         DbBackend::Sqlite,
         "INSERT INTO seaql_migrations (version, applied_at) VALUES (?, ?)",
@@ -369,7 +369,7 @@ async fn test_migrations_reject_unsupported_historical_migration_history() {
         }, &aster_drive_metrics::NoopMetrics::arc())
     .await
     .unwrap().writer().clone();
-    let error = aster_drive::db::connection::migrate(&db, aster_forge_utils::id::RuntimeId::generate())
+    let error = aster_drive::db::connection::migrate(&db, aster_forge_utils::id::RuntimeId::generate(), &aster_forge_crypto::MasterKey::generate())
         .await
         .map(|_| ())
         .expect_err("unsupported historical migration rows should be rejected");
@@ -395,7 +395,7 @@ async fn test_migrations_reject_non_prefix_current_migration_history() {
         }, &aster_drive_metrics::NoopMetrics::arc())
     .await
     .unwrap().writer().clone();
-    aster_drive::db::connection::migrate(&db, aster_forge_utils::id::RuntimeId::generate()).await.unwrap();
+    aster_drive::db::connection::migrate(&db, aster_forge_utils::id::RuntimeId::generate(), &aster_forge_crypto::MasterKey::generate()).await.unwrap();
     let current_names = aster_drive_migration::current_migration_names();
     db.execute_raw(Statement::from_sql_and_values(
         DbBackend::Sqlite,
@@ -413,7 +413,7 @@ async fn test_migrations_reject_non_prefix_current_migration_history() {
         aster_drive_migration::MigrationTrack::Unknown
     );
 
-    let error = aster_drive::db::connection::migrate(&db, aster_forge_utils::id::RuntimeId::generate())
+    let error = aster_drive::db::connection::migrate(&db, aster_forge_utils::id::RuntimeId::generate(), &aster_forge_crypto::MasterKey::generate())
         .await
         .map(|_| ())
         .expect_err("non-prefix migration history should be rejected");
@@ -450,7 +450,7 @@ async fn test_migrations_reject_existing_schema_with_empty_history() {
         aster_drive_migration::MigrationTrack::Unknown
     );
 
-    let error = aster_drive::db::connection::migrate(&db, aster_forge_utils::id::RuntimeId::generate())
+    let error = aster_drive::db::connection::migrate(&db, aster_forge_utils::id::RuntimeId::generate(), &aster_forge_crypto::MasterKey::generate())
         .await
         .map(|_| ())
         .expect_err("existing schema with empty history should be rejected");

@@ -971,7 +971,7 @@ mod tests {
             }, &aster_drive_metrics::NoopMetrics::arc())
         .await
         .expect("remote node service test database should connect").writer().clone();
-        let forge_stores = crate::db::connection::migrate(&database, aster_forge_utils::id::RuntimeId::generate())
+        let forge_stores = crate::db::connection::migrate(&database, aster_forge_utils::id::RuntimeId::generate(), &aster_forge_crypto::MasterKey::generate())
             .await
             .expect("remote node service migrations should succeed");
         let runtime_config = Arc::new(RuntimeConfig::new());

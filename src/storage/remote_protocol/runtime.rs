@@ -269,7 +269,7 @@ mod tests {
         .writer()
         .clone();
         let instance = aster_forge_utils::id::RuntimeId::generate();
-        let leases = crate::db::connection::migrate(&db, instance.clone())
+        let leases = crate::db::connection::migrate(&db, instance.clone(), &aster_forge_crypto::MasterKey::generate())
             .await
             .unwrap()
             .runtime_leases;

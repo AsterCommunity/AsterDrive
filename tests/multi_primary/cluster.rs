@@ -471,7 +471,7 @@ impl SharedServices {
         if seed_database {
             let forge_stores = aster_drive::db::connection::migrate(
                 &database,
-                aster_forge_utils::id::RuntimeId::generate(),
+                aster_forge_utils::id::RuntimeId::generate(), &aster_forge_crypto::MasterKey::generate(),
             )
             .await
             .expect("apply migrations to isolated multi-primary database");

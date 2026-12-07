@@ -506,7 +506,7 @@ mod tests {
             }, &aster_drive_metrics::NoopMetrics::arc())
         .await
         .expect("owner directory database should connect").writer().clone();
-        let leases = crate::db::connection::migrate(&db, RuntimeId::generate())
+        let leases = crate::db::connection::migrate(&db, RuntimeId::generate(), &aster_forge_crypto::MasterKey::generate())
             .await
             .expect("owner directory migrations should run")
             .runtime_leases;

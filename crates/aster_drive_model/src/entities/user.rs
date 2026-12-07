@@ -81,9 +81,6 @@ pub enum Relation {
     /// Personal folders owned by this user.
     #[sea_orm(has_many = "super::folder::Entity")]
     Folders,
-    /// Contact (email) verification tokens issued to this user.
-    #[sea_orm(has_many = "super::contact_verification_token::Entity")]
-    ContactVerificationTokens,
     /// Storage policy profile routing this user (FK `policy_group_id`).
     #[sea_orm(
         belongs_to = "super::storage_policy_group::Entity",
@@ -102,12 +99,6 @@ impl Related<super::file::Entity> for Entity {
 impl Related<super::folder::Entity> for Entity {
     fn to() -> RelationDef {
         Relation::Folders.def()
-    }
-}
-
-impl Related<super::contact_verification_token::Entity> for Entity {
-    fn to() -> RelationDef {
-        Relation::ContactVerificationTokens.def()
     }
 }
 

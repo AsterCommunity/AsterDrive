@@ -27,6 +27,7 @@ required-features = ["cli"]
 
 [dependencies]
 aster_forge_audit = { workspace = true, features = ["migrations"] }
+aster_forge_auth = { workspace = true, features = ["verification", "migrations"] }
 aster_forge_config = { workspace = true, features = ["migrations"] }
 aster_forge_db = { workspace = true }
 # The product selects its database backends and the database TLS backend here, once (#825, RFC

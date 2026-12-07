@@ -736,7 +736,7 @@ mod tests {
             }, &aster_drive_metrics::NoopMetrics::arc())
         .await
         .unwrap().writer().clone();
-        let leases = crate::db::connection::migrate(&db, aster_forge_utils::id::RuntimeId::generate())
+        let leases = crate::db::connection::migrate(&db, aster_forge_utils::id::RuntimeId::generate(), &aster_forge_crypto::MasterKey::generate())
             .await
             .unwrap()
             .runtime_leases;

@@ -65,7 +65,7 @@ async fn setup_database_url() -> String {
     .await
     .unwrap().writer().clone();
     let forge_stores =
-        aster_drive::db::connection::migrate(&db, aster_forge_utils::id::RuntimeId::generate())
+        aster_drive::db::connection::migrate(&db, aster_forge_utils::id::RuntimeId::generate(), &aster_forge_crypto::MasterKey::generate())
             .await
             .unwrap();
     aster_drive::db::repository::config_repo::ensure_defaults_with_env(

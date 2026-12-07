@@ -27,8 +27,7 @@ use crate::cli::common::database::pending_migrations;
 pub(super) async fn execute_apply_mode(ctx: ApplyModeContext<'_>) -> Result<ApplyExecution> {
     ctx.progress
         .stage("structure_prepare", "preparing target schema");
-    crate::db::connection::migrate(ctx.target_db, aster_forge_utils::id::RuntimeId::generate())
-        .await?;
+    crate::db::connection::run_migrations(ctx.target_db).await?;
     let target_backend = ctx.target_db.get_database_backend();
     let target_pending_after = pending_migrations(ctx.target_db).await?;
     if !target_pending_after.is_empty() {

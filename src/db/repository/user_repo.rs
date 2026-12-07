@@ -212,24 +212,13 @@ pub async fn find_by_email<C: ConnectionTrait>(db: &C, email: &str) -> Result<Op
         .map_err(AsterError::from)
 }
 
-/// Finds a user whose pending, not yet confirmed email matches exactly.
-pub async fn find_by_pending_email<C: ConnectionTrait>(
-    db: &C,
-    email: &str,
-) -> Result<Option<user::Model>> {
-    User::find()
-        .filter(user::Column::PendingEmail.eq(email))
-        .one(db)
-        .await
-        .map_err(AsterError::from)
-}
-
 /// The existing identity a new account collided with.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum IdentityConflict {
     /// Another account already uses the username.
     Username,
-    /// Another account uses the email as its address or pending address.
+    /// Another account owns the email (its confirmed address; a pending change reserves
+    /// nothing).
     Email,
 }
 
@@ -256,13 +245,7 @@ pub async fn find_identity_conflict<C: ConnectionTrait>(
     {
         return Ok(Some(IdentityConflict::Username));
     }
-    let email_taken = current(
-        User::find().filter(
-            Condition::any()
-                .add(user::Column::Email.eq(email))
-                .add(user::Column::PendingEmail.eq(email)),
-        ),
-    )
+    let email_taken = current(User::find().filter(user::Column::Email.eq(email)))
     .one(db)
     .await
     .map_err(AsterError::from)?
@@ -802,7 +785,7 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn identity_conflict_matches_email_or_pending_email_in_one_lookup() {
+    async fn identity_conflict_matches_the_confirmed_email_only() {
         let (conflict, statements) = identity_conflict_with_results(
             DbBackend::Sqlite,
             vec![Vec::new(), vec![identity_row(2)]],
@@ -816,9 +799,7 @@ mod tests {
             "{statements:?}"
         );
         assert!(
-            statements[1]
-                .as_str()
-                .contains(r#" OR "users"."pending_email" = ?"#),
+            !statements[1].as_str().contains("pending_email"),
             "{statements:?}"
         );
     }

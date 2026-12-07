@@ -573,6 +573,36 @@ impl From<aster_forge_audit::AuditLogQueryError> for AsterError {
     }
 }
 
+impl From<aster_forge_auth::verification::VerificationStoreError> for AsterError {
+    /// Refused entries and an unheld account are programming errors of the caller (it builds
+    /// lifetimes and subjects itself), so they are internal; database failures keep Forge's
+    /// classification.
+    fn from(value: aster_forge_auth::verification::VerificationStoreError) -> Self {
+        use aster_forge_auth::verification::VerificationStoreError;
+
+        match value {
+            VerificationStoreError::Database(error) => error.into(),
+            VerificationStoreError::InvalidEntry { .. }
+            | VerificationStoreError::AccountNotHeld
+            | VerificationStoreError::Clock => Self::internal_error(value.to_string()),
+        }
+    }
+}
+
+impl From<aster_forge_auth::verification::CooldownStoreError> for AsterError {
+    /// As the verification token store's errors: only database failures are not internal.
+    fn from(value: aster_forge_auth::verification::CooldownStoreError) -> Self {
+        use aster_forge_auth::verification::CooldownStoreError;
+
+        match value {
+            CooldownStoreError::Database(error) => error.into(),
+            CooldownStoreError::InvalidEntry { .. }
+            | CooldownStoreError::AccountNotHeld
+            | CooldownStoreError::Clock => Self::internal_error(value.to_string()),
+        }
+    }
+}
+
 impl From<aster_forge_mail::MailOutboxStoreError> for AsterError {
     fn from(value: aster_forge_mail::MailOutboxStoreError) -> Self {
         match value {

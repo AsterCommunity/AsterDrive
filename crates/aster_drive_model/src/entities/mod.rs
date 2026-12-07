@@ -3,7 +3,6 @@
 pub mod auth_session;
 pub mod background_task;
 pub mod blob_media_metadata;
-pub mod contact_verification_token;
 pub mod entity_property;
 pub mod external_auth_email_verification_flow;
 pub mod external_auth_identity;
@@ -47,7 +46,6 @@ pub mod team_member;
 pub mod upload_session;
 pub mod upload_session_part;
 pub mod user;
-pub mod user_email_claim;
 pub mod user_invitation;
 pub mod user_profile;
 pub mod webdav_account;

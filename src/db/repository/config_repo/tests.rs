@@ -15,7 +15,7 @@ async fn setup_db() -> (DatabaseConnection, SystemConfigStore) {
     .expect("config repo test DB should connect");
     let stores = crate::db::connection::migrate(
         handles.writer(),
-        aster_forge_utils::id::RuntimeId::generate(),
+        aster_forge_utils::id::RuntimeId::generate(), &aster_forge_crypto::MasterKey::generate(),
     )
     .await
     .expect("config repo migrations should succeed");

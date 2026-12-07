@@ -150,7 +150,9 @@ pub async fn initialize_database_state(
     // TODO(qiniu-native-0.8.0): remove the one-time V1 online conversion entry
     // after the native Kodo upgrade window closes.
     crate::storage::connectors::qiniu::upgrade::convert(database, cfg).await?;
-    let forge_stores = crate::db::connection::migrate(database, instance).await?;
+    let forge_stores =
+        crate::db::connection::migrate(database, instance, &cfg.auth.validated_master_key()?)
+            .await?;
     let connector_registry = crate::storage::connectors::builtin_storage_connector_registry()?;
 
     if let Some(sqlite_search) = db::sqlite_search::ensure_sqlite_search_ready(database).await? {
