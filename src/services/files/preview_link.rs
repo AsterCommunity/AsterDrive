@@ -340,9 +340,12 @@ async fn resolve_token(
             let access = crate::services::workspace::scope::authorize_share_resources_on(
                 state.writer_db(),
                 &share,
+                state.forge_stores().clock.now(),
             )
             .await?;
-            access.file_on(state.writer_db(), &file).await?;
+            access
+                .file_on(state.writer_db(), &file, state.forge_stores().clock.now())
+                .await?;
             Ok(ResolvedPreviewTarget::Shared { file })
         }
     }

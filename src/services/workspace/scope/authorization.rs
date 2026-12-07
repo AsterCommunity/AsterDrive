@@ -3,7 +3,7 @@
 //! Operation grants borrow the actual database connection used by the operation. They are never
 //! serialized into tasks or cached as authority; a delayed publication obtains a fresh grant.
 
-use aster_forge_utils::time::{Clock as _, SystemClock};
+use chrono::{DateTime, Utc};
 use sea_orm::ConnectionTrait;
 
 use super::{WorkspaceStorageScope, ensure_active_file_scope, ensure_active_folder_scope};
@@ -147,6 +147,9 @@ pub(crate) struct AuthorizedWorkspaceAccess<'db, C: ConnectionTrait> {
     root_folder_id: Option<i64>,
     wopi_session: Option<WopiSessionBinding>,
     constraints: WorkspaceAccessConstraints,
+    /// The operation's decision time, read once at authorization: every expiry and lock check
+    /// made through this grant compares against it.
+    now: DateTime<Utc>,
 }
 
 /// 新增文件的提交凭证同时绑定数据库事务和父集合。底层 record writer 不再接收
@@ -181,6 +184,9 @@ impl<'db, C: ConnectionTrait> AuthorizedFileCreation<'db, C> {
     pub(crate) fn folder_id(&self) -> Option<i64> {
         self.folder_id
     }
+    pub(crate) fn now(&self) -> DateTime<Utc> {
+        self.access.now
+    }
 }
 
 impl<'db, C: ConnectionTrait> AuthorizedWorkspaceAccess<'db, C> {
@@ -189,6 +195,10 @@ impl<'db, C: ConnectionTrait> AuthorizedWorkspaceAccess<'db, C> {
     }
     pub(crate) fn scope(&self) -> WorkspaceStorageScope {
         self.scope
+    }
+    /// The decision time captured at authorization.
+    pub(crate) fn now(&self) -> DateTime<Utc> {
+        self.now
     }
     /// 读取 projection 消费受约束的资源凭证，而非可随意拼装的资源 owner ID。
     pub(crate) fn into_resource_read(self) -> super::AuthorizedResourceRead {
@@ -284,7 +294,7 @@ impl<'db, C: ConnectionTrait> AuthorizedWorkspaceAccess<'db, C> {
             workspace,
             folder_id,
             credentials,
-            chrono::Utc::now(),
+            self.now,
         )
         .await?;
         Ok(())
@@ -416,6 +426,7 @@ pub(crate) async fn authorize_workspace_on<'db, C: crate::db::authority::Authori
     scope: WorkspaceStorageScope,
     operation: WorkspaceOperation,
     constraints: &WorkspaceAccessConstraints,
+    now: DateTime<Utc>,
 ) -> Result<AuthorizedWorkspaceAccess<'db, C>> {
     let mutates = operation.mutates();
     // The WebDAV account access mode is an account-level ceiling: a read-only
@@ -578,7 +589,7 @@ pub(crate) async fn authorize_workspace_on<'db, C: crate::db::authority::Authori
                 && session.file_id == binding.file_id
                 && session.session_version == actor.session_version
                 && session.session_version == binding.session_version
-                && session.expires_at > SystemClock.now()
+                && session.expires_at > now
             {
                 true => {}
                 false => return Err(scope_denied("WOPI session changed or expired")),
@@ -605,5 +616,6 @@ pub(crate) async fn authorize_workspace_on<'db, C: crate::db::authority::Authori
         root_folder_id: constraints.root_folder_id,
         wopi_session: constraints.wopi_session.clone(),
         constraints: constraints.clone(),
+        now,
     })
 }

@@ -49,6 +49,7 @@ async fn list_versions_in_scope(
         scope,
         crate::services::workspace::scope::WorkspaceOperation::ReadMetadata,
         &crate::services::workspace::scope::WorkspaceAccessConstraints::default(),
+        state.forge_stores().clock.now(),
     )
     .await?;
     list_authorized_versions(state, &access.into_resource_read(), file_id, query).await
@@ -62,7 +63,9 @@ pub(crate) async fn list_authorized_versions(
     query: FileVersionListQuery,
 ) -> Result<Vec<FileVersion>> {
     let file = file_repo::find_by_id(state.writer_db(), file_id).await?;
-    access.file_on(state.writer_db(), &file).await?;
+    access
+        .file_on(state.writer_db(), &file, state.forge_stores().clock.now())
+        .await?;
     // A successful restore must be visible to the immediate follow-up history refresh.
     // Version history includes the authoritative current-head projection, so the reader, which
     // may lag by contract, is not an acceptable source for this read.
@@ -101,6 +104,7 @@ async fn restore_version_inner(
                     scope,
                     crate::services::workspace::scope::WorkspaceOperation::Restore,
                     &crate::services::workspace::scope::WorkspaceAccessConstraints::default(),
+                    now,
                 )
                 .await?;
                 access.file(&file).await?;
@@ -173,6 +177,7 @@ async fn restore_version_inner(
                     txn,
                     scope.actor_user_id(),
                     crate::services::workspace::activity::ActivitySource::Rest,
+                    now,
                 )
                 .await?;
                 crate::services::workspace::activity::file_changed(
@@ -282,6 +287,7 @@ async fn restore_version_in_scope(
         scope,
         crate::services::workspace::scope::WorkspaceOperation::ManageWorkspace,
         &crate::services::workspace::scope::WorkspaceAccessConstraints::default(),
+        state.forge_stores.clock.now(),
     )
     .await?;
     let restored = restore_version_inner(state, scope, file, version_id).await?;
@@ -301,6 +307,7 @@ async fn delete_version_in_scope(
         scope,
         crate::services::workspace::scope::WorkspaceOperation::ManageWorkspace,
         &crate::services::workspace::scope::WorkspaceAccessConstraints::default(),
+        state.forge_stores.clock.now(),
     )
     .await?;
     delete_version_inner(state, scope, &file, version_id).await

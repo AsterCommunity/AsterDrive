@@ -50,6 +50,7 @@ impl AsterDavFs {
                     self.scope,
                     crate::services::workspace::scope::WorkspaceOperation::Move,
                     &self.access_constraints,
+                    self.state.forge_stores.clock.now(),
                 )
                 .await
                 .map_err(super::super::map_product_mutation_error)?;
@@ -107,6 +108,7 @@ impl AsterDavFs {
                             Some(MUTATION_FOLDER_TREE_LIMITS),
                             &lock_credentials.submitted(),
                             &self.access_constraints,
+                            self.state.forge_stores.clock.now(),
                         )
                         .await
                         .map_err(super::super::map_product_mutation_error)?,
@@ -154,6 +156,7 @@ impl AsterDavFs {
                             Some(MUTATION_FOLDER_TREE_LIMITS),
                             &lock_credentials.submitted(),
                             &self.access_constraints,
+                            self.state.forge_stores.clock.now(),
                         )
                         .await
                         .map_err(super::super::map_product_mutation_error)?,
@@ -200,6 +203,7 @@ impl AsterDavFs {
                                 file.id,
                                 &lock_credentials.submitted(),
                                 crate::services::workspace::activity::ActivitySource::Webdav,
+                                self.state.forge_stores.clock.now(),
                             )
                             .await
                             .map_err(super::super::map_product_mutation_error)?;
@@ -246,6 +250,7 @@ impl AsterDavFs {
                             txn,
                             self.scope.actor_user_id(),
                             crate::services::workspace::activity::ActivitySource::Webdav,
+                            self.state.forge_stores.clock.now(),
                         )
                         .await
                         .map_err(super::super::map_product_mutation_error)?;
@@ -289,6 +294,7 @@ impl AsterDavFs {
                             txn,
                             self.scope.actor_user_id(),
                             crate::services::workspace::activity::ActivitySource::Webdav,
+                            self.state.forge_stores.clock.now(),
                         )
                         .await
                         .map_err(super::super::map_product_mutation_error)?;

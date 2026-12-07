@@ -56,6 +56,7 @@ pub(crate) async fn request(
                 scope,
                 crate::services::workspace::scope::WorkspaceOperation::CancelTask,
                 &crate::services::workspace::scope::WorkspaceAccessConstraints::default(),
+                state.forge_stores().clock.now(),
             )
             .await?;
             let task = background_task::Entity::find_by_id(id)

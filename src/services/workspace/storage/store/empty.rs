@@ -1,4 +1,3 @@
-use aster_forge_utils::time::{Clock as _, SystemClock};
 use sea_orm::ConnectionTrait;
 
 use crate::db::repository::file_repo;
@@ -75,7 +74,13 @@ impl PreparedEmptyFile {
     ) -> Result<Self> {
         let folder = match self.folder_id {
             Some(folder_id) => {
-                let folder = lock_folder_access_on(txn, self.scope, folder_id).await?;
+                let folder = lock_folder_access_on(
+                    txn,
+                    self.scope,
+                    folder_id,
+                    state.forge_stores.clock.now(),
+                )
+                .await?;
                 Some(resolve_verified_folder_policy_hint_on(txn, self.scope, folder).await?)
             }
             None => None,
@@ -128,12 +133,14 @@ impl PreparedEmptyFile {
         txn: &C,
         blob: &file_blob::Model,
         credentials: &crate::services::files::lock::SubmittedLockCredentials<'_>,
+        now: chrono::DateTime<chrono::Utc>,
     ) -> Result<file::Model> {
         let access = crate::services::workspace::scope::authorize_workspace_on(
             txn,
             self.scope,
             crate::services::workspace::scope::WorkspaceOperation::CreateFile,
             &crate::services::workspace::scope::WorkspaceAccessConstraints::default(),
+            now,
         )
         .await?;
         let creation = access
@@ -144,7 +151,7 @@ impl PreparedEmptyFile {
                 creation: &creation,
                 filename: &self.filename,
                 blob,
-                now: SystemClock.now(),
+                now,
                 creation_action: aster_drive_model::types::AuditAction::FileCreate,
                 activity_source: self.activity_source,
                 name_mode: match self.name_mode {

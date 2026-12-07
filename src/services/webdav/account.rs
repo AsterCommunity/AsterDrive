@@ -198,6 +198,7 @@ pub async fn create_for_team(
         },
         crate::services::workspace::scope::WorkspaceOperation::ReadMetadata,
         &crate::services::workspace::scope::WorkspaceAccessConstraints::default(),
+        state.forge_stores().clock.now(),
     )
     .await?;
     create_in_scope(
@@ -227,6 +228,7 @@ async fn create_in_scope(
         scope,
         crate::services::workspace::scope::WorkspaceOperation::ReadMetadata,
         &crate::services::workspace::scope::WorkspaceAccessConstraints::default(),
+        state.forge_stores().clock.now(),
     )
     .await?;
     // trim 后重绑定，保证校验值与入库值一致
@@ -640,6 +642,7 @@ pub async fn test_credentials(
             },
             crate::services::workspace::scope::WorkspaceOperation::ReadMetadata,
             &crate::services::workspace::scope::WorkspaceAccessConstraints::default(),
+            state.forge_stores().clock.now(),
         )
         .await
         .is_err()

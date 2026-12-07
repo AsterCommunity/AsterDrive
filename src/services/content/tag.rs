@@ -239,6 +239,7 @@ async fn require_write_access(
         scope,
         crate::services::workspace::scope::WorkspaceOperation::ManageWorkspace,
         &crate::services::workspace::scope::WorkspaceAccessConstraints::default(),
+        state.forge_stores().clock.now(),
     )
     .await
     .map(|_| ())
@@ -297,6 +298,7 @@ pub(crate) async fn list_page_in_scope(
         scope,
         crate::services::workspace::scope::WorkspaceOperation::ReadMetadata,
         &crate::services::workspace::scope::WorkspaceAccessConstraints::default(),
+        state.forge_stores().clock.now(),
     )
     .await?;
     let workspace_scope = WorkspaceResourceScope::from(scope);
@@ -341,6 +343,7 @@ pub(crate) async fn get_basic_in_scope(
         scope,
         crate::services::workspace::scope::WorkspaceOperation::ReadMetadata,
         &crate::services::workspace::scope::WorkspaceAccessConstraints::default(),
+        state.forge_stores().clock.now(),
     )
     .await?;
     let tag = tag_repo::find_by_id(state.reader_db(), tag_id).await?;
@@ -529,7 +532,7 @@ async fn mutate_tags_on<C: aster_forge_db::transaction::InTransaction>(
                 db,
                 &f,
                 &crate::services::files::lock::SubmittedLockCredentials::none(),
-                chrono::Utc::now(),
+                ctx.now,
             )
             .await?;
             Target::File(f)
@@ -542,7 +545,7 @@ async fn mutate_tags_on<C: aster_forge_db::transaction::InTransaction>(
                 &f,
                 aster_drive_model::types::LockDepth::Resource,
                 &crate::services::files::lock::SubmittedLockCredentials::none(),
-                chrono::Utc::now(),
+                ctx.now,
             )
             .await?;
             Target::Folder(f)
@@ -616,6 +619,7 @@ pub(crate) async fn attach_to_entity_in_scope(
             txn,
             scope.actor_user_id(),
             crate::services::workspace::activity::ActivitySource::Rest,
+            state.forge_stores().clock.now(),
         )
         .await?;
         mutate_tags_on(
@@ -648,6 +652,7 @@ pub(crate) async fn detach_from_entity_in_scope(
             txn,
             scope.actor_user_id(),
             crate::services::workspace::activity::ActivitySource::Rest,
+            state.forge_stores().clock.now(),
         )
         .await?;
         mutate_tags_on(
@@ -681,6 +686,7 @@ pub(crate) async fn replace_entity_tags_in_scope(
             txn,
             scope.actor_user_id(),
             crate::services::workspace::activity::ActivitySource::Rest,
+            state.forge_stores().clock.now(),
         )
         .await?;
         mutate_tags_on(
@@ -717,6 +723,7 @@ pub(crate) async fn batch_attach_in_scope(
             txn,
             scope.actor_user_id(),
             crate::services::workspace::activity::ActivitySource::Rest,
+            state.forge_stores().clock.now(),
         )
         .await?;
         for id in &file_ids {
@@ -765,6 +772,7 @@ pub(crate) async fn batch_detach_in_scope(
             txn,
             scope.actor_user_id(),
             crate::services::workspace::activity::ActivitySource::Rest,
+            state.forge_stores().clock.now(),
         )
         .await?;
         for id in &file_ids {
@@ -853,6 +861,7 @@ pub(crate) async fn ensure_tags_readable_in_scope(
         scope,
         crate::services::workspace::scope::WorkspaceOperation::ReadMetadata,
         &crate::services::workspace::scope::WorkspaceAccessConstraints::default(),
+        state.forge_stores().clock.now(),
     )
     .await?;
     ensure_tags_belong_to_scope(state, scope, tag_ids).await

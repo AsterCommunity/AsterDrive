@@ -85,6 +85,7 @@ pub(crate) async fn batch_delete_in_scope_with_audit(
         state.writer_db(),
         scope.actor_user_id(),
         crate::services::workspace::activity::ActivitySource::Rest,
+        state.forge_stores.clock.now(),
     )
     .await?;
     let result =

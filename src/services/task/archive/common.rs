@@ -176,6 +176,7 @@ pub(super) async fn create_folder_exact_in_scope(
             ..Default::default()
         },
         crate::services::workspace::activity::ActivitySource::Task,
+        now,
     )
     .await?;
     publication.insert_folder(&txn, &folder).await?;

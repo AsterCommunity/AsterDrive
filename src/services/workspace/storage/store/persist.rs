@@ -185,6 +185,7 @@ async fn publish_temp_store(
                     scope,
                     crate::services::workspace::scope::WorkspaceOperation::UpdateContent,
                     &access_constraints,
+                    now,
                 )
                 .await?;
                 if existing_file_id.is_some() {

@@ -37,6 +37,7 @@ impl AsterDavFs {
                     self.scope,
                     crate::services::workspace::scope::WorkspaceOperation::CreateFolder,
                     &self.access_constraints,
+                    self.state.forge_stores.clock.now(),
                 )
                 .await
                 .map_err(super::super::map_product_mutation_error)?;
@@ -145,6 +146,7 @@ impl AsterDavFs {
                             file.id,
                             &lock_credentials.submitted(),
                             crate::services::workspace::activity::ActivitySource::Webdav,
+                            self.state.forge_stores.clock.now(),
                         )
                         .await
                         .map_err(super::super::map_product_mutation_error)?;
@@ -180,6 +182,7 @@ impl AsterDavFs {
                             ..Default::default()
                         },
                         crate::services::workspace::activity::ActivitySource::Webdav,
+                        now,
                     )
                     .await
                     .map_err(super::super::map_product_mutation_error)?;

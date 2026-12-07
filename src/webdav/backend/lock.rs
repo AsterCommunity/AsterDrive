@@ -144,6 +144,7 @@ impl DbLockSystem {
             self.scope,
             crate::services::workspace::scope::WorkspaceOperation::ReadMetadata,
             &self.access_constraints,
+            self.state.forge_stores.clock.now(),
         )
         .await
         .map_err(|error| match error {
@@ -233,6 +234,7 @@ impl DbLockSystem {
             self.scope,
             crate::services::workspace::scope::WorkspaceOperation::ManageLock,
             &self.access_constraints,
+            self.state.forge_stores.clock.now(),
         )
         .await
         .map_err(|error| match error {
@@ -543,7 +545,7 @@ crate::services::workspace::activity::ActivitySource::Webdav,
                     )
                     .await?;
                     crate::services::workspace::scope::authorize_workspace_on(
-                        txn, self.scope, crate::services::workspace::scope::WorkspaceOperation::ManageLock, &self.access_constraints,
+                        txn, self.scope, crate::services::workspace::scope::WorkspaceOperation::ManageLock, &self.access_constraints, self.state.forge_stores.clock.now(),
                     ).await?;
                     self.ensure_lock_quota(txn, self.state.forge_stores.clock.now())
                         .await
@@ -597,7 +599,7 @@ crate::services::workspace::activity::ActivitySource::Webdav,
                                 .await
                                 .map_err(LockAcquireTransactionError::from)?;
                             let created = prepared
-                                .create_file_on(txn, &blob, &submitted.submitted())
+                                .create_file_on(txn, &blob, &submitted.submitted(), self.state.forge_stores.clock.now())
                                 .await
                                 .map_err(LockAcquireTransactionError::from)?;
                             (
@@ -832,6 +834,7 @@ crate::services::workspace::activity::ActivitySource::Webdav,
                 self.scope,
                 crate::services::workspace::scope::WorkspaceOperation::ReadMetadata,
                 &self.access_constraints,
+                self.state.forge_stores.clock.now(),
             )
             .await
             .map_err(|error| match error {

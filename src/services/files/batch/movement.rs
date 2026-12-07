@@ -297,6 +297,7 @@ pub(crate) async fn batch_move_in_scope(
                     scope,
                     crate::services::workspace::scope::WorkspaceOperation::Move,
                     &crate::services::workspace::scope::WorkspaceAccessConstraints::default(),
+                    now,
                 )
                 .await?;
                 if let Some(target_folder_id) = target_folder_id {
@@ -319,9 +320,14 @@ pub(crate) async fn batch_move_in_scope(
                     storage::ensure_active_file_scope(&current, scope)?;
                     before_files.push(current);
                 }
-                let before_folders =
-                    revalidate_batch_folder_move(txn, scope, &folder_ids_to_move, target_folder_id)
-                        .await?;
+                let before_folders = revalidate_batch_folder_move(
+                    txn,
+                    scope,
+                    &folder_ids_to_move,
+                    target_folder_id,
+                    now,
+                )
+                .await?;
                 // 成员移出集合必须以事务内锁定后的当前 parent 为准。请求前的 file_map
                 // 可能已被并发 MOVE 改变，不能让旧 parent 的校验覆盖另一个当前集合。
                 let parents: BTreeSet<_> = before_files
@@ -342,6 +348,7 @@ pub(crate) async fn batch_move_in_scope(
                     txn,
                     scope.actor_user_id(),
                     crate::services::workspace::activity::ActivitySource::Rest,
+                    now,
                 )
                 .await?;
                 let mut batch = crate::services::workspace::activity::ActivityBatch::new(&activity);
@@ -395,6 +402,7 @@ async fn revalidate_batch_folder_move<C: aster_forge_db::transaction::InTransact
     scope: WorkspaceStorageScope,
     folder_ids_to_move: &[i64],
     target_folder_id: Option<i64>,
+    now: chrono::DateTime<chrono::Utc>,
 ) -> Result<Vec<folder::Model>> {
     let Some(first_folder_id) = folder_ids_to_move.first().copied() else {
         return Ok(Vec::new());
@@ -421,7 +429,7 @@ async fn revalidate_batch_folder_move<C: aster_forge_db::transaction::InTransact
             &folder,
             aster_drive_model::types::LockDepth::Infinity,
             &crate::services::files::lock::SubmittedLockCredentials::none(),
-            chrono::Utc::now(),
+            now,
         )
         .await?;
         if target_chain.iter().any(|ancestor| ancestor.id == folder_id) {

@@ -143,6 +143,7 @@ pub(crate) async fn batch_delete_in_scope(
                         None,
                         &crate::services::files::lock::SubmittedLockCredentials::none(),
                         &crate::services::workspace::scope::WorkspaceAccessConstraints::default(),
+                        now,
                     )
                     .await?;
                     file_ids_to_delete.extend(locked.file_ids);
@@ -189,6 +190,7 @@ pub(crate) async fn batch_delete_in_scope(
                     scope,
                     crate::services::workspace::scope::WorkspaceOperation::Delete,
                     &crate::services::workspace::scope::WorkspaceAccessConstraints::default(),
+                    now,
                 )
                 .await?;
                 let mut parents: Vec<_> = before_files
@@ -213,6 +215,7 @@ pub(crate) async fn batch_delete_in_scope(
                             txn,
                             scope.actor_user_id(),
                             crate::services::workspace::activity::ActivitySource::Rest,
+                            now,
                         )
                         .await?
                     }

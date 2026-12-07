@@ -95,6 +95,7 @@ pub(super) async fn prepare_store_from_temp(
         scope,
         crate::services::workspace::scope::WorkspaceOperation::ReadMetadata,
         &access_constraints,
+        state.forge_stores.clock.now(),
     )
     .await?;
     match existing_file_id {

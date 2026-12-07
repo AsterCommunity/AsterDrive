@@ -249,6 +249,7 @@ async fn create_frontier_children_from_plans_in_scope(
         scope,
         crate::services::workspace::scope::WorkspaceOperation::Copy,
         &crate::services::workspace::scope::WorkspaceAccessConstraints::default(),
+        now,
     )
     .await?;
     for parent_id in &dest_parent_ids {
@@ -355,6 +356,7 @@ pub(crate) async fn copy_folder_tree_in_scope_with_user_properties(
                     state.writer_db(),
                     scope.actor_user_id(),
                     crate::services::workspace::activity::ActivitySource::Webdav,
+                    state.forge_stores.clock.now(),
                 )
                 .await?,
             ),
@@ -451,6 +453,7 @@ async fn copy_folder_tree_between_scopes(
         dest_scope,
         crate::services::workspace::scope::WorkspaceOperation::Copy,
         &crate::services::workspace::scope::WorkspaceAccessConstraints::default(),
+        now,
     )
     .await?;
     access
@@ -473,6 +476,7 @@ async fn copy_folder_tree_between_scopes(
                 &creation_txn,
                 dest_scope.actor_user_id(),
                 crate::services::workspace::activity::ActivitySource::Rest,
+                now,
             )
             .await?
         }

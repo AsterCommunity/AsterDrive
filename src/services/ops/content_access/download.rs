@@ -244,7 +244,10 @@ pub async fn download(
     };
     let result = async {
         let (file, blob, revision) = snapshot(state, file_id, Some(revision_id)).await?;
-        grant.read.file_on(state.writer_db(), &file).await?;
+        grant
+            .read
+            .file_on(state.writer_db(), &file, state.forge_stores.clock.now())
+            .await?;
         let range = file::resolve_range_for_download_snapshot(&file, range)?;
         // The browser has already initialized access. A same-origin fallback stays streamed.
         file::build_stream_outcome_with_disposition_and_range(

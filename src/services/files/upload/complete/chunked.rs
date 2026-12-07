@@ -403,6 +403,7 @@ async fn publish_chunked_upload(
                     workspace_scope_from_session(&session),
                     crate::services::workspace::scope::WorkspaceOperation::CreateFile,
                     &crate::services::workspace::scope::WorkspaceAccessConstraints::default(),
+                    now,
                 )
                 .await?;
                 storage::lock_storage_usage(txn, workspace_scope_from_session(&session)).await?;

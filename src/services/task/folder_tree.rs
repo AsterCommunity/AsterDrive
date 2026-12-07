@@ -133,6 +133,7 @@ async fn create_folder_tree_mutation_task_in_scope_with_failed_barrier<
         scope,
         crate::services::workspace::scope::WorkspaceOperation::ReadMetadata,
         &crate::services::workspace::scope::WorkspaceAccessConstraints::default(),
+        state.forge_stores().clock.now(),
     )
     .await?;
     let txn = transaction::begin(state.writer_db()).await?;
@@ -372,7 +373,8 @@ async fn process_staging(
         if !frame.entered {
             let folder_id = frame.folder_id;
             let staged_total = transaction::with_transaction(state.writer_db(), async |txn| {
-                enforce_task_root_lock(txn, &root, &lock_tokens).await?;
+                enforce_task_root_lock(txn, &root, &lock_tokens, state.forge_stores.clock.now())
+                    .await?;
                 folder_tree_operation_repo::stage_ids(
                     txn,
                     task.id,
@@ -393,7 +395,8 @@ async fn process_staging(
             let folder_id = frame.folder_id;
             let after = frame.next_file_after;
             let ids = transaction::with_transaction(state.writer_db(), async |txn| {
-                enforce_task_root_lock(txn, &root, &lock_tokens).await?;
+                enforce_task_root_lock(txn, &root, &lock_tokens, state.forge_stores.clock.now())
+                    .await?;
                 file_repo::find_ids_by_folder_after_id_in_scope(
                     txn,
                     file_scope,
@@ -414,7 +417,13 @@ async fn process_staging(
                 }
                 let last = ids[ids.len() - 1];
                 let staged_total = transaction::with_transaction(state.writer_db(), async |txn| {
-                    enforce_task_root_lock(txn, &root, &lock_tokens).await?;
+                    enforce_task_root_lock(
+                        txn,
+                        &root,
+                        &lock_tokens,
+                        state.forge_stores.clock.now(),
+                    )
+                    .await?;
                     folder_tree_operation_repo::stage_ids(txn, task.id, EntityType::File, &ids)
                         .await
                 })
@@ -433,7 +442,8 @@ async fn process_staging(
             let parent_id = frame.folder_id;
             let after = frame.next_child_after;
             let mut child_page = transaction::with_transaction(state.writer_db(), async |txn| {
-                enforce_task_root_lock(txn, &root, &lock_tokens).await?;
+                enforce_task_root_lock(txn, &root, &lock_tokens, state.forge_stores.clock.now())
+                    .await?;
                 folder_repo::find_child_ids_after_id_in_scope(
                     txn,
                     folder_scope,
@@ -562,11 +572,12 @@ async fn finalize_operation(
                     scope,
                     operation,
                     &crate::services::workspace::scope::WorkspaceAccessConstraints::default(),
+                    now,
                 )
                 .await?;
                 let root = folder_repo::find_by_id(txn, payload.folder_id).await?;
                 ensure_root_scope(&root, scope)?;
-                enforce_task_root_lock(txn, &root, &lock_tokens).await?;
+                enforce_task_root_lock(txn, &root, &lock_tokens, now).await?;
                 let original_parent_id = root.parent_id;
                 let mut restored_parent_id = match payload.operation {
                     FolderTreeMutationOperation::Delete => root.parent_id,
@@ -608,6 +619,7 @@ async fn finalize_operation(
                     txn,
                     scope.actor_user_id(),
                     crate::services::workspace::activity::ActivitySource::Task,
+                    now,
                 )
                 .await?;
                 activity.operation_id = format!("folder-tree:{}", task.id);
@@ -928,6 +940,7 @@ async fn enforce_task_root_lock<C: aster_forge_db::transaction::InTransaction>(
     db: &C,
     root: &folder_entity::Model,
     tokens: &[String],
+    now: chrono::DateTime<chrono::Utc>,
 ) -> Result<()> {
     lock::enforce_folder_mutation_on(
         db,
@@ -937,7 +950,7 @@ async fn enforce_task_root_lock<C: aster_forge_db::transaction::InTransaction>(
             holder_user_id: None,
             tokens,
         },
-        chrono::Utc::now(),
+        now,
     )
     .await
     .map(|_| ())

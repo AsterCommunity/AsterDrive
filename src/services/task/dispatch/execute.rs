@@ -157,6 +157,7 @@ impl aster_forge_tasks::ClaimedTaskExecutionStore<background_task::Model, Backgr
                     crate::services::task::task_scope(task)?,
                     crate::services::workspace::scope::WorkspaceOperation::ReadMetadata,
                     &crate::services::workspace::scope::WorkspaceAccessConstraints::default(),
+                    self.state.forge_stores.clock.now(),
                 )
                 .await?;
             }

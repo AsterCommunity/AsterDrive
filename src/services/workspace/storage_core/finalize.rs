@@ -39,6 +39,7 @@ pub(crate) async fn finalize_upload_session_blob_with_actor_username<
         scope,
         WorkspaceOperation::CreateFile,
         &WorkspaceAccessConstraints::default(),
+        now,
     )
     .await?;
     let creation = access
@@ -143,6 +144,7 @@ async fn finalize_upload_session_file_impl(
                     scope,
                     WorkspaceOperation::CreateFile,
                     &WorkspaceAccessConstraints::default(),
+                    state.forge_stores.clock.now(),
                 )
                 .await?;
                 super::quota::lock_storage_usage(txn, scope).await?;

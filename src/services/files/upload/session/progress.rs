@@ -347,6 +347,7 @@ pub async fn list_recoverable_sessions_for_team(
         },
         crate::services::workspace::scope::WorkspaceOperation::ReadMetadata,
         &crate::services::workspace::scope::WorkspaceAccessConstraints::default(),
+        state.forge_stores.clock.now(),
     )
     .await?;
     list_recoverable_sessions_impl(state, user_id, Some(team_id), frontend_client_id).await

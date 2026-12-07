@@ -145,6 +145,7 @@ async fn folder_trash_invalidates_unless_the_transaction_rolled_back() {
                     None,
                     ActivitySource::Rest,
                     &WorkspaceAccessConstraints::default(),
+                    state.forge_stores.clock.now(),
                 )
                 .await?;
                 ending.apply(txn).await
@@ -193,6 +194,7 @@ async fn folder_rename_invalidates_unless_the_transaction_rolled_back() {
                     NullablePatch::Absent,
                     NullablePatch::Absent,
                     ActivitySource::Rest,
+                    state.forge_stores.clock.now(),
                 )
                 .await?;
                 ending.apply(txn).await
