@@ -42,9 +42,9 @@
         "color": "D4C5F9",
         "description": "The same CI failure fingerprint has recurred across runs"
       },
-      "Review: Ignore": {
-        "color": "BFDADC",
-        "description": "CodeRabbit skips the automatic review of this pull request (org setting: !Review: Ignore)"
+      "Review: CodeRabbit": {
+        "color": "FF570A",
+        "description": "CodeRabbit reviews this pull request (opt-in; org setting auto_review.labels)"
       },
       "Review: Human Approved": {
         "color": "C2E0C6",
@@ -57,7 +57,7 @@
       "CI: Flaky": ["issue"],
       "CI: Running": ["pull_request"],
       "CI: Passed": ["pull_request"],
-      "Review: Ignore": ["pull_request"],
+      "Review: CodeRabbit": ["pull_request"],
       "Review: Human Approved": ["pull_request"]
     },
     "rules": [
