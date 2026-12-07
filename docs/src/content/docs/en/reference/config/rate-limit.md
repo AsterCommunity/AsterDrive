@@ -85,7 +85,9 @@ With rate limiting enabled, every local password check also has a failure backof
 - The same identifier from another source is not held, so a third party cannot lock the owner out; spraying one identifier from many sources is bounded by the `auth` tier per source.
 - A username and an email address are separate identifiers, and WebDAV account names have their own, so none of them share a backoff.
 
-A refused attempt answers `429` with the error code `rate_limited` (WebDAV: `401` with `Retry-After`, which clients understand). The counts live in `[cache]`: shared across instances on Redis.
+A refused attempt answers `429` with the error code `rate_limited`, the same for known and unknown identifiers (WebDAV: `401` with `Retry-After`, which clients understand). The counts live in `[cache]`: shared across instances on Redis.
+
+A request without a client address (no peer address, for example on a Unix socket listener) is counted under `127.0.0.1`, as the tiers do: all such requests share one source. Put such a listener behind a proxy that connects over TCP, or list it in `trusted_proxies` and forward the client address.
 
 ## What Users See After It Triggers
 
