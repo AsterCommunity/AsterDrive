@@ -1,9 +1,7 @@
 //! MFA 业务逻辑。
 
 mod budget;
-mod crypto;
-// TODO(v1.0.0): remove legacy MFA envelope migration
-pub(crate) mod legacy_envelopes;
+pub(crate) mod crypto;
 mod login_flow;
 mod management;
 mod recovery_codes;
@@ -121,7 +119,7 @@ fn now_utc() -> chrono::DateTime<Utc> {
     Utc::now()
 }
 
-fn persistent_factor_method_label(method: MfaPersistentFactorMethod) -> &'static str {
+pub(crate) fn persistent_factor_method_label(method: MfaPersistentFactorMethod) -> &'static str {
     match method {
         MfaPersistentFactorMethod::Totp => "totp",
     }

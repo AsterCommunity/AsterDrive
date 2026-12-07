@@ -50,7 +50,7 @@ pub(super) fn flow_client_secret_aad(policy_id: i64, state_hash: &str) -> String
     format!("storage_policy_authorization_flow:{policy_id}:{state_hash}:client_secret")
 }
 
-fn application_client_secret_aad(policy_id: i64) -> String {
+pub(super) fn application_client_secret_aad(policy_id: i64) -> String {
     format!("storage_connector_application_config:{policy_id}:microsoft_graph:client_secret")
 }
 

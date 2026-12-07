@@ -1,0 +1,141 @@
+use aster_forge_crypto::MasterKeyProblem;
+
+use super::{MasterKeySetting, generate_secret, master_key, refuse_unusable_auth_keys};
+
+fn env(pairs: &[(&str, &str)]) -> Vec<(String, String)> {
+    pairs
+        .iter()
+        .map(|(name, value)| ((*name).to_owned(), (*value).to_owned()))
+        .collect()
+}
+
+#[test]
+fn rejected_keys_name_the_setting_and_a_fix_matching_the_problem() {
+    for (setting, configured, problem) in [
+        (
+            MasterKeySetting::Master,
+            "too-short-mfa-key",
+            MasterKeyProblem::TooShort,
+        ),
+        (
+            MasterKeySetting::StorageCredential,
+            " padded-storage-credential-key-0123456789abcdef ",
+            MasterKeyProblem::SurroundingWhitespace,
+        ),
+        (
+            MasterKeySetting::Master,
+            " padded-master-key-0123456789abcdef0123 ",
+            MasterKeyProblem::SurroundingWhitespace,
+        ),
+        (
+            MasterKeySetting::StorageCredential,
+            &"a".repeat(64),
+            MasterKeyProblem::Weak,
+        ),
+    ] {
+        let message = master_key(setting, configured)
+            .expect_err("non-compliant key must be refused")
+            .to_string();
+        assert!(message.contains(setting.name()), "{message}");
+        assert!(message.contains(&setting.fix(problem)), "{message}");
+        assert!(message.contains(setting.legacy_name()), "{message}");
+        assert!(
+            message.contains("same value on every instance"),
+            "{message}"
+        );
+        assert!(!message.contains(configured.trim()), "{message}");
+        let trim_hint = message.contains("remove the surrounding whitespace");
+        assert_eq!(
+            trim_hint,
+            setting == MasterKeySetting::StorageCredential
+                && problem == MasterKeyProblem::SurroundingWhitespace,
+            "only a padded storage key may be fixed by trimming: {message}"
+        );
+    }
+}
+
+#[test]
+fn generated_keys_are_compliant_master_keys() {
+    for setting in MasterKeySetting::ALL {
+        master_key(setting, &generate_secret()).expect("generated key is compliant");
+    }
+}
+
+#[test]
+fn renamed_master_key_is_refused_in_the_file_and_the_environment() {
+    let renamed = "auth.mfa_secret_key was renamed to auth.master_key";
+    for content in [
+        "[auth]\nmfa_secret_key = \"x\"\n",
+        "auth = { mfa_secret_key = \"x\", master_key = \"y\" }\n",
+    ] {
+        let error = refuse_unusable_auth_keys(Some(content), Vec::new()).unwrap_err();
+        assert!(error.to_string().contains(renamed), "{error}");
+        assert!(!error.to_string().contains("\"x\""), "{error}");
+    }
+    for name in [
+        "ASTER__AUTH__MFA_SECRET_KEY",
+        "aster__auth__mfa_secret_key",
+        "ASTER__AUTH.MFA_SECRET_KEY",
+    ] {
+        let error = refuse_unusable_auth_keys(None, env(&[(name, "old-value")])).unwrap_err();
+        assert!(error.to_string().contains(renamed), "{error}");
+        assert!(!error.to_string().contains("old-value"), "{error}");
+    }
+}
+
+#[test]
+fn empty_envelope_keys_are_refused_in_the_file_and_the_environment() {
+    for (content, variables, setting) in [
+        (
+            Some("[auth]\nmaster_key = \"\"\n"),
+            env(&[]),
+            MasterKeySetting::Master,
+        ),
+        (
+            Some("auth = { storage_credential_secret_key = \"\" }\n"),
+            env(&[]),
+            MasterKeySetting::StorageCredential,
+        ),
+        (
+            None,
+            env(&[("ASTER__AUTH__MASTER_KEY", "")]),
+            MasterKeySetting::Master,
+        ),
+        (
+            None,
+            env(&[("aster__auth__storage_credential_secret_key", "")]),
+            MasterKeySetting::StorageCredential,
+        ),
+    ] {
+        let error = refuse_unusable_auth_keys(content, variables)
+            .expect_err("an empty envelope key must be refused before generation")
+            .to_string();
+        assert!(
+            error.contains(&format!("{} is empty", setting.name())),
+            "{error}"
+        );
+        assert!(error.contains(setting.legacy_name()), "{error}");
+    }
+}
+
+#[test]
+fn current_names_and_values_are_accepted() {
+    for (content, variables) in [
+        (
+            Some("[auth]\nmaster_key = \"y\"\n"),
+            env(&[("ASTER__AUTH__MASTER_KEY", "value")]),
+        ),
+        (
+            Some("[auth]\nlegacy_mfa_secret_key = \"\"\n"),
+            env(&[("PATH", "")]),
+        ),
+        (
+            Some("not toml ["),
+            env(&[("ASTER__AUTH__LEGACY_MFA_SECRET_KEY", "")]),
+        ),
+        (None, env(&[("ASTER_AUTH_MFA_SECRET_KEY", "x")])),
+        (None, env(&[("ASTER__AUTH__JWT_SECRET", "")])),
+    ] {
+        refuse_unusable_auth_keys(content, variables).expect("the current names are accepted");
+    }
+}

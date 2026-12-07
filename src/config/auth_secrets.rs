@@ -1,14 +1,16 @@
 //! Generated `[auth]` secrets and the validated master keys behind them.
 //!
 //! Every `[auth]` secret is generated on first start and written back to `config.toml` by
-//! [`aster_forge_config::generated_secrets::ensure_generated_secrets`]; a secret supplied through its environment
-//! override is never written back. The two envelope keys must pass
-//! [`aster_forge_crypto::MasterKey::new`], and startup refuses a key that fails.
+//! [`aster_forge_config::generated_secrets::ensure_generated_secrets`]; a secret supplied through
+//! its environment override is never written back. The two envelope keys must pass
+//! [`aster_forge_crypto::MasterKey::new`] ([`master_key`] is the one access path), and startup
+//! refuses a key that fails. A key that sealed stored secrets before this validation existed is
+//! kept only in its `auth.legacy_*` setting, for the startup step that reseals those secrets
+//! under the compliant key; it is never the active key.
 //!
-//! `auth.master_key` was called `auth.mfa_secret_key` before Drive adopted Forge master keys.
-//! [`refuse_renamed_master_key`] runs before any secret is generated, so a configuration that
-//! still carries the old name never gets a fresh master key next to the one its MFA secrets
-//! were sealed with.
+//! [`refuse_unusable_auth_keys`] runs before any secret is generated: a configuration that still
+//! carries `auth.mfa_secret_key` (the earlier name of `auth.master_key`) or sets an envelope key
+//! to an empty value never gets a fresh key next to the one its stored secrets were sealed with.
 
 use aster_forge_config::generated_secrets::GeneratedSecret;
 use aster_forge_crypto::{MasterKey, MasterKeyProblem};
@@ -18,89 +20,148 @@ use crate::errors::{AsterError, Result};
 /// A configured key that seals envelopes.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum MasterKeySetting {
-    /// `auth.master_key`.
+    /// `auth.master_key`: MFA secrets.
     Master,
-    /// `auth.storage_credential_secret_key`.
+    /// `auth.storage_credential_secret_key`: storage driver credentials.
     StorageCredential,
 }
 
 impl MasterKeySetting {
-    const fn name(self) -> &'static str {
+    /// Every envelope key, in the order startup checks them.
+    pub(crate) const ALL: [Self; 2] = [Self::Master, Self::StorageCredential];
+
+    /// The setting's dotted name.
+    pub(crate) const fn name(self) -> &'static str {
         match self {
             Self::Master => "auth.master_key",
             Self::StorageCredential => "auth.storage_credential_secret_key",
         }
     }
 
-    /// What an operator upgrading an existing deployment does about a rejected key.
-    const fn upgrade_hint(self) -> &'static str {
+    /// The key in the `[auth]` table.
+    const fn key(self) -> &'static str {
         match self {
-            Self::Master => {
-                "if MFA secrets were sealed with the current value, move it to \
-                 auth.legacy_mfa_secret_key, then set auth.master_key to a compliant key \
-                 (or remove it so one is generated); startup reseals them"
-            }
-            Self::StorageCredential => {
-                "earlier releases trimmed this key, so removing surrounding whitespace keeps \
-                 stored storage credentials readable"
-            }
+            Self::Master => "master_key",
+            Self::StorageCredential => "storage_credential_secret_key",
+        }
+    }
+
+    /// The setting holding the key this one replaced, for the reseal at startup.
+    pub(crate) const fn legacy_name(self) -> &'static str {
+        match self {
+            Self::Master => "auth.legacy_mfa_secret_key",
+            Self::StorageCredential => "auth.legacy_storage_credential_secret_key",
+        }
+    }
+
+    /// What the operator does about `problem`.
+    fn fix(self, problem: MasterKeyProblem) -> String {
+        let replace = format!(
+            "move the current value to {legacy} and set {name} to a compliant key; startup \
+             reseals the stored secrets under it. Generate the key once (for example `openssl \
+             rand -hex 32`) and configure the same value on every instance; leaving {name} out \
+             to have one generated is only safe for a single instance",
+            legacy = self.legacy_name(),
+            name = self.name(),
+        );
+        match (self, problem) {
+            // The storage wrapper of earlier releases trimmed its key before sealing, so the
+            // trimmed value already opens what it sealed.
+            (Self::StorageCredential, MasterKeyProblem::SurroundingWhitespace) => format!(
+                "earlier releases trimmed this key, so remove the surrounding whitespace and \
+                 stored credentials stay readable; if the trimmed value is refused too, {replace}"
+            ),
+            _ => format!("if stored secrets were sealed with the current value, {replace}"),
         }
     }
 }
 
-/// Validates a configured key, naming the setting and the fix without the key.
+/// Validates a configured key, naming the setting and the fix without the key. Every use of an
+/// envelope key goes through here.
 pub(crate) fn master_key(setting: MasterKeySetting, configured: &str) -> Result<MasterKey> {
-    MasterKey::new(configured).map_err(|problem| rejected(setting, problem))
-}
-
-fn rejected(setting: MasterKeySetting, problem: MasterKeyProblem) -> AsterError {
-    AsterError::config_error(format!(
-        "{}: {problem}; {}",
-        setting.name(),
-        setting.upgrade_hint()
-    ))
+    MasterKey::new(configured).map_err(|problem| {
+        AsterError::config_error(format!(
+            "{}: {problem}; {}",
+            setting.name(),
+            setting.fix(problem)
+        ))
+    })
 }
 
 /// The name `auth.master_key` had before Drive adopted Forge master keys.
 const RENAMED_MASTER_KEY: &str = "mfa_secret_key";
 
-/// Refuses a configuration that still sets the renamed `auth.mfa_secret_key`, in the file
-/// content (when the file exists) or through an environment variable (`env_keys` are the
-/// process's variable names; the configuration reads them case-insensitively, `__` and `.`
-/// alike).
+/// Refuses, before any secret is generated:
 ///
-/// Must run before [`aster_forge_config::generated_secrets::ensure_generated_secrets`]: otherwise the missing
-/// `auth.master_key` would be generated and every MFA secret would become unreadable.
-pub(super) fn refuse_renamed_master_key(
+/// - the renamed `auth.mfa_secret_key`, in the file content (when the file exists) or the
+///   environment;
+/// - an envelope key set to an empty value in the file or the environment. Forge's
+///   `ensure_generated_secrets` treats an empty value as missing and would generate a new key,
+///   while stored secrets may have been sealed with the empty one.
+///
+/// `env` are the process's variables; the configuration reads their names case-insensitively,
+/// `__` and `.` alike. Values are only checked for emptiness and never reported.
+pub(super) fn refuse_unusable_auth_keys(
     file_content: Option<&str>,
-    env_keys: impl IntoIterator<Item = String>,
+    env: impl IntoIterator<Item = (String, String)>,
 ) -> Result<()> {
-    let in_file = file_content.is_some_and(|content| {
+    let auth = file_content.and_then(|content| {
         content
             .parse::<toml::Table>()
             .ok()
             .and_then(|document| match document.get("auth") {
-                Some(toml::Value::Table(auth)) => Some(auth.contains_key(RENAMED_MASTER_KEY)),
+                Some(toml::Value::Table(auth)) => Some(auth.clone()),
                 _ => None,
             })
-            .unwrap_or(false)
     });
-    let in_environment = env_keys.into_iter().any(|key| {
-        key.to_ascii_lowercase()
+    let mut renamed = auth
+        .as_ref()
+        .is_some_and(|auth| auth.contains_key(RENAMED_MASTER_KEY));
+    let mut empty = MasterKeySetting::ALL
+        .into_iter()
+        .filter(|setting| {
+            auth.as_ref()
+                .and_then(|auth| auth.get(setting.key()))
+                .is_some_and(|value| value.as_str() == Some(""))
+        })
+        .collect::<Vec<_>>();
+    for (name, value) in env {
+        let Some(path) = name
+            .to_ascii_lowercase()
             .strip_prefix("aster__")
-            .is_some_and(|path| path.replace("__", ".") == "auth.mfa_secret_key")
-    });
-    if in_file || in_environment {
+            .map(|path| path.replace("__", "."))
+        else {
+            continue;
+        };
+        if path == format!("auth.{RENAMED_MASTER_KEY}") {
+            renamed = true;
+        }
+        for setting in MasterKeySetting::ALL {
+            if path == setting.name() && value.is_empty() && !empty.contains(&setting) {
+                empty.push(setting);
+            }
+        }
+    }
+    if renamed {
         return Err(AsterError::config_error(
             "auth.mfa_secret_key was renamed to auth.master_key; move the value (in config.toml \
              rename the key, or rename ASTER__AUTH__MFA_SECRET_KEY to ASTER__AUTH__MASTER_KEY) \
              without changing it, so stored MFA secrets stay readable",
         ));
     }
+    if let Some(setting) = empty.first() {
+        return Err(AsterError::config_error(format!(
+            "{name} is empty; {fix}",
+            name = setting.name(),
+            fix = setting.fix(MasterKeyProblem::TooShort),
+        )));
+    }
     Ok(())
 }
 
-fn generate_secret() -> String {
+/// A new secret for a missing `[auth]` key: Forge's master-key generator (32 random bytes as
+/// 64 hex characters), used for every generated secret.
+pub(crate) fn generate_secret() -> String {
     MasterKey::generate().expose_secret().to_owned()
 }
 
@@ -130,68 +191,4 @@ const fn generated(key: &'static str, env_var: &'static str) -> GeneratedSecret<
 }
 
 #[cfg(test)]
-mod tests {
-    use super::{MasterKeySetting, master_key, refuse_renamed_master_key};
-
-    #[test]
-    fn rejected_keys_name_the_setting_and_fix_without_the_key() {
-        for (setting, configured) in [
-            (MasterKeySetting::Master, "too-short-mfa-key"),
-            (
-                MasterKeySetting::StorageCredential,
-                " padded-storage-credential-key-0123456789abcdef ",
-            ),
-            (MasterKeySetting::Master, &"a".repeat(64)),
-        ] {
-            let message = master_key(setting, configured)
-                .expect_err("non-compliant key must be refused")
-                .to_string();
-            assert!(message.contains(setting.name()), "{message}");
-            assert!(message.contains(setting.upgrade_hint()), "{message}");
-            assert!(!message.contains(configured.trim()), "{message}");
-        }
-    }
-
-    #[test]
-    fn generated_keys_are_compliant_master_keys() {
-        for setting in [
-            MasterKeySetting::Master,
-            MasterKeySetting::StorageCredential,
-        ] {
-            master_key(setting, &super::generate_secret()).expect("generated key is compliant");
-        }
-    }
-
-    #[test]
-    fn renamed_master_key_is_refused_in_the_file_and_the_environment() {
-        let renamed = "auth.mfa_secret_key was renamed to auth.master_key";
-        for content in [
-            "[auth]\nmfa_secret_key = \"x\"\n",
-            "auth = { mfa_secret_key = \"x\", master_key = \"y\" }\n",
-        ] {
-            let error = refuse_renamed_master_key(Some(content), Vec::new()).unwrap_err();
-            assert!(error.to_string().contains(renamed), "{error}");
-            assert!(!error.to_string().contains("\"x\""), "{error}");
-        }
-        for name in [
-            "ASTER__AUTH__MFA_SECRET_KEY",
-            "aster__auth__mfa_secret_key",
-            "ASTER__AUTH.MFA_SECRET_KEY",
-        ] {
-            let error = refuse_renamed_master_key(None, vec![name.to_string()]).unwrap_err();
-            assert!(error.to_string().contains(renamed), "{error}");
-        }
-        for (content, env) in [
-            (
-                Some("[auth]\nmaster_key = \"y\"\n"),
-                "ASTER__AUTH__MASTER_KEY",
-            ),
-            (Some("[auth]\nlegacy_mfa_secret_key = \"y\"\n"), "PATH"),
-            (Some("not toml ["), "ASTER__AUTH__LEGACY_MFA_SECRET_KEY"),
-            (None, "ASTER_AUTH_MFA_SECRET_KEY"),
-        ] {
-            refuse_renamed_master_key(content, vec![env.to_string()])
-                .expect("the current names are accepted");
-        }
-    }
-}
+mod tests;

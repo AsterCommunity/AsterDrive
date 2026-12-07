@@ -494,6 +494,25 @@ fn remote_snapshot_from_cleanup_input(
         .decode(RemoteConnector::ID, CLEANUP_SNAPSHOT_SCHEMA_VERSION)
 }
 
+/// The sealed fields of a remote-node cleanup snapshot with their AADs, for the startup reseal
+/// of legacy envelopes. `remote_node_id` is the snapshot's `id`.
+// TODO(v1.0.0): remove legacy storage credential envelope migration
+pub(super) fn cleanup_snapshot_envelope_aads(
+    policy_id: i64,
+    remote_node_id: i64,
+) -> Vec<(&'static str, String)> {
+    vec![
+        (
+            "access_key_ciphertext",
+            remote_snapshot_secret_aad(policy_id, remote_node_id, "access_key"),
+        ),
+        (
+            "secret_key_ciphertext",
+            remote_snapshot_secret_aad(policy_id, remote_node_id, "secret_key"),
+        ),
+    ]
+}
+
 fn remote_snapshot_secret_aad(policy_id: i64, remote_node_id: i64, field: &str) -> String {
     // Cleanup tasks are durable background payloads. Bind encrypted remote-node
     // credentials to the deleted policy and node so copied payloads cannot be

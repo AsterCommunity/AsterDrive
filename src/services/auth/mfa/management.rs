@@ -100,7 +100,7 @@ pub struct MfaSensitiveActionRequest {
 
 struct PreparedTotpSetup {
     flow: mfa_totp_setup_flow::Model,
-    secret: Vec<u8>,
+    secret: zeroize::Zeroizing<Vec<u8>>,
     factor_name: String,
 }
 
