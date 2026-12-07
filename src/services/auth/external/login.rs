@@ -3,7 +3,8 @@ use chrono::{Duration, Utc};
 use sea_orm::ActiveValue::Set;
 
 use crate::db::repository::{external_auth_login_flow_repo, external_auth_provider_repo};
-use crate::errors::{AsterError, ProviderFailureClass, Result};
+use crate::errors::forge::ProviderFailureClass;
+use crate::errors::{AsterError, Result};
 use crate::runtime::SharedRuntimeState;
 use crate::services::auth::flow::{
     AuthFlowCommand, AuthFlowKind, AuthFlowState, AuthFlowTransitionError, external_login_snapshot,
