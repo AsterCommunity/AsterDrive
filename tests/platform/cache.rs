@@ -71,9 +71,24 @@ async fn test_memory_cache_round_trips_json_and_ignores_invalid_json() {
 }
 
 #[tokio::test]
+async fn test_unknown_cache_backend_is_a_configuration_error() {
+    let refused = aster_forge_cache::create_cache_with_policy(
+        &cache_config("unknown-backend", 60),
+        aster_forge_cache::CacheBackendFailurePolicy::ReturnError,
+        CacheMetrics::disabled(),
+    )
+    .await;
+
+    assert!(matches!(
+        refused,
+        Err(aster_forge_cache::CacheError::InvalidConfiguration { .. })
+    ));
+}
+
+#[tokio::test]
 async fn test_memory_cache_delete_and_invalidate_prefix_remove_entries_and_reservations() {
     let cache = aster_forge_cache::create_cache_with_policy(
-        &cache_config("unknown-backend", 60),
+        &cache_config("memory", 60),
         aster_forge_cache::CacheBackendFailurePolicy::ReturnError,
         CacheMetrics::disabled(),
     )
@@ -311,12 +326,21 @@ async fn rate_limiting_refuses_to_start_on_an_evicting_redis_unless_accepted() {
     let error = refused
         .err()
         .expect("an evicting Redis must refuse startup");
-    let message = error.message();
+    match &error {
+        aster_forge_cache::GcraStartupError::RedisEvictionUnsafe { policy, .. } => {
+            assert_eq!(policy, "allkeys-lru");
+        }
+        other => panic!("expected the eviction refusal, got {other:?}"),
+    }
+    // Startup reports it as a configuration error that says the checks ignore `enabled`.
+    let startup = aster_drive::errors::AsterError::from(error);
     assert!(
-        message.starts_with("the shared rate limiter cannot start")
-            && message.contains("[rate_limit] enabled = false")
-            && message.contains("redis_eviction"),
-        "{error}"
+        matches!(startup, aster_drive::errors::AsterError::ConfigError(_)),
+        "{startup:?}"
+    );
+    assert!(
+        startup.message().contains("[rate_limit] enabled = false"),
+        "{startup}"
     );
 
     let accepted = aster_drive::api::middleware::rate_limit::start_rate_limiter(
@@ -345,8 +369,77 @@ async fn rate_limiting_refuses_to_start_on_redis_before_5() {
         &rate_limit_config(RedisEvictionPolicy::AcceptEvictionRisk),
     )
     .await;
-    assert!(
-        refused.is_err(),
-        "Redis 4 has no GCRA support Forge accepts"
+    match refused
+        .err()
+        .expect("Redis 4 has no GCRA support Forge accepts")
+    {
+        aster_forge_cache::GcraStartupError::RedisVersionUnsupported { found, required } => {
+            assert!(found.starts_with("4."), "{found}");
+            assert_eq!(required, "5.0");
+        }
+        other => panic!("expected the version refusal, got {other:?}"),
+    }
+}
+
+#[actix_web::test]
+async fn instances_on_one_redis_share_the_auth_allowance() {
+    use actix_web::{App, HttpResponse, test, web};
+    use aster_drive::api::middleware::rate_limit::{RouteLimiters, start_rate_limiter};
+    use aster_forge_middleware::actix::rate_limit::RateLimit;
+    use aster_forge_middleware::shared::rate_limit::RateLimitMetrics;
+
+    let (_container, cache_config) = start_redis("7-alpine", &[]).await;
+    let config = aster_drive::config::RateLimitConfig {
+        enabled: true,
+        auth: aster_drive::config::RateLimitTier {
+            seconds_per_request: std::num::NonZeroU64::new(3600).unwrap(),
+            burst_size: std::num::NonZeroU32::new(1).unwrap(),
+        },
+        ..rate_limit_config(RedisEvictionPolicy::RequireNoEviction)
+    };
+    // Two instances: each builds its own cache connection and limiter, as a process would.
+    let mut instances = Vec::new();
+    for _ in 0..2 {
+        let cache = aster_forge_cache::create_cache_with_policy(
+            &cache_config,
+            aster_forge_cache::CacheBackendFailurePolicy::ReturnError,
+            CacheMetrics::disabled(),
+        )
+        .await
+        .expect("the test cache should build");
+        let limiter = start_rate_limiter(cache, &config).await.unwrap();
+        assert_eq!(limiter.scope(), CacheScope::Shared);
+        let limiters = RouteLimiters::new(
+            &limiter,
+            &config,
+            &aster_drive::config::NetworkTrustConfig::default(),
+            &RateLimitMetrics::disabled(),
+        )
+        .unwrap();
+        instances.push(
+            test::init_service(
+                App::new().service(
+                    web::resource("/probe")
+                        .wrap(RateLimit::new(&limiters.auth))
+                        .route(web::post().to(|| async { HttpResponse::Ok().finish() })),
+                ),
+            )
+            .await,
+        );
+    }
+    let request = || {
+        test::TestRequest::post()
+            .uri("/probe")
+            .peer_addr("192.0.2.10:1234".parse().unwrap())
+            .to_request()
+    };
+
+    assert_eq!(
+        test::call_service(&instances[0], request()).await.status(),
+        200
+    );
+    assert_eq!(
+        test::call_service(&instances[1], request()).await.status(),
+        429
     );
 }

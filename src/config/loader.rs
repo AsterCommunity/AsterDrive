@@ -1433,6 +1433,61 @@ managed_ingress_local_root = "data/remote-storage-targets"
     }
 
     #[test]
+    fn load_refuses_the_previous_logging_keys() {
+        for content in [
+            "[logging]\nformat = 'json'\n",
+            "[logging]\nfile = 'asterdrive.log'\n",
+            "[logging]\nenable_rotation = true\n",
+            "[logging]\nmax_backups = 3\n",
+        ] {
+            let dir = aster_forge_utils::raii::TempDirGuard::new(
+                make_temp_dir("legacy-logging"),
+                "loader legacy logging test",
+            );
+            write(&dir.path().join(DEFAULT_CONFIG_PATH), content.as_bytes());
+            let error = load_from_path(
+                dir.path(),
+                &dir.path().join(DEFAULT_CONFIG_PATH),
+                None,
+                false,
+            )
+            .expect_err("a previous [logging] key must refuse the configuration");
+            assert_eq!(error.code(), "E003", "{content}: {error}");
+        }
+    }
+
+    #[test]
+    fn load_resolves_relative_log_file_outputs_against_the_config_directory() {
+        let dir = aster_forge_utils::raii::TempDirGuard::new(
+            make_temp_dir("log-file-output"),
+            "loader log file output test",
+        );
+        write(
+            &dir.path().join(DEFAULT_CONFIG_PATH),
+            b"[[logging.outputs]]\nkind = 'file'\npath = 'logs/asterdrive.log'\n",
+        );
+        let cfg = load_from_path(
+            dir.path(),
+            &dir.path().join(DEFAULT_CONFIG_PATH),
+            None,
+            false,
+        )
+        .unwrap()
+        .config;
+
+        let paths: Vec<_> = cfg
+            .logging
+            .outputs
+            .iter()
+            .filter_map(|output| match output {
+                aster_forge_logging::OutputConfig::File { path, .. } => Some(path.clone()),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(paths, vec![PathBuf::from("data/logs/asterdrive.log")]);
+    }
+
+    #[test]
     fn load_rejects_relative_paths_outside_base_dir() {
         let dir = make_temp_dir("path-outside-base-dir");
         write(

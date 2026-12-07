@@ -1070,7 +1070,7 @@ async fn test_setup_fails_closed_when_lock_config_is_missing() {
     use sea_orm::sea_query::{Alias, Expr, ExprTrait, Query};
 
     let state = common::setup().await;
-    // TODO(forge-gap): the store deletes only custom keys; remove the system row directly to
+    // TODO(AF #377): the store deletes only custom keys; remove the system row directly to
     // simulate the loss.
     state
         .writer_db()

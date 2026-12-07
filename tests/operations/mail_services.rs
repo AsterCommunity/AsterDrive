@@ -34,7 +34,7 @@ impl MailSender for FailingMailSender {
     async fn send(&self, _message: MailMessage) -> aster_forge_mail::MailSendResult<()> {
         *self.attempts.lock().expect("attempt counter lock") += 1;
         if self.permanent {
-            // TODO(forge-gap): a product test sender can build a permanent failure only from
+            // TODO(AF #377): a product test sender can build a permanent failure only from
             // lettre's own address error.
             Err(aster_forge_mail::MailDeliveryError::InvalidAddress {
                 role: aster_forge_mail::MailAddressRole::Recipient,

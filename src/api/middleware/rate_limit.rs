@@ -80,19 +80,13 @@ impl RouteLimiters {
 ///
 /// # Errors
 ///
-/// A configuration error when a check fails: the server refuses to start.
+/// The refused check, typed: startup maps it to a configuration error (`From<GcraStartupError>`)
+/// and the server refuses to start.
 pub async fn start_rate_limiter(
     cache: std::sync::Arc<dyn aster_forge_cache::CacheBackend>,
     config: &crate::config::RateLimitConfig,
-) -> Result<GcraLimiter> {
-    let limiter = GcraLimiter::new(cache, config.redis_eviction)
-        .await
-        .map_err(|error| {
-            AsterError::config_error(format!(
-                "the shared rate limiter cannot start (these checks run even with \
-                 [rate_limit] enabled = false): {error}"
-            ))
-        })?;
+) -> std::result::Result<GcraLimiter, aster_forge_cache::GcraStartupError> {
+    let limiter = GcraLimiter::new(cache, config.redis_eviction).await?;
     tracing::info!(
         scope = limiter.scope().as_str(),
         backend = limiter.backend_name(),
