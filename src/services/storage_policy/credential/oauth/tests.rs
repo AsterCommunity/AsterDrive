@@ -19,7 +19,7 @@ use super::{
     OneDriveAccountMode, OneDriveApplicationCredentialV1, OneDriveAuthorizationCredentialV1,
     OneDriveAuthorizationMetadataV1, OneDriveCredentialV1,
 };
-use crate::config::DatabaseConfig;
+use aster_forge_db::DatabaseConfig;
 use crate::db;
 use crate::db::repository::storage_policy_connector_credential_repo;
 use crate::errors::{Result, storage_driver_error};
@@ -125,16 +125,14 @@ async fn setup_credential(
     storage_policy::Model,
     aster_drive_model::entities::storage_policy_connector_credential::Model,
 ) {
-    let db = db::connect_with_metrics(
+    let db = db::connection::open(
         &DatabaseConfig {
             url: "sqlite::memory:".into(),
             pool_size: 1,
             retry_count: 0,
-        },
-        aster_drive_metrics::NoopMetrics::arc(),
-    )
+        }, &aster_drive_metrics::NoopMetrics::arc())
     .await
-    .unwrap();
+    .unwrap().writer().clone();
     crate::storage::connectors::test_support::migrate_current_storage_test_schema(&db).await;
     let mut policy = crate::storage::connectors::test_support::onedrive_policy(
         OneDriveAccountMode::Personal,

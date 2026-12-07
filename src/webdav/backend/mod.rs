@@ -2001,19 +2001,17 @@ fn map_ancestor_lock_error(error: lock::LockMutationAncestorError) -> AsterDavMu
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::config::DatabaseConfig;
+    use aster_forge_db::DatabaseConfig;
 
     async fn test_db() -> sea_orm::DatabaseConnection {
-        crate::db::connect_with_metrics(
+        crate::db::connection::open(
             &DatabaseConfig {
                 url: "sqlite::memory:".into(),
                 pool_size: 1,
                 retry_count: 0,
-            },
-            aster_drive_metrics::NoopMetrics::arc(),
-        )
+            }, &aster_drive_metrics::NoopMetrics::arc())
         .await
-        .expect("WebDAV backend test database should connect")
+        .expect("WebDAV backend test database should connect").writer().clone()
     }
 
     async fn revalidate_root_with_if_match(

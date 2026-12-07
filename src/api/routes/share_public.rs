@@ -71,21 +71,21 @@ fn build_share_cookie(
     token: &str,
     value: String,
     secure: bool,
-) -> actix_web::cookie::Cookie<'static> {
-    actix_web::cookie::Cookie::build(share_cookie_name(token), value)
+) -> actix_web::cookie_0_18::Cookie<'static> {
+    actix_web::cookie_0_18::Cookie::build(share_cookie_name(token), value)
         .path(share_cookie_path(token))
         .http_only(true)
-        .same_site(actix_web::cookie::SameSite::Lax)
+        .same_site(actix_web::cookie_0_18::SameSite::Lax)
         .secure(secure)
         // 服务端 verify_share_cookie 按同一时长校验时效，两处必须一致
-        .max_age(actix_web::cookie::time::Duration::seconds(
+        .max_age(actix_web::cookie_0_18::time::Duration::seconds(
             share::SHARE_COOKIE_MAX_AGE_SECS,
         ))
         .finish()
 }
 
 fn share_cookie_value(req: &actix_web::HttpRequest, token: &str) -> Option<String> {
-    req.cookie(&share_cookie_name(token))
+    req.cookie_0_18(&share_cookie_name(token))
         .map(|cookie| cookie.value().to_string())
 }
 
@@ -338,7 +338,7 @@ pub async fn verify_password(
     );
 
     Ok(HttpResponse::Ok()
-        .cookie(cookie)
+        .cookie_0_18(cookie)
         .json(crate::api::response::empty_success()))
 }
 
@@ -1203,7 +1203,8 @@ pub async fn shared_folder_file_image_preview(
 #[cfg(test)]
 mod tests {
     use super::{direct_routes, routes};
-    use crate::config::{Config, DatabaseConfig, NetworkTrustConfig, RateLimitConfig};
+    use crate::config::{Config, NetworkTrustConfig, RateLimitConfig};
+    use aster_forge_db::DatabaseConfig;
     use crate::db::repository::{background_task_repo, file_repo, folder_repo};
     use crate::runtime::PrimaryAppState;
     use crate::services::{mail::sender, media::processing, share};
@@ -1249,16 +1250,14 @@ mod tests {
             .await
             .expect("share image preview route temp root should exist");
 
-        let db = crate::db::connect_with_metrics(
+        let db = crate::db::connection::open(
             &DatabaseConfig {
                 url: "sqlite::memory:".into(),
                 pool_size: 1,
                 retry_count: 0,
-            },
-            aster_drive_metrics::NoopMetrics::arc(),
-        )
+            }, &aster_drive_metrics::NoopMetrics::arc())
         .await
-        .expect("share image preview route database should connect");
+        .expect("share image preview route database should connect").writer().clone();
         crate::storage::connectors::test_support::migrate_current_storage_test_schema(&db).await;
 
         let now = Utc::now();

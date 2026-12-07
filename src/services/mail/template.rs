@@ -4,9 +4,10 @@ use serde::{Deserialize, Serialize, de::DeserializeOwned};
 
 use crate::config::{RuntimeConfig, branding, mail, site_url};
 use crate::errors::{AsterError, MapAsterErr, Result};
+use aster_forge_utils::html::escape_html;
 use aster_forge_mail::{
     MailTemplateCode, MailTemplateDefinition, MailTemplateRegistry, RenderedMail,
-    StoredMailPayload, TemplatePlaceholderSet, TemplateVariableSpec, escape_html, render_template,
+    StoredMailPayload, TemplatePlaceholderSet, TemplateVariableSpec, render_template,
 };
 
 /// Template variables for the register activation mail.
@@ -723,11 +724,11 @@ mod tests {
     };
     use crate::config::RuntimeConfig;
     use crate::config::definitions::CONFIG_CATEGORY_MAIL_TEMPLATE;
-    use aster_forge_db::system_config;
+    use aster_forge_config::SystemConfigEntry;
     use chrono::Utc;
 
-    fn config_model(key: &str, value: &str) -> system_config::Model {
-        system_config::Model {
+    fn config_model(key: &str, value: &str) -> SystemConfigEntry {
+        SystemConfigEntry {
             id: 1,
             key: key.to_string(),
             value: value.to_string(),

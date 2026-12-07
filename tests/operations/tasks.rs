@@ -853,7 +853,7 @@ async fn run_failing_personal_archive_extract_with_filename(
     }
 
     let task_temp_dir =
-        aster_forge_utils::paths::task_temp_dir(&state.config.server.temp_dir, task_id);
+        aster_forge_tasks::task_temp_dir(&state.config.server.temp_dir, task_id);
     assert!(
         !std::path::Path::new(&task_temp_dir).exists(),
         "failed extract task should cleanup temp dir"
@@ -1209,13 +1209,13 @@ async fn test_offline_download_cleans_selected_scratch_roots_across_config_chang
         let created: Value = test::read_body_json(response).await;
         let id = created["data"]["id"].as_i64().unwrap();
         for scratch_root in [main_root, root] {
-            let attempt = aster_forge_utils::paths::task_token_temp_dir(scratch_root, id, 1);
+            let attempt = aster_forge_tasks::task_token_temp_dir(scratch_root, aster_forge_tasks::TaskLease::new(id, 1));
             tokio::fs::create_dir_all(&attempt).await.unwrap();
             tokio::fs::write(Path::new(&attempt).join("metadata"), b"current")
                 .await
                 .unwrap();
             if preserve_newer {
-                let newer = aster_forge_utils::paths::task_token_temp_dir(scratch_root, id, 2);
+                let newer = aster_forge_tasks::task_token_temp_dir(scratch_root, aster_forge_tasks::TaskLease::new(id, 2));
                 tokio::fs::create_dir_all(&newer).await.unwrap();
                 tokio::fs::write(Path::new(&newer).join("metadata"), b"newer")
                     .await
@@ -1223,7 +1223,7 @@ async fn test_offline_download_cleans_selected_scratch_roots_across_config_chang
             }
         }
         let unrelated =
-            aster_forge_utils::paths::task_token_temp_dir(changed_root.to_str().unwrap(), id, 1);
+            aster_forge_tasks::task_token_temp_dir(changed_root.to_str().unwrap(), aster_forge_tasks::TaskLease::new(id, 1));
         if change_config {
             tokio::fs::create_dir_all(&unrelated).await.unwrap();
             tokio::fs::write(Path::new(&unrelated).join("metadata"), b"unrelated")
@@ -1274,19 +1274,19 @@ async fn test_offline_download_cleans_selected_scratch_roots_across_config_chang
         }
         assert_eq!(completed.processing_token, 1);
         for scratch_root in [main_root, root] {
-            let attempt = aster_forge_utils::paths::task_token_temp_dir(scratch_root, id, 1);
+            let attempt = aster_forge_tasks::task_token_temp_dir(scratch_root, aster_forge_tasks::TaskLease::new(id, 1));
             assert!(
                 !Path::new(&attempt).exists(),
                 "own attempt must be removed from {scratch_root}"
             );
-            let parent = aster_forge_utils::paths::task_temp_dir(scratch_root, id);
+            let parent = aster_forge_tasks::task_temp_dir(scratch_root, id);
             assert_eq!(
                 Path::new(&parent).exists(),
                 preserve_newer,
                 "only empty task parents may be removed"
             );
             if preserve_newer {
-                let newer = aster_forge_utils::paths::task_token_temp_dir(scratch_root, id, 2);
+                let newer = aster_forge_tasks::task_token_temp_dir(scratch_root, aster_forge_tasks::TaskLease::new(id, 2));
                 assert_eq!(
                     tokio::fs::read(Path::new(&newer).join("metadata"))
                         .await
@@ -2627,7 +2627,7 @@ async fn test_cleanup_expired_keeps_terminal_task_records() {
     .expect("expired task should be inserted");
 
     let task_temp_dir =
-        aster_forge_utils::paths::task_temp_dir(&state.config.server.temp_dir, task.id);
+        aster_forge_tasks::task_temp_dir(&state.config.server.temp_dir, task.id);
     std::fs::create_dir_all(&task_temp_dir).expect("task temp dir should be created");
     std::fs::write(format!("{task_temp_dir}/artifact.tmp"), b"expired")
         .expect("task temp artifact should be written");
@@ -2698,7 +2698,7 @@ async fn test_cleanup_expired_scans_offline_download_temp_dir() {
     .await
     .expect("expired offline download task should be inserted");
 
-    let task_temp_dir = aster_forge_utils::paths::task_temp_dir(&custom_temp_root, task.id);
+    let task_temp_dir = aster_forge_tasks::task_temp_dir(&custom_temp_root, task.id);
     std::fs::create_dir_all(&task_temp_dir).expect("offline download temp dir should be created");
     std::fs::write(format!("{task_temp_dir}/source"), b"expired")
         .expect("offline download temp artifact should be written");
@@ -3852,7 +3852,7 @@ async fn test_archive_compress_task_rejects_quota_before_building_archive() {
     );
 
     let task_temp_dir =
-        aster_forge_utils::paths::task_temp_dir(&state.config.server.temp_dir, task_id);
+        aster_forge_tasks::task_temp_dir(&state.config.server.temp_dir, task_id);
     assert!(
         !std::path::Path::new(&task_temp_dir).exists(),
         "failed archive compress task should not leave temp dir"
@@ -4938,7 +4938,7 @@ async fn test_archive_extract_task_fails_before_staging_when_quota_is_insufficie
     );
 
     let task_temp_dir =
-        aster_forge_utils::paths::task_temp_dir(&state.config.server.temp_dir, task_id);
+        aster_forge_tasks::task_temp_dir(&state.config.server.temp_dir, task_id);
     assert!(
         !std::path::Path::new(&task_temp_dir).exists(),
         "failed extract task should cleanup temp dir"
@@ -5035,7 +5035,7 @@ async fn test_archive_extract_task_fails_when_staging_limit_is_exceeded() {
     );
 
     let task_temp_dir =
-        aster_forge_utils::paths::task_temp_dir(&state.config.server.temp_dir, task_id);
+        aster_forge_tasks::task_temp_dir(&state.config.server.temp_dir, task_id);
     assert!(
         !std::path::Path::new(&task_temp_dir).exists(),
         "failed extract task should cleanup temp dir"
@@ -5122,7 +5122,7 @@ async fn test_archive_extract_task_rejects_entry_size_tampering() {
     assert_eq!(body["data"]["can_retry"], false);
 
     let task_temp_dir =
-        aster_forge_utils::paths::task_temp_dir(&state.config.server.temp_dir, task_id);
+        aster_forge_tasks::task_temp_dir(&state.config.server.temp_dir, task_id);
     assert!(
         !std::path::Path::new(&task_temp_dir).exists(),
         "failed extract task should cleanup temp dir"

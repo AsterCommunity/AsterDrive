@@ -1,10 +1,7 @@
 //! 配置子模块：`system_config`。
 
 use crate::config::RuntimeConfig;
-use crate::config::definitions::CONFIG_REGISTRY;
-use aster_forge_config::ConfigSource;
-use aster_forge_config::{ConfigValueLookup, StoredConfig};
-use aster_forge_db::system_config;
+use aster_forge_config::ConfigValueLookup;
 
 impl ConfigValueLookup for RuntimeConfig {
     fn get_config_value(&self, key: &str) -> Option<String> {
@@ -12,42 +9,8 @@ impl ConfigValueLookup for RuntimeConfig {
     }
 }
 
-/// Overlays authoritative schema metadata (value type, restart flag,
-/// sensitivity, visibility, category, description) onto a system-sourced
-/// config row; custom rows are passed through untouched.
-pub fn apply_definition(mut config: system_config::Model) -> system_config::Model {
-    if config.source != ConfigSource::System {
-        return config;
-    }
-
-    let stored = CONFIG_REGISTRY.apply_definition(model_to_stored_config(&config));
-    config.value_type = stored.value_type;
-    config.requires_restart = stored.requires_restart;
-    config.is_sensitive = stored.is_sensitive;
-    config.visibility = stored.visibility;
-    config.category = stored.category;
-    config.description = stored.description;
-    config
-}
-
-fn model_to_stored_config(config: &system_config::Model) -> StoredConfig {
-    StoredConfig {
-        id: config.id,
-        key: config.key.clone(),
-        value: config.value.clone(),
-        value_type: config.value_type,
-        requires_restart: config.requires_restart,
-        is_sensitive: config.is_sensitive,
-        source: config.source,
-        visibility: config.visibility,
-        category: config.category.clone(),
-        description: config.description.clone(),
-    }
-}
-
 #[cfg(test)]
 mod tests {
-    use super::apply_definition;
     use crate::config::auth_runtime::AUTH_USER_INVITATION_TTL_SECS_KEY;
     use crate::config::definitions::CONFIG_REGISTRY;
     use crate::config::mail::{
@@ -59,13 +22,12 @@ mod tests {
         MIN_SHARE_STREAM_SESSION_TTL_SECS, SHARE_STREAM_SESSION_TTL_SECS_KEY,
         THUMBNAIL_MAX_DIMENSION_KEY,
     };
-    use aster_forge_config::{ConfigSource, ConfigValueType};
-    use aster_forge_db::system_config;
+    use aster_forge_config::{ConfigSource, ConfigValueType, SystemConfigEntry};
     use chrono::Utc;
     use std::collections::HashMap;
 
-    fn model(key: &str, value: &str, source: ConfigSource) -> system_config::Model {
-        system_config::Model {
+    fn model(key: &str, value: &str, source: ConfigSource) -> SystemConfigEntry {
+        SystemConfigEntry {
             id: 1,
             key: key.to_string(),
             value: value.to_string(),
@@ -336,7 +298,7 @@ mod tests {
 
     #[test]
     fn apply_definition_overlays_schema_metadata_for_system_rows() {
-        let config = apply_definition(model(
+        let config = CONFIG_REGISTRY.apply_definition(model(
             "public_site_url",
             r#"["https://drive.example.com"]"#,
             ConfigSource::System,
@@ -352,7 +314,7 @@ mod tests {
                 .contains("share, preview, WebDAV, WOPI, and callback URLs")
         );
 
-        let custom = apply_definition(model("custom.demo", "value", ConfigSource::Custom));
+        let custom = CONFIG_REGISTRY.apply_definition(model("custom.demo", "value", ConfigSource::Custom));
         assert_eq!(custom.category, "");
     }
 }

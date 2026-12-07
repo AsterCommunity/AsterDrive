@@ -17,7 +17,7 @@ use crate::services::files::archive::core::test_utils::create_single_file_zip_wi
 use aster_drive_storage::BlobMetadata;
 use aster_drive_storage::StorageDriver;
 use aster_forge_config::{ConfigSource, ConfigValueType};
-use aster_forge_db::system_config;
+use aster_forge_config::SystemConfigEntry;
 use aster_forge_tasks::TaskLease;
 
 static COPY_ALLOCATION_MEASUREMENT_INPUT: [u8; 128 * 1024] = [0; 128 * 1024];
@@ -203,7 +203,7 @@ fn apply_runtime_config_value(
     key: &str,
     value: &str,
 ) {
-    runtime_config.apply(system_config::Model {
+    runtime_config.apply(SystemConfigEntry {
         id: 1,
         key: key.to_string(),
         value: value.to_string(),

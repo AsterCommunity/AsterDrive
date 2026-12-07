@@ -2485,16 +2485,14 @@ mod tests {
 
     #[tokio::test]
     async fn application_update_preserves_authorization_only_for_the_same_identity() {
-        let db = crate::db::connect_with_metrics(
-            &crate::config::DatabaseConfig {
+        let db = crate::db::connection::open(
+            &aster_forge_db::DatabaseConfig {
                 url: "sqlite::memory:".into(),
                 pool_size: 1,
                 retry_count: 0,
-            },
-            aster_drive_metrics::NoopMetrics::arc(),
-        )
+            }, &aster_drive_metrics::NoopMetrics::arc())
         .await
-        .unwrap();
+        .unwrap().writer().clone();
         crate::storage::connectors::test_support::migrate_current_storage_test_schema(&db).await;
         let config = connector_config(
             OneDriveAccountMode::Personal,

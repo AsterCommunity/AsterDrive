@@ -469,7 +469,7 @@ impl SharedServices {
         let database_url = test_database.url().to_string();
         let database = test_database.connect().await;
         if seed_database {
-            Migrator::up(&database, None)
+            aster_drive::db::connection::migrate(&database, aster_forge_utils::id::RuntimeId::generate())
                 .await
                 .expect("apply migrations to isolated multi-primary database");
             create_multi_primary_s3_policy(&database, "E2E Shared Object Storage", 0, true).await;
@@ -1992,7 +1992,7 @@ async fn cluster_local_filesystem_upload_is_cross_primary_and_race_safe() {
         .expect("cancel cross-primary staged upload");
     assert_eq!(cancel_response.status(), reqwest::StatusCode::OK);
     assert!(
-        tokio::fs::metadata(aster_forge_utils::paths::upload_temp_dir(
+        tokio::fs::metadata(aster_drive::services::files::upload::temp_layout::session_dir(
             services.upload_temp_dir.to_string_lossy().as_ref(),
             canceled_upload_id,
         ))
@@ -2044,7 +2044,7 @@ async fn cluster_local_filesystem_upload_is_cross_primary_and_race_safe() {
             expired_upload_id,
         )
         .await;
-        let staging_exists = tokio::fs::metadata(aster_forge_utils::paths::upload_temp_dir(
+        let staging_exists = tokio::fs::metadata(aster_drive::services::files::upload::temp_layout::session_dir(
             services.upload_temp_dir.to_string_lossy().as_ref(),
             expired_upload_id,
         ))

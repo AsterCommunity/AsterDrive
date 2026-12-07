@@ -26,20 +26,23 @@ path = "src/main.rs"
 required-features = ["cli"]
 
 [dependencies]
-aster_forge_db = { workspace = true, features = ["audit-log", "mail-outbox", "runtime-lease", "scheduled-task", "system-config"] }
-aster_forge_db_migration = { workspace = true }
+aster_forge_audit = { workspace = true, features = ["migrations"] }
+aster_forge_config = { workspace = true, features = ["migrations"] }
+aster_forge_db = { workspace = true }
+# The product selects its database backends and the database TLS backend here, once (#825, RFC
+# 0003): every other crate depends on aster_forge_db with `default-features = false`.
+aster_forge_db_migration = { workspace = true, features = ["mysql", "postgres", "rustls-aws-lc-rs", "sqlite"] }
+aster_forge_mail = { workspace = true, features = ["migrations"] }
+aster_forge_runtime = { workspace = true, features = ["migrations"] }
+aster_forge_tasks = { workspace = true, features = ["migrations"] }
+aster_forge_utils = { workspace = true }
 aster_forge_file_classification = { workspace = true }
-sea-orm-migration = { workspace = true, features = [
-  # Enable at least one `ASYNC_RUNTIME` and `DATABASE_DRIVER` feature if you want to run migration via CLI.
-  # View the list of supported features at https://www.sea-ql.org/SeaORM/docs/install-and-config/database-and-async-runtime.
-  # e.g.
-  "runtime-tokio-rustls",  # `ASYNC_RUNTIME` feature
-  "sqlx-postgres",         # `DATABASE_DRIVER` feature
-  "sqlx-mysql",
-  "sqlx-sqlite",
-] }
+# sea-orm-migration's tokio runtime without TLS and without a driver: aster_forge_db_migration brings
+# the database backends and the TLS backend selected above.
+sea-orm-migration = { workspace = true, features = ["runtime-tokio"] }
 serde = { workspace = true }
 serde_json = { workspace = true }
+thiserror = { workspace = true }
 tokio = { workspace = true, features = ["macros", "rt", "rt-multi-thread"] }
 tracing = { workspace = true }
 uuid = { workspace = true, features = ["v4"] }

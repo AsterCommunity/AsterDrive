@@ -465,16 +465,14 @@ mod tests {
         Arc<ReloadTestState>,
         aster_drive_model::entities::storage_policy::Model,
     ) {
-        let db = crate::db::connect_with_metrics(
-            &crate::config::DatabaseConfig {
+        let db = crate::db::connection::open(
+            &aster_forge_db::DatabaseConfig {
                 url: "sqlite::memory:".into(),
                 pool_size: 1,
                 retry_count: 0,
-            },
-            aster_drive_metrics::NoopMetrics::arc(),
-        )
+            }, &aster_drive_metrics::NoopMetrics::arc())
         .await
-        .expect("config reload test database should connect");
+        .expect("config reload test database should connect").writer().clone();
         crate::storage::connectors::test_support::migrate_current_storage_test_schema(&db).await;
         crate::db::repository::config_repo::ensure_defaults_with_env(&db, &|_| None)
             .await
@@ -774,7 +772,7 @@ mod tests {
     /// Failed initial reconciliation is retried without requiring a transport reconnect or message.
     #[tokio::test]
     async fn initial_config_read_failure_recovers_from_authoritative_database() {
-        use aster_forge_db::system_config;
+        use aster_forge_config::SystemConfigEntry;
         use sea_orm::{
             ConnectionTrait, ExprTrait,
             sea_query::{Alias, Expr, Query},

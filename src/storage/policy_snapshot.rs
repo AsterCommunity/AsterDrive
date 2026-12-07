@@ -599,7 +599,7 @@ impl PolicySnapshot {
 #[cfg(test)]
 mod tests {
     use super::PolicySnapshot;
-    use crate::config::DatabaseConfig;
+    use aster_forge_db::DatabaseConfig;
     use crate::db;
     use crate::db::repository::{managed_follower_repo, policy_group_repo, policy_repo, user_repo};
     use crate::services::storage_policy::policy::placement::{
@@ -614,16 +614,14 @@ mod tests {
     use sea_orm::{ActiveModelTrait, EntityTrait, Set};
 
     async fn setup_db() -> sea_orm::DatabaseConnection {
-        let db = db::connect_with_metrics(
+        let db = db::connection::open(
             &DatabaseConfig {
                 url: "sqlite::memory:".into(),
                 pool_size: 1,
                 retry_count: 0,
-            },
-            aster_drive_metrics::NoopMetrics::arc(),
-        )
+            }, &aster_drive_metrics::NoopMetrics::arc())
         .await
-        .unwrap();
+        .unwrap().writer().clone();
         crate::storage::connectors::test_support::migrate_current_storage_test_schema(&db).await;
         db
     }

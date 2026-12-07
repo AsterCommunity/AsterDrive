@@ -5,16 +5,14 @@ use std::time::Duration;
 
 /// Open the isolated fresh-deployment database with the production writer connection settings.
 async fn connect(database_url: &str) -> DatabaseConnection {
-    db::connect_with_metrics(
+    db::connection::open(
         &DatabaseConfig {
             url: database_url.into(),
             pool_size: 1,
             retry_count: 0,
-        },
-        aster_drive_metrics::NoopMetrics::arc(),
-    )
+        }, &aster_drive_metrics::NoopMetrics::arc())
     .await
-    .unwrap()
+    .unwrap().writer().clone()
 }
 
 /// Build a real server launch with isolated configuration and no inherited ASTER overrides.

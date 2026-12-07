@@ -31,7 +31,7 @@ pub use deployment::{DeploymentConfig, DeploymentProfile};
 pub use loader::{ConfigLoadReport, ConfigLocation};
 pub use runtime_config::RuntimeConfig;
 pub use schema::{
-    AuthConfig, Config, DatabaseConfig, NetworkTrustConfig, RateLimitConfig, RateLimitTier,
+    AuthConfig, Config, NetworkTrustConfig, RateLimitConfig, RateLimitTier,
     ServerConfig, ServerFollowerConfig, TrustedClientNetworks, WebDavConfig,
 };
 

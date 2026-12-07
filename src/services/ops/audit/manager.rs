@@ -1,5 +1,7 @@
+use aster_forge_audit::{AuditLogCreate, AuditLogStore, AuditWriter};
+use aster_forge_db::transaction::InTransaction;
+use aster_forge_utils::idempotency_key::{IdempotencyKey, IdempotencyKeyError};
 use chrono::Utc;
-use sea_orm::{ConnectionTrait, DatabaseConnection};
 
 use crate::config::RuntimeConfig;
 use crate::runtime::SharedRuntimeState;
@@ -51,6 +53,8 @@ pub struct AuditLogInput<'a> {
     pub entity_name: Option<&'a str>,
 }
 
+/// The request of one audited event. Its idempotency key is minted here, once per event: the
+/// writer and the store retry the same request, never a fresh key.
 fn audit_log_request(
     ctx: &AuditContext,
     action: AuditAction,
@@ -58,8 +62,9 @@ fn audit_log_request(
     entity_id: Option<i64>,
     entity_name: Option<&str>,
     details: Option<serde_json::Value>,
-) -> aster_forge_db::AuditLogCreate {
-    aster_forge_db::AuditLogCreate {
+) -> Result<AuditLogCreate, IdempotencyKeyError> {
+    Ok(AuditLogCreate {
+        idempotency_key: IdempotencyKey::parse(&format!("drive:{}", uuid::Uuid::now_v7()))?,
         user_id: ctx.user_id,
         action: action.as_str().to_string(),
         entity_type: entity_type.as_str().to_string(),
@@ -69,11 +74,11 @@ fn audit_log_request(
         ip_address: ctx.ip_address.clone(),
         user_agent: ctx.user_agent.clone(),
         created_at: Utc::now(),
-    }
+    })
 }
 
-async fn record_prechecked<S: SharedRuntimeState>(
-    state: &S,
+async fn record_prechecked(
+    writer: &AuditWriter,
     ctx: &AuditContext,
     action: AuditAction,
     entity_type: AuditEntityType,
@@ -82,58 +87,43 @@ async fn record_prechecked<S: SharedRuntimeState>(
     details: Option<serde_json::Value>,
 ) {
     // Callers must pass the action-scope check before we allocate the DB model.
-    let request = audit_log_request(ctx, action, entity_type, entity_id, entity_name, details);
+    let request =
+        match audit_log_request(ctx, action, entity_type, entity_id, entity_name, details) {
+            Ok(request) => request,
+            Err(error) => {
+                tracing::error!(action = action.as_str(), error = %error, "audit record key rejected");
+                return;
+            }
+        };
 
     // Best effort: a rejected record was never accepted; direct failures remain owned
     // by the writer. Neither case may fall back to a second, potentially duplicate write.
-    if let Err(error) = state.audit_writer().record(request).await {
-        use aster_forge_runtime::RecordError;
+    if let Err(error) = writer.record(request).await {
+        use aster_forge_audit::AuditRecordError;
         match error {
-            RecordError::NotRunning(_) => {
+            AuditRecordError::NotRunning(_) => {
                 tracing::warn!(
                     action = action.as_str(),
                     "audit record rejected: writer not running"
                 );
             }
-            RecordError::Invalid { .. } => {
+            AuditRecordError::Invalid { .. } => {
                 tracing::warn!(
                     action = action.as_str(),
                     "audit record rejected: invalid fields"
                 );
             }
-            RecordError::Full(_) => {
+            AuditRecordError::Full(_) => {
                 tracing::warn!(
                     action = action.as_str(),
                     "audit record rejected: writer full"
                 );
             }
-            RecordError::DirectFailed(failure) => {
+            AuditRecordError::DirectFailed(failure) => {
                 tracing::error!(action = action.as_str(), class = ?failure.class,
                     "audit direct write failed; record retained for reconciliation");
             }
         }
-    }
-}
-
-async fn record_prechecked_with_db(
-    db: &DatabaseConnection,
-    ctx: &AuditContext,
-    action: AuditAction,
-    entity_type: AuditEntityType,
-    entity_id: Option<i64>,
-    entity_name: Option<&str>,
-    details: Option<serde_json::Value>,
-) {
-    let request = audit_log_request(ctx, action, entity_type, entity_id, entity_name, details);
-    if aster_forge_db::create_audit_log_row(db, request)
-        .await
-        .is_err()
-    {
-        // Do not log DB errors or requests: drivers can embed SQL values in errors.
-        tracing::error!(
-            action = action.as_str(),
-            "best-effort direct audit write failed"
-        );
     }
 }
 
@@ -157,7 +147,7 @@ pub async fn log<S: SharedRuntimeState>(
     }
 
     record_prechecked(
-        state,
+        state.audit_writer(),
         ctx,
         action,
         entity_type,
@@ -168,15 +158,13 @@ pub async fn log<S: SharedRuntimeState>(
     .await;
 }
 
-/// Records a best-effort audit entry directly on the given database
-/// connection instead of the background audit writer.
+/// Records a best-effort audit entry through `writer`, for callers that hold the writer and a
+/// runtime config snapshot instead of the shared runtime state.
 ///
-/// Used where the audit row should share the connection a mutation already
-/// runs against. Applies the same action-scope filter as
-/// [`should_record_with_config`]; persistence failures are logged and
-/// swallowed, leaving the caller's operation untouched.
-pub async fn log_with_db_and_config<F>(
-    db: &DatabaseConnection,
+/// Applies the same action-scope filter as [`should_record_with_config`]; a rejected record is
+/// logged and dropped, leaving the caller's operation untouched.
+pub async fn log_with_writer_and_config<F>(
+    writer: &AuditWriter,
     runtime_config: &RuntimeConfig,
     input: AuditLogInput<'_>,
     details: F,
@@ -188,8 +176,8 @@ pub async fn log_with_db_and_config<F>(
     }
 
     let details = details();
-    record_prechecked_with_db(
-        db,
+    record_prechecked(
+        writer,
         input.ctx,
         input.action,
         input.entity_type,
@@ -200,35 +188,46 @@ pub async fn log_with_db_and_config<F>(
     .await;
 }
 
-/// Writes audit details on the caller's transaction connection.
+/// Writes audit details in the caller's transaction, when the runtime audit
+/// settings record `input.action`.
 ///
 /// Unlike the normal best-effort writer, this helper propagates persistence
 /// errors so a product mutation can roll back when its audit contract is
 /// explicitly part of the same atomic operation.
-pub async fn log_with_transaction<C, F>(
-    db: &C,
+pub async fn log_with_transaction<F>(
+    store: &AuditLogStore,
+    txn: &impl InTransaction,
     runtime_config: &RuntimeConfig,
     input: AuditLogInput<'_>,
     details: F,
-) -> aster_forge_db::Result<()>
+) -> crate::errors::Result<()>
 where
-    C: ConnectionTrait,
     F: FnOnce() -> Option<serde_json::Value>,
 {
     if !should_record_with_config(runtime_config, input.action) {
         return Ok(());
     }
+    record_in(store, txn, input, details()).await
+}
+
+/// Writes one audit entry in the caller's transaction whatever the runtime audit settings say:
+/// security evidence that must commit or roll back with the mutation it describes.
+pub async fn record_in(
+    store: &AuditLogStore,
+    txn: &impl InTransaction,
+    input: AuditLogInput<'_>,
+    details: Option<serde_json::Value>,
+) -> crate::errors::Result<()> {
     let request = audit_log_request(
         input.ctx,
         input.action,
         input.entity_type,
         input.entity_id,
         input.entity_name,
-        details(),
-    );
-    aster_forge_db::create_audit_log_row(db, request)
-        .await
-        .map(|_| ())
+        details,
+    )?;
+    store.create_in(txn, request).await?;
+    Ok(())
 }
 
 /// Like [`log`], but builds the details payload lazily via `details`.
@@ -253,7 +252,7 @@ pub async fn log_with_details<S, F>(
 
     let details = details();
     record_prechecked(
-        state,
+        state.audit_writer(),
         ctx,
         action,
         entity_type,
@@ -265,20 +264,13 @@ pub async fn log_with_details<S, F>(
 }
 
 /// Mandatory content-access evidence: never buffered or filtered by optional audit settings.
-pub async fn log_required<C: ConnectionTrait>(
-    db: &C,
+pub async fn log_required(
+    store: &AuditLogStore,
+    txn: &impl InTransaction,
     input: AuditLogInput<'_>,
     details: serde_json::Value,
 ) -> crate::errors::Result<()> {
-    let request = audit_log_request(
-        input.ctx,
-        input.action,
-        input.entity_type,
-        input.entity_id,
-        input.entity_name,
-        Some(details),
-    );
-    aster_forge_db::create_audit_log_row(db, request)
+    record_in(store, txn, input, Some(details))
         .await
         .map_err(|_| {
             tracing::error!(

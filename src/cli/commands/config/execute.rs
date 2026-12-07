@@ -34,7 +34,7 @@ pub async fn execute_config_command(
 }
 
 async fn execute_config_command_with_runtime(
-    database: &crate::config::DatabaseConfig,
+    database: &aster_forge_db::DatabaseConfig,
     command: &ConfigCommand,
     config_sync: Option<&aster_forge_config::ConfigSyncRuntime>,
 ) -> CliResult<ConfigCommandReport> {
@@ -218,7 +218,7 @@ fn required_cli_config_sync(
 async fn save_item(
     txn: &sea_orm::DatabaseTransaction,
     item: &NormalizedImportItem,
-) -> Result<system_config::Model> {
+) -> Result<SystemConfigEntry> {
     use sea_orm::{ActiveModelTrait, Set};
     if let Some(existing) = config_repo::find_by_key(txn, &item.key).await?
         && existing.is_sensitive

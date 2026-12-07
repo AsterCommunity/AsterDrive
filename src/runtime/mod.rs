@@ -15,6 +15,7 @@ use crate::config::{Config, RuntimeConfig};
 use crate::services::events::storage_change::StorageChangeBus;
 use crate::storage::{DriverRegistry, PolicySnapshot, remote_protocol::RemoteProtocolRuntime};
 use aster_drive_metrics::SharedMetricsRecorder;
+use crate::db::forge_stores::ForgeStores;
 use aster_forge_db::DbHandles;
 use aster_forge_mail::MailSender;
 use sea_orm::DatabaseConnection;
@@ -26,6 +27,8 @@ use std::sync::Arc;
 pub struct PrimaryAppState {
     /// Writer/reader database handles; writes go through the writer handle.
     pub db_handles: DbHandles,
+    /// The AsterForge stores over Forge-owned tables, on the writer pool.
+    pub forge_stores: ForgeStores,
     /// Buffered audit writer that persists audit events outside request paths.
     pub audit_writer: Arc<aster_forge_audit::AuditWriter>,
     /// Registered storage connectors used to resolve and build storage drivers.
@@ -63,6 +66,8 @@ pub struct FollowerAppState {
     pub binding_health: Arc<follower_health::FollowerBindingHealth>,
     /// Writer/reader database handles; writes go through the writer handle.
     pub db_handles: DbHandles,
+    /// The AsterForge stores over Forge-owned tables, on the writer pool.
+    pub forge_stores: ForgeStores,
     /// Buffered audit writer that persists audit events outside request paths.
     pub audit_writer: Arc<aster_forge_audit::AuditWriter>,
     /// Registered storage connectors used to resolve and build storage drivers.
@@ -90,6 +95,10 @@ pub struct FollowerAppState {
 pub trait StorageConnectorRuntimeState {
     /// Database connection used for transactional writes and read-after-write reads.
     fn writer_db(&self) -> &DatabaseConnection;
+
+    /// The AsterForge stores (system config, audit log, mail outbox, scheduled tasks, runtime
+    /// leases) over the writer pool.
+    fn forge_stores(&self) -> &ForgeStores;
 
     /// Registry for looking up and building storage connectors.
     fn driver_registry(&self) -> &Arc<DriverRegistry>;
@@ -208,6 +217,7 @@ impl From<&PrimaryAppState> for FollowerAppState {
         Self {
             binding_health: Arc::default(),
             db_handles: state.db_handles.clone(),
+            forge_stores: state.forge_stores.clone(),
             audit_writer: state.audit_writer.clone(),
             driver_registry: state.driver_registry.clone(),
             runtime_config: state.runtime_config.clone(),
@@ -255,6 +265,10 @@ impl FollowerAppState {
 impl StorageConnectorRuntimeState for PrimaryAppState {
     fn writer_db(&self) -> &DatabaseConnection {
         self.db_handles.writer()
+    }
+
+    fn forge_stores(&self) -> &ForgeStores {
+        &self.forge_stores
     }
 
     fn driver_registry(&self) -> &Arc<DriverRegistry> {
@@ -323,6 +337,10 @@ impl TaskRuntimeState for PrimaryAppState {
 impl StorageConnectorRuntimeState for FollowerAppState {
     fn writer_db(&self) -> &DatabaseConnection {
         self.db_handles.writer()
+    }
+
+    fn forge_stores(&self) -> &ForgeStores {
+        &self.forge_stores
     }
 
     fn driver_registry(&self) -> &Arc<DriverRegistry> {
@@ -426,6 +444,10 @@ pub(crate) mod test_support {
             panic!("cache-only test state must not access writer_db")
         }
 
+        fn forge_stores(&self) -> &crate::db::forge_stores::ForgeStores {
+            panic!("cache-only test state must not access forge_stores")
+        }
+
         fn driver_registry(&self) -> &Arc<DriverRegistry> {
             panic!("cache-only test state must not access driver_registry")
         }
@@ -476,17 +498,15 @@ mod tests {
     use std::sync::Arc;
 
     async fn setup_state() -> PrimaryAppState {
-        let db = crate::db::connect_with_metrics(
-            &crate::config::DatabaseConfig {
+        let db = crate::db::connection::open(
+            &aster_forge_db::DatabaseConfig {
                 url: "sqlite::memory:".into(),
                 pool_size: 1,
                 retry_count: 0,
-            },
-            aster_drive_metrics::NoopMetrics::arc(),
-        )
+            }, &aster_drive_metrics::NoopMetrics::arc())
         .await
-        .unwrap();
-        Migrator::up(&db, None).await.unwrap();
+        .unwrap().writer().clone();
+        crate::db::connection::migrate(&db, aster_forge_utils::id::RuntimeId::generate()).await.unwrap();
 
         let cache = aster_forge_cache::create_cache(&CacheConfig {
             ..Default::default()

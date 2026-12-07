@@ -3,6 +3,7 @@
 use crate::config::branding;
 use crate::runtime::PrimaryAppState;
 use actix_web::{HttpRequest, HttpResponse, web};
+use aster_forge_utils::html::escape_html;
 use rust_embed::Embed;
 use std::path::PathBuf;
 
@@ -228,16 +229,6 @@ impl FrontendService {
     }
 }
 
-fn escape_html(value: impl AsRef<str>) -> String {
-    value
-        .as_ref()
-        .replace('&', "&amp;")
-        .replace('"', "&quot;")
-        .replace('\'', "&#39;")
-        .replace('<', "&lt;")
-        .replace('>', "&gt;")
-}
-
 /// 前端路由，挂在 `/` 下，必须最后注册
 pub fn routes() -> actix_web::Scope {
     web::scope("")
@@ -287,17 +278,15 @@ mod tests {
     use std::sync::Arc;
 
     async fn frontend_test_state() -> PrimaryAppState {
-        let db = crate::db::connect_with_metrics(
-            &crate::config::DatabaseConfig {
+        let db = crate::db::connection::open(
+            &aster_forge_db::DatabaseConfig {
                 url: "sqlite::memory:".into(),
                 pool_size: 1,
                 retry_count: 0,
-            },
-            aster_drive_metrics::NoopMetrics::arc(),
-        )
+            }, &aster_drive_metrics::NoopMetrics::arc())
         .await
-        .expect("frontend test DB should connect");
-        Migrator::up(&db, None)
+        .expect("frontend test DB should connect").writer().clone();
+        crate::db::connection::migrate(&db, aster_forge_utils::id::RuntimeId::generate())
             .await
             .expect("frontend test DB should migrate");
 

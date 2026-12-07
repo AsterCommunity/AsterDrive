@@ -192,7 +192,7 @@ async fn test_public_frontend_config_falls_back_for_invalid_preview_preference()
     let state = common::setup().await;
     state
         .runtime_config
-        .apply(aster_forge_db::system_config::Model {
+        .apply(aster_forge_config::SystemConfigEntry {
             id: 9_999,
             key: "frontend_image_preview_preference".to_string(),
             value: "sideways".to_string(),

@@ -21,7 +21,7 @@ use super::{StorageConnector, StorageConnectorCredentialInput, StoragePolicyConn
 
 /// Build the current database shape used by connector tests.
 pub(crate) async fn migrate_current_storage_test_schema(database: &DatabaseConnection) {
-    aster_drive_migration::Migrator::up(database, None)
+    crate::db::connection::migrate(database, aster_forge_utils::id::RuntimeId::generate())
         .await
         .expect("test database migrations should succeed");
 }

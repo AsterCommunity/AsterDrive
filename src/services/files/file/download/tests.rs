@@ -10,7 +10,8 @@ use chrono::Utc;
 use sea_orm::{ActiveModelTrait, Set};
 use tokio::io::{AsyncRead, AsyncWriteExt};
 
-use crate::config::{Config, DatabaseConfig, RuntimeConfig};
+use crate::config::{Config, RuntimeConfig};
+    use aster_forge_db::DatabaseConfig;
 use crate::db::repository::file_repo;
 use crate::runtime::{PrimaryAppState, SharedRuntimeState};
 use crate::services::files::file::DownloadDisposition;
@@ -305,16 +306,14 @@ where
     ));
     std::fs::create_dir_all(&temp_root).expect("download test temp root should exist");
 
-    let db = crate::db::connect_with_metrics(
+    let db = crate::db::connection::open(
         &DatabaseConfig {
             url: "sqlite::memory:".into(),
             pool_size: 1,
             retry_count: 0,
-        },
-        aster_drive_metrics::NoopMetrics::arc(),
-    )
+        }, &aster_drive_metrics::NoopMetrics::arc())
     .await
-    .expect("download test database should connect");
+    .expect("download test database should connect").writer().clone();
     crate::storage::connectors::test_support::migrate_current_storage_test_schema(&db).await;
 
     let now = Utc::now();

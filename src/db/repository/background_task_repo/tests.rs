@@ -4,7 +4,7 @@ use super::{
     release_processing,
 };
 use crate::api::pagination::AdminTaskSortBy;
-use crate::config::DatabaseConfig;
+use aster_forge_db::DatabaseConfig;
 use aster_drive_model::entities::background_task;
 use aster_drive_model::types::{
     BackgroundTaskKind, BackgroundTaskStatus, StoredTaskPayload, StoredTaskSteps,
@@ -14,16 +14,14 @@ use chrono::{Duration, Utc};
 use sea_orm::{ActiveModelTrait, EntityTrait, Set};
 
 async fn build_test_db() -> sea_orm::DatabaseConnection {
-    let db = crate::db::connect_with_metrics(
+    let db = crate::db::connection::open(
         &DatabaseConfig {
             url: "sqlite::memory:".into(),
             pool_size: 1,
             retry_count: 0,
-        },
-        aster_drive_metrics::NoopMetrics::arc(),
-    )
+        }, &aster_drive_metrics::NoopMetrics::arc())
     .await
-    .expect("background task repo test DB should connect");
+    .expect("background task repo test DB should connect").writer().clone();
     crate::storage::connectors::test_support::migrate_current_storage_test_schema(&db).await;
     db
 }

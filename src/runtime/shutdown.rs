@@ -28,17 +28,15 @@ mod tests {
     use std::sync::Arc;
 
     async fn follower_state() -> (FollowerAppState, sea_orm::DatabaseConnection) {
-        let db = crate::db::connect_with_metrics(
-            &crate::config::DatabaseConfig {
+        let db = crate::db::connection::open(
+            &aster_forge_db::DatabaseConfig {
                 url: "sqlite::memory:".into(),
                 pool_size: 1,
                 retry_count: 0,
-            },
-            aster_drive_metrics::NoopMetrics::arc(),
-        )
+            }, &aster_drive_metrics::NoopMetrics::arc())
         .await
-        .unwrap();
-        Migrator::up(&db, None).await.unwrap();
+        .unwrap().writer().clone();
+        crate::db::connection::migrate(&db, aster_forge_utils::id::RuntimeId::generate()).await.unwrap();
 
         let runtime_config = Arc::new(crate::config::RuntimeConfig::new());
         runtime_config

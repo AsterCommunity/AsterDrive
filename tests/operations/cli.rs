@@ -7,7 +7,7 @@ use crate::common;
 use actix_web::test as actix_test;
 use std::process::Command;
 
-use aster_drive::config::DatabaseConfig;
+use aster_forge_db::DatabaseConfig;
 use aster_drive::db;
 use aster_drive::db::repository::{
     contact_verification_token_repo, file_create_idempotency_repo, file_repo,
@@ -56,17 +56,15 @@ async fn setup_database_url() -> String {
     let db_path =
         std::env::temp_dir().join(format!("asterdrive-cli-test-{}.db", uuid::Uuid::new_v4()));
     let url = format!("sqlite://{}?mode=rwc", db_path.display());
-    let db = db::connect_with_metrics(
+    let db = db::connection::open(
         &DatabaseConfig {
             url: url.clone().into(),
             pool_size: 1,
             retry_count: 0,
-        },
-        aster_drive_metrics::NoopMetrics::arc(),
-    )
+        }, &aster_drive_metrics::NoopMetrics::arc())
     .await
-    .unwrap();
-    Migrator::up(&db, None).await.unwrap();
+    .unwrap().writer().clone();
+    aster_drive::db::connection::migrate(&db, aster_forge_utils::id::RuntimeId::generate()).await.unwrap();
     aster_drive::db::repository::config_repo::ensure_defaults_with_env(&db, &|_| None)
         .await
         .unwrap();
@@ -77,16 +75,14 @@ async fn setup_database_url() -> String {
 async fn setup_empty_database_url(prefix: &str) -> String {
     let db_path = std::env::temp_dir().join(format!("{prefix}-{}.db", uuid::Uuid::new_v4()));
     let url = format!("sqlite://{}?mode=rwc", db_path.display());
-    let db = db::connect_with_metrics(
+    let db = db::connection::open(
         &DatabaseConfig {
             url: url.clone().into(),
             pool_size: 1,
             retry_count: 0,
-        },
-        aster_drive_metrics::NoopMetrics::arc(),
-    )
+        }, &aster_drive_metrics::NoopMetrics::arc())
     .await
-    .unwrap();
+    .unwrap().writer().clone();
     db.close().await.unwrap();
     url
 }

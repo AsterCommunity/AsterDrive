@@ -23,7 +23,9 @@ pub async fn prepare_follower() -> Result<PreparedFollowerRuntime> {
             common.cfg.auth.password_hash_max_concurrency,
         )?,
     );
-    runtime_config.reload(&common.database).await?;
+    runtime_config
+        .reload(&common.forge_stores.system_config)
+        .await?;
 
     tracing::debug!(
         mode = NodeRuntimeMode::Follower.as_str(),
@@ -34,6 +36,7 @@ pub async fn prepare_follower() -> Result<PreparedFollowerRuntime> {
         state: FollowerAppState {
             binding_health: Default::default(),
             db_handles: common.db_handles,
+            forge_stores: common.forge_stores,
             audit_writer: common.audit_writer,
             driver_registry: common.driver_registry,
             runtime_config,

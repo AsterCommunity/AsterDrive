@@ -1,7 +1,8 @@
 //! 工作空间存储服务测试。
 
 use crate::api::api_error_code::ApiErrorCode;
-use crate::config::{Config, DatabaseConfig, RuntimeConfig};
+use crate::config::{Config, RuntimeConfig};
+    use aster_forge_db::DatabaseConfig;
 use crate::db::repository::{file_create_idempotency_repo, file_repo, folder_repo};
 use crate::runtime::PrimaryAppState;
 use crate::services::mail::sender;
@@ -919,16 +920,14 @@ pub(crate) async fn build_test_state() -> (
     let uploads_root = temp_root.join("uploads");
     std::fs::create_dir_all(&uploads_root).expect("uploads root should be created");
 
-    let db = crate::db::connect_with_metrics(
+    let db = crate::db::connection::open(
         &DatabaseConfig {
             url: "sqlite::memory:".into(),
             pool_size: 1,
             retry_count: 0,
-        },
-        aster_drive_metrics::NoopMetrics::arc(),
-    )
+        }, &aster_drive_metrics::NoopMetrics::arc())
     .await
-    .unwrap();
+    .unwrap().writer().clone();
     crate::storage::connectors::test_support::migrate_current_storage_test_schema(&db).await;
 
     let now = Utc::now();

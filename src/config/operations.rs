@@ -1254,17 +1254,17 @@ mod tests {
     };
     use crate::config::RuntimeConfig;
     use crate::config::definitions::{ALL_CONFIGS, CONFIG_CATEGORY_RUNTIME_MAINTENANCE};
-    use aster_forge_db::system_config;
+    use aster_forge_config::SystemConfigEntry;
     use chrono::Utc;
 
-    fn config_model(key: &str, value: &str) -> system_config::Model {
+    fn config_model(key: &str, value: &str) -> SystemConfigEntry {
         let category = ALL_CONFIGS
             .iter()
             .find(|def| def.key == key)
             .map(|def| def.category)
             .unwrap_or(CONFIG_CATEGORY_RUNTIME_MAINTENANCE);
 
-        system_config::Model {
+        SystemConfigEntry {
             id: 1,
             key: key.to_string(),
             value: value.to_string(),

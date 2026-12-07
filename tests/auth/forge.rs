@@ -143,7 +143,7 @@ async fn refresh_router_keeps_runtime_ttls_session_binding_cookie_and_csrf_contr
     assert_eq!(next_access.sid, original.sid);
     assert_eq!(next_refresh.sid, original.sid);
     assert_ne!(next_refresh.jti, original.jti);
-    for cookie in response.response().cookies() {
+    for cookie in response.response().cookies_0_18() {
         if matches!(cookie.name(), "aster_access" | "aster_refresh") {
             assert!(cookie.http_only().unwrap());
         }
@@ -171,7 +171,7 @@ async fn runtime_ttl_reload_changes_issuance_without_replacing_the_instance_coor
         let now = chrono::Utc::now();
         state
             .runtime_config
-            .apply(aster_forge_db::system_config::Model {
+            .apply(aster_forge_config::SystemConfigEntry {
                 id: 0,
                 key: key.into(),
                 value: value.into(),

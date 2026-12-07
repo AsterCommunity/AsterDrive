@@ -236,7 +236,8 @@ fn status_response(status: &str) -> HealthResponse {
 #[cfg(test)]
 mod tests {
     use super::{READY_STORAGE_UNAVAILABLE_MESSAGE, follower_ready, ready};
-    use crate::config::{Config, DatabaseConfig, RuntimeConfig};
+    use crate::config::{Config, RuntimeConfig};
+    use aster_forge_db::DatabaseConfig;
     use crate::runtime::PrimaryAppState;
     use crate::services::mail::sender;
     use crate::storage::{DriverRegistry, PolicySnapshot};
@@ -409,15 +410,13 @@ mod tests {
     }
 
     async fn build_test_state(driver: Option<ProbeDriver>) -> PrimaryAppState {
-        let db = crate::db::connect_with_metrics(
+        let db = crate::db::connection::open(
             &DatabaseConfig {
                 url: "sqlite::memory:".into(),
                 ..Default::default()
-            },
-            aster_drive_metrics::NoopMetrics::arc(),
-        )
+            }, &aster_drive_metrics::NoopMetrics::arc())
         .await
-        .expect("health test db should connect");
+        .expect("health test db should connect").writer().clone();
         crate::storage::connectors::test_support::migrate_current_storage_test_schema(&db).await;
 
         let driver_registry =

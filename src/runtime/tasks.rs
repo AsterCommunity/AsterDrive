@@ -12,6 +12,13 @@ use crate::services::task::SystemRuntimeTaskKind;
 use aster_forge_tasks::BackgroundTasks;
 
 const MAINTENANCE_CLEANUP_JITTER_CAP: Duration = Duration::from_secs(30);
+/// AsterDrive's namespace in the scheduled task catalog. The adoption migration moved the legacy
+/// `aster_drive` rows here (`m20261208_000002_import_forge_scheduled_tasks`).
+const SCHEDULED_TASK_NAMESPACE: aster_forge_utils::reverse_dns::ReverseDns =
+    aster_forge_utils::reverse_dns::ReverseDns::new("com.astercosm.drive");
+/// The runtime lease electing the scheduler leader.
+const SCHEDULER_LEASE_ID: aster_forge_utils::reverse_dns::ReverseDns =
+    aster_forge_utils::reverse_dns::ReverseDns::new("com.astercosm.drive.background-tasks");
 
 async fn cleanup_local_task_artifacts(
     s: web::Data<PrimaryAppState>,
@@ -163,11 +170,14 @@ async fn run_primary_runtime_group(
     state: web::Data<PrimaryAppState>,
     status: aster_forge_tasks::TaskRuntimeStatus,
 ) {
+    let stores = state.forge_stores.clone();
     let config = aster_forge_tasks::LeasedScheduledRuntimeConfig::new(
-        "aster_drive",
-        "aster_drive.background_tasks",
-        aster_forge_db::RuntimeLeaseDbStore::new(state.writer_db().clone()),
-        aster_forge_db::ScheduledTaskDbStore::new(state.writer_db().clone()),
+        SCHEDULED_TASK_NAMESPACE,
+        SCHEDULER_LEASE_ID,
+        stores.instance,
+        stores.runtime_leases,
+        stores.scheduled_tasks,
+        stores.clock,
         state,
         |panic_message| {
             crate::services::task::RuntimeTaskRunOutcome::failed(
@@ -673,16 +683,14 @@ pub(crate) mod test_support {
     use actix_web::web;
 
     pub async fn setup_primary_state() -> web::Data<PrimaryAppState> {
-        let db = crate::db::connect_with_metrics(
-            &crate::config::DatabaseConfig {
+        let db = crate::db::connection::open(
+            &aster_forge_db::DatabaseConfig {
                 url: "sqlite::memory:".into(),
                 pool_size: 1,
                 retry_count: 0,
-            },
-            aster_drive_metrics::NoopMetrics::arc(),
-        )
+            }, &aster_drive_metrics::NoopMetrics::arc())
         .await
-        .expect("runtime task test database should connect");
+        .expect("runtime task test database should connect").writer().clone();
         crate::storage::connectors::test_support::migrate_current_storage_test_schema(&db).await;
         crate::db::repository::config_repo::ensure_defaults_with_env(&db, &|_| None)
             .await

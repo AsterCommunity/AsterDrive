@@ -371,17 +371,17 @@ mod tests {
         ALL_CONFIGS, ARCHIVE_DOWNLOAD_SHARE_ENABLED_KEY, ARCHIVE_DOWNLOAD_USER_ENABLED_KEY,
         CONFIG_CATEGORY_RUNTIME_MAINTENANCE,
     };
-    use aster_forge_db::system_config;
+    use aster_forge_config::SystemConfigEntry;
     use chrono::Utc;
 
-    fn config_model(key: &str, value: &str) -> system_config::Model {
+    fn config_model(key: &str, value: &str) -> SystemConfigEntry {
         let category = ALL_CONFIGS
             .iter()
             .find(|definition| definition.key == key)
             .map(|definition| definition.category)
             .unwrap_or(CONFIG_CATEGORY_RUNTIME_MAINTENANCE);
 
-        system_config::Model {
+        SystemConfigEntry {
             id: 1,
             key: key.to_string(),
             value: value.to_string(),

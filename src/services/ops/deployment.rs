@@ -164,17 +164,15 @@ mod tests {
     use sea_orm::{ActiveModelTrait, Set};
 
     async fn setup_db() -> sea_orm::DatabaseConnection {
-        let db = crate::db::connect_with_metrics(
-            &crate::config::DatabaseConfig {
+        let db = crate::db::connection::open(
+            &aster_forge_db::DatabaseConfig {
                 url: "sqlite::memory:".into(),
                 pool_size: 1,
                 retry_count: 0,
-            },
-            aster_drive_metrics::NoopMetrics::arc(),
-        )
+            }, &aster_drive_metrics::NoopMetrics::arc())
         .await
-        .expect("deployment topology test database should connect");
-        Migrator::up(&db, None)
+        .expect("deployment topology test database should connect").writer().clone();
+        crate::db::connection::migrate(&db, aster_forge_utils::id::RuntimeId::generate())
             .await
             .expect("deployment topology test migrations should run");
         db

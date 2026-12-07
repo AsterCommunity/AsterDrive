@@ -921,7 +921,8 @@ mod tests {
         legacy_binding_sync_transport, normalize_create_input, normalize_update_input,
         remote_capabilities_changed, update,
     };
-    use crate::config::{Config, DatabaseConfig, RuntimeConfig};
+    use crate::config::{Config, RuntimeConfig};
+    use aster_forge_db::DatabaseConfig;
     use crate::db;
     use crate::storage::{DriverRegistry, PolicySnapshot};
     use aster_drive_migration::Migrator;
@@ -959,17 +960,15 @@ mod tests {
     async fn setup_state(
         config_sync: aster_forge_config::ConfigSyncRuntime,
     ) -> crate::runtime::PrimaryAppState {
-        let database = db::connect_with_metrics(
+        let database = db::connection::open(
             &DatabaseConfig {
                 url: "sqlite::memory:".into(),
                 pool_size: 1,
                 retry_count: 0,
-            },
-            aster_drive_metrics::NoopMetrics::arc(),
-        )
+            }, &aster_drive_metrics::NoopMetrics::arc())
         .await
-        .expect("remote node service test database should connect");
-        Migrator::up(&database, None)
+        .expect("remote node service test database should connect").writer().clone();
+        crate::db::connection::migrate(&database, aster_forge_utils::id::RuntimeId::generate())
             .await
             .expect("remote node service migrations should succeed");
         let runtime_config = Arc::new(RuntimeConfig::new());

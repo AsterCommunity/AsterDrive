@@ -574,7 +574,7 @@ impl<S: BackgroundTaskSpec> TypedTaskCreate<S> {
 
     pub(in crate::services::task) fn dedupe_key(
         mut self,
-        dedupe_key: aster_forge_tasks::TaskDedupeKey,
+        dedupe_key: aster_forge_utils::idempotency_key::IdempotencyKey,
     ) -> Self {
         self.dedupe_key = Some(dedupe_key.into_string());
         self
@@ -931,7 +931,7 @@ pub(super) async fn cleanup_task_temp_dir_for_lease(
 ) -> Result<()> {
     for root in roots {
         aster_forge_tasks::cleanup_task_temp_dir_for_lease_in_root(root, lease).await?;
-        let parent = aster_forge_utils::paths::task_temp_dir(root, lease.task_id);
+        let parent = aster_forge_tasks::task_temp_dir(root, lease.task_id);
         if let Err(error) = tokio::fs::remove_dir(parent).await
             && !matches!(
                 error.kind(),

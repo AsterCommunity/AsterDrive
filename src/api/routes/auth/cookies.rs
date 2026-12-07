@@ -1,8 +1,8 @@
 //! 认证 API 路由：`cookies`。
 
 use crate::api::request_auth::ACCESS_COOKIE;
-use actix_web::cookie::time::Duration as CookieDuration;
-use actix_web::cookie::{Cookie, SameSite};
+use actix_web::cookie_0_18::time::Duration as CookieDuration;
+use actix_web::cookie_0_18::{Cookie, SameSite};
 use aster_forge_crypto as hash;
 use aster_forge_middleware::actix::csrf::CSRF_COOKIE;
 

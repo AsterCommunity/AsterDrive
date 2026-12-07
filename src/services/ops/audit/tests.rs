@@ -28,7 +28,7 @@ async fn in_memory_db() -> sea_orm::DatabaseConnection {
     let db = sea_orm::Database::connect("sqlite::memory:")
         .await
         .expect("in-memory db should connect");
-    aster_drive_migration::Migrator::up(&db, None)
+    crate::db::connection::migrate(&db, aster_forge_utils::id::RuntimeId::generate())
         .await
         .expect("migrations should run");
     db
@@ -494,7 +494,7 @@ async fn log_with_details_skips_details_when_action_scope_excludes_action() {
     let db = in_memory_db().await;
 
     let runtime_config = std::sync::Arc::new(crate::config::RuntimeConfig::new());
-    runtime_config.apply(aster_forge_db::system_config::Model {
+    runtime_config.apply(aster_forge_config::SystemConfigEntry {
         id: 1,
         key: crate::config::audit::AUDIT_LOG_RECORDED_ACTIONS_KEY.to_string(),
         value: r#"["user_login"]"#.to_string(),

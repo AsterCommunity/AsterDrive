@@ -12,7 +12,8 @@ use sea_orm::{
     ActiveModelTrait, ConnectOptions, ConnectionTrait, EntityTrait, Set, SqlxSqliteConnector,
 };
 
-use crate::config::{Config, DatabaseConfig, RuntimeConfig};
+use crate::config::{Config, RuntimeConfig};
+    use aster_forge_db::DatabaseConfig;
 use crate::db::repository::{lock_namespace_repo, lock_repo, team_repo};
 use crate::runtime::{PrimaryAppState, SharedRuntimeState};
 use crate::services::mail::sender;
@@ -143,29 +144,25 @@ async fn build_lock_test_fixture_with_pool_size(pool_size: u32) -> LockTestFixtu
     };
 
     let db = if pool_size == 1 {
-        let db = crate::db::connect_with_metrics(
+        let db = crate::db::connection::open(
             &DatabaseConfig {
                 url: database_url.into(),
                 pool_size,
                 retry_count: 0,
-            },
-            aster_drive_metrics::NoopMetrics::arc(),
-        )
+            }, &aster_drive_metrics::NoopMetrics::arc())
         .await
-        .expect("lock service test DB should connect");
+        .expect("lock service test DB should connect").writer().clone();
         crate::storage::connectors::test_support::migrate_current_storage_test_schema(&db).await;
         db
     } else {
-        let migration_db = crate::db::connect_with_metrics(
+        let migration_db = crate::db::connection::open(
             &DatabaseConfig {
                 url: database_url.clone().into(),
                 pool_size: 1,
                 retry_count: 0,
-            },
-            aster_drive_metrics::NoopMetrics::arc(),
-        )
+            }, &aster_drive_metrics::NoopMetrics::arc())
         .await
-        .expect("lock service migration DB should connect");
+        .expect("lock service migration DB should connect").writer().clone();
         crate::storage::connectors::test_support::migrate_current_storage_test_schema(
             &migration_db,
         )
@@ -399,7 +396,7 @@ fn apply_webdav_lock_limit(fixture: &LockTestFixture, value: &str) {
     fixture
         .state
         .runtime_config
-        .apply(aster_forge_db::system_config::Model {
+        .apply(aster_forge_config::SystemConfigEntry {
             id: 1,
             key: crate::config::definitions::WEBDAV_MAX_ACTIVE_LOCKS_PER_USER_KEY.to_string(),
             value: value.to_string(),

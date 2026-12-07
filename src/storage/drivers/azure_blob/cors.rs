@@ -469,7 +469,7 @@ fn build_cors_configuration_xml(rules: &[AzureBlobCorsRule]) -> Result<String> {
         "create Azure Blob CORS XML writer",
     )?;
     // Only Cors is sent: Azure leaves all omitted service properties unchanged.
-    let write_configuration = (|| -> std::result::Result<(), aster_forge_xml::Error> {
+    let write_configuration = (|| -> std::result::Result<(), aster_forge_xml::XmlError> {
         writer.start("StorageServiceProperties")?;
         writer.start("Cors")?;
         for rule in rules {

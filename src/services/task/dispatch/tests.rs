@@ -9,7 +9,7 @@ use chrono::Utc;
 use sea_orm::{ActiveModelTrait, EntityTrait, Set};
 use tokio::time::{Duration, sleep};
 
-use crate::config::DatabaseConfig;
+use aster_forge_db::DatabaseConfig;
 use crate::db::repository::background_task_repo;
 use crate::db::{self, repository::config_repo};
 use crate::errors::AsterError;
@@ -40,17 +40,15 @@ use super::lane::{TaskLane, TaskLaneConfig, task_lane};
 mod metrics;
 
 async fn build_dispatch_test_db() -> sea_orm::DatabaseConnection {
-    let db = db::connect_with_metrics(
+    let db = db::connection::open(
         &DatabaseConfig {
             url: "sqlite::memory:".into(),
             pool_size: 1,
             retry_count: 0,
-        },
-        aster_drive_metrics::NoopMetrics::arc(),
-    )
+        }, &aster_drive_metrics::NoopMetrics::arc())
     .await
-    .expect("dispatch test DB should connect");
-    Migrator::up(&db, None)
+    .expect("dispatch test DB should connect").writer().clone();
+    crate::db::connection::migrate(&db, aster_forge_utils::id::RuntimeId::generate())
         .await
         .expect("dispatch test migrations should succeed");
     config_repo::ensure_defaults_with_env(&db, &|_| None)
@@ -1737,11 +1735,7 @@ async fn attempt_cleanup_preserves_newer_scratch_and_prunes_only_empty_parents()
     let new = TaskLease::new(634, 2);
     for scratch_root in [root.path(), other.path()] {
         for lease in [old, new] {
-            let path = aster_forge_utils::paths::task_token_temp_dir(
-                scratch_root.to_str().unwrap(),
-                lease.task_id,
-                lease.processing_token,
-            );
+            let path = aster_forge_tasks::task_token_temp_dir(scratch_root.to_str().unwrap(), lease);
             tokio::fs::create_dir_all(&path).await.unwrap();
             tokio::fs::write(std::path::Path::new(&path).join("data"), b"retained")
                 .await
@@ -1752,11 +1746,7 @@ async fn attempt_cleanup_preserves_newer_scratch_and_prunes_only_empty_parents()
         .await
         .unwrap();
     for scratch_root in [root.path(), other.path()] {
-        let path = aster_forge_utils::paths::task_token_temp_dir(
-            scratch_root.to_str().unwrap(),
-            new.task_id,
-            new.processing_token,
-        );
+        let path = aster_forge_tasks::task_token_temp_dir(scratch_root.to_str().unwrap(), new);
         assert_eq!(
             tokio::fs::read(std::path::Path::new(&path).join("data"))
                 .await
@@ -1769,7 +1759,7 @@ async fn attempt_cleanup_preserves_newer_scratch_and_prunes_only_empty_parents()
         .unwrap();
     for scratch_root in [root.path(), other.path()] {
         assert!(
-            !std::path::Path::new(&aster_forge_utils::paths::task_temp_dir(
+            !std::path::Path::new(&aster_forge_tasks::task_temp_dir(
                 scratch_root.to_str().unwrap(),
                 new.task_id
             ))

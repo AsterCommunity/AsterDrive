@@ -182,6 +182,7 @@ pub async fn start_email_verification(
             )
         })?;
         outbox::enqueue(
+            &state.forge_stores().mail_outbox,
             &txn,
             &email,
             None,

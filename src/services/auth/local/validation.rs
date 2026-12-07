@@ -50,7 +50,9 @@ pub(super) fn normalize_username(username: &str) -> Result<String> {
 }
 
 pub(super) fn normalize_email(email: &str) -> Result<String> {
-    aster_forge_validation::email::normalize_email(email).map_err(AsterError::from)
+    aster_forge_validation::email::NormalizedEmail::parse(email)
+        .map(aster_forge_validation::email::NormalizedEmail::into_string)
+        .map_err(AsterError::from)
 }
 
 #[cfg(test)]

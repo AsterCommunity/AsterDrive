@@ -1,7 +1,5 @@
 //! 邮件发送与投递失败的审计日志记录。
 
-use sea_orm::DatabaseConnection;
-
 use crate::config::RuntimeConfig;
 use crate::runtime::SharedRuntimeState;
 use crate::services::ops::audit::{self, AuditContext};
@@ -61,12 +59,12 @@ pub async fn log_send(state: &impl SharedRuntimeState, input: MailAuditInput<'_>
     .await;
 }
 
-/// Records a `MailSend` audit entry on an explicit database connection.
+/// Records a `MailSend` audit entry through an explicit audit writer.
 ///
-/// Outbox dispatch uses this variant so the audit row is written with the
-/// same connection and config the delivery ran against.
-pub async fn log_send_with_db(
-    db: &DatabaseConnection,
+/// Outbox dispatch uses this variant with the writer and config the delivery
+/// ran against.
+pub async fn log_send_with_writer(
+    writer: &aster_forge_audit::AuditWriter,
     runtime_config: &RuntimeConfig,
     input: MailAuditInput<'_>,
 ) {
@@ -75,8 +73,8 @@ pub async fn log_send_with_db(
         ip_address: input.ip_address.map(str::to_string),
         user_agent: input.user_agent.map(str::to_string),
     };
-    audit::log_with_db_and_config(
-        db,
+    audit::log_with_writer_and_config(
+        writer,
         runtime_config,
         audit::AuditLogInput {
             ctx: &ctx,
@@ -94,8 +92,8 @@ pub async fn log_send_with_db(
 ///
 /// Called by outbox dispatch after a delivery attempt exhausts its retry
 /// policy; `input.error` carries the truncated provider error message.
-pub async fn log_delivery_failed_with_db(
-    db: &DatabaseConnection,
+pub async fn log_delivery_failed_with_writer(
+    writer: &aster_forge_audit::AuditWriter,
     runtime_config: &RuntimeConfig,
     input: MailAuditInput<'_>,
 ) {
@@ -104,8 +102,8 @@ pub async fn log_delivery_failed_with_db(
         ip_address: input.ip_address.map(str::to_string),
         user_agent: input.user_agent.map(str::to_string),
     };
-    audit::log_with_db_and_config(
-        db,
+    audit::log_with_writer_and_config(
+        writer,
         runtime_config,
         audit::AuditLogInput {
             ctx: &ctx,

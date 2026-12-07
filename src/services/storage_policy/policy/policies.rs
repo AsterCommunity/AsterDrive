@@ -845,7 +845,8 @@ mod tests {
     use tokio::io::AsyncRead;
 
     use super::*;
-    use crate::config::{Config, DatabaseConfig, RuntimeConfig};
+    use crate::config::{Config, RuntimeConfig};
+    use aster_forge_db::DatabaseConfig;
     use crate::db;
     use crate::storage::{DriverRegistry, PolicySnapshot};
     use aster_drive_storage::error::storage_driver_error;
@@ -856,16 +857,14 @@ mod tests {
     async fn setup_state_with_config_sync(
         config_sync: aster_forge_config::ConfigSyncRuntime,
     ) -> crate::runtime::PrimaryAppState {
-        let db = db::connect_with_metrics(
+        let db = db::connection::open(
             &DatabaseConfig {
                 url: "sqlite::memory:".into(),
                 pool_size: 1,
                 retry_count: 0,
-            },
-            aster_drive_metrics::NoopMetrics::arc(),
-        )
+            }, &aster_drive_metrics::NoopMetrics::arc())
         .await
-        .expect("policy service test DB should connect");
+        .expect("policy service test DB should connect").writer().clone();
         crate::storage::connectors::test_support::migrate_current_storage_test_schema(&db).await;
         let runtime_config = Arc::new(RuntimeConfig::new());
         let cache = aster_forge_cache::create_cache(&CacheConfig {

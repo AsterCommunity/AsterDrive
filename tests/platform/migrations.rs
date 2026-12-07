@@ -438,7 +438,7 @@ async fn virtual_empty_blob_migration_backfills_stored_rows_and_enforces_backing
     .await
     .expect("referenced legacy stored blob should insert");
 
-    Migrator::up(&db, None)
+    aster_drive::db::connection::migrate(&db, aster_forge_utils::id::RuntimeId::generate())
         .await
         .expect("production virtual-empty migration should apply");
     assert_eq!(
@@ -2053,7 +2053,7 @@ async fn production_sqlite_migrator_rolls_back_failed_parent_table_rebuild_and_r
     .await
     .expect("fixture should reserve the production index name");
 
-    let error = Migrator::up(&db, None)
+    let error = aster_drive::db::connection::migrate(&db, aster_forge_utils::id::RuntimeId::generate())
         .await
         .expect_err("production migration coordinator should surface the rebuild failure");
     assert!(
@@ -2113,7 +2113,7 @@ async fn production_sqlite_migrator_rolls_back_when_foreign_key_check_finds_exis
         .await
         .expect("fixture should restore foreign-key enforcement before migration");
 
-    let error = Migrator::up(&db, None)
+    let error = aster_drive::db::connection::migrate(&db, aster_forge_utils::id::RuntimeId::generate())
         .await
         .expect_err("foreign-key validation should reject the rebuilt schema");
     assert!(
@@ -2160,7 +2160,7 @@ async fn production_sqlite_migrator_rejects_multi_connection_writer_pool() {
     )
     .await;
 
-    let error = Migrator::up(&db, None)
+    let error = aster_drive::db::connection::migrate(&db, aster_forge_utils::id::RuntimeId::generate())
         .await
         .expect_err("SQLite migration coordinator should require one physical connection");
     assert!(
@@ -3454,7 +3454,7 @@ async fn assert_expired_storage_compat_cleanup(db: &DatabaseConnection) {
     expired_storage_compat_fixture(db).await;
     let backend = db.get_database_backend();
     let manager = aster_drive_migration::SchemaManager::new(db);
-    Migrator::up(db, None).await.unwrap();
+    aster_drive::db::connection::migrate(db, aster_forge_utils::id::RuntimeId::generate()).await.unwrap();
     assert!(
         !manager
             .has_table("storage_policy_group_items")
@@ -3515,7 +3515,7 @@ async fn assert_expired_storage_compat_cleanup(db: &DatabaseConnection) {
         "encrypted-credential-kept"
     );
     // An already-applied migration is harmless, and required bindings reject NULL.
-    Migrator::up(db, None).await.unwrap();
+    aster_drive::db::connection::migrate(db, aster_forge_utils::id::RuntimeId::generate()).await.unwrap();
     for column in ["placement_profile_id", "placement_revision"] {
         assert!(
             db.execute_unprepared(&format!(

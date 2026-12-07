@@ -473,16 +473,14 @@ async fn seed_tag_fixture(db: &DatabaseConnection, file_id: i64) {
 }
 
 pub(super) async fn seed_contact_verification_history(database_url: &str) {
-    let db = db::connect_with_metrics(
+    let db = db::connection::open(
         &DatabaseConfig {
             url: database_url.into(),
             pool_size: 1,
             retry_count: 0,
-        },
-        aster_drive_metrics::NoopMetrics::arc(),
-    )
+        }, &aster_drive_metrics::NoopMetrics::arc())
     .await
-    .unwrap();
+    .unwrap().writer().clone();
     let user = user_repo::find_by_email(&db, "test@example.com")
         .await
         .unwrap()
@@ -540,16 +538,14 @@ pub(super) async fn assert_migrated_fixture(
     target_backend: DbBackend,
     file_id: i64,
 ) {
-    let target_db = db::connect_with_metrics(
+    let target_db = db::connection::open(
         &DatabaseConfig {
             url: target_database_url.into(),
             pool_size: 1,
             retry_count: 0,
-        },
-        aster_drive_metrics::NoopMetrics::arc(),
-    )
+        }, &aster_drive_metrics::NoopMetrics::arc())
     .await
-    .unwrap();
+    .unwrap().writer().clone();
     let publication = aster_drive_model::entities::task_resource_publication::Entity::find()
         .one(&target_db)
         .await

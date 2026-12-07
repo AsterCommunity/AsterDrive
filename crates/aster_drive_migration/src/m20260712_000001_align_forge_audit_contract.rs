@@ -89,7 +89,7 @@ async fn rebuild_sqlite_with_forge_schema(manager: &SchemaManager<'_>) -> Result
         )
         .await?;
     manager
-        .create_table(aster_forge_db::create_audit_logs_table(
+        .create_table(aster_forge_audit::legacy::create_audit_logs_table(
             DatabaseBackend::Sqlite,
         ))
         .await?;
@@ -127,7 +127,7 @@ async fn rebuild_sqlite_with_forge_schema(manager: &SchemaManager<'_>) -> Result
         )
         .await?;
 
-    for index in aster_forge_db::create_audit_logs_base_indexes() {
+    for index in aster_forge_audit::legacy::create_audit_logs_base_indexes() {
         manager.create_index(index).await?;
     }
     manager

@@ -2,14 +2,12 @@
 
 use aster_forge_config::{SyncConfigSnapshot, SyncRuntimeConfig};
 use parking_lot::RwLock;
-use sea_orm::ConnectionTrait;
 
 use crate::config::audit::{self, AuditLogRuntimeSettings};
 use crate::config::avatar_render::AvatarRenderRuntime;
-use crate::db::repository::config_repo;
 use crate::errors::Result;
 use aster_forge_auth::PasswordHashRuntime;
-use aster_forge_db::system_config;
+use aster_forge_config::SystemConfigEntry;
 
 /// Shared runtime configuration state for a running process.
 ///
@@ -19,7 +17,7 @@ use aster_forge_db::system_config;
 pub struct RuntimeConfig {
     // Instance-owned resource shared by requests and preserved across configuration reloads.
     refresh_coordinator: aster_forge_auth::RefreshCoordinator,
-    snapshot: SyncRuntimeConfig<system_config::Model>,
+    snapshot: SyncRuntimeConfig<SystemConfigEntry>,
     audit_log_settings: RwLock<AuditLogRuntimeSettings>,
     password_hash_runtime: PasswordHashRuntime,
     avatar_render_runtime: AvatarRenderRuntime,
@@ -66,11 +64,11 @@ impl RuntimeConfig {
         &self.refresh_coordinator
     }
 
-    /// Reloads the snapshot from the `system_config` table, rebuilding the
+    /// Reloads the snapshot from the system config store, rebuilding the
     /// precompiled audit scope. Existing keys not present in the database are
     /// dropped; instance-owned resources are untouched.
-    pub async fn reload<C: ConnectionTrait>(&self, db: &C) -> Result<()> {
-        let configs = config_repo::find_all(db).await?;
+    pub async fn reload(&self, store: &aster_forge_config::SystemConfigStore) -> Result<()> {
+        let configs = store.list_all().await?;
         let next_snapshot = SyncConfigSnapshot::from_configs(configs.clone());
         let audit_log_settings = build_audit_log_settings(&next_snapshot);
         self.snapshot.replace(configs);
@@ -80,7 +78,7 @@ impl RuntimeConfig {
 
     /// Full stored config row for `key`, including metadata such as value
     /// type, visibility, and the `requires_restart` flag.
-    pub fn get_model(&self, key: &str) -> Option<system_config::Model> {
+    pub fn get_model(&self, key: &str) -> Option<SystemConfigEntry> {
         self.snapshot.get_model(key)
     }
 
@@ -151,7 +149,7 @@ impl RuntimeConfig {
     ///
     /// Rows marked `requires_restart` keep their existing value in the
     /// snapshot; audit keys additionally rebuild the precompiled audit scope.
-    pub fn apply(&self, config: system_config::Model) {
+    pub fn apply(&self, config: SystemConfigEntry) {
         let is_audit_runtime_key = audit::is_audit_runtime_key(&config.key);
         let changed = self.snapshot.apply(config).is_some();
         if changed && is_audit_runtime_key {
@@ -176,7 +174,7 @@ impl Default for RuntimeConfig {
 }
 
 fn build_audit_log_settings(
-    snapshot: &SyncConfigSnapshot<system_config::Model>,
+    snapshot: &SyncConfigSnapshot<SystemConfigEntry>,
 ) -> AuditLogRuntimeSettings {
     let enabled = snapshot.get(audit::AUDIT_LOG_ENABLED_KEY);
     let actions = snapshot.get(audit::AUDIT_LOG_RECORDED_ACTIONS_KEY);
@@ -186,35 +184,32 @@ fn build_audit_log_settings(
 #[cfg(test)]
 mod tests {
     use super::RuntimeConfig;
-    use crate::config::DatabaseConfig;
+    use aster_forge_db::DatabaseConfig;
     use crate::config::definitions::CONFIG_CATEGORY_SITE;
     use crate::db;
-    use crate::db::repository::config_repo;
-    use aster_drive_migration::Migrator;
+        use aster_drive_migration::Migrator;
     use aster_forge_config::{ConfigSource, ConfigValueType};
-    use aster_forge_db::system_config;
+    use aster_forge_config::SystemConfigEntry;
     use chrono::Utc;
 
     async fn setup_db() -> sea_orm::DatabaseConnection {
-        let db = db::connect_with_metrics(
+        let db = db::connection::open(
             &DatabaseConfig {
                 url: "sqlite::memory:".into(),
                 pool_size: 1,
                 retry_count: 0,
-            },
-            aster_drive_metrics::NoopMetrics::arc(),
-        )
+            }, &aster_drive_metrics::NoopMetrics::arc())
         .await
-        .unwrap();
-        Migrator::up(&db, None).await.unwrap();
+        .unwrap().writer().clone();
+        crate::db::connection::migrate(&db, aster_forge_utils::id::RuntimeId::generate()).await.unwrap();
         config_repo::ensure_defaults_with_env(&db, &|_| None)
             .await
             .unwrap();
         db
     }
 
-    fn model(key: &str, value: &str, requires_restart: bool) -> system_config::Model {
-        system_config::Model {
+    fn model(key: &str, value: &str, requires_restart: bool) -> SystemConfigEntry {
+        SystemConfigEntry {
             id: 1,
             key: key.to_string(),
             value: value.to_string(),

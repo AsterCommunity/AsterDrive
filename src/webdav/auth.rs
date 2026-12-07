@@ -283,7 +283,8 @@ mod tests {
         WebdavAuthError, WebdavAuthProtection, authenticate_webdav,
         invalidate_webdav_auth_for_username,
     };
-    use crate::config::{Config, DatabaseConfig, RateLimitTier, RuntimeConfig};
+    use crate::config::{Config, RateLimitTier, RuntimeConfig};
+    use aster_forge_db::DatabaseConfig;
     use crate::runtime::PrimaryAppState;
     use crate::services::mail::sender;
     use crate::storage::{DriverRegistry, PolicySnapshot};
@@ -313,17 +314,15 @@ mod tests {
     }
 
     async fn build_auth_test_state() -> PrimaryAppState {
-        let db = crate::db::connect_with_metrics(
+        let db = crate::db::connection::open(
             &DatabaseConfig {
                 url: "sqlite::memory:".into(),
                 pool_size: 1,
                 retry_count: 0,
-            },
-            aster_drive_metrics::NoopMetrics::arc(),
-        )
+            }, &aster_drive_metrics::NoopMetrics::arc())
         .await
-        .expect("webdav auth test database should connect");
-        Migrator::up(&db, None)
+        .expect("webdav auth test database should connect").writer().clone();
+        crate::db::connection::migrate(&db, aster_forge_utils::id::RuntimeId::generate())
             .await
             .expect("webdav auth test migrations should succeed");
 

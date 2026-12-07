@@ -513,42 +513,84 @@ impl AsterError {
 
 impl From<sea_orm::DbErr> for AsterError {
     fn from(e: sea_orm::DbErr) -> Self {
-        let database_error_kind = aster_forge_db::database_error_kind(&e);
-        let error = match e {
+        match e {
             sea_orm::DbErr::RecordNotFound(msg) => Self::record_not_found(msg),
-            other => Self::database_operation(other.to_string()),
+            other => aster_forge_db::DbError::from(other).into(),
+        }
+    }
+}
+
+impl From<aster_forge_db::DbError> for AsterError {
+    /// The message is the redacted `Display` (stage, class and codes, never driver text); a 5xx
+    /// response shows only the error type.
+    fn from(value: aster_forge_db::DbError) -> Self {
+        use aster_forge_db::{DbError, DriverStage};
+
+        let kind = value.database_error_kind();
+        let error = match &value {
+            DbError::Driver(driver) if driver.stage() == DriverStage::Connect => {
+                Self::database_connection(value.to_string())
+            }
+            DbError::CommitOutcomeUnknown(_) => {
+                Self::database_operation(value.to_string()).with_database_commit_outcome_uncertain()
+            }
+            DbError::Config(_)
+            | DbError::Tls(_)
+            | DbError::UnsupportedUrlScheme { .. }
+            | DbError::BackendNotCompiled { .. } => Self::config_error(value.to_string()),
+            DbError::Driver(_)
+            | DbError::Timeout { .. }
+            | DbError::Inferred { .. }
+            | DbError::ReaderAlreadyAttached => Self::database_operation(value.to_string()),
         };
-        match database_error_kind {
+        match kind {
             Some(kind) => error.with_database_error_kind(kind),
             None => error,
         }
     }
 }
 
-impl From<aster_forge_db::DbError> for AsterError {
-    fn from(value: aster_forge_db::DbError) -> Self {
+impl From<aster_forge_audit::AuditLogStoreError> for AsterError {
+    fn from(value: aster_forge_audit::AuditLogStoreError) -> Self {
         match value {
-            aster_forge_db::DbError::DatabaseConnection(message) => {
-                Self::database_connection(message)
+            aster_forge_audit::AuditLogStoreError::Database(error) => error.into(),
+            other => Self::internal_error(other.to_string()),
+        }
+    }
+}
+
+impl From<aster_forge_mail::MailOutboxStoreError> for AsterError {
+    fn from(value: aster_forge_mail::MailOutboxStoreError) -> Self {
+        match value {
+            aster_forge_mail::MailOutboxStoreError::Database(error) => error.into(),
+            aster_forge_mail::MailOutboxStoreError::InvalidEntry { .. } => {
+                Self::validation_error(value.to_string())
             }
-            aster_forge_db::DbError::DatabaseOperation(message) => {
-                Self::database_operation(message)
+            other => Self::internal_error(other.to_string()),
+        }
+    }
+}
+
+impl From<aster_forge_config::SystemConfigStoreError> for AsterError {
+    fn from(value: aster_forge_config::SystemConfigStoreError) -> Self {
+        use aster_forge_config::SystemConfigStoreError;
+
+        match value {
+            SystemConfigStoreError::KeyNotFound { key } => {
+                Self::record_not_found(format!("config key '{key}'"))
             }
-            aster_forge_db::DbError::DatabaseOperationClassified { message, kind } => {
-                Self::database_operation(message).with_database_error_kind(kind)
+            SystemConfigStoreError::SystemKeyDeletionForbidden { .. } => {
+                Self::auth_forbidden("cannot delete system configuration")
             }
-            aster_forge_db::DbError::CommitOutcomeUnknown { message, kind } => {
-                let error = Self::database_operation(message);
-                let error = match kind {
-                    Some(kind) => error.with_database_error_kind(kind),
-                    None => error,
-                };
-                error.with_database_commit_outcome_uncertain()
+            SystemConfigStoreError::SensitivityOnSystemKey { .. }
+            | SystemConfigStoreError::SensitivityRemoval { .. } => {
+                Self::validation_error(value.to_string())
             }
-            aster_forge_db::DbError::RetryExhausted => {
-                Self::database_operation("database retry exhausted")
-            }
-            aster_forge_db::DbError::NonRetryable(message) => Self::database_operation(message),
+            SystemConfigStoreError::InvalidRegistry(error) => error.into(),
+            SystemConfigStoreError::Database(error) => error.into(),
+            SystemConfigStoreError::UnregisteredSystemKey { .. }
+            | SystemConfigStoreError::Clock(_)
+            | SystemConfigStoreError::AfterInsert(_) => Self::internal_error(value.to_string()),
         }
     }
 }
@@ -655,6 +697,13 @@ impl From<aster_forge_tasks::TaskCoreError> for AsterError {
             | aster_forge_tasks::TaskCoreError::InvalidValue(_)
             | aster_forge_tasks::TaskCoreError::Io(_) => Self::internal_error(message),
         }
+    }
+}
+
+impl From<aster_forge_utils::idempotency_key::IdempotencyKeyError> for AsterError {
+    /// Every idempotency key is built by AsterDrive itself, so a refused one is an internal bug.
+    fn from(value: aster_forge_utils::idempotency_key::IdempotencyKeyError) -> Self {
+        Self::internal_error(value.to_string())
     }
 }
 

@@ -86,7 +86,7 @@ pub async fn create_invitation(
     email: &str,
     invited_by: i64,
 ) -> Result<AdminUserInvitationInfo> {
-    let email = aster_forge_validation::email::normalize_email(email)?;
+    let email = aster_forge_validation::email::NormalizedEmail::parse(email)?.into_string();
     LocalEmailPolicy::from_runtime_config(state.runtime_config()).check(&email)?;
 
     let token = id::new_short_token();
@@ -130,6 +130,7 @@ pub async fn create_invitation(
         .await?;
 
         outbox::enqueue(
+            &state.forge_stores().mail_outbox,
             &txn,
             &email,
             None,

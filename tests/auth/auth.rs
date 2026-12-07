@@ -3,7 +3,7 @@
 use crate::common;
 
 use actix_web::body::{MessageBody, to_bytes};
-use actix_web::cookie::SameSite;
+use actix_web::cookie_0_18::SameSite;
 use actix_web::test;
 use aster_drive::api::api_error_code::ApiErrorCode;
 use aster_drive::api::pagination::AdminAuditLogSortBy;
@@ -573,47 +573,47 @@ async fn test_register_and_login() {
     let refresh = common::extract_cookie(&resp, "aster_refresh");
     let access_cookie_path = resp
         .response()
-        .cookies()
+        .cookies_0_18()
         .find(|cookie| cookie.name() == "aster_access")
         .expect("access cookie missing")
         .path()
         .map(str::to_string);
     let access_cookie_same_site = resp
         .response()
-        .cookies()
+        .cookies_0_18()
         .find(|cookie| cookie.name() == "aster_access")
         .expect("access cookie missing")
         .same_site();
     let refresh_cookie_path = resp
         .response()
-        .cookies()
+        .cookies_0_18()
         .find(|cookie| cookie.name() == "aster_refresh")
         .expect("refresh cookie missing")
         .path()
         .map(str::to_string);
     let refresh_cookie_same_site = resp
         .response()
-        .cookies()
+        .cookies_0_18()
         .find(|cookie| cookie.name() == "aster_refresh")
         .expect("refresh cookie missing")
         .same_site();
     let csrf = common::extract_cookie(&resp, "aster_csrf");
     let csrf_cookie_path = resp
         .response()
-        .cookies()
+        .cookies_0_18()
         .find(|cookie| cookie.name() == "aster_csrf")
         .expect("csrf cookie missing")
         .path()
         .map(str::to_string);
     let csrf_cookie_same_site = resp
         .response()
-        .cookies()
+        .cookies_0_18()
         .find(|cookie| cookie.name() == "aster_csrf")
         .expect("csrf cookie missing")
         .same_site();
     let csrf_cookie_http_only = resp
         .response()
-        .cookies()
+        .cookies_0_18()
         .find(|cookie| cookie.name() == "aster_csrf")
         .expect("csrf cookie missing")
         .http_only();
@@ -988,16 +988,14 @@ async fn test_concurrent_setup_requests_create_exactly_one_admin() {
 
 async fn assert_concurrent_setup_across_independent_connections(database_url: String) {
     let state_a = common::setup_with_database_url(&database_url).await;
-    let second_db = aster_drive::db::connect_with_metrics(
-        &aster_drive::config::DatabaseConfig {
+    let second_db = aster_drive::db::connection::open(
+        &aster_forge_db::DatabaseConfig {
             url: database_url.into(),
             pool_size: 1,
             retry_count: 0,
-        },
-        aster_drive_metrics::NoopMetrics::arc(),
-    )
+        }, &aster_drive_metrics::NoopMetrics::arc())
     .await
-    .expect("second SQLite writer connection should open");
+    .expect("second SQLite writer connection should open").writer().clone();
     let state_b = aster_drive::runtime::PrimaryAppState {
         audit_writer: common::audit_writer(&second_db).await,
         db_handles: aster_forge_db::DbHandles::single(second_db),
@@ -1064,7 +1062,7 @@ async fn test_concurrent_setup_across_independent_mysql_connections_creates_one_
 
 #[actix_web::test]
 async fn test_setup_fails_closed_when_lock_config_is_missing() {
-    use aster_forge_db::system_config;
+    use aster_forge_config::SystemConfigEntry;
     use sea_orm::{ColumnTrait, EntityTrait, QueryFilter};
 
     let state = common::setup().await;
@@ -1971,7 +1969,7 @@ async fn test_https_setup_bootstraps_public_site_url_and_secure_auth_cookies() {
     for name in ["aster_access", "aster_refresh", "aster_csrf"] {
         let cookie = resp
             .response()
-            .cookies()
+            .cookies_0_18()
             .find(|cookie| cookie.name() == name)
             .unwrap_or_else(|| panic!("{name} cookie should exist"));
         assert_eq!(cookie.secure(), Some(true), "{name} should be Secure");
@@ -2023,7 +2021,7 @@ async fn test_http_setup_keeps_auth_cookies_http_compatible() {
     for name in ["aster_access", "aster_refresh", "aster_csrf"] {
         let cookie = resp
             .response()
-            .cookies()
+            .cookies_0_18()
             .find(|cookie| cookie.name() == name)
             .unwrap_or_else(|| panic!("{name} cookie should exist"));
         assert_eq!(
@@ -3506,27 +3504,27 @@ async fn test_login_uses_runtime_auth_policy() {
 
     let access_cookie_max_age = resp
         .response()
-        .cookies()
+        .cookies_0_18()
         .find(|cookie| cookie.name() == "aster_access")
         .expect("access cookie missing")
         .max_age()
         .map(|duration| duration.whole_seconds());
     let refresh_cookie_max_age = resp
         .response()
-        .cookies()
+        .cookies_0_18()
         .find(|cookie| cookie.name() == "aster_refresh")
         .expect("refresh cookie missing")
         .max_age()
         .map(|duration| duration.whole_seconds());
     let access_cookie_secure = resp
         .response()
-        .cookies()
+        .cookies_0_18()
         .find(|cookie| cookie.name() == "aster_access")
         .expect("access cookie missing")
         .secure();
     let refresh_cookie_secure = resp
         .response()
-        .cookies()
+        .cookies_0_18()
         .find(|cookie| cookie.name() == "aster_refresh")
         .expect("refresh cookie missing")
         .secure();
@@ -4158,14 +4156,14 @@ async fn test_logout_clears_cookies_and_revokes_refresh_token() {
     assert_eq!(resp.status(), 200);
     let cleared_access_path = resp
         .response()
-        .cookies()
+        .cookies_0_18()
         .find(|cookie| cookie.name() == "aster_access")
         .expect("cleared access cookie missing")
         .path()
         .map(str::to_string);
     let cleared_refresh_path = resp
         .response()
-        .cookies()
+        .cookies_0_18()
         .find(|cookie| cookie.name() == "aster_refresh")
         .expect("cleared refresh cookie missing")
         .path()

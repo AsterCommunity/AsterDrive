@@ -31,33 +31,34 @@ aster_drive_model = { path = "crates/aster_drive_model" }
 aster_drive_storage = { path = "crates/aster_drive_storage" }
 # Pin all Forge mechanisms together to the exact published crates.io versions;
 # members add only their required features.
-aster_forge_alloc = { version = "=0.1.0-alpha.2" }
-aster_forge_api = { version = "=0.1.0-alpha.2" }
-aster_forge_api_docs_macros = { version = "=0.1.0-alpha.1" }
-aster_forge_audit = { version = "=0.1.0-alpha.6" }
-aster_forge_auth = { version = "=0.1.0-alpha.5" }
-aster_forge_cache = { version = "=0.1.0-alpha.4" }
-aster_forge_config = { version = "=0.1.0-alpha.4" }
-aster_forge_crypto = { version = "=0.1.0-alpha.4" }
-aster_forge_db = { version = "=0.1.0-alpha.6" }
-aster_forge_db_migration = { version = "=0.1.0-alpha.3" }
-aster_forge_events = { version = "=0.1.0-alpha.4" }
-aster_forge_external_auth = { version = "=0.1.0-alpha.5" }
-aster_forge_file_classification = { version = "=0.1.0-alpha.3" }
-aster_forge_http = { version = "=0.1.0-alpha.4" }
-aster_forge_logging = { version = "=0.1.0-alpha.3" }
-aster_forge_mail = { version = "=0.1.0-alpha.4" }
-aster_forge_metrics = { version = "=0.1.0-alpha.5" }
-aster_forge_middleware = { version = "=0.1.0-alpha.6" }
-aster_forge_observability = { version = "=0.1.0-alpha.5" }
-aster_forge_panic = { version = "=0.1.0-alpha.4" }
-aster_forge_runtime = { version = "=0.1.0-alpha.4" }
-aster_forge_tasks = { version = "=0.1.0-alpha.4" }
-aster_forge_test = { version = "=0.1.0-alpha.5" }
-aster_forge_utils = { version = "=0.1.0-alpha.4" }
-aster_forge_validation = { version = "=0.1.0-alpha.1" }
-aster_forge_webdav = { version = "=0.1.0-alpha.4" }
-aster_forge_xml = { version = "=0.1.0-alpha.4" }
+aster_forge_alloc = { version = "=0.1.0-beta.1" }
+aster_forge_api = { version = "=0.1.0-beta.1" }
+aster_forge_api_docs_macros = { version = "=0.1.0-beta.1" }
+aster_forge_audit = { version = "=0.1.0-beta.1" }
+aster_forge_auth = { version = "=0.1.0-beta.1" }
+aster_forge_cache = { version = "=0.1.0-beta.1" }
+aster_forge_config = { version = "=0.1.0-beta.1" }
+aster_forge_crypto = { version = "=0.1.0-beta.1" }
+aster_forge_db = { version = "=0.1.0-beta.1", default-features = false }
+aster_forge_db_migration = { version = "=0.1.0-beta.1", default-features = false }
+aster_forge_events = { version = "=0.1.0-beta.1" }
+aster_forge_external_auth = { version = "=0.1.0-beta.1" }
+aster_forge_file_classification = { version = "=0.1.0-beta.1" }
+aster_forge_http = { version = "=0.1.0-beta.1", default-features = false }
+aster_forge_logging = { version = "=0.1.0-beta.1" }
+aster_forge_mail = { version = "=0.1.0-beta.1", default-features = false }
+aster_forge_metrics = { version = "=0.1.0-beta.1" }
+aster_forge_middleware = { version = "=0.1.0-beta.1" }
+aster_forge_observability = { version = "=0.1.0-beta.1" }
+aster_forge_panic = { version = "=0.1.0-beta.1" }
+aster_forge_redis = { version = "=0.1.0-beta.1", default-features = false }
+aster_forge_runtime = { version = "=0.1.0-beta.1" }
+aster_forge_tasks = { version = "=0.1.0-beta.1" }
+aster_forge_test = { version = "=0.1.0-beta.1" }
+aster_forge_utils = { version = "=0.1.0-beta.1" }
+aster_forge_validation = { version = "=0.1.0-beta.1" }
+aster_forge_webdav = { version = "=0.1.0-beta.1" }
+aster_forge_xml = { version = "=0.1.0-beta.1" }
 async-trait = "0.1"
 bytes = "1"
 emojis = "0.9"
@@ -72,7 +73,7 @@ rcgen = "0.14"
 reqwest = "0.13"
 sea-orm = { version = "2.0.4", default-features = false, features = [
     "macros",
-    "runtime-tokio-rustls",
+    "runtime-tokio",
     "with-chrono",
     "with-json",
 ] }
@@ -95,7 +96,9 @@ uuid = "1"
 # entries with `workspace = true` cannot override it.
 actix-http = "3.22.0"
 actix-multipart = "0.8"
-actix-web = "4.20.0"
+# actix-web's defaults without `cookies` (cookie 0.16, RUSTSEC-2026-0594), `http2` (h2 0.3),
+# `compat` and `ws`; cookies go through `cookies-0_18`.
+actix-web = { version = "4.21.0", default-features = false }
 actix-ws = "0.4"
 aes-gcm = "0.11"
 async-stream = "0.3"
@@ -154,7 +157,7 @@ secrecy = "0.10"
 sha1 = "0.11"
 testcontainers = "0.28"
 tiff = "0.11.3"
-tikv-jemallocator = "0.7"
+tikv-jemallocator = "0.8"
 tokio-tungstenite = "0.30"
 toml = "1.2"
 toml_edit = "0.25"
@@ -281,32 +284,38 @@ multi-primary-e2e = []
 aster_forge_auth = { workspace = true, features = ["password"] }
 actix-http = { workspace = true }
 actix-multipart = { workspace = true }
-actix-web = { workspace = true, features = ["compress-brotli", "compress-gzip"] }
+actix-web = { workspace = true, features = ["compress-brotli", "compress-gzip", "compress-zstd", "cookies-0_18", "macros", "unicode"] }
 actix-ws = { workspace = true }
 aster_forge_api = { workspace = true }
 aster_forge_api_docs_macros = { workspace = true }
-aster_forge_audit = { workspace = true, features = ["db-writer", "mail-outbox-dependency"] }
+aster_forge_audit = { workspace = true, features = ["store"] }
 aster_forge_middleware = { workspace = true, features = ["metrics"] }
 aster_forge_observability = { workspace = true, optional = true }
 aster_forge_alloc = { workspace = true }
 aster_forge_cache = { workspace = true, features = ["memory", "redis", "runtime-component"] }
-aster_forge_config = { workspace = true, features = ["redis-pubsub", "sea-orm"] }
-aster_forge_crypto = { workspace = true, features = ["secret-envelope", "hmac-sha256"] }
-aster_forge_db = { workspace = true, features = ["audit-log", "mail-outbox", "runtime-component", "runtime-lease", "scheduled-task", "system-config"] }
+aster_forge_config = { workspace = true, features = ["db", "redis-pubsub", "store"] }
+aster_forge_crypto = { workspace = true, features = ["hmac", "secret-envelope"] }
+# Backends and the database TLS backend are selected once, on aster_forge_db_migration in
+# aster_drive_migration.
+aster_forge_db = { workspace = true }
 aster_forge_external_auth = { workspace = true, features = ["github", "google", "microsoft", "qq", "sea-orm"] }
 aster_forge_events = { workspace = true, features = ["redis"] }
 aster_forge_file_classification = { workspace = true, features = ["sea-orm"] }
 aster_forge_logging = { workspace = true }
-aster_forge_mail = { workspace = true, features = ["persistence", "runtime-component"] }
-aster_forge_metrics = { workspace = true }
-aster_forge_tasks = { workspace = true, features = ["runtime-component"] }
+# Selects the SMTP TLS backend (rustls with aws-lc-rs, the org-wide crypto provider).
+aster_forge_mail = { workspace = true, features = ["rustls-aws-lc-rs", "runtime-component", "store"] }
+aster_forge_metrics = { workspace = true, features = ["db"] }
+aster_forge_tasks = { workspace = true, features = ["runtime-component", "store"] }
 aster_forge_panic = { workspace = true }
-aster_forge_runtime = { workspace = true }
+aster_forge_runtime = { workspace = true, features = ["db", "store"] }
+# Selects the Redis TLS backend for cache, events and config sync, once.
+aster_forge_redis = { workspace = true, features = ["rustls-aws-lc-rs"] }
 aster_forge_utils = { workspace = true }
 aster_forge_validation = { workspace = true }
 aster_forge_webdav = { workspace = true, features = ["actix"] }
 aster_forge_xml = { workspace = true }
-aster_forge_http = { workspace = true, features = ["json", "form", "query", "multipart", "stream"] }
+# Selects the outbound HTTP TLS backend, once; aster_drive_outbound never does.
+aster_forge_http = { workspace = true, features = ["json", "form", "query", "multipart", "rustls-aws-lc-rs", "stream"] }
 ipnet = { workspace = true }
 aster_drive_metrics = { workspace = true }
 aster_drive_outbound = { workspace = true }
@@ -358,7 +367,8 @@ rand = { workspace = true }
 reqwest = { workspace = true, features = ["stream", "json", "form", "query", "multipart"] }
 ring = { workspace = true }
 rust-embed = { workspace = true, features = ["interpolate-folder-path"] }
-sea-orm = { workspace = true, features = ["sqlx-mysql", "sqlx-postgres", "sqlx-sqlite"] }
+# No sqlx driver features: aster_forge_db_migration selects the database backends once (#825).
+sea-orm = { workspace = true }
 serde = { workspace = true }
 serde_json = { workspace = true }
 secrecy = { workspace = true }
@@ -398,7 +408,8 @@ jsonwebtoken = { workspace = true, features = ["aws_lc_rs"] }
 aes-gcm = { workspace = true }
 # `transaction::test_support::fail_commit` injects an unknown commit outcome.
 aster_forge_db = { workspace = true, features = ["test-support"] }
-aster_forge_test = { workspace = true, features = ["mysql", "postgres", "process", "redis", "smtp", "logs"] }
+aster_forge_logging = { workspace = true, features = ["test-support"] }
+aster_forge_test = { workspace = true, features = ["mysql", "postgres", "process", "redis", "smtp"] }
 aws-smithy-http-client = { workspace = true, features = ["test-util"] }
 hkdf = { workspace = true }
 sea-orm = { workspace = true, features = ["mock"] }

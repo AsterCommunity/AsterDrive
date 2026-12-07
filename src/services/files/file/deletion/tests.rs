@@ -10,7 +10,8 @@ use sea_orm::{ActiveModelTrait, EntityTrait, Set};
 use tokio::io::{AsyncRead, empty};
 
 use super::*;
-use crate::config::{Config, DatabaseConfig, RuntimeConfig};
+use crate::config::{Config, RuntimeConfig};
+    use aster_forge_db::DatabaseConfig;
 use crate::db::repository::file_repo;
 use crate::runtime::PrimaryAppState;
 use crate::services::files::file::deletion::blob_cleanup::BlobCleanupOutcome;
@@ -293,16 +294,14 @@ async fn build_deletion_test_state() -> (
     ));
     std::fs::create_dir_all(&temp_root).expect("deletion test temp root should exist");
 
-    let db = crate::db::connect_with_metrics(
+    let db = crate::db::connection::open(
         &DatabaseConfig {
             url: "sqlite::memory:".into(),
             pool_size: 1,
             retry_count: 0,
-        },
-        aster_drive_metrics::NoopMetrics::arc(),
-    )
+        }, &aster_drive_metrics::NoopMetrics::arc())
     .await
-    .expect("deletion test DB should connect");
+    .expect("deletion test DB should connect").writer().clone();
     crate::storage::connectors::test_support::migrate_current_storage_test_schema(&db).await;
 
     let now = Utc::now();

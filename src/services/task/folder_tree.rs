@@ -2,7 +2,7 @@
 
 use aster_forge_db::transaction;
 use aster_forge_tasks::{
-    TaskDedupeKey, TaskExecutionContext, TaskLeaseGuard, TaskStepInfo, set_task_step_active,
+    TaskExecutionContext, TaskLeaseGuard, TaskStepInfo, set_task_step_active,
     set_task_step_succeeded,
 };
 use chrono::Utc;
@@ -191,7 +191,7 @@ fn folder_tree_dedupe_key(
     scope: WorkspaceStorageScope,
     root: &folder_entity::Model,
     operation: FolderTreeMutationOperation,
-) -> Result<TaskDedupeKey> {
+) -> Result<aster_forge_utils::idempotency_key::IdempotencyKey> {
     let scope_key = match scope {
         WorkspaceStorageScope::Personal { user_id } => format!("personal:{user_id}"),
         WorkspaceStorageScope::Team { team_id, .. } => format!("team:{team_id}"),
@@ -200,7 +200,7 @@ fn folder_tree_dedupe_key(
         FolderTreeMutationOperation::Delete => "delete",
         FolderTreeMutationOperation::Restore => "restore",
     };
-    Ok(TaskDedupeKey::new(format!(
+    Ok(aster_forge_utils::idempotency_key::IdempotencyKey::parse(&format!(
         "folder-tree:{scope_key}:{}:{operation_key}:{}",
         root.id,
         root.updated_at.timestamp_micros()
@@ -994,7 +994,7 @@ mod tests {
         Frame, MAX_BACKGROUND_DEPTH, TASK_STEP_FOLDER_TREE, TASK_STEP_WAITING,
         ensure_background_depth, should_preserve_resumable_state, take_next_child_frame,
     };
-    use crate::config::DatabaseConfig;
+    use aster_forge_db::DatabaseConfig;
     use crate::db::repository::{background_task_repo, config_repo, folder_repo, lock_repo};
     use crate::services::task::spec::{self, FolderTreeMutationTask};
     use crate::services::task::types::{
@@ -1014,17 +1014,15 @@ mod tests {
     use aster_forge_file_classification::FileCategory;
 
     async fn build_test_state() -> crate::runtime::PrimaryAppState {
-        let db = crate::db::connect_with_metrics(
+        let db = crate::db::connection::open(
             &DatabaseConfig {
                 url: "sqlite::memory:".into(),
                 pool_size: 1,
                 retry_count: 0,
-            },
-            aster_drive_metrics::NoopMetrics::arc(),
-        )
+            }, &aster_drive_metrics::NoopMetrics::arc())
         .await
-        .expect("folder-tree memory test DB should connect");
-        Migrator::up(&db, None)
+        .expect("folder-tree memory test DB should connect").writer().clone();
+        crate::db::connection::migrate(&db, aster_forge_utils::id::RuntimeId::generate())
             .await
             .expect("folder-tree memory test migrations should apply");
         config_repo::ensure_defaults_with_env(&db, &|_| None)

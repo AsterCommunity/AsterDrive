@@ -61,11 +61,12 @@ impl RemoteProtocolRuntime {
     pub fn configure_tunnel_owner_directory(
         &self,
         db: DatabaseConnection,
+        leases: aster_forge_runtime::RuntimeLeaseDbStore,
         deployment: &crate::config::DeploymentConfig,
-        runtime_id: &str,
+        instance: aster_forge_utils::id::RuntimeId,
     ) -> Result<()> {
         *self.tunnel_owner_directory.write() =
-            RemoteTunnelOwnerDirectory::from_deployment(db, deployment, runtime_id.to_string())?
+            RemoteTunnelOwnerDirectory::from_deployment(db, leases, deployment, instance)?
                 .map(Arc::new);
         Ok(())
     }
@@ -252,13 +253,29 @@ mod tests {
         deployment.internal_endpoint = "http://primary-a:3000".into();
         deployment.internal_proxy_secret = "cluster-fixture-key-with-at-least-32-bytes".into();
         // Construction must not claim a lease or perform database I/O.
-        let db = sea_orm::MockDatabase::new(sea_orm::DatabaseBackend::Sqlite).into_connection();
+        let db = crate::db::connection::open(
+            &aster_forge_db::DatabaseConfig {
+                url: "sqlite::memory:".into(),
+                pool_size: 1,
+                retry_count: 0,
+            },
+            &aster_drive_metrics::NoopMetrics::arc(),
+        )
+        .await
+        .unwrap()
+        .writer()
+        .clone();
+        let instance = aster_forge_utils::id::RuntimeId::generate();
+        let leases = crate::db::connection::migrate(&db, instance.clone())
+            .await
+            .unwrap()
+            .runtime_leases;
         runtime
-            .configure_tunnel_owner_directory(db, &deployment, "runtime-a")
+            .configure_tunnel_owner_directory(db, leases, &deployment, instance.clone())
             .unwrap();
         assert_eq!(
             runtime.tunnel_owner_directory().unwrap().runtime_id(),
-            "runtime-a"
+            instance.to_string()
         );
         let node = build_node(RemoteNodeTransportMode::Auto, "");
         let client = runtime.client_for_node(&node).unwrap();

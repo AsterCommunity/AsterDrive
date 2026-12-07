@@ -668,16 +668,14 @@ async fn test_state_with_driver_and_options(
     driver: Arc<dyn StorageDriver>,
     behavior: aster_drive_storage::StoragePolicyBehaviorConfig,
 ) -> PrimaryAppState {
-    let db = crate::db::connect_with_metrics(
-        &crate::config::DatabaseConfig {
+    let db = crate::db::connection::open(
+        &aster_forge_db::DatabaseConfig {
             url: "sqlite::memory:".into(),
             pool_size: 1,
             retry_count: 0,
-        },
-        aster_drive_metrics::NoopMetrics::arc(),
-    )
+        }, &aster_drive_metrics::NoopMetrics::arc())
     .await
-    .expect("test database should connect");
+    .expect("test database should connect").writer().clone();
     crate::storage::connectors::test_support::migrate_current_storage_test_schema(&db).await;
 
     let mut policy =

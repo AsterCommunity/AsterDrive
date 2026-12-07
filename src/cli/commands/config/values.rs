@@ -11,7 +11,7 @@ use crate::db::repository::config_repo;
 use crate::errors::{AsterError, Result};
 use crate::services::ops::config::SystemConfig;
 use aster_forge_config::{ConfigSource, ConfigValue, ConfigValueType};
-use aster_forge_db::system_config;
+use aster_forge_config::SystemConfigEntry;
 use chrono::Utc;
 use secrecy::ExposeSecret;
 use std::{
@@ -49,12 +49,12 @@ pub(super) async fn load_config_views(
         .collect())
 }
 
-pub(super) fn system_config_to_view(model: system_config::Model) -> SystemConfig {
+pub(super) fn system_config_to_view(model: SystemConfigEntry) -> SystemConfig {
     shared_system_config::apply_definition(model).into()
 }
 
 pub(super) fn normalize_entries(
-    current: &[system_config::Model],
+    current: &[SystemConfigEntry],
     entries: &[ImportItem],
 ) -> Result<Vec<NormalizedImportItem>> {
     let mut current_lookup: HashMap<String, String> = current
@@ -125,7 +125,7 @@ pub(super) fn normalize_entries(
 pub(super) fn resolve_value_entry(
     key: &str,
     input: &ValueInput,
-    current: &[system_config::Model],
+    current: &[SystemConfigEntry],
 ) -> CliResult<Option<ImportItem>> {
     let definition = CONFIG_REGISTRY.get(key);
     let existing = current.iter().find(|model| model.key == key);
@@ -147,7 +147,7 @@ pub(super) fn value_entry(
     key: &str,
     value: &str,
     sensitive: bool,
-    current: &[system_config::Model],
+    current: &[SystemConfigEntry],
 ) -> Result<ImportItem> {
     let definition = CONFIG_REGISTRY.get(key);
     let existing = current.iter().find(|model| model.key == key);
@@ -169,7 +169,7 @@ pub(super) fn value_entry(
 
 pub(super) fn resolve_validate_entries(
     args: &ValidateArgs,
-    current: &[system_config::Model],
+    current: &[SystemConfigEntry],
 ) -> CliResult<Vec<ImportItem>> {
     let explicit_key = args.key.positional_key.is_some() || args.key.key.is_some();
     let explicit_value = args.input.explicitly_supplied();
@@ -234,7 +234,7 @@ pub(super) fn parse_cli_config_value(key: &str, value: &str) -> Result<ConfigVal
 
 pub(super) fn preview_system_config(key: &str, value: &str) -> SystemConfig {
     let model = if let Some(def) = CONFIG_REGISTRY.get(key) {
-        system_config::Model {
+        SystemConfigEntry {
             id: 0,
             key: key.to_string(),
             value: value.to_string(),
@@ -250,7 +250,7 @@ pub(super) fn preview_system_config(key: &str, value: &str) -> SystemConfig {
             updated_by: None,
         }
     } else {
-        system_config::Model {
+        SystemConfigEntry {
             id: 0,
             key: key.to_string(),
             value: value.to_string(),

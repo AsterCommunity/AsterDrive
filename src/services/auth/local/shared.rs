@@ -476,7 +476,7 @@ mod tests {
         map_user_create_conflict,
     };
     use crate::api::api_error_code::ApiErrorCode;
-    use crate::config::DatabaseConfig;
+    use aster_forge_db::DatabaseConfig;
     use crate::db::repository::contact_verification_token_repo;
     use crate::errors::AsterError;
     use aster_drive_migration::Migrator;
@@ -488,17 +488,15 @@ mod tests {
     use sea_orm::{ActiveModelTrait, DatabaseConnection, IntoActiveModel, Set};
 
     async fn migrated_db_with_user() -> (DatabaseConnection, user::Model) {
-        let db = crate::db::connect_with_metrics(
+        let db = crate::db::connection::open(
             &DatabaseConfig {
                 url: "sqlite::memory:".into(),
                 pool_size: 1,
                 retry_count: 0,
-            },
-            aster_drive_metrics::NoopMetrics::arc(),
-        )
+            }, &aster_drive_metrics::NoopMetrics::arc())
         .await
-        .expect("test database should connect");
-        Migrator::up(&db, None)
+        .expect("test database should connect").writer().clone();
+        crate::db::connection::migrate(&db, aster_forge_utils::id::RuntimeId::generate())
             .await
             .expect("migrations should succeed");
         let now = Utc::now();

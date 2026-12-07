@@ -418,7 +418,7 @@ fn write_text_element(
     writer: &mut XmlStreamWriter<&mut Vec<u8>>,
     name: &str,
     value: &str,
-) -> std::result::Result<(), aster_forge_xml::Error> {
+) -> std::result::Result<(), aster_forge_xml::XmlError> {
     writer.start(name)?;
     writer.text(value)?;
     writer.end_element()
@@ -427,7 +427,7 @@ fn write_text_element(
 fn write_cors_rule(
     writer: &mut XmlStreamWriter<&mut Vec<u8>>,
     rule: &CosCorsRule,
-) -> std::result::Result<(), aster_forge_xml::Error> {
+) -> std::result::Result<(), aster_forge_xml::XmlError> {
     writer.start("CORSRule")?;
     if let Some(ref id) = rule.id {
         write_text_element(writer, "ID", id)?;

@@ -17,7 +17,7 @@ impl MigrationTrait for Migration {
             DatabaseBackend::MySql | DatabaseBackend::Postgres => {
                 align_variable_width_columns(manager).await?;
                 manager
-                    .create_index(aster_forge_db::create_system_config_key_unique_index())
+                    .create_index(aster_forge_config::legacy::create_system_config_key_unique_index())
                     .await
             }
             backend => Err(DbErr::Migration(format!(
@@ -33,8 +33,8 @@ impl MigrationTrait for Migration {
             DatabaseBackend::MySql | DatabaseBackend::Postgres => {
                 aster_forge_db_migration::drop_index_if_exists(
                     manager.get_connection(),
-                    aster_forge_db::SYSTEM_CONFIG_TABLE,
-                    aster_forge_db::SYSTEM_CONFIG_KEY_UNIQUE_INDEX,
+                    aster_forge_config::legacy::SYSTEM_CONFIG_TABLE,
+                    aster_forge_config::legacy::SYSTEM_CONFIG_KEY_UNIQUE_INDEX,
                 )
                 .await?;
                 manager
@@ -122,7 +122,7 @@ async fn rebuild_sqlite_with_forge_schema(manager: &SchemaManager<'_>) -> Result
         )
         .await?;
     manager
-        .create_table(aster_forge_db::create_system_config_table(
+        .create_table(aster_forge_config::legacy::create_system_config_table(
             DatabaseBackend::Sqlite,
         ))
         .await?;
@@ -165,7 +165,7 @@ async fn rebuild_sqlite_with_forge_schema(manager: &SchemaManager<'_>) -> Result
         )
         .await?;
     manager
-        .create_index(aster_forge_db::create_system_config_key_unique_index())
+        .create_index(aster_forge_config::legacy::create_system_config_key_unique_index())
         .await?;
     manager
         .create_index(

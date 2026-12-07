@@ -178,6 +178,7 @@ pub async fn register(
                 )
                 .await?;
                 outbox::enqueue(
+                    &state.forge_stores().mail_outbox,
                     txn,
                     &user.email,
                     Some(&user.username),
@@ -279,6 +280,7 @@ pub async fn resend_register_activation(
         Err(err) => return Err(err),
     };
     outbox::enqueue(
+        &state.forge_stores().mail_outbox,
         &txn,
         &user.email,
         Some(&user.username),

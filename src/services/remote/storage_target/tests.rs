@@ -93,17 +93,15 @@ impl FollowerRuntimeState for TestFollowerState {
 }
 
 async fn setup_state() -> TestFollowerState {
-    let db = crate::db::connect_with_metrics(
-        &crate::config::DatabaseConfig {
+    let db = crate::db::connection::open(
+        &aster_forge_db::DatabaseConfig {
             url: "sqlite::memory:".into(),
             pool_size: 1,
             retry_count: 0,
-        },
-        aster_drive_metrics::NoopMetrics::arc(),
-    )
+        }, &aster_drive_metrics::NoopMetrics::arc())
     .await
-    .unwrap();
-    aster_drive_migration::Migrator::up(&db, None)
+    .unwrap().writer().clone();
+    crate::db::connection::migrate(&db, aster_forge_utils::id::RuntimeId::generate())
         .await
         .unwrap();
 

@@ -247,7 +247,7 @@ pub(in crate::cli) enum DatabaseAccess {
 }
 
 pub(in crate::cli) async fn connect_existing_database(
-    database: &crate::config::DatabaseConfig,
+    database: &aster_forge_db::DatabaseConfig,
     access: DatabaseAccess,
 ) -> Result<sea_orm::DatabaseConnection> {
     let read_only = access == DatabaseAccess::ReadOnly;
@@ -297,10 +297,10 @@ pub(in crate::cli) async fn connect_existing_database(
 }
 
 pub(in crate::cli) async fn prepare_database_config(
-    database: &crate::config::DatabaseConfig,
+    database: &aster_forge_db::DatabaseConfig,
     config: &crate::config::Config,
 ) -> Result<sea_orm::DatabaseConnection> {
-    let database = crate::config::DatabaseConfig {
+    let database = aster_forge_db::DatabaseConfig {
         url: database.url.clone(),
         pool_size: 1,
         retry_count: 0,

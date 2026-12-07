@@ -4,7 +4,7 @@ use aster_drive_model::entities::{background_task, file, storage_policy};
 use aster_forge_crypto::sha256_hex;
 use aster_forge_db::transaction;
 use aster_forge_tasks::{
-    TaskDedupeKey, TaskExecutionContext, set_task_step_active, set_task_step_succeeded,
+    TaskExecutionContext, set_task_step_active, set_task_step_succeeded,
 };
 use serde::{Deserialize, Serialize};
 #[cfg(all(debug_assertions, feature = "openapi"))]
@@ -168,7 +168,7 @@ pub async fn create_storage_policy_forced_purge_task(
                 format!("Permanently purge storage policy #{}", input.policy_id),
                 payload,
             )
-            .dedupe_key(TaskDedupeKey::new(format!(
+            .dedupe_key(aster_forge_utils::idempotency_key::IdempotencyKey::parse(&format!(
                 "storage-policy-forced-purge:{}:{}",
                 input.policy_id, preview.impact_digest
             ))?)

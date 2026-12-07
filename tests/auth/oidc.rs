@@ -1056,7 +1056,7 @@ async fn start_login_persists_pkce_flow_and_rejects_replayed_state() {
     assert!(binding_set_cookie.http_only().unwrap_or(false));
     assert_eq!(
         binding_set_cookie.same_site(),
-        Some(actix_web::cookie::SameSite::Lax)
+        Some(actix_web::cookie_0_18::SameSite::Lax)
     );
     assert_eq!(
         binding_set_cookie.max_age().map(|age| age.whole_seconds()),
@@ -1648,7 +1648,7 @@ async fn callback_missing_state_does_not_clear_unrelated_binding_cookie() {
     assert_oidc_error_redirect(&resp);
     assert!(
         resp.response()
-            .cookies()
+            .cookies_0_18()
             .all(|cookie| !cookie.name().starts_with("aster_external_auth_"))
     );
 

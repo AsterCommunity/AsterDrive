@@ -131,14 +131,14 @@ async fn assert_revision_expected_head_serializes_concurrent_appends(
     use aster_drive::db::repository::{file_repo, revision_repo};
 
     let connect = || async {
-        let config = aster_drive::config::DatabaseConfig {
+        let config = aster_forge_db::DatabaseConfig {
             url: database_url.into(),
             pool_size: 1,
             retry_count: 0,
         };
-        aster_drive::db::connect_with_metrics(&config, aster_drive_metrics::NoopMetrics::arc())
+        aster_drive::db::connection::open(&config, &aster_drive_metrics::NoopMetrics::arc())
             .await
-            .unwrap()
+            .unwrap().writer().clone()
     };
     let (first_db, second_db) = tokio::join!(connect(), connect());
     let file = file_repo::find_by_id(&first_db, file_id).await.unwrap();
@@ -235,14 +235,14 @@ async fn assert_revision_expected_etag_serializes_concurrent_appends(
     use aster_drive::db::repository::{file_repo, revision_repo};
 
     let connect = || async {
-        let config = aster_drive::config::DatabaseConfig {
+        let config = aster_forge_db::DatabaseConfig {
             url: database_url.into(),
             pool_size: 1,
             retry_count: 0,
         };
-        aster_drive::db::connect_with_metrics(&config, aster_drive_metrics::NoopMetrics::arc())
+        aster_drive::db::connection::open(&config, &aster_drive_metrics::NoopMetrics::arc())
             .await
-            .unwrap()
+            .unwrap().writer().clone()
     };
     let (first_db, second_db) = tokio::join!(connect(), connect());
     let file = file_repo::find_by_id(&first_db, file_id).await.unwrap();
@@ -541,7 +541,7 @@ async fn wait_for_database(database_url: &str) {
     let mut last_err: Option<String> = None;
     let ready = tokio::time::timeout(std::time::Duration::from_secs(60), async {
         loop {
-            let cfg = aster_drive::config::DatabaseConfig {
+            let cfg = aster_forge_db::DatabaseConfig {
                 url: database_url.into(),
                 pool_size: 1,
                 retry_count: 0,
@@ -897,14 +897,16 @@ async fn assert_folder_tree_staging_primary_key_and_task_cascade(db: &DatabaseCo
 async fn test_sqlite_transactions_are_serialized_by_single_connection_pool() {
     let database_path = format!("/tmp/asterdrive-sqlite-lock-{}.db", uuid::Uuid::new_v4());
     let database_url = format!("sqlite://{database_path}");
-    let cfg = aster_drive::config::DatabaseConfig {
+    let cfg = aster_forge_db::DatabaseConfig {
         url: database_url.into(),
         pool_size: 8,
         retry_count: 0,
     };
-    let db = aster_drive::db::connect_with_metrics(&cfg, aster_drive_metrics::NoopMetrics::arc())
+    let db = aster_drive::db::connection::open(&cfg, &aster_drive_metrics::NoopMetrics::arc())
         .await
-        .unwrap();
+        .unwrap()
+        .writer()
+        .clone();
 
     let txn = aster_forge_db::transaction::begin(&db).await.unwrap();
     let second_begin = timeout(
@@ -935,15 +937,15 @@ async fn test_sqlite_transactions_are_serialized_by_single_connection_pool() {
 
 #[actix_web::test]
 async fn test_sqlite_folder_tree_staging_primary_key_and_task_cascade() {
-    let cfg = aster_drive::config::DatabaseConfig {
+    let cfg = aster_forge_db::DatabaseConfig {
         url: "sqlite::memory:".into(),
         pool_size: 1,
         retry_count: 0,
     };
-    let db = aster_drive::db::connect_with_metrics(&cfg, aster_drive_metrics::NoopMetrics::arc())
+    let db = aster_drive::db::connection::open(&cfg, &aster_drive_metrics::NoopMetrics::arc())
         .await
-        .expect("SQLite folder-tree migration matrix database should connect");
-    Migrator::up(&db, None)
+        .expect("SQLite folder-tree migration matrix database should connect").writer().clone();
+    aster_drive::db::connection::migrate(&db, aster_forge_utils::id::RuntimeId::generate())
         .await
         .expect("SQLite folder-tree migration matrix should apply");
 
@@ -1368,17 +1370,17 @@ async fn test_postgres_smoke_search_and_admin_overview() {
 #[tokio::test]
 async fn test_postgres_migrations_keep_bounded_backfills_with_single_connection_pool() {
     let database_url = common::postgres_empty_test_database_url().await;
-    let config = aster_drive::config::DatabaseConfig {
+    let config = aster_forge_db::DatabaseConfig {
         url: database_url.into(),
         pool_size: 1,
         retry_count: 0,
     };
     let database =
-        aster_drive::db::connect_with_metrics(&config, aster_drive_metrics::NoopMetrics::arc())
+        aster_drive::db::connection::open(&config, &aster_drive_metrics::NoopMetrics::arc())
             .await
-            .expect("single-connection PostgreSQL migration pool should connect");
+            .expect("single-connection PostgreSQL migration pool should connect").writer().clone();
 
-    aster_drive_migration::Migrator::up(&database, None)
+    aster_drive::db::connection::migrate(&database, aster_forge_utils::id::RuntimeId::generate())
         .await
         .expect("dedicated migration connection must not deadlock the lock pool");
     let history = aster_drive_migration::inspect_migration_history(&database)
@@ -1398,15 +1400,15 @@ async fn test_postgres_migrations_keep_bounded_backfills_with_single_connection_
 
 /// Verify telemetry values survive the historical rename and rollback on the selected backend.
 async fn assert_remote_node_telemetry_rename_round_trip(database_url: String, backend: DbBackend) {
-    let config = aster_drive::config::DatabaseConfig {
+    let config = aster_forge_db::DatabaseConfig {
         url: database_url.into(),
         pool_size: 1,
         retry_count: 0,
     };
     let database =
-        aster_drive::db::connect_with_metrics(&config, aster_drive_metrics::NoopMetrics::arc())
+        aster_drive::db::connection::open(&config, &aster_drive_metrics::NoopMetrics::arc())
             .await
-            .expect("database migration fixture should connect");
+            .expect("database migration fixture should connect").writer().clone();
     let migrations = CurrentMigrator::migrations();
     let rename_index = migrations
         .iter()
@@ -1515,15 +1517,15 @@ async fn test_postgres_remote_node_telemetry_rename_preserves_values() {
 async fn test_mysql_smoke_search_and_admin_overview() {
     let database_url = common::mysql_test_database_url().await;
 
-    let config = aster_drive::config::DatabaseConfig {
+    let config = aster_forge_db::DatabaseConfig {
         url: database_url.clone().into(),
         pool_size: 1,
         retry_count: 0,
     };
     let database =
-        aster_drive::db::connect_with_metrics(&config, aster_drive_metrics::NoopMetrics::arc())
+        aster_drive::db::connection::open(&config, &aster_drive_metrics::NoopMetrics::arc())
             .await
-            .expect("MySQL cache configuration test connection should succeed");
+            .expect("MySQL cache configuration test connection should succeed").writer().clone();
     let row = database
         .query_one_raw(Statement::from_string(
             DbBackend::MySql,
@@ -1556,15 +1558,15 @@ async fn test_mysql_blob_publication_adopts_winner_after_snapshot_is_opened() {
     let state = common::setup_with_database_url(&database_url).await;
     let db = state.writer_db();
     let policy = policy_repo::find_default(db).await.unwrap().unwrap();
-    let config = aster_drive::config::DatabaseConfig {
+    let config = aster_forge_db::DatabaseConfig {
         url: database_url.into(),
         pool_size: 1,
         retry_count: 0,
     };
     let competitor =
-        aster_drive::db::connect_with_metrics(&config, aster_drive_metrics::NoopMetrics::arc())
+        aster_drive::db::connection::open(&config, &aster_drive_metrics::NoopMetrics::arc())
             .await
-            .unwrap();
+            .unwrap().writer().clone();
 
     for (hash, backing) in [
         ("shared-content", FileBlobBacking::Stored),
@@ -1640,15 +1642,15 @@ async fn test_mysql_blob_publication_returns_its_own_generation_after_a_claim() 
     let state = common::setup_with_database_url(&database_url).await;
     let db = state.writer_db();
     let policy = policy_repo::find_default(db).await.unwrap().unwrap();
-    let config = aster_drive::config::DatabaseConfig {
+    let config = aster_forge_db::DatabaseConfig {
         url: database_url.into(),
         pool_size: 1,
         retry_count: 0,
     };
     let competitor =
-        aster_drive::db::connect_with_metrics(&config, aster_drive_metrics::NoopMetrics::arc())
+        aster_drive::db::connection::open(&config, &aster_drive_metrics::NoopMetrics::arc())
             .await
-            .unwrap();
+            .unwrap().writer().clone();
 
     for (hash, backing) in [
         ("claimed-content", FileBlobBacking::Stored),
@@ -1722,23 +1724,23 @@ async fn test_mysql_blob_publication_returns_its_own_generation_after_a_claim() 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn test_mysql_concurrent_fresh_database_migrations_are_serialized() {
     let database_url = common::mysql_test_database_url().await;
-    let config = aster_drive::config::DatabaseConfig {
+    let config = aster_forge_db::DatabaseConfig {
         url: database_url.into(),
         pool_size: 1,
         retry_count: 0,
     };
     let database_a =
-        aster_drive::db::connect_with_metrics(&config, aster_drive_metrics::NoopMetrics::arc())
+        aster_drive::db::connection::open(&config, &aster_drive_metrics::NoopMetrics::arc())
             .await
-            .expect("first MySQL migration connection should succeed");
+            .expect("first MySQL migration connection should succeed").writer().clone();
     let database_b =
-        aster_drive::db::connect_with_metrics(&config, aster_drive_metrics::NoopMetrics::arc())
+        aster_drive::db::connection::open(&config, &aster_drive_metrics::NoopMetrics::arc())
             .await
-            .expect("second MySQL migration connection should succeed");
+            .expect("second MySQL migration connection should succeed").writer().clone();
 
     let (migration_a, migration_b) = tokio::join!(
-        aster_drive_migration::Migrator::up(&database_a, None),
-        aster_drive_migration::Migrator::up(&database_b, None),
+        aster_drive::db::connection::migrate(&database_a, aster_forge_utils::id::RuntimeId::generate()),
+        aster_drive::db::connection::migrate(&database_b, aster_forge_utils::id::RuntimeId::generate()),
     );
     migration_a.expect("first concurrent MySQL migration should succeed");
     migration_b.expect("second concurrent MySQL migration should succeed");

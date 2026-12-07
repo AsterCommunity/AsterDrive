@@ -99,7 +99,7 @@ pub async fn execute_node_enroll(
     let config = crate::config::get_config();
     let database = args.database_url.as_deref().map_or_else(
         || config.database.clone(),
-        |database_url| crate::config::DatabaseConfig {
+        |database_url| aster_forge_db::DatabaseConfig {
             url: database_url.into(),
             pool_size: 1,
             retry_count: 0,

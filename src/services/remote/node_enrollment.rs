@@ -346,16 +346,14 @@ mod tests {
             uuid::Uuid::new_v4()
         ));
         let database_url = format!("sqlite://{}?mode=rwc", db_path.display());
-        let db = crate::db::connect_with_metrics(
-            &crate::config::DatabaseConfig {
+        let db = crate::db::connection::open(
+            &aster_forge_db::DatabaseConfig {
                 url: database_url.into(),
                 pool_size: 1,
                 retry_count: 0,
-            },
-            aster_drive_metrics::NoopMetrics::arc(),
-        )
+            }, &aster_drive_metrics::NoopMetrics::arc())
         .await
-        .expect("node enrollment test db should connect");
+        .expect("node enrollment test db should connect").writer().clone();
         crate::runtime::startup::initialize_database_state(
             &db,
             &crate::config::Config {

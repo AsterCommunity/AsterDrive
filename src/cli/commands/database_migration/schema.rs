@@ -16,7 +16,7 @@ use super::model::{BindingKind, ColumnSchema, TablePlan, TableReport};
 
 pub(super) async fn connect_database(database_url: &str) -> Result<DatabaseConnection> {
     db::connect_with_metrics(
-        &crate::config::DatabaseConfig {
+        &aster_forge_db::DatabaseConfig {
             url: database_url.into(),
             pool_size: 1,
             retry_count: 0,

@@ -170,7 +170,7 @@ async fn assert_migration(db: &DatabaseConnection) {
     .unwrap();
     fixture(db, &selection).await;
     let before = logs(db).await;
-    Migrator::up(db, None).await.unwrap();
+    aster_drive::db::connection::migrate(db, aster_forge_utils::id::RuntimeId::generate()).await.unwrap();
     let after = logs(db).await;
     assert_eq!(after.len(), before.len());
     for (original, migrated) in before.iter().zip(&after) {
@@ -197,7 +197,7 @@ async fn assert_migration(db: &DatabaseConnection) {
         assert_eq!(action.as_str(), *new);
     }
     assert_eq!(actions.last().unwrap().as_str(), "server_start");
-    Migrator::up(db, None).await.unwrap();
+    aster_drive::db::connection::migrate(db, aster_forge_utils::id::RuntimeId::generate()).await.unwrap();
     assert_eq!(logs(db).await, after);
     assert_eq!(read_config(db).await, migrated_selection);
     let migrations = CurrentMigrator::migrations();
@@ -213,7 +213,7 @@ async fn assert_migration(db: &DatabaseConnection) {
         assert_eq!(entry["entity_type"], "remote_ingress_profile");
         assert_eq!(entry["details"], DETAILS);
     }
-    Migrator::up(db, None).await.unwrap();
+    aster_drive::db::connection::migrate(db, aster_forge_utils::id::RuntimeId::generate()).await.unwrap();
     assert_eq!(logs(db).await, after);
 }
 
@@ -221,7 +221,7 @@ async fn assert_migration(db: &DatabaseConnection) {
 async fn assert_invalid_config(db: &DatabaseConnection) {
     fixture(db, "invalid-array-do-not-log").await;
     let before = logs(db).await;
-    let error = Migrator::up(db, None).await.unwrap_err().to_string();
+    let error = aster_drive::db::connection::migrate(db, aster_forge_utils::id::RuntimeId::generate()).await.unwrap_err().to_string();
     assert!(error.contains("audit_log_recorded_actions"));
     assert!(!error.contains("invalid-array-do-not-log"));
     assert_eq!(logs(db).await, before);
@@ -296,7 +296,7 @@ async fn audit_names_preserve_empty_selection_and_merge_duplicate_names() {
     ] {
         let db = Database::connect("sqlite::memory:").await.unwrap();
         fixture(&db, input).await;
-        Migrator::up(&db, None).await.unwrap();
+        aster_drive::db::connection::migrate(&db, aster_forge_utils::id::RuntimeId::generate()).await.unwrap();
         assert_eq!(read_config(&db).await, expected);
     }
 }
@@ -309,13 +309,13 @@ async fn audit_names_update_failure_rolls_back_logs_and_action_selection() {
     fixture(&db, config).await;
     let before = logs(&db).await;
     db.execute_unprepared("CREATE TRIGGER reject_audit_update BEFORE UPDATE ON audit_logs BEGIN SELECT RAISE(ABORT, 'injected audit failure'); END").await.unwrap();
-    assert!(Migrator::up(&db, None).await.is_err());
+    assert!(aster_drive::db::connection::migrate(&db, aster_forge_utils::id::RuntimeId::generate()).await.is_err());
     assert_eq!(logs(&db).await, before);
     assert_eq!(read_config(&db).await, config);
     db.execute_unprepared("DROP TRIGGER reject_audit_update")
         .await
         .unwrap();
-    Migrator::up(&db, None).await.unwrap();
+    aster_drive::db::connection::migrate(&db, aster_forge_utils::id::RuntimeId::generate()).await.unwrap();
     assert_eq!(
         read_config(&db).await,
         r#"["admin_create_remote_storage_target"]"#

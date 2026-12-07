@@ -2,16 +2,17 @@ use crate::config;
 use crate::config::auth_runtime::AUTH_COOKIE_SECURE_KEY;
 use crate::config::node_mode::NodeRuntimeMode;
 use crate::db;
-use crate::errors::{AsterError, MapAsterErr, Result};
+use crate::db::forge_stores::ForgeStores;
+use crate::errors::{AsterError, Result};
 use crate::storage::DriverRegistry;
 use aster_drive_metrics::SharedMetricsRecorder;
-use aster_drive_migration::Migrator;
+use aster_forge_utils::id::RuntimeId;
 use std::sync::Arc;
 
 pub(super) struct CommonRuntimeParts {
     pub cfg: Arc<crate::config::Config>,
     pub db_handles: aster_forge_db::DbHandles,
-    pub database: sea_orm::DatabaseConnection,
+    pub forge_stores: ForgeStores,
     pub audit_writer: Arc<aster_forge_audit::AuditWriter>,
     pub driver_registry: Arc<DriverRegistry>,
     pub policy_snapshot: Arc<crate::storage::PolicySnapshot>,
@@ -31,9 +32,13 @@ pub(super) async fn prepare_common(
     aster_forge_config::ConfigSections::validate_sections(cfg.as_ref())?;
     aster_forge_config::ValidatableConfig::validate(cfg.as_ref())?;
     crate::services::mail::template::validate_template_registry()?;
-    let config_sync = aster_forge_config::build_config_sync_runtime(
+    // One runtime id per process: the config sync instance, the mail outbox claimant and the
+    // owner of every runtime lease and scheduled task claim.
+    let instance = RuntimeId::generate();
+    let config_sync = aster_forge_config::build_config_sync_runtime_with_runtime_id(
         &cfg.config_sync,
         crate::services::ops::config::runtime::CONFIG_RELOAD_NAMESPACE,
+        instance.to_string(),
     )
     .map_err(crate::services::ops::config::runtime::map_config_core_error)?;
     let metrics =
@@ -44,23 +49,20 @@ pub(super) async fn prepare_common(
             config_sync.runtime_id(),
         )?)
         .map_err(|error| AsterError::config_error(error.to_string()))?;
-    let database = db::connect_with_metrics(&cfg.database, metrics.clone()).await?;
-    let connector_registry =
-        Arc::new(initialize_database_state(&database, cfg.as_ref(), mode).await?);
+    let mut db_handles = db::connection::open(&cfg.database_config()?, &metrics).await?;
+    let initialized =
+        initialize_database_state(db_handles.writer(), cfg.as_ref(), mode, instance).await?;
+    let connector_registry = Arc::new(initialized.connector_registry);
     if matches!(mode, NodeRuntimeMode::Primary) {
         crate::services::ops::deployment::validate_primary_topology(
             &connector_registry,
-            &database,
+            db_handles.writer(),
             cfg.as_ref(),
         )
         .await?;
     }
-    let db_handles = db::connect_reader_for_writer_with_metrics(
-        &cfg.database,
-        database.clone(),
-        metrics.clone(),
-    )
-    .await?;
+    db_handles.attach_reader().await?;
+    let database = db_handles.writer().clone();
 
     let driver_registry = Arc::new(DriverRegistry::with_connectors(
         metrics.clone(),
@@ -84,8 +86,10 @@ pub(super) async fn prepare_common(
     Ok(CommonRuntimeParts {
         cfg,
         db_handles,
-        audit_writer: Arc::new(aster_forge_audit::AuditWriter::new(database.clone())),
-        database,
+        audit_writer: Arc::new(aster_forge_audit::AuditWriter::new(
+            initialized.forge_stores.audit_logs.clone(),
+        )),
+        forge_stores: initialized.forge_stores,
         driver_registry,
         policy_snapshot,
         cache,
@@ -112,19 +116,27 @@ async fn create_runtime_cache(
         })
 }
 
+/// The migrated database's Forge stores and the built-in storage connectors.
+pub struct InitializedDatabase {
+    /// The Forge stores built from the verified migrations.
+    pub forge_stores: ForgeStores,
+    /// The built-in storage connector registry.
+    pub connector_registry: crate::storage::connectors::StorageConnectorRegistry,
+}
+
 /// Apply schema migrations and initialize product configuration before opening listeners.
 /// Fresh deployments remain in administrator/storage setup instead of creating an implicit storage policy.
+/// `instance` is the process's runtime id.
 pub async fn initialize_database_state(
     database: &sea_orm::DatabaseConnection,
     cfg: &crate::config::Config,
     mode: NodeRuntimeMode,
-) -> Result<crate::storage::connectors::StorageConnectorRegistry> {
+    instance: RuntimeId,
+) -> Result<InitializedDatabase> {
     // TODO(qiniu-native-0.8.0): remove the one-time V1 online conversion entry
     // after the native Kodo upgrade window closes.
     crate::storage::connectors::qiniu::upgrade::convert(database, cfg).await?;
-    Migrator::up(database, None)
-        .await
-        .map_aster_err(AsterError::database_operation)?;
+    let forge_stores = crate::db::connection::migrate(database, instance).await?;
     let connector_registry = crate::storage::connectors::builtin_storage_connector_registry()?;
 
     if let Some(sqlite_search) = db::sqlite_search::ensure_sqlite_search_ready(database).await? {
@@ -139,15 +151,15 @@ pub async fn initialize_database_state(
     }
 
     let bootstrap_cookie_secure = (!cfg.auth.bootstrap_insecure_cookies).to_string();
-    crate::db::repository::config_repo::ensure_system_value_if_missing(
+    forge_stores
+        .system_config
+        .ensure_system_value_if_missing(AUTH_COOKIE_SECURE_KEY, &bootstrap_cookie_secure)
+        .await?;
+    crate::db::repository::config_repo::ensure_defaults_with_env(
         database,
-        AUTH_COOKIE_SECURE_KEY,
-        &bootstrap_cookie_secure,
+        &forge_stores.system_config,
+        &|name| std::env::var(name).ok(),
     )
-    .await?;
-    crate::db::repository::config_repo::ensure_defaults_with_env(database, &|name| {
-        std::env::var(name).ok()
-    })
     .await?;
     if matches!(mode, NodeRuntimeMode::Follower) {
         handle_optional_follower_bootstrap(
@@ -158,7 +170,10 @@ pub async fn initialize_database_state(
             .await,
         );
     }
-    Ok(connector_registry)
+    Ok(InitializedDatabase {
+        forge_stores,
+        connector_registry,
+    })
 }
 
 fn handle_optional_follower_bootstrap<T>(result: Result<T>) {
@@ -233,16 +248,18 @@ mod tests {
             crate::config::DeploymentProfile::Single,
             crate::config::DeploymentProfile::Cluster,
         ] {
-            let db = crate::db::connect_with_metrics(
-                &crate::config::DatabaseConfig {
+            let db = crate::db::connection::open(
+                &aster_forge_db::DatabaseConfig {
                     url: "sqlite::memory:".into(),
                     pool_size: 1,
                     retry_count: 0,
                 },
-                aster_drive_metrics::NoopMetrics::arc(),
+                &aster_drive_metrics::NoopMetrics::arc(),
             )
             .await
-            .unwrap();
+            .unwrap()
+            .writer()
+            .clone();
             let mut config = crate::config::Config {
                 deployment: crate::config::DeploymentConfig {
                     profile,
@@ -348,16 +365,14 @@ mod tests {
 
     #[tokio::test]
     async fn initialize_database_state_honors_explicit_secure_cookie_bootstrap() {
-        let db = crate::db::connect_with_metrics(
-            &crate::config::DatabaseConfig {
+        let db = crate::db::connection::open(
+            &aster_forge_db::DatabaseConfig {
                 url: "sqlite::memory:".into(),
                 pool_size: 1,
                 retry_count: 0,
-            },
-            aster_drive_metrics::NoopMetrics::arc(),
-        )
+            }, &aster_drive_metrics::NoopMetrics::arc())
         .await
-        .unwrap();
+        .unwrap().writer().clone();
         let config = crate::config::Config {
             auth: crate::config::AuthConfig {
                 bootstrap_insecure_cookies: false,

@@ -13,7 +13,7 @@ use crate::services::ops::audit::{self, AuditContext};
 use aster_forge_api::OffsetPage;
 use aster_forge_config::{ConfigSource, ConfigValueType, ConfigVisibility};
 use aster_forge_config::{ConfigValue, config_value_audit_string};
-use aster_forge_db::system_config;
+use aster_forge_config::SystemConfigEntry;
 use aster_forge_db::transaction;
 use aster_forge_external_auth::default_registry;
 use serde::Serialize;
@@ -53,8 +53,8 @@ pub struct SystemConfig {
     pub updated_by: Option<i64>,
 }
 
-impl From<system_config::Model> for SystemConfig {
-    fn from(model: system_config::Model) -> Self {
+impl From<SystemConfigEntry> for SystemConfig {
+    fn from(model: SystemConfigEntry) -> Self {
         let mut presented = aster_forge_db::present_system_config(model, |error| {
             tracing::warn!(
                 error = %error,
@@ -306,7 +306,7 @@ fn record_config_mutation_result(
 async fn audit_config_update(
     state: &impl SharedRuntimeState,
     audit_ctx: &AuditContext,
-    config: &system_config::Model,
+    config: &SystemConfigEntry,
     prior_visibility: Option<ConfigVisibility>,
 ) {
     audit::log_with_details(
@@ -352,7 +352,7 @@ async fn upsert_config_and_apply_dependents(
     value: &str,
     visibility: Option<ConfigVisibility>,
     updated_by: i64,
-) -> Result<Vec<system_config::Model>> {
+) -> Result<Vec<SystemConfigEntry>> {
     let txn = transaction::begin(state.writer_db()).await?;
     let result = async {
         if key == auth_runtime::AUTH_PASSWORD_LOGIN_ENABLED_KEY
@@ -507,7 +507,7 @@ fn mail_config_change_disables_email_code_mfa(
     !settings.is_ready_for_delivery()
 }
 
-fn apply_system_config_definition(config: system_config::Model) -> system_config::Model {
+fn apply_system_config_definition(config: SystemConfigEntry) -> SystemConfigEntry {
     shared_system_config::apply_definition(config)
 }
 
@@ -542,17 +542,15 @@ mod tests {
     use crate::runtime::PrimaryAppState;
 
     async fn test_state() -> (PrimaryAppState, aster_forge_config::ConfigNotification) {
-        let db = crate::db::connect_with_metrics(
-            &crate::config::DatabaseConfig {
+        let db = crate::db::connection::open(
+            &aster_forge_db::DatabaseConfig {
                 url: "sqlite::memory:".into(),
                 pool_size: 1,
                 retry_count: 0,
-            },
-            aster_drive_metrics::NoopMetrics::arc(),
-        )
+            }, &aster_drive_metrics::NoopMetrics::arc())
         .await
-        .expect("config sync service test database should connect");
-        Migrator::up(&db, None)
+        .expect("config sync service test database should connect").writer().clone();
+        crate::db::connection::migrate(&db, aster_forge_utils::id::RuntimeId::generate())
             .await
             .expect("config sync service test migrations should apply");
         crate::db::repository::config_repo::ensure_defaults_with_env(&db, &|_| None)

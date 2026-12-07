@@ -183,8 +183,8 @@ impl ClientConfig {
 
     /// Builds one reusable pool for a policy/driver/runtime instance. Clone the client to share it.
     /// # Errors
-    /// Returns reqwest's configuration error. No request has been sent.
-    pub fn build(self) -> Result<HttpClient, reqwest::Error> {
+    /// Returns the client configuration error. No request has been sent.
+    pub fn build(self) -> Result<HttpClient, aster_forge_http::HttpClientBuildError> {
         let mut builder = HttpClient::builder()
             .user_agent(self.user_agent)
             .connect_timeout(self.connect_timeout)

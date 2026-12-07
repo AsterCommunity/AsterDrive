@@ -20,7 +20,7 @@ use crate::config::definitions::CONFIG_REGISTRY;
 use crate::errors::{AsterError, Result};
 use crate::services::ops::config::SystemConfig;
 use aster_forge_config::ConfigValueType;
-use aster_forge_db::system_config;
+use aster_forge_config::SystemConfigEntry;
 
 struct ConfigChoice<'a> {
     key: &'a str,
@@ -38,7 +38,7 @@ impl fmt::Display for ConfigChoice<'_> {
     }
 }
 
-pub(super) fn select_key(current: &[system_config::Model]) -> CliResult<String> {
+pub(super) fn select_key(current: &[SystemConfigEntry]) -> CliResult<String> {
     if !std::io::stdin().is_terminal() || !std::io::stderr().is_terminal() {
         return Err(AsterError::validation_error(
             "configuration key required without interactive stdin and stderr; use config set KEY VALUE",
@@ -68,7 +68,7 @@ pub(super) fn select_key(current: &[system_config::Model]) -> CliResult<String> 
         .map_err(terminal_error)
 }
 
-pub(super) fn unchanged_view(key: &str, current: &[system_config::Model]) -> Result<SystemConfig> {
+pub(super) fn unchanged_view(key: &str, current: &[SystemConfigEntry]) -> Result<SystemConfig> {
     if let Some(model) = current.iter().find(|model| model.key == key) {
         return Ok(system_config_to_view(model.clone()));
     }
@@ -80,7 +80,7 @@ pub(super) fn unchanged_view(key: &str, current: &[system_config::Model]) -> Res
 pub(super) fn prompt_value(
     key: &str,
     sensitive: bool,
-    current: &[system_config::Model],
+    current: &[SystemConfigEntry],
 ) -> CliResult<Option<ImportItem>> {
     if !std::io::stdin().is_terminal() || !std::io::stderr().is_terminal() {
         return Err(AsterError::validation_error(

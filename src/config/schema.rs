@@ -30,9 +30,9 @@ pub struct Config {
     /// HTTP listener, temp dirs, and node start role.
     #[serde(default)]
     pub server: ServerConfig,
-    /// Database connection URL and pool settings.
+    /// Database connection URL and pool settings; [`Config::database_config`] resolves it.
     #[serde(default)]
-    pub database: DatabaseConfig,
+    pub database: aster_forge_db::DatabaseConfigInput,
     /// Static auth secrets and password hashing concurrency.
     #[serde(default)]
     pub auth: AuthConfig,
@@ -68,6 +68,22 @@ impl ValidatableConfig for Config {
                 issues.join("; ")
             )))
         }
+    }
+}
+
+impl Config {
+    /// The `[database]` section resolved against AsterDrive's default SQLite URL (relative to the
+    /// config file's directory; the loader resolves it, configs built in memory keep it relative).
+    ///
+    /// # Errors
+    ///
+    /// The section's validation error (empty or unsupported URL, a backend this build does not
+    /// compile, a zero pool size).
+    pub fn database_config(&self) -> crate::errors::Result<aster_forge_db::DatabaseConfig> {
+        self.database
+            .clone()
+            .resolve(crate::config::paths::DEFAULT_CONFIG_SQLITE_DATABASE_URL)
+            .map_err(Into::into)
     }
 }
 
@@ -200,45 +216,6 @@ impl ServerConfig {
     }
 }
 
-/// Database connection configuration (`[database]`).
-#[derive(Debug, Deserialize, Serialize, Clone)]
-pub struct DatabaseConfig {
-    /// Connection URL (string) or structured credentials; SQLite paths resolve
-    /// against the config file's directory.
-    #[serde(default = "DatabaseConfig::default_url")]
-    pub url: aster_forge_db::DatabaseUrl,
-    /// Maximum connections per pool.
-    #[serde(default = "DatabaseConfig::default_pool_size")]
-    pub pool_size: u32,
-    /// Connection retry attempts during startup before giving up.
-    #[serde(default = "DatabaseConfig::default_retry_count")]
-    pub retry_count: u32,
-}
-
-impl Default for DatabaseConfig {
-    fn default() -> Self {
-        Self {
-            url: Self::default_url(),
-            pool_size: Self::default_pool_size(),
-            retry_count: Self::default_retry_count(),
-        }
-    }
-}
-
-impl DatabaseConfig {
-    fn default_url() -> aster_forge_db::DatabaseUrl {
-        crate::config::paths::DEFAULT_CONFIG_SQLITE_DATABASE_URL.into()
-    }
-
-    fn default_pool_size() -> u32 {
-        10
-    }
-
-    fn default_retry_count() -> u32 {
-        3
-    }
-}
-
 /// Static auth secrets (`[auth]`).
 ///
 /// Generated values are backfilled into the config file on first start and
@@ -337,12 +314,6 @@ impl AuthConfig {
 }
 
 impl ValidatableConfig for ServerConfig {
-    fn validate(&self) -> aster_forge_config::Result<()> {
-        Ok(())
-    }
-}
-
-impl ValidatableConfig for DatabaseConfig {
     fn validate(&self) -> aster_forge_config::Result<()> {
         Ok(())
     }

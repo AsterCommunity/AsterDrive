@@ -350,7 +350,7 @@ impl AsterDavWriteHandle {
         state: &impl SharedRuntimeState,
     ) -> Result<(tokio::fs::File, String), FsError> {
         let upload_temp_dir = state.config().server.upload_temp_dir.clone();
-        let temp_path = aster_forge_utils::paths::temp_file_path(
+        let temp_path = aster_forge_utils::paths::join_path(
             &upload_temp_dir,
             &format!("webdav-{}.upload", uuid::Uuid::new_v4()),
         );

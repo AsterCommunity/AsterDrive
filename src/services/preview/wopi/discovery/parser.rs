@@ -1,7 +1,7 @@
 use std::sync::Arc;
 
 use crate::errors::{AsterError, MapAsterErr, Result};
-use aster_forge_xml::{ElementRef, Error as ForgeXmlError, NodeRef, OwnedDocument, ParseOptions};
+use aster_forge_xml::{ElementRef, XmlError, NodeRef, OwnedDocument, ParseOptions};
 
 use crate::services::preview::wopi::proof::{WopiProofKeySet, parse_wopi_proof_key_set};
 
@@ -40,7 +40,7 @@ pub(crate) fn parse_discovery_xml(xml: &str) -> Result<WopiDiscovery> {
 
 pub(crate) fn parse_discovery_document(
     xml: &str,
-) -> std::result::Result<OwnedDocument, ForgeXmlError> {
+) -> std::result::Result<OwnedDocument, XmlError> {
     OwnedDocument::from_reader_with_options(xml.as_bytes(), &discovery_xml_options())
 }
 

@@ -10,7 +10,7 @@ use aster_drive::runtime::PrimaryAppState;
 use aster_drive_model::entities::{audit_log, folder, user, webdav_account};
 use aster_drive_model::types::{AuditAction, EntityType, UserRole, UserStatus};
 use aster_forge_config::{ConfigSource, ConfigValueType, ConfigVisibility};
-use aster_forge_db::system_config;
+use aster_forge_config::SystemConfigEntry;
 use aster_forge_webdav::{DavEventOutcome, DavXmlElement as Element};
 use base64::Engine;
 use chrono::Utc;
@@ -181,8 +181,8 @@ async fn count_file_download_audit_rows(state: &PrimaryAppState, entity_name: &s
         .expect("file download audit count should query successfully")
 }
 
-fn runtime_number_config(key: &str, value: &str) -> system_config::Model {
-    system_config::Model {
+fn runtime_number_config(key: &str, value: &str) -> SystemConfigEntry {
+    SystemConfigEntry {
         id: 0,
         key: key.to_string(),
         value: value.to_string(),
@@ -199,8 +199,8 @@ fn runtime_number_config(key: &str, value: &str) -> system_config::Model {
     }
 }
 
-fn runtime_bool_config(key: &str, value: &str) -> system_config::Model {
-    system_config::Model {
+fn runtime_bool_config(key: &str, value: &str) -> SystemConfigEntry {
+    SystemConfigEntry {
         id: 0,
         key: key.to_string(),
         value: value.to_string(),

@@ -729,17 +729,18 @@ mod tests {
     }
 
     async fn claimed_directory() -> RemoteTunnelOwnerDirectory {
-        let db = crate::db::connect_with_metrics(
-            &crate::config::DatabaseConfig {
+        let db = crate::db::connection::open(
+            &aster_forge_db::DatabaseConfig {
                 url: "sqlite::memory:".into(),
                 pool_size: 1,
                 retry_count: 0,
-            },
-            aster_drive_metrics::NoopMetrics::arc(),
-        )
+            }, &aster_drive_metrics::NoopMetrics::arc())
         .await
-        .unwrap();
-        Migrator::up(&db, None).await.unwrap();
+        .unwrap().writer().clone();
+        let leases = crate::db::connection::migrate(&db, aster_forge_utils::id::RuntimeId::generate())
+            .await
+            .unwrap()
+            .runtime_leases;
         let now = chrono::Utc::now();
         managed_follower::ActiveModel {
             id: Set(7),
@@ -768,7 +769,12 @@ mod tests {
         config.deployment.internal_proxy_secret =
             "proxy-secret-for-tests-at-least-32-bytes".to_string();
         let directory =
-            RemoteTunnelOwnerDirectory::from_deployment(db, &config.deployment, "runtime-a")
+            RemoteTunnelOwnerDirectory::from_deployment(
+                db,
+                leases,
+                &config.deployment,
+                aster_forge_utils::id::RuntimeId::generate(),
+            )
                 .unwrap()
                 .unwrap();
         directory.try_claim(7).await.unwrap();

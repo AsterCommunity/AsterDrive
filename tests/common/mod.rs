@@ -579,15 +579,15 @@ async fn drop_stale_test_databases(
 
     use sea_orm::ConnectionTrait;
 
-    let admin_cfg = aster_drive::config::DatabaseConfig {
+    let admin_cfg = aster_forge_db::DatabaseConfig {
         url: admin_database_url.into(),
         pool_size: 1,
         retry_count: 0,
     };
     let admin_db =
-        aster_drive::db::connect_with_metrics(&admin_cfg, aster_drive_metrics::NoopMetrics::arc())
+        aster_drive::db::connection::open(&admin_cfg, &aster_drive_metrics::NoopMetrics::arc())
             .await
-            .expect("stale test database cleanup should connect");
+            .expect("stale test database cleanup should connect").writer().clone();
 
     for database_name in database_names {
         let drop_sql = format!(
@@ -608,15 +608,15 @@ async fn drop_stale_test_databases(
 async fn configure_mysql_test_user(admin_database_url: &str, username: &str, password: &str) {
     use sea_orm::ConnectionTrait;
 
-    let admin_cfg = aster_drive::config::DatabaseConfig {
+    let admin_cfg = aster_forge_db::DatabaseConfig {
         url: admin_database_url.into(),
         pool_size: 1,
         retry_count: 0,
     };
     let admin_db =
-        aster_drive::db::connect_with_metrics(&admin_cfg, aster_drive_metrics::NoopMetrics::arc())
+        aster_drive::db::connection::open(&admin_cfg, &aster_drive_metrics::NoopMetrics::arc())
             .await
-            .expect("mysql test admin connection should succeed");
+            .expect("mysql test admin connection should succeed").writer().clone();
 
     let username = quote_mysql_string(username);
     let password = quote_mysql_string(password);
@@ -914,17 +914,15 @@ async fn provision_isolated_test_database_url_with_template(
                 .await;
             container.remember_resource(&isolated_name);
 
-            let admin_cfg = aster_drive::config::DatabaseConfig {
+            let admin_cfg = aster_forge_db::DatabaseConfig {
                 url: admin_database_url.into(),
                 pool_size: 1,
                 retry_count: 0,
             };
-            let admin_db = aster_drive::db::connect_with_metrics(
-                &admin_cfg,
-                aster_drive_metrics::NoopMetrics::arc(),
-            )
+            let admin_db = aster_drive::db::connection::open(
+                &admin_cfg, &aster_drive_metrics::NoopMetrics::arc())
             .await
-            .expect("MySQL test admin connection should succeed");
+            .expect("MySQL test admin connection should succeed").writer().clone();
             admin_db
                 .execute_unprepared(&format!(
                     "CREATE DATABASE {}",
@@ -977,7 +975,7 @@ fn fixture_database_name(prefix: &str, fingerprint: &str, max_len: usize) -> Str
 async fn fixture_database_is_usable(database_url: &str) -> bool {
     use sea_orm::{ConnectionTrait, Statement};
 
-    let db_cfg = aster_drive::config::DatabaseConfig {
+    let db_cfg = aster_forge_db::DatabaseConfig {
         url: database_url.into(),
         pool_size: 1,
         retry_count: 0,
@@ -1028,17 +1026,19 @@ async fn ensure_postgres_template_locked(
     let template_name = fixture_database_name("asterdrive_pg", fingerprint, 63);
     container.drop_shared_database(&template_name).await;
     let template = container.create_shared_database(&template_name).await;
-    let db_cfg = aster_drive::config::DatabaseConfig {
+    let db_cfg = aster_forge_db::DatabaseConfig {
         url: postgres_test_session_url(template.url()).into(),
         pool_size: 1,
         retry_count: 0,
     };
     let db =
-        aster_drive::db::connect_with_metrics(&db_cfg, aster_drive_metrics::NoopMetrics::arc())
+        aster_drive::db::connection::open(&db_cfg, &aster_drive_metrics::NoopMetrics::arc())
             .await
-            .expect("postgres template database connection should succeed");
+            .expect("postgres template database connection should succeed")
+            .writer()
+            .clone();
     use aster_drive_migration::Migrator;
-    Migrator::up(&db, None)
+    aster_drive::db::connection::migrate(&db, aster_forge_utils::id::RuntimeId::generate())
         .await
         .expect("postgres template database migrations should succeed");
     db.close()
@@ -1495,17 +1495,15 @@ async fn ensure_mysql_schema_template_locked(
             if let Some(template) = MYSQL_SCHEMA_TEMPLATE_CACHE.get() {
                 return template.clone();
             }
-            let db_cfg = aster_drive::config::DatabaseConfig {
+            let db_cfg = aster_forge_db::DatabaseConfig {
                 url: container.database_url(state.resource()).into(),
                 pool_size: 1,
                 retry_count: 0,
             };
-            let db = aster_drive::db::connect_with_metrics(
-                &db_cfg,
-                aster_drive_metrics::NoopMetrics::arc(),
-            )
+            let db = aster_drive::db::connection::open(
+                &db_cfg, &aster_drive_metrics::NoopMetrics::arc())
             .await
-            .expect("mysql schema template connection should succeed");
+            .expect("mysql schema template connection should succeed").writer().clone();
             let template = load_mysql_schema_template(&db).await;
             db.close()
                 .await
@@ -1520,16 +1518,16 @@ async fn ensure_mysql_schema_template_locked(
     let template_name = fixture_database_name("asterdrive_mysql", fingerprint, 64);
     container.drop_shared_database(&template_name).await;
     container.create_shared_database(&template_name).await;
-    let db_cfg = aster_drive::config::DatabaseConfig {
+    let db_cfg = aster_forge_db::DatabaseConfig {
         url: container.database_url(&template_name).into(),
         pool_size: 1,
         retry_count: 0,
     };
     let db =
-        aster_drive::db::connect_with_metrics(&db_cfg, aster_drive_metrics::NoopMetrics::arc())
+        aster_drive::db::connection::open(&db_cfg, &aster_drive_metrics::NoopMetrics::arc())
             .await
-            .expect("mysql schema template connection should succeed");
-    aster_drive_migration::Migrator::up(&db, None)
+            .expect("mysql schema template connection should succeed").writer().clone();
+    aster_drive::db::connection::migrate(&db, aster_forge_utils::id::RuntimeId::generate())
         .await
         .expect("mysql schema template migrations should succeed");
     let template = load_mysql_schema_template(&db).await;
@@ -1607,29 +1605,27 @@ async fn setup_with_database_url_and_pool_size(
     } else {
         pool_size
     };
-    let db_cfg = aster_drive::config::DatabaseConfig {
+    let db_cfg = aster_forge_db::DatabaseConfig {
         url: database_url.into(),
         pool_size,
         retry_count: 0,
     };
-    let schema_db_cfg = aster_drive::config::DatabaseConfig {
+    let schema_db_cfg = aster_forge_db::DatabaseConfig {
         url: database_url.into(),
         pool_size: 1,
         retry_count: 0,
     };
-    let schema_db = aster_drive::db::connect_with_metrics(
-        &schema_db_cfg,
-        aster_drive_metrics::NoopMetrics::arc(),
-    )
+    let schema_db = aster_drive::db::connection::open(
+        &schema_db_cfg, &aster_drive_metrics::NoopMetrics::arc())
     .await
-    .unwrap();
+    .unwrap().writer().clone();
 
     // 跑迁移
     let used_mysql_schema_template = should_use_mysql_schema_template(database_url);
     if used_mysql_schema_template {
         clone_mysql_schema_from_template(&schema_db).await;
     } else {
-        aster_drive_migration::Migrator::up(&schema_db, None)
+        aster_drive::db::connection::migrate(&schema_db, aster_forge_utils::id::RuntimeId::generate())
             .await
             .unwrap();
     }
@@ -1640,9 +1636,9 @@ async fn setup_with_database_url_and_pool_size(
             .close()
             .await
             .expect("schema setup connection should close before opening concurrent writer pool");
-        aster_drive::db::connect_with_metrics(&db_cfg, aster_drive_metrics::NoopMetrics::arc())
+        aster_drive::db::connection::open(&db_cfg, &aster_drive_metrics::NoopMetrics::arc())
             .await
-            .expect("concurrent test writer pool should connect")
+            .expect("concurrent test writer pool should connect").writer().clone()
     };
     // 每个测试用独立临时目录避免并行竞争
     let test_dir = format!("/tmp/asterdrive-test-{}", uuid::Uuid::new_v4());
@@ -1868,14 +1864,14 @@ pub async fn flush_mail_outbox_with(
 pub fn extract_cookie<B>(resp: &actix_web::dev::ServiceResponse<B>, name: &str) -> Option<String> {
     let value = resp
         .response()
-        .cookies()
+        .cookies_0_18()
         .find(|c| c.name() == name)
         .map(|c| c.value().to_string())?;
 
     if matches!(name, "aster_access" | "aster_refresh")
         && let Some(csrf_token) = resp
             .response()
-            .cookies()
+            .cookies_0_18()
             .find(|cookie| cookie.name() == "aster_csrf")
             .map(|cookie| cookie.value().to_string())
     {
@@ -1944,8 +1940,8 @@ pub async fn extract_verification_token_from_mail_sender_or_outbox(
         .map(str::to_string)
 }
 
-pub fn system_config_model(key: &str, value: &str) -> aster_forge_db::system_config::Model {
-    aster_forge_db::system_config::Model {
+pub fn system_config_model(key: &str, value: &str) -> aster_forge_config::SystemConfigEntry {
+    aster_forge_config::SystemConfigEntry {
         id: 0,
         key: key.to_string(),
         value: value.to_string(),

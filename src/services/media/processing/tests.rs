@@ -4,7 +4,7 @@ use crate::config::{RuntimeConfig, media_processing::MEDIA_PROCESSING_REGISTRY_J
 use actix_web::ResponseError;
 use aster_drive_model::types::MediaProcessorKind;
 use aster_forge_config::{ConfigSource, ConfigValueType};
-use aster_forge_db::system_config;
+use aster_forge_config::SystemConfigEntry;
 use chrono::Utc;
 use image::{GenericImageView, ImageFormat, Rgb, RgbImage};
 use std::io::Cursor;
@@ -13,8 +13,8 @@ use super::avatar::{generate_avatar_variants, validate_avatar_dimensions};
 use super::resolve::resolve_avatar_processor;
 use super::shared::{known_image_preview_cache_paths, known_thumbnail_cache_paths};
 
-fn config_model(key: &str, value: &str) -> system_config::Model {
-    system_config::Model {
+fn config_model(key: &str, value: &str) -> SystemConfigEntry {
+    SystemConfigEntry {
         id: 0,
         key: key.to_string(),
         value: value.to_string(),
