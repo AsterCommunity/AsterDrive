@@ -5,6 +5,7 @@
 )]
 
 pub mod accounts;
+pub mod migrations;
 pub mod task_wakeup;
 
 use aster_drive::runtime::PrimaryAppState;
@@ -562,45 +563,6 @@ static MYSQL_SCHEMA_TEMPLATE_CACHE: tokio::sync::OnceCell<MySqlSchemaTemplate> =
 fn test_container_suite() -> &'static TestContainerSuite {
     static SUITE: OnceLock<TestContainerSuite> = OnceLock::new();
     SUITE.get_or_init(|| TestContainerSuite::new("asterdrive"))
-}
-
-async fn drop_stale_test_databases(
-    backend: sea_orm::DbBackend,
-    admin_database_url: &str,
-    database_names: &[String],
-) {
-    if database_names.is_empty() {
-        return;
-    }
-
-    use sea_orm::ConnectionTrait;
-
-    let admin_cfg = aster_forge_db::DatabaseConfig {
-        url: admin_database_url.into(),
-        pool_size: 1,
-        retry_count: 0,
-    };
-    let admin_db =
-        aster_drive::db::connection::open(&admin_cfg, &aster_drive_metrics::NoopMetrics::arc())
-            .await
-            .expect("stale test database cleanup should connect")
-            .writer()
-            .clone();
-
-    for database_name in database_names {
-        let drop_sql = format!(
-            "DROP DATABASE IF EXISTS {}",
-            quote_database_identifier(backend, database_name)
-        );
-        admin_db
-            .execute_unprepared(&drop_sql)
-            .await
-            .expect("stale test database should drop");
-    }
-    admin_db
-        .close()
-        .await
-        .expect("stale test database cleanup connection should close");
 }
 
 async fn configure_mysql_test_user(admin_database_url: &str, username: &str, password: &str) {
@@ -2594,6 +2556,20 @@ pub fn audit_key() -> aster_forge_utils::idempotency_key::IdempotencyKey {
         uuid::Uuid::new_v4()
     ))
     .expect("test audit key should parse")
+}
+
+/// The scheduled task store over a database another process migrated, after checking its schema.
+pub async fn existing_scheduled_task_store(
+    db: &sea_orm::DatabaseConnection,
+) -> aster_forge_tasks::ScheduledTaskDbStore {
+    use aster_forge_db::schema::ForgeStore as _;
+    let ready = aster_forge_db::schema::SchemaPreflight::new(db)
+        .require::<aster_forge_tasks::ScheduledTaskDbStore>()
+        .run()
+        .await
+        .expect("the scheduled task schema should be migrated");
+    aster_forge_tasks::ScheduledTaskDbStore::connect(&ready)
+        .expect("the scheduled task store should connect")
 }
 
 /// The runtime lease store over a database another process migrated, after checking its schema.

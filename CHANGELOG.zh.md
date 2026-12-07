@@ -9,6 +9,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Breaking Changes
 
+- **需先升级到 v0.7.3** — 升级到本版本前必须先升级到 v0.7.3。更早的版本先升级到 v0.7.3 并启动一次以完成迁移，再升级到本版本。
+
 - **所有用户都会被登出一次** — 每个账号获得一个公开 ID（随机 UUID v4，迁移 `m20261208_000006_add_user_public_ids`），访问令牌和刷新令牌的主体（`sub`）改为这个公开 ID。升级前签发的令牌携带数字账号 ID，会被拒绝；迁移同时删除所有已保存的会话，所以升级后每个用户都需要重新登录一次。公开 ID 不会改变，也不出现在任何 API 响应中。(#749，部分)
 
 - **基础设施表归 Forge 所有** — `system_config`、`audit_logs`、`mail_outbox`、`scheduled_tasks` 和 `runtime_leases` 迁入 AsterForge 0.1.0-beta.1 自己维护和迁移的 `aster_forge_*` 表（迁移历史在 `aster_forge_migrations`）。迁移 `m20261208_000001` 到 `m20261208_000005` 复制旧表的行并删除旧表。这是硬切换：新实例迁移前必须停掉所有旧实例。(#822)

@@ -105,7 +105,7 @@ pub const BASELINE_MIGRATION_NAME: &str = "m20260512_000001_baseline_schema";
 
 /// Migration lock namespace (also the MySQL named lock). It is a persistent deployment contract:
 /// instances of different versions serialize on it, so it never changes.
-pub const MIGRATION_LOCK_NAMESPACE: &str = "aster_drive:database_migrations";
+pub(crate) const MIGRATION_LOCK_NAMESPACE: &str = "aster_drive:database_migrations";
 
 const MIGRATION_TABLE: &str = "seaql_migrations";
 const RESOURCE_LOCK_REFACTOR_MIGRATION: &str = "m20260803_000001_refactor_resource_locks";
@@ -119,7 +119,8 @@ const APPLICATION_SCHEMA_SENTINELS: &[&str] = &["users", "storage_policies", "fo
 
 /// The product step [`run`] hands to Forge: guards the product history, applies the current
 /// release line ([`CurrentMigrator`]) and validates SQLite foreign keys, all under the Forge
-/// migration lock and inside its transaction where the backend has one.
+/// migration lock. Transaction scope is Forge's `run_product_migrations`' and sea-orm's per
+/// backend; MySQL commits DDL statement by statement.
 pub struct Migrator;
 
 /// Ordered registry of every migration on the current release line.
@@ -302,6 +303,7 @@ impl MigratorTrait for Migrator {
     {
         let executor = db.into_database_executor();
         let history = inspect_migration_history(&executor).await?;
+        // TODO(AF #401): the v0.7.3 upgrade floor folds into Forge's product-declared floor.
         if history.track == MigrationTrack::Unknown {
             return Err(migration_state_error(format!(
                 "database contains unsupported migration versions: {}. Upgrade from a supported \
@@ -559,6 +561,8 @@ pub async fn qiniu_online_upgrade_schema_ready(
             .await?)
 }
 
+// TODO(AF #402): the SQLite-safe product step (foreign keys off and restored, the
+// `foreign_key_check`, the single-writer check) moves into Forge's `run_product_migrations`.
 async fn set_sqlite_foreign_keys(
     database: &DatabaseConnection,
     enabled: bool,

@@ -45,7 +45,8 @@ const MIGRATION_TAG_NAME: &str = "Migrated Tag";
 const MIGRATION_TAG_NORMALIZED_NAME: &str = "migrated tag";
 const MIGRATION_TAG_COLOR: &str = "#2563eb";
 const MIGRATION_TAG_PROPERTY_NAMESPACE: &str = "system.tags";
-const MIGRATION_SCHEDULED_TASK_ID: &str = "aster_drive:migration_fixture";
+const MIGRATION_SCHEDULED_TASK_NAME: &str = "migration_fixture";
+const MIGRATION_SCHEDULED_TASK_ID: &str = "com.astercosm.drive:migration_fixture";
 const MIGRATION_RUNTIME_LEASE_ID: &str = "aster_drive.migration_fixture";
 const MIGRATION_FILE_CREATE_KEY_HASH: &str =
     "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef";
@@ -251,6 +252,8 @@ mod completions;
 mod config;
 #[path = "cli_cases/database_migration.rs"]
 mod database_migration;
+#[path = "cli_cases/database_migration_forge.rs"]
+mod database_migration_forge;
 #[path = "cli_cases/doctor.rs"]
 mod doctor;
 #[path = "cli_cases/fast_paths.rs"]

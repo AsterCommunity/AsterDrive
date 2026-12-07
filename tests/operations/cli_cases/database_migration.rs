@@ -337,7 +337,7 @@ async fn test_migration_backfills_storage_migration_result_renamed_opaque_count(
     .await
     .unwrap();
 
-    CurrentMigrator::up(&db, None).await.unwrap();
+    common::migrations::migrate_to_current(&db).await;
 
     let task = aster_drive_model::entities::background_task::Entity::find()
         .one(&db)
@@ -518,7 +518,7 @@ async fn test_root_binary_database_migrate_rejects_current_history_with_missing_
     target_db
         .execute_raw(Statement::from_string(
             DbBackend::Sqlite,
-            "DROP TABLE runtime_leases",
+            "DROP TABLE aster_forge_runtime_leases",
         ))
         .await
         .unwrap();
@@ -540,9 +540,9 @@ async fn test_root_binary_database_migrate_rejects_current_history_with_missing_
     let error_json: Value = serde_json::from_slice(&output.stderr)
         .expect("schema drift failure should remain structured JSON");
     assert!(
-        error_json["error"]["message"].as_str().is_some_and(
-            |message| message.contains(aster_forge_runtime::legacy::RUNTIME_LEASES_TABLE)
-        ),
+        error_json["error"]["message"]
+            .as_str()
+            .is_some_and(|message| message.contains("aster_forge_runtime_leases")),
         "schema drift error should name the missing runtime lease table: {error_json}"
     );
 }
@@ -585,12 +585,12 @@ async fn test_root_binary_database_migrate_sqlite_to_postgres_happy_path() {
     assert!(
         migrated_tables
             .iter()
-            .any(|table| table["name"] == aster_forge_tasks::legacy::SCHEDULED_TASKS_TABLE)
+            .any(|table| table["name"] == "aster_forge_scheduled_tasks")
     );
     assert!(
         migrated_tables
             .iter()
-            .any(|table| table["name"] == aster_forge_runtime::legacy::RUNTIME_LEASES_TABLE)
+            .any(|table| table["name"] == "aster_forge_runtime_leases")
     );
     assert_eq!(
         output_json["data"]["source"]["database_url"],

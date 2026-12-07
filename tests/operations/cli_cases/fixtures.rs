@@ -167,7 +167,7 @@ async fn seed_runtime_coordination_fixture(db: &DatabaseConnection) {
             .values_panic([
                 MIGRATION_SCHEDULED_TASK_ID.into(),
                 "com.astercosm.drive".into(),
-                "migration_fixture".into(),
+                MIGRATION_SCHEDULED_TASK_NAME.into(),
                 "Migration fixture".into(),
                 next_run_at.into(),
                 Option::<String>::None.into(),
@@ -807,22 +807,21 @@ pub(super) async fn assert_migrated_fixture(
         &format!("SELECT color FROM tags WHERE name = '{MIGRATION_TAG_NAME}'"),
     )
     .await;
-    let scheduled_task = scalar_string(
-        &target_db,
-        target_backend,
-        &format!(
-            "SELECT namespace FROM aster_forge_scheduled_tasks WHERE task_id = '{MIGRATION_SCHEDULED_TASK_ID}'"
-        ),
-    )
-    .await;
-    let runtime_lease_owner = scalar_string(
-        &target_db,
-        target_backend,
-        &format!(
-            "SELECT owner_id FROM aster_forge_runtime_leases WHERE lease_id = '{MIGRATION_RUNTIME_LEASE_ID}'"
-        ),
-    )
-    .await;
+    let scheduled_task = common::existing_scheduled_task_store(&target_db)
+        .await
+        .find(&aster_forge_tasks::ScheduledTaskKey::new(
+            aster_forge_utils::reverse_dns::ReverseDns::new("com.astercosm.drive"),
+            aster_forge_tasks::ScheduledTaskName::new(MIGRATION_SCHEDULED_TASK_NAME),
+        ))
+        .await
+        .expect("read the copied scheduled task")
+        .expect("the scheduled task should be copied");
+    let runtime_lease = common::existing_runtime_lease_store(&target_db)
+        .await
+        .find(MIGRATION_RUNTIME_LEASE_ID)
+        .await
+        .expect("read the copied runtime lease")
+        .expect("the runtime lease should be copied");
 
     assert_eq!(users, 1);
     assert_eq!(folders, 1);
@@ -872,6 +871,22 @@ pub(super) async fn assert_migrated_fixture(
         MIGRATION_MASTER_STORAGE_NAMESPACE
     );
     assert_eq!(migrated_tag_color, MIGRATION_TAG_COLOR);
-    assert_eq!(scheduled_task, "com.astercosm.drive");
-    assert_eq!(runtime_lease_owner, "old-runtime");
+    let at = |value: &str| {
+        chrono::DateTime::parse_from_rfc3339(value)
+            .unwrap()
+            .with_timezone(&Utc)
+    };
+    assert_eq!(scheduled_task.display_name, "Migration fixture");
+    assert_eq!(scheduled_task.next_run_at, at("2026-07-13T02:00:00Z"));
+    assert_eq!(
+        scheduled_task.last_finished_at,
+        Some(at("2026-07-13T01:20:00Z"))
+    );
+    assert_eq!(
+        scheduled_task.last_claimed_at,
+        Some(at("2026-07-13T01:15:00Z"))
+    );
+    assert_eq!(runtime_lease.owner.owner_id, "old-runtime");
+    assert_eq!(runtime_lease.owner.expires_at, at("2026-07-13T03:00:00Z"));
+    assert_eq!(runtime_lease.last_renewed_at, at("2026-07-13T01:30:00Z"));
 }

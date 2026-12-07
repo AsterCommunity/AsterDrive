@@ -21,10 +21,34 @@ pub(in crate::cli) fn backend_name(backend: DbBackend) -> &'static str {
     }
 }
 
+/// Shown for a database no Forge migration ran on: every Forge entry is pending.
+const FORGE_HISTORY_EMPTY: &str = "<every AsterForge migration>";
+
+/// Every migration a run on `db` would apply: AsterForge's (they run first), then AsterDrive's.
+///
+/// # Errors
+///
+/// A validation error for a history this build does not know (either track); a database error
+/// when a history cannot be read.
 pub(in crate::cli) async fn pending_migrations<C>(db: &C) -> Result<Vec<String>>
 where
     C: ConnectionTrait,
 {
+    let forge = aster_forge_db_migration::inspect_forge_history(
+        db,
+        &aster_drive_migration::forge_migrations(),
+    )
+    .await
+    .map_err(|error| match error {
+        aster_forge_db_migration::ForgeMigrationsError::UnknownHistory(unknown) => {
+            AsterError::validation_error(format!(
+                "database contains unknown AsterForge migration versions: {}",
+                unknown.unknown.join(", ")
+            ))
+        }
+        // The CLI reports to the operator: the cause chain names the failed step.
+        other => AsterError::database_operation(other.operator_detail().to_string()),
+    })?;
     let history = inspect_migration_history(db)
         .await
         .map_aster_err(AsterError::database_operation)?;
@@ -35,7 +59,12 @@ where
         )));
     }
 
-    Ok(history.effective_pending().to_vec())
+    let mut pending = match forge {
+        aster_forge_db_migration::ForgeHistory::Empty => vec![FORGE_HISTORY_EMPTY.to_string()],
+        aster_forge_db_migration::ForgeHistory::Current { pending } => pending,
+    };
+    pending.extend(history.effective_pending().iter().cloned());
+    Ok(pending)
 }
 
 fn unsupported_migration_versions_label(history: &MigrationHistory) -> String {

@@ -366,7 +366,10 @@ async fn test_mail_outbox_permanent_failure_fails_the_mail_and_audits_it() {
     assert_eq!(details["to_address"], "user@example.com");
     assert_eq!(details["template_code"], "register_activation");
     assert_eq!(details["attempt_count"], 1);
-    assert_eq!(details["error"], "the mail recipient address is invalid");
+    assert_eq!(
+        details["error"],
+        "the SMTP server refused the mail permanently (reply 550)"
+    );
 }
 
 #[tokio::test]

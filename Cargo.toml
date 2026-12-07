@@ -300,6 +300,9 @@ aster_forge_crypto = { workspace = true, features = ["hmac", "secret-envelope"] 
 # Backends and the database TLS backend are selected once, on aster_forge_db_migration in
 # aster_drive_migration.
 aster_forge_db = { workspace = true }
+# The CLI reads the Forge migration history (`inspect_forge_history`); backends stay selected on
+# aster_drive_migration.
+aster_forge_db_migration = { workspace = true }
 aster_forge_external_auth = { workspace = true, features = ["github", "google", "microsoft", "qq", "sea-orm"] }
 aster_forge_events = { workspace = true, features = ["redis"] }
 aster_forge_file_classification = { workspace = true, features = ["sea-orm"] }
@@ -417,6 +420,8 @@ aster_forge_config = { workspace = true, features = ["test-support"] }
 aster_forge_mail = { workspace = true, features = ["test-support"] }
 aster_forge_runtime = { workspace = true, features = ["test-support"] }
 aster_forge_tasks = { workspace = true, features = ["test-support"] }
+# `ManualClock` for tests that move a store's clock.
+aster_forge_utils = { workspace = true, features = ["test-support"] }
 aster_forge_test = { workspace = true, features = ["mysql", "postgres", "process", "redis", "smtp"] }
 aws-smithy-http-client = { workspace = true, features = ["test-util"] }
 hkdf = { workspace = true }
