@@ -399,3 +399,31 @@ async fn a_value_that_is_not_an_envelope_is_malformed_even_with_a_legacy_key() {
         Resealed::Malformed
     );
 }
+
+/// Fail fast covers every source: a malformed short-lived row (a pending TOTP setup whose secret
+/// is not an envelope) refuses startup too, with or without the legacy key.
+#[tokio::test]
+async fn a_malformed_short_lived_row_refuses_startup() {
+    let db = database().await;
+    insert_user(&db, "unrelated").await;
+    let user_id = insert_user(&db, "malformed-setup").await;
+    insert_setup_flow(
+        &db,
+        user_id,
+        "not an envelope".to_owned(),
+        Duration::minutes(5),
+    )
+    .await;
+
+    for legacy in [Some(LEGACY_KEY), None] {
+        let reports = reseal_mfa(&db, legacy).await;
+        assert_eq!(reports[1].malformed, vec![user_id]);
+        let error = finish(&mfa_keys(legacy), &reports, &[])
+            .expect_err("a malformed short-lived row refuses startup")
+            .to_string();
+        assert!(
+            error.contains(&format!("mfa_totp_setup_flows (user_id {user_id})")),
+            "{error}"
+        );
+    }
+}

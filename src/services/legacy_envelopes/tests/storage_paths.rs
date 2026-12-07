@@ -271,3 +271,46 @@ async fn a_pre_v0_5_cleanup_task_is_obsolete_and_never_refuses_startup() {
         assert_eq!(task_payload(&db, task).await, payload);
     }
 }
+
+/// A v0.4 cleanup task of an S3 policy: no driver snapshot, plaintext keys in the policy
+/// snapshot, a driver type and no connector. It is obsolete like the snapshot-carrying ones,
+/// not silently current.
+#[tokio::test]
+async fn a_pre_v0_5_cleanup_task_without_a_snapshot_is_obsolete() {
+    let (db, policy_id) = database_with_policy().await;
+    let payload = json!({
+        "policy": {
+            "id": policy_id,
+            "name": "deleted s3",
+            "driver_type": "s3",
+            "endpoint": "https://s3.example.test",
+            "bucket": "archive",
+            "access_key": "AKIA-plaintext",
+            "secret_key": "plaintext-secret",
+            "base_path": "",
+            "remote_node_id": null,
+            "remote_storage_target_key": null,
+            "max_file_size": 0,
+            "allowed_types": "[]",
+            "options": "{}",
+            "is_default": false,
+            "chunk_size": 0
+        },
+        "driver_snapshot": null,
+        "temp_keys": ["owned-object"],
+        "multipart_uploads": []
+    });
+    let task = insert_cleanup_task(&db, &payload).await;
+
+    let keys = storage_keys(None);
+    let report = reseal_source(&db, &keys, &CleanupTasks).await.unwrap();
+
+    assert_eq!(report.obsolete, vec![task]);
+    assert!(
+        report
+            .obsolete_advice
+            .is_some_and(|advice| advice.contains("before v0.5.0"))
+    );
+    finish(&keys, &[report], &[]).expect("an obsolete task never refuses startup");
+    assert_eq!(task_payload(&db, task).await, payload);
+}

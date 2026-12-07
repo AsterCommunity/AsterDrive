@@ -196,9 +196,6 @@ pub(crate) enum RowReseal<T> {
     /// The row does not hold what its source stores (a value that is not an envelope, a payload
     /// that does not parse); the row is left as it is.
     Malformed,
-    /// The row is in a format no release can use any more and holds no secret to reseal; it is
-    /// left as it is and listed.
-    Obsolete,
 }
 
 impl From<Resealed> for RowReseal<String> {
@@ -233,9 +230,6 @@ pub(crate) trait EnvelopeSource {
     /// what lets the operator remove the legacy key; for a short-lived one, what the users do.
     const UNREADABLE_ADVICE: &'static str;
 
-    /// What is done about obsolete rows ([`RowReseal::Obsolete`]), for a source that has them.
-    const OBSOLETE_ADVICE: &'static str = "no release can use these rows any more; delete them";
-
     /// The rows after `after_id`, in id order, at most `limit`.
     fn page(
         &self,
@@ -250,6 +244,14 @@ pub(crate) trait EnvelopeSource {
     /// The id the operator acts on: the user, the storage policy, the remote storage target or
     /// the task.
     fn reported_id(row: &Self::Row) -> i64;
+
+    /// What is done about `row` when it is in a format no release can use any more and holds no
+    /// secret to reseal: such a row is listed with this advice, never resealed, and never refuses
+    /// startup. `None` for every row of most sources.
+    fn obsolete(&self, row: &Self::Row) -> Option<&'static str> {
+        let _ = row;
+        None
+    }
 
     /// The stored value with every envelope resealed, when one needs it.
     fn reseal(&self, keys: &EnvelopeKeys, row: &Self::Row) -> Result<RowReseal<String>>;
@@ -293,8 +295,8 @@ pub(crate) struct SourceReport {
     pub persistent: bool,
     /// What is done about unreadable rows.
     pub unreadable_advice: &'static str,
-    /// What is done about obsolete rows.
-    pub obsolete_advice: &'static str,
+    /// What is done about the obsolete rows, given by the source that found them.
+    pub obsolete_advice: Option<&'static str>,
     /// Rows resealed under the current key by this pass.
     pub resealed: u64,
     /// The reported ids of rows holding an envelope neither key opens, ascending, once each.
@@ -331,7 +333,6 @@ pub(crate) async fn reseal_source<S: EnvelopeSource>(
         id_name: S::ID_NAME,
         persistent: S::PERSISTENT,
         unreadable_advice: S::UNREADABLE_ADVICE,
-        obsolete_advice: S::OBSOLETE_ADVICE,
         ..SourceReport::default()
     };
     let mut after_id = 0;
@@ -342,6 +343,11 @@ pub(crate) async fn reseal_source<S: EnvelopeSource>(
         };
         after_id = S::id(last);
         for row in &page {
+            if let Some(advice) = source.obsolete(row) {
+                report.obsolete.push(S::reported_id(row));
+                report.obsolete_advice = Some(advice);
+                continue;
+            }
             match source.reseal(keys, row)? {
                 RowReseal::Current => {}
                 RowReseal::Replace(replacement) => {
@@ -351,7 +357,6 @@ pub(crate) async fn reseal_source<S: EnvelopeSource>(
                 }
                 RowReseal::Unreadable => report.unreadable.push(S::reported_id(row)),
                 RowReseal::Malformed => report.malformed.push(S::reported_id(row)),
-                RowReseal::Obsolete => report.obsolete.push(S::reported_id(row)),
             }
         }
     }
@@ -424,7 +429,7 @@ pub(crate) fn finish(
             count = report.obsolete.len(),
             ids = %listed_ids(report.id_name, &report.obsolete),
             "{}",
-            report.obsolete_advice
+            report.obsolete_advice.unwrap_or_default()
         );
     }
     for report in reports

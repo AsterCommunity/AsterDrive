@@ -125,8 +125,7 @@ async fn convert_with(
                         let status = read_string(db, table, "status", "id", id)
                             .await?
                             .ok_or_else(|| failure(table, id, "task disappeared"))?;
-                        // A canceled task can be retried, so it is converted like a failed one.
-                        if status == "succeeded" {
+                        if matches!(status.as_str(), "succeeded" | "canceled") {
                             continue;
                         }
                         let raw = value

@@ -143,7 +143,7 @@ Earlier releases named the master key `mfa_secret_key` and accepted any value fo
    - MFA factors by `user_id`: an administrator resets MFA for these users, who then enroll again.
    - Storage policy credentials by `policy_id`: enter the credentials of these storage policies again.
    - Remote storage target credentials by `target_id`: enter the credentials of these remote storage targets again.
-   - Storage cleanup tasks by `task_id`: such a task fails when it runs, as its credentials cannot be opened. Then remove it with the administrator task cleanup (kind `storage_policy_temp_cleanup`, status `failed` or `canceled`). That cleanup removes every `storage_policy_temp_cleanup` task of that status finished before the chosen cutoff, not only the listed ones, and the temporary objects those tasks would have deleted stay at the provider.
+   - Storage cleanup tasks by `task_id`: such a task fails when it runs, as its credentials cannot be opened. Then remove it with the administrator task cleanup (kind `storage_policy_temp_cleanup`, status `failed`; the status is one value per call, and leaving it out also removes succeeded tasks). That cleanup removes every `storage_policy_temp_cleanup` task of that status finished before the chosen cutoff, not only the listed ones, and the temporary objects those tasks would have deleted stay at the provider.
 
    TOTP setups in progress whose secrets neither key opens are listed by `user_id` too, but never hold startup or the legacy setting: those users start the setup again. Storage cleanup tasks written before v0.5.0 use a snapshot format no release can run; they hold no secret to reseal, never hold startup, and are listed by `task_id` so you can remove them the same way once they have failed.
 

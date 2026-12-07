@@ -144,8 +144,17 @@ impl EnvelopeSource for RemoteTargetCredentials {
 /// cancels or deletes one task, so they fail when they run and are removed in bulk.
 const CLEANUP_TASK_REMOVAL: &str = "these storage cleanup tasks fail when they run, as their \
      credentials cannot be opened; then remove them with the administrator task cleanup (kind \
-     storage_policy_temp_cleanup, status failed or canceled). It removes every \
-     storage_policy_temp_cleanup task of that status finished before the chosen cutoff, and the \
+     storage_policy_temp_cleanup, status failed; one status per call, and leaving the status out \
+     also removes succeeded tasks). It removes every task of that kind and status finished \
+     before the chosen cutoff, and the temporary objects those tasks would have deleted stay at \
+     the provider";
+
+/// What an operator does about cleanup tasks written before v0.5.0.
+const PRE_CONNECTOR_TASK: &str = "these storage cleanup tasks were written before v0.5.0 in a \
+     format no release can run, and hold no secret to reseal; they fail when they run. Then \
+     remove them with the administrator task cleanup (kind storage_policy_temp_cleanup, status \
+     failed; one status per call, and leaving the status out also removes succeeded tasks). It \
+     removes every task of that kind and status finished before the chosen cutoff, and the \
      temporary objects those tasks would have deleted stay at the provider";
 
 /// Storage cleanup tasks that may still run, including failed and canceled ones an administrator
@@ -160,12 +169,6 @@ impl EnvelopeSource for CleanupTasks {
     const ID_NAME: &'static str = "task_id";
     const PERSISTENT: bool = true;
     const UNREADABLE_ADVICE: &'static str = CLEANUP_TASK_REMOVAL;
-    const OBSOLETE_ADVICE: &'static str = "these storage cleanup tasks were written before \
-         v0.5.0 in a snapshot format no release can run, and hold no secret to reseal; they fail \
-         when they run. Then remove them with the administrator task cleanup (kind \
-         storage_policy_temp_cleanup, status failed or canceled). It removes every \
-         storage_policy_temp_cleanup task of that status finished before the chosen cutoff, and \
-         the temporary objects those tasks would have deleted stay at the provider";
 
     async fn page(
         &self,
@@ -184,6 +187,15 @@ impl EnvelopeSource for CleanupTasks {
         row.id
     }
 
+    /// A task written before v0.5.0 (#469): its policy snapshot names a driver type and no
+    /// connector. No release since can run it, and it holds no secret to reseal.
+    fn obsolete(&self, row: &Self::Row) -> Option<&'static str> {
+        let payload = serde_json::from_str::<Value>(row.payload_json.as_ref()).ok()?;
+        let policy = payload.get("policy")?;
+        (policy.get("driver_type").is_some() && policy.get("connector_id").is_none())
+            .then_some(PRE_CONNECTOR_TASK)
+    }
+
     fn reseal(&self, keys: &EnvelopeKeys, row: &Self::Row) -> Result<RowReseal<String>> {
         let Ok(mut payload) = serde_json::from_str::<Value>(row.payload_json.as_ref()) else {
             return Ok(RowReseal::Malformed);
@@ -197,11 +209,6 @@ impl EnvelopeSource for CleanupTasks {
         else {
             return Ok(RowReseal::Current);
         };
-        // Before v0.5.0 (#469) the snapshot was tagged by driver kind and had no connector id;
-        // no release since can run such a task.
-        if snapshot.get("kind").is_some() && snapshot.get("connector_id").is_none() {
-            return Ok(RowReseal::Obsolete);
-        }
         let Some(connector_id) = snapshot
             .get("connector_id")
             .and_then(Value::as_str)
@@ -217,7 +224,6 @@ impl EnvelopeSource for CleanupTasks {
             RowReseal::Current => Ok(RowReseal::Current),
             RowReseal::Unreadable => Ok(RowReseal::Unreadable),
             RowReseal::Malformed => Ok(RowReseal::Malformed),
-            RowReseal::Obsolete => Ok(RowReseal::Obsolete),
         }
     }
 

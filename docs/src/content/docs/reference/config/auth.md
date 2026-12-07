@@ -143,7 +143,7 @@ ASTER__AUTH__BOOTSTRAP_INSECURE_COOKIES=false
    - MFA 因子按 `user_id` 列出：管理员为这些用户重置 MFA，用户再重新绑定。
    - 存储策略凭据按 `policy_id` 列出：为这些存储策略重新填写凭据。
    - 远程存储目标凭据按 `target_id` 列出：为这些远程存储目标重新填写凭据。
-   - 存储清理任务按 `task_id` 列出：这类任务运行时会因为凭据解不开而失败。之后用管理员任务清理（kind 为 `storage_policy_temp_cleanup`，status 为 `failed` 或 `canceled`）删除。这个清理会删除所选截止时间之前结束的、该状态的所有 `storage_policy_temp_cleanup` 任务，而不只是列出的那些；这些任务本来要清理的临时对象会留在存储服务商那里。
+   - 存储清理任务按 `task_id` 列出：这类任务运行时会因为凭据解不开而失败。之后用管理员任务清理（kind 为 `storage_policy_temp_cleanup`，status 为 `failed`；每次调用只能指定一个 status，不指定时还会删除已成功的任务）删除。这个清理会删除所选截止时间之前结束的、该状态的所有 `storage_policy_temp_cleanup` 任务，而不只是列出的那些；这些任务本来要清理的临时对象会留在存储服务商那里。
 
    两把密钥都解不开的正在进行的 TOTP 绑定也按 `user_id` 列出，但它们既不会阻止启动，也不需要保留 legacy 配置项：这些用户重新开始绑定即可。v0.5.0 之前写入的存储清理任务使用的快照格式已没有任何版本能执行；它们不含需要重新加密的密钥，不会阻止启动，会按 `task_id` 列出，等它们失败后用同样的方式删除。
 
