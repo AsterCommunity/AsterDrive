@@ -16,10 +16,10 @@ pub fn token_hash(token: &str) -> String {
 }
 
 /// The sealer of MFA secrets under `auth.master_key`.
-pub(crate) fn sealer(auth: &AuthConfig) -> Result<SecretSealer> {
+fn sealer(auth: &AuthConfig) -> Result<SecretSealer> {
     Ok(SecretSealer::new(
         MFA_SECRET_CONTEXT,
-        auth.validated_master_key()?,
+        master_key(MasterKeySetting::Master, &auth.master_key)?,
     ))
 }
 
