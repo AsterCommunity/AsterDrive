@@ -11,7 +11,21 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 - **先校验密码再判断账号状态** — 网页登录和 WebDAV Basic Auth 先校验密码（未知标识符和 WebDAV 用户名校验 dummy hash），再看账号状态，未知、密码错误、禁用、待激活四种拒绝都做一次 Argon2 校验，不再按账号状态提前返回。响应不变：网页登录四种情况仍返回 `401 auth.credentials_failed`，WebDAV 返回 `401`。透明的密码哈希升级只在登录成功时执行。(#792)
 
+### Changed
+
+- **产品标识统一到 `com.astercosm.drive`** — AsterDrive 交给 Forge 机制的标识改为组织命名空间下的反向域名：配置同步命名空间为 `com.astercosm.drive`，`config_sync.topic` 默认值为 `com.astercosm.drive.config_reload`（跨实例存储事件派生为 `com.astercosm.drive.storage_events`），反向隧道 owner lease 为 `com.astercosm.drive.remote-tunnel.node-<id>`，调度运行任务记录使用 `com.astercosm.drive` 去重命名空间。新旧实例之间不再互通 reload 和存储事件，属于硬切换：启动本版本前先停止所有实例（本版本的 Forge 表导入本就要求这样做）。显式配置过 `config_sync.topic` 的部署保留原 topic。(#818)
+
+- **存储连接器 id 校验为反向域名** — 连接器 id 遵循 Forge `ReverseDns` 规则（至少两段，每段以小写字母开头，仅含 `[a-z0-9_-]`）；内置 id 在编译期校验，保持 `asterdrive.storage.*` 不变。迁移 `m20261208_000007_check_storage_connector_ids` 不修改数据：发现不合规的已存 id（存储策略、远端存储目标及其凭据）时拒绝升级并逐条列出，以便在上一版本中修正。请求中携带格式错误的连接器 id 会在解析请求体时被拒绝。内置 id 改名由 #841 跟踪，action 与 promotion id 格式由 #842 跟踪。(#815)
+
+- **Prometheus 抓取认证改用 Forge** — `/health/metrics` 的 Basic 认证改用 Forge 的 `MetricsBasicAuth` 中间件，realm 为 `AsterDrive metrics`；响应不变（每次拒绝都是带 `WWW-Authenticate` 与 `Cache-Control: no-store` 的空 `401`）。因密码校验预算饱和被拒的抓取改为 DEBUG 日志。(#803)
+
+- **缩略图与图片预览任务改用 Forge `ensure_active_task`** — 请求触发的渲染任务遵循 Forge 的状态约定：活动任务保持不变，永久失败的任务在管理员重试前返回 `404`，成功或已取消的任务会重新生成。行为不变。(#804)
+
 ### Fixed
+
+- **远端隧道 owner 目录写入受运行时 lease 围栏保护** — owner 目录行与 tunnel lease 的围栏检查在同一事务中写入，lease 在获取或续期之后、写行之前被接管的 primary 无法再覆盖新 owner 的目录行；读取所有权改用 lease store 返回的持有者与过期时间，不再直接查询 lease 表和使用本地时钟。(#817)
+
+- **并发刷新后用户存储策略组快照过期** — 同一用户的两次策略组刷新可能乱序发布读取结果，使本地快照停留在较旧的分配。现在刷新只在读取之后没有更新的发布时才发布，否则重新读取。(#799)
 
 - **同一邮箱被两个账号占用** — `users.email` 与 `users.pending_email` 各有独立唯一索引，注册（或管理员创建、接受邀请）与另一账号并发的邮箱变更可能同时提交同一地址。迁移 `m20261130_000001_user_email_claims` 新增 `user_email_claims` 表，每个被占用地址一行并带唯一索引；写入任一列都在同一事务内占用地址，SQLite、PostgreSQL、MySQL 上都只有一个写入成功，另一个返回通用的 `400 auth.identifier_exists`。新的变更请求会释放上一个待确认地址，确认时重新校验待确认占用。迁移会回填现有地址，并清除地址已被其他账号作为主邮箱占用的待确认变更（它们本就无法确认）。回滚迁移只删除占用表，不会恢复这些被清除的待确认变更，受影响的用户需要重新发起邮箱变更。升级时请执行数据库迁移。(#791)
 

@@ -81,10 +81,7 @@ async fn runtime_factory_requires_authorization_and_reloads_revocation() {
         GoogleDriveConnector
             .build_authorized_driver(
                 &context.policy,
-                StorageConnectorRuntimeCredential::new(
-                    GoogleDriveConnector::ID,
-                    ()
-                )
+                StorageConnectorRuntimeCredential::new(GoogleDriveConnector::ID, ())
             )
             .is_err()
     );

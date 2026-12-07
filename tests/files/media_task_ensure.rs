@@ -72,7 +72,11 @@ async fn rendition_tasks(
         .collect()
 }
 
-async fn set_status(state: &PrimaryAppState, task: background_task::Model, status: BackgroundTaskStatus) {
+async fn set_status(
+    state: &PrimaryAppState,
+    task: background_task::Model,
+    status: BackgroundTaskStatus,
+) {
     let mut active = task.into_active_model();
     active.status = Set(status);
     active.update(state.writer_db()).await.unwrap();
@@ -111,9 +115,10 @@ async fn every_latest_task_state_maps_to_the_ensure_outcome() {
             assert_eq!(tasks.len(), 1, "{rendition:?}");
             set_status(&state, tasks.into_iter().next().unwrap(), status).await;
 
-            let mut wakeup =
-                common::task_wakeup::TaskWakeupProbe::new(state.background_task_dispatch_wakeup.clone())
-                    .await;
+            let mut wakeup = common::task_wakeup::TaskWakeupProbe::new(
+                state.background_task_dispatch_wakeup.clone(),
+            )
+            .await;
             let response = request_rendition!(app, token, rendition, file_id);
             let tasks = rendition_tasks(&state, rendition, file_id).await;
             match status {
@@ -122,18 +127,30 @@ async fn every_latest_task_state_maps_to_the_ensure_outcome() {
                 | BackgroundTaskStatus::Canceling
                 | BackgroundTaskStatus::Retry => {
                     assert_eq!(response.status(), 202, "{rendition:?} {status:?}");
-                    assert_eq!(tasks.len(), 1, "{rendition:?} {status:?}: active task is kept");
+                    assert_eq!(
+                        tasks.len(),
+                        1,
+                        "{rendition:?} {status:?}: active task is kept"
+                    );
                     wakeup.notified().await;
                 }
                 BackgroundTaskStatus::Failed => {
                     assert_eq!(response.status(), 404, "{rendition:?}");
                     let body: Value = test::read_body_json(response).await;
                     assert_eq!(body["code"], json!("not_found"));
-                    assert_eq!(tasks.len(), 1, "{rendition:?}: a failed task is not rebuilt");
+                    assert_eq!(
+                        tasks.len(),
+                        1,
+                        "{rendition:?}: a failed task is not rebuilt"
+                    );
                 }
                 BackgroundTaskStatus::Succeeded | BackgroundTaskStatus::Canceled => {
                     assert_eq!(response.status(), 202, "{rendition:?} {status:?}");
-                    assert_eq!(tasks.len(), 2, "{rendition:?} {status:?}: a new task is enqueued");
+                    assert_eq!(
+                        tasks.len(),
+                        2,
+                        "{rendition:?} {status:?}: a new task is enqueued"
+                    );
                     assert_eq!(
                         tasks
                             .iter()
@@ -167,14 +184,24 @@ async fn failed_rendition_task_is_not_recreated_by_repeated_requests() {
         assert_eq!(status_code, 201);
         let file_id = body["data"]["id"].as_i64().unwrap();
 
-        assert_eq!(request_rendition!(app, token, rendition, file_id).status(), 202);
+        assert_eq!(
+            request_rendition!(app, token, rendition, file_id).status(),
+            202
+        );
         aster_drive::services::task::drain(&state).await.unwrap();
         let tasks = rendition_tasks(&state, rendition, file_id).await;
         assert_eq!(tasks.len(), 1);
-        assert_eq!(tasks[0].status, BackgroundTaskStatus::Failed, "{rendition:?}");
+        assert_eq!(
+            tasks[0].status,
+            BackgroundTaskStatus::Failed,
+            "{rendition:?}"
+        );
 
         for _ in 0..3 {
-            assert_eq!(request_rendition!(app, token, rendition, file_id).status(), 404);
+            assert_eq!(
+                request_rendition!(app, token, rendition, file_id).status(),
+                404
+            );
         }
         assert_eq!(rendition_tasks(&state, rendition, file_id).await.len(), 1);
     }

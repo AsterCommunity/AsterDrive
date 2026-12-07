@@ -209,12 +209,7 @@ fn decode(
     key: &str,
     row: &storage_policy_connector_credential::Model,
 ) -> Result<GoogleDriveCredentialV1> {
-    super::decode_typed_connector_credential(
-        key,
-        row,
-        &GoogleDriveConnector::ID,
-        1,
-    )
+    super::decode_typed_connector_credential(key, row, &GoogleDriveConnector::ID, 1)
 }
 
 fn encode(payload: &GoogleDriveCredentialV1) -> Result<serde_json::Value> {
@@ -389,15 +384,8 @@ impl StorageConnector for GoogleDriveConnector {
                 None
             },
         };
-        super::persist_connector_credential_payload(
-            db,
-            key,
-            policy_id,
-            &Self::ID,
-            1,
-            &payload,
-        )
-        .await
+        super::persist_connector_credential_payload(db, key, policy_id, &Self::ID, 1, &payload)
+            .await
     }
 
     async fn build_driver_from_connection(

@@ -207,7 +207,10 @@ fn spawn_primary(
         .env("ASTER__DATABASE__POOL_SIZE", "5")
         .env("ASTER__CONFIG_SYNC__BACKEND", "redis")
         .env("ASTER__CONFIG_SYNC__ENDPOINT", redis_url)
-        .env("ASTER__CONFIG_SYNC__TOPIC", "com.astercosm.drive.config_reload")
+        .env(
+            "ASTER__CONFIG_SYNC__TOPIC",
+            "com.astercosm.drive.config_reload",
+        )
         .env(
             "ASTER__AUTH__JWT_SECRET",
             "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef",

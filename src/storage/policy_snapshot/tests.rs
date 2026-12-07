@@ -1,7 +1,6 @@
 //! Tests for the policy snapshot: compilation, placement and versioned publication.
 
 use super::PolicySnapshot;
-use aster_forge_db::DatabaseConfig;
 use crate::db;
 use crate::db::repository::{managed_follower_repo, policy_group_repo, policy_repo, user_repo};
 use crate::services::storage_policy::policy::placement::{
@@ -12,6 +11,7 @@ use crate::storage::connectors::builtin_storage_connector_registry;
 use aster_drive_model::types::{
     RemoteDownloadStrategy, RemoteUploadStrategy, UserRole, UserStatus,
 };
+use aster_forge_db::DatabaseConfig;
 use chrono::Utc;
 use sea_orm::{ActiveModelTrait, EntityTrait, Set};
 
@@ -21,9 +21,13 @@ async fn setup_db() -> sea_orm::DatabaseConnection {
             url: "sqlite::memory:".into(),
             pool_size: 1,
             retry_count: 0,
-        }, &aster_drive_metrics::NoopMetrics::arc())
+        },
+        &aster_drive_metrics::NoopMetrics::arc(),
+    )
     .await
-    .unwrap().writer().clone();
+    .unwrap()
+    .writer()
+    .clone();
     crate::storage::connectors::test_support::migrate_current_storage_test_schema(&db).await;
     db
 }
@@ -43,9 +47,7 @@ async fn create_policy(
             connector_id: Set(fixture.connector_id),
             storage_config: Set(fixture.storage_config),
             max_file_size: Set(0),
-            allowed_types: Set(
-                aster_drive_model::types::StoredStoragePolicyAllowedTypes::empty(),
-            ),
+            allowed_types: Set(aster_drive_model::types::StoredStoragePolicyAllowedTypes::empty()),
             is_default: Set(is_default),
             chunk_size: Set(5_242_880),
             created_at: Set(now),
@@ -102,9 +104,7 @@ async fn create_remote_policy(
             connector_id: Set(fixture.connector_id),
             storage_config: Set(fixture.storage_config),
             max_file_size: Set(0),
-            allowed_types: Set(
-                aster_drive_model::types::StoredStoragePolicyAllowedTypes::empty(),
-            ),
+            allowed_types: Set(aster_drive_model::types::StoredStoragePolicyAllowedTypes::empty()),
             is_default: Set(false),
             chunk_size: Set(5_242_880),
             created_at: Set(now),
@@ -322,8 +322,7 @@ async fn reload_compiles_rule_targets_and_resolves_without_legacy_items() {
     let connectors = builtin_storage_connector_registry().unwrap();
     snapshot.reload(&db, &connectors).await.unwrap();
     let profile = snapshot.get_placement_profile(group.id).unwrap();
-    let context =
-        StoragePlacementContext::from_filename(group.id, "photo.jpg", 10, "image/jpeg");
+    let context = StoragePlacementContext::from_filename(group.id, "photo.jpg", 10, "image/jpeg");
     let decision = crate::services::storage_policy::policy::placement::resolve_placement(
         &profile, &context, None,
     )
@@ -546,15 +545,27 @@ async fn user_refresh_publishes_reads_and_removes_deleted_users() {
     let user = user.update(&db).await.unwrap();
     let snapshot = PolicySnapshot::new();
 
-    snapshot.refresh_user_policy_group(&db, user.id).await.unwrap();
-    assert_eq!(snapshot.resolve_default_policy_group_id(user.id), Some(group.id));
-    snapshot.refresh_user_policy_group(&db, i64::MAX).await.unwrap();
+    snapshot
+        .refresh_user_policy_group(&db, user.id)
+        .await
+        .unwrap();
+    assert_eq!(
+        snapshot.resolve_default_policy_group_id(user.id),
+        Some(group.id)
+    );
+    snapshot
+        .refresh_user_policy_group(&db, i64::MAX)
+        .await
+        .unwrap();
     assert_eq!(snapshot.resolve_default_policy_group_id(i64::MAX), None);
     aster_drive_model::entities::user::Entity::delete_by_id(user.id)
         .exec(&db)
         .await
         .unwrap();
-    snapshot.refresh_user_policy_group(&db, user.id).await.unwrap();
+    snapshot
+        .refresh_user_policy_group(&db, user.id)
+        .await
+        .unwrap();
     assert_eq!(snapshot.resolve_default_policy_group_id(user.id), None);
 }
 
@@ -722,8 +733,7 @@ async fn resolve_policy_in_group_errors_when_no_rule_matches() {
 async fn resolve_policy_in_group_skips_disabled_remote_nodes() {
     let db = setup_db().await;
     let disabled_remote_node = create_remote_node(&db, "disabled-node", false).await;
-    let remote_policy =
-        create_remote_policy(&db, "Disabled Remote", disabled_remote_node.id).await;
+    let remote_policy = create_remote_policy(&db, "Disabled Remote", disabled_remote_node.id).await;
     let fallback_policy =
         create_policy(&db, "Fallback Local", "/tmp/policy-snap-fallback", false).await;
     let now = Utc::now();

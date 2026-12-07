@@ -215,9 +215,7 @@ mod tests {
         assert!(cluster_drivers.contains(&ConnectorId::new("asterdrive.storage.alibaba_oss")));
         assert!(cluster_drivers.contains(&ConnectorId::new("asterdrive.storage.huawei_obs")));
         assert!(cluster_drivers.contains(&ConnectorId::new("asterdrive.storage.onedrive")));
-        assert!(
-            cluster_drivers.contains(&ConnectorId::new("asterdrive.storage.google_drive"))
-        );
+        assert!(cluster_drivers.contains(&ConnectorId::new("asterdrive.storage.google_drive")));
         assert_eq!(cluster_drivers.len(), builtin_count());
     }
 

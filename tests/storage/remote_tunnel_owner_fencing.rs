@@ -40,8 +40,7 @@ impl Fixture {
             .await
             .expect("migrations should be current")
             .with_clock(Arc::new(clock.clone()));
-        let leases =
-            RuntimeLeaseDbStore::connect(&ready).expect("lease store should connect");
+        let leases = RuntimeLeaseDbStore::connect(&ready).expect("lease store should connect");
         let now = Utc::now();
         managed_follower::ActiveModel {
             id: Set(FOLLOWER_ID),
@@ -171,7 +170,10 @@ async fn takeover_between_renewal_and_directory_write_keeps_the_new_owners_row()
         !renewal.join().await.unwrap().unwrap(),
         "a renewal superseded before its directory write reports the lease lost"
     );
-    assert_eq!(fixture.directory_row().await.runtime_id, successor.runtime_id());
+    assert_eq!(
+        fixture.directory_row().await.runtime_id,
+        successor.runtime_id()
+    );
     assert!(!former.renew(FOLLOWER_ID).await.unwrap());
 }
 

@@ -42,8 +42,8 @@ async fn scrape_route_on_both_roles_challenges_with_the_product_realm() {
         .expect("prometheus exporter")
         .build()
         .expect("metrics provider");
-    let recorder = aster_drive_metrics::create_metrics_recorder(provider.clone())
-        .expect("metrics recorder");
+    let recorder =
+        aster_drive_metrics::create_metrics_recorder(provider.clone()).expect("metrics recorder");
     recorder.record_file_upload("stream", "success");
     let config = observability(true);
     let auth = super::metrics_basic_auth(&config).expect("product realm is a valid challenge");

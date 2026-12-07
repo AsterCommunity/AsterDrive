@@ -619,11 +619,7 @@ mod tests {
             }
         );
         assert!(matches!(
-            decode_connector_config::<TypedConfig>(
-                &raw,
-                &ConnectorId::new("com.example.other"),
-                4
-            ),
+            decode_connector_config::<TypedConfig>(&raw, &ConnectorId::new("com.example.other"), 4),
             Err(ConnectorConfigCodecError::ConnectorIdMismatch { .. })
         ));
         assert!(matches!(

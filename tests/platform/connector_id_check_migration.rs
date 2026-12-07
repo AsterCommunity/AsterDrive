@@ -69,8 +69,20 @@ async fn insert_policy(db: &DatabaseConnection, id: i64, column_id: &str, envelo
 
 async fn assert_builtin_ids_pass(db: &DatabaseConnection) {
     migrate_with_check_pending(db).await;
-    insert_policy(db, 41, "asterdrive.storage.local", "asterdrive.storage.local").await;
-    insert_policy(db, 42, "com.example.archive_storage", "com.example.archive_storage").await;
+    insert_policy(
+        db,
+        41,
+        "asterdrive.storage.local",
+        "asterdrive.storage.local",
+    )
+    .await;
+    insert_policy(
+        db,
+        42,
+        "com.example.archive_storage",
+        "com.example.archive_storage",
+    )
+    .await;
     aster_drive_migration::run(db)
         .await
         .expect("valid connector ids must not block the upgrade");
@@ -82,7 +94,13 @@ async fn assert_builtin_ids_pass(db: &DatabaseConnection) {
 
 async fn assert_malformed_ids_block(db: &DatabaseConnection) {
     migrate_with_check_pending(db).await;
-    insert_policy(db, 41, "asterdrive.storage.local", "asterdrive.storage.local").await;
+    insert_policy(
+        db,
+        41,
+        "asterdrive.storage.local",
+        "asterdrive.storage.local",
+    )
+    .await;
     insert_policy(db, 51, "legacy-local", "legacy-local").await;
     insert_policy(db, 52, "asterdrive.storage.s3", "asterdrive.9storage.s3").await;
 
@@ -90,7 +108,10 @@ async fn assert_malformed_ids_block(db: &DatabaseConnection) {
         .await
         .expect_err("malformed connector ids must block the upgrade");
     let message = error.operator_detail().to_string();
-    assert!(message.contains("3 stored storage connector id(s)"), "{message}");
+    assert!(
+        message.contains("3 stored storage connector id(s)"),
+        "{message}"
+    );
     assert!(
         message.contains("storage policy #51 (storage_policies): 'legacy-local'"),
         "{message}"
@@ -111,18 +132,12 @@ async fn connector_id_check_passes_valid_ids_sqlite() {
 
 #[tokio::test]
 async fn connector_id_check_passes_valid_ids_postgres() {
-    assert_builtin_ids_pass(
-        &connect(common::postgres_empty_test_database_url().await).await,
-    )
-    .await;
+    assert_builtin_ids_pass(&connect(common::postgres_empty_test_database_url().await).await).await;
 }
 
 #[tokio::test]
 async fn connector_id_check_passes_valid_ids_mysql() {
-    assert_builtin_ids_pass(
-        &connect(common::mysql_empty_test_database_url().await).await,
-    )
-    .await;
+    assert_builtin_ids_pass(&connect(common::mysql_empty_test_database_url().await).await).await;
 }
 
 #[tokio::test]
@@ -132,16 +147,11 @@ async fn connector_id_check_blocks_malformed_ids_sqlite() {
 
 #[tokio::test]
 async fn connector_id_check_blocks_malformed_ids_postgres() {
-    assert_malformed_ids_block(
-        &connect(common::postgres_empty_test_database_url().await).await,
-    )
-    .await;
+    assert_malformed_ids_block(&connect(common::postgres_empty_test_database_url().await).await)
+        .await;
 }
 
 #[tokio::test]
 async fn connector_id_check_blocks_malformed_ids_mysql() {
-    assert_malformed_ids_block(
-        &connect(common::mysql_empty_test_database_url().await).await,
-    )
-    .await;
+    assert_malformed_ids_block(&connect(common::mysql_empty_test_database_url().await).await).await;
 }
