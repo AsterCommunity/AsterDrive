@@ -1158,52 +1158,68 @@ pub async fn setup_with_memory_cache() -> PrimaryAppState {
     }
 }
 
-/// Waits until at least `sessions` other sessions are blocked behind uncommitted writers. SQLite
-/// has a single writer connection, so the blocked operations wait for the pool instead and only a
-/// short pause is needed for them to queue.
-pub async fn wait_for_lock_waits(state: &PrimaryAppState, sessions: i64) {
-    use sea_orm::{ConnectionTrait, DbBackend, Statement};
-
-    let db = state.writer_db();
-    let probe = match db.get_database_backend() {
-        DbBackend::Postgres => {
-            "SELECT COUNT(*) FROM pg_stat_activity WHERE wait_event_type = 'Lock' AND datname = current_database()"
-        }
-        // InnoDB does not report this wait as `LOCK WAIT` in `innodb_trx`. The blocked
-        // statement (an INSERT on the unique index, or a DELETE on the winner's next-key lock)
-        // shows up as a statement that stays executing on another connection.
-        DbBackend::MySql => {
-            "SELECT COUNT(*) FROM information_schema.processlist WHERE db = DATABASE() \
-             AND id <> CONNECTION_ID() AND command IN ('Execute', 'Query') AND info IS NOT NULL"
-        }
-        _ => {
-            tokio::time::sleep(std::time::Duration::from_millis(200)).await;
-            return;
-        }
+/// A copy of `state` whose writer is a pool of exactly one connection to the same database, and
+/// that connection's session, for `wait_for_lock_waiter` to observe. SQLite has no session and a
+/// single writer connection: there the copy is `state` itself and the session `None`.
+pub async fn contender(
+    state: &PrimaryAppState,
+) -> (PrimaryAppState, Option<aster_forge_db::lock_wait::Session>) {
+    if state.writer_db().get_database_backend() == sea_orm::DbBackend::Sqlite {
+        return (state.clone(), None);
+    }
+    let config = aster_forge_db::DatabaseConfig {
+        pool_size: 1,
+        ..state
+            .config
+            .database_config()
+            .expect("the test config names its database")
     };
-    let deadline = tokio::time::Instant::now() + std::time::Duration::from_secs(30);
-    // A statement seen in several consecutive polls is blocked, not merely running.
-    let mut consecutive = 0;
-    loop {
-        let row = db
-            .query_one_raw(Statement::from_string(db.get_database_backend(), probe))
-            .await
-            .unwrap()
-            .expect("count query returns one row");
-        let waiting: i64 = row.try_get_by_index(0).unwrap();
-        consecutive = if waiting >= sessions {
-            consecutive + 1
-        } else {
-            0
-        };
-        if consecutive >= 10 {
-            return;
+    let pool = aster_drive::db::connection::open(&config, &aster_drive_metrics::NoopMetrics::arc())
+        .await
+        .expect("contender pool should connect")
+        .writer()
+        .clone();
+    let session = aster_forge_db::lock_wait::Session::of(&pool)
+        .await
+        .expect("contender session");
+    let contender = PrimaryAppState {
+        db_handles: aster_forge_db::DbHandles::single(pool),
+        ..state.clone()
+    };
+    (contender, session)
+}
+
+/// Waits until `contender`, running on a `contender` copy of `state` with `session`, waits for a
+/// lock another transaction holds, as `state`'s writer pool sees it on the server
+/// (`aster_forge_db::lock_wait`). Without a session (SQLite) the contender waits for the single
+/// writer connection instead: it must still be pending after a short pause. `what` names the
+/// expectation in the failure message.
+pub async fn wait_for_lock_waiter<F>(
+    state: &PrimaryAppState,
+    session: Option<aster_forge_db::lock_wait::Session>,
+    contender: &mut F,
+    what: &str,
+) where
+    F: std::future::Future + Unpin,
+    F::Output: std::fmt::Debug,
+{
+    match session {
+        Some(session) => {
+            aster_forge_db::lock_wait::wait_for_lock_waiter(
+                state.writer_db(),
+                &[session],
+                contender,
+                what,
+            )
+            .await;
         }
-        assert!(
-            tokio::time::Instant::now() < deadline,
-            "fewer than {sessions} sessions ever blocked behind the uncommitted writer"
-        );
-        tokio::time::sleep(std::time::Duration::from_millis(20)).await;
+        None => {
+            if let Ok(output) =
+                tokio::time::timeout(std::time::Duration::from_millis(200), contender).await
+            {
+                panic!("{what}: the contender finished while blocked: {output:?}");
+            }
+        }
     }
 }
 
@@ -1670,6 +1686,12 @@ async fn setup_with_database_url_and_pool_size(
     std::fs::create_dir_all(&avatar_dir).unwrap();
 
     let config = std::sync::Arc::new(aster_drive::config::Config {
+        // The test database, so a test can open more pools on it (`contender`).
+        database: aster_forge_db::DatabaseConfigInput {
+            url: Some(aster_forge_db::DatabaseUrl::Url(database_url.into())),
+            pool_size,
+            retry_count: 0,
+        },
         server: aster_drive::config::ServerConfig {
             temp_dir,
             upload_temp_dir,

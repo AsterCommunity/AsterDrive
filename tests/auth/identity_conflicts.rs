@@ -533,19 +533,38 @@ async fn registration_racing_an_email_change_for_the_same_address_loses_to_the_c
         panic!("seeded token should be locked");
     };
 
-    let (change, (registration, ())) = tokio::join!(
-        local::request_email_change(&state, alice.id, "contested@example.com"),
-        async {
-            common::wait_for_lock_waits(&state, 1).await;
-            tokio::join!(
-                local::register(&state, "racer", "contested@example.com", "password123"),
-                async {
-                    common::wait_for_lock_waits(&state, 2).await;
-                    aster_forge_db::transaction::commit(blocker).await.unwrap();
-                }
-            )
-        }
-    );
+    let (change_state, change_session) = common::contender(&state).await;
+    let alice_id = alice.id;
+    let mut change = tokio::spawn(async move {
+        local::request_email_change(&change_state, alice_id, "contested@example.com").await
+    });
+    common::wait_for_lock_waiter(
+        &state,
+        change_session,
+        &mut change,
+        "the email change waits on the held change request",
+    )
+    .await;
+    let (registration_state, registration_session) = common::contender(&state).await;
+    let mut registration = tokio::spawn(async move {
+        local::register(
+            &registration_state,
+            "racer",
+            "contested@example.com",
+            "password123",
+        )
+        .await
+    });
+    common::wait_for_lock_waiter(
+        &state,
+        registration_session,
+        &mut registration,
+        "the registration waits on the email change's claim",
+    )
+    .await;
+    aster_forge_db::transaction::commit(blocker).await.unwrap();
+    let change = change.await.expect("the email change task");
+    let registration = registration.await.expect("the registration task");
 
     // SQLite serializes both on its single writer connection, so either may win there; on
     // PostgreSQL and MySQL the email change held the claim first.
@@ -621,13 +640,20 @@ async fn email_change_racing_a_registration_for_the_same_address_loses_to_the_cl
         .unwrap()
     );
 
-    let (change, ()) = tokio::join!(
-        local::request_email_change(&state, alice.id, "contested@example.com"),
-        async {
-            common::wait_for_lock_waits(&state, 1).await;
-            aster_forge_db::transaction::commit(winner).await.unwrap();
-        }
-    );
+    let (change_state, change_session) = common::contender(&state).await;
+    let alice_id = alice.id;
+    let mut change = tokio::spawn(async move {
+        local::request_email_change(&change_state, alice_id, "contested@example.com").await
+    });
+    common::wait_for_lock_waiter(
+        &state,
+        change_session,
+        &mut change,
+        "the email change waits on the registration's claim",
+    )
+    .await;
+    aster_forge_db::transaction::commit(winner).await.unwrap();
+    let change = change.await.expect("the email change task");
 
     let error = change.expect_err("the registration owns the address");
     assert_identity_conflict(&error, ApiErrorCode::AuthEmailExists);

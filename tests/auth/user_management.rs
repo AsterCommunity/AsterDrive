@@ -617,20 +617,27 @@ async fn concurrent_registration_rejects_the_duplicate_as_an_account_conflict() 
     .await
     .unwrap();
 
-    let (loser, ()) = tokio::join!(
+    let (contender_state, session) = common::contender(&state).await;
+    let mut loser = tokio::spawn(async move {
         aster_drive::services::auth::local::register(
-            &state,
+            &contender_state,
             "racer",
             "racer-loser@test.com",
             "password123",
-        ),
-        async {
-            // Commit only once the registration passed its pre-check and is blocked on the
-            // unique index, so the conflict surfaces at INSERT.
-            common::wait_for_lock_waits(&state, 1).await;
-            aster_forge_db::transaction::commit(winner).await.unwrap();
-        },
-    );
+        )
+        .await
+    });
+    // Commit only once the registration passed its pre-check and is blocked on the unique index,
+    // so the conflict surfaces at INSERT.
+    common::wait_for_lock_waiter(
+        &state,
+        session,
+        &mut loser,
+        "the registration waits on the uncommitted username",
+    )
+    .await;
+    aster_forge_db::transaction::commit(winner).await.unwrap();
+    let loser = loser.await.expect("the registration task");
 
     let error = loser.expect_err("the second registration of a username must fail");
     use aster_drive::api::api_error_code::ApiErrorCode;
@@ -686,13 +693,23 @@ async fn concurrent_password_reset_request_reports_the_active_request() {
     .await
     .unwrap();
 
-    let (loser, ()) = tokio::join!(
-        aster_drive::services::auth::local::request_password_reset(&state, "resetracer@test.com"),
-        async {
-            common::wait_for_lock_waits(&state, 1).await;
-            aster_forge_db::transaction::commit(winner).await.unwrap();
-        },
-    );
+    let (contender_state, session) = common::contender(&state).await;
+    let mut loser = tokio::spawn(async move {
+        aster_drive::services::auth::local::request_password_reset(
+            &contender_state,
+            "resetracer@test.com",
+        )
+        .await
+    });
+    common::wait_for_lock_waiter(
+        &state,
+        session,
+        &mut loser,
+        "the reset request waits on the locked user row",
+    )
+    .await;
+    aster_forge_db::transaction::commit(winner).await.unwrap();
+    let loser = loser.await.expect("the reset request task");
 
     let result = loser.expect("a concurrent active request is the cooldown outcome, not an error");
     // The account identity is what the audit log records.

@@ -7,6 +7,7 @@ mod common;
 mod auth_once_state;
 mod branding;
 mod cache;
+mod connection_lost;
 mod cors;
 mod database_backends;
 mod db_indexes;
