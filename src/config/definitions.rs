@@ -362,6 +362,14 @@ pub const MAIL_TEMPLATE_CONTACT_CHANGE_NOTICE_SUBJECT_KEY: &str =
 /// 发往原地址的邮箱变更通知邮件的 HTML 模板；建议使用完整 HTML 文档。
 pub const MAIL_TEMPLATE_CONTACT_CHANGE_NOTICE_HTML_KEY: &str =
     "mail_template_contact_change_notice_html";
+/// Subject of the notice sent to an address another account owns when someone asks to change to
+/// it.
+pub const MAIL_TEMPLATE_CONTACT_CHANGE_ADDRESS_IN_USE_SUBJECT_KEY: &str =
+    "mail_template_contact_change_address_in_use_subject";
+/// HTML of the notice sent to an address another account owns when someone asks to change to it;
+/// a complete HTML document is recommended.
+pub const MAIL_TEMPLATE_CONTACT_CHANGE_ADDRESS_IN_USE_HTML_KEY: &str =
+    "mail_template_contact_change_address_in_use_html";
 /// 外部认证邮箱验证邮件的主题模板。
 pub const MAIL_TEMPLATE_EXTERNAL_AUTH_EMAIL_VERIFICATION_SUBJECT_KEY: &str =
     "mail_template_external_auth_email_verification_subject";
@@ -2450,6 +2458,42 @@ pub static ALL_CONFIGS: &[ConfigDef] = &[
         is_sensitive: false,
         category: CONFIG_CATEGORY_MAIL_TEMPLATE,
         description: "HTML template for previous-address email change notices. Prefer a complete HTML document for best client compatibility",
+        normalize_fn: Some(normalize_mail_template_body),
+        ..aster_forge_config::ConfigDefinition::private_system()
+    },
+    ConfigDef {
+        key: MAIL_TEMPLATE_CONTACT_CHANGE_ADDRESS_IN_USE_SUBJECT_KEY,
+        label_i18n_key: "settings_item_mail_template_contact_change_address_in_use_subject_label",
+        description_i18n_key: "settings_item_mail_template_contact_change_address_in_use_subject_desc",
+        value_type: ConfigValueType::String,
+        default_fn: || {
+            crate::config::mail::default_template_subject(
+                crate::config::mail::MailTemplate::ContactChangeAddressInUse,
+            )
+            .to_string()
+        },
+        requires_restart: false,
+        is_sensitive: false,
+        category: CONFIG_CATEGORY_MAIL_TEMPLATE,
+        description: "Subject template for notices to an address another account already uses",
+        normalize_fn: Some(normalize_mail_template_subject),
+        ..aster_forge_config::ConfigDefinition::private_system()
+    },
+    ConfigDef {
+        key: MAIL_TEMPLATE_CONTACT_CHANGE_ADDRESS_IN_USE_HTML_KEY,
+        label_i18n_key: "settings_item_mail_template_contact_change_address_in_use_html_label",
+        description_i18n_key: "settings_item_mail_template_contact_change_address_in_use_html_desc",
+        value_type: ConfigValueType::Multiline,
+        default_fn: || {
+            crate::config::mail::default_template_html(
+                crate::config::mail::MailTemplate::ContactChangeAddressInUse,
+            )
+            .to_string()
+        },
+        requires_restart: false,
+        is_sensitive: false,
+        category: CONFIG_CATEGORY_MAIL_TEMPLATE,
+        description: "HTML template for notices to an address another account already uses. Prefer a complete HTML document for best client compatibility",
         normalize_fn: Some(normalize_mail_template_body),
         ..aster_forge_config::ConfigDefinition::private_system()
     },

@@ -71,6 +71,17 @@ pub struct ContactChangeNoticePayload {
     pub site_name: String,
 }
 
+/// Template variables for the notice to an address another account owns, sent instead of a
+/// confirmation link when someone asks to change to it.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ContactChangeAddressInUsePayload {
+    /// The address the notice is sent to.
+    pub email: String,
+    /// Branding title shown in the mail body.
+    #[serde(default = "default_site_name")]
+    pub site_name: String,
+}
+
 /// Template variables for the external-auth email verification mail.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ExternalAuthEmailVerificationPayload {
@@ -137,6 +148,8 @@ pub enum MailTemplatePayload {
     PasswordResetNotice(PasswordResetNoticePayload),
     /// Payload for the contact-change notice mail.
     ContactChangeNotice(ContactChangeNoticePayload),
+    /// Notice to an address another account owns that someone asked to change to it.
+    ContactChangeAddressInUse(ContactChangeAddressInUsePayload),
     /// Payload for the external-auth email verification mail.
     ExternalAuthEmailVerification(ExternalAuthEmailVerificationPayload),
     /// Payload for the login email code mail.
@@ -201,6 +214,15 @@ impl MailTemplatePayload {
         })
     }
 
+    /// Builds the notice sent to an address another account owns when someone asks to change to
+    /// it: no link, the request cannot be completed.
+    pub fn contact_change_address_in_use(email: &str, site_name: &str) -> Self {
+        Self::ContactChangeAddressInUse(ContactChangeAddressInUsePayload {
+            email: email.to_string(),
+            site_name: site_name.to_string(),
+        })
+    }
+
     /// Builds the payload for the external-auth email verification mail;
     /// `expires_in` is a pre-formatted human-readable duration.
     pub fn external_auth_email_verification(
@@ -255,6 +277,7 @@ impl MailTemplatePayload {
             Self::PasswordReset(_) => MailTemplate::PasswordReset,
             Self::PasswordResetNotice(_) => MailTemplate::PasswordResetNotice,
             Self::ContactChangeNotice(_) => MailTemplate::ContactChangeNotice,
+            Self::ContactChangeAddressInUse(_) => MailTemplate::ContactChangeAddressInUse,
             Self::ExternalAuthEmailVerification(_) => MailTemplate::ExternalAuthEmailVerification,
             Self::LoginEmailCode(_) => MailTemplate::LoginEmailCode,
             Self::UserInvitation(_) => MailTemplate::UserInvitation,
@@ -271,6 +294,9 @@ impl MailTemplatePayload {
             Self::PasswordReset(payload) => serialize_payload(payload).map(StoredMailPayload),
             Self::PasswordResetNotice(payload) => serialize_payload(payload).map(StoredMailPayload),
             Self::ContactChangeNotice(payload) => serialize_payload(payload).map(StoredMailPayload),
+            Self::ContactChangeAddressInUse(payload) => {
+                serialize_payload(payload).map(StoredMailPayload)
+            }
             Self::ExternalAuthEmailVerification(payload) => {
                 serialize_payload(payload).map(StoredMailPayload)
             }
@@ -298,6 +324,9 @@ impl MailTemplatePayload {
                 deserialize_payload(template_code, payload.as_ref())?,
             )),
             MailTemplate::ContactChangeNotice => Ok(Self::ContactChangeNotice(
+                deserialize_payload(template_code, payload.as_ref())?,
+            )),
+            MailTemplate::ContactChangeAddressInUse => Ok(Self::ContactChangeAddressInUse(
                 deserialize_payload(template_code, payload.as_ref())?,
             )),
             MailTemplate::ExternalAuthEmailVerification => Ok(Self::ExternalAuthEmailVerification(
@@ -396,6 +425,8 @@ const CONTACT_CHANGE_NOTICE_VARIABLES: &[TemplateVariableSpec] = &[
     NEW_EMAIL_VARIABLE,
     SITE_NAME_VARIABLE,
 ];
+const CONTACT_CHANGE_ADDRESS_IN_USE_VARIABLES: &[TemplateVariableSpec] =
+    &[EMAIL_VARIABLE, SITE_NAME_VARIABLE];
 const EXTERNAL_AUTH_EMAIL_VERIFICATION_VARIABLES: &[TemplateVariableSpec] = &[
     EMAIL_VARIABLE,
     VERIFICATION_URL_VARIABLE,
@@ -447,6 +478,12 @@ const MAIL_TEMPLATE_DEFINITIONS: &[MailTemplateDefinition] = &[
         crate::config::definitions::CONFIG_CATEGORY_MAIL_TEMPLATE,
         "settings_mail_template_group_contact_change_notice",
         CONTACT_CHANGE_NOTICE_VARIABLES,
+    ),
+    MailTemplateDefinition::new(
+        MailTemplate::ContactChangeAddressInUse.code(),
+        crate::config::definitions::CONFIG_CATEGORY_MAIL_TEMPLATE,
+        "settings_mail_template_group_contact_change_address_in_use",
+        CONTACT_CHANGE_ADDRESS_IN_USE_VARIABLES,
     ),
     MailTemplateDefinition::new(
         MailTemplate::ExternalAuthEmailVerification.code(),
@@ -565,6 +602,16 @@ pub fn render(
                 ("username", escape_html(&payload.username)),
                 ("previous_email", escape_html(&payload.previous_email)),
                 ("new_email", escape_html(&payload.new_email)),
+                ("site_name", escape_html(&payload.site_name)),
+            ],
+        ),
+        MailTemplatePayload::ContactChangeAddressInUse(payload) => TemplatePlaceholderSet::new(
+            vec![
+                ("email", payload.email.clone()),
+                ("site_name", payload.site_name.clone()),
+            ],
+            vec![
+                ("email", escape_html(&payload.email)),
                 ("site_name", escape_html(&payload.site_name)),
             ],
         ),

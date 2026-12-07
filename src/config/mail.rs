@@ -6,6 +6,8 @@ use aster_forge_mail::{MailRuntimeSettings, MailTemplateCode};
 pub use crate::config::definitions::{
     MAIL_FROM_ADDRESS_KEY, MAIL_FROM_NAME_KEY, MAIL_SECURITY_KEY, MAIL_SMTP_HOST_KEY,
     MAIL_SMTP_PASSWORD_KEY, MAIL_SMTP_PORT_KEY, MAIL_SMTP_USERNAME_KEY,
+    MAIL_TEMPLATE_CONTACT_CHANGE_ADDRESS_IN_USE_HTML_KEY,
+    MAIL_TEMPLATE_CONTACT_CHANGE_ADDRESS_IN_USE_SUBJECT_KEY,
     MAIL_TEMPLATE_CONTACT_CHANGE_CONFIRMATION_HTML_KEY,
     MAIL_TEMPLATE_CONTACT_CHANGE_CONFIRMATION_SUBJECT_KEY,
     MAIL_TEMPLATE_CONTACT_CHANGE_NOTICE_HTML_KEY, MAIL_TEMPLATE_CONTACT_CHANGE_NOTICE_SUBJECT_KEY,
@@ -31,6 +33,8 @@ pub enum MailTemplate {
     PasswordResetNotice,
     /// Notice sent to the old contact address after a change.
     ContactChangeNotice,
+    /// Notice to an address another account owns that someone asked to change to it.
+    ContactChangeAddressInUse,
     /// Email verification for an external sign-in.
     ExternalAuthEmailVerification,
     /// One-time sign-in code.
@@ -41,12 +45,13 @@ pub enum MailTemplate {
 
 impl MailTemplate {
     /// Every template, in registry order.
-    pub const ALL: [Self; 8] = [
+    pub const ALL: [Self; 9] = [
         Self::RegisterActivation,
         Self::ContactChangeConfirmation,
         Self::PasswordReset,
         Self::PasswordResetNotice,
         Self::ContactChangeNotice,
+        Self::ContactChangeAddressInUse,
         Self::ExternalAuthEmailVerification,
         Self::LoginEmailCode,
         Self::UserInvitation,
@@ -60,6 +65,7 @@ impl MailTemplate {
             Self::PasswordReset => "password_reset",
             Self::PasswordResetNotice => "password_reset_notice",
             Self::ContactChangeNotice => "contact_change_notice",
+            Self::ContactChangeAddressInUse => "contact_change_address_in_use",
             Self::ExternalAuthEmailVerification => "external_auth_email_verification",
             Self::LoginEmailCode => "login_email_code",
             Self::UserInvitation => "user_invitation",
@@ -115,6 +121,9 @@ pub fn template_subject_key(code: MailTemplate) -> &'static str {
         MailTemplate::PasswordReset => MAIL_TEMPLATE_PASSWORD_RESET_SUBJECT_KEY,
         MailTemplate::PasswordResetNotice => MAIL_TEMPLATE_PASSWORD_RESET_NOTICE_SUBJECT_KEY,
         MailTemplate::ContactChangeNotice => MAIL_TEMPLATE_CONTACT_CHANGE_NOTICE_SUBJECT_KEY,
+        MailTemplate::ContactChangeAddressInUse => {
+            MAIL_TEMPLATE_CONTACT_CHANGE_ADDRESS_IN_USE_SUBJECT_KEY
+        }
         MailTemplate::ExternalAuthEmailVerification => {
             MAIL_TEMPLATE_EXTERNAL_AUTH_EMAIL_VERIFICATION_SUBJECT_KEY
         }
@@ -133,6 +142,9 @@ pub fn template_html_key(code: MailTemplate) -> &'static str {
         MailTemplate::PasswordReset => MAIL_TEMPLATE_PASSWORD_RESET_HTML_KEY,
         MailTemplate::PasswordResetNotice => MAIL_TEMPLATE_PASSWORD_RESET_NOTICE_HTML_KEY,
         MailTemplate::ContactChangeNotice => MAIL_TEMPLATE_CONTACT_CHANGE_NOTICE_HTML_KEY,
+        MailTemplate::ContactChangeAddressInUse => {
+            MAIL_TEMPLATE_CONTACT_CHANGE_ADDRESS_IN_USE_HTML_KEY
+        }
         MailTemplate::ExternalAuthEmailVerification => {
             MAIL_TEMPLATE_EXTERNAL_AUTH_EMAIL_VERIFICATION_HTML_KEY
         }
@@ -162,6 +174,10 @@ pub fn default_template_subject(code: MailTemplate) -> &'static str {
         }
         MailTemplate::ContactChangeNotice => {
             include_str!("mail_templates/contact_change_notice.subject.txt")
+                .trim_end_matches(['\r', '\n'])
+        }
+        MailTemplate::ContactChangeAddressInUse => {
+            include_str!("mail_templates/contact_change_address_in_use.subject.txt")
                 .trim_end_matches(['\r', '\n'])
         }
         MailTemplate::ExternalAuthEmailVerification => {
@@ -194,6 +210,10 @@ pub fn default_template_html(code: MailTemplate) -> &'static str {
         }
         MailTemplate::ContactChangeNotice => {
             include_str!("mail_templates/contact_change_notice.html").trim_end_matches(['\r', '\n'])
+        }
+        MailTemplate::ContactChangeAddressInUse => {
+            include_str!("mail_templates/contact_change_address_in_use.html")
+                .trim_end_matches(['\r', '\n'])
         }
         MailTemplate::ExternalAuthEmailVerification => {
             include_str!("mail_templates/external_auth_email_verification.html")
