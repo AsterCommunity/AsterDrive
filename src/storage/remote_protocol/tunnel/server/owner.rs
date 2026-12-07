@@ -406,7 +406,7 @@ impl RemoteTunnelOwnerDirectory {
             });
         Ok(owner.map(|owner| RemoteTunnelOwnerLease {
             lease_expires_at: holder.expires_at,
-            ..owner.into()
+            ..RemoteTunnelOwnerLease::from(owner)
         }))
     }
 
