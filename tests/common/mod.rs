@@ -1865,35 +1865,26 @@ pub async fn drain_task_to_terminal(
     }
 }
 
+/// Processes the waiting account-mail requests, then sends every queued mail, as the mail
+/// outbox dispatch task does.
 pub async fn flush_mail_outbox(state: &PrimaryAppState) {
-    flush_mail_outbox_with(
-        &state.forge_stores,
-        &state.audit_writer,
-        &state.runtime_config,
-        &state.mail_sender,
-    )
-    .await;
-}
-
-pub async fn flush_mail_outbox_with(
-    stores: &aster_drive::db::forge_stores::ForgeStores,
-    audit_writer: &aster_forge_audit::AuditWriter,
-    runtime_config: &std::sync::Arc<aster_drive::config::RuntimeConfig>,
-    mail_sender: &std::sync::Arc<dyn aster_forge_mail::MailSender>,
-) {
     const MAX_ATTEMPTS: usize = 8;
 
+    aster_drive::services::auth::local::process_auth_mail_requests(state)
+        .await
+        .expect("account mail requests should be processed");
     for attempt in 0..MAX_ATTEMPTS {
         aster_drive::services::mail::outbox::drain_with(
-            &stores.mail_outbox,
-            audit_writer,
-            runtime_config,
-            mail_sender,
+            &state.forge_stores.mail_outbox,
+            &state.audit_writer,
+            &state.runtime_config,
+            &state.mail_sender,
         )
         .await
         .expect("mail outbox drain should succeed");
 
-        let active = stores
+        let active = state
+            .forge_stores
             .mail_outbox
             .count_active()
             .await

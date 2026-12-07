@@ -137,14 +137,12 @@ async fn expire_invitation(db: &sea_orm::DatabaseConnection, id: i64) {
 async fn test_invitation_lifecycle_accepts_and_marks_user_email_verified() {
     let state = common::setup().await;
     let db = state.writer_db().clone();
-    let runtime_config = state.runtime_config.clone();
-    let forge_stores = state.forge_stores.clone();
-    let audit_writer = state.audit_writer.clone();
     let mail_sender = state.mail_sender.clone();
     state.runtime_config.apply(common::system_config_model(
         site_url::PUBLIC_SITE_URL_KEY,
         r#"["https://drive.example.test"]"#,
     ));
+    let mail_state = state.clone();
     let app = create_test_app!(state);
     let (admin_token, _) = register_and_login!(app);
 
@@ -178,8 +176,7 @@ async fn test_invitation_lifecycle_accepts_and_marks_user_email_verified() {
     let pending_row = latest_invitation_row(&db, "invited@example.com").await;
     assert_ne!(pending_row.token_hash, token);
 
-    common::flush_mail_outbox_with(&forge_stores, &audit_writer, &runtime_config, &mail_sender)
-        .await;
+    common::flush_mail_outbox(&mail_state).await;
     let memory_sender = aster_forge_mail::memory_sender_ref(&mail_sender)
         .expect("memory mail sender should be available in tests");
     let message = memory_sender

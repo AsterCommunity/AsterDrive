@@ -2565,9 +2565,7 @@ async fn test_admin_create_user_bypasses_local_email_policy() {
 async fn test_register_requires_activation_until_confirmed() {
     let state = common::setup().await;
     let mail_sender = state.mail_sender.clone();
-    let runtime_config = state.runtime_config.clone();
-    let forge_stores = state.forge_stores.clone();
-    let audit_writer = state.audit_writer.clone();
+    let mail_state = state.clone();
     let app = create_test_app!(state);
 
     let _ = register_and_login!(app);
@@ -2583,8 +2581,7 @@ async fn test_register_requires_activation_until_confirmed() {
         .to_request();
     let resp = test::call_service(&app, req).await;
     assert_eq!(resp.status(), 201);
-    common::flush_mail_outbox_with(&forge_stores, &audit_writer, &runtime_config, &mail_sender)
-        .await;
+    common::flush_mail_outbox(&mail_state).await;
 
     let req = test::TestRequest::post()
         .uri("/api/v1/auth/login")
@@ -2616,8 +2613,7 @@ async fn test_register_requires_activation_until_confirmed() {
         .to_request();
     let resp = test::call_service(&app, req).await;
     assert_eq!(resp.status(), 302);
-    common::flush_mail_outbox_with(&forge_stores, &audit_writer, &runtime_config, &mail_sender)
-        .await;
+    common::flush_mail_outbox(&mail_state).await;
     let location = resp
         .headers()
         .get("Location")
@@ -2632,13 +2628,11 @@ async fn test_register_requires_activation_until_confirmed() {
 async fn test_register_skips_activation_when_register_activation_is_disabled() {
     let state = common::setup().await;
     let mail_sender = state.mail_sender.clone();
-    let runtime_config = state.runtime_config.clone();
-    let forge_stores = state.forge_stores.clone();
-    let audit_writer = state.audit_writer.clone();
     state.runtime_config.apply(common::system_config_model(
         aster_drive::config::auth_runtime::AUTH_REGISTER_ACTIVATION_ENABLED_KEY,
         "false",
     ));
+    let mail_state = state.clone();
     let app = create_test_app!(state);
 
     let _ = register_and_login!(app);
@@ -2657,8 +2651,7 @@ async fn test_register_skips_activation_when_register_activation_is_disabled() {
     let body: Value = test::read_body_json(resp).await;
     assert_eq!(body["data"]["email_verified"], true);
 
-    common::flush_mail_outbox_with(&forge_stores, &audit_writer, &runtime_config, &mail_sender)
-        .await;
+    common::flush_mail_outbox(&mail_state).await;
     let memory_sender = aster_forge_mail::memory_sender_ref(&mail_sender)
         .expect("memory mail sender should be available in tests");
     assert!(memory_sender.messages().is_empty());
@@ -2670,9 +2663,6 @@ async fn test_register_skips_activation_when_register_activation_is_disabled() {
 async fn test_register_resend_is_generic_for_unknown_identifier_and_cooldown() {
     let state = common::setup().await;
     let mail_sender = state.mail_sender.clone();
-    let runtime_config = state.runtime_config.clone();
-    let forge_stores = state.forge_stores.clone();
-    let audit_writer = state.audit_writer.clone();
     let app = create_test_app!(state.clone());
 
     let (admin_token, _) = register_and_login!(app);
@@ -2695,8 +2685,7 @@ async fn test_register_resend_is_generic_for_unknown_identifier_and_cooldown() {
         .to_request();
     let resp = test::call_service(&app, req).await;
     assert_eq!(resp.status(), 201);
-    common::flush_mail_outbox_with(&forge_stores, &audit_writer, &runtime_config, &mail_sender)
-        .await;
+    common::flush_mail_outbox(&state).await;
 
     let resend = |identifier: &str| {
         test::TestRequest::post()
@@ -2743,8 +2732,7 @@ async fn test_register_resend_is_generic_for_unknown_identifier_and_cooldown() {
 
     let resp = test::call_service(&app, resend("pendinguser")).await;
     assert_eq!(resp.status(), 200);
-    common::flush_mail_outbox_with(&forge_stores, &audit_writer, &runtime_config, &mail_sender)
-        .await;
+    common::flush_mail_outbox(&state).await;
 
     let memory_sender = aster_forge_mail::memory_sender_ref(&mail_sender)
         .expect("memory mail sender should be available in tests");
@@ -2755,9 +2743,6 @@ async fn test_register_resend_is_generic_for_unknown_identifier_and_cooldown() {
 async fn test_register_activation_resend_ignores_allowlist_and_hides_blocklist() {
     let state = common::setup().await;
     let mail_sender = state.mail_sender.clone();
-    let runtime_config = state.runtime_config.clone();
-    let forge_stores = state.forge_stores.clone();
-    let audit_writer = state.audit_writer.clone();
     state.runtime_config.apply(common::system_config_model(
         aster_drive::config::auth_runtime::AUTH_CONTACT_VERIFICATION_RESEND_COOLDOWN_SECS_KEY,
         "1",
@@ -2777,8 +2762,7 @@ async fn test_register_activation_resend_ignores_allowlist_and_hides_blocklist()
         .to_request();
     let resp = test::call_service(&app, req).await;
     assert_eq!(resp.status(), 201);
-    common::flush_mail_outbox_with(&forge_stores, &audit_writer, &runtime_config, &mail_sender)
-        .await;
+    common::flush_mail_outbox(&state).await;
 
     tokio::time::sleep(ONE_SECOND_WINDOW_ELAPSED).await;
     configure_local_email_policy(&state, &["other.test"], &[]);
@@ -2790,8 +2774,7 @@ async fn test_register_activation_resend_ignores_allowlist_and_hides_blocklist()
         .to_request();
     let resp = test::call_service(&app, req).await;
     assert_eq!(resp.status(), 200);
-    common::flush_mail_outbox_with(&forge_stores, &audit_writer, &runtime_config, &mail_sender)
-        .await;
+    common::flush_mail_outbox(&state).await;
 
     tokio::time::sleep(ONE_SECOND_WINDOW_ELAPSED).await;
     configure_local_email_policy(&state, &["other.test"], &["pendinguser@example.com"]);
@@ -2808,8 +2791,7 @@ async fn test_register_activation_resend_ignores_allowlist_and_hides_blocklist()
         body["data"]["message"],
         "If the account can be reactivated, an activation email will be sent"
     );
-    common::flush_mail_outbox_with(&forge_stores, &audit_writer, &runtime_config, &mail_sender)
-        .await;
+    common::flush_mail_outbox(&state).await;
 
     let memory_sender = aster_forge_mail::memory_sender_ref(&mail_sender)
         .expect("memory mail sender should be available in tests");
@@ -2820,9 +2802,7 @@ async fn test_register_activation_resend_ignores_allowlist_and_hides_blocklist()
 async fn test_email_change_confirmation_redirects_and_notifies_previous_email() {
     let state = common::setup().await;
     let mail_sender = state.mail_sender.clone();
-    let runtime_config = state.runtime_config.clone();
-    let forge_stores = state.forge_stores.clone();
-    let audit_writer = state.audit_writer.clone();
+    let mail_state = state.clone();
     let app = create_test_app!(state);
 
     let (access, _refresh) = register_and_login!(app);
@@ -2837,8 +2817,7 @@ async fn test_email_change_confirmation_redirects_and_notifies_previous_email() 
         .to_request();
     let resp = test::call_service(&app, req).await;
     assert_eq!(resp.status(), 200);
-    common::flush_mail_outbox_with(&forge_stores, &audit_writer, &runtime_config, &mail_sender)
-        .await;
+    common::flush_mail_outbox(&mail_state).await;
 
     let memory_sender = aster_forge_mail::memory_sender_ref(&mail_sender)
         .expect("memory mail sender should be available in tests");
@@ -2858,8 +2837,7 @@ async fn test_email_change_confirmation_redirects_and_notifies_previous_email() 
         .to_request();
     let resp = test::call_service(&app, req).await;
     assert_eq!(resp.status(), 302);
-    common::flush_mail_outbox_with(&forge_stores, &audit_writer, &runtime_config, &mail_sender)
-        .await;
+    common::flush_mail_outbox(&mail_state).await;
     let location = resp
         .headers()
         .get("Location")
@@ -2935,10 +2913,6 @@ async fn test_local_email_policy_applies_to_email_change_request() {
 #[actix_web::test]
 async fn test_email_change_resend_ignores_allowlist_but_rejects_blocklist() {
     let state = common::setup().await;
-    let mail_sender = state.mail_sender.clone();
-    let runtime_config = state.runtime_config.clone();
-    let forge_stores = state.forge_stores.clone();
-    let audit_writer = state.audit_writer.clone();
     let app = create_test_app!(state.clone());
 
     let (access, _refresh) = register_and_login!(app);
@@ -2953,8 +2927,7 @@ async fn test_email_change_resend_ignores_allowlist_but_rejects_blocklist() {
         .to_request();
     let resp = test::call_service(&app, req).await;
     assert_eq!(resp.status(), 200);
-    common::flush_mail_outbox_with(&forge_stores, &audit_writer, &runtime_config, &mail_sender)
-        .await;
+    common::flush_mail_outbox(&state).await;
 
     state.runtime_config.apply(common::system_config_model(
         aster_drive::config::auth_runtime::AUTH_CONTACT_VERIFICATION_RESEND_COOLDOWN_SECS_KEY,
@@ -2989,9 +2962,7 @@ async fn test_email_change_resend_ignores_allowlist_but_rejects_blocklist() {
 async fn test_email_change_resend_returns_generic_success_during_cooldown() {
     let state = common::setup().await;
     let mail_sender = state.mail_sender.clone();
-    let runtime_config = state.runtime_config.clone();
-    let forge_stores = state.forge_stores.clone();
-    let audit_writer = state.audit_writer.clone();
+    let mail_state = state.clone();
     let app = create_test_app!(state);
 
     let (access, _refresh) = register_and_login!(app);
@@ -3006,8 +2977,7 @@ async fn test_email_change_resend_returns_generic_success_during_cooldown() {
         .to_request();
     let resp = test::call_service(&app, req).await;
     assert_eq!(resp.status(), 200);
-    common::flush_mail_outbox_with(&forge_stores, &audit_writer, &runtime_config, &mail_sender)
-        .await;
+    common::flush_mail_outbox(&mail_state).await;
 
     let req = test::TestRequest::post()
         .uri("/api/v1/auth/email/change/resend")
@@ -3021,8 +2991,7 @@ async fn test_email_change_resend_returns_generic_success_during_cooldown() {
         body["data"]["message"],
         "If an email change is pending, a confirmation email will be sent"
     );
-    common::flush_mail_outbox_with(&forge_stores, &audit_writer, &runtime_config, &mail_sender)
-        .await;
+    common::flush_mail_outbox(&mail_state).await;
 
     let memory_sender = aster_forge_mail::memory_sender_ref(&mail_sender)
         .expect("memory mail sender should be available in tests");
@@ -3058,9 +3027,6 @@ async fn test_password_reset_rotates_session_and_sends_notice_and_records_audit_
 
     let state = common::setup().await;
     let mail_sender = state.mail_sender.clone();
-    let runtime_config = state.runtime_config.clone();
-    let forge_stores = state.forge_stores.clone();
-    let audit_writer = state.audit_writer.clone();
     let app = create_test_app!(state.clone());
     let (access, refresh) = register_and_login!(app);
 
@@ -3073,8 +3039,7 @@ async fn test_password_reset_rotates_session_and_sends_notice_and_records_audit_
         .to_request();
     let resp = test::call_service(&app, req).await;
     assert_eq!(resp.status(), 200);
-    common::flush_mail_outbox_with(&forge_stores, &audit_writer, &runtime_config, &mail_sender)
-        .await;
+    common::flush_mail_outbox(&state).await;
 
     let memory_sender = aster_forge_mail::memory_sender_ref(&mail_sender)
         .expect("memory mail sender should be available in tests");
@@ -3094,8 +3059,7 @@ async fn test_password_reset_rotates_session_and_sends_notice_and_records_audit_
         .to_request();
     let resp = test::call_service(&app, req).await;
     assert_eq!(resp.status(), 200);
-    common::flush_mail_outbox_with(&forge_stores, &audit_writer, &runtime_config, &mail_sender)
-        .await;
+    common::flush_mail_outbox(&state).await;
 
     let messages = memory_sender.messages();
     let password_reset_notice = messages
@@ -3175,9 +3139,6 @@ async fn test_password_reset_rotates_session_and_sends_notice_and_records_audit_
 async fn password_reset_token_cannot_be_confirmed_while_password_login_is_disabled() {
     let state = common::setup().await;
     let mail_sender = state.mail_sender.clone();
-    let runtime_config = state.runtime_config.clone();
-    let forge_stores = state.forge_stores.clone();
-    let audit_writer = state.audit_writer.clone();
     let app = create_test_app!(state.clone());
     let _ = register_and_login!(app);
 
@@ -3188,8 +3149,7 @@ async fn password_reset_token_cannot_be_confirmed_while_password_login_is_disabl
         .to_request();
     let resp = test::call_service(&app, req).await;
     assert_eq!(resp.status(), 200);
-    common::flush_mail_outbox_with(&forge_stores, &audit_writer, &runtime_config, &mail_sender)
-        .await;
+    common::flush_mail_outbox(&state).await;
     let memory_sender = aster_forge_mail::memory_sender_ref(&mail_sender).unwrap();
     let token = extract_password_reset_token(&memory_sender.last_message().unwrap());
 
@@ -3228,9 +3188,7 @@ async fn password_reset_token_cannot_be_confirmed_while_password_login_is_disabl
 async fn test_password_reset_confirm_rejects_reused_token() {
     let state = common::setup().await;
     let mail_sender = state.mail_sender.clone();
-    let runtime_config = state.runtime_config.clone();
-    let forge_stores = state.forge_stores.clone();
-    let audit_writer = state.audit_writer.clone();
+    let mail_state = state.clone();
     let app = create_test_app!(state);
     let _ = register_and_login!(app);
 
@@ -3243,8 +3201,7 @@ async fn test_password_reset_confirm_rejects_reused_token() {
         .to_request();
     let resp = test::call_service(&app, req).await;
     assert_eq!(resp.status(), 200);
-    common::flush_mail_outbox_with(&forge_stores, &audit_writer, &runtime_config, &mail_sender)
-        .await;
+    common::flush_mail_outbox(&mail_state).await;
 
     let memory_sender = aster_forge_mail::memory_sender_ref(&mail_sender)
         .expect("memory mail sender should be available in tests");
@@ -3279,17 +3236,16 @@ async fn test_password_reset_confirm_rejects_reused_token() {
     assert_eq!(body["code"], "auth.contact_verification_invalid");
 }
 
+/// An expired link answers like every other dead link: Forge does not tell an expired link from
+/// an unknown one.
 #[actix_web::test]
 async fn test_password_reset_confirm_rejects_expired_token() {
-    use aster_drive_model::entities::contact_verification_token;
-    use sea_orm::{ActiveModelTrait, ColumnTrait, EntityTrait, IntoActiveModel, QueryFilter, Set};
+    use sea_orm::ConnectionTrait;
 
     let state = common::setup().await;
     let db = state.writer_db().clone();
     let mail_sender = state.mail_sender.clone();
-    let runtime_config = state.runtime_config.clone();
-    let forge_stores = state.forge_stores.clone();
-    let audit_writer = state.audit_writer.clone();
+    let mail_state = state.clone();
     let app = create_test_app!(state);
     let _ = register_and_login!(app);
 
@@ -3302,8 +3258,7 @@ async fn test_password_reset_confirm_rejects_expired_token() {
         .to_request();
     let resp = test::call_service(&app, req).await;
     assert_eq!(resp.status(), 200);
-    common::flush_mail_outbox_with(&forge_stores, &audit_writer, &runtime_config, &mail_sender)
-        .await;
+    common::flush_mail_outbox(&mail_state).await;
 
     let memory_sender = aster_forge_mail::memory_sender_ref(&mail_sender)
         .expect("memory mail sender should be available in tests");
@@ -3313,16 +3268,17 @@ async fn test_password_reset_confirm_rejects_expired_token() {
             .expect("password reset email should be sent"),
     );
 
-    let token_hash = aster_forge_crypto::sha256_hex(token.as_bytes());
-    let record = contact_verification_token::Entity::find()
-        .filter(contact_verification_token::Column::TokenHash.eq(token_hash))
-        .one(&db)
-        .await
-        .unwrap()
-        .expect("password reset token record should exist");
-    let mut active = record.into_active_model();
-    active.expires_at = Set(chrono::Utc::now() - chrono::Duration::seconds(1));
-    active.update(&db).await.unwrap();
+    let expired = sea_orm::Statement::from_sql_and_values(
+        db.get_database_backend(),
+        match db.get_database_backend() {
+            sea_orm::DbBackend::Postgres => {
+                "UPDATE aster_forge_auth_verification_tokens SET expires_at = $1"
+            }
+            _ => "UPDATE aster_forge_auth_verification_tokens SET expires_at = ?",
+        },
+        [(chrono::Utc::now() - chrono::Duration::seconds(1)).into()],
+    );
+    assert_eq!(db.execute_raw(expired).await.unwrap().rows_affected(), 1);
 
     let req = test::TestRequest::post()
         .uri("/api/v1/auth/password/reset/confirm")
@@ -3333,18 +3289,16 @@ async fn test_password_reset_confirm_rejects_expired_token() {
         }))
         .to_request();
     let resp = test::call_service(&app, req).await;
-    assert_eq!(resp.status(), 410);
+    assert_eq!(resp.status(), 400);
     let body: Value = test::read_body_json(resp).await;
-    assert_eq!(body["code"], "auth.contact_verification_expired");
+    assert_eq!(body["code"], "auth.contact_verification_invalid");
 }
 
 #[actix_web::test]
 async fn test_contact_verification_confirm_rejects_password_reset_token() {
     let state = common::setup().await;
     let mail_sender = state.mail_sender.clone();
-    let runtime_config = state.runtime_config.clone();
-    let forge_stores = state.forge_stores.clone();
-    let audit_writer = state.audit_writer.clone();
+    let mail_state = state.clone();
     let app = create_test_app!(state);
     let _ = register_and_login!(app);
 
@@ -3357,8 +3311,7 @@ async fn test_contact_verification_confirm_rejects_password_reset_token() {
         .to_request();
     let resp = test::call_service(&app, req).await;
     assert_eq!(resp.status(), 200);
-    common::flush_mail_outbox_with(&forge_stores, &audit_writer, &runtime_config, &mail_sender)
-        .await;
+    common::flush_mail_outbox(&mail_state).await;
 
     let memory_sender = aster_forge_mail::memory_sender_ref(&mail_sender)
         .expect("memory mail sender should be available in tests");
@@ -3388,9 +3341,7 @@ async fn test_contact_verification_confirm_rejects_password_reset_token() {
 async fn test_password_reset_request_cooldown_returns_generic_success() {
     let state = common::setup().await;
     let mail_sender = state.mail_sender.clone();
-    let runtime_config = state.runtime_config.clone();
-    let forge_stores = state.forge_stores.clone();
-    let audit_writer = state.audit_writer.clone();
+    let mail_state = state.clone();
     let app = create_test_app!(state);
     let _ = register_and_login!(app);
 
@@ -3409,95 +3360,62 @@ async fn test_password_reset_request_cooldown_returns_generic_success() {
 
     let resp = test::call_service(&app, request()).await;
     assert_eq!(resp.status(), 200);
-    common::flush_mail_outbox_with(&forge_stores, &audit_writer, &runtime_config, &mail_sender)
-        .await;
+    common::flush_mail_outbox(&mail_state).await;
 
     let memory_sender = aster_forge_mail::memory_sender_ref(&mail_sender)
         .expect("memory mail sender should be available in tests");
     assert_eq!(memory_sender.messages().len(), 1);
 }
 
+/// A new link supersedes the previous one of the same purpose: only the latest link works.
 #[actix_web::test]
-async fn test_contact_verification_tokens_allow_only_one_unconsumed_token_per_purpose() {
-    use aster_drive::db::repository::{contact_verification_token_repo, user_repo};
-    use aster_drive_model::entities::contact_verification_token;
-    use aster_drive_model::types::{VerificationChannel, VerificationPurpose};
-    use sea_orm::Set;
-
+async fn test_a_new_password_reset_link_supersedes_the_previous_one() {
     let state = common::setup().await;
-    let db = state.writer_db().clone();
+    state.runtime_config.apply(common::system_config_model(
+        aster_drive::config::definitions::AUTH_PASSWORD_RESET_REQUEST_COOLDOWN_SECS_KEY,
+        "1",
+    ));
+    let mail_sender = state.mail_sender.clone();
+    let mail_state = state.clone();
     let app = create_test_app!(state);
     let _ = register_and_login!(app);
+    let memory_sender = aster_forge_mail::memory_sender_ref(&mail_sender)
+        .expect("memory mail sender should be available in tests");
+    let request = || {
+        test::TestRequest::post()
+            .uri("/api/v1/auth/password/reset/request")
+            .peer_addr("127.0.0.1:12345".parse().unwrap())
+            .set_json(serde_json::json!({ "email": "test@example.com" }))
+            .to_request()
+    };
 
-    let user = user_repo::find_by_email(&db, "test@example.com")
-        .await
-        .unwrap()
-        .expect("test user should exist");
-    let now = chrono::Utc::now();
+    let mut links = Vec::new();
+    for _ in 0..2 {
+        let resp = test::call_service(&app, request()).await;
+        assert_eq!(resp.status(), 200);
+        common::flush_mail_outbox(&mail_state).await;
+        links.push(extract_password_reset_token(
+            &memory_sender
+                .last_message()
+                .expect("password reset email should be sent"),
+        ));
+        // The next request lands after the reset cooldown.
+        tokio::time::sleep(ONE_SECOND_WINDOW_ELAPSED).await;
+    }
+    assert_ne!(links[0], links[1]);
 
-    contact_verification_token_repo::create(
-        &db,
-        contact_verification_token::ActiveModel {
-            user_id: Set(user.id),
-            channel: Set(VerificationChannel::Email),
-            purpose: Set(VerificationPurpose::PasswordReset),
-            target: Set(user.email.clone()),
-            token_hash: Set("token-hash-1".to_string()),
-            expires_at: Set(now + chrono::Duration::minutes(10)),
-            consumed_at: Set(None),
-            created_at: Set(now),
-            ..Default::default()
-        },
-    )
-    .await
-    .unwrap();
-
-    let duplicate = contact_verification_token_repo::create(
-        &db,
-        contact_verification_token::ActiveModel {
-            user_id: Set(user.id),
-            channel: Set(VerificationChannel::Email),
-            purpose: Set(VerificationPurpose::PasswordReset),
-            target: Set(user.email.clone()),
-            token_hash: Set("token-hash-2".to_string()),
-            expires_at: Set(now + chrono::Duration::minutes(20)),
-            consumed_at: Set(None),
-            created_at: Set(now + chrono::Duration::seconds(1)),
-            ..Default::default()
-        },
-    )
-    .await;
-    assert!(duplicate.is_err());
-
-    let first = contact_verification_token_repo::find_latest_active_for_user(
-        &db,
-        user.id,
-        VerificationChannel::Email,
-        VerificationPurpose::PasswordReset,
-    )
-    .await
-    .unwrap()
-    .expect("first token should still be active");
-    contact_verification_token_repo::mark_consumed(&db, first)
-        .await
-        .unwrap();
-
-    contact_verification_token_repo::create(
-        &db,
-        contact_verification_token::ActiveModel {
-            user_id: Set(user.id),
-            channel: Set(VerificationChannel::Email),
-            purpose: Set(VerificationPurpose::PasswordReset),
-            target: Set(user.email),
-            token_hash: Set("token-hash-3".to_string()),
-            expires_at: Set(now + chrono::Duration::minutes(30)),
-            consumed_at: Set(None),
-            created_at: Set(now + chrono::Duration::seconds(2)),
-            ..Default::default()
-        },
-    )
-    .await
-    .unwrap();
+    for (token, status) in [(&links[0], 400), (&links[1], 200)] {
+        let req = test::TestRequest::post()
+            .uri("/api/v1/auth/password/reset/confirm")
+            .peer_addr("127.0.0.1:12345".parse().unwrap())
+            .set_json(serde_json::json!({
+                "token": token,
+                "new_password": "anothersecret789"
+            }))
+            .to_request();
+        let resp = test::call_service(&app, req).await;
+        assert_eq!(resp.status(), status);
+    }
 }
 
 #[actix_web::test]

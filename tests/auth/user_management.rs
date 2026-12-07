@@ -646,72 +646,46 @@ async fn concurrent_registration_rejects_the_duplicate_as_an_account_conflict() 
     );
 }
 
-/// A password reset request that races another request for the same account reports the
-/// cooldown outcome, not a database error, and does not replace the winner's token. Both
-/// requests lock the user row before deciding the cooldown, so the loser waits for the winner
-/// to commit and then sees its token on every backend. Before #790, MySQL's locking DELETE
-/// replaced the winner's token and queued a second mail.
+/// Two workers processing two reset requests for one account at once queue one mail: each
+/// request is deleted first in the transaction that processes it, and the cooldown is decided on
+/// the locked account row, so the second request finds the first one's cooldown on every
+/// backend.
 #[actix_web::test]
-async fn concurrent_password_reset_request_reports_the_active_request() {
-    use aster_drive_model::entities::contact_verification_token;
-    use aster_drive_model::types::{VerificationChannel, VerificationPurpose};
-    use sea_orm::{ActiveModelTrait, Set};
-
+async fn concurrent_workers_send_one_password_reset_for_two_requests() {
     let state = common::setup_with_pool_size(4).await;
-    let account =
-        common::create_test_account(&state, "resetracer", "resetracer@test.com", "password123")
-            .await
-            .unwrap();
-
-    let winner = aster_forge_db::transaction::begin(state.writer_db())
+    common::create_test_account(&state, "resetracer", "resetracer@test.com", "password123")
         .await
         .unwrap();
-    // A real request locks the user row before deciding the cooldown and issuing the token.
-    aster_drive::db::repository::user_repo::lock_by_id(&winner, account.id)
+    let request_info = aster_drive::services::ops::audit::AuditRequestInfo {
+        ip_address: None,
+        user_agent: None,
+    };
+    for _ in 0..2 {
+        aster_drive::services::auth::local::request_password_reset(
+            &state,
+            "resetracer@test.com",
+            &request_info,
+        )
         .await
         .unwrap();
-    let now = chrono::Utc::now();
-    contact_verification_token::ActiveModel {
-        user_id: Set(account.id),
-        channel: Set(VerificationChannel::Email),
-        purpose: Set(VerificationPurpose::PasswordReset),
-        target: Set("resetracer@test.com".to_string()),
-        token_hash: Set("winner-token-hash".to_string()),
-        expires_at: Set(now + chrono::Duration::hours(1)),
-        consumed_at: Set(None),
-        created_at: Set(now),
-        ..Default::default()
     }
-    .insert(&winner)
-    .await
-    .unwrap();
-
-    let (loser, ()) = tokio::join!(
-        aster_drive::services::auth::local::request_password_reset(&state, "resetracer@test.com"),
-        async {
-            common::wait_for_lock_waits(&state, 1).await;
-            aster_forge_db::transaction::commit(winner).await.unwrap();
-        },
+    // The request path queued nothing.
+    assert_eq!(
+        state.forge_stores.mail_outbox.count_active().await.unwrap(),
+        0
     );
 
-    let result = loser.expect("a concurrent active request is the cooldown outcome, not an error");
-    // The account identity is what the audit log records.
-    assert_eq!(result.user.map(|user| user.id), Some(account.id));
+    let (first, second) = tokio::join!(
+        aster_drive::services::auth::local::process_auth_mail_requests(&state),
+        aster_drive::services::auth::local::process_auth_mail_requests(&state),
+    );
+    first.unwrap();
+    second.unwrap();
 
-    // The winner's token stays the only active one and the loser queued no reset mail: the
-    // loser decided the cooldown on the locked user row after the winner committed (#790).
-    use sea_orm::{ColumnTrait, EntityTrait, QueryFilter};
-    let tokens = contact_verification_token::Entity::find()
-        .filter(contact_verification_token::Column::UserId.eq(account.id))
-        .filter(contact_verification_token::Column::Purpose.eq(VerificationPurpose::PasswordReset))
-        .all(state.writer_db())
-        .await
-        .unwrap();
-    assert_eq!(tokens.len(), 1, "{tokens:?}");
-    assert_eq!(tokens[0].token_hash, "winner-token-hash");
-    assert!(tokens[0].consumed_at.is_none(), "{tokens:?}");
-    let queued_mail = state.forge_stores.mail_outbox.count_active().await.unwrap();
-    assert_eq!(queued_mail, 0);
+    assert_eq!(
+        state.forge_stores.mail_outbox.count_active().await.unwrap(),
+        1
+    );
 }
 
 #[actix_web::test]

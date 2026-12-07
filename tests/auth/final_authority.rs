@@ -2,10 +2,9 @@
 use crate::common;
 use actix_web::{body::MessageBody, test};
 use aster_drive::{db::repository::user_repo, services::auth::local};
-use aster_drive_model::entities::{contact_verification_token, user};
-use aster_drive_model::types::{VerificationChannel, VerificationPurpose};
+use aster_drive_model::entities::user;
 use aster_forge_config::ConfigVisibility;
-use chrono::{Duration, Utc};
+use chrono::Utc;
 use sea_orm::{ActiveModelTrait, Set};
 use std::{future::poll_fn, pin::Pin};
 
@@ -191,34 +190,12 @@ async fn email_confirmation_rechecks_blocklist_without_reapplying_allowlist() {
             .await
             .unwrap();
         let target = "changed@example.net";
-        let mut active: user::ActiveModel = user.clone().into();
-        active.pending_email = Set(Some(target.to_string()));
-        active.update(state.writer_db()).await.unwrap();
-        // A pending change holds the claim on its address (#791).
-        assert!(
-            aster_drive::db::repository::user_email_claim_repo::insert_if_unclaimed(
-                state.writer_db(),
-                user.id,
-                target,
-                aster_drive_model::types::user::UserEmailClaimKind::PendingEmail,
-            )
+        local::request_email_change(&state, user.id, target)
             .await
-            .unwrap()
-        );
-        let record = contact_verification_token::ActiveModel {
-            user_id: Set(user.id),
-            channel: Set(VerificationChannel::Email),
-            purpose: Set(VerificationPurpose::ContactChange),
-            target: Set(target.to_string()),
-            token_hash: Set(aster_forge_crypto::sha256_hex(b"contact-proof")),
-            expires_at: Set(Utc::now() + Duration::minutes(10)),
-            consumed_at: Set(None),
-            created_at: Set(Utc::now()),
-            ..Default::default()
-        }
-        .insert(state.writer_db())
-        .await
-        .unwrap();
+            .unwrap();
+        common::flush_mail_outbox(&state).await;
+        let link = common::extract_verification_token_from_mail_sender(&state.mail_sender)
+            .expect("the confirmation link is mailed to the new address");
         for (key, value) in [
             (
                 aster_drive::config::local_email_policy::AUTH_LOCAL_EMAIL_ALLOWLIST_KEY,
@@ -246,7 +223,7 @@ async fn email_confirmation_rechecks_blocklist_without_reapplying_allowlist() {
                 .unwrap();
             state.runtime_config.apply(value);
         }
-        let result = local::confirm_contact_verification(&state, "contact-proof").await;
+        let result = local::confirm_contact_verification(&state, &link).await;
         match blocked {
             true => {
                 assert_eq!(
@@ -260,15 +237,13 @@ async fn email_confirmation_rechecks_blocklist_without_reapplying_allowlist() {
                         .email,
                     user.email
                 );
-                use sea_orm::EntityTrait;
-                assert!(
-                    contact_verification_token::Entity::find_by_id(record.id)
-                        .one(state.writer_db())
+                // The refusal rolled back: the link is not spent and is refused again.
+                assert_eq!(
+                    local::confirm_contact_verification(&state, &link)
                         .await
-                        .unwrap()
-                        .unwrap()
-                        .consumed_at
-                        .is_none()
+                        .unwrap_err()
+                        .api_error_code(),
+                    aster_drive::api::api_error_code::ApiErrorCode::AuthEmailBlocked
                 );
             }
             false => {

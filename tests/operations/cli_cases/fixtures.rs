@@ -511,7 +511,8 @@ async fn seed_tag_fixture(db: &DatabaseConnection, file_id: i64) {
     .unwrap();
 }
 
-pub(super) async fn seed_contact_verification_history(database_url: &str) {
+/// Waiting account-mail requests (#806), one anonymous and one of an account.
+pub(super) async fn seed_auth_mail_requests(database_url: &str) {
     let db = db::connection::open(
         &DatabaseConfig {
             url: database_url.into(),
@@ -528,49 +529,24 @@ pub(super) async fn seed_contact_verification_history(database_url: &str) {
         .await
         .unwrap()
         .expect("seed user should exist");
-    let now = Utc::now();
-
-    for (index, consumed_at) in [
-        (1, Some(now - Duration::minutes(30))),
-        (2, Some(now - Duration::minutes(20))),
-        (3, None),
+    for (kind, user_id, address) in [
+        (AuthMailRequestKind::PasswordReset, None, "test@example.com"),
+        (
+            AuthMailRequestKind::EmailChange,
+            Some(user.id),
+            "test-next@example.com",
+        ),
     ] {
-        contact_verification_token_repo::create(
-            &db,
-            contact_verification_token::ActiveModel {
-                user_id: Set(user.id),
-                channel: Set(VerificationChannel::Email),
-                purpose: Set(VerificationPurpose::PasswordReset),
-                target: Set(user.email.clone()),
-                token_hash: Set(format!("password-reset-history-{index}")),
-                expires_at: Set(now + Duration::minutes(30)),
-                consumed_at: Set(consumed_at),
-                created_at: Set(now - Duration::minutes(40 - index as i64)),
-                ..Default::default()
-            },
-        )
-        .await
-        .unwrap();
-    }
-
-    for (index, consumed_at) in [
-        (1, Some(now - Duration::minutes(50))),
-        (2, Some(now - Duration::minutes(45))),
-    ] {
-        contact_verification_token_repo::create(
-            &db,
-            contact_verification_token::ActiveModel {
-                user_id: Set(user.id),
-                channel: Set(VerificationChannel::Email),
-                purpose: Set(VerificationPurpose::ContactChange),
-                target: Set(user.email.clone()),
-                token_hash: Set(format!("contact-change-history-{index}")),
-                expires_at: Set(now + Duration::minutes(30)),
-                consumed_at: Set(consumed_at),
-                created_at: Set(now - Duration::minutes(60 - index as i64)),
-                ..Default::default()
-            },
-        )
+        auth_mail_request::ActiveModel {
+            kind: Set(kind),
+            user_id: Set(user_id),
+            address: Set(address.to_owned()),
+            ip_address: Set(Some("192.0.2.1".to_owned())),
+            user_agent: Set(None),
+            created_at: Set(Utc::now()),
+            ..Default::default()
+        }
+        .insert(&db)
         .await
         .unwrap();
     }

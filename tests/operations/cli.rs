@@ -9,21 +9,21 @@ use std::process::Command;
 
 use aster_drive::db;
 use aster_drive::db::repository::{
-    contact_verification_token_repo, file_create_idempotency_repo, file_repo,
-    follower_enrollment_session_repo, managed_follower_repo, master_binding_repo, mfa_factor_repo,
-    mfa_login_flow_repo, mfa_recovery_code_repo, mfa_totp_setup_flow_repo, policy_repo,
-    property_repo, storage_policy_connector_credential_repo, tag_repo, user_repo,
+    file_create_idempotency_repo, file_repo, follower_enrollment_session_repo,
+    managed_follower_repo, master_binding_repo, mfa_factor_repo, mfa_login_flow_repo,
+    mfa_recovery_code_repo, mfa_totp_setup_flow_repo, policy_repo, property_repo,
+    storage_policy_connector_credential_repo, tag_repo, user_repo,
 };
 use aster_drive_migration::{CurrentMigrator, MigratorTrait};
 use aster_drive_model::entities::{
-    admin_content_access, auth_session, contact_verification_token, follower_enrollment_session,
+    admin_content_access, auth_mail_request, auth_session, follower_enrollment_session,
     managed_follower, master_binding, mfa_factor, mfa_login_flow, mfa_recovery_code,
     mfa_totp_setup_flow, passkey, storage_policy, user_invitation,
 };
 use aster_drive_model::types::{
-    EntityType, MfaFirstFactor, MfaPersistentFactorMethod, RemoteDownloadStrategy,
-    RemoteUploadStrategy, StoredPasskeyCredential, StoredStoragePolicyAllowedTypes, TagScopeType,
-    UserInvitationStatus, VerificationChannel, VerificationPurpose,
+    AuthMailRequestKind, EntityType, MfaFirstFactor, MfaPersistentFactorMethod,
+    RemoteDownloadStrategy, RemoteUploadStrategy, StoredPasskeyCredential,
+    StoredStoragePolicyAllowedTypes, TagScopeType, UserInvitationStatus,
 };
 use aster_forge_db::DatabaseConfig;
 use chrono::{Duration, Utc};
@@ -245,9 +245,7 @@ async fn applied_migration_versions(db: &DatabaseConnection, backend: DbBackend)
 
 #[path = "cli_cases/fixtures.rs"]
 mod fixtures;
-use fixtures::{
-    assert_migrated_fixture, seed_contact_verification_history, seed_migration_fixture,
-};
+use fixtures::{assert_migrated_fixture, seed_auth_mail_requests, seed_migration_fixture};
 #[path = "cli_cases/completions.rs"]
 mod completions;
 #[path = "cli_cases/config.rs"]

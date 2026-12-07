@@ -900,17 +900,17 @@ async fn test_root_binary_database_migrate_sqlite_urls_without_mode_default_to_r
 }
 
 #[tokio::test]
-async fn test_root_binary_database_migrate_allows_consumed_contact_verification_history() {
+async fn test_root_binary_database_migrate_copies_waiting_auth_mail_requests() {
     let source_db_path = std::env::temp_dir().join(format!(
-        "asterdrive-cli-contact-history-source-{}.db",
+        "asterdrive-cli-auth-mail-requests-source-{}.db",
         uuid::Uuid::new_v4()
     ));
     let source_database_url = format!("sqlite://{}?mode=rwc", source_db_path.display());
     let file_id = seed_migration_fixture(&source_database_url).await;
-    seed_contact_verification_history(&source_database_url).await;
+    seed_auth_mail_requests(&source_database_url).await;
 
     let target_db_path = std::env::temp_dir().join(format!(
-        "asterdrive-cli-contact-history-target-{}.db",
+        "asterdrive-cli-auth-mail-requests-target-{}.db",
         uuid::Uuid::new_v4()
     ));
     let target_database_url = format!("sqlite://{}?mode=rwc", target_db_path.display());
@@ -951,22 +951,21 @@ async fn test_root_binary_database_migrate_allows_consumed_contact_verification_
     .unwrap()
     .writer()
     .clone();
-    let active_password_reset_tokens = scalar_i64(
+    let anonymous = scalar_i64(
         &target_db,
         DbBackend::Sqlite,
-        "SELECT COUNT(*) FROM contact_verification_tokens \
-         WHERE channel = 'email' AND purpose = 'password_reset' AND consumed_at IS NULL",
+        "SELECT COUNT(*) FROM auth_mail_requests \
+         WHERE kind = 'password_reset' AND user_id IS NULL",
     )
     .await;
-    let historical_contact_change_tokens = scalar_i64(
+    let of_an_account = scalar_i64(
         &target_db,
         DbBackend::Sqlite,
-        "SELECT COUNT(*) FROM contact_verification_tokens \
-         WHERE channel = 'email' AND purpose = 'contact_change' AND consumed_at IS NOT NULL",
+        "SELECT COUNT(*) FROM auth_mail_requests \
+         WHERE kind = 'email_change' AND user_id IS NOT NULL",
     )
     .await;
-    assert_eq!(active_password_reset_tokens, 1);
-    assert_eq!(historical_contact_change_tokens, 2);
+    assert_eq!((anonymous, of_an_account), (1, 1));
 
     assert_migrated_fixture(&target_database_url, DbBackend::Sqlite, file_id).await;
 }
