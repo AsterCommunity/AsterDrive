@@ -1,4 +1,3 @@
-use chrono::Utc;
 use chrono_tz::Tz;
 use sea_orm::{ActiveModelTrait, IntoActiveModel, Set};
 use std::collections::{BTreeMap, BTreeSet};
@@ -138,7 +137,7 @@ async fn save_user_config(
     };
     let mut active = user.into_active_model();
     active.config = Set(stored);
-    active.updated_at = Set(Utc::now());
+    active.updated_at = Set(state.forge_stores().clock.now());
     active.save(state.writer_db()).await?;
     Ok(())
 }

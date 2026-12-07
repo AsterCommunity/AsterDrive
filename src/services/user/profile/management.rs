@@ -1,6 +1,5 @@
 //! 用户资料服务子模块：`profile`。
 
-use chrono::Utc;
 use sea_orm::Set;
 
 use crate::db::repository::{user_profile_repo, user_repo};
@@ -68,7 +67,7 @@ pub async fn update_profile(
     };
 
     let normalized = normalize_display_name(&display_name)?;
-    let now = Utc::now();
+    let now = state.forge_stores().clock.now();
 
     let saved = match existing {
         Some(current) => {
@@ -126,7 +125,7 @@ pub async fn update_wopi_user_info(
 ) -> Result<()> {
     user_repo::find_by_id(state.writer_db(), user_id).await?;
     let existing = user_profile_repo::find_by_user_id(state.writer_db(), user_id).await?;
-    let now = Utc::now();
+    let now = state.forge_stores().clock.now();
 
     match existing {
         Some(current) => {

@@ -219,7 +219,7 @@ async fn create_user_with_policy_group<C: ConnectionTrait + TransactionTrait>(
     }
     ensure_email_available(db, &email, None).await?;
 
-    let now = Utc::now();
+    let now = state.forge_stores().clock.now();
 
     let default_quota = state
         .runtime_config()
@@ -309,7 +309,7 @@ pub(super) async fn create_first_admin<C: ConnectionTrait + TransactionTrait>(
             role: UserRole::Admin,
             status: UserStatus::Active,
             must_change_password: false,
-            email_verified_at: Some(Utc::now()),
+            email_verified_at: Some(state.forge_stores().clock.now()),
         },
         policy_group_id,
     )
@@ -417,7 +417,7 @@ pub(super) async fn resend_allowed<C: ConnectionTrait>(
             policy.resend_cooldown_secs,
             "contact verification resend cooldown",
         )?);
-    Ok(allowed_at <= Utc::now())
+    Ok(allowed_at <= state.forge_stores().clock.now())
 }
 
 pub(super) async fn password_reset_request_allowed<C: ConnectionTrait>(
@@ -442,7 +442,7 @@ pub(super) async fn password_reset_request_allowed<C: ConnectionTrait>(
             policy.password_reset_request_cooldown_secs,
             "password reset request cooldown",
         )?);
-    Ok(allowed_at <= Utc::now())
+    Ok(allowed_at <= state.forge_stores().clock.now())
 }
 
 pub(super) async fn update_password_in_connection<C: ConnectionTrait>(

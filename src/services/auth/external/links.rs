@@ -1,4 +1,3 @@
-use chrono::Utc;
 
 use crate::db::repository::{
     external_auth_email_verification_flow_repo, external_auth_identity_repo,
@@ -63,7 +62,7 @@ pub async fn delete_link(state: &impl SharedRuntimeState, user_id: i64, id: i64)
 ///
 /// Returns the total number of rows removed; intended for the periodic cleanup task.
 pub async fn cleanup_expired_flows(state: &impl SharedRuntimeState) -> Result<u64> {
-    let now = Utc::now();
+    let now = state.forge_stores().clock.now();
     let login_flows =
         external_auth_login_flow_repo::cleanup_expired(state.writer_db(), now).await?;
     let email_flows =

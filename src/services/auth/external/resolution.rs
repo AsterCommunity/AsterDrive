@@ -471,7 +471,7 @@ pub(super) async fn resolve_external_auth_user(
         ));
     }
 
-    let now = Utc::now();
+    let now = state.forge_stores().clock.now();
     if let Some(identity) = external_auth_identity_repo::find_by_identity_namespace_subject(
         state.writer_db(),
         &claims.identity_namespace,

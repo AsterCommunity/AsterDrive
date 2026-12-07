@@ -48,7 +48,7 @@ pub async fn get_share_info(
     };
     let shared_by = resolve_share_owner_info(state, &share).await?;
 
-    let is_expired = share.expires_at.is_some_and(|exp| exp < Utc::now());
+    let is_expired = share.expires_at.is_some_and(|exp| exp < state.forge_stores().clock.now());
 
     let info = SharePublicInfo {
         token: share.token,
@@ -292,7 +292,7 @@ pub async fn check_share_password_cookie(
             value,
             binding,
             share.password.as_deref(),
-            Utc::now().timestamp(),
+            state.forge_stores().clock.now().timestamp(),
             &state.config().auth.share_cookie_secret,
         ) {
             return Err(AsterError::share_password_required(
@@ -320,7 +320,7 @@ pub(crate) async fn check_share_password_cookie_ignoring_download_limit(
             value,
             binding,
             share.password.as_deref(),
-            Utc::now().timestamp(),
+            state.forge_stores().clock.now().timestamp(),
             &state.config().auth.share_cookie_secret,
         ) {
             return Err(AsterError::share_password_required(

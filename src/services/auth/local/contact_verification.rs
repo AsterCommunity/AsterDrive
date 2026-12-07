@@ -85,7 +85,7 @@ pub async fn request_email_change(
     }
     let mut active = existing.into_active_model();
     active.pending_email = Set(Some(normalized_email.clone()));
-    active.updated_at = Set(Utc::now());
+    active.updated_at = Set(state.forge_stores().clock.now());
     let updated = active.update(&txn).await.map_err(map_user_email_db_err)?;
     let token = issue_contact_verification_token(
         &txn,
@@ -389,7 +389,7 @@ pub async fn confirm_contact_verification(
         ));
     }
 
-    let now = Utc::now();
+    let now = state.forge_stores().clock.now();
     let consumed =
         contact_verification_token_repo::mark_consumed_if_unused(&txn, record.id).await?;
     if !consumed {

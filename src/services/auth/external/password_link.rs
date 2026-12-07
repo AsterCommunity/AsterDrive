@@ -1,4 +1,3 @@
-use chrono::Utc;
 
 use crate::db::repository::{
     external_auth_email_verification_flow_repo, external_auth_provider_repo,
@@ -36,7 +35,7 @@ pub async fn link_with_password(
         return Err(AsterError::validation_error("password is required"));
     }
 
-    let now = Utc::now();
+    let now = state.forge_stores().clock.now();
     let flow = external_auth_email_verification_flow_repo::find_active_by_flow_token_hash(
         state.writer_db(),
         &external_auth_normalize::token_hash(&flow_token),
@@ -47,7 +46,7 @@ pub async fn link_with_password(
         AsterError::contact_verification_invalid("external auth email verification flow is invalid")
     })?;
     super::verification::ensure_recovery_browser(&flow, browser_proof)?;
-    if external_recovery_snapshot(&flow, Utc::now()).state != AuthFlowState::RecoveryPending {
+    if external_recovery_snapshot(&flow, state.forge_stores().clock.now()).state != AuthFlowState::RecoveryPending {
         return Err(AsterError::contact_verification_invalid(
             "external auth recovery flow is no longer active",
         ));

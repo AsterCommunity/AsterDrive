@@ -512,7 +512,7 @@ pub async fn finish_registration(
     };
     let (credential, transports, backup_eligible, backed_up, sign_count) =
         passkey_metadata(&passkey)?;
-    let now = Utc::now();
+    let now = state.forge_stores().clock.now();
     let model = passkey::ActiveModel {
         user_id: Set(user.id),
         credential_id: Set(credential_id),
@@ -670,7 +670,7 @@ pub async fn finish_login(
         ));
     }
 
-    let now = Utc::now();
+    let now = state.forge_stores().clock.now();
     let changed = stored.update_credential(&result).ok_or_else(|| {
         AsterError::auth_invalid_credentials("passkey credential update mismatch")
     })?;

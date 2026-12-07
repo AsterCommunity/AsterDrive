@@ -2,7 +2,6 @@
 
 use std::collections::HashSet;
 
-use chrono::Utc;
 
 use crate::db::repository::{file_create_idempotency_repo, file_repo, upload_session_repo};
 use crate::errors::Result;
@@ -46,7 +45,7 @@ pub struct BlobMaintenanceStats {
 pub async fn cleanup_expired_completed_upload_sessions(
     state: &PrimaryAppState,
 ) -> Result<UploadSessionMaintenanceStats> {
-    let now = Utc::now();
+    let now = state.forge_stores.clock.now();
     let mut last_id: Option<String> = None;
     let mut stats = UploadSessionMaintenanceStats {
         file_create_idempotencies_deleted: file_create_idempotency_repo::delete_expired(

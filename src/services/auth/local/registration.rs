@@ -1,7 +1,6 @@
 //! 认证服务子模块：`registration`。
 
 use aster_forge_db::transaction;
-use chrono::Utc;
 
 use crate::api::api_error_code::ApiErrorCode;
 use crate::config::{
@@ -96,7 +95,7 @@ pub async fn create_user_by_admin(
             role: UserRole::User,
             status: UserStatus::Active,
             must_change_password,
-            email_verified_at: Some(Utc::now()),
+            email_verified_at: Some(state.forge_stores().clock.now()),
         },
     )
     .await?;
@@ -149,7 +148,7 @@ pub async fn register(
 
     let policy = RuntimeContactVerificationPolicy::from_runtime_config(state.runtime_config());
     let site_name = branding::title_or_default(state.runtime_config());
-    let email_verified_at = (!auth_policy.register_activation_enabled).then_some(Utc::now());
+    let email_verified_at = (!auth_policy.register_activation_enabled).then_some(state.forge_stores().clock.now());
     let user = transaction::with_effects(
         state.writer_db(),
         CommitEffects::new(state),

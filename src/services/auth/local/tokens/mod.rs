@@ -106,7 +106,7 @@ pub async fn authenticate_access_token(
         auth_session_repo::find_by_id_for_user(state.writer_db(), claims.user_id, session_id)
             .await?
             .ok_or_else(|| AsterError::auth_token_invalid("session unavailable"))?;
-    match session.revoked_at.is_none() && session.refresh_expires_at > Utc::now() {
+    match session.revoked_at.is_none() && session.refresh_expires_at > state.forge_stores().clock.now() {
         true => {}
         false => return Err(AsterError::auth_token_invalid("session revoked or expired")),
     }
@@ -284,7 +284,7 @@ pub async fn revoke_refresh_token(state: &impl SharedRuntimeState, token: &str) 
         state.writer_db(),
         claims.user_id,
         &session_id,
-        Utc::now(),
+        state.forge_stores().clock.now(),
     )
     .await
 }

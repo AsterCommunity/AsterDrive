@@ -54,7 +54,7 @@ pub(super) async fn create_pending_email_verification_flow(
     verified_email: Option<&str>,
 ) -> Result<PendingExternalAuthEmailVerification> {
     let flow_token = format!("oev_{}", aster_forge_utils::id::new_short_token());
-    let now = Utc::now();
+    let now = state.forge_stores().clock.now();
     let ttl = u64_to_i64(
         EMAIL_VERIFICATION_FLOW_TTL_SECS,
         "external auth email verification flow ttl",
@@ -106,7 +106,7 @@ pub async fn start_email_verification(
 ) -> Result<ExternalAuthEmailVerificationStartResponse> {
     let flow_token = external_auth_normalize::normalize_flow_token(&input.flow_token, 128)?;
     let email = normalize_email_for_external_auth(&input.email)?;
-    let now = Utc::now();
+    let now = state.forge_stores().clock.now();
     let flow = external_auth_email_verification_flow_repo::find_active_by_flow_token_hash(
         state.writer_db(),
         &external_auth_normalize::token_hash(&flow_token),
@@ -230,7 +230,7 @@ pub async fn confirm_email_verification(
             "external auth email verification token is missing",
         ));
     }
-    let now = Utc::now();
+    let now = state.forge_stores().clock.now();
     let flow = external_auth_email_verification_flow_repo::find_active_by_verification_token_hash(
         state.writer_db(),
         &external_auth_normalize::token_hash(token),

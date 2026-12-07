@@ -1,4 +1,4 @@
-use chrono::{Duration, Utc};
+use chrono::{Duration};
 use std::collections::{HashMap, HashSet};
 
 use crate::api::pagination::AdminAuditLogSortBy;
@@ -314,7 +314,7 @@ pub async fn cleanup_expired(state: &impl SharedRuntimeState) -> Result<u64> {
         return Ok(0);
     }
 
-    let cutoff = Utc::now() - Duration::days(retention_days);
+    let cutoff = state.forge_stores().clock.now() - Duration::days(retention_days);
     let deleted = state
         .forge_stores()
         .audit_logs

@@ -1,7 +1,6 @@
 //! 认证服务子模块：`session`。
 
 use aster_forge_db::transaction;
-use chrono::Utc;
 use sea_orm::{ActiveModelTrait, IntoActiveModel, Set};
 
 use crate::api::api_error_code::ApiErrorCode;
@@ -76,7 +75,7 @@ pub async fn revoke_auth_session(
         let session = auth_session_repo::find_by_id_for_user(&txn, user_id, session_id)
             .await?
             .ok_or_else(|| AsterError::record_not_found(format!("auth session '{session_id}'")))?;
-        auth_session_repo::revoke_by_id_for_user(&txn, user_id, session_id, Utc::now()).await?;
+        auth_session_repo::revoke_by_id_for_user(&txn, user_id, session_id, state.forge_stores().clock.now()).await?;
         Ok::<bool, AsterError>(
             current_refresh_jti
                 .is_some_and(|refresh_jti| refresh_jti == session.current_refresh_jti),
@@ -124,7 +123,7 @@ pub async fn revoke_other_auth_sessions(
             &txn,
             user_id,
             &current_session.id,
-            Utc::now(),
+            state.forge_stores().clock.now(),
         )
         .await?;
         Ok::<u64, AsterError>(removed)
@@ -170,7 +169,7 @@ pub async fn revoke_user_sessions(
         // Atomic advancement shares the refresh/password/MFA invalidation boundary.
         user_repo::bump_session_version(&txn, user_id).await?;
         let mut active = user.into_active_model();
-        active.updated_at = Set(Utc::now());
+        active.updated_at = Set(state.forge_stores().clock.now());
         let updated = active
             .update(&txn)
             .await

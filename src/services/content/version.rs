@@ -1,7 +1,6 @@
 //! Canonical immutable file revision lifecycle.
 
 use aster_forge_db::transaction;
-use chrono::Utc;
 use sea_orm::{ActiveModelTrait, Set};
 
 use crate::db::repository::{file_repo, revision_repo};
@@ -91,7 +90,7 @@ async fn restore_version_inner(
     file: aster_drive_model::entities::file::Model,
     revision_id: i64,
 ) -> Result<aster_drive_model::entities::file::Model> {
-    let now = Utc::now();
+    let now = state.forge_stores.clock.now();
     let (updated, _, target_blob_was_changed) = transaction::with_effects(
         state.writer_db(),
         StorageCommitEffects::new(state),

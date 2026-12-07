@@ -91,7 +91,7 @@ pub(crate) async fn create_share_in_scope(
             };
 
             if let Some(existing) = existing {
-                let is_expired = existing.expires_at.is_some_and(|exp| exp < Utc::now());
+                let is_expired = existing.expires_at.is_some_and(|exp| exp < state.forge_stores().clock.now());
                 if !is_expired {
                     return Err(AsterError::validation_error(
                         "an active share already exists for this resource",
@@ -100,7 +100,7 @@ pub(crate) async fn create_share_in_scope(
                 share_repo::delete(txn, existing.id).await?;
             }
 
-            let now = Utc::now();
+            let now = state.forge_stores().clock.now();
             let model = share::ActiveModel {
                 token: Set(id::new_short_token()),
                 user_id: Set(scope.actor_user_id()),
@@ -259,7 +259,7 @@ pub(crate) async fn update_share_in_scope(
 
     active.expires_at = Set(expires_at);
     active.max_downloads = Set(max_downloads);
-    active.updated_at = Set(Utc::now());
+    active.updated_at = Set(state.forge_stores().clock.now());
 
     let updated = share_info_from_model_with_user(
         state,

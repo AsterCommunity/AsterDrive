@@ -229,8 +229,8 @@ async fn commit_verified_password_change(
             .await?
             .ok_or_else(|| AsterError::auth_token_invalid("session revoked"))?;
         if session.revoked_at.is_some()
-            || session.refresh_expires_at <= chrono::Utc::now()
-            || claims.exp <= usize::try_from(chrono::Utc::now().timestamp()).unwrap_or(usize::MAX)
+            || session.refresh_expires_at <= state.forge_stores().clock.now()
+            || claims.exp <= usize::try_from(state.forge_stores().clock.now().timestamp()).unwrap_or(usize::MAX)
         {
             return Err(AsterError::auth_token_invalid("session expired or revoked"));
         }

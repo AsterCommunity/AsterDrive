@@ -268,7 +268,7 @@ pub async fn get_overview(
     timezone_name: &str,
     event_limit: u64,
 ) -> Result<AdminOverview> {
-    let generated_at = Utc::now();
+    let generated_at = state.forge_stores().clock.now();
     let timezone = parse_timezone(timezone_name)?;
     let (recent_events, recent_background_tasks) =
         load_recent_overview_events(state, event_limit).await?;

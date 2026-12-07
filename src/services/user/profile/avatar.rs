@@ -305,7 +305,7 @@ async fn publish_staged_avatar(
                 .await?;
                 *callback_published_prefix.lock() = Some(prefix);
 
-                let now = Utc::now();
+                let now = state.forge_stores.clock.now();
                 let saved = match current_profile.clone() {
                     Some(current) => {
                         let mut active: user_profile::ActiveModel = current.into();
@@ -412,7 +412,7 @@ pub async fn set_avatar_source(
             return Ok::<_, AsterError>((user, None, None));
         }
 
-        let now = Utc::now();
+        let now = state.forge_stores().clock.now();
         let saved = match existing.clone() {
             Some(current) => {
                 let next_version = next_avatar_version(Some(&current))?;

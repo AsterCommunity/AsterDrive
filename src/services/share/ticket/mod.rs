@@ -62,7 +62,7 @@ pub(crate) async fn create_archive_download_ticket_in_scope(
     params: &task::types::CreateArchiveTaskParams,
 ) -> Result<StreamTicketInfo> {
     let prepared = task::archive::prepare_archive_download_in_scope(state, scope, params).await?;
-    let expires_at = Utc::now() + Duration::seconds(STREAM_TICKET_TTL_SECS);
+    let expires_at = state.forge_stores().clock.now() + Duration::seconds(STREAM_TICKET_TTL_SECS);
     let token = format!("st_{}", aster_forge_utils::id::new_short_token());
     let payload = StreamTicketPayload {
         actor_user_id: scope.actor_user_id(),
@@ -91,7 +91,7 @@ pub(crate) async fn create_shared_archive_download_ticket(
 ) -> Result<StreamTicketInfo> {
     let prepared =
         task::archive::prepare_shared_archive_download(state, share_token, params).await?;
-    let expires_at = Utc::now() + Duration::seconds(STREAM_TICKET_TTL_SECS);
+    let expires_at = state.forge_stores().clock.now() + Duration::seconds(STREAM_TICKET_TTL_SECS);
     let token = format!("st_{}", aster_forge_utils::id::new_short_token());
     let payload = StreamTicketPayload {
         actor_user_id: 0,
@@ -124,7 +124,7 @@ pub(crate) async fn resolve_archive_download_ticket_in_scope(
         .ok_or_else(|| AsterError::validation_error("stream ticket not found or expired"))?;
 
     let expires_at = decode_expiry(payload.exp)?;
-    if expires_at < Utc::now() {
+    if expires_at < state.forge_stores().clock.now() {
         cache::delete_ticket(state, token).await;
         return Err(AsterError::validation_error("stream ticket expired"));
     }
@@ -164,7 +164,7 @@ pub(crate) async fn resolve_shared_archive_download_ticket(
         .ok_or_else(|| AsterError::validation_error("stream ticket not found or expired"))?;
 
     let expires_at = decode_expiry(payload.exp)?;
-    if expires_at < Utc::now() {
+    if expires_at < state.forge_stores().clock.now() {
         cache::delete_ticket(state, token).await;
         return Err(AsterError::validation_error("stream ticket expired"));
     }

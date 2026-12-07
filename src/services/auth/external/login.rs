@@ -1,5 +1,5 @@
 use base64::Engine as _;
-use chrono::{Duration, Utc};
+use chrono::{Duration};
 use sea_orm::ActiveValue::Set;
 
 use crate::db::repository::{external_auth_login_flow_repo, external_auth_provider_repo};
@@ -105,7 +105,7 @@ pub async fn start_login(
         .start_authorization(&runtime_provider, &redirect_uri)
         .await
         .map_err(sign_in_error)?;
-    let now = Utc::now();
+    let now = state.forge_stores().clock.now();
     let ttl = u64_to_i64(FLOW_TTL_SECS, "external auth login flow ttl")?;
     let browser_binding_secret = browser_binding_secret();
     new_primary_flow(
@@ -176,19 +176,19 @@ pub async fn finish_callback(
         state.writer_db(),
         &state_hash,
         &browser_binding_hash,
-        Utc::now(),
+        state.forge_stores().clock.now(),
     )
     .await?
     .ok_or_else(|| {
         AsterError::auth_invalid_credentials("external auth login flow is invalid or expired")
     })?;
     plan_transition(
-        &external_login_snapshot(&candidate, Utc::now()),
+        &external_login_snapshot(&candidate, state.forge_stores().clock.now()),
         AuthFlowCommand::Transition {
-            expected_revision: external_login_snapshot(&candidate, Utc::now()).revision,
+            expected_revision: external_login_snapshot(&candidate, state.forge_stores().clock.now()).revision,
             to: AuthFlowState::Processing,
         },
-        Utc::now(),
+        state.forge_stores().clock.now(),
     )
     .map_err(|error| match error {
         AuthFlowTransitionError::Expired | AuthFlowTransitionError::Terminal(_) => {
@@ -201,7 +201,7 @@ pub async fn finish_callback(
         state.writer_db(),
         &state_hash,
         &browser_binding_hash,
-        Utc::now(),
+        state.forge_stores().clock.now(),
     )
     .await?
     .ok_or_else(|| {
@@ -281,7 +281,7 @@ pub async fn finish_callback(
             state.writer_db(),
             &provider,
             &user_claims,
-            Utc::now(),
+            state.forge_stores().clock.now(),
         )
         .await?
         {

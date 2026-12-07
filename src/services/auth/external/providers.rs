@@ -620,7 +620,7 @@ pub async fn create_provider(
     )?;
     let allowed_domains =
         external_auth_normalize::normalize_allowed_domains(input.allowed_domains)?;
-    let now = Utc::now();
+    let now = state.forge_stores().clock.now();
     let model = external_auth_provider::ActiveModel {
         key: Set(key),
         display_name: Set(display_name),
@@ -842,7 +842,7 @@ pub async fn update_provider(
     if let Some(value) = input.allowed_domains.and_then(nullable_patch_to_update) {
         active.allowed_domains = Set(external_auth_normalize::normalize_allowed_domains(value)?);
     }
-    active.updated_at = Set(Utc::now());
+    active.updated_at = Set(state.forge_stores().clock.now());
 
     let provider = if input.enabled.is_some() {
         let txn = transaction::begin(state.writer_db()).await?;

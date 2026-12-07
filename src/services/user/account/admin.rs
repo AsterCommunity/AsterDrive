@@ -1,5 +1,4 @@
 use aster_forge_db::transaction;
-use chrono::Utc;
 use rand::RngExt;
 use sea_orm::{ActiveModelTrait, Set};
 use serde::Serialize;
@@ -276,7 +275,7 @@ async fn update_with_audit_diff(
     if let Some(is_verified) = email_verified
         && is_verified != existing_email_verified
     {
-        active.email_verified_at = Set(is_verified.then_some(Utc::now()));
+        active.email_verified_at = Set(is_verified.then_some(state.forge_stores().clock.now()));
     }
     if let Some(role) = role {
         active.role = Set(role);
@@ -311,7 +310,7 @@ async fn update_with_audit_diff(
         }
         active.policy_group_id = Set(Some(group_id));
     }
-    active.updated_at = Set(Utc::now());
+    active.updated_at = Set(state.forge_stores().clock.now());
     let updated = transaction::with_effects(
         state.writer_db(),
         CommitEffects::new(state),

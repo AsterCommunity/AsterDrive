@@ -91,7 +91,7 @@ pub async fn create_invitation(
 
     let token = id::new_short_token();
     let token_hash = hash::sha256_hex(token.as_bytes());
-    let now = Utc::now();
+    let now = state.forge_stores().clock.now();
     let invitation_ttl_secs = u64_to_i64(
         auth_runtime::user_invitation_ttl_secs(state.runtime_config()),
         "user invitation ttl",
@@ -251,7 +251,7 @@ pub async fn accept_invitation(
                     role: UserRole::User,
                     status: UserStatus::Active,
                     must_change_password: false,
-                    email_verified_at: Some(Utc::now()),
+                    email_verified_at: Some(state.forge_stores().clock.now()),
                 },
             )
             .await?;

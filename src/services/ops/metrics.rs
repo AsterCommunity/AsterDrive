@@ -6,14 +6,13 @@ use crate::{
     runtime::{PrimaryAppState, SharedRuntimeState},
 };
 use aster_drive_model::types::{UploadSessionKind, UploadSessionStatus};
-use chrono::Utc;
 use sea_orm::Iterable;
 
 pub(crate) async fn sample_primary(state: &PrimaryAppState) {
     if !state.metrics().enabled() {
         return;
     }
-    let now = Utc::now();
+    let now = state.forge_stores.clock.now();
     state.db_handles.record_pool_metrics("main");
     let result: Result<()> = tokio::time::timeout(std::time::Duration::from_secs(5), async {
         let uploads = observability_repo::upload_backlog(state.writer_db(), now).await?;
@@ -160,7 +159,7 @@ pub(crate) async fn sample_capacity(state: &impl SharedRuntimeState) {
     };
     state
         .metrics()
-        .snapshot_status("staging_filesystem", success, Utc::now().timestamp() as f64);
+        .snapshot_status("staging_filesystem", success, state.forge_stores().clock.now().timestamp() as f64);
     if !success {
         tracing::warn!("metrics staging capacity sampling failed");
     }
