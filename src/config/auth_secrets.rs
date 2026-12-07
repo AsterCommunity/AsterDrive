@@ -151,9 +151,18 @@ pub(super) fn refuse_unusable_auth_keys(
             renamed = true;
         }
         for (setting, value_of) in MasterKeySetting::ALL.iter().zip(effective.iter_mut()) {
-            if path == setting.name() {
-                *value_of = Some(value.clone());
+            if path != setting.name() {
+                continue;
             }
+            if read_as_number_or_boolean(&value) {
+                return Err(AsterError::config_error(format!(
+                    "{name} from the environment reads as a number or a boolean, and the \
+                     configuration would load it changed; configure a key that is neither, such \
+                     as the 64 hex characters of `openssl rand -hex 32`",
+                    name = setting.name(),
+                )));
+            }
+            *value_of = Some(value.clone());
         }
     }
     if renamed {
@@ -179,6 +188,15 @@ pub(super) fn refuse_unusable_auth_keys(
         }
     }
     Ok(())
+}
+
+/// Whether the configuration's environment source (`try_parsing`) reads `value` as a boolean, an
+/// integer or a float instead of the string as written; the key it loads would then differ from
+/// the configured one (leading zeros dropped, digits rounded).
+fn read_as_number_or_boolean(value: &str) -> bool {
+    value.to_lowercase().parse::<bool>().is_ok()
+        || value.parse::<i64>().is_ok()
+        || value.parse::<f64>().is_ok()
 }
 
 /// A new secret for a missing `[auth]` key: Forge's master-key generator (32 random bytes as

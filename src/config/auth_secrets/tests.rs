@@ -157,6 +157,36 @@ fn non_compliant_effective_keys_are_refused_before_generation() {
 }
 
 #[test]
+fn environment_keys_the_loader_would_read_as_numbers_are_refused() {
+    for value in [
+        format!("{}123456789", "0".repeat(24)),
+        "1".repeat(64),
+        format!("{}e5", "9".repeat(40)),
+    ] {
+        let error = refuse_unusable_auth_keys(
+            None,
+            env(&[("ASTER__AUTH__STORAGE_CREDENTIAL_SECRET_KEY", &value)]),
+        )
+        .expect_err("a key the environment source parses must be refused before generation")
+        .to_string();
+        assert!(
+            error.contains("auth.storage_credential_secret_key from the environment"),
+            "{error}"
+        );
+        assert!(!error.contains(&value), "{error}");
+    }
+    // In the file the value is a TOML string and is loaded as written.
+    refuse_unusable_auth_keys(
+        Some(&format!(
+            "[auth]\nmaster_key = \"{}abcdefgh\"\n",
+            "1".repeat(32)
+        )),
+        env(&[]),
+    )
+    .expect("a quoted file value is a string");
+}
+
+#[test]
 fn a_valid_environment_override_supersedes_an_unusable_file_value() {
     for content in [
         "[auth]\nmaster_key = \"\"\n",

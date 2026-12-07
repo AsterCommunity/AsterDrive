@@ -30,7 +30,7 @@ mod storage;
 
 use std::future::Future;
 
-use aster_forge_crypto::{SecretContext, SecretSealer};
+use aster_forge_crypto::{CryptoError, SecretContext, SecretSealer};
 use chrono::{DateTime, Utc};
 use sea_orm::DatabaseConnection;
 use zeroize::Zeroizing;
@@ -94,22 +94,21 @@ impl EnvelopeKeys {
     /// Opens one envelope sealed with `aad` with the current key, else the legacy key: for a
     /// startup step that must read a secret before the reseal ran. `None` when neither opens it.
     pub(crate) fn open(&self, aad: &[u8], envelope: &str) -> Option<Opened> {
-        if let Ok(opened) = self.current.open(aad, envelope) {
-            return Some(Opened::Current(opened.into_plaintext()));
+        match self.try_open(aad, envelope) {
+            Attempt::Opened(opened) => Some(opened),
+            Attempt::Unreadable | Attempt::Malformed => None,
         }
-        let legacy = self.legacy.as_ref()?;
-        aster_forge_crypto::decrypt_secret(legacy, self.context.as_str().as_bytes(), aad, envelope)
-            .ok()
-            .map(|plaintext| Opened::Legacy(Zeroizing::new(plaintext)))
     }
 
-    /// Reseals one envelope sealed with `aad`. A value no key opens is [`Resealed::Unreadable`]:
-    /// the envelope format cannot tell a foreign key from a damaged value.
+    /// Reseals one envelope sealed with `aad`. A value that is not an envelope (no version, nonce
+    /// and ciphertext parts, or an unknown version) is [`Resealed::Malformed`]; a well-formed one
+    /// that neither key authenticates is [`Resealed::Unreadable`].
     pub(crate) fn reseal(&self, aad: &[u8], envelope: &str) -> Result<Resealed> {
-        match self.open(aad, envelope) {
-            None => Ok(Resealed::Unreadable),
-            Some(Opened::Current(_)) => Ok(Resealed::Current),
-            Some(Opened::Legacy(plaintext)) => self
+        match self.try_open(aad, envelope) {
+            Attempt::Malformed => Ok(Resealed::Malformed),
+            Attempt::Unreadable => Ok(Resealed::Unreadable),
+            Attempt::Opened(Opened::Current(_)) => Ok(Resealed::Current),
+            Attempt::Opened(Opened::Legacy(plaintext)) => self
                 .current
                 .seal(aad, &plaintext)
                 .map(Resealed::Replaced)
@@ -119,6 +118,35 @@ impl EnvelopeKeys {
                 ),
         }
     }
+
+    /// Opens with the current key, then with the legacy key only when the current one fails to
+    /// authenticate a well-formed envelope.
+    fn try_open(&self, aad: &[u8], envelope: &str) -> Attempt {
+        match self.current.open(aad, envelope) {
+            Ok(opened) => return Attempt::Opened(Opened::Current(opened.into_plaintext())),
+            Err(CryptoError::SecretEnvelopeAuthentication) => {}
+            Err(_) => return Attempt::Malformed,
+        }
+        let Some(legacy) = self.legacy.as_ref() else {
+            return Attempt::Unreadable;
+        };
+        match aster_forge_crypto::decrypt_secret(
+            legacy,
+            self.context.as_str().as_bytes(),
+            aad,
+            envelope,
+        ) {
+            Ok(plaintext) => Attempt::Opened(Opened::Legacy(Zeroizing::new(plaintext))),
+            Err(_) => Attempt::Unreadable,
+        }
+    }
+}
+
+/// What [`EnvelopeKeys::try_open`] found.
+enum Attempt {
+    Opened(Opened),
+    Unreadable,
+    Malformed,
 }
 
 /// A secret [`EnvelopeKeys::open`] opened, zeroed when it drops.

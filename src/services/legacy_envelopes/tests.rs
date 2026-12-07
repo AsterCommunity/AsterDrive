@@ -366,3 +366,30 @@ async fn a_concurrently_replaced_envelope_is_not_overwritten() {
     );
     assert_eq!(factor_ciphertext(&db, factor_id).await, newer);
 }
+
+#[tokio::test]
+async fn a_value_that_is_not_an_envelope_is_malformed_even_with_a_legacy_key() {
+    let db = database().await;
+    let user_id = insert_user(&db, "malformed-mfa").await;
+    insert_factor(&db, user_id, "not an envelope".to_owned()).await;
+
+    for legacy in [Some(LEGACY_KEY), None] {
+        let reports = reseal_mfa(&db, legacy).await;
+        assert_eq!(reports[0].malformed, vec![user_id]);
+        assert!(reports[0].unreadable.is_empty());
+        let error = finish(&mfa_keys(legacy), &reports, &[])
+            .expect_err("a malformed row refuses startup whatever key is configured")
+            .to_string();
+        assert!(
+            error.contains(&format!("mfa_factors (user_id {user_id})")),
+            "{error}"
+        );
+        assert!(error.contains("Repair or delete these rows"), "{error}");
+    }
+    assert_eq!(
+        mfa_keys(Some(LEGACY_KEY))
+            .reseal(b"aad", "v9:AAAA:AAAA")
+            .unwrap(),
+        Resealed::Malformed
+    );
+}
