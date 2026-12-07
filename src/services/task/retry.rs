@@ -12,7 +12,9 @@ pub(super) trait TaskRetryPolicy {
 
 pub(super) fn default_retry_class(error: &AsterError) -> TaskRetryClass {
     match error {
-        AsterError::DatabaseConnection(_) | AsterError::RateLimited(_) => TaskRetryClass::Auto,
+        AsterError::DatabaseConnection(_)
+        | AsterError::RateLimited(_)
+        | AsterError::ExternalAuthProviderUnavailable(_) => TaskRetryClass::Auto,
         AsterError::DatabaseOperation(_)
         | AsterError::ConfigError(_)
         | AsterError::InternalError(_) => TaskRetryClass::Manual,
@@ -86,6 +88,7 @@ mod tests {
         for error in [
             AsterError::database_connection("database unavailable"),
             AsterError::rate_limited("rate limited"),
+            AsterError::external_auth_provider_unavailable("provider unreachable"),
             storage_driver_error(StorageErrorKind::Transient, "remote timeout").into(),
             storage_driver_error(StorageErrorKind::RateLimited, "provider throttled").into(),
         ] {

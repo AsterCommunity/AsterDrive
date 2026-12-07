@@ -245,6 +245,7 @@ define_api_error_codes! {
     ExternalAuthProviderDisabled => "external_auth.provider_disabled",
     ExternalAuthPolicyDenied => "external_auth.policy_denied",
     ExternalAuthCallbackRedirectUriRequired => "external_auth.callback_redirect_uri_required",
+    ExternalAuthProviderUnavailable => "external_auth.provider_unavailable",
 
     // offline download: external download engine probes and setup failures.
     OfflineDownloadAria2RpcAuthFailed => "offline_download.aria2_rpc_auth_failed",

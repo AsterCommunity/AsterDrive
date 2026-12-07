@@ -317,6 +317,9 @@ define_errors! {
     // ========== E065-E066: 上传容量准入 ==========
     UploadTargetCapacityInsufficient("E065", "Upload Target Capacity Insufficient"),
     UploadStagingCapacityInsufficient("E066", "Upload Staging Capacity Insufficient"),
+
+    // ========== E067: external auth provider unreachable ==========
+    ExternalAuthProviderUnavailable("E067", "External Auth Provider Unavailable"),
 }
 
 impl AsterError {
@@ -417,6 +420,9 @@ impl AsterError {
             Self::UploadStagingCapacityInsufficient(_) => {
                 ApiErrorCode::UploadStagingCapacityInsufficient
             }
+            Self::ExternalAuthProviderUnavailable(_) => {
+                ApiErrorCode::ExternalAuthProviderUnavailable
+            }
         }
     }
 
@@ -425,7 +431,9 @@ impl AsterError {
             return true;
         }
         match self {
-            Self::RateLimited(_) | Self::UploadAssembling(_) => true,
+            Self::RateLimited(_)
+            | Self::UploadAssembling(_)
+            | Self::ExternalAuthProviderUnavailable(_) => true,
             Self::StorageDriverError(_) => {
                 matches!(
                     self.storage_error_kind(),
@@ -502,9 +510,9 @@ impl AsterError {
 
             Self::RateLimited(_) => StatusCode::TOO_MANY_REQUESTS,
 
-            Self::MailNotConfigured(_) | Self::MailDeliveryFailed(_) => {
-                StatusCode::SERVICE_UNAVAILABLE
-            }
+            Self::MailNotConfigured(_)
+            | Self::MailDeliveryFailed(_)
+            | Self::ExternalAuthProviderUnavailable(_) => StatusCode::SERVICE_UNAVAILABLE,
 
             _ => StatusCode::INTERNAL_SERVER_ERROR,
         }
@@ -801,27 +809,62 @@ impl From<aster_forge_file_classification::FileClassificationError> for AsterErr
 }
 
 impl From<aster_forge_external_auth::ExternalAuthError> for AsterError {
+    /// Maps a refused value to validation, a driver registry problem to configuration, stored flow
+    /// or provider state to a stored-state (database operation) error, and a failed HTTP client to
+    /// an internal error. A provider failure follows [`external_auth_provider_failure`]. Sign-in
+    /// treats a refused provider setting as configuration instead
+    /// (`services::auth::external::sign_in_error`).
     fn from(error: aster_forge_external_auth::ExternalAuthError) -> Self {
-        use aster_forge_external_auth::{ExternalAuthError, ProviderProblem};
+        use aster_forge_external_auth::ExternalAuthError;
+
         let message = error.to_string();
         match error {
             ExternalAuthError::InvalidInput { .. } => Self::validation_error(message),
             ExternalAuthError::DriverNotRegistered { .. }
             | ExternalAuthError::DriverAlreadyRegistered { .. }
             | ExternalAuthError::DriverDescriptorMismatch { .. }
-            | ExternalAuthError::ProtocolMismatch { .. }
-            | ExternalAuthError::HttpClient(_)
-            | ExternalAuthError::Tls(_) => Self::config_error(message),
-            // The provider refused the presented grant or returned an identity that fails
-            // validation: the sign-in attempt is rejected. Anything else is the exchange failing.
-            ExternalAuthError::Provider(failure) => match failure.problem() {
-                ProviderProblem::Refused { .. } | ProviderProblem::InvalidClaim { .. } => {
-                    Self::auth_invalid_credentials(message)
-                }
-                _ => Self::internal_error(message),
-            },
-            ExternalAuthError::InvalidStored { .. } => Self::internal_error(message),
+            | ExternalAuthError::ProtocolMismatch { .. } => Self::config_error(message),
+            ExternalAuthError::Provider(failure) => external_auth_provider_failure(&failure),
+            ExternalAuthError::InvalidStored { .. } => Self::database_operation(message),
+            ExternalAuthError::HttpClient(_) | ExternalAuthError::Tls(_) => {
+                Self::internal_error(message)
+            }
         }
+    }
+}
+
+/// The product error for a failed exchange with an identity provider:
+///
+/// - the request did not complete, or the provider answered with a server error: the provider is
+///   unavailable (503, retryable);
+/// - discovery or JWKS failed otherwise: the provider configuration is at fault (validation);
+/// - any other step: the provider rejected the sign-in or returned an unusable identity (invalid
+///   credentials).
+///
+/// The message is the failure's fixed `Display` (step, problem, HTTP status, `OAuth2` error code),
+/// never the provider's reply text.
+pub(crate) fn external_auth_provider_failure(
+    failure: &aster_forge_external_auth::ProviderFailure,
+) -> AsterError {
+    use aster_forge_external_auth::ProviderProblem;
+
+    let message = failure.to_string();
+    match failure.problem() {
+        ProviderProblem::Request => AsterError::external_auth_provider_unavailable(message),
+        ProviderProblem::Status { status, .. } if (500..=599).contains(&status) => {
+            AsterError::external_auth_provider_unavailable(message)
+        }
+        _ if failure.step().is_discovery() => AsterError::validation_error(message),
+        ProviderProblem::Status { .. }
+        | ProviderProblem::Refused { .. }
+        | ProviderProblem::InvalidResponse
+        | ProviderProblem::MissingField { .. }
+        | ProviderProblem::UnsupportedTokenType
+        | ProviderProblem::InvalidClaim { .. }
+        | ProviderProblem::IssuerMismatch
+        | ProviderProblem::UntrustedIssuer
+        | ProviderProblem::ClientIdMismatch
+        | ProviderProblem::IdTokenRejected => AsterError::auth_invalid_credentials(message),
     }
 }
 
@@ -848,7 +891,8 @@ impl AsterError {
             | Self::UploadStagingCapacityInsufficient(_)
             | Self::RateLimited(_)
             | Self::MailNotConfigured(_)
-            | Self::MailDeliveryFailed(_) => ResponseLogLevel::Warn,
+            | Self::MailDeliveryFailed(_)
+            | Self::ExternalAuthProviderUnavailable(_) => ResponseLogLevel::Warn,
             Self::StorageDriverError(_)
                 if self.api_error_code_override()
                     == Some(ApiErrorCode::UploadCapacityUnavailable) =>
