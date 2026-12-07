@@ -64,6 +64,7 @@ pub async fn authorize_remote_node_request<S: SharedRuntimeState>(
         &nonce_state_key,
         "",
         chrono::Utc::now() + chrono::Duration::seconds(INTERNAL_AUTH_NONCE_TTL_SECS as i64),
+        state.forge_stores().clock.now(),
     )
     .await?
     {

@@ -330,6 +330,7 @@ async fn authorize_binding_request<S: FollowerRuntimeState>(
         &nonce_state_key,
         "",
         chrono::Utc::now() + chrono::Duration::seconds(INTERNAL_AUTH_NONCE_TTL_SECS as i64),
+        state.forge_stores().clock.now(),
     )
     .await?
     {

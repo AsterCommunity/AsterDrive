@@ -80,6 +80,7 @@ pub(super) async fn store_registration_challenge(
         &registration_state_key(flow_id),
         &payload,
         flow.expires_at,
+        state.forge_stores().clock.now(),
     )
     .await?
     {
@@ -96,10 +97,13 @@ pub(super) async fn take_registration_challenge(
 ) -> Result<PasskeyRegistrationChallenge> {
     let invalid =
         || AsterError::auth_token_invalid("passkey registration challenge expired or consumed");
-    let payload =
-        auth_once_state_repo::consume(state.writer_db(), &registration_state_key(flow_id))
-            .await?
-            .ok_or_else(invalid)?;
+    let payload = auth_once_state_repo::consume(
+        state.writer_db(),
+        &registration_state_key(flow_id),
+        state.forge_stores().clock.now(),
+    )
+    .await?
+    .ok_or_else(invalid)?;
     let flow: PersistedPasskeyRegistrationFlow =
         serde_json::from_str(&payload).map_err(|_| invalid())?;
     match flow.flow_id == flow_id && flow.snapshot().expires_at > state.forge_stores().clock.now() {
@@ -126,6 +130,7 @@ pub(super) async fn store_login_challenge(
         &login_state_key(flow_id),
         &payload,
         flow.expires_at,
+        state.forge_stores().clock.now(),
     )
     .await?
     {
@@ -141,9 +146,13 @@ pub(super) async fn take_login_challenge(
     flow_id: &str,
 ) -> Result<PasskeyAuthenticationChallenge> {
     let invalid = || AsterError::auth_token_invalid("passkey login challenge expired or consumed");
-    let payload = auth_once_state_repo::consume(state.writer_db(), &login_state_key(flow_id))
-        .await?
-        .ok_or_else(invalid)?;
+    let payload = auth_once_state_repo::consume(
+        state.writer_db(),
+        &login_state_key(flow_id),
+        state.forge_stores().clock.now(),
+    )
+    .await?
+    .ok_or_else(invalid)?;
     let flow: PersistedPasskeyLoginFlow = serde_json::from_str(&payload).map_err(|_| invalid())?;
     match flow.flow_id == flow_id && flow.snapshot().expires_at > state.forge_stores().clock.now() {
         true => Ok(flow.challenge),

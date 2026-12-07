@@ -559,7 +559,15 @@ pub async fn rename_passkey(
     let previous = passkey_repo::find_by_id_for_user(state.writer_db(), id, user_id)
         .await?
         .ok_or_else(|| AsterError::record_not_found(format!("passkey #{id}")))?;
-    if !passkey_repo::update_name_for_user(state.writer_db(), id, user_id, &name).await? {
+    if !passkey_repo::update_name_for_user(
+        state.writer_db(),
+        id,
+        user_id,
+        &name,
+        state.forge_stores().clock.now(),
+    )
+    .await?
+    {
         return Err(AsterError::record_not_found(format!("passkey #{id}")));
     }
     let passkey = passkey_repo::find_by_id_for_user(state.writer_db(), id, user_id)

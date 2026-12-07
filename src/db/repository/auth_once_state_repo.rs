@@ -17,6 +17,7 @@ pub async fn reserve<C: ConnectionTrait>(
     key: &str,
     payload: &str,
     expires_at: DateTime<Utc>,
+    now: DateTime<Utc>,
 ) -> Result<bool> {
     if payload.len() > 256 * 1024 || key.len() > 1024 {
         return Err(AsterError::validation_error(
@@ -27,7 +28,7 @@ pub async fn reserve<C: ConnectionTrait>(
     let expired = Entity::find()
         .select_only()
         .column(auth_once_state::Column::KeyHash)
-        .filter(auth_once_state::Column::ExpiresAt.lt(Utc::now()))
+        .filter(auth_once_state::Column::ExpiresAt.lt(now))
         .order_by_asc(auth_once_state::Column::ExpiresAt)
         .limit(128)
         .into_tuple::<String>()
@@ -37,7 +38,7 @@ pub async fn reserve<C: ConnectionTrait>(
     if !expired.is_empty() {
         Entity::delete_many()
             .filter(auth_once_state::Column::KeyHash.is_in(expired))
-            .filter(auth_once_state::Column::ExpiresAt.lt(Utc::now()))
+            .filter(auth_once_state::Column::ExpiresAt.lt(now))
             .exec(db)
             .await
             .map_err(AsterError::from)?;
@@ -64,7 +65,11 @@ pub async fn reserve<C: ConnectionTrait>(
 }
 
 /// Consume first; only the delete winner receives the payload. A failed DB operation fails closed.
-pub async fn consume<C: ConnectionTrait>(db: &C, key: &str) -> Result<Option<String>> {
+pub async fn consume<C: ConnectionTrait>(
+    db: &C,
+    key: &str,
+    now: DateTime<Utc>,
+) -> Result<Option<String>> {
     let hash = key_hash(key);
     let row = match Entity::find_by_id(&hash)
         .one(db)
@@ -81,5 +86,5 @@ pub async fn consume<C: ConnectionTrait>(db: &C, key: &str) -> Result<Option<Str
         .await
         .map_err(AsterError::from)?
         .rows_affected;
-    Ok((deleted == 1 && row.expires_at > Utc::now()).then_some(row.payload))
+    Ok((deleted == 1 && row.expires_at > now).then_some(row.payload))
 }

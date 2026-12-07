@@ -115,6 +115,7 @@ pub async fn create(
         claims,
         &AccessPayload::Workspace(payload.clone()),
         &id,
+        state.forge_stores().clock.now(),
     )
     .await?;
     record(
@@ -137,8 +138,9 @@ async fn persist<C: sea_orm::ConnectionTrait>(
     claims: &Claims,
     payload: &AccessPayload,
     id: &str,
+    now: chrono::DateTime<Utc>,
 ) -> Result<AdminContentAccessInfo> {
-    let expires_at = Utc::now() + Duration::seconds(ACCESS_TTL_SECONDS);
+    let expires_at = now + Duration::seconds(ACCESS_TTL_SECONDS);
     let id = id.to_owned();
     let encoded = serde_json::to_string(payload)
         .map_err(|_| crate::errors::AsterError::internal_error("cannot encode content access"))?;

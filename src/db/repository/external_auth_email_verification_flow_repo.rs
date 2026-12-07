@@ -1,6 +1,6 @@
 //! 仓储模块：`external_auth_email_verification_flow_repo`。
 
-use chrono::Utc;
+use chrono::{DateTime, Utc};
 use sea_orm::{
     ActiveModelTrait, ColumnTrait, ConnectionTrait, DatabaseConnection, EntityTrait, QueryFilter,
     sea_query::Expr,
@@ -91,8 +91,12 @@ pub async fn update_email_request<C: ConnectionTrait>(
 /// One-shot consumption: marks the flow consumed only while it is unused and
 /// unexpired at execution time. Returns `false` when the flow is absent,
 /// already consumed, or expired.
-pub async fn mark_consumed_if_unused<C: ConnectionTrait>(db: &C, id: i64) -> Result<bool> {
-    let execution_now = Utc::now();
+pub async fn mark_consumed_if_unused<C: ConnectionTrait>(
+    db: &C,
+    id: i64,
+    now: DateTime<Utc>,
+) -> Result<bool> {
+    let execution_now = now;
     let result = ExternalAuthEmailVerificationFlow::update_many()
         .col_expr(
             external_auth_email_verification_flow::Column::ConsumedAt,

@@ -1624,7 +1624,7 @@ async fn test_refresh_reuse_detected_revokes_all_sessions() {
         .expect("user should exist");
     assert_eq!(user.session_version, 2);
     assert!(
-        auth_session_repo::list_active_for_user(state.writer_db(), user.id)
+        auth_session_repo::list_active_for_user(state.writer_db(), user.id, chrono::Utc::now())
             .await
             .unwrap()
             .is_empty()
@@ -1728,7 +1728,7 @@ async fn test_concurrent_refresh_same_token_has_single_winner() {
         .expect("user should exist");
     assert_eq!(user.session_version, 1);
     assert!(
-        auth_session_repo::list_active_for_user(state.writer_db(), user.id)
+        auth_session_repo::list_active_for_user(state.writer_db(), user.id, chrono::Utc::now())
             .await
             .unwrap()
             .len()
@@ -1779,7 +1779,7 @@ async fn test_recent_refresh_reuse_from_different_client_revokes_all_sessions() 
         .expect("user should exist");
     assert_eq!(user.session_version, 2);
     assert!(
-        auth_session_repo::list_active_for_user(state.writer_db(), user.id)
+        auth_session_repo::list_active_for_user(state.writer_db(), user.id, chrono::Utc::now())
             .await
             .unwrap()
             .is_empty()
@@ -1849,7 +1849,7 @@ async fn test_recent_refresh_reuse_from_spoofed_forwarded_ip_stays_stale() {
         .expect("user should exist");
     assert_eq!(user.session_version, 1);
     assert_eq!(
-        auth_session_repo::list_active_for_user(state.writer_db(), user.id)
+        auth_session_repo::list_active_for_user(state.writer_db(), user.id, chrono::Utc::now())
             .await
             .unwrap()
             .len(),
@@ -1890,7 +1890,7 @@ async fn test_recent_refresh_reuse_without_client_evidence_revokes_all_sessions(
         .expect("user should exist");
     assert_eq!(user.session_version, 2);
     assert!(
-        auth_session_repo::list_active_for_user(state.writer_db(), user.id)
+        auth_session_repo::list_active_for_user(state.writer_db(), user.id, chrono::Utc::now())
             .await
             .unwrap()
             .is_empty()
@@ -3474,11 +3474,12 @@ async fn test_contact_verification_tokens_allow_only_one_unconsumed_token_per_pu
         user.id,
         VerificationChannel::Email,
         VerificationPurpose::PasswordReset,
+        chrono::Utc::now(),
     )
     .await
     .unwrap()
     .expect("first token should still be active");
-    contact_verification_token_repo::mark_consumed(&db, first)
+    contact_verification_token_repo::mark_consumed(&db, first, chrono::Utc::now())
         .await
         .unwrap();
 
@@ -6464,9 +6465,10 @@ async fn test_passkey_register_login_and_replay_protection() {
     let body: Value = test::read_body_json(resp).await;
     assert_eq!(body["code"], "success");
 
-    let sessions = auth_session_repo::list_active_for_user(state.writer_db(), user_id)
-        .await
-        .unwrap();
+    let sessions =
+        auth_session_repo::list_active_for_user(state.writer_db(), user_id, chrono::Utc::now())
+            .await
+            .unwrap();
     assert_eq!(sessions.len(), 2);
     assert!(
         sessions
@@ -6491,9 +6493,10 @@ async fn test_passkey_login_rejects_invalid_assertions_without_updating_credenti
         .await
         .unwrap()
         .unwrap();
-    let sessions = auth_session_repo::list_active_for_user(state.writer_db(), user_id)
-        .await
-        .unwrap();
+    let sessions =
+        auth_session_repo::list_active_for_user(state.writer_db(), user_id, chrono::Utc::now())
+            .await
+            .unwrap();
 
     for corrupt_signature in [true, false] {
         let (flow_id, challenge) = passkey_login_start(&app, serde_json::json!({})).await;
@@ -6522,7 +6525,7 @@ async fn test_passkey_login_rejects_invalid_assertions_without_updating_credenti
         assert_eq!(after.credential, stored.credential);
         assert_eq!(after.last_used_at, stored.last_used_at);
         assert_eq!(
-            auth_session_repo::list_active_for_user(state.writer_db(), user_id)
+            auth_session_repo::list_active_for_user(state.writer_db(), user_id, chrono::Utc::now())
                 .await
                 .unwrap()
                 .len(),

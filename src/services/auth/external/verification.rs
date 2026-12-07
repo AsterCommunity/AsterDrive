@@ -294,9 +294,12 @@ pub async fn confirm_email_verification(
                     "external auth provider is disabled",
                 ));
             }
-            let consumed =
-                external_auth_email_verification_flow_repo::mark_consumed_if_unused(txn, flow.id)
-                    .await?;
+            let consumed = external_auth_email_verification_flow_repo::mark_consumed_if_unused(
+                txn,
+                flow.id,
+                state.forge_stores().clock.now(),
+            )
+            .await?;
             if !consumed {
                 return Err(AsterError::contact_verification_invalid(
                     "external auth email verification link has already been used",
@@ -462,7 +465,13 @@ pub(crate) async fn complete_pending_link(
         )
         .await?;
     }
-    match external_auth_email_verification_flow_repo::mark_consumed_if_unused(db, flow.id).await? {
+    match external_auth_email_verification_flow_repo::mark_consumed_if_unused(
+        db,
+        flow.id,
+        chrono::Utc::now(),
+    )
+    .await?
+    {
         true => Ok(()),
         false => Err(AsterError::contact_verification_invalid(
             "external recovery already consumed",

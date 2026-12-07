@@ -707,9 +707,12 @@ async fn expiration_disabled_switch_and_revoked_session_invalidate_existing_cont
     let response = test::call_service(&app, get(&token, &uri).to_request()).await;
     assert_eq!(response.status(), 403);
     assert_eq!(
-        aster_drive::db::repository::admin_content_access_repo::delete_expired(state.writer_db())
-            .await
-            .unwrap(),
+        aster_drive::db::repository::admin_content_access_repo::delete_expired(
+            state.writer_db(),
+            chrono::Utc::now()
+        )
+        .await
+        .unwrap(),
         1
     );
     let access = grant!(app, token, uid);

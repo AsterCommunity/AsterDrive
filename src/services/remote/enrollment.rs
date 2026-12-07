@@ -133,6 +133,7 @@ pub async fn create_enrollment_command<S: SharedRuntimeState>(
         follower_enrollment_session_repo::invalidate_pending_for_managed_follower(
             txn,
             remote_node_id,
+            state.forge_stores().clock.now(),
         )
         .await?;
         follower_enrollment_session_repo::create(
@@ -255,7 +256,13 @@ pub async fn ack_enrollment_token<S: SharedRuntimeState>(
             ));
         }
 
-        if !follower_enrollment_session_repo::mark_acked(txn, enrollment.id).await? {
+        if !follower_enrollment_session_repo::mark_acked(
+            txn,
+            enrollment.id,
+            state.forge_stores().clock.now(),
+        )
+        .await?
+        {
             return Err(AsterError::validation_error(
                 "enrollment session could not be acknowledged",
             ));

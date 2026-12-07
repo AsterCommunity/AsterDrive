@@ -320,8 +320,12 @@ pub async fn confirm_password_reset(
         ));
     }
 
-    let consumed =
-        contact_verification_token_repo::mark_consumed_if_unused(&txn, record.id).await?;
+    let consumed = contact_verification_token_repo::mark_consumed_if_unused(
+        &txn,
+        record.id,
+        state.forge_stores().clock.now(),
+    )
+    .await?;
     if !consumed {
         return Err(AsterError::contact_verification_invalid(
             "password reset link has already been used",
@@ -399,8 +403,12 @@ pub async fn confirm_contact_verification(
     }
 
     let now = state.forge_stores().clock.now();
-    let consumed =
-        contact_verification_token_repo::mark_consumed_if_unused(&txn, record.id).await?;
+    let consumed = contact_verification_token_repo::mark_consumed_if_unused(
+        &txn,
+        record.id,
+        state.forge_stores().clock.now(),
+    )
+    .await?;
     if !consumed {
         return Err(AsterError::contact_verification_invalid(
             "contact verification link has already been used",
@@ -492,7 +500,11 @@ pub async fn confirm_contact_verification(
 pub async fn cleanup_expired_contact_verification_tokens(
     state: &impl SharedRuntimeState,
 ) -> Result<u64> {
-    contact_verification_token_repo::delete_expired(state.writer_db()).await
+    contact_verification_token_repo::delete_expired(
+        state.writer_db(),
+        state.forge_stores().clock.now(),
+    )
+    .await
 }
 
 /// Rejects any contact-verification record that is not currently in `RecoveryPending`.

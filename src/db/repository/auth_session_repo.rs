@@ -1,7 +1,7 @@
 //! 仓储模块：`auth_session_repo`。
 
 use aster_forge_db::lock::LockingSelect;
-use chrono::Utc;
+use chrono::{DateTime, Utc};
 use sea_orm::{
     ActiveModelTrait, ColumnTrait, ConnectionTrait, DatabaseConnection, DbBackend, EntityTrait,
     ExprTrait, QueryFilter, QueryOrder, sea_query::Expr,
@@ -92,11 +92,12 @@ pub async fn find_by_refresh_jti<C: ConnectionTrait>(
 pub async fn list_active_for_user(
     db: &DatabaseConnection,
     user_id: i64,
+    now: DateTime<Utc>,
 ) -> Result<Vec<auth_session::Model>> {
     AuthSession::find()
         .filter(auth_session::Column::UserId.eq(user_id))
         .filter(auth_session::Column::RevokedAt.is_null())
-        .filter(auth_session::Column::RefreshExpiresAt.gt(Utc::now()))
+        .filter(auth_session::Column::RefreshExpiresAt.gt(now))
         .order_by_desc(auth_session::Column::LastSeenAt)
         .all(db)
         .await
@@ -262,9 +263,9 @@ pub async fn revoke_all_for_user_except_id<C: ConnectionTrait>(
 
 /// Removes sessions whose refresh credential has already expired, returning the
 /// number of removed rows.
-pub async fn delete_expired(db: &DatabaseConnection) -> Result<u64> {
+pub async fn delete_expired(db: &DatabaseConnection, now: DateTime<Utc>) -> Result<u64> {
     let result = AuthSession::delete_many()
-        .filter(auth_session::Column::RefreshExpiresAt.lt(Utc::now()))
+        .filter(auth_session::Column::RefreshExpiresAt.lt(now))
         .exec(db)
         .await
         .map_err(AsterError::from)?;

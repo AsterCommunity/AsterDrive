@@ -1,6 +1,6 @@
 //! 仓储模块：`passkey_repo`。
 
-use chrono::Utc;
+use chrono::{DateTime, Utc};
 use sea_orm::{
     ColumnTrait, DatabaseConnection, EntityTrait, QueryFilter, QueryOrder, QuerySelect,
     sea_query::Expr,
@@ -87,10 +87,11 @@ pub async fn update_name_for_user(
     id: i64,
     user_id: i64,
     name: &str,
+    now: DateTime<Utc>,
 ) -> Result<bool> {
     let result = Passkey::update_many()
         .col_expr(passkey::Column::Name, Expr::value(name.to_string()))
-        .col_expr(passkey::Column::UpdatedAt, Expr::value(Utc::now()))
+        .col_expr(passkey::Column::UpdatedAt, Expr::value(now))
         .filter(passkey::Column::Id.eq(id))
         .filter(passkey::Column::UserId.eq(user_id))
         .exec(db)

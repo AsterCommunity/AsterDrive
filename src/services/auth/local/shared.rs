@@ -111,6 +111,7 @@ async fn map_contact_token_create_err<C: ConnectionTrait>(
     err: AsterError,
     user_id: i64,
     purpose: VerificationPurpose,
+    now: chrono::DateTime<Utc>,
 ) -> AsterError {
     if err.database_error_kind() != Some(aster_forge_db::DatabaseErrorKind::UniqueConstraint) {
         return err;
@@ -121,6 +122,7 @@ async fn map_contact_token_create_err<C: ConnectionTrait>(
         user_id,
         VerificationChannel::Email,
         purpose,
+        now,
     )
     .await
     .ok()
@@ -372,7 +374,7 @@ pub(super) async fn issue_contact_verification_token<
     })
     .await;
     if let Err(err) = inserted {
-        return Err(map_contact_token_create_err(db, err, user_id, purpose).await);
+        return Err(map_contact_token_create_err(db, err, user_id, purpose, now).await);
     }
 
     Ok(token)
@@ -407,6 +409,7 @@ pub(super) async fn resend_allowed<C: ConnectionTrait>(
         user_id,
         VerificationChannel::Email,
         purpose,
+        state.forge_stores().clock.now(),
     )
     .await?
     else {
@@ -432,6 +435,7 @@ pub(super) async fn password_reset_request_allowed<C: ConnectionTrait>(
         user_id,
         VerificationChannel::Email,
         VerificationPurpose::PasswordReset,
+        state.forge_stores().clock.now(),
     )
     .await?
     else {
@@ -569,6 +573,7 @@ mod tests {
             unique().await,
             user.id,
             VerificationPurpose::PasswordReset,
+            Utc::now(),
         )
         .await;
         assert!(is_active_verification_request_error(&mapped), "{mapped:?}");
@@ -579,6 +584,7 @@ mod tests {
             unique().await,
             user.id,
             VerificationPurpose::ContactChange,
+            Utc::now(),
         )
         .await;
         assert_eq!(
@@ -596,6 +602,7 @@ mod tests {
             unique().await,
             user.id,
             VerificationPurpose::PasswordReset,
+            Utc::now(),
         )
         .await;
         assert_eq!(
@@ -617,6 +624,7 @@ mod tests {
             AsterError::internal_error("injected failure"),
             user.id,
             VerificationPurpose::PasswordReset,
+            Utc::now(),
         )
         .await;
         assert_eq!(

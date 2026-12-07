@@ -40,23 +40,27 @@ pub async fn list_auth_sessions(
     user_id: i64,
     current_refresh_jti: Option<&str>,
 ) -> Result<Vec<AuthSessionInfo>> {
-    auth_session_repo::list_active_for_user(state.writer_db(), user_id)
-        .await
-        .map(|sessions| {
-            sessions
-                .into_iter()
-                .map(|session| AuthSessionInfo {
-                    id: session.id,
-                    is_current: current_refresh_jti
-                        .is_some_and(|refresh_jti| refresh_jti == session.current_refresh_jti),
-                    ip_address: session.ip_address,
-                    user_agent: session.user_agent,
-                    created_at: session.created_at,
-                    last_seen_at: session.last_seen_at,
-                    expires_at: session.refresh_expires_at,
-                })
-                .collect()
-        })
+    auth_session_repo::list_active_for_user(
+        state.writer_db(),
+        user_id,
+        state.forge_stores().clock.now(),
+    )
+    .await
+    .map(|sessions| {
+        sessions
+            .into_iter()
+            .map(|session| AuthSessionInfo {
+                id: session.id,
+                is_current: current_refresh_jti
+                    .is_some_and(|refresh_jti| refresh_jti == session.current_refresh_jti),
+                ip_address: session.ip_address,
+                user_agent: session.user_agent,
+                created_at: session.created_at,
+                last_seen_at: session.last_seen_at,
+                expires_at: session.refresh_expires_at,
+            })
+            .collect()
+    })
 }
 
 /// Revokes a refresh session in a writer transaction and reports whether it was the caller's
@@ -153,9 +157,14 @@ pub async fn revoke_other_auth_sessions(
 /// # Errors
 /// Returns the writer repository error; this operation makes no authorization decision.
 pub async fn cleanup_expired_auth_sessions(state: &impl SharedRuntimeState) -> Result<u64> {
-    let sessions = auth_session_repo::delete_expired(state.writer_db()).await?;
-    let accesses =
-        crate::db::repository::admin_content_access_repo::delete_expired(state.writer_db()).await?;
+    let sessions =
+        auth_session_repo::delete_expired(state.writer_db(), state.forge_stores().clock.now())
+            .await?;
+    let accesses = crate::db::repository::admin_content_access_repo::delete_expired(
+        state.writer_db(),
+        state.forge_stores().clock.now(),
+    )
+    .await?;
     Ok(sessions + accesses)
 }
 
