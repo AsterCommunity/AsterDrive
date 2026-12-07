@@ -220,6 +220,7 @@ async fn create_blob(
             updated_at: Set(now),
             ..Default::default()
         },
+        now,
     )
     .await
     .unwrap()
@@ -1275,6 +1276,7 @@ async fn test_integrity_audit_detects_storage_and_tree_inconsistencies() {
         state.writer_db(),
         file_blob::Model::EMPTY_SHA256,
         policy.id,
+        state.forge_stores.clock.now(),
     )
     .await
     .unwrap()
@@ -1568,7 +1570,7 @@ async fn test_integrity_fix_repairs_storage_usage_and_blob_ref_counts() {
         .await
         .unwrap();
     assert_eq!(blob_drifts.len(), 1);
-    integrity::repair_blob_ref_counts(state.writer_db(), None)
+    integrity::repair_blob_ref_counts(state.writer_db(), None, state.forge_stores.clock.now())
         .await
         .unwrap();
     assert!(
@@ -1790,9 +1792,14 @@ async fn test_integrity_ref_count_repair_recounts_after_audited_snapshot() {
             .await
             .unwrap();
     let first = store_test_file(&state, user.id, "first.txt", b"fresh reference truth").await;
-    file_repo::set_blob_ref_count(state.writer_db(), first.blob_id, 0)
-        .await
-        .unwrap();
+    file_repo::set_blob_ref_count(
+        state.writer_db(),
+        first.blob_id,
+        0,
+        state.forge_stores.clock.now(),
+    )
+    .await
+    .unwrap();
     let snapshot = integrity::audit_blob_ref_counts(state.writer_db(), None)
         .await
         .unwrap();
@@ -1801,7 +1808,7 @@ async fn test_integrity_ref_count_repair_recounts_after_audited_snapshot() {
     // A later successful publication changes the truth after doctor produced its report.
     let second = store_test_file(&state, user.id, "second.txt", b"fresh reference truth").await;
     assert_eq!(first.blob_id, second.blob_id);
-    integrity::repair_blob_ref_counts(state.writer_db(), None)
+    integrity::repair_blob_ref_counts(state.writer_db(), None, state.forge_stores.clock.now())
         .await
         .unwrap();
     let current = file_repo::find_blob_by_id(state.writer_db(), first.blob_id)
@@ -1839,15 +1846,15 @@ async fn test_integrity_ref_count_repair_preserves_cleanup_claims() {
     .insert(state.writer_db())
     .await
     .unwrap();
-    file_repo::set_blob_ref_count(state.writer_db(), blob.id, 0)
+    file_repo::set_blob_ref_count(state.writer_db(), blob.id, 0, now)
         .await
         .unwrap();
     assert!(
-        file_repo::claim_blob_cleanup(state.writer_db(), blob.id)
+        file_repo::claim_blob_cleanup(state.writer_db(), blob.id, now)
             .await
             .unwrap()
     );
-    integrity::repair_blob_ref_counts(state.writer_db(), None)
+    integrity::repair_blob_ref_counts(state.writer_db(), None, now)
         .await
         .unwrap();
     assert_eq!(
@@ -1858,7 +1865,7 @@ async fn test_integrity_ref_count_repair_preserves_cleanup_claims() {
         file_repo::BLOB_CLEANUP_CLAIMED_REF_COUNT
     );
     assert_eq!(
-        integrity::repair_blob_ref_counts(state.writer_db(), None)
+        integrity::repair_blob_ref_counts(state.writer_db(), None, now)
             .await
             .unwrap(),
         0

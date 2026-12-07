@@ -1,5 +1,6 @@
 //! Blob-level media metadata extraction and cache orchestration.
 
+use aster_forge_utils::time::{Clock as _, SystemClock};
 use chrono::{DateTime, Utc};
 use serde::{Deserialize, Serialize};
 
@@ -379,7 +380,7 @@ pub async fn persist_extracted(
             error_message: extracted.error_message.as_deref(),
             parser: &extracted.parser,
             parser_version: &extracted.parser_version,
-            now: Utc::now(),
+            now: state.forge_stores.clock.now(),
         },
     )
     .await
@@ -459,7 +460,8 @@ fn disabled_metadata_info(f: &file::Model) -> MediaMetadataInfo {
         error: Some("media metadata extraction is disabled".to_string()),
         parser: "disabled".to_string(),
         parser_version: PARSER_VERSION.to_string(),
-        updated_at: Utc::now(),
+        // Wall clock: display only; this placeholder info is never persisted.
+        updated_at: SystemClock.now(),
     }
 }
 
@@ -477,7 +479,8 @@ fn unsupported_kind_metadata_info(
         error: Some(message.into()),
         parser: VIDEO_UNSUPPORTED_PARSER_NAME.to_string(),
         parser_version: PARSER_VERSION.to_string(),
-        updated_at: Utc::now(),
+        // Wall clock: display only; this placeholder info is never persisted.
+        updated_at: SystemClock.now(),
     }
 }
 
@@ -495,7 +498,8 @@ fn unsupported_file_metadata_info(
         error: Some(message.to_string()),
         parser: VIDEO_UNSUPPORTED_PARSER_NAME.to_string(),
         parser_version: PARSER_VERSION.to_string(),
-        updated_at: Utc::now(),
+        // Wall clock: display only; this placeholder info is never persisted.
+        updated_at: SystemClock.now(),
     }
 }
 

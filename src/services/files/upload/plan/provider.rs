@@ -125,6 +125,8 @@ pub(super) async fn init_provider_resumable_upload(
         numbers::calc_total_chunks(ctx.total_size, chunk_size, "provider resumable upload")?;
     let session_kind = session_kind_for_transport(transport, mode)?;
 
+    let now = state.forge_stores.clock.now();
+
     let response = with_unique_upload_id(|upload_id| async {
         let temp_key = crate::services::workspace::storage::nondedup_storage_path_for_policy(
             state.driver_registry().connectors(),
@@ -155,7 +157,8 @@ pub(super) async fn init_provider_resumable_upload(
                 object_temp_key: Some(&temp_key),
                 object_multipart_id: None,
                 provider_session_ciphertext: None,
-                expires_at: state.forge_stores.clock.now() + Duration::hours(24),
+                now,
+                expires_at: now + Duration::hours(24),
             },
         )
         .await;
@@ -215,7 +218,7 @@ pub(super) async fn init_provider_resumable_upload(
             .map(|value| value.min(default_expires_at))
             .unwrap_or(default_expires_at);
 
-        let inserted = crate::db::repository::upload_session_repo::install_reserved_provider_session(state.writer_db(), &upload_id, &temp_key, &ciphertext, expires_at).await;
+        let inserted = crate::db::repository::upload_session_repo::install_reserved_provider_session(state.writer_db(), &upload_id, &temp_key, &ciphertext, expires_at, state.forge_stores.clock.now()).await;
 
         match inserted {
             Ok(true) => {}

@@ -1332,6 +1332,7 @@ mod tests {
                 updated_at: Set(now),
                 ..Default::default()
             },
+            now,
         )
         .await
         .expect("share image preview route blob should insert");

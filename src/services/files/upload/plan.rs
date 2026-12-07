@@ -317,7 +317,8 @@ async fn init_chunked_upload_session(
     )?;
     let chunk_size = ctx.policy.chunk_size;
     let total_chunks = numbers::calc_total_chunks(ctx.total_size, chunk_size, "chunked upload")?;
-    let expires_at = state.forge_stores.clock.now() + Duration::hours(24);
+    let now = state.forge_stores.clock.now();
+    let expires_at = now + Duration::hours(24);
     let session_kind = session_kind_for_transport(transport, UploadTransport::Chunked)?;
     let staging_admission = staging_admission.ok_or_else(|| {
         crate::errors::AsterError::internal_error(
@@ -348,6 +349,7 @@ async fn init_chunked_upload_session(
                 object_temp_key: None,
                 object_multipart_id: None,
                 provider_session_ciphertext: None,
+                now,
                 expires_at,
             },
         )

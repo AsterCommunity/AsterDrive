@@ -3,7 +3,6 @@
 //! 这些检查都不是在线请求路径上的业务逻辑，而是偏运维的“全局事实核对”：
 //! 例如配额计数漂移、blob 引用计数漂移、对象存储孤儿文件和目录树损坏。
 
-use aster_forge_utils::time::{Clock as _, SystemClock};
 use std::collections::{HashMap, HashSet};
 
 use async_trait::async_trait;
@@ -1150,6 +1149,7 @@ pub(crate) async fn reconcile_blob_reference_count(
     db: &DatabaseConnection,
     blob_id: i64,
     intent: BlobReconcileIntent,
+    now: chrono::DateTime<chrono::Utc>,
 ) -> Result<Option<ReconciledBlob>> {
     aster_forge_db::transaction::with_transaction(db, async |txn| {
         // Lock before the first consistent read, including MySQL REPEATABLE READ.
@@ -1163,10 +1163,7 @@ pub(crate) async fn reconcile_blob_reference_count(
                 return Ok(None);
             }
             (file_repo::BLOB_CLEANUP_CLAIMED_REF_COUNT, BlobReconcileIntent::Cleanup) => {
-                if SystemClock
-                    .now()
-                    .signed_duration_since(blob.updated_at)
-                    .num_seconds()
+                if now.signed_duration_since(blob.updated_at).num_seconds()
                     < BLOB_CLEANUP_RETRY_AFTER_SECS
                 {
                     return Ok(None);
@@ -1187,7 +1184,7 @@ pub(crate) async fn reconcile_blob_reference_count(
         // its old physical generation while an earlier delete can still finish.
         if retry_claimed {
             return match actual_refs {
-                0 if file_repo::renew_blob_cleanup_attempt(txn, &blob).await? => {
+                0 if file_repo::renew_blob_cleanup_attempt(txn, &blob, now).await? => {
                     blob = file_repo::find_blob_by_id(txn, blob.id).await?;
                     Ok(Some(ReconciledBlob {
                         blob,
@@ -1200,13 +1197,13 @@ pub(crate) async fn reconcile_blob_reference_count(
         }
         let ref_count_fixed = blob.ref_count != actual_refs;
         if ref_count_fixed {
-            file_repo::set_blob_ref_count(txn, blob_id, actual_refs).await?;
+            file_repo::set_blob_ref_count(txn, blob_id, actual_refs, now).await?;
             blob = file_repo::find_blob_by_id(txn, blob_id).await?;
         }
         if let BlobReconcileIntent::Cleanup = intent {
             // Claim on the locked row, from the recount rather than the stored
             // count: a drifted zero with a live reference must not delete it.
-            if actual_refs != 0 || !file_repo::claim_blob_cleanup(txn, blob_id).await? {
+            if actual_refs != 0 || !file_repo::claim_blob_cleanup(txn, blob_id, now).await? {
                 return Ok(None);
             }
             blob = file_repo::find_blob_by_id(txn, blob_id).await?;
@@ -1226,6 +1223,7 @@ pub(crate) async fn reconcile_blob_reference_count(
 pub async fn repair_blob_ref_counts(
     db: &DatabaseConnection,
     policy_id: Option<i64>,
+    now: chrono::DateTime<chrono::Utc>,
 ) -> Result<usize> {
     let mut fixed = 0;
     let mut last_blob_id = None;
@@ -1260,7 +1258,7 @@ pub async fn repair_blob_ref_counts(
                 _ => {}
             }
 
-            if reconcile_blob_reference_count(db, blob.id, BlobReconcileIntent::Repair)
+            if reconcile_blob_reference_count(db, blob.id, BlobReconcileIntent::Repair, now)
                 .await?
                 .is_some_and(|result| result.ref_count_fixed)
             {

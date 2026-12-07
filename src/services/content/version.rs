@@ -135,7 +135,7 @@ async fn restore_version_inner(
                 let target_blob_was_changed = target_blob_id != file.blob_id;
 
                 storage::update_storage_used(txn, scope, target.logical_size).await?;
-                file_repo::increment_blob_ref_count(txn, target_blob_id).await?;
+                file_repo::increment_blob_ref_count(txn, target_blob_id, now).await?;
                 revision_repo::restore_user_properties(txn, file.id, target.id).await?;
                 revision_repo::append(
                     txn,
@@ -248,7 +248,12 @@ async fn delete_version_inner(
                 let reclaimed_bytes = revision.logical_size;
                 revision_repo::tombstone(txn, revision).await?;
                 crate::services::files::file::report_claimed_blob_decrements(
-                    &file_repo::decrement_blob_ref_counts_by(txn, &[(blob_id, 1)]).await?,
+                    &file_repo::decrement_blob_ref_counts_by(
+                        txn,
+                        &[(blob_id, 1)],
+                        state.forge_stores.clock.now(),
+                    )
+                    .await?,
                     "revision retirement",
                 );
                 if reclaimed_bytes != 0 {
@@ -553,7 +558,12 @@ pub async fn cleanup_excess(state: &PrimaryAppState, file_id: i64) -> Result<()>
                 let size = oldest.logical_size;
                 revision_repo::tombstone(txn, oldest).await?;
                 crate::services::files::file::report_claimed_blob_decrements(
-                    &file_repo::decrement_blob_ref_counts_by(txn, &[(blob_id, 1)]).await?,
+                    &file_repo::decrement_blob_ref_counts_by(
+                        txn,
+                        &[(blob_id, 1)],
+                        state.forge_stores.clock.now(),
+                    )
+                    .await?,
                     "revision retirement",
                 );
                 if size != 0 {

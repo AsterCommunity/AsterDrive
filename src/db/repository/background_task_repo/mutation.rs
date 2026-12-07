@@ -1,4 +1,3 @@
-use aster_forge_utils::time::{Clock as _, SystemClock};
 use chrono::{DateTime, Utc};
 use sea_orm::{
     ActiveEnum, ActiveModelTrait, ColumnTrait, ConnectionTrait, EntityTrait, QueryFilter,
@@ -350,6 +349,7 @@ pub async fn mark_retry<C: ConnectionTrait>(
     next_run_at: DateTime<Utc>,
     last_error: &str,
     steps_json: Option<&str>,
+    now: chrono::DateTime<chrono::Utc>,
 ) -> Result<bool> {
     let mut update = BackgroundTask::update_many()
         .col_expr(
@@ -381,10 +381,7 @@ pub async fn mark_retry<C: ConnectionTrait>(
             background_task::Column::LastError,
             Expr::value(Some(last_error.to_string())),
         )
-        .col_expr(
-            background_task::Column::UpdatedAt,
-            Expr::value(SystemClock.now()),
-        )
+        .col_expr(background_task::Column::UpdatedAt, Expr::value(now))
         .filter(background_task::Column::Id.eq(id))
         .filter(background_task::Column::Status.eq(BackgroundTaskStatus::Processing))
         .filter(background_task::Column::ProcessingToken.eq(processing_token));

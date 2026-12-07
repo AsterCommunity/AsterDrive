@@ -100,6 +100,7 @@ async fn init_presigned_object_storage_single_upload(
     ctx: &InitUploadContext,
     driver: &dyn aster_drive_storage::StorageDriver,
 ) -> Result<InitUploadResponse> {
+    let now = state.forge_stores.clock.now();
     with_unique_upload_id(|upload_id| async {
         let temp_key = aster_drive_storage::object_path::upload_path(&upload_id)?;
         let inserted = try_persist_upload_session(
@@ -127,7 +128,8 @@ async fn init_presigned_object_storage_single_upload(
                 object_temp_key: Some(&temp_key),
                 object_multipart_id: None,
                 provider_session_ciphertext: None,
-                expires_at: state.forge_stores.clock.now() + Duration::hours(1),
+                now,
+                expires_at: now + Duration::hours(1),
             },
         )
         .await?;

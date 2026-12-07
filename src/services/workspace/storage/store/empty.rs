@@ -121,6 +121,7 @@ impl PreparedEmptyFile {
             txn,
             file_blob::Model::EMPTY_SHA256,
             policy_id,
+            self.state.forge_stores.clock.now(),
         )
         .await?
         .model)

@@ -687,6 +687,7 @@ mod tests {
                 updated_at: Set(now),
                 ..Default::default()
             },
+            now,
         )
         .await
         .expect("resource handle blob should be inserted");

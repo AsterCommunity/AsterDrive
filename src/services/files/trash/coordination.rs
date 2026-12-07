@@ -3,7 +3,6 @@
 use crate::db::repository::background_task_repo;
 use aster_drive_model::types::{BackgroundTaskKind, BackgroundTaskStatus};
 use aster_forge_tasks::TaskLease;
-use aster_forge_utils::time::{Clock as _, SystemClock};
 
 use crate::{
     api::api_error_code::ApiErrorCode,
@@ -60,6 +59,7 @@ pub(crate) async fn fence_purge_on<C: aster_forge_db::transaction::InTransaction
     db: &C,
     scope: WorkspaceResourceScope,
     lease: TaskLease,
+    now: chrono::DateTime<chrono::Utc>,
 ) -> Result<()> {
     lock_scope_on(db, scope).await?;
     let task = background_task_repo::find_by_id_for_update(db, lease.task_id).await?;
@@ -73,9 +73,7 @@ pub(crate) async fn fence_purge_on<C: aster_forge_db::transaction::InTransaction
     let Some(task) = task.filter(|task| {
         task.processing_token == lease.processing_token
             && task.status == BackgroundTaskStatus::Processing
-            && task
-                .lease_expires_at
-                .is_some_and(|until| until > SystemClock.now())
+            && task.lease_expires_at.is_some_and(|until| until > now)
     }) else {
         return Err(
             AsterError::conflict("Trash purge task lease is no longer active")
@@ -110,10 +108,11 @@ impl PurgeGuard {
         self,
         db: &C,
         scope: WorkspaceResourceScope,
+        now: chrono::DateTime<chrono::Utc>,
     ) -> Result<()> {
         match self {
             Self::Mutation => admit_mutation_on(db, scope).await,
-            Self::Task(lease) => fence_purge_on(db, scope, lease).await,
+            Self::Task(lease) => fence_purge_on(db, scope, lease, now).await,
             Self::Maintenance => lock_scope_on(db, scope).await,
         }
     }

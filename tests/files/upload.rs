@@ -1347,6 +1347,7 @@ async fn provider_relay_progress_only_advances_from_the_expected_chunk() {
             state.writer_db(),
             &upload_id,
             0,
+            state.forge_stores.clock.now(),
         )
         .await
         .unwrap()
@@ -1356,6 +1357,7 @@ async fn provider_relay_progress_only_advances_from_the_expected_chunk() {
             state.writer_db(),
             &upload_id,
             0,
+            state.forge_stores.clock.now(),
         )
         .await
         .unwrap()
@@ -1399,19 +1401,34 @@ async fn provider_relay_claim_heartbeat_only_touches_active_claims() {
     .await;
 
     assert!(
-        upload_session_part_repo::try_claim_part(state.writer_db(), &upload_id, 1)
-            .await
-            .unwrap()
+        upload_session_part_repo::try_claim_part(
+            state.writer_db(),
+            &upload_id,
+            1,
+            state.forge_stores.clock.now()
+        )
+        .await
+        .unwrap()
     );
     assert!(
-        upload_session_part_repo::touch_claimed_part(state.writer_db(), &upload_id, 1)
-            .await
-            .unwrap()
+        upload_session_part_repo::touch_claimed_part(
+            state.writer_db(),
+            &upload_id,
+            1,
+            state.forge_stores.clock.now()
+        )
+        .await
+        .unwrap()
     );
     assert!(
-        upload_session_part_repo::touch_claimed_part(state.writer_db(), &upload_id, 1)
-            .await
-            .unwrap(),
+        upload_session_part_repo::touch_claimed_part(
+            state.writer_db(),
+            &upload_id,
+            1,
+            state.forge_stores.clock.now()
+        )
+        .await
+        .unwrap(),
         "repeated touch within the database timestamp precision should remain active"
     );
     assert!(
@@ -1421,14 +1438,20 @@ async fn provider_relay_claim_heartbeat_only_touches_active_claims() {
             1,
             "provider-range-v1",
             1,
+            state.forge_stores.clock.now(),
         )
         .await
         .unwrap()
     );
     assert!(
-        !upload_session_part_repo::touch_claimed_part(state.writer_db(), &upload_id, 1)
-            .await
-            .unwrap()
+        !upload_session_part_repo::touch_claimed_part(
+            state.writer_db(),
+            &upload_id,
+            1,
+            state.forge_stores.clock.now()
+        )
+        .await
+        .unwrap()
     );
 }
 
@@ -5627,6 +5650,7 @@ async fn staged_completion_is_not_blocked_by_another_unrecoverable_reservation()
             part_number,
             upload::test_support::offset_staging_receipt_etag(),
             5,
+            state.forge_stores.clock.now(),
         )
         .await
         .unwrap();
@@ -5692,6 +5716,7 @@ async fn staged_completion_recovers_current_sparse_physical_reservation() {
         1,
         upload::test_support::offset_staging_receipt_etag(),
         SIZE,
+        state.forge_stores.clock.now(),
     )
     .await
     .unwrap();
@@ -5751,6 +5776,7 @@ async fn staged_completion_capacity_failure_marks_current_session_failed() {
         1,
         upload::test_support::offset_staging_receipt_etag(),
         SIZE,
+        state.forge_stores.clock.now(),
     )
     .await
     .unwrap();
@@ -5889,6 +5915,7 @@ async fn staged_chunk_rejects_receipts_without_their_reservation_file() {
         1,
         upload::test_support::offset_staging_receipt_etag(),
         5,
+        state.forge_stores.clock.now(),
     )
     .await
     .unwrap();
@@ -6241,6 +6268,7 @@ async fn test_relay_progress_rejects_zero_and_out_of_range_part_numbers() {
             part_number,
             "etag",
             5,
+            state.forge_stores.clock.now(),
         )
         .await
         .unwrap();
@@ -6287,6 +6315,7 @@ async fn test_explicit_staging_kind_does_not_fall_back_when_file_is_missing() {
         1,
         upload::test_support::offset_staging_receipt_etag(),
         10,
+        state.forge_stores.clock.now(),
     )
     .await
     .unwrap();
@@ -6505,18 +6534,30 @@ async fn test_upload_session_part_upsert_updates_existing_row_without_duplicates
     )
     .await;
 
-    let first =
-        upload_session_part_repo::upsert_part(state.writer_db(), &upload_id, 1, "etag-1", 5)
-            .await
-            .unwrap();
+    let first = upload_session_part_repo::upsert_part(
+        state.writer_db(),
+        &upload_id,
+        1,
+        "etag-1",
+        5,
+        state.forge_stores.clock.now(),
+    )
+    .await
+    .unwrap();
     assert!(first.inserted);
     assert_eq!(first.model.etag, "etag-1");
     assert_eq!(first.model.size, 5);
 
-    let second =
-        upload_session_part_repo::upsert_part(state.writer_db(), &upload_id, 1, "etag-2", 7)
-            .await
-            .unwrap();
+    let second = upload_session_part_repo::upsert_part(
+        state.writer_db(),
+        &upload_id,
+        1,
+        "etag-2",
+        7,
+        state.forge_stores.clock.now(),
+    )
+    .await
+    .unwrap();
     assert!(!second.inserted);
     assert_eq!(second.model.etag, "etag-2");
     assert_eq!(second.model.size, 7);
@@ -7216,6 +7257,7 @@ async fn test_file_upload_get_progress_lists_and_sorts_staging_receipts() {
             part_number,
             upload::test_support::offset_staging_receipt_etag(),
             5,
+            state.forge_stores.clock.now(),
         )
         .await
         .unwrap();
@@ -7301,10 +7343,10 @@ async fn test_file_upload_get_progress_uses_db_parts_for_terminal_relay_multipar
         .await
         .unwrap();
 
-        upload_session_part_repo::upsert_part(state.writer_db(), &upload_id, 1, "etag-1", 5)
+        upload_session_part_repo::upsert_part(state.writer_db(), &upload_id, 1, "etag-1", 5, now)
             .await
             .unwrap();
-        upload_session_part_repo::upsert_part(state.writer_db(), &upload_id, 3, "etag-3", 5)
+        upload_session_part_repo::upsert_part(state.writer_db(), &upload_id, 3, "etag-3", 5, now)
             .await
             .unwrap();
 

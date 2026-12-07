@@ -83,6 +83,7 @@ pub async fn get_or_generate_thumbnail(
         &thumbnail_path,
         &thumbnail_processor,
         &thumbnail_version,
+        state.forge_stores.clock.now(),
     )
     .await
     {
@@ -176,6 +177,7 @@ async fn generate_and_store_with_context(
         &stored_path,
         &thumbnail_processor,
         &thumbnail_version,
+        state.forge_stores.clock.now(),
     )
     .await?;
 

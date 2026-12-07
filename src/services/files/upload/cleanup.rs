@@ -369,6 +369,7 @@ async fn terminate_upload_stage_session(
         upload_id,
         session.status,
         expires_at,
+        state.forge_stores.clock.now(),
     )
     .await
     {
@@ -461,6 +462,7 @@ async fn cancel_upload_impl(state: &PrimaryAppState, session: upload_session::Mo
                 upload_id,
                 UploadSessionStatus::Assembling,
                 assembly_cancellation_expiry(state.forge_stores.clock.now()),
+                state.forge_stores.clock.now(),
             )
             .await?;
             if transitioned {
@@ -493,6 +495,7 @@ async fn cancel_upload_impl(state: &PrimaryAppState, session: upload_session::Mo
         upload_id,
         session.status,
         expires_at,
+        state.forge_stores.clock.now(),
     )
     .await?;
     if !claimed {
@@ -698,6 +701,7 @@ pub async fn cleanup_expired(state: &PrimaryAppState) -> Result<u32> {
                 lease_deadline,
                 state.forge_stores.clock.now()
                     + Duration::seconds(DEFERRED_UPLOAD_SESSION_CLEANUP_GRACE_SECS),
+                state.forge_stores.clock.now(),
             )
             .await
             {

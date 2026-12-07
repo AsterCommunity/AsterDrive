@@ -1,5 +1,4 @@
 use aster_forge_db::lock::LockingSelect;
-use aster_forge_utils::time::{Clock as _, SystemClock};
 use chrono::{DateTime, Utc};
 use sea_orm::{
     ColumnTrait, ConnectionTrait, DatabaseConnection, EntityTrait, ExprTrait, PaginatorTrait,
@@ -322,8 +321,11 @@ pub async fn find_latest_by_kind_and_display_name(
 }
 
 /// Returns the age in seconds of the oldest `Pending` or `Retry` task, measured
-/// from its creation time to now. Returns `0.0` when no such task exists.
-pub async fn oldest_pending_age_seconds(db: &DatabaseConnection) -> Result<f64> {
+/// from its creation time to `now`. Returns `0.0` when no such task exists.
+pub async fn oldest_pending_age_seconds(
+    db: &DatabaseConnection,
+    now: DateTime<Utc>,
+) -> Result<f64> {
     let oldest = BackgroundTask::find()
         .select_only()
         .column_as(
@@ -339,9 +341,7 @@ pub async fn oldest_pending_age_seconds(db: &DatabaseConnection) -> Result<f64> 
         .await?
         .flatten();
     Ok(oldest.map_or(0.0, |time| {
-        SystemClock
-            .now()
-            .signed_duration_since(time)
+        now.signed_duration_since(time)
             .to_std()
             .unwrap_or_default()
             .as_secs_f64()

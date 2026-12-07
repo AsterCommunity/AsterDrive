@@ -80,7 +80,12 @@ pub(crate) async fn ensure_media_metadata_task(
     let task = insert_typed_task_record(
         state,
         state.writer_db(),
-        TypedTaskCreate::<MediaMetadataExtractTask>::new(display_name, payload).progress(0, 4),
+        TypedTaskCreate::<MediaMetadataExtractTask>::new(
+            display_name,
+            payload,
+            state.forge_stores.clock.now(),
+        )
+        .progress(0, 4),
     )
     .await?;
 

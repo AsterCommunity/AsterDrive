@@ -1,4 +1,3 @@
-use aster_forge_utils::time::{Clock as _, SystemClock};
 use sea_orm::{
     ColumnTrait, ConnectionTrait, DatabaseConnection, DbBackend, EntityTrait, ExprTrait,
     PaginatorTrait, QueryFilter, QuerySelect, sea_query::Expr,
@@ -123,6 +122,7 @@ pub async fn set_thumbnail_metadata<C: ConnectionTrait>(
     thumbnail_path: &str,
     thumbnail_processor: &str,
     thumbnail_version: &str,
+    now: chrono::DateTime<chrono::Utc>,
 ) -> Result<bool> {
     let result = FileBlob::update_many()
         .col_expr(
@@ -137,7 +137,7 @@ pub async fn set_thumbnail_metadata<C: ConnectionTrait>(
             file_blob::Column::ThumbnailVersion,
             Expr::value(Some(thumbnail_version.to_string())),
         )
-        .col_expr(file_blob::Column::UpdatedAt, Expr::value(SystemClock.now()))
+        .col_expr(file_blob::Column::UpdatedAt, Expr::value(now))
         .filter(file_blob::Column::Id.eq(id))
         .exec(db)
         .await
@@ -147,7 +147,11 @@ pub async fn set_thumbnail_metadata<C: ConnectionTrait>(
 
 /// Clears all three thumbnail fields on the blob row (cache invalidation) and refreshes
 /// `updated_at`. Returns false when the blob no longer exists.
-pub async fn clear_thumbnail_metadata<C: ConnectionTrait>(db: &C, id: i64) -> Result<bool> {
+pub async fn clear_thumbnail_metadata<C: ConnectionTrait>(
+    db: &C,
+    id: i64,
+    now: chrono::DateTime<chrono::Utc>,
+) -> Result<bool> {
     let result = FileBlob::update_many()
         .col_expr(
             file_blob::Column::ThumbnailPath,
@@ -161,7 +165,7 @@ pub async fn clear_thumbnail_metadata<C: ConnectionTrait>(db: &C, id: i64) -> Re
             file_blob::Column::ThumbnailVersion,
             Expr::value(Option::<String>::None),
         )
-        .col_expr(file_blob::Column::UpdatedAt, Expr::value(SystemClock.now()))
+        .col_expr(file_blob::Column::UpdatedAt, Expr::value(now))
         .filter(file_blob::Column::Id.eq(id))
         .exec(db)
         .await
@@ -228,6 +232,7 @@ pub async fn move_blob_policy_if_current<C: ConnectionTrait>(
     target_policy_id: i64,
     target_hash: &str,
     target_path: &str,
+    now: chrono::DateTime<chrono::Utc>,
 ) -> Result<bool> {
     let result = FileBlob::update_many()
         .col_expr(
@@ -251,7 +256,7 @@ pub async fn move_blob_policy_if_current<C: ConnectionTrait>(
             file_blob::Column::ThumbnailVersion,
             Expr::value(Option::<String>::None),
         )
-        .col_expr(file_blob::Column::UpdatedAt, Expr::value(SystemClock.now()))
+        .col_expr(file_blob::Column::UpdatedAt, Expr::value(now))
         .filter(file_blob::Column::Id.eq(blob_id))
         .filter(file_blob::Column::PolicyId.eq(source_policy_id))
         .exec(db)
@@ -268,10 +273,11 @@ pub async fn move_virtual_empty_blob_policy_if_current<C: ConnectionTrait>(
     blob_id: i64,
     source_policy_id: i64,
     target_policy_id: i64,
+    now: chrono::DateTime<chrono::Utc>,
 ) -> Result<bool> {
     let result = FileBlob::update_many()
         .col_expr(file_blob::Column::PolicyId, Expr::value(target_policy_id))
-        .col_expr(file_blob::Column::UpdatedAt, Expr::value(SystemClock.now()))
+        .col_expr(file_blob::Column::UpdatedAt, Expr::value(now))
         .filter(file_blob::Column::Id.eq(blob_id))
         .filter(file_blob::Column::PolicyId.eq(source_policy_id))
         .filter(

@@ -90,6 +90,7 @@ pub(crate) async fn purge_files_on<C>(
     effects: &mut StorageCommitEffects,
     scope: WorkspaceResourceScope,
     files: Vec<file::Model>,
+    now: chrono::DateTime<chrono::Utc>,
 ) -> Result<BatchPurgeSummary>
 where
     C: aster_forge_db::transaction::InTransaction,
@@ -161,7 +162,7 @@ where
         }
     }
     super::blob_cleanup::report_claimed_blob_decrements(
-        &file_repo::decrement_blob_ref_counts_by(txn, &ref_count_decrements).await?,
+        &file_repo::decrement_blob_ref_counts_by(txn, &ref_count_decrements, now).await?,
         "file purge",
     );
 
@@ -194,8 +195,11 @@ async fn batch_purge_in_resource_scope_internal(
         state.writer_db(),
         StorageCommitEffects::new(state),
         async |txn, effects| {
-            guard.enforce_on(txn, scope).await?;
-            let summary = purge_files_on(txn, effects, scope, files).await?;
+            guard
+                .enforce_on(txn, scope, state.forge_stores.clock.now())
+                .await?;
+            let summary =
+                purge_files_on(txn, effects, scope, files, state.forge_stores.clock.now()).await?;
             if emit_storage_event && summary.purged > 0 {
                 effects.publish_storage_change(
                     storage_change::StorageChangeEvent::new_for_resource_scope(

@@ -3899,6 +3899,7 @@ async fn test_team_archive_cleanup_deletes_expired_team_data() {
             updated_at: Set(now),
             ..Default::default()
         },
+        now,
     )
     .await
     .unwrap();
@@ -4265,6 +4266,7 @@ async fn test_team_archive_cleanup_processes_multiple_file_and_folder_batches() 
             updated_at: Set(now),
             ..Default::default()
         },
+        now,
     )
     .await
     .unwrap();
@@ -4559,6 +4561,7 @@ async fn test_team_archive_cleanup_keeps_permanent_provider_object_shared_with_p
             updated_at: Set(now),
             ..Default::default()
         },
+        now,
     )
     .await
     .unwrap();

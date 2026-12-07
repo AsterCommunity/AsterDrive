@@ -352,7 +352,7 @@ async fn duplicate_file_for_same_blob(
         .await
         .unwrap();
     let now = chrono::Utc::now();
-    file_repo::increment_blob_ref_count(state.writer_db(), source.blob_id)
+    file_repo::increment_blob_ref_count(state.writer_db(), source.blob_id, now)
         .await
         .unwrap();
     file::ActiveModel {

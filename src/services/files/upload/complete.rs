@@ -63,7 +63,7 @@ where
             result = &mut operation => return result,
             _ = refresh.tick() => {
                 if !crate::db::repository::upload_session_repo::touch_assembling(
-                    state.writer_db(), upload_id, chrono::Utc::now()
+                    state.writer_db(), upload_id, state.forge_stores.clock.now()
                 ).await? {
                     tracing::debug!(upload_id, "upload assembly lease is no longer active; aborting completion");
                     return Err(AsterError::conflict(

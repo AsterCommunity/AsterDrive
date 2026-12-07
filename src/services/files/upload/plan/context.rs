@@ -1,4 +1,3 @@
-use aster_forge_utils::time::{Clock as _, SystemClock};
 use chrono::{DateTime, Duration, Utc};
 use sea_orm::Set;
 
@@ -59,6 +58,9 @@ pub(super) struct UploadSessionRecordParams<'a> {
     pub(super) object_temp_key: Option<&'a str>,
     pub(super) object_multipart_id: Option<&'a str>,
     pub(super) provider_session_ciphertext: Option<&'a str>,
+    /// Decision time of the session creation: `created_at` and `updated_at` (the assembly lease
+    /// clock) start here.
+    pub(super) now: DateTime<Utc>,
     pub(super) expires_at: DateTime<Utc>,
 }
 
@@ -665,6 +667,8 @@ pub(super) async fn init_multipart_session_with_retry(
         abort_collision_context,
     } = params;
 
+    let now = state.forge_stores.clock.now();
+
     with_unique_upload_id(|upload_id| async {
         let temp_key = aster_drive_storage::object_path::upload_path(&upload_id)?;
         let multipart_id = multipart.create_multipart_upload(&temp_key).await?;
@@ -690,7 +694,8 @@ pub(super) async fn init_multipart_session_with_retry(
                 object_temp_key: Some(&temp_key),
                 object_multipart_id: Some(&multipart_id),
                 provider_session_ciphertext: None,
-                expires_at: state.forge_stores.clock.now() + expires_in,
+                now,
+                expires_at: now + expires_in,
             },
         )
         .await;
@@ -796,9 +801,9 @@ fn upload_session_active_model(
         object_temp_key,
         object_multipart_id,
         provider_session_ciphertext,
+        now,
         expires_at,
     } = params;
-    let now = SystemClock.now();
 
     upload_session::ActiveModel {
         id: Set(upload_id.to_string()),
@@ -834,6 +839,7 @@ pub(super) async fn init_stream_session(
     state: &PrimaryAppState,
     ctx: &InitUploadContext,
 ) -> Result<InitUploadResponse> {
+    let now = state.forge_stores.clock.now();
     with_unique_upload_id(|upload_id| async move {
         let inserted = try_persist_upload_session(
             state.writer_db(),
@@ -857,7 +863,8 @@ pub(super) async fn init_stream_session(
                 object_temp_key: None,
                 object_multipart_id: None,
                 provider_session_ciphertext: None,
-                expires_at: state.forge_stores.clock.now() + Duration::hours(24),
+                now,
+                expires_at: now + Duration::hours(24),
             },
         )
         .await?;

@@ -7,7 +7,6 @@ use crate::services::{
 };
 use aster_drive_model::entities::file;
 use aster_forge_db::transaction;
-use aster_forge_utils::time::{Clock as _, SystemClock};
 
 pub(crate) async fn delete_in_scope(
     state: &PrimaryAppState,
@@ -86,7 +85,7 @@ pub(crate) async fn delete_in_scope_on<
         now,
     )
     .await?;
-    file_repo::soft_delete(db, id).await?;
+    file_repo::soft_delete(db, id, now).await?;
     let ctx = crate::services::workspace::activity::ActivityContext::actor(
         db,
         scope.actor_user_id(),

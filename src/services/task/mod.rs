@@ -541,8 +541,8 @@ impl<S: BackgroundTaskSpec> TypedTaskCreate<S> {
     pub(in crate::services::task) fn new(
         display_name: impl Into<String>,
         payload: S::Payload,
+        now: chrono::DateTime<chrono::Utc>,
     ) -> Self {
-        let now = SystemClock.now();
         Self {
             display_name: display_name.into(),
             payload,
@@ -762,7 +762,12 @@ pub(in crate::services::task) async fn create_typed_task_record<S: BackgroundTas
     let task = insert_typed_task_record(
         state,
         state.writer_db(),
-        TypedTaskCreate::<S>::new(display_name, payload.clone()).in_scope(scope),
+        TypedTaskCreate::<S>::new(
+            display_name,
+            payload.clone(),
+            state.forge_stores().clock.now(),
+        )
+        .in_scope(scope),
     )
     .await?;
     tracing::debug!(
@@ -1856,6 +1861,7 @@ mod tests {
         let create = TypedTaskCreate::<crate::services::task::spec::ThumbnailGenerateTask>::new(
             "thumbnail",
             payload,
+            aster_forge_utils::time::Clock::now(&aster_forge_utils::time::SystemClock),
         )
         .status_text(long_status_text)
         .last_error(Some(long_error));

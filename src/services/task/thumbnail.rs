@@ -107,8 +107,12 @@ pub(crate) async fn ensure_thumbnail_task(
     let task = insert_typed_task_record(
         state,
         state.writer_db(),
-        TypedTaskCreate::<ThumbnailGenerateTask>::new(display_name, payload)
-            .progress(0, thumbnail_step_count()?),
+        TypedTaskCreate::<ThumbnailGenerateTask>::new(
+            display_name,
+            payload,
+            state.forge_stores.clock.now(),
+        )
+        .progress(0, thumbnail_step_count()?),
     )
     .await?;
 
@@ -178,8 +182,12 @@ pub(crate) async fn ensure_image_preview_task(
     let task = insert_typed_task_record(
         state,
         state.writer_db(),
-        TypedTaskCreate::<ImagePreviewGenerateTask>::new(display_name, payload)
-            .progress(0, thumbnail_step_count()?),
+        TypedTaskCreate::<ImagePreviewGenerateTask>::new(
+            display_name,
+            payload,
+            state.forge_stores.clock.now(),
+        )
+        .progress(0, thumbnail_step_count()?),
     )
     .await?;
 

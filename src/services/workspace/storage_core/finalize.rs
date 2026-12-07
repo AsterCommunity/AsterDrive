@@ -67,7 +67,7 @@ pub(crate) async fn finalize_upload_session_blob_with_actor_username<
     let quota_elapsed_ms = quota_started_at.elapsed().as_millis();
 
     let complete_started_at = Instant::now();
-    mark_upload_session_completed(db, &session.id, created.id).await?;
+    mark_upload_session_completed(db, &session.id, created.id, now).await?;
     let complete_elapsed_ms = complete_started_at.elapsed().as_millis();
     tracing::debug!(
         upload_id = %session.id,
@@ -148,9 +148,15 @@ async fn finalize_upload_session_file_impl(
                 )
                 .await?;
                 super::quota::lock_storage_usage(txn, scope).await?;
-                let blob =
-                    file_repo::find_or_create_blob(txn, file_hash, size, policy_id, storage_path)
-                        .await?;
+                let blob = file_repo::find_or_create_blob(
+                    txn,
+                    file_hash,
+                    size,
+                    policy_id,
+                    storage_path,
+                    state.forge_stores.clock.now(),
+                )
+                .await?;
                 let created = finalize_upload_session_blob_with_actor_username(
                     txn,
                     session,
@@ -186,8 +192,9 @@ async fn mark_upload_session_completed<C: ConnectionTrait>(
     db: &C,
     session_id: &str,
     file_id: i64,
+    now: chrono::DateTime<chrono::Utc>,
 ) -> Result<()> {
-    if upload_session_repo::complete_if_assembling(db, session_id, file_id).await? {
+    if upload_session_repo::complete_if_assembling(db, session_id, file_id, now).await? {
         return Ok(());
     }
 

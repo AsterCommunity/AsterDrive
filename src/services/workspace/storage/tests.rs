@@ -1289,7 +1289,7 @@ async fn empty_file_idempotency_rechecks_visibility_and_retains_committed_identi
         .expect("storage change channel should stay open");
     assert_eq!(first_event.file_ids, vec![first.file.id]);
 
-    folder_repo::soft_delete(state.writer_db(), folder.id)
+    folder_repo::soft_delete(state.writer_db(), folder.id, now)
         .await
         .expect("folder state should change after the committed create");
     let blob_before = file_repo::find_blob_by_id(state.writer_db(), first.file.blob_id)
@@ -1751,9 +1751,10 @@ async fn persist_preuploaded_blob_keeps_prepared_named_storage_path() {
         policy_id: policy.id,
     };
 
-    let blob = persist_preuploaded_blob(state.writer_db(), &prepared)
-        .await
-        .expect("prepared blob should persist");
+    let blob =
+        persist_preuploaded_blob(state.writer_db(), &prepared, state.forge_stores.clock.now())
+            .await
+            .expect("prepared blob should persist");
 
     assert_eq!(blob.hash, "onedrive-550e8400-e29b-41d4-a716-446655440000");
     assert_eq!(

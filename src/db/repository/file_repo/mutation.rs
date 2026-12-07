@@ -1,6 +1,5 @@
 //! `file_repo` 仓储子模块：`mutation`。
 
-use aster_forge_utils::time::{Clock as _, SystemClock};
 use chrono::Utc;
 use sea_orm::{
     ActiveModelTrait, ColumnTrait, ConnectionTrait, EntityTrait, QueryFilter, Set, sea_query::Expr,
@@ -134,6 +133,7 @@ pub async fn replace_file_blob_refs<C: ConnectionTrait>(
     db: &C,
     old_blob_id: i64,
     new_blob_id: i64,
+    now: chrono::DateTime<chrono::Utc>,
 ) -> Result<u64> {
     if old_blob_id == new_blob_id {
         return Ok(0);
@@ -141,7 +141,7 @@ pub async fn replace_file_blob_refs<C: ConnectionTrait>(
 
     let result = File::update_many()
         .col_expr(file::Column::BlobId, Expr::value(new_blob_id))
-        .col_expr(file::Column::UpdatedAt, Expr::value(SystemClock.now()))
+        .col_expr(file::Column::UpdatedAt, Expr::value(now))
         .filter(file::Column::BlobId.eq(old_blob_id))
         .exec(db)
         .await

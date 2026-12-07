@@ -618,7 +618,7 @@ pub(crate) async fn store_preuploaded_nondedup(
                     check_quota(txn, scope, storage_delta).await?;
                 }
 
-                let blob = persist_preuploaded_blob(txn, verified_blob.prepared()).await?;
+                let blob = persist_preuploaded_blob(txn, verified_blob.prepared(), now).await?;
                 debug_assert_eq!(blob.size, verified_blob.size());
                 debug_assert_eq!(blob.policy_id, verified_blob.policy_id());
                 debug_assert_eq!(
@@ -730,7 +730,7 @@ pub(crate) async fn store_preuploaded_nondedup(
 
                 if let Some(upload_id) = complete_upload_id.as_deref()
                     && !crate::db::repository::upload_session_repo::complete_if_assembling(
-                        txn, upload_id, result.id,
+                        txn, upload_id, result.id, now,
                     )
                     .await?
                 {

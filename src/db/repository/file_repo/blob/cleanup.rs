@@ -1,4 +1,3 @@
-use aster_forge_utils::time::{Clock as _, SystemClock};
 use sea_orm::{ColumnTrait, ConnectionTrait, EntityTrait, ExprTrait, PaginatorTrait, QueryFilter};
 
 use crate::errors::{AsterError, Result};
@@ -48,12 +47,16 @@ pub async fn delete_blob<C: ConnectionTrait>(db: &C, id: i64) -> Result<()> {
 /// leaves the `(hash, policy_id, backing)` deduplication key, and
 /// `cleanup_pending_since` is stamped with the current time when still unset.
 /// Returns true when this call performed the claim.
-pub async fn claim_blob_cleanup<C: ConnectionTrait>(db: &C, id: i64) -> Result<bool> {
+pub async fn claim_blob_cleanup<C: ConnectionTrait>(
+    db: &C,
+    id: i64,
+    now: chrono::DateTime<chrono::Utc>,
+) -> Result<bool> {
     let result = FileBlob::update_many()
         .col_expr(
             file_blob::Column::CleanupPendingSince,
             sea_orm::sea_query::Expr::col(file_blob::Column::CleanupPendingSince)
-                .if_null(sea_orm::sea_query::Expr::value(SystemClock.now())),
+                .if_null(sea_orm::sea_query::Expr::value(now)),
         )
         .col_expr(
             file_blob::Column::RefCount,
@@ -65,7 +68,7 @@ pub async fn claim_blob_cleanup<C: ConnectionTrait>(db: &C, id: i64) -> Result<b
         )
         .col_expr(
             file_blob::Column::UpdatedAt,
-            sea_orm::sea_query::Expr::value(SystemClock.now()),
+            sea_orm::sea_query::Expr::value(now),
         )
         .filter(file_blob::Column::Id.eq(id))
         .filter(file_blob::Column::RefCount.eq(0))
@@ -99,11 +102,12 @@ pub async fn delete_claimed_blob_generation<C: ConnectionTrait>(
 pub(crate) async fn renew_blob_cleanup_attempt<C: ConnectionTrait>(
     db: &C,
     blob: &file_blob::Model,
+    now: chrono::DateTime<chrono::Utc>,
 ) -> Result<bool> {
     let query = FileBlob::update_many()
         .col_expr(
             file_blob::Column::UpdatedAt,
-            sea_orm::sea_query::Expr::value(SystemClock.now()),
+            sea_orm::sea_query::Expr::value(now),
         )
         .filter(file_blob::Column::Id.eq(blob.id))
         .filter(file_blob::Column::RefCount.eq(BLOB_CLEANUP_CLAIMED_REF_COUNT))
@@ -125,11 +129,12 @@ pub async fn set_blob_ref_count<C: ConnectionTrait>(
     db: &C,
     id: i64,
     ref_count: i32,
+    now: chrono::DateTime<chrono::Utc>,
 ) -> Result<bool> {
     let result = FileBlob::update_many()
         .col_expr(
             file_blob::Column::CleanupPendingSince,
-            cleanup_pending_since_expr(sea_orm::sea_query::Expr::value(ref_count)),
+            cleanup_pending_since_expr(sea_orm::sea_query::Expr::value(ref_count), now),
         )
         .col_expr(
             file_blob::Column::RefCount,
@@ -137,7 +142,7 @@ pub async fn set_blob_ref_count<C: ConnectionTrait>(
         )
         .col_expr(
             file_blob::Column::UpdatedAt,
-            sea_orm::sea_query::Expr::value(SystemClock.now()),
+            sea_orm::sea_query::Expr::value(now),
         )
         .filter(file_blob::Column::Id.eq(id))
         .exec(db)

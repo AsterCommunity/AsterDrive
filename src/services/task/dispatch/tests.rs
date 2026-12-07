@@ -1748,7 +1748,8 @@ async fn cancellation_acknowledgement_is_fenced_to_the_current_owner() {
             state.writer_db(),
             &task,
             TaskLease::new(task.id, 1),
-            expiry
+            expiry,
+            state.forge_stores.clock.now()
         )
         .await
         .unwrap()
@@ -1765,7 +1766,8 @@ async fn cancellation_acknowledgement_is_fenced_to_the_current_owner() {
             state.writer_db(),
             &task,
             TaskLease::new(task.id, 2),
-            expiry
+            expiry,
+            state.forge_stores.clock.now()
         )
         .await
         .unwrap()

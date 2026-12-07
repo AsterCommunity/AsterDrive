@@ -76,6 +76,7 @@ pub(crate) async fn create_storage_policy_temp_cleanup_task(
                 policy.id
             ),
             payload,
+            state.forge_stores().clock.now(),
         )
         .next_run_at(cleanup_after)
         .status_text("Waiting for presigned URLs to expire".to_string()),

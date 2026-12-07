@@ -32,7 +32,12 @@ pub(crate) async fn create_trash_purge_all_task_in_scope(
         insert_typed_task_record(
             state,
             txn,
-            TypedTaskCreate::<TrashPurgeAllTask>::new("Empty trash", payload).in_scope(scope),
+            TypedTaskCreate::<TrashPurgeAllTask>::new(
+                "Empty trash",
+                payload,
+                state.forge_stores.clock.now(),
+            )
+            .in_scope(scope),
         )
         .await
     })

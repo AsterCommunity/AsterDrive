@@ -1,7 +1,6 @@
 //! 文件服务子模块：`transfer`。
 
 use aster_forge_db::transaction;
-use aster_forge_utils::time::{Clock as _, SystemClock};
 use std::{
     borrow::Cow,
     collections::{BTreeMap, HashMap},
@@ -201,7 +200,7 @@ pub(crate) async fn batch_duplicate_file_records_with_specs_in_scope(
         copy_specs.iter().map(|spec| spec.src.blob_id),
         "batch copy",
     )?;
-    file_repo::increment_blob_ref_counts_by(&txn, &blob_counts).await?;
+    file_repo::increment_blob_ref_counts_by(&txn, &blob_counts, now).await?;
 
     let models: Vec<file::ActiveModel> = copy_specs
         .iter()
@@ -372,7 +371,7 @@ pub(crate) async fn duplicate_file_record_without_initial_revision_in_scope_on<
     let created_by_username = load_scope_actor_username(db, scope).await?;
     storage::check_quota(db, scope, blob_size).await?;
 
-    file_repo::increment_blob_ref_count(db, blob.id).await?;
+    file_repo::increment_blob_ref_count(db, blob.id, now).await?;
     let classification = aster_forge_file_classification::classify_file(dest_name, &src.mime_type);
 
     let new_file = file::ActiveModel {
@@ -521,7 +520,7 @@ pub(crate) async fn batch_duplicate_file_records_to_mixed_folders_in_scope(
         copy_specs.iter().map(|spec| spec.src.blob_id),
         "folder copy",
     )?;
-    file_repo::increment_blob_ref_counts_by(&txn, &blob_counts).await?;
+    file_repo::increment_blob_ref_counts_by(&txn, &blob_counts, now).await?;
 
     let models: Vec<file::ActiveModel> = copy_specs
         .iter()

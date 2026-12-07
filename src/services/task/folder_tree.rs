@@ -151,9 +151,13 @@ async fn create_folder_tree_mutation_task_in_scope_with_failed_barrier<
     };
     let dedupe_key = folder_tree_dedupe_key(scope, &root, operation)?;
     let create_request = || {
-        TypedTaskCreate::<FolderTreeMutationTask>::new(display_name, payload.clone())
-            .in_scope(scope)
-            .dedupe_key(dedupe_key.clone())
+        TypedTaskCreate::<FolderTreeMutationTask>::new(
+            display_name,
+            payload.clone(),
+            state.forge_stores().clock.now(),
+        )
+        .in_scope(scope)
+        .dedupe_key(dedupe_key.clone())
     };
     // Scope serialization lets us resolve dedupe before INSERT. A uniqueness error would
     // abort a PostgreSQL transaction, making the generic post-error lookup unusable here.
@@ -1371,7 +1375,9 @@ mod tests {
         let (task, context) = claim_task_with_context(&state, task.id).await;
         let lease = context.lease_guard().lease();
         let txn = transaction::begin(state.writer_db()).await.unwrap();
-        fence_purge_on(&txn, scope.into(), lease).await.unwrap();
+        fence_purge_on(&txn, scope.into(), lease, now)
+            .await
+            .unwrap();
         transaction::commit(txn).await.unwrap();
         // Another personal scope is unaffected even when it shares this database/process.
         let txn = transaction::begin(state.writer_db()).await.unwrap();
@@ -1423,7 +1429,9 @@ mod tests {
             active.lease_expires_at = Set(Some(expires));
             active.update(state.writer_db()).await.unwrap();
             let txn = transaction::begin(state.writer_db()).await.unwrap();
-            let error = fence_purge_on(&txn, scope.into(), lease).await.unwrap_err();
+            let error = fence_purge_on(&txn, scope.into(), lease, now)
+                .await
+                .unwrap_err();
             assert_eq!(error.api_error_code(), expected);
             txn.rollback().await.unwrap();
             // Exercise the real deletion transaction with the old worker's cached file list.
@@ -1762,6 +1770,7 @@ mod tests {
                 super::TypedTaskCreate::<FolderTreeMutationTask>::new(
                     format!("{operation_label} folder tree"),
                     payload.clone(),
+                    state.forge_stores.clock.now(),
                 )
                 .status(BackgroundTaskStatus::Succeeded)
                 .result(&result)

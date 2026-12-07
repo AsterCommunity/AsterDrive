@@ -1359,6 +1359,7 @@ impl AsterDavFs {
                     self.scope,
                     self.root_folder_id,
                     conditions,
+                    access.now(),
                 )
                 .await
                 .map_err(to_fs_error)?,
@@ -1472,7 +1473,7 @@ impl AsterDavFs {
                         )
                         .await
                         .map_err(|_| FsError::GeneralFailure)?;
-                    file_repo::increment_blob_ref_count(&txn, file.blob_id)
+                    file_repo::increment_blob_ref_count(&txn, file.blob_id, access.now())
                         .await
                         .map_err(to_fs_error)?;
                     crate::db::repository::revision_repo::append(
@@ -1935,6 +1936,7 @@ async fn revalidate_atomic_target<C: aster_forge_db::transaction::InTransaction>
     root_folder_id: Option<i64>,
     target: AtomicTargetRevalidation<'_>,
     conditions: &DavMutationConditions<'_>,
+    now: chrono::DateTime<chrono::Utc>,
 ) -> Result<(), AsterDavMutationError> {
     if target.check_locks {
         lock::revalidate_mutation_locks(
@@ -1945,6 +1947,7 @@ async fn revalidate_atomic_target<C: aster_forge_db::transaction::InTransaction>
             target.path,
             target.deep,
             conditions,
+            now,
         )
         .await
         .map_err(map_atomic_lock_error)?;
@@ -2058,6 +2061,7 @@ mod tests {
                 deep: false,
             },
             &conditions,
+            aster_forge_utils::time::Clock::now(&aster_forge_utils::time::SystemClock),
         )
         .await;
         aster_forge_db::transaction::rollback(txn).await.unwrap();

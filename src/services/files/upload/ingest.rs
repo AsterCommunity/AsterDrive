@@ -110,6 +110,7 @@ pub(crate) async fn ingest_stream(
                 upload_id,
                 UploadSessionStatus::Assembling,
                 state.forge_stores.clock.now() + chrono::Duration::seconds(15),
+                state.forge_stores.clock.now(),
             )
             .await;
             record_stream_completion_metric(state, false);

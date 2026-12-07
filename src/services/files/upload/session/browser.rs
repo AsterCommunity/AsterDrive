@@ -386,6 +386,7 @@ pub(crate) async fn advance_session(
         &session.id,
         previous,
         &next,
+        state.forge_stores.clock.now(),
     )
     .await?
     {

@@ -107,7 +107,7 @@ async fn cleanup_pending_interval_survives_retries_and_resets_only_after_referen
     let db = state.writer_db();
     let blob = create_blob(db, policy.id, "files/pending-interval.bin", 9, 2).await;
     assert!(blob.cleanup_pending_since.is_none());
-    file_repo::decrement_blob_ref_counts_by(db, &[(blob.id, 1)])
+    file_repo::decrement_blob_ref_counts_by(db, &[(blob.id, 1)], state.forge_stores.clock.now())
         .await
         .unwrap();
     assert!(
@@ -117,7 +117,7 @@ async fn cleanup_pending_interval_survives_retries_and_resets_only_after_referen
             .cleanup_pending_since
             .is_none()
     );
-    file_repo::decrement_blob_ref_counts_by(db, &[(blob.id, 1)])
+    file_repo::decrement_blob_ref_counts_by(db, &[(blob.id, 1)], state.forge_stores.clock.now())
         .await
         .unwrap();
     let pending = file_repo::find_blob_by_id(db, blob.id)
@@ -125,13 +125,25 @@ async fn cleanup_pending_interval_survives_retries_and_resets_only_after_referen
         .unwrap()
         .cleanup_pending_since
         .unwrap();
-    assert!(file_repo::claim_blob_cleanup(db, blob.id).await.unwrap());
-    assert!(file_repo::set_blob_ref_count(db, blob.id, 0).await.unwrap());
-    file_repo::decrement_blob_ref_counts_by(db, &[(blob.id, 1)])
+    assert!(
+        file_repo::claim_blob_cleanup(db, blob.id, state.forge_stores.clock.now())
+            .await
+            .unwrap()
+    );
+    assert!(
+        file_repo::set_blob_ref_count(db, blob.id, 0, state.forge_stores.clock.now())
+            .await
+            .unwrap()
+    );
+    file_repo::decrement_blob_ref_counts_by(db, &[(blob.id, 1)], state.forge_stores.clock.now())
         .await
         .unwrap();
-    file_repo::set_blob_ref_count(db, blob.id, 0).await.unwrap();
-    file_repo::set_blob_ref_count(db, blob.id, 0).await.unwrap();
+    file_repo::set_blob_ref_count(db, blob.id, 0, state.forge_stores.clock.now())
+        .await
+        .unwrap();
+    file_repo::set_blob_ref_count(db, blob.id, 0, state.forge_stores.clock.now())
+        .await
+        .unwrap();
     assert_eq!(
         file_repo::find_blob_by_id(db, blob.id)
             .await
@@ -139,7 +151,7 @@ async fn cleanup_pending_interval_survives_retries_and_resets_only_after_referen
             .cleanup_pending_since,
         Some(pending)
     );
-    file_repo::increment_blob_ref_count(db, blob.id)
+    file_repo::increment_blob_ref_count(db, blob.id, state.forge_stores.clock.now())
         .await
         .unwrap();
     assert!(
@@ -149,13 +161,13 @@ async fn cleanup_pending_interval_survives_retries_and_resets_only_after_referen
             .cleanup_pending_since
             .is_none()
     );
-    file_repo::increment_blob_ref_count_by(db, blob.id, 2)
+    file_repo::increment_blob_ref_count_by(db, blob.id, 2, state.forge_stores.clock.now())
         .await
         .unwrap();
-    file_repo::increment_blob_ref_counts_by(db, &[(blob.id, 2)])
+    file_repo::increment_blob_ref_counts_by(db, &[(blob.id, 2)], state.forge_stores.clock.now())
         .await
         .unwrap();
-    file_repo::decrement_blob_ref_counts_by(db, &[(blob.id, 4)])
+    file_repo::decrement_blob_ref_counts_by(db, &[(blob.id, 4)], state.forge_stores.clock.now())
         .await
         .unwrap();
     assert!(
@@ -165,7 +177,7 @@ async fn cleanup_pending_interval_survives_retries_and_resets_only_after_referen
             .cleanup_pending_since
             .is_none()
     );
-    file_repo::decrement_blob_ref_counts_by(db, &[(blob.id, 1)])
+    file_repo::decrement_blob_ref_counts_by(db, &[(blob.id, 1)], state.forge_stores.clock.now())
         .await
         .unwrap();
     let pending_again = file_repo::find_blob_by_id(db, blob.id)
@@ -174,7 +186,7 @@ async fn cleanup_pending_interval_survives_retries_and_resets_only_after_referen
         .cleanup_pending_since
         .unwrap();
     assert!(pending_again >= pending);
-    file_repo::increment_blob_ref_counts_by(db, &[(blob.id, 1)])
+    file_repo::increment_blob_ref_counts_by(db, &[(blob.id, 1)], state.forge_stores.clock.now())
         .await
         .unwrap();
     assert!(
@@ -184,7 +196,9 @@ async fn cleanup_pending_interval_survives_retries_and_resets_only_after_referen
             .cleanup_pending_since
             .is_none()
     );
-    file_repo::set_blob_ref_count(db, blob.id, 0).await.unwrap();
+    file_repo::set_blob_ref_count(db, blob.id, 0, state.forge_stores.clock.now())
+        .await
+        .unwrap();
     assert!(
         file_repo::find_blob_by_id(db, blob.id)
             .await
@@ -417,6 +431,7 @@ async fn create_blob(
             updated_at: Set(now),
             ..Default::default()
         },
+        now,
     )
     .await
     .expect("test blob should insert")
@@ -570,9 +585,14 @@ async fn cleanup_resolves_local_aliases_without_retaining_unrelated_roots() {
         );
         assert_eq!(first_driver.exists(path).await.unwrap(), shared_root);
         assert_eq!(other_driver.get(path).await.unwrap(), b"shared bytes");
-        file_repo::set_blob_ref_count(state.writer_db(), other.id, 0)
-            .await
-            .unwrap();
+        file_repo::set_blob_ref_count(
+            state.writer_db(),
+            other.id,
+            0,
+            state.forge_stores.clock.now(),
+        )
+        .await
+        .unwrap();
         assert_eq!(
             cleanup_unreferenced_blob(&state, &other).await,
             BlobCleanupOutcome::Cleaned
@@ -688,7 +708,11 @@ async fn drifted_zero_count_with_a_live_reference_does_not_delete_the_object() {
     driver.insert_object(blob.storage_path.as_deref().expect("stored fixture path"));
     create_file(db, user.id, blob.id, 9, "drifted-live.bin").await;
 
-    assert!(file_repo::set_blob_ref_count(db, blob.id, 0).await.unwrap());
+    assert!(
+        file_repo::set_blob_ref_count(db, blob.id, 0, state.forge_stores.clock.now())
+            .await
+            .unwrap()
+    );
     assert!(
         ensure_blob_cleanup_if_unreferenced(&state, blob.id).await,
         "a live reference means no cleanup is needed"
@@ -703,7 +727,11 @@ async fn drifted_zero_count_with_a_live_reference_does_not_delete_the_object() {
         "the recount repairs the drifted count"
     );
 
-    assert!(file_repo::set_blob_ref_count(db, blob.id, 0).await.unwrap());
+    assert!(
+        file_repo::set_blob_ref_count(db, blob.id, 0, state.forge_stores.clock.now())
+            .await
+            .unwrap()
+    );
     let drifted = file_repo::find_blob_by_id(db, blob.id).await.unwrap();
     assert_eq!(
         cleanup_unreferenced_blob(&state, &drifted).await,
@@ -897,8 +925,16 @@ async fn purge_releasing_a_reference_to_a_claimed_blob_keeps_the_claim() {
     set_user_storage_used(db, &user, 7).await;
     // Drift the count to zero while the file still references the blob, then
     // let a cleanup worker claim it.
-    assert!(file_repo::set_blob_ref_count(db, blob.id, 0).await.unwrap());
-    assert!(file_repo::claim_blob_cleanup(db, blob.id).await.unwrap());
+    assert!(
+        file_repo::set_blob_ref_count(db, blob.id, 0, state.forge_stores.clock.now())
+            .await
+            .unwrap()
+    );
+    assert!(
+        file_repo::claim_blob_cleanup(db, blob.id, state.forge_stores.clock.now())
+            .await
+            .unwrap()
+    );
 
     let purged = batch_purge_in_scope(
         &state,

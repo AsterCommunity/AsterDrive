@@ -1,4 +1,4 @@
-use aster_forge_utils::time::{Clock as _, SystemClock};
+use aster_forge_utils::time::Clock;
 use std::sync::LazyLock;
 use std::time::Duration as StdDuration;
 
@@ -30,16 +30,22 @@ pub(super) async fn load_discovery(
     state: &impl SharedRuntimeState,
     discovery_url: &str,
 ) -> Result<WopiDiscovery> {
-    load_discovery_with_runtime_config(state.runtime_config(), discovery_url).await
+    load_discovery_with_runtime_config(
+        state.runtime_config(),
+        state.forge_stores().clock.as_ref(),
+        discovery_url,
+    )
+    .await
 }
 
 async fn load_discovery_with_runtime_config(
     runtime_config: &crate::config::RuntimeConfig,
+    clock: &dyn Clock,
     discovery_url: &str,
 ) -> Result<WopiDiscovery> {
     let cached = DISCOVERY_CACHE.get(discovery_url).await;
     if let Some(cached) = cached.as_ref()
-        && cached.cached_at + discovery_cache_ttl(runtime_config) > SystemClock.now()
+        && cached.cached_at + discovery_cache_ttl(runtime_config) > clock.now()
     {
         return Ok(cached.discovery.clone());
     }
@@ -103,7 +109,7 @@ async fn load_discovery_with_runtime_config(
             discovery_url.to_string(),
             CachedWopiDiscovery {
                 discovery: parsed.clone(),
-                cached_at: SystemClock.now(),
+                cached_at: clock.now(),
             },
         )
         .await;
@@ -278,6 +284,7 @@ mod tests {
 
             let discovery = load_discovery_with_runtime_config(
                 &crate::config::RuntimeConfig::new(),
+                &aster_forge_utils::time::SystemClock,
                 &discovery_url,
             )
             .await
@@ -292,6 +299,7 @@ mod tests {
             let discovery_url = response_url(headers, body).await;
             let error = load_discovery_with_runtime_config(
                 &crate::config::RuntimeConfig::new(),
+                &aster_forge_utils::time::SystemClock,
                 &discovery_url,
             )
             .await

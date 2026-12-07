@@ -25,6 +25,8 @@ impl AsterDavFs {
         destination: &DavPath,
         conditions: DavMutationConditions<'_>,
     ) -> Result<(), AsterDavMutationError> {
+        // One decision time for every lock, expiry and timestamp check of this request.
+        let now = self.state.forge_stores.clock.now();
         let (copied, overwritten, source_file) = transaction::with_effects(
             self.state.writer_db(),
             StorageCommitEffects::new(&self.state),
@@ -37,7 +39,7 @@ impl AsterDavFs {
                     self.scope,
                     crate::services::workspace::scope::WorkspaceOperation::Copy,
                     &self.access_constraints,
-                    self.state.forge_stores.clock.now(),
+                    now,
                 )
                 .await
                 .map_err(super::super::map_product_mutation_error)?;
@@ -46,6 +48,7 @@ impl AsterDavFs {
                     self.scope,
                     self.root_folder_id,
                     &conditions,
+                    now,
                 )
                 .await
                 .map_err(super::super::map_product_mutation_error)?;
@@ -108,6 +111,7 @@ impl AsterDavFs {
                                     deep: false,
                                 },
                                 &conditions,
+                                now,
                             )
                             .await?;
                             (source_file, None)
@@ -142,7 +146,7 @@ impl AsterDavFs {
                             Some(MUTATION_FOLDER_TREE_LIMITS),
                             &lock_credentials.submitted(),
                             &self.access_constraints,
-                            self.state.forge_stores.clock.now(),
+                            now,
                         )
                         .await
                         .map_err(super::super::map_product_mutation_error)?,
@@ -161,6 +165,7 @@ impl AsterDavFs {
                             deep: matches!(node, ResolvedNode::Folder(_)),
                         },
                         &conditions,
+                        now,
                     )
                     .await?;
                 }
@@ -176,6 +181,7 @@ impl AsterDavFs {
                             deep: false,
                         },
                         &conditions,
+                        now,
                     )
                     .await?;
                 }
@@ -188,7 +194,7 @@ impl AsterDavFs {
                                 file.id,
                                 &lock_credentials.submitted(),
                                 crate::services::workspace::activity::ActivitySource::Webdav,
-                                self.state.forge_stores.clock.now(),
+                                now,
                             )
                             .await
                             .map_err(super::super::map_product_mutation_error)?;
@@ -197,7 +203,7 @@ impl AsterDavFs {
                             folder::apply_locked_tree_deletion_on(
                                 txn,
                                 locked,
-                                self.state.forge_stores.clock.now(),
+                                now,
                                 crate::services::workspace::activity::ActivitySource::Webdav,
                             )
                             .await
@@ -224,7 +230,7 @@ impl AsterDavFs {
                     self.scope,
                     crate::services::workspace::scope::WorkspaceOperation::Copy,
                     &self.access_constraints,
-                    self.state.forge_stores.clock.now(),
+                    now,
                 )
                 .await
                 .map_err(super::super::map_product_mutation_error)?;

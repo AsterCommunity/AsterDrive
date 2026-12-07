@@ -117,6 +117,7 @@ impl aster_forge_tasks::ClaimedTaskExecutionStore<background_task::Model, Backgr
             task,
             lease,
             task_expiration_from(&self.state, self.state.forge_stores.clock.now()),
+            self.state.forge_stores.clock.now(),
         )
         .await
     }
@@ -278,6 +279,7 @@ impl aster_forge_tasks::ClaimedTaskExecutionStore<background_task::Model, Backgr
             retry.retry_at,
             retry.storage_error,
             retry.failed_steps_json,
+            self.state.forge_stores.clock.now(),
         )
         .await
     }

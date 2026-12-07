@@ -117,8 +117,9 @@ async fn acquire_local_chunk_write_lock(
 async fn increment_session_received_count<C: sea_orm::ConnectionTrait>(
     db: &C,
     upload_id: &str,
+    now: chrono::DateTime<chrono::Utc>,
 ) -> Result<()> {
-    if upload_session_repo::increment_received_count_if_uploading(db, upload_id).await? {
+    if upload_session_repo::increment_received_count_if_uploading(db, upload_id, now).await? {
         return Ok(());
     }
 
@@ -135,6 +136,7 @@ async fn record_staged_chunk_receipt<C: sea_orm::ConnectionTrait>(
     upload_id: &str,
     chunk_number: i32,
     expected_size: i64,
+    now: chrono::DateTime<chrono::Utc>,
 ) -> Result<bool> {
     let inserted = upload_session_part_repo::insert_part_if_missing(
         db,
@@ -142,11 +144,12 @@ async fn record_staged_chunk_receipt<C: sea_orm::ConnectionTrait>(
         chunk_number + 1,
         staging::chunk_receipt_etag(),
         expected_size,
+        now,
     )
     .await?;
 
     if inserted {
-        increment_session_received_count(db, upload_id).await?;
+        increment_session_received_count(db, upload_id, now).await?;
         return Ok(true);
     }
 
@@ -220,7 +223,14 @@ async fn commit_staged_chunk_receipt(
 ) -> Result<()> {
     // 文件同步在事务外完成；SQLite writer lock 只覆盖这组短 SQL。
     let txn = transaction::begin(state.writer_db()).await?;
-    record_staged_chunk_receipt(&txn, upload_id, chunk_number, expected_size).await?;
+    record_staged_chunk_receipt(
+        &txn,
+        upload_id,
+        chunk_number,
+        expected_size,
+        state.forge_stores.clock.now(),
+    )
+    .await?;
     transaction::commit(txn).await?;
     Ok(())
 }
@@ -524,7 +534,14 @@ async fn upload_chunk_impl(
 
         // relay multipart 下，先 claim part 再上传到对象存储。
         // 否则并发重试会把同一个 part 号重复上传，最后谁的 ETag 留库就会变得不确定。
-        if !upload_session_part_repo::try_claim_part(db, upload_id, object_part_number).await? {
+        if !upload_session_part_repo::try_claim_part(
+            db,
+            upload_id,
+            object_part_number,
+            state.forge_stores.clock.now(),
+        )
+        .await?
+        {
             let updated = upload_session_repo::find_by_id(db, upload_id).await?;
             tracing::debug!(
                 upload_id,
@@ -577,9 +594,11 @@ async fn upload_chunk_impl(
                 object_part_number,
                 &etag,
                 data_len,
+                state.forge_stores.clock.now(),
             )
             .await?;
-            increment_session_received_count(&txn, upload_id).await?;
+            increment_session_received_count(&txn, upload_id, state.forge_stores.clock.now())
+                .await?;
             transaction::commit(txn).await?;
             Ok::<(), AsterError>(())
         }
@@ -759,7 +778,7 @@ async fn upload_chunk_payload_impl(
             let (temp_key, multipart_id) = relay_multipart_fields(&session)?;
             let object_part_number = chunk_number + 1;
 
-            if !upload_session_part_repo::try_claim_part(db, &upload_id, object_part_number).await? {
+            if !upload_session_part_repo::try_claim_part(db, &upload_id, object_part_number, state.forge_stores.clock.now()).await? {
                 drain_chunk_payload_exact_size(&mut payload, expected_size, chunk_number).await?;
                 let updated = upload_session_repo::find_by_id(db, &upload_id).await?;
                 tracing::debug!(
@@ -817,10 +836,10 @@ async fn upload_chunk_payload_impl(
                     &upload_id,
                     object_part_number,
                     &etag,
-                    expected_size,
+                    expected_size, state.forge_stores.clock.now(),
                 )
                 .await?;
-                increment_session_received_count(&txn, &upload_id).await?;
+                increment_session_received_count(&txn, &upload_id, state.forge_stores.clock.now()).await?;
                 transaction::commit(txn).await?;
                 Ok::<(), AsterError>(())
             }

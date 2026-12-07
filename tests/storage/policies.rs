@@ -1528,6 +1528,7 @@ async fn test_policy_connector_promotion_ignores_expired_uploads_and_virtual_emp
         &db,
         aster_drive_model::entities::file_blob::Model::EMPTY_SHA256,
         policy_id,
+        state.forge_stores.clock.now(),
     )
     .await
     .expect("virtual empty blob should be created");
