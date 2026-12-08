@@ -114,6 +114,25 @@ pub(crate) async fn account(
     basic(&username, &password)
 }
 
+/// The id of the folder or file the WebDAV path resolver finds at `href`, a percent-encoded
+/// `/webdav/...` path in `user_id`'s personal workspace.
+///
+/// Tests about other spellings of a name ask this rather than a name lookup: the path walk is
+/// what WebDAV uses, and on SQLite and PostgreSQL it compares personal folder names byte for
+/// byte, while name lookups also match another Unicode normalization (AsterDrive#857).
+pub(crate) async fn resolved_id(state: &PrimaryAppState, user_id: i64, href: &str) -> Option<i64> {
+    use aster_drive::webdav::backend::path_resolver::{ResolvedNode, resolve_path};
+    let decoded = percent_encoding::percent_decode_str(href.trim_start_matches("/webdav"))
+        .decode_utf8()
+        .unwrap();
+    let path = aster_forge_webdav::DavPath::new(&decoded).unwrap();
+    match resolve_path(state.writer_db(), user_id, &path, None).await {
+        Ok(ResolvedNode::Folder(folder)) => Some(folder.id),
+        Ok(ResolvedNode::File(file)) => Some(file.id),
+        Ok(ResolvedNode::Root) | Err(_) => None,
+    }
+}
+
 /// A user and a WebDAV account on their whole personal workspace.
 pub(crate) async fn personal(state: &PrimaryAppState, name: &str) -> (i64, String) {
     let user =

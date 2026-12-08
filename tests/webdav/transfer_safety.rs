@@ -3,7 +3,7 @@
 //! of collections.
 
 use crate::common;
-use crate::lock_support::personal;
+use crate::lock_support::{personal, resolved_id};
 
 use aster_drive::db::repository::{file_repo, folder_repo};
 use aster_forge_db::interleave::Scenario;
@@ -125,7 +125,10 @@ async fn overwrite_f_loses_to_a_destination_created_after_planning() {
 
 /// Test 11, files. A destination spelled differently from the folder that contains the source
 /// still resolves to it, and replacing it would delete the source: 403 and nothing changes. A
-/// spelling that does not resolve to the folder is an ordinary destination.
+/// spelling that does not resolve to the folder is an ordinary destination, and the request
+/// creates it. Whether a spelling resolves is asked of the WebDAV path resolver: on SQLite and
+/// PostgreSQL another Unicode normalization of a personal folder name is another name today.
+/// AsterDrive#857 makes every spelling resolve alike on every database.
 #[actix_web::test]
 async fn a_file_cannot_replace_the_folder_that_contains_it_under_any_spelling() {
     let (app, state) = setup_with_webdav!(with_state);
@@ -148,6 +151,7 @@ async fn a_file_cannot_replace_the_folder_that_contains_it_under_any_spelling() 
                 "/webdav/cafe%CC%81/",
                 "/webdav/CAF%C3%89/",
             ] {
+                let resolves = resolved_id(&state, user_id, destination).await == Some(folder.id);
                 let (status, _, _) = dav!(
                     app,
                     auth,
@@ -158,18 +162,14 @@ async fn a_file_cannot_replace_the_folder_that_contains_it_under_any_spelling() 
                         ("Overwrite", overwrite.to_owned())
                     ]
                 );
-                let resolves = folder_repo::find_by_name_in_parent(
-                    state.writer_db(),
-                    user_id,
-                    None,
-                    &percent_decoded_name(destination),
-                )
-                .await
-                .unwrap()
-                .is_some_and(|found| found.id == folder.id);
                 if resolves {
                     assert_eq!(
                         status, 403,
+                        "{method} to {destination} with Overwrite {overwrite}"
+                    );
+                } else {
+                    assert_eq!(
+                        status, 201,
                         "{method} to {destination} with Overwrite {overwrite}"
                     );
                 }
