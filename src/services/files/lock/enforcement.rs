@@ -202,13 +202,12 @@ async fn enforce_mutation_locks_in_namespace_on<C: aster_forge_db::transaction::
     if let Some(node) = target.root.entity() {
         chain.push(node);
     }
-    let deep = target.depth == LockDepth::Infinity;
     let locks = lock_repo::find_all_by_namespace_for_update(txn, namespace.id).await?;
     // The decision time, read after the namespace, target and lock-row locks this check holds:
     // a lock that expired while the transaction waited counts as expired.
     let now = clock.now(namespace)?;
-    let locks = locks_of_target_on(txn, &chain, deep, locks).await?;
-    match credentials.blocking_lock(&chain, deep, &locks, now) {
+    let locks = locks_of_target_on(txn, &chain, target.depth, locks).await?;
+    match credentials.blocking_lock(&chain, target.depth, &locks, now) {
         Some(blocking) => Err(AsterError::resource_locked("resource is locked")
             .with_blocking_lock(crate::errors::BlockingLockFact {
                 lock_id: blocking.rooted.lock.id,

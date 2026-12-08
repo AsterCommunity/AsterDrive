@@ -8,7 +8,7 @@
 //! same ids, so it meets the same locks.
 
 use aster_drive_model::entities::resource_lock_namespace;
-use aster_drive_model::types::{EntityType, LockRootKind};
+use aster_drive_model::types::{EntityType, LockDepth, LockRootKind};
 use aster_forge_webdav::DavPath;
 use chrono::{DateTime, Utc};
 use sea_orm::{ActiveModelTrait, IntoActiveModel, Set};
@@ -141,15 +141,15 @@ impl<'a, C: aster_forge_db::transaction::InTransaction> WebDavLockMutation<'a, C
     }
 
     /// Fails with the blocking lock unless `credentials` may change the resource at `path` (and,
-    /// if `deep`, everything below it). One call is one target.
+    /// at depth infinity, everything below it). One call is one target.
     pub(crate) async fn ensure_unlocked(
         &self,
         credentials: &LockMutationCredentials,
         path: &DavPath,
-        deep: bool,
+        depth: LockDepth,
     ) -> Result<(), AsterDavMutationError> {
         match self.target(path).await? {
-            Some(chain) => self.ensure_chain_unlocked(credentials, &chain, deep).await,
+            Some(chain) => self.ensure_chain_unlocked(credentials, &chain, depth).await,
             None => Ok(()),
         }
     }
@@ -161,7 +161,10 @@ impl<'a, C: aster_forge_db::transaction::InTransaction> WebDavLockMutation<'a, C
         path: &DavPath,
     ) -> Result<(), AsterDavMutationError> {
         match path.parent() {
-            Some(parent) => self.ensure_unlocked(credentials, &parent, false).await,
+            Some(parent) => {
+                self.ensure_unlocked(credentials, &parent, LockDepth::Resource)
+                    .await
+            }
             None => Ok(()),
         }
     }
@@ -171,7 +174,7 @@ impl<'a, C: aster_forge_db::transaction::InTransaction> WebDavLockMutation<'a, C
         &self,
         credentials: &LockMutationCredentials,
         chain: &[LockNode],
-        deep: bool,
+        depth: LockDepth,
     ) -> Result<(), AsterDavMutationError> {
         let Some(now) = self.now else {
             tracing::warn!("WebDAV lock decision before the lock rows were loaded");
@@ -180,10 +183,10 @@ impl<'a, C: aster_forge_db::transaction::InTransaction> WebDavLockMutation<'a, C
         let locks = self
             .locks
             .iter()
-            .filter(|rooted| rooted.concerns(chain, deep))
+            .filter(|rooted| rooted.concerns(chain, depth))
             .cloned()
             .collect::<Vec<_>>();
-        let Some(blocking) = credentials.blocking_lock(chain, deep, &locks, now) else {
+        let Some(blocking) = credentials.blocking_lock(chain, depth, &locks, now) else {
             return Ok(());
         };
         Err(AsterDavMutationError::Locked(BlockingLockFact {

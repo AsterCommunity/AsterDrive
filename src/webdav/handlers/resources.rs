@@ -18,7 +18,7 @@ use crate::webdav::{
     backend, ensure_system_file_name_allowed, fs_error_response, responses, system_file,
 };
 use aster_forge_webdav::{
-    DavFileSystem, DavLockSystem, DavMutationCredentials, DavWriteError, FsError,
+    DavFileSystem, DavLockDepth, DavLockSystem, DavMutationCredentials, DavWriteError, FsError,
     resolve_mutation_credentials, write_error_response,
 };
 
@@ -333,8 +333,12 @@ pub(crate) async fn handle_delete(
         Err(response) => return response,
     };
     // The resource with everything below it, and its parent, are two targets.
+    let lock_depth = match resource_kind {
+        DavResourceKind::Collection => DavLockDepth::Infinity,
+        DavResourceKind::File => DavLockDepth::Zero,
+    };
     let checked =
-        match aster_forge_webdav::enforce_unlocked(lock_system, &path, meta.is_dir(), &credentials)
+        match aster_forge_webdav::enforce_unlocked(lock_system, &path, lock_depth, &credentials)
             .await
         {
             Ok(()) => {
@@ -463,7 +467,10 @@ pub(crate) async fn handle_copy_move(
         let checked = match aster_forge_webdav::enforce_unlocked(
             lock_system,
             &source,
-            source_kind == DavResourceKind::Collection,
+            match source_kind {
+                DavResourceKind::Collection => DavLockDepth::Infinity,
+                DavResourceKind::File => DavLockDepth::Zero,
+            },
             &credentials,
         )
         .await
@@ -522,11 +529,11 @@ pub(crate) async fn handle_copy_move(
     };
     // An existing destination with everything below it, and its parent, are two more targets.
     let checked = match destination_kind {
-        Some(kind) => {
+        Some(_) => {
             aster_forge_webdav::enforce_unlocked(
                 lock_system,
                 &destination,
-                kind == DavResourceKind::Collection,
+                plan.destination_depth,
                 &credentials,
             )
             .await
@@ -565,7 +572,7 @@ pub(crate) async fn handle_copy_move(
             destination_kind,
             destination_existed: destination_exists,
             overwrite,
-            recurse_collections: plan.recursive_collection,
+            depth: plan.depth,
         },
         &enumerator,
         &port,

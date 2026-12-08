@@ -15,9 +15,10 @@ use aster_forge_webdav::{
 use super::*;
 use crate::services::files::lock::{
     LockAcquireCommand, LockMutationCredentials, acquire_after_namespace_lock_on,
+    stored_lock_depth, stored_lock_mode,
 };
 use crate::services::workspace::storage::{EmptyFileNameMode, PreparedEmptyFile};
-use aster_drive_model::types::{LockMode, LockOrigin};
+use aster_drive_model::types::LockOrigin;
 
 impl DavLockSystem for DbLockSystem {
     fn now(&self) -> Result<SystemTime, DavBackendError> {
@@ -40,8 +41,9 @@ impl DavLockSystem for DbLockSystem {
         request: DavLockAcquireRequest<'a>,
     ) -> LsFuture<'a, Result<DavLockAcquireResult, DavLockError>> {
         let path = request.path;
-        let shared = request.shared;
-        let deep = request.deep;
+        let scope = request.scope;
+        let depth = request.depth;
+        let stored_depth = stored_lock_depth(depth);
         let creator = request.creator().clone();
         // The parent's locks of a lock that creates a resource are checked with the request's own
         // credentials, in the transaction that creates it.
@@ -203,17 +205,13 @@ crate::services::workspace::activity::ActivitySource::Webdav,
                                     root: LockRoot::File {
                                         file_id: created.id,
                                     },
-                                    depth: if deep {
-                                        LockDepth::Infinity
-                                    } else {
-                                        LockDepth::Resource
-                                    },
+                                    depth: stored_depth,
                                 },
                                 Some(created),
                             )
                         }
                         resolved => (
-                            webdav_lock_target(self.scope, self.root_folder_id, resolved, deep),
+                            webdav_lock_target(self.scope, self.root_folder_id, resolved, stored_depth),
                             None,
                         ),
                     };
@@ -222,11 +220,7 @@ crate::services::workspace::activity::ActivitySource::Webdav,
                         namespace,
                         LockAcquireCommand {
                             target,
-                            mode: if shared {
-                                LockMode::Shared
-                            } else {
-                                LockMode::Exclusive
-                            },
+                            mode: stored_lock_mode(scope),
                             origin: LockOrigin::WebDav,
                             holder_user_id: Some(self.scope.actor_user_id()),
                             owner_info: owner_info.clone(),
@@ -290,7 +284,7 @@ crate::services::workspace::activity::ActivitySource::Webdav,
                     Err(LockAcquireTransactionError::Product(error)) => {
                         if let Some(fact) = error.blocking_lock() {
                             return Err(DavLockError::Conflict(Box::new(
-                                self.conflicting_lock(fact.lock_id, &path_owned, shared, deep)
+                                self.conflicting_lock(fact.lock_id, &path_owned, scope, depth)
                                     .await?,
                             )));
                         }
@@ -328,8 +322,8 @@ crate::services::workspace::activity::ActivitySource::Webdav,
                     owner: owner_clone.map(Box::new),
                     timeout_at: model.timeout_at.map(SystemTime::from),
                     timeout: timeout_dur,
-                    shared,
-                    deep,
+                    scope,
+                    depth,
                 },
                 resource_existed: created.is_none(),
             })
@@ -381,7 +375,7 @@ crate::services::workspace::activity::ActivitySource::Webdav,
 
     fn discover(&self, path: &DavPath) -> LsFuture<'_, Result<Vec<DavLock>, DavBackendError>> {
         let path = path.clone();
-        Box::pin(async move { self.locks_on(&path, false).await })
+        Box::pin(async move { self.locks_on(&path, LockDepth::Resource).await })
     }
 
     fn discover_members<'a>(
@@ -394,9 +388,9 @@ crate::services::workspace::activity::ActivitySource::Webdav,
     fn conflicting_locks(
         &self,
         path: &DavPath,
-        deep: bool,
+        depth: DavLockDepth,
     ) -> LsFuture<'_, Result<Vec<DavLock>, DavBackendError>> {
         let path = path.clone();
-        Box::pin(async move { self.locks_on(&path, deep).await })
+        Box::pin(async move { self.locks_on(&path, stored_lock_depth(depth)).await })
     }
 }

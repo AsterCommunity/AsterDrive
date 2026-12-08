@@ -749,8 +749,8 @@ fn lock_xml(lock: &DavLock, prefix: &str) -> DavLockXml {
         token: lock.token.clone(),
         owner: lock.owner.as_deref().cloned(),
         timeout: lock.timeout,
-        shared: lock.shared,
-        deep: lock.deep,
+        scope: lock.scope,
+        depth: lock.depth,
         root_href: href_for_dav_path(prefix, &lock.path),
     }
 }
@@ -767,7 +767,9 @@ enum ProppatchRequestError {
     Serialization,
 }
 
-fn parse_proppatch_request(body: &[u8]) -> Result<Vec<(bool, DavProp)>, ProppatchRequestError> {
+fn parse_proppatch_request(
+    body: &[u8],
+) -> Result<Vec<(aster_forge_webdav::DavPropertyPatchAction, DavProp)>, ProppatchRequestError> {
     aster_forge_webdav::parse_proppatch_request(body)
         .map_err(ProppatchRequestError::Request)?
         .into_iter()
@@ -778,7 +780,7 @@ fn parse_proppatch_request(body: &[u8]) -> Result<Vec<(bool, DavProp)>, Proppatc
                 .to_bytes()
                 .map_err(|_| ProppatchRequestError::Serialization)?;
             Ok((
-                patch.set,
+                patch.action,
                 DavProp {
                     name: patch.property.name,
                     prefix: patch.property.prefix,

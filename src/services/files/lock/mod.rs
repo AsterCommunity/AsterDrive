@@ -20,7 +20,10 @@ pub(crate) use cleanup::{
     delete_all_held_by_on, delete_workspace_namespace_on, load_after_expiry_cleanup,
 };
 pub use credentials::LockMutationCredentials;
-pub(crate) use credentials::{BlockingLock, LockNode, webdav_creator, webdav_principal};
+pub(crate) use credentials::{
+    BlockingLock, LockNode, dav_lock_depth, dav_lock_scope, stored_lock_depth, stored_lock_mode,
+    webdav_creator, webdav_principal,
+};
 pub use domain::{LockRoot, LockRootSummary, LockTarget, LockWorkspace, ResourceLockState};
 pub(crate) use enforcement::lock_overlaps_target_on;
 pub use enforcement::{

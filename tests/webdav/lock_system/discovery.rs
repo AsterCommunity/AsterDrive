@@ -7,8 +7,8 @@ use crate::lock_support::{EXCLUSIVE, LOCKDISCOVERY, account};
 use aster_drive::services::files::{file, folder};
 use aster_drive::webdav::backend::lock::DbLockSystem;
 use aster_forge_webdav::{
-    DavBackendErrorKind, DavLockError, DavLockSystem, DavPath, DavWriteError, DavXmlElement,
-    enforce_unlocked, member_locks, unlock,
+    DavBackendErrorKind, DavLockDepth, DavLockError, DavLockScope, DavLockSystem, DavPath,
+    DavWriteError, DavXmlElement, enforce_unlocked, member_locks, unlock,
 };
 
 fn refused_by(result: Result<(), DavWriteError>, lock_root: &DavPath) {
@@ -51,14 +51,26 @@ async fn a_deep_lock_protects_and_lists_its_members_and_a_depth_zero_lock_does_n
         DavXmlElement::parse(br#"<D:owner xmlns:D="DAV:"><D:href>tester</D:href></D:owner>"#)
             .unwrap();
     let deep = lock_system
-        .lock(acquire(&projects_path, user.id, false, true, Some(&owner)))
+        .lock(acquire(
+            &projects_path,
+            user.id,
+            DavLockScope::Exclusive,
+            DavLockDepth::Infinity,
+            Some(&owner),
+        ))
         .await
         .unwrap()
         .lock;
-    assert!(deep.deep);
+    assert_eq!(deep.depth, DavLockDepth::Infinity);
 
     refused_by(
-        enforce_unlocked(lock_system.as_ref(), &note, false, &principal(user.id)).await,
+        enforce_unlocked(
+            lock_system.as_ref(),
+            &note,
+            DavLockDepth::Zero,
+            &principal(user.id),
+        )
+        .await,
         &projects_path,
     );
     let discovered = lock_system.discover(&note).await.unwrap();
@@ -76,7 +88,13 @@ async fn a_deep_lock_protects_and_lists_its_members_and_a_depth_zero_lock_does_n
     let shallow_path = DavPath::new("/shallow/").unwrap();
     let child = DavPath::new("/shallow/child.txt").unwrap();
     let shallow_lock = lock_system
-        .lock(acquire(&shallow_path, user.id, false, false, None))
+        .lock(acquire(
+            &shallow_path,
+            user.id,
+            DavLockScope::Exclusive,
+            DavLockDepth::Zero,
+            None,
+        ))
         .await
         .unwrap()
         .lock;
@@ -192,7 +210,13 @@ async fn an_encoded_path_meets_the_same_lock_as_its_decoded_form() {
             .unwrap();
     let lock_system = DbLockSystem::new(state.clone(), user.id, None);
     let deep = lock_system
-        .lock(acquire(&folder_raw, user.id, false, true, None))
+        .lock(acquire(
+            &folder_raw,
+            user.id,
+            DavLockScope::Exclusive,
+            DavLockDepth::Infinity,
+            None,
+        ))
         .await
         .unwrap()
         .lock;
@@ -201,7 +225,7 @@ async fn an_encoded_path_meets_the_same_lock_as_its_decoded_form() {
         enforce_unlocked(
             lock_system.as_ref(),
             &file_encoded,
-            false,
+            DavLockDepth::Zero,
             &principal(user.id),
         )
         .await,
@@ -246,7 +270,7 @@ async fn every_lookup_reports_a_backend_failure_instead_of_no_locks() {
         Err(error) if error.kind == DavBackendErrorKind::Internal
     ));
     assert!(matches!(
-        lock_system.conflicting_locks(&path, false).await,
+        lock_system.conflicting_locks(&path, DavLockDepth::Zero).await,
         Err(error) if error.kind == DavBackendErrorKind::Internal
     ));
 }
@@ -281,7 +305,13 @@ async fn sibling_mounts_do_not_see_or_change_each_others_locks() {
     let right_system = DbLockSystem::new(state.clone(), user.id, Some(right.id));
     let path = DavPath::new("/same.txt").unwrap();
     let locked = left_system
-        .lock(acquire(&path, user.id, false, false, None))
+        .lock(acquire(
+            &path,
+            user.id,
+            DavLockScope::Exclusive,
+            DavLockDepth::Zero,
+            None,
+        ))
         .await
         .unwrap()
         .lock;

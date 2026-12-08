@@ -7,15 +7,18 @@
 use std::time::SystemTime;
 
 use aster_drive_model::entities::resource_lock;
+use aster_drive_model::types::LockDepth;
 use aster_forge_db::transaction;
 use aster_forge_webdav::{
-    DavBackendError, DavBackendErrorKind, DavLock, DavLockError, DavPath, encode_href,
+    DavBackendError, DavBackendErrorKind, DavLock, DavLockDepth, DavLockError, DavLockScope,
+    DavPath, encode_href,
 };
 use sea_orm::ConnectionTrait;
 
 use super::*;
 use crate::services::files::lock::{
-    LockNode, LockRoot, RootedLock, load_chain_on, root_locks_on, webdav_creator,
+    LockNode, LockRoot, RootedLock, dav_lock_depth, dav_lock_scope, load_chain_on, root_locks_on,
+    webdav_creator,
 };
 
 fn internal(error: &crate::errors::AsterError, action: &'static str) -> DavBackendError {
@@ -83,13 +86,13 @@ impl DbLockSystem {
             .map_err(|error| internal(&error, "place the locks"))
     }
 
-    /// The locks that protect `path` or, if `deep`, anything below it. An unmapped URL meets the
+    /// The locks that protect `path` or, at depth infinity, anything below it. An unmapped URL meets the
     /// depth-infinity locks of its ancestors only: creating it changes its parent, whose own locks
     /// are a separate target.
     pub(super) async fn locks_on(
         &self,
         path: &DavPath,
-        deep: bool,
+        depth: LockDepth,
     ) -> Result<Vec<DavLock>, DavBackendError> {
         self.authorize_read().await?;
         let db = self.state.writer_db();
@@ -104,8 +107,10 @@ impl DbLockSystem {
         };
         let locks = self.workspace_locks().await?;
         let selected = locks.iter().filter(|rooted| match (&target, &parent) {
-            (Some(chain), _) => rooted.concerns(chain, deep),
-            (None, Some(parent)) => rooted.lock.deep() && parent.starts_with(&rooted.root),
+            (Some(chain), _) => rooted.concerns(chain, depth),
+            (None, Some(parent)) => {
+                rooted.lock.depth == LockDepth::Infinity && parent.starts_with(&rooted.root)
+            }
             (None, None) => false,
         });
         self.dav_locks(selected).await
@@ -126,7 +131,7 @@ impl DbLockSystem {
         };
         let locks = self.workspace_locks().await?;
         let selected = locks.iter().filter(|rooted| {
-            let covers_collection = rooted.concerns(&chain, false);
+            let covers_collection = rooted.concerns(&chain, LockDepth::Resource);
             let on_member = rooted.root.len() == chain.len() + 1 && rooted.root.starts_with(&chain);
             covers_collection || on_member
         });
@@ -174,8 +179,8 @@ impl DbLockSystem {
         &self,
         lock_id: i64,
         path: &DavPath,
-        shared: bool,
-        deep: bool,
+        scope: DavLockScope,
+        depth: DavLockDepth,
     ) -> Result<DavLock, DavLockError> {
         let db = self.state.writer_db();
         let now = self.plain_read_time(DavLockError::Backend)?;
@@ -185,7 +190,7 @@ impl DbLockSystem {
                 DavLockError::Backend
             }),
             // Released meanwhile: the request still conflicted when it was decided.
-            Ok(None) => Ok(dav_lock_conflict_for_request(path, shared, deep)),
+            Ok(None) => Ok(dav_lock_conflict_for_request(path, scope, depth)),
             Err(error) => {
                 tracing::warn!(%error, "failed to load the conflicting lock");
                 Err(DavLockError::Backend)
@@ -240,8 +245,8 @@ impl DbLockSystem {
             .await
             .map_err(refused)?
             .ok_or(DavLockError::TokenMismatch)?;
-        let covers =
-            target.starts_with(&lock_chain) && (current.deep() || target.len() == lock_chain.len());
+        let covers = target.starts_with(&lock_chain)
+            && (current.depth == LockDepth::Infinity || target.len() == lock_chain.len());
         if !covers {
             return Err(DavLockError::TokenMismatch);
         }
@@ -275,7 +280,7 @@ pub(super) fn model_to_dav_lock(
         timeout: lock
             .timeout_at
             .map(|t| (t - now).to_std().unwrap_or(std::time::Duration::ZERO)),
-        shared: lock.shared(),
-        deep: lock.deep(),
+        scope: dav_lock_scope(lock.mode),
+        depth: dav_lock_depth(lock.depth),
     }
 }

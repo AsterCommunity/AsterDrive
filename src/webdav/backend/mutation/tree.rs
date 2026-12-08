@@ -6,7 +6,7 @@
 //! renames the collection in place and commits. Every other transfer is declined and runs node by
 //! node; nothing is written before declining.
 
-use aster_drive_model::types::EntityType;
+use aster_drive_model::types::{EntityType, LockDepth};
 use aster_forge_db::transaction;
 use aster_forge_webdav::{DavCopyMoveMethod, DavTreeTransfer, DavTreeTransferOutcome, FsError};
 use sea_orm::{ActiveModelTrait, Set};
@@ -150,7 +150,7 @@ impl AsterDavFs {
                 // A rename in place is never declined: the steps would see one collection on both
                 // sides. A lock that is not satisfied is the answer.
                 lock_mutation
-                    .ensure_chain_unlocked(&lock_credentials, &source_chain, true)
+                    .ensure_chain_unlocked(&lock_credentials, &source_chain, LockDepth::Infinity)
                     .await?;
                 lock_mutation
                     .ensure_parent_unlocked(&lock_credentials, source)

@@ -416,7 +416,7 @@ impl DavLockSystem for NoopLockSystem {
     fn conflicting_locks(
         &self,
         _path: &aster_forge_webdav::DavPath,
-        _deep: bool,
+        _depth: aster_forge_webdav::DavLockDepth,
     ) -> LsFuture<'_, Result<Vec<DavLock>, DavBackendError>> {
         Box::pin(async { Ok(Vec::new()) })
     }
@@ -1565,8 +1565,8 @@ async fn mutation_port_revalidates_canonical_literal_percent_parents() {
                     path,
                     None,
                     Some(Duration::from_secs(120)),
-                    false,
-                    false,
+                    aster_forge_webdav::DavLockScope::Exclusive,
+                    aster_forge_webdav::DavLockDepth::Zero,
                     DavMutationCredentials::without_tokens(
                         crate::services::files::lock::webdav_principal(user.id),
                     ),

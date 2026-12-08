@@ -116,8 +116,8 @@ pub(crate) async fn handle_lock(
         DavLockPlan::Acquire {
             owner,
             timeout,
-            shared,
-            deep,
+            scope,
+            depth,
         } => {
             if let Err(error) = lock_system.prepare_lock(&path).await {
                 return match error {
@@ -155,8 +155,8 @@ pub(crate) async fn handle_lock(
                 &path,
                 owner.as_ref(),
                 Some(timeout),
-                shared,
-                deep,
+                scope,
+                depth,
                 credentials,
             ) {
                 Ok(request) => request,

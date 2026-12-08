@@ -4,7 +4,7 @@
 use std::collections::HashMap;
 
 use aster_drive_model::entities::resource_lock;
-use aster_drive_model::types::{EntityType, LockRootKind};
+use aster_drive_model::types::{EntityType, LockDepth, LockRootKind};
 use chrono::{DateTime, Utc};
 use sea_orm::ConnectionTrait;
 
@@ -29,12 +29,12 @@ impl RootedLock {
             .is_none_or(|expires_at| expires_at > now)
     }
 
-    /// Whether the lock protects `target` itself or, if `deep`, anything below it.
-    pub(crate) fn concerns(&self, target: &[LockNode], deep: bool) -> bool {
+    /// Whether the lock protects `target` itself or, at depth infinity, anything below it.
+    pub(crate) fn concerns(&self, target: &[LockNode], depth: LockDepth) -> bool {
         if target.starts_with(&self.root) {
-            return self.lock.deep() || self.root.len() == target.len();
+            return self.lock.depth == LockDepth::Infinity || self.root.len() == target.len();
         }
-        deep && self.root.starts_with(target)
+        depth == LockDepth::Infinity && self.root.starts_with(target)
     }
 }
 
@@ -99,15 +99,15 @@ pub(crate) async fn root_locks_on<C: ConnectionTrait>(
         .collect()
 }
 
-/// Selects the locks of one target. Without `deep` only the locks rooted on the target's own chain
+/// Selects the locks of one target. At depth zero only the locks rooted on the target's own chain
 /// matter, and that needs no query.
 pub(crate) async fn locks_of_target_on<C: ConnectionTrait>(
     db: &C,
     target: &[LockNode],
-    deep: bool,
+    depth: LockDepth,
     mut locks: Vec<resource_lock::Model>,
 ) -> Result<Vec<RootedLock>> {
-    if !deep {
+    if depth == LockDepth::Resource {
         locks.retain(|lock| match lock.root_kind {
             LockRootKind::WorkspaceRoot => true,
             LockRootKind::Folder => lock
@@ -140,12 +140,12 @@ pub(crate) async fn locks_of_target_on<C: ConnectionTrait>(
             .filter(|rooted| {
                 rooted
                     .as_ref()
-                    .map_or(true, |rooted| rooted.concerns(target, false))
+                    .map_or(true, |rooted| rooted.concerns(target, LockDepth::Resource))
             })
             .collect();
     }
     let mut rooted = root_locks_on(db, locks).await?;
-    rooted.retain(|rooted| rooted.concerns(target, true));
+    rooted.retain(|rooted| rooted.concerns(target, LockDepth::Infinity));
     Ok(rooted)
 }
 

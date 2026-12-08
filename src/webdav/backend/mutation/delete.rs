@@ -1,4 +1,5 @@
 use aster_drive_model::entities::file as file_entity;
+use aster_drive_model::types::LockDepth;
 use aster_forge_db::transaction;
 use aster_forge_webdav::{DavMutationOperation, DavMutationTargetRole, DavPath, FsError};
 
@@ -87,7 +88,12 @@ impl AsterDavFs {
                     .ensure_chain_unlocked(
                         &lock_credentials,
                         &chain,
-                        target == DeleteTarget::CollectionTree,
+                        match target {
+                            DeleteTarget::CollectionTree => LockDepth::Infinity,
+                            DeleteTarget::File | DeleteTarget::EmptyCollection => {
+                                LockDepth::Resource
+                            }
+                        },
                     )
                     .await?;
                 lock_mutation

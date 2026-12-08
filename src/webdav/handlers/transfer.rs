@@ -4,11 +4,11 @@ use actix_web::http::StatusCode;
 use actix_web::{HttpRequest, HttpResponse, web};
 use aster_forge_webdav::{
     DavBackendError, DavBackendErrorKind, DavCapabilitySnapshot, DavDownloadBody,
-    DavDownloadOpenError, DavDownloadPlan, DavDownloadPlanError, DavMetaData, DavMultiRangeLimits,
-    DavMultiRangePolicy, DavPutResourceState, DavPutWritePlan, DavRangeLimitBehavior,
-    DavRequestHead, DavResponse, DavResponseBody, DavWriteHandle, DavWriteOptions,
-    plan_download_response_with_multi_range, plan_put_request, put_plan_error_response,
-    put_success_response,
+    DavDownloadMethod, DavDownloadOpenError, DavDownloadPlan, DavDownloadPlanError, DavMetaData,
+    DavMultiRangeLimits, DavMultiRangePolicy, DavPutResourceState, DavPutWritePlan,
+    DavRangeLimitBehavior, DavRequestHead, DavResponse, DavResponseBody, DavWriteHandle,
+    DavWriteOptions, plan_download_response_with_multi_range, plan_put_request,
+    put_plan_error_response, put_success_response,
 };
 use futures::StreamExt;
 
@@ -62,7 +62,7 @@ pub(crate) async fn handle_get_head(
     dav_fs: &backend::AsterDavFs,
     lock_system: &dyn DavLockSystem,
     prefix: &str,
-    head_only: bool,
+    method: DavDownloadMethod,
     _capabilities: &DavCapabilitySnapshot,
 ) -> HttpResponse {
     let path = request_head.target.clone();
@@ -86,7 +86,7 @@ pub(crate) async fn handle_get_head(
     serve_download(
         req,
         dav_fs,
-        head_only,
+        method,
         &relative,
         || async {
             match dav_fs.representation(&path).await {
@@ -110,7 +110,7 @@ pub(crate) async fn handle_get_head(
 pub(crate) async fn serve_download<'f, Resolve, Selected>(
     req: &HttpRequest,
     dav_fs: &'f backend::AsterDavFs,
-    head_only: bool,
+    method: DavDownloadMethod,
     relative: &str,
     mut resolve: Resolve,
     decorate: impl Fn(&mut DavResponse, &str),
@@ -144,7 +144,7 @@ where
             download,
         } = match plan_download_response_with_multi_range(
             &headers,
-            head_only,
+            method,
             representation,
             MULTI_RANGE_POLICY,
         ) {
@@ -192,7 +192,7 @@ where
                 };
                 response.body = DavResponseBody::Stream(stream);
             }
-            Ok(None) if head_only => {
+            Ok(None) if method == DavDownloadMethod::Head => {
                 // Actix derives a zero Content-Length from an empty body at the real HTTP
                 // boundary. A metadata-only stream keeps the length the HEAD plan selected while
                 // still opening no storage stream.
@@ -319,9 +319,7 @@ pub(crate) async fn handle_put(
         .open_write_with_precondition(
             &path,
             DavWriteOptions {
-                truncate: true,
-                create: plan.create,
-                create_new: plan.create_new,
+                mode: plan.mode,
                 expected_length: plan.content_length_hint,
                 checksum: None,
                 credentials,

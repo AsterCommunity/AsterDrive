@@ -37,8 +37,9 @@ use aster_forge_webdav::plan_atomic_proppatch;
 use aster_forge_webdav::{
     DavBackendError, DavBackendErrorKind, DavConditionalOutcome, DavConditionalResource,
     DavContentStream, DavDirectoryEnumerator, DavDirectoryPage, DavDirectoryPageRequest,
-    DavFileSystem, DavMetaData, DavMutationCredentials, DavPath, DavProp, DavWriteError,
-    DavWriteOptions, DavWriteSystem, FsError, FsFuture, plan_http_conditionals,
+    DavFileSystem, DavMetaData, DavMutationCredentials, DavPath, DavProp, DavPropertyPatchAction,
+    DavWriteError, DavWriteMode, DavWriteOptions, DavWriteSystem, FsError, FsFuture,
+    plan_http_conditionals,
 };
 
 /// AsterDrive WebDAV 文件系统，per-account workspace 实例。
@@ -726,11 +727,16 @@ impl AsterDavFs {
                 .await
                 .map_err(DavBackendError::from)?;
         let existing_file_id = existing_file.map(|file| file.id);
-        if options.create_new && existing_file_id.is_some() {
-            return Err(DavBackendError::new(DavBackendErrorKind::AlreadyExists));
-        }
-        if !options.create && !options.create_new && existing_file_id.is_none() {
-            return Err(DavBackendError::new(DavBackendErrorKind::NotFound));
+        match (options.mode, existing_file_id) {
+            (DavWriteMode::CreateOnly, Some(_)) => {
+                return Err(DavBackendError::new(DavBackendErrorKind::AlreadyExists).into());
+            }
+            (DavWriteMode::ReplaceOnly, None) => {
+                return Err(DavBackendError::new(DavBackendErrorKind::NotFound).into());
+            }
+            (DavWriteMode::CreateOrReplace, _)
+            | (DavWriteMode::CreateOnly, None)
+            | (DavWriteMode::ReplaceOnly, Some(_)) => {}
         }
         AsterDavWriteHandle::for_write_with_audit(
             self.app_state(),
@@ -914,7 +920,7 @@ impl AsterDavFs {
     pub(crate) async fn patch_properties(
         &self,
         path: &DavPath,
-        patches: Vec<(bool, DavProp)>,
+        patches: Vec<(DavPropertyPatchAction, DavProp)>,
         conditions: DavMutationConditions<'_>,
     ) -> Result<Vec<(http::StatusCode, DavProp)>, DavWriteError> {
         match self.patch_properties_inner(path, patches, conditions).await {
@@ -927,7 +933,7 @@ impl AsterDavFs {
     async fn patch_properties_inner(
         &self,
         path: &DavPath,
-        patches: Vec<(bool, DavProp)>,
+        patches: Vec<(DavPropertyPatchAction, DavProp)>,
         conditions: DavMutationConditions<'_>,
     ) -> Result<Vec<(http::StatusCode, DavProp)>, PatchFailure> {
         {
@@ -996,41 +1002,44 @@ impl AsterDavFs {
                 .await?;
             let mut applied = Vec::with_capacity(patches.len());
 
-            for (set, prop) in &patches {
+            for (action, prop) in &patches {
                 let ns = prop.namespace.as_deref().unwrap_or("");
                 let current =
                     property_repo::find_by_key(&txn, entity_type, entity_id, ns, &prop.name)
                         .await
                         .map_err(|_| FsError::GeneralFailure)?;
-                if *set {
-                    let value = prop.xml.as_ref().map(|x| String::from_utf8_lossy(x));
-                    if current
-                        .as_ref()
-                        .is_some_and(|current| current.value.as_deref() == value.as_deref())
-                    {
-                        applied.push(false);
-                        continue;
-                    }
-                    property_repo::upsert(
-                        &txn,
-                        entity_type,
-                        entity_id,
-                        ns,
-                        &prop.name,
-                        value.as_deref(),
-                    )
-                    .await
-                    .map_err(|_| FsError::GeneralFailure)?;
-                    applied.push(true);
-                } else {
-                    if current.is_none() {
-                        applied.push(false);
-                        continue;
-                    }
-                    property_repo::delete_prop(&txn, entity_type, entity_id, ns, &prop.name)
+                match action {
+                    DavPropertyPatchAction::Set => {
+                        let value = prop.xml.as_ref().map(|x| String::from_utf8_lossy(x));
+                        if current
+                            .as_ref()
+                            .is_some_and(|current| current.value.as_deref() == value.as_deref())
+                        {
+                            applied.push(false);
+                            continue;
+                        }
+                        property_repo::upsert(
+                            &txn,
+                            entity_type,
+                            entity_id,
+                            ns,
+                            &prop.name,
+                            value.as_deref(),
+                        )
                         .await
                         .map_err(|_| FsError::GeneralFailure)?;
-                    applied.push(true);
+                        applied.push(true);
+                    }
+                    DavPropertyPatchAction::Remove => {
+                        if current.is_none() {
+                            applied.push(false);
+                            continue;
+                        }
+                        property_repo::delete_prop(&txn, entity_type, entity_id, ns, &prop.name)
+                            .await
+                            .map_err(|_| FsError::GeneralFailure)?;
+                        applied.push(true);
+                    }
                 }
             }
 

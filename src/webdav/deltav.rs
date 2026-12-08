@@ -323,8 +323,13 @@ pub(crate) async fn handle_version_control(
         Ok(credentials) => credentials,
         Err(error) => return crate::webdav::if_evaluation_error_response(error),
     };
-    if let Err(error) =
-        aster_forge_webdav::enforce_unlocked(lock_system, path, false, &credentials).await
+    if let Err(error) = aster_forge_webdav::enforce_unlocked(
+        lock_system,
+        path,
+        aster_forge_webdav::DavLockDepth::Zero,
+        &credentials,
+    )
+    .await
     {
         return aster_forge_webdav::actix::into_response(aster_forge_webdav::write_error_response(
             prefix, &error,
@@ -651,7 +656,7 @@ pub(crate) async fn handle_version_get_head(
     request_head: &DavRequestHead,
     filesystem: &AsterDavFs,
     prefix: &str,
-    head_only: bool,
+    method: aster_forge_webdav::DavDownloadMethod,
 ) -> HttpResponse {
     let ReservedDeltavPath::Version(public_id) = classify_reserved_path(&request_head.target)
     else {
@@ -682,7 +687,7 @@ pub(crate) async fn handle_version_get_head(
     crate::webdav::handlers::transfer::serve_download(
         req,
         filesystem,
-        head_only,
+        method,
         request_head.target.as_str(),
         || {
             let selected = first.take();

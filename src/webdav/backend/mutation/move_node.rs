@@ -1,5 +1,5 @@
 use aster_drive_model::entities::file as file_entity;
-use aster_drive_model::types::EntityType;
+use aster_drive_model::types::{EntityType, LockDepth};
 use aster_forge_db::transaction;
 use aster_forge_webdav::{DavOverwrite, DavPath, FsError};
 use sea_orm::{ActiveModelTrait, Set};
@@ -129,14 +129,14 @@ impl AsterDavFs {
                 // replaced destination are dated with it too.
                 let now = lock_mutation.load_locks(request.clock()).await?;
                 lock_mutation
-                    .ensure_chain_unlocked(&lock_credentials, &source_chain, false)
+                    .ensure_chain_unlocked(&lock_credentials, &source_chain, LockDepth::Resource)
                     .await?;
                 lock_mutation
                     .ensure_parent_unlocked(&lock_credentials, source)
                     .await?;
                 if let Some(chain) = &destination_chain {
                     lock_mutation
-                        .ensure_chain_unlocked(&lock_credentials, chain, false)
+                        .ensure_chain_unlocked(&lock_credentials, chain, LockDepth::Resource)
                         .await?;
                 }
                 if !renames_in_place {

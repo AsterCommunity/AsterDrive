@@ -3,9 +3,10 @@
 use std::time::SystemTime;
 
 use aster_drive_model::entities::resource_lock;
-use aster_drive_model::types::{EntityType, LockOrigin};
+use aster_drive_model::types::{EntityType, LockDepth, LockMode, LockOrigin};
 use aster_forge_webdav::{
-    DavLockFacts, DavLockRefusal, DavMutationCredentials, DavPath, DavPrincipal, DavPrincipalId,
+    DavLockDepth, DavLockFacts, DavLockRefusal, DavLockScope, DavMutationCredentials, DavPath,
+    DavPrincipal, DavPrincipalId,
 };
 
 use crate::errors::LockRefusalKind;
@@ -41,12 +42,13 @@ pub enum LockMutationCredentials {
 impl LockMutationCredentials {
     /// Returns the lock that forbids changing `target`, or `None`.
     ///
-    /// `locks` are the locks of this one target: those that protect it or, if `deep`, anything
-    /// below it. Two targets never share a call. `now` is read after the lock rows were locked.
+    /// `locks` are the locks of this one target: those that protect it or, at depth infinity,
+    /// anything below it. Two targets never share a call. `now` is read after the lock rows were
+    /// locked.
     pub(crate) fn blocking_lock<'l>(
         &self,
         target: &[LockNode],
-        deep: bool,
+        depth: LockDepth,
         locks: &'l [RootedLock],
         now: DateTime<Utc>,
     ) -> Option<BlockingLock<'l>> {
@@ -71,15 +73,15 @@ impl LockMutationCredentials {
             .zip(&creators)
             .map(|(rooted, creator)| DavLockFacts {
                 root: &rooted.root,
-                deep: rooted.lock.deep(),
-                shared: rooted.lock.shared(),
+                depth: dav_lock_depth(rooted.lock.depth),
+                scope: dav_lock_scope(rooted.lock.mode),
                 token: &rooted.lock.token,
                 creator: creator.as_ref(),
                 timeout_at: rooted.lock.timeout_at.map(SystemTime::from),
             })
             .collect::<Vec<_>>();
         webdav
-            .blocking_lock(target, deep, &facts, SystemTime::from(now))
+            .blocking_lock(target, dav_lock_depth(depth), &facts, SystemTime::from(now))
             .map(|blocking| BlockingLock {
                 rooted: &locks[blocking.index()],
                 // Forge names the refusal with the lock root it is given; only its kind is kept
@@ -112,6 +114,41 @@ pub(crate) struct BlockingLock<'l> {
     pub(crate) rooted: &'l RootedLock,
     /// Why the lock refused.
     pub(crate) refusal: LockRefusalKind,
+}
+
+// The one conversion between the stored lock mode and depth and their WebDAV values (RFC 4918
+// §14.13, §9.10.3). The stored columns keep their own enums.
+
+/// The WebDAV lock scope of a stored lock mode.
+pub(crate) const fn dav_lock_scope(mode: LockMode) -> DavLockScope {
+    match mode {
+        LockMode::Exclusive => DavLockScope::Exclusive,
+        LockMode::Shared => DavLockScope::Shared,
+    }
+}
+
+/// The stored lock mode of a WebDAV lock scope.
+pub(crate) const fn stored_lock_mode(scope: DavLockScope) -> LockMode {
+    match scope {
+        DavLockScope::Exclusive => LockMode::Exclusive,
+        DavLockScope::Shared => LockMode::Shared,
+    }
+}
+
+/// The WebDAV depth of a stored lock or check depth.
+pub(crate) const fn dav_lock_depth(depth: LockDepth) -> DavLockDepth {
+    match depth {
+        LockDepth::Resource => DavLockDepth::Zero,
+        LockDepth::Infinity => DavLockDepth::Infinity,
+    }
+}
+
+/// The stored depth of a WebDAV lock or check depth.
+pub(crate) const fn stored_lock_depth(depth: DavLockDepth) -> LockDepth {
+    match depth {
+        DavLockDepth::Zero => LockDepth::Resource,
+        DavLockDepth::Infinity => LockDepth::Infinity,
+    }
 }
 
 /// The WebDAV identity of a Drive user. It is the user and not the WebDAV account, so all accounts

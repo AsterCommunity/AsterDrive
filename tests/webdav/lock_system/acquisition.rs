@@ -8,7 +8,8 @@ use aster_drive::services::files::{file, lock};
 use aster_drive::webdav::backend::lock::DbLockSystem;
 use aster_drive_model::types::{EntityType, LockRootKind};
 use aster_forge_webdav::{
-    DavLockAcquireRequest, DavLockError, DavLockSystem, DavPath, enforce_unlocked, unlock,
+    DavLockAcquireRequest, DavLockDepth, DavLockError, DavLockScope, DavLockSystem, DavPath,
+    enforce_unlocked, unlock,
 };
 use std::time::Duration;
 
@@ -41,8 +42,8 @@ async fn an_unrepresentable_timeout_is_refused_and_stores_nothing() {
         &path,
         None,
         Some(Duration::from_secs(u64::MAX)),
-        false,
-        false,
+        DavLockScope::Exclusive,
+        DavLockDepth::Zero,
         principal(user.id),
     )
     .unwrap();
@@ -87,7 +88,13 @@ async fn an_expired_lock_is_replaced_and_an_active_one_conflicts() {
     let lock_system = DbLockSystem::new(state.clone(), user.id, None);
     let path = DavPath::new("/expired.txt").unwrap();
     let replacement = lock_system
-        .lock(acquire(&path, user.id, false, false, None))
+        .lock(acquire(
+            &path,
+            user.id,
+            DavLockScope::Exclusive,
+            DavLockDepth::Zero,
+            None,
+        ))
         .await
         .unwrap()
         .lock;
@@ -100,7 +107,13 @@ async fn an_expired_lock_is_replaced_and_an_active_one_conflicts() {
     );
 
     let Err(DavLockError::Conflict(conflict)) = lock_system
-        .lock(acquire(&path, user.id, false, false, None))
+        .lock(acquire(
+            &path,
+            user.id,
+            DavLockScope::Exclusive,
+            DavLockDepth::Zero,
+            None,
+        ))
         .await
     else {
         panic!("an active exclusive lock must refuse another");
@@ -157,12 +170,24 @@ async fn shared_locks_coexist_and_refuse_an_exclusive_one() {
     let path = DavPath::new("/shared.txt").unwrap();
 
     let first = lock_system
-        .lock(acquire(&path, user.id, true, false, None))
+        .lock(acquire(
+            &path,
+            user.id,
+            DavLockScope::Shared,
+            DavLockDepth::Zero,
+            None,
+        ))
         .await
         .unwrap()
         .lock;
     let second = lock_system
-        .lock(acquire(&path, user.id, true, false, None))
+        .lock(acquire(
+            &path,
+            user.id,
+            DavLockScope::Shared,
+            DavLockDepth::Zero,
+            None,
+        ))
         .await
         .unwrap()
         .lock;
@@ -171,7 +196,13 @@ async fn shared_locks_coexist_and_refuse_an_exclusive_one() {
     assert_eq!(discovered.len(), 2);
 
     let Err(DavLockError::Conflict(conflict)) = lock_system
-        .lock(acquire(&path, user.id, false, false, None))
+        .lock(acquire(
+            &path,
+            user.id,
+            DavLockScope::Exclusive,
+            DavLockDepth::Zero,
+            None,
+        ))
         .await
     else {
         panic!("shared locks must refuse an exclusive one");
@@ -199,12 +230,24 @@ async fn an_exclusive_lock_refuses_a_shared_one() {
     let lock_system = DbLockSystem::new(state.clone(), user.id, None);
     let path = DavPath::new("/exclusive.txt").unwrap();
     let exclusive = lock_system
-        .lock(acquire(&path, user.id, false, false, None))
+        .lock(acquire(
+            &path,
+            user.id,
+            DavLockScope::Exclusive,
+            DavLockDepth::Zero,
+            None,
+        ))
         .await
         .unwrap()
         .lock;
     let Err(DavLockError::Conflict(conflict)) = lock_system
-        .lock(acquire(&path, user.id, true, false, None))
+        .lock(acquire(
+            &path,
+            user.id,
+            DavLockScope::Shared,
+            DavLockDepth::Zero,
+            None,
+        ))
         .await
     else {
         panic!("an exclusive lock must refuse a shared one");
@@ -228,7 +271,13 @@ async fn a_missing_file_becomes_a_lock_null_resource_and_the_root_locks_the_work
 
     let missing_path = DavPath::new("/missing.txt").unwrap();
     let missing = lock_system
-        .lock(acquire(&missing_path, user.id, false, false, None))
+        .lock(acquire(
+            &missing_path,
+            user.id,
+            DavLockScope::Exclusive,
+            DavLockDepth::Zero,
+            None,
+        ))
         .await
         .expect("a missing file becomes a lock-null resource");
     assert!(!missing.resource_existed);
@@ -254,7 +303,13 @@ async fn a_missing_file_becomes_a_lock_null_resource_and_the_root_locks_the_work
 
     let root = DavPath::new("/").unwrap();
     let root_lock = lock_system
-        .lock(acquire(&root, user.id, false, true, None))
+        .lock(acquire(
+            &root,
+            user.id,
+            DavLockScope::Exclusive,
+            DavLockDepth::Infinity,
+            None,
+        ))
         .await
         .unwrap()
         .lock;
@@ -294,17 +349,34 @@ async fn the_same_path_in_two_workspaces_has_independent_locks() {
     let first_system = DbLockSystem::new(state.clone(), first.id, None);
     let second_system = DbLockSystem::new(state.clone(), second.id, None);
     let first_lock = first_system
-        .lock(acquire(&path, first.id, false, false, None))
+        .lock(acquire(
+            &path,
+            first.id,
+            DavLockScope::Exclusive,
+            DavLockDepth::Zero,
+            None,
+        ))
         .await
         .unwrap()
         .lock;
 
-    enforce_unlocked(second_system.as_ref(), &path, false, &principal(second.id))
-        .await
-        .expect("a lock in another workspace does not protect this one");
+    enforce_unlocked(
+        second_system.as_ref(),
+        &path,
+        DavLockDepth::Zero,
+        &principal(second.id),
+    )
+    .await
+    .expect("a lock in another workspace does not protect this one");
     assert!(second_system.discover(&path).await.unwrap().is_empty());
     second_system
-        .lock(acquire(&path, second.id, false, false, None))
+        .lock(acquire(
+            &path,
+            second.id,
+            DavLockScope::Exclusive,
+            DavLockDepth::Zero,
+            None,
+        ))
         .await
         .expect("the same path in another workspace locks on its own");
 

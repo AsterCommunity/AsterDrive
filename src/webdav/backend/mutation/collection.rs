@@ -1,4 +1,4 @@
-use aster_drive_model::types::EntityType;
+use aster_drive_model::types::{EntityType, LockDepth};
 use aster_forge_db::transaction;
 use aster_forge_webdav::{DavMutationOperation, DavOverwrite, DavPath, FsError};
 use sea_orm::Set;
@@ -106,12 +106,12 @@ impl AsterDavFs {
                 let now = lock_mutation.load_locks(request.clock()).await?;
                 if operation == DavMutationOperation::Move {
                     lock_mutation
-                        .ensure_unlocked(&lock_credentials, source, false)
+                        .ensure_unlocked(&lock_credentials, source, LockDepth::Resource)
                         .await?;
                 }
                 if let Some(chain) = &destination_chain {
                     lock_mutation
-                        .ensure_chain_unlocked(&lock_credentials, chain, false)
+                        .ensure_chain_unlocked(&lock_credentials, chain, LockDepth::Resource)
                         .await?;
                 }
                 lock_mutation

@@ -15,7 +15,9 @@ use crate::services::workspace::storage::WorkspaceStorageScope;
 use crate::webdav::backend::path_resolver::{self, ResolvedNode};
 use aster_drive_model::entities::{resource_lock, resource_lock_namespace};
 use aster_drive_model::types::{EntityType, LockDepth, ResourceLockTargetType};
-use aster_forge_webdav::{DavLock, DavLockPreflightError, DavPath, FsError, encode_href};
+use aster_forge_webdav::{
+    DavLock, DavLockDepth, DavLockPreflightError, DavLockScope, DavPath, FsError, encode_href,
+};
 
 mod canonical;
 mod discovery;
@@ -389,7 +391,7 @@ fn webdav_lock_target(
     scope: WorkspaceStorageScope,
     root_folder_id: Option<i64>,
     resolved: LockPathTarget,
-    deep: bool,
+    depth: LockDepth,
 ) -> LockTarget {
     let workspace = lock_workspace(scope);
     let root = match resolved {
@@ -403,15 +405,15 @@ fn webdav_lock_target(
     LockTarget {
         workspace,
         root,
-        depth: if deep {
-            LockDepth::Infinity
-        } else {
-            LockDepth::Resource
-        },
+        depth,
     }
 }
 
-fn dav_lock_conflict_for_request(path: &DavPath, shared: bool, deep: bool) -> DavLock {
+fn dav_lock_conflict_for_request(
+    path: &DavPath,
+    scope: DavLockScope,
+    depth: DavLockDepth,
+) -> DavLock {
     DavLock {
         token: String::new(),
         path: Box::new(path.clone()),
@@ -419,8 +421,8 @@ fn dav_lock_conflict_for_request(path: &DavPath, shared: bool, deep: bool) -> Da
         owner: None,
         timeout_at: None,
         timeout: None,
-        shared,
-        deep,
+        scope,
+        depth,
     }
 }
 
