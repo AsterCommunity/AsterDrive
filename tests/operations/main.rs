@@ -6,6 +6,7 @@ mod common;
 
 mod admin;
 mod admin_content_access;
+mod archive_extract_folders;
 mod audit;
 mod audit_writer;
 mod cli;

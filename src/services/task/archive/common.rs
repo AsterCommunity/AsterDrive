@@ -155,12 +155,30 @@ pub(super) async fn create_folder_exact_in_scope(
 
     let created_by_username = load_scope_actor_username(state.writer_db(), scope).await?;
     let txn = aster_forge_db::transaction::begin(state.writer_db()).await?;
+    // The same order as file publication: the workspace namespace first, then the task row.
+    // Every path that adds a member to a folder holds the namespace row, so a transaction that
+    // found the folder empty under that row can delete it.
+    let access = crate::services::workspace::scope::authorize_workspace_on(
+        &txn,
+        scope,
+        crate::services::workspace::scope::WorkspaceOperation::CreateFolder,
+        &crate::services::workspace::scope::WorkspaceAccessConstraints::default(),
+        &state.forge_stores.clock,
+    )
+    .await?;
     let owner = publication.lock_owner(&txn).await?;
-    let now = state.forge_stores.clock.now(&owner)?;
     if let Some(folder) = publication.find_folder(&txn).await? {
         aster_forge_db::transaction::commit(txn).await?;
         return Ok(folder);
     }
+    access
+        .collection(
+            parent_id,
+            &crate::services::files::lock::SubmittedLockCredentials::none(),
+        )
+        .await?;
+    folder_ops::hierarchy::ensure_insertion_depth_on(&txn, scope, parent_id, 1).await?;
+    let now = state.forge_stores.clock.now(&owner)?;
     let folder = crate::services::workspace::activity::create_folder(
         &txn,
         folder::ActiveModel {
