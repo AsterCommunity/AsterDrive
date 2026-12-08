@@ -3942,8 +3942,6 @@ async fn test_storage_events_stream_closes_on_server_shutdown() {
     let app = {
         use actix_web::{App, test, web};
 
-        let db = state.writer_db().clone();
-
         let limiters = common::route_limiters(&state);
         test::init_service(
             App::new()
@@ -3982,8 +3980,6 @@ async fn test_storage_events_stream_rejects_new_connections_after_shutdown() {
     let shutdown_token = CancellationToken::new();
     let app = {
         use actix_web::{App, test, web};
-
-        let db = state.writer_db().clone();
 
         let limiters = common::route_limiters(&state);
         test::init_service(

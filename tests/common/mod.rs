@@ -2033,7 +2033,6 @@ macro_rules! create_test_app {
     ($state:expr $(, $registry:expr)?) => {{
         use actix_web::{App, test, web};
         let state = $state;
-        let db = state.writer_db().clone();
         let limiters = common::route_limiters(&state);
         let app = App::new();
         $(let app = app.app_data(web::Data::new($registry));)?
@@ -2369,8 +2368,6 @@ macro_rules! setup_with_webdav {
     (with_state) => {{
         use actix_web::{App, test, web};
         let state = common::setup().await;
-        let db1 = state.writer_db().clone();
-        let db2 = state.writer_db().clone();
         let webdav_config = aster_drive::config::WebDavConfig::default();
         let limiters = common::route_limiters(&state);
         let app = test::init_service(
@@ -2400,8 +2397,6 @@ macro_rules! setup_with_webdav_and_mail {
         let state = common::setup().await;
         let db = state.writer_db().clone();
         let mail_sender = state.mail_sender.clone();
-        let db1 = state.writer_db().clone();
-        let db2 = state.writer_db().clone();
         let webdav_config = aster_drive::config::WebDavConfig::default();
         let limiters = common::route_limiters(&state);
         let app = test::init_service(

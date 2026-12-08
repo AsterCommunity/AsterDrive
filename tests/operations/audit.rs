@@ -1451,7 +1451,6 @@ async fn test_audit_log_recorded_on_team_archive_cleanup() {
     use sea_orm::{IntoActiveModel, Set};
 
     let state = common::setup().await;
-    let db = state.writer_db().clone();
     let limiters = common::route_limiters(&state);
     let state = web::Data::new(state);
     let app = test::init_service(

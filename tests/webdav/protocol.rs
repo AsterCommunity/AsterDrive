@@ -1590,9 +1590,7 @@ async fn test_webdav_get_supports_binary_range_requests() {
 #[actix_web::test]
 async fn test_webdav_virtual_empty_download_is_audited_without_storage_object() {
     let state = common::setup().await;
-    let db1 = state.writer_db().clone();
     let limiters = common::route_limiters(&state);
-    let db2 = state.writer_db().clone();
     let webdav_config = WebDavConfig::default();
     let app = test::init_service(
         App::new()
@@ -1655,9 +1653,7 @@ async fn test_webdav_virtual_empty_download_is_audited_without_storage_object() 
 #[actix_web::test]
 async fn test_webdav_range_download_audit_is_coalesced_by_default() {
     let state = common::setup().await;
-    let db1 = state.writer_db().clone();
     let limiters = common::route_limiters(&state);
-    let db2 = state.writer_db().clone();
     let webdav_config = WebDavConfig::default();
     let app = test::init_service(
         App::new()

@@ -2995,7 +2995,6 @@ async fn test_dispatch_due_marks_task_failed_after_max_attempts() {
 #[actix_web::test]
 async fn test_personal_archive_stream_preserves_empty_folders() {
     let state = common::setup().await;
-    let db = state.writer_db().clone();
     let limiters = common::route_limiters(&state);
     let mail_sender = state.mail_sender.clone();
     let state = web::Data::new(state);
@@ -3117,7 +3116,6 @@ async fn test_personal_archive_stream_preserves_empty_folders() {
 #[actix_web::test]
 async fn test_personal_archive_stream_marks_chinese_names_as_utf8() {
     let state = common::setup().await;
-    let db = state.writer_db().clone();
     let limiters = common::route_limiters(&state);
     let mail_sender = state.mail_sender.clone();
     let state = web::Data::new(state);
@@ -3215,7 +3213,6 @@ async fn test_personal_archive_stream_marks_chinese_names_as_utf8() {
 #[actix_web::test]
 async fn test_team_archive_stream_is_scoped_to_team_routes() {
     let state = common::setup().await;
-    let db = state.writer_db().clone();
     let limiters = common::route_limiters(&state);
     let mail_sender = state.mail_sender.clone();
     let state = web::Data::new(state);
@@ -3310,7 +3307,6 @@ async fn test_team_archive_stream_is_scoped_to_team_routes() {
 #[actix_web::test]
 async fn test_personal_archive_compress_task_creates_workspace_file() {
     let state = common::setup().await;
-    let db = state.writer_db().clone();
     let limiters = common::route_limiters(&state);
     let mail_sender = state.mail_sender.clone();
     let state = web::Data::new(state);
@@ -3549,7 +3545,6 @@ async fn test_archive_compress_disabled_rejects_personal_task_without_creating_r
 #[actix_web::test]
 async fn test_archive_compress_disabled_rejects_team_task_without_creating_record() {
     let state = common::setup().await;
-    let db = state.writer_db().clone();
     let limiters = common::route_limiters(&state);
     let mail_sender = state.mail_sender.clone();
     let state = web::Data::new(state);
@@ -4260,7 +4255,6 @@ async fn test_retry_task_rejects_non_retryable_failure_with_stable_code() {
 #[actix_web::test]
 async fn test_team_archive_extract_task_creates_team_folder_tree() {
     let state = common::setup().await;
-    let db = state.writer_db().clone();
     let limiters = common::route_limiters(&state);
     let mail_sender = state.mail_sender.clone();
     let state = web::Data::new(state);

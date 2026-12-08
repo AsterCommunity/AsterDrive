@@ -311,7 +311,6 @@ async fn test_runtime_cors_rejection_and_rate_limit_keep_outer_response_middlewa
 macro_rules! create_test_app_with_cors {
     ($state:expr) => {{
         let state = $state;
-        let db = state.writer_db().clone();
         let limiters = common::route_limiters(&state);
         test::init_service(
             App::new()
