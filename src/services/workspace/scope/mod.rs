@@ -493,6 +493,8 @@ mod tests {
     use sea_orm::{ActiveModelTrait, IntoActiveModel, Set};
     use std::sync::Arc;
 
+    mod wopi_clock;
+
     async fn build_cached_state() -> PrimaryAppState {
         let db = crate::db::connection::open(
             &aster_forge_db::DatabaseConfig {

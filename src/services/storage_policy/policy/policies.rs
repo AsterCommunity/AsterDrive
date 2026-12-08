@@ -363,8 +363,13 @@ pub async fn create(
             )
             .await?;
             if is_default {
-                set_default_policy_and_group(&state.forge_stores().system_config, txn, result.id)
-                    .await?;
+                set_default_policy_and_group(
+                    &state.forge_stores().system_config,
+                    txn,
+                    result.id,
+                    state.forge_stores().clock.as_ref(),
+                )
+                .await?;
             }
             effects.reload_storage_topology(
                 StorageTopologyReload::notify("create", "storage_policy", result.id)
@@ -745,8 +750,13 @@ pub async fn update(
             }
 
             if is_default == Some(true) {
-                set_default_policy_and_group(&state.forge_stores().system_config, txn, result.id)
-                    .await?;
+                set_default_policy_and_group(
+                    &state.forge_stores().system_config,
+                    txn,
+                    result.id,
+                    state.forge_stores().clock.as_ref(),
+                )
+                .await?;
             }
             // The driver is invalidated before the snapshot reload: in the reverse order a
             // reader could pair the new policy model with the old cached driver and send

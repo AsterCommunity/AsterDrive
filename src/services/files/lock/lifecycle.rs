@@ -1,5 +1,5 @@
 use aster_forge_db::transaction;
-use chrono::{DateTime, Duration, Utc};
+use chrono::{Duration, Utc};
 use sea_orm::{ActiveModelTrait, DatabaseConnection, IntoActiveModel, Set};
 
 use crate::api::api_error_code::ApiErrorCode;
@@ -55,7 +55,7 @@ pub async fn lock(
             timeout,
             presentation_path: Some(path),
         },
-        state.forge_stores().clock.now(),
+        state.forge_stores().clock.as_ref(),
     )
     .await?;
     transaction::commit(txn).await?;
@@ -127,8 +127,7 @@ pub async fn acquire_on(
             timeout,
             presentation_path,
         },
-        // Read after the namespace lock: a long wait must not backdate the lock's timeout.
-        clock.now(),
+        clock,
     )
     .await;
 
@@ -155,7 +154,7 @@ pub(crate) async fn acquire_after_namespace_lock_on<
     db: &C,
     namespace: resource_lock_namespace::Model,
     command: LockAcquireCommand,
-    now: DateTime<Utc>,
+    clock: &dyn aster_forge_utils::time::Clock,
 ) -> Result<resource_lock::Model> {
     let LockAcquireCommand {
         target,
@@ -166,7 +165,6 @@ pub(crate) async fn acquire_after_namespace_lock_on<
         timeout,
         presentation_path,
     } = command;
-    let timeout_at = timeout.map(|duration| now + duration);
     let serialized_owner_info = serialize_resource_lock_owner_info(owner_info.as_ref())?;
     let token = format!("urn:uuid:{}", uuid::Uuid::new_v4());
 
@@ -178,8 +176,13 @@ pub(crate) async fn acquire_after_namespace_lock_on<
     }
     lock_and_revalidate_target(db, target).await?;
 
+    let existing_locks = lock_repo::find_all_by_namespace_for_update(db, namespace.id).await?;
+    // The decision time, read after the namespace, target and lock-row locks: a lock that expired
+    // while this acquisition waited is replaced, and the new timeout starts now.
+    let now = clock.now();
+    let timeout_at = timeout.map(|duration| now + duration);
     let mut projection_changed = false;
-    for existing in lock_repo::find_all_by_namespace_for_update(db, namespace.id).await? {
+    for existing in existing_locks {
         if existing
             .timeout_at
             .is_some_and(|expires_at| expires_at <= now)

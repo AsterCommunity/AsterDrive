@@ -35,8 +35,6 @@ use aster_forge_webdav::{
 };
 use tokio::sync::Barrier;
 
-mod lock_wait;
-
 struct ProjectionCacheSpy {
     inner: MemoryCache,
     get_calls: AtomicUsize,

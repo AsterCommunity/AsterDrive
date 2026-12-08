@@ -61,6 +61,7 @@ pub(crate) async fn fence_purge_on<C: aster_forge_db::transaction::InTransaction
     lease: TaskLease,
     clock: &dyn aster_forge_utils::time::Clock,
 ) -> Result<()> {
+    aster_forge_db::pause_point!("trash_fence.before_scope_lock");
     lock_scope_on(db, scope).await?;
     let task = background_task_repo::find_by_id_for_update(db, lease.task_id).await?;
     // Read the decision time after the scope lock and the task row lock: a lease that expired

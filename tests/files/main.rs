@@ -8,6 +8,7 @@ mod archive_preview;
 mod authorization_contract;
 mod batch;
 mod clock_decisions;
+mod decision_time;
 mod directory_upload;
 mod edit;
 mod files;

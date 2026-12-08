@@ -448,6 +448,8 @@ mod tests {
         atomic::{AtomicUsize, Ordering},
     };
 
+    mod failure_stamp;
+
     #[tokio::test]
     async fn upload_session_ids_are_standard_uuid_v7_with_current_timestamp() {
         let before = u128::try_from(SystemClock.now().timestamp_millis()).unwrap();
