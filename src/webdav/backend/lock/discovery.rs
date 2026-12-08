@@ -10,8 +10,8 @@ use aster_drive_model::entities::resource_lock;
 use aster_drive_model::types::LockDepth;
 use aster_forge_db::transaction;
 use aster_forge_webdav::{
-    DavBackendError, DavBackendErrorKind, DavLock, DavLockDepth, DavLockError, DavLockScope,
-    DavPath, encode_href,
+    DavBackendError, DavBackendErrorKind, DavLock, DavLockError, DavLockScope, DavPath,
+    DavTreeDepth, encode_href,
 };
 use sea_orm::ConnectionTrait;
 
@@ -180,7 +180,7 @@ impl DbLockSystem {
         lock_id: i64,
         path: &DavPath,
         scope: DavLockScope,
-        depth: DavLockDepth,
+        depth: DavTreeDepth,
     ) -> Result<DavLock, DavLockError> {
         let db = self.state.writer_db();
         let now = self.plain_read_time(DavLockError::Backend)?;

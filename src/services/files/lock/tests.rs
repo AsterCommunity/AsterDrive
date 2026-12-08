@@ -972,7 +972,7 @@ async fn team_root_lock_rolls_back_recreated_namespace_after_team_deletion() {
                     None,
                     Some(std::time::Duration::from_secs(60)),
                     aster_forge_webdav::DavLockScope::Exclusive,
-                    aster_forge_webdav::DavLockDepth::Infinity,
+                    aster_forge_webdav::DavTreeDepth::Infinity,
                     DavMutationCredentials::without_tokens(
                         crate::services::files::lock::webdav_principal(fixture.user.id),
                     ),
@@ -1034,7 +1034,7 @@ async fn concurrent_webdav_locks_share_one_owner_quota_across_workspaces() {
                     None,
                     Some(std::time::Duration::from_secs(60)),
                     aster_forge_webdav::DavLockScope::Exclusive,
-                    aster_forge_webdav::DavLockDepth::Infinity,
+                    aster_forge_webdav::DavTreeDepth::Infinity,
                     DavMutationCredentials::without_tokens(
                         crate::services::files::lock::webdav_principal(fixture.user.id),
                     ),
@@ -1053,7 +1053,7 @@ async fn concurrent_webdav_locks_share_one_owner_quota_across_workspaces() {
                 None,
                 Some(std::time::Duration::from_secs(60)),
                 aster_forge_webdav::DavLockScope::Exclusive,
-                aster_forge_webdav::DavLockDepth::Infinity,
+                aster_forge_webdav::DavTreeDepth::Infinity,
                 DavMutationCredentials::without_tokens(
                     crate::services::files::lock::webdav_principal(fixture.user.id),
                 ),
@@ -1161,7 +1161,7 @@ async fn lock_null_quota_failure_cleans_staged_empty_file() {
                 None,
                 Some(std::time::Duration::from_secs(60)),
                 aster_forge_webdav::DavLockScope::Exclusive,
-                aster_forge_webdav::DavLockDepth::Zero,
+                aster_forge_webdav::DavTreeDepth::Zero,
                 DavMutationCredentials::without_tokens(
                     crate::services::files::lock::webdav_principal(fixture.user.id),
                 ),
@@ -1255,7 +1255,7 @@ async fn expired_webdav_lock_does_not_consume_owner_quota() {
                 None,
                 Some(std::time::Duration::from_secs(60)),
                 aster_forge_webdav::DavLockScope::Exclusive,
-                aster_forge_webdav::DavLockDepth::Infinity,
+                aster_forge_webdav::DavTreeDepth::Infinity,
                 DavMutationCredentials::without_tokens(
                     crate::services::files::lock::webdav_principal(fixture.user.id),
                 ),

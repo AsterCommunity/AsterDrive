@@ -6,8 +6,8 @@ use std::time::Duration;
 
 use aster_forge_webdav::{
     DavBackendErrorKind, DavDirectoryEntry, DavDirectoryEnumerator, DavDirectoryPageRequest,
-    DavFileSystem, DavMutationCredentials, DavPath, DavPrincipal, DavPrincipalId, DavWriteHandle,
-    DavWriteMode, DavWriteOptions, DavWriteSystem, FsError,
+    DavFileSystem, DavMutationCredentials, DavPath, DavPrincipal, DavPrincipalId, DavWriteError,
+    DavWriteHandle, DavWriteMode, DavWriteOptions, DavWriteSystem, FsError,
 };
 use bytes::Bytes;
 use sea_orm::{ActiveModelTrait, Set};
@@ -20,9 +20,8 @@ fn write_temp_fixture(name: &str, contents: &str) -> String {
     path
 }
 
-fn write_open_options(mode: DavWriteMode, user_id: i64) -> DavWriteOptions {
+fn write_open_options(user_id: i64) -> DavWriteOptions {
     DavWriteOptions {
-        mode,
         expected_length: None,
         checksum: None,
         credentials: DavMutationCredentials::without_tokens(DavPrincipal::Authenticated(
@@ -745,7 +744,8 @@ async fn test_aster_dav_fs_deep_write_create_new_and_overwrite_boundaries() {
     let mut new_file = dav_fs
         .open_write(
             &new_file_path,
-            write_open_options(DavWriteMode::CreateOnly, user.id),
+            DavWriteMode::CreateOnly,
+            write_open_options(user.id),
         )
         .await
         .unwrap();
@@ -763,14 +763,21 @@ async fn test_aster_dav_fs_deep_write_create_new_and_overwrite_boundaries() {
     assert_eq!(stored.size, "first version".len() as i64);
 
     assert!(matches!(
-        dav_fs.open_write(&new_file_path, write_open_options(DavWriteMode::CreateOnly, user.id)).await,
-        Err(error) if error.kind == DavBackendErrorKind::AlreadyExists
+        dav_fs
+            .open_write(
+                &new_file_path,
+                DavWriteMode::CreateOnly,
+                write_open_options(user.id)
+            )
+            .await,
+        Err(DavWriteError::PreconditionFailed)
     ));
 
     let mut overwrite = dav_fs
         .open_write(
             &new_file_path,
-            write_open_options(DavWriteMode::ReplaceOnly, user.id),
+            DavWriteMode::ReplaceOnly,
+            write_open_options(user.id),
         )
         .await
         .unwrap();
@@ -791,10 +798,11 @@ async fn test_aster_dav_fs_deep_write_create_new_and_overwrite_boundaries() {
         dav_fs
             .open_write(
                 &DavPath::new("/projects/missing/new.txt").unwrap(),
-                write_open_options(DavWriteMode::ReplaceOnly, user.id),
+                DavWriteMode::ReplaceOnly,
+                write_open_options(user.id),
             )
             .await,
-        Err(error) if error.kind == DavBackendErrorKind::Conflict
+        Err(DavWriteError::Backend(error)) if error.kind == DavBackendErrorKind::Conflict
     ));
 
     let parent_names = [projects.name, docs.name, reports.name];

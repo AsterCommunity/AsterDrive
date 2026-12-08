@@ -9,6 +9,7 @@ mod metadata;
 mod mutation;
 pub(crate) use mutation::DeleteTarget;
 pub mod path_resolver;
+mod properties;
 mod representation;
 
 use aster_forge_db::transaction;
@@ -22,7 +23,7 @@ use crate::runtime::{PrimaryAppState, SharedRuntimeState};
 use crate::services::{
     files::{file as file_ops, folder},
     ops::audit::{self, AuditContext},
-    workspace::storage::WorkspaceStorageScope,
+    workspace::storage::{FileWritePrecondition, WorkspaceStorageScope},
 };
 use crate::webdav::backend::dir_entry::AsterDavDirEntry;
 use crate::webdav::backend::download_audit::{
@@ -691,11 +692,15 @@ pub(crate) fn exact_length_stream(
 }
 
 impl AsterDavFs {
+    /// Opens a complete write. `file_precondition` is the target the request's conditional headers
+    /// were evaluated against. It and `mode` are checked here, which spares the client the upload,
+    /// and again in the transaction that commits the write.
     pub(crate) async fn open_write_with_precondition(
         &self,
         path: &DavPath,
+        mode: DavWriteMode,
         options: DavWriteOptions,
-        file_precondition: Option<crate::services::workspace::storage::FileWritePrecondition>,
+        file_precondition: Option<FileWritePrecondition>,
     ) -> Result<AsterDavWriteHandle, DavWriteError> {
         // Reject read-only WebDAV accounts before any temp file is staged or
         // request body is consumed. The authoritative recheck still runs
@@ -726,18 +731,21 @@ impl AsterDavFs {
             find_file_by_name_in_scope(&self.state, self.scope, parent_id, &filename)
                 .await
                 .map_err(DavBackendError::from)?;
-        let existing_file_id = existing_file.map(|file| file.id);
-        match (options.mode, existing_file_id) {
-            (DavWriteMode::CreateOnly, Some(_)) => {
-                return Err(DavBackendError::new(DavBackendErrorKind::AlreadyExists).into());
+        // A mode that names the target's state is a precondition of its own, so the commit checks
+        // it even for a caller that planned against no snapshot.
+        let mode_precondition = match (mode, &existing_file) {
+            (DavWriteMode::CreateOnly, Some(_)) | (DavWriteMode::ReplaceOnly, None) => {
+                return Err(DavWriteError::PreconditionFailed);
             }
-            (DavWriteMode::ReplaceOnly, None) => {
-                return Err(DavBackendError::new(DavBackendErrorKind::NotFound).into());
-            }
-            (DavWriteMode::CreateOrReplace, _)
-            | (DavWriteMode::CreateOnly, None)
-            | (DavWriteMode::ReplaceOnly, Some(_)) => {}
+            (DavWriteMode::CreateOnly, None) => Some(FileWritePrecondition::Missing),
+            (DavWriteMode::ReplaceOnly, Some(file)) => Some(FileWritePrecondition::existing(file)),
+            (DavWriteMode::CreateOrReplace, _) => None,
+        };
+        let file_precondition = file_precondition.or(mode_precondition);
+        if file_precondition.is_some_and(|expected| !expected.holds_for(existing_file.as_ref())) {
+            return Err(DavWriteError::PreconditionFailed);
         }
+        let existing_file_id = existing_file.map(|file| file.id);
         AsterDavWriteHandle::for_write_with_audit(
             self.app_state(),
             DavWriteOpenContext {
@@ -767,9 +775,11 @@ impl DavWriteSystem for AsterDavFs {
     async fn open_write<'a>(
         &'a self,
         path: &'a DavPath,
+        mode: DavWriteMode,
         options: DavWriteOptions,
     ) -> Result<Self::Handle, DavWriteError> {
-        self.open_write_with_precondition(path, options, None).await
+        self.open_write_with_precondition(path, mode, options, None)
+            .await
     }
 }
 

@@ -302,7 +302,13 @@ pub(crate) async fn handle_put(
     };
     // An existing resource is the target; a new one changes only its parent.
     let checked = if plan.resource_existed {
-        aster_forge_webdav::enforce_unlocked(lock_system, &path, false, &credentials).await
+        aster_forge_webdav::enforce_unlocked(
+            lock_system,
+            &path,
+            aster_forge_webdav::DavTreeDepth::Zero,
+            &credentials,
+        )
+        .await
     } else {
         aster_forge_webdav::enforce_parent_unlocked(lock_system, &path, &credentials).await
     };
@@ -312,14 +318,15 @@ pub(crate) async fn handle_put(
         ));
     }
 
-    if !matches!(&plan.write, DavPutWritePlan::Replace) {
+    let DavPutWritePlan::Replace { mode } = plan.write else {
         return responses::bad_request_text("Partial WebDAV writes are disabled");
-    }
+    };
+    aster_forge_db::pause_point!("webdav_put.before_open");
     let mut writer = match dav_fs
         .open_write_with_precondition(
             &path,
+            mode,
             DavWriteOptions {
-                mode: plan.mode,
                 expected_length: plan.content_length_hint,
                 checksum: None,
                 credentials,
@@ -370,6 +377,7 @@ pub(crate) async fn handle_put(
         }
     }
 
+    aster_forge_db::pause_point!("webdav_put.before_finish");
     if let Err(error) = writer.finish().await {
         transfer.finish(aster_drive_metrics::TransferOutcome::Failure);
         tracing::warn!(path = %relative, error = %error, "WebDAV PUT finish failed");

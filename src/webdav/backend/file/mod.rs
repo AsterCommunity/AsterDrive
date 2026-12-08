@@ -570,202 +570,207 @@ impl DavWriteHandle for AsterDavWriteHandle {
         if let Some(error) = self.failure {
             return Err(DavBackendError::from(error).into());
         }
-        let result: Result<(), WriteFailure> = match &mut self.mode {
-            WriteMode::Write {
-                state,
-                scope,
-                access_constraints,
-                folder_id,
-                filename,
-                existing_file_id,
-                file_precondition,
-                root_folder_id: _,
-                lock_credentials,
-                audit_ctx,
-                declared_size,
-                resolved_policy,
-                file,
-                temp_path,
-                hasher,
-                written,
-                ..
-            } => {
-                file.as_mut()
-                    .ok_or(FsError::GeneralFailure)?
-                    .flush()
-                    .await
-                    .map_err(|_| FsError::GeneralFailure)?;
-                drop(file.take());
-
-                let written_size = written_size_i64(*written)?;
-                if let Some(expected_size) = declared_size
-                    && *expected_size != written_size
-                {
-                    tracing::warn!(
-                        expected_size,
-                        written_size,
-                        filename,
-                        "WebDAV upload size mismatch"
-                    );
-                    return Err(FsError::BadRequest.into());
-                }
-                let precomputed_hash = hasher.take().map(Sha256Hasher::finalize_hex);
-                let resolved_policy_hint = resolved_policy
-                    .clone()
-                    .filter(|_| declared_size == &Some(written_size));
-
-                let audit_action = if existing_file_id.is_some() {
-                    audit::AuditAction::FileEdit
-                } else {
-                    audit::AuditAction::FileUpload
-                };
-                let stored = storage::store_from_temp_with_hints(
+        // The block is the scope of `?` and `return`: a refusing lock is named after it.
+        let result: Result<(), WriteFailure> = async {
+            match &mut self.mode {
+                WriteMode::Write {
                     state,
-                    storage::StoreFromTempParams {
-                        access_constraints: access_constraints.clone(),
-                        scope: *scope,
-                        folder_id: *folder_id,
-                        filename,
-                        temp_path,
-                        size: written_size,
-                        existing_file_id: *existing_file_id,
-                        lock_credentials: lock_credentials.clone(),
-                        file_precondition: *file_precondition,
-                        expected_current_revision_id: None,
-                        expected_current_revision_etag: None,
-                    },
-                    storage::StoreFromTempHints {
-                        operation_context: storage::StorageOperationContext::default()
-                            .with_activity_source(
+                    scope,
+                    access_constraints,
+                    folder_id,
+                    filename,
+                    existing_file_id,
+                    file_precondition,
+                    root_folder_id: _,
+                    lock_credentials,
+                    audit_ctx,
+                    declared_size,
+                    resolved_policy,
+                    file,
+                    temp_path,
+                    hasher,
+                    written,
+                    ..
+                } => {
+                    file.as_mut()
+                        .ok_or(FsError::GeneralFailure)?
+                        .flush()
+                        .await
+                        .map_err(|_| FsError::GeneralFailure)?;
+                    drop(file.take());
+
+                    let written_size = written_size_i64(*written)?;
+                    if let Some(expected_size) = declared_size
+                        && *expected_size != written_size
+                    {
+                        tracing::warn!(
+                            expected_size,
+                            written_size,
+                            filename,
+                            "WebDAV upload size mismatch"
+                        );
+                        return Err(FsError::BadRequest.into());
+                    }
+                    let precomputed_hash = hasher.take().map(Sha256Hasher::finalize_hex);
+                    let resolved_policy_hint = resolved_policy
+                        .clone()
+                        .filter(|_| declared_size == &Some(written_size));
+
+                    let audit_action = if existing_file_id.is_some() {
+                        audit::AuditAction::FileEdit
+                    } else {
+                        audit::AuditAction::FileUpload
+                    };
+                    let stored = storage::store_from_temp_with_hints(
+                        state,
+                        storage::StoreFromTempParams {
+                            access_constraints: access_constraints.clone(),
+                            scope: *scope,
+                            folder_id: *folder_id,
+                            filename,
+                            temp_path,
+                            size: written_size,
+                            existing_file_id: *existing_file_id,
+                            lock_credentials: lock_credentials.clone(),
+                            file_precondition: *file_precondition,
+                            expected_current_revision_id: None,
+                            expected_current_revision_etag: None,
+                        },
+                        storage::StoreFromTempHints {
+                            operation_context: storage::StorageOperationContext::default()
+                                .with_activity_source(
+                                    crate::services::workspace::activity::ActivitySource::Webdav,
+                                ),
+                            resolved_policy: resolved_policy_hint,
+                            precomputed_hash: precomputed_hash.as_deref(),
+                            actor_username: None,
+                            complete_upload_id: None,
+                            ..Default::default()
+                        },
+                    )
+                    .await
+                    .map_err(|error| map_store_error(error, file_precondition.as_ref()))?;
+                    let details = crate::services::files::file::audit_location_details_for_model(
+                        state, *scope, &stored,
+                    )
+                    .await;
+                    audit::log_with_details(
+                        state,
+                        audit_ctx,
+                        audit_action,
+                        crate::services::ops::audit::AuditEntityType::File,
+                        Some(stored.id),
+                        Some(&stored.name),
+                        || details.clone(),
+                    )
+                    .await;
+                    temp_path.clear();
+
+                    Ok(())
+                }
+                WriteMode::WriteDirect {
+                    state,
+                    scope,
+                    access_constraints,
+                    folder_id,
+                    filename,
+                    existing_file_id,
+                    root_folder_id: _,
+                    lock_credentials,
+                    audit_ctx,
+                    declared_size,
+                    policy,
+                    driver,
+                    prepared_upload,
+                    writer,
+                    upload_task,
+                    written,
+                    ..
+                } => {
+                    writer
+                        .take()
+                        .ok_or(FsError::GeneralFailure)?
+                        .shutdown()
+                        .await
+                        .map_err(|_| FsError::GeneralFailure)?;
+
+                    let upload_result = upload_task.as_mut().ok_or(FsError::GeneralFailure)?.await;
+                    upload_task.take();
+                    let upload_result = upload_result.map_err(|_| FsError::GeneralFailure)?;
+                    if let Err(error) = upload_result {
+                        if let Some(prepared_upload) = prepared_upload.take() {
+                            storage::cleanup_preuploaded_blob_upload(
+                                driver.as_ref(),
+                                &prepared_upload,
+                                "WebDAV direct upload error",
+                            )
+                            .await;
+                        }
+                        return Err(map_store_error(error, None));
+                    }
+
+                    if *written != declared_size_u64(*declared_size)? {
+                        if let Some(prepared_upload) = prepared_upload.take() {
+                            storage::cleanup_preuploaded_blob_upload(
+                                driver.as_ref(),
+                                &prepared_upload,
+                                "WebDAV direct upload size mismatch",
+                            )
+                            .await;
+                        }
+                        return Err(FsError::BadRequest.into());
+                    }
+
+                    let prepared_upload = prepared_upload.take().ok_or(FsError::GeneralFailure)?;
+                    let audit_action = if existing_file_id.is_some() {
+                        audit::AuditAction::FileEdit
+                    } else {
+                        audit::AuditAction::FileUpload
+                    };
+                    let stored = storage::store_preuploaded_nondedup(
+                        state,
+                        storage::StorePreuploadedNondedupParams {
+                            access_constraints: access_constraints.clone(),
+                            activity_source:
                                 crate::services::workspace::activity::ActivitySource::Webdav,
-                            ),
-                        resolved_policy: resolved_policy_hint,
-                        precomputed_hash: precomputed_hash.as_deref(),
-                        actor_username: None,
-                        complete_upload_id: None,
-                        ..Default::default()
-                    },
-                )
-                .await
-                .map_err(map_store_error)?;
-                let details = crate::services::files::file::audit_location_details_for_model(
-                    state, *scope, &stored,
-                )
-                .await;
-                audit::log_with_details(
-                    state,
-                    audit_ctx,
-                    audit_action,
-                    crate::services::ops::audit::AuditEntityType::File,
-                    Some(stored.id),
-                    Some(&stored.name),
-                    || details.clone(),
-                )
-                .await;
-                temp_path.clear();
-
-                Ok(())
-            }
-            WriteMode::WriteDirect {
-                state,
-                scope,
-                access_constraints,
-                folder_id,
-                filename,
-                existing_file_id,
-                root_folder_id: _,
-                lock_credentials,
-                audit_ctx,
-                declared_size,
-                policy,
-                driver,
-                prepared_upload,
-                writer,
-                upload_task,
-                written,
-                ..
-            } => {
-                writer
-                    .take()
-                    .ok_or(FsError::GeneralFailure)?
-                    .shutdown()
+                            scope: *scope,
+                            folder_id: *folder_id,
+                            filename,
+                            mime_type: None,
+                            size: *declared_size,
+                            existing_file_id: *existing_file_id,
+                            lock_credentials: lock_credentials.clone(),
+                            policy,
+                            preuploaded_blob: prepared_upload,
+                            actor_username: None,
+                            complete_upload_id: None,
+                        },
+                    )
                     .await
-                    .map_err(|_| FsError::GeneralFailure)?;
+                    .map_err(|error| map_store_error(error, None))?;
+                    let details = crate::services::files::file::audit_location_details_for_model(
+                        state, *scope, &stored,
+                    )
+                    .await;
+                    audit::log_with_details(
+                        state,
+                        audit_ctx,
+                        audit_action,
+                        crate::services::ops::audit::AuditEntityType::File,
+                        Some(stored.id),
+                        Some(&stored.name),
+                        || details.clone(),
+                    )
+                    .await;
 
-                let upload_result = upload_task.as_mut().ok_or(FsError::GeneralFailure)?.await;
-                upload_task.take();
-                let upload_result = upload_result.map_err(|_| FsError::GeneralFailure)?;
-                if let Err(error) = upload_result {
-                    if let Some(prepared_upload) = prepared_upload.take() {
-                        storage::cleanup_preuploaded_blob_upload(
-                            driver.as_ref(),
-                            &prepared_upload,
-                            "WebDAV direct upload error",
-                        )
-                        .await;
-                    }
-                    return Err(map_store_error(error));
+                    Ok(())
                 }
-
-                if *written != declared_size_u64(*declared_size)? {
-                    if let Some(prepared_upload) = prepared_upload.take() {
-                        storage::cleanup_preuploaded_blob_upload(
-                            driver.as_ref(),
-                            &prepared_upload,
-                            "WebDAV direct upload size mismatch",
-                        )
-                        .await;
-                    }
-                    return Err(FsError::BadRequest.into());
-                }
-
-                let prepared_upload = prepared_upload.take().ok_or(FsError::GeneralFailure)?;
-                let audit_action = if existing_file_id.is_some() {
-                    audit::AuditAction::FileEdit
-                } else {
-                    audit::AuditAction::FileUpload
-                };
-                let stored = storage::store_preuploaded_nondedup(
-                    state,
-                    storage::StorePreuploadedNondedupParams {
-                        access_constraints: access_constraints.clone(),
-                        activity_source:
-                            crate::services::workspace::activity::ActivitySource::Webdav,
-                        scope: *scope,
-                        folder_id: *folder_id,
-                        filename,
-                        mime_type: None,
-                        size: *declared_size,
-                        existing_file_id: *existing_file_id,
-                        lock_credentials: lock_credentials.clone(),
-                        policy,
-                        preuploaded_blob: prepared_upload,
-                        actor_username: None,
-                        complete_upload_id: None,
-                    },
-                )
-                .await
-                .map_err(map_store_error)?;
-                let details = crate::services::files::file::audit_location_details_for_model(
-                    state, *scope, &stored,
-                )
-                .await;
-                audit::log_with_details(
-                    state,
-                    audit_ctx,
-                    audit_action,
-                    crate::services::ops::audit::AuditEntityType::File,
-                    Some(stored.id),
-                    Some(&stored.name),
-                    || details.clone(),
-                )
-                .await;
-
-                Ok(())
             }
-        };
+        }
+        .await;
         match result {
             Ok(()) => Ok(()),
+            Err(WriteFailure::PreconditionFailed) => Err(DavWriteError::PreconditionFailed),
             Err(WriteFailure::Backend(error)) => Err(error.into()),
             Err(WriteFailure::Locked(fact)) => {
                 let (state, scope, root_folder_id) = self.target();
@@ -787,9 +792,11 @@ impl DavWriteHandle for AsterDavWriteHandle {
     }
 }
 
-/// Why a write did not commit: a lock the product named, or another failure.
+/// Why a write did not commit: a lock the product named, a precondition of the request that no
+/// longer holds, or another failure.
 enum WriteFailure {
     Locked(crate::errors::BlockingLockFact),
+    PreconditionFailed,
     Backend(DavBackendError),
 }
 
@@ -805,9 +812,34 @@ impl From<DavBackendError> for WriteFailure {
     }
 }
 
-fn map_store_error(error: crate::errors::AsterError) -> WriteFailure {
+/// Classifies a store failure of a write with the given precondition.
+///
+/// With a precondition, a target that changed, disappeared or appeared since the request was
+/// planned is 412. Without one it must not be (RFC 4918 §12.1).
+fn map_store_error(
+    error: crate::errors::AsterError,
+    precondition: Option<&storage::FileWritePrecondition>,
+) -> WriteFailure {
     if let Some(fact) = error.blocking_lock() {
         return WriteFailure::Locked(fact);
+    }
+    let no_longer_holds = match precondition {
+        Some(_)
+            if error.api_error_code()
+                == crate::api::api_error_code::ApiErrorCode::FileModifiedDuringWrite =>
+        {
+            true
+        }
+        Some(storage::FileWritePrecondition::Existing(_)) => {
+            matches!(error, crate::errors::AsterError::FileNotFound(_))
+        }
+        Some(storage::FileWritePrecondition::Missing) => {
+            file_repo::is_any_duplicate_name_error(&error)
+        }
+        None => false,
+    };
+    if no_longer_holds {
+        return WriteFailure::PreconditionFailed;
     }
     tracing::warn!("WebDAV store failed: {error}");
     let kind = match &error {

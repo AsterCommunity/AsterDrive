@@ -5,8 +5,8 @@ use std::time::SystemTime;
 use aster_drive_model::entities::resource_lock;
 use aster_drive_model::types::{EntityType, LockDepth, LockMode, LockOrigin};
 use aster_forge_webdav::{
-    DavLockDepth, DavLockFacts, DavLockRefusal, DavLockScope, DavMutationCredentials, DavPath,
-    DavPrincipal, DavPrincipalId,
+    DavLockFacts, DavLockRefusal, DavLockScope, DavMutationCredentials, DavPath, DavPrincipal,
+    DavPrincipalId, DavTreeDepth,
 };
 
 use crate::errors::LockRefusalKind;
@@ -86,7 +86,7 @@ impl LockMutationCredentials {
                 rooted: &locks[blocking.index()],
                 // Forge names the refusal with the lock root it is given; only its kind is kept
                 // here, and the WebDAV layer names the root as the request's mount shows it.
-                refusal: match blocking.refusal(DavPath::root()) {
+                refusal: match blocking.refusal(&DavPath::root()) {
                     DavLockRefusal::TokenNotSubmitted { .. } => LockRefusalKind::TokenNotSubmitted,
                     DavLockRefusal::NotUsable { .. } => LockRefusalKind::NotUsable,
                 },
@@ -136,18 +136,18 @@ pub(crate) const fn stored_lock_mode(scope: DavLockScope) -> LockMode {
 }
 
 /// The WebDAV depth of a stored lock or check depth.
-pub(crate) const fn dav_lock_depth(depth: LockDepth) -> DavLockDepth {
+pub(crate) const fn dav_lock_depth(depth: LockDepth) -> DavTreeDepth {
     match depth {
-        LockDepth::Resource => DavLockDepth::Zero,
-        LockDepth::Infinity => DavLockDepth::Infinity,
+        LockDepth::Resource => DavTreeDepth::Zero,
+        LockDepth::Infinity => DavTreeDepth::Infinity,
     }
 }
 
 /// The stored depth of a WebDAV lock or check depth.
-pub(crate) const fn stored_lock_depth(depth: DavLockDepth) -> LockDepth {
+pub(crate) const fn stored_lock_depth(depth: DavTreeDepth) -> LockDepth {
     match depth {
-        DavLockDepth::Zero => LockDepth::Resource,
-        DavLockDepth::Infinity => LockDepth::Infinity,
+        DavTreeDepth::Zero => LockDepth::Resource,
+        DavTreeDepth::Infinity => LockDepth::Infinity,
     }
 }
 

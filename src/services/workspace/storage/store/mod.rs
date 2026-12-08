@@ -46,6 +46,21 @@ impl FileWritePrecondition {
             updated_at: file.updated_at,
         })
     }
+
+    /// Whether `current`, the file now at the target, is still what the request was planned
+    /// against.
+    pub(crate) fn holds_for(&self, current: Option<&file::Model>) -> bool {
+        match (self, current) {
+            (Self::Missing, None) => true,
+            (Self::Existing(expected), Some(current)) => {
+                current.id == expected.id
+                    && current.blob_id == expected.blob_id
+                    && current.size == expected.size
+                    && current.updated_at == expected.updated_at
+            }
+            (Self::Missing, Some(_)) | (Self::Existing(_), None) => false,
+        }
+    }
 }
 
 pub(crate) use empty::{EmptyFileNameMode, PreparedEmptyFile, publish_empty_file_created};

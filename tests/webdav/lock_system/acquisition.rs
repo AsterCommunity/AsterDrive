@@ -8,7 +8,7 @@ use aster_drive::services::files::{file, lock};
 use aster_drive::webdav::backend::lock::DbLockSystem;
 use aster_drive_model::types::{EntityType, LockRootKind};
 use aster_forge_webdav::{
-    DavLockAcquireRequest, DavLockDepth, DavLockError, DavLockScope, DavLockSystem, DavPath,
+    DavLockAcquireRequest, DavLockError, DavLockScope, DavLockSystem, DavPath, DavTreeDepth,
     enforce_unlocked, unlock,
 };
 use std::time::Duration;
@@ -43,7 +43,7 @@ async fn an_unrepresentable_timeout_is_refused_and_stores_nothing() {
         None,
         Some(Duration::from_secs(u64::MAX)),
         DavLockScope::Exclusive,
-        DavLockDepth::Zero,
+        DavTreeDepth::Zero,
         principal(user.id),
     )
     .unwrap();
@@ -92,7 +92,7 @@ async fn an_expired_lock_is_replaced_and_an_active_one_conflicts() {
             &path,
             user.id,
             DavLockScope::Exclusive,
-            DavLockDepth::Zero,
+            DavTreeDepth::Zero,
             None,
         ))
         .await
@@ -111,7 +111,7 @@ async fn an_expired_lock_is_replaced_and_an_active_one_conflicts() {
             &path,
             user.id,
             DavLockScope::Exclusive,
-            DavLockDepth::Zero,
+            DavTreeDepth::Zero,
             None,
         ))
         .await
@@ -174,7 +174,7 @@ async fn shared_locks_coexist_and_refuse_an_exclusive_one() {
             &path,
             user.id,
             DavLockScope::Shared,
-            DavLockDepth::Zero,
+            DavTreeDepth::Zero,
             None,
         ))
         .await
@@ -185,7 +185,7 @@ async fn shared_locks_coexist_and_refuse_an_exclusive_one() {
             &path,
             user.id,
             DavLockScope::Shared,
-            DavLockDepth::Zero,
+            DavTreeDepth::Zero,
             None,
         ))
         .await
@@ -200,7 +200,7 @@ async fn shared_locks_coexist_and_refuse_an_exclusive_one() {
             &path,
             user.id,
             DavLockScope::Exclusive,
-            DavLockDepth::Zero,
+            DavTreeDepth::Zero,
             None,
         ))
         .await
@@ -234,7 +234,7 @@ async fn an_exclusive_lock_refuses_a_shared_one() {
             &path,
             user.id,
             DavLockScope::Exclusive,
-            DavLockDepth::Zero,
+            DavTreeDepth::Zero,
             None,
         ))
         .await
@@ -245,7 +245,7 @@ async fn an_exclusive_lock_refuses_a_shared_one() {
             &path,
             user.id,
             DavLockScope::Shared,
-            DavLockDepth::Zero,
+            DavTreeDepth::Zero,
             None,
         ))
         .await
@@ -275,7 +275,7 @@ async fn a_missing_file_becomes_a_lock_null_resource_and_the_root_locks_the_work
             &missing_path,
             user.id,
             DavLockScope::Exclusive,
-            DavLockDepth::Zero,
+            DavTreeDepth::Zero,
             None,
         ))
         .await
@@ -307,7 +307,7 @@ async fn a_missing_file_becomes_a_lock_null_resource_and_the_root_locks_the_work
             &root,
             user.id,
             DavLockScope::Exclusive,
-            DavLockDepth::Infinity,
+            DavTreeDepth::Infinity,
             None,
         ))
         .await
@@ -353,7 +353,7 @@ async fn the_same_path_in_two_workspaces_has_independent_locks() {
             &path,
             first.id,
             DavLockScope::Exclusive,
-            DavLockDepth::Zero,
+            DavTreeDepth::Zero,
             None,
         ))
         .await
@@ -363,7 +363,7 @@ async fn the_same_path_in_two_workspaces_has_independent_locks() {
     enforce_unlocked(
         second_system.as_ref(),
         &path,
-        DavLockDepth::Zero,
+        DavTreeDepth::Zero,
         &principal(second.id),
     )
     .await
@@ -374,7 +374,7 @@ async fn the_same_path_in_two_workspaces_has_independent_locks() {
             &path,
             second.id,
             DavLockScope::Exclusive,
-            DavLockDepth::Zero,
+            DavTreeDepth::Zero,
             None,
         ))
         .await

@@ -326,7 +326,7 @@ pub(crate) async fn handle_version_control(
     if let Err(error) = aster_forge_webdav::enforce_unlocked(
         lock_system,
         path,
-        aster_forge_webdav::DavLockDepth::Zero,
+        aster_forge_webdav::DavTreeDepth::Zero,
         &credentials,
     )
     .await

@@ -118,16 +118,8 @@ pub(super) async fn revalidate_overwrite_target<C: aster_forge_db::transaction::
     .await?;
     crate::services::workspace::storage::ensure_active_file_scope(&current_file, scope)?;
 
-    let expected_changed = match file_precondition {
-        Some(super::FileWritePrecondition::Existing(expected)) => {
-            current_file.id != expected.id
-                || current_file.blob_id != expected.blob_id
-                || current_file.size != expected.size
-                || current_file.updated_at != expected.updated_at
-        }
-        Some(super::FileWritePrecondition::Missing) => true,
-        None => false,
-    };
+    let expected_changed =
+        file_precondition.is_some_and(|expected| !expected.holds_for(Some(&*current_file)));
     if expected_changed
         || current_file.blob_id != old_file.blob_id
         || current_file.size != old_file.size

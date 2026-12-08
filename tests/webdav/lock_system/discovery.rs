@@ -7,7 +7,7 @@ use crate::lock_support::{EXCLUSIVE, LOCKDISCOVERY, account};
 use aster_drive::services::files::{file, folder};
 use aster_drive::webdav::backend::lock::DbLockSystem;
 use aster_forge_webdav::{
-    DavBackendErrorKind, DavLockDepth, DavLockError, DavLockScope, DavLockSystem, DavPath,
+    DavBackendErrorKind, DavLockError, DavLockScope, DavLockSystem, DavPath, DavTreeDepth,
     DavWriteError, DavXmlElement, enforce_unlocked, member_locks, unlock,
 };
 
@@ -55,19 +55,19 @@ async fn a_deep_lock_protects_and_lists_its_members_and_a_depth_zero_lock_does_n
             &projects_path,
             user.id,
             DavLockScope::Exclusive,
-            DavLockDepth::Infinity,
+            DavTreeDepth::Infinity,
             Some(&owner),
         ))
         .await
         .unwrap()
         .lock;
-    assert_eq!(deep.depth, DavLockDepth::Infinity);
+    assert_eq!(deep.depth, DavTreeDepth::Infinity);
 
     refused_by(
         enforce_unlocked(
             lock_system.as_ref(),
             &note,
-            DavLockDepth::Zero,
+            DavTreeDepth::Zero,
             &principal(user.id),
         )
         .await,
@@ -92,7 +92,7 @@ async fn a_deep_lock_protects_and_lists_its_members_and_a_depth_zero_lock_does_n
             &shallow_path,
             user.id,
             DavLockScope::Exclusive,
-            DavLockDepth::Zero,
+            DavTreeDepth::Zero,
             None,
         ))
         .await
@@ -214,7 +214,7 @@ async fn an_encoded_path_meets_the_same_lock_as_its_decoded_form() {
             &folder_raw,
             user.id,
             DavLockScope::Exclusive,
-            DavLockDepth::Infinity,
+            DavTreeDepth::Infinity,
             None,
         ))
         .await
@@ -225,7 +225,7 @@ async fn an_encoded_path_meets_the_same_lock_as_its_decoded_form() {
         enforce_unlocked(
             lock_system.as_ref(),
             &file_encoded,
-            DavLockDepth::Zero,
+            DavTreeDepth::Zero,
             &principal(user.id),
         )
         .await,
@@ -270,7 +270,7 @@ async fn every_lookup_reports_a_backend_failure_instead_of_no_locks() {
         Err(error) if error.kind == DavBackendErrorKind::Internal
     ));
     assert!(matches!(
-        lock_system.conflicting_locks(&path, DavLockDepth::Zero).await,
+        lock_system.conflicting_locks(&path, DavTreeDepth::Zero).await,
         Err(error) if error.kind == DavBackendErrorKind::Internal
     ));
 }
@@ -309,7 +309,7 @@ async fn sibling_mounts_do_not_see_or_change_each_others_locks() {
             &path,
             user.id,
             DavLockScope::Exclusive,
-            DavLockDepth::Zero,
+            DavTreeDepth::Zero,
             None,
         ))
         .await

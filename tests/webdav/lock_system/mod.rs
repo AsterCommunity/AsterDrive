@@ -5,8 +5,8 @@
 //! - `removal`: UNLOCK and refresh, through Forge's lifecycle functions and over HTTP.
 
 use aster_forge_webdav::{
-    DavLockAcquireRequest, DavLockDepth, DavLockScope, DavMutationCredentials, DavPath,
-    DavPrincipal, DavPrincipalId, DavXmlElement,
+    DavLockAcquireRequest, DavLockScope, DavMutationCredentials, DavPath, DavPrincipal,
+    DavPrincipalId, DavTreeDepth, DavXmlElement,
 };
 use std::time::Duration;
 
@@ -35,7 +35,7 @@ pub(super) fn acquire<'a>(
     path: &'a DavPath,
     user_id: i64,
     scope: DavLockScope,
-    depth: DavLockDepth,
+    depth: DavTreeDepth,
     owner: Option<&'a DavXmlElement>,
 ) -> DavLockAcquireRequest<'a> {
     DavLockAcquireRequest::new(

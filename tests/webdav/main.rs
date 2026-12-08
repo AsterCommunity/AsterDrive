@@ -20,5 +20,6 @@ mod lock_race;
 mod lock_system;
 mod path_resolver;
 mod protocol;
+mod put_preconditions;
 mod transfer_safety;
 mod tree_transfer;

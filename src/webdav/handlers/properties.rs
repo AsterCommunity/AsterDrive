@@ -352,8 +352,13 @@ pub(crate) async fn handle_proppatch(
         Ok(credentials) => credentials,
         Err(error) => return crate::webdav::if_evaluation_error_response(error),
     };
-    if let Err(error) =
-        aster_forge_webdav::enforce_unlocked(lock_system, &path, false, &credentials).await
+    if let Err(error) = aster_forge_webdav::enforce_unlocked(
+        lock_system,
+        &path,
+        aster_forge_webdav::DavTreeDepth::Zero,
+        &credentials,
+    )
+    .await
     {
         return aster_forge_webdav::actix::into_response(aster_forge_webdav::write_error_response(
             prefix, &error,

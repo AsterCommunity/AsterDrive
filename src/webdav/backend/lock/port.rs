@@ -388,7 +388,7 @@ crate::services::workspace::activity::ActivitySource::Webdav,
     fn conflicting_locks(
         &self,
         path: &DavPath,
-        depth: DavLockDepth,
+        depth: DavTreeDepth,
     ) -> LsFuture<'_, Result<Vec<DavLock>, DavBackendError>> {
         let path = path.clone();
         Box::pin(async move { self.locks_on(&path, stored_lock_depth(depth)).await })

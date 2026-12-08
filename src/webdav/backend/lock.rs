@@ -16,7 +16,7 @@ use crate::webdav::backend::path_resolver::{self, ResolvedNode};
 use aster_drive_model::entities::{resource_lock, resource_lock_namespace};
 use aster_drive_model::types::{EntityType, LockDepth, ResourceLockTargetType};
 use aster_forge_webdav::{
-    DavLock, DavLockDepth, DavLockPreflightError, DavLockScope, DavPath, FsError, encode_href,
+    DavLock, DavLockPreflightError, DavLockScope, DavPath, DavTreeDepth, FsError, encode_href,
 };
 
 mod canonical;
@@ -412,7 +412,7 @@ fn webdav_lock_target(
 fn dav_lock_conflict_for_request(
     path: &DavPath,
     scope: DavLockScope,
-    depth: DavLockDepth,
+    depth: DavTreeDepth,
 ) -> DavLock {
     DavLock {
         token: String::new(),

@@ -18,7 +18,7 @@ use crate::webdav::{
     backend, ensure_system_file_name_allowed, fs_error_response, responses, system_file,
 };
 use aster_forge_webdav::{
-    DavFileSystem, DavLockDepth, DavLockSystem, DavMutationCredentials, DavWriteError, FsError,
+    DavFileSystem, DavLockSystem, DavMutationCredentials, DavTreeDepth, DavWriteError, FsError,
     resolve_mutation_credentials, write_error_response,
 };
 
@@ -170,6 +170,10 @@ async fn mutation_step_error(
         Ok(failure) => failure,
         Err(fact) => match dav_fs.locked_write_error(fact).await {
             DavWriteError::Locked(refusal) => DavMutationStepError::locked(affected_path, refusal),
+            DavWriteError::PreconditionFailed => DavMutationStepError::status(
+                affected_path,
+                StatusCode::PRECONDITION_FAILED.as_u16(),
+            ),
             DavWriteError::Backend(error) => {
                 DavMutationStepError::from_backend(affected_path, &error)
             }
@@ -334,8 +338,8 @@ pub(crate) async fn handle_delete(
     };
     // The resource with everything below it, and its parent, are two targets.
     let lock_depth = match resource_kind {
-        DavResourceKind::Collection => DavLockDepth::Infinity,
-        DavResourceKind::File => DavLockDepth::Zero,
+        DavResourceKind::Collection => DavTreeDepth::Infinity,
+        DavResourceKind::File => DavTreeDepth::Zero,
     };
     let checked =
         match aster_forge_webdav::enforce_unlocked(lock_system, &path, lock_depth, &credentials)
@@ -468,8 +472,8 @@ pub(crate) async fn handle_copy_move(
             lock_system,
             &source,
             match source_kind {
-                DavResourceKind::Collection => DavLockDepth::Infinity,
-                DavResourceKind::File => DavLockDepth::Zero,
+                DavResourceKind::Collection => DavTreeDepth::Infinity,
+                DavResourceKind::File => DavTreeDepth::Zero,
             },
             &credentials,
         )
@@ -498,9 +502,7 @@ pub(crate) async fn handle_copy_move(
         && dav_fs.same_resource_for_write(&source, &destination).await;
     let destination_meta = destination_meta.filter(|_| !renames_in_place);
     let destination_exists = destination_meta.is_some();
-    let Some(overwrite) = request_head.overwrite else {
-        return responses::empty(StatusCode::INTERNAL_SERVER_ERROR);
-    };
+    let overwrite = request_head.overwrite;
     let destination_kind = destination_meta.as_ref().map(|meta| {
         if meta.is_dir() {
             DavResourceKind::Collection
