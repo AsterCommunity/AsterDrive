@@ -2,8 +2,10 @@
 //!
 //! Forge owns `aster_forge_system_config`, `aster_forge_audit_logs`, `aster_forge_mail_outbox`,
 //! `aster_forge_scheduled_tasks` and `aster_forge_runtime_leases`; Drive reaches them only through
-//! these stores. [`ForgeStores::connect`] is the one constructor: it takes the `ForgeReady` proof
-//! that `aster_drive_migration::run` returns, so a store never exists over an unmigrated database.
+//! these stores. [`ForgeStores::connect`] is the one constructor: it takes the step that migrates or
+//! checks the database and returns Forge's `ForgeReady` proof, so a store never exists over an
+//! unmigrated database. It also builds the one [`Clock`] and hands it to that step, so the stores,
+//! [`ForgeStores::clock`] and [`ForgeStores::time_source`] read one source.
 
 use aster_forge_db::ForgeReady;
 use std::sync::Arc;
@@ -40,19 +42,21 @@ pub struct ForgeStores {
 }
 
 impl ForgeStores {
-    /// Builds every store from the migrations' proof, reading `clock`: the system clock in
-    /// production, a `ManualClock` in tests that assert time behaviour.
+    /// Builds every store over the database `ready` migrates or checks with the clock it is given.
+    /// `time_source` is the system clock in production and a `ManualClock` in tests that assert
+    /// time behaviour.
     ///
     /// # Errors
     ///
-    /// Fails when `ready` does not cover a store's tables (a migration set was not extended).
-    pub fn connect(
-        ready: ForgeReady,
+    /// The error of `ready`, or a store whose tables its proof does not cover (a migration set was
+    /// not extended).
+    pub async fn connect(
         instance: RuntimeId,
         time_source: Arc<dyn TimeSource>,
+        ready: impl AsyncFnOnce(Clock) -> Result<ForgeReady>,
     ) -> Result<Self> {
         let clock = Clock::new(time_source.clone());
-        let ready = ready.with_clock(clock.clone());
+        let ready = ready(clock.clone()).await?;
         Ok(Self {
             system_config: aster_forge_config::SystemConfigStore::connect_with(
                 &ready,

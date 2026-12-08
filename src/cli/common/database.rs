@@ -328,7 +328,11 @@ pub(in crate::cli) async fn existing_system_config_store(
     db: &sea_orm::DatabaseConnection,
 ) -> Result<aster_forge_config::SystemConfigStore> {
     use aster_forge_db::schema::ForgeStore as _;
-    let ready = aster_forge_db::schema::SchemaPreflight::new(db)
+    // A CLI command is its own process: this is its one clock.
+    let clock = aster_forge_db::clock::Clock::new(std::sync::Arc::new(
+        aster_forge_utils::time::SystemClock,
+    ));
+    let ready = aster_forge_db::schema::SchemaPreflight::new(db, clock)
         .require::<aster_forge_config::SystemConfigStore>()
         .run()
         .await
