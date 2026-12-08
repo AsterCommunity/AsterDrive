@@ -858,6 +858,7 @@ impl DavFileSystem for AsterDavFs {
             let state = self.app_state();
             // The folder service checks the parent's locks again in its transaction; a lock
             // that appeared since the request's check answers like that check would have.
+            aster_forge_db::pause_point!("webdav_mkcol.before_transaction");
             if let Err(error) = folder::create_in_scope(
                 &state,
                 self.scope(),

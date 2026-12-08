@@ -7,9 +7,10 @@ use aster_forge_webdav::{
     DavCopyMoveMethod, DavDirectoryPageLimits, DavMetaData, DavMethod, DavMutationCommand,
     DavMutationExecutorLimits, DavMutationOperation, DavMutationPlanError, DavMutationPort,
     DavMutationRequest, DavMutationStepError, DavMutationStepKind, DavNeverCancelled,
-    DavRequestHead, DavResourceKind, DavResponse, DavTraversalLimits, collection_created_response,
-    execute_recursive_mutation, mutation_outcome_response, mutation_plan_error_response,
-    plan_copy_move_request, validate_collection_create_target, validate_delete_target,
+    DavRequestHead, DavResourceKind, DavResponse, DavTraversalLimits, DavTreeTransfer,
+    DavTreeTransferOutcome, collection_created_response, execute_recursive_mutation,
+    mutation_outcome_response, mutation_plan_error_response, plan_copy_move_request,
+    validate_collection_create_target, validate_delete_target,
 };
 
 use crate::services::files::folder::FolderTreeTraversalLimits;
@@ -57,6 +58,17 @@ impl AsterDavMutationPort<'_> {
 }
 
 impl DavMutationPort for AsterDavMutationPort<'_> {
+    async fn transfer_tree(
+        &self,
+        transfer: DavTreeTransfer<'_>,
+    ) -> Result<DavTreeTransferOutcome, DavMutationStepError> {
+        let affected_path = transfer.destination.clone();
+        match self.dav_fs.transfer_tree(transfer, self.conditions()).await {
+            Ok(outcome) => Ok(outcome),
+            Err(error) => Err(mutation_step_error(self.dav_fs, affected_path, error).await),
+        }
+    }
+
     async fn execute(&self, command: DavMutationCommand) -> Result<(), DavMutationStepError> {
         aster_forge_db::pause_point!("webdav_mutation.before_step");
         let affected_path = command.affected_path().clone();

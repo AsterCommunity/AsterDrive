@@ -33,8 +33,8 @@ pub use common::{
     is_duplicate_name_error, map_bulk_name_db_err, map_name_db_err,
 };
 pub use mutation::{
-    CreateFileWithBlobInput, create, create_many, create_with_blob, move_many_to_folder,
-    replace_file_blob_refs,
+    CreateFileWithBlobInput, advance_updated_at_in_folders, create, create_many, create_with_blob,
+    move_many_to_folder, replace_file_blob_refs,
 };
 pub use query::{
     AdminBlobUploaderRef, AdminFileFilters, StoragePolicyPurgeImpact, count_live_files,

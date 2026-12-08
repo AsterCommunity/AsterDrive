@@ -1,0 +1,349 @@
+//! The whole-tree attempt of COPY and MOVE, and what the node-by-node path does when a tree
+//! changes under it. Tests 11 (collections), 12 and 15 of the lock section of the adaptation
+//! design, and AsterDrive#856.
+
+use crate::common;
+use crate::lock_support::{EXCLUSIVE, account};
+
+use aster_drive::db::repository::{file_repo, folder_repo};
+use aster_forge_db::interleave::Scenario;
+use std::rc::Rc;
+
+async fn personal(state: &aster_drive::runtime::PrimaryAppState, name: &str) -> (i64, String) {
+    let user = common::create_test_account(state, name, &format!("{name}@example.com"), "pass1234")
+        .await
+        .unwrap();
+    (user.id, account(state, user.id, None, None).await)
+}
+
+async fn root_folder_id(
+    state: &aster_drive::runtime::PrimaryAppState,
+    user_id: i64,
+    name: &str,
+) -> Option<i64> {
+    folder_repo::find_by_name_in_parent(state.writer_db(), user_id, None, name)
+        .await
+        .unwrap()
+        .map(|folder| folder.id)
+}
+
+/// Test 15 and AsterDrive#856: a MOVE onto the source under another spelling renames it in place,
+/// whatever `Overwrite` says. Where the spelling does not resolve to the source (case on a
+/// case-sensitive database), it is an ordinary MOVE to a new name.
+#[actix_web::test]
+async fn a_move_onto_the_source_under_another_spelling_renames_it_in_place() {
+    let (app, state) = setup_with_webdav!(with_state);
+    let (user_id, auth) = personal(&state, "rename-in-place").await;
+
+    for overwrite in ["T", "F"] {
+        // A folder with members, then an empty folder, then a file.
+        for (kind, source, destination, renamed) in [
+            (
+                "tree",
+                "/webdav/caf%C3%A9/",
+                "/webdav/cafe%CC%81/",
+                "cafe\u{301}",
+            ),
+            ("empty", "/webdav/caf%C3%A9/", "/webdav/CAF%C3%89/", "CAFÉ"),
+            (
+                "file",
+                "/webdav/caf%C3%A9.txt",
+                "/webdav/cafe%CC%81.txt",
+                "cafe\u{301}.txt",
+            ),
+        ] {
+            match kind {
+                "file" => assert_eq!(dav!(app, auth, "PUT", source, [], "body").0, 201),
+                _ => {
+                    assert_eq!(dav!(app, auth, "MKCOL", source).0, 201);
+                    if kind == "tree" {
+                        let member = format!("{source}member.txt");
+                        assert_eq!(dav!(app, auth, "PUT", member.as_str(), [], "member").0, 201);
+                    }
+                }
+            }
+            let before = match kind {
+                "file" => {
+                    file_repo::find_by_name_in_folder(state.writer_db(), user_id, None, "café.txt")
+                        .await
+                        .unwrap()
+                        .map(|file| file.id)
+                }
+                _ => root_folder_id(&state, user_id, "café").await,
+            }
+            .unwrap();
+            let in_place = match kind {
+                "file" => {
+                    file_repo::find_by_name_in_folder(state.writer_db(), user_id, None, renamed)
+                        .await
+                        .unwrap()
+                        .is_some_and(|file| file.id == before)
+                }
+                _ => root_folder_id(&state, user_id, renamed).await == Some(before),
+            };
+
+            let (status, _, body) = dav!(
+                app,
+                auth,
+                "MOVE",
+                source,
+                [
+                    ("Destination", destination.to_owned()),
+                    ("Overwrite", overwrite.to_owned())
+                ]
+            );
+            assert_eq!(status, 201, "{kind} with Overwrite {overwrite}: {body}");
+            let after = match kind {
+                "file" => {
+                    file_repo::find_by_name_in_folder(state.writer_db(), user_id, None, renamed)
+                        .await
+                        .unwrap()
+                        .map(|file| (file.id, file.name))
+                }
+                _ => folder_repo::find_by_name_in_parent(state.writer_db(), user_id, None, renamed)
+                    .await
+                    .unwrap()
+                    .map(|folder| (folder.id, folder.name)),
+            }
+            .expect("the new name is listed");
+            if in_place {
+                assert_eq!(
+                    after,
+                    (before, renamed.to_owned()),
+                    "{kind}: the row and the spelling"
+                );
+            }
+            if kind == "tree" {
+                let member = format!("{destination}member.txt");
+                let (status, _, body) = dav!(app, auth, "GET", member.as_str());
+                assert_eq!((status, body.as_str()), (200, "member"));
+            }
+            let _ = dav!(app, auth, "DELETE", destination);
+        }
+    }
+}
+
+/// Test 15, locks: a rename in place is never declined, so an unsatisfied lock is the answer;
+/// with its token the rename commits and the lock, rooted at the old URL, is gone.
+#[actix_web::test]
+async fn a_rename_in_place_meets_the_locks_of_the_source_tree() {
+    let (app, state) = setup_with_webdav!(with_state);
+    let (user_id, auth) = personal(&state, "rename-locked").await;
+    assert_eq!(dav!(app, auth, "MKCOL", "/webdav/caf%C3%A9/").0, 201);
+    assert_eq!(
+        dav!(app, auth, "PUT", "/webdav/caf%C3%A9/m.txt", [], "m").0,
+        201
+    );
+    let folder = root_folder_id(&state, user_id, "café").await.unwrap();
+    let (_, token, _) = dav!(
+        app,
+        auth,
+        "LOCK",
+        "/webdav/caf%C3%A9/m.txt",
+        [("Depth", "0"), ("Content-Type", "application/xml")],
+        EXCLUSIVE
+    );
+    let token = token.unwrap();
+
+    let refused = dav!(
+        app,
+        auth,
+        "MOVE",
+        "/webdav/caf%C3%A9/",
+        [("Destination", "/webdav/cafe%CC%81/")]
+    );
+    assert_eq!(refused.0, 423);
+    assert_eq!(root_folder_id(&state, user_id, "café").await, Some(folder));
+
+    let renamed = dav!(
+        app,
+        auth,
+        "MOVE",
+        "/webdav/caf%C3%A9/",
+        [
+            ("Destination", "/webdav/cafe%CC%81/".to_owned()),
+            ("If", format!("</webdav/caf%C3%A9/m.txt> (<{token}>)")),
+        ]
+    );
+    assert_eq!(renamed.0, 201);
+    assert_eq!(
+        root_folder_id(&state, user_id, "cafe\u{301}").await,
+        Some(folder)
+    );
+    assert!(
+        aster_drive::db::repository::lock_repo::find_by_token(state.writer_db(), &token)
+            .await
+            .unwrap()
+            .is_none(),
+        "a lock does not move with its resource"
+    );
+}
+
+/// Test 11, collections, and a destination inside the source under another spelling: 403 before
+/// anything else, for MOVE and for a COPY with members.
+#[actix_web::test]
+async fn a_collection_cannot_go_into_itself_under_any_spelling() {
+    let (app, state) = setup_with_webdav!(with_state);
+    let (user_id, auth) = personal(&state, "into-itself").await;
+    assert_eq!(dav!(app, auth, "MKCOL", "/webdav/caf%C3%A9/").0, 201);
+    assert_eq!(dav!(app, auth, "MKCOL", "/webdav/caf%C3%A9/x/").0, 201);
+    assert_eq!(
+        dav!(app, auth, "PUT", "/webdav/caf%C3%A9/x/f.txt", [], "f").0,
+        201
+    );
+    let folder = root_folder_id(&state, user_id, "café").await.unwrap();
+
+    let cases = [
+        // The destination is the folder that contains the source.
+        ("/webdav/caf%C3%A9/x/", "/webdav/cafe%CC%81/"),
+        ("/webdav/caf%C3%A9/x/", "/webdav/CAF%C3%89/"),
+        // The destination lies inside the source.
+        ("/webdav/caf%C3%A9/", "/webdav/cafe%CC%81/x/inner/"),
+        ("/webdav/caf%C3%A9/", "/webdav/CAF%C3%89/inner/"),
+    ];
+    for method in ["MOVE", "COPY"] {
+        for overwrite in ["T", "F"] {
+            for (source, destination) in cases {
+                let aliased = destination.contains("CAF%C3%89");
+                let resolves =
+                    !aliased || root_folder_id(&state, user_id, "CAFÉ").await == Some(folder);
+                let (status, _, body) = dav!(
+                    app,
+                    auth,
+                    method,
+                    source,
+                    [
+                        ("Destination", destination.to_owned()),
+                        ("Overwrite", overwrite.to_owned()),
+                        ("Depth", "infinity".to_owned()),
+                    ]
+                );
+                if resolves {
+                    assert_eq!(status, 403, "{method} {source} to {destination}: {body}");
+                } else {
+                    let _ = dav!(app, auth, "DELETE", destination);
+                }
+                let (status, _, body) = dav!(app, auth, "GET", "/webdav/caf%C3%A9/x/f.txt");
+                assert_eq!(
+                    (status, body.as_str()),
+                    (200, "f"),
+                    "{method} {source} to {destination}"
+                );
+                assert_eq!(root_folder_id(&state, user_id, "café").await, Some(folder));
+            }
+        }
+    }
+}
+
+/// A `Depth: 0` COPY of a collection into itself copies the collection alone, which is valid.
+#[actix_web::test]
+async fn a_depth_zero_copy_into_the_source_creates_one_empty_collection() {
+    let (app, state) = setup_with_webdav!(with_state);
+    let (_, auth) = personal(&state, "depth-zero").await;
+    assert_eq!(dav!(app, auth, "MKCOL", "/webdav/dir/").0, 201);
+    assert_eq!(dav!(app, auth, "PUT", "/webdav/dir/f.txt", [], "f").0, 201);
+    let (status, _, body) = dav!(
+        app,
+        auth,
+        "COPY",
+        "/webdav/dir/",
+        [("Destination", "/webdav/dir/sub/"), ("Depth", "0")]
+    );
+    assert_eq!(status, 201, "{body}");
+    assert_eq!(
+        dav!(app, auth, "PROPFIND", "/webdav/dir/sub/", [("Depth", "0")]).0,
+        207
+    );
+    assert_eq!(dav!(app, auth, "GET", "/webdav/dir/sub/f.txt").0, 404);
+}
+
+/// Test 12: a member added to a collection while a node-by-node MOVE empties it had no step of its
+/// own. The collection stays with it, and the 207 names it with 409. Expected to fail on the old
+/// code, which deleted the whole tree in the last step.
+#[actix_web::test]
+async fn a_member_added_during_a_node_by_node_move_keeps_its_collection() {
+    let (app, state) = setup_with_webdav!(with_state);
+    let app = Rc::new(app);
+    let (_, auth) = personal(&state, "late-member").await;
+    assert_eq!(dav!(*app, auth, "MKCOL", "/webdav/src/").0, 201);
+    assert_eq!(dav!(*app, auth, "PUT", "/webdav/src/f.txt", [], "f").0, 201);
+
+    // The steps of MOVE /src/ to /dst/: PrepareCollection, MoveFile, then DeleteCollection.
+    let scenario = Scenario::new();
+    let before_step = scenario.arm("webdav_mutation.before_step").unwrap();
+    before_step.pass(2);
+    let transfer = scenario.spawn_local("move", {
+        let app = app.clone();
+        let auth = auth.clone();
+        async move {
+            dav!(
+                *app,
+                auth,
+                "MOVE",
+                "/webdav/src/",
+                [("Destination", "/webdav/dst/")]
+            )
+        }
+    });
+    let paused = before_step.reached().await.unwrap();
+    assert_eq!(
+        dav!(*app, auth, "PUT", "/webdav/src/late.txt", [], "late").0,
+        201
+    );
+    paused.release();
+    let (status, _, body) = transfer.join().await.unwrap();
+    assert_eq!(status, 207, "{body}");
+    assert!(
+        body.contains("/webdav/src/") && body.contains("409"),
+        "{body}"
+    );
+    assert_eq!(dav!(*app, auth, "GET", "/webdav/src/late.txt").2, "late");
+    assert_eq!(dav!(*app, auth, "GET", "/webdav/dst/f.txt").2, "f");
+}
+
+/// Test 12, replacement: a member added to a destination collection that a file replaces keeps
+/// the collection, and the file is not transferred.
+#[actix_web::test]
+async fn a_member_added_to_a_replaced_collection_keeps_it() {
+    let (app, state) = setup_with_webdav!(with_state);
+    let app = Rc::new(app);
+    let (_, auth) = personal(&state, "late-replaced").await;
+    assert_eq!(
+        dav!(*app, auth, "PUT", "/webdav/file.txt", [], "file").0,
+        201
+    );
+    assert_eq!(dav!(*app, auth, "MKCOL", "/webdav/dst/").0, 201);
+    assert_eq!(
+        dav!(*app, auth, "PUT", "/webdav/dst/old.txt", [], "old").0,
+        201
+    );
+
+    // The steps: DeleteFile of old.txt, DeleteCollection of /dst/, then MoveFile.
+    let scenario = Scenario::new();
+    let before_step = scenario.arm("webdav_mutation.before_step").unwrap();
+    before_step.pass(1);
+    let transfer = scenario.spawn_local("replace", {
+        let app = app.clone();
+        let auth = auth.clone();
+        async move {
+            dav!(
+                *app,
+                auth,
+                "MOVE",
+                "/webdav/file.txt",
+                [("Destination", "/webdav/dst"), ("Overwrite", "T")]
+            )
+        }
+    });
+    let paused = before_step.reached().await.unwrap();
+    assert_eq!(
+        dav!(*app, auth, "PUT", "/webdav/dst/late.txt", [], "late").0,
+        201
+    );
+    paused.release();
+    let (status, _, body) = transfer.join().await.unwrap();
+    assert_eq!(status, 207, "{body}");
+    assert!(body.contains("409"), "{body}");
+    assert_eq!(dav!(*app, auth, "GET", "/webdav/dst/late.txt").2, "late");
+    assert_eq!(dav!(*app, auth, "GET", "/webdav/file.txt").2, "file");
+}
