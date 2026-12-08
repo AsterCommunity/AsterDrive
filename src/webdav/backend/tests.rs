@@ -1,6 +1,5 @@
 //! Revalidation of the WebDAV root against HTTP conditions.
 
-
 use super::*;
 use aster_forge_db::DatabaseConfig;
 
