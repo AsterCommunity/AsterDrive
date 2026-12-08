@@ -4104,7 +4104,10 @@ async fn test_retry_task_reloads_max_attempts_from_runtime_config() {
     assert_eq!(body["data"]["status"], "pending");
     assert_eq!(body["data"]["attempt_count"], 0);
     assert_eq!(body["data"]["max_attempts"], 4);
-    assert!(wakeup.take(), "manual task retry should wake the dispatcher");
+    assert!(
+        wakeup.take(),
+        "manual task retry should wake the dispatcher"
+    );
 
     let stored = background_task_repo::find_by_id(state.writer_db(), task.id)
         .await

@@ -344,9 +344,14 @@ async fn encrypted_credential_info_failure_states_and_runtime_revocation() {
 #[test]
 fn cleanup_snapshot_contains_only_bound_ciphertext() {
     let plaintext = serde_json::to_string(&payload()).unwrap();
-    let ciphertext =
-        crypto::encrypt_connector_credential(KEY, 7, GoogleDriveConnector::ID.as_str(), 1, &plaintext)
-            .unwrap();
+    let ciphertext = crypto::encrypt_connector_credential(
+        KEY,
+        7,
+        GoogleDriveConnector::ID.as_str(),
+        1,
+        &plaintext,
+    )
+    .unwrap();
     let snapshot = super::super::StoragePolicyCleanupDriverSnapshot::encode(
         GoogleDriveConnector::ID,
         1,

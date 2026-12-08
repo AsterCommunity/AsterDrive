@@ -220,8 +220,8 @@ mod tests {
             "asterdrive.storage.remote",
             "asterdrive.storage.onedrive",
         ] {
-            let connector_id =
-                aster_drive_storage::ConnectorId::parse(connector_id).expect("built-in connector id");
+            let connector_id = aster_drive_storage::ConnectorId::parse(connector_id)
+                .expect("built-in connector id");
             validate_storage_policy_driver(&connectors, &config, &connector_id).unwrap_or_else(
                 |error| panic!("cluster profile rejected shared connector {connector_id}: {error}"),
             );

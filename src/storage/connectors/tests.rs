@@ -656,8 +656,7 @@ fn registry_rejects_invalid_cross_connector_promotion_contracts() {
     assert!(error.to_string().contains("tencent_cos_secret_key"));
 
     let mut incompatible_credentials = target;
-    incompatible_credentials.promotions[0].source_connector_id =
-        LocalConnector::ID;
+    incompatible_credentials.promotions[0].source_connector_id = LocalConnector::ID;
     let error = match StorageConnectorRegistry::new(vec![
         Arc::new(LocalConnector),
         contract_connector(incompatible_credentials),
@@ -1091,13 +1090,19 @@ fn built_in_connector_capacity_claims_match_runtime_probe_support() {
 
     for connector_id in capacity_supported {
         assert!(
-            connector(connector_id.clone()).descriptor().capabilities.capacity,
+            connector(connector_id.clone())
+                .descriptor()
+                .capabilities
+                .capacity,
             "{connector_id} should advertise capacity probing"
         );
     }
     for connector_id in capacity_unsupported {
         assert!(
-            !connector(connector_id.clone()).descriptor().capabilities.capacity,
+            !connector(connector_id.clone())
+                .descriptor()
+                .capabilities
+                .capacity,
             "{connector_id} should not advertise a portable capacity probe"
         );
     }
@@ -1267,13 +1272,13 @@ fn transfer_strategy_descriptors_keep_upload_and_download_copy_distinct() {
             );
         } else {
             assert_transfer_strategy_copy(
-            &descriptor(connector_id.clone()),
-            "object_storage_upload_strategy",
-            "upload_strategy_relay_stream",
-            "upload_strategy_relay_stream_desc",
-            "upload_strategy_presigned",
-            "upload_strategy_presigned_desc",
-        );
+                &descriptor(connector_id.clone()),
+                "object_storage_upload_strategy",
+                "upload_strategy_relay_stream",
+                "upload_strategy_relay_stream_desc",
+                "upload_strategy_presigned",
+                "upload_strategy_presigned_desc",
+            );
         }
         assert_transfer_strategy_copy(
             &descriptor(connector_id.clone()),

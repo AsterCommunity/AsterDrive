@@ -1096,12 +1096,8 @@ impl StorageConnector for OneDriveConnector {
                 Some(saved) => saved,
                 None => return Ok(false),
             };
-        let payload: OneDriveCredentialV1 = super::decode_typed_connector_credential(
-            encryption_key,
-            &saved,
-            &Self::ID,
-            1,
-        )?;
+        let payload: OneDriveCredentialV1 =
+            super::decode_typed_connector_credential(encryption_key, &saved, &Self::ID, 1)?;
         let config = Self::decode_config(policy)?;
         let tenant = normalized_option(config.tenant.clone()).unwrap_or_else(|| "common".into());
         if payload.application.cloud == config.cloud && payload.application.tenant == tenant {
@@ -1262,10 +1258,9 @@ impl StorageConnector for OneDriveConnector {
                 error,
             )
         })?;
-        if current
-            .as_ref()
-            .is_none_or(|row| row.revision != expected_revision || row.connector_id != Self::ID.as_str())
-        {
+        if current.as_ref().is_none_or(|row| {
+            row.revision != expected_revision || row.connector_id != Self::ID.as_str()
+        }) {
             return Err(StorageConnectorAuthorizationError::new(
                 StorageAuthorizationFailureReason::InvalidState,
                 AsterError::validation_error(
@@ -2525,13 +2520,9 @@ mod tests {
         )
         .await
         .unwrap();
-        let mut payload: OneDriveCredentialV1 = super::super::decode_typed_connector_credential(
-            KEY,
-            &first,
-            &OneDriveConnector::ID,
-            1,
-        )
-        .unwrap();
+        let mut payload: OneDriveCredentialV1 =
+            super::super::decode_typed_connector_credential(KEY, &first, &OneDriveConnector::ID, 1)
+                .unwrap();
         payload.authorization = Some(OneDriveAuthorizationCredentialV1 {
             account_label: Some("Documents".to_string()),
             subject: Some("root".to_string()),
