@@ -10,11 +10,14 @@
 //!
 //! [`refuse_unusable_auth_keys`] runs after the declared `config.toml` migrations (which rename
 //! `auth.mfa_secret_key`, the earlier name of `auth.master_key`) and before any secret is
-//! generated: a configuration that sets an envelope key to an empty or non-compliant value is
-//! refused before `config.toml` is written.
+//! generated: a configuration that sets an envelope key or `auth.jwt_secret` to an empty or
+//! non-compliant value is refused before `config.toml` is written.
 
 use aster_forge_config::generated_secrets::GeneratedSecret;
-use aster_forge_crypto::{MasterKey, MasterKeyProblem};
+use aster_forge_crypto::{
+    MAX_MASTER_KEY_BYTES, MIN_MASTER_KEY_BYTES, MIN_MASTER_KEY_DISTINCT_BYTES, MasterKey,
+    MasterKeyProblem,
+};
 
 use crate::errors::{AsterError, Result};
 
@@ -98,11 +101,41 @@ impl MasterKeySetting {
 pub(crate) fn master_key(setting: MasterKeySetting, configured: &str) -> Result<MasterKey> {
     MasterKey::new(configured).map_err(|problem| {
         AsterError::config_error(format!(
-            "{}: {problem}; {}",
+            "{} {}; {}",
             setting.name(),
+            describe(problem),
             setting.fix(problem)
         ))
     })
+}
+
+/// What is wrong with a key, without a remedy. `MasterKeyProblem`'s own text also tells the
+/// operator to change the value in place, which leaves the secrets an earlier release sealed with
+/// it unreadable; the remedy is [`MasterKeySetting::fix`]'s.
+fn describe(problem: MasterKeyProblem) -> String {
+    match problem {
+        MasterKeyProblem::TooShort => format!("is shorter than {MIN_MASTER_KEY_BYTES} bytes"),
+        MasterKeyProblem::TooLong => format!("is longer than {MAX_MASTER_KEY_BYTES} bytes"),
+        MasterKeyProblem::SurroundingWhitespace => "starts or ends with whitespace".to_owned(),
+        MasterKeyProblem::InvalidCharacter => {
+            "contains a character outside printable ASCII".to_owned()
+        }
+        MasterKeyProblem::Weak => {
+            format!("has fewer than {MIN_MASTER_KEY_DISTINCT_BYTES} distinct characters")
+        }
+    }
+}
+
+/// Refuses an `auth.jwt_secret` too short to sign with, reporting lengths and never the value.
+pub(super) fn check_jwt_secret(configured: &str) -> Result<()> {
+    let minimum = aster_forge_auth::JwtAlgorithm::Hs256.minimum_key_bytes();
+    let actual = configured.len();
+    if actual < minimum {
+        return Err(AsterError::config_error(format!(
+            "auth.jwt_secret must be at least {minimum} bytes for HS256 (got {actual} bytes)"
+        )));
+    }
+    Ok(())
 }
 
 /// Refuses, before any secret is generated, an envelope key whose effective value (the
@@ -113,6 +146,9 @@ pub(crate) fn master_key(setting: MasterKeySetting, configured: &str) -> Result<
 /// - not a quoted string in `config.toml`: the configuration would load it as its text;
 /// - one [`MasterKey`] refuses, so a key the operator has to replace never gets generated
 ///   secrets written next to it.
+///
+/// An `auth.jwt_secret` that is set is checked here too: Forge would replace an empty one with a
+/// generated value, but a configured secret is never replaced.
 ///
 /// `file_content` is the configuration after the declared migrations; `env_value` returns the
 /// value the loader's environment source sets for a dotted key. Values are never reported.
@@ -159,7 +195,13 @@ pub(super) fn refuse_unusable_auth_keys(
             }
         }
     }
-    Ok(())
+    let jwt_secret = env_value("auth.jwt_secret").or_else(|| {
+        auth.as_ref()
+            .and_then(|auth| auth.get("jwt_secret"))
+            .and_then(toml::Value::as_str)
+            .map(str::to_owned)
+    });
+    jwt_secret.as_deref().map_or(Ok(()), check_jwt_secret)
 }
 
 /// A new secret for a missing `[auth]` key: Forge's master-key generator (32 random bytes as

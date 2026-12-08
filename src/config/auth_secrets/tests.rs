@@ -221,8 +221,38 @@ fn current_names_and_values_are_accepted() {
             Some("not toml ["),
             env(&[("auth.legacy_mfa_secret_key", "")]),
         ),
-        (None, env(&[("auth.jwt_secret", "")])),
     ] {
         check(content, variables).expect("the current names are accepted");
+    }
+}
+
+/// The environment value decides when both are set; an absent secret is generated later.
+#[test]
+fn a_short_effective_jwt_secret_is_refused_and_a_missing_one_is_not() {
+    let compliant = format!("[auth]\njwt_secret = \"{COMPLIANT}\"\n");
+    for (content, variables, length) in [
+        (Some("[auth]\njwt_secret = \"\"\n"), env(&[]), 0),
+        (Some("[auth]\njwt_secret = \"short\"\n"), env(&[]), 5),
+        (Some(&*compliant), env(&[("auth.jwt_secret", "")]), 0),
+        (None, env(&[("auth.jwt_secret", "")]), 0),
+        (None, env(&[("auth.jwt_secret", "short")]), 5),
+    ] {
+        let error = check(content, variables)
+            .expect_err("a short JWT secret must be refused before generation")
+            .to_string();
+        assert!(error.contains("auth.jwt_secret"), "{error}");
+        assert!(error.contains(&format!("got {length} bytes")), "{error}");
+    }
+
+    for (content, variables) in [
+        (None, env(&[])),
+        (Some("[auth]\n"), env(&[])),
+        (Some(&*compliant), env(&[])),
+        (
+            Some("[auth]\njwt_secret = \"\"\n"),
+            env(&[("auth.jwt_secret", COMPLIANT)]),
+        ),
+    ] {
+        check(content, variables).unwrap();
     }
 }
