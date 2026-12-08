@@ -282,7 +282,8 @@ async fn insert_test_resource_lock(
                 .or(file.owner_user_id)
                 .expect("file workspace should exist"),
         )
-        .await;
+        .await
+        .map(aster_forge_db::lock::Locked::into_row);
         match &result {
             Ok(_) => aster_forge_db::transaction::commit(txn).await.unwrap(),
             Err(_) => aster_forge_db::transaction::rollback(txn).await.unwrap(),

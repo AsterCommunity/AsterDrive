@@ -2629,7 +2629,8 @@ async fn test_admin_locks_support_explicit_sorting() {
         .unwrap();
     let namespace = lock_namespace_repo::ensure_and_lock(&txn, LockWorkspaceType::Personal, 1)
         .await
-        .expect("personal lock namespace should exist");
+        .expect("personal lock namespace should exist")
+        .into_row();
     aster_forge_db::transaction::commit(txn).await.unwrap();
 
     for (path, mode, depth) in [
