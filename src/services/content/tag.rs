@@ -514,7 +514,7 @@ enum TagMutation {
 async fn mutate_tags_on<C: aster_forge_db::transaction::InTransaction>(
     db: &C,
     scope: WorkspaceStorageScope,
-    ctx: &crate::services::workspace::activity::ActivityContext,
+    actor: &crate::services::workspace::activity::ActivityActor,
     kind: EntityType,
     id: i64,
     mutation: &TagMutation,
@@ -525,23 +525,24 @@ async fn mutate_tags_on<C: aster_forge_db::transaction::InTransaction>(
         Folder(aster_drive_model::entities::folder::Model),
     }
 
-    let target = match kind {
+    // The decision time is read after the resource's last lock.
+    let (target, now) = match kind {
         EntityType::File => {
             let f = file_repo::lock_by_id(db, id).await?;
             crate::services::workspace::storage::ensure_active_file_scope(&f, scope)?;
-            let _current = crate::services::files::lock::enforce_file_mutation_on(
+            let current = crate::services::files::lock::enforce_file_mutation_on(
                 db,
                 &f,
                 &crate::services::files::lock::SubmittedLockCredentials::none(),
                 clock,
             )
             .await?;
-            Target::File(f.into_row())
+            (Target::File(f.into_row()), clock.now(&current)?)
         }
         EntityType::Folder => {
             let f = folder_repo::lock_by_id(db, id).await?;
             crate::services::workspace::storage::ensure_active_folder_scope(&f, scope)?;
-            let _current = crate::services::files::lock::enforce_folder_mutation_on(
+            let current = crate::services::files::lock::enforce_folder_mutation_on(
                 db,
                 &f,
                 aster_drive_model::types::LockDepth::Resource,
@@ -549,7 +550,7 @@ async fn mutate_tags_on<C: aster_forge_db::transaction::InTransaction>(
                 clock,
             )
             .await?;
-            Target::Folder(f.into_row())
+            (Target::Folder(f.into_row()), clock.now(&current)?)
         }
     };
     let before = property_repo::find_by_entity(db, kind, id)
@@ -587,18 +588,19 @@ async fn mutate_tags_on<C: aster_forge_db::transaction::InTransaction>(
         action,
         serde_json::json!({"previous_tag_ids":before,"tag_ids":after}),
     );
+    let ctx = actor.at(now);
     match target {
         Target::File(before) => {
             let mut after = before.clone();
             crate::services::workspace::activity::file_changed(
-                db, ctx, &before, &mut after, change,
+                db, &ctx, &before, &mut after, change,
             )
             .await?;
         }
         Target::Folder(before) => {
             let mut after = before.clone();
             crate::services::workspace::activity::folder_changed(
-                db, ctx, &before, &mut after, change,
+                db, &ctx, &before, &mut after, change,
             )
             .await?;
         }
@@ -616,19 +618,16 @@ pub(crate) async fn attach_to_entity_in_scope(
     load_tag_for_write_scope(state, scope, tag_id).await?;
     verify_entity_write(state, scope, entity_type, entity_id).await?;
     transaction::with_transaction(state.writer_db(), async |txn| {
-        let ctx = crate::services::workspace::activity::ActivityContext::actor(
+        let actor = crate::services::workspace::activity::ActivityActor::load(
             txn,
             scope.actor_user_id(),
             crate::services::workspace::activity::ActivitySource::Rest,
-            state.forge_stores().clock.now_unlocked(
-                aster_forge_db::clock::WaitBound::RowLocksOf("a workspace mutation transaction"),
-            )?,
         )
         .await?;
         mutate_tags_on(
             txn,
             scope,
-            &ctx,
+            &actor,
             entity_type,
             entity_id,
             &TagMutation::Attach(tag_id),
@@ -652,19 +651,16 @@ pub(crate) async fn detach_from_entity_in_scope(
     load_tag_for_write_scope(state, scope, tag_id).await?;
     verify_entity_write(state, scope, entity_type, entity_id).await?;
     transaction::with_transaction(state.writer_db(), async |txn| {
-        let ctx = crate::services::workspace::activity::ActivityContext::actor(
+        let actor = crate::services::workspace::activity::ActivityActor::load(
             txn,
             scope.actor_user_id(),
             crate::services::workspace::activity::ActivitySource::Rest,
-            state.forge_stores().clock.now_unlocked(
-                aster_forge_db::clock::WaitBound::RowLocksOf("a workspace mutation transaction"),
-            )?,
         )
         .await?;
         mutate_tags_on(
             txn,
             scope,
-            &ctx,
+            &actor,
             entity_type,
             entity_id,
             &TagMutation::Detach(tag_id),
@@ -689,19 +685,16 @@ pub(crate) async fn replace_entity_tags_in_scope(
     let unique_tag_ids = unique_ids(tag_ids)?;
     ensure_tags_belong_to_scope(state, scope, &unique_tag_ids).await?;
     transaction::with_transaction(state.writer_db(), async |txn| {
-        let ctx = crate::services::workspace::activity::ActivityContext::actor(
+        let actor = crate::services::workspace::activity::ActivityActor::load(
             txn,
             scope.actor_user_id(),
             crate::services::workspace::activity::ActivitySource::Rest,
-            state.forge_stores().clock.now_unlocked(
-                aster_forge_db::clock::WaitBound::RowLocksOf("a workspace mutation transaction"),
-            )?,
         )
         .await?;
         mutate_tags_on(
             txn,
             scope,
-            &ctx,
+            &actor,
             entity_type,
             entity_id,
             &TagMutation::Replace(unique_tag_ids.clone()),
@@ -729,20 +722,17 @@ pub(crate) async fn batch_attach_in_scope(
     folder_ids.sort_unstable();
     verify_entities_for_batch_write(state, scope, &file_ids, &folder_ids).await?;
     transaction::with_transaction(state.writer_db(), async |txn| {
-        let ctx = crate::services::workspace::activity::ActivityContext::actor(
+        let actor = crate::services::workspace::activity::ActivityActor::load(
             txn,
             scope.actor_user_id(),
             crate::services::workspace::activity::ActivitySource::Rest,
-            state.forge_stores().clock.now_unlocked(
-                aster_forge_db::clock::WaitBound::RowLocksOf("a workspace mutation transaction"),
-            )?,
         )
         .await?;
         for id in &file_ids {
             mutate_tags_on(
                 txn,
                 scope,
-                &ctx,
+                &actor,
                 EntityType::File,
                 *id,
                 &TagMutation::Attach(tag_id),
@@ -754,7 +744,7 @@ pub(crate) async fn batch_attach_in_scope(
             mutate_tags_on(
                 txn,
                 scope,
-                &ctx,
+                &actor,
                 EntityType::Folder,
                 *id,
                 &TagMutation::Attach(tag_id),
@@ -782,20 +772,17 @@ pub(crate) async fn batch_detach_in_scope(
     folder_ids.sort_unstable();
     verify_entities_for_batch_write(state, scope, &file_ids, &folder_ids).await?;
     transaction::with_transaction(state.writer_db(), async |txn| {
-        let ctx = crate::services::workspace::activity::ActivityContext::actor(
+        let actor = crate::services::workspace::activity::ActivityActor::load(
             txn,
             scope.actor_user_id(),
             crate::services::workspace::activity::ActivitySource::Rest,
-            state.forge_stores().clock.now_unlocked(
-                aster_forge_db::clock::WaitBound::RowLocksOf("a workspace mutation transaction"),
-            )?,
         )
         .await?;
         for id in &file_ids {
             mutate_tags_on(
                 txn,
                 scope,
-                &ctx,
+                &actor,
                 EntityType::File,
                 *id,
                 &TagMutation::Detach(tag_id),
@@ -807,7 +794,7 @@ pub(crate) async fn batch_detach_in_scope(
             mutate_tags_on(
                 txn,
                 scope,
-                &ctx,
+                &actor,
                 EntityType::Folder,
                 *id,
                 &TagMutation::Detach(tag_id),
