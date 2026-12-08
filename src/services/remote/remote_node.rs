@@ -197,7 +197,7 @@ pub async fn list_paginated<S: RemoteProtocolRuntimeState>(
             sort_order,
         )
         .await?;
-        Ok((items, total))
+        Ok::<_, AsterError>((items, total))
     })
     .await?;
     let node_ids: Vec<i64> = page.items.iter().map(|model| model.id).collect();

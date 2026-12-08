@@ -288,7 +288,6 @@ mod tests {
         let config = ConfigSyncConfig {
             backend: "redis".to_string(),
             endpoint: "http://operator:s3cret-token@cache.internal:6379/0".into(),
-            topic: "aster_drive.config_reload".to_string(),
         };
 
         let error = build_storage_change_bus(&config)

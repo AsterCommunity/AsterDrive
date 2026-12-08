@@ -103,6 +103,15 @@ impl From<aster_forge_config::SystemConfigStoreError> for AsterError {
     }
 }
 
+impl From<aster_forge_mail::MailConfigError> for AsterError {
+    /// A mail setting or address a Forge normalizer refused, outside the config registry (the
+    /// admin's test-email target): the request's fault. The text names the setting and the
+    /// problem, never the value.
+    fn from(value: aster_forge_mail::MailConfigError) -> Self {
+        Self::validation_error(value.to_string())
+    }
+}
+
 impl From<aster_forge_mail::MailDeliveryError> for AsterError {
     fn from(value: aster_forge_mail::MailDeliveryError) -> Self {
         use aster_forge_mail::MailDeliveryError;

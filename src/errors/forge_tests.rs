@@ -516,3 +516,14 @@ fn unstorable_clock_readings_are_one_internal_error() {
         );
     }
 }
+
+#[test]
+fn a_refused_mail_address_is_a_validation_error_without_the_value() {
+    let error = aster_forge_mail::normalize_mail_address_config_value("not-an-address@@x")
+        .expect_err("the address is malformed");
+    let display = error.to_string();
+    let error = AsterError::from(error);
+
+    assert_maps(&error, "E005", StatusCode::BAD_REQUEST, &display);
+    assert!(!error.message().contains("not-an-address"), "{error}");
+}

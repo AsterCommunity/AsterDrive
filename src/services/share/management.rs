@@ -189,7 +189,7 @@ pub(crate) async fn list_shares_paginated_in_scope(
             }
         };
         let items = build_my_share_infos(state.reader_db(), shares).await?;
-        Ok((items, total))
+        Ok::<_, AsterError>((items, total))
     })
     .await?;
     tracing::debug!(
