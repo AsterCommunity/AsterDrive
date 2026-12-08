@@ -185,16 +185,18 @@ async fn claim_candidates_on<C: ConnectionTrait>(
 }
 
 #[cfg(test)]
+/// The claim's CAS under the lane's quota lock, at `claimed_at` instead of the clock's reading,
+/// with the stale and expiry times derived from [`TASK_LEASE_TTL`] as the production claim does.
 pub(super) async fn claim_candidates_for_lane(
     db: &sea_orm::DatabaseConnection,
     store: &aster_forge_config::SystemConfigStore,
     lane: TaskLaneConfig,
     max_claim: usize,
     candidates: &[TaskClaimCandidate],
-    stale_before: DateTime<Utc>,
     claimed_at: DateTime<Utc>,
-    expires_at: DateTime<Utc>,
 ) -> Result<Vec<ClaimedTask>> {
+    let stale_before = TASK_LEASE_TTL.stale_before(claimed_at);
+    let expires_at = TASK_LEASE_TTL.expires_at(claimed_at);
     transaction::with_transaction(db, async |txn| {
         config_repo::find_locked_in(store, txn, lane_lock_key(lane.lane)).await?;
         let available = if let Some(limit) = lane.cluster_limit {

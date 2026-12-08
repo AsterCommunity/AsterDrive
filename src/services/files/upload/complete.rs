@@ -18,6 +18,7 @@ mod provider_resumable;
 mod tests;
 
 use std::future::Future;
+use std::pin::{Pin, pin};
 use std::time::Instant;
 use tokio::time::{Duration, MissedTickBehavior};
 
@@ -46,10 +47,12 @@ use self::provider_resumable::complete_provider_resumable_upload;
 const UNRESOLVED_UPLOAD_ACTOR_USERNAME: &str = "<unresolved>";
 const ASSEMBLY_LEASE_REFRESH_INTERVAL: Duration = Duration::from_secs(10);
 
+/// Runs `operation` while refreshing the session's assembly lease. It borrows the pinned future: one
+/// taken by value would be stored in the caller's future, in this one and again where it is pinned.
 async fn run_with_assembly_lease<T, F>(
     state: &PrimaryAppState,
     upload_id: &str,
-    operation: F,
+    mut operation: Pin<&mut F>,
 ) -> Result<T>
 where
     F: Future<Output = Result<T>>,
@@ -57,10 +60,9 @@ where
     let mut refresh = tokio::time::interval(ASSEMBLY_LEASE_REFRESH_INTERVAL);
     refresh.set_missed_tick_behavior(MissedTickBehavior::Delay);
     refresh.tick().await;
-    tokio::pin!(operation);
     loop {
         tokio::select! {
-            result = &mut operation => return result,
+            result = operation.as_mut() => return result,
             _ = refresh.tick() => {
                 if !crate::db::repository::upload_session_repo::touch_assembling(
                     state.writer_db(), upload_id, chrono::Utc::now()
@@ -133,7 +135,7 @@ async fn complete_upload_impl_with_hints(
             aster_drive_metrics::UploadPhase::Complete,
         )
     });
-    let completion = async move {
+    let mut completion = pin!(async move {
         match plan {
             CompletionPlan::ReturnCompleted => {
                 find_file_by_session(state.writer_db(), &session).await
@@ -160,11 +162,11 @@ async fn complete_upload_impl_with_hints(
                 .await
             }
         }
-    };
+    });
     let result = if !should_refresh_lease {
-        completion.await
+        completion.as_mut().await
     } else {
-        run_with_assembly_lease(state, &upload_id, completion).await
+        run_with_assembly_lease(state, &upload_id, completion.as_mut()).await
     };
     tracing::debug!(
         upload_id = %upload_id,

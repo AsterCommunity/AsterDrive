@@ -175,9 +175,13 @@ mod tests {
         .expect("deployment topology test database should connect")
         .writer()
         .clone();
-        crate::db::connection::migrate(&db, aster_forge_utils::id::RuntimeId::generate())
-            .await
-            .expect("deployment topology test migrations should run");
+        crate::db::connection::migrate(
+            &db,
+            aster_forge_utils::id::RuntimeId::generate(),
+            std::sync::Arc::new(aster_forge_utils::time::SystemClock),
+        )
+        .await
+        .expect("deployment topology test migrations should run");
         db
     }
 

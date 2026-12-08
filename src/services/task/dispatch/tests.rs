@@ -54,10 +54,13 @@ async fn build_dispatch_test_db() -> (
     .expect("dispatch test DB should connect")
     .writer()
     .clone();
-    let forge_stores =
-        crate::db::connection::migrate(&db, aster_forge_utils::id::RuntimeId::generate())
-            .await
-            .expect("dispatch test migrations should succeed");
+    let forge_stores = crate::db::connection::migrate(
+        &db,
+        aster_forge_utils::id::RuntimeId::generate(),
+        std::sync::Arc::new(aster_forge_utils::time::SystemClock),
+    )
+    .await
+    .expect("dispatch test migrations should succeed");
     crate::db::repository::config_repo::ensure_defaults_with_env(
         &db,
         &forge_stores.system_config,
@@ -959,9 +962,7 @@ async fn claim_candidates_for_lane_claims_batch_up_to_rechecked_capacity() {
         test_lane_config(TaskLane::Archive, 2, true),
         2,
         &candidates,
-        claimed_at - chrono::Duration::seconds(60),
         claimed_at,
-        super::TASK_LEASE_TTL.expires_at(claimed_at),
     )
     .await
     .expect("batch claim should succeed");
@@ -1015,9 +1016,7 @@ async fn claim_candidates_for_lane_skips_claim_when_rechecked_capacity_is_full()
         test_lane_config(TaskLane::Thumbnail, 1, true),
         2,
         &candidates,
-        claimed_at - chrono::Duration::seconds(60),
         claimed_at,
-        super::TASK_LEASE_TTL.expires_at(claimed_at),
     )
     .await
     .expect("full lane batch claim should succeed without claiming");
@@ -1066,9 +1065,7 @@ async fn claim_candidates_for_lane_continues_after_stale_candidate_loses_cas() {
         test_lane_config(TaskLane::Archive, 1, true),
         2,
         &candidates,
-        claimed_at - chrono::Duration::seconds(60),
         claimed_at,
-        super::TASK_LEASE_TTL.expires_at(claimed_at),
     )
     .await
     .expect("batch claim should skip stale CAS misses");
@@ -1208,9 +1205,7 @@ async fn local_claim_capacity_is_independent_from_cluster_active_count() {
         config,
         1,
         &[claim_candidate(0, &pending)],
-        now - chrono::Duration::seconds(60),
         now,
-        now + chrono::Duration::seconds(60),
     )
     .await
     .unwrap();
@@ -1238,9 +1233,7 @@ async fn zero_available_slots_never_claim_and_cluster_limit_is_atomic() {
             config,
             0,
             &candidates,
-            now - chrono::Duration::seconds(60),
             now,
-            now + chrono::Duration::seconds(60)
         )
         .await
         .unwrap()
@@ -1253,9 +1246,7 @@ async fn zero_available_slots_never_claim_and_cluster_limit_is_atomic() {
             config,
             1,
             &candidates,
-            now - chrono::Duration::seconds(60),
             now,
-            now + chrono::Duration::seconds(60)
         ),
         claim_candidates_for_lane(
             &db,
@@ -1263,9 +1254,7 @@ async fn zero_available_slots_never_claim_and_cluster_limit_is_atomic() {
             config,
             1,
             &candidates,
-            now - chrono::Duration::seconds(60),
             now,
-            now + chrono::Duration::seconds(60)
         )
     );
     assert_eq!(a.unwrap().len() + b.unwrap().len(), 1);
@@ -1640,7 +1629,7 @@ async fn stale_runtime_snapshot_cannot_bypass_the_authoritative_cluster_quota() 
         .forge_stores
         .system_config
         .upsert(aster_forge_config::SystemConfigUpsert {
-            key: key,
+            key,
             value: "1",
             visibility: None,
             sensitivity: None,
@@ -1664,7 +1653,7 @@ async fn stale_runtime_snapshot_cannot_bypass_the_authoritative_cluster_quota() 
         .forge_stores
         .system_config
         .upsert(aster_forge_config::SystemConfigUpsert {
-            key: key,
+            key,
             value: "2",
             visibility: None,
             sensitivity: None,

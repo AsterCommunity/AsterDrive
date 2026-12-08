@@ -271,10 +271,14 @@ mod tests {
         .writer()
         .clone();
         let instance = aster_forge_utils::id::RuntimeId::generate();
-        let leases = crate::db::connection::migrate(&db, instance.clone())
-            .await
-            .unwrap()
-            .runtime_leases;
+        let leases = crate::db::connection::migrate(
+            &db,
+            instance.clone(),
+            std::sync::Arc::new(aster_forge_utils::time::SystemClock),
+        )
+        .await
+        .unwrap()
+        .runtime_leases;
         runtime
             .configure_tunnel_owner_directory(
                 db,

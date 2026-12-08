@@ -23,9 +23,13 @@ use super::{StorageConnector, StorageConnectorCredentialInput, StoragePolicyConn
 pub(crate) async fn migrate_current_storage_test_schema(
     database: &DatabaseConnection,
 ) -> crate::db::forge_stores::ForgeStores {
-    crate::db::connection::migrate(database, aster_forge_utils::id::RuntimeId::generate())
-        .await
-        .expect("test database migrations should succeed")
+    crate::db::connection::migrate(
+        database,
+        aster_forge_utils::id::RuntimeId::generate(),
+        std::sync::Arc::new(aster_forge_utils::time::SystemClock),
+    )
+    .await
+    .expect("test database migrations should succeed")
 }
 
 /// The Forge stores over `database`, whose schema an earlier connection migrated: a concurrency
@@ -45,6 +49,7 @@ pub(crate) async fn existing_forge_stores(
     crate::db::forge_stores::ForgeStores::connect(
         ready,
         aster_forge_utils::id::RuntimeId::generate(),
+        std::sync::Arc::new(aster_forge_utils::time::SystemClock),
     )
     .expect("the Forge stores should connect to the migrated test database")
 }

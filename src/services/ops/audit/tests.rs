@@ -29,10 +29,13 @@ async fn in_memory_db() -> (
     let db = sea_orm::Database::connect("sqlite::memory:")
         .await
         .expect("in-memory db should connect");
-    let forge_stores =
-        crate::db::connection::migrate(&db, aster_forge_utils::id::RuntimeId::generate())
-            .await
-            .expect("migrations should run");
+    let forge_stores = crate::db::connection::migrate(
+        &db,
+        aster_forge_utils::id::RuntimeId::generate(),
+        std::sync::Arc::new(aster_forge_utils::time::SystemClock),
+    )
+    .await
+    .expect("migrations should run");
     (db, forge_stores)
 }
 

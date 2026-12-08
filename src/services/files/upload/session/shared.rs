@@ -466,9 +466,13 @@ mod tests {
         .expect("assembly transition test database should connect")
         .writer()
         .clone();
-        crate::db::connection::migrate(&db, aster_forge_utils::id::RuntimeId::generate())
-            .await
-            .expect("assembly transition test migrations should run");
+        crate::db::connection::migrate(
+            &db,
+            aster_forge_utils::id::RuntimeId::generate(),
+            std::sync::Arc::new(aster_forge_utils::time::SystemClock),
+        )
+        .await
+        .expect("assembly transition test migrations should run");
 
         let error = transition_upload_session_to_assembling(
             &db,

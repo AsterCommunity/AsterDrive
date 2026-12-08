@@ -556,10 +556,14 @@ mod tests {
         .expect("owner directory database should connect")
         .writer()
         .clone();
-        let leases = crate::db::connection::migrate(&db, RuntimeId::generate())
-            .await
-            .expect("owner directory migrations should run")
-            .runtime_leases;
+        let leases = crate::db::connection::migrate(
+            &db,
+            RuntimeId::generate(),
+            std::sync::Arc::new(aster_forge_utils::time::SystemClock),
+        )
+        .await
+        .expect("owner directory migrations should run")
+        .runtime_leases;
         managed_follower::ActiveModel {
             id: Set(7),
             name: Set("follower".to_string()),

@@ -37,10 +37,13 @@ mod tests {
         .unwrap()
         .writer()
         .clone();
-        let stores =
-            crate::db::connection::migrate(&db, aster_forge_utils::id::RuntimeId::generate())
-                .await
-                .unwrap();
+        let stores = crate::db::connection::migrate(
+            &db,
+            aster_forge_utils::id::RuntimeId::generate(),
+            std::sync::Arc::new(aster_forge_utils::time::SystemClock),
+        )
+        .await
+        .unwrap();
         if drop_table {
             db.execute_unprepared("DROP TABLE aster_forge_audit_logs")
                 .await
