@@ -3,16 +3,9 @@ use aster_forge_webdav::DavPath;
 
 use crate::services::ops::audit;
 
-use super::super::{AsterDavFs, DeletedResource};
+use super::super::AsterDavFs;
 
 impl AsterDavFs {
-    pub(super) async fn log_deleted_resource(&self, path: &DavPath, resource: &DeletedResource) {
-        match resource {
-            DeletedResource::File(file) => self.log_deleted_file(path, file).await,
-            DeletedResource::Folder(folder) => self.log_deleted_folder(path, folder).await,
-        }
-    }
-
     pub(super) async fn log_deleted_file(&self, path: &DavPath, file: &file_entity::Model) {
         if !audit::should_record(&self.state, audit::AuditAction::FileDelete) {
             return;

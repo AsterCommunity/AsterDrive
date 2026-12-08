@@ -2,6 +2,7 @@
 //! (RFC 4918 §6.4, §6.5). A lock rooted above a mount is listed there as rooted at `/`, without
 //! its owner or its real path.
 
+use crate::common;
 use crate::lock_support::{
     EXCLUSIVE, LOCKDISCOVERY, TeamPrincipals, account, team_principals, token_in,
 };
@@ -57,7 +58,6 @@ async fn a_lock_rooted_above_the_mount_is_listed_and_kept_for_its_creator() {
     let (app, state) = setup_with_webdav!(with_state);
     let TeamPrincipals {
         alice,
-        bob,
         alice_id,
         bob_id,
         team_id,

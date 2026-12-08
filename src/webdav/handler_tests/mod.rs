@@ -692,7 +692,7 @@ async fn handle_get_returns_response_before_consuming_the_storage_stream() {
         &dav_fs,
         &lock_system,
         "/webdav",
-        false,
+        aster_forge_webdav::DavDownloadMethod::Get,
         &capabilities,
     )
     .await;
@@ -750,7 +750,7 @@ async fn handle_get_range_uses_driver_range_without_opening_full_stream() {
             &dav_fs,
             &lock_system,
             "/webdav",
-            false,
+            aster_forge_webdav::DavDownloadMethod::Get,
             &capabilities,
         )
         .await
@@ -820,7 +820,7 @@ async fn handle_get_fails_transfer_on_driver_error_or_early_eof() {
             &dav_fs,
             &NoopLockSystem::default(),
             "/webdav",
-            false,
+            aster_forge_webdav::DavDownloadMethod::Get,
             &capability_snapshot(aster_forge_webdav::DavResourceState::File),
         )
         .await;
@@ -862,7 +862,7 @@ async fn dropping_get_body_drops_the_unread_storage_reader() {
         &dav_fs,
         &NoopLockSystem::default(),
         "/webdav",
-        false,
+        aster_forge_webdav::DavDownloadMethod::Get,
         &capability_snapshot(aster_forge_webdav::DavResourceState::File),
     )
     .await;
@@ -903,7 +903,7 @@ async fn handle_get_multi_range_opens_each_final_range_once() {
         &dav_fs,
         &NoopLockSystem::default(),
         "/webdav",
-        false,
+        aster_forge_webdav::DavDownloadMethod::Get,
         &capability_snapshot(aster_forge_webdav::DavResourceState::File),
     )
     .await;
@@ -1871,7 +1871,7 @@ async fn handle_head_does_not_open_the_storage_stream() {
         &dav_fs,
         &lock_system,
         "/webdav",
-        true,
+        aster_forge_webdav::DavDownloadMethod::Head,
         &capabilities,
     )
     .await;
@@ -2245,7 +2245,7 @@ async fn read_only_webdav_account_rejects_write_methods_without_side_effects() {
         &dav_fs,
         lock_system.as_ref(),
         "/webdav",
-        false,
+        aster_forge_webdav::DavDownloadMethod::Get,
         &capabilities,
     )
     .await;
@@ -2450,7 +2450,14 @@ async fn read_only_webdav_account_rejects_write_methods_without_side_effects() {
         ))
         .to_http_request();
     let request_head = parsed_request_head(&req);
-    let response = handle_unlock(&req, &request_head, &dav_fs, lock_system.as_ref()).await;
+    let response = handle_unlock(
+        &req,
+        &request_head,
+        &dav_fs,
+        lock_system.as_ref(),
+        "/webdav",
+    )
+    .await;
     assert_eq!(
         response.status(),
         StatusCode::FORBIDDEN,
@@ -2630,7 +2637,14 @@ async fn read_only_webdav_account_cannot_unlock_a_lock_it_holds() {
         ))
         .to_http_request();
     let request_head = parsed_request_head(&req);
-    let response = handle_unlock(&req, &request_head, &dav_fs, lock_system.as_ref()).await;
+    let response = handle_unlock(
+        &req,
+        &request_head,
+        &dav_fs,
+        lock_system.as_ref(),
+        "/webdav",
+    )
+    .await;
     assert_eq!(
         response.status(),
         StatusCode::FORBIDDEN,

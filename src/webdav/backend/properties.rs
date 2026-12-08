@@ -25,7 +25,7 @@ impl AsterDavFs {
         if entities.is_empty() {
             return Ok(result);
         }
-        let properties = property_repo::find_by_entities(self.state.reader_db(), entities)
+        let properties = property_repo::find_by_entities(self.state.writer_db(), entities)
             .await
             .map_err(|_| FsError::GeneralFailure)?;
         for property in properties {

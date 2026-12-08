@@ -152,11 +152,6 @@ impl From<crate::errors::AsterError> for PatchFailure {
     }
 }
 
-enum DeletedResource {
-    File(file_entity::Model),
-    Folder(aster_drive_model::entities::folder::Model),
-}
-
 /// Continuation position for paged directory listings, which always emit
 /// folders before files.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
@@ -1118,12 +1113,12 @@ impl AsterDavFs {
                     access.now(),
                 )
                 .await?;
-                for ((set, prop), applied) in patches.iter().zip(&applied) {
+                for ((action, prop), applied) in patches.iter().zip(&applied) {
                     if !applied {
                         continue;
                     }
                     before_activity.record(&txn,&ctx,crate::services::workspace::activity::ActivityChange::with_details(
-                        if *set { audit::AuditAction::PropertySet } else { audit::AuditAction::PropertyDelete },
+                        property_audit_action(*action),
                         serde_json::json!({"namespace":prop.namespace.as_deref().unwrap_or(""),"property_name":prop.name})
                     )).await?;
                 }
@@ -1137,7 +1132,7 @@ impl AsterDavFs {
                 crate::services::content::version::cleanup_excess(&self.state, file_id).await?;
             }
 
-            for ((set, prop), applied) in patches.iter().zip(applied.iter()) {
+            for ((action, prop), applied) in patches.iter().zip(applied.iter()) {
                 if !*applied {
                     continue;
                 }
@@ -1146,11 +1141,7 @@ impl AsterDavFs {
                 audit::log_with_details(
                     &self.state,
                     &self.audit_ctx,
-                    if *set {
-                        audit::AuditAction::PropertySet
-                    } else {
-                        audit::AuditAction::PropertyDelete
-                    },
+                    property_audit_action(*action),
                     audit::AuditEntityType::from_entity_type(entity_type),
                     Some(entity_id),
                     None,
@@ -1171,6 +1162,14 @@ impl AsterDavFs {
                 .map(|((_, prop), status)| (status, prop))
                 .collect())
         }
+    }
+}
+
+/// The audit action of one applied PROPPATCH operation.
+fn property_audit_action(action: DavPropertyPatchAction) -> audit::AuditAction {
+    match action {
+        DavPropertyPatchAction::Set => audit::AuditAction::PropertySet,
+        DavPropertyPatchAction::Remove => audit::AuditAction::PropertyDelete,
     }
 }
 
