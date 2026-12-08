@@ -55,10 +55,7 @@ pub(crate) use cache::{
 };
 #[cfg(test)]
 pub(crate) use copy::copy_folder_tree_in_scope;
-pub(crate) use copy::{
-    copy_folder_between_scopes, copy_folder_in_scope,
-    copy_folder_tree_in_scope_with_user_properties,
-};
+pub(crate) use copy::{copy_folder_between_scopes, copy_folder_in_scope};
 pub(crate) use hierarchy::get_ancestors_in_scope;
 pub(crate) use listing::{FolderListingResult, build_folder_contents, list_in_scope};
 pub(crate) use mutation::{

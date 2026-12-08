@@ -11,7 +11,7 @@ pub mod path_resolver;
 mod representation;
 
 use aster_forge_db::transaction;
-use std::{collections::HashMap, pin::Pin};
+use std::pin::Pin;
 
 use sea_orm::ConnectionTrait;
 use tokio::io::{AsyncRead, AsyncReadExt};
@@ -19,8 +19,6 @@ use tokio::io::{AsyncRead, AsyncReadExt};
 use crate::db::repository::{file_repo, folder_repo, property_repo, team_repo, user_repo};
 use crate::runtime::{PrimaryAppState, SharedRuntimeState};
 use crate::services::{
-    commit_effects::StorageCommitEffects,
-    events::storage_change,
     files::{file as file_ops, folder},
     ops::audit::{self, AuditContext},
     workspace::storage::WorkspaceStorageScope,
@@ -31,19 +29,15 @@ use crate::webdav::backend::download_audit::{
 };
 use crate::webdav::backend::file::{AsterDavWriteHandle, DavWriteOpenContext};
 use crate::webdav::backend::path_resolver::ResolvedNode;
-use crate::webdav::handlers::resources::MUTATION_FOLDER_TREE_LIMITS;
 use aster_drive_model::entities::{file as file_entity, file_blob};
 use aster_drive_model::types::EntityType;
-use aster_forge_api::NullablePatch;
-use aster_forge_utils::http_range::HttpByteRange;
 use aster_forge_utils::numbers::{i64_to_u64, usize_to_u64};
 use aster_forge_webdav::plan_atomic_proppatch;
 use aster_forge_webdav::{
     DavBackendError, DavBackendErrorKind, DavConditionalOutcome, DavConditionalResource,
     DavContentStream, DavDirectoryEnumerator, DavDirectoryPage, DavDirectoryPageRequest,
-    DavFileSystem, DavLockError, DavMetaData, DavMutationCredentials, DavOpenedDownload, DavPath,
-    DavProp, DavWriteError, DavWriteOptions, DavWriteSystem, FsError, FsFuture,
-    plan_http_conditionals,
+    DavFileSystem, DavMetaData, DavMutationCredentials, DavPath, DavProp, DavWriteError,
+    DavWriteOptions, DavWriteSystem, FsError, FsFuture, plan_http_conditionals,
 };
 
 /// AsterDrive WebDAV 文件系统，per-account workspace 实例。
@@ -881,292 +875,6 @@ impl DavFileSystem for AsterDavFs {
         })
     }
 
-    fn remove_dir<'a>(&'a self, path: &'a DavPath) -> FsFuture<'a, ()> {
-        Box::pin(async move {
-            // Same rationale as create_dir: the folder service mutates without
-            // WebDAV credential constraints, so the account ceiling is checked
-            // here before any resolution or deletion.
-            crate::services::workspace::scope::authorize_workspace_on(
-                self.state.writer_db(),
-                self.scope,
-                crate::services::workspace::scope::WorkspaceOperation::Delete,
-                &self.access_constraints,
-                &self.state.forge_stores.clock,
-            )
-            .await
-            .map_err(to_fs_error)?;
-            let node = path_resolver::resolve_path_cached_in_scope(
-                &self.state,
-                self.scope,
-                path,
-                self.root_folder_id,
-            )
-            .await?;
-            let folder = match node {
-                ResolvedNode::Folder(f) => f,
-                _ => return Err(FsError::Forbidden),
-            };
-
-            let state = self.app_state();
-            let details = if audit::should_record(&state, audit::AuditAction::FolderDelete) {
-                folder::audit_location_details_for_model(&state, self.scope, &folder).await
-            } else {
-                None
-            };
-            folder::delete_in_scope(
-                &state,
-                self.scope,
-                folder.id,
-                Some(MUTATION_FOLDER_TREE_LIMITS),
-                crate::services::workspace::activity::ActivitySource::Webdav,
-                &self.access_constraints,
-            )
-            .await
-            .map_err(to_fs_error)?;
-            audit::log_with_details(
-                &state,
-                &self.audit_ctx,
-                audit::AuditAction::FolderDelete,
-                crate::services::ops::audit::AuditEntityType::Folder,
-                Some(folder.id),
-                Some(&folder.name),
-                || details,
-            )
-            .await;
-
-            Ok(())
-        })
-    }
-
-    fn remove_file<'a>(&'a self, path: &'a DavPath) -> FsFuture<'a, ()> {
-        Box::pin(async move {
-            let node = path_resolver::resolve_path_cached_in_scope(
-                &self.state,
-                self.scope,
-                path,
-                self.root_folder_id,
-            )
-            .await?;
-            let file = match node {
-                ResolvedNode::File(f) => f,
-                _ => return Err(FsError::Forbidden),
-            };
-
-            let state = self.app_state();
-            file_ops::delete_in_scope(
-                &state,
-                self.scope(),
-                file.id,
-                crate::services::workspace::activity::ActivitySource::Webdav,
-            )
-            .await
-            .map_err(to_fs_error)?;
-
-            Ok(())
-        })
-    }
-
-    fn rename<'a>(&'a self, from: &'a DavPath, to: &'a DavPath) -> FsFuture<'a, ()> {
-        Box::pin(async move {
-            let node = path_resolver::resolve_path_cached_in_scope(
-                &self.state,
-                self.scope,
-                from,
-                self.root_folder_id,
-            )
-            .await?;
-
-            let (dest_parent_id, dest_name) = path_resolver::resolve_parent_cached_in_scope(
-                &self.state,
-                self.scope,
-                to,
-                self.root_folder_id,
-            )
-            .await?;
-
-            let state = self.app_state();
-            delete_existing_destination_for_overwrite(
-                &state,
-                self.scope(),
-                dest_parent_id,
-                &dest_name,
-                &self.audit_ctx,
-                Some(MUTATION_FOLDER_TREE_LIMITS),
-                &self.access_constraints,
-            )
-            .await?;
-
-            match node {
-                ResolvedNode::File(f) => {
-                    file_ops::update_in_scope(
-                        &state,
-                        self.scope(),
-                        self.access_constraints.clone(),
-                        f.id,
-                        Some(dest_name),
-                        dest_parent_id.into(),
-                        crate::services::workspace::activity::ActivitySource::Webdav,
-                    )
-                    .await
-                    .map_err(to_fs_error)?;
-                }
-                ResolvedNode::Folder(f) => {
-                    folder::update_in_scope(
-                        &state,
-                        self.scope(),
-                        f.id,
-                        Some(dest_name),
-                        dest_parent_id.into(),
-                        NullablePatch::Absent,
-                        crate::services::workspace::activity::ActivitySource::Webdav,
-                    )
-                    .await
-                    .map_err(to_fs_error)?;
-                }
-                ResolvedNode::Root => return Err(FsError::Forbidden),
-            }
-
-            Ok(())
-        })
-    }
-
-    fn copy<'a>(&'a self, from: &'a DavPath, to: &'a DavPath) -> FsFuture<'a, ()> {
-        Box::pin(async move {
-            let node = path_resolver::resolve_path_cached_in_scope(
-                &self.state,
-                self.scope,
-                from,
-                self.root_folder_id,
-            )
-            .await?;
-            let (dest_parent_id, dest_name) = path_resolver::resolve_parent_cached_in_scope(
-                &self.state,
-                self.scope,
-                to,
-                self.root_folder_id,
-            )
-            .await?;
-
-            let state = self.app_state();
-            delete_existing_destination_for_overwrite(
-                &state,
-                self.scope(),
-                dest_parent_id,
-                &dest_name,
-                &self.audit_ctx,
-                Some(MUTATION_FOLDER_TREE_LIMITS),
-                &self.access_constraints,
-            )
-            .await?;
-
-            match node {
-                ResolvedNode::File(f) => {
-                    let copied = file_ops::duplicate_file_record_in_scope(
-                        &state,
-                        self.scope(),
-                        &f,
-                        dest_parent_id,
-                        &dest_name,
-                        crate::services::workspace::activity::ActivitySource::Webdav,
-                    )
-                    .await
-                    .map_err(to_fs_error)?;
-                    copy_visible_entity_properties(
-                        &state,
-                        EntityType::File,
-                        f.id,
-                        EntityType::File,
-                        copied.id,
-                    )
-                    .await?;
-                    storage_change::publish(
-                        &state,
-                        storage_change::StorageChangeEvent::new(
-                            storage_change::StorageChangeKind::FileCreated,
-                            self.scope(),
-                            vec![copied.id],
-                            vec![],
-                            vec![copied.folder_id],
-                        )
-                        .with_storage_delta(copied.size),
-                    );
-                    if audit::should_record(&state, audit::AuditAction::FileCopy) {
-                        let details = file_ops::audit_transfer_details_for_models(
-                            &state,
-                            self.scope(),
-                            &f,
-                            &copied,
-                        )
-                        .await;
-                        audit::log_with_details(
-                            &state,
-                            &self.audit_ctx,
-                            audit::AuditAction::FileCopy,
-                            crate::services::ops::audit::AuditEntityType::File,
-                            Some(copied.id),
-                            Some(&copied.name),
-                            || details,
-                        )
-                        .await;
-                    }
-                }
-                ResolvedNode::Folder(f) => {
-                    let (copied, storage_delta) =
-                        folder::copy_folder_tree_in_scope_with_user_properties(
-                            &state,
-                            self.scope,
-                            f.id,
-                            dest_parent_id,
-                            &dest_name,
-                            Some(MUTATION_FOLDER_TREE_LIMITS),
-                        )
-                        .await
-                        .map_err(to_fs_error)?;
-                    storage_change::publish(
-                        &state,
-                        storage_change::StorageChangeEvent::new(
-                            storage_change::StorageChangeKind::FolderCreated,
-                            self.scope(),
-                            vec![],
-                            vec![copied.id],
-                            vec![copied.parent_id],
-                        )
-                        .with_storage_delta(storage_delta),
-                    );
-                    copy_visible_folder_properties_for_copied_tree(
-                        &state,
-                        self.scope(),
-                        f.id,
-                        copied.id,
-                    )
-                    .await?;
-                    if audit::should_record(&state, audit::AuditAction::FolderCopy) {
-                        let details = folder::audit_transfer_details_for_models(
-                            &state,
-                            self.scope(),
-                            &f,
-                            &copied,
-                        )
-                        .await;
-                        audit::log_with_details(
-                            &state,
-                            &self.audit_ctx,
-                            audit::AuditAction::FolderCopy,
-                            crate::services::ops::audit::AuditEntityType::Folder,
-                            Some(copied.id),
-                            Some(&copied.name),
-                            || details,
-                        )
-                        .await;
-                    }
-                }
-                ResolvedNode::Root => return Err(FsError::Forbidden),
-            }
-
-            Ok(())
-        })
-    }
-
     fn get_quota(&self) -> FsFuture<'_, (u64, Option<u64>)> {
         Box::pin(async move {
             let (storage_used, storage_quota) = match self.scope {
@@ -1445,17 +1153,6 @@ impl AsterDavFs {
     }
 }
 
-fn entity_props_to_dav_props(
-    props: Vec<aster_drive_model::entities::entity_property::Model>,
-    do_content: bool,
-) -> Vec<DavProp> {
-    props
-        .into_iter()
-        .filter(|p| !property_repo::is_protected_namespace(&p.namespace))
-        .map(|p| entity_prop_to_dav_prop(p, do_content))
-        .collect()
-}
-
 fn entity_prop_to_dav_prop(
     prop: aster_drive_model::entities::entity_property::Model,
     do_content: bool,
@@ -1505,23 +1202,6 @@ async fn resolve_entity_for_read(
     }
 }
 
-async fn copy_visible_entity_properties(
-    state: &PrimaryAppState,
-    src_entity_type: EntityType,
-    src_entity_id: i64,
-    dest_entity_type: EntityType,
-    dest_entity_id: i64,
-) -> Result<(), FsError> {
-    copy_visible_entity_properties_on(
-        state.writer_db(),
-        src_entity_type,
-        src_entity_id,
-        dest_entity_type,
-        dest_entity_id,
-    )
-    .await
-}
-
 async fn copy_visible_entity_properties_on<C: ConnectionTrait>(
     db: &C,
     src_entity_type: EntityType,
@@ -1552,83 +1232,6 @@ async fn copy_visible_entity_properties_on<C: ConnectionTrait>(
     Ok(())
 }
 
-async fn load_child_folders_in_scope(
-    state: &PrimaryAppState,
-    scope: WorkspaceStorageScope,
-    parent_ids: &[i64],
-) -> Result<Vec<aster_drive_model::entities::folder::Model>, FsError> {
-    match scope {
-        WorkspaceStorageScope::Personal { user_id } => {
-            folder_repo::find_children_in_parents(state.writer_db(), user_id, parent_ids).await
-        }
-        WorkspaceStorageScope::Team { team_id, .. } => {
-            folder_repo::find_team_children_in_parents(state.writer_db(), team_id, parent_ids).await
-        }
-    }
-    .map_err(|_| FsError::GeneralFailure)
-}
-
-async fn copy_visible_folder_properties_for_copied_tree(
-    state: &PrimaryAppState,
-    scope: WorkspaceStorageScope,
-    src_root_id: i64,
-    dest_root_id: i64,
-) -> Result<(), FsError> {
-    let mut frontier = vec![(src_root_id, dest_root_id)];
-
-    while !frontier.is_empty() {
-        for (src_folder_id, dest_folder_id) in &frontier {
-            copy_visible_entity_properties(
-                state,
-                EntityType::Folder,
-                *src_folder_id,
-                EntityType::Folder,
-                *dest_folder_id,
-            )
-            .await?;
-        }
-
-        let src_folder_ids: Vec<i64> = frontier.iter().map(|(src, _)| *src).collect();
-        let dest_folder_ids: Vec<i64> = frontier.iter().map(|(_, dest)| *dest).collect();
-        let dest_parent_by_src: HashMap<i64, i64> = frontier.iter().copied().collect();
-
-        let (src_children, dest_children) = tokio::try_join!(
-            load_child_folders_in_scope(state, scope, &src_folder_ids),
-            load_child_folders_in_scope(state, scope, &dest_folder_ids),
-        )?;
-
-        let dest_child_by_parent_and_name: HashMap<(i64, String), i64> = dest_children
-            .into_iter()
-            .filter_map(|folder| {
-                folder
-                    .parent_id
-                    .map(|parent_id| ((parent_id, folder.name), folder.id))
-            })
-            .collect();
-
-        let mut next_frontier = Vec::with_capacity(src_children.len());
-        for src_child in src_children {
-            let Some(src_parent_id) = src_child.parent_id else {
-                return Err(FsError::GeneralFailure);
-            };
-            let Some(dest_parent_id) = dest_parent_by_src.get(&src_parent_id).copied() else {
-                return Err(FsError::GeneralFailure);
-            };
-            let Some(dest_child_id) = dest_child_by_parent_and_name
-                .get(&(dest_parent_id, src_child.name.clone()))
-                .copied()
-            else {
-                return Err(FsError::GeneralFailure);
-            };
-            next_frontier.push((src_child.id, dest_child_id));
-        }
-
-        frontier = next_frontier;
-    }
-
-    Ok(())
-}
-
 async fn find_file_by_name_in_scope(
     state: &PrimaryAppState,
     scope: WorkspaceStorageScope,
@@ -1645,107 +1248,6 @@ async fn find_file_by_name_in_scope(
         }
     }
     .map_err(|_| FsError::GeneralFailure)
-}
-
-async fn find_folder_by_name_in_scope(
-    state: &PrimaryAppState,
-    scope: WorkspaceStorageScope,
-    parent_id: Option<i64>,
-    name: &str,
-) -> Result<Option<aster_drive_model::entities::folder::Model>, FsError> {
-    match scope {
-        WorkspaceStorageScope::Personal { user_id } => {
-            folder_repo::find_by_name_in_parent(state.writer_db(), user_id, parent_id, name).await
-        }
-        WorkspaceStorageScope::Team { team_id, .. } => {
-            folder_repo::find_by_name_in_team_parent(state.writer_db(), team_id, parent_id, name)
-                .await
-        }
-    }
-    .map_err(|_| FsError::GeneralFailure)
-}
-
-async fn delete_existing_destination_for_overwrite(
-    state: &PrimaryAppState,
-    scope: WorkspaceStorageScope,
-    parent_id: Option<i64>,
-    name: &str,
-    audit_ctx: &AuditContext,
-    traversal_limits: Option<folder::FolderTreeTraversalLimits>,
-    access_constraints: &crate::services::workspace::scope::WorkspaceAccessConstraints,
-) -> Result<(), FsError> {
-    if let Some(existing) = find_file_by_name_in_scope(state, scope, parent_id, name).await? {
-        let details = if audit::should_record(state, audit::AuditAction::FileDelete) {
-            file_ops::audit_location_details_for_model(state, scope, &existing).await
-        } else {
-            None
-        };
-        aster_forge_db::transaction::with_effects(
-            state.writer_db(),
-            StorageCommitEffects::new(state),
-            async |txn, effects| {
-                file_ops::delete_in_scope_on(
-                    txn,
-                    scope,
-                    existing.id,
-                    &crate::services::files::lock::LockMutationCredentials::None,
-                    crate::services::workspace::activity::ActivitySource::Webdav,
-                    &state.forge_stores.clock,
-                )
-                .await?;
-                effects.publish_storage_change(storage_change::StorageChangeEvent::new(
-                    storage_change::StorageChangeKind::FileTrashed,
-                    scope,
-                    vec![existing.id],
-                    vec![],
-                    vec![existing.folder_id],
-                ));
-                Ok::<_, crate::errors::AsterError>(())
-            },
-        )
-        .await
-        .map_err(to_fs_error)?;
-        audit::log_with_details(
-            state,
-            audit_ctx,
-            audit::AuditAction::FileDelete,
-            crate::services::ops::audit::AuditEntityType::File,
-            Some(existing.id),
-            Some(&existing.name),
-            || details,
-        )
-        .await;
-    }
-
-    if let Some(existing) = find_folder_by_name_in_scope(state, scope, parent_id, name).await? {
-        let details = if audit::should_record(state, audit::AuditAction::FolderDelete) {
-            folder::audit_location_details_for_model(state, scope, &existing).await
-        } else {
-            None
-        };
-        folder::delete_in_scope(
-            state,
-            scope,
-            existing.id,
-            traversal_limits,
-            crate::services::workspace::activity::ActivitySource::Webdav,
-            access_constraints,
-        )
-        .await
-        .map_err(to_fs_error)?;
-        audit::log_with_details(
-            state,
-            audit_ctx,
-            audit::AuditAction::FolderDelete,
-            crate::services::ops::audit::AuditEntityType::Folder,
-            Some(existing.id),
-            Some(&existing.name),
-            || details,
-        )
-        .await;
-    }
-
-    Ok(())
 }
 
 /// AsterError → FsError 映射

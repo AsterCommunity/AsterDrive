@@ -339,45 +339,6 @@ async fn create_frontier_children_from_plans_in_scope(
         .collect()
 }
 
-pub(crate) async fn copy_folder_tree_in_scope_with_user_properties(
-    state: &PrimaryAppState,
-    scope: WorkspaceStorageScope,
-    src_folder_id: i64,
-    dest_parent_id: Option<i64>,
-    dest_name: &str,
-    traversal_limits: Option<FolderTreeTraversalLimits>,
-) -> Result<(folder::Model, i64)> {
-    copy_folder_tree_between_scopes(
-        state,
-        scope,
-        scope,
-        src_folder_id,
-        dest_parent_id,
-        dest_name,
-        FolderTreeCopyOptions {
-            traversal_limits,
-            copy_user_properties: true,
-            // Deliberately the operation's start time, read before any lock: the tree is copied
-            // in several transactions whose records share one time, and no single lock covers
-            // them all.
-            activity: Some(
-                crate::services::workspace::activity::ActivityContext::actor(
-                    state.writer_db(),
-                    scope.actor_user_id(),
-                    crate::services::workspace::activity::ActivitySource::Webdav,
-                    state.forge_stores.clock.now_unlocked(
-                        aster_forge_db::clock::WaitBound::RowLocksOf(
-                            "a workspace mutation transaction",
-                        ),
-                    )?,
-                )
-                .await?,
-            ),
-        },
-    )
-    .await
-}
-
 #[cfg(test)]
 pub(crate) async fn copy_folder_tree_in_scope(
     state: &PrimaryAppState,
