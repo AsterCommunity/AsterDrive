@@ -22,7 +22,7 @@ use crate::services::{auth::local, user::account, workspace::team};
 use actix_web::{HttpRequest, HttpResponse, web};
 use aster_drive_model::types::TokenType;
 use aster_forge_middleware::actix::csrf::{self, RequestSourceMode};
-use aster_forge_utils::numbers::{u64_to_i64, usize_to_i64};
+use aster_forge_utils::numbers::usize_to_i64;
 use bytes::Bytes;
 use tokio_util::sync::CancellationToken;
 
@@ -64,19 +64,19 @@ pub(super) fn authenticated_login_response(
     let auth_policy = RuntimeAuthPolicy::from_runtime_config(state.runtime_config());
     let secure = auth_policy.cookie_secure;
     let csrf_token = csrf::build_csrf_token();
-    let access_ttl = u64_to_i64(auth_policy.access_token_ttl_secs, "access token ttl")?;
-    let refresh_ttl = u64_to_i64(auth_policy.refresh_token_ttl_secs, "refresh token ttl")?;
+    let access_ttl = i64::from(auth_policy.access_token_ttl.as_secs());
+    let refresh_ttl = i64::from(auth_policy.refresh_token_ttl.as_secs());
     Ok(HttpResponse::Ok()
         .cookie_0_18(build_access_cookie(access_token, access_ttl, secure))
         .cookie_0_18(build_refresh_cookie(refresh_token, refresh_ttl, secure))
         .cookie_0_18(build_csrf_cookie(&csrf_token, refresh_ttl, secure))
         .json(crate::api::response::success(if password_change_required {
             LoginResponse::PasswordChangeRequired {
-                expires_in: auth_policy.access_token_ttl_secs,
+                expires_in: u64::from(auth_policy.access_token_ttl.as_secs()),
             }
         } else {
             LoginResponse::Authenticated {
-                expires_in: auth_policy.access_token_ttl_secs,
+                expires_in: u64::from(auth_policy.access_token_ttl.as_secs()),
             }
         })))
 }
@@ -394,14 +394,14 @@ pub async fn refresh(state: web::Data<PrimaryAppState>, req: HttpRequest) -> Res
 
     let secure = auth_policy.cookie_secure;
     let csrf_token = csrf::build_csrf_token();
-    let access_ttl = u64_to_i64(auth_policy.access_token_ttl_secs, "access token ttl")?;
-    let refresh_ttl = u64_to_i64(auth_policy.refresh_token_ttl_secs, "refresh token ttl")?;
+    let access_ttl = i64::from(auth_policy.access_token_ttl.as_secs());
+    let refresh_ttl = i64::from(auth_policy.refresh_token_ttl.as_secs());
     Ok(HttpResponse::Ok()
         .cookie_0_18(build_access_cookie(&access, access_ttl, secure))
         .cookie_0_18(build_refresh_cookie(&refresh_token, refresh_ttl, secure))
         .cookie_0_18(build_csrf_cookie(&csrf_token, refresh_ttl, secure))
         .json(crate::api::response::success(AuthTokenResp {
-            expires_in: auth_policy.access_token_ttl_secs,
+            expires_in: u64::from(auth_policy.access_token_ttl.as_secs()),
         })))
 }
 
@@ -680,14 +680,14 @@ pub async fn put_password(
 
     let secure = auth_policy.cookie_secure;
     let csrf_token = csrf::build_csrf_token();
-    let access_ttl = u64_to_i64(auth_policy.access_token_ttl_secs, "access token ttl")?;
-    let refresh_ttl = u64_to_i64(auth_policy.refresh_token_ttl_secs, "refresh token ttl")?;
+    let access_ttl = i64::from(auth_policy.access_token_ttl.as_secs());
+    let refresh_ttl = i64::from(auth_policy.refresh_token_ttl.as_secs());
     Ok(HttpResponse::Ok()
         .cookie_0_18(build_access_cookie(&access_token, access_ttl, secure))
         .cookie_0_18(build_refresh_cookie(&refresh_token, refresh_ttl, secure))
         .cookie_0_18(build_csrf_cookie(&csrf_token, refresh_ttl, secure))
         .json(crate::api::response::success(AuthTokenResp {
-            expires_in: auth_policy.access_token_ttl_secs,
+            expires_in: u64::from(auth_policy.access_token_ttl.as_secs()),
         })))
 }
 

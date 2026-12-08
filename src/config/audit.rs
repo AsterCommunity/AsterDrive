@@ -4,6 +4,7 @@ use crate::config::bool_like::parse_bool_like;
 pub use crate::config::definitions::{AUDIT_LOG_ENABLED_KEY, AUDIT_LOG_RECORDED_ACTIONS_KEY};
 use crate::errors::{AsterError, Result};
 use aster_drive_model::types::AuditAction;
+use aster_forge_config::{ConfigValueLookup as _, SyncConfigSnapshot};
 
 /// Default value of [`AUDIT_LOG_ENABLED_KEY`] when the runtime config is
 /// missing or unparseable: audit logging is on.
@@ -25,17 +26,41 @@ pub struct AuditLogRuntimeSettings {
 
 impl AuditLogRuntimeSettings {
     // Precompute the scope once so the audit hot path only does a bitmask check.
-    /// Builds the recording scope from raw runtime config values.
+    /// Builds the recording scope from a configuration snapshot.
     ///
-    /// `enabled_raw` falls back to [`DEFAULT_AUDIT_LOG_ENABLED`] when missing or
-    /// invalid; `actions_raw` falls back to recording all non-workspace actions.
-    pub fn from_raw_values(enabled_raw: Option<&str>, actions_raw: Option<&str>) -> Self {
-        let enabled = enabled_raw
+    /// [`AUDIT_LOG_ENABLED_KEY`] falls back to [`DEFAULT_AUDIT_LOG_ENABLED`] when missing or
+    /// invalid; [`AUDIT_LOG_RECORDED_ACTIONS_KEY`] falls back to recording all non-workspace
+    /// actions.
+    pub fn from_snapshot(values: &SyncConfigSnapshot) -> Self {
+        let enabled = values
+            .get(AUDIT_LOG_ENABLED_KEY)
             .and_then(parse_bool_like)
             .unwrap_or(DEFAULT_AUDIT_LOG_ENABLED);
-        let action_mask = actions_raw
-            .map(parse_action_mask_for_runtime)
-            .unwrap_or_else(all_actions_mask);
+        let action_mask = match values
+            .get(AUDIT_LOG_RECORDED_ACTIONS_KEY)
+            .map(parse_recorded_actions_config_value)
+        {
+            Some(Ok(actions)) => {
+                actions
+                    .into_iter()
+                    .fold(empty_action_mask(), |mut mask, action| {
+                        set_mask_bit(&mut mask, action);
+                        mask
+                    })
+            }
+            Some(Err(_)) => {
+                // Bad runtime config should never block logging; fall back to recording
+                // everything. The parse error quotes the stored value, so only the key is logged.
+                if values.first_refusal(AUDIT_LOG_RECORDED_ACTIONS_KEY) {
+                    tracing::warn!(
+                        key = AUDIT_LOG_RECORDED_ACTIONS_KEY,
+                        "invalid runtime audit action config; recording all audit actions"
+                    );
+                }
+                all_actions_mask()
+            }
+            None => all_actions_mask(),
+        };
 
         Self {
             enabled,
@@ -49,15 +74,6 @@ impl AuditLogRuntimeSettings {
     /// every other action requires both `enabled` and mask membership.
     pub fn should_record(&self, action: AuditAction) -> bool {
         self.enabled && !action.is_workspace_mutation() && mask_contains(self.action_mask, action)
-    }
-}
-
-impl Default for AuditLogRuntimeSettings {
-    fn default() -> Self {
-        Self {
-            enabled: DEFAULT_AUDIT_LOG_ENABLED,
-            action_mask: all_actions_mask(),
-        }
     }
 }
 
@@ -150,31 +166,6 @@ pub fn parse_recorded_actions_config_value(value: &str) -> Result<Vec<AuditActio
     Ok(actions)
 }
 
-/// Whether `key` is a runtime audit setting whose changes must rebuild the
-/// precompiled recording scope.
-pub fn is_audit_runtime_key(key: &str) -> bool {
-    matches!(key, AUDIT_LOG_ENABLED_KEY | AUDIT_LOG_RECORDED_ACTIONS_KEY)
-}
-
-fn parse_action_mask_for_runtime(value: &str) -> [u64; AUDIT_ACTION_MASK_WORDS] {
-    match parse_recorded_actions_config_value(value) {
-        Ok(actions) => actions
-            .into_iter()
-            .fold(empty_action_mask(), |mut mask, action| {
-                set_mask_bit(&mut mask, action);
-                mask
-            }),
-        Err(error) => {
-            // Bad runtime config should never block logging; fall back to recording everything.
-            tracing::warn!(
-                error = %error,
-                "invalid audit_log_recorded_actions runtime config; recording all audit actions"
-            );
-            all_actions_mask()
-        }
-    }
-}
-
 fn parse_string_array(value: &str, value_type: &str) -> Result<Vec<String>> {
     serde_json::from_str::<Vec<String>>(value.trim()).map_err(|err| {
         AsterError::validation_error(format!(
@@ -216,6 +207,8 @@ fn mask_contains(mask: [u64; AUDIT_ACTION_MASK_WORDS], action: AuditAction) -> b
 
 #[cfg(test)]
 mod tests {
+    use aster_forge_config::{ConfigSource, ConfigValueType, ConfigVisibility, SystemConfigEntry};
+
     use super::*;
 
     #[test]
@@ -252,12 +245,41 @@ mod tests {
         );
     }
 
+    fn scope_of(enabled: &str, actions: &str) -> AuditLogRuntimeSettings {
+        let entry = |key: &str, value: &str| SystemConfigEntry {
+            id: 1,
+            key: key.to_string(),
+            value: value.to_string(),
+            value_type: ConfigValueType::String,
+            requires_restart: false,
+            is_sensitive: false,
+            source: ConfigSource::System,
+            visibility: ConfigVisibility::Private,
+            namespace: String::new(),
+            category: String::new(),
+            description: String::new(),
+            updated_at: chrono::Utc::now(),
+            updated_by: None,
+        };
+        AuditLogRuntimeSettings::from_snapshot(&SyncConfigSnapshot::from_configs(vec![
+            entry(AUDIT_LOG_ENABLED_KEY, enabled),
+            entry(AUDIT_LOG_RECORDED_ACTIONS_KEY, actions),
+        ]))
+    }
+
+    #[test]
+    fn invalid_recorded_actions_record_every_configurable_action() {
+        let settings = scope_of("true", r#"["no_such_action"]"#);
+        assert!(settings.should_record(AuditAction::UserLogin));
+        assert!(settings.should_record(AuditAction::FileDownload));
+    }
+
     /// Verify remote target action selection uses current names.
     #[test]
     fn remote_target_action_selection_uses_current_names() {
-        let settings = AuditLogRuntimeSettings::from_raw_values(
-            Some("true"),
-            Some(r#"["admin_create_remote_storage_target","follower_storage_target_delete"]"#),
+        let settings = scope_of(
+            "true",
+            r#"["admin_create_remote_storage_target","follower_storage_target_delete"]"#,
         );
         assert!(settings.should_record(AuditAction::AdminCreateRemoteStorageTarget));
         assert!(settings.should_record(AuditAction::FollowerStorageTargetDelete));
@@ -286,10 +308,7 @@ mod tests {
 
     #[test]
     fn legacy_workspace_selection_does_not_expand_system_audit_scope() {
-        let settings = AuditLogRuntimeSettings::from_raw_values(
-            Some("true"),
-            Some(r#"["file_upload","user_login"]"#),
-        );
+        let settings = scope_of("true", r#"["file_upload","user_login"]"#);
         assert!(settings.should_record(AuditAction::UserLogin));
         assert!(!settings.should_record(AuditAction::FileUpload));
         assert!(!settings.should_record(AuditAction::FileDownload));
@@ -297,16 +316,12 @@ mod tests {
 
     #[test]
     fn runtime_settings_use_precompiled_action_mask() {
-        let settings = AuditLogRuntimeSettings::from_raw_values(
-            Some("true"),
-            Some(r#"["user_login","config_update"]"#),
-        );
+        let settings = scope_of("true", r#"["user_login","config_update"]"#);
         assert!(settings.should_record(AuditAction::UserLogin));
         assert!(settings.should_record(AuditAction::ConfigUpdate));
         assert!(!settings.should_record(AuditAction::FileDownload));
 
-        let disabled =
-            AuditLogRuntimeSettings::from_raw_values(Some("false"), Some(r#"["user_login"]"#));
+        let disabled = scope_of("false", r#"["user_login"]"#);
         assert!(!disabled.should_record(AuditAction::UserLogin));
     }
 
@@ -326,7 +341,7 @@ mod tests {
         let legacy_raw =
             serde_json::to_string(&legacy_values).expect("legacy values should serialize");
 
-        let settings = AuditLogRuntimeSettings::from_raw_values(Some("true"), Some(&legacy_raw));
+        let settings = scope_of("true", &legacy_raw);
 
         assert!(!settings.should_record(AuditAction::MailSend));
         assert!(!settings.should_record(AuditAction::MailDeliveryFailed));
@@ -334,10 +349,7 @@ mod tests {
 
     #[test]
     fn runtime_settings_do_not_expand_custom_action_scope_missing_mail_actions() {
-        let settings = AuditLogRuntimeSettings::from_raw_values(
-            Some("true"),
-            Some(r#"["user_login","config_update"]"#),
-        );
+        let settings = scope_of("true", r#"["user_login","config_update"]"#);
 
         assert!(settings.should_record(AuditAction::UserLogin));
         assert!(settings.should_record(AuditAction::ConfigUpdate));
@@ -362,7 +374,7 @@ mod tests {
             .collect();
         let raw = serde_json::to_string(&values).expect("values should serialize");
 
-        let settings = AuditLogRuntimeSettings::from_raw_values(Some("true"), Some(&raw));
+        let settings = scope_of("true", &raw);
 
         assert!(!settings.should_record(AuditAction::UserLogin));
         assert!(!settings.should_record(AuditAction::MailSend));
@@ -380,7 +392,7 @@ mod tests {
             .collect();
         let raw = serde_json::to_string(&values).expect("values should serialize");
 
-        let settings = AuditLogRuntimeSettings::from_raw_values(Some("true"), Some(&raw));
+        let settings = scope_of("true", &raw);
 
         assert!(settings.should_record(AuditAction::MailSend));
         assert!(!settings.should_record(AuditAction::MailDeliveryFailed));

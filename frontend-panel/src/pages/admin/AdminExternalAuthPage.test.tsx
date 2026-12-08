@@ -15,6 +15,7 @@ const mockState = vi.hoisted(() => ({
 	listKinds: vi.fn(),
 	test: vi.fn(),
 	testParams: vi.fn(),
+	toastError: vi.fn(),
 	toastSuccess: vi.fn(),
 	update: vi.fn(),
 	writeTextToClipboard: vi.fn(),
@@ -51,7 +52,7 @@ vi.mock("react-i18next", () => ({
 
 vi.mock("sonner", () => ({
 	toast: {
-		error: vi.fn(),
+		error: (...args: unknown[]) => mockState.toastError(...args),
 		success: (...args: unknown[]) => mockState.toastSuccess(...args),
 	},
 }));
@@ -1780,6 +1781,38 @@ describe("AdminExternalAuthPage", () => {
 			limit: 20,
 			offset: 0,
 		});
+	});
+
+	it("shows administrators the reason an external auth provider is invalid", async () => {
+		mockState.handleApiError.mockClear();
+		mockState.list.mockResolvedValue({
+			items: [savedProvider()],
+			limit: 20,
+			offset: 0,
+			total: 1,
+		});
+		mockState.test.mockRejectedValueOnce(
+			Object.assign(new Error("provider discovery failed"), {
+				code: "external_auth.provider_invalid",
+			}),
+		);
+
+		render(
+			<MemoryRouter initialEntries={["/admin/external-auth"]}>
+				<AdminExternalAuthPage />
+			</MemoryRouter>,
+		);
+
+		await screen.findByText("Example IDP");
+		fireEvent.click(
+			screen.getByRole("button", { name: "external_auth_provider_test" }),
+		);
+		await waitFor(() => {
+			expect(mockState.toastError).toHaveBeenCalledWith(
+				"provider discovery failed",
+			);
+		});
+		expect(mockState.handleApiError).not.toHaveBeenCalled();
 	});
 
 	it("reports provider row test and delete failures", async () => {

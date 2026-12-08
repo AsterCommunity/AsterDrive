@@ -126,6 +126,8 @@ vi.mock("@/types/api-helpers", () => ({
 		AuthAccountDisabled: "auth.account_disabled",
 		AuthPasswordChangeRequired: "auth.password_change_required",
 		CredentialsFailed: "auth.credentials_failed",
+		ExternalAuthProviderInvalid: "external_auth.provider_invalid",
+		ExternalAuthProviderUnavailable: "external_auth.provider_unavailable",
 		PendingActivation: "auth.pending_activation",
 	},
 }));
@@ -1995,6 +1997,29 @@ describe("LoginPage", () => {
 				search: "",
 			},
 			{ replace: true },
+		);
+	});
+
+	it.each([
+		"external_auth.provider_unavailable",
+		"external_auth.provider_invalid",
+	])("explains the external auth callback error %s", async (code) => {
+		mockState.location = {
+			hash: "",
+			pathname: "/login",
+			search: `?external_auth=error&code=${code}`,
+		};
+
+		render(<LoginPage />);
+
+		await waitFor(() =>
+			expect(mockState.toastError).toHaveBeenCalledWith(
+				"external_auth_login_failed",
+				{
+					description: `errors:${code.replace(".", "_")}`,
+					id: "external-auth-login-error",
+				},
+			),
 		);
 	});
 

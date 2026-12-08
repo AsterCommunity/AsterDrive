@@ -136,6 +136,46 @@ async fn rest_values_are_text_in_propfind_and_version_reports() {
     }
 }
 
+/// REST accepts property names that XML cannot express. They are left out, and the file and its
+/// folder are still listed with the other properties.
+#[actix_web::test]
+async fn a_property_name_xml_cannot_express_is_left_out() {
+    const PROPNAME: &str = r#"<D:propfind xmlns:D="DAV:"><D:propname/></D:propfind>"#;
+    let (app, state) = setup_with_webdav!(with_state);
+    let (user_id, auth) = personal(&state, "value-name").await;
+    assert_eq!(dav!(app, auth, "PUT", "/webdav/p.txt", [], "p").0, 201);
+    let id = file_id(&state, user_id, "p.txt").await;
+    for name in ["my prop", "valid"] {
+        property::set(
+            &state,
+            EntityType::File,
+            id,
+            user_id,
+            NAMESPACE,
+            name,
+            Some("text"),
+        )
+        .await
+        .unwrap();
+    }
+
+    for (request, value) in [(ALLPROP, "text"), (PROPNAME, "")] {
+        for (path, depth) in [("/webdav/p.txt", "0"), ("/webdav/", "1")] {
+            let (status, _, body) = dav!(
+                app,
+                auth,
+                "PROPFIND",
+                path,
+                [("Depth", depth), XML],
+                request
+            );
+            assert_eq!(status, 207, "{path} {request}: {body}");
+            assert_eq!(values(&body, "valid"), [value], "{path} {request}: {body}");
+            assert!(!body.contains("my prop"), "{path} {request}: {body}");
+        }
+    }
+}
+
 /// Releases up to v0.4.0 stored values with an XML declaration.
 #[actix_web::test]
 async fn a_stored_value_with_an_xml_declaration_is_read_without_it() {

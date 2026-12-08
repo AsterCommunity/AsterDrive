@@ -1214,14 +1214,13 @@ pub async fn configure_test_password_hash_policy(state: &mut PrimaryAppState, me
 pub async fn configure_test_password_hash_runtime(
     state: &mut PrimaryAppState,
     memory_kib: u32,
-    max_concurrency: usize,
+    max_concurrency: u32,
 ) {
     let runtime_config = std::sync::Arc::new(
         aster_drive::config::RuntimeConfig::with_password_hash_policy(
-            max_concurrency,
+            max_concurrency.try_into().unwrap(),
             test_password_hash_policy(memory_kib),
-        )
-        .unwrap(),
+        ),
     );
     runtime_config
         .reload(&state.forge_stores.system_config)
@@ -1700,7 +1699,7 @@ async fn setup_with_database_url_and_pool_size(
                 "test-storage-credential-secret-key-for-integration-tests".to_string(),
             webdav_auth_cache_secret: "test-webdav-auth-cache-secret-for-integration-tests"
                 .to_string(),
-            password_hash_max_concurrency: 1,
+            password_hash_max_concurrency: aster_forge_auth::PasswordHashConcurrency::new::<1>(),
             bootstrap_insecure_cookies: true,
         },
         ..Default::default()
@@ -1789,8 +1788,10 @@ async fn setup_with_database_url_and_pool_size(
 
     let password_hash_policy = test_password_hash_policy(8);
     let runtime_config = std::sync::Arc::new(
-        aster_drive::config::RuntimeConfig::with_password_hash_policy(1, password_hash_policy)
-            .unwrap(),
+        aster_drive::config::RuntimeConfig::with_password_hash_policy(
+            aster_forge_auth::PasswordHashConcurrency::new::<1>(),
+            password_hash_policy,
+        ),
     );
     runtime_config.reload(&config_store).await.unwrap();
 

@@ -21,7 +21,7 @@ pub async fn prepare_follower() -> Result<PreparedFollowerRuntime> {
     let runtime_config = Arc::new(
         crate::config::RuntimeConfig::with_password_hash_max_concurrency(
             common.cfg.auth.password_hash_max_concurrency,
-        )?,
+        ),
     );
     runtime_config
         .reload(&common.forge_stores.system_config)

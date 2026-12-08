@@ -1,12 +1,15 @@
 //! 配置子模块：`runtime_config`。
 
-use aster_forge_config::{SyncConfigSnapshot, SyncRuntimeConfig};
-use parking_lot::RwLock;
+use std::sync::Arc;
 
-use crate::config::audit::{self, AuditLogRuntimeSettings};
+use aster_forge_config::{DerivedConfig, RuntimeConfigChange, SyncRuntimeConfig};
+use aster_forge_middleware::actix::cors::RuntimeCorsPolicy;
+
+use crate::config::audit::AuditLogRuntimeSettings;
 use crate::config::avatar_render::AvatarRenderRuntime;
+use crate::config::cors::runtime_cors_policy;
 use crate::errors::Result;
-use aster_forge_auth::PasswordHashRuntime;
+use aster_forge_auth::{PasswordHashConcurrency, PasswordHashRuntime};
 use aster_forge_config::SystemConfigEntry;
 
 /// Shared runtime configuration state for a running process.
@@ -17,8 +20,9 @@ use aster_forge_config::SystemConfigEntry;
 pub struct RuntimeConfig {
     // Instance-owned resource shared by requests and preserved across configuration reloads.
     refresh_coordinator: aster_forge_auth::RefreshCoordinator,
-    snapshot: SyncRuntimeConfig<SystemConfigEntry>,
-    audit_log_settings: RwLock<AuditLogRuntimeSettings>,
+    snapshot: Arc<SyncRuntimeConfig>,
+    audit_log_settings: DerivedConfig<AuditLogRuntimeSettings>,
+    cors_policy: DerivedConfig<RuntimeCorsPolicy>,
     password_hash_runtime: PasswordHashRuntime,
     avatar_render_runtime: AvatarRenderRuntime,
 }
@@ -26,18 +30,27 @@ pub struct RuntimeConfig {
 impl RuntimeConfig {
     /// Creates an empty runtime config with default instance resources.
     pub fn new() -> Self {
+        Self::with_password_hash_runtime(PasswordHashRuntime::default())
+    }
+
+    fn with_password_hash_runtime(password_hash_runtime: PasswordHashRuntime) -> Self {
+        let snapshot = Arc::new(SyncRuntimeConfig::new());
         Self {
             refresh_coordinator: aster_forge_auth::RefreshCoordinator::default(),
-            snapshot: SyncRuntimeConfig::new(),
-            audit_log_settings: RwLock::new(AuditLogRuntimeSettings::default()),
-            password_hash_runtime: PasswordHashRuntime::default(),
+            audit_log_settings: DerivedConfig::new(
+                snapshot.clone(),
+                AuditLogRuntimeSettings::from_snapshot,
+            ),
+            cors_policy: DerivedConfig::new(snapshot.clone(), runtime_cors_policy),
+            snapshot,
+            password_hash_runtime,
             avatar_render_runtime: AvatarRenderRuntime::default(),
         }
     }
 
     /// Like [`RuntimeConfig::new`], but caps concurrent password hashing at
     /// `max_concurrency`.
-    pub fn with_password_hash_max_concurrency(max_concurrency: usize) -> Result<Self> {
+    pub fn with_password_hash_max_concurrency(max_concurrency: PasswordHashConcurrency) -> Self {
         Self::with_password_hash_policy(
             max_concurrency,
             aster_forge_crypto::PasswordHashPolicy::default(),
@@ -47,16 +60,10 @@ impl RuntimeConfig {
     /// Like [`RuntimeConfig::with_password_hash_max_concurrency`], but also
     /// pins the Argon2 password hashing policy used for verification.
     pub fn with_password_hash_policy(
-        max_concurrency: usize,
+        max_concurrency: PasswordHashConcurrency,
         policy: aster_forge_crypto::PasswordHashPolicy,
-    ) -> Result<Self> {
-        Ok(Self {
-            refresh_coordinator: aster_forge_auth::RefreshCoordinator::default(),
-            snapshot: SyncRuntimeConfig::new(),
-            audit_log_settings: RwLock::new(AuditLogRuntimeSettings::default()),
-            password_hash_runtime: PasswordHashRuntime::with_policy(max_concurrency, policy)?,
-            avatar_render_runtime: AvatarRenderRuntime::default(),
-        })
+    ) -> Self {
+        Self::with_password_hash_runtime(PasswordHashRuntime::with_policy(max_concurrency, policy))
     }
 
     /// Returns the bounded instance resource; reload preserves locks and shutdown state.
@@ -64,16 +71,19 @@ impl RuntimeConfig {
         &self.refresh_coordinator
     }
 
-    /// Reloads the snapshot from the system config store, rebuilding the
-    /// precompiled audit scope. Existing keys not present in the database are
-    /// dropped; instance-owned resources are untouched.
-    pub async fn reload(&self, store: &aster_forge_config::SystemConfigStore) -> Result<()> {
-        let configs = store.list_all().await?;
-        let next_snapshot = SyncConfigSnapshot::from_configs(configs.clone());
-        let audit_log_settings = build_audit_log_settings(&next_snapshot);
-        self.snapshot.replace(configs);
-        *self.audit_log_settings.write() = audit_log_settings;
-        Ok(())
+    /// The cached rows, for the periodic check of config sync.
+    pub(crate) fn values(&self) -> &SyncRuntimeConfig {
+        &self.snapshot
+    }
+
+    /// Reloads the snapshot from the system config store and returns what
+    /// changed. Existing keys not present in the database are dropped;
+    /// instance-owned resources are untouched.
+    pub async fn reload(
+        &self,
+        store: &aster_forge_config::SystemConfigStore,
+    ) -> Result<Vec<RuntimeConfigChange>> {
+        Ok(self.snapshot.replace(store.list_all().await?))
     }
 
     /// Full stored config row for `key`, including metadata such as value
@@ -116,12 +126,17 @@ impl RuntimeConfig {
     }
 
     /// Whether the audit hot path should record `action`, using the
-    /// precompiled scope rebuilt on audit config changes.
+    /// precompiled scope of the current configuration.
     pub fn should_record_audit_action(
         &self,
         action: aster_drive_model::types::AuditAction,
     ) -> bool {
-        self.audit_log_settings.read().should_record(action)
+        self.audit_log_settings.get().should_record(action)
+    }
+
+    /// The CORS policy of the current configuration.
+    pub fn cors_policy(&self) -> Arc<RuntimeCorsPolicy> {
+        self.cors_policy.get()
     }
 
     /// Bounded Argon2 hashing runtime shared by all verification requests.
@@ -148,22 +163,14 @@ impl RuntimeConfig {
     /// Hot-applies one config change (e.g. from a config-sync event).
     ///
     /// Rows marked `requires_restart` keep their existing value in the
-    /// snapshot; audit keys additionally rebuild the precompiled audit scope.
+    /// snapshot.
     pub fn apply(&self, config: SystemConfigEntry) {
-        let is_audit_runtime_key = audit::is_audit_runtime_key(&config.key);
-        let changed = self.snapshot.apply(config).is_some();
-        if changed && is_audit_runtime_key {
-            *self.audit_log_settings.write() = build_audit_log_settings(&self.snapshot.snapshot());
-        }
+        self.snapshot.apply(config);
     }
 
-    /// Removes `key` from the snapshot, hiding it from all readers; audit
-    /// keys additionally rebuild the precompiled audit scope.
+    /// Removes `key` from the snapshot, hiding it from all readers.
     pub fn remove(&self, key: &str) {
-        let removed = self.snapshot.remove(key).is_some();
-        if removed && audit::is_audit_runtime_key(key) {
-            *self.audit_log_settings.write() = build_audit_log_settings(&self.snapshot.snapshot());
-        }
+        self.snapshot.remove(key);
     }
 }
 
@@ -173,17 +180,9 @@ impl Default for RuntimeConfig {
     }
 }
 
-fn build_audit_log_settings(
-    snapshot: &SyncConfigSnapshot<SystemConfigEntry>,
-) -> AuditLogRuntimeSettings {
-    let enabled = snapshot.get(audit::AUDIT_LOG_ENABLED_KEY);
-    let actions = snapshot.get(audit::AUDIT_LOG_RECORDED_ACTIONS_KEY);
-    AuditLogRuntimeSettings::from_raw_values(enabled, actions)
-}
-
 #[cfg(test)]
 mod tests {
-    use super::RuntimeConfig;
+    use super::{RuntimeConfig, RuntimeConfigChange};
     use crate::config::definitions::CONFIG_CATEGORY_SITE;
     use crate::db;
     use aster_forge_config::SystemConfigEntry;
@@ -253,6 +252,40 @@ mod tests {
 
         runtime_config.remove("webdav_enabled");
         assert_eq!(runtime_config.get("webdav_enabled"), None);
+    }
+
+    #[tokio::test]
+    async fn reload_reports_every_changed_key_once() {
+        let forge_stores = setup_db().await;
+        let runtime_config = RuntimeConfig::new();
+        let store = &forge_stores.system_config;
+        runtime_config.reload(store).await.unwrap();
+        runtime_config.apply(model("test.deleted", "value", false));
+        store
+            .upsert(aster_forge_config::SystemConfigUpsert {
+                key: "gravatar_base_url",
+                value: "https://mirror.example.com/avatar",
+                visibility: None,
+                sensitivity: None,
+                updated_by: None,
+            })
+            .await
+            .unwrap();
+
+        let mut changed: Vec<String> = runtime_config
+            .reload(store)
+            .await
+            .unwrap()
+            .into_iter()
+            .map(|change| match change {
+                RuntimeConfigChange::Upserted(config) => config.key,
+                RuntimeConfigChange::Removed(key) => key,
+            })
+            .collect();
+        changed.sort();
+
+        assert_eq!(changed, ["gravatar_base_url", "test.deleted"]);
+        assert!(runtime_config.reload(store).await.unwrap().is_empty());
     }
 
     #[tokio::test]

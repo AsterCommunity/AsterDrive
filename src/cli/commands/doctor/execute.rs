@@ -327,7 +327,7 @@ async fn load_runtime_config_checks(
         Err(error) => Err(error),
     };
     match loaded {
-        Ok(()) => {
+        Ok(_) => {
             checks.push(doctor_check(
                 "runtime_config",
                 "Runtime configuration",

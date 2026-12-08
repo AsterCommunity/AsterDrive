@@ -117,15 +117,14 @@ pub async fn link_with_password(
 
 #[cfg(test)]
 mod tests {
-    use aster_forge_auth::PasswordHashRuntime;
+    use aster_forge_auth::{PasswordHashConcurrency, PasswordHashRuntime};
 
     use crate::services::auth::local::shared::DUMMY_PASSWORD_HASH;
 
     #[tokio::test]
     async fn dummy_hash_tracks_and_verifies_with_the_production_argon2_profile() {
         assert!(DUMMY_PASSWORD_HASH.starts_with("$argon2id$v=19$m=65536,t=3,p=4$"));
-        let verification = PasswordHashRuntime::new(1)
-            .unwrap()
+        let verification = PasswordHashRuntime::new(PasswordHashConcurrency::new::<1>())
             .verify_password("asterdrive-external-auth-dummy", DUMMY_PASSWORD_HASH)
             .await
             .unwrap();

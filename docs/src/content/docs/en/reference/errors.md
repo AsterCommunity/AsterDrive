@@ -279,6 +279,8 @@ External auth:
 
 - `external_auth.provider_disabled`: provider is disabled.
 - `external_auth.policy_denied`: policy does not allow the external login, link, or account creation.
+- `external_auth.provider_unavailable`: the provider cannot be reached, is rate-limiting requests, or answers with a server error. Try again later.
+- `external_auth.provider_invalid`: the provider's reply or the provider settings are wrong (for example the issuer URL, client secret, or scopes), so sign-in fails for every user. Administrators should run the provider test and check the server log.
 
 Offline download:
 
@@ -352,6 +354,8 @@ The following table groups current public `ApiErrorCode` values by handling path
 | `auth.mfa_failed`, `auth.mfa_*` | MFA flow, code, recovery code, or factor state error. |
 | `passkey.name_invalid` / `passkey.name_too_long` / `passkey.not_discoverable` | Passkey name or credential capability issue. |
 | `external_auth.provider_disabled` / `external_auth.policy_denied` | External-auth provider or policy denied the operation. |
+| `external_auth.provider_unavailable` | The external-auth provider cannot answer right now; try again later. |
+| `external_auth.provider_invalid` | The external-auth provider's reply or settings are wrong; an administrator must fix them. |
 
 ### Files, Uploads, Folders, And Locks
 

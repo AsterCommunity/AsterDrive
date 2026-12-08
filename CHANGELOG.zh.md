@@ -25,6 +25,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 - **启动时检查 Redis** — `[cache] backend = "redis"` 时，Redis 版本低于 5.0，或 `maxmemory-policy` 可能淘汰键而未设置 `[rate_limit] redis_eviction = "accept_eviction_risk"`，主实例拒绝启动。这些检查保护共享的限流器，`[rate_limit] enabled = false` 时同样执行。(#839)
 
+- **密码哈希并发数和令牌有效期的上限** — `[auth] password_hash_max_concurrency` 接受 `1` 到 `64`；更大的值现在会拒绝启动，与 `0` 的处理相同。`auth_access_token_ttl_secs` 和 `auth_refresh_token_ttl_secs` 最长 365 天；已保存的更长的值会写入日志并改用默认值（15 分钟、7 天），与其他无效值的处理相同。已签发的令牌仍然有效。
+
 - **可信代理会被校验** — `[network_trust] trusted_proxies` 中为空、带前后空白，或既不是 IP 地址也不是 CIDR 网段的条目会让配置加载失败，不再被跳过；错误会指出该条目的位置。(#824)
 
 ### Security
@@ -45,7 +47,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 - **来自 Forge 的类型化错误** — 配置、邮件、任务、外部认证和数据库错误改由 Forge 的类型化错误映射，错误信息不再回显被拒绝的值。迁移失败时驱动的详细信息只打印到 stderr。(#833)
 
-- **外部登录：无法连接的认证提供方和损坏的提供方选项** — 外部认证提供方无法连接（连接、超时或 TLS 失败）或返回服务端错误时，登录和提供方测试返回 `503` 和新的可重试 API 错误码 `external_auth.provider_unavailable`（内部错误码 `E067`），不再返回 `401 auth.credentials_failed`（发现（discovery）失败时为 `400`）。提供方有应答但发现失败仍返回 `400`，其他登录步骤失败仍返回 `401`。服务端错误（`5xx`）的应答如果带有拒绝请求的 OAuth2 错误码（例如 `invalid_grant`），按拒绝处理，不算提供方不可用。登录过程中，提供方驱动拒绝已保存的提供方设置时按配置错误处理；在管理员的草稿设置上仍是校验错误。提供方的应答、URL 和令牌不会出现在错误信息里。选项 JSON 已损坏的已保存提供方现在会让登录失败，不再以默认选项让用户登录（Microsoft 此前会回退到旧的 issuer URL 或 `common` 租户）：修正该提供方的选项即可恢复登录。(#835)
+- **外部登录：出故障的认证提供方和损坏的提供方选项** — 外部认证提供方出故障与登录被拒绝现在分开处理，登录被拒绝仍返回 `401 auth.credentials_failed`。提供方无法连接、正在限流或返回服务端错误时，登录和提供方测试返回 `503` 和新的可重试 API 错误码 `external_auth.provider_unavailable`（内部错误码 `E067`）。提供方的应答或提供方配置有误时（发现（discovery）失败、客户端密钥错误、scope 被拒绝），登录返回 `503`，提供方测试返回 `400`，错误码都是新的 `external_auth.provider_invalid`（内部错误码 `E068`）；登录页会提示用户联系管理员，服务端日志会写明是哪个提供方。提供方的 OAuth2 错误码优先于 HTTP 状态码，因此随 `5xx` 返回的 `invalid_grant` 按登录被拒绝处理。登录过程中，提供方驱动拒绝已保存的提供方设置时按配置错误处理；在管理员的草稿设置上仍是校验错误。提供方的应答、URL 和令牌不会出现在错误信息里。选项 JSON 已损坏的已保存提供方现在会让登录失败，不再以默认选项让用户登录（Microsoft 此前会回退到旧的 issuer URL 或 `common` 租户）：修正该提供方的选项即可恢复登录。(#835)
+
+- **配置同步会补上丢失的通知** — `[config_sync] backend = "redis"` 时，每个实例大约每 3 分钟把运行时配置与数据库核对一次，应用重载通知已丢失的修改。此前其他实例会一直使用旧值，直到重启、重新连接或收到下一条通知。
 
 - **永久性邮件投递失败立即失败** — 永久性的 SMTP 拒绝（例如配置错误的中继返回 `550` 或 `553`）或无法使用的收件人地址，现在会让队列中的邮件在第一次尝试时就失败，并在审计日志中记录这次失败，不再一直重试到用完尝试次数。SMTP 登录被拒绝（`535`）仍会重试，修正凭据后邮件即可送达。投递错误只显示固定的描述（类型和 SMTP 应答码），不包含服务器的应答文本。(#831)
 

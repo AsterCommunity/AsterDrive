@@ -176,13 +176,16 @@ async fn seed_runtime_coordination_fixture(db: &DatabaseConnection) {
     );
 
     // Catalogued at 01:00, claimed at 01:15, finished at 01:20, due again at 02:00.
-    tasks
-        .ensure_scheduled_task(aster_forge_tasks::ScheduledTaskCatalogEntry {
-            key: &key,
-            display_name: "Migration fixture",
-        })
-        .await
-        .unwrap();
+    assert!(
+        tasks
+            .ensure_scheduled_task(aster_forge_tasks::ScheduledTaskCatalogEntry {
+                key: &key,
+                display_name: "Migration fixture",
+            })
+            .await
+            .unwrap(),
+        "the fixture task is new"
+    );
     clock.set(at("2026-07-13T01:15:00Z"));
     let claim = tasks
         .claim_scheduled_task(aster_forge_tasks::ScheduledTaskClaimRequest {
