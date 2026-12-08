@@ -48,7 +48,8 @@ In a handwritten request, declare `xmlns="DAV:"` or use a prefix bound to `DAV:`
 - Requests apply ETag conditions, `If` / `Lock-Token`, and `Overwrite` handling. `Overwrite: F` is checked again when each resource is written, so a destination created meanwhile still answers `412`.
 - A destination that is the source, or a folder that contains it, answers `403`, also when it is spelled differently (letter case on a case-insensitive database, or another Unicode form of the name) and resolves to the same resource.
 - A `MOVE` whose destination is the source under another spelling renames it in place: the resource keeps its identity, shares, versions and properties, nothing goes to the trash, and the response is `201` whatever `Overwrite` says.
-- A folder `COPY` or `MOVE` runs resource by resource. A member another client adds to a source folder while it is being emptied keeps that folder, and the `207 Multi-Status` names it with `409`.
+- A folder `MOVE` commits as one change and keeps the folder, whatever its size: shares, running uploads, WebDAV accounts mounted on it, icon and creation date stay. A replaced destination goes to the trash.
+- A folder `COPY` runs resource by resource. So does a folder `MOVE` that meets a lock it cannot use, a lock below its destination, the folder depth limit, or a destination tree too large to replace at once. What can move then moves, and each moved folder is normally kept too. A member another client adds to a source folder while it is being emptied keeps that folder, and the `207 Multi-Status` names it with `409`.
 
 ## Lock and Versioning Boundaries
 
