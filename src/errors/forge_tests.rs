@@ -465,3 +465,65 @@ fn a_refused_rate_limiter_startup_check_is_a_configuration_error() {
         "{startup}"
     );
 }
+
+#[test]
+fn product_constant_config_and_task_refusals_are_internal_errors() {
+    use aster_forge_config::ConfigCoreError;
+    use aster_forge_tasks::TaskCoreError;
+
+    // The reload topic derives from Drive's own namespace constant, not from a setting.
+    let topic =
+        ConfigCoreError::ReloadTopic(aster_forge_utils::reverse_dns::ReverseDnsError::TooLong);
+    let display = topic.to_string();
+    assert_maps(
+        &AsterError::from(topic),
+        "E004",
+        StatusCode::INTERNAL_SERVER_ERROR,
+        &display,
+    );
+
+    // Drive's heartbeat and lease are constants: a slow heartbeat is a product bug.
+    let heartbeat = TaskCoreError::HeartbeatTooSlow {
+        heartbeat_interval_ms: 60_000,
+        lease_ttl_secs: 60,
+    };
+    let display = heartbeat.to_string();
+    assert_maps(
+        &AsterError::from(heartbeat),
+        "E004",
+        StatusCode::INTERNAL_SERVER_ERROR,
+        &display,
+    );
+}
+
+#[test]
+fn unstorable_clock_readings_are_one_internal_error() {
+    use aster_forge_utils::time::TimestampProblem;
+
+    for problem in [
+        TimestampProblem::LeapSecond,
+        TimestampProblem::BeforeYear1000,
+        TimestampProblem::AfterYear9999,
+        TimestampProblem::BeforeUnixEpoch,
+    ] {
+        let error = AsterError::from(problem);
+        assert!(matches!(error, AsterError::InternalError(_)), "{problem:?}");
+        assert_eq!(error.code(), "E004");
+        assert_eq!(error.http_status(), StatusCode::INTERNAL_SERVER_ERROR);
+        assert!(
+            error.message().contains(&problem.to_string()),
+            "{problem:?}: {error}"
+        );
+    }
+}
+
+#[test]
+fn a_refused_mail_address_is_a_validation_error_without_the_value() {
+    let error = aster_forge_mail::normalize_mail_address_config_value("not-an-address@@x")
+        .expect_err("the address is malformed");
+    let display = error.to_string();
+    let error = AsterError::from(error);
+
+    assert_maps(&error, "E005", StatusCode::BAD_REQUEST, &display);
+    assert!(!error.message().contains("not-an-address"), "{error}");
+}

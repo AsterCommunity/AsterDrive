@@ -82,9 +82,6 @@ async fn execute_config_command_with_runtime(
                     interaction::unchanged_view(&key, &current)?,
                 ));
             };
-            // TODO(AF #377): read inside the write transaction once the store offers an
-            // in-transaction read; a pool read inside a SQLite writer transaction deadlocks.
-            let current = store.list_all().await.map_err(AsterError::from)?;
             let normalized = normalize_entries(&current, std::slice::from_ref(&entry))?;
             let normalized_item = normalized.into_iter().next().ok_or_else(|| {
                 AsterError::internal_error("single config entry normalization returned no item")
@@ -105,7 +102,18 @@ async fn execute_config_command_with_runtime(
                 &db,
                 CliConfigReload::new(config_sync, &mut reload),
                 async |txn, effects| {
-                    let saved = save_item(&store, txn, &normalized_item).await?;
+                    // Normalize again against the values the write sees: the preview read ran
+                    // outside this transaction.
+                    let current = store.list_all_in(txn).await.map_err(AsterError::from)?;
+                    let item = normalize_entries(&current, std::slice::from_ref(&entry))?
+                        .into_iter()
+                        .next()
+                        .ok_or_else(|| {
+                            AsterError::internal_error(
+                                "single config entry normalization returned no item",
+                            )
+                        })?;
+                    let saved = save_item(&store, txn, &item).await?;
                     effects.keys.push(saved.key.clone());
                     Ok::<_, AsterError>(saved)
                 },
@@ -163,8 +171,6 @@ async fn execute_config_command_with_runtime(
         }
         ConfigCommand::Import(args) => {
             let entries = read_import_items(&args.input_file)?;
-            // TODO(AF #377): read inside the write transaction once the store offers an
-            // in-transaction read; a pool read inside a SQLite writer transaction deadlocks.
             let current = store.list_all().await.map_err(AsterError::from)?;
             let normalized = normalize_entries(&current, &entries)?;
             {
@@ -199,6 +205,10 @@ async fn execute_config_command_with_runtime(
                 &db,
                 CliConfigReload::new(config_sync, &mut reload),
                 async |txn, effects| {
+                    // Normalize again against the values the write sees: the preview read ran
+                    // outside this transaction.
+                    let current = store.list_all_in(txn).await.map_err(AsterError::from)?;
+                    let normalized = normalize_entries(&current, &entries)?;
                     let mut saved = Vec::with_capacity(normalized.len());
                     for item in &normalized {
                         let model = save_item(&store, txn, item).await?;
@@ -263,7 +273,7 @@ fn build_cli_config_sync_runtime(
 ) -> Result<aster_forge_config::ConfigSyncRuntime> {
     aster_forge_config::build_config_sync_runtime(
         &config.config_sync,
-        crate::services::ops::config::runtime::CONFIG_RELOAD_NAMESPACE,
+        crate::config::PRODUCT_NAMESPACE,
     )
     .map_err(crate::services::ops::config::runtime::map_config_core_error)
 }

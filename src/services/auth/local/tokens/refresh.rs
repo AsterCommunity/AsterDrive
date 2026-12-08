@@ -49,7 +49,6 @@ pub async fn refresh_tokens(
             Arc::new(DriveRefreshStore {
                 state: state.clone(),
             }),
-            state.forge_stores.clock.clone(),
             // This is a rejection-classification window, never a second-success grace period.
             RefreshPolicy::SameClientWithin { seconds: 15 },
             state.runtime_config().refresh_coordinator().clone(),
@@ -104,14 +103,19 @@ impl DriveRefreshStore {
     /// serializes rotation with password/revocation writes on PostgreSQL/MySQL; SQLite's writer
     /// transaction and the conditional session mutation remain the authority on SQLite.
     ///
-    /// Returns the account id with the decision; `None` when no account has the subject.
+    /// Returns the account id with the decision and the decision time (Unix seconds); `None` when
+    /// no account has the subject.
     async fn decide<C: aster_forge_db::transaction::InTransaction>(
         &self,
         db: &C,
         request: &RefreshRotationRequest,
-    ) -> Result<(Option<i64>, RefreshDecision)> {
+    ) -> Result<(Option<i64>, RefreshDecision, i64)> {
         // Missing subjects are rejected, not reported as a successful security revocation.
-        let unavailable = (None, RefreshDecision::Reject(RefreshRejection::Unavailable));
+        let unavailable = (
+            None,
+            RefreshDecision::Reject(RefreshRejection::Unavailable),
+            Utc::now().timestamp(),
+        );
         let Some(user_id) =
             user_repo::find_id_by_public_id(db, &request.subject.to_string()).await?
         else {
@@ -122,15 +126,10 @@ impl DriveRefreshStore {
             Err(AsterError::RecordNotFound(_)) => return Ok(unavailable),
             Err(error) => return Err(error),
         };
-        let decided = |decision| Ok((Some(user_id), decision));
-        // Coordinator admission precedes the database lock; refresh the decision clock after the
-        // lock wait, without extending the presented credential's verified expiry or skew.
-        let request = RefreshRotationRequest {
-            now: request
-                .now
-                .max(self.state.forge_stores.clock.now().timestamp()),
-            ..request.clone()
-        };
+        // The decision time is read after the account lock, so a lock wait cannot extend the
+        // presented credential's verified expiry.
+        let now = Utc::now().timestamp();
+        let decided = |decision| Ok((Some(user_id), decision, now));
         if !user.status.is_active() {
             return decided(RefreshDecision::Reject(RefreshRejection::AccountDisabled));
         }
@@ -149,7 +148,7 @@ impl DriveRefreshStore {
             .as_ref()
             .map(|session| session_snapshot(session, &user.public_id))
             .transpose()?;
-        decided(classify_refresh(&request, snapshot.as_ref()))
+        decided(classify_refresh(request, snapshot.as_ref(), now))
     }
 
     /// Applies confirmed reuse atomically with its required security audit. Returning an `Ok`
@@ -208,13 +207,13 @@ impl RefreshSessionStore for DriveRefreshStore {
         aster_forge_db::transaction::with_transaction::<_, _, _, AsterError>(
             self.state.writer_db(),
             async |txn| match self.decide(txn, request).await? {
-                (user_id, RefreshDecision::Reject(reason)) => Ok(RefreshStoreOutcome::Rejected(
+                (user_id, RefreshDecision::Reject(reason), _) => Ok(RefreshStoreOutcome::Rejected(
                     self.reject(txn, user_id, request, reason).await?,
                 )),
-                (None, RefreshDecision::Rotate) => Err(AsterError::internal_error(
+                (None, RefreshDecision::Rotate, _) => Err(AsterError::internal_error(
                     "refresh rotation decided without an account",
                 )),
-                (Some(user_id), RefreshDecision::Rotate) => {
+                (Some(user_id), RefreshDecision::Rotate, now) => {
                     let rotated = auth_session_repo::rotate_refresh_fenced(
                         txn,
                         auth_session_repo::RefreshRotation {
@@ -225,7 +224,7 @@ impl RefreshSessionStore for DriveRefreshStore {
                             refresh_expires_at: timestamp(request.next_refresh_expires_at)?,
                             ip_address: request.client.ip_address.as_deref(),
                             user_agent: request.client.user_agent.as_deref(),
-                            last_seen_at: timestamp(request.now)?,
+                            last_seen_at: timestamp(now)?,
                         },
                     )
                     .await?;
@@ -245,10 +244,10 @@ impl RefreshSessionStore for DriveRefreshStore {
             self.state.writer_db(),
             async |txn| {
                 let (user_id, reason) = match self.decide(txn, request).await? {
-                    (user_id, RefreshDecision::Reject(reason)) => (user_id, reason),
+                    (user_id, RefreshDecision::Reject(reason), _) => (user_id, reason),
                     // CAS conflict followed by unchanged current state is unresolved; never rotate the
                     // losing candidate again or misreport a confirmed replay.
-                    (_, RefreshDecision::Rotate) => {
+                    (_, RefreshDecision::Rotate, _) => {
                         return Err(AsterError::database_operation(
                             "unresolved refresh rotation conflict",
                         ));

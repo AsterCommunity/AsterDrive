@@ -112,7 +112,7 @@ pub async fn start_login(
         AuthFlowKind::ExternalLogin,
         format!(
             "external-login:{}",
-            external_auth_normalize::state_hash(&auth_start.state)
+            external_auth_normalize::state_hash(&auth_start.state).as_str()
         ),
         now + Duration::seconds(ttl),
         now,
@@ -120,7 +120,7 @@ pub async fn start_login(
     .map_err(|_| AsterError::auth_invalid_credentials("external auth flow could not start"))?;
     let flow = external_auth_login_flow::ActiveModel {
         provider_id: Set(provider.id),
-        state_hash: Set(external_auth_normalize::state_hash(&auth_start.state)),
+        state_hash: Set(external_auth_normalize::state_hash(&auth_start.state).into()),
         browser_binding_hash: Set(Some(hash::sha256_hex(browser_binding_secret.as_bytes()))),
         nonce: Set(auth_start.nonce),
         pkce_verifier: Set(auth_start.pkce_verifier),
@@ -174,7 +174,7 @@ pub async fn finish_callback(
     let browser_binding_hash = hash::sha256_hex(browser_binding_secret.as_bytes());
     let candidate = external_auth_login_flow_repo::find_active_by_state_and_browser_binding_hash(
         state.writer_db(),
-        &state_hash,
+        state_hash.as_str(),
         &browser_binding_hash,
         state.forge_stores().clock.now(),
     )
@@ -203,7 +203,7 @@ pub async fn finish_callback(
 
     let flow = external_auth_login_flow_repo::consume_by_state_and_browser_binding_hash(
         state.writer_db(),
-        &state_hash,
+        state_hash.as_str(),
         &browser_binding_hash,
         state.forge_stores().clock.now(),
     )

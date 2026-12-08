@@ -22,7 +22,6 @@ pub const REMOTE_TUNNEL_OWNER_LEASE_TTL: Duration = Duration::from_secs(45);
 /// Interval between owner lease renewals; renewals must run well inside
 /// `REMOTE_TUNNEL_OWNER_LEASE_TTL`.
 pub const REMOTE_TUNNEL_OWNER_RENEW_INTERVAL: Duration = Duration::from_secs(15);
-const REMOTE_TUNNEL_OWNER_LEASE_PREFIX: &str = "aster_drive.remote_tunnel";
 type RemoteTunnelStreamClaimCounter = Arc<tokio::sync::Mutex<usize>>;
 
 /// Snapshot of the primary runtime currently owning one follower's reverse tunnel.
@@ -231,7 +230,7 @@ impl RemoteTunnelOwnerDirectory {
     /// database, returning the standby view of the current owner when someone
     /// else holds it.
     pub async fn try_claim(&self, remote_node_id: i64) -> Result<RemoteTunnelOwnerClaim> {
-        let lease_id = owner_lease_id(remote_node_id);
+        let lease_id = owner_lease_id(remote_node_id)?;
         let claim = RuntimeLeaseClaim {
             lease_id: &lease_id,
             owner_id: &self.instance,
@@ -318,9 +317,12 @@ impl RemoteTunnelOwnerDirectory {
     /// Releases the owner lease for one follower, allowing immediate takeover
     /// by another runtime. Fenced by the issuing fencing token.
     pub async fn release(&self, remote_node_id: i64) -> Result<()> {
-        let fence = self.fences.lock().remove(&remote_node_id);
+        // The fence stays stored until the lease release returns: a release cancelled on the way
+        // (the guard's drop retry runs `release` again) must still find it to release the lease.
+        let fence = self.fences.lock().get(&remote_node_id).cloned();
         if let Some(fence) = fence {
             self.leases.release(&fence).await.map_err(lease_error)?;
+            self.forget_fence(remote_node_id, &fence);
         }
         remote_tunnel_owner_repo::delete_if_fencing_token(
             &self.db,
@@ -384,7 +386,7 @@ impl RemoteTunnelOwnerDirectory {
         let now = Utc::now();
         let Some(lease) = self
             .leases
-            .current_holder(&owner_lease_id(remote_node_id))
+            .current_holder(&owner_lease_id(remote_node_id)?)
             .await
             .map_err(lease_error)?
         else {
@@ -479,8 +481,16 @@ fn owner_fenced_error(remote_node_id: i64) -> AsterError {
     )
 }
 
-fn owner_lease_id(remote_node_id: i64) -> String {
-    format!("{REMOTE_TUNNEL_OWNER_LEASE_PREFIX}.{remote_node_id}")
+/// The runtime lease of one follower's tunnel owner: `<product namespace>.remote_tunnel.node_<id>`
+/// (a reverse-DNS segment starts with a letter).
+fn owner_lease_id(remote_node_id: i64) -> Result<aster_forge_utils::reverse_dns::ReverseDns> {
+    crate::config::PRODUCT_NAMESPACE
+        .join(&format!("remote_tunnel.node_{remote_node_id}"))
+        .map_err(|error| {
+            AsterError::internal_error(format!(
+                "invalid tunnel owner lease id for remote node #{remote_node_id}: {error}"
+            ))
+        })
 }
 
 fn lease_expires_at(now: DateTime<Utc>) -> DateTime<Utc> {

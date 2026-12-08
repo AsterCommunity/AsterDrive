@@ -1,3 +1,4 @@
+use aster_forge_db::clock::WaitBound;
 use aster_forge_tasks::TaskExecutionContext;
 use std::path::PathBuf;
 use std::time::Duration as StdDuration;
@@ -104,7 +105,7 @@ pub(super) async fn download_with_enabled_engines(
     selection: OfflineDownloadEngineSelection<'_>,
     request: OfflineDownloadStartRequest,
 ) -> Result<OfflineDownloadComplete> {
-    let clock = state.forge_stores.clock.as_ref();
+    let clock = &state.forge_stores.clock;
     let mut last_error = None;
     let mut request = request;
     let task_dir = request
@@ -225,7 +226,7 @@ pub(super) async fn download_with_enabled_engines(
                     TASK_STEP_DOWNLOAD_SOURCE,
                     Some(&status_text),
                     None,
-                    clock,
+                    clock.now_unlocked(WaitBound::NoLock)?,
                 )?;
                 mark_task_progress(state, lease_guard, 0, 0, Some(&status_text), steps).await?;
                 last_error = Some(error);

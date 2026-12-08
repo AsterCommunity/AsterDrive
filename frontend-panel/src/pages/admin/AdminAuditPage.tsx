@@ -29,13 +29,9 @@ import {
 	SelectValue,
 } from "@/components/ui/select";
 import { handleApiError } from "@/hooks/useApiError";
-import {
-	useManagedAdminList,
-	useManagedOffset,
-} from "@/hooks/useManagedAdminList";
+import { useManagedCursorAdminList } from "@/hooks/useManagedAdminList";
 import {
 	type ManagedListQuerySchema,
-	managedOffsetQueryField,
 	managedPageSizeQueryField,
 	managedSortByQueryField,
 	managedSortOrderQueryField,
@@ -79,7 +75,6 @@ type AuditEntityTypeFilter = "__all__" | AuditEntityType;
 type ManagedAuditQuery = {
 	action: string;
 	entityType: AuditEntityTypeFilter;
-	offset: number;
 	pageSize: (typeof AUDIT_PAGE_SIZE_OPTIONS)[number];
 	sortBy: AdminAuditLogSortBy;
 	sortOrder: SortOrder;
@@ -95,7 +90,6 @@ function parseEntityTypeSearchParam(
 const MANAGED_AUDIT_QUERY_DEFAULTS = {
 	action: "",
 	entityType: "__all__",
-	offset: 0,
 	pageSize: DEFAULT_AUDIT_PAGE_SIZE,
 	sortBy: DEFAULT_AUDIT_SORT_BY,
 	sortOrder: DEFAULT_AUDIT_SORT_ORDER,
@@ -109,7 +103,6 @@ const MANAGED_AUDIT_QUERY_SCHEMA = {
 			parseEntityTypeSearchParam(searchParams.get("entityType")),
 		serialize: (value) => (value !== "__all__" ? value : undefined),
 	},
-	offset: managedOffsetQueryField(),
 	pageSize: managedPageSizeQueryField(
 		AUDIT_PAGE_SIZE_OPTIONS,
 		DEFAULT_AUDIT_PAGE_SIZE,
@@ -135,7 +128,6 @@ export default function AdminAuditPage() {
 		sortBy,
 		sortOrder,
 	} = query;
-	const setOffset = useManagedOffset(setQuery);
 	const [exporting, setExporting] = useState(false);
 	const handleExport = async () => {
 		if (exporting) return;
@@ -157,6 +149,8 @@ export default function AdminAuditPage() {
 
 	const {
 		currentPage,
+		goToNextPage,
+		goToPreviousPage,
 		items,
 		loading,
 		nextPageDisabled,
@@ -164,19 +158,18 @@ export default function AdminAuditPage() {
 		reload,
 		total,
 		totalPages,
-	} = useManagedAdminList<AuditLogEntry, ManagedAuditQuery>({
-		loadPage: (query) =>
+	} = useManagedCursorAdminList<AuditLogEntry, ManagedAuditQuery>({
+		loadPage: (query, cursor) =>
 			auditService.list({
 				action: query.action.trim() || undefined,
+				cursor,
 				entity_type:
 					query.entityType === "__all__" ? undefined : query.entityType,
 				limit: query.pageSize,
-				offset: query.offset,
 				sort_by: query.sortBy,
 				sort_order: query.sortOrder,
 			}),
 		query,
-		setOffset,
 	});
 
 	const activeFilterCount =
@@ -196,24 +189,23 @@ export default function AdminAuditPage() {
 	}));
 
 	const resetFilters = () => {
-		setQuery({ action: "", entityType: "__all__", offset: 0 });
+		setQuery({ action: "", entityType: "__all__" });
 	};
 
 	const handlePageSizeChange = (value: string | null) => {
 		const next = parsePageSizeOption(value, AUDIT_PAGE_SIZE_OPTIONS);
 		if (next == null) return;
-		setQuery({ offset: 0, pageSize: next });
+		setQuery({ pageSize: next });
 	};
 
 	const handleActionFilterChange = (value: string) => {
-		setQuery({ action: value, offset: 0 });
+		setQuery({ action: value });
 	};
 
 	const handleEntityTypeFilterChange = (value: string | null) => {
 		if (!value) return;
 		setQuery({
 			entityType: isAuditEntityType(value) ? value : "__all__",
-			offset: 0,
 		});
 	};
 
@@ -221,7 +213,7 @@ export default function AdminAuditPage() {
 		nextSortBy: AdminAuditLogSortBy,
 		nextOrder: SortOrder,
 	) => {
-		setQuery({ offset: 0, sortBy: nextSortBy, sortOrder: nextOrder });
+		setQuery({ sortBy: nextSortBy, sortOrder: nextOrder });
 	};
 	const auditEmptyIcon = <Icon name="Scroll" className="size-10" />;
 	const filteredEmptyAction = (
@@ -298,8 +290,8 @@ export default function AdminAuditPage() {
 			onPageSizeChange={handlePageSizeChange}
 			prevDisabled={prevPageDisabled}
 			nextDisabled={nextPageDisabled}
-			onPrevious={() => setOffset((current) => Math.max(0, current - pageSize))}
-			onNext={() => setOffset((current) => current + pageSize)}
+			onPrevious={goToPreviousPage}
+			onNext={goToNextPage}
 		/>
 	);
 

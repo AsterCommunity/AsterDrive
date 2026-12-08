@@ -1,5 +1,6 @@
 //! Bounded, resumable folder-tree delete/restore tasks.
 
+use aster_forge_db::clock::WaitBound;
 use aster_forge_db::transaction;
 use aster_forge_tasks::{
     TaskExecutionContext, TaskLeaseGuard, TaskStepInfo, set_task_step_active,
@@ -214,7 +215,7 @@ pub(crate) async fn process_folder_tree_mutation_task(
     task: &background_task::Model,
     context: TaskExecutionContext,
 ) -> Result<()> {
-    let clock = state.forge_stores.clock.as_ref();
+    let clock = &state.forge_stores.clock;
     let lease_guard = context.lease_guard().clone();
     let payload = decode_payload_as::<FolderTreeMutationTask>(task)?;
     let scope = task_scope(task)?;
@@ -229,14 +230,14 @@ pub(crate) async fn process_folder_tree_mutation_task(
             TASK_STEP_WAITING,
             Some("Worker claimed task"),
             None,
-            clock,
+            clock.now_unlocked(WaitBound::NoLock)?,
         )?;
         set_task_step_active(
             &mut steps,
             TASK_STEP_FOLDER_TREE,
             Some("Scanning folder tree"),
             None,
-            clock,
+            clock.now_unlocked(WaitBound::NoLock)?,
         )?;
         mark_task_progress(
             state,
@@ -538,7 +539,7 @@ async fn finalize_operation(
     token: &str,
     steps: &mut [TaskStepInfo],
 ) -> Result<()> {
-    let clock = state.forge_stores.clock.as_ref();
+    let clock = &state.forge_stores.clock;
     let lock_tokens = [token.to_string()];
     context.ensure_active()?;
     let now = Utc::now();
@@ -699,7 +700,7 @@ async fn finalize_operation(
                     TASK_STEP_FOLDER_TREE,
                     Some("Folder tree mutation finished"),
                     Some((progress, progress)),
-                    clock,
+                    clock.now_unlocked(WaitBound::NoLock)?,
                 )?;
                 let task_result = FolderTreeMutationTaskResult {
                     file_count,
@@ -1051,7 +1052,7 @@ mod tests {
             .reload(&forge_stores.system_config)
             .await
             .expect("folder-tree memory test runtime config should reload");
-        let cache = aster_forge_cache::create_cache_with_policy(
+        let cache = aster_forge_cache::create_cache(
             &aster_forge_cache::CacheConfig {
                 ..Default::default()
             },
@@ -1077,7 +1078,9 @@ mod tests {
             policy_snapshot: Arc::new(crate::storage::PolicySnapshot::new()),
             config: Arc::new(crate::config::Config::default()),
             cache,
-            config_sync: aster_forge_config::ConfigSyncRuntime::disabled_for_test("aster_drive"),
+            config_sync: aster_forge_config::ConfigSyncRuntime::disabled_for_test(
+                crate::config::PRODUCT_NAMESPACE,
+            ),
             metrics: aster_drive_metrics::NoopMetrics::arc(),
             mail_sender: aster_forge_mail::memory_sender(),
             storage_change_bus,

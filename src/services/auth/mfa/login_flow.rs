@@ -51,7 +51,7 @@ pub enum PrimaryLoginCompletion {
 ///
 /// The raw token is deliberately kept out of `Debug` output; only its hash is persisted.
 pub struct MfaBrowserBinding {
-    /// Raw browser-proof token; must only be compared through `crypto::token_hash`.
+    /// Raw browser-proof token; must only be compared through its `TokenHash`.
     pub secret: String,
 }
 impl std::fmt::Debug for MfaBrowserBinding {
@@ -234,12 +234,16 @@ pub async fn create_login_flow(
     mfa_login_flow_repo::create(
         state.writer_db(),
         mfa_login_flow::ActiveModel {
-            flow_token_hash: Set(crypto::token_hash(&flow_token)),
+            flow_token_hash: Set(
+                aster_forge_external_auth::normalize::token_hash(&flow_token).into(),
+            ),
             user_id: Set(user.id),
             user_session_version: Set(user.session_version),
             first_factor: Set(first_factor),
             external_recovery_flow_id: Set(pending_link.map(|p| p.flow_id)),
-            browser_binding_hash: Set(pending_link.map(|p| crypto::token_hash(&p.browser_pfoxum))),
+            browser_binding_hash: Set(pending_link.map(|p| {
+                aster_forge_external_auth::normalize::token_hash(&p.browser_pfoxum).into()
+            })),
             return_path: Set(return_path.map(str::to_string)),
             ip_address: Set(audit_info.ip_address.clone()),
             user_agent: Set(audit_info.user_agent.clone()),
@@ -300,7 +304,8 @@ pub async fn send_email_code(
         ));
     }
 
-    let flow_token_hash = crypto::token_hash(normalized_flow_token);
+    let flow_token_hash: String =
+        aster_forge_external_auth::normalize::token_hash(normalized_flow_token).into();
     let (_, preflight_user, _) = validate_email_code_send(
         state.writer_db(),
         state,
@@ -535,7 +540,8 @@ pub async fn verify_challenge(
         return Err(flow_invalid("missing MFA flow token"));
     }
 
-    let flow_token_hash = crypto::token_hash(normalized_flow_token);
+    let flow_token_hash: String =
+        aster_forge_external_auth::normalize::token_hash(normalized_flow_token).into();
     let preflight_now = Utc::now();
     let preflight_flow =
         load_active_flow(state.writer_db(), &flow_token_hash, preflight_now).await?;
@@ -1038,7 +1044,11 @@ fn ensure_mfa_browser(flow: &mfa_login_flow::Model, proof: Option<&str>) -> Resu
         proof,
     ) {
         (None, None, _) => Ok(()),
-        (Some(_), Some(expected), Some(proof)) if expected == crypto::token_hash(proof) => Ok(()),
+        (Some(_), Some(expected), Some(proof))
+            if aster_forge_external_auth::normalize::token_hash(proof) == expected =>
+        {
+            Ok(())
+        }
         _ => Err(flow_invalid(
             "MFA association requires its initiating browser",
         )),

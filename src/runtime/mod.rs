@@ -459,7 +459,7 @@ pub(crate) mod test_support {
 
     /// A rate limiter on its own memory cache.
     pub(crate) async fn memory_rate_limiter() -> aster_forge_cache::GcraLimiter {
-        let cache = aster_forge_cache::create_cache_with_policy(
+        let cache = aster_forge_cache::create_cache(
             &CacheConfig::default(),
             aster_forge_cache::CacheBackendFailurePolicy::ReturnError,
             aster_forge_cache::CacheMetrics::disabled(),
@@ -483,7 +483,7 @@ pub(crate) mod test_support {
     impl CacheOnlyState {
         pub(crate) async fn new() -> Self {
             Self {
-                cache: aster_forge_cache::create_cache_with_policy(
+                cache: aster_forge_cache::create_cache(
                     &CacheConfig {
                         backend: "memory".to_string(),
                         ..Default::default()
@@ -495,7 +495,7 @@ pub(crate) mod test_support {
                 .expect("the test cache should build"),
                 config: Arc::new(Config::default()),
                 config_sync: aster_forge_config::ConfigSyncRuntime::disabled_for_test(
-                    "aster_drive",
+                    crate::config::PRODUCT_NAMESPACE,
                 ),
             }
         }
@@ -579,7 +579,7 @@ mod tests {
         .await
         .unwrap();
 
-        let cache = aster_forge_cache::create_cache_with_policy(
+        let cache = aster_forge_cache::create_cache(
             &CacheConfig {
                 ..Default::default()
             },
@@ -605,7 +605,9 @@ mod tests {
             policy_snapshot: Arc::new(PolicySnapshot::new()),
             config: Arc::new(Config::default()),
             cache,
-            config_sync: aster_forge_config::ConfigSyncRuntime::disabled_for_test("aster_drive"),
+            config_sync: aster_forge_config::ConfigSyncRuntime::disabled_for_test(
+                crate::config::PRODUCT_NAMESPACE,
+            ),
             metrics: aster_drive_metrics::NoopMetrics::arc(),
             mail_sender: aster_forge_mail::memory_sender(),
             storage_change_bus,

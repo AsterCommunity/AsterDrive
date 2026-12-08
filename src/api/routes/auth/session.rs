@@ -31,20 +31,28 @@ use super::cookies::{
     clear_access_cookie, clear_csrf_cookie, clear_refresh_cookie,
 };
 
-async fn refresh_cookie_jti(state: &PrimaryAppState, req: &HttpRequest) -> Option<String> {
-    let refresh_token = req.cookie_0_18(REFRESH_COOKIE)?.value().to_string();
-    let claims = local::verify_token(
+/// The refresh session of the request's refresh cookie: `None` when the cookie is missing or
+/// holds no valid refresh token. Resolving the token reads the account, so a database failure is
+/// an error, never "no current session".
+async fn refresh_cookie_jti(state: &PrimaryAppState, req: &HttpRequest) -> Result<Option<String>> {
+    let Some(cookie) = req.cookie_0_18(REFRESH_COOKIE) else {
+        return Ok(None);
+    };
+    let claims = match local::verify_token(
         state.writer_db(),
-        &refresh_token,
+        cookie.value(),
         state.config().auth.jwt_secret.as_str(),
         state.forge_stores.clock.clone(),
     )
     .await
-    .ok()?;
-    if claims.token_type != TokenType::Refresh {
-        return None;
-    }
-    claims.jti
+    {
+        Ok(claims) => claims,
+        Err(AsterError::AuthTokenInvalid(_) | AsterError::AuthTokenExpired(_)) => return Ok(None),
+        Err(error) => return Err(error),
+    };
+    Ok((claims.token_type == TokenType::Refresh)
+        .then_some(claims.jti)
+        .flatten())
 }
 
 pub(super) fn authenticated_login_response(
@@ -512,7 +520,7 @@ pub async fn list_sessions(
     let sessions = local::list_auth_sessions(
         state.get_ref(),
         claims.user_id,
-        refresh_cookie_jti(state.get_ref(), &req).await.as_deref(),
+        refresh_cookie_jti(state.get_ref(), &req).await?.as_deref(),
     )
     .await?;
     Ok(HttpResponse::Ok().json(crate::api::response::success(sessions)))
@@ -537,7 +545,7 @@ pub async fn delete_other_sessions(
     claims: web::ReqData<Claims>,
 ) -> Result<HttpResponse> {
     let current_refresh_jti = refresh_cookie_jti(state.get_ref(), &req)
-        .await
+        .await?
         .ok_or_else(|| AsterError::auth_token_invalid("missing current refresh session"))?;
     let removed =
         local::revoke_other_auth_sessions(state.get_ref(), claims.user_id, &current_refresh_jti)
@@ -587,7 +595,7 @@ pub async fn delete_session(
     claims: web::ReqData<Claims>,
     path: web::Path<String>,
 ) -> Result<HttpResponse> {
-    let current_refresh_jti = refresh_cookie_jti(state.get_ref(), &req).await;
+    let current_refresh_jti = refresh_cookie_jti(state.get_ref(), &req).await?;
     let revoked_current = local::revoke_auth_session(
         state.get_ref(),
         claims.user_id,
@@ -678,3 +686,6 @@ pub async fn put_password(
             expires_in: auth_policy.access_token_ttl_secs,
         })))
 }
+
+#[cfg(test)]
+mod tests;

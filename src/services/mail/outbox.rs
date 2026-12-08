@@ -6,7 +6,6 @@ use aster_forge_audit::AuditWriter;
 use aster_forge_db::transaction::InTransaction;
 use aster_forge_mail::{MailOutboxCreate, MailOutboxDelivery, MailOutboxEntry, MailOutboxStore};
 use aster_forge_utils::idempotency_key::IdempotencyKey;
-use chrono::Utc;
 
 use crate::config::mail::MailTemplate;
 use crate::config::{RuntimeConfig, mail};
@@ -49,8 +48,6 @@ pub async fn enqueue(
     let template = payload.template_code();
     let idempotency_key =
         IdempotencyKey::parse(&format!("{}:{}", template.as_str(), uuid::Uuid::now_v7()))?;
-    // TODO(AF #394): drop once MailOutboxCreate loses `now` and `next_attempt_at`; the store stamps them.
-    let now = Utc::now();
     let outcome = store
         .create_in(
             txn,
@@ -60,8 +57,6 @@ pub async fn enqueue(
                 to_address: to_address.to_string(),
                 to_name: to_name.map(str::to_string),
                 payload_json: payload.to_stored()?,
-                next_attempt_at: now,
-                now,
             },
         )
         .await?;

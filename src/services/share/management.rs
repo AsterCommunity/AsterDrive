@@ -203,10 +203,13 @@ pub(crate) async fn list_shares_paginated_in_scope(
                     .await?
             }
         };
-        let items =
-            build_my_share_infos(state.reader_db(), shares, state.forge_stores().clock.now())
-                .await?;
-        Ok((items, total))
+        // A listing reads committed rows: no lock precedes the status time.
+        let now = state
+            .forge_stores()
+            .clock
+            .now_unlocked(aster_forge_db::clock::WaitBound::NoLock)?;
+        let items = build_my_share_infos(state.reader_db(), shares, now).await?;
+        Ok::<_, AsterError>((items, total))
     })
     .await?;
     tracing::debug!(

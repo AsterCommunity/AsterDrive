@@ -1,13 +1,8 @@
-//! MFA secret 加密与 token hash。
+//! MFA secret encryption.
 
 use crate::errors::{AsterError, MapAsterErr, Result};
-use aster_forge_crypto as hash;
 
 const MFA_SECRET_INFO: &[u8] = b"asterdrive:mfa-secret:v1";
-
-pub fn token_hash(token: &str) -> String {
-    hash::sha256_hex(token.as_bytes())
-}
 
 pub fn encrypt_secret(master_key: &str, aad: &[u8], plaintext: &[u8]) -> Result<String> {
     aster_forge_crypto::encrypt_secret(master_key.as_bytes(), MFA_SECRET_INFO, aad, plaintext)

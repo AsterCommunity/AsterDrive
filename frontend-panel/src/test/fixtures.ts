@@ -1,4 +1,9 @@
-import type { ApiResponse, FolderContents, MeResponse } from "@/types/api";
+import type {
+	ApiResponse,
+	FolderContents,
+	MeResponse,
+	TeamAuditPage,
+} from "@/types/api";
 import { ApiErrorCode } from "@/types/api-helpers";
 
 export function apiResponse<T>(data: T, message = "ok"): ApiResponse<T> {
@@ -61,4 +66,30 @@ export function createFolderContents(
 		next_file_cursor: null,
 		...overrides,
 	} as FolderContents;
+}
+
+/** A team audit cursor page of `count` entries whose ids start at `firstId`. */
+export function createTeamAuditPage({
+	count,
+	firstId = 1,
+	limit = 10,
+	nextCursor,
+	total,
+}: {
+	count: number;
+	firstId?: number;
+	limit?: number;
+	nextCursor: string | null;
+	total: number;
+}): TeamAuditPage {
+	return {
+		items: Array.from({ length: count }, (_, index) => ({
+			action: "team_update",
+			created_at: "2026-04-01T00:00:00Z",
+			id: firstId + index,
+		})),
+		limit,
+		next_cursor: nextCursor,
+		total,
+	};
 }

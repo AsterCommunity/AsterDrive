@@ -155,13 +155,17 @@ macro_rules! define_errors {
                 }
             }
 
-            pub(crate) fn database_error_kind(&self) -> Option<aster_forge_db::DatabaseErrorKind> {
+            /// The database failure class Forge read from the driver (deadlock, unique
+            /// constraint, lost connection, ...), when this error came from the database.
+            pub fn database_error_kind(&self) -> Option<aster_forge_db::DatabaseErrorKind> {
                 match self {
                     $(AsterError::$variant(payload) => payload.database_error_kind(),)*
                 }
             }
 
-            pub(crate) fn database_commit_outcome_uncertain(&self) -> bool {
+            /// Whether a commit failed without proof it rolled back: the change may have
+            /// been applied.
+            pub fn database_commit_outcome_uncertain(&self) -> bool {
                 match self {
                     $(AsterError::$variant(payload) => payload.database_commit_outcome_uncertain(),)*
                 }
