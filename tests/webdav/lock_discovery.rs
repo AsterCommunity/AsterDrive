@@ -58,7 +58,6 @@ async fn a_lock_rooted_above_the_mount_is_listed_and_kept_for_its_creator() {
     let (app, state) = setup_with_webdav!(with_state);
     let TeamPrincipals {
         alice,
-        bob,
         alice_id,
         bob_id,
         team_id,
