@@ -81,16 +81,10 @@ pub(crate) async fn batch_delete_in_scope_with_audit(
     audit_ctx: &AuditContext,
 ) -> Result<BatchResult> {
     validate_batch_ids(file_ids, folder_ids)?;
-    let activity = crate::services::workspace::activity::ActivityContext::actor(
+    let activity = crate::services::workspace::activity::ActivityActor::load(
         state.writer_db(),
         scope.actor_user_id(),
         crate::services::workspace::activity::ActivitySource::Rest,
-        state
-            .forge_stores
-            .clock
-            .now_unlocked(aster_forge_db::clock::WaitBound::RowLocksOf(
-                "a workspace mutation transaction",
-            ))?,
     )
     .await?;
     let result =
@@ -104,7 +98,7 @@ pub(crate) async fn batch_delete_in_scope_with_audit(
         None,
         || {
             audit::details(audit::BatchDeleteDetails {
-                workspace_activity_operation_id: &activity.operation_id,
+                workspace_activity_operation_id: activity.operation_id(),
                 file_ids,
                 folder_ids,
                 succeeded: result.succeeded,

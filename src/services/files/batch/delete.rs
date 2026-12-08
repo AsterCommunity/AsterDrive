@@ -20,7 +20,7 @@ pub(crate) async fn batch_delete_in_scope(
     scope: WorkspaceStorageScope,
     file_ids: &[i64],
     folder_ids: &[i64],
-    activity: Option<&crate::services::workspace::activity::ActivityContext>,
+    activity: Option<&crate::services::workspace::activity::ActivityActor>,
 ) -> Result<BatchResult> {
     tracing::debug!(
         scope = ?scope,
@@ -213,7 +213,7 @@ pub(crate) async fn batch_delete_in_scope(
                         .await?;
                 }
                 let ctx = match activity {
-                    Some(context) => context.clone(),
+                    Some(actor) => actor.at(now),
                     None => {
                         crate::services::workspace::activity::ActivityContext::actor(
                             txn,

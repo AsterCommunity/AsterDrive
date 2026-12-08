@@ -138,18 +138,18 @@ pub(crate) async fn batch_transfer_between_scopes(
     target_folder_id: Option<i64>,
     mode: BatchTransferMode,
 ) -> Result<BatchResult> {
-    let activity = crate::services::workspace::activity::ActivityContext::actor(
+    let actor = crate::services::workspace::activity::ActivityActor::load(
         state.writer_db(),
         dest_scope.actor_user_id(),
         crate::services::workspace::activity::ActivitySource::Rest,
-        state
-            .forge_stores
-            .clock
-            .now_unlocked(aster_forge_db::clock::WaitBound::RowLocksOf(
-                "a workspace mutation transaction",
-            ))?,
     )
     .await?;
+    // Deliberately the operation's start time, read before any lock: one batch copies in
+    // several transactions, and its copy records share one time. No single lock covers them
+    // all. The deletes of a move are dated under their own locks.
+    let activity = actor.at(state.forge_stores.clock.now_unlocked(
+        aster_forge_db::clock::WaitBound::RowLocksOf("a workspace mutation transaction"),
+    )?);
     let mut result = BatchResult::new();
     let mut created_file_ids_by_source = HashMap::new();
     let mut created_folder_ids_by_source = HashMap::new();
@@ -315,7 +315,7 @@ pub(crate) async fn batch_transfer_between_scopes(
             source_scope,
             file_ids,
             folder_ids,
-            Some(activity),
+            Some(&actor),
         )
         .await?;
         if deleted.failed > 0 {
@@ -335,7 +335,7 @@ pub(crate) async fn batch_transfer_between_scopes(
                     dest_scope,
                     &cleanup_file_ids,
                     &cleanup_folder_ids,
-                    Some(activity),
+                    Some(&actor),
                 )
                 .await
                 .map_err(|error| error.to_string())
