@@ -65,8 +65,12 @@ fn node_inputs_override_environment_and_fail_before_bootstrap_when_incomplete() 
             .unwrap()
             .starts_with(config)
     );
-    assert_eq!(
-        std::fs::read_dir(root.path().join("data")).unwrap().count(),
-        1
-    );
+    // Nothing else was created: the lock is the one Forge takes to write the keys and never
+    // removes.
+    let mut files = std::fs::read_dir(root.path().join("data"))
+        .unwrap()
+        .map(|entry| entry.unwrap().file_name().into_string().unwrap())
+        .collect::<Vec<_>>();
+    files.sort();
+    assert_eq!(files, ["config.toml", "config.toml.lock"]);
 }
