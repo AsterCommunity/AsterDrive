@@ -87,13 +87,18 @@ pub(super) async fn prepare_common(
     driver_registry
         .reload_policy_snapshot(&policy_snapshot, &database)
         .await?;
+    // Built before the credential reload: the token providers it creates keep this writer, the
+    // one the node starts later.
+    let audit_writer = Arc::new(aster_forge_audit::AuditWriter::new(
+        initialized.forge_stores.audit_logs.clone(),
+    ));
     match mode {
         NodeRuntimeMode::Primary => {
             driver_registry
                 .reload_primary_state(
                     &crate::services::storage_policy::credential::OauthCredentialPersistence {
                         db: database.clone(),
-                        audit_logs: initialized.forge_stores.audit_logs.clone(),
+                        audit_writer: audit_writer.clone(),
                     },
                     cfg.as_ref(),
                 )
@@ -107,9 +112,7 @@ pub(super) async fn prepare_common(
     Ok(CommonRuntimeParts {
         cfg,
         db_handles,
-        audit_writer: Arc::new(aster_forge_audit::AuditWriter::new(
-            initialized.forge_stores.audit_logs.clone(),
-        )),
+        audit_writer,
         forge_stores: initialized.forge_stores,
         driver_registry,
         policy_snapshot,

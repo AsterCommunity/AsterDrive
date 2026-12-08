@@ -42,6 +42,7 @@ pub use export::{
     AUDIT_CSV_EXPORT_MAX_ROWS, AuditExportKind, PreparedAuditCsvExport, prepare_csv_export,
 };
 pub use filters::{AuditLogFilterQuery, AuditLogFilters};
+pub(crate) use manager::record_prechecked;
 pub use manager::{
     AuditLogInput, flush, log, log_required, log_with_details, log_with_transaction,
     log_with_writer_and_config, record_in, should_record, should_record_with_config,

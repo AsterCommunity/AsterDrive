@@ -75,7 +75,9 @@ fn audit_log_request(
     })
 }
 
-async fn record_prechecked(
+/// Records a best-effort audit entry through `writer` without the action-scope check: the caller
+/// has either passed it or records the action whatever the runtime audit settings say.
+pub(crate) async fn record_prechecked(
     writer: &AuditWriter,
     ctx: &AuditContext,
     action: AuditAction,

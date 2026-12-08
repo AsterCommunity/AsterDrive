@@ -196,11 +196,12 @@ async fn reload_state() -> (
     let driver_registry = Arc::new(
         crate::storage::DriverRegistry::noop().expect("built-in storage connector registry"),
     );
+    let audit_writer = crate::runtime::test_support::audit_writer(&forge_stores).await;
     driver_registry
         .reload_primary_state(
             &crate::services::storage_policy::credential::OauthCredentialPersistence {
                 db: db.clone(),
-                audit_logs: forge_stores.audit_logs.clone(),
+                audit_writer: audit_writer.clone(),
             },
             config.as_ref(),
         )
@@ -212,7 +213,7 @@ async fn reload_state() -> (
         .await
         .expect("initial policy snapshot should load");
     let state = Arc::new(ReloadTestState {
-        audit_writer: crate::runtime::test_support::audit_writer(&forge_stores).await,
+        audit_writer,
         db: db.clone(),
         forge_stores: forge_stores.clone(),
         runtime_config: runtime_config.clone(),

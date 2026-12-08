@@ -17,14 +17,13 @@ pub async fn seed_audit_at(
     requests: Vec<aster_forge_audit::AuditLogCreate>,
 ) -> Result<aster_forge_audit::AuditLogBatchOutcome, aster_forge_audit::AuditLogStoreError> {
     use aster_forge_db::schema::ForgeStore as _;
-    let ready = aster_forge_db::schema::SchemaPreflight::new(db)
+    let clock =
+        aster_forge_db::clock::Clock::new(Arc::new(aster_forge_utils::time::ManualClock::new(at)));
+    let ready = aster_forge_db::schema::SchemaPreflight::new(db, clock)
         .require::<aster_forge_audit::AuditLogStore>()
         .run()
         .await
-        .expect("the audit schema should be migrated")
-        .with_clock(aster_forge_db::clock::Clock::new(Arc::new(
-            aster_forge_utils::time::ManualClock::new(at),
-        )));
+        .expect("the audit schema should be migrated");
     let store =
         aster_forge_audit::AuditLogStore::connect(&ready).expect("the audit store should connect");
     let txn = aster_forge_db::transaction::begin(db)
