@@ -9,7 +9,7 @@ use actix_web::http::StatusCode;
 use actix_web::{HttpRequest, HttpResponse};
 use aster_forge_webdav::{
     DavLockAcquireRequest, DavLockError, DavLockPlan, DavLockPlanError, DavLockPreflightError,
-    DavLockSystem, DavPath, DavRequestHead, DavResponse, DavWriteError, DavXmlError, FsError,
+    DavLockSystem, DavPath, DavRequestHead, DavResponse, DavXmlError, FsError,
     lock_acquire_conflict_response, lock_acquire_success_response, lock_forbidden_response,
     lock_limit_response, lock_refresh_success_response, lock_xml_error_response, plan_lock_request,
     refresh_lock, refresh_token_mismatch_response, resolve_mutation_credentials, unlock,
@@ -49,11 +49,11 @@ fn lock_error_response(prefix: &str, path: &DavPath, error: DavLockError) -> Htt
         DavLockError::ParentLocked(refusal) => write_error_response(prefix, &refusal.into()),
         DavLockError::Forbidden => lock_forbidden_response(),
         DavLockError::LimitExceeded => lock_limit_response(),
-        DavLockError::ParentMissing => DavResponse::empty(StatusCode::CONFLICT),
-        DavLockError::NotFound => DavResponse::empty(StatusCode::NOT_FOUND),
+        DavLockError::ParentMissing => DavResponse::empty(http::StatusCode::CONFLICT),
+        DavLockError::NotFound => DavResponse::empty(http::StatusCode::NOT_FOUND),
         DavLockError::TokenMismatch | DavLockError::Backend => {
             tracing::warn!(path = %path.as_str(), "WebDAV lock request failed in the backend");
-            DavResponse::empty(StatusCode::INTERNAL_SERVER_ERROR)
+            DavResponse::empty(http::StatusCode::INTERNAL_SERVER_ERROR)
         }
     };
     aster_forge_webdav::actix::into_response(response)

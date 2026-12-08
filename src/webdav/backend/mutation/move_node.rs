@@ -191,16 +191,13 @@ impl AsterDavFs {
                 )
                 .await
                 .map_err(super::super::map_product_mutation_error)?;
+                let action = if file.folder_id == moved.folder_id {
+                    aster_drive_model::types::AuditAction::FileRename
+                } else {
+                    aster_drive_model::types::AuditAction::FileMove
+                };
                 crate::services::workspace::activity::file_changed(
-                    txn,
-                    &ctx,
-                    &file,
-                    &mut moved,
-                    if file.folder_id == moved.folder_id {
-                        aster_drive_model::types::AuditAction::FileRename
-                    } else {
-                        aster_drive_model::types::AuditAction::FileMove
-                    },
+                    txn, &ctx, &file, &mut moved, action,
                 )
                 .await
                 .map_err(super::super::map_product_mutation_error)?;
