@@ -24,7 +24,13 @@ async fn memory_limiters(
     )
     .await
     .expect("the test cache should build");
-    let limiter = start_rate_limiter(cache, config).await.unwrap();
+    let limiter = start_rate_limiter(
+        cache,
+        config,
+        std::sync::Arc::new(aster_forge_utils::time::SystemClock),
+    )
+    .await
+    .unwrap();
     let trust = crate::config::NetworkTrustConfig {
         trusted_proxies: TrustedProxies::parse(trusted_proxies).unwrap(),
     };
@@ -146,7 +152,13 @@ async fn redis_configuration_that_fell_back_to_memory_limits_in_process() {
         auth: tier(3600, 1),
         ..Default::default()
     };
-    let limiter = start_rate_limiter(cache, &config).await.unwrap();
+    let limiter = start_rate_limiter(
+        cache,
+        &config,
+        std::sync::Arc::new(aster_forge_utils::time::SystemClock),
+    )
+    .await
+    .unwrap();
     assert_eq!(limiter.scope(), CacheScope::Process);
 
     let limiters = RouteLimiters::new(

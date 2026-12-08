@@ -740,11 +740,14 @@ mod tests {
         .unwrap()
         .writer()
         .clone();
-        let leases =
-            crate::db::connection::migrate(&db, aster_forge_utils::id::RuntimeId::generate())
-                .await
-                .unwrap()
-                .runtime_leases;
+        let leases = crate::db::connection::migrate(
+            &db,
+            aster_forge_utils::id::RuntimeId::generate(),
+            std::sync::Arc::new(aster_forge_utils::time::SystemClock),
+        )
+        .await
+        .unwrap()
+        .runtime_leases;
         let now = chrono::Utc::now();
         managed_follower::ActiveModel {
             id: Set(7),

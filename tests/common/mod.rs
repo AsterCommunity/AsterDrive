@@ -999,9 +999,13 @@ async fn ensure_postgres_template_locked(
         .expect("postgres template database connection should succeed")
         .writer()
         .clone();
-    aster_drive::db::connection::migrate(&db, aster_forge_utils::id::RuntimeId::generate())
-        .await
-        .expect("postgres template database migrations should succeed");
+    aster_drive::db::connection::migrate(
+        &db,
+        aster_forge_utils::id::RuntimeId::generate(),
+        std::sync::Arc::new(aster_forge_utils::time::SystemClock),
+    )
+    .await
+    .expect("postgres template database migrations should succeed");
     db.close()
         .await
         .expect("postgres template database should close cleanly");
@@ -1098,6 +1102,7 @@ pub async fn setup_with_memory_cache() -> PrimaryAppState {
     let rate_limiter = aster_forge_cache::GcraLimiter::new(
         cache.clone(),
         aster_forge_cache::RedisEvictionPolicy::default(),
+        base.forge_stores.time_source.clone(),
     )
     .await
     .expect("test rate limiter should build on the memory cache");
@@ -1510,9 +1515,13 @@ async fn ensure_mysql_schema_template_locked(
         .expect("mysql schema template connection should succeed")
         .writer()
         .clone();
-    aster_drive::db::connection::migrate(&db, aster_forge_utils::id::RuntimeId::generate())
-        .await
-        .expect("mysql schema template migrations should succeed");
+    aster_drive::db::connection::migrate(
+        &db,
+        aster_forge_utils::id::RuntimeId::generate(),
+        std::sync::Arc::new(aster_forge_utils::time::SystemClock),
+    )
+    .await
+    .expect("mysql schema template migrations should succeed");
     let template = load_mysql_schema_template(&db).await;
     db.close()
         .await
@@ -1619,10 +1628,13 @@ async fn setup_with_database_url_and_pool_size(
             .expect("test writer pool should connect");
     let db = db_handles.writer().clone();
     // Migrates a fresh database; on a cloned template it only verifies the schema.
-    let forge_stores =
-        aster_drive::db::connection::migrate(&db, aster_forge_utils::id::RuntimeId::generate())
-            .await
-            .unwrap();
+    let forge_stores = aster_drive::db::connection::migrate(
+        &db,
+        aster_forge_utils::id::RuntimeId::generate(),
+        std::sync::Arc::new(aster_forge_utils::time::SystemClock),
+    )
+    .await
+    .unwrap();
     db_handles.attach_reader().await.unwrap();
     let config_store = forge_stores.system_config.clone();
     // 每个测试用独立临时目录避免并行竞争
@@ -1769,6 +1781,7 @@ async fn setup_with_database_url_and_pool_size(
     let rate_limiter = aster_forge_cache::GcraLimiter::new(
         cache.clone(),
         aster_forge_cache::RedisEvictionPolicy::default(),
+        forge_stores.time_source.clone(),
     )
     .await
     .expect("test rate limiter should build on the memory cache");

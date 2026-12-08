@@ -54,10 +54,13 @@ async fn build_dispatch_test_db() -> (
     .expect("dispatch test DB should connect")
     .writer()
     .clone();
-    let forge_stores =
-        crate::db::connection::migrate(&db, aster_forge_utils::id::RuntimeId::generate())
-            .await
-            .expect("dispatch test migrations should succeed");
+    let forge_stores = crate::db::connection::migrate(
+        &db,
+        aster_forge_utils::id::RuntimeId::generate(),
+        std::sync::Arc::new(aster_forge_utils::time::SystemClock),
+    )
+    .await
+    .expect("dispatch test migrations should succeed");
     crate::db::repository::config_repo::ensure_defaults_with_env(
         &db,
         &forge_stores.system_config,
