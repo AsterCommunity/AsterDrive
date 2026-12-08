@@ -106,12 +106,12 @@ const CONFIG_MIGRATIONS: ConfigMigrations<'static> = ConfigMigrations {
     ],
 };
 
-/// The config-rs source of AsterDrive's environment overrides: `ASTER__SECTION__KEY`, values
-/// parsed as numbers and booleans where they look like one.
+/// The config-rs source of AsterDrive's environment overrides: `ASTER__SECTION__KEY`. Values stay
+/// strings and convert to each field's type when deserialized, so a string setting such as a
+/// secret `007123` keeps its leading zeros.
 pub(crate) fn environment_source() -> Environment {
     Environment::with_prefix(ENV_PREFIX)
         .separator(aster_forge_config::environment::ENVIRONMENT_SEPARATOR)
-        .try_parsing(true)
 }
 
 /// The loader runs at startup and in the CLI; the refusal names keys and files, never values.

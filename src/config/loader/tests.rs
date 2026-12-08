@@ -964,5 +964,6 @@ fn load_accepts_root_sqlite_database_for_data_prefixed_default_override() {
     let _ = std::fs::remove_dir_all(dir);
 }
 
+mod environment;
 mod migrations;
 mod validation;

@@ -390,12 +390,7 @@ mod tests {
         ]);
         let config: crate::config::Config = config::Config::builder()
             .add_source(config::File::from_str(input, config::FileFormat::Toml))
-            .add_source(
-                config::Environment::with_prefix("ASTER")
-                    .separator("__")
-                    .try_parsing(true)
-                    .source(Some(environment)),
-            )
+            .add_source(crate::config::loader::environment_source().source(Some(environment)))
             .build()
             .unwrap()
             .try_deserialize()
