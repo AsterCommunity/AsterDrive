@@ -6,7 +6,7 @@ use crate::lock_support::{
     EXCLUSIVE, PROPPATCH, TeamPrincipals, account, personal, team_principals,
 };
 
-use aster_drive::db::repository::{file_repo, folder_repo, lock_repo};
+use aster_drive::db::repository::{file_repo, folder_repo, lock_repo, user_repo};
 use aster_drive::runtime::PrimaryAppState;
 use aster_drive::services::files::upload;
 use aster_drive::services::share::{self, ShareTarget};
@@ -14,6 +14,7 @@ use aster_drive_model::entities::{file, folder};
 use aster_forge_db::interleave::Scenario;
 use chrono::{Duration, Utc};
 use sea_orm::{ActiveModelTrait, ConnectionTrait, DbBackend, EntityTrait, Set};
+use std::io::Write;
 use std::rc::Rc;
 
 const XML: (&str, &str) = ("Content-Type", "application/xml");
@@ -736,4 +737,81 @@ async fn locked_members_of_the_destination_survive_a_move_without_their_tokens()
     assert_eq!(dav!(app, auth, "GET", "/webdav/a/f.txt").2, "new");
     assert_eq!(dav!(app, auth, "GET", "/webdav/b/open.txt").2, "open");
     assert!(trash_is_empty(&state).await);
+}
+
+/// A background task that targets the created folder fails once that folder is gone. It must not
+/// write to the workspace root, or anywhere else.
+#[actix_web::test]
+async fn an_extraction_into_the_created_folder_writes_nothing_after_the_swap() {
+    let (app, state) = setup_with_webdav!(with_state);
+    let app = Rc::new(app);
+    let (session, _) = register_and_login!(*app);
+    let user_id = user_repo::find_by_username(state.writer_db(), "testuser")
+        .await
+        .unwrap()
+        .unwrap()
+        .id;
+    let auth = account(&state, user_id, None, None).await;
+    let mut archive = zip::ZipWriter::new(std::io::Cursor::new(Vec::new()));
+    archive
+        .start_file("note.txt", zip::write::SimpleFileOptions::default())
+        .unwrap();
+    archive.write_all(b"note").unwrap();
+    let archive = archive.finish().unwrap().into_inner();
+    assert_eq!(
+        dav!(*app, auth, "PUT", "/webdav/notes.zip", [], archive).0,
+        201
+    );
+    let archive_id =
+        file_repo::find_by_name_in_folder(state.writer_db(), user_id, None, "notes.zip")
+            .await
+            .unwrap()
+            .unwrap()
+            .id;
+    assert_eq!(dav!(*app, auth, "MKCOL", "/webdav/a/").0, 201);
+    assert_eq!(dav!(*app, auth, "PUT", "/webdav/a/f.txt", [], "f").0, 201);
+
+    let scenario = Scenario::new();
+    let (last, transfer) = move_to_last_step!(app, auth, scenario);
+    let created = folder_named(&state, user_id, None, "b").await.unwrap();
+    let request = actix_web::test::TestRequest::post()
+        .uri(&format!("/api/v1/files/{archive_id}/extract"))
+        .insert_header(("Cookie", common::access_cookie_header(&session)))
+        .insert_header(common::csrf_header_for(&session))
+        .set_json(serde_json::json!({
+            "target_folder_id": created.id,
+            "output_folder_name": "output"
+        }))
+        .to_request();
+    let response = actix_web::test::call_service(&*app, request).await;
+    assert_eq!(response.status(), 200);
+    last.release();
+    assert_eq!(transfer.join().await.unwrap().0, 201);
+
+    let stats = aster_drive::services::task::drain(&state).await.unwrap();
+    assert!(stats.claimed > 0, "the task ran");
+    assert_eq!(stats.succeeded, 0);
+    let folders = folder::Entity::find().all(state.writer_db()).await.unwrap();
+    assert_eq!(
+        folders
+            .iter()
+            .map(|folder| (folder.name.as_str(), folder.parent_id))
+            .collect::<Vec<_>>(),
+        [("b", None)]
+    );
+    let mut files = file::Entity::find()
+        .all(state.writer_db())
+        .await
+        .unwrap()
+        .into_iter()
+        .map(|file| (file.name, file.folder_id))
+        .collect::<Vec<_>>();
+    files.sort();
+    assert_eq!(
+        files,
+        [
+            ("f.txt".to_owned(), Some(folders[0].id)),
+            ("notes.zip".to_owned(), None)
+        ]
+    );
 }
