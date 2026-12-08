@@ -1,0 +1,561 @@
+//! A collection MOVE keeps the folder's row (AsterDrive#854): as one tree, and node by node when the
+//! tree attempt declines.
+
+use crate::common;
+use crate::lock_support::{
+    EXCLUSIVE, PROPPATCH, TeamPrincipals, account, personal, team_principals,
+};
+
+use aster_drive::db::repository::{file_repo, folder_repo, lock_repo};
+use aster_drive::runtime::PrimaryAppState;
+use aster_drive::services::files::upload;
+use aster_drive::services::share::{self, ShareTarget};
+use aster_drive_model::entities::{file, folder};
+use aster_forge_db::interleave::Scenario;
+use chrono::{Duration, Utc};
+use sea_orm::{ActiveModelTrait, ConnectionTrait, DbBackend, EntityTrait, Set};
+use std::rc::Rc;
+
+const XML: (&str, &str) = ("Content-Type", "application/xml");
+const NOTE: &str = r#"<?xml version="1.0"?><D:propfind xmlns:D="DAV:" xmlns:Z="urn:test"><D:prop><Z:note/></D:prop></D:propfind>"#;
+
+async fn folder_named(
+    state: &PrimaryAppState,
+    user_id: i64,
+    parent: Option<i64>,
+    name: &str,
+) -> Option<folder::Model> {
+    folder_repo::find_by_name_in_parent(state.writer_db(), user_id, parent, name)
+        .await
+        .unwrap()
+}
+
+/// Whether nothing at all is in the trash.
+async fn trash_is_empty(state: &PrimaryAppState) -> bool {
+    let folders = folder::Entity::find().all(state.writer_db()).await.unwrap();
+    let files = file::Entity::find().all(state.writer_db()).await.unwrap();
+    folders.iter().all(|folder| folder.deleted_at.is_none())
+        && files.iter().all(|file| file.deleted_at.is_none())
+}
+
+async fn folder_share(state: &PrimaryAppState, user_id: i64, folder_id: i64) -> String {
+    share::create_share(
+        state,
+        user_id,
+        ShareTarget::folder(folder_id),
+        None,
+        None,
+        0,
+    )
+    .await
+    .unwrap()
+    .token
+}
+
+/// The three references of AsterDrive#854, plus creation date and properties at two levels.
+/// Expected to fail on the old code, which left all of them on a folder in the trash.
+#[actix_web::test]
+async fn a_folder_rename_keeps_shares_uploads_account_roots_and_properties() {
+    let (app, state) = setup_with_webdav!(with_state);
+    let (user_id, auth) = personal(&state, "tree-move-refs").await;
+    for path in ["/webdav/a/", "/webdav/a/sub/"] {
+        assert_eq!(dav!(app, auth, "MKCOL", path).0, 201);
+        assert_eq!(dav!(app, auth, "PROPPATCH", path, [XML], PROPPATCH).0, 207);
+    }
+    assert_eq!(
+        dav!(app, auth, "PUT", "/webdav/a/sub/f.txt", [], "f").0,
+        201
+    );
+    let before = folder_named(&state, user_id, None, "a").await.unwrap();
+    let sub = folder_named(&state, user_id, Some(before.id), "sub")
+        .await
+        .unwrap();
+    let shared = folder_share(&state, user_id, before.id).await;
+    let mounted = account(&state, user_id, None, Some(before.id)).await;
+    let size = 10_485_760_usize;
+    let upload_id = upload::init_upload(
+        &state,
+        user_id,
+        "big.bin",
+        i64::try_from(size).unwrap(),
+        Some(before.id),
+        None,
+    )
+    .await
+    .unwrap()
+    .upload_id
+    .expect("a chunked upload session");
+
+    let (status, _, body) = dav!(
+        app,
+        auth,
+        "MOVE",
+        "/webdav/a/",
+        [("Destination", "/webdav/b/")]
+    );
+    assert_eq!(status, 201, "{body}");
+
+    let after = folder_named(&state, user_id, None, "b").await.unwrap();
+    assert_eq!((after.id, after.created_at), (before.id, before.created_at));
+    assert_eq!(
+        folder_named(&state, user_id, Some(after.id), "sub")
+            .await
+            .map(|folder| folder.id),
+        Some(sub.id)
+    );
+    assert!(trash_is_empty(&state).await);
+
+    let request = actix_web::test::TestRequest::get()
+        .uri(&format!("/api/v1/s/{shared}/content"))
+        .to_request();
+    let response = actix_web::test::call_service(&app, request).await;
+    assert_eq!(response.status(), 200, "the share still opens");
+    let listing = actix_web::test::read_body(response).await;
+    assert!(String::from_utf8_lossy(&listing).contains("sub"));
+
+    let (status, _, body) = dav!(app, mounted, "GET", "/webdav/sub/f.txt");
+    assert_eq!((status, body.as_str()), (200, "f"), "the mounted account");
+
+    for chunk in 0..2 {
+        upload::upload_chunk(&state, &upload_id, chunk, user_id, &vec![b'A'; size / 2])
+            .await
+            .unwrap();
+    }
+    let uploaded = upload::complete_upload(&state, &upload_id, user_id, None)
+        .await
+        .expect("the upload session can be completed");
+    let uploaded = file_repo::find_by_id(state.writer_db(), uploaded.id)
+        .await
+        .unwrap();
+    assert_eq!(uploaded.folder_id, Some(before.id));
+
+    for path in ["/webdav/b/", "/webdav/b/sub/"] {
+        let (_, _, body) = dav!(app, auth, "PROPFIND", path, [("Depth", "0"), XML], NOTE);
+        assert!(body.contains("changed"), "{path}: {body}");
+    }
+}
+
+/// RFC 4918 §9.9.3 and §7.6: the replaced collection goes to the trash with its members and
+/// properties, and the lock at its URL stays and covers the collection that arrived.
+#[actix_web::test]
+async fn a_tree_move_replaces_a_collection_and_keeps_the_lock_at_its_url() {
+    let (app, state) = setup_with_webdav!(with_state);
+    let (user_id, auth) = personal(&state, "tree-move-replace").await;
+    for path in ["/webdav/a/", "/webdav/b/"] {
+        assert_eq!(dav!(app, auth, "MKCOL", path).0, 201);
+    }
+    assert_eq!(
+        dav!(app, auth, "PUT", "/webdav/a/new.txt", [], "new").0,
+        201
+    );
+    assert_eq!(
+        dav!(app, auth, "PUT", "/webdav/b/old.txt", [], "old").0,
+        201
+    );
+    assert_eq!(
+        dav!(app, auth, "PROPPATCH", "/webdav/b/", [XML], PROPPATCH).0,
+        207
+    );
+    let source = folder_named(&state, user_id, None, "a").await.unwrap();
+    let token = dav!(
+        app,
+        auth,
+        "LOCK",
+        "/webdav/b/",
+        [("Depth", "infinity"), XML],
+        EXCLUSIVE
+    )
+    .1
+    .unwrap();
+
+    let (status, _, body) = dav!(
+        app,
+        auth,
+        "MOVE",
+        "/webdav/a/",
+        [
+            ("Destination", "/webdav/b/".to_owned()),
+            ("If", format!("</webdav/b/> (<{token}>)")),
+        ]
+    );
+    assert_eq!(status, 204, "{body}");
+    assert_eq!(
+        folder_named(&state, user_id, None, "b")
+            .await
+            .map(|folder| folder.id),
+        Some(source.id)
+    );
+    assert_eq!(dav!(app, auth, "GET", "/webdav/b/new.txt").2, "new");
+    assert_eq!(dav!(app, auth, "GET", "/webdav/b/old.txt").0, 404);
+    let (_, _, body) = dav!(
+        app,
+        auth,
+        "PROPFIND",
+        "/webdav/b/",
+        [("Depth", "0"), XML],
+        NOTE
+    );
+    assert!(
+        !body.contains("changed"),
+        "the old property is gone: {body}"
+    );
+    let lock = lock_repo::find_by_token(state.writer_db(), &token)
+        .await
+        .unwrap()
+        .expect("the lock stays with its URL");
+    assert_eq!(lock.root_folder_id, Some(source.id));
+    assert_eq!(
+        dav!(app, auth, "PUT", "/webdav/b/new.txt", [], "refused").0,
+        423
+    );
+}
+
+/// RFC 4918 §8.8: the MOVE dates every member, and a later date stays.
+#[actix_web::test]
+async fn a_tree_move_never_moves_last_modified_back() {
+    let (app, state) = setup_with_webdav!(with_state);
+    let (user_id, auth) = personal(&state, "tree-move-dates").await;
+    assert_eq!(dav!(app, auth, "MKCOL", "/webdav/a/").0, 201);
+    let parent = folder_named(&state, user_id, None, "a").await.unwrap().id;
+    let started = Utc::now() - Duration::seconds(5);
+    let future = Utc::now() + Duration::days(1);
+    for (name, date) in [
+        ("old.txt", started - Duration::days(1)),
+        ("new.txt", future),
+    ] {
+        let path = format!("/webdav/a/{name}");
+        assert_eq!(dav!(app, auth, "PUT", path.as_str(), [], name).0, 201);
+        let mut active: file::ActiveModel =
+            file_repo::find_by_name_in_folder(state.writer_db(), user_id, Some(parent), name)
+                .await
+                .unwrap()
+                .unwrap()
+                .into();
+        active.updated_at = Set(date);
+        active.update(state.writer_db()).await.unwrap();
+    }
+    assert_eq!(
+        dav!(
+            app,
+            auth,
+            "MOVE",
+            "/webdav/a/",
+            [("Destination", "/webdav/b/")]
+        )
+        .0,
+        201
+    );
+    for (name, earliest) in [
+        ("old.txt", started),
+        ("new.txt", future - Duration::seconds(1)),
+    ] {
+        let moved =
+            file_repo::find_by_name_in_folder(state.writer_db(), user_id, Some(parent), name)
+                .await
+                .unwrap()
+                .unwrap();
+        assert!(moved.updated_at >= earliest, "{name}: {}", moved.updated_at);
+    }
+}
+
+/// A failure after the folder row changed rolls everything back and is the answer: no step runs.
+#[actix_web::test]
+async fn a_failed_tree_move_leaves_both_trees_untouched() {
+    let (app, state) = setup_with_webdav!(with_state);
+    let (user_id, auth) = personal(&state, "tree-move-rollback").await;
+    for (folder, name) in [("a", "new"), ("b", "old")] {
+        let path = format!("/webdav/{folder}/");
+        assert_eq!(dav!(app, auth, "MKCOL", path.as_str()).0, 201);
+        let path = format!("{path}{name}.txt");
+        assert_eq!(dav!(app, auth, "PUT", path.as_str(), [], name).0, 201);
+    }
+    let source = folder_named(&state, user_id, None, "a").await.unwrap();
+    let replaced = folder_named(&state, user_id, None, "b").await.unwrap();
+
+    // The activity of the moved folder is written after its row and its members' dates.
+    let db = state.writer_db();
+    let id = source.id;
+    db.execute_unprepared(&match db.get_database_backend() {
+        DbBackend::Postgres => format!(
+            "CREATE FUNCTION fail_tree_move() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN IF NEW.entity_type = 'folder' AND NEW.entity_id = {id} THEN RAISE EXCEPTION 'injected tree move failure'; END IF; RETURN NEW; END $$; CREATE TRIGGER fail_tree_move BEFORE INSERT ON workspace_activities FOR EACH ROW EXECUTE FUNCTION fail_tree_move();"
+        ),
+        DbBackend::MySql => format!(
+            "CREATE TRIGGER fail_tree_move BEFORE INSERT ON workspace_activities FOR EACH ROW BEGIN IF NEW.entity_type = 'folder' AND NEW.entity_id = {id} THEN SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT = 'injected tree move failure'; END IF; END"
+        ),
+        _ => format!(
+            "CREATE TRIGGER fail_tree_move BEFORE INSERT ON workspace_activities WHEN NEW.entity_type = 'folder' AND NEW.entity_id = {id} BEGIN SELECT RAISE(ABORT, 'injected tree move failure'); END"
+        ),
+    })
+    .await
+    .unwrap();
+    let (status, _, body) = dav!(
+        app,
+        auth,
+        "MOVE",
+        "/webdav/a/",
+        [("Destination", "/webdav/b/")]
+    );
+    db.execute_unprepared(match db.get_database_backend() {
+        DbBackend::Postgres => {
+            "DROP TRIGGER fail_tree_move ON workspace_activities; DROP FUNCTION fail_tree_move();"
+        }
+        _ => "DROP TRIGGER fail_tree_move",
+    })
+    .await
+    .unwrap();
+
+    assert_eq!(status, 500, "{body}");
+    assert_eq!(
+        folder_named(&state, user_id, None, "a").await,
+        Some(source),
+        "the source row is unchanged"
+    );
+    assert_eq!(
+        folder_named(&state, user_id, None, "b").await,
+        Some(replaced)
+    );
+    assert_eq!(dav!(app, auth, "GET", "/webdav/a/new.txt").2, "new");
+    assert_eq!(dav!(app, auth, "GET", "/webdav/b/old.txt").2, "old");
+    assert!(trash_is_empty(&state).await);
+}
+
+/// RFC 4918 §7.6: a lock below the destination stays for the member that arrives at its URL, which
+/// only the steps can do. The tree attempt declines although every token was submitted.
+#[actix_web::test]
+async fn a_lock_below_the_destination_declines_the_tree_move() {
+    let (app, state) = setup_with_webdav!(with_state);
+    let (_, auth) = personal(&state, "tree-move-lock-below").await;
+    for (folder, content) in [("a", "new"), ("b", "old")] {
+        let path = format!("/webdav/{folder}/");
+        assert_eq!(dav!(app, auth, "MKCOL", path.as_str()).0, 201);
+        let path = format!("{path}f.txt");
+        assert_eq!(dav!(app, auth, "PUT", path.as_str(), [], content).0, 201);
+    }
+    let token = dav!(
+        app,
+        auth,
+        "LOCK",
+        "/webdav/b/f.txt",
+        [("Depth", "0"), XML],
+        EXCLUSIVE
+    )
+    .1
+    .unwrap();
+    let (status, _, body) = dav!(
+        app,
+        auth,
+        "MOVE",
+        "/webdav/a/",
+        [
+            ("Destination", "/webdav/b/".to_owned()),
+            ("If", format!("</webdav/b/f.txt> (<{token}>)")),
+        ]
+    );
+    assert_eq!(status, 204, "{body}");
+    assert_eq!(dav!(app, auth, "GET", "/webdav/b/f.txt").2, "new");
+    assert_eq!(
+        dav!(app, auth, "PUT", "/webdav/b/f.txt", [], "refused").0,
+        423,
+        "the lock covers the file that arrived"
+    );
+}
+
+/// A locked member declines the tree attempt. It is unlocked before its own step, so the MOVE
+/// completes node by node. The source row still takes the new place, with what was attached to the
+/// folder the MOVE created. Expected to fail on the old code.
+#[actix_web::test]
+async fn a_node_by_node_move_keeps_the_row_and_adopts_what_the_new_folder_got() {
+    let (app, state) = setup_with_webdav!(with_state);
+    let app = Rc::new(app);
+    let (user_id, auth) = personal(&state, "node-move-row").await;
+    assert_eq!(dav!(*app, auth, "MKCOL", "/webdav/a/").0, 201);
+    assert_eq!(dav!(*app, auth, "PUT", "/webdav/a/f.txt", [], "f").0, 201);
+    let before = folder_named(&state, user_id, None, "a").await.unwrap();
+    let shared_before = folder_share(&state, user_id, before.id).await;
+    let token = dav!(
+        *app,
+        auth,
+        "LOCK",
+        "/webdav/a/f.txt",
+        [("Depth", "0"), XML],
+        EXCLUSIVE
+    )
+    .1
+    .unwrap();
+
+    // PrepareCollection, MoveFile, DeleteCollection.
+    let scenario = Scenario::new();
+    let before_step = scenario.arm("webdav_mutation.before_step").unwrap();
+    let transfer = scenario.spawn_local("move", {
+        let app = app.clone();
+        let auth = auth.clone();
+        async move {
+            dav!(
+                *app,
+                auth,
+                "MOVE",
+                "/webdav/a/",
+                [("Destination", "/webdav/b/")]
+            )
+        }
+    });
+    let first = before_step.reached().await.unwrap();
+    assert_eq!(
+        dav!(
+            *app,
+            auth,
+            "UNLOCK",
+            "/webdav/a/f.txt",
+            [("Lock-Token", format!("<{token}>"))]
+        )
+        .0,
+        204
+    );
+    before_step.pass(1);
+    first.release();
+    let last = before_step.reached().await.unwrap();
+
+    let created = folder_named(&state, user_id, None, "b").await.unwrap();
+    assert_ne!(created.id, before.id);
+    let shared_meanwhile = folder_share(&state, user_id, created.id).await;
+    let mounted = account(&state, user_id, None, Some(created.id)).await;
+    assert_eq!(
+        dav!(*app, auth, "PROPPATCH", "/webdav/b/", [XML], PROPPATCH).0,
+        207
+    );
+    assert_eq!(dav!(*app, auth, "MKCOL", "/webdav/b/late/").0, 201);
+    last.release();
+    let (status, _, body) = transfer.join().await.unwrap();
+    assert_eq!(status, 201, "{body}");
+
+    let after = folder_named(&state, user_id, None, "b").await.unwrap();
+    assert_eq!((after.id, after.created_at), (before.id, before.created_at));
+    assert!(
+        folder::Entity::find_by_id(created.id)
+            .one(state.writer_db())
+            .await
+            .unwrap()
+            .is_none(),
+        "the created row is removed"
+    );
+    assert!(trash_is_empty(&state).await);
+    assert!(
+        folder_named(&state, user_id, Some(after.id), "late")
+            .await
+            .is_some(),
+        "no member fell into the workspace root"
+    );
+    for token in [shared_before, shared_meanwhile] {
+        assert_eq!(
+            share::get_share_info(&state, &token).await.unwrap().name,
+            "b"
+        );
+    }
+    assert_eq!(dav!(*app, mounted, "GET", "/webdav/f.txt").2, "f");
+    let (_, _, body) = dav!(
+        *app,
+        auth,
+        "PROPFIND",
+        "/webdav/b/",
+        [("Depth", "0"), XML],
+        NOTE
+    );
+    assert!(body.contains("changed"), "{body}");
+}
+
+/// Another user's lock on the folder the MOVE created leaves that folder alone: the emptied source
+/// goes to the trash instead, and the lock still works.
+#[actix_web::test]
+async fn a_foreign_lock_on_the_created_folder_keeps_that_folder() {
+    let (app, state) = setup_with_webdav!(with_state);
+    let app = Rc::new(app);
+    let TeamPrincipals {
+        alice,
+        bob,
+        team_id,
+        ..
+    } = team_principals(&state).await;
+    assert_eq!(dav!(*app, alice, "MKCOL", "/webdav/a/").0, 201);
+    assert_eq!(dav!(*app, alice, "PUT", "/webdav/a/f.txt", [], "f").0, 201);
+    let source = folder_repo::find_by_name_in_team_parent(state.writer_db(), team_id, None, "a")
+        .await
+        .unwrap()
+        .unwrap();
+    let held = dav!(
+        *app,
+        alice,
+        "LOCK",
+        "/webdav/a/f.txt",
+        [("Depth", "0"), XML],
+        EXCLUSIVE
+    )
+    .1
+    .unwrap();
+
+    let scenario = Scenario::new();
+    let before_step = scenario.arm("webdav_mutation.before_step").unwrap();
+    let transfer = scenario.spawn_local("move", {
+        let app = app.clone();
+        let alice = alice.clone();
+        async move {
+            dav!(
+                *app,
+                alice,
+                "MOVE",
+                "/webdav/a/",
+                [("Destination", "/webdav/b/")]
+            )
+        }
+    });
+    let first = before_step.reached().await.unwrap();
+    assert_eq!(
+        dav!(
+            *app,
+            alice,
+            "UNLOCK",
+            "/webdav/a/f.txt",
+            [("Lock-Token", format!("<{held}>"))]
+        )
+        .0,
+        204
+    );
+    before_step.pass(1);
+    first.release();
+    let last = before_step.reached().await.unwrap();
+    let created = folder_repo::find_by_name_in_team_parent(state.writer_db(), team_id, None, "b")
+        .await
+        .unwrap()
+        .unwrap();
+    let bobs = dav!(
+        *app,
+        bob,
+        "LOCK",
+        "/webdav/b/",
+        [("Depth", "0"), XML],
+        EXCLUSIVE
+    )
+    .1
+    .unwrap();
+    last.release();
+    let (status, _, body) = transfer.join().await.unwrap();
+    assert_eq!(status, 201, "{body}");
+
+    let current = folder_repo::find_by_name_in_team_parent(state.writer_db(), team_id, None, "b")
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(current.id, created.id);
+    let lock = lock_repo::find_by_token(state.writer_db(), &bobs)
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(lock.root_folder_id, Some(created.id));
+    assert!(
+        folder_repo::find_by_id(state.writer_db(), source.id)
+            .await
+            .unwrap()
+            .deleted_at
+            .is_some()
+    );
+    assert_eq!(dav!(*app, alice, "GET", "/webdav/b/f.txt").2, "f");
+}

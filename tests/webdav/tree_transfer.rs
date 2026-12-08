@@ -343,10 +343,21 @@ async fn a_member_added_during_a_node_by_node_move_keeps_its_collection() {
     assert_eq!(dav!(*app, auth, "MKCOL", "/webdav/src/").0, 201);
     assert_eq!(dav!(*app, auth, "PUT", "/webdav/src/f.txt", [], "f").0, 201);
 
+    // A locked member declines the whole-tree attempt. It is unlocked before its own step.
+    let token = dav!(
+        *app,
+        auth,
+        "LOCK",
+        "/webdav/src/f.txt",
+        [("Depth", "0"), ("Content-Type", "application/xml")],
+        EXCLUSIVE
+    )
+    .1
+    .unwrap();
+
     // The steps of MOVE /src/ to /dst/: PrepareCollection, MoveFile, then DeleteCollection.
     let scenario = Scenario::new();
     let before_step = scenario.arm("webdav_mutation.before_step").unwrap();
-    before_step.pass(2);
     let transfer = scenario.spawn_local("move", {
         let app = app.clone();
         let auth = auth.clone();
@@ -360,6 +371,20 @@ async fn a_member_added_during_a_node_by_node_move_keeps_its_collection() {
             )
         }
     });
+    let first = before_step.reached().await.unwrap();
+    assert_eq!(
+        dav!(
+            *app,
+            auth,
+            "UNLOCK",
+            "/webdav/src/f.txt",
+            [("Lock-Token", format!("<{token}>"))]
+        )
+        .0,
+        204
+    );
+    before_step.pass(1);
+    first.release();
     let paused = before_step.reached().await.unwrap();
     assert_eq!(
         dav!(*app, auth, "PUT", "/webdav/src/late.txt", [], "late").0,
@@ -373,6 +398,36 @@ async fn a_member_added_during_a_node_by_node_move_keeps_its_collection() {
         "{body}"
     );
     assert_eq!(dav!(*app, auth, "GET", "/webdav/src/late.txt").2, "late");
+    assert_eq!(dav!(*app, auth, "GET", "/webdav/dst/f.txt").2, "f");
+}
+
+/// The twin of the test above without a reason to decline: one commit moves the collection, so no
+/// step runs in which a member could be missed.
+#[actix_web::test]
+async fn an_unlocked_collection_moves_without_steps() {
+    let (app, state) = setup_with_webdav!(with_state);
+    let app = Rc::new(app);
+    let (_, auth) = personal(&state, "no-steps").await;
+    assert_eq!(dav!(*app, auth, "MKCOL", "/webdav/src/").0, 201);
+    assert_eq!(dav!(*app, auth, "PUT", "/webdav/src/f.txt", [], "f").0, 201);
+    let scenario = Scenario::new();
+    let before_step = scenario.arm("webdav_mutation.before_step").unwrap();
+    let transfer = scenario.spawn_local("move", {
+        let app = app.clone();
+        let auth = auth.clone();
+        async move {
+            dav!(
+                *app,
+                auth,
+                "MOVE",
+                "/webdav/src/",
+                [("Destination", "/webdav/dst/")]
+            )
+        }
+    });
+    let (status, _, body) = transfer.join().await.unwrap();
+    assert_eq!(status, 201, "{body}");
+    assert_eq!(before_step.hits(), 0);
     assert_eq!(dav!(*app, auth, "GET", "/webdav/dst/f.txt").2, "f");
 }
 

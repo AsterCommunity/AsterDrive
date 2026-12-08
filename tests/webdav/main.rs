@@ -21,5 +21,7 @@ mod lock_system;
 mod path_resolver;
 mod protocol;
 mod put_preconditions;
+mod statement_counts;
 mod transfer_safety;
+mod tree_move;
 mod tree_transfer;
