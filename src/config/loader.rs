@@ -28,6 +28,8 @@ pub struct ConfigLoadReport {
     config_path: PathBuf,
     default_created: bool,
     stable_defaults_added: bool,
+    // TODO(AF #430): Forge reports applied migrations only through logs emitted before logging
+    // is configured; the startup prints these to stderr until it returns them for the operator.
     migrated: Vec<String>,
     migration_backup: Option<PathBuf>,
 }
@@ -89,6 +91,13 @@ const CONFIG_MIGRATIONS: ConfigMigrations<'static> = ConfigMigrations {
         LEGACY_LOGGING_OUTPUTS,
         // TODO(1.0): the config-sync topic before the channel was derived; remove when the
         // supported upgrade floor is past the AsterForge 0.1.0-beta.1 adoption release.
+        // TODO(1.0): the follower root's name before the remote storage target rename (a serde
+        // alias until this release); remove when the supported upgrade floor is past the
+        // AsterForge 0.1.0-beta.1 adoption release.
+        ConfigMigration::Rename {
+            from: &["server", "follower", "managed_ingress_local_root"],
+            to: &["server", "follower", "remote_storage_target_local_root"],
+        },
         ConfigMigration::Remove {
             key: &["config_sync", "topic"],
             reason: "the reload channel is derived from the product namespace and the Redis \
@@ -96,6 +105,14 @@ const CONFIG_MIGRATIONS: ConfigMigrations<'static> = ConfigMigrations {
         },
     ],
 };
+
+/// The config-rs source of AsterDrive's environment overrides: `ASTER__SECTION__KEY`, values
+/// parsed as numbers and booleans where they look like one.
+pub(crate) fn environment_source() -> Environment {
+    Environment::with_prefix(ENV_PREFIX)
+        .separator(aster_forge_config::environment::ENVIRONMENT_SEPARATOR)
+        .try_parsing(true)
+}
 
 /// The loader runs at startup and in the CLI; the refusal names keys and files, never values.
 fn map_config_migration_error(error: ConfigMigrationError) -> AsterError {
@@ -162,6 +179,7 @@ fn map_static_config_error(error: config::ConfigError) -> AsterError {
 /// of letting process-environment iteration order choose authentication or deployment authority.
 /// Values are never read. The name handling matches `EnvironmentKeys`; config-rs's path grammar
 /// (array subscripts, unparsable names as literal keys) is not modelled here.
+// TODO(AF #432): use `EnvironmentKeys::collisions()`; remove this normalization when it lands.
 fn validate_environment_key_collisions(keys: impl IntoIterator<Item = String>) -> Result<()> {
     let prefix = format!(
         "{}{}",
@@ -243,11 +261,7 @@ fn load_from_path(
     };
 
     if include_env {
-        builder = builder.add_source(
-            Environment::with_prefix(ENV_PREFIX)
-                .separator(aster_forge_config::environment::ENVIRONMENT_SEPARATOR)
-                .try_parsing(true),
-        );
+        builder = builder.add_source(environment_source());
     } else if let Some(database_url) = env_database_url {
         builder = builder
             .set_override("database.url", database_url)
@@ -288,6 +302,8 @@ fn load_read_only_from_path(
     if include_env {
         validate_process_environment_keys()?;
     }
+    // TODO(AF #430): Forge's read-only migration helper reads the file; remove this read when it
+    // lands.
     let content = match std::fs::read_to_string(config_path) {
         Ok(content) => Some(content),
         Err(error) if error.kind() == std::io::ErrorKind::NotFound => None,
@@ -310,11 +326,7 @@ fn load_read_only_from_path(
         builder = builder.add_source(File::from_str(migrated.content(), FileFormat::Toml));
     }
     if include_env {
-        builder = builder.add_source(
-            Environment::with_prefix(ENV_PREFIX)
-                .separator(aster_forge_config::environment::ENVIRONMENT_SEPARATOR)
-                .try_parsing(true),
-        );
+        builder = builder.add_source(environment_source());
     }
 
     let config = (|| {

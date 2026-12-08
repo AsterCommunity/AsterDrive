@@ -198,6 +198,8 @@ async fn product_history(db: &DatabaseConnection) -> Result<ProductHistory, Forg
     .await
 }
 
+// TODO(AF #431): read the recorded versions from Forge's product history; remove this query when
+// it reports them.
 async fn recorded_product_migrations(db: &DatabaseConnection) -> Vec<String> {
     db.query_all_raw(Statement::from_string(
         db.get_database_backend(),

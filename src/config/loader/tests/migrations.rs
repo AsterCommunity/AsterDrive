@@ -131,3 +131,64 @@ fn an_environment_variable_of_a_removed_key_refuses_in_any_spelling() {
         );
     }
 }
+
+#[test]
+fn load_renames_the_previous_follower_root_key() {
+    let dir = aster_forge_utils::raii::TempDirGuard::new(
+        make_temp_dir("migrate-follower-root"),
+        "loader follower root rename test",
+    );
+    let path = dir.path().join(DEFAULT_CONFIG_PATH);
+    write(
+        &path,
+        b"[server.follower]\n# where targets live\nmanaged_ingress_local_root = 'targets'\n",
+    );
+
+    load_from_path(dir.path(), &path, None, None).unwrap();
+
+    let migrated = std::fs::read_to_string(&path).unwrap();
+    assert!(
+        migrated.contains("remote_storage_target_local_root = 'targets'")
+            && !migrated.contains("managed_ingress_local_root"),
+        "{migrated}"
+    );
+    assert!(migrated.contains("# where targets live"), "{migrated}");
+    assert_eq!(backups(path.parent().unwrap()).len(), 1);
+}
+
+#[test]
+fn a_renamed_key_set_twice_or_by_the_environment_refuses() {
+    let dir = aster_forge_utils::raii::TempDirGuard::new(
+        make_temp_dir("follower-root-refusals"),
+        "loader follower root refusal test",
+    );
+    let path = dir.path().join(DEFAULT_CONFIG_PATH);
+    let both = "[server.follower]\nmanaged_ingress_local_root = 'old'\n\
+                remote_storage_target_local_root = 'new'\n";
+    write(&path, both.as_bytes());
+    let error = load_from_path(dir.path(), &path, None, None).unwrap_err();
+    assert!(
+        error
+            .message()
+            .contains("server.follower.managed_ingress_local_root"),
+        "{error}"
+    );
+    assert_eq!(std::fs::read_to_string(&path).unwrap(), both);
+
+    write(
+        &path,
+        b"[server.follower]\nremote_storage_target_local_root = 'new'\n",
+    );
+    let environment = EnvironmentKeys::from_names(
+        ENV_PREFIX,
+        ["aster__server__follower.managed_ingress_local_root"],
+    );
+    let error = load_from_path(dir.path(), &path, None, Some(&environment)).unwrap_err();
+    assert!(
+        error
+            .message()
+            .contains("ASTER__SERVER__FOLLOWER__REMOTE_STORAGE_TARGET_LOCAL_ROOT"),
+        "the refusal names the replacement variable: {error}"
+    );
+    assert!(backups(path.parent().unwrap()).is_empty());
+}
