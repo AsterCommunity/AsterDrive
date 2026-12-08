@@ -3,31 +3,24 @@
 use actix_web::http::StatusCode;
 use actix_web::{HttpRequest, HttpResponse};
 use aster_drive_model::entities::{file_revision, file_revision_property};
-use aster_forge_utils::http_range::HttpByteRange;
 use aster_forge_utils::http_validators;
 use aster_forge_webdav::{
     DavBackendError, DavBackendErrorKind, DavCancellationToken, DavCapabilitySnapshot,
-    DavDownloadOpenError, DavDownloadPlanError, DavDownloadSource, DavExpandPropertyProvider,
-    DavExpandPropertyValue, DavIfResourceState, DavIfStateResolver, DavLiveProperty, DavLockSystem,
-    DavMetaData, DavMethod, DavOpenedDownload, DavPath, DavReportErrorResponsePolicy,
+    DavExpandPropertyProvider, DavExpandPropertyValue, DavIfResourceState, DavIfStateResolver,
+    DavLiveProperty, DavLockSystem, DavMethod, DavPath, DavReportErrorResponsePolicy,
     DavReportLimits, DavReportPlanError, DavReportRequest, DavRequestHead, DavRequestedProperty,
-    DavResponse, DavResponseBody, DavVersionControlPlan, DavVersionControlPort,
-    DavVersionControlResult, DavVersionProperty, DavVersionReportItem, DavVersioningPrecondition,
-    DavVersioningState, DavXmlElement, DavXmlNode, dav_element, dav_text_element,
-    execute_expand_property, execute_version_control, open_download,
-    plan_download_response_with_multi_range, plan_report_request_with_limits,
-    plan_version_control_request, report_plan_error_response, version_control_plan_error_response,
-    version_control_response, version_tree_response, versioning_precondition_response,
+    DavResponse, DavVersionControlPlan, DavVersionControlPort, DavVersionControlResult,
+    DavVersionProperty, DavVersionReportItem, DavVersioningPrecondition, DavVersioningState,
+    DavXmlElement, DavXmlNode, dav_element, dav_text_element, execute_expand_property,
+    execute_version_control, plan_report_request_with_limits, plan_version_control_request,
+    report_plan_error_response, version_control_plan_error_response, version_control_response,
+    version_tree_response, versioning_precondition_response,
 };
 use async_trait::async_trait;
 use std::collections::HashMap;
 use std::time::Duration;
 
-use crate::webdav::{
-    backend::{self, AsterDavFs, AsterDavMeta, AuthorizedDeltavRevision},
-    handlers::transfer::MULTI_RANGE_POLICY,
-    responses,
-};
+use crate::webdav::{backend::AsterDavFs, responses};
 
 pub(crate) const DELTAV_NAMESPACE_PATH: &str = "/.asterdrive-deltav";
 const VERSION_RESOURCE_PREFIX: &str = "/.asterdrive-deltav/versions/";
@@ -653,62 +646,6 @@ async fn enforce_immutable_if(
     .await
 }
 
-struct ImmutableRevisionSource<'a> {
-    filesystem: &'a AsterDavFs,
-    target: &'a AuthorizedDeltavRevision,
-}
-
-impl ImmutableRevisionSource<'_> {
-    async fn open(
-        &self,
-        range: Option<HttpByteRange>,
-    ) -> Result<DavOpenedDownload, DavBackendError> {
-        crate::webdav::observation::add_backend_open();
-        let expected_length = range.map_or_else(
-            || u64::try_from(self.target.revision.logical_size).unwrap_or_default(),
-            |range| range.length(),
-        );
-        let (offset, length) = range.map_or((None, None), |range| {
-            (Some(range.start()), Some(range.length()))
-        });
-        let reader = self
-            .filesystem
-            .open_download_stream_for_file(&self.target.file, &self.target.blob, offset, length)
-            .await
-            .map_err(DavBackendError::from)?;
-        Ok(DavOpenedDownload::new(
-            backend::exact_length_stream(reader, expected_length),
-            expected_length,
-        ))
-    }
-}
-
-impl DavDownloadSource for ImmutableRevisionSource<'_> {
-    type Metadata = AsterDavMeta;
-
-    async fn metadata<'a>(&'a self, _path: &'a DavPath) -> Result<Self::Metadata, DavBackendError> {
-        Ok(AsterDavMeta::from_revision(
-            &self.target.file,
-            &self.target.revision,
-        ))
-    }
-
-    async fn open_full<'a>(
-        &'a self,
-        _path: &'a DavPath,
-    ) -> Result<DavOpenedDownload, DavBackendError> {
-        self.open(None).await
-    }
-
-    async fn open_range<'a>(
-        &'a self,
-        _path: &'a DavPath,
-        range: HttpByteRange,
-    ) -> Result<DavOpenedDownload, DavBackendError> {
-        self.open(Some(range)).await
-    }
-}
-
 pub(crate) async fn handle_version_get_head(
     req: &HttpRequest,
     request_head: &DavRequestHead,
@@ -720,6 +657,7 @@ pub(crate) async fn handle_version_get_head(
     else {
         return responses::empty(StatusCode::NOT_FOUND);
     };
+    // A revision never changes, so `If` is evaluated once against its entity tag.
     let target = match filesystem.load_deltav_revision(&public_id).await {
         Ok(target) => target,
         Err(error) => {
@@ -740,73 +678,34 @@ pub(crate) async fn handle_version_get_head(
             }
         };
     }
-    let source = ImmutableRevisionSource {
+    let mut first = Some(target);
+    crate::webdav::handlers::transfer::serve_download(
+        req,
         filesystem,
-        target: &target,
-    };
-    let metadata = match source.metadata(&request_head.target).await {
-        Ok(metadata) => metadata,
-        Err(error) => {
-            return aster_forge_webdav::actix::into_response(
-                aster_forge_webdav::backend_error_response(&error),
-            );
-        }
-    };
-    let headers = match aster_forge_webdav::actix::converted_headers(req.headers()) {
-        Ok(headers) => headers,
-        Err(error) => return aster_forge_webdav::actix::protocol_error_response(error),
-    };
-    let content_type = metadata
-        .content_type()
-        .unwrap_or("application/octet-stream");
-    let last_modified = match metadata.modified() {
-        Ok(value) => value,
-        Err(error) => return crate::webdav::fs_error_response(error),
-    };
-    let etag = metadata.etag();
-    let plan = match plan_download_response_with_multi_range(
-        &headers,
         head_only,
-        metadata.len(),
-        content_type,
-        etag.as_deref(),
-        last_modified,
-        MULTI_RANGE_POLICY,
-    ) {
-        Ok(plan) => plan,
-        Err(DavDownloadPlanError::Protocol(error)) => {
-            return aster_forge_webdav::actix::protocol_error_response(error);
-        }
-        Err(DavDownloadPlanError::InvalidRepresentation) => {
-            return responses::empty(StatusCode::INTERNAL_SERVER_ERROR);
-        }
-    };
-    let mut response = plan.response;
-    crate::webdav::handlers::transfer::apply_browser_content_isolation(&mut response, content_type);
-    response.headers.insert(
-        http::header::CACHE_CONTROL,
-        http::HeaderValue::from_static("private, max-age=31536000, immutable"),
-    );
-    match open_download(&source, &request_head.target, plan.body).await {
-        Ok(Some(opened)) => response.body = DavResponseBody::Stream(opened.stream),
-        Ok(None) if head_only => {
-            // Actix derives a zero Content-Length from an empty body at the real HTTP
-            // boundary. A metadata-only stream preserves the representation length
-            // selected by the Forge HEAD plan while still opening no storage stream.
-            response.body = DavResponseBody::Stream(Box::pin(futures::stream::empty()));
-        }
-        Ok(None) => {}
-        Err(DavDownloadOpenError::Backend(error)) => {
-            return aster_forge_webdav::actix::into_response(
-                aster_forge_webdav::backend_error_response(&error),
+        request_head.target.as_str(),
+        || {
+            let selected = first.take();
+            async {
+                let target = match selected {
+                    Some(target) => target,
+                    None => filesystem.load_deltav_revision(&public_id).await?,
+                };
+                Ok(filesystem.revision_representation(target))
+            }
+        },
+        |response, content_type| {
+            crate::webdav::handlers::transfer::apply_browser_content_isolation(
+                response,
+                content_type,
             );
-        }
-        Err(DavDownloadOpenError::LengthMismatch { planned, opened }) => {
-            tracing::warn!(planned, opened, "immutable revision download length drift");
-            return responses::empty(StatusCode::INTERNAL_SERVER_ERROR);
-        }
-    }
-    aster_forge_webdav::actix::into_response(response)
+            response.headers.insert(
+                http::header::CACHE_CONTROL,
+                http::HeaderValue::from_static("private, max-age=31536000, immutable"),
+            );
+        },
+    )
+    .await
 }
 
 fn forge_response<E: std::fmt::Debug>(

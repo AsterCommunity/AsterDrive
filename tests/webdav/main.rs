@@ -7,6 +7,7 @@ mod common;
 mod accounts;
 mod client_e2e;
 mod deltav;
+mod download_representation;
 mod file;
 mod litmus_compliance;
 #[macro_use]

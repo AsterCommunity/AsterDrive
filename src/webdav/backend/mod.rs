@@ -8,6 +8,7 @@ pub mod lock;
 mod metadata;
 mod mutation;
 pub mod path_resolver;
+mod representation;
 
 use aster_forge_db::transaction;
 use std::{collections::HashMap, pin::Pin};
@@ -40,9 +41,9 @@ use aster_forge_webdav::plan_atomic_proppatch;
 use aster_forge_webdav::{
     DavBackendError, DavBackendErrorKind, DavConditionalOutcome, DavConditionalResource,
     DavContentStream, DavDirectoryEnumerator, DavDirectoryPage, DavDirectoryPageRequest,
-    DavDownloadSource, DavFileSystem, DavLockError, DavMetaData, DavMutationCredentials,
-    DavOpenedDownload, DavPath, DavProp, DavWriteError, DavWriteOptions, DavWriteSystem, FsError,
-    FsFuture, plan_http_conditionals,
+    DavFileSystem, DavLockError, DavMetaData, DavMutationCredentials, DavOpenedDownload, DavPath,
+    DavProp, DavWriteError, DavWriteOptions, DavWriteSystem, FsError, FsFuture,
+    plan_http_conditionals,
 };
 
 /// AsterDrive WebDAV 文件系统，per-account workspace 实例。
@@ -66,6 +67,7 @@ pub(crate) struct AsterDavDownloadFile {
 
 pub(crate) use deltav::{AuthorizedDeltavRevision, DeltavCapabilityTarget};
 pub(crate) use metadata::AsterDavMeta;
+pub(crate) use representation::AsterDavRepresentation;
 
 /// What a WebDAV mutation step checks again in its transaction: the request's lock credentials and
 /// its HTTP preconditions on the request target.
@@ -345,33 +347,39 @@ impl AsterDavFs {
         blob: &file_blob::Model,
         offset: Option<u64>,
         length: Option<u64>,
-    ) -> Result<Box<dyn AsyncRead + Unpin + Send>, FsError> {
+    ) -> Result<Box<dyn AsyncRead + Unpin + Send>, DavBackendError> {
+        let internal = || DavBackendError::new(DavBackendErrorKind::Internal);
+        // Only missing bytes are `NotFound`: the selected version is gone. Any other storage
+        // failure is a server fault, never a 404.
+        let read_error = |error: aster_drive_storage::StorageError| {
+            if error.kind() == aster_drive_storage::StorageErrorKind::NotFound {
+                DavBackendError::new(DavBackendErrorKind::NotFound)
+            } else {
+                tracing::warn!(%error, "WebDAV download could not open the stored bytes");
+                internal()
+            }
+        };
         let stream: Box<dyn AsyncRead + Unpin + Send> = if blob.is_virtual_empty() {
             Box::new(tokio::io::empty())
         } else {
-            let storage_path = blob
-                .storage_path_for_connector()
-                .ok_or(FsError::GeneralFailure)?;
+            let storage_path = blob.storage_path_for_connector().ok_or_else(internal)?;
             let policy = self
                 .state
                 .policy_snapshot
                 .get_policy(blob.policy_id)
-                .ok_or(FsError::GeneralFailure)?;
+                .ok_or_else(internal)?;
             let driver = self
                 .state
                 .driver_registry
                 .get_driver(&policy)
-                .map_err(|_| FsError::GeneralFailure)?;
+                .map_err(|_| internal())?;
 
             match offset {
                 Some(offset) => driver
                     .get_range(storage_path, offset, length)
                     .await
-                    .map_err(|_| FsError::NotFound)?,
-                None => driver
-                    .get_stream(storage_path)
-                    .await
-                    .map_err(|_| FsError::NotFound)?,
+                    .map_err(read_error)?,
+                None => driver.get_stream(storage_path).await.map_err(read_error)?,
             }
         };
         record_download(
@@ -648,59 +656,6 @@ impl DavDirectoryEnumerator for AsterDavWriteDirectoryEnumerator<'_> {
         self.dav_fs
             .read_directory_page_with_consistency(request, true)
             .await
-    }
-}
-
-impl DavDownloadSource for AsterDavFs {
-    type Metadata = AsterDavMeta;
-
-    async fn metadata<'a>(&'a self, path: &'a DavPath) -> Result<Self::Metadata, DavBackendError> {
-        self.resolve_download_target(path)
-            .await
-            .map_err(DavBackendError::from)?
-            .map(|target| target.meta)
-            .ok_or_else(|| DavBackendError::new(DavBackendErrorKind::Unsupported))
-    }
-
-    async fn open_full<'a>(
-        &'a self,
-        path: &'a DavPath,
-    ) -> Result<DavOpenedDownload, DavBackendError> {
-        crate::webdav::observation::add_backend_open();
-        self.open_download(path, None).await
-    }
-
-    async fn open_range<'a>(
-        &'a self,
-        path: &'a DavPath,
-        range: HttpByteRange,
-    ) -> Result<DavOpenedDownload, DavBackendError> {
-        crate::webdav::observation::add_backend_open();
-        self.open_download(path, Some(range)).await
-    }
-}
-
-impl AsterDavFs {
-    async fn open_download(
-        &self,
-        path: &DavPath,
-        range: Option<HttpByteRange>,
-    ) -> Result<DavOpenedDownload, DavBackendError> {
-        let target = self
-            .resolve_download_target(path)
-            .await
-            .map_err(DavBackendError::from)?
-            .ok_or_else(|| DavBackendError::new(DavBackendErrorKind::Unsupported))?;
-        let expected_length = range.map_or_else(|| target.meta.len(), |range| range.length());
-        let (offset, length) = range.map_or((None, None), |range| {
-            (Some(range.start()), Some(range.length()))
-        });
-        let reader = self
-            .open_download_stream_for_file(&target.file, &target.blob, offset, length)
-            .await
-            .map_err(DavBackendError::from)?;
-        let stream = exact_length_stream(reader, expected_length);
-        Ok(DavOpenedDownload::new(stream, expected_length))
     }
 }
 
