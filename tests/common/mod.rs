@@ -1685,6 +1685,7 @@ async fn setup_with_database_url_and_pool_size(
             direct_link_secret: "test-direct-link-secret-for-integration-tests".to_string(),
             master_key: TEST_MASTER_KEY.to_string(),
             legacy_mfa_secret_key: None,
+            legacy_storage_credential_secret_key: None,
             storage_credential_secret_key:
                 "test-storage-credential-secret-key-for-integration-tests".to_string(),
             webdav_auth_cache_secret: "test-webdav-auth-cache-secret-for-integration-tests"
