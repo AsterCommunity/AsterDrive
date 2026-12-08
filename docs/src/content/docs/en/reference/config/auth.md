@@ -129,8 +129,8 @@ ASTER__AUTH__BOOTSTRAP_INSECURE_COOKIES=false
 The following settings are not in `config.toml`; they are all maintained in the admin console:
 
 - `auth_cookie_secure` - Whether cookies are sent only over HTTPS
-- `auth_access_token_ttl_secs` - Access token TTL
-- `auth_refresh_token_ttl_secs` - Refresh token TTL
+- `auth_access_token_ttl_secs` - Access token TTL, `1` to `31536000` seconds (365 days)
+- `auth_refresh_token_ttl_secs` - Refresh token TTL, same range
 - `auth_register_activation_ttl_secs` - Registration activation link TTL
 - `auth_contact_change_ttl_secs` - Email address change link TTL
 - `auth_password_reset_ttl_secs` - Password reset link TTL

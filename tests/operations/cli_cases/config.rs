@@ -589,3 +589,67 @@ async fn test_root_binary_config_json_error_does_not_create_default_config() {
 
     std::fs::remove_dir_all(current_dir).unwrap();
 }
+
+/// Startup refuses an invalid stored token lifetime, so the CLI must be able to replace it.
+#[tokio::test]
+async fn config_repairs_stored_token_lifetimes_that_refuse_startup() {
+    const KEYS: [&str; 2] = ["auth_access_token_ttl_secs", "auth_refresh_token_ttl_secs"];
+    let database_url = setup_database_url().await;
+    let db = db::connection::open(
+        &DatabaseConfig {
+            url: database_url.clone().into(),
+            pool_size: 1,
+            retry_count: 0,
+        },
+        &aster_drive_metrics::NoopMetrics::arc(),
+    )
+    .await
+    .unwrap()
+    .writer()
+    .clone();
+    let store = db::connection::migrate(
+        &db,
+        aster_forge_utils::id::RuntimeId::generate(),
+        std::sync::Arc::new(aster_forge_utils::time::SystemClock),
+    )
+    .await
+    .unwrap()
+    .system_config;
+    for key in KEYS {
+        store
+            .upsert(aster_forge_config::SystemConfigUpsert {
+                key,
+                value: "31536001",
+                visibility: None,
+                sensitivity: None,
+                updated_by: None,
+            })
+            .await
+            .unwrap();
+    }
+    let start = async || {
+        aster_drive::config::RuntimeConfig::new()
+            .load_at_startup(&store)
+            .await
+    };
+    let error = start().await.unwrap_err().to_string();
+    let config = |args: &[&str]| {
+        let mut command = vec!["config", "--database-url", database_url.as_str()];
+        command.extend_from_slice(args);
+        run_aster_drive(&command)
+    };
+    assert!(config(&["list"]).status.success());
+
+    for key in KEYS {
+        assert!(error.contains(key), "{error}");
+        assert!(config(&["get", key]).status.success());
+        assert!(!config(&["set", key, "31536001"]).status.success());
+        let repaired = config(&["set", key, "31536000"]);
+        assert!(
+            repaired.status.success(),
+            "{}",
+            String::from_utf8_lossy(&repaired.stderr)
+        );
+    }
+    start().await.unwrap();
+}

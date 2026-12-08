@@ -129,8 +129,8 @@ ASTER__AUTH__BOOTSTRAP_INSECURE_COOKIES=false
 下面这些不在 `config.toml` 里，全在后台维护：
 
 - `auth_cookie_secure` —— Cookie 是否仅 HTTPS 发送
-- `auth_access_token_ttl_secs` —— 访问令牌有效期
-- `auth_refresh_token_ttl_secs` —— 刷新令牌有效期
+- `auth_access_token_ttl_secs` —— 访问令牌有效期，`1` 到 `31536000` 秒（365 天）
+- `auth_refresh_token_ttl_secs` —— 刷新令牌有效期，范围相同
 - `auth_register_activation_ttl_secs` —— 注册激活链接有效期
 - `auth_contact_change_ttl_secs` —— 邮箱改绑链接有效期
 - `auth_password_reset_ttl_secs` —— 密码重置链接有效期

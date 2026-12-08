@@ -517,6 +517,10 @@ keyed_normalizer!(
     auth_runtime::normalize_email_code_login_bool_config_value
 );
 keyed_normalizer!(
+    normalize_token_lifetime,
+    auth_runtime::normalize_token_lifetime_config_value
+);
+keyed_normalizer!(
     normalize_token_ttl,
     auth_runtime::normalize_token_ttl_config_value
 );
@@ -800,7 +804,7 @@ pub static ALL_CONFIGS: &[ConfigDef] = &[
         is_sensitive: false,
         category: CONFIG_CATEGORY_AUTH,
         description: "Access token lifetime in seconds",
-        normalize_fn: Some(normalize_token_ttl),
+        normalize_fn: Some(normalize_token_lifetime),
         ..aster_forge_config::ConfigDefinition::private_system()
     },
     ConfigDef {
@@ -813,7 +817,7 @@ pub static ALL_CONFIGS: &[ConfigDef] = &[
         is_sensitive: false,
         category: CONFIG_CATEGORY_AUTH,
         description: "Refresh token lifetime in seconds",
-        normalize_fn: Some(normalize_token_ttl),
+        normalize_fn: Some(normalize_token_lifetime),
         ..aster_forge_config::ConfigDefinition::private_system()
     },
     ConfigDef {
