@@ -9813,7 +9813,8 @@ async fn test_webdav_activity_is_durable_and_tracks_protocol_source_and_actor() 
     );
     assert_eq!(records[0].action, "file_upload");
     assert_eq!(records[1].action, "file_edit");
-    assert_eq!(records[2].action, "file_move");
+    // The file stays in its folder: a rename, as the web interface and the API record it.
+    assert_eq!(records[2].action, "file_rename");
     assert_eq!(records[2].entity_name, "renamed-657.txt");
     let f = file_repo::find_by_id(state.writer_db(), records[2].entity_id)
         .await

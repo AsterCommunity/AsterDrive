@@ -59,6 +59,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 - **WebDAV PROPFIND on a file without version control** — `propname` and an explicit request for a version property, such as `DAV:checked-in`, on a file that is not under version control answered `409` for the whole request. Such a file now lists only the properties RFC 3253 defines for every resource, and a requested version property is reported as `404` in its own `propstat`.
 
+- **WebDAV renames are recorded as renames** — A WebDAV `MOVE` that keeps a file in its folder is recorded in the activity feed as a rename, as in the web interface and the API; any other `MOVE` is still a move.
+
 - **Archive extraction creates folders under the same rules as files** — The folders an extraction creates are checked like the files it stores: the actor's access, the target folder's locks and trash state, and the folder depth limit. A retried extraction gets back the folders an earlier run created.
 
 - **WebDAV downloads and listings** — `GET` and `HEAD` send the headers and the bytes of one version, also when the file is replaced during the download; a storage failure answers `500` instead of `404`. A `MOVE` onto the source under another spelling (letter case on a case-insensitive database, or another Unicode form) renames it in place instead of failing or replacing it, keeping its shares, versions and properties. `PROPFIND` reads locks once per request and dead properties once per page. A lock that first appears while `MKCOL` writes answers `423` instead of `403`. A `PUT` with `If-Match` or `If-None-Match: *` whose target disappears, appears or changes during the request answers `412` and writes nothing. (#856)
