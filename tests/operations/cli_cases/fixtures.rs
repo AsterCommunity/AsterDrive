@@ -153,15 +153,15 @@ async fn seed_runtime_coordination_fixture(db: &DatabaseConnection) {
             .with_timezone(&Utc)
     };
     let clock = aster_forge_utils::time::ManualClock::new(at("2026-07-13T01:00:00Z"));
-    let ready = aster_forge_db::schema::SchemaPreflight::new(db)
-        .require::<aster_forge_tasks::ScheduledTaskDbStore>()
-        .require::<aster_forge_runtime::RuntimeLeaseDbStore>()
-        .run()
-        .await
-        .expect("the runtime coordination schema should be migrated")
-        .with_clock(aster_forge_db::clock::Clock::new(std::sync::Arc::new(
-            clock.clone(),
-        )));
+    let ready = aster_forge_db::schema::SchemaPreflight::new(
+        db,
+        aster_forge_db::clock::Clock::new(std::sync::Arc::new(clock.clone())),
+    )
+    .require::<aster_forge_tasks::ScheduledTaskDbStore>()
+    .require::<aster_forge_runtime::RuntimeLeaseDbStore>()
+    .run()
+    .await
+    .expect("the runtime coordination schema should be migrated");
     let (tasks, leases) = {
         use aster_forge_db::schema::ForgeStore as _;
         (

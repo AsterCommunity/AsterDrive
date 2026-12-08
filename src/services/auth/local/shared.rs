@@ -3,7 +3,7 @@
 use chrono::{Duration, Utc};
 use sea_orm::{
     ActiveModelTrait, ConnectionTrait, DbErr, EntityTrait, IntoActiveModel, Iterable, Set,
-    TransactionTrait, TryInsertResult, sea_query::OnConflict,
+    TryInsertResult, sea_query::OnConflict,
 };
 
 use crate::api::api_error_code::ApiErrorCode;
@@ -184,7 +184,7 @@ pub(crate) async fn hash_new_password(
 }
 
 pub(crate) async fn create_user_with_role<
-    C: ConnectionTrait + TransactionTrait<Transaction: 'static>,
+    C: ConnectionTrait + aster_forge_db::transaction::BeginTransaction,
 >(
     db: &C,
     state: &impl SharedRuntimeState,
@@ -202,7 +202,7 @@ pub(crate) async fn create_user_with_role<
 }
 
 async fn create_user_with_policy_group<
-    C: ConnectionTrait + TransactionTrait<Transaction: 'static>,
+    C: ConnectionTrait + aster_forge_db::transaction::BeginTransaction,
 >(
     db: &C,
     state: &impl SharedRuntimeState,
@@ -303,7 +303,7 @@ async fn create_user_with_policy_group<
 }
 
 pub(super) async fn create_first_admin<
-    C: ConnectionTrait + TransactionTrait<Transaction: 'static>,
+    C: ConnectionTrait + aster_forge_db::transaction::BeginTransaction,
 >(
     db: &C,
     state: &impl SharedRuntimeState,
@@ -334,7 +334,7 @@ pub(super) async fn create_first_admin<
 }
 
 pub(super) async fn issue_contact_verification_token<
-    C: aster_forge_db::transaction::InTransaction + TransactionTrait<Transaction: 'static>,
+    C: aster_forge_db::transaction::InTransaction + aster_forge_db::transaction::BeginTransaction,
 >(
     db: &C,
     user_id: i64,

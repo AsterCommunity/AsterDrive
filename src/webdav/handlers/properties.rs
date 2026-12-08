@@ -387,11 +387,7 @@ pub(crate) async fn handle_proppatch(
     let response = build_proppatch_item(
         href_for_dav_path(prefix, &path),
         results.into_iter().map(|(status, prop)| {
-            let property = DavRequestedProperty {
-                name: prop.name,
-                namespace: prop.namespace,
-                prefix: prop.prefix,
-            };
+            let property = DavRequestedProperty::from(&prop);
             (status.as_u16(), dav_property_name_element(&property))
         }),
     );
