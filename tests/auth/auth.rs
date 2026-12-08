@@ -3237,10 +3237,10 @@ async fn test_password_reset_confirm_rejects_reused_token() {
 /// an unknown one.
 #[actix_web::test]
 async fn test_password_reset_confirm_rejects_expired_token() {
-    use sea_orm::ConnectionTrait;
+    use aster_forge_utils::time::{ManualClock, SystemClock, TimeSource as _};
 
-    let state = common::setup().await;
-    let db = state.writer_db().clone();
+    let clock = ManualClock::new(SystemClock.now());
+    let state = common::setup_with_clock(std::sync::Arc::new(clock.clone())).await;
     let mail_sender = state.mail_sender.clone();
     let mail_state = state.clone();
     let app = create_test_app!(state);
@@ -3265,18 +3265,11 @@ async fn test_password_reset_confirm_rejects_expired_token() {
             .expect("password reset email should be sent"),
     );
 
-    // TODO(#823): advance a ManualClock instead.
-    let expired = sea_orm::Statement::from_sql_and_values(
-        db.get_database_backend(),
-        match db.get_database_backend() {
-            sea_orm::DbBackend::Postgres => {
-                "UPDATE aster_forge_auth_verification_tokens SET expires_at = $1"
-            }
-            _ => "UPDATE aster_forge_auth_verification_tokens SET expires_at = ?",
-        },
-        [(chrono::Utc::now() - chrono::Duration::seconds(1)).into()],
-    );
-    assert_eq!(db.execute_raw(expired).await.unwrap().rows_affected(), 1);
+    // The link is dead from the moment its lifetime ends.
+    clock.advance(chrono::TimeDelta::seconds(
+        i64::try_from(aster_drive::config::auth_runtime::DEFAULT_AUTH_PASSWORD_RESET_TTL_SECS)
+            .unwrap(),
+    ));
 
     let req = test::TestRequest::post()
         .uri("/api/v1/auth/password/reset/confirm")
