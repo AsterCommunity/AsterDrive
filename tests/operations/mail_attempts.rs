@@ -82,7 +82,11 @@ async fn test_mail_outbox_fails_a_mail_on_its_sixth_transient_failure() {
     .id;
     aster_forge_db::transaction::commit(txn).await.unwrap();
     let sender: Arc<dyn MailSender> = Arc::new(TimingOutSender);
+    // The writer buffers: flush it, or "no entry" would hold for an entry still queued.
     let failures = || async {
+        aster_drive::services::ops::audit::flush(&state)
+            .await
+            .unwrap();
         common::audit_entries(
             &state.forge_stores.audit_logs,
             Some(AuditAction::MailDeliveryFailed),

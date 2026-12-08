@@ -1212,7 +1212,7 @@ async fn test_email_code_delivery_failure_consumes_created_code() {
     state.mail_sender = Arc::new(FailingMailSender);
     let db = state.writer_db().clone();
     let audit_logs = state.forge_stores.audit_logs.clone();
-    let app = create_test_app!(state);
+    let app = create_test_app!(state.clone());
     register_user(&app, "emailfail", "emailfail@example.com", "password123").await;
 
     let resp = login_raw(&app, "emailfail", "password123").await;
@@ -1234,6 +1234,9 @@ async fn test_email_code_delivery_failure_consumes_created_code() {
         .unwrap();
     assert!(code_row.consumed_at.is_some());
 
+    aster_drive::services::ops::audit::flush(&state)
+        .await
+        .unwrap();
     let failed_entries = audit_entries(&audit_logs, AuditAction::MailDeliveryFailed).await;
     assert_eq!(failed_entries.len(), 1);
     let details: Value =

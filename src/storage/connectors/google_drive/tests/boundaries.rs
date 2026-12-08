@@ -158,7 +158,7 @@ async fn flow(
         provider: start.provider,
         policy_id: Some(context.policy.id),
         created_by_user_id: 1,
-        state_hash: aster_forge_external_auth::normalize::token_hash(&start.state).into(),
+        state_hash: aster_forge_crypto::TokenHash::of(&start.state).into(),
         pkce_verifier: start.pkce_verifier,
         redirect_uri: "https://drive.test/callback".into(),
         scopes: serde_json::to_string(&start.scopes).unwrap(),

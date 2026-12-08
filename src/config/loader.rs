@@ -285,14 +285,15 @@ fn load_read_only_from_path(
         resolve_loaded_paths(base_dir, config_path, &mut config)?;
         Ok::<_, AsterError>(config)
     })()?;
-    aster_forge_config::ConfigSections::validate_sections(&config)
-        .map_err(map_forge_config_error)?;
+    aster_forge_config::ValidatableConfig::validate(&config).map_err(map_forge_config_error)?;
     Ok(config)
 }
 
 /// The loader only runs at startup and in the CLI, so its refusal carries the operator detail
 /// (the section, key and cause) that `Display` hides. Never route this error to a client.
-fn map_forge_config_error(error: aster_forge_config::ConfigCoreError) -> AsterError {
+/// The refusal with its causes (which section rule failed), for the operator at startup and in the
+/// CLI only.
+pub(crate) fn map_forge_config_error(error: aster_forge_config::ConfigCoreError) -> AsterError {
     AsterError::config_error(error.operator_detail().to_string())
 }
 

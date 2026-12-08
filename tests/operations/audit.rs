@@ -2,7 +2,6 @@
 
 use crate::common;
 use aster_forge_utils::time::{SystemClock, TimeSource as _};
-use aster_forge_utils::time::{SystemClock, TimeSource as _};
 
 use actix_web::test;
 use aster_drive::services::ops::audit;
@@ -375,7 +374,7 @@ async fn test_audit_cleanup_retention_zero_keeps_logs() {
 }
 
 #[actix_web::test]
-async fn test_audit_log_pagination_fields_and_offset() {
+async fn test_audit_log_cursor_pagination_fields() {
     let state = common::setup().await;
     let app = create_test_app!(state.clone());
     let (token, _) = register_and_login!(app);
@@ -393,19 +392,36 @@ async fn test_audit_log_pagination_fields_and_offset() {
         .await;
     }
 
-    let req = test::TestRequest::get()
-        .uri("/api/v1/admin/audit-logs?limit=1&offset=1")
-        .insert_header(("Cookie", common::access_cookie_header(&token)))
-        .insert_header(common::csrf_header_for(&token))
-        .to_request();
-    let resp = test::call_service(&app, req).await;
-    assert_eq!(resp.status(), 200);
-    let body: Value = test::read_body_json(resp).await;
+    // Two pages of one entry: the second starts after the first page's last entry.
+    let mut ids = Vec::new();
+    let mut cursor: Option<String> = None;
+    for _ in 0..2 {
+        let cursor_query = cursor
+            .as_deref()
+            .map(|cursor| format!("&cursor={}", urlencoding::encode(cursor)))
+            .unwrap_or_default();
+        let req = test::TestRequest::get()
+            .uri(&format!("/api/v1/admin/audit-logs?limit=1{cursor_query}"))
+            .insert_header(("Cookie", common::access_cookie_header(&token)))
+            .insert_header(common::csrf_header_for(&token))
+            .to_request();
+        let resp = test::call_service(&app, req).await;
+        assert_eq!(resp.status(), 200);
+        let body: Value = test::read_body_json(resp).await;
 
-    assert_eq!(body["data"]["limit"], 1);
-    assert_eq!(body["data"]["offset"], 1);
-    assert!(body["data"]["total"].as_u64().unwrap() >= 3);
-    assert_eq!(body["data"]["items"].as_array().unwrap().len(), 1);
+        assert_eq!(body["data"]["limit"], 1);
+        assert!(body["data"]["total"].as_u64().unwrap() >= 3);
+        let items = body["data"]["items"].as_array().unwrap();
+        assert_eq!(items.len(), 1);
+        ids.push(items[0]["id"].as_i64().unwrap());
+        cursor = Some(
+            body["data"]["next_cursor"]
+                .as_str()
+                .expect("more entries should give a next cursor")
+                .to_string(),
+        );
+    }
+    assert!(ids[0] > ids[1], "pages go from newest to oldest: {ids:?}");
 }
 
 #[actix_web::test]
@@ -426,7 +442,10 @@ async fn test_audit_log_limit_is_clamped() {
     let body: Value = test::read_body_json(resp).await;
 
     assert_eq!(body["data"]["limit"], 200);
-    assert_eq!(body["data"]["offset"], 0);
+    assert!(
+        body["data"]["next_cursor"].is_null(),
+        "every entry fits the clamped page"
+    );
 }
 
 #[actix_web::test]

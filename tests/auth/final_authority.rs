@@ -43,10 +43,15 @@ async fn restricted_optional_identity_never_receives_authenticated_custom_config
         .await
         .unwrap();
     assert!(
-        local::verify_token(state.writer_db(), &access, &state.config.auth.jwt_secret)
-            .await
-            .unwrap()
-            .password_change
+        local::verify_token(
+            state.writer_db(),
+            &access,
+            &state.config.auth.jwt_secret,
+            &state.forge_stores.time_source
+        )
+        .await
+        .unwrap()
+        .password_change
     );
     let app = create_test_app!(state.clone());
     let response = test::call_service(
@@ -100,9 +105,14 @@ async fn password_change_rejects_revoked_generation_and_revoked_session() {
             local::issue_tokens_for_user(state.writer_db(), &state, &user, None, None)
                 .await
                 .unwrap();
-        let claims = local::verify_token(state.writer_db(), &access, &state.config.auth.jwt_secret)
-            .await
-            .unwrap();
+        let claims = local::verify_token(
+            state.writer_db(),
+            &access,
+            &state.config.auth.jwt_secret,
+            &state.forge_stores.time_source,
+        )
+        .await
+        .unwrap();
         match revoke_all {
             true => {
                 local::revoke_user_sessions(&state, user.id).await.unwrap();
@@ -145,9 +155,14 @@ async fn concurrent_password_changes_cannot_both_replace_the_verified_password()
     let (access, _) = local::issue_tokens_for_user(state.writer_db(), &state, &user, None, None)
         .await
         .unwrap();
-    let claims = local::verify_token(state.writer_db(), &access, &state.config.auth.jwt_secret)
-        .await
-        .unwrap();
+    let claims = local::verify_token(
+        state.writer_db(),
+        &access,
+        &state.config.auth.jwt_secret,
+        &state.forge_stores.time_source,
+    )
+    .await
+    .unwrap();
     let (first, second) = tokio::join!(
         local::change_password(&state, &claims, "password123", "first-new-password-123"),
         local::change_password(&state, &claims, "password123", "second-new-password-123"),
@@ -299,9 +314,14 @@ async fn established_storage_stream_closes_at_the_verified_access_expiry() {
     let (access, _) = local::issue_tokens_for_user(state.writer_db(), &state, &user, None, None)
         .await
         .unwrap();
-    let claims = local::verify_token(state.writer_db(), &access, &state.config.auth.jwt_secret)
-        .await
-        .unwrap();
+    let claims = local::verify_token(
+        state.writer_db(),
+        &access,
+        &state.config.auth.jwt_secret,
+        &state.forge_stores.time_source,
+    )
+    .await
+    .unwrap();
     let app = create_test_app!(state.clone());
     let response = test::call_service(
         &app,

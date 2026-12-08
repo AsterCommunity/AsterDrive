@@ -20,6 +20,7 @@ pub async fn prepare_primary(role: crate::runtime::role::ServeRole) -> Result<Pr
     let rate_limiter = crate::api::middleware::rate_limit::start_rate_limiter(
         common.cache.clone(),
         &common.cfg.rate_limit,
+        common.forge_stores.time_source.clone(),
     )
     .await?;
     let storage_change_bus =

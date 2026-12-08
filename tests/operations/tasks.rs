@@ -5,7 +5,7 @@ use aster_forge_utils::time::{SystemClock, TimeSource as _};
 
 use actix_web::{App, test, web};
 use async_trait::async_trait;
-use chrono::{Duration, Utc};
+use chrono::Duration;
 use sea_orm::{
     ActiveModelTrait, ColumnTrait, EntityTrait, IntoActiveModel, PaginatorTrait, QueryFilter, Set,
 };
@@ -5285,7 +5285,7 @@ async fn test_archive_extract_task_rejects_display_only_entry_names() {
         body["data"]["last_error"]
             .as_str()
             .expect("failed task should record last error")
-            .contains("forbidden character ':'"),
+            .contains("a forbidden character"),
         "extract must still reject archive entries that cannot become AsterDrive names"
     );
 }

@@ -228,7 +228,7 @@ async fn service_callback_commits_credentials_once_and_reloads_the_runtime() {
         aster_drive_model::entities::storage_policy_authorization_flow::Entity::find()
             .filter(
                 aster_drive_model::entities::storage_policy_authorization_flow::Column::StateHash
-                    .eq(aster_forge_external_auth::normalize::token_hash(&state_value).as_str()),
+                    .eq(aster_forge_crypto::TokenHash::of(&state_value).as_str()),
             )
             .one(&context.db)
             .await

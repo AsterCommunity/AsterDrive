@@ -541,18 +541,20 @@ crate::services::workspace::activity::ActivitySource::Webdav,
 
             let workspace = lock_workspace(self.scope);
             let (model, target, created) = loop {
+                // Before BEGIN: a SQLite write transaction holds the writer lock from its start, so
+                // two cannot be open at once.
+                #[cfg(test)]
+                let lock_transaction_test_barrier = self
+                    .lock_transaction_test_barrier
+                    .lock()
+                    .unwrap_or_else(|poisoned| poisoned.into_inner())
+                    .take();
+                #[cfg(test)]
+                if let Some(barrier) = lock_transaction_test_barrier {
+                    barrier.wait().await;
+                }
                 let transaction_result =
                     transaction::with_transaction(self.state.writer_db(), async |txn| {
-                    #[cfg(test)]
-                    let lock_transaction_test_barrier = self
-                        .lock_transaction_test_barrier
-                        .lock()
-                        .unwrap_or_else(|poisoned| poisoned.into_inner())
-                        .take();
-                    #[cfg(test)]
-                    if let Some(barrier) = lock_transaction_test_barrier {
-                        barrier.wait().await;
-                    }
                     let namespace = crate::services::files::lock::lock_workspace_for_mutation_on(
                         txn, workspace, &self.state.forge_stores.clock,
                     )

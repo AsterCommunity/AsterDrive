@@ -327,6 +327,7 @@ async fn rate_limiting_refuses_to_start_on_an_evicting_redis_unless_accepted() {
             enabled: false,
             ..rate_limit_config(RedisEvictionPolicy::RequireNoEviction)
         },
+        std::sync::Arc::new(aster_forge_utils::time::SystemClock),
     )
     .await;
     let error = refused
@@ -352,6 +353,7 @@ async fn rate_limiting_refuses_to_start_on_an_evicting_redis_unless_accepted() {
     let accepted = aster_drive::api::middleware::rate_limit::start_rate_limiter(
         cache,
         &rate_limit_config(RedisEvictionPolicy::AcceptEvictionRisk),
+        std::sync::Arc::new(aster_forge_utils::time::SystemClock),
     )
     .await
     .expect("an accepted eviction risk starts");
@@ -373,6 +375,7 @@ async fn rate_limiting_refuses_to_start_on_redis_before_5() {
     let refused = aster_drive::api::middleware::rate_limit::start_rate_limiter(
         cache,
         &rate_limit_config(RedisEvictionPolicy::AcceptEvictionRisk),
+        std::sync::Arc::new(aster_forge_utils::time::SystemClock),
     )
     .await;
     match refused
@@ -413,7 +416,13 @@ async fn instances_on_one_redis_share_the_auth_allowance() {
         )
         .await
         .expect("the test cache should build");
-        let limiter = start_rate_limiter(cache, &config).await.unwrap();
+        let limiter = start_rate_limiter(
+            cache,
+            &config,
+            std::sync::Arc::new(aster_forge_utils::time::SystemClock),
+        )
+        .await
+        .unwrap();
         assert_eq!(limiter.scope(), CacheScope::Shared);
         let limiters = RouteLimiters::new(
             &limiter,

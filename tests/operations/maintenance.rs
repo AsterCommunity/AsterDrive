@@ -3,7 +3,7 @@
 use crate::common;
 use aster_forge_utils::time::{SystemClock, TimeSource as _};
 
-use chrono::{Duration, Utc};
+use chrono::Duration;
 use sea_orm::{ActiveModelTrait, EntityTrait, IntoActiveModel, PaginatorTrait, Set};
 #[cfg(unix)]
 use std::os::unix::fs::PermissionsExt;

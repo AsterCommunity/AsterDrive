@@ -11,7 +11,7 @@ use aster_drive_model::types::{
 use aster_forge_api::SortOrder;
 use aster_forge_db::DatabaseConfig;
 use aster_forge_utils::time::{SystemClock, TimeSource as _};
-use chrono::{Duration, Utc};
+use chrono::Duration;
 use sea_orm::{ActiveModelTrait, EntityTrait, Set};
 
 async fn build_test_db() -> sea_orm::DatabaseConnection {

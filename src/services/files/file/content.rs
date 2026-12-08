@@ -1,8 +1,8 @@
 //! 文件服务子模块：`content`。
 
 use actix_web::web::{Bytes, Payload};
+use aster_forge_crypto::Sha256Hasher;
 use futures::StreamExt;
-use sha2::{Digest, Sha256};
 use tokio::io::{AsyncWriteExt, BufWriter};
 
 use crate::api::api_error_code::ApiErrorCode;
@@ -107,7 +107,7 @@ pub(crate) async fn stream_request_body_to_temp_upload(
         .map_aster_err_ctx("create temp", upload_temp_file_create_failed)?;
     let mut temp_file = BufWriter::new(temp_file);
     let mut size: i64 = 0;
-    let mut hasher = should_hash.then(Sha256::new);
+    let mut hasher = should_hash.then(Sha256Hasher::new);
 
     let mut transfer = aster_drive_metrics::TransferGuard::new(
         state.metrics.clone(),
@@ -176,8 +176,7 @@ pub(crate) async fn stream_request_body_to_temp_upload(
     }
 
     transfer.finish(aster_drive_metrics::TransferOutcome::Success);
-    let precomputed_hash =
-        hasher.map(|hasher| aster_forge_crypto::sha256_digest_to_hex(&hasher.finalize()));
+    let precomputed_hash = hasher.map(Sha256Hasher::finalize_hex);
 
     Ok(StreamedTempUpload {
         temp_path,
@@ -355,9 +354,9 @@ pub(crate) async fn update_content_in_scope(
             .map_aster_err(AsterError::storage_driver_error)?;
 
         let precomputed_hash = should_dedup.then(|| {
-            let mut hasher = Sha256::new();
+            let mut hasher = Sha256Hasher::new();
             hasher.update(&body);
-            aster_forge_crypto::sha256_digest_to_hex(&hasher.finalize())
+            hasher.finalize_hex()
         });
         let staging_path = staging_path.to_string_lossy().into_owned();
         let result = storage::store_from_temp_with_hints(

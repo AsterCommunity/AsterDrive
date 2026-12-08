@@ -39,10 +39,14 @@ pub async fn refresh_tokens(
         let policy = auth_policy(state)?;
         let key = aster_forge_auth::JwtKey::hmac(state.config().auth.jwt_secret.as_bytes())
             .map_err(map_forge_auth_error)?;
-        // TODO(AF #443): pass the process time source once the startup state carries it.
         let service = RefreshTokenService::new(
-            aster_forge_auth::JwtSigner::with_system_clock(key.clone(), policy.clone()),
-            aster_forge_auth::JwtVerifier::with_system_clock(key, policy),
+            aster_forge_auth::JwtSigner::new(
+                key.clone(),
+                policy.clone(),
+                state.forge_stores.time_source.clone(),
+                Arc::new(aster_forge_auth::RandomIdSource),
+            ),
+            aster_forge_auth::JwtVerifier::new(key, policy, state.forge_stores.time_source.clone()),
             Arc::new(DriveRefreshStore {
                 state: state.clone(),
             }),

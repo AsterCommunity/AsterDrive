@@ -246,13 +246,11 @@ async fn save_item(
     item: &NormalizedImportItem,
 ) -> Result<SystemConfigEntry> {
     // The registry decides the sensitivity of system keys; a custom key keeps the imported one.
-    let sensitivity =
-        (!crate::config::definitions::CONFIG_REGISTRY.contains_key(&item.key)).then(|| {
-            if item.is_sensitive {
-                ConfigSensitivity::Sensitive
-            } else {
-                ConfigSensitivity::NotSensitive
-            }
+    let sensitivity = (!crate::config::definitions::CONFIG_REGISTRY.contains_key(&item.key))
+        .then_some(if item.is_sensitive {
+            ConfigSensitivity::Sensitive
+        } else {
+            ConfigSensitivity::NotSensitive
         });
     store
         .upsert_in(

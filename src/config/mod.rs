@@ -33,6 +33,7 @@ pub const PRODUCT_NAMESPACE: aster_forge_utils::reverse_dns::ReverseDns =
     aster_forge_utils::reverse_dns::ReverseDns::new("com.astercosm.drive");
 
 pub use deployment::{DeploymentConfig, DeploymentProfile};
+pub(crate) use loader::map_forge_config_error;
 pub use loader::{ConfigLoadReport, ConfigLocation};
 pub use runtime_config::RuntimeConfig;
 pub use schema::{

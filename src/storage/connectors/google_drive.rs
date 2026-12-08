@@ -475,7 +475,7 @@ impl StorageConnector for GoogleDriveConnector {
             &state,
             &challenge,
         )?;
-        let state_hash: String = aster_forge_external_auth::normalize::token_hash(&state).into();
+        let state_hash: String = aster_forge_crypto::TokenHash::of(&state).into();
         let flow = GoogleDriveFlowContext {
             application_ciphertext: crypto::encrypt_token(
                 &context.config().auth.storage_credential_secret_key,
