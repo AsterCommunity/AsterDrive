@@ -15,7 +15,10 @@ use aster_drive::services::auth::local;
 use aster_drive::services::ops::audit::AuditRequestInfo;
 use aster_drive_model::entities::{auth_mail_request, user};
 use aster_drive_model::types::UserStatus;
-use sea_orm::{ActiveModelTrait, EntityTrait, IntoActiveModel, PaginatorTrait, Set};
+use sea_orm::{
+    ActiveModelTrait, ConnectionTrait, DatabaseTransaction, EntityTrait, IntoActiveModel,
+    PaginatorTrait, Set,
+};
 
 const NO_REQUEST_INFO: AuditRequestInfo = AuditRequestInfo {
     ip_address: None,
@@ -40,35 +43,43 @@ async fn fixture_with_pool_size(pool_size: u32) -> PrimaryAppState {
     state
 }
 
-async fn find(state: &PrimaryAppState, username: &str) -> user::Model {
-    user_repo::find_by_username(state.writer_db(), username)
+async fn find(db: &impl ConnectionTrait, username: &str) -> user::Model {
+    user_repo::find_by_username(db, username)
         .await
         .unwrap()
         .expect("fixture account should exist")
 }
 
 async fn update(
-    state: &PrimaryAppState,
+    db: &impl ConnectionTrait,
     username: &str,
     change: impl FnOnce(&mut user::ActiveModel),
 ) {
-    let mut active = find(state, username).await.into_active_model();
+    let mut active = find(db, username).await.into_active_model();
     change(&mut active);
-    active.update(state.writer_db()).await.unwrap();
+    active.update(db).await.unwrap();
 }
 
 /// Runs `write` right after `operation`'s first query on the one-connection writer pool
 /// (`common::setup` uses one connection on every backend). Both queue behind a held
 /// transaction and the fair pool serves waiters in order: `operation` reads, `write`
-/// commits, and only then does `operation` get the connection back.
+/// commits, and only then does `operation` get the connection back. `write` runs in one
+/// transaction: between separate statements it would give the connection back to `operation`.
 async fn run_with_write_after_first_query<T>(
     state: &PrimaryAppState,
     operation: impl Future<Output = T>,
-    write: impl Future<Output = ()>,
+    write: impl AsyncFnOnce(&DatabaseTransaction),
 ) -> T {
     let blocker = aster_forge_db::transaction::begin(state.writer_db())
         .await
         .unwrap();
+    let write = async {
+        let txn = aster_forge_db::transaction::begin(state.writer_db())
+            .await
+            .unwrap();
+        write(&txn).await;
+        aster_forge_db::transaction::commit(txn).await.unwrap();
+    };
     let (result, (), ()) = tokio::join!(operation, write, async {
         aster_forge_db::transaction::commit(blocker).await.unwrap();
     });
@@ -95,7 +106,7 @@ async fn queued_mail(state: &PrimaryAppState) -> u64 {
 #[actix_web::test]
 async fn the_request_path_records_one_row_and_nothing_else_for_every_address() {
     let state = fixture().await;
-    update(&state, "bobby", |active| {
+    update(state.writer_db(), "bobby", |active| {
         active.status = Set(UserStatus::Disabled);
     })
     .await;
@@ -140,16 +151,20 @@ async fn a_password_reset_follows_the_address_owner_when_the_worker_runs() {
         .await
         .unwrap();
 
-    run_with_write_after_first_query(&state, local::process_auth_mail_requests(&state), async {
-        update(&state, "alice", |active| {
-            active.email = Set("alice-moved@example.com".to_string());
-        })
-        .await;
-        update(&state, "bobby", |active| {
-            active.email = Set("alice@example.com".to_string());
-        })
-        .await;
-    })
+    run_with_write_after_first_query(
+        &state,
+        local::process_auth_mail_requests(&state),
+        async |txn| {
+            update(txn, "alice", |active| {
+                active.email = Set("alice-moved@example.com".to_string());
+            })
+            .await;
+            update(txn, "bobby", |active| {
+                active.email = Set("alice@example.com".to_string());
+            })
+            .await;
+        },
+    )
     .await
     .unwrap();
 
@@ -169,17 +184,21 @@ async fn a_password_reset_follows_the_address_owner_when_the_worker_runs() {
 #[actix_web::test]
 async fn a_password_reset_for_an_account_deleted_before_the_worker_sends_nothing() {
     let state = fixture().await;
-    let alice = find(&state, "alice").await;
+    let alice = find(state.writer_db(), "alice").await;
     local::request_password_reset(&state, "alice@example.com", &NO_REQUEST_INFO)
         .await
         .unwrap();
 
-    run_with_write_after_first_query(&state, local::process_auth_mail_requests(&state), async {
-        user::Entity::delete_by_id(alice.id)
-            .exec(state.writer_db())
-            .await
-            .unwrap();
-    })
+    run_with_write_after_first_query(
+        &state,
+        local::process_auth_mail_requests(&state),
+        async |txn| {
+            user::Entity::delete_by_id(alice.id)
+                .exec(txn)
+                .await
+                .unwrap();
+        },
+    )
     .await
     .unwrap();
 
@@ -193,17 +212,21 @@ async fn a_password_reset_for_an_account_deleted_before_the_worker_sends_nothing
 #[actix_web::test]
 async fn a_superseded_email_change_request_mails_nothing() {
     let state = fixture().await;
-    let alice = find(&state, "alice").await;
+    let alice = find(state.writer_db(), "alice").await;
     local::request_email_change(&state, alice.id, "alice-next@example.com")
         .await
         .unwrap();
 
-    run_with_write_after_first_query(&state, local::process_auth_mail_requests(&state), async {
-        update(&state, "alice", |active| {
-            active.pending_email = Set(Some("alice-other@example.com".to_string()));
-        })
-        .await;
-    })
+    run_with_write_after_first_query(
+        &state,
+        local::process_auth_mail_requests(&state),
+        async |txn| {
+            update(txn, "alice", |active| {
+                active.pending_email = Set(Some("alice-other@example.com".to_string()));
+            })
+            .await;
+        },
+    )
     .await
     .unwrap();
 
@@ -217,7 +240,7 @@ async fn a_superseded_email_change_request_mails_nothing() {
 async fn an_activation_resend_rechecks_the_account_on_the_locked_row() {
     let state = fixture().await;
     for (status, verified) in [(UserStatus::Active, true), (UserStatus::Disabled, false)] {
-        update(&state, "alice", |active| {
+        update(state.writer_db(), "alice", |active| {
             active.status = Set(UserStatus::Active);
             active.email_verified_at = Set(None);
         })
@@ -229,8 +252,8 @@ async fn an_activation_resend_rechecks_the_account_on_the_locked_row() {
         run_with_write_after_first_query(
             &state,
             local::process_auth_mail_requests(&state),
-            async {
-                update(&state, "alice", |active| {
+            async |txn| {
+                update(txn, "alice", |active| {
                     active.status = Set(status);
                     active.email_verified_at = Set(verified.then(chrono::Utc::now));
                 })
@@ -249,7 +272,7 @@ async fn an_activation_resend_rechecks_the_account_on_the_locked_row() {
 #[actix_web::test]
 async fn activation_resends_within_the_cooldown_send_one_mail() {
     let state = fixture().await;
-    update(&state, "alice", |active| {
+    update(state.writer_db(), "alice", |active| {
         active.email_verified_at = Set(None);
     })
     .await;
@@ -293,7 +316,7 @@ async fn a_password_reset_rechecks_the_address_on_the_locked_row() {
     });
 
     let paused = found.reached().await.expect("the worker found alice");
-    update(&state, "alice", |active| {
+    update(state.writer_db(), "alice", |active| {
         active.email = Set("alice-moved@example.com".to_string());
     })
     .await;
