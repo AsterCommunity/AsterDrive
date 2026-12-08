@@ -92,7 +92,7 @@ pub(super) async fn build_dispatch_test_state() -> crate::runtime::PrimaryAppSta
     .insert(&db)
     .await
     .expect("dispatch owner should exist for worker authorization");
-    let cache = aster_forge_cache::create_cache_with_policy(
+    let cache = aster_forge_cache::create_cache(
         &aster_forge_cache::CacheConfig {
             ..Default::default()
         },

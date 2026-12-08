@@ -51,7 +51,6 @@ aster_forge_metrics = { version = "=0.1.0-beta.1" }
 aster_forge_middleware = { version = "=0.1.0-beta.1" }
 aster_forge_observability = { version = "=0.1.0-beta.1" }
 aster_forge_panic = { version = "=0.1.0-beta.1" }
-aster_forge_redis = { version = "=0.1.0-beta.1", default-features = false }
 aster_forge_runtime = { version = "=0.1.0-beta.1" }
 aster_forge_tasks = { version = "=0.1.0-beta.1" }
 aster_forge_test = { version = "=0.1.0-beta.1" }
@@ -313,8 +312,6 @@ aster_forge_metrics = { workspace = true, features = ["cache", "db"] }
 aster_forge_tasks = { workspace = true, features = ["runtime-component", "store"] }
 aster_forge_panic = { workspace = true }
 aster_forge_runtime = { workspace = true, features = ["db", "store"] }
-# Selects the Redis TLS backend for cache, events and config sync, once.
-aster_forge_redis = { workspace = true, features = ["rustls-aws-lc-rs"] }
 aster_forge_utils = { workspace = true, features = ["serde"] }
 aster_forge_validation = { workspace = true }
 aster_forge_webdav = { workspace = true, features = ["actix"] }

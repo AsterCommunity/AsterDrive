@@ -121,7 +121,7 @@ async fn create_runtime_cache(
         )),
         None => aster_forge_cache::CacheMetrics::disabled(),
     };
-    aster_forge_cache::create_cache_with_policy(&cfg.cache, failure_policy, cache_metrics)
+    aster_forge_cache::create_cache(&cfg.cache, failure_policy, cache_metrics)
         .await
         .map_err(|error| {
             // Startup only: the operator needs the cause (a refused connection, a TLS
@@ -268,12 +268,8 @@ mod tests {
 
     #[tokio::test]
     async fn runtime_cache_accepts_a_rediss_endpoint() {
-        // Drive selects the Redis TLS backend: a `rediss://` endpoint builds a client.
-        aster_forge_redis::client(&aster_forge_redis::RedisEndpoint::Url(
-            "rediss://cache.internal:6380/0".to_owned(),
-        ))
-        .expect("the Drive build should compile Redis TLS");
-
+        // The cache's default Redis client compiles rustls: a `rediss://` endpoint gets as far as
+        // connecting instead of being refused as TLS this build lacks.
         let listener = TcpListener::bind("127.0.0.1:0")
             .expect("cache startup test should reserve a local port");
         let unavailable_endpoint = format!(

@@ -879,7 +879,7 @@ mod tests {
             crate::storage::connectors::test_support::migrate_current_storage_test_schema(&db)
                 .await;
         let runtime_config = Arc::new(RuntimeConfig::new());
-        let cache = aster_forge_cache::create_cache_with_policy(
+        let cache = aster_forge_cache::create_cache(
             &CacheConfig {
                 backend: "memory".to_string(),
                 ..Default::default()

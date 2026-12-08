@@ -1085,7 +1085,7 @@ pub async fn setup_with_memory_cache() -> PrimaryAppState {
         default_ttl: 60,
         ..Default::default()
     };
-    let cache = aster_forge_cache::create_cache_with_policy(
+    let cache = aster_forge_cache::create_cache(
         &cache_config,
         aster_forge_cache::CacheBackendFailurePolicy::ReturnError,
         aster_forge_cache::CacheMetrics::disabled(),
@@ -1726,7 +1726,7 @@ async fn setup_with_database_url_and_pool_size(
 
     // 测试用内存缓存。
     let cache_config = aster_forge_cache::CacheConfig::default();
-    let cache = aster_forge_cache::create_cache_with_policy(
+    let cache = aster_forge_cache::create_cache(
         &cache_config,
         aster_forge_cache::CacheBackendFailurePolicy::ReturnError,
         aster_forge_cache::CacheMetrics::disabled(),

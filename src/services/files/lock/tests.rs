@@ -365,7 +365,7 @@ async fn build_lock_test_fixture_with_pool_size(pool_size: u32) -> LockTestFixtu
     .expect("lock test file should insert");
 
     let runtime_config = Arc::new(RuntimeConfig::new());
-    let cache = cache::create_cache_with_policy(
+    let cache = cache::create_cache(
         &CacheConfig::default(),
         aster_forge_cache::CacheBackendFailurePolicy::ReturnError,
         aster_forge_cache::CacheMetrics::disabled(),

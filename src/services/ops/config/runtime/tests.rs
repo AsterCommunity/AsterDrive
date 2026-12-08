@@ -220,7 +220,7 @@ async fn reload_state() -> (
         driver_registry,
         policy_snapshot: policy_snapshot.clone(),
         config,
-        cache: aster_forge_cache::create_cache_with_policy(
+        cache: aster_forge_cache::create_cache(
             &aster_forge_cache::CacheConfig::default(),
             aster_forge_cache::CacheBackendFailurePolicy::ReturnError,
             aster_forge_cache::CacheMetrics::disabled(),

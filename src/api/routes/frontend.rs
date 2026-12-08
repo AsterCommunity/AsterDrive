@@ -294,7 +294,7 @@ mod tests {
                 .await
                 .expect("frontend test DB should migrate");
 
-        let cache = aster_forge_cache::create_cache_with_policy(
+        let cache = aster_forge_cache::create_cache(
             &CacheConfig {
                 ..Default::default()
             },

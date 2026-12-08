@@ -505,7 +505,7 @@ mod tests {
             crate::storage::connectors::test_support::migrate_current_storage_test_schema(&db)
                 .await;
 
-        let cache = cache::create_cache_with_policy(
+        let cache = cache::create_cache(
             &CacheConfig {
                 backend: "memory".to_string(),
                 ..Default::default()

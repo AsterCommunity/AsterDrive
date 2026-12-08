@@ -459,7 +459,7 @@ pub(crate) mod test_support {
 
     /// A rate limiter on its own memory cache.
     pub(crate) async fn memory_rate_limiter() -> aster_forge_cache::GcraLimiter {
-        let cache = aster_forge_cache::create_cache_with_policy(
+        let cache = aster_forge_cache::create_cache(
             &CacheConfig::default(),
             aster_forge_cache::CacheBackendFailurePolicy::ReturnError,
             aster_forge_cache::CacheMetrics::disabled(),
@@ -483,7 +483,7 @@ pub(crate) mod test_support {
     impl CacheOnlyState {
         pub(crate) async fn new() -> Self {
             Self {
-                cache: aster_forge_cache::create_cache_with_policy(
+                cache: aster_forge_cache::create_cache(
                     &CacheConfig {
                         backend: "memory".to_string(),
                         ..Default::default()
@@ -576,7 +576,7 @@ mod tests {
                 .await
                 .unwrap();
 
-        let cache = aster_forge_cache::create_cache_with_policy(
+        let cache = aster_forge_cache::create_cache(
             &CacheConfig {
                 ..Default::default()
             },

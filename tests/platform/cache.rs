@@ -16,7 +16,7 @@ fn cache_config(backend: &str, default_ttl: u64) -> CacheConfig {
 
 #[tokio::test]
 async fn test_create_cache_memory_backend_preserves_runtime_semantics() {
-    let cache = aster_forge_cache::create_cache_with_policy(
+    let cache = aster_forge_cache::create_cache(
         &cache_config("memory", 60),
         aster_forge_cache::CacheBackendFailurePolicy::ReturnError,
         CacheMetrics::disabled(),
@@ -51,7 +51,7 @@ async fn test_create_cache_memory_backend_preserves_runtime_semantics() {
 
 #[tokio::test]
 async fn test_memory_cache_round_trips_json_and_ignores_invalid_json() {
-    let cache = aster_forge_cache::create_cache_with_policy(
+    let cache = aster_forge_cache::create_cache(
         &cache_config("memory", 60),
         aster_forge_cache::CacheBackendFailurePolicy::ReturnError,
         CacheMetrics::disabled(),
@@ -72,22 +72,28 @@ async fn test_memory_cache_round_trips_json_and_ignores_invalid_json() {
 
 #[tokio::test]
 async fn test_unknown_cache_backend_is_a_configuration_error() {
-    let refused = aster_forge_cache::create_cache_with_policy(
-        &cache_config("unknown-backend", 60),
+    // A configuration error never falls back to memory, whatever the availability policy.
+    for policy in [
         aster_forge_cache::CacheBackendFailurePolicy::ReturnError,
-        CacheMetrics::disabled(),
-    )
-    .await;
+        aster_forge_cache::CacheBackendFailurePolicy::FallbackToMemory,
+    ] {
+        let refused = aster_forge_cache::create_cache(
+            &cache_config("unknown-backend", 60),
+            policy,
+            CacheMetrics::disabled(),
+        )
+        .await;
 
-    assert!(matches!(
-        refused,
-        Err(aster_forge_cache::CacheError::InvalidConfiguration { .. })
-    ));
+        assert!(matches!(
+            refused,
+            Err(aster_forge_cache::CacheError::InvalidConfiguration { .. })
+        ));
+    }
 }
 
 #[tokio::test]
 async fn test_memory_cache_delete_and_invalidate_prefix_remove_entries_and_reservations() {
-    let cache = aster_forge_cache::create_cache_with_policy(
+    let cache = aster_forge_cache::create_cache(
         &cache_config("memory", 60),
         aster_forge_cache::CacheBackendFailurePolicy::ReturnError,
         CacheMetrics::disabled(),
@@ -123,7 +129,7 @@ async fn test_memory_cache_delete_and_invalidate_prefix_remove_entries_and_reser
 
 #[tokio::test]
 async fn test_memory_cache_set_if_absent_is_atomic_for_concurrent_callers() {
-    let cache = aster_forge_cache::create_cache_with_policy(
+    let cache = aster_forge_cache::create_cache(
         &cache_config("memory", 60),
         aster_forge_cache::CacheBackendFailurePolicy::ReturnError,
         CacheMetrics::disabled(),
@@ -154,7 +160,7 @@ async fn test_memory_cache_set_if_absent_is_atomic_for_concurrent_callers() {
 
 #[tokio::test]
 async fn test_memory_cache_zero_ttl_entries_expire_immediately() {
-    let cache = aster_forge_cache::create_cache_with_policy(
+    let cache = aster_forge_cache::create_cache(
         &cache_config("memory", 60),
         aster_forge_cache::CacheBackendFailurePolicy::ReturnError,
         CacheMetrics::disabled(),
@@ -185,7 +191,7 @@ async fn test_unreachable_redis_falls_back_to_memory_under_the_fallback_policy()
     let listener = std::net::TcpListener::bind("127.0.0.1:0").expect("reserve a local port");
     let endpoint = format!("redis://{}/0", listener.local_addr().expect("local port"));
     drop(listener);
-    let cache = aster_forge_cache::create_cache_with_policy(
+    let cache = aster_forge_cache::create_cache(
         &CacheConfig {
             backend: "redis".to_string(),
             endpoint: endpoint.into(),
@@ -216,7 +222,7 @@ async fn test_redis_cache_round_trips_against_real_redis_container() {
         .get_host_port_ipv4(IntoContainerPort::tcp(6379))
         .await
         .expect("resolve mapped Redis port");
-    let cache = aster_forge_cache::create_cache_with_policy(
+    let cache = aster_forge_cache::create_cache(
         &CacheConfig {
             backend: "redis".to_string(),
             endpoint: format!("redis://127.0.0.1:{port}/0").into(),
@@ -305,7 +311,7 @@ async fn rate_limiting_refuses_to_start_on_an_evicting_redis_unless_accepted() {
         &["--maxmemory", "64mb", "--maxmemory-policy", "allkeys-lru"],
     )
     .await;
-    let cache = aster_forge_cache::create_cache_with_policy(
+    let cache = aster_forge_cache::create_cache(
         &config,
         aster_forge_cache::CacheBackendFailurePolicy::ReturnError,
         CacheMetrics::disabled(),
@@ -346,7 +352,7 @@ async fn rate_limiting_refuses_to_start_on_an_evicting_redis_unless_accepted() {
 #[tokio::test]
 async fn rate_limiting_refuses_to_start_on_redis_before_5() {
     let (_container, config) = start_redis("4-alpine", &[]).await;
-    let cache = aster_forge_cache::create_cache_with_policy(
+    let cache = aster_forge_cache::create_cache(
         &config,
         aster_forge_cache::CacheBackendFailurePolicy::ReturnError,
         CacheMetrics::disabled(),
@@ -385,7 +391,7 @@ async fn instances_on_one_redis_share_the_auth_allowance() {
     // Two instances: each builds its own cache connection and limiter, as a process would.
     let mut instances = Vec::new();
     for _ in 0..2 {
-        let cache = aster_forge_cache::create_cache_with_policy(
+        let cache = aster_forge_cache::create_cache(
             &cache_config,
             aster_forge_cache::CacheBackendFailurePolicy::ReturnError,
             CacheMetrics::disabled(),

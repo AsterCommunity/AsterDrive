@@ -635,7 +635,7 @@ mod tests {
             .expect("resource handle policy snapshot should reload");
 
         let runtime_config = Arc::new(RuntimeConfig::new());
-        let cache = cache::create_cache_with_policy(
+        let cache = cache::create_cache(
             &CacheConfig {
                 ..Default::default()
             },

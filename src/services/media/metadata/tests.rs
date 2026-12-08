@@ -703,7 +703,7 @@ async fn test_state_with_driver_and_options(
         .await
         .expect("policy snapshot should reload");
     let runtime_config = Arc::new(crate::config::RuntimeConfig::new());
-    let cache = aster_forge_cache::create_cache_with_policy(
+    let cache = aster_forge_cache::create_cache(
         &aster_forge_cache::CacheConfig {
             ..Default::default()
         },

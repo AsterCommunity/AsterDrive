@@ -233,7 +233,7 @@ async fn build_s3_direct_test_state() -> (
     .expect("policy groups should be seeded for direct S3 test");
 
     let runtime_config = Arc::new(RuntimeConfig::new());
-    let cache = cache::create_cache_with_policy(
+    let cache = cache::create_cache(
         &CacheConfig {
             ..Default::default()
         },

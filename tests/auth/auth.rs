@@ -4658,7 +4658,7 @@ async fn test_disable_user_rejects_old_tokens_with_memory_cache() {
         default_ttl: 60,
         ..Default::default()
     };
-    let cache = aster_forge_cache::create_cache_with_policy(
+    let cache = aster_forge_cache::create_cache(
         &cache_config,
         aster_forge_cache::CacheBackendFailurePolicy::ReturnError,
         aster_forge_cache::CacheMetrics::disabled(),

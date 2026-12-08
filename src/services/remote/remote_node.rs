@@ -980,7 +980,7 @@ mod tests {
                 .await
                 .expect("remote node service migrations should succeed");
         let runtime_config = Arc::new(RuntimeConfig::new());
-        let cache = aster_forge_cache::create_cache_with_policy(
+        let cache = aster_forge_cache::create_cache(
             &CacheConfig {
                 backend: "memory".to_string(),
                 ..Default::default()
