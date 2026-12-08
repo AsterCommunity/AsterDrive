@@ -446,7 +446,7 @@ pub async fn append<C: aster_forge_db::transaction::InTransaction>(
     {
         return Err(RevisionAppendError::HeadChanged);
     }
-    append_locked(db, file_id, history, input)
+    append_locked(db, file_id, history.into_row(), input)
         .await
         .map_err(Into::into)
 }
@@ -484,7 +484,7 @@ pub async fn append_for_expected_etag<C: aster_forge_db::transaction::InTransact
             return Err(RevisionAppendError::EtagMismatch);
         }
     }
-    append_locked(db, file_id, history, input)
+    append_locked(db, file_id, history.into_row(), input)
         .await
         .map_err(Into::into)
 }
@@ -877,18 +877,14 @@ pub async fn current_revision_snapshots_by_file_ids<C: ConnectionTrait>(
 pub async fn lock_history_by_file_id<C: aster_forge_db::transaction::InTransaction>(
     db: &C,
     file_id: i64,
-) -> Result<file_revision_history::Model> {
+) -> Result<aster_forge_db::lock::Locked<'_, file_revision_history::Model>> {
     let query =
         FileRevisionHistory::find().filter(file_revision_history::Column::FileId.eq(file_id));
     let history = query
         .one_for_update(db)
         .await
-        .map(|locked| {
-            locked
-                .into_option()
-                .map(aster_forge_db::lock::Locked::into_row)
-        })
-        .map_err(AsterError::from)?;
+        .map_err(AsterError::from)?
+        .into_option();
     history.ok_or_else(|| {
         AsterError::internal_error(format!("file #{file_id} has no revision history"))
     })

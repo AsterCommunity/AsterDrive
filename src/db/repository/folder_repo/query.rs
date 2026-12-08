@@ -20,16 +20,12 @@ use super::common::{FolderScope, active_scope_condition, apply_parent_condition,
 pub async fn lock_by_id<C: aster_forge_db::transaction::InTransaction>(
     db: &C,
     id: i64,
-) -> Result<folder::Model> {
+) -> Result<aster_forge_db::lock::Locked<'_, folder::Model>> {
     Folder::find_by_id(id)
         .one_for_update(db)
         .await
-        .map(|locked| {
-            locked
-                .into_option()
-                .map(aster_forge_db::lock::Locked::into_row)
-        })
         .map_err(AsterError::from)?
+        .into_option()
         .ok_or_else(|| AsterError::folder_not_found(format!("folder #{id}")))
 }
 

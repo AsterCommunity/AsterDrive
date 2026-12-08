@@ -122,7 +122,7 @@ async fn restore_version_inner(
                         "file changed while the version restore was being prepared",
                     ));
                 }
-                storage::lock_storage_usage(txn, scope).await?;
+                let _usage = storage::lock_storage_usage(txn, scope).await?;
                 let history = revision_repo::lock_history_by_file_id(txn, file.id).await?;
                 let target = load_revision_for_file(txn, file.id, revision_id).await?;
                 let target_blob_id = target.blob_id.ok_or_else(|| {
@@ -234,8 +234,9 @@ async fn delete_version_inner(
         StorageCommitEffects::new(state),
         async |txn, effects| {
             let result: Result<(i64, i64)> = async {
-                storage::lock_storage_usage(txn, scope).await?;
+                let _usage = storage::lock_storage_usage(txn, scope).await?;
                 let history = revision_repo::lock_history_by_file_id(txn, file.id).await?;
+                let now = state.forge_stores.clock.now(&history)?;
                 if history.current_revision_id == Some(revision_id) {
                     return Err(AsterError::validation_error(
                         "the current file revision cannot be deleted",
@@ -251,11 +252,7 @@ async fn delete_version_inner(
                     &file_repo::decrement_blob_ref_counts_by(
                         txn,
                         &[(blob_id, 1)],
-                        state.forge_stores.clock.now_unlocked(
-                            aster_forge_db::clock::WaitBound::RowLocksOf(
-                                "a workspace mutation transaction",
-                            ),
-                        )?,
+                        now,
                     )
                     .await?,
                     "revision retirement",
@@ -547,8 +544,9 @@ pub async fn cleanup_excess(state: &PrimaryAppState, file_id: i64) -> Result<()>
             state.writer_db(),
             StorageCommitEffects::new(state),
             async |txn, effects| {
-                storage::lock_storage_usage_for_resource_scope(txn, scope).await?;
-                revision_repo::lock_history_by_file_id(txn, file_id).await?;
+                let _usage = storage::lock_storage_usage_for_resource_scope(txn, scope).await?;
+                let history = revision_repo::lock_history_by_file_id(txn, file_id).await?;
+                let now = state.forge_stores.clock.now(&history)?;
                 if revision_repo::count_by_file_id(txn, file_id).await? <= max_total {
                     return Ok::<bool, AsterError>(false);
                 }
@@ -565,11 +563,7 @@ pub async fn cleanup_excess(state: &PrimaryAppState, file_id: i64) -> Result<()>
                     &file_repo::decrement_blob_ref_counts_by(
                         txn,
                         &[(blob_id, 1)],
-                        state.forge_stores.clock.now_unlocked(
-                            aster_forge_db::clock::WaitBound::RowLocksOf(
-                                "a workspace mutation transaction",
-                            ),
-                        )?,
+                        now,
                     )
                     .await?,
                     "revision retirement",
