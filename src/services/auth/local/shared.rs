@@ -504,9 +504,13 @@ mod tests {
         .expect("test database should connect")
         .writer()
         .clone();
-        crate::db::connection::migrate(&db, aster_forge_utils::id::RuntimeId::generate())
-            .await
-            .expect("migrations should succeed");
+        crate::db::connection::migrate(
+            &db,
+            aster_forge_utils::id::RuntimeId::generate(),
+            std::sync::Arc::new(aster_forge_utils::time::SystemClock),
+        )
+        .await
+        .expect("migrations should succeed");
         let now = Utc::now();
         let user = user::ActiveModel {
             username: Set("alice".to_string()),

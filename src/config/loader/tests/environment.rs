@@ -3,12 +3,16 @@
 use super::*;
 use crate::config::loader::environment_source;
 
+/// The default configuration file overridden by `variables`, the order the loader applies them
+/// in.
 fn from_environment(variables: &[(&str, &str)]) -> Config {
+    let file = toml::to_string(&Config::default()).unwrap();
     let environment = variables
         .iter()
         .map(|(name, value)| ((*name).to_owned(), (*value).to_owned()))
         .collect::<std::collections::HashMap<_, _>>();
     config::Config::builder()
+        .add_source(config::File::from_str(&file, config::FileFormat::Toml))
         .add_source(environment_source().source(Some(environment)))
         .build()
         .unwrap()

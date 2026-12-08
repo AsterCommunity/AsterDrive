@@ -42,6 +42,7 @@ async fn refresh_cookie_jti(state: &PrimaryAppState, req: &HttpRequest) -> Resul
         state.writer_db(),
         cookie.value(),
         state.config().auth.jwt_secret.as_str(),
+        &state.forge_stores.time_source,
     )
     .await
     {

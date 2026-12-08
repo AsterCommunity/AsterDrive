@@ -369,6 +369,7 @@ mod tests {
             },
             NodeRuntimeMode::Follower,
             aster_forge_utils::id::RuntimeId::generate(),
+            std::sync::Arc::new(aster_forge_utils::time::SystemClock),
         )
         .await
         .expect("node enrollment test db should initialize");

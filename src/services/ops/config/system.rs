@@ -585,10 +585,13 @@ mod tests {
         .expect("config sync service test database should connect")
         .writer()
         .clone();
-        let forge_stores =
-            crate::db::connection::migrate(&db, aster_forge_utils::id::RuntimeId::generate())
-                .await
-                .expect("config sync service test migrations should apply");
+        let forge_stores = crate::db::connection::migrate(
+            &db,
+            aster_forge_utils::id::RuntimeId::generate(),
+            std::sync::Arc::new(aster_forge_utils::time::SystemClock),
+        )
+        .await
+        .expect("config sync service test migrations should apply");
         crate::db::repository::config_repo::ensure_defaults_with_env(
             &db,
             &forge_stores.system_config,
@@ -717,8 +720,8 @@ mod tests {
                 .forge_stores
                 .system_config
                 .upsert(aster_forge_config::SystemConfigUpsert {
-                    key: key,
-                    value: value,
+                    key,
+                    value,
                     visibility: None,
                     sensitivity: None,
                     updated_by: Some(1),
@@ -774,8 +777,8 @@ mod tests {
                 .forge_stores
                 .system_config
                 .upsert(aster_forge_config::SystemConfigUpsert {
-                    key: key,
-                    value: value,
+                    key,
+                    value,
                     visibility: None,
                     sensitivity: None,
                     updated_by: Some(1),

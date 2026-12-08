@@ -28,6 +28,9 @@ tokio-util = { workspace = true, features = ["rt"] }
 workspace = true
 
 [dev-dependencies]
+# The database, cache and rate-limit metrics the server registers besides the recorder's.
+aster_forge_metrics = { workspace = true, features = ["cache", "db"] }
+aster_forge_middleware = { workspace = true, features = ["metrics"] }
 # The metrics profile namespace of the catalog example and the dashboard test.
 aster_forge_utils = { workspace = true }
 serde_json.workspace = true
