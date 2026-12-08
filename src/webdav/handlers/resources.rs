@@ -507,6 +507,19 @@ pub(crate) async fn handle_copy_move(
         && destination_meta.is_some()
         && dav_fs.same_resource_for_write(&source, &destination).await;
     let destination_meta = destination_meta.filter(|_| !renames_in_place);
+    // Forge's planner tells a destination that contains the source from the path text alone, and
+    // answers 412 for `Overwrite: F` before the step's identity check can refuse it. Another
+    // spelling of the source's folder gets that 403 here, as the text does.
+    if destination_meta.is_some() {
+        match dav_fs
+            .destination_contains_source_for_write(&source, &destination)
+            .await
+        {
+            Ok(false) => {}
+            Ok(true) => return fs_error_response(FsError::Forbidden),
+            Err(error) => return fs_error_response(error),
+        }
+    }
     let destination_exists = destination_meta.is_some();
     let overwrite = request_head.overwrite;
     let destination_kind = destination_meta.as_ref().map(|meta| {
