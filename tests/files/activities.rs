@@ -1085,14 +1085,14 @@ async fn generic_webdav_mutations_keep_source_and_overwrite_delete_activity() {
         .all(state.writer_db())
         .await
         .unwrap();
-    // A MOVE that keeps a resource in its folder is a rename. A folder MOVE still goes node by
-    // node here: it creates the destination folder and deletes the source, so it records no
-    // folder_rename yet. The one-commit tree MOVE (AsterDrive#854) restores that check.
+    // A MOVE that keeps a resource in its folder is a rename, for a file and for a folder, which
+    // the tree MOVE moves in one commit.
     for action in [
         "file_copy",
         "file_rename",
         "file_delete",
         "folder_create",
+        "folder_rename",
         "folder_delete",
     ] {
         assert!(
@@ -1100,13 +1100,6 @@ async fn generic_webdav_mutations_keep_source_and_overwrite_delete_activity() {
             "missing {action}"
         );
     }
-    // MKCOL and the MOVE's new destination folder.
-    let created = rows
-        .iter()
-        .filter(|row| row.action == "folder_create")
-        .count();
-    assert_eq!(created, 2);
-    assert!(!rows.iter().any(|row| row.action == "folder_rename"));
     assert_eq!(events(&state, "file", id).await.len(), 3);
 }
 
