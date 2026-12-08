@@ -86,6 +86,28 @@ pub(super) async fn build_file_display_path(
     }
 }
 
+/// Returns the folder an earlier run of the task published. Like a published file, it is handed
+/// back only while the actor can still reach it; locks and limits of its parent do not matter.
+async fn find_published_folder(
+    state: &PrimaryAppState,
+    scope: WorkspaceStorageScope,
+    publication: &crate::db::repository::task_resource_publication_repo::TaskResourcePublication,
+) -> Result<Option<folder::Model>> {
+    let access = crate::services::workspace::scope::authorize_workspace_on(
+        state.writer_db(),
+        scope,
+        crate::services::workspace::scope::WorkspaceOperation::ReadMetadata,
+        &crate::services::workspace::scope::WorkspaceAccessConstraints::default(),
+        &state.forge_stores.clock,
+    )
+    .await?;
+    let folder = publication.find_folder(state.writer_db()).await?;
+    if let Some(folder) = &folder {
+        access.folder(folder).await?;
+    }
+    Ok(folder)
+}
+
 pub(super) async fn create_unique_folder_in_scope(
     state: &PrimaryAppState,
     scope: WorkspaceStorageScope,
@@ -93,7 +115,7 @@ pub(super) async fn create_unique_folder_in_scope(
     base_name: &str,
     publication: &crate::db::repository::task_resource_publication_repo::TaskResourcePublication,
 ) -> Result<folder::Model> {
-    if let Some(folder) = publication.find_folder(state.writer_db()).await? {
+    if let Some(folder) = find_published_folder(state, scope, publication).await? {
         return Ok(folder);
     }
     let normalized_base_name =
@@ -133,7 +155,7 @@ pub(super) async fn create_folder_exact_in_scope(
     name: &str,
     publication: &crate::db::repository::task_resource_publication_repo::TaskResourcePublication,
 ) -> Result<folder::Model> {
-    if let Some(folder) = publication.find_folder(state.writer_db()).await? {
+    if let Some(folder) = find_published_folder(state, scope, publication).await? {
         return Ok(folder);
     }
     let name = aster_forge_validation::filename::normalize_validate_name(name)?;
