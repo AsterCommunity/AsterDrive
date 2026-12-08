@@ -246,7 +246,8 @@ async fn registration_username_case_variant_is_the_same_username() {
 async fn registration_conflict_responses_do_not_reveal_the_colliding_field() {
     let state = identity_fixture().await;
     let app = create_test_app!(state);
-    // An address that is only another account's pending change registers like a free one.
+    // A pending email change reserves nothing (#809): bobby's pending address registers like a
+    // free one.
     let (status, body) = register_status(&app, "carol", "bob-next@example.com").await;
     assert_eq!(status, 201, "{body}");
 
