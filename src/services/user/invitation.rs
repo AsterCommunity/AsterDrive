@@ -26,7 +26,7 @@ use crate::services::{
 use aster_drive_model::entities::{user, user_invitation};
 use aster_drive_model::types::{UserInvitationStatus, UserRole, UserStatus};
 use aster_forge_api::OffsetPage;
-use aster_forge_crypto as hash;
+use aster_forge_crypto::TokenHash;
 use aster_forge_utils::{id, numbers::u64_to_i64};
 
 /// Admin-facing view of one user invitation.
@@ -91,7 +91,7 @@ pub async fn create_invitation(
     LocalEmailPolicy::from_runtime_config(state.runtime_config()).check(&email)?;
 
     let token = id::new_short_token();
-    let token_hash = hash::sha256_hex(token.as_bytes());
+    let token_hash = TokenHash::of(&token);
     let now = Utc::now();
     let invitation_ttl_secs = u64_to_i64(
         auth_runtime::user_invitation_ttl_secs(state.runtime_config()),
@@ -116,7 +116,7 @@ pub async fn create_invitation(
             &txn,
             user_invitation::ActiveModel {
                 email: Set(email.clone()),
-                token_hash: Set(token_hash),
+                token_hash: Set(token_hash.into()),
                 status: Set(UserInvitationStatus::Pending),
                 invited_by: Set(invited_by),
                 accepted_user_id: Set(None),
@@ -231,7 +231,7 @@ pub async fn accept_invitation(
         CommitEffects::new(state),
         async |txn, effects| {
             let Some(invitation) =
-                user_invitation_repo::find_by_token_hash(txn, &token_hash).await?
+                user_invitation_repo::find_by_token_hash(txn, token_hash.as_str()).await?
             else {
                 return Err(invitation_invalid_error());
             };
@@ -278,7 +278,9 @@ async fn find_valid_invitation_by_token<C: ConnectionTrait>(
     token: &str,
 ) -> Result<user_invitation::Model> {
     let token_hash = invitation_token_hash(token)?;
-    let Some(invitation) = user_invitation_repo::find_by_token_hash(db, &token_hash).await? else {
+    let Some(invitation) =
+        user_invitation_repo::find_by_token_hash(db, token_hash.as_str()).await?
+    else {
         return Err(invitation_invalid_error());
     };
     let invitation = refresh_expired_status(db, invitation).await?;
@@ -337,12 +339,12 @@ fn ensure_invitation_flow_active(invitation: &user_invitation::Model) -> Result<
     }
 }
 
-fn invitation_token_hash(token: &str) -> Result<String> {
+fn invitation_token_hash(token: &str) -> Result<TokenHash> {
     let token = token.trim();
     if token.is_empty() {
         return Err(invitation_invalid_error());
     }
-    Ok(hash::sha256_hex(token.as_bytes()))
+    Ok(TokenHash::of(token))
 }
 
 fn invitation_url(runtime_config: &crate::config::RuntimeConfig, token: &str) -> String {

@@ -3,7 +3,7 @@
 use crate::api::request_auth::ACCESS_COOKIE;
 use actix_web::cookie_0_18::time::Duration as CookieDuration;
 use actix_web::cookie_0_18::{Cookie, SameSite};
-use aster_forge_crypto as hash;
+use aster_forge_crypto::TokenHash;
 use aster_forge_middleware::actix::csrf::CSRF_COOKIE;
 
 pub(super) const REFRESH_COOKIE: &str = "aster_refresh";
@@ -89,7 +89,7 @@ pub(super) fn build_external_auth_binding_cookie(
 pub(super) fn external_auth_binding_cookie_name(state: &str) -> String {
     format!(
         "{EXTERNAL_AUTH_COOKIE_PREFIX}{}",
-        hash::sha256_hex(state.as_bytes())
+        TokenHash::of(state).as_str()
     )
 }
 
@@ -120,7 +120,7 @@ pub(super) fn clear_csrf_cookie(secure: bool) -> Cookie<'static> {
 pub(super) fn recovery_binding_cookie_name(flow_token: &str) -> String {
     format!(
         "{RECOVERY_BINDING_COOKIE_PREFIX}{}",
-        hash::sha256_hex(flow_token.as_bytes())
+        TokenHash::of(flow_token).as_str()
     )
 }
 
@@ -139,10 +139,7 @@ pub(super) fn build_recovery_binding_cookie(
 }
 
 pub(super) fn mfa_binding_cookie_name(flow_token: &str) -> String {
-    format!(
-        "aster_mfa_binding_{}",
-        hash::sha256_hex(flow_token.as_bytes())
-    )
+    format!("aster_mfa_binding_{}", TokenHash::of(flow_token).as_str())
 }
 
 pub(super) fn build_mfa_binding_cookie(
