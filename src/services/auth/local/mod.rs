@@ -527,7 +527,7 @@ pub async fn request_email_change_with_audit(
     user_id: i64,
     new_email: &str,
     audit_ctx: &AuditContext,
-) -> Result<AuthUserInfo> {
+) -> Result<UserAuditInfo> {
     let user = request_email_change(state, user_id, new_email).await?;
     audit::log(
         state,
