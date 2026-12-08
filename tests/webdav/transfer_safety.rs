@@ -3,18 +3,11 @@
 //! of collections.
 
 use crate::common;
-use crate::lock_support::account;
+use crate::lock_support::personal;
 
 use aster_drive::db::repository::{file_repo, folder_repo};
 use aster_forge_db::interleave::Scenario;
 use std::rc::Rc;
-
-async fn personal(state: &aster_drive::runtime::PrimaryAppState, name: &str) -> (i64, String) {
-    let user = common::create_test_account(state, name, &format!("{name}@example.com"), "pass1234")
-        .await
-        .unwrap();
-    (user.id, account(state, user.id, None, None).await)
-}
 
 /// A planned replacement still works: the executor deletes the destination collection's members
 /// in steps of their own, then the collection, then transfers.
