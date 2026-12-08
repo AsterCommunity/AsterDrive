@@ -1193,7 +1193,7 @@ impl StorageConnector for OneDriveConnector {
             default_microsoft_graph_scopes(&connector_config),
         );
         let state = format!("storage_oauth_{}", id::new_short_token());
-        let state_hash = crate::services::storage_policy::credential::crypto::token_hash(&state);
+        let state_hash: String = aster_forge_external_auth::normalize::token_hash(&state).into();
         let pkce_verifier = oauth::build_pkce_verifier();
         let pkce_challenge = oauth::build_pkce_challenge(&pkce_verifier);
         let authorization_url = oauth::microsoft_authorization_url(

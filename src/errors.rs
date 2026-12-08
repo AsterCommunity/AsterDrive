@@ -688,9 +688,10 @@ impl From<aster_forge_config::ConfigCoreError> for AsterError {
             ConfigCoreError::InvalidDefinition { .. }
             | ConfigCoreError::InvalidSection { .. }
             | ConfigCoreError::Load(_) => Self::config_error(value.to_string()),
-            ConfigCoreError::Store(_) | ConfigCoreError::Notification(_) => {
-                Self::internal_error(value.to_string())
-            }
+            // A product constant (the namespace), not a setting.
+            ConfigCoreError::Store(_)
+            | ConfigCoreError::Notification(_)
+            | ConfigCoreError::ReloadTopic(_) => Self::internal_error(value.to_string()),
         }
     }
 }
@@ -724,6 +725,8 @@ impl From<aster_forge_tasks::TaskCoreError> for AsterError {
             | aster_forge_tasks::TaskCoreError::InvalidClaim { .. }
             | aster_forge_tasks::TaskCoreError::UnknownStep { .. }
             | aster_forge_tasks::TaskCoreError::ShutdownBudgetTooLong { .. }
+            // A heartbeat slower than half the lease: Drive's constants, pinned by a test.
+            | aster_forge_tasks::TaskCoreError::HeartbeatTooSlow { .. }
             | aster_forge_tasks::TaskCoreError::Io { .. } => Self::internal_error(message),
         }
     }
@@ -739,6 +742,15 @@ impl From<aster_forge_utils::idempotency_key::IdempotencyKeyError> for AsterErro
 impl From<aster_forge_utils::UtilsError> for AsterError {
     fn from(value: aster_forge_utils::UtilsError) -> Self {
         Self::internal_error(value.to_string())
+    }
+}
+
+impl From<aster_forge_utils::time::TimestampProblem> for AsterError {
+    /// The process clock read a time no backend stores: a host clock before 1970 or past 9999, or
+    /// a time source that breaks its contract. A server fault, never a client's. The problem's
+    /// text names the bound, never the reading.
+    fn from(value: aster_forge_utils::time::TimestampProblem) -> Self {
+        Self::internal_error(format!("the server clock reading is not storable: {value}"))
     }
 }
 
@@ -2250,5 +2262,25 @@ mod tests {
         assert!(payload["error"].get("internal_code").is_none());
         assert!(payload["error"].get("subcode").is_none());
         assert!(payload["error"].get("api_code").is_none());
+    }
+
+    #[test]
+    fn unstorable_clock_readings_are_one_internal_error() {
+        use aster_forge_utils::time::TimestampProblem;
+        for problem in [
+            TimestampProblem::LeapSecond,
+            TimestampProblem::BeforeYear1000,
+            TimestampProblem::AfterYear9999,
+            TimestampProblem::BeforeUnixEpoch,
+        ] {
+            let error = AsterError::from(problem);
+            assert!(matches!(error, AsterError::InternalError(_)), "{problem:?}");
+            assert_eq!(error.code(), "E004");
+            assert_eq!(error.http_status(), StatusCode::INTERNAL_SERVER_ERROR);
+            assert!(
+                error.message().contains(&problem.to_string()),
+                "{problem:?}: {error}"
+            );
+        }
     }
 }

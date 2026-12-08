@@ -728,6 +728,27 @@ async fn test_runtime_cors_admin_rejects_origin_with_path() {
 }
 
 #[actix_web::test]
+async fn test_runtime_cors_admin_refusal_carries_no_operator_detail() {
+    // The admin API maps config errors by their `Display`; the operator detail (the cause
+    // chain, which can quote the refused value) is for the startup console only.
+    let state = common::setup().await;
+    let app = create_test_app_with_cors!(state);
+    let (token, _) = register_and_login!(app);
+
+    // Malformed JSON: the parser's own message would quote the input.
+    let resp = set_config!(
+        app,
+        token,
+        "cors_allowed_origins",
+        serde_json::json!("[\"https://SECRET-config-canary.example")
+    );
+    assert_eq!(resp.status(), 400);
+    let body = test::read_body(resp).await;
+    let body = String::from_utf8_lossy(&body);
+    assert!(!body.contains("SECRET-config-canary"), "{body}");
+}
+
+#[actix_web::test]
 async fn test_runtime_cors_admin_rejects_mixed_wildcard_and_explicit_origins() {
     let state = common::setup().await;
     let app = create_test_app_with_cors!(state);

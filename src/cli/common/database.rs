@@ -5,7 +5,6 @@
 
 use std::path::Path;
 
-use aster_drive_migration::{MigrationHistory, MigrationTrack, inspect_migration_history};
 use sea_orm::{ConnectionTrait, DbBackend, Statement};
 use url::Url;
 
@@ -21,30 +20,53 @@ pub(in crate::cli) fn backend_name(backend: DbBackend) -> &'static str {
     }
 }
 
+/// Shown for a database no Forge migration ran on: every Forge entry is pending.
+const FORGE_HISTORY_EMPTY: &str = "<every AsterForge migration>";
+
+/// Every migration a run on `db` would apply: AsterForge's (they run first), then AsterDrive's.
+///
+/// # Errors
+///
+/// A validation error for a history this build does not know (either track); a database error
+/// when a history cannot be read.
 pub(in crate::cli) async fn pending_migrations<C>(db: &C) -> Result<Vec<String>>
 where
     C: ConnectionTrait,
 {
-    let history = inspect_migration_history(db)
+    let forge = aster_forge_db_migration::inspect_forge_history(
+        db,
+        &aster_drive_migration::forge_migrations(),
+    )
+    .await
+    .map_err(history_error)?;
+    let product =
+        aster_forge_db_migration::inspect_product_history::<aster_drive_migration::Migrator, _>(
+            db,
+            &aster_drive_migration::database_migration_lock_options(),
+        )
         .await
-        .map_aster_err(AsterError::database_operation)?;
-    if history.track == MigrationTrack::Unknown {
-        return Err(AsterError::validation_error(format!(
-            "database contains unknown migration versions: {}",
-            unsupported_migration_versions_label(&history)
-        )));
-    }
+        .map_err(history_error)?;
 
-    Ok(history.effective_pending().to_vec())
+    let mut pending = match forge {
+        aster_forge_db_migration::ForgeHistory::Empty => vec![FORGE_HISTORY_EMPTY.to_string()],
+        aster_forge_db_migration::ForgeHistory::Current { pending } => pending,
+    };
+    pending.extend(product.pending().iter().cloned());
+    Ok(pending)
 }
 
-fn unsupported_migration_versions_label(history: &MigrationHistory) -> String {
-    if !history.unknown_applied.is_empty() {
-        history.unknown_applied.join(", ")
-    } else if history.applied.is_empty() {
-        "<empty migration history with existing schema objects>".to_string()
-    } else {
-        "<non-prefix migration history>".to_string()
+/// A refused history is the operator's to resolve (the message says how): a validation error.
+/// Anything else (a read failure, a product bug) is a database error carrying the operator
+/// detail; the CLI reports to the operator, never to a client.
+fn history_error(error: aster_forge_db_migration::ForgeMigrationsError) -> AsterError {
+    match error.kind() {
+        aster_forge_db_migration::ForgeMigrationsErrorKind::RefusedHistory => {
+            AsterError::validation_error(error.to_string())
+        }
+        aster_forge_db_migration::ForgeMigrationsErrorKind::Misconfigured
+        | aster_forge_db_migration::ForgeMigrationsErrorKind::Failed => {
+            AsterError::database_operation(error.operator_detail().to_string())
+        }
     }
 }
 
@@ -346,7 +368,48 @@ pub(in crate::cli) async fn prepare_database_config(
 
 #[cfg(test)]
 mod tests {
-    use super::redact_database_url;
+    use super::{pending_migrations, redact_database_url};
+    use sea_orm::ConnectionTrait;
+
+    /// A refused product history reaches the operator as a validation error naming it, not as a
+    /// database failure.
+    #[tokio::test]
+    async fn refused_product_histories_are_validation_errors() {
+        let history = "CREATE TABLE seaql_migrations (version VARCHAR NOT NULL PRIMARY KEY, \
+                       applied_at BIGINT NOT NULL)";
+        let floor = aster_drive_migration::UPGRADE_FLOOR.migration();
+        for (setup, named) in [
+            // Tables of an installation without history.
+            (
+                "CREATE TABLE users (id INTEGER PRIMARY KEY)".to_owned(),
+                "users",
+            ),
+            // A history older than the floor.
+            (
+                format!(
+                    "{history}; INSERT INTO seaql_migrations VALUES ('{}', 1)",
+                    aster_drive_migration::BASELINE_MIGRATION_NAME
+                ),
+                "v0.7.3",
+            ),
+            // A version this build does not know.
+            (
+                format!(
+                    "{history}; INSERT INTO seaql_migrations VALUES ('{floor}', 1), \
+                     ('m20200101_000001_unknown', 1)"
+                ),
+                "m20200101_000001_unknown",
+            ),
+        ] {
+            let db = sea_orm::Database::connect("sqlite::memory:").await.unwrap();
+            db.execute_unprepared(&setup).await.unwrap();
+            let error = pending_migrations(&db)
+                .await
+                .expect_err("the preflight must refuse the history");
+            assert_eq!(error.code(), "E005", "{named}: {error}");
+            assert!(error.message().contains(named), "{named}: {error}");
+        }
+    }
 
     #[test]
     fn redact_database_url_masks_network_credentials() {

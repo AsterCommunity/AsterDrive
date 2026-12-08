@@ -8,9 +8,7 @@ use aster_drive::db::repository::webdav_account_repo;
 use aster_drive_model::entities::{team, team_member, user, webdav_account};
 use aster_drive_model::types::{AuditAction, TeamMemberRole, UserRole, UserStatus};
 use chrono::Utc;
-use sea_orm::{
-    ActiveModelTrait, ColumnTrait, EntityTrait, IntoActiveModel, PaginatorTrait, QueryFilter, Set,
-};
+use sea_orm::{ActiveModelTrait, IntoActiveModel, Set};
 use serde_json::Value;
 use std::num::{NonZeroU32, NonZeroU64};
 
@@ -786,8 +784,8 @@ async fn test_webdav_account_list_resolves_nested_paths() {
 #[actix_web::test]
 async fn test_webdav_account_rejects_duplicate_username_and_foreign_root_folder() {
     let state = common::setup().await;
-    let db = state.writer_db().clone();
     let mail_sender = state.mail_sender.clone();
+    let mail_outbox = state.forge_stores.mail_outbox.clone();
     let app = create_test_app!(state);
     let (token, _) = register_and_login!(app);
 
@@ -827,7 +825,7 @@ async fn test_webdav_account_rejects_duplicate_username_and_foreign_root_folder(
     let resp = test::call_service(&app, req).await;
     assert_eq!(resp.status(), 201);
 
-    let _ = confirm_latest_contact_verification!(app, db, mail_sender);
+    let _ = confirm_latest_contact_verification!(app, mail_outbox, mail_sender);
 
     let req = test::TestRequest::post()
         .uri("/api/v1/auth/login")

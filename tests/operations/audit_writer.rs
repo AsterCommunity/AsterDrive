@@ -6,7 +6,7 @@ use aster_drive::{api::pagination::AdminAuditLogSortBy, services::ops::audit};
 use aster_forge_api::SortOrder;
 use aster_forge_audit::{AuditLogBufferConfig, AuditWriter};
 use aster_forge_runtime::{BufferedWriterState, OverflowPolicy};
-use sea_orm::{ConnectionTrait, EntityTrait, PaginatorTrait};
+use sea_orm::ConnectionTrait;
 use std::{sync::Arc, time::Duration};
 use tokio::time::Instant;
 
@@ -223,13 +223,13 @@ async fn direct_failure_stays_owned_and_does_not_replay_successful_batch_records
     // rejected before admission and must not occupy the retained direct lane.
     let trigger = match state.writer_db().get_database_backend() {
         sea_orm::DbBackend::Sqlite => {
-            "CREATE TRIGGER reject_direct_audit BEFORE INSERT ON audit_logs WHEN NEW.entity_id = 8 BEGIN SELECT RAISE(ABORT, 'injected audit persistence failure'); END"
+            "CREATE TRIGGER reject_direct_audit BEFORE INSERT ON aster_forge_audit_logs WHEN NEW.entity_id = 8 BEGIN SELECT RAISE(ABORT, 'injected audit persistence failure'); END"
         }
         sea_orm::DbBackend::Postgres => {
-            "CREATE FUNCTION reject_direct_audit() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN IF NEW.entity_id = 8 THEN RAISE EXCEPTION 'injected audit persistence failure'; END IF; RETURN NEW; END $$; CREATE TRIGGER reject_direct_audit BEFORE INSERT ON audit_logs FOR EACH ROW EXECUTE FUNCTION reject_direct_audit();"
+            "CREATE FUNCTION reject_direct_audit() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN IF NEW.entity_id = 8 THEN RAISE EXCEPTION 'injected audit persistence failure'; END IF; RETURN NEW; END $$; CREATE TRIGGER reject_direct_audit BEFORE INSERT ON aster_forge_audit_logs FOR EACH ROW EXECUTE FUNCTION reject_direct_audit();"
         }
         sea_orm::DbBackend::MySql => {
-            "CREATE TRIGGER reject_direct_audit BEFORE INSERT ON audit_logs FOR EACH ROW BEGIN IF NEW.entity_id = 8 THEN SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT = 'injected audit persistence failure'; END IF; END"
+            "CREATE TRIGGER reject_direct_audit BEFORE INSERT ON aster_forge_audit_logs FOR EACH ROW BEGIN IF NEW.entity_id = 8 THEN SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT = 'injected audit persistence failure'; END IF; END"
         }
         _ => panic!("unsupported test database backend"),
     };
@@ -259,7 +259,10 @@ async fn direct_failure_stays_owned_and_does_not_replay_successful_batch_records
     assert_eq!(report.snapshot.persisted, 1);
     assert_eq!(report.snapshot.queued, 0);
     assert_eq!(report.snapshot.direct_pending, 1);
-    assert_eq!(state.audit_writer.unconfirmed()[0].entity_id, Some(8));
+    assert_eq!(
+        state.audit_writer.unconfirmed()[0].request().entity_id,
+        Some(8)
+    );
     state.audit_writer.retry_failed();
     state.audit_writer.stop(Instant::now()).await;
     assert_eq!(

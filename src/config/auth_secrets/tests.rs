@@ -2,11 +2,20 @@ use aster_forge_crypto::MasterKeyProblem;
 
 use super::{MasterKeySetting, generate_secret, master_key, refuse_unusable_auth_keys};
 
+/// The values the loader's environment source sets, by dotted key (`auth.master_key`).
 fn env(pairs: &[(&str, &str)]) -> Vec<(String, String)> {
     pairs
         .iter()
-        .map(|(name, value)| ((*name).to_owned(), (*value).to_owned()))
+        .map(|(key, value)| ((*key).to_owned(), (*value).to_owned()))
         .collect()
+}
+
+fn check(content: Option<&str>, env: Vec<(String, String)>) -> crate::errors::Result<()> {
+    refuse_unusable_auth_keys(content, |key| {
+        env.iter()
+            .find(|(name, _)| name == key)
+            .map(|(_, value)| value.clone())
+    })
 }
 
 #[test]
@@ -62,28 +71,6 @@ fn generated_keys_are_compliant_master_keys() {
 }
 
 #[test]
-fn renamed_master_key_is_refused_in_the_file_and_the_environment() {
-    let renamed = "auth.mfa_secret_key was renamed to auth.master_key";
-    for content in [
-        "[auth]\nmfa_secret_key = \"x\"\n",
-        "auth = { mfa_secret_key = \"x\", master_key = \"y\" }\n",
-    ] {
-        let error = refuse_unusable_auth_keys(Some(content), Vec::new()).unwrap_err();
-        assert!(error.to_string().contains(renamed), "{error}");
-        assert!(!error.to_string().contains("\"x\""), "{error}");
-    }
-    for name in [
-        "ASTER__AUTH__MFA_SECRET_KEY",
-        "aster__auth__mfa_secret_key",
-        "ASTER__AUTH.MFA_SECRET_KEY",
-    ] {
-        let error = refuse_unusable_auth_keys(None, env(&[(name, "old-value")])).unwrap_err();
-        assert!(error.to_string().contains(renamed), "{error}");
-        assert!(!error.to_string().contains("old-value"), "{error}");
-    }
-}
-
-#[test]
 fn empty_envelope_keys_are_refused_in_the_file_and_the_environment() {
     for (content, variables, setting) in [
         (
@@ -98,16 +85,16 @@ fn empty_envelope_keys_are_refused_in_the_file_and_the_environment() {
         ),
         (
             None,
-            env(&[("ASTER__AUTH__MASTER_KEY", "")]),
+            env(&[("auth.master_key", "")]),
             MasterKeySetting::Master,
         ),
         (
             None,
-            env(&[("aster__auth__storage_credential_secret_key", "")]),
+            env(&[("auth.storage_credential_secret_key", "")]),
             MasterKeySetting::StorageCredential,
         ),
     ] {
-        let error = refuse_unusable_auth_keys(content, variables)
+        let error = check(content, variables)
             .expect_err("an empty envelope key must be refused before generation")
             .to_string();
         assert!(
@@ -132,22 +119,22 @@ fn non_compliant_effective_keys_are_refused_before_generation() {
             Some(&*format!(
                 "[auth]\nstorage_credential_secret_key = \"{COMPLIANT}\"\n"
             )),
-            env(&[("ASTER__AUTH__STORAGE_CREDENTIAL_SECRET_KEY", "short-key")]),
+            env(&[("auth.storage_credential_secret_key", "short-key")]),
             MasterKeySetting::StorageCredential,
         ),
         (
             None,
-            env(&[("aster__auth__master_key", &"a".repeat(40))]),
+            env(&[("auth.master_key", &"a".repeat(40))]),
             MasterKeySetting::Master,
         ),
         // An empty override supersedes a compliant file value.
         (
             Some(&*format!("[auth]\nmaster_key = \"{COMPLIANT}\"\n")),
-            env(&[("ASTER__AUTH__MASTER_KEY", "")]),
+            env(&[("auth.master_key", "")]),
             MasterKeySetting::Master,
         ),
     ] {
-        let error = refuse_unusable_auth_keys(content, variables)
+        let error = check(content, variables)
             .expect_err("a non-compliant effective key must be refused before generation")
             .to_string();
         assert!(error.contains(setting.name()), "{error}");
@@ -157,38 +144,13 @@ fn non_compliant_effective_keys_are_refused_before_generation() {
 }
 
 #[test]
-fn environment_keys_the_loader_would_read_as_numbers_are_refused() {
-    for value in [
-        format!("{}123456789", "0".repeat(24)),
-        "1".repeat(64),
-        format!("{}e5", "9".repeat(40)),
-    ] {
-        let error = refuse_unusable_auth_keys(
-            None,
-            env(&[("ASTER__AUTH__STORAGE_CREDENTIAL_SECRET_KEY", &value)]),
-        )
-        .expect_err("a key the environment source parses must be refused before generation")
-        .to_string();
-        assert!(
-            error.contains("auth.storage_credential_secret_key from the environment"),
-            "{error}"
-        );
-        assert!(!error.contains(&value), "{error}");
-        assert!(
-            error.contains("ASTER__AUTH__LEGACY_STORAGE_CREDENTIAL_SECRET_KEY"),
-            "{error}"
-        );
-        assert!(
-            error.contains("auth.legacy_storage_credential_secret_key"),
-            "{error}"
-        );
-    }
+fn non_string_file_keys_are_refused_unless_the_environment_supersedes_them() {
     // A key written as a TOML number is refused too, unless an override supersedes it.
     for content in [
         "[auth]\nmaster_key = 1234567890\n",
         "[auth]\nmaster_key = true\n",
     ] {
-        let error = refuse_unusable_auth_keys(Some(content), env(&[]))
+        let error = check(Some(content), env(&[]))
             .expect_err("a non-string key must be refused before generation")
             .to_string();
         assert!(
@@ -196,14 +158,11 @@ fn environment_keys_the_loader_would_read_as_numbers_are_refused() {
             "{error}"
         );
         assert!(error.contains("auth.legacy_mfa_secret_key"), "{error}");
-        refuse_unusable_auth_keys(
-            Some(content),
-            env(&[("ASTER__AUTH__MASTER_KEY", COMPLIANT)]),
-        )
-        .expect("the environment override supersedes the file value");
+        check(Some(content), env(&[("auth.master_key", COMPLIANT)]))
+            .expect("the environment override supersedes the file value");
     }
     // In the file the value is a TOML string and is loaded as written.
-    refuse_unusable_auth_keys(
+    check(
         Some(&format!(
             "[auth]\nmaster_key = \"{}abcdefgh\"\n",
             "1".repeat(32)
@@ -219,11 +178,8 @@ fn a_valid_environment_override_supersedes_an_unusable_file_value() {
         "[auth]\nmaster_key = \"\"\n",
         "[auth]\nmaster_key = \"short-key\"\n",
     ] {
-        refuse_unusable_auth_keys(
-            Some(content),
-            env(&[("ASTER__AUTH__MASTER_KEY", COMPLIANT)]),
-        )
-        .expect("the environment override is the effective key");
+        check(Some(content), env(&[("auth.master_key", COMPLIANT)]))
+            .expect("the environment override is the effective key");
     }
 }
 
@@ -249,7 +205,7 @@ fn current_names_and_values_are_accepted() {
     for (content, variables) in [
         (
             Some("[auth]\nmaster_key = \"y\"\n"),
-            env(&[("ASTER__AUTH__MASTER_KEY", COMPLIANT)]),
+            env(&[("auth.master_key", COMPLIANT)]),
         ),
         (
             Some(&*format!(
@@ -259,15 +215,14 @@ fn current_names_and_values_are_accepted() {
         ),
         (
             Some("[auth]\nlegacy_mfa_secret_key = \"\"\n"),
-            env(&[("PATH", "")]),
+            env(&[("path", "")]),
         ),
         (
             Some("not toml ["),
-            env(&[("ASTER__AUTH__LEGACY_MFA_SECRET_KEY", "")]),
+            env(&[("auth.legacy_mfa_secret_key", "")]),
         ),
-        (None, env(&[("ASTER_AUTH_MFA_SECRET_KEY", "x")])),
-        (None, env(&[("ASTER__AUTH__JWT_SECRET", "")])),
+        (None, env(&[("auth.jwt_secret", "")])),
     ] {
-        refuse_unusable_auth_keys(content, variables).expect("the current names are accepted");
+        check(content, variables).expect("the current names are accepted");
     }
 }

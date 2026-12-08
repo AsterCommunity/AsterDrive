@@ -2765,10 +2765,10 @@ async fn test_admin_audit_logs_support_explicit_sorting() {
         (format!("Audit Sort {marker} Alpha"), "10.0.0.1"),
         (format!("Audit Sort {marker} Beta"), "10.0.0.2"),
     ] {
-        state
-            .forge_stores
-            .audit_logs
-            .create_many(vec![aster_forge_audit::AuditLogCreate {
+        common::audit::seed_audit_at(
+            state.writer_db(),
+            now,
+            vec![aster_forge_audit::AuditLogCreate {
                 idempotency_key: common::audit_key(),
                 user_id: 1,
                 action: AuditAction::AdminUpdateUser.as_str().to_string(),
@@ -2778,10 +2778,10 @@ async fn test_admin_audit_logs_support_explicit_sorting() {
                 details: None,
                 ip_address: Some(ip_address.to_string()),
                 user_agent: None,
-                created_at: now,
-            }])
-            .await
-            .expect("audit log should be inserted");
+            }],
+        )
+        .await
+        .expect("audit log should be inserted");
     }
 
     let body: Value = admin_get_json!(
@@ -2841,10 +2841,10 @@ async fn test_admin_audit_logs_skip_invalid_entity_type_rows() {
         ("not_a_real_entity", format!("Audit Invalid {marker}")),
         ("file", format!("Audit Valid {marker}")),
     ] {
-        state
-            .forge_stores
-            .audit_logs
-            .create_many(vec![aster_forge_audit::AuditLogCreate {
+        common::audit::seed_audit_at(
+            state.writer_db(),
+            now,
+            vec![aster_forge_audit::AuditLogCreate {
                 idempotency_key: common::audit_key(),
                 user_id: 1,
                 action: AuditAction::FileUpload.as_str().to_string(),
@@ -2854,10 +2854,10 @@ async fn test_admin_audit_logs_skip_invalid_entity_type_rows() {
                 details: None,
                 ip_address: None,
                 user_agent: None,
-                created_at: now,
-            }])
-            .await
-            .expect("audit log should be inserted");
+            }],
+        )
+        .await
+        .expect("audit log should be inserted");
     }
 
     let body: Value = admin_get_json!(
@@ -3135,14 +3135,10 @@ async fn test_admin_overview_batches_large_audit_daily_reports() {
             details: None,
             ip_address: None,
             user_agent: None,
-            created_at: target_at,
         });
     }
     for chunk in models.chunks(100) {
-        state
-            .forge_stores
-            .audit_logs
-            .create_many(chunk.to_vec())
+        common::audit::seed_audit_at(state.writer_db(), target_at, chunk.to_vec())
             .await
             .expect("audit log batch should be inserted");
     }

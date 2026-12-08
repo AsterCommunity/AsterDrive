@@ -1,7 +1,6 @@
-//! Storage policy credential token encryption and flow token hashing.
+//! Storage policy credential token encryption.
 
 use crate::errors::{AsterError, MapAsterErr, Result};
-use aster_forge_crypto as hash;
 use aster_forge_crypto::{SecretContext, SecretSealer};
 use serde::{Deserialize, Serialize};
 
@@ -19,10 +18,6 @@ pub struct ConnectorCredentialCiphertextEnvelope {
     pub connector_id: String,
     pub schema_version: u32,
     pub ciphertext: String,
-}
-
-pub fn token_hash(token: &str) -> String {
-    hash::sha256_hex(token.as_bytes())
 }
 
 /// The sealer of storage credentials under the configured

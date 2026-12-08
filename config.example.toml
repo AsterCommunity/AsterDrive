@@ -44,7 +44,8 @@ default_ttl = 3600
 backend = "disabled" # "disabled" | "redis"
 endpoint = ""
 # endpoint = { base_url = "redis://localhost:6379/0", username = "", password = "RAW_PASSWORD" }
-topic = "aster_drive.config_reload"
+# 通知通道由产品命名空间和 endpoint 的 Redis 数据库编号推导（com:astercosm:drive:config_reload:db0）；
+# 共用一台 Redis 的不同部署用不同的数据库编号区分。
 
 [logging]
 level = "info"            # off | error | warn | info | debug | trace；设置 RUST_LOG 时整体替换 level 和 targets

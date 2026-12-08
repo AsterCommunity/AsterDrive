@@ -42,7 +42,7 @@ export function TeamManageDetail({
 	const localState = useTeamManageLocalState(teamId);
 	const {
 		archiveConfirmValue,
-		auditOffset,
+		auditPages,
 		memberIdentifier,
 		memberOffset,
 		memberQuery,
@@ -50,7 +50,6 @@ export function TeamManageDetail({
 		memberRoleFilter,
 		memberStatusFilter,
 		setArchiveConfirmValue,
-		setAuditOffset,
 		setMemberIdentifier,
 		setMemberOffset,
 		setMemberQuery,
@@ -66,7 +65,6 @@ export function TeamManageDetail({
 		t(`settings:settings_team_role_${role}`);
 	const viewModel = useTeamManageViewModel({
 		activeTeamId: teamId,
-		auditOffset,
 		auditTotal: 0,
 		canAssignOwner: false,
 		displayTeam: null,
@@ -82,6 +80,7 @@ export function TeamManageDetail({
 	const {
 		auditEntries,
 		auditLoading,
+		auditNextCursor,
 		auditTotal,
 		canArchiveTeam,
 		canAssignOwner,
@@ -100,21 +99,18 @@ export function TeamManageDetail({
 		teamDetail,
 		viewerRole,
 	} = useTeamManageData({
-		auditOffset,
+		auditCursor: auditPages.cursor,
 		memberFilters: viewModel.memberFilters,
 		memberOffset,
 		teamId,
 		teamSummary,
 	});
 	const {
-		auditCurrentPage,
 		auditTotalPages,
 		hasMemberFilters,
 		memberCurrentPage,
 		memberTotalPages,
-		nextAuditPageDisabled,
 		nextMemberPageDisabled,
-		prevAuditPageDisabled,
 		prevMemberPageDisabled,
 		quota,
 		roleFilterOptions,
@@ -129,7 +125,6 @@ export function TeamManageDetail({
 		used,
 	} = useTeamManageViewModel({
 		activeTeamId: teamId,
-		auditOffset,
 		auditTotal,
 		canAssignOwner,
 		displayTeam,
@@ -223,10 +218,9 @@ export function TeamManageDetail({
 		webdavSection,
 	} = buildTeamManageSections({
 		archiveConfirmValue,
-		auditCurrentPage,
+		auditCurrentPage: auditPages.pageNumber,
 		auditEntries,
 		auditLoading,
-		auditOffset,
 		auditTotal,
 		auditTotalPages,
 		canArchiveTeam,
@@ -252,7 +246,7 @@ export function TeamManageDetail({
 		memberTotalPages,
 		members,
 		mutating,
-		nextAuditPageDisabled,
+		nextAuditPageDisabled: auditNextCursor === null,
 		nextMemberPageDisabled,
 		onAddMember: (event) => {
 			event.preventDefault();
@@ -262,14 +256,15 @@ export function TeamManageDetail({
 			event.preventDefault();
 			void handleUpdateTeam(teamName, teamDescription);
 		},
+		onNextAuditPage: () => auditPages.goToNextPage(auditNextCursor),
+		onPreviousAuditPage: auditPages.goToPreviousPage,
 		ownerCount,
-		prevAuditPageDisabled,
+		prevAuditPageDisabled: !auditPages.hasPreviousPage,
 		prevMemberPageDisabled,
 		roleFilterOptions,
 		roleLabel,
 		roleOptions,
 		setArchiveConfirmValue,
-		setAuditOffset,
 		setMemberIdentifier,
 		setMemberOffset,
 		setMemberQuery,

@@ -148,6 +148,24 @@ describe("adminService", () => {
 		expect(mockState.get).toHaveBeenNthCalledWith(7, "/admin/config?offset=3");
 	});
 
+	it("pages team audit logs by cursor and keeps the filters", () => {
+		adminTeamService.listAuditLogs(42, {
+			action: "team_update",
+			cursor: "eyJpZCI6NDB9",
+			limit: 10,
+		});
+		adminTeamService.listAuditLogs(42);
+
+		expect(mockState.get).toHaveBeenNthCalledWith(
+			1,
+			"/admin/teams/42/audit-logs?limit=10&cursor=eyJpZCI6NDB9&action=team_update",
+		);
+		expect(mockState.get).toHaveBeenNthCalledWith(
+			2,
+			"/admin/teams/42/audit-logs",
+		);
+	});
+
 	it("exports a team audit log through the binary download service", () => {
 		adminTeamService.exportAuditLogs(42, { action: "team_update" });
 		expect(mockState.downloadFile).toHaveBeenCalledWith(

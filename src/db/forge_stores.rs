@@ -8,9 +8,10 @@
 use std::sync::Arc;
 
 use aster_forge_db::ForgeReady;
+use aster_forge_db::clock::Clock;
 use aster_forge_db::schema::ForgeStore;
 use aster_forge_utils::id::RuntimeId;
-use aster_forge_utils::time::{Clock, SystemClock};
+use aster_forge_utils::time::SystemClock;
 
 use crate::config::definitions::{CONFIG_REGISTRY, DEPRECATED_SYSTEM_CONFIG_KEYS};
 use crate::errors::{AsterError, Result};
@@ -28,8 +29,9 @@ pub struct ForgeStores {
     pub scheduled_tasks: aster_forge_tasks::ScheduledTaskDbStore,
     /// Runtime leases (singleton leaders and fenced owners).
     pub runtime_leases: aster_forge_runtime::RuntimeLeaseDbStore,
-    /// The clock every store reads after its locks, also handed to the Forge runtimes.
-    pub clock: Arc<dyn Clock>,
+    /// The clock every store reads after its locks: the one clock of the process, also handed to
+    /// the Forge runtimes and read by Drive (`now(&held)` after a lock, `now_unlocked` otherwise).
+    pub clock: Clock,
     /// This process's runtime id: the mail outbox claimant and the lease and schedule owner.
     pub instance: RuntimeId,
 }
@@ -41,7 +43,7 @@ impl ForgeStores {
     ///
     /// Fails when `ready` does not cover a store's tables (a migration set was not extended).
     pub fn connect(ready: ForgeReady, instance: RuntimeId) -> Result<Self> {
-        let clock: Arc<dyn Clock> = Arc::new(SystemClock);
+        let clock = Clock::new(Arc::new(SystemClock));
         let ready = ready.with_clock(clock.clone());
         Ok(Self {
             system_config: aster_forge_config::SystemConfigStore::connect_with(

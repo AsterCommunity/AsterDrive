@@ -74,8 +74,10 @@ pub(super) async fn create_pending_email_verification_flow(
             display_name_snapshot: Set(claims.display_name.clone()),
             preferred_username_snapshot: Set(claims.preferred_username.clone()),
             return_path: Set(return_path.clone()),
-            browser_binding_hash: Set(Some(external_auth_normalize::token_hash(browser_pfoxum))),
-            flow_token_hash: Set(external_auth_normalize::token_hash(&flow_token)),
+            browser_binding_hash: Set(Some(
+                external_auth_normalize::token_hash(browser_pfoxum).into(),
+            )),
+            flow_token_hash: Set(external_auth_normalize::token_hash(&flow_token).into()),
             verification_token_hash: Set(None),
             email_requested_at: Set(None),
             created_at: Set(now),
@@ -109,7 +111,7 @@ pub async fn start_email_verification(
     let now = Utc::now();
     let flow = external_auth_email_verification_flow_repo::find_active_by_flow_token_hash(
         state.writer_db(),
-        &external_auth_normalize::token_hash(&flow_token),
+        external_auth_normalize::token_hash(&flow_token).as_str(),
         now,
     )
     .await?
@@ -171,7 +173,7 @@ pub async fn start_email_verification(
             &txn,
             flow,
             &email,
-            &verification_token_hash,
+            verification_token_hash.as_str(),
             now,
         )
         .await?
@@ -233,7 +235,7 @@ pub async fn confirm_email_verification(
     let now = Utc::now();
     let flow = external_auth_email_verification_flow_repo::find_active_by_verification_token_hash(
         state.writer_db(),
-        &external_auth_normalize::token_hash(token),
+        external_auth_normalize::token_hash(token).as_str(),
         now,
     )
     .await?
@@ -369,7 +371,7 @@ pub(super) fn ensure_recovery_browser(
     proof: Option<&str>,
 ) -> Result<()> {
     match (flow.browser_binding_hash.as_deref(), proof) {
-        (Some(expected), Some(proof)) if expected == external_auth_normalize::token_hash(proof) => {
+        (Some(expected), Some(proof)) if external_auth_normalize::token_hash(proof) == expected => {
             Ok(())
         }
         _ => Err(AsterError::contact_verification_invalid(

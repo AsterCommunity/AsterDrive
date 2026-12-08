@@ -51,7 +51,6 @@ aster_forge_metrics = { version = "=0.1.0-beta.1" }
 aster_forge_middleware = { version = "=0.1.0-beta.1" }
 aster_forge_observability = { version = "=0.1.0-beta.1" }
 aster_forge_panic = { version = "=0.1.0-beta.1" }
-aster_forge_redis = { version = "=0.1.0-beta.1", default-features = false }
 aster_forge_runtime = { version = "=0.1.0-beta.1" }
 aster_forge_tasks = { version = "=0.1.0-beta.1" }
 aster_forge_test = { version = "=0.1.0-beta.1" }
@@ -296,11 +295,14 @@ aster_forge_middleware = { workspace = true, features = ["metrics"] }
 aster_forge_observability = { workspace = true, optional = true }
 aster_forge_alloc = { workspace = true }
 aster_forge_cache = { workspace = true, features = ["memory", "redis", "runtime-component"] }
-aster_forge_config = { workspace = true, features = ["db", "generated-secrets", "redis-pubsub", "store"] }
+aster_forge_config = { workspace = true, features = ["config-migrations", "db", "generated-secrets", "redis-pubsub", "store"] }
 aster_forge_crypto = { workspace = true, features = ["hmac", "secret-envelope"] }
 # Backends and the database TLS backend are selected once, on aster_forge_db_migration in
 # aster_drive_migration.
 aster_forge_db = { workspace = true }
+# The CLI reads the Forge migration history (`inspect_forge_history`); backends stay selected on
+# aster_drive_migration.
+aster_forge_db_migration = { workspace = true }
 aster_forge_external_auth = { workspace = true, features = ["github", "google", "microsoft", "qq", "sea-orm"] }
 aster_forge_events = { workspace = true, features = ["redis"] }
 aster_forge_file_classification = { workspace = true, features = ["sea-orm"] }
@@ -311,8 +313,6 @@ aster_forge_metrics = { workspace = true, features = ["cache", "db"] }
 aster_forge_tasks = { workspace = true, features = ["runtime-component", "store"] }
 aster_forge_panic = { workspace = true }
 aster_forge_runtime = { workspace = true, features = ["db", "store"] }
-# Selects the Redis TLS backend for cache, events and config sync, once.
-aster_forge_redis = { workspace = true, features = ["rustls-aws-lc-rs"] }
 aster_forge_utils = { workspace = true, features = ["serde"] }
 aster_forge_validation = { workspace = true }
 aster_forge_webdav = { workspace = true, features = ["actix"] }
@@ -409,12 +409,21 @@ rustix = { workspace = true, features = ["fs", "process"] }
 
 [dev-dependencies]
 jsonwebtoken = { workspace = true, features = ["aws_lc_rs"] }
-# TODO(forge-gap): only to build a permanent mail delivery failure in a test sender.
-lettre = { version = "0.11.25", default-features = false }
 aes-gcm = { workspace = true }
 # `transaction::test_support::fail_commit` injects an unknown commit outcome.
 aster_forge_db = { workspace = true, features = ["test-support"] }
 aster_forge_logging = { workspace = true, features = ["test-support"] }
+# Test-only reads of Forge-owned rows (outbox entries, system rows, scheduled tasks, leases) and
+# SMTP refusals for test senders.
+aster_forge_config = { workspace = true, features = ["test-support"] }
+aster_forge_mail = { workspace = true, features = ["test-support"] }
+aster_forge_runtime = { workspace = true, features = ["test-support"] }
+aster_forge_tasks = { workspace = true, features = ["test-support"] }
+# The migration stepper of the upgrade tests (`tests/common/migrations.rs`) and the
+# schema-equals-entities check.
+aster_forge_db_migration = { workspace = true, features = ["test-support"] }
+# `ManualClock` for tests that move a store's clock.
+aster_forge_utils = { workspace = true, features = ["test-support"] }
 aster_forge_test = { workspace = true, features = ["mysql", "postgres", "process", "redis", "smtp"] }
 aws-smithy-http-client = { workspace = true, features = ["test-util"] }
 hkdf = { workspace = true }
