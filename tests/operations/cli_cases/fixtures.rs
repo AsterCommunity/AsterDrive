@@ -159,7 +159,9 @@ async fn seed_runtime_coordination_fixture(db: &DatabaseConnection) {
         .run()
         .await
         .expect("the runtime coordination schema should be migrated")
-        .with_clock(std::sync::Arc::new(clock.clone()));
+        .with_clock(aster_forge_db::clock::Clock::new(std::sync::Arc::new(
+            clock.clone(),
+        )));
     let (tasks, leases) = {
         use aster_forge_db::schema::ForgeStore as _;
         (

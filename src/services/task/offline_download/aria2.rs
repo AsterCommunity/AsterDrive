@@ -1,3 +1,4 @@
+use aster_forge_db::clock::WaitBound;
 use aster_forge_tasks::TaskExecutionContext;
 use std::time::{Duration as StdDuration, Instant};
 
@@ -174,7 +175,7 @@ impl Aria2OfflineDownloadEngine {
         steps: &mut [TaskStepInfo],
         gid: &str,
     ) -> Result<OfflineDownloadComplete> {
-        let clock = state.forge_stores.clock.as_ref();
+        let clock = &state.forge_stores.clock;
         let lease_guard = context.lease_guard();
         let started_at = Instant::now();
         let mut last_progress = Instant::now()
@@ -245,7 +246,7 @@ impl Aria2OfflineDownloadEngine {
                             TASK_STEP_DOWNLOAD_SOURCE,
                             Some(&status_text),
                             Some((completed, progress_total)),
-                            clock,
+                            clock.now_unlocked(WaitBound::NoLock)?,
                         )?;
                         mark_task_progress(
                             state,

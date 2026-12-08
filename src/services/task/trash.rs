@@ -4,6 +4,7 @@ use crate::errors::Result;
 use crate::runtime::{PrimaryAppState, TaskRuntimeState};
 use crate::services::workspace::storage::WorkspaceStorageScope;
 use aster_drive_model::entities::background_task;
+use aster_forge_db::clock::WaitBound;
 use aster_forge_tasks::TaskExecutionContext;
 use aster_forge_tasks::{set_task_step_active, set_task_step_succeeded};
 
@@ -51,7 +52,7 @@ pub(super) async fn process_trash_purge_all_task(
     task: &background_task::Model,
     context: TaskExecutionContext,
 ) -> Result<()> {
-    let clock = state.forge_stores.clock.as_ref();
+    let clock = &state.forge_stores.clock;
     let lease_guard = context.lease_guard().clone();
     let scope = task_scope(task)?;
     let _payload = decode_payload_as::<TrashPurgeAllTask>(task)?;
@@ -61,7 +62,7 @@ pub(super) async fn process_trash_purge_all_task(
         TASK_STEP_WAITING,
         Some("Worker claimed task"),
         None,
-        clock,
+        clock.now_unlocked(WaitBound::NoLock)?,
     )?;
     context.ensure_active()?;
     set_task_step_active(
@@ -69,7 +70,7 @@ pub(super) async fn process_trash_purge_all_task(
         TASK_STEP_PURGE_TRASH,
         Some("Purging trash contents"),
         None,
-        clock,
+        clock.now_unlocked(WaitBound::NoLock)?,
     )?;
     mark_task_progress(state, &lease_guard, 0, 0, Some("Purging trash"), &steps).await?;
 
@@ -86,7 +87,7 @@ pub(super) async fn process_trash_purge_all_task(
         TASK_STEP_PURGE_TRASH,
         Some("Trash purged"),
         Some((progress, progress)),
-        clock,
+        clock.now_unlocked(WaitBound::NoLock)?,
     )?;
     let result_json =
         spec::serialize_result::<TrashPurgeAllTask>(&TrashPurgeAllTaskResult { purged })?;

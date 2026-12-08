@@ -22,7 +22,9 @@ pub async fn seed_audit_at(
         .run()
         .await
         .expect("the audit schema should be migrated")
-        .with_clock(Arc::new(aster_forge_utils::time::ManualClock::new(at)));
+        .with_clock(aster_forge_db::clock::Clock::new(Arc::new(
+            aster_forge_utils::time::ManualClock::new(at),
+        )));
     let store =
         aster_forge_audit::AuditLogStore::connect(&ready).expect("the audit store should connect");
     let txn = aster_forge_db::transaction::begin(db)

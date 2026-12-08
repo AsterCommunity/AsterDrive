@@ -743,6 +743,15 @@ impl From<aster_forge_utils::UtilsError> for AsterError {
     }
 }
 
+impl From<aster_forge_utils::time::TimestampProblem> for AsterError {
+    /// The process clock read a time no backend stores: a host clock before 1970 or past 9999, or
+    /// a time source that breaks its contract. A server fault, never a client's. The problem's
+    /// text names the bound, never the reading.
+    fn from(value: aster_forge_utils::time::TimestampProblem) -> Self {
+        Self::internal_error(format!("the server clock reading is not storable: {value}"))
+    }
+}
+
 impl From<aster_forge_middleware::actix::csrf::CsrfError> for AsterError {
     fn from(error: aster_forge_middleware::actix::csrf::CsrfError) -> Self {
         csrf_error(error.kind(), error.message())
@@ -2251,5 +2260,25 @@ mod tests {
         assert!(payload["error"].get("internal_code").is_none());
         assert!(payload["error"].get("subcode").is_none());
         assert!(payload["error"].get("api_code").is_none());
+    }
+
+    #[test]
+    fn unstorable_clock_readings_are_one_internal_error() {
+        use aster_forge_utils::time::TimestampProblem;
+        for problem in [
+            TimestampProblem::LeapSecond,
+            TimestampProblem::BeforeYear1000,
+            TimestampProblem::AfterYear9999,
+            TimestampProblem::BeforeUnixEpoch,
+        ] {
+            let error = AsterError::from(problem);
+            assert!(matches!(error, AsterError::InternalError(_)), "{problem:?}");
+            assert_eq!(error.code(), "E004");
+            assert_eq!(error.http_status(), StatusCode::INTERNAL_SERVER_ERROR);
+            assert!(
+                error.message().contains(&problem.to_string()),
+                "{problem:?}: {error}"
+            );
+        }
     }
 }

@@ -176,7 +176,6 @@ async fn run_primary_runtime_group(
         stores.instance,
         stores.runtime_leases,
         stores.scheduled_tasks,
-        stores.clock,
         state,
         |panic_message| {
             crate::services::task::RuntimeTaskRunOutcome::failed(

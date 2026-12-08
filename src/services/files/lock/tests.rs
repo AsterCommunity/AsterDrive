@@ -78,7 +78,7 @@ impl CacheBackend for ProjectionCacheSpy {
         _ready: &aster_forge_cache::GcraReady,
         _key: &str,
         _limit: aster_forge_cache::GcraLimit,
-        _clock: &dyn aster_forge_utils::time::Clock,
+        _clock: &dyn aster_forge_utils::time::TimeSource,
         _fallback: aster_forge_cache::GcraFallback,
     ) -> std::result::Result<aster_forge_cache::GcraOutcome, aster_forge_cache::GcraError> {
         Err(aster_forge_cache::GcraError::Unsupported)
