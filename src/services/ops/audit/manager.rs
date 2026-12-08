@@ -111,6 +111,10 @@ async fn record_prechecked(
                     "audit record rejected: invalid fields"
                 );
             }
+            AuditRecordError::Clock(problem) => {
+                tracing::error!(action = action.as_str(), problem = ?problem,
+                    "audit record rejected: the clock gives a time no backend stores");
+            }
             AuditRecordError::Full => {
                 tracing::warn!(
                     action = action.as_str(),

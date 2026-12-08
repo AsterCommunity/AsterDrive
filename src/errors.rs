@@ -688,9 +688,10 @@ impl From<aster_forge_config::ConfigCoreError> for AsterError {
             ConfigCoreError::InvalidDefinition { .. }
             | ConfigCoreError::InvalidSection { .. }
             | ConfigCoreError::Load(_) => Self::config_error(value.to_string()),
-            ConfigCoreError::Store(_) | ConfigCoreError::Notification(_) => {
-                Self::internal_error(value.to_string())
-            }
+            // A product constant (the namespace), not a setting.
+            ConfigCoreError::Store(_)
+            | ConfigCoreError::Notification(_)
+            | ConfigCoreError::ReloadTopic(_) => Self::internal_error(value.to_string()),
         }
     }
 }

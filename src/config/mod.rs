@@ -81,3 +81,6 @@ pub fn try_get_config() -> Option<Arc<Config>> {
 pub fn set_config_for_test(config: Arc<Config>) -> Result<(), Arc<Config>> {
     CONFIG.set(config)
 }
+
+#[cfg(test)]
+mod tests;

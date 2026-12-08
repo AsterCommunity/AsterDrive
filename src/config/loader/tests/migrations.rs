@@ -35,10 +35,10 @@ fn load_migrates_the_previous_logging_keys_and_keeps_a_backup() {
         loaded.config.logging.outputs.as_slice(),
         [aster_forge_logging::OutputConfig::File { .. }]
     ));
-    let backups = backups(path.parent().unwrap());
-    assert_eq!(backups.len(), 1, "one backup of the previous file");
+    let saved = backups(path.parent().unwrap());
+    assert_eq!(saved.len(), 1, "one backup of the previous file");
     assert_eq!(
-        std::fs::read_to_string(&backups[0]).unwrap(),
+        std::fs::read_to_string(&saved[0]).unwrap(),
         PREVIOUS_LOGGING
     );
     let messages = loaded.report.messages();
@@ -49,7 +49,7 @@ fn load_migrates_the_previous_logging_keys_and_keeps_a_backup() {
     assert!(
         messages
             .iter()
-            .any(|message| message.contains(&backups[0].display().to_string())),
+            .any(|message| message.contains(&saved[0].display().to_string())),
         "{messages:?}"
     );
 
