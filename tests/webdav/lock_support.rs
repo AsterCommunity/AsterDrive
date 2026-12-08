@@ -114,6 +114,15 @@ pub(crate) async fn account(
     basic(&username, &password)
 }
 
+/// A user and a WebDAV account on their whole personal workspace.
+pub(crate) async fn personal(state: &PrimaryAppState, name: &str) -> (i64, String) {
+    let user =
+        crate::common::create_test_account(state, name, &format!("{name}@example.com"), "pass1234")
+            .await
+            .unwrap();
+    (user.id, account(state, user.id, None, None).await)
+}
+
 pub(crate) async fn team_principals(state: &PrimaryAppState) -> TeamPrincipals {
     let alice = member(state, "alice").await;
     let bob = member(state, "bob").await;
@@ -151,17 +160,17 @@ pub(crate) async fn team_principals(state: &PrimaryAppState) -> TeamPrincipals {
 
 /// Sends one WebDAV request and returns its status, its `Lock-Token` header and its body.
 macro_rules! dav {
-    ($app:expr, $auth:expr, $method:literal, $path:expr) => {
+    ($app:expr, $auth:expr, $method:expr, $path:expr) => {
         dav!($app, $auth, $method, $path, [], "")
     };
-    ($app:expr, $auth:expr, $method:literal, $path:expr, [$(($name:expr, $value:expr)),* $(,)?]) => {
-        dav!($app, $auth, $method, $path, [$(($name, $value)),*], "")
+    ($app:expr, $auth:expr, $method:expr, $path:expr, [$($header:expr),* $(,)?]) => {
+        dav!($app, $auth, $method, $path, [$($header),*], "")
     };
-    ($app:expr, $auth:expr, $method:literal, $path:expr, [$(($name:expr, $value:expr)),* $(,)?], $body:expr) => {{
+    ($app:expr, $auth:expr, $method:expr, $path:expr, [$($header:expr),* $(,)?], $body:expr) => {{
         let request = actix_web::test::TestRequest::with_uri($path)
             .method(actix_web::http::Method::from_bytes($method.as_bytes()).unwrap())
             .insert_header(("Authorization", $auth.clone()))
-            $(.insert_header(($name, $value)))*
+            $(.insert_header($header))*
             .set_payload($body)
             .to_request();
         let response = actix_web::test::call_service(&$app, request).await;
