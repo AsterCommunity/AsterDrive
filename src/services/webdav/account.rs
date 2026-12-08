@@ -284,7 +284,7 @@ async fn create_in_scope(
         user_id: Set(actor_user_id),
         team_id: Set(scope.team_id()),
         username: Set(username.to_string()),
-        password_hash: Set(password_hash),
+        password_hash: Set(password_hash.into_string()),
         root_folder_id: Set(root_folder_id),
         access_mode: Set(access_mode),
         is_active: Set(true),
@@ -694,7 +694,7 @@ pub(crate) async fn upgrade_password_hash_if_needed(
         state.writer_db(),
         account.id,
         &account.password_hash,
-        &new_hash,
+        new_hash.as_str(),
     )
     .await
     {

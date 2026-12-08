@@ -2168,7 +2168,8 @@ async fn read_only_webdav_account_rejects_write_methods_without_side_effects() {
             .password_hash_runtime()
             .hash_password(password)
             .await
-            .expect("read-only handler password hash should work")),
+            .expect("read-only handler password hash should work")
+            .into_string()),
         root_folder_id: Set(None),
         access_mode: Set(WebdavAccessMode::ReadOnly),
         team_id: Set(None),
@@ -2525,7 +2526,8 @@ async fn read_only_webdav_account_cannot_unlock_a_lock_it_holds() {
             .password_hash_runtime()
             .hash_password(password)
             .await
-            .expect("read-only lock holder password hash should work")),
+            .expect("read-only lock holder password hash should work")
+            .into_string()),
         root_folder_id: Set(None),
         access_mode: Set(WebdavAccessMode::ReadWrite),
         team_id: Set(None),

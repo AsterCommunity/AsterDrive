@@ -42,7 +42,7 @@ pub async fn generate_for_user(
         plaintext.push(code);
         models.push(mfa_recovery_code::ActiveModel {
             user_id: Set(user_id),
-            code_hash: Set(code_hash),
+            code_hash: Set(code_hash.into_string()),
             used_at: Set(None),
             created_at: Set(now),
             ..Default::default()

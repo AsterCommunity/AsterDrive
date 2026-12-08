@@ -410,7 +410,8 @@ mod tests {
                 .password_hash_runtime()
                 .hash_password(&password)
                 .await
-                .expect("webdav auth test password hash should work")),
+                .expect("webdav auth test password hash should work")
+                .into_string()),
             root_folder_id: Set(root_folder_id),
             is_active: Set(true),
             created_at: Set(now),
@@ -560,7 +561,8 @@ mod tests {
             .password_hash_runtime()
             .hash_password("new-webdav-password")
             .await
-            .unwrap());
+            .unwrap()
+            .into_string());
         active.update(state.writer_db()).await.unwrap();
         assert!(matches!(
             authenticate_webdav(&basic_request(&username, &password), &state).await,
@@ -698,7 +700,8 @@ mod tests {
             .password_hash_runtime()
             .hash_password("new-webdav-password")
             .await
-            .expect("webdav auth test password hash should work"));
+            .expect("webdav auth test password hash should work")
+            .into_string());
         active
             .update(state.writer_db())
             .await

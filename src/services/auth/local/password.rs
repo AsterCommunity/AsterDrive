@@ -5,6 +5,7 @@ use crate::config::auth_runtime::RuntimeAuthPolicy;
 use crate::db::repository::{auth_session_repo, user_repo};
 use crate::errors::{AsterError, Result, auth_forbidden_with_code};
 use crate::runtime::SharedRuntimeState;
+use aster_forge_auth::PasswordHash;
 use aster_forge_db::transaction;
 
 use super::shared::{DUMMY_PASSWORD_HASH, find_user_by_identifier, update_password_in_connection};
@@ -207,7 +208,7 @@ async fn commit_verified_password_change(
     state: &impl SharedRuntimeState,
     verified_user: &aster_drive_model::entities::user::Model,
     claims: &super::Claims,
-    new_password_hash: String,
+    new_password_hash: PasswordHash,
 ) -> Result<AuthUserInfo> {
     transaction::with_transaction(state.writer_db(), async |txn| {
         let user = user_repo::lock_by_id(txn, verified_user.id).await?;
@@ -344,7 +345,7 @@ async fn upgrade_user_password_hash(
         state.writer_db(),
         user.id,
         &user.password_hash,
-        &new_hash,
+        new_hash.as_str(),
     )
     .await
     {

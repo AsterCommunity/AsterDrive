@@ -1,3 +1,4 @@
+use aster_forge_auth::PasswordHash;
 use aster_forge_db::transaction;
 use base64::Engine as _;
 use chrono::Utc;
@@ -60,7 +61,7 @@ fn random_internal_password() -> String {
 
 pub(super) async fn hash_random_internal_password(
     state: &impl SharedRuntimeState,
-) -> Result<String> {
+) -> Result<PasswordHash> {
     local::shared::hash_new_password(state, &random_internal_password()).await
 }
 
@@ -333,13 +334,13 @@ async fn create_external_auth_user_and_identity(
 }
 
 async fn create_external_auth_user_and_identity_in_connection<
-    C: sea_orm::ConnectionTrait + sea_orm::TransactionTrait,
+    C: sea_orm::ConnectionTrait + sea_orm::TransactionTrait<Transaction: 'static>,
 >(
     db: &C,
     state: &impl SharedRuntimeState,
     provider: &external_auth_provider::Model,
     claims: &ExternalAuthUserClaims,
-    password_hash: &str,
+    password_hash: &PasswordHash,
     now: chrono::DateTime<Utc>,
 ) -> Result<user::Model> {
     let auth_policy = RuntimeAuthPolicy::from_runtime_config(state.runtime_config());
@@ -403,13 +404,13 @@ async fn create_external_auth_user_and_identity_in_connection<
 }
 
 pub(super) async fn resolve_external_auth_user_with_verified_email<
-    C: sea_orm::ConnectionTrait + sea_orm::TransactionTrait,
+    C: sea_orm::ConnectionTrait + sea_orm::TransactionTrait<Transaction: 'static>,
 >(
     db: &C,
     state: &impl SharedRuntimeState,
     provider: &external_auth_provider::Model,
     claims: &ExternalAuthUserClaims,
-    new_user_password_hash: &str,
+    new_user_password_hash: &PasswordHash,
     now: chrono::DateTime<Utc>,
 ) -> Result<ResolvedExternalAuthUser> {
     let email = claims.email.as_deref().ok_or_else(|| {
