@@ -9,6 +9,7 @@
 
 use aster_drive_model::entities::folder as folder_entity;
 use aster_drive_model::types::{AuditAction, EntityType, LockDepth};
+use aster_forge_db::lock::Locked;
 use aster_forge_db::transaction;
 use aster_forge_webdav::{DavPath, FsError};
 use chrono::{DateTime, Utc};
@@ -84,6 +85,18 @@ fn not_possible_if_locked(checked: Result<(), AsterDavMutationError>) -> Result<
     }
 }
 
+async fn lock_folder<C: transaction::InTransaction>(
+    txn: &C,
+    folder_id: i64,
+) -> Result<Locked<'_, folder_entity::Model>, KeepAttempt> {
+    folder_repo::lock_by_id(txn, folder_id)
+        .await
+        .map_err(|error| match error {
+            AsterError::FolderNotFound(_) => KeepAttempt::NotPossible,
+            error => map_product_mutation_error(error).into(),
+        })
+}
+
 impl AsterDavFs {
     /// The id of the folder at `path`, read from the writer.
     pub(crate) async fn folder_id_for_write(&self, path: &DavPath) -> Option<i64> {
@@ -114,6 +127,12 @@ impl AsterDavFs {
             async |txn, effects| {
                 let mut lock_mutation =
                     lock::WebDavLockMutation::begin(txn, self.scope, self.root_folder_id).await?;
+                // Creating a share or an upload session locks the folder row, then its owner's row
+                // through the foreign key, without the namespace. So the two folder rows come
+                // before the authority rows, and before the first plain read, which fixes the
+                // MySQL snapshot. The created folder has the higher id.
+                let kept = lock_folder(txn, created.source_id).await?;
+                let temporary = lock_folder(txn, created.folder_id).await?;
                 for operation in [WorkspaceOperation::Delete, WorkspaceOperation::Move] {
                     authorize_workspace_on(
                         txn,
@@ -126,12 +145,9 @@ impl AsterDavFs {
                     .map_err(map_product_mutation_error)?;
                 }
                 let credentials = conditions.lock_credentials();
-                let kept = self.folder_at(txn, source).await?;
-                let temporary = self.folder_at(txn, &created.path).await?;
-                let (Some(kept), Some(temporary)) = (kept, temporary) else {
-                    return Err(KeepAttempt::NotPossible);
-                };
-                if (kept.id, temporary.id) != (created.source_id, created.folder_id) {
+                if self.folder_at(txn, source).await? != Some(kept.id)
+                    || self.folder_at(txn, &created.path).await? != Some(temporary.id)
+                {
                     return Err(KeepAttempt::NotPossible);
                 }
                 let mut lock_paths = [source, &created.path];
@@ -203,14 +219,15 @@ impl AsterDavFs {
         }
     }
 
+    /// The id of the live folder at `path`.
     async fn folder_at<C: ConnectionTrait>(
         &self,
         txn: &C,
         path: &DavPath,
-    ) -> Result<Option<folder_entity::Model>, AsterDavMutationError> {
+    ) -> Result<Option<i64>, AsterDavMutationError> {
         match path_resolver::resolve_path_in_scope(txn, self.scope, path, self.root_folder_id).await
         {
-            Ok(ResolvedNode::Folder(folder)) => Ok(Some(folder)),
+            Ok(ResolvedNode::Folder(folder)) => Ok(Some(folder.id)),
             Ok(ResolvedNode::File(_) | ResolvedNode::Root) | Err(FsError::NotFound) => Ok(None),
             Err(error) => Err(AsterDavMutationError::FileSystem(error)),
         }
@@ -218,19 +235,21 @@ impl AsterDavFs {
 
     /// Moves everything attached to `temporary` to `kept`, removes `temporary` and gives `kept` its
     /// parent and name.
-    async fn replace_folder_row<C: ConnectionTrait>(
+    async fn replace_folder_row<C: transaction::InTransaction>(
         &self,
         txn: &C,
         effects: &mut StorageCommitEffects,
-        kept: &folder_entity::Model,
-        temporary: &folder_entity::Model,
+        kept: &Locked<'_, folder_entity::Model>,
+        temporary: &Locked<'_, folder_entity::Model>,
         now: DateTime<Utc>,
     ) -> AsterResult<()> {
+        let share_tokens = share_repo::rebind_folder(txn, temporary, kept).await?;
+        upload_session_repo::rebind_folder(txn, temporary, kept).await?;
+        let accounts = webdav_account_repo::rebind_root_folder(txn, temporary, kept).await?;
+        let kept: &folder_entity::Model = kept;
+        let temporary: &folder_entity::Model = temporary;
         folder_repo::reparent_children(txn, temporary.id, kept.id).await?;
         file_repo::reparent_files(txn, temporary.id, kept.id).await?;
-        let share_tokens = share_repo::rebind_folder(txn, temporary.id, kept.id).await?;
-        upload_session_repo::rebind_folder(txn, temporary.id, kept.id).await?;
-        let accounts = webdav_account_repo::rebind_root_folder(txn, temporary.id, kept.id).await?;
         replace_properties(txn, kept.id, temporary.id).await?;
 
         // Removing a folder sets the parent of whatever is left in it to NULL, which would put it

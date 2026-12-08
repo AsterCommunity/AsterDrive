@@ -1,9 +1,10 @@
 //! 仓储模块：`upload_session_repo`。
 
 use crate::errors::{AsterError, Result};
+use aster_drive_model::entities::folder;
 use aster_drive_model::entities::upload_session::{self, Entity as UploadSession};
 use aster_drive_model::types::{UploadSessionKind, UploadSessionStatus};
-use aster_forge_db::lock::LockingSelect;
+use aster_forge_db::lock::{Locked, LockingSelect};
 use chrono::{DateTime, Utc};
 use sea_orm::{
     ActiveModelTrait, ColumnTrait, ConnectionTrait, EntityTrait, ExprTrait, PaginatorTrait,
@@ -566,12 +567,17 @@ pub async fn list_temp_keys_by_policy<C: ConnectionTrait>(
     Ok(keys.into_iter().flatten().collect())
 }
 
-/// Points the upload sessions into the folder `from` at `to`.
-pub(crate) async fn rebind_folder<C: ConnectionTrait>(db: &C, from: i64, to: i64) -> Result<()> {
+/// Points the upload sessions into the folder `from` at `to`. Creating a session locks its folder
+/// row first, so with both rows locked no session can appear meanwhile.
+pub(crate) async fn rebind_folder<C: aster_forge_db::transaction::InTransaction>(
+    txn: &C,
+    from: &Locked<'_, folder::Model>,
+    to: &Locked<'_, folder::Model>,
+) -> Result<()> {
     UploadSession::update_many()
-        .col_expr(upload_session::Column::FolderId, Expr::value(Some(to)))
-        .filter(upload_session::Column::FolderId.eq(from))
-        .exec(db)
+        .col_expr(upload_session::Column::FolderId, Expr::value(Some(to.id)))
+        .filter(upload_session::Column::FolderId.eq(from.id))
+        .exec(txn)
         .await
         .map_err(AsterError::from)?;
     Ok(())
