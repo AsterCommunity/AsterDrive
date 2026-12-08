@@ -22,7 +22,7 @@ use aster_forge_webdav::{
     DavLockSystem, DavMethod, DavMutationCredentials, DavMutationOperation, DavMutationTargetRole,
     DavPath, FsError, LsFuture,
 };
-use aster_forge_webdav::{DavXmlElement as Element, DavXmlNode as XMLNode};
+use aster_forge_xml::BorrowedDocument;
 use async_trait::async_trait;
 use chrono::Utc;
 use sea_orm::{ActiveModelTrait, Set};
@@ -962,10 +962,14 @@ async fn propfind_href_is_percent_encoded_and_xml_parseable() {
         .await
         .expect("PROPFIND response body should be readable");
 
-    let mut hrefs = Vec::new();
-    let root = Element::parse_reader(Cursor::new(body.as_ref()))
-        .expect("PROPFIND XML should parse cleanly");
-    collect_href_text(&root, &mut hrefs);
+    let document =
+        BorrowedDocument::parse(body.as_ref()).expect("PROPFIND XML should parse cleanly");
+    let hrefs = document
+        .root()
+        .descendants()
+        .filter(|element| element.name() == "href")
+        .filter_map(|element| element.text())
+        .collect::<Vec<_>>();
 
     assert_eq!(hrefs.len(), 1);
     let decoded = percent_encoding::percent_decode_str(&hrefs[0])
@@ -1040,8 +1044,7 @@ async fn propfind_declares_requested_dav_prefix_for_rclone_size_check() {
         body_text.contains("<d:quota-used-bytes xmlns:d=\"DAV:\""),
         "missing DAV props should also declare the echoed lowercase DAV prefix: {body_text}"
     );
-    Element::parse_reader(Cursor::new(body_text.as_bytes()))
-        .expect("PROPFIND XML should parse cleanly");
+    BorrowedDocument::parse(body_text.as_bytes()).expect("PROPFIND XML should parse cleanly");
 
     drop(state);
     let _ = std::fs::remove_dir_all(temp_root);
@@ -1100,8 +1103,7 @@ async fn propfind_allprop_keeps_default_dav_prefix_xml_parseable() {
         !body_text.contains("xmlns:D=\"DAV:\" xmlns:D=\"DAV:\""),
         "allprop response should not duplicate the canonical DAV namespace declaration: {body_text}"
     );
-    Element::parse_reader(Cursor::new(body_text.as_bytes()))
-        .expect("PROPFIND XML should parse cleanly");
+    BorrowedDocument::parse(body_text.as_bytes()).expect("PROPFIND XML should parse cleanly");
 
     drop(state);
     let _ = std::fs::remove_dir_all(temp_root);
@@ -1846,20 +1848,6 @@ async fn mutation_port_rejects_invalid_resource_shapes_without_writes() {
 
     drop(state);
     let _ = std::fs::remove_dir_all(temp_root);
-}
-
-fn collect_href_text(element: &Element, hrefs: &mut Vec<String>) {
-    if (element.name == "href" || element.name == "D:href")
-        && let Some(text) = element.text()
-    {
-        hrefs.push(text);
-    }
-
-    for child in &element.children {
-        if let XMLNode::Element(child) = child {
-            collect_href_text(child, hrefs);
-        }
-    }
 }
 
 #[actix_web::test]

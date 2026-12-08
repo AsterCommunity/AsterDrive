@@ -271,10 +271,7 @@ pub(super) fn model_to_dav_lock(
         token: lock.token.clone(),
         path: Box::new(dav_path),
         creator: webdav_creator(lock),
-        owner: lock_owner_xml(lock)
-            .as_deref()
-            .and_then(deserialize_element)
-            .map(Box::new),
+        owner: stored_owner(lock),
         timeout_at: lock.timeout_at.map(SystemTime::from),
         // The remaining time for the `Timeout` header, relative to the request's decision time.
         timeout: lock

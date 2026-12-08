@@ -7,14 +7,15 @@ use aster_forge_utils::http_validators;
 use aster_forge_webdav::{
     DavBackendError, DavBackendErrorKind, DavCancellationToken, DavCapabilitySnapshot,
     DavExpandPropertyProvider, DavExpandPropertyValue, DavIfResourceState, DavIfStateResolver,
-    DavLiveProperty, DavLockSystem, DavMethod, DavPath, DavReportErrorResponsePolicy,
-    DavReportLimits, DavReportPlanError, DavReportRequest, DavRequestHead, DavRequestedProperty,
-    DavResponse, DavVersionControlPlan, DavVersionControlPort, DavVersionControlResult,
-    DavVersionProperty, DavVersionReportItem, DavVersioningPrecondition, DavVersioningState,
-    DavXmlElement, DavXmlNode, dav_element, dav_text_element, execute_expand_property,
-    execute_version_control, plan_report_request_with_limits, plan_version_control_request,
-    report_plan_error_response, version_control_plan_error_response, version_control_response,
-    version_tree_response, versioning_precondition_response,
+    DavLiveProperty, DavLockSystem, DavMethod, DavPath, DavPropertyElement,
+    DavReportErrorResponsePolicy, DavReportLimits, DavReportPlanError, DavReportRequest,
+    DavRequestHead, DavRequestedProperty, DavResponse, DavVersionControlPlan,
+    DavVersionControlPort, DavVersionControlResult, DavVersionProperty, DavVersionReportItem,
+    DavVersioningPrecondition, DavVersioningState, DavXmlElement, DavXmlNode, dav_element,
+    dav_text_element, execute_expand_property, execute_version_control,
+    plan_report_request_with_limits, plan_version_control_request, report_plan_error_response,
+    version_control_plan_error_response, version_control_response, version_tree_response,
+    versioning_precondition_response,
 };
 use async_trait::async_trait;
 use std::collections::HashMap;
@@ -189,19 +190,17 @@ fn version_properties(
             http_validators::try_format_http_date(revision.created_at.into()).unwrap_or_default(),
         ),
     ];
-    values.extend(snapshots.iter().filter_map(|property| {
-        let element = property
-            .xml_value
-            .as_deref()
-            .and_then(|xml| DavXmlElement::parse(xml.as_bytes()).ok())?;
-        Some(DavVersionProperty::value(
+    values.extend(snapshots.iter().map(|property| {
+        let property = crate::webdav::backend::revision_dav_prop(property);
+        let value = DavPropertyElement::from_stored(&property);
+        DavVersionProperty::value(
             DavRequestedProperty {
-                name: property.name.clone(),
+                name: property.name,
                 prefix: None,
-                namespace: (!property.namespace.is_empty()).then(|| property.namespace.clone()),
+                namespace: property.namespace,
             },
-            element,
-        ))
+            value,
+        )
     }));
     values
 }
@@ -222,37 +221,27 @@ pub(crate) async fn live_extension_values_for_path(
         if revisions.len() > REPORT_LIMITS.multistatus.maximum_items {
             return Err(DavBackendError::new(DavBackendErrorKind::PayloadTooLarge));
         }
-        let ids = revisions
-            .iter()
-            .map(|revision| revision.id)
-            .collect::<Vec<_>>();
-        let snapshots = filesystem.deltav_revision_properties(&ids).await?;
-        return Ok(version_properties(
-            &revision,
-            &revisions,
-            snapshots
-                .get(&revision.id)
-                .map(Vec::as_slice)
-                .unwrap_or(&[]),
-            prefix,
-        )
-        .into_iter()
-        .filter_map(|property| {
-            let live = match property.property.name.as_str() {
-                "comment" => DavLiveProperty::Comment,
-                "creator-displayname" => DavLiveProperty::CreatorDisplayName,
-                "predecessor-set" => DavLiveProperty::PredecessorSet,
-                "successor-set" => DavLiveProperty::SuccessorSet,
-                "checkout-set" => DavLiveProperty::CheckoutSet,
-                "version-name" => DavLiveProperty::VersionName,
-                _ => return None,
-            };
-            match property.result {
-                aster_forge_webdav::DavVersionPropertyResult::Value(value) => Some((live, value)),
-                _ => None,
-            }
-        })
-        .collect());
+        // Only the DAV: properties are read below, so the recorded ones are not loaded.
+        return Ok(version_properties(&revision, &revisions, &[], prefix)
+            .into_iter()
+            .filter_map(|property| {
+                let live = match property.property.name.as_str() {
+                    "comment" => DavLiveProperty::Comment,
+                    "creator-displayname" => DavLiveProperty::CreatorDisplayName,
+                    "predecessor-set" => DavLiveProperty::PredecessorSet,
+                    "successor-set" => DavLiveProperty::SuccessorSet,
+                    "checkout-set" => DavLiveProperty::CheckoutSet,
+                    "version-name" => DavLiveProperty::VersionName,
+                    _ => return None,
+                };
+                match property.result {
+                    aster_forge_webdav::DavVersionPropertyResult::Value(
+                        DavPropertyElement::Element(value),
+                    ) => Some((live, value)),
+                    _ => None,
+                }
+            })
+            .collect());
     }
     let revision = filesystem.deltav_current_revision(target.file.id).await?;
     Ok(live_extension_values(
@@ -411,31 +400,22 @@ impl DavExpandPropertyProvider for HistoryExpandProvider {
             return Ok(None);
         };
         match &value.result {
-            aster_forge_webdav::DavVersionPropertyResult::Value(element) => {
-                if property.name.ends_with("-set") || property.name == "checked-in" {
-                    let hrefs = element
-                        .children
-                        .iter()
-                        .filter_map(|child| match child {
-                            DavXmlNode::Element(element) if element.name == "href" => Some(
-                                element
-                                    .children
-                                    .iter()
-                                    .filter_map(|child| match child {
-                                        DavXmlNode::Text(text) | DavXmlNode::CData(text) => {
-                                            Some(text.as_str())
-                                        }
-                                        _ => None,
-                                    })
-                                    .collect::<String>(),
-                            ),
-                            _ => None,
-                        })
-                        .collect::<Vec<_>>();
-                    Ok(Some(DavExpandPropertyValue::Hrefs(hrefs)))
-                } else {
-                    Ok(Some(DavExpandPropertyValue::Element(element.clone())))
-                }
+            // The server's own href lists. A stored property keeps its value, whatever its name.
+            aster_forge_webdav::DavVersionPropertyResult::Value(DavPropertyElement::Element(
+                element,
+            )) if property.namespace.as_deref() == Some("DAV:")
+                && (property.name.ends_with("-set") || property.name == "checked-in") =>
+            {
+                Ok(Some(DavExpandPropertyValue::Hrefs(
+                    element
+                        .child_elements()
+                        .filter(|child| child.name == "href")
+                        .filter_map(DavXmlElement::text)
+                        .collect(),
+                )))
+            }
+            aster_forge_webdav::DavVersionPropertyResult::Value(value) => {
+                Ok(Some(DavExpandPropertyValue::Element(value.clone())))
             }
             aster_forge_webdav::DavVersionPropertyResult::Missing => Ok(None),
             aster_forge_webdav::DavVersionPropertyResult::BackendError(kind) => {

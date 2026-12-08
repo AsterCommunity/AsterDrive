@@ -35,6 +35,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 - **WebDAV 锁属于创建者** — 锁 token 只让创建锁的用户修改锁保护的资源、续期或解锁（RFC 4918 §6.4）；别的用户提交该 token 会得到 `423`，续期或 `UNLOCK` 得到 `403`。同一用户的多个 WebDAV 账号共用自己的锁。网页端或在线编辑器加的锁会出现在 `lockdiscovery` 中，但不能通过 WebDAV 使用；新的 WebDAV 锁不论范围都与它们冲突。`LOCK` 和 `UNLOCK` 会求值 `If` 头（为假时 `412`），只读 WebDAV 账号的 `LOCK` 返回 `403`，锁过期后续期失败。
 
+- **WebDAV 属性值和锁 owner** — 自定义属性的值保留空白字符（RFC 4918 §4.3）。属性值和锁 owner 里的注释和处理指令会去掉。通过 REST API 设置的值按文本显示，现在也出现在版本报告里。XML 请求体最多 10,000 个元素（超过返回 `413`），最多 32 层（超过返回 `400`）。v0.5 之前保存的属性值可能丢失语言标签。
+
 - **WebDAV COPY 和 MOVE 在写入时再次检查** — 每个资源都在修改它的事务里检查：目标就是源或是包含源的文件夹（名字写法不同也一样）时返回 `403`；期间被创建的目标在 `Overwrite: F` 下返回 `412`；文件遇到没有计划替换的文件夹时返回 `409`，不再删除该文件夹；文件夹 `MOVE` 或 `DELETE` 的最后一步发现别的客户端加入了成员时保留该文件夹并返回 `409`。目标名按 `PUT` 的规则校验，新建文件夹遵守目录深度上限。
 
 - **AsterForge 0.1.0-beta.1** — 所有 `aster_forge_*` crate 升级到 `0.1.0-beta.1`。数据库后端只在迁移 crate 上选择一次（#825）；TLS 统一使用 rustls 的 aws-lc-rs provider，配置需要的 TLS 本构建不支持时启动失败（#820）。`[database]` 的 `url` 可省略（默认 SQLite），`pool_size`（10）和 `retry_count`（3）默认值不变（#821）。

@@ -44,33 +44,24 @@ pub const TEST_FUTURE_SHARE_EXPIRY_RFC3339: &str = "2099-12-31T23:59:59Z";
 pub const DELTAV_VERSION_HREF_PREFIX: &str = "/webdav/.asterdrive-deltav/versions/";
 
 pub fn deltav_version_entries(xml: &str) -> Vec<(String, String)> {
-    use aster_forge_webdav::DavXmlElement as Element;
-
-    let multistatus = Element::parse_reader(std::io::Cursor::new(xml.as_bytes()))
+    let document = aster_forge_xml::BorrowedDocument::parse(xml.as_bytes())
         .expect("DeltaV Multi-Status XML should parse");
-    multistatus
+    document
+        .root()
         .child_elements()
-        .filter(|element| element.name == "response")
+        .filter(|element| element.name() == "response")
         .filter_map(|response| {
-            let href = response
-                .child_elements()
-                .find(|element| element.name == "href")
-                .and_then(Element::text)?;
+            let href = response.get_child("href")?.text()?.into_owned();
             if !href.starts_with(DELTAV_VERSION_HREF_PREFIX) {
                 return None;
             }
             let version_name = response
                 .child_elements()
-                .filter(|element| element.name == "propstat")
-                .filter_map(|propstat| {
-                    propstat
-                        .child_elements()
-                        .find(|element| element.name == "prop")
-                })
-                .flat_map(Element::child_elements)
-                .filter(|property| property.name == "version-name")
-                .filter_map(Element::text)
-                .find(|value| !value.is_empty())?;
+                .filter(|element| element.name() == "propstat")
+                .filter_map(|propstat| propstat.get_child("prop")?.get_child("version-name"))
+                .filter_map(|property| property.text())
+                .find(|value| !value.is_empty())?
+                .into_owned();
             Some((href, version_name))
         })
         .collect()

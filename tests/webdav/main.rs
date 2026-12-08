@@ -19,6 +19,7 @@ mod lock_principals;
 mod lock_race;
 mod lock_system;
 mod path_resolver;
+mod property_values;
 mod protocol;
 mod put_preconditions;
 mod transfer_safety;

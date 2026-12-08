@@ -6,7 +6,7 @@
 
 use aster_forge_webdav::{
     DavLockAcquireRequest, DavLockScope, DavMutationCredentials, DavPath, DavPrincipal,
-    DavPrincipalId, DavTreeDepth, DavXmlElement,
+    DavPrincipalId, DavTreeDepth, DavXmlFragment,
 };
 use std::time::Duration;
 
@@ -36,7 +36,7 @@ pub(super) fn acquire<'a>(
     user_id: i64,
     scope: DavLockScope,
     depth: DavTreeDepth,
-    owner: Option<&'a DavXmlElement>,
+    owner: Option<&'a DavXmlFragment>,
 ) -> DavLockAcquireRequest<'a> {
     DavLockAcquireRequest::new(
         path,
