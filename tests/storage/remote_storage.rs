@@ -62,7 +62,7 @@ use bytes::Bytes;
 use chrono::{Duration as ChronoDuration, Utc};
 use futures::TryStreamExt;
 use futures::future::join_all;
-use sea_orm::{ActiveModelTrait, ColumnTrait, EntityTrait, QueryFilter, QueryOrder, Set};
+use sea_orm::{ActiveModelTrait, Set};
 use sha2::{Digest, Sha256};
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::net::TcpStream;
@@ -1669,7 +1669,6 @@ async fn latest_audit_log(
     state: &impl aster_drive::runtime::SharedRuntimeState,
     action: aster_drive_model::types::AuditAction,
 ) -> aster_forge_audit::AuditLogEntry {
-    use aster_drive::runtime::StorageConnectorRuntimeState as _;
     aster_drive::services::ops::audit::flush(state)
         .await
         .unwrap();

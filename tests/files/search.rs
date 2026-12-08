@@ -783,7 +783,7 @@ async fn test_search_only_own_files() {
     common::flush_mail_outbox_with(&forge_stores, &audit_writer, &runtime_config, &mail_sender)
         .await;
 
-    let _ = confirm_latest_contact_verification!(app, db, mail_sender);
+    let _ = confirm_latest_contact_verification!(app, forge_stores.mail_outbox, mail_sender);
 
     // Login as user2
     let req = test::TestRequest::post()

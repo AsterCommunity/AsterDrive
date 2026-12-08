@@ -8,7 +8,6 @@ use actix_web::test;
 use aster_drive::api::api_error_code::ApiErrorCode;
 use aster_drive::config::branding::DEFAULT_BRANDING_TITLE;
 use aster_drive::db::repository::{auth_session_repo, passkey_repo, user_repo};
-use aster_drive::runtime::SharedRuntimeState;
 use aster_drive::services::auth::local;
 use aster_drive_model::entities::passkey;
 use aster_drive_model::types::{AuditAction, UserStatus};
@@ -3043,8 +3042,6 @@ async fn test_password_reset_request_is_generic_for_unknown_email() {
 
 #[actix_web::test]
 async fn test_password_reset_rotates_session_and_sends_notice_and_records_audit_logs() {
-    use sea_orm::EntityTrait;
-
     let state = common::setup().await;
     let mail_sender = state.mail_sender.clone();
     let runtime_config = state.runtime_config.clone();

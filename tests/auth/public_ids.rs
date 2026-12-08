@@ -1,6 +1,7 @@
 //! Every account gets its own public id (the subject of its session tokens), on every insert path.
 
 use crate::common;
+use sea_orm::EntityTrait;
 
 #[actix_web::test]
 async fn setup_registration_and_admin_creation_give_each_account_its_own_public_id() {

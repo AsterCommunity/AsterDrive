@@ -2104,11 +2104,14 @@ macro_rules! login_user {
 #[macro_export]
 /// Test helper: consume the latest contact-verification mail token and confirm it via the API.
 macro_rules! confirm_latest_contact_verification {
-    ($app:expr, $db:expr, $mail_sender:expr) => {{
+    ($app:expr, $mail_outbox:expr, $mail_sender:expr) => {{
         use actix_web::test;
 
-        if let Some(token) =
-            common::extract_verification_token_from_mail_sender_or_outbox(&$db, &$mail_sender).await
+        if let Some(token) = common::extract_verification_token_from_mail_sender_or_outbox(
+            &$mail_outbox,
+            &$mail_sender,
+        )
+        .await
         {
             let req = test::TestRequest::get()
                 .uri(&format!(

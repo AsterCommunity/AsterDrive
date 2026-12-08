@@ -114,11 +114,9 @@ async fn count_invitations_by_status(
 }
 
 async fn latest_invitation_outbox(
-    state: &aster_drive::runtime::PrimaryAppState,
+    mail_outbox: &aster_forge_mail::MailOutboxStore,
 ) -> aster_forge_mail::MailOutboxEntry {
-    state
-        .forge_stores
-        .mail_outbox
+    mail_outbox
         .find_latest(&[aster_drive::config::mail::MailTemplate::UserInvitation.code()])
         .await
         .expect("mail outbox lookup should succeed")
@@ -147,6 +145,7 @@ async fn test_invitation_lifecycle_accepts_and_marks_user_email_verified() {
     let forge_stores = state.forge_stores.clone();
     let audit_writer = state.audit_writer.clone();
     let mail_sender = state.mail_sender.clone();
+    let mail_outbox = state.forge_stores.mail_outbox.clone();
     state.runtime_config.apply(common::system_config_model(
         site_url::PUBLIC_SITE_URL_KEY,
         r#"["https://drive.example.test"]"#,
@@ -171,7 +170,7 @@ async fn test_invitation_lifecycle_accepts_and_marks_user_email_verified() {
         .expect("new pending invitation should be listed");
     assert!(listed.get("invitation_url").is_none());
 
-    let outbox = latest_invitation_outbox(&state).await;
+    let outbox = latest_invitation_outbox(&mail_outbox).await;
     assert_eq!(outbox.to_address, "invited@example.com");
     assert_eq!(
         outbox.template_code,
@@ -230,6 +229,7 @@ async fn test_invitation_lifecycle_accepts_and_marks_user_email_verified() {
 async fn test_invitation_uses_configured_ttl_for_expiry_and_mail_text() {
     let state = common::setup().await;
     let db = state.writer_db().clone();
+    let mail_outbox = state.forge_stores.mail_outbox.clone();
     state.runtime_config.apply(common::system_config_model(
         auth_runtime::AUTH_USER_INVITATION_TTL_SECS_KEY,
         "3600",
@@ -246,7 +246,7 @@ async fn test_invitation_uses_configured_ttl_for_expiry_and_mail_text() {
         .with_timezone(&Utc);
     assert_eq!(expires_at - created_at, Duration::seconds(3600));
 
-    let outbox = latest_invitation_outbox(&state).await;
+    let outbox = latest_invitation_outbox(&mail_outbox).await;
     let payload: Value =
         serde_json::from_str(outbox.payload_json.as_ref()).expect("payload should be JSON");
     assert_eq!(payload["expires_in"], "1 hour");
