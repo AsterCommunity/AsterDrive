@@ -29,7 +29,8 @@ pub(super) async fn prepare_common(
     let cfg = config::get_config();
     // Configs built in memory bypass the loader, so the runtime entry validates again: every
     // section, then the cross-section rules.
-    aster_forge_config::ValidatableConfig::validate(cfg.as_ref())?;
+    aster_forge_config::ValidatableConfig::validate(cfg.as_ref())
+        .map_err(config::map_forge_config_error)?;
     crate::services::mail::template::validate_template_registry()?;
     // One runtime id per process: the config sync instance, the mail outbox claimant and the
     // owner of every runtime lease and scheduled task claim.

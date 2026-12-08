@@ -12,7 +12,7 @@ fn context_for(database_url: &str) -> crate::errors::Result<CliContext> {
     let location = ConfigLocation::resolve(Some(&path), None)?;
     let context = CliContext::existing(&location, Some(database_url))?;
     aster_forge_config::ValidatableConfig::validate(&context.config)
-        .map_err(|error| crate::errors::AsterError::config_error(error.to_string()))?;
+        .map_err(crate::config::map_forge_config_error)?;
     Ok(context)
 }
 
