@@ -96,7 +96,7 @@ pub(crate) async fn handle_get_head(
                 Err(error) => Err(error),
             }
         },
-        |response, content_type| apply_browser_content_isolation(response, content_type),
+        apply_browser_content_isolation,
     )
     .await
 }

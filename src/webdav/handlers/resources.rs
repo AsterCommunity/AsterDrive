@@ -186,23 +186,6 @@ fn write_error(prefix: &str, error: &DavWriteError) -> HttpResponse {
     aster_forge_webdav::actix::into_response(write_error_response(prefix, error))
 }
 
-async fn request_credentials(
-    request_head: &DavRequestHead,
-    dav_fs: &backend::AsterDavFs,
-    lock_system: &dyn DavLockSystem,
-    prefix: &str,
-) -> Result<DavMutationCredentials, HttpResponse> {
-    resolve_mutation_credentials(
-        request_head,
-        dav_fs.principal(),
-        dav_fs,
-        lock_system,
-        prefix,
-    )
-    .await
-    .map_err(crate::webdav::if_evaluation_error_response)
-}
-
 const fn mutation_executor_limits() -> DavMutationExecutorLimits {
     DavMutationExecutorLimits::new(
         DavTraversalLimits::new(
@@ -267,9 +250,17 @@ pub(crate) async fn handle_mkcol(
     if let Err(response) = aster_forge_webdav::enforce_parent_collection(dav_fs, &path).await {
         return aster_forge_webdav::actix::parent_collection_error_response(response);
     }
-    let credentials = match request_credentials(request_head, dav_fs, lock_system, prefix).await {
+    let credentials = match resolve_mutation_credentials(
+        request_head,
+        dav_fs.principal(),
+        dav_fs,
+        lock_system,
+        prefix,
+    )
+    .await
+    {
         Ok(credentials) => credentials,
-        Err(response) => return response,
+        Err(error) => return crate::webdav::if_evaluation_error_response(error),
     };
     // MKCOL creates its target, so only the parent's locks apply.
     if let Err(error) =
@@ -332,9 +323,17 @@ pub(crate) async fn handle_delete(
             );
         }
     }
-    let credentials = match request_credentials(request_head, dav_fs, lock_system, prefix).await {
+    let credentials = match resolve_mutation_credentials(
+        request_head,
+        dav_fs.principal(),
+        dav_fs,
+        lock_system,
+        prefix,
+    )
+    .await
+    {
         Ok(credentials) => credentials,
-        Err(response) => return response,
+        Err(error) => return crate::webdav::if_evaluation_error_response(error),
     };
     // The resource with everything below it, and its parent, are two targets.
     let lock_depth = match resource_kind {
@@ -457,9 +456,17 @@ pub(crate) async fn handle_copy_move(
             );
         }
     }
-    let credentials = match request_credentials(request_head, dav_fs, lock_system, prefix).await {
+    let credentials = match resolve_mutation_credentials(
+        request_head,
+        dav_fs.principal(),
+        dav_fs,
+        lock_system,
+        prefix,
+    )
+    .await
+    {
         Ok(credentials) => credentials,
-        Err(response) => return response,
+        Err(error) => return crate::webdav::if_evaluation_error_response(error),
     };
     let source_kind = if source_meta.is_dir() {
         DavResourceKind::Collection
