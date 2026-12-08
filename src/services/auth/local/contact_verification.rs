@@ -83,9 +83,10 @@ pub async fn request_email_change(
     {
         return Err(email_exists_error());
     }
-    let mut active = existing.into_active_model();
+    let now = state.forge_stores().clock.now(&existing)?;
+    let mut active = existing.into_row().into_active_model();
     active.pending_email = Set(Some(normalized_email.clone()));
-    active.updated_at = Set(state.forge_stores().clock.now(&existing)?);
+    active.updated_at = Set(now);
     let updated = active.update(&txn).await.map_err(map_user_email_db_err)?;
     let token = issue_contact_verification_token(
         &txn,
@@ -263,6 +264,7 @@ pub async fn request_password_reset(
         MailTemplatePayload::password_reset(&user.username, &token, &site_name),
     )
     .await?;
+    let user = user.into_row();
     transaction::commit(txn).await?;
 
     tracing::debug!(user_id = user.id, "enqueued password reset");
@@ -328,25 +330,18 @@ pub async fn confirm_password_reset(
         ));
     }
 
-    let consumed = contact_verification_token_repo::mark_consumed_if_unused(
-        &txn,
-        record.id,
-        state.forge_stores().clock.now(&existing_user)?,
-    )
-    .await?;
+    let now = state.forge_stores().clock.now(&existing_user)?;
+    let consumed =
+        contact_verification_token_repo::mark_consumed_if_unused(&txn, record.id, now).await?;
     if !consumed {
         return Err(AsterError::contact_verification_invalid(
             "password reset link has already been used",
         ));
     }
 
-    let updated = update_password_in_connection(
-        &txn,
-        existing_user,
-        new_password_hash,
-        state.forge_stores().clock.now(&existing_user)?,
-    )
-    .await?;
+    let updated =
+        update_password_in_connection(&txn, existing_user.into_row(), new_password_hash, now)
+            .await?;
     let site_name = branding::title_or_default(state.runtime_config());
     outbox::enqueue(
         &state.forge_stores().mail_outbox,
@@ -419,12 +414,8 @@ pub async fn confirm_contact_verification(
     }
 
     let now = state.forge_stores().clock.now(&existing_user)?;
-    let consumed = contact_verification_token_repo::mark_consumed_if_unused(
-        &txn,
-        record.id,
-        state.forge_stores().clock.now(&existing_user)?,
-    )
-    .await?;
+    let consumed =
+        contact_verification_token_repo::mark_consumed_if_unused(&txn, record.id, now).await?;
     if !consumed {
         return Err(AsterError::contact_verification_invalid(
             "contact verification link has already been used",
@@ -440,7 +431,7 @@ pub async fn confirm_contact_verification(
             }
 
             if !is_email_verified(&existing_user) {
-                let mut active = existing_user.into_active_model();
+                let mut active = existing_user.into_row().into_active_model();
                 active.email_verified_at = Set(Some(now));
                 active.updated_at = Set(now);
                 active
@@ -473,7 +464,7 @@ pub async fn confirm_contact_verification(
                 if !user_email_claim_repo::promote_pending(&txn, existing_user.id, &target).await? {
                     return Err(email_exists_error());
                 }
-                let mut active = existing_user.into_active_model();
+                let mut active = existing_user.into_row().into_active_model();
                 active.email = Set(target.clone());
                 active.pending_email = Set(None);
                 active.email_verified_at = Set(Some(now));

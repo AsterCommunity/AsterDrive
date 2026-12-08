@@ -1149,15 +1149,17 @@ pub(crate) async fn reconcile_blob_reference_count(
     db: &DatabaseConnection,
     blob_id: i64,
     intent: BlobReconcileIntent,
-    now: chrono::DateTime<chrono::Utc>,
+    clock: &aster_forge_db::clock::Clock,
 ) -> Result<Option<ReconciledBlob>> {
     aster_forge_db::transaction::with_transaction(db, async |txn| {
         // Lock before the first consistent read, including MySQL REPEATABLE READ.
-        let mut blob = match file_repo::lock_blob_by_id(txn, blob_id).await {
-            Ok(blob) => blob,
+        let locked = match file_repo::lock_blob_by_id(txn, blob_id).await {
+            Ok(locked) => locked,
             Err(AsterError::RecordNotFound(_)) => return Ok(None),
             Err(error) => return Err(error),
         };
+        let now = clock.now(&locked)?;
+        let mut blob = locked.into_row();
         let retry_claimed = match (blob.ref_count, intent) {
             (file_repo::BLOB_CLEANUP_CLAIMED_REF_COUNT, BlobReconcileIntent::Repair) => {
                 return Ok(None);
@@ -1223,7 +1225,7 @@ pub(crate) async fn reconcile_blob_reference_count(
 pub async fn repair_blob_ref_counts(
     db: &DatabaseConnection,
     policy_id: Option<i64>,
-    now: chrono::DateTime<chrono::Utc>,
+    clock: &aster_forge_db::clock::Clock,
 ) -> Result<usize> {
     let mut fixed = 0;
     let mut last_blob_id = None;
@@ -1258,7 +1260,7 @@ pub async fn repair_blob_ref_counts(
                 _ => {}
             }
 
-            if reconcile_blob_reference_count(db, blob.id, BlobReconcileIntent::Repair, now)
+            if reconcile_blob_reference_count(db, blob.id, BlobReconcileIntent::Repair, clock)
                 .await?
                 .is_some_and(|result| result.ref_count_fixed)
             {

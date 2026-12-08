@@ -2,7 +2,6 @@
 use super::super::report::{DoctorCheck, DoctorStatus};
 use crate::errors::Result;
 use crate::services::ops::integrity;
-use aster_forge_utils::time::{SystemClock, TimeSource as _};
 
 pub(in crate::cli::commands::doctor) async fn doctor_storage_usage_check(
     db: &sea_orm::DatabaseConnection,
@@ -81,9 +80,11 @@ pub(in crate::cli::commands::doctor) async fn doctor_blob_ref_count_check(
     let mut fixed = 0usize;
 
     if fix && detected > 0 {
-        // Wall clock: the offline CLI has no runtime state; its process clock is the system clock.
-        let now = SystemClock.now();
-        fixed = integrity::repair_blob_ref_counts(db, policy_id, now).await?;
+        // The offline CLI has no runtime state; its process clock is the system clock.
+        let clock = aster_forge_db::clock::Clock::new(std::sync::Arc::new(
+            aster_forge_utils::time::SystemClock,
+        ));
+        fixed = integrity::repair_blob_ref_counts(db, policy_id, &clock).await?;
         drifts = integrity::audit_blob_ref_counts_with_limit(db, policy_id, SAMPLE_LIMIT).await?;
     }
 

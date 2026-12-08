@@ -77,43 +77,24 @@ pub(crate) async fn create_share_in_scope(
 
     let created = transaction::with_effects(db, CommitEffects::new(state), async |txn, effects| {
         let result: Result<share::Model> = async {
-            lock_share_resource_in_scope(txn, scope, file_id, folder_id).await?;
+            let resource = lock_share_resource_in_scope(txn, scope, target).await?;
+            let now = state.forge_stores().clock.now(&resource)?;
 
             // share 对同一资源只允许保留一条活跃记录。
             // 这里在锁住目标资源后再检查，可避免并发创建时双写活跃 share。
             let existing = match scope {
                 WorkspaceStorageScope::Personal { user_id } => {
-                    share_repo::find_active_by_resource(
-                        txn,
-                        user_id,
-                        file_id,
-                        folder_id,
-                        state.forge_stores().clock.now_unlocked(
-                            aster_forge_db::clock::WaitBound::RowLocksOf("a share transaction"),
-                        )?,
-                    )
-                    .await?
+                    share_repo::find_active_by_resource(txn, user_id, file_id, folder_id, now)
+                        .await?
                 }
                 WorkspaceStorageScope::Team { team_id, .. } => {
-                    share_repo::find_active_by_team_resource(
-                        txn,
-                        team_id,
-                        file_id,
-                        folder_id,
-                        state.forge_stores().clock.now_unlocked(
-                            aster_forge_db::clock::WaitBound::RowLocksOf("a share transaction"),
-                        )?,
-                    )
-                    .await?
+                    share_repo::find_active_by_team_resource(txn, team_id, file_id, folder_id, now)
+                        .await?
                 }
             };
 
             if let Some(existing) = existing {
-                let is_expired = existing.expires_at.is_some_and(|exp| {
-                    exp < state.forge_stores().clock.now_unlocked(
-                        aster_forge_db::clock::WaitBound::RowLocksOf("a share transaction"),
-                    )?
-                });
+                let is_expired = existing.expires_at.is_some_and(|exp| exp < now);
                 if !is_expired {
                     return Err(AsterError::validation_error(
                         "an active share already exists for this resource",
@@ -122,9 +103,6 @@ pub(crate) async fn create_share_in_scope(
                 share_repo::delete(txn, existing.id).await?;
             }
 
-            let now = state.forge_stores().clock.now_unlocked(
-                aster_forge_db::clock::WaitBound::RowLocksOf("a share transaction"),
-            )?;
             let model = share::ActiveModel {
                 token: Set(id::new_short_token()),
                 user_id: Set(scope.actor_user_id()),

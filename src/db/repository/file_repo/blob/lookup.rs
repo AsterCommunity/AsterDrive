@@ -920,7 +920,7 @@ pub async fn find_admin_blobs_paginated(
 pub async fn lock_blob_by_id<C: aster_forge_db::transaction::InTransaction>(
     db: &C,
     id: i64,
-) -> Result<file_blob::Model> {
+) -> Result<aster_forge_db::lock::Locked<'_, file_blob::Model>> {
     if db.get_database_backend() == DbBackend::Sqlite {
         // SQLite has no SELECT FOR UPDATE. Acquire its write lock before
         // reading reference truth, rather than upgrading a stale read snapshot.
@@ -937,12 +937,8 @@ pub async fn lock_blob_by_id<C: aster_forge_db::transaction::InTransaction>(
     FileBlob::find_by_id(id)
         .one_for_update(db)
         .await
-        .map(|locked| {
-            locked
-                .into_option()
-                .map(aster_forge_db::lock::Locked::into_row)
-        })
         .map_err(AsterError::from)?
+        .into_option()
         .ok_or_else(|| AsterError::record_not_found(format!("file_blob #{id}")))
 }
 

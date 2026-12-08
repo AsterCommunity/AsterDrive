@@ -278,8 +278,8 @@ pub(crate) async fn create_storage_policy_migration_task(
     let task = transaction::with_transaction(state.writer_db(), async |txn| {
         let first_policy_id = input.source_policy_id.min(input.target_policy_id);
         let second_policy_id = input.source_policy_id.max(input.target_policy_id);
-        policy_repo::lock_by_id(txn, first_policy_id).await?;
-        policy_repo::lock_by_id(txn, second_policy_id).await?;
+        let _first_policy = policy_repo::lock_by_id(txn, first_policy_id).await?;
+        let second_policy = policy_repo::lock_by_id(txn, second_policy_id).await?;
         if storage_migration_checkpoint_repo::has_active_conflict(
             txn,
             input.source_policy_id,
@@ -301,9 +301,7 @@ pub(crate) async fn create_storage_policy_migration_task(
                     input.source_policy_id, input.target_policy_id
                 ),
                 payload.clone(),
-                state.forge_stores.clock.now_unlocked(
-                    aster_forge_db::clock::WaitBound::RowLocksOf("a background task transaction"),
-                )?,
+                state.forge_stores.clock.now(&second_policy)?,
             )
             .creator_user_id(Some(input.creator_user_id)),
         )
@@ -888,27 +886,15 @@ async fn migrate_recovery_virtual_empty(
                         target_locked.id
                     )));
                 }
-                file_repo::replace_file_blob_refs(
-                    txn,
-                    source_locked.id,
-                    target_locked.id,
-                    migration.state.forge_stores.clock.now_unlocked(
-                        aster_forge_db::clock::WaitBound::RowLocksOf(
-                            "a background task transaction",
-                        ),
-                    )?,
-                )
-                .await?;
+                let now = migration.state.forge_stores.clock.now(&target_locked)?;
+                file_repo::replace_file_blob_refs(txn, source_locked.id, target_locked.id, now)
+                    .await?;
                 revision_repo::replace_blob_refs(txn, source_locked.id, target_locked.id).await?;
                 file_repo::increment_blob_ref_count_by(
                     txn,
                     target_locked.id,
                     source_locked.ref_count,
-                    migration.state.forge_stores.clock.now_unlocked(
-                        aster_forge_db::clock::WaitBound::RowLocksOf(
-                            "a background task transaction",
-                        ),
-                    )?,
+                    now,
                 )
                 .await?;
                 file_repo::delete_blob_by_id(txn, source_locked.id).await?;
@@ -1217,31 +1203,11 @@ async fn merge_blob_records(
                 "target blob no longer matches source blob",
             ));
         }
-        file_repo::replace_file_blob_refs(
-            txn,
-            old_locked.id,
-            target_locked.id,
-            state
-                .forge_stores
-                .clock
-                .now_unlocked(aster_forge_db::clock::WaitBound::RowLocksOf(
-                    "a background task transaction",
-                ))?,
-        )
-        .await?;
+        let now = state.forge_stores.clock.now(&target_locked)?;
+        file_repo::replace_file_blob_refs(txn, old_locked.id, target_locked.id, now).await?;
         revision_repo::replace_blob_refs(txn, old_locked.id, target_locked.id).await?;
-        file_repo::increment_blob_ref_count_by(
-            txn,
-            target_locked.id,
-            old_locked.ref_count,
-            state
-                .forge_stores
-                .clock
-                .now_unlocked(aster_forge_db::clock::WaitBound::RowLocksOf(
-                    "a background task transaction",
-                ))?,
-        )
-        .await?;
+        file_repo::increment_blob_ref_count_by(txn, target_locked.id, old_locked.ref_count, now)
+            .await?;
         file_repo::delete_blob_by_id(txn, old_locked.id).await?;
         let outcome = BlobMigrationOutcome {
             scanned: 1,

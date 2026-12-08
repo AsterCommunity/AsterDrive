@@ -64,14 +64,14 @@ impl SubmittedLockCredentials<'_> {
 /// row-locking the file first and rejecting any lock that covers it and
 /// is not satisfied by `credentials`.
 ///
-/// Returns the re-read file row so callers operate on locked state.
+/// Returns the re-read file row under its lock, the witness for the caller's clock reading.
 /// Fails with `resource_locked` when the workspace changes under the lock.
-pub async fn enforce_file_mutation_on<C: aster_forge_db::transaction::InTransaction>(
-    txn: &C,
+pub async fn enforce_file_mutation_on<'t, C: aster_forge_db::transaction::InTransaction>(
+    txn: &'t C,
     file: &file::Model,
     credentials: &SubmittedLockCredentials<'_>,
     clock: &aster_forge_db::clock::Clock,
-) -> Result<file::Model> {
+) -> Result<aster_forge_db::lock::Locked<'t, file::Model>> {
     let target = LockTarget {
         workspace: LockWorkspace::from_file(file)?,
         root: LockRoot::File { file_id: file.id },
@@ -102,14 +102,14 @@ pub async fn enforce_file_mutation_on<C: aster_forge_db::transaction::InTransact
 /// with infinite `depth`, anything below it) that `credentials` do not
 /// satisfy.
 ///
-/// Returns the re-read folder row for follow-up checks.
-pub async fn enforce_folder_mutation_on<C: aster_forge_db::transaction::InTransaction>(
-    txn: &C,
+/// Returns the re-read folder row under its lock, the witness for the caller's clock reading.
+pub async fn enforce_folder_mutation_on<'t, C: aster_forge_db::transaction::InTransaction>(
+    txn: &'t C,
     folder: &folder::Model,
     depth: LockDepth,
     credentials: &SubmittedLockCredentials<'_>,
     clock: &aster_forge_db::clock::Clock,
-) -> Result<folder::Model> {
+) -> Result<aster_forge_db::lock::Locked<'t, folder::Model>> {
     let target = LockTarget {
         workspace: LockWorkspace::from_folder(folder)?,
         root: LockRoot::Folder {
@@ -170,7 +170,7 @@ pub async fn enforce_collection_membership_mutation_on<
                     let _user = user_repo::lock_by_id(txn, user_id).await?;
                 }
                 LockWorkspace::Team { team_id } => {
-                    team_repo::lock_by_id(txn, team_id).await?;
+                    let _team = team_repo::lock_by_id(txn, team_id).await?;
                 }
             }
             (LockRoot::WorkspaceRoot, None)
@@ -199,7 +199,7 @@ pub async fn enforce_file_mutation(
     clock: &aster_forge_db::clock::Clock,
 ) -> Result<()> {
     transaction::with_transaction(db, async |txn| {
-        enforce_file_mutation_on(txn, file, credentials, clock).await?;
+        let _current = enforce_file_mutation_on(txn, file, credentials, clock).await?;
         Ok(())
     })
     .await
@@ -214,7 +214,7 @@ pub async fn enforce_folder_mutation(
     clock: &aster_forge_db::clock::Clock,
 ) -> Result<()> {
     transaction::with_transaction(db, async |txn| {
-        enforce_folder_mutation_on(txn, folder, depth, credentials, clock).await?;
+        let _current = enforce_folder_mutation_on(txn, folder, depth, credentials, clock).await?;
         Ok(())
     })
     .await

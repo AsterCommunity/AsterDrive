@@ -77,7 +77,10 @@ impl PreparedEmptyFile {
                 let folder =
                     lock_folder_access_on(txn, self.scope, folder_id, &state.forge_stores.clock)
                         .await?;
-                Some(resolve_verified_folder_policy_hint_on(txn, self.scope, folder).await?)
+                Some(
+                    resolve_verified_folder_policy_hint_on(txn, self.scope, folder.into_row())
+                        .await?,
+                )
             }
             None => None,
         };

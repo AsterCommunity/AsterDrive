@@ -201,7 +201,7 @@ async fn publish_temp_store(
                     )?;
                 }
                 if let Some(publication) = &publication {
-                    publication.lock_owner(txn).await?;
+                    let _owner = publication.lock_owner(txn).await?;
                     if let Some(file) = publication.find_file(txn).await? {
                         access.file(&file).await?;
                         return Ok(Some((file, false, false)));
@@ -242,7 +242,8 @@ async fn publish_temp_store(
                         ));
                     }
                 }
-                crate::services::workspace::storage::lock_storage_usage(txn, scope).await?;
+                let _usage =
+                    crate::services::workspace::storage::lock_storage_usage(txn, scope).await?;
                 operation_context.checkpoint()?;
                 if storage_delta > 0 {
                     check_quota(txn, scope, storage_delta).await?;

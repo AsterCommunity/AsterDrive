@@ -114,7 +114,8 @@ impl AsterDavFs {
                             request.clock(),
                         )
                         .await
-                        .map_err(super::super::map_product_mutation_error)?,
+                        .map_err(super::super::map_product_mutation_error)?
+                        .into_row(),
                     ),
                     ResolvedNode::File(_) => None,
                     ResolvedNode::Root => {
@@ -164,7 +165,8 @@ impl AsterDavFs {
                             request.clock(),
                         )
                         .await
-                        .map_err(super::super::map_product_mutation_error)?,
+                        .map_err(super::super::map_product_mutation_error)?
+                        .into_row(),
                     ),
                     _ => None,
                 };

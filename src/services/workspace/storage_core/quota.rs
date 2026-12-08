@@ -1,3 +1,4 @@
+use aster_forge_db::lock::Locked;
 use sea_orm::ConnectionTrait;
 
 use crate::db::repository::{team_repo, user_repo};
@@ -6,28 +7,30 @@ use crate::services::workspace::scope::{WorkspaceResourceScope, WorkspaceStorage
 
 /// Locks the authoritative quota row before child rows with owner foreign keys are written.
 /// This avoids InnoDB shared-to-exclusive lock upgrades during concurrent file finalization.
+///
+/// The witness is the owner's quota row lock, held until the transaction ends.
 pub(crate) async fn lock_storage_usage<C: aster_forge_db::transaction::InTransaction>(
     db: &C,
     scope: WorkspaceStorageScope,
-) -> Result<()> {
+) -> Result<Locked<'_, WorkspaceResourceScope>> {
     lock_storage_usage_for_resource_scope(db, scope.into()).await
 }
 
+/// [`lock_storage_usage`] for a resource scope.
 pub(crate) async fn lock_storage_usage_for_resource_scope<
     C: aster_forge_db::transaction::InTransaction,
 >(
     db: &C,
     scope: WorkspaceResourceScope,
-) -> Result<()> {
-    match scope {
+) -> Result<Locked<'_, WorkspaceResourceScope>> {
+    Ok(match scope {
         WorkspaceResourceScope::Personal { user_id } => {
-            let _user = user_repo::lock_by_id(db, user_id).await?;
+            user_repo::lock_by_id(db, user_id).await?.map(|_| scope)
         }
         WorkspaceResourceScope::Team { team_id } => {
-            team_repo::lock_by_id(db, team_id).await?;
+            team_repo::lock_by_id(db, team_id).await?.map(|_| scope)
         }
-    }
-    Ok(())
+    })
 }
 
 pub(crate) async fn check_quota<C: ConnectionTrait>(

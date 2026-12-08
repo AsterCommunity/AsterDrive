@@ -38,7 +38,7 @@ async fn restore_file_in_scope(
         StorageCommitEffects::new(state),
         async |txn, effects| {
             let result: Result<Option<Option<i64>>> = async {
-                super::coordination::admit_mutation_on(txn, scope).await?;
+                let _admission = super::coordination::admit_mutation_on(txn, scope).await?;
                 let access = crate::services::workspace::scope::authorize_workspace_on(
                     txn,
                     scope,
@@ -76,7 +76,7 @@ async fn restore_file_in_scope(
                 }
                 let before = current.clone();
                 let file_name = current.name.clone();
-                let mut active: file::ActiveModel = current.into();
+                let mut active: file::ActiveModel = current.into_row().into();
                 if restore_to_root {
                     active.folder_id = Set(None);
                 }
@@ -150,7 +150,7 @@ async fn restore_folder_in_scope(
         StorageCommitEffects::new(state),
         async |txn, effects| {
             let result: Result<Option<i64>> = async {
-                super::coordination::admit_mutation_on(txn, scope).await?;
+                let _admission = super::coordination::admit_mutation_on(txn, scope).await?;
                 let access = crate::services::workspace::scope::authorize_workspace_on(
                     txn,
                     scope,

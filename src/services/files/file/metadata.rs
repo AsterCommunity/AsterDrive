@@ -135,7 +135,7 @@ pub(crate) async fn update_in_scope(
                     false => {}
                     true => {
                         if let Some(target_folder_id) = target_folder {
-                            storage::lock_folder_access_on(
+                            let _target_folder = storage::lock_folder_access_on(
                                 txn,
                                 scope,
                                 target_folder_id,
@@ -193,12 +193,13 @@ pub(crate) async fn update_in_scope(
                 }
 
                 if final_name == f.name && target_folder == f.folder_id {
-                    return Ok((f, None));
+                    return Ok((f.into_row(), None));
                 }
                 let before = f.clone();
                 let previous_folder_id = f.folder_id;
                 let mime_type = f.mime_type.clone();
-                let mut active: file::ActiveModel = f.into();
+                let now = state.forge_stores().clock.now(&f)?;
+                let mut active: file::ActiveModel = f.into_row().into();
                 if let Some(n) = name {
                     let classification =
                         aster_forge_file_classification::classify_file(&n, &mime_type);
@@ -212,11 +213,7 @@ pub(crate) async fn update_in_scope(
                     NullablePatch::Null => active.folder_id = Set(None),
                     NullablePatch::Value(fid) => active.folder_id = Set(Some(fid)),
                 }
-                active.updated_at = Set(state.forge_stores().clock.now_unlocked(
-                    aster_forge_db::clock::WaitBound::RowLocksOf(
-                        "a workspace mutation transaction",
-                    ),
-                )?);
+                active.updated_at = Set(now);
                 let mut updated = active
                     .update(txn)
                     .await

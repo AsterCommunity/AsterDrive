@@ -62,22 +62,22 @@ fn ensure_share_scope(share: &share::Model, scope: WorkspaceStorageScope) -> Res
 pub(super) async fn lock_share_resource_in_scope<C: aster_forge_db::transaction::InTransaction>(
     db: &C,
     scope: WorkspaceStorageScope,
-    file_id: Option<i64>,
-    folder_id: Option<i64>,
-) -> Result<()> {
+    target: super::models::ShareTarget,
+) -> Result<aster_forge_db::lock::Locked<'_, super::models::ShareTarget>> {
     // 创建分享前先锁目标资源，避免并发请求同时通过“当前没有活跃分享”的检查，
     // 最终写出多条针对同一资源的活跃 share。
-    if let Some(file_id) = file_id {
-        let file = file_repo::lock_by_id(db, file_id).await?;
-        storage::ensure_active_file_scope(&file, scope)?;
+    match target.r#type {
+        EntityType::File => {
+            let file = file_repo::lock_by_id(db, target.id).await?;
+            storage::ensure_active_file_scope(&file, scope)?;
+            Ok(file.map(|_| target))
+        }
+        EntityType::Folder => {
+            let folder = folder_repo::lock_by_id(db, target.id).await?;
+            storage::ensure_active_folder_scope(&folder, scope)?;
+            Ok(folder.map(|_| target))
+        }
     }
-
-    if let Some(folder_id) = folder_id {
-        let folder = folder_repo::lock_by_id(db, folder_id).await?;
-        storage::ensure_active_folder_scope(&folder, scope)?;
-    }
-
-    Ok(())
 }
 
 pub(super) async fn load_share_in_scope(

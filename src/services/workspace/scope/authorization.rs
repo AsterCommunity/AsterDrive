@@ -176,6 +176,10 @@ impl<'db, C: ConnectionTrait> AuthorizedResourceLock<'db, C> {
     pub(crate) fn snapshot(&self) -> &aster_drive_model::entities::resource_lock::Model {
         &self.lock
     }
+    /// The clock the lock mutation reads after its locks.
+    pub(crate) fn clock(&self) -> &'db aster_forge_db::clock::Clock {
+        self.access.clock()
+    }
 }
 
 impl<'db, C: ConnectionTrait> AuthorizedFileCreation<'db, C> {
@@ -479,7 +483,7 @@ pub(crate) async fn authorize_workspace_on<'db, C: crate::db::authority::Authori
         } => {
             match locking {
                 Some(txn) => {
-                    team_repo::lock_active_by_id(txn, team_id).await?;
+                    let _team = team_repo::lock_active_by_id(txn, team_id).await?;
                 }
                 None => {
                     team_repo::find_active_by_id(db, team_id).await?;

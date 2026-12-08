@@ -90,13 +90,11 @@ pub async fn load_for_scope(
 
     let locks = load_cached_locks(state, namespace.id, namespace.generation).await?;
     let ancestor_ids = load_ancestor_ids(state, scope, files, folders).await?;
-    let now =
-        state
-            .forge_stores()
-            .clock
-            .now_unlocked(aster_forge_db::clock::WaitBound::RowLocksOf(
-                "a workspace mutation transaction",
-            ))?;
+    // A display projection read from the reader pool.
+    let now = state
+        .forge_stores()
+        .clock
+        .now_unlocked(aster_forge_db::clock::WaitBound::NoLock)?;
     let mut states = unlocked_states(files, folders);
     for file in files {
         states.insert(

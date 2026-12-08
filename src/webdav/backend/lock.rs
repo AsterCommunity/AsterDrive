@@ -121,6 +121,19 @@ impl DbLockSystem {
         })
     }
 
+    /// The time of a plain lock read or of a response: no lock precedes it and nothing waits
+    /// after it (`NoLock`). A failed clock reading is logged and answered with `failure`.
+    fn plain_read_time<E>(&self, failure: E) -> Result<chrono::DateTime<Utc>, E> {
+        self.state
+            .forge_stores
+            .clock
+            .now_unlocked(aster_forge_db::clock::WaitBound::NoLock)
+            .map_err(|error| {
+                tracing::warn!(%error, "WebDAV lock read has no clock reading");
+                failure
+            })
+    }
+
     pub(crate) fn with_access_constraints(
         mut self: Box<Self>,
         constraints: crate::services::workspace::scope::WorkspaceAccessConstraints,
@@ -432,10 +445,7 @@ impl DavLockSystem for DbLockSystem {
         Box::pin(async move {
             self.ensure_lock_quota(
                 self.state.writer_db(),
-                self.state
-                    .forge_stores
-                    .clock
-                    .now_unlocked(aster_forge_db::clock::WaitBound::NoLock)?,
+                self.plain_read_time(DavLockPreflightError::GeneralFailure)?,
             )
             .await
         })
@@ -582,7 +592,7 @@ crate::services::workspace::activity::ActivitySource::Webdav,
                             let submitted = LockMutationCredentials::SubmittedTokens(
                                 credentials.submitted_lock_tokens.clone(),
                             );
-                            crate::services::workspace::storage::lock_storage_usage(
+                            let _usage = crate::services::workspace::storage::lock_storage_usage(
                                 txn, self.scope,
                             )
                             .await
@@ -690,11 +700,7 @@ crate::services::workspace::activity::ActivitySource::Webdav,
                         if matches!(error, crate::errors::AsterError::ResourceLocked(_)) {
                             // 冲突响应也必须遵守 canonical namespace/root 可见性，
                             // 不能在错误分支退回历史 path 查询而泄露另一个挂载的 token。
-                            let now = self.state.forge_stores.clock.now_unlocked(
-                                aster_forge_db::clock::WaitBound::RowLocksOf(
-                                    "a WebDAV transaction",
-                                ),
-                            )?;
+                            let now = self.plain_read_time(DavLockError::Backend)?;
                             let conflict = match self
                                 .matching_locks(&path_owned, deep, false, now)
                                 .await
@@ -777,26 +783,21 @@ crate::services::workspace::activity::ActivitySource::Webdav,
         let path = path.clone();
         let token = token.to_owned();
         Box::pin(async move {
-            let timeout_at = lock_timeout_at(
-                self.state.forge_stores.clock.now_unlocked(
-                    aster_forge_db::clock::WaitBound::RowLocksOf("a WebDAV transaction"),
-                )?,
-                timeout,
-            )
-            .map_err(|_| DavLockError::Backend)?;
+            let lock_timeout = timeout
+                .map(chrono::Duration::from_std)
+                .transpose()
+                .map_err(|_| DavLockError::Backend)?;
             let lock = self
                 .mutate_token(
                     &path,
                     &token,
-                    crate::services::files::lock::AuthorizedLockMutation::Refresh { timeout_at },
+                    crate::services::files::lock::AuthorizedLockMutation::Refresh {
+                        timeout: lock_timeout,
+                    },
                 )
                 .await?;
-            let mut result = model_to_dav_lock(
-                &lock,
-                self.state.forge_stores.clock.now_unlocked(
-                    aster_forge_db::clock::WaitBound::RowLocksOf("a WebDAV transaction"),
-                )?,
-            );
+            // The response's display time, after the refresh committed.
+            let mut result = model_to_dav_lock(&lock, self.plain_read_time(DavLockError::Backend)?);
             result.path = Box::new(path);
             result.timeout = timeout;
             Ok(result)
@@ -814,11 +815,7 @@ crate::services::workspace::activity::ActivitySource::Webdav,
         let path = path.clone();
         let tokens = submitted_tokens.to_vec();
         Box::pin(async move {
-            let now = self
-                .state
-                .forge_stores
-                .clock
-                .now_unlocked(aster_forge_db::clock::WaitBound::NoLock)?;
+            let now = self.plain_read_time(DavLockError::Backend)?;
             let locks = self
                 .matching_locks(&path, deep, false, now)
                 .await
@@ -845,11 +842,7 @@ crate::services::workspace::activity::ActivitySource::Webdav,
     fn discover(&self, path: &DavPath) -> LsFuture<'_, Result<Vec<DavLock>, DavBackendError>> {
         let path = path.clone();
         Box::pin(async move {
-            let now = self
-                .state
-                .forge_stores
-                .clock
-                .now_unlocked(aster_forge_db::clock::WaitBound::NoLock)?;
+            let now = self.plain_read_time(DavBackendError::new(DavBackendErrorKind::Internal))?;
             Ok(self
                 .matching_locks(&path, false, true, now)
                 .await?
@@ -865,11 +858,7 @@ crate::services::workspace::activity::ActivitySource::Webdav,
     ) -> LsFuture<'a, Result<HashMap<DavPath, Vec<DavLock>>, DavBackendError>> {
         Box::pin(async move {
             let db = self.state.writer_db();
-            let now = self
-                .state
-                .forge_stores
-                .clock
-                .now_unlocked(aster_forge_db::clock::WaitBound::NoLock)?;
+            let now = self.plain_read_time(DavBackendError::new(DavBackendErrorKind::Internal))?;
             crate::services::workspace::scope::authorize_workspace_on(
                 db,
                 self.scope,
@@ -950,9 +939,7 @@ crate::services::workspace::activity::ActivitySource::Webdav,
     ) -> LsFuture<'_, Result<Vec<DavLock>, DavBackendError>> {
         let path = path.clone();
         Box::pin(async move {
-            let now = self.state.forge_stores.clock.now_unlocked(
-                aster_forge_db::clock::WaitBound::RowLocksOf("a WebDAV transaction"),
-            )?;
+            let now = self.plain_read_time(DavBackendError::new(DavBackendErrorKind::Internal))?;
             Ok(self
                 .matching_locks(&path, deep, false, now)
                 .await?
@@ -973,15 +960,17 @@ crate::services::workspace::activity::ActivitySource::Webdav,
             let mut mutation = WebDavLockMutation::begin(&txn, self.scope)
                 .await
                 .map_err(|_| DavLockError::Backend)?;
+            let now = self
+                .state
+                .forge_stores
+                .clock
+                .now(&mutation.namespace)
+                .map_err(|error| {
+                    tracing::warn!(%error, path = %path_str, "WebDAV lock deletion has no clock reading");
+                    DavLockError::Backend
+                })?;
             mutation
-                .lock_ancestor_entities(
-                    self.scope,
-                    self.root_folder_id,
-                    &path_owned,
-                    self.state.forge_stores.clock.now_unlocked(
-                        aster_forge_db::clock::WaitBound::RowLocksOf("a WebDAV transaction"),
-                    )?,
-                )
+                .lock_ancestor_entities(self.scope, self.root_folder_id, &path_owned, now)
                 .await
                 .map_err(|_| DavLockError::Backend)?;
             mutation.delete_rooted_locks(&path_owned).await?;
@@ -1117,16 +1106,16 @@ async fn lock_target_entity<C: aster_forge_db::transaction::InTransaction>(
 ) -> crate::errors::Result<()> {
     match entity_type {
         ResourceLockTargetType::File => {
-            file_repo::lock_by_id(db, entity_id).await?;
+            let _file = file_repo::lock_by_id(db, entity_id).await?;
         }
         ResourceLockTargetType::Folder => {
-            folder_repo::lock_by_id(db, entity_id).await?;
+            let _folder = folder_repo::lock_by_id(db, entity_id).await?;
         }
         ResourceLockTargetType::PersonalRoot => {
             let _user = user_repo::lock_by_id(db, entity_id).await?;
         }
         ResourceLockTargetType::TeamRoot => {
-            team_repo::lock_by_id(db, entity_id).await?;
+            let _team = team_repo::lock_by_id(db, entity_id).await?;
         }
     }
     Ok(())
@@ -1438,19 +1427,6 @@ fn same_lock_root(left: &resource_lock::Model, right: &resource_lock::Model) -> 
         && left.root_kind == right.root_kind
         && left.root_folder_id == right.root_folder_id
         && left.root_file_id == right.root_file_id
-}
-
-fn lock_timeout_at(
-    now: chrono::DateTime<Utc>,
-    timeout: Option<Duration>,
-) -> Result<Option<chrono::DateTime<Utc>>, ()> {
-    match timeout {
-        Some(timeout) => {
-            let chrono_timeout = chrono::Duration::from_std(timeout).map_err(|_| ())?;
-            Ok(Some(now + chrono_timeout))
-        }
-        None => Ok(None),
-    }
 }
 
 const LOCK_DISCOVERY_METADATA_BUDGET: usize = 16 * 1024 * 1024;

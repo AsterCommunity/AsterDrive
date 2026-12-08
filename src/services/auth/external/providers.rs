@@ -947,7 +947,6 @@ fn ensure_external_provider_count(remaining: usize) -> Result<()> {
 #[cfg(test)]
 mod policy_tests {
     use super::ensure_external_provider_count;
-    use aster_forge_utils::time::{SystemClock, TimeSource as _};
 
     #[test]
     fn last_external_provider_is_protected() {
@@ -969,7 +968,15 @@ pub async fn test_provider(
         .driver_for_provider(&runtime_provider)?
         .test_provider(&runtime_provider)
         .await?;
-    external_auth_provider_repo::touch_updated_at(state.writer_db(), id, SystemClock.now()).await?;
+    external_auth_provider_repo::touch_updated_at(
+        state.writer_db(),
+        id,
+        state
+            .forge_stores()
+            .clock
+            .now_unlocked(aster_forge_db::clock::WaitBound::NoLock)?,
+    )
+    .await?;
     Ok(result)
 }
 

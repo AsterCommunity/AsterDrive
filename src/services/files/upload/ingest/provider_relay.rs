@@ -427,16 +427,10 @@ async fn claim_or_reconcile(
         if chunk_number > current.received_count {
             return Err(out_of_order_error(chunk_number, current.received_count));
         }
+        let now = state.forge_stores.clock.now(&current)?;
         let claimed =
-            upload_session_part_repo::try_claim_part(
-                &txn,
-                &current.id,
-                chunk_number + 1,
-                state.forge_stores.clock.now_unlocked(
-                    aster_forge_db::clock::WaitBound::RowLocksOf("an upload session transaction"),
-                )?,
-            )
-            .await?;
+            upload_session_part_repo::try_claim_part(&txn, &current.id, chunk_number + 1, now)
+                .await?;
         transaction::commit(txn).await?;
         if claimed {
             return Ok(ClaimOutcome::Claimed);
@@ -573,18 +567,14 @@ async fn finalize_receipt(
     if current.received_count != chunk_number {
         return Err(out_of_order_error(chunk_number, current.received_count));
     }
+    let now = state.forge_stores.clock.now(&current)?;
     if !upload_session_part_repo::finalize_claimed_part(
         &txn,
         &session.id,
         chunk_number + 1,
         PROVIDER_RANGE_RECEIPT,
         expected_size,
-        state
-            .forge_stores
-            .clock
-            .now_unlocked(aster_forge_db::clock::WaitBound::RowLocksOf(
-                "an upload session transaction",
-            ))?,
+        now,
     )
     .await?
     {
@@ -594,12 +584,7 @@ async fn finalize_receipt(
         &txn,
         &session.id,
         chunk_number,
-        state
-            .forge_stores
-            .clock
-            .now_unlocked(aster_forge_db::clock::WaitBound::RowLocksOf(
-                "an upload session transaction",
-            ))?,
+        now,
     )
     .await?
     {

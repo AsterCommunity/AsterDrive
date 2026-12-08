@@ -57,21 +57,21 @@ impl AsterDavFs {
                     .lock_ancestor_entities(self.scope, self.root_folder_id, destination, now)
                     .await
                     .map_err(map_ancestor_lock_error)?;
-                let source_folder =
-                    match path_resolver::resolve_path_in_scope(
-                        txn,
-                        self.scope,
-                        source,
-                        self.root_folder_id,
-                    )
-                    .await
-                    .map_err(AsterDavMutationError::FileSystem)?
-                    {
-                        ResolvedNode::Folder(folder) => folder_repo::lock_by_id(txn, folder.id)
-                            .await
-                            .map_err(super::super::map_product_mutation_error)?,
-                        _ => return Err(AsterDavMutationError::FileSystem(FsError::Forbidden)),
-                    };
+                let source_folder = match path_resolver::resolve_path_in_scope(
+                    txn,
+                    self.scope,
+                    source,
+                    self.root_folder_id,
+                )
+                .await
+                .map_err(AsterDavMutationError::FileSystem)?
+                {
+                    ResolvedNode::Folder(folder) => folder_repo::lock_by_id(txn, folder.id)
+                        .await
+                        .map_err(super::super::map_product_mutation_error)?
+                        .into_row(),
+                    _ => return Err(AsterDavMutationError::FileSystem(FsError::Forbidden)),
+                };
                 revalidate_atomic_target(
                     txn,
                     lock_mutation.namespace_id(),

@@ -259,6 +259,8 @@ async fn publish_staged_avatar(
     let transaction_base_profile = base_profile.cloned();
     let transaction_avatar_root_dir = avatar_root_dir.to_path_buf();
     let transaction_rendered_dir = rendered_dir.clone();
+    // The boxed transaction future may not borrow `state`.
+    let transaction_clock = state.forge_stores.clock.clone();
     let transaction_result: Result<PublishOutcome> = transaction::with_transaction_retry(
         state.writer_db(),
         &aster_forge_db::retry::RetryConfig {
@@ -271,6 +273,7 @@ async fn publish_staged_avatar(
             let base_profile = transaction_base_profile.clone();
             let avatar_root_dir = transaction_avatar_root_dir.clone();
             let rendered_dir = transaction_rendered_dir.clone();
+            let clock = transaction_clock.clone();
             Box::pin(async move {
                 let locked_user = user_repo::lock_by_id(txn, transaction_user_id).await?;
                 let current_profile =
@@ -278,7 +281,7 @@ async fn publish_staged_avatar(
 
                 if !avatar_revision_matches(base_profile.as_ref(), current_profile.as_ref()) {
                     return Ok(PublishOutcome::Superseded {
-                        user: locked_user,
+                        user: locked_user.into_row(),
                         current_profile,
                     });
                 }
@@ -304,7 +307,7 @@ async fn publish_staged_avatar(
                 .await?;
                 *callback_published_prefix.lock() = Some(prefix);
 
-                let now = state.forge_stores.clock.now(&locked_user)?;
+                let now = clock.now(&locked_user)?;
                 let saved = match current_profile.clone() {
                     Some(current) => {
                         let mut active: user_profile::ActiveModel = current.into();
@@ -323,7 +326,7 @@ async fn publish_staged_avatar(
                     }
                 };
                 Ok(PublishOutcome::Applied {
-                    user: locked_user,
+                    user: locked_user.into_row(),
                     saved,
                     previous: current_profile,
                 })
@@ -408,7 +411,7 @@ pub async fn set_avatar_source(
         let existing = user_profile_repo::lock_by_user_id(txn, user_id).await?;
 
         if existing.is_none() && source == AvatarSource::None {
-            return Ok::<_, AsterError>((user, None, None));
+            return Ok::<_, AsterError>((user.into_row(), None, None));
         }
 
         let now = state.forge_stores().clock.now(&user)?;
@@ -429,7 +432,7 @@ pub async fn set_avatar_source(
                 user_profile_repo::create(txn, active).await?
             }
         };
-        Ok::<_, AsterError>((user, Some(saved), existing))
+        Ok::<_, AsterError>((user.into_row(), Some(saved), existing))
     })
     .await?;
 

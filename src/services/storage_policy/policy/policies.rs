@@ -325,23 +325,36 @@ pub async fn create(
         state.writer_db(),
         CommitEffects::new(state),
         async |txn, effects| {
-            if let (Some(remote_binding), Some(remote_client)) =
-                (remote_binding.as_ref(), remote_client.as_ref())
-            {
-                lock_default_group_assignment(&state.forge_stores().system_config, txn).await?;
-                validate_remote_policy_target(remote_client, remote_binding).await?;
-            }
-            if creates_initial_default_policy {
-                system_initialization_repo::acquire_setup_lock(
-                    &state.forge_stores().system_config,
-                    txn,
-                )
-                .await?;
-                crate::services::system_setup::require_needs_storage(txn).await?;
-            }
-            let now = state.forge_stores().clock.now_unlocked(
-                aster_forge_db::clock::WaitBound::RowLocksOf("a storage topology transaction"),
-            )?;
+            let topology = match (remote_binding.as_ref(), remote_client.as_ref()) {
+                (Some(remote_binding), Some(remote_client)) => {
+                    let topology =
+                        lock_default_group_assignment(&state.forge_stores().system_config, txn)
+                            .await?;
+                    validate_remote_policy_target(remote_client, remote_binding).await?;
+                    Some(topology)
+                }
+                _ => None,
+            };
+            let setup = match creates_initial_default_policy {
+                true => {
+                    let setup = system_initialization_repo::acquire_setup_lock(
+                        &state.forge_stores().system_config,
+                        txn,
+                    )
+                    .await?;
+                    crate::services::system_setup::require_needs_storage(txn).await?;
+                    Some(setup)
+                }
+                false => None,
+            };
+            // Under the configuration row lock when this path took it.
+            let clock = &state.forge_stores().clock;
+            let now = match setup.as_ref().or(topology.as_ref()) {
+                Some(lock) => clock.now(lock)?,
+                None => clock.now_unlocked(aster_forge_db::clock::WaitBound::RowLocksOf(
+                    "a storage topology transaction",
+                ))?,
+            };
             let model = storage_policy::ActiveModel {
                 name: Set(name),
                 max_file_size: Set(max_file_size),
@@ -462,7 +475,8 @@ pub async fn delete(state: &(impl TaskRuntimeState + Sync), id: i64, force: bool
         state.writer_db(),
         CommitEffects::new(state),
         async |txn, effects| {
-            lock_default_group_assignment(&state.forge_stores().system_config, txn).await?;
+            let _topology =
+                lock_default_group_assignment(&state.forge_stores().system_config, txn).await?;
             let policy = policy_repo::find_by_id(txn, id).await?;
 
             let blob_count =
@@ -642,13 +656,19 @@ pub async fn update(
         state.writer_db(),
         CommitEffects::new(state),
         async |txn, effects| {
-            if let (Some(binding), Some(client)) = (
+            let topology = match (
                 legacy_target_binding.as_ref(),
                 legacy_target_client.as_ref(),
             ) {
-                lock_default_group_assignment(&state.forge_stores().system_config, txn).await?;
-                validate_remote_policy_target(client, binding).await?;
-            }
+                (Some(binding), Some(client)) => {
+                    let topology =
+                        lock_default_group_assignment(&state.forge_stores().system_config, txn)
+                            .await?;
+                    validate_remote_policy_target(client, binding).await?;
+                    Some(topology)
+                }
+                _ => None,
+            };
             if let Some(false) = is_default
                 && existing.is_default
                 && policy_repo::find_default(txn).await?.is_some()
@@ -723,9 +743,14 @@ pub async fn update(
                 active.allowed_types = Set(serialize_allowed_types(&v)?);
             }
             active.storage_config = Set(storage_config);
-            active.updated_at = Set(state.forge_stores().clock.now_unlocked(
-                aster_forge_db::clock::WaitBound::RowLocksOf("a storage topology transaction"),
-            )?);
+            // Under the storage topology lock when this path took it.
+            let clock = &state.forge_stores().clock;
+            active.updated_at = Set(match topology.as_ref() {
+                Some(topology) => clock.now(topology)?,
+                None => clock.now_unlocked(aster_forge_db::clock::WaitBound::RowLocksOf(
+                    "a storage topology transaction",
+                ))?,
+            });
             let result = active
                 .update(txn)
                 .await

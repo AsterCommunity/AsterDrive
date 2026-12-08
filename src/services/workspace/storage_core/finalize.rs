@@ -145,18 +145,14 @@ async fn finalize_upload_session_file_impl(
                     &state.forge_stores.clock,
                 )
                 .await?;
-                super::quota::lock_storage_usage(txn, scope).await?;
+                let usage = super::quota::lock_storage_usage(txn, scope).await?;
                 let blob = file_repo::find_or_create_blob(
                     txn,
                     file_hash,
                     size,
                     policy_id,
                     storage_path,
-                    state.forge_stores.clock.now_unlocked(
-                        aster_forge_db::clock::WaitBound::RowLocksOf(
-                            "a workspace mutation transaction",
-                        ),
-                    )?,
+                    state.forge_stores.clock.now(&usage)?,
                 )
                 .await?;
                 let created = finalize_upload_session_blob_with_actor_username(

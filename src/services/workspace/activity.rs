@@ -577,7 +577,9 @@ pub async fn cleanup_expired(state: &impl crate::runtime::SharedRuntimeState) ->
     let cutoff = state
         .forge_stores()
         .clock
-        .now()
+        .now_unlocked(aster_forge_db::clock::WaitBound::RowLocksOf(
+            "a workspace mutation transaction",
+        ))?
         .checked_sub_signed(duration)
         .ok_or_else(|| {
             crate::errors::AsterError::validation_error("activity retention cutoff out of range")
@@ -636,26 +638,32 @@ pub(crate) enum ResourceSnapshot {
 }
 
 impl ResourceSnapshot {
-    pub(crate) async fn lock<C: aster_forge_db::transaction::InTransaction>(
-        db: &C,
+    /// The snapshot keeps the resource row's lock witness: the mutation time is read with it.
+    pub(crate) async fn lock<'t, C: aster_forge_db::transaction::InTransaction>(
+        db: &'t C,
         scope: super::scope::WorkspaceStorageScope,
         kind: aster_drive_model::types::EntityType,
         id: i64,
         clock: &aster_forge_db::clock::Clock,
-    ) -> Result<Self> {
+    ) -> Result<aster_forge_db::lock::Locked<'t, Self>> {
         use crate::services::files::lock::{self, SubmittedLockCredentials};
         match kind {
             aster_drive_model::types::EntityType::File => {
                 let file = crate::db::repository::file_repo::lock_by_id(db, id).await?;
                 super::scope::ensure_active_file_scope(&file, scope)?;
-                lock::enforce_file_mutation_on(db, &file, &SubmittedLockCredentials::none(), clock)
-                    .await?;
-                Ok(Self::File(file))
+                let _current = lock::enforce_file_mutation_on(
+                    db,
+                    &file,
+                    &SubmittedLockCredentials::none(),
+                    clock,
+                )
+                .await?;
+                Ok(file.map(Self::File))
             }
             aster_drive_model::types::EntityType::Folder => {
                 let folder = crate::db::repository::folder_repo::lock_by_id(db, id).await?;
                 super::scope::ensure_active_folder_scope(&folder, scope)?;
-                lock::enforce_folder_mutation_on(
+                let _current = lock::enforce_folder_mutation_on(
                     db,
                     &folder,
                     aster_drive_model::types::LockDepth::Resource,
@@ -663,7 +671,7 @@ impl ResourceSnapshot {
                     clock,
                 )
                 .await?;
-                Ok(Self::Folder(folder))
+                Ok(folder.map(Self::Folder))
             }
         }
     }
@@ -674,17 +682,17 @@ impl ResourceSnapshot {
         scope: super::scope::WorkspaceStorageScope,
         kind: aster_drive_model::types::EntityType,
         id: i64,
-    ) -> Result<Self> {
+    ) -> Result<aster_forge_db::lock::Locked<'_, Self>> {
         match kind {
             aster_drive_model::types::EntityType::File => {
                 let file = crate::db::repository::file_repo::lock_by_id(db, id).await?;
                 super::scope::ensure_active_file_scope(&file, scope)?;
-                Ok(Self::File(file))
+                Ok(file.map(Self::File))
             }
             aster_drive_model::types::EntityType::Folder => {
                 let folder = crate::db::repository::folder_repo::lock_by_id(db, id).await?;
                 super::scope::ensure_active_folder_scope(&folder, scope)?;
-                Ok(Self::Folder(folder))
+                Ok(folder.map(Self::Folder))
             }
         }
     }

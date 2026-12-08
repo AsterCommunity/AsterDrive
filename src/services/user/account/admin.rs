@@ -474,7 +474,6 @@ where
     };
     PurgeGuard::Mutation.enforce_on(txn, scope, clock).await?;
     let user = user_repo::lock_by_id(txn, target_user_id).await?;
-    let now = clock.now(&user)?;
     ensure_force_deletable(&user)?;
 
     let share_count = share_repo::delete_all_by_user(txn, target_user_id).await?;
@@ -487,7 +486,7 @@ where
     let file_count = all_files.len();
     let parent_ids: Vec<Option<i64>> = all_files.iter().map(|file| file.folder_id).collect();
     let purged =
-        crate::services::files::file::purge_files_on(txn, effects, scope, all_files, now).await?;
+        crate::services::files::file::purge_files_on(txn, effects, scope, all_files, clock).await?;
     if purged.purged > 0 {
         effects.publish_storage_change(
             storage_change::StorageChangeEvent::new_for_resource_scope(
@@ -558,7 +557,7 @@ where
 
     Ok(ForceDeleteSummary {
         user_id: user.id,
-        username: user.username,
+        username: user.username.clone(),
         file_count,
         folder_count,
         share_count,

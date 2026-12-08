@@ -24,19 +24,15 @@ pub async fn find_by_id<C: ConnectionTrait>(db: &C, id: &str) -> Result<upload_s
 /// Finds an upload session by id with an exclusive row lock on PostgreSQL and MySQL.
 ///
 /// Other backends fall back to an unlocked read.
-pub async fn lock_by_id<C: aster_forge_db::transaction::InTransaction>(
-    db: &C,
+pub async fn lock_by_id<'t, C: aster_forge_db::transaction::InTransaction>(
+    db: &'t C,
     id: &str,
-) -> Result<upload_session::Model> {
+) -> Result<aster_forge_db::lock::Locked<'t, upload_session::Model>> {
     UploadSession::find_by_id(id.to_string())
         .one_for_update(db)
         .await
-        .map(|locked| {
-            locked
-                .into_option()
-                .map(aster_forge_db::lock::Locked::into_row)
-        })
         .map_err(AsterError::from)?
+        .into_option()
         .ok_or_else(|| AsterError::upload_session_not_found(format!("session {id}")))
 }
 

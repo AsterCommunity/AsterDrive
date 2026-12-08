@@ -28,12 +28,16 @@ pub(crate) async fn lock_scope_on<C: aster_forge_db::transaction::InTransaction>
     lock::lock_workspace_for_mutation_on(db, workspace).await
 }
 
+/// Returns the scope lock's witness: the workspace namespace row, locked until the transaction
+/// ends.
 pub(crate) async fn admit_mutation_on<C: aster_forge_db::transaction::InTransaction>(
     db: &C,
     scope: impl Into<WorkspaceResourceScope>,
-) -> Result<()> {
+) -> Result<
+    aster_forge_db::lock::Locked<'_, aster_drive_model::entities::resource_lock_namespace::Model>,
+> {
     let scope = scope.into();
-    let _scope_lock = lock_scope_on(db, scope).await?;
+    let scope_lock = lock_scope_on(db, scope).await?;
     let (workspace_type, workspace_id) = match scope {
         WorkspaceResourceScope::Personal { user_id } => LockWorkspace::Personal { user_id },
         WorkspaceResourceScope::Team { team_id } => LockWorkspace::Team { team_id },
@@ -53,7 +57,7 @@ pub(crate) async fn admit_mutation_on<C: aster_forge_db::transaction::InTransact
         )
         .with_api_error_code(ApiErrorCode::TrashPurgeInProgress));
     }
-    Ok(())
+    Ok(scope_lock)
 }
 
 /// Fence every destructive transaction, including an old worker after lease takeover.
@@ -117,7 +121,7 @@ impl PurgeGuard {
         clock: &aster_forge_db::clock::Clock,
     ) -> Result<()> {
         match self {
-            Self::Mutation => admit_mutation_on(db, scope).await,
+            Self::Mutation => admit_mutation_on(db, scope).await.map(|_scope_lock| ()),
             Self::Task(lease) => fence_purge_on(db, scope, lease, clock).await,
             Self::Maintenance => lock_scope_on(db, scope).await.map(|_scope_lock| ()),
         }

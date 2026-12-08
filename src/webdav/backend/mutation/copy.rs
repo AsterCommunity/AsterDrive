@@ -93,7 +93,8 @@ impl AsterDavFs {
                             {
                                 ResolvedNode::File(file) => file_repo::lock_by_id(txn, file.id)
                                     .await
-                                    .map_err(super::super::map_product_mutation_error)?,
+                                    .map_err(super::super::map_product_mutation_error)?
+                                    .into_row(),
                                 _ => {
                                     return Err(AsterDavMutationError::FileSystem(
                                         FsError::Forbidden,
@@ -149,7 +150,8 @@ impl AsterDavFs {
                             request.clock(),
                         )
                         .await
-                        .map_err(super::super::map_product_mutation_error)?,
+                        .map_err(super::super::map_product_mutation_error)?
+                        .into_row(),
                     ),
                     _ => None,
                 };

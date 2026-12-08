@@ -189,7 +189,7 @@ pub(crate) async fn batch_duplicate_file_records_with_specs_in_scope(
             &crate::services::files::lock::SubmittedLockCredentials::none(),
         )
         .await?;
-    storage::lock_storage_usage(&txn, scope).await?;
+    let _usage = storage::lock_storage_usage(&txn, scope).await?;
     let created_by_username = load_scope_actor_username(&txn, scope).await?;
 
     // 原子性地增加配额（CAS 语义：如果 quota > 0 且 used + total_size > quota，则失败）
@@ -367,7 +367,7 @@ pub(crate) async fn duplicate_file_record_without_initial_revision_in_scope_on<
     let now = creation.now();
     let blob_size = blob.size;
 
-    storage::lock_storage_usage(db, scope).await?;
+    let _usage = storage::lock_storage_usage(db, scope).await?;
     let created_by_username = load_scope_actor_username(db, scope).await?;
     storage::check_quota(db, scope, blob_size).await?;
 
@@ -512,7 +512,7 @@ pub(crate) async fn batch_duplicate_file_records_to_mixed_folders_in_scope(
             )
             .await?;
     }
-    storage::lock_storage_usage(&txn, scope).await?;
+    let _usage = storage::lock_storage_usage(&txn, scope).await?;
     let created_by_username = load_scope_actor_username(&txn, scope).await?;
     storage::check_quota(&txn, scope, total_size).await?;
 

@@ -398,13 +398,14 @@ fn map_folder_lookup_error(folder_id: i64, error: AsterError) -> AsterError {
 }
 
 pub(crate) async fn lock_folder_access_on<
+    't,
     C: aster_forge_db::transaction::InTransaction + crate::db::authority::AuthorityConnection,
 >(
-    db: &C,
+    db: &'t C,
     scope: WorkspaceStorageScope,
     folder_id: i64,
     clock: &aster_forge_db::clock::Clock,
-) -> Result<folder::Model> {
+) -> Result<aster_forge_db::lock::Locked<'t, folder::Model>> {
     let access = authorize_workspace_on(
         db,
         scope,

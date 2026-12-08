@@ -90,16 +90,12 @@ pub async fn find_by_id<C: ConnectionTrait>(db: &C, id: i64) -> Result<team::Mod
 pub async fn lock_by_id<C: aster_forge_db::transaction::InTransaction>(
     db: &C,
     id: i64,
-) -> Result<team::Model> {
+) -> Result<aster_forge_db::lock::Locked<'_, team::Model>> {
     Team::find_by_id(id)
         .one_for_update(db)
         .await
-        .map(|locked| {
-            locked
-                .into_option()
-                .map(aster_forge_db::lock::Locked::into_row)
-        })
         .map_err(AsterError::from)?
+        .into_option()
         .ok_or_else(|| AsterError::record_not_found(format!("team #{id}")))
 }
 
@@ -136,18 +132,14 @@ pub async fn find_archived_by_id<C: ConnectionTrait>(db: &C, id: i64) -> Result<
 pub async fn lock_active_by_id<C: aster_forge_db::transaction::InTransaction>(
     db: &C,
     id: i64,
-) -> Result<team::Model> {
+) -> Result<aster_forge_db::lock::Locked<'_, team::Model>> {
     Team::find()
         .filter(team::Column::Id.eq(id))
         .filter(team::Column::ArchivedAt.is_null())
         .one_for_update(db)
         .await
-        .map(|locked| {
-            locked
-                .into_option()
-                .map(aster_forge_db::lock::Locked::into_row)
-        })
         .map_err(AsterError::from)?
+        .into_option()
         .ok_or_else(|| AsterError::record_not_found(format!("team #{id}")))
 }
 

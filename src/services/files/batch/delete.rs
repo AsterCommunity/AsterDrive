@@ -132,7 +132,9 @@ pub(crate) async fn batch_delete_in_scope(
                 let _namespace =
                     crate::services::files::lock::lock_workspace_for_mutation_on(txn, workspace)
                         .await?;
-                crate::services::files::trash::coordination::admit_mutation_on(txn, scope).await?;
+                let _admission =
+                    crate::services::files::trash::coordination::admit_mutation_on(txn, scope)
+                        .await?;
 
                 let mut folder_ids_to_delete = HashSet::new();
                 for folder_id in &root_folder_ids_to_delete {
@@ -145,7 +147,8 @@ pub(crate) async fn batch_delete_in_scope(
                         &crate::services::workspace::scope::WorkspaceAccessConstraints::default(),
                         &state.forge_stores.clock,
                     )
-                    .await?;
+                    .await?
+                    .into_row();
                     file_ids_to_delete.extend(locked.file_ids);
                     folder_ids_to_delete.extend(locked.folder_ids);
                 }
@@ -164,7 +167,7 @@ pub(crate) async fn batch_delete_in_scope(
                         &state.forge_stores.clock,
                     )
                     .await?;
-                    before_files.push(current);
+                    before_files.push(current.into_row());
                 }
 
                 let mut folder_ids_to_delete: Vec<i64> = folder_ids_to_delete.into_iter().collect();
@@ -182,7 +185,7 @@ pub(crate) async fn batch_delete_in_scope(
                         &state.forge_stores.clock,
                     )
                     .await?;
-                    before_folders.push(current);
+                    before_folders.push(current.into_row());
                 }
 
                 let access = crate::services::workspace::scope::authorize_workspace_on(

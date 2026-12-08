@@ -137,7 +137,8 @@ async fn create_folder_tree_mutation_task_in_scope_with_failed_barrier<
     )
     .await?;
     let txn = transaction::begin(state.writer_db()).await?;
-    crate::services::files::trash::coordination::admit_mutation_on(&txn, scope).await?;
+    let admission =
+        crate::services::files::trash::coordination::admit_mutation_on(&txn, scope).await?;
     let root = folder_repo::find_by_id(&txn, folder_id).await?;
     ensure_root_scope(&root, scope)?;
     ensure_operation_state(&root, operation)?;
@@ -150,23 +151,21 @@ async fn create_folder_tree_mutation_task_in_scope_with_failed_barrier<
         FolderTreeMutationOperation::Restore => "Restore folder tree",
     };
     let dedupe_key = folder_tree_dedupe_key(scope, &root, operation)?;
-    let create_request = || {
-        TypedTaskCreate::<FolderTreeMutationTask>::new(
-            display_name,
-            payload.clone(),
-            state.forge_stores().clock.now_unlocked(
-                aster_forge_db::clock::WaitBound::RowLocksOf("a background task transaction"),
-            )?,
-        )
-        .in_scope(scope)
-        .dedupe_key(dedupe_key.clone())
+    // Each request is stamped at a time read under its transaction's scope lock.
+    let create_request = |now| {
+        TypedTaskCreate::<FolderTreeMutationTask>::new(display_name, payload.clone(), now)
+            .in_scope(scope)
+            .dedupe_key(dedupe_key.clone())
     };
     // Scope serialization lets us resolve dedupe before INSERT. A uniqueness error would
     // abort a PostgreSQL transaction, making the generic post-error lookup unusable here.
     let mut task = match background_task_repo::find_by_dedupe_key(&txn, dedupe_key.as_str()).await?
     {
         Some(existing) => existing,
-        None => insert_typed_task_record(state, &txn, create_request()).await?,
+        None => {
+            let now = state.forge_stores().clock.now(&admission)?;
+            insert_typed_task_record(state, &txn, create_request(now)).await?
+        }
     };
     transaction::commit(txn).await?;
     if task.status == aster_drive_model::types::BackgroundTaskStatus::Failed {
@@ -175,12 +174,16 @@ async fn create_folder_tree_mutation_task_in_scope_with_failed_barrier<
             barrier.wait().await;
         }
         let txn = transaction::begin(state.writer_db()).await?;
-        crate::services::files::trash::coordination::admit_mutation_on(&txn, scope).await?;
+        let admission =
+            crate::services::files::trash::coordination::admit_mutation_on(&txn, scope).await?;
         background_task_repo::clear_unsuccessful_dedupe_key(&txn, task.id, dedupe_key.as_str())
             .await?;
         task = match background_task_repo::find_by_dedupe_key(&txn, dedupe_key.as_str()).await? {
             Some(existing) => existing,
-            None => insert_typed_task_record(state, &txn, create_request()).await?,
+            None => {
+                let now = state.forge_stores().clock.now(&admission)?;
+                insert_typed_task_record(state, &txn, create_request(now)).await?
+            }
         };
         transaction::commit(txn).await?;
     }
@@ -555,7 +558,9 @@ async fn finalize_operation(
         StorageCommitEffects::new(state),
         async |txn, effects| {
             let result: Result<(FolderTreeMutationTaskResult, Option<i64>, Option<i64>)> = async {
-                crate::services::files::trash::coordination::admit_mutation_on(txn, scope).await?;
+                let _admission =
+                    crate::services::files::trash::coordination::admit_mutation_on(txn, scope)
+                        .await?;
                 let operation = match payload.operation {
                     FolderTreeMutationOperation::Delete => {
                         crate::services::workspace::scope::WorkspaceOperation::Delete
@@ -1384,9 +1389,10 @@ mod tests {
         transaction::commit(txn).await.unwrap();
         // Another personal scope is unaffected even when it shares this database/process.
         let txn = transaction::begin(state.writer_db()).await.unwrap();
-        admit_mutation_on(&txn, WorkspaceStorageScope::Personal { user_id: other.id })
-            .await
-            .unwrap();
+        let _admission =
+            admit_mutation_on(&txn, WorkspaceStorageScope::Personal { user_id: other.id })
+                .await
+                .unwrap();
         transaction::commit(txn).await.unwrap();
         // Lease times relative to the clock the fence reads after its locks.
         let fence_now = state

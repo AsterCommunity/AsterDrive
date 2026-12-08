@@ -62,7 +62,8 @@ pub(crate) async fn delete_in_scope_on<
     source: crate::services::workspace::activity::ActivitySource,
     clock: &aster_forge_db::clock::Clock,
 ) -> Result<file::Model> {
-    crate::services::files::trash::coordination::admit_mutation_on(db, scope).await?;
+    let _admission =
+        crate::services::files::trash::coordination::admit_mutation_on(db, scope).await?;
     let access = crate::services::workspace::scope::authorize_workspace_on(
         db,
         scope,
@@ -108,7 +109,7 @@ pub(crate) async fn delete_in_scope_on<
         aster_drive_model::types::AuditAction::FileDelete,
     )
     .await?;
-    Ok(file)
+    Ok(file.into_row())
 }
 
 /// 删除文件（软删除 → 回收站）

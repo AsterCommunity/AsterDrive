@@ -1575,17 +1575,9 @@ async fn test_integrity_fix_repairs_storage_usage_and_blob_ref_counts() {
         .await
         .unwrap();
     assert_eq!(blob_drifts.len(), 1);
-    integrity::repair_blob_ref_counts(
-        state.writer_db(),
-        None,
-        state
-            .forge_stores
-            .clock
-            .now_unlocked(aster_forge_db::clock::WaitBound::NoLock)
-            .unwrap(),
-    )
-    .await
-    .unwrap();
+    integrity::repair_blob_ref_counts(state.writer_db(), None, &state.forge_stores.clock)
+        .await
+        .unwrap();
     assert!(
         integrity::audit_blob_ref_counts(state.writer_db(), None)
             .await
@@ -1825,17 +1817,9 @@ async fn test_integrity_ref_count_repair_recounts_after_audited_snapshot() {
     // A later successful publication changes the truth after doctor produced its report.
     let second = store_test_file(&state, user.id, "second.txt", b"fresh reference truth").await;
     assert_eq!(first.blob_id, second.blob_id);
-    integrity::repair_blob_ref_counts(
-        state.writer_db(),
-        None,
-        state
-            .forge_stores
-            .clock
-            .now_unlocked(aster_forge_db::clock::WaitBound::NoLock)
-            .unwrap(),
-    )
-    .await
-    .unwrap();
+    integrity::repair_blob_ref_counts(state.writer_db(), None, &state.forge_stores.clock)
+        .await
+        .unwrap();
     let current = file_repo::find_blob_by_id(state.writer_db(), first.blob_id)
         .await
         .unwrap();
@@ -1879,7 +1863,7 @@ async fn test_integrity_ref_count_repair_preserves_cleanup_claims() {
             .await
             .unwrap()
     );
-    integrity::repair_blob_ref_counts(state.writer_db(), None, now)
+    integrity::repair_blob_ref_counts(state.writer_db(), None, &state.forge_stores.clock)
         .await
         .unwrap();
     assert_eq!(
@@ -1890,7 +1874,7 @@ async fn test_integrity_ref_count_repair_preserves_cleanup_claims() {
         file_repo::BLOB_CLEANUP_CLAIMED_REF_COUNT
     );
     assert_eq!(
-        integrity::repair_blob_ref_counts(state.writer_db(), None, now)
+        integrity::repair_blob_ref_counts(state.writer_db(), None, &state.forge_stores.clock)
             .await
             .unwrap(),
         0

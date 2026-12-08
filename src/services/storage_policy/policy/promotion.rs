@@ -219,20 +219,10 @@ async fn commit_connector_promotion(
     let txn = transaction::begin(state.writer_db()).await?;
     let locked = policy_repo::lock_by_id(&txn, policy_id).await?;
     ensure_promotion_policy_unchanged(&commit.existing, &locked)?;
-    ensure_no_active_uploads(
-        &txn,
-        policy_id,
-        state
-            .forge_stores()
-            .clock
-            .now_unlocked(aster_forge_db::clock::WaitBound::RowLocksOf(
-                "a storage topology transaction",
-            ))?,
-    )
-    .await?;
+    ensure_no_active_uploads(&txn, policy_id, state.forge_stores().clock.now(&locked)?).await?;
     let result = policy_repo::promote_connector(
         &txn,
-        locked,
+        locked.into_row(),
         commit.target_connector_id.as_str().to_string(),
         commit.encoded_storage_config,
     )

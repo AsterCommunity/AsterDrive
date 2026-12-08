@@ -771,7 +771,7 @@ async fn hold_team_quota_row(
     let txn = aster_forge_db::transaction::begin(state.writer_db())
         .await
         .unwrap();
-    team_repo::lock_by_id(&txn, team_id).await.unwrap();
+    let _team = team_repo::lock_by_id(&txn, team_id).await.unwrap();
     Some(txn)
 }
 
