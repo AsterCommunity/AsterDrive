@@ -148,6 +148,18 @@ pub async fn advance_updated_at_in_folders<C: ConnectionTrait>(
     Ok(advanced)
 }
 
+/// Puts every file of the folder `from`, trashed ones included, into the folder `to`. Their
+/// timestamps stay: the caller keeps their URLs.
+pub(crate) async fn reparent_files<C: ConnectionTrait>(db: &C, from: i64, to: i64) -> Result<()> {
+    File::update_many()
+        .col_expr(file::Column::FolderId, Expr::value(Some(to)))
+        .filter(file::Column::FolderId.eq(from))
+        .exec(db)
+        .await
+        .map_err(AsterError::from)?;
+    Ok(())
+}
+
 /// Repoints every file row backed by `old_blob_id` to `new_blob_id` (blob merge during
 /// migration/dedup) and refreshes their `updated_at`. Returns the number of rows moved;
 /// no-op returning 0 when the two ids are equal.

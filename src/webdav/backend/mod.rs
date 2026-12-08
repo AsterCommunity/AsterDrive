@@ -7,7 +7,7 @@ pub mod file;
 pub mod lock;
 mod metadata;
 mod mutation;
-pub(crate) use mutation::DeleteTarget;
+pub(crate) use mutation::{CreatedCollection, DeleteTarget, KeptRow};
 pub mod path_resolver;
 mod properties;
 mod representation;

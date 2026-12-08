@@ -11,6 +11,7 @@ pub use common::{
     duplicate_name_error, duplicate_name_message, is_any_duplicate_name_error,
     is_duplicate_name_error, map_bulk_name_db_err, map_name_db_err,
 };
+pub(crate) use mutation::reparent_children;
 pub use mutation::{
     advance_updated_at, clear_policy_references, create, create_many,
     create_or_find_by_name_in_parent, create_or_find_by_name_in_parent_with_created,

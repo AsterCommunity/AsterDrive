@@ -13,6 +13,7 @@ use super::super::{
     AsterDavFs, AsterDavMutationError, DavMutationConditions, DeletedResource, ResolvedNode,
     copy_visible_entity_properties_on, lock, path_resolver, revalidate_http_conditions,
 };
+use super::keep_row::CreatedCollection;
 use super::safety::{ensure_overwrite_allowed, ensure_valid_name, identity, parent_inside_source};
 use crate::services::files::lock::LockRoot;
 
@@ -24,6 +25,8 @@ impl AsterDavFs {
     /// A COPY may: a `Depth: 0` COPY of `/a/` to `/a/x/` creates one empty collection, and a COPY
     /// with members has been refused by the tree transfer before any step. An existing destination
     /// under `Overwrite: F` is 412; a new collection deeper than the folder limit is 400.
+    ///
+    /// Returns the folder a MOVE created, so that its last step can keep the source row.
     pub(crate) async fn prepare_collection_with_locks(
         &self,
         source: &DavPath,
@@ -31,8 +34,8 @@ impl AsterDavFs {
         operation: DavMutationOperation,
         overwrite: DavOverwrite,
         conditions: DavMutationConditions<'_>,
-    ) -> Result<(), AsterDavMutationError> {
-        let (_, destination_folder, overwritten, source_folder) = transaction::with_effects(
+    ) -> Result<Option<CreatedCollection>, AsterDavMutationError> {
+        let (created, destination_folder, overwritten, source_folder) = transaction::with_effects(
             self.state.writer_db(),
             StorageCommitEffects::new(&self.state),
             async |txn, effects| {
@@ -246,6 +249,12 @@ impl AsterDavFs {
             &destination_folder,
         )
         .await;
-        Ok(())
+        Ok(
+            (created && operation == DavMutationOperation::Move).then(|| CreatedCollection {
+                source_id: source_folder.id,
+                folder_id: destination_folder.id,
+                path: destination.clone(),
+            }),
+        )
     }
 }

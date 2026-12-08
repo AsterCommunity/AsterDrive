@@ -6,11 +6,11 @@ use aster_forge_webdav::{
     DavBackendError, DavBackendErrorKind, DavConditionalOutcome, DavConditionalResource,
     DavCopyMoveMethod, DavDirectoryPageLimits, DavMetaData, DavMethod, DavMutationCommand,
     DavMutationExecutorLimits, DavMutationOperation, DavMutationPlanError, DavMutationPort,
-    DavMutationRequest, DavMutationStepError, DavMutationStepKind, DavNeverCancelled,
-    DavRequestHead, DavResourceKind, DavResponse, DavTraversalLimits, DavTreeTransfer,
-    DavTreeTransferOutcome, collection_created_response, execute_recursive_mutation,
-    mutation_outcome_response, mutation_plan_error_response, plan_copy_move_request,
-    validate_collection_create_target, validate_delete_target,
+    DavMutationRequest, DavMutationStepError, DavMutationStepKind, DavMutationTargetRole,
+    DavNeverCancelled, DavRequestHead, DavResourceKind, DavResponse, DavTraversalLimits,
+    DavTreeTransfer, DavTreeTransferOutcome, collection_created_response,
+    execute_recursive_mutation, mutation_outcome_response, mutation_plan_error_response,
+    plan_copy_move_request, validate_collection_create_target, validate_delete_target,
 };
 
 use crate::services::files::folder::FolderTreeTraversalLimits;
@@ -44,9 +44,36 @@ struct AsterDavMutationPort<'a> {
     request_head: &'a DavRequestHead,
     credentials: &'a DavMutationCredentials,
     http_headers: &'a http::HeaderMap,
+    /// The folders this MOVE created, by the id of the source folder each stands for. The last
+    /// step of a collection names only its source.
+    created: std::sync::Mutex<std::collections::HashMap<i64, backend::CreatedCollection>>,
 }
 
 impl AsterDavMutationPort<'_> {
+    /// The last step of a moved collection: its row replaces the folder this MOVE created for it,
+    /// or goes to the trash when that is not possible.
+    async fn finish_moved_collection(
+        &self,
+        source: &aster_forge_webdav::DavPath,
+    ) -> Result<backend::KeptRow, backend::AsterDavMutationError> {
+        let created = match self.dav_fs.folder_id_for_write(source).await {
+            Some(source_id) => self
+                .created
+                .lock()
+                .unwrap_or_else(|poisoned| poisoned.into_inner())
+                .remove(&source_id),
+            None => None,
+        };
+        match created {
+            Some(created) => {
+                self.dav_fs
+                    .keep_moved_row(source, &created, self.conditions())
+                    .await
+            }
+            None => Ok(backend::KeptRow::No),
+        }
+    }
+
     fn conditions(&self) -> backend::DavMutationConditions<'_> {
         backend::DavMutationConditions {
             credentials: self.credentials,
@@ -108,6 +135,14 @@ impl DavMutationPort for AsterDavMutationPort<'_> {
                         conditions,
                     )
                     .await
+                    .map(|created| {
+                        if let Some(created) = created {
+                            self.created
+                                .lock()
+                                .unwrap_or_else(|poisoned| poisoned.into_inner())
+                                .insert(created.source_id, created);
+                        }
+                    })
             }
             DavMutationStepKind::DeleteFile => {
                 self.dav_fs
@@ -121,15 +156,27 @@ impl DavMutationPort for AsterDavMutationPort<'_> {
                     .await
             }
             DavMutationStepKind::DeleteCollection => {
-                self.dav_fs
-                    .delete_with_locks(
-                        &command.source,
-                        backend::DeleteTarget::EmptyCollection,
-                        command.operation,
-                        command.role,
-                        conditions,
-                    )
-                    .await
+                let kept = match (command.operation, command.role) {
+                    (DavMutationOperation::Move, DavMutationTargetRole::Source) => {
+                        self.finish_moved_collection(&command.source).await
+                    }
+                    _ => Ok(backend::KeptRow::No),
+                };
+                match kept {
+                    Ok(backend::KeptRow::Yes) => Ok(()),
+                    Ok(backend::KeptRow::No) => {
+                        self.dav_fs
+                            .delete_with_locks(
+                                &command.source,
+                                backend::DeleteTarget::EmptyCollection,
+                                command.operation,
+                                command.role,
+                                conditions,
+                            )
+                            .await
+                    }
+                    Err(error) => Err(error),
+                }
             }
         };
         match result {
@@ -369,7 +416,7 @@ pub(crate) async fn handle_delete(
                 backend::DeleteTarget::File
             },
             DavMutationOperation::Delete,
-            aster_forge_webdav::DavMutationTargetRole::Source,
+            DavMutationTargetRole::Source,
             conditions,
         )
         .await
@@ -563,6 +610,7 @@ pub(crate) async fn handle_copy_move(
         request_head,
         credentials: &credentials,
         http_headers,
+        created: Default::default(),
     };
     let enumerator = dav_fs.write_directory_enumerator();
     let outcome = execute_recursive_mutation(

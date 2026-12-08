@@ -566,6 +566,17 @@ pub async fn list_temp_keys_by_policy<C: ConnectionTrait>(
     Ok(keys.into_iter().flatten().collect())
 }
 
+/// Points the upload sessions into the folder `from` at `to`.
+pub(crate) async fn rebind_folder<C: ConnectionTrait>(db: &C, from: i64, to: i64) -> Result<()> {
+    UploadSession::update_many()
+        .col_expr(upload_session::Column::FolderId, Expr::value(Some(to)))
+        .filter(upload_session::Column::FolderId.eq(from))
+        .exec(db)
+        .await
+        .map_err(AsterError::from)?;
+    Ok(())
+}
+
 /// 批量删除用户的所有上传会话
 pub async fn delete_all_by_user<C: ConnectionTrait>(db: &C, user_id: i64) -> Result<u64> {
     let res = UploadSession::delete_many()

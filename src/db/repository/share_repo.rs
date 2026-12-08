@@ -477,6 +477,29 @@ pub async fn delete_by_folder_ids<C: ConnectionTrait>(db: &C, folder_ids: &[i64]
     Ok(res.rows_affected)
 }
 
+/// Points the shares of the folder `from` at `to` and returns their tokens.
+pub(crate) async fn rebind_folder<C: ConnectionTrait>(
+    db: &C,
+    from: i64,
+    to: i64,
+) -> Result<Vec<String>> {
+    let tokens = Share::find()
+        .select_only()
+        .column(share::Column::Token)
+        .filter(share::Column::FolderId.eq(from))
+        .into_tuple::<String>()
+        .all(db)
+        .await
+        .map_err(AsterError::from)?;
+    Share::update_many()
+        .col_expr(share::Column::FolderId, Expr::value(Some(to)))
+        .filter(share::Column::FolderId.eq(from))
+        .exec(db)
+        .await
+        .map_err(AsterError::from)?;
+    Ok(tokens)
+}
+
 /// 原子递增 view_count
 pub async fn increment_view_count<C: ConnectionTrait>(db: &C, id: i64) -> Result<()> {
     Share::update_many()

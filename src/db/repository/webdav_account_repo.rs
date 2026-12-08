@@ -205,6 +205,29 @@ pub async fn delete(db: &DatabaseConnection, id: i64) -> Result<()> {
     Ok(())
 }
 
+/// Points the accounts mounted at the folder `from` at `to` and returns their usernames.
+pub(crate) async fn rebind_root_folder<C: ConnectionTrait>(
+    db: &C,
+    from: i64,
+    to: i64,
+) -> Result<Vec<String>> {
+    let accounts = WebdavAccount::find()
+        .filter(webdav_account::Column::RootFolderId.eq(from))
+        .all(db)
+        .await
+        .map_err(AsterError::from)?;
+    WebdavAccount::update_many()
+        .col_expr(webdav_account::Column::RootFolderId, Expr::value(Some(to)))
+        .filter(webdav_account::Column::RootFolderId.eq(from))
+        .exec(db)
+        .await
+        .map_err(AsterError::from)?;
+    Ok(accounts
+        .into_iter()
+        .map(|account| account.username)
+        .collect())
+}
+
 /// 批量删除用户的所有 WebDAV 账号
 pub async fn delete_all_by_user<C: ConnectionTrait>(db: &C, user_id: i64) -> Result<u64> {
     let res = WebdavAccount::delete_many()

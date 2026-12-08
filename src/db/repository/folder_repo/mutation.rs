@@ -254,6 +254,22 @@ pub async fn advance_updated_at<C: ConnectionTrait>(
     Ok(advanced)
 }
 
+/// Gives every child folder of `from`, trashed ones included, the parent `to`. Their timestamps
+/// stay: the caller keeps their URLs.
+pub(crate) async fn reparent_children<C: ConnectionTrait>(
+    db: &C,
+    from: i64,
+    to: i64,
+) -> Result<()> {
+    Folder::update_many()
+        .col_expr(folder::Column::ParentId, Expr::value(Some(to)))
+        .filter(folder::Column::ParentId.eq(from))
+        .exec(db)
+        .await
+        .map_err(AsterError::from)?;
+    Ok(())
+}
+
 /// 硬删除文件夹记录（回收站清理用）
 pub async fn delete<C: ConnectionTrait>(db: &C, id: i64) -> Result<()> {
     Folder::delete_by_id(id)
