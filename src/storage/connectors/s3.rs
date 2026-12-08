@@ -258,7 +258,7 @@ impl StorageConnector for S3Connector {
     fn localization(&self) -> Result<aster_drive_storage::StorageConnectorLocalization> {
         let descriptor = Self::descriptor_definition();
         super::localization::builtin_connector_localization(
-            &Self::ID,
+            Self::ID,
             &descriptor,
             localization::MESSAGES,
         )

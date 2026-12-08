@@ -383,7 +383,7 @@ fn registry_exposes_each_builtin_connector_once_in_stable_order() {
     let descriptors = registry().descriptors();
     let actual = descriptors
         .iter()
-        .map(|descriptor| descriptor.connector_id.as_str())
+        .map(|descriptor| descriptor.connector_id.clone())
         .collect::<Vec<_>>();
     assert_eq!(
         actual,
@@ -1562,7 +1562,7 @@ fn alibaba_oss_connector_validates_endpoint_region_and_cname_contract() {
     assert_eq!(descriptor.related_issues, vec![450, 474, 685]);
     assert!(descriptor.promotions.iter().any(|promotion| {
         promotion.promotion_id.as_str() == "promote_from_s3"
-            && promotion.source_connector_id.as_str() == S3Connector::ID
+            && promotion.source_connector_id == S3Connector::ID
             && promotion
                 .config_mappings
                 .iter()
@@ -1774,7 +1774,7 @@ fn huawei_obs_connector_declares_native_signature_and_addressing_contract() {
     assert_eq!(descriptor.related_issues, vec![451, 686]);
     assert!(descriptor.promotions.iter().any(|promotion| {
         promotion.promotion_id.as_str() == "promote_from_s3"
-            && promotion.source_connector_id.as_str() == S3Connector::ID
+            && promotion.source_connector_id == S3Connector::ID
             && promotion
                 .config_mappings
                 .iter()
