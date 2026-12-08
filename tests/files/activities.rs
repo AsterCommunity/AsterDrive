@@ -26,6 +26,60 @@ macro_rules! request {
     }};
 }
 
+/// A personal WebDAV account of `user_id`, as a Basic `Authorization` value.
+async fn webdav_auth(state: &aster_drive::runtime::PrimaryAppState, user_id: i64) -> String {
+    use base64::Engine;
+    use sea_orm::{ActiveModelTrait, Set};
+    let now = chrono::Utc::now();
+    let username = format!("dav-{}", uuid::Uuid::new_v4().simple());
+    let password = format!("TEST_PASSWORD_{}", uuid::Uuid::new_v4().simple());
+    aster_drive_model::entities::webdav_account::ActiveModel {
+        user_id: Set(user_id),
+        username: Set(username.clone()),
+        password_hash: Set(aster_forge_crypto::hash_password(&password).unwrap()),
+        is_active: Set(true),
+        created_at: Set(now),
+        updated_at: Set(now),
+        ..Default::default()
+    }
+    .insert(state.writer_db())
+    .await
+    .unwrap();
+    format!(
+        "Basic {}",
+        base64::engine::general_purpose::STANDARD.encode(format!("{username}:{password}"))
+    )
+}
+
+/// Sends one WebDAV request and returns its status.
+async fn webdav(
+    state: &aster_drive::runtime::PrimaryAppState,
+    auth: &str,
+    method: &str,
+    path: &str,
+    headers: &[(&str, &str)],
+) -> u16 {
+    use actix_web::{App, web};
+    let db = state.writer_db().clone();
+    let config = aster_drive::config::WebDavConfig::default();
+    let app = test::init_service(
+        App::new()
+            .app_data(web::Data::new(state.clone()))
+            .configure(move |cfg| aster_drive::webdav::configure(cfg, &config, &db)),
+    )
+    .await;
+    let mut request = test::TestRequest::with_uri(&format!("/webdav{path}"))
+        .method(actix_web::http::Method::from_bytes(method.as_bytes()).unwrap())
+        .insert_header(("Authorization", auth));
+    for header in headers {
+        request = request.insert_header(*header);
+    }
+    test::call_service(&app, request.to_request())
+        .await
+        .status()
+        .as_u16()
+}
+
 async fn events(
     state: &aster_drive::runtime::PrimaryAppState,
     kind: &str,
@@ -221,20 +275,19 @@ async fn failed_activity_insert_rolls_back_file_folder_and_notifications() {
         .unwrap()
         .is_none()
     );
-    use aster_forge_webdav::{DavFileSystem, DavPath};
-    let fs = aster_drive::webdav::backend::AsterDavFs::new(
-        state.clone(),
-        before.owner_user_id.unwrap(),
-        None,
-    );
-    assert!(
-        fs.copy(
-            &DavPath::new("/before.txt").unwrap(),
-            &DavPath::new("/overwrite-target.txt").unwrap()
-        )
-        .await
-        .is_err()
-    );
+    let auth = webdav_auth(&state, before.owner_user_id.unwrap()).await;
+    let status = webdav(
+        &state,
+        &auth,
+        "COPY",
+        "/before.txt",
+        &[
+            ("Destination", "/webdav/overwrite-target.txt"),
+            ("Overwrite", "T"),
+        ],
+    )
+    .await;
+    assert!(status >= 400, "the copy must fail, got {status}");
     assert_eq!(
         file_repo::find_by_id(state.writer_db(), destination)
             .await
@@ -977,24 +1030,18 @@ async fn buffered_content_update_records_edit_instead_of_upload() {
 
 #[actix_web::test]
 async fn generic_webdav_mutations_keep_source_and_overwrite_delete_activity() {
-    use aster_forge_webdav::{DavFileSystem, DavMutationCredentials, DavPath};
     let state = common::setup().await;
     let app = create_test_app!(state.clone());
     let (token, _) = register_and_login!(app);
     let id = common::create_empty_file_via_api(&app, &token, "dav-source.txt", None).await;
     let overwritten = common::create_empty_file_via_api(&app, &token, "dav-copy.txt", None).await;
     let file = file_repo::find_by_id(state.writer_db(), id).await.unwrap();
-    let fs = aster_drive::webdav::backend::AsterDavFs::new(
-        state.clone(),
-        file.created_by_user_id.unwrap(),
-        None,
+    let auth = webdav_auth(&state, file.created_by_user_id.unwrap()).await;
+    let copy = [("Destination", "/webdav/dav-copy.txt"), ("Overwrite", "T")];
+    assert_eq!(
+        webdav(&state, &auth, "COPY", "/dav-source.txt", &copy).await,
+        204
     );
-    fs.copy(
-        &DavPath::new("/dav-source.txt").unwrap(),
-        &DavPath::new("/dav-copy.txt").unwrap(),
-    )
-    .await
-    .unwrap();
     assert_eq!(
         events(&state, "file", overwritten)
             .await
@@ -1011,30 +1058,28 @@ async fn generic_webdav_mutations_keep_source_and_overwrite_delete_activity() {
             .source,
         "webdav"
     );
-    fs.rename(
-        &DavPath::new("/dav-source.txt").unwrap(),
-        &DavPath::new("/dav-renamed.txt").unwrap(),
-    )
-    .await
-    .unwrap();
-    fs.remove_file(&DavPath::new("/dav-renamed.txt").unwrap())
-        .await
-        .unwrap();
-    fs.create_dir(
-        &DavPath::new("/dav-folder").unwrap(),
-        DavMutationCredentials::default(),
-    )
-    .await
-    .unwrap();
-    fs.rename(
-        &DavPath::new("/dav-folder").unwrap(),
-        &DavPath::new("/dav-folder-renamed").unwrap(),
-    )
-    .await
-    .unwrap();
-    fs.remove_dir(&DavPath::new("/dav-folder-renamed").unwrap())
-        .await
-        .unwrap();
+    let rename = [("Destination", "/webdav/dav-renamed.txt")];
+    assert_eq!(
+        webdav(&state, &auth, "MOVE", "/dav-source.txt", &rename).await,
+        201
+    );
+    assert_eq!(
+        webdav(&state, &auth, "DELETE", "/dav-renamed.txt", &[]).await,
+        204
+    );
+    assert_eq!(
+        webdav(&state, &auth, "MKCOL", "/dav-folder/", &[]).await,
+        201
+    );
+    let rename = [("Destination", "/webdav/dav-folder-renamed/")];
+    assert_eq!(
+        webdav(&state, &auth, "MOVE", "/dav-folder/", &rename).await,
+        201
+    );
+    assert_eq!(
+        webdav(&state, &auth, "DELETE", "/dav-folder-renamed/", &[]).await,
+        204
+    );
     let rows = workspace_activity::Entity::find()
         .filter(workspace_activity::Column::Source.eq("webdav"))
         .all(state.writer_db())
