@@ -683,7 +683,7 @@ impl ResourceSnapshot {
         id: i64,
         clock: &aster_forge_db::clock::Clock,
     ) -> Result<aster_forge_db::lock::Locked<'t, Self>> {
-        use crate::services::files::lock::{self, SubmittedLockCredentials};
+        use crate::services::files::lock::{self, LockMutationCredentials};
         match kind {
             aster_drive_model::types::EntityType::File => {
                 let file = crate::db::repository::file_repo::lock_by_id(db, id).await?;
@@ -691,7 +691,7 @@ impl ResourceSnapshot {
                 let _current = lock::enforce_file_mutation_on(
                     db,
                     &file,
-                    &SubmittedLockCredentials::none(),
+                    &LockMutationCredentials::None,
                     clock,
                 )
                 .await?;
@@ -704,7 +704,7 @@ impl ResourceSnapshot {
                     db,
                     &folder,
                     aster_drive_model::types::LockDepth::Resource,
-                    &SubmittedLockCredentials::none(),
+                    &LockMutationCredentials::None,
                     clock,
                 )
                 .await?;

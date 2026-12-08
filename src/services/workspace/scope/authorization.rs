@@ -263,7 +263,7 @@ impl<'db, C: ConnectionTrait> AuthorizedWorkspaceAccess<'db, C> {
     pub(crate) async fn for_file_creation(
         self,
         folder_id: Option<i64>,
-        credentials: &crate::services::files::lock::SubmittedLockCredentials<'_>,
+        credentials: &crate::services::files::lock::LockMutationCredentials,
     ) -> Result<AuthorizedFileCreation<'db, C>>
     where
         C: aster_forge_db::transaction::InTransaction,
@@ -286,7 +286,7 @@ impl<'db, C: ConnectionTrait> AuthorizedWorkspaceAccess<'db, C> {
     pub(crate) async fn collection(
         &self,
         folder_id: Option<i64>,
-        credentials: &crate::services::files::lock::SubmittedLockCredentials<'_>,
+        credentials: &crate::services::files::lock::LockMutationCredentials,
     ) -> Result<()>
     where
         C: aster_forge_db::transaction::InTransaction,

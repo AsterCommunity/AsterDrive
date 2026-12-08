@@ -262,7 +262,7 @@ async fn create_frontier_children_from_plans_in_scope(
         access
             .collection(
                 Some(*parent_id),
-                &crate::services::files::lock::SubmittedLockCredentials::none(),
+                &crate::services::files::lock::LockMutationCredentials::None,
             )
             .await?;
     }
@@ -472,7 +472,7 @@ async fn copy_folder_tree_between_scopes(
     access
         .collection(
             dest_parent_id,
-            &crate::services::files::lock::SubmittedLockCredentials::none(),
+            &crate::services::files::lock::LockMutationCredentials::None,
         )
         .await?;
     super::hierarchy::ensure_insertion_depth_on(

@@ -16,7 +16,7 @@ use crate::errors::{AsterError, Result};
 use crate::runtime::{PrimaryAppState, TaskRuntimeState};
 use crate::services::commit_effects::StorageCommitEffects;
 use crate::services::events::storage_change;
-use crate::services::files::lock::{self, SubmittedLockCredentials};
+use crate::services::files::lock::{self, LockMutationCredentials};
 use crate::services::task::spec::{self, FolderTreeMutationTask, decode_payload_as};
 use crate::services::task::steps::{
     TASK_STEP_FOLDER_TREE, TASK_STEP_WAITING, parse_task_steps_json, serialize_task_steps,
@@ -30,6 +30,9 @@ use aster_drive_model::entities::{background_task, folder as folder_entity, reso
 use aster_drive_model::types::{EntityType, LockDepth, LockMode, LockOrigin};
 
 use super::{TypedTaskCreate, insert_typed_task_record, mark_task_progress, task_scope};
+
+mod lock_token;
+pub(crate) use lock_token::TaskLockToken;
 
 const PAGE_SIZE: u64 = 512;
 const MAX_BACKGROUND_DEPTH: usize = aster_drive_model::types::folder::MAX_FOLDER_DEPTH - 1;
@@ -323,7 +326,7 @@ async fn process_staging(
     steps: &mut [TaskStepInfo],
     #[cfg(test)] mut working_set_observer: Option<&mut TraversalWorkingSetObserver>,
 ) -> Result<()> {
-    let lock_tokens = [token.to_string()];
+    let lock_credentials = LockMutationCredentials::Task(TaskLockToken::new(token));
     let include_deleted = payload.operation == FolderTreeMutationOperation::Restore;
     let folder_scope = match scope {
         WorkspaceStorageScope::Personal { user_id } => {
@@ -382,7 +385,8 @@ async fn process_staging(
         if !frame.entered {
             let folder_id = frame.folder_id;
             let staged_total = transaction::with_transaction(state.writer_db(), async |txn| {
-                enforce_task_root_lock(txn, &root, &lock_tokens, &state.forge_stores.clock).await?;
+                enforce_task_root_lock(txn, &root, &lock_credentials, &state.forge_stores.clock)
+                    .await?;
                 folder_tree_operation_repo::stage_ids(
                     txn,
                     task.id,
@@ -403,7 +407,8 @@ async fn process_staging(
             let folder_id = frame.folder_id;
             let after = frame.next_file_after;
             let ids = transaction::with_transaction(state.writer_db(), async |txn| {
-                enforce_task_root_lock(txn, &root, &lock_tokens, &state.forge_stores.clock).await?;
+                enforce_task_root_lock(txn, &root, &lock_credentials, &state.forge_stores.clock)
+                    .await?;
                 file_repo::find_ids_by_folder_after_id_in_scope(
                     txn,
                     file_scope,
@@ -424,8 +429,13 @@ async fn process_staging(
                 }
                 let last = ids[ids.len() - 1];
                 let staged_total = transaction::with_transaction(state.writer_db(), async |txn| {
-                    enforce_task_root_lock(txn, &root, &lock_tokens, &state.forge_stores.clock)
-                        .await?;
+                    enforce_task_root_lock(
+                        txn,
+                        &root,
+                        &lock_credentials,
+                        &state.forge_stores.clock,
+                    )
+                    .await?;
                     folder_tree_operation_repo::stage_ids(txn, task.id, EntityType::File, &ids)
                         .await
                 })
@@ -444,7 +454,8 @@ async fn process_staging(
             let parent_id = frame.folder_id;
             let after = frame.next_child_after;
             let mut child_page = transaction::with_transaction(state.writer_db(), async |txn| {
-                enforce_task_root_lock(txn, &root, &lock_tokens, &state.forge_stores.clock).await?;
+                enforce_task_root_lock(txn, &root, &lock_credentials, &state.forge_stores.clock)
+                    .await?;
                 folder_repo::find_child_ids_after_id_in_scope(
                     txn,
                     folder_scope,
@@ -550,7 +561,7 @@ async fn finalize_operation(
     steps: &mut [TaskStepInfo],
 ) -> Result<()> {
     let clock = &state.forge_stores.clock;
-    let lock_tokens = [token.to_string()];
+    let lock_credentials = LockMutationCredentials::Task(TaskLockToken::new(token));
     context.ensure_active()?;
     let marker = operation_lock_marker(task.id);
     transaction::with_effects(
@@ -580,7 +591,7 @@ async fn finalize_operation(
                 let now = access.now();
                 let root = folder_repo::find_by_id(txn, payload.folder_id).await?;
                 ensure_root_scope(&root, scope)?;
-                enforce_task_root_lock(txn, &root, &lock_tokens, access.clock()).await?;
+                enforce_task_root_lock(txn, &root, &lock_credentials, access.clock()).await?;
                 let original_parent_id = root.parent_id;
                 let mut restored_parent_id = match payload.operation {
                     FolderTreeMutationOperation::Delete => root.parent_id,
@@ -594,13 +605,7 @@ async fn finalize_operation(
                 // task 的深度锁保护整棵树，但不涵盖其外部父集合。删除/恢复的成员变化
                 // 必须额外检查该集合；用当前任务 token 满足自己的锁，不绕过别人的锁。
                 access
-                    .collection(
-                        restored_parent_id,
-                        &SubmittedLockCredentials {
-                            holder_user_id: None,
-                            tokens: &lock_tokens,
-                        },
-                    )
+                    .collection(restored_parent_id, &lock_credentials)
                     .await?;
                 if payload.operation == FolderTreeMutationOperation::Restore {
                     let parent_chain =
@@ -942,21 +947,12 @@ pub(super) async fn cleanup_terminal_operation_on<C: aster_forge_db::transaction
 async fn enforce_task_root_lock<C: aster_forge_db::transaction::InTransaction>(
     db: &C,
     root: &folder_entity::Model,
-    tokens: &[String],
+    credentials: &LockMutationCredentials,
     clock: &aster_forge_db::clock::Clock,
 ) -> Result<()> {
-    lock::enforce_folder_mutation_on(
-        db,
-        root,
-        LockDepth::Infinity,
-        &SubmittedLockCredentials {
-            holder_user_id: None,
-            tokens,
-        },
-        clock,
-    )
-    .await
-    .map(|_| ())
+    lock::enforce_folder_mutation_on(db, root, LockDepth::Infinity, credentials, clock)
+        .await
+        .map(|_| ())
 }
 
 async fn update_task_progress(

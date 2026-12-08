@@ -118,7 +118,7 @@ pub(crate) async fn update_in_scope(
                 let f = crate::services::files::lock::enforce_file_mutation_on(
                     txn,
                     &snapshot,
-                    &crate::services::files::lock::SubmittedLockCredentials::none(),
+                    &crate::services::files::lock::LockMutationCredentials::None,
                     &state.forge_stores().clock,
                 )
                 .await?;
@@ -148,7 +148,7 @@ pub(crate) async fn update_in_scope(
                             txn,
                             workspace,
                             f.folder_id,
-                            &crate::services::files::lock::SubmittedLockCredentials::none(),
+                            &crate::services::files::lock::LockMutationCredentials::None,
                             &state.forge_stores().clock,
                         )
                         .await?;
@@ -156,7 +156,7 @@ pub(crate) async fn update_in_scope(
                             txn,
                             workspace,
                             target_folder,
-                            &crate::services::files::lock::SubmittedLockCredentials::none(),
+                            &crate::services::files::lock::LockMutationCredentials::None,
                             &state.forge_stores().clock,
                         )
                         .await?;

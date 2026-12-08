@@ -133,7 +133,7 @@ impl PreparedEmptyFile {
         &self,
         txn: &C,
         blob: &file_blob::Model,
-        credentials: &crate::services::files::lock::SubmittedLockCredentials<'_>,
+        credentials: &crate::services::files::lock::LockMutationCredentials,
         clock: &aster_forge_db::clock::Clock,
     ) -> Result<file::Model> {
         let access = crate::services::workspace::scope::authorize_workspace_on(

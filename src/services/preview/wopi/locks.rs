@@ -352,9 +352,9 @@ pub(crate) async fn ensure_wopi_putfile_lock_matches(
                 return Ok(WopiMutationAuthorization::Conflict(conflict));
             }
             Ok(WopiMutationAuthorization::Authorized(
-                crate::services::files::lock::LockMutationCredentials::SubmittedTokens(vec![
-                    active_lock.lock.token,
-                ]),
+                crate::services::files::lock::LockMutationCredentials::Wopi {
+                    token: active_lock.lock.token,
+                },
             ))
         }
         ActiveWopiLockState::Conflict(conflict) => {

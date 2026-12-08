@@ -371,7 +371,7 @@ async fn create_empty_transactional(
                 txn,
                 workspace,
                 folder_id,
-                &crate::services::files::lock::SubmittedLockCredentials::none(), access.clock(),
+                &crate::services::files::lock::LockMutationCredentials::None, access.clock(),
             )
             .await?;
             let (resolved_folder_id, resolved_folder) =
@@ -395,7 +395,7 @@ async fn create_empty_transactional(
                             txn,
                             workspace,
                             parent.folder_id,
-                            &crate::services::files::lock::SubmittedLockCredentials::none(), access.clock(),
+                            &crate::services::files::lock::LockMutationCredentials::None, access.clock(),
                         )
                         .await?;
                     }
@@ -425,7 +425,7 @@ async fn create_empty_transactional(
                 policy.id,
             )?;
             let blob = transaction_prepared.persist_blob_on(txn, now).await?;
-            let file = transaction_prepared.create_file_on(txn, &blob, &crate::services::files::lock::SubmittedLockCredentials::none(), &state.forge_stores.clock).await?;
+            let file = transaction_prepared.create_file_on(txn, &blob, &crate::services::files::lock::LockMutationCredentials::None, &state.forge_stores.clock).await?;
             if let Some(claim) = idempotency_claim {
                 file_create_idempotency_repo::complete(txn, claim, file.id).await?;
             }
@@ -523,11 +523,10 @@ pub(crate) async fn store_preuploaded_nondedup(
 
     let overwrite_ctx = if let Some(existing_id) = existing_file_id {
         let old_file = verify_file_access(state, scope, existing_id).await?;
-        let submitted = lock_credentials.submitted();
         if let Err(error) = crate::services::files::lock::enforce_file_mutation(
             db,
             &old_file,
-            &submitted,
+            &lock_credentials,
             &state.forge_stores.clock,
         )
         .await
@@ -707,7 +706,7 @@ pub(crate) async fn store_preuploaded_nondedup(
                     updated
                 } else {
                     let creation = access
-                        .for_file_creation(folder_id, &lock_credentials.submitted())
+                        .for_file_creation(folder_id, &lock_credentials)
                         .await?;
                     let created = create_file_from_blob(CreateFileFromBlobParams {
                         creation: &creation,
@@ -801,10 +800,13 @@ async fn revalidate_preuploaded_overwrite_target<C: aster_forge_db::transaction:
     lock_credentials: &crate::services::files::lock::LockMutationCredentials,
     clock: &aster_forge_db::clock::Clock,
 ) -> Result<file::Model> {
-    let credentials = lock_credentials.submitted();
-    let current_file =
-        crate::services::files::lock::enforce_file_mutation_on(txn, old_file, &credentials, clock)
-            .await?;
+    let current_file = crate::services::files::lock::enforce_file_mutation_on(
+        txn,
+        old_file,
+        lock_credentials,
+        clock,
+    )
+    .await?;
     super::ensure_active_file_scope(&current_file, scope)?;
 
     if current_file.blob_id != old_file.blob_id {

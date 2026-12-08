@@ -45,7 +45,7 @@ pub(crate) async fn finalize_upload_session_blob_with_actor_username<
     let creation = access
         .for_file_creation(
             session.folder_id,
-            &crate::services::files::lock::SubmittedLockCredentials::none(),
+            &crate::services::files::lock::LockMutationCredentials::None,
         )
         .await?;
     let created = create_file_from_blob(CreateFileFromBlobParams {

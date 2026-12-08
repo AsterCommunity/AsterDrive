@@ -112,7 +112,7 @@ async fn restore_version_inner(
                 let current = crate::services::files::lock::enforce_file_mutation_on(
                     txn,
                     &file,
-                    &crate::services::files::lock::SubmittedLockCredentials::none(),
+                    &crate::services::files::lock::LockMutationCredentials::None,
                     &state.forge_stores.clock,
                 )
                 .await?;

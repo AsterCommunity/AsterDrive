@@ -197,7 +197,7 @@ pub(super) async fn create_folder_exact_in_scope(
     access
         .collection(
             parent_id,
-            &crate::services::files::lock::SubmittedLockCredentials::none(),
+            &crate::services::files::lock::LockMutationCredentials::None,
         )
         .await?;
     folder_ops::hierarchy::ensure_insertion_depth_on(&txn, scope, parent_id, 1).await?;

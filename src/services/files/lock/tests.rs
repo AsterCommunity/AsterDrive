@@ -1318,7 +1318,7 @@ async fn exclusive_and_shared_compatibility_is_enforced() {
 }
 
 #[tokio::test]
-async fn protocol_locks_require_their_internal_token_not_a_matching_holder() {
+async fn protocol_locks_are_not_satisfied_by_a_matching_holder_or_another_origin() {
     let fixture = build_lock_test_fixture().await;
     let target = LockTarget {
         workspace: LockWorkspace::Personal {
@@ -1345,7 +1345,7 @@ async fn protocol_locks_require_their_internal_token_not_a_matching_holder() {
     let error = enforce_file_mutation(
         fixture.state.writer_db(),
         &fixture.file,
-        &LockMutationCredentials::HolderUser(fixture.user.id).submitted(),
+        &LockMutationCredentials::HolderUser(fixture.user.id),
         &fixture.state.forge_stores.clock,
     )
     .await
@@ -1355,14 +1355,21 @@ async fn protocol_locks_require_their_internal_token_not_a_matching_holder() {
         crate::errors::AsterError::ResourceLocked(_)
     ));
 
-    enforce_file_mutation(
+    // A WOPI credential carrying the token does not fit a lock of another origin either.
+    let error = enforce_file_mutation(
         fixture.state.writer_db(),
         &fixture.file,
-        &LockMutationCredentials::SubmittedTokens(vec![webdav_lock.token]).submitted(),
+        &LockMutationCredentials::Wopi {
+            token: webdav_lock.token,
+        },
         &fixture.state.forge_stores.clock,
     )
     .await
-    .expect("the internal WebDAV lock token should authorize the mutation");
+    .expect_err("a WOPI credential must not authorize a WebDAV lock");
+    assert!(matches!(
+        error,
+        crate::errors::AsterError::ResourceLocked(_)
+    ));
 }
 
 #[tokio::test]

@@ -130,7 +130,7 @@ pub(crate) async fn ensure_upload_parent_path_with_created<
                 db,
                 workspace,
                 current_parent,
-                &crate::services::files::lock::SubmittedLockCredentials::none(),
+                &crate::services::files::lock::LockMutationCredentials::None,
                 access.clock(),
             )
             .await?;
