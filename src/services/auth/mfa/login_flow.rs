@@ -1038,7 +1038,14 @@ fn ensure_mfa_browser(flow: &mfa_login_flow::Model, proof: Option<&str>) -> Resu
         proof,
     ) {
         (None, None, _) => Ok(()),
-        (Some(_), Some(expected), Some(proof)) if expected == crypto::token_hash(proof) => Ok(()),
+        (Some(_), Some(expected), Some(proof))
+            if aster_forge_crypto::constant_time_eq(
+                crypto::token_hash(proof).as_bytes(),
+                expected.as_bytes(),
+            ) =>
+        {
+            Ok(())
+        }
         _ => Err(flow_invalid(
             "MFA association requires its initiating browser",
         )),

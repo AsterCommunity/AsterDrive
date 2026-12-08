@@ -88,12 +88,8 @@ use types::{TaskInfo, TaskPresentation, TaskResult};
 pub(super) const DEFAULT_TASK_RETENTION_HOURS: i64 = 24;
 pub(super) const TASK_HEARTBEAT_INTERVAL: std::time::Duration = std::time::Duration::from_secs(10);
 /// A processing task's lease: a worker whose heartbeats stop for this long is reclaimable.
-// TODO(AF #435): `LeaseTtl::secs::<60>()`; remove this match when the consumer has #435.
 pub(super) const TASK_LEASE_TTL: aster_forge_tasks::LeaseTtl =
-    aster_forge_tasks::LeaseTtl::from_secs(match std::num::NonZeroU32::new(60) {
-        Some(secs) => secs,
-        None => std::num::NonZeroU32::MIN,
-    });
+    aster_forge_tasks::LeaseTtl::secs::<60>();
 pub(super) const TASK_DISPLAY_NAME_MAX_LEN: usize = 512;
 pub(super) const TASK_LAST_ERROR_MAX_LEN: usize = 1024;
 pub(super) const TASK_STATUS_TEXT_MAX_LEN: usize = 255;
