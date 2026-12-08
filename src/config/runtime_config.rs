@@ -2,7 +2,7 @@
 
 use std::sync::Arc;
 
-use aster_forge_config::{DerivedConfig, SyncRuntimeConfig};
+use aster_forge_config::{DerivedConfig, RuntimeConfigChange, SyncRuntimeConfig};
 use aster_forge_middleware::actix::cors::RuntimeCorsPolicy;
 
 use crate::config::audit::AuditLogRuntimeSettings;
@@ -73,12 +73,19 @@ impl RuntimeConfig {
         &self.refresh_coordinator
     }
 
-    /// Reloads the snapshot from the system config store. Existing keys not
-    /// present in the database are dropped; instance-owned resources are
-    /// untouched.
-    pub async fn reload(&self, store: &aster_forge_config::SystemConfigStore) -> Result<()> {
-        self.snapshot.replace(store.list_all().await?);
-        Ok(())
+    /// The cached rows, for the periodic check of config sync.
+    pub(crate) fn values(&self) -> &SyncRuntimeConfig {
+        &self.snapshot
+    }
+
+    /// Reloads the snapshot from the system config store and returns what
+    /// changed. Existing keys not present in the database are dropped;
+    /// instance-owned resources are untouched.
+    pub async fn reload(
+        &self,
+        store: &aster_forge_config::SystemConfigStore,
+    ) -> Result<Vec<RuntimeConfigChange>> {
+        Ok(self.snapshot.replace(store.list_all().await?))
     }
 
     /// Full stored config row for `key`, including metadata such as value
@@ -177,7 +184,7 @@ impl Default for RuntimeConfig {
 
 #[cfg(test)]
 mod tests {
-    use super::RuntimeConfig;
+    use super::{RuntimeConfig, RuntimeConfigChange};
     use crate::config::definitions::CONFIG_CATEGORY_SITE;
     use crate::db;
     use aster_forge_config::SystemConfigEntry;
@@ -247,6 +254,40 @@ mod tests {
 
         runtime_config.remove("webdav_enabled");
         assert_eq!(runtime_config.get("webdav_enabled"), None);
+    }
+
+    #[tokio::test]
+    async fn reload_reports_every_changed_key_once() {
+        let forge_stores = setup_db().await;
+        let runtime_config = RuntimeConfig::new();
+        let store = &forge_stores.system_config;
+        runtime_config.reload(store).await.unwrap();
+        runtime_config.apply(model("test.deleted", "value", false));
+        store
+            .upsert(aster_forge_config::SystemConfigUpsert {
+                key: "gravatar_base_url",
+                value: "https://mirror.example.com/avatar",
+                visibility: None,
+                sensitivity: None,
+                updated_by: None,
+            })
+            .await
+            .unwrap();
+
+        let mut changed: Vec<String> = runtime_config
+            .reload(store)
+            .await
+            .unwrap()
+            .into_iter()
+            .map(|change| match change {
+                RuntimeConfigChange::Upserted(config) => config.key,
+                RuntimeConfigChange::Removed(key) => key,
+            })
+            .collect();
+        changed.sort();
+
+        assert_eq!(changed, ["gravatar_base_url", "test.deleted"]);
+        assert!(runtime_config.reload(store).await.unwrap().is_empty());
     }
 
     #[tokio::test]

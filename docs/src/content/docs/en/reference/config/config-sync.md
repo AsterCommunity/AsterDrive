@@ -33,7 +33,7 @@ Admin API / config CLI
                     └─ reload fully from shared database
 ```
 
-Redis **does not store configuration values** and does not replace the database. Keys in a notification are used for observability and derived-cache invalidation; receivers still load authoritative values from the database.
+Redis **does not store configuration values** and does not replace the database. Keys in a notification only say what to reload; receivers load authoritative values from the database.
 
 ## Keep It Disabled for One Instance
 
@@ -120,12 +120,12 @@ System-setting notifications make receivers reload runtime configuration from th
 - when `[cache].backend = "redis"` cannot connect during startup construction, a `cluster` profile instance fails to start, while a `single` profile instance continues on the in-process memory cache (see [Cache](/en/reference/config/cache/))
 - when the backend, endpoint URL, or another `[config_sync].backend = "redis"` value is invalid and the notification backend cannot be constructed, the instance fails to start
 - when the Redis URL is valid but the service is temporarily unreachable, the instance may finish startup; the subscription worker records the disconnect and reconnects automatically with backoff, so a process restart is not required
-- if an admin API or CLI database write succeeds but notification publishing then fails, the command returns an error; the local value is already stored, while other instances may remain stale until restart or a later successful notification
+- if an admin API or CLI database write succeeds but notification publishing then fails, the command returns an error; the local value is already stored, while other instances apply it at their next check of the database, within about 3 minutes
 
 During a runtime Redis outage, the subscription worker reports `disconnected` and `reconnecting`. Drive emits one `sync.required` event to each local SSE stream so the frontend can refresh from authoritative APIs. Once Redis is available again, the worker reports `recovered`, performs a full runtime-configuration and storage-topology reconcile from the authoritative database, and continues receiving new cross-instance events. Redis pub/sub does not replay the concrete events missed during the outage; the `sync.required` refresh covers that gap.
 
 :::caution[Redis pub/sub does not replay history]
-Redis pub/sub is not a durable message queue. Notifications missed while an instance is offline are not replayed. Every instance performs a full database load at startup, so restarting returns it to authoritative state.
+Redis pub/sub is not a durable message queue. Notifications missed while an instance is offline are not replayed. Every instance performs a full database load at startup, and with configuration synchronization enabled it also compares its runtime configuration with the database about every 3 minutes, so it returns to authoritative state on its own.
 :::
 
 ## Relationship to Cache Redis
