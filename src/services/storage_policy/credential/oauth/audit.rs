@@ -74,29 +74,31 @@ pub(crate) async fn log_storage_credential_oauth_audit(
     .await;
 }
 
-/// The writer connection and audit store a storage credential token provider persists through:
-/// its rotated tokens on `db`, its OAuth audit through `audit_logs`.
+/// What a storage credential token provider persists through: its rotated tokens on `db`, its
+/// OAuth audit through the node's best-effort `audit_writer`.
 #[derive(Clone)]
 pub struct OauthCredentialPersistence {
     /// The writer connection.
     pub(crate) db: sea_orm::DatabaseConnection,
-    /// The audit log store on the same writer pool.
-    pub(crate) audit_logs: aster_forge_audit::AuditLogStore,
+    /// The node's best-effort audit writer, the one [`audit::log`] uses.
+    pub(crate) audit_writer: std::sync::Arc<aster_forge_audit::AuditWriter>,
 }
 
 impl OauthCredentialPersistence {
-    /// The writer connection and audit store of a running node.
-    pub fn of(state: &impl crate::runtime::StorageConnectorRuntimeState) -> Self {
+    /// The writer connection and audit writer of a running node.
+    pub fn of(state: &impl SharedRuntimeState) -> Self {
         Self {
             db: state.writer_db().clone(),
-            audit_logs: state.forge_stores().audit_logs.clone(),
+            audit_writer: state.audit_writer().clone(),
         }
     }
 }
 
-/// Records a storage credential OAuth event from a connector's token provider, which has no
-/// runtime state: one entry in its own transaction. Best effort: a failure is logged and the
-/// provider's operation continues.
+/// Records a storage credential OAuth event from a connector's token provider through the
+/// best-effort audit writer. A rejected record is logged and the provider's operation continues.
+///
+/// The provider has no runtime config, so the event is recorded whatever the runtime audit
+/// settings say, as it was when the provider wrote the row directly.
 pub(crate) async fn write_storage_credential_oauth_audit(
     persistence: &OauthCredentialPersistence,
     user_id: i64,
@@ -107,22 +109,14 @@ pub(crate) async fn write_storage_credential_oauth_audit(
         ip_address: None,
         user_agent: None,
     };
-    let input = audit::AuditLogInput {
-        ctx: &ctx,
-        action: AuditAction::AdminTriggerStorageAction,
-        entity_type: AuditEntityType::StoragePolicy,
-        entity_id: details.policy_id,
-        entity_name: None,
-    };
-    let details = storage_credential_oauth_audit_details(details);
-    let result = async {
-        let txn = aster_forge_db::transaction::begin(&persistence.db).await?;
-        audit::record_in(&persistence.audit_logs, &txn, input, Some(details)).await?;
-        aster_forge_db::transaction::commit(txn).await?;
-        Ok::<(), crate::errors::AsterError>(())
-    }
+    audit::record_prechecked(
+        &persistence.audit_writer,
+        &ctx,
+        AuditAction::AdminTriggerStorageAction,
+        AuditEntityType::StoragePolicy,
+        details.policy_id,
+        None,
+        Some(storage_credential_oauth_audit_details(details)),
+    )
     .await;
-    if let Err(error) = result {
-        tracing::warn!("failed to write storage credential OAuth audit log: {error}");
-    }
 }

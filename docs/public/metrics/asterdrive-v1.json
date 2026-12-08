@@ -30,6 +30,54 @@
     },
     {
       "attributes": [
+        "event",
+        "source"
+      ],
+      "buckets": [],
+      "description": "aster.cache.gcra.events under astercosm-metrics/v1.",
+      "integer_attributes": [],
+      "kind": "Counter",
+      "name": "aster.cache.gcra.events",
+      "prometheus": "aster_cache_gcra_events_total",
+      "unit": "{event}"
+    },
+    {
+      "attributes": [
+        "state",
+        "reason"
+      ],
+      "buckets": [],
+      "description": "aster.cache.redis.circuit.transitions under astercosm-metrics/v1.",
+      "integer_attributes": [],
+      "kind": "Counter",
+      "name": "aster.cache.redis.circuit.transitions",
+      "prometheus": "aster_cache_redis_circuit_transitions_total",
+      "unit": "{transition}"
+    },
+    {
+      "attributes": [
+        "operation"
+      ],
+      "buckets": [],
+      "description": "aster.cache.redis.command.failures under astercosm-metrics/v1.",
+      "integer_attributes": [],
+      "kind": "Counter",
+      "name": "aster.cache.redis.command.failures",
+      "prometheus": "aster_cache_redis_command_failures_total",
+      "unit": "{failure}"
+    },
+    {
+      "attributes": [],
+      "buckets": [],
+      "description": "aster.cache.startup.fallbacks under astercosm-metrics/v1.",
+      "integer_attributes": [],
+      "kind": "Counter",
+      "name": "aster.cache.startup.fallbacks",
+      "prometheus": "aster_cache_startup_fallbacks_total",
+      "unit": "{fallback}"
+    },
+    {
+      "attributes": [
         "source",
         "operation",
         "status"
@@ -882,6 +930,20 @@
       "name": "aster.external.operations",
       "prometheus": "aster_external_operations_total",
       "unit": "{operation}"
+    },
+    {
+      "attributes": [
+        "tier",
+        "outcome",
+        "source"
+      ],
+      "buckets": [],
+      "description": "aster.http.rate_limit.decisions under astercosm-metrics/v1.",
+      "integer_attributes": [],
+      "kind": "Counter",
+      "name": "aster.http.rate_limit.decisions",
+      "prometheus": "aster_http_rate_limit_decisions_total",
+      "unit": "{decision}"
     },
     {
       "attributes": [

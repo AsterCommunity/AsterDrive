@@ -2571,12 +2571,17 @@ pub async fn audit_entries(
     }
 }
 
+/// A Forge clock over the system time, for stores and migrations whose time a test does not move.
+pub fn system_clock() -> aster_forge_db::clock::Clock {
+    aster_forge_db::clock::Clock::new(Arc::new(aster_forge_utils::time::SystemClock))
+}
+
 /// The audit store over a database another process migrated, after checking its schema.
 pub async fn existing_audit_store(
     db: &sea_orm::DatabaseConnection,
 ) -> aster_forge_audit::AuditLogStore {
     use aster_forge_db::schema::ForgeStore as _;
-    let ready = aster_forge_db::schema::SchemaPreflight::new(db)
+    let ready = aster_forge_db::schema::SchemaPreflight::new(db, system_clock())
         .require::<aster_forge_audit::AuditLogStore>()
         .run()
         .await
@@ -2606,7 +2611,7 @@ pub async fn existing_scheduled_task_store(
     db: &sea_orm::DatabaseConnection,
 ) -> aster_forge_tasks::ScheduledTaskDbStore {
     use aster_forge_db::schema::ForgeStore as _;
-    let ready = aster_forge_db::schema::SchemaPreflight::new(db)
+    let ready = aster_forge_db::schema::SchemaPreflight::new(db, system_clock())
         .require::<aster_forge_tasks::ScheduledTaskDbStore>()
         .run()
         .await
@@ -2620,7 +2625,7 @@ pub async fn existing_runtime_lease_store(
     db: &sea_orm::DatabaseConnection,
 ) -> aster_forge_runtime::RuntimeLeaseDbStore {
     use aster_forge_db::schema::ForgeStore as _;
-    let ready = aster_forge_db::schema::SchemaPreflight::new(db)
+    let ready = aster_forge_db::schema::SchemaPreflight::new(db, system_clock())
         .require::<aster_forge_runtime::RuntimeLeaseDbStore>()
         .run()
         .await
@@ -2634,7 +2639,7 @@ pub async fn existing_mail_outbox_store(
     db: &sea_orm::DatabaseConnection,
 ) -> aster_forge_mail::MailOutboxStore {
     use aster_forge_db::schema::ForgeStore as _;
-    let ready = aster_forge_db::schema::SchemaPreflight::new(db)
+    let ready = aster_forge_db::schema::SchemaPreflight::new(db, system_clock())
         .require::<aster_forge_mail::MailOutboxStore>()
         .run()
         .await
@@ -2652,7 +2657,7 @@ pub async fn existing_system_config_store(
     db: &sea_orm::DatabaseConnection,
 ) -> aster_forge_config::SystemConfigStore {
     use aster_forge_db::schema::ForgeStore as _;
-    let ready = aster_forge_db::schema::SchemaPreflight::new(db)
+    let ready = aster_forge_db::schema::SchemaPreflight::new(db, system_clock())
         .require::<aster_forge_config::SystemConfigStore>()
         .run()
         .await
