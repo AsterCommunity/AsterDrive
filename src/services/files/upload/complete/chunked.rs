@@ -388,6 +388,8 @@ async fn publish_chunked_upload(
     let transaction_session = session.clone();
     let transaction_source = publication_source.clone();
     let transaction_actor_username = actor_username.map(str::to_owned);
+    // The retried transaction future owns its clock handle: it may not borrow `state`.
+    let transaction_clock = state.forge_stores.clock.clone();
     let create_result = aster_forge_db::transaction::with_transaction_retry(
         state.writer_db(),
         &aster_forge_db::retry::RetryConfig::deadlock(),
@@ -395,19 +397,20 @@ async fn publish_chunked_upload(
             let session = transaction_session.clone();
             let publication_source = transaction_source.clone();
             let actor_username = transaction_actor_username.clone();
+            let clock = transaction_clock.clone();
             Box::pin(async move {
                 crate::services::workspace::scope::authorize_workspace_on(
                     txn,
                     workspace_scope_from_session(&session),
                     crate::services::workspace::scope::WorkspaceOperation::CreateFile,
                     &crate::services::workspace::scope::WorkspaceAccessConstraints::default(),
-                    &state.forge_stores.clock,
+                    &clock,
                 )
                 .await?;
                 let usage =
                     storage::lock_storage_usage(txn, workspace_scope_from_session(&session))
                         .await?;
-                let now = state.forge_stores.clock.now(&usage)?;
+                let now = clock.now(&usage)?;
 
                 let blob = match &publication_source {
                     ChunkedBlobPublication::ExistingDedup {
@@ -449,7 +452,7 @@ async fn publish_chunked_upload(
                     txn,
                     &session,
                     &blob,
-                    &state.forge_stores.clock,
+                    &clock,
                     actor_username.as_deref(),
                 )
                 .await?;

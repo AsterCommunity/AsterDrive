@@ -2,7 +2,6 @@
 
 use aster_forge_db::transaction;
 use aster_forge_utils::time::{SystemClock, TimeSource as _};
-use chrono::Utc;
 use sea_orm::Set;
 
 use super::placement::{PlacementMatcher, PlacementPayloadEnvelope};

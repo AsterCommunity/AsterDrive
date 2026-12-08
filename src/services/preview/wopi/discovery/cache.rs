@@ -286,7 +286,9 @@ mod tests {
 
             let discovery = load_discovery_with_runtime_config(
                 &crate::config::RuntimeConfig::new(),
-                &Clock::new(std::sync::Arc::new(aster_forge_utils::time::SystemClock)),
+                &aster_forge_db::clock::Clock::new(std::sync::Arc::new(
+                    aster_forge_utils::time::SystemClock,
+                )),
                 &discovery_url,
             )
             .await
@@ -301,7 +303,9 @@ mod tests {
             let discovery_url = response_url(headers, body).await;
             let error = load_discovery_with_runtime_config(
                 &crate::config::RuntimeConfig::new(),
-                &Clock::new(std::sync::Arc::new(aster_forge_utils::time::SystemClock)),
+                &aster_forge_db::clock::Clock::new(std::sync::Arc::new(
+                    aster_forge_utils::time::SystemClock,
+                )),
                 &discovery_url,
             )
             .await
