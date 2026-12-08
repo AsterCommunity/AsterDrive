@@ -132,7 +132,7 @@ async fn insert_setup_flow(
     expires_in: Duration,
 ) -> i64 {
     mfa_totp_setup_flow::ActiveModel {
-        flow_token_hash: Set(aster_forge_external_auth::normalize::token_hash(&format!(
+        flow_token_hash: Set(aster_forge_crypto::TokenHash::of(&format!(
             "mfs_{user_id}_{expires_in}"
         ))
         .into()),
