@@ -195,6 +195,15 @@ impl<'a, C: aster_forge_db::transaction::InTransaction> WebDavLockMutation<'a, C
         }))
     }
 
+    /// Whether a lock that is still active is rooted strictly below `chain`.
+    pub(crate) fn has_active_lock_below(&self, chain: &[LockNode]) -> bool {
+        self.locks.iter().any(|rooted| {
+            rooted.root.len() > chain.len()
+                && rooted.root.starts_with(chain)
+                && self.now.is_none_or(|now| rooted.is_active(now))
+        })
+    }
+
     /// Deletes the locks rooted at `chain` or below it: a moved or deleted resource takes no lock
     /// with it (RFC 4918 §7.6).
     pub(crate) async fn delete_locks_rooted_in(
