@@ -1770,16 +1770,17 @@ async fn test_mysql_concurrent_fresh_database_migrations_are_serialized() {
             .writer()
             .clone();
 
+    let master_key = aster_forge_crypto::MasterKey::generate();
     let (migration_a, migration_b) = tokio::join!(
         aster_drive::db::connection::migrate(
             &database_a,
             aster_forge_utils::id::RuntimeId::generate(),
-            &aster_forge_crypto::MasterKey::generate()
+            &master_key
         ),
         aster_drive::db::connection::migrate(
             &database_b,
             aster_forge_utils::id::RuntimeId::generate(),
-            &aster_forge_crypto::MasterKey::generate()
+            &master_key
         ),
     );
     migration_a.expect("first concurrent MySQL migration should succeed");

@@ -15,9 +15,7 @@ use aster_drive::services::auth::local;
 use aster_drive::services::ops::audit::AuditRequestInfo;
 use aster_drive_model::entities::{auth_mail_request, user};
 use aster_drive_model::types::UserStatus;
-use sea_orm::{
-    ActiveModelTrait, ConnectionTrait, EntityTrait, IntoActiveModel, PaginatorTrait, Set,
-};
+use sea_orm::{ActiveModelTrait, EntityTrait, IntoActiveModel, PaginatorTrait, Set};
 
 const NO_REQUEST_INFO: AuditRequestInfo = AuditRequestInfo {
     ip_address: None,
