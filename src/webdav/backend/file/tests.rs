@@ -233,7 +233,7 @@ async fn build_s3_direct_test_state() -> (
     .expect("policy groups should be seeded for direct S3 test");
 
     let runtime_config = Arc::new(RuntimeConfig::new());
-    let cache = cache::create_cache_with_policy(
+    let cache = cache::create_cache(
         &CacheConfig {
             ..Default::default()
         },
@@ -271,7 +271,9 @@ async fn build_s3_direct_test_state() -> (
         policy_snapshot,
         config: Arc::new(config),
         cache,
-        config_sync: aster_forge_config::ConfigSyncRuntime::disabled_for_test("aster_drive"),
+        config_sync: aster_forge_config::ConfigSyncRuntime::disabled_for_test(
+            crate::config::PRODUCT_NAMESPACE,
+        ),
         metrics: aster_drive_metrics::NoopMetrics::arc(),
         mail_sender: sender::runtime_sender(runtime_config),
         storage_change_bus,

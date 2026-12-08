@@ -172,7 +172,8 @@ pub async fn register(
     .await?;
     if auth_policy.register_activation_enabled {
         let issued = with_auth_transaction(state.writer_db(), async |auth| -> Result<()> {
-            let locked = user_repo::lock_by_id(auth.transaction(), user.id).await?;
+            let txn = auth.transaction();
+            let locked = user_repo::lock_by_id(&txn, user.id).await?;
             issue_activation_link(
                 state,
                 auth.account_locked(AccountId::new(locked.id)),

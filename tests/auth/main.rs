@@ -17,5 +17,6 @@ mod oauth2;
 mod oidc;
 mod preferences;
 mod provider_boundary;
+mod public_ids;
 mod user_invitations;
 mod user_management;

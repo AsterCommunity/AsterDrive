@@ -41,7 +41,8 @@ struct Credentials {
 
 pub(crate) async fn convert(db: &DatabaseConnection, config: &Config) -> Result<()> {
     // Runs before the reseal of legacy envelopes, so it also opens credentials the legacy
-    // storage key sealed. TODO(v1.0.0): open with the current key only.
+    // storage key sealed. TODO(1.0): open with the current key only; remove the legacy key when the
+    // legacy envelope reseal goes.
     let keys = crate::services::legacy_envelopes::EnvelopeKeys::new(
         &config.auth,
         crate::config::auth_secrets::MasterKeySetting::StorageCredential,

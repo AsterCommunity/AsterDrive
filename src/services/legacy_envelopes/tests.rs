@@ -11,6 +11,7 @@ use crate::config::AuthConfig;
 use crate::config::auth_secrets::MasterKeySetting;
 use crate::services::auth::mfa::crypto;
 
+mod coerced;
 mod startup;
 mod storage;
 mod storage_paths;
@@ -131,7 +132,10 @@ async fn insert_setup_flow(
     expires_in: Duration,
 ) -> i64 {
     mfa_totp_setup_flow::ActiveModel {
-        flow_token_hash: Set(crypto::token_hash(&format!("mfs_{user_id}_{expires_in}"))),
+        flow_token_hash: Set(aster_forge_external_auth::TokenHash::of(&format!(
+            "mfs_{user_id}_{expires_in}"
+        ))
+        .into()),
         user_id: Set(user_id),
         secret_ciphertext: Set(ciphertext),
         secret_version: Set(1),

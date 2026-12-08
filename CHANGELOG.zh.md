@@ -9,6 +9,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Breaking Changes
 
+- **升级检查清单** — 本版本中所有会拒绝启动的配置变化及处理方式，见 [升级检查清单](https://drive.docs.astercosm.com/ops/upgrade-checklist/)。
+
+- **需先升级到 v0.7.3** — 升级到本版本前必须先升级到 v0.7.3。更早的版本先升级到 v0.7.3 并启动一次以完成迁移，再升级到本版本。
+
 - **用户名和邮箱地址规范化（所有实例需一起升级）** — 迁移 `m20261209_000004_canonical_account_identities` 把所有已保存的用户名和邮箱地址改写成 Forge 解析器产出的唯一形式，登录、注册和验证链接都按字节比较这个形式。用户名不再区分大小写，以小写保存（`Alice` 存为 `alice`，`Alice` 和 `alice` 不能再是两个账号）。邮箱地址以规范形式保存：去掉首尾空白、NFC 组合、ASCII 字母转小写、域名经 UTS46 映射。如果两个账号规范化后冲突（例如 `Alice` 和 `alice`），或某个已保存的值无法再解析，迁移会在改动任何数据之前拒绝执行，并按表和 id 列出所有受影响的数据行；改名或删除这些账号后重新启动即可。MySQL 上 `users.username` 和 `users.email` 改为按字节比较（`utf8mb4_0900_bin`），用户搜索会先把关键字转成小写再匹配。升级后的实例执行迁移前，请先停止所有实例。(#809)
 
 - **验证链接改由 Forge 管理** — 激活、密码重置和邮箱变更链接改为 Forge 的一次性验证链接，发送冷却也由 Forge 管理。迁移 `m20261209_000002_confirmed_email_ownership` 删除 `contact_verification_tokens`，所以升级前发出的链接会失效，需要重新申请；同时清除待确认的邮箱变更，需要重新发起。过期链接现在和未知或已使用的链接一样返回 `400 auth.contact_verification_invalid`，不再返回 `410 auth.contact_verification_expired`。新增系统任务 `verification-link-cleanup`，清理过期链接和已结束的冷却记录。(#809)
@@ -19,11 +23,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 - **审计日志列表改为游标分页（API 破坏性变更）** — `GET /api/v1/admin/audit-logs`、`GET /api/v1/teams/{id}/audit-logs` 和 `GET /api/v1/admin/teams/{id}/audit-logs` 用 `limit` 和 `cursor` 代替 `offset`（管理员列表保留 `sort_by` 和 `sort_order`），返回 `next_cursor`，最后一页为 `null`。用另一种排序取得的游标会被拒绝，返回 `400 validation.audit_cursor_invalid`。面板对这些列表改用上一页/下一页翻页。
 
-- **`[logging]` 段的新结构** — `level`、按 target 设置级别的 `targets`，以及 `outputs` 列表（`{ kind = "console", format }`、`{ kind = "file", path, format, rotation, retention }`）。旧键 `format`、`file`、`enable_rotation` 和 `max_backups` 在加载时被拒绝。日志文件无法打开或 `RUST_LOG` 无效时，启动直接失败，不再只是警告。文件输出的相对 `path` 仍按配置目录解析。(#827, #834)
+- **`[logging]` 段的新结构** — `level`、按 target 设置级别的 `targets`，以及 `outputs` 列表（`{ kind = "console", format }`、`{ kind = "file", path, format, rotation, retention }`）。`config.toml` 中的旧键 `format`、`file`、`enable_rotation` 和 `max_backups` 会在启动时改写为一个 `[[logging.outputs]]` 条目，改写前原文件保存为 `config.toml.bak-<时间戳>`；有环境变量设置这些键，或值无法对应时，拒绝启动并指出键名。日志文件无法打开或 `RUST_LOG` 无效时，启动直接失败，不再只是警告。文件输出的相对 `path` 仍按配置目录解析。例如 `format = "json"` 加 `file = "logs/asterdrive.log"`，改写为一个 `[[logging.outputs]]` 条目：`kind = "file"`、`path = "logs/asterdrive.log"`、`format = "json"`；完整的键对照表见配置参考。(#827, #834)
+
+- **配置同步和存储事件通道改为推导** — 移除 `[config_sync] topic`。Redis 通道为 `com:astercosm:drive:config_reload:db<N>` 和 `com:astercosm:drive:storage_events:db<N>`，`<N>` 是 endpoint 的数据库编号，共用一台 Redis 的不同部署通过数据库编号区分。启动时会从 `config.toml` 删除 `topic`（先写备份）；有 `ASTER__CONFIG_SYNC__TOPIC` 等环境变量设置该键时拒绝启动。新旧实例互相收不到通知：升级前停掉所有旧实例。Helm chart 移除 `configSyncTopic`。
 
 - **启动时检查 Redis** — `[cache] backend = "redis"` 时，Redis 版本低于 5.0，或 `maxmemory-policy` 可能淘汰键而未设置 `[rate_limit] redis_eviction = "accept_eviction_risk"`，主实例拒绝启动。这些检查保护共享的限流器，`[rate_limit] enabled = false` 时同样执行。(#839)
 
-- **可信代理会被校验** — `[network_trust] trusted_proxies` 中既不是 IP 地址也不是 CIDR 网段的条目会让配置加载失败，不再被跳过。(#824)
+- **可信代理会被校验** — `[network_trust] trusted_proxies` 中为空、带前后空白，或既不是 IP 地址也不是 CIDR 网段的条目会让配置加载失败，不再被跳过；错误会指出该条目的位置。(#824)
 
 ### Security
 
@@ -39,7 +45,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 - **来自 Forge 的类型化错误** — 配置、邮件、任务、外部认证和数据库错误改由 Forge 的类型化错误映射，错误信息不再回显被拒绝的值。迁移失败时驱动的详细信息只打印到 stderr。(#833)
 
-- **经过校验的主密钥（破坏性变更，所有实例需一起升级）** — `auth.mfa_secret_key` 改名为 `auth.master_key`（环境变量 `ASTER__AUTH__MASTER_KEY`）。`config.toml` 或环境变量里仍使用旧名字，或把 `auth.master_key`、`auth.storage_credential_secret_key` 设为空值或不合规的值时（以实际生效的配置为准），服务会在生成或写入任何内容之前拒绝启动；`config.toml` 里不是带引号字符串、或会被环境变量读成数字或布尔值的密钥也一样（对应的 legacy 配置项也要通过环境变量设置）。两个密钥现在都必须是 32 到 1024 个可打印 ASCII 字符，首尾不能有空白，且至少包含 8 个不同字符；其他值会在启动时被拒绝，错误信息会指出配置项和修复方法（AsterDrive 自动生成的 64 位十六进制密钥本身就符合要求）。MFA 密钥和存储凭据改由 Forge 的 `MasterKey` 和 `SecretSealer` 加密，缺失的 `[auth]` 密钥改由 Forge 的 `ensure_generated_secrets` 生成并写回（原子写入、`0600` 权限，由环境变量提供的密钥不会写回）。升级步骤：先改名，值保持不变。如果启动时拒绝某个密钥，把它的旧值移到新的 `auth.legacy_mfa_secret_key`（对应 `auth.master_key`）或 `auth.legacy_storage_credential_secret_key`（对应 `auth.storage_credential_secret_key`），再把该密钥设为一个只生成一次、在所有实例上配置相同的合规值（不配置、让服务自动生成只适用于单实例）；存储凭据密钥如果唯一的问题是首尾空白，删掉空白即可；`auth.legacy_storage_credential_secret_key` 会像早期版本处理存储凭据密钥那样裁掉首尾空白。启动一次：启动时会用新密钥重新加密 MFA 密钥、存储策略和远程存储目标的凭据，以及所有未成功的存储清理任务（包括失败和已取消的任务）里的凭据快照，并按授权 id 和上传会话 id 列出升级前正在进行的存储服务商授权和服务商上传，这些需要重新发起。所有实例都运行此版本、并且启动日志确认所有密钥都能用新密钥解开后，删掉 legacy 配置项；如果列出了两把密钥都解不开的数据，先保留 legacy 配置项，处理完再删：MFA 因子按 `user_id` 列出（管理员为这些用户重置 MFA），存储策略凭据按 `policy_id`、远程存储目标凭据按 `target_id` 列出（重新填写凭据），存储清理任务按 `task_id` 列出（这类任务运行时会失败，之后用 kind 为 `storage_policy_temp_cleanup`、status 为 `failed` 的管理员任务清理删除截止时间之前结束的该状态的所有任务，它们的临时对象会留在存储服务商那里；每次调用只能指定一个 status，不指定时还会删除已成功的任务）；正在进行的 TOTP 绑定按 `user_id` 列出，这些用户重新开始绑定即可。v0.5.0 之前写入、已没有任何版本能执行的存储清理任务会按 `task_id` 列出，不会阻止启动，等它们失败后用同样的方式删除。没有 legacy 配置项时，新密钥解不开的数据会让服务拒绝启动并列出受影响的数据行。任何来源中格式错误的已保存值（损坏的凭据、无法解析的清理任务 payload）无论是否设置 legacy 配置项都会让服务拒绝启动，并用同样的 id 列出，修复或删除后才能启动。(#816)
+- **经过校验的主密钥（破坏性变更，所有实例需一起升级）** — `auth.mfa_secret_key` 改名为 `auth.master_key`（环境变量 `ASTER__AUTH__MASTER_KEY`）；启动时会自动改写 `config.toml` 里的名字并写一份备份，环境变量仍用旧名字时拒绝启动并给出新名字，两个名字同时设置也会拒绝启动。把 `auth.master_key`、`auth.storage_credential_secret_key` 设为空值或不合规的值时（`config.toml` 或环境变量，以实际生效的配置为准），服务会在生成任何内容之前拒绝启动；`config.toml` 里不是带引号字符串的密钥也一样。早期版本用被读成数字或布尔值的环境变量密钥加密的数据，会被解开并用按原样配置的密钥重新加密。两个密钥现在都必须是 32 到 1024 个可打印 ASCII 字符，首尾不能有空白，且至少包含 8 个不同字符；其他值会在启动时被拒绝，错误信息会指出配置项和修复方法（AsterDrive 自动生成的 64 位十六进制密钥本身就符合要求）。MFA 密钥和存储凭据改由 Forge 的 `MasterKey` 和 `SecretSealer` 加密，缺失的 `[auth]` 密钥改由 Forge 的 `ensure_generated_secrets` 生成并写回（原子写入、`0600` 权限，由环境变量提供的密钥不会写回）。升级步骤：用环境变量的话先给环境变量改名。如果启动时拒绝某个密钥，把它的旧值移到新的 `auth.legacy_mfa_secret_key`（对应 `auth.master_key`）或 `auth.legacy_storage_credential_secret_key`（对应 `auth.storage_credential_secret_key`），再把该密钥设为一个只生成一次、在所有实例上配置相同的合规值（不配置、让服务自动生成只适用于单实例）；存储凭据密钥如果唯一的问题是首尾空白，删掉空白即可；`auth.legacy_storage_credential_secret_key` 会像早期版本处理存储凭据密钥那样裁掉首尾空白。启动一次：启动时会用新密钥重新加密 MFA 密钥、存储策略和远程存储目标的凭据，以及所有未成功的存储清理任务（包括失败和已取消的任务）里的凭据快照，并按授权 id 和上传会话 id 列出升级前正在进行的存储服务商授权和服务商上传，这些需要重新发起。所有实例都运行此版本、并且启动日志确认所有密钥都能用新密钥解开后，删掉 legacy 配置项；如果列出了两把密钥都解不开的数据，先保留 legacy 配置项，处理完再删：MFA 因子按 `user_id` 列出（管理员为这些用户重置 MFA），存储策略凭据按 `policy_id`、远程存储目标凭据按 `target_id` 列出（重新填写凭据），存储清理任务按 `task_id` 列出（这类任务运行时会失败，之后用 kind 为 `storage_policy_temp_cleanup`、status 为 `failed` 的管理员任务清理删除截止时间之前结束的该状态的所有任务，它们的临时对象会留在存储服务商那里；每次调用只能指定一个 status，不指定时还会删除已成功的任务）；正在进行的 TOTP 绑定按 `user_id` 列出，这些用户重新开始绑定即可。v0.5.0 之前写入、已没有任何版本能执行的存储清理任务会按 `task_id` 列出，不会阻止启动，等它们失败后用同样的方式删除。没有 legacy 配置项时，新密钥解不开的数据会让服务拒绝启动并列出受影响的数据行。任何来源中格式错误的已保存值（损坏的凭据、无法解析的清理任务 payload）无论是否设置 legacy 配置项都会让服务拒绝启动，并用同样的 id 列出，修复或删除后才能启动。(#816)
 
 ### Fixed
 

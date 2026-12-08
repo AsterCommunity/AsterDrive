@@ -1,4 +1,9 @@
 //! Background task step keys and persisted JSON boundary.
+//!
+//! Forge's step helpers (`set_task_step_active` and the rest) take the time they stamp. Task code
+//! passes `state.forge_stores.clock.now_unlocked(WaitBound::NoLock)`: step times are display
+//! progress written with the task row, which `aster_forge_db::clock::WaitBound::NoLock` lists as
+//! "a response or display time", and no lock precedes them.
 
 use crate::errors::{AsterError, MapAsterErr, Result};
 use aster_drive_model::types::StoredTaskSteps;
@@ -53,6 +58,11 @@ mod tests {
         mark_active_step_failed, set_task_step_active, set_task_step_skipped,
         set_task_step_succeeded,
     };
+
+    /// Step times are plain data to the helpers; any fixed time serves.
+    fn at() -> chrono::DateTime<chrono::Utc> {
+        chrono::DateTime::UNIX_EPOCH + chrono::TimeDelta::days(20_000)
+    }
 
     fn step(key: &str, status: TaskStepStatus) -> TaskStepInfo {
         TaskStepInfo {
@@ -119,20 +129,14 @@ mod tests {
                     title: "Finish",
                 },
             ],
-            &aster_forge_utils::time::SystemClock,
+            at(),
         );
         assert_eq!(steps[0].status, TaskStepStatus::Active);
         assert_eq!(steps[1].status, TaskStepStatus::Pending);
 
-        let error = set_task_step_active(
-            &mut steps,
-            "missing",
-            None,
-            None,
-            &aster_forge_utils::time::SystemClock,
-        )
-        .map_err(AsterError::from)
-        .unwrap_err();
+        let error = set_task_step_active(&mut steps, "missing", None, None, at())
+            .map_err(AsterError::from)
+            .unwrap_err();
         assert!(matches!(error, AsterError::InternalError(_)));
         assert!(
             error.message().contains("task step missing not found"),
@@ -157,45 +161,14 @@ mod tests {
                     title: "Finish",
                 },
             ],
-            &aster_forge_utils::time::SystemClock,
+            at(),
         );
 
-        set_task_step_active(
-            &mut steps,
-            "prepare",
-            Some("running"),
-            Some((2, 5)),
-            &aster_forge_utils::time::SystemClock,
-        )
-        .unwrap();
-        set_task_step_succeeded(
-            &mut steps,
-            "prepare",
-            Some("done"),
-            None,
-            &aster_forge_utils::time::SystemClock,
-        )
-        .unwrap();
-        set_task_step_skipped(
-            &mut steps,
-            "optional",
-            Some("not needed"),
-            &aster_forge_utils::time::SystemClock,
-        )
-        .unwrap();
-        set_task_step_active(
-            &mut steps,
-            "finish",
-            Some("finishing"),
-            None,
-            &aster_forge_utils::time::SystemClock,
-        )
-        .unwrap();
-        mark_active_step_failed(
-            &mut steps,
-            Some("failed"),
-            &aster_forge_utils::time::SystemClock,
-        );
+        set_task_step_active(&mut steps, "prepare", Some("running"), Some((2, 5)), at()).unwrap();
+        set_task_step_succeeded(&mut steps, "prepare", Some("done"), None, at()).unwrap();
+        set_task_step_skipped(&mut steps, "optional", Some("not needed"), at()).unwrap();
+        set_task_step_active(&mut steps, "finish", Some("finishing"), None, at()).unwrap();
+        mark_active_step_failed(&mut steps, Some("failed"), at());
 
         let stored = serialize_task_steps(&steps).unwrap();
         let parsed = parse_task_steps_json(Some(stored.as_ref())).unwrap();
@@ -220,11 +193,7 @@ mod tests {
             step("third", TaskStepStatus::Pending),
         ];
 
-        mark_active_step_failed(
-            &mut steps,
-            Some("worker failed before activation"),
-            &aster_forge_utils::time::SystemClock,
-        );
+        mark_active_step_failed(&mut steps, Some("worker failed before activation"), at());
 
         assert_eq!(steps[1].status, TaskStepStatus::Pending);
         assert_eq!(steps[2].status, TaskStepStatus::Failed);

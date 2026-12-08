@@ -37,10 +37,17 @@ pub(super) async fn prepare_common(
     let instance = RuntimeId::generate();
     let config_sync = aster_forge_config::build_config_sync_runtime_with_runtime_id(
         &cfg.config_sync,
-        crate::services::ops::config::runtime::CONFIG_RELOAD_NAMESPACE,
+        crate::config::PRODUCT_NAMESPACE,
         instance.to_string(),
     )
-    .map_err(crate::services::ops::config::runtime::map_config_core_error)?;
+    .map_err(|error| {
+        // Startup only: the cause (an invalid endpoint, a negative Redis database) is for the
+        // operator.
+        AsterError::config_error(format!(
+            "config sync cannot start: {}",
+            error.operator_detail()
+        ))
+    })?;
     let metrics =
         aster_drive_metrics::create_metrics_recorder(crate::config::metrics::create_provider(
             &cfg.observability,
@@ -121,7 +128,7 @@ async fn create_runtime_cache(
         )),
         None => aster_forge_cache::CacheMetrics::disabled(),
     };
-    aster_forge_cache::create_cache_with_policy(&cfg.cache, failure_policy, cache_metrics)
+    aster_forge_cache::create_cache(&cfg.cache, failure_policy, cache_metrics)
         .await
         .map_err(|error| {
             // Startup only: the operator needs the cause (a refused connection, a TLS
@@ -174,12 +181,16 @@ pub async fn initialize_database_state(
         )
         .await?;
     }
-    // TODO(v1.0.0): remove legacy MFA and storage credential envelope migration
+    // TODO(1.0): legacy MFA and storage credential envelope reseal; remove when every supported
+    // upgrade path starts from a release that seals with MasterKey
     crate::services::legacy_envelopes::reseal_on_startup(
         database,
         &cfg.auth,
         mode,
-        aster_forge_utils::time::Clock::now(forge_stores.clock.as_ref()),
+        // Decides which short-lived rows are still in progress; locks nothing.
+        forge_stores
+            .clock
+            .now_unlocked(aster_forge_db::clock::WaitBound::NoLock)?,
     )
     .await?;
 
@@ -280,12 +291,8 @@ mod tests {
 
     #[tokio::test]
     async fn runtime_cache_accepts_a_rediss_endpoint() {
-        // Drive selects the Redis TLS backend: a `rediss://` endpoint builds a client.
-        aster_forge_redis::client(&aster_forge_redis::RedisEndpoint::Url(
-            "rediss://cache.internal:6380/0".to_owned(),
-        ))
-        .expect("the Drive build should compile Redis TLS");
-
+        // The cache's default Redis client compiles rustls: a `rediss://` endpoint gets as far as
+        // connecting instead of being refused as TLS this build lacks.
         let listener = TcpListener::bind("127.0.0.1:0")
             .expect("cache startup test should reserve a local port");
         let unavailable_endpoint = format!(

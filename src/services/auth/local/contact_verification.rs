@@ -22,7 +22,7 @@ mod sends;
 use aster_forge_auth::stage::Token;
 use aster_forge_auth::verification::{LinkSecret, VerificationTarget};
 use aster_forge_auth::{AccountId, with_auth_transaction};
-use aster_forge_utils::time::Clock as _;
+use aster_forge_db::lock::Locked;
 use sea_orm::{ColumnTrait, EntityTrait, QueryFilter, sea_query::Expr};
 
 use aster_drive_model::entities::user;
@@ -85,7 +85,8 @@ pub async fn confirm_contact_verification(
     let result = with_auth_transaction(state.writer_db(), async |auth| -> Result<_> {
         // Both branches write the user row, so the decision serializes against concurrent
         // administrator writes and other confirmations.
-        let user = links::lock_active_user(auth.transaction(), account.get()).await?;
+        let txn = auth.transaction();
+        let user = links::lock_active_user(&txn, account.get()).await?;
         let token = auth.account_locked(account).advance::<Token>();
         let record = tokens
             .consume_link_in(&token, found)
@@ -99,7 +100,8 @@ pub async fn confirm_contact_verification(
             .target()
             .map(|target| target.value().to_owned())
             .ok_or_else(invalid)?;
-        let now = state.forge_stores().clock.now();
+        // The account row is locked: the confirmation is dated after the lock wait.
+        let now = state.forge_stores().clock.now(&user)?;
         match purpose {
             VerificationPurpose::RegisterActivation => {
                 if user.email != target {
@@ -112,7 +114,7 @@ pub async fn confirm_contact_verification(
                         .col_expr(user::Column::EmailVerifiedAt, Expr::value(Some(now)))
                         .col_expr(user::Column::UpdatedAt, Expr::value(now))
                         .filter(user::Column::Id.eq(user.id))
-                        .exec(token.transaction())
+                        .exec(&token.transaction())
                         .await
                         .map_aster_err(AsterError::database_operation)?;
                 }
@@ -144,7 +146,7 @@ pub async fn confirm_contact_verification(
 async fn confirm_email_change(
     state: &impl SharedRuntimeState,
     token: &aster_forge_auth::AuthTxn<'_, Token, aster_forge_auth::stage::AccountHeld>,
-    user: &user::Model,
+    user: &Locked<'_, user::Model>,
     target: &str,
     site_name: &str,
 ) -> Result<()> {
@@ -152,7 +154,7 @@ async fn confirm_email_change(
     if user.email == target {
         return Ok(());
     }
-    let now = state.forge_stores().clock.now();
+    let now = state.forge_stores().clock.now(user)?;
     // Targeted update: only the contact fields change, so concurrent administrator writes to
     // other columns are kept.
     user::Entity::update_many()
@@ -164,12 +166,12 @@ async fn confirm_email_change(
         .col_expr(user::Column::EmailVerifiedAt, Expr::value(Some(now)))
         .col_expr(user::Column::UpdatedAt, Expr::value(now))
         .filter(user::Column::Id.eq(user.id))
-        .exec(token.transaction())
+        .exec(&token.transaction())
         .await
         .map_err(map_confirmed_email_write_error)?;
     outbox::enqueue(
         &state.forge_stores().mail_outbox,
-        token.transaction(),
+        &token.transaction(),
         &user.email,
         Some(&user.username),
         MailTemplatePayload::contact_change_notice(&user.username, &user.email, target, site_name),
@@ -221,7 +223,8 @@ pub async fn confirm_password_reset(
         .await?;
     let site_name = branding::title_or_default(state.runtime_config());
     let updated = with_auth_transaction(state.writer_db(), async |auth| -> Result<_> {
-        let user = links::lock_active_user(auth.transaction(), account.get()).await?;
+        let txn = auth.transaction();
+        let user = links::lock_active_user(&txn, account.get()).await?;
         let token = auth.account_locked(account).advance::<Token>();
         let record = tokens
             .consume_link_in(&token, found)
@@ -236,10 +239,10 @@ pub async fn confirm_password_reset(
             ));
         }
         let updated =
-            update_password_in_connection(token.transaction(), user, new_password_hash).await?;
+            update_password_in_connection(&txn, user.into_row(), new_password_hash).await?;
         outbox::enqueue(
             &state.forge_stores().mail_outbox,
-            token.transaction(),
+            &token.transaction(),
             &updated.email,
             Some(&updated.username),
             MailTemplatePayload::password_reset_notice(&updated.username, &site_name),

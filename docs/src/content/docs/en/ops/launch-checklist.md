@@ -197,7 +197,7 @@ If only one AsterDrive process runs, keep `[config_sync].backend = "disabled"`.
 For multiple instances, confirm:
 
 - every primary instance explicitly sets `[deployment].profile = "cluster"`
-- the database, cache Redis, configuration-sync Redis/topic, and authentication/encryption static secrets are identical on every Primary
+- the database, cache Redis, configuration-sync Redis and its database number, and authentication/encryption static secrets are identical on every Primary
 - the default policy and every policy reachable by users or teams are accessible from every Primary; for `local`/filesystem, both policy and staging paths are shared and their cross-node semantics have been validated
 - when avatar uploads are enabled, `avatar_dir` is shared read-write storage for every Primary
 - the load balancer sends traffic only to instances whose `/health/ready` succeeds and supports streaming, SSE, WebSocket Upgrade, and graceful traffic removal

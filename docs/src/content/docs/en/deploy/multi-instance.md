@@ -31,7 +31,7 @@ An established long-lived connection still remains on one Primary. When that Pri
 | --- | --- |
 | Authoritative database | Use the same PostgreSQL or MySQL database; cluster rejects SQLite |
 | Cache | Set `[cache].backend = "redis"` and use the same shared cache |
-| Configuration and event notifications | Set `[config_sync].backend = "redis"` and use the same endpoint and topic on every instance |
+| Configuration and event notifications | Set `[config_sync].backend = "redis"` and use the same endpoint, Redis database included, on every instance |
 | Storage data plane | The default policy and every policy reachable by users or teams must be accessible from every Primary |
 | Static secrets | Keep `jwt_secret`, `share_cookie_secret`, `direct_link_secret`, `master_key`, and `storage_credential_secret_key` identical on every Primary |
 | Internal proxy secret | When reverse tunnels are used, every Primary must use the same `internal_proxy_secret` |

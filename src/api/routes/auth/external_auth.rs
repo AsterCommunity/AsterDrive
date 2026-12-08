@@ -132,7 +132,8 @@ pub async fn finish_login(
     finish_login_for_route(state, req, query, None).await
 }
 
-// TODO(v1.0.0): Remove this route after administrators have migrated provider registrations.
+// TODO(1.0): the per-provider legacy OAuth callback route; remove when no provider registration
+// still uses `ExternalAuthCallbackMode::Legacy` (administrators moved to the unified callback).
 /// Legacy per-provider OAuth callback endpoint kept for old provider registrations;
 /// behaves like the unified callback.
 #[aster_forge_api_docs_macros::path(

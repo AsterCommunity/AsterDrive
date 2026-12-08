@@ -130,23 +130,18 @@ pub(crate) async fn find_authorization_fields<C: ConnectionTrait>(
         .ok_or_else(|| AsterError::record_not_found(format!("user #{id}")))
 }
 
-/// Finds a user by id with an exclusive row lock on PostgreSQL and MySQL.
-///
-/// Other backends fall back to an unlocked read. Errors with `RecordNotFound` when the
-/// account does not exist.
+/// Finds a user by id and locks its row for the rest of the transaction `db`. The witness proves
+/// the lock for clock reads after it (`Clock::now`); `Locked::into_row` gives the row up.
+/// Errors with `RecordNotFound` when the account does not exist.
 pub async fn lock_by_id<C: aster_forge_db::transaction::InTransaction>(
     db: &C,
     id: i64,
-) -> Result<user::Model> {
+) -> Result<aster_forge_db::lock::Locked<'_, user::Model>> {
     User::find_by_id(id)
         .one_for_update(db)
         .await
-        .map(|locked| {
-            locked
-                .into_option()
-                .map(aster_forge_db::lock::Locked::into_row)
-        })
         .map_err(AsterError::from)?
+        .into_option()
         .ok_or_else(|| AsterError::record_not_found(format!("user #{id}")))
 }
 

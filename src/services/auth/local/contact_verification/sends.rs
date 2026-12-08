@@ -47,7 +47,7 @@ pub(super) async fn send(
     let stores = state.forge_stores();
     with_auth_transaction(state.writer_db(), async |auth| -> Result<Sent> {
         let txn = auth.transaction();
-        if !auth_mail_request_repo::delete(txn, request.id).await? {
+        if !auth_mail_request_repo::delete(&txn, request.id).await? {
             return Ok(Sent::Taken);
         }
         match request.kind {
@@ -55,14 +55,15 @@ pub(super) async fn send(
                 let Ok(address) = NormalizedEmail::parse(&request.address) else {
                     return Ok(Sent::PasswordReset(None));
                 };
-                let Some(candidate) = user_repo::find_by_email(txn, address.as_str()).await? else {
+                let Some(candidate) = user_repo::find_by_email(&txn, address.as_str()).await?
+                else {
                     return Ok(Sent::PasswordReset(None));
                 };
                 aster_forge_db::pause_point!("auth_mail.password_reset.found");
                 // Eligibility and the cooldown are decided on the locked row, so a concurrent
                 // email change cannot redirect the link to an address the account no longer
                 // owns.
-                let user = user_repo::lock_by_id(txn, candidate.id).await?;
+                let user = user_repo::lock_by_id(&txn, candidate.id).await?;
                 if !user.status.is_active()
                     || !is_email_verified(&user)
                     || user.email != address.as_str()
@@ -104,7 +105,7 @@ pub(super) async fn send(
                     .await?;
                 outbox::enqueue(
                     &stores.mail_outbox,
-                    token.transaction(),
+                    &token.transaction(),
                     &user.email,
                     Some(&user.username),
                     MailTemplatePayload::password_reset(
@@ -117,12 +118,12 @@ pub(super) async fn send(
                 Ok(Sent::PasswordReset(audited))
             }
             AuthMailRequestKind::ActivationResend => {
-                let Some(candidate) = find_user_by_identifier(txn, &request.address).await? else {
+                let Some(candidate) = find_user_by_identifier(&txn, &request.address).await? else {
                     return Ok(Sent::ActivationResend(
                         RegisterActivationResendOutcome::EmailNotFound,
                     ));
                 };
-                let user = user_repo::lock_by_id(txn, candidate.id).await?;
+                let user = user_repo::lock_by_id(&txn, candidate.id).await?;
                 if !user.status.is_active() {
                     return Ok(Sent::ActivationResend(
                         RegisterActivationResendOutcome::AccountDisabled,
@@ -171,7 +172,7 @@ pub(super) async fn send(
                     .await?;
                 outbox::enqueue(
                     &stores.mail_outbox,
-                    token.transaction(),
+                    &token.transaction(),
                     &user.email,
                     Some(&user.username),
                     MailTemplatePayload::register_activation(
@@ -194,7 +195,7 @@ pub(super) async fn send(
                 else {
                     return Ok(Sent::EmailChange);
                 };
-                let user = match user_repo::lock_by_id(txn, user_id).await {
+                let user = match user_repo::lock_by_id(&txn, user_id).await {
                     Ok(user) => user,
                     Err(crate::errors::AsterError::RecordNotFound(_)) => {
                         return Ok(Sent::EmailChange);
@@ -209,7 +210,7 @@ pub(super) async fn send(
                 {
                     return Ok(Sent::EmailChange);
                 }
-                let owned_elsewhere = user_repo::find_by_email(txn, address.as_str())
+                let owned_elsewhere = user_repo::find_by_email(&txn, address.as_str())
                     .await?
                     .is_some_and(|owner| owner.id != user.id);
                 let account = auth.account_locked(AccountId::new(user.id));
@@ -238,7 +239,7 @@ pub(super) async fn send(
                     if address_ready {
                         outbox::enqueue(
                             &stores.mail_outbox,
-                            token.transaction(),
+                            &token.transaction(),
                             address.as_str(),
                             None,
                             MailTemplatePayload::contact_change_address_in_use(
@@ -262,7 +263,7 @@ pub(super) async fn send(
                     if address_ready {
                         outbox::enqueue(
                             &stores.mail_outbox,
-                            token.transaction(),
+                            &token.transaction(),
                             address.as_str(),
                             Some(&user.username),
                             MailTemplatePayload::contact_change_confirmation(

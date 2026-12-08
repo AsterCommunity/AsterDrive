@@ -1,19 +1,14 @@
-//! MFA secret 加密与 token hash。
+//! MFA secret encryption.
 
 use crate::config::AuthConfig;
 use crate::config::auth_secrets::{MasterKeySetting, master_key};
 use crate::errors::{AsterError, MapAsterErr, Result};
-use aster_forge_crypto as hash;
 use aster_forge_crypto::{SecretContext, SecretSealer};
 use zeroize::Zeroizing;
 
 /// Context of every MFA secret envelope; a persistence contract (changing it makes stored
 /// secrets unreadable).
 pub(crate) const MFA_SECRET_CONTEXT: SecretContext = SecretContext::new("asterdrive:mfa-secret:v1");
-
-pub fn token_hash(token: &str) -> String {
-    hash::sha256_hex(token.as_bytes())
-}
 
 /// The sealer of MFA secrets under `auth.master_key`.
 fn sealer(auth: &AuthConfig) -> Result<SecretSealer> {

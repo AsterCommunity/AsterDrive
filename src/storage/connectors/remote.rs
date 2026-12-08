@@ -496,7 +496,8 @@ fn remote_snapshot_from_cleanup_input(
 
 /// The sealed fields of a remote-node cleanup snapshot with their AADs, for the startup reseal
 /// of legacy envelopes. `remote_node_id` is the snapshot's `id`.
-// TODO(v1.0.0): remove legacy storage credential envelope migration
+// TODO(1.0): legacy storage credential envelope reseal; remove when every supported upgrade path
+// starts from a release that seals with MasterKey
 pub(super) fn cleanup_snapshot_envelope_aads(
     policy_id: i64,
     remote_node_id: i64,
