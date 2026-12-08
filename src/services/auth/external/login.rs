@@ -3,7 +3,6 @@ use chrono::{Duration, Utc};
 use sea_orm::ActiveValue::Set;
 
 use crate::db::repository::{external_auth_login_flow_repo, external_auth_provider_repo};
-use crate::errors::forge::ProviderFailureClass;
 use crate::errors::{AsterError, Result};
 use crate::runtime::SharedRuntimeState;
 use crate::services::auth::flow::{
@@ -33,17 +32,12 @@ use super::{
 };
 
 /// The product error for a provider driver failing during sign-in. The driver runs on the stored
-/// provider settings, so a setting it refuses and a [`ProviderFailureClass::Configuration`]
-/// failure are configuration errors here, where the same failure on an administrator's draft is a
-/// validation error. Everything else maps as everywhere else.
+/// provider settings, so a setting it refuses is a configuration error here, where the same
+/// refusal of an administrator's draft is a validation error. Everything else maps as everywhere
+/// else.
 fn sign_in_error(error: ExternalAuthError) -> AsterError {
     match error {
         ExternalAuthError::InvalidInput { .. } => AsterError::config_error(error.to_string()),
-        ExternalAuthError::Provider(failure)
-            if ProviderFailureClass::of(&failure) == ProviderFailureClass::Configuration =>
-        {
-            AsterError::config_error(failure.to_string())
-        }
         other => other.into(),
     }
 }
@@ -385,32 +379,31 @@ mod tests {
     }
 
     #[test]
-    fn sign_in_reports_refused_stored_provider_settings_as_configuration() {
-        for error in [
-            ExternalAuthError::InvalidInput {
-                field: "issuer_url",
-                problem: ExternalAuthFieldProblem::Empty,
-            },
-            provider(ProviderStep::Discovery, ProviderProblem::InvalidResponse),
-            provider(
-                ProviderStep::Jwks,
-                ProviderProblem::MissingField { field: "keys" },
-            ),
-        ] {
-            assert_eq!(sign_in_error(error).code(), "E003");
-        }
+    fn sign_in_reports_a_refused_stored_provider_setting_as_configuration() {
+        let error = ExternalAuthError::InvalidInput {
+            field: "issuer_url",
+            problem: ExternalAuthFieldProblem::Empty,
+        };
+        assert_eq!(sign_in_error(error).code(), "E003");
     }
 
     #[test]
-    fn sign_in_keeps_unavailable_rejected_and_stored_state_classes() {
+    fn sign_in_keeps_discovery_rejected_and_stored_state_errors() {
         let cases = [
             (
                 provider(ProviderStep::Discovery, ProviderProblem::Request),
-                "E067",
+                "E005",
+            ),
+            (
+                provider(
+                    ProviderStep::Jwks,
+                    ProviderProblem::MissingField { field: "keys" },
+                ),
+                "E005",
             ),
             (
                 provider(ProviderStep::TokenExchange, ProviderProblem::Request),
-                "E067",
+                "E010",
             ),
             (
                 provider(
