@@ -412,6 +412,7 @@ async fn revalidate_batch_folder_move<C: aster_forge_db::transaction::InTransact
     let _namespace = crate::services::files::lock::lock_workspace_for_mutation_on(
         db,
         crate::services::files::lock::LockWorkspace::from_folder(&workspace_snapshot)?,
+        clock,
     )
     .await?;
     let initial_target_chain = load_active_chain_on(db, scope, target_folder_id).await?;

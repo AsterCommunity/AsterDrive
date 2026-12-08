@@ -15,29 +15,31 @@ use crate::{
 
 /// Hold this lock until the enclosing product/admission transaction commits. Returns the
 /// workspace namespace row as the lock's witness.
-pub(crate) async fn lock_scope_on<C: aster_forge_db::transaction::InTransaction>(
-    db: &C,
+pub(crate) async fn lock_scope_on<'t, C: aster_forge_db::transaction::InTransaction>(
+    db: &'t C,
     scope: WorkspaceResourceScope,
+    clock: &aster_forge_db::clock::Clock,
 ) -> Result<
-    aster_forge_db::lock::Locked<'_, aster_drive_model::entities::resource_lock_namespace::Model>,
+    aster_forge_db::lock::Locked<'t, aster_drive_model::entities::resource_lock_namespace::Model>,
 > {
     let workspace = match scope {
         WorkspaceResourceScope::Personal { user_id } => LockWorkspace::Personal { user_id },
         WorkspaceResourceScope::Team { team_id } => LockWorkspace::Team { team_id },
     };
-    lock::lock_workspace_for_mutation_on(db, workspace).await
+    lock::lock_workspace_for_mutation_on(db, workspace, clock).await
 }
 
 /// Returns the scope lock's witness: the workspace namespace row, locked until the transaction
 /// ends.
-pub(crate) async fn admit_mutation_on<C: aster_forge_db::transaction::InTransaction>(
-    db: &C,
+pub(crate) async fn admit_mutation_on<'t, C: aster_forge_db::transaction::InTransaction>(
+    db: &'t C,
     scope: impl Into<WorkspaceResourceScope>,
+    clock: &aster_forge_db::clock::Clock,
 ) -> Result<
-    aster_forge_db::lock::Locked<'_, aster_drive_model::entities::resource_lock_namespace::Model>,
+    aster_forge_db::lock::Locked<'t, aster_drive_model::entities::resource_lock_namespace::Model>,
 > {
     let scope = scope.into();
-    let scope_lock = lock_scope_on(db, scope).await?;
+    let scope_lock = lock_scope_on(db, scope, clock).await?;
     let (workspace_type, workspace_id) = match scope {
         WorkspaceResourceScope::Personal { user_id } => LockWorkspace::Personal { user_id },
         WorkspaceResourceScope::Team { team_id } => LockWorkspace::Team { team_id },
@@ -68,7 +70,7 @@ pub(crate) async fn fence_purge_on<C: aster_forge_db::transaction::InTransaction
     clock: &aster_forge_db::clock::Clock,
 ) -> Result<()> {
     aster_forge_db::pause_point!("trash_fence.before_scope_lock");
-    let scope_lock = lock_scope_on(db, scope).await?;
+    let scope_lock = lock_scope_on(db, scope, clock).await?;
     let task = background_task_repo::find_by_id_for_update(db, lease.task_id).await?;
     // Read the decision time after the scope lock and the task row lock: a lease that expired
     // while this transaction waited must count as lost.
@@ -121,9 +123,11 @@ impl PurgeGuard {
         clock: &aster_forge_db::clock::Clock,
     ) -> Result<()> {
         match self {
-            Self::Mutation => admit_mutation_on(db, scope).await.map(|_scope_lock| ()),
+            Self::Mutation => admit_mutation_on(db, scope, clock)
+                .await
+                .map(|_scope_lock| ()),
             Self::Task(lease) => fence_purge_on(db, scope, lease, clock).await,
-            Self::Maintenance => lock_scope_on(db, scope).await.map(|_scope_lock| ()),
+            Self::Maintenance => lock_scope_on(db, scope, clock).await.map(|_scope_lock| ()),
         }
     }
 }

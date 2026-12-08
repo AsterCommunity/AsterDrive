@@ -291,7 +291,7 @@ async fn create_empty_transactional(
                 &state.forge_stores.clock,
             ).await?;
             let now = access.now();
-            let _namespace = crate::services::files::lock::lock_workspace_for_mutation_on(txn, workspace).await?;
+            let _namespace = crate::services::files::lock::lock_workspace_for_mutation_on(txn, workspace, &state.forge_stores.clock).await?;
             let _usage = lock_storage_usage(txn, scope).await?;
             let idempotency_scope = match scope {
                 WorkspaceStorageScope::Personal { user_id } => {
@@ -599,9 +599,12 @@ pub(crate) async fn store_preuploaded_nondedup(
                         crate::services::files::lock::LockWorkspace::Team { team_id }
                     }
                 };
-                let _namespace =
-                    crate::services::files::lock::lock_workspace_for_mutation_on(txn, workspace)
-                        .await?;
+                let _namespace = crate::services::files::lock::lock_workspace_for_mutation_on(
+                    txn,
+                    workspace,
+                    &state.forge_stores.clock,
+                )
+                .await?;
                 // 凭据和挂载限制跨越上传 body 后仍必须有效；不能只信任打开时的判断。
                 let access = crate::services::workspace::scope::authorize_workspace_on(
                     txn,

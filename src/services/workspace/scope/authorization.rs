@@ -473,7 +473,8 @@ pub(crate) async fn authorize_workspace_on<'db, C: crate::db::authority::Authori
             }
         };
         let _namespace =
-            crate::services::files::lock::lock_workspace_for_mutation_on(txn, workspace).await?;
+            crate::services::files::lock::lock_workspace_for_mutation_on(txn, workspace, clock)
+                .await?;
     }
     match scope {
         WorkspaceStorageScope::Personal { .. } => {}

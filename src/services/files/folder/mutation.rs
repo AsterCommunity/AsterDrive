@@ -401,7 +401,7 @@ pub(crate) async fn lock_tree_for_deletion_on<
     clock: &aster_forge_db::clock::Clock,
 ) -> Result<aster_forge_db::lock::Locked<'t, LockedFolderTreeDeletion>> {
     let _admission =
-        crate::services::files::trash::coordination::admit_mutation_on(db, scope).await?;
+        crate::services::files::trash::coordination::admit_mutation_on(db, scope, clock).await?;
     let access = crate::services::workspace::scope::authorize_workspace_on(
         db,
         scope,

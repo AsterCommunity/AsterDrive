@@ -268,7 +268,12 @@ pub async fn unlock_file(
             .await?
             .for_resource_lock(active_lock.lock.clone())
             .await?;
-            lock::unlock_by_token_on(state.writer_db(), &active_lock.lock.token).await?;
+            lock::unlock_by_token_on(
+                state.writer_db(),
+                &state.forge_stores().clock,
+                &active_lock.lock.token,
+            )
+            .await?;
             log_wopi_lock_action(
                 state,
                 request_info,
@@ -507,6 +512,7 @@ async fn refresh_lock_model(
     .await?;
     lock::refresh_by_token_on(
         state.writer_db(),
+        &state.forge_stores().clock,
         &lock.token,
         Some(
             state.forge_stores().clock.now_unlocked(
@@ -541,6 +547,7 @@ async fn replace_wopi_lock_model(
     .await?;
     lock::replace_owner_info_and_timeout_by_token_on(
         state.writer_db(),
+        &state.forge_stores().clock,
         &lock.token,
         owner_info,
         Some(

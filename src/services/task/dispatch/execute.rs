@@ -156,6 +156,7 @@ impl aster_forge_tasks::ClaimedTaskExecutionStore<background_task::Model, Backgr
             self.state.forge_stores.clock.now_unlocked(
                 aster_forge_db::clock::WaitBound::RowLocksOf("a background task transaction"),
             )?,
+            &self.state.forge_stores.clock,
         )
         .await
     }
@@ -276,7 +277,12 @@ impl aster_forge_tasks::ClaimedTaskExecutionStore<background_task::Model, Backgr
         .await?;
         if marked
             && let Err(error) = transaction::with_transaction(self.state.writer_db(), async |txn| {
-                super::super::folder_tree::cleanup_terminal_operation_on(txn, task).await
+                super::super::folder_tree::cleanup_terminal_operation_on(
+                    txn,
+                    task,
+                    &self.state.forge_stores.clock,
+                )
+                .await
             })
             .await
         {

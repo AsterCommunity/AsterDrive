@@ -188,7 +188,8 @@ pub(crate) async fn cleanup_tasks_for_admin(
             background_task_repo::list_terminal_by_filters_for_update(txn, &repository_filters)
                 .await?;
         for task in &tasks {
-            folder_tree::cleanup_terminal_operation_on(txn, task).await?;
+            folder_tree::cleanup_terminal_operation_on(txn, task, &state.forge_stores().clock)
+                .await?;
         }
         let ids = tasks.iter().map(|task| task.id).collect::<Vec<_>>();
         background_task_repo::delete_many(txn, &ids).await
@@ -302,6 +303,7 @@ async fn retry_task_record(
             let _scope_lock = crate::services::files::trash::coordination::lock_scope_on(
                 &txn,
                 task_scope(task)?.into(),
+                &state.forge_stores().clock,
             )
             .await?;
         }
@@ -309,6 +311,7 @@ async fn retry_task_record(
             let _admission = crate::services::files::trash::coordination::admit_mutation_on(
                 &txn,
                 task_scope(task)?,
+                &state.forge_stores().clock,
             )
             .await?;
         }

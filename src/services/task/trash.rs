@@ -29,8 +29,12 @@ pub(crate) async fn create_trash_purge_all_task_in_scope(
     .await?;
     let payload = TrashPurgeAllTaskPayload {};
     let task = aster_forge_db::transaction::with_transaction(state.writer_db(), async |txn| {
-        let scope_lock =
-            crate::services::files::trash::coordination::lock_scope_on(txn, scope.into()).await?;
+        let scope_lock = crate::services::files::trash::coordination::lock_scope_on(
+            txn,
+            scope.into(),
+            &state.forge_stores.clock,
+        )
+        .await?;
         insert_typed_task_record(
             state,
             txn,

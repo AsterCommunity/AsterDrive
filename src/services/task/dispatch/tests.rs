@@ -1757,7 +1757,8 @@ async fn cancellation_acknowledgement_is_fenced_to_the_current_owner() {
                 .forge_stores
                 .clock
                 .now_unlocked(aster_forge_db::clock::WaitBound::NoLock)
-                .unwrap()
+                .unwrap(),
+            &state.forge_stores.clock
         )
         .await
         .unwrap()
@@ -1779,7 +1780,8 @@ async fn cancellation_acknowledgement_is_fenced_to_the_current_owner() {
                 .forge_stores
                 .clock
                 .now_unlocked(aster_forge_db::clock::WaitBound::NoLock)
-                .unwrap()
+                .unwrap(),
+            &state.forge_stores.clock
         )
         .await
         .unwrap()

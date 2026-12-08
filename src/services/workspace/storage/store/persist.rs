@@ -216,9 +216,12 @@ async fn publish_temp_store(
                         ..
                     } => crate::services::files::lock::LockWorkspace::Team { team_id },
                 };
-                let _namespace =
-                    crate::services::files::lock::lock_workspace_for_mutation_on(txn, workspace)
-                        .await?;
+                let _namespace = crate::services::files::lock::lock_workspace_for_mutation_on(
+                    txn,
+                    workspace,
+                    &state.forge_stores.clock,
+                )
+                .await?;
                 if matches!(
                     file_precondition,
                     Some(super::FileWritePrecondition::Missing)

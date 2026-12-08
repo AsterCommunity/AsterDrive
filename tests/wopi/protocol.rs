@@ -282,6 +282,7 @@ async fn insert_test_resource_lock(
             file.team_id
                 .or(file.owner_user_id)
                 .expect("file workspace should exist"),
+            now,
         )
         .await;
         match &result {
@@ -965,6 +966,7 @@ async fn test_wopi_expiry_snapshot_cannot_remove_a_completed_renewal() {
     .await;
     let lock_token = expired.token.clone();
     let update_db = state.writer_db().clone();
+    let update_clock = state.forge_stores.clock.clone();
     let handle = tokio::runtime::Handle::current();
     let (entered_tx, entered_rx) = tokio::sync::oneshot::channel();
     let sender = Arc::new(Mutex::new(Some(entered_tx)));
@@ -994,6 +996,7 @@ async fn test_wopi_expiry_snapshot_cannot_remove_a_completed_renewal() {
             entered_rx.await.unwrap();
             let result = aster_drive::services::files::lock::refresh_by_token_on(
                 &update_db,
+                &update_clock,
                 &lock_token,
                 Some(cutoff + Duration::minutes(5)),
             )

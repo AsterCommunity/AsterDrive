@@ -55,7 +55,12 @@ pub(super) async fn cleanup_expired_entity_namespaces(
             )
             .await?;
             if removed != 0 {
-                lock_namespace_repo::increment_generation(txn, &namespace).await?;
+                lock_namespace_repo::increment_generation(
+                    txn,
+                    &namespace,
+                    state.forge_stores().clock.now(&namespace)?,
+                )
+                .await?;
             }
             Ok::<_, crate::errors::AsterError>(())
         })
@@ -86,7 +91,12 @@ pub async fn cleanup_expired(state: &impl SharedRuntimeState) -> Result<u64> {
             let affected =
                 lock_repo::delete_expired_by_namespace_before(txn, namespace_id, now).await?;
             if affected != 0 {
-                lock_namespace_repo::increment_generation(txn, &namespace).await?;
+                lock_namespace_repo::increment_generation(
+                    txn,
+                    &namespace,
+                    state.forge_stores().clock.now(&namespace)?,
+                )
+                .await?;
             }
             Ok::<u64, crate::errors::AsterError>(affected)
         })
@@ -120,6 +130,7 @@ pub async fn cleanup_expired_with_audit(
 pub(crate) async fn delete_all_held_by_on<C: aster_forge_db::transaction::InTransaction>(
     db: &C,
     holder_user_id: i64,
+    clock: &aster_forge_db::clock::Clock,
 ) -> Result<u64> {
     let namespace_ids = lock_repo::find_by_owner(db, holder_user_id)
         .await?
@@ -132,7 +143,8 @@ pub(crate) async fn delete_all_held_by_on<C: aster_forge_db::transaction::InTran
         let affected =
             lock_repo::delete_by_owner_in_namespace(db, namespace_id, holder_user_id).await?;
         if affected != 0 {
-            lock_namespace_repo::increment_generation(db, &namespace).await?;
+            lock_namespace_repo::increment_generation(db, &namespace, clock.now(&namespace)?)
+                .await?;
             removed = removed.saturating_add(affected);
         }
     }

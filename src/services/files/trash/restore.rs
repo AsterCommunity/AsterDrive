@@ -38,7 +38,9 @@ async fn restore_file_in_scope(
         StorageCommitEffects::new(state),
         async |txn, effects| {
             let result: Result<Option<Option<i64>>> = async {
-                let _admission = super::coordination::admit_mutation_on(txn, scope).await?;
+                let _admission =
+                    super::coordination::admit_mutation_on(txn, scope, &state.forge_stores().clock)
+                        .await?;
                 let access = crate::services::workspace::scope::authorize_workspace_on(
                     txn,
                     scope,
@@ -150,7 +152,9 @@ async fn restore_folder_in_scope(
         StorageCommitEffects::new(state),
         async |txn, effects| {
             let result: Result<Option<i64>> = async {
-                let _admission = super::coordination::admit_mutation_on(txn, scope).await?;
+                let _admission =
+                    super::coordination::admit_mutation_on(txn, scope, &state.forge_stores().clock)
+                        .await?;
                 let access = crate::services::workspace::scope::authorize_workspace_on(
                     txn,
                     scope,

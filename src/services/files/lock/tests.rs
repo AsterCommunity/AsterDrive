@@ -572,6 +572,7 @@ async fn expired_cleanup_is_idempotent_and_empty_database_needs_no_namespace() {
         &txn,
         LockWorkspaceType::Personal,
         fixture.user.id + 500_000,
+        SystemClock.now(),
     )
     .await
     .unwrap();
@@ -648,6 +649,7 @@ async fn expiry_cleanup_rechecks_a_lock_renewed_after_the_candidate_snapshot() {
     // holder renews successfully before cleanup obtains the namespace lock.
     let renewed = refresh_by_token_on(
         fixture.state.writer_db(),
+        &fixture.state.forge_stores.clock,
         &acquired.token,
         Some(cutoff + Duration::minutes(10)),
     )
@@ -749,7 +751,9 @@ async fn holder_cleanup_advances_generation_for_surviving_namespace() {
         .await
         .unwrap();
     assert_eq!(
-        delete_all_held_by_on(&txn, fixture.user.id).await.unwrap(),
+        delete_all_held_by_on(&txn, fixture.user.id, &fixture.state.forge_stores.clock)
+            .await
+            .unwrap(),
         1
     );
     aster_forge_db::transaction::commit(txn).await.unwrap();
@@ -767,9 +771,13 @@ async fn holder_cleanup_advances_generation_for_surviving_namespace() {
         .await
         .unwrap();
     assert_eq!(
-        delete_all_held_by_on(&txn, fixture.user.id + 200_000)
-            .await
-            .unwrap(),
+        delete_all_held_by_on(
+            &txn,
+            fixture.user.id + 200_000,
+            &fixture.state.forge_stores.clock
+        )
+        .await
+        .unwrap(),
         0
     );
     aster_forge_db::transaction::commit(txn).await.unwrap();
@@ -1433,10 +1441,14 @@ async fn token_unlock_force_unlock_refresh_and_replace_update_generation() {
     .await
     .expect("file lock should acquire");
     let refreshed_at = SystemClock.now() + Duration::minutes(5);
-    let refreshed =
-        refresh_by_token_on(fixture.state.writer_db(), &first.token, Some(refreshed_at))
-            .await
-            .expect("lock should refresh");
+    let refreshed = refresh_by_token_on(
+        fixture.state.writer_db(),
+        &fixture.state.forge_stores.clock,
+        &first.token,
+        Some(refreshed_at),
+    )
+    .await
+    .expect("lock should refresh");
     assert_eq!(refreshed.timeout_at, Some(refreshed_at));
     let replaced_at = SystemClock.now() + Duration::minutes(10);
     let replacement_owner = ResourceLockOwnerInfo::Wopi(WopiLockOwnerInfo {
@@ -1445,6 +1457,7 @@ async fn token_unlock_force_unlock_refresh_and_replace_update_generation() {
     });
     let replaced = replace_owner_info_and_timeout_by_token_on(
         fixture.state.writer_db(),
+        &fixture.state.forge_stores.clock,
         &first.token,
         replacement_owner.clone(),
         Some(replaced_at),
@@ -1576,9 +1589,14 @@ async fn lock_projection_generation_change_ignores_stale_cached_timeout() {
     .expect("file lock should acquire");
     let first_state = projected_file_state(&fixture).await;
     let refreshed_at = SystemClock.now() + Duration::minutes(10);
-    refresh_by_token_on(fixture.state.writer_db(), &lock.token, Some(refreshed_at))
-        .await
-        .expect("lock should refresh");
+    refresh_by_token_on(
+        fixture.state.writer_db(),
+        &fixture.state.forge_stores.clock,
+        &lock.token,
+        Some(refreshed_at),
+    )
+    .await
+    .expect("lock should refresh");
 
     let refreshed_state = projected_file_state(&fixture).await;
     assert_ne!(first_state, refreshed_state);

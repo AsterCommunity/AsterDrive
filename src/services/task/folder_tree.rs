@@ -137,8 +137,12 @@ async fn create_folder_tree_mutation_task_in_scope_with_failed_barrier<
     )
     .await?;
     let txn = transaction::begin(state.writer_db()).await?;
-    let admission =
-        crate::services::files::trash::coordination::admit_mutation_on(&txn, scope).await?;
+    let admission = crate::services::files::trash::coordination::admit_mutation_on(
+        &txn,
+        scope,
+        &state.forge_stores().clock,
+    )
+    .await?;
     let root = folder_repo::find_by_id(&txn, folder_id).await?;
     ensure_root_scope(&root, scope)?;
     ensure_operation_state(&root, operation)?;
@@ -174,8 +178,12 @@ async fn create_folder_tree_mutation_task_in_scope_with_failed_barrier<
             barrier.wait().await;
         }
         let txn = transaction::begin(state.writer_db()).await?;
-        let admission =
-            crate::services::files::trash::coordination::admit_mutation_on(&txn, scope).await?;
+        let admission = crate::services::files::trash::coordination::admit_mutation_on(
+            &txn,
+            scope,
+            &state.forge_stores().clock,
+        )
+        .await?;
         background_task_repo::clear_unsuccessful_dedupe_key(&txn, task.id, dedupe_key.as_str())
             .await?;
         task = match background_task_repo::find_by_dedupe_key(&txn, dedupe_key.as_str()).await? {
@@ -558,9 +566,12 @@ async fn finalize_operation(
         StorageCommitEffects::new(state),
         async |txn, effects| {
             let result: Result<(FolderTreeMutationTaskResult, Option<i64>, Option<i64>)> = async {
-                let _admission =
-                    crate::services::files::trash::coordination::admit_mutation_on(txn, scope)
-                        .await?;
+                let _admission = crate::services::files::trash::coordination::admit_mutation_on(
+                    txn,
+                    scope,
+                    &state.forge_stores.clock,
+                )
+                .await?;
                 let operation = match payload.operation {
                     FolderTreeMutationOperation::Delete => {
                         crate::services::workspace::scope::WorkspaceOperation::Delete
@@ -737,7 +748,8 @@ async fn finalize_operation(
                 let namespace =
                     lock_namespace_repo::lock_by_id(txn, operation_lock.namespace_id).await?;
                 lock_repo::delete_by_id(txn, operation_lock.id).await?;
-                lock_namespace_repo::increment_generation(txn, &namespace).await?;
+                lock_namespace_repo::increment_generation(txn, &namespace, clock.now(&namespace)?)
+                    .await?;
 
                 let lease = lease_guard.lease();
                 if !background_task_repo::mark_succeeded(
@@ -896,7 +908,9 @@ async fn cleanup_operation(state: &PrimaryAppState, task_id: i64, token: &str) {
     if let Err(error) = folder_tree_operation_repo::clear(state.writer_db(), task_id).await {
         tracing::warn!(task_id, %error, "failed to clear staged folder-tree operation members");
     }
-    if let Err(error) = lock::unlock_by_token_on(state.writer_db(), token).await {
+    if let Err(error) =
+        lock::unlock_by_token_on(state.writer_db(), &state.forge_stores.clock, token).await
+    {
         tracing::warn!(task_id, %error, "failed to release folder-tree operation lock");
     }
 }
@@ -908,6 +922,7 @@ async fn cleanup_operation(state: &PrimaryAppState, task_id: i64, token: &str) {
 pub(super) async fn cleanup_terminal_operation_on<C: aster_forge_db::transaction::InTransaction>(
     db: &C,
     task: &background_task::Model,
+    clock: &aster_forge_db::clock::Clock,
 ) -> Result<()> {
     if task.kind != aster_drive_model::types::BackgroundTaskKind::FolderTreeMutation {
         return Ok(());
@@ -934,7 +949,7 @@ pub(super) async fn cleanup_terminal_operation_on<C: aster_forge_db::transaction
         }
         let namespace = lock_namespace_repo::lock_by_id(db, operation_lock.namespace_id).await?;
         lock_repo::delete_by_id(db, operation_lock.id).await?;
-        lock_namespace_repo::increment_generation(db, &namespace).await?;
+        lock_namespace_repo::increment_generation(db, &namespace, clock.now(&namespace)?).await?;
     }
     Ok(())
 }
@@ -1244,9 +1259,13 @@ mod tests {
             .await
             .unwrap();
         let txn = transaction::begin(state.writer_db()).await.unwrap();
-        let error = crate::services::files::trash::coordination::admit_mutation_on(&txn, scope)
-            .await
-            .unwrap_err();
+        let error = crate::services::files::trash::coordination::admit_mutation_on(
+            &txn,
+            scope,
+            &state.forge_stores.clock,
+        )
+        .await
+        .unwrap_err();
         assert_eq!(error.api_error_code(), ApiErrorCode::TrashPurgeInProgress);
         txn.rollback().await.unwrap();
     }
@@ -1389,10 +1408,13 @@ mod tests {
         transaction::commit(txn).await.unwrap();
         // Another personal scope is unaffected even when it shares this database/process.
         let txn = transaction::begin(state.writer_db()).await.unwrap();
-        let _admission =
-            admit_mutation_on(&txn, WorkspaceStorageScope::Personal { user_id: other.id })
-                .await
-                .unwrap();
+        let _admission = admit_mutation_on(
+            &txn,
+            WorkspaceStorageScope::Personal { user_id: other.id },
+            &state.forge_stores.clock,
+        )
+        .await
+        .unwrap();
         transaction::commit(txn).await.unwrap();
         // Lease times relative to the clock the fence reads after its locks.
         let fence_now = state
@@ -1465,7 +1487,7 @@ mod tests {
                     .is_ok()
             );
             let txn = transaction::begin(state.writer_db()).await.unwrap();
-            let admission = admit_mutation_on(&txn, scope).await;
+            let admission = admit_mutation_on(&txn, scope, &state.forge_stores.clock).await;
             assert_eq!(admission.is_ok(), status.is_terminal());
             txn.rollback().await.unwrap();
         }
@@ -2242,7 +2264,7 @@ mod tests {
         let txn = aster_forge_db::transaction::begin(state.writer_db())
             .await
             .unwrap();
-        super::cleanup_terminal_operation_on(&txn, &task)
+        super::cleanup_terminal_operation_on(&txn, &task, &state.forge_stores.clock)
             .await
             .expect("terminal cleanup should ignore unrelated locks");
         aster_forge_db::transaction::commit(txn).await.unwrap();
@@ -2252,9 +2274,13 @@ mod tests {
                 .expect("unrelated lock lookup should execute")
                 .is_some()
         );
-        crate::services::files::lock::unlock_by_token_on(state.writer_db(), &unrelated_lock.token)
-            .await
-            .expect("unrelated lock should clean up");
+        crate::services::files::lock::unlock_by_token_on(
+            state.writer_db(),
+            &state.forge_stores.clock,
+            &unrelated_lock.token,
+        )
+        .await
+        .expect("unrelated lock should clean up");
 
         state.writer_db().clone().close().await.unwrap();
         super::cleanup_operation(&state, created.id, "missing-lock").await;

@@ -554,7 +554,7 @@ crate::services::workspace::activity::ActivitySource::Webdav,
                         barrier.wait().await;
                     }
                     let namespace = crate::services::files::lock::lock_workspace_for_mutation_on(
-                        txn, workspace,
+                        txn, workspace, &self.state.forge_stores.clock,
                     )
                     .await?;
                     let request = crate::services::workspace::scope::authorize_workspace_on(
@@ -957,9 +957,10 @@ crate::services::workspace::activity::ActivitySource::Webdav,
                 tracing::warn!(error = %error, path = %path_str, "failed to begin WebDAV lock deletion transaction");
                 DavLockError::Backend
             })?;
-            let mut mutation = WebDavLockMutation::begin(&txn, self.scope)
-                .await
-                .map_err(|_| DavLockError::Backend)?;
+            let mut mutation =
+                WebDavLockMutation::begin(&txn, self.scope, &self.state.forge_stores.clock)
+                    .await
+                    .map_err(|_| DavLockError::Backend)?;
             let now = self
                 .state
                 .forge_stores
@@ -1203,6 +1204,7 @@ pub(crate) enum LockMutationAncestorError {
 
 pub(crate) struct WebDavLockMutation<'a, C: aster_forge_db::transaction::InTransaction> {
     db: &'a C,
+    clock: &'a aster_forge_db::clock::Clock,
     namespace: aster_forge_db::lock::Locked<'a, resource_lock_namespace::Model>,
     projection_changed: bool,
     // 事务内、变更前的 canonical 投影。删除/覆盖后路径可能已不可解析，
@@ -1214,16 +1216,21 @@ impl<'a, C: aster_forge_db::transaction::InTransaction> WebDavLockMutation<'a, C
     pub(crate) async fn begin(
         db: &'a C,
         scope: WorkspaceStorageScope,
+        clock: &'a aster_forge_db::clock::Clock,
     ) -> Result<Self, LockMutationAncestorError> {
-        let (workspace_type, workspace_id) = lock_workspace(scope).persistence_key();
-        let namespace = lock_namespace_repo::ensure_and_lock(db, workspace_type, workspace_id)
-            .await
-            .map_err(|error| {
-                tracing::warn!(error = %error, ?scope, "failed to lock WebDAV resource-lock namespace");
-                LockMutationAncestorError::Backend
-            })?;
+        let namespace = crate::services::files::lock::lock_workspace_for_mutation_on(
+            db,
+            lock_workspace(scope),
+            clock,
+        )
+        .await
+        .map_err(|error| {
+            tracing::warn!(error = %error, ?scope, "failed to lock WebDAV resource-lock namespace");
+            LockMutationAncestorError::Backend
+        })?;
         Ok(Self {
             db,
+            clock,
             namespace,
             projection_changed: false,
             projected_before: Vec::new(),
@@ -1357,9 +1364,13 @@ impl<'a, C: aster_forge_db::transaction::InTransaction> WebDavLockMutation<'a, C
 
     pub(crate) async fn finish(self) -> Result<(), DavLockError> {
         if self.projection_changed {
-            lock_namespace_repo::increment_generation(self.db, &self.namespace)
+            let advanced = async {
+                let now = self.clock.now(&self.namespace)?;
+                lock_namespace_repo::increment_generation(self.db, &self.namespace, now).await
+            };
+            advanced
                 .await
-                .map_err(|error| {
+                .map_err(|error: crate::errors::AsterError| {
                     tracing::warn!(error = %error, "failed to advance WebDAV lock namespace generation");
                     DavLockError::Backend
                 })?;

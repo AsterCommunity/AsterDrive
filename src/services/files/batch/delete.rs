@@ -129,12 +129,18 @@ pub(crate) async fn batch_delete_in_scope(
                         crate::services::files::lock::LockWorkspace::Team { team_id }
                     }
                 };
-                let _namespace =
-                    crate::services::files::lock::lock_workspace_for_mutation_on(txn, workspace)
-                        .await?;
-                let _admission =
-                    crate::services::files::trash::coordination::admit_mutation_on(txn, scope)
-                        .await?;
+                let _namespace = crate::services::files::lock::lock_workspace_for_mutation_on(
+                    txn,
+                    workspace,
+                    &state.forge_stores.clock,
+                )
+                .await?;
+                let _admission = crate::services::files::trash::coordination::admit_mutation_on(
+                    txn,
+                    scope,
+                    &state.forge_stores.clock,
+                )
+                .await?;
 
                 let mut folder_ids_to_delete = HashSet::new();
                 for folder_id in &root_folder_ids_to_delete {

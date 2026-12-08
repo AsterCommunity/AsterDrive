@@ -78,7 +78,7 @@ pub async fn enforce_file_mutation_on<'t, C: aster_forge_db::transaction::InTran
         depth: LockDepth::Resource,
     };
     aster_forge_db::pause_point!("lock_enforcement.before_namespace_lock");
-    let namespace = lock_workspace_for_mutation_on(txn, target.workspace).await?;
+    let namespace = lock_workspace_for_mutation_on(txn, target.workspace, clock).await?;
     let current = crate::db::repository::file_repo::lock_by_id(txn, file.id).await?;
     if LockWorkspace::from_file(&current)? != target.workspace {
         return Err(AsterError::resource_locked(
@@ -118,7 +118,7 @@ pub async fn enforce_folder_mutation_on<'t, C: aster_forge_db::transaction::InTr
         depth,
     };
     aster_forge_db::pause_point!("lock_enforcement.before_namespace_lock");
-    let namespace = lock_workspace_for_mutation_on(txn, target.workspace).await?;
+    let namespace = lock_workspace_for_mutation_on(txn, target.workspace, clock).await?;
     let current = folder_repo::lock_by_id(txn, folder.id).await?;
     if LockWorkspace::from_folder(&current)? != target.workspace {
         return Err(AsterError::resource_locked(
@@ -153,7 +153,7 @@ pub async fn enforce_collection_membership_mutation_on<
     clock: &aster_forge_db::clock::Clock,
 ) -> Result<()> {
     aster_forge_db::pause_point!("lock_enforcement.before_namespace_lock");
-    let namespace = lock_workspace_for_mutation_on(txn, workspace).await?;
+    let namespace = lock_workspace_for_mutation_on(txn, workspace, clock).await?;
     let (root, ancestor_parent_id) = match parent_folder_id {
         Some(folder_id) => {
             let parent = folder_repo::lock_by_id(txn, folder_id).await?;
@@ -223,14 +223,19 @@ pub async fn enforce_folder_mutation(
 /// Loads the workspace's lock namespace row and holds its advisory lock
 /// inside the caller's transaction, serializing all lock checks for that
 /// workspace.
-pub async fn lock_workspace_for_mutation_on<C: aster_forge_db::transaction::InTransaction>(
-    txn: &C,
+pub async fn lock_workspace_for_mutation_on<'t, C: aster_forge_db::transaction::InTransaction>(
+    txn: &'t C,
     workspace: LockWorkspace,
+    clock: &aster_forge_db::clock::Clock,
 ) -> Result<
-    aster_forge_db::lock::Locked<'_, aster_drive_model::entities::resource_lock_namespace::Model>,
+    aster_forge_db::lock::Locked<'t, aster_drive_model::entities::resource_lock_namespace::Model>,
 > {
     let (workspace_type, workspace_id) = workspace.persistence_key();
-    lock_namespace_repo::ensure_and_lock(txn, workspace_type, workspace_id).await
+    // Stamps a namespace row created here; the insert may wait for another mutation.
+    let now = clock.now_unlocked(aster_forge_db::clock::WaitBound::RowLocksOf(
+        "a workspace mutation transaction",
+    ))?;
+    lock_namespace_repo::ensure_and_lock(txn, workspace_type, workspace_id, now).await
 }
 
 async fn enforce_mutation_locks_in_namespace_on<C: aster_forge_db::transaction::InTransaction>(

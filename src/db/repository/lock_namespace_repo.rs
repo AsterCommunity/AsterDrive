@@ -1,7 +1,6 @@
 //! 仓储模块：`lock_namespace_repo`。
 
 use aster_forge_db::lock::LockingSelect;
-use aster_forge_utils::time::{SystemClock, TimeSource as _};
 use sea_orm::{
     ActiveModelTrait, ColumnTrait, ConnectionTrait, DbBackend, EntityTrait, IntoActiveModel,
     QueryFilter, Set,
@@ -12,15 +11,14 @@ use aster_drive_model::entities::resource_lock_namespace;
 use aster_drive_model::types::LockWorkspaceType;
 
 /// Creates the workspace's lock namespace row when missing (insert-on-conflict
-/// is a no-op), then loads it under an exclusive row lock for the caller's
+/// is a no-op), stamped `now`, then loads it under an exclusive row lock for the caller's
 /// transaction. Errors if the row vanishes in between.
 pub async fn ensure_and_lock<C: aster_forge_db::transaction::InTransaction>(
     db: &C,
     workspace_type: LockWorkspaceType,
     workspace_id: i64,
+    now: chrono::DateTime<chrono::Utc>,
 ) -> Result<aster_forge_db::lock::Locked<'_, resource_lock_namespace::Model>> {
-    // Wall clock: informational stamp; no decision reads it.
-    let now = SystemClock.now();
     resource_lock_namespace::Entity::insert(resource_lock_namespace::ActiveModel {
         workspace_type: Set(workspace_type),
         workspace_id: Set(workspace_id),
@@ -106,6 +104,7 @@ pub async fn lock_by_id<C: aster_forge_db::transaction::InTransaction>(
 pub async fn increment_generation<C: ConnectionTrait>(
     db: &C,
     namespace: &resource_lock_namespace::Model,
+    now: chrono::DateTime<chrono::Utc>,
 ) -> Result<resource_lock_namespace::Model> {
     let generation = namespace
         .generation
@@ -113,8 +112,7 @@ pub async fn increment_generation<C: ConnectionTrait>(
         .ok_or_else(|| AsterError::internal_error("resource lock generation overflow"))?;
     let mut active = namespace.clone().into_active_model();
     active.generation = Set(generation);
-    // Wall clock: informational stamp; no decision reads it.
-    active.updated_at = Set(SystemClock.now());
+    active.updated_at = Set(now);
     active.update(db).await.map_err(AsterError::from)
 }
 

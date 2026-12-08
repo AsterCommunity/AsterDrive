@@ -29,9 +29,13 @@ impl AsterDavFs {
             self.state.writer_db(),
             StorageCommitEffects::new(&self.state),
             async |txn, effects| {
-                let mut lock_mutation = lock::WebDavLockMutation::begin(txn, self.scope)
-                    .await
-                    .map_err(map_ancestor_lock_error)?;
+                let mut lock_mutation = lock::WebDavLockMutation::begin(
+                    txn,
+                    self.scope,
+                    &self.state.forge_stores.clock,
+                )
+                .await
+                .map_err(map_ancestor_lock_error)?;
                 let request = crate::services::workspace::scope::authorize_workspace_on(
                     txn,
                     self.scope,

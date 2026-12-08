@@ -47,9 +47,12 @@ pub(crate) async fn request(
                         )
                 });
             if cleanup_namespace {
-                let _scope_lock =
-                    crate::services::files::trash::coordination::lock_scope_on(txn, scope.into())
-                        .await?;
+                let _scope_lock = crate::services::files::trash::coordination::lock_scope_on(
+                    txn,
+                    scope.into(),
+                    &state.forge_stores().clock,
+                )
+                .await?;
             }
             crate::services::workspace::scope::authorize_workspace_on(
                 txn,
@@ -120,7 +123,12 @@ pub(crate) async fn request(
                 update.last_heartbeat_at = Set(None);
                 update.lease_expires_at = Set(None);
                 update.failure_can_retry = Set(Some(true));
-                super::folder_tree::cleanup_terminal_operation_on(txn, &task).await?;
+                super::folder_tree::cleanup_terminal_operation_on(
+                    txn,
+                    &task,
+                    &state.forge_stores().clock,
+                )
+                .await?;
             }
             update.update(txn).await?;
             Ok(Some(true))
@@ -159,6 +167,7 @@ pub(crate) async fn acknowledge(
     lease: TaskLease,
     expires_at: chrono::DateTime<Utc>,
     now: chrono::DateTime<chrono::Utc>,
+    clock: &aster_forge_db::clock::Clock,
 ) -> Result<bool> {
     transaction::with_transaction(db, async |txn| {
         let updated = background_task::Entity::update_many()
@@ -197,7 +206,7 @@ pub(crate) async fn acknowledge(
             .rows_affected
             == 1;
         if updated {
-            super::folder_tree::cleanup_terminal_operation_on(txn, task).await?;
+            super::folder_tree::cleanup_terminal_operation_on(txn, task, clock).await?;
         }
         Ok(updated)
     })
