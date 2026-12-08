@@ -84,12 +84,8 @@ async fn find_identity_conflict_reports_the_committed_identity_a_new_account_col
             Some(IdentityConflict::Username),
         ),
         ("carol", "alice@example.com", Some(IdentityConflict::Email)),
-        // A pending email change reserves the address too.
-        (
-            "carol",
-            "bob-next@example.com",
-            Some(IdentityConflict::Email),
-        ),
+        // A pending email change reserves nothing (#809).
+        ("carol", "bob-next@example.com", None),
         // Username wins when the username and the email belong to different accounts.
         ("alice", "bob@example.com", Some(IdentityConflict::Username)),
         (
@@ -173,12 +169,6 @@ async fn registration_pre_check_rejects_every_identity_collision_with_the_precis
             " ALICE@Example.COM ",
             ApiErrorCode::AuthEmailExists,
         ),
-        // Another account's pending email change reserves the address.
-        (
-            "carol",
-            "bob-next@example.com",
-            ApiErrorCode::AuthEmailExists,
-        ),
         // Both fields taken by different accounts: the username is reported.
         ("alice", "bob@example.com", ApiErrorCode::AuthUsernameExists),
     ];
@@ -189,17 +179,26 @@ async fn registration_pre_check_rejects_every_identity_collision_with_the_precis
             .expect_err("a colliding registration must fail");
         assert_identity_conflict(&error, precise);
     }
+    // bobby's pending email change reserves nothing (#809): the first account created with the
+    // address owns it, and every later one collides.
+    local::register(&state, "carol", "bob-next@example.com", "password123")
+        .await
+        .expect("a pending email change does not hold the address");
+    let registered = local::register(&state, "david", "bob-next@example.com", "password123")
+        .await
+        .expect_err("the address has an owner now");
+    assert_identity_conflict(&registered, ApiErrorCode::AuthEmailExists);
     // Admin-created accounts go through the same pre-check.
-    let error = local::create_user_by_admin(
+    let created = local::create_user_by_admin(
         &state,
-        "carol",
+        "david",
         "bob-next@example.com",
         "password123",
         false,
     )
     .await
-    .expect_err("an admin-created account must not take a pending email");
-    assert_identity_conflict(&error, ApiErrorCode::AuthEmailExists);
+    .expect_err("an admin-created account must not take an owned address");
+    assert_identity_conflict(&created, ApiErrorCode::AuthEmailExists);
 }
 
 #[actix_web::test]
@@ -247,11 +246,14 @@ async fn registration_username_case_variant_is_the_same_username() {
 async fn registration_conflict_responses_do_not_reveal_the_colliding_field() {
     let state = identity_fixture().await;
     let app = create_test_app!(state);
+    // An address that is only another account's pending change registers like a free one.
+    let (status, body) = register_status(&app, "carol", "bob-next@example.com").await;
+    assert_eq!(status, 201, "{body}");
 
     for (username, email) in [
-        ("alice", "carol@example.com"),
-        ("carol", "alice@example.com"),
-        ("carol", "bob-next@example.com"),
+        ("alice", "david@example.com"),
+        ("david", "alice@example.com"),
+        ("david", "bob-next@example.com"),
     ] {
         let (status, body) = register_status(&app, username, email).await;
         assert_eq!(status, 400, "{username} / {email}: {body}");

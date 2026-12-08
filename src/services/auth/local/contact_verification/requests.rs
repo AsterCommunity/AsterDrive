@@ -108,7 +108,9 @@ pub async fn request_email_change(
     user_id: i64,
     new_email: &str,
 ) -> Result<UserAuditInfo> {
-    match start_email_change(state, user_id, new_email).await? {
+    let address = NormalizedEmail::parse(new_email)?;
+    LocalEmailPolicy::from_runtime_config(state.runtime_config()).check(address.as_str())?;
+    match start_email_change(state, user_id, &address).await? {
         EmailChangeStep::Requested(user) => Ok(user),
         EmailChangeStep::CoolingDown(retry_after) => Err(AsterError::rate_limited(format!(
             "please wait {retry_after} seconds before requesting another email change"
@@ -117,7 +119,8 @@ pub async fn request_email_change(
 }
 
 /// Requests the pending email change again. `None` when no change is pending or the account's
-/// cooldown is running, so the answer does not reveal either.
+/// cooldown is running, so the answer does not reveal either. Like the confirmation, it accepts
+/// a pending address the allowlist no longer covers and refuses a blocked one.
 ///
 /// # Errors
 /// As [`request_email_change`], except the cooldown.
@@ -129,12 +132,13 @@ pub async fn resend_email_change(
     let Some(pending_email) = user.pending_email else {
         return Ok(None);
     };
-    Ok(
-        match start_email_change(state, user_id, &pending_email).await? {
-            EmailChangeStep::Requested(user) => Some(user),
-            EmailChangeStep::CoolingDown(_) => None,
-        },
-    )
+    let address = NormalizedEmail::parse(&pending_email)?;
+    LocalEmailPolicy::from_runtime_config(state.runtime_config())
+        .check_not_blocked(address.as_str())?;
+    Ok(match start_email_change(state, user_id, &address).await? {
+        EmailChangeStep::Requested(user) => Some(user),
+        EmailChangeStep::CoolingDown(_) => None,
+    })
 }
 
 /// One email change request, decided inside the transaction.
@@ -143,13 +147,13 @@ enum EmailChangeStep {
     CoolingDown(u64),
 }
 
+/// Records the request to change to `address`, which the caller checked against the local email
+/// policy.
 async fn start_email_change(
     state: &impl SharedRuntimeState,
     user_id: i64,
-    new_email: &str,
+    address: &NormalizedEmail,
 ) -> Result<EmailChangeStep> {
-    let address = NormalizedEmail::parse(new_email)?;
-    LocalEmailPolicy::from_runtime_config(state.runtime_config()).check(address.as_str())?;
     let policy = RuntimeContactVerificationPolicy::from_runtime_config(state.runtime_config());
     let period = cooldown_period(policy.resend_cooldown_secs)?;
     let cooldowns = &state.forge_stores().verification_cooldowns;

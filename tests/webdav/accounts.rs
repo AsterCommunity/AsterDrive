@@ -75,6 +75,8 @@ async fn add_team_member_for_webdav_account_test(
     .expect("team membership should be inserted");
 }
 
+/// `username` follows Drive's username policy (4 to 16 characters): no account can have, or log
+/// in with, any other.
 async fn seed_active_user_for_webdav_account_test(
     state: &aster_drive::runtime::PrimaryAppState,
     username: &str,
@@ -420,7 +422,7 @@ async fn test_team_webdav_account_visibility_and_management_boundaries() {
     let owner_id = me_body["data"]["id"].as_i64().unwrap();
     let team_id = seed_team_for_webdav_account_test(&team_state, owner_id).await;
 
-    let member = seed_active_user_for_webdav_account_test(&team_state, "team-webdav-member").await;
+    let member = seed_active_user_for_webdav_account_test(&team_state, "dav-team-member").await;
     add_team_member_for_webdav_account_test(
         &team_state,
         team_id,
@@ -428,7 +430,7 @@ async fn test_team_webdav_account_visibility_and_management_boundaries() {
         TeamMemberRole::Member,
     )
     .await;
-    let (member_token, _) = login_user!(app, "team-webdav-member", "password123");
+    let (member_token, _) = login_user!(app, "dav-team-member", "password123");
 
     let req = test::TestRequest::post()
         .uri(&format!("/api/v1/teams/{team_id}/webdav-accounts"))
@@ -554,7 +556,7 @@ async fn test_team_webdav_account_visibility_and_management_boundaries() {
 async fn test_team_webdav_accounts_are_deleted_when_archived_team_is_purged() {
     let state = common::setup().await;
     let now = Utc::now();
-    let owner = seed_active_user_for_webdav_account_test(&state, "team-webdav-cleanup-owner").await;
+    let owner = seed_active_user_for_webdav_account_test(&state, "dav-team-owner").await;
     let team_id = seed_team_for_webdav_account_test(&state, owner.id).await;
 
     webdav_account::ActiveModel {
@@ -989,9 +991,8 @@ async fn test_webdav_account_test_connection_enforces_account_management_boundar
         .to_request();
     assert_eq!(test::call_service(&app, create_req).await.status(), 201);
 
-    let foreign =
-        seed_active_user_for_webdav_account_test(&account_state, "webdav-test-foreign").await;
-    let (foreign_token, _) = login_user!(app, "webdav-test-foreign", "password123");
+    let foreign = seed_active_user_for_webdav_account_test(&account_state, "dav-foreign").await;
+    let (foreign_token, _) = login_user!(app, "dav-foreign", "password123");
 
     let mut failure_bodies = Vec::new();
     for (username, password) in [
@@ -1047,7 +1048,7 @@ async fn test_webdav_account_test_connection_enforces_account_management_boundar
     );
 
     let team_id = seed_team_for_webdav_account_test(&account_state, owner_id).await;
-    let admin = seed_active_user_for_webdav_account_test(&account_state, "webdav-test-admin").await;
+    let admin = seed_active_user_for_webdav_account_test(&account_state, "dav-admin").await;
     add_team_member_for_webdav_account_test(
         &account_state,
         team_id,
@@ -1062,7 +1063,7 @@ async fn test_webdav_account_test_connection_enforces_account_management_boundar
         TeamMemberRole::Member,
     )
     .await;
-    let (admin_token, _) = login_user!(app, "webdav-test-admin", "password123");
+    let (admin_token, _) = login_user!(app, "dav-admin", "password123");
 
     let team_password = webdav_test_password("TEAM_BOUNDARY");
     webdav_account::ActiveModel {
@@ -1424,9 +1425,8 @@ async fn test_webdav_account_access_mode_rejects_foreign_and_team_mismatches() {
     let owner_id = me_body["data"]["id"].as_i64().unwrap();
     let team_id = seed_team_for_webdav_account_test(&account_state, owner_id).await;
 
-    let _foreign =
-        seed_active_user_for_webdav_account_test(&account_state, "mode-boundary-foreign").await;
-    let (foreign_token, _) = login_user!(app, "mode-boundary-foreign", "password123");
+    let _foreign = seed_active_user_for_webdav_account_test(&account_state, "dav-foreign").await;
+    let (foreign_token, _) = login_user!(app, "dav-foreign", "password123");
 
     let req = test::TestRequest::post()
         .uri("/api/v1/webdav-accounts")
