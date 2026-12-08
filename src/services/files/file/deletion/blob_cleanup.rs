@@ -59,7 +59,10 @@ pub(crate) async fn ensure_blob_cleanup_if_unreferenced(
         state.writer_db(),
         current_blob.id,
         crate::services::ops::integrity::BlobReconcileIntent::Cleanup,
-        state.forge_stores().clock.now(),
+        state
+            .forge_stores()
+            .clock
+            .now_unlocked(aster_forge_db::clock::WaitBound::NoLock)?,
     )
     .await
     {
@@ -130,7 +133,9 @@ where
             state.writer_db(),
             current_blob.id,
             crate::services::ops::integrity::BlobReconcileIntent::Cleanup,
-            state.forge_stores().clock.now(),
+            state.forge_stores().clock.now_unlocked(
+                aster_forge_db::clock::WaitBound::RowLocksOf("a workspace mutation transaction"),
+            )?,
         )
         .await;
         return match eligible {
@@ -164,7 +169,12 @@ where
         state.writer_db(),
         current_blob.id,
         crate::services::ops::integrity::BlobReconcileIntent::Cleanup,
-        state.forge_stores().clock.now(),
+        state
+            .forge_stores()
+            .clock
+            .now_unlocked(aster_forge_db::clock::WaitBound::RowLocksOf(
+                "a workspace mutation transaction",
+            ))?,
     )
     .await
     {

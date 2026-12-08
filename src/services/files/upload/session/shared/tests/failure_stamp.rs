@@ -3,7 +3,7 @@
 use super::*;
 use aster_drive_model::entities::user;
 use aster_drive_model::types::{UploadSessionKind, UserRole, UserStatus};
-use aster_forge_utils::time::{Clock as _, ManualClock, SystemClock};
+use aster_forge_utils::time::{ManualClock, SystemClock, TimeSource as _};
 use sea_orm::ActiveModelTrait;
 
 #[tokio::test]
@@ -11,6 +11,7 @@ async fn failed_completion_stage_is_stamped_at_failure_time() {
     let state = crate::runtime::tasks::test_support::setup_primary_state().await;
     let db = state.writer_db().clone();
     let clock = ManualClock::new(SystemClock.now());
+    let forge_clock = aster_forge_db::clock::Clock::new(std::sync::Arc::new(clock.clone()));
     let started = clock.now();
     let owner = user::ActiveModel {
         username: Set(format!("stamp-{}", uuid::Uuid::new_v4())),
@@ -82,7 +83,7 @@ async fn failed_completion_stage_is_stamped_at_failure_time() {
             clock.advance(chrono::Duration::minutes(10));
             Err(AsterError::validation_error("completion rejected"))
         },
-        &clock,
+        &forge_clock,
     )
     .await;
     assert!(result.is_err());

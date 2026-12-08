@@ -594,13 +594,16 @@ pub(super) async fn cleanup_created_folders(state: &PrimaryAppState, ctx: &InitU
                         .unwrap_or(false)
             }
         };
-        let active_session = upload_session_repo::exists_by_folder_id(
-            &txn,
-            folder_id,
-            state.forge_stores.clock.now(),
-        )
-        .await
-        .unwrap_or(true);
+        let active_session =
+            upload_session_repo::exists_by_folder_id(
+                &txn,
+                folder_id,
+                state.forge_stores.clock.now_unlocked(
+                    aster_forge_db::clock::WaitBound::RowLocksOf("an upload session transaction"),
+                )?,
+            )
+            .await
+            .unwrap_or(true);
         if empty
             && !active_session
             && let Err(error) = crate::db::repository::folder_repo::delete(&txn, folder_id).await
@@ -667,7 +670,13 @@ pub(super) async fn init_multipart_session_with_retry(
         abort_collision_context,
     } = params;
 
-    let now = state.forge_stores.clock.now();
+    let now =
+        state
+            .forge_stores
+            .clock
+            .now_unlocked(aster_forge_db::clock::WaitBound::RowLocksOf(
+                "an upload session transaction",
+            ))?;
 
     with_unique_upload_id(|upload_id| async {
         let temp_key = aster_drive_storage::object_path::upload_path(&upload_id)?;
@@ -839,7 +848,13 @@ pub(super) async fn init_stream_session(
     state: &PrimaryAppState,
     ctx: &InitUploadContext,
 ) -> Result<InitUploadResponse> {
-    let now = state.forge_stores.clock.now();
+    let now =
+        state
+            .forge_stores
+            .clock
+            .now_unlocked(aster_forge_db::clock::WaitBound::RowLocksOf(
+                "an upload session transaction",
+            ))?;
     with_unique_upload_id(|upload_id| async move {
         let inserted = try_persist_upload_session(
             state.writer_db(),

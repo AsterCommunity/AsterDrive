@@ -297,7 +297,7 @@ pub(crate) async fn update_content_in_scope(
         db,
         &f,
         &submitted,
-        state.forge_stores.clock.as_ref(),
+        &state.forge_stores.clock,
     )
     .await?;
 
@@ -464,7 +464,7 @@ pub(crate) async fn update_content_stream_in_scope(
         db,
         &f,
         &submitted,
-        state.forge_stores.clock.as_ref(),
+        &state.forge_stores.clock,
     )
     .await?;
 

@@ -1750,7 +1750,11 @@ async fn cancellation_acknowledgement_is_fenced_to_the_current_owner() {
             &task,
             TaskLease::new(task.id, 1),
             expiry,
-            state.forge_stores.clock.now()
+            state
+                .forge_stores
+                .clock
+                .now_unlocked(aster_forge_db::clock::WaitBound::NoLock)
+                .unwrap()
         )
         .await
         .unwrap()
@@ -1768,7 +1772,11 @@ async fn cancellation_acknowledgement_is_fenced_to_the_current_owner() {
             &task,
             TaskLease::new(task.id, 2),
             expiry,
-            state.forge_stores.clock.now()
+            state
+                .forge_stores
+                .clock
+                .now_unlocked(aster_forge_db::clock::WaitBound::NoLock)
+                .unwrap()
         )
         .await
         .unwrap()

@@ -168,7 +168,7 @@ pub(super) async fn verify_file_in_trash_in_scope(
         scope,
         crate::services::workspace::scope::WorkspaceOperation::ReadMetadata,
         &crate::services::workspace::scope::WorkspaceAccessConstraints::default(),
-        state.forge_stores().clock.as_ref(),
+        &state.forge_stores().clock,
     )
     .await?;
     let file = file_repo::find_by_id(state.writer_db(), file_id).await?;
@@ -189,7 +189,7 @@ pub(super) async fn verify_folder_in_trash_in_scope(
         scope,
         crate::services::workspace::scope::WorkspaceOperation::ReadMetadata,
         &crate::services::workspace::scope::WorkspaceAccessConstraints::default(),
-        state.forge_stores().clock.as_ref(),
+        &state.forge_stores().clock,
     )
     .await?;
     let folder = folder_repo::find_by_id(state.writer_db(), folder_id).await?;
@@ -303,7 +303,7 @@ pub(super) async fn purge_folder_forest_in_resource_scope(
         StorageCommitEffects::new(state),
         async |txn, effects| {
             guard
-                .enforce_on(txn, scope, state.forge_stores.clock.as_ref())
+                .enforce_on(txn, scope, &state.forge_stores.clock)
                 .await?;
             let root_folders: Vec<_> = folder_repo::find_by_ids(txn, folder_ids)
                 .await?
@@ -334,7 +334,11 @@ pub(super) async fn purge_folder_forest_in_resource_scope(
                 effects,
                 scope,
                 all_files,
-                state.forge_stores.clock.now(),
+                state.forge_stores.clock.now_unlocked(
+                    aster_forge_db::clock::WaitBound::RowLocksOf(
+                        "a workspace mutation transaction",
+                    ),
+                )?,
             )
             .await?;
             property_repo::delete_all_for_entities(txn, EntityType::Folder, &all_folder_ids)

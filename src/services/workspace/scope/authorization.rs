@@ -153,7 +153,7 @@ pub(crate) struct AuthorizedWorkspaceAccess<'db, C: ConnectionTrait> {
     now: DateTime<Utc>,
     /// The process clock, for checks that take further locks (lock enforcement reads it after
     /// them).
-    clock: &'db dyn aster_forge_utils::time::Clock,
+    clock: &'db aster_forge_db::clock::Clock,
 }
 
 /// 新增文件的提交凭证同时绑定数据库事务和父集合。底层 record writer 不再接收
@@ -206,7 +206,7 @@ impl<'db, C: ConnectionTrait> AuthorizedWorkspaceAccess<'db, C> {
         self.now
     }
     /// The process clock, for checks that take further locks after authorization.
-    pub(crate) fn clock(&self) -> &'db dyn aster_forge_utils::time::Clock {
+    pub(crate) fn clock(&self) -> &'db aster_forge_db::clock::Clock {
         self.clock
     }
     /// 读取 projection 消费受约束的资源凭证，而非可随意拼装的资源 owner ID。
@@ -435,7 +435,7 @@ pub(crate) async fn authorize_workspace_on<'db, C: crate::db::authority::Authori
     scope: WorkspaceStorageScope,
     operation: WorkspaceOperation,
     constraints: &WorkspaceAccessConstraints,
-    clock: &'db dyn aster_forge_utils::time::Clock,
+    clock: &'db aster_forge_db::clock::Clock,
 ) -> Result<AuthorizedWorkspaceAccess<'db, C>> {
     let mutates = operation.mutates();
     // The WebDAV account access mode is an account-level ceiling: a read-only
@@ -468,7 +468,8 @@ pub(crate) async fn authorize_workspace_on<'db, C: crate::db::authority::Authori
                 crate::services::files::lock::LockWorkspace::Team { team_id }
             }
         };
-        crate::services::files::lock::lock_workspace_for_mutation_on(txn, workspace).await?;
+        let _namespace =
+            crate::services::files::lock::lock_workspace_for_mutation_on(txn, workspace).await?;
     }
     match scope {
         WorkspaceStorageScope::Personal { .. } => {}
@@ -538,11 +539,18 @@ pub(crate) async fn authorize_workspace_on<'db, C: crate::db::authority::Authori
         }
         _ => {}
     }
-    let actor = match locking {
-        Some(txn) => user_repo::lock_by_id(txn, scope.actor_user_id())
-            .await?
-            .into_row(),
-        None => user_repo::find_by_id(db, scope.actor_user_id()).await?,
+    // A mutating check locks the actor row; its witness dates the decision time below.
+    let actor_lock = match locking {
+        Some(txn) => Some(user_repo::lock_by_id(txn, scope.actor_user_id()).await?),
+        None => None,
+    };
+    let actor_read;
+    let actor: &aster_drive_model::entities::user::Model = match &actor_lock {
+        Some(locked) => locked,
+        None => {
+            actor_read = user_repo::find_by_id(db, scope.actor_user_id()).await?;
+            &actor_read
+        }
     };
     match actor.status.is_active() {
         true => {}
@@ -602,7 +610,11 @@ pub(crate) async fn authorize_workspace_on<'db, C: crate::db::authority::Authori
     // The operation's decision time, read after every authority lock above (workspace
     // namespace, team, membership, actor, WebDAV account and WOPI session rows): a session or
     // lock that expired while this operation waited counts as expired.
-    let now = clock.now();
+    let now = match &actor_lock {
+        Some(locked) => clock.now(locked)?,
+        // A pre-check on a pool locks nothing.
+        None => clock.now_unlocked(aster_forge_db::clock::WaitBound::NoLock)?,
+    };
     match wopi_session {
         None => {}
         Some((binding, session)) => {

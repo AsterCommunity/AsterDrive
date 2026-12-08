@@ -39,7 +39,7 @@ pub async fn get_share_info(
     }
 
     let (name, share_type, mime_type, size) =
-        resolve_share_name(db, &share, state.forge_stores().clock.as_ref()).await?;
+        resolve_share_name(db, &share, &state.forge_stores().clock).await?;
     let folder_icon = match share.folder_id {
         Some(folder_id) => Some(crate::services::files::folder::FolderIcon::from_model(
             &folder_repo::find_by_id(db, folder_id).await?,

@@ -179,7 +179,7 @@ pub(crate) async fn batch_duplicate_file_records_with_specs_in_scope(
         scope,
         crate::services::workspace::scope::WorkspaceOperation::Copy,
         &crate::services::workspace::scope::WorkspaceAccessConstraints::default(),
-        state.forge_stores.clock.as_ref(),
+        &state.forge_stores.clock,
     )
     .await?;
     let now = access.now();
@@ -299,7 +299,7 @@ pub(crate) async fn duplicate_file_record_in_scope(
         dest_folder_id,
         dest_name,
         source,
-        state.forge_stores.clock.as_ref(),
+        &state.forge_stores.clock,
     )
     .await?;
     transaction::commit(txn).await?;
@@ -315,7 +315,7 @@ pub(crate) async fn duplicate_file_record_in_scope_on<
     dest_folder_id: Option<i64>,
     dest_name: &str,
     source: crate::services::workspace::activity::ActivitySource,
-    clock: &dyn aster_forge_utils::time::Clock,
+    clock: &aster_forge_db::clock::Clock,
 ) -> Result<file::Model> {
     let access = crate::services::workspace::scope::authorize_workspace_on(
         db,
@@ -496,7 +496,7 @@ pub(crate) async fn batch_duplicate_file_records_to_mixed_folders_in_scope(
         scope,
         crate::services::workspace::scope::WorkspaceOperation::Copy,
         &crate::services::workspace::scope::WorkspaceAccessConstraints::default(),
-        state.forge_stores.clock.as_ref(),
+        &state.forge_stores.clock,
     )
     .await?;
     let now = access.now();

@@ -84,7 +84,10 @@ pub(crate) async fn ensure_media_metadata_task(
         TypedTaskCreate::<MediaMetadataExtractTask>::new(
             display_name,
             payload,
-            state.forge_stores.clock.now(),
+            state
+                .forge_stores
+                .clock
+                .now_unlocked(aster_forge_db::clock::WaitBound::NoLock)?,
         )
         .progress(0, 4),
     )

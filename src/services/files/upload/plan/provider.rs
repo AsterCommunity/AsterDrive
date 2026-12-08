@@ -125,7 +125,13 @@ pub(super) async fn init_provider_resumable_upload(
         numbers::calc_total_chunks(ctx.total_size, chunk_size, "provider resumable upload")?;
     let session_kind = session_kind_for_transport(transport, mode)?;
 
-    let now = state.forge_stores.clock.now();
+    let now =
+        state
+            .forge_stores
+            .clock
+            .now_unlocked(aster_forge_db::clock::WaitBound::RowLocksOf(
+                "an upload session transaction",
+            ))?;
 
     let response = with_unique_upload_id(|upload_id| async {
         let temp_key = crate::services::workspace::storage::nondedup_storage_path_for_policy(
@@ -212,13 +218,13 @@ pub(super) async fn init_provider_resumable_upload(
                 return Err(error);
             }
         };
-        let default_expires_at = state.forge_stores.clock.now() + Duration::hours(24);
+        let default_expires_at = state.forge_stores.clock.now_unlocked(aster_forge_db::clock::WaitBound::RowLocksOf("an upload session transaction"))? + Duration::hours(24);
         let expires_at = provider_session
             .expires_at
             .map(|value| value.min(default_expires_at))
             .unwrap_or(default_expires_at);
 
-        let inserted = crate::db::repository::upload_session_repo::install_reserved_provider_session(state.writer_db(), &upload_id, &temp_key, &ciphertext, expires_at, state.forge_stores.clock.now()).await;
+        let inserted = crate::db::repository::upload_session_repo::install_reserved_provider_session(state.writer_db(), &upload_id, &temp_key, &ciphertext, expires_at, state.forge_stores.clock.now_unlocked(aster_forge_db::clock::WaitBound::RowLocksOf("an upload session transaction"))?).await;
 
         match inserted {
             Ok(true) => {}

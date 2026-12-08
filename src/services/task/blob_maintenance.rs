@@ -388,7 +388,9 @@ async fn run_ref_count_reconcile(
                 state.writer_db(),
                 blob.id,
                 integrity::BlobReconcileIntent::Repair,
-                state.forge_stores.clock.now(),
+                state.forge_stores.clock.now_unlocked(
+                    aster_forge_db::clock::WaitBound::RowLocksOf("a background task transaction"),
+                )?,
             )
             .await
             .inspect_err(|error| {
@@ -537,7 +539,9 @@ async fn run_orphan_cleanup(
                 state.writer_db(),
                 blob.id,
                 integrity::BlobReconcileIntent::Repair,
-                state.forge_stores.clock.now(),
+                state.forge_stores.clock.now_unlocked(
+                    aster_forge_db::clock::WaitBound::RowLocksOf("a background task transaction"),
+                )?,
             )
             .await
             {

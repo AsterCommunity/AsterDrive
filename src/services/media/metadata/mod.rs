@@ -1,6 +1,6 @@
 //! Blob-level media metadata extraction and cache orchestration.
 
-use aster_forge_utils::time::{Clock as _, SystemClock};
+use aster_forge_utils::time::{SystemClock, TimeSource as _};
 use chrono::{DateTime, Utc};
 use serde::{Deserialize, Serialize};
 
@@ -384,7 +384,9 @@ pub async fn persist_extracted(
             error_message: extracted.error_message.as_deref(),
             parser: &extracted.parser,
             parser_version: &extracted.parser_version,
-            now: state.forge_stores.clock.now(),
+            now: state.forge_stores.clock.now_unlocked(
+                aster_forge_db::clock::WaitBound::RowLocksOf("a blob transaction"),
+            )?,
         },
     )
     .await

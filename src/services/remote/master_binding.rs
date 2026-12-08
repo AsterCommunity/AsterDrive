@@ -15,7 +15,7 @@ use crate::storage::remote_protocol::{
 use aster_drive_model::entities::master_binding;
 use aster_drive_model::types::ResolvedRemoteTransport;
 use aster_drive_storage::StorageDriver;
-use aster_forge_utils::time::{Clock as _, SystemClock};
+use aster_forge_utils::time::{SystemClock, TimeSource as _};
 use chrono::Utc;
 use sea_orm::{ConnectionTrait, Set};
 use std::sync::Arc;
@@ -248,7 +248,9 @@ pub async fn sync_from_primary<S: FollowerRuntimeState>(
     active.is_enabled = Set(normalized.is_enabled);
     active.resolved_transport = Set(normalized.resolved_transport);
     active.desired_revision = Set(normalized.desired_revision);
-    active.updated_at = Set(state.forge_stores().clock.now());
+    active.updated_at = Set(state.forge_stores().clock.now_unlocked(
+        aster_forge_db::clock::WaitBound::RowLocksOf("a remote node transaction"),
+    )?);
 
     let updated = master_binding_repo::update(state.writer_db(), active).await?;
     state
@@ -281,7 +283,11 @@ async fn authorize_binding_request<S: FollowerRuntimeState>(
     let nonce = header_value(req, INTERNAL_AUTH_NONCE_HEADER)?;
     let signature = header_value(req, INTERNAL_AUTH_SIGNATURE_HEADER)?;
 
-    let now = state.forge_stores().clock.now().timestamp();
+    let now = state
+        .forge_stores()
+        .clock
+        .now_unlocked(aster_forge_db::clock::WaitBound::NoLock)?
+        .timestamp();
     if (now - timestamp).abs() > INTERNAL_AUTH_SKEW_SECS {
         return Err(AsterError::auth_token_invalid(
             "internal auth timestamp is outside allowed skew",
@@ -358,7 +364,13 @@ fn authorize_presigned_binding_request<S: FollowerRuntimeState>(
         .map_err(|_| AsterError::auth_token_invalid("invalid remote presigned expiry"))?;
     let signature = query_value(req, PRESIGNED_AUTH_SIGNATURE_QUERY)?;
 
-    if state.forge_stores().clock.now().timestamp() > expires_at {
+    if state
+        .forge_stores()
+        .clock
+        .now_unlocked(aster_forge_db::clock::WaitBound::NoLock)?
+        .timestamp()
+        > expires_at
+    {
         return Err(AsterError::auth_token_invalid(
             "remote presigned URL has expired",
         ));

@@ -24,19 +24,20 @@ pub(crate) async fn create_trash_purge_all_task_in_scope(
         scope,
         crate::services::workspace::scope::WorkspaceOperation::ReadMetadata,
         &crate::services::workspace::scope::WorkspaceAccessConstraints::default(),
-        state.forge_stores.clock.as_ref(),
+        &state.forge_stores.clock,
     )
     .await?;
     let payload = TrashPurgeAllTaskPayload {};
     let task = aster_forge_db::transaction::with_transaction(state.writer_db(), async |txn| {
-        crate::services::files::trash::coordination::lock_scope_on(txn, scope.into()).await?;
+        let scope_lock =
+            crate::services::files::trash::coordination::lock_scope_on(txn, scope.into()).await?;
         insert_typed_task_record(
             state,
             txn,
             TypedTaskCreate::<TrashPurgeAllTask>::new(
                 "Empty trash",
                 payload,
-                state.forge_stores.clock.now(),
+                state.forge_stores.clock.now(&scope_lock)?,
             )
             .in_scope(scope),
         )

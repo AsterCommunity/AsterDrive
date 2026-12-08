@@ -641,7 +641,7 @@ impl ResourceSnapshot {
         scope: super::scope::WorkspaceStorageScope,
         kind: aster_drive_model::types::EntityType,
         id: i64,
-        clock: &dyn aster_forge_utils::time::Clock,
+        clock: &aster_forge_db::clock::Clock,
     ) -> Result<Self> {
         use crate::services::files::lock::{self, SubmittedLockCredentials};
         match kind {

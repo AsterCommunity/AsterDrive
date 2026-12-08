@@ -122,7 +122,9 @@ impl TaskConsumer for LaneConsumer {
             self.state.writer_db(),
             lease.task_id,
             lease.processing_token,
-            self.state.forge_stores.clock.now(),
+            self.state.forge_stores.clock.now_unlocked(
+                aster_forge_db::clock::WaitBound::RowLocksOf("a background task transaction"),
+            )?,
             aster_drive_model::types::BackgroundTaskStatus::Retry,
         )
         .await?;

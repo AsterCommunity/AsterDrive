@@ -485,7 +485,13 @@ pub(super) async fn create_team_record(
         Some(storage_quota) => validate_storage_quota(storage_quota)?,
         None => default_team_storage_quota(state),
     };
-    let now = state.forge_stores().clock.now();
+    let now =
+        state
+            .forge_stores()
+            .clock
+            .now_unlocked(aster_forge_db::clock::WaitBound::RowLocksOf(
+                "a workspace mutation transaction",
+            ))?;
 
     let created_team = transaction::with_effects(
         state.writer_db(),
@@ -564,7 +570,9 @@ pub(super) async fn update_team_record(
     if let Some(storage_quota) = storage_quota {
         active.storage_quota = Set(validate_storage_quota(storage_quota)?);
     }
-    active.updated_at = Set(state.forge_stores().clock.now());
+    active.updated_at = Set(state.forge_stores().clock.now_unlocked(
+        aster_forge_db::clock::WaitBound::RowLocksOf("a workspace mutation transaction"),
+    )?);
 
     let updated = team_repo::update(state.writer_db(), active).await?;
     crate::services::workspace::storage::invalidate_team_access_cache_for_team(state, updated.id)
@@ -599,7 +607,13 @@ pub(super) async fn archive_team_record(
     let team_id = team.id;
     let team_name = team.name.clone();
     let mut active = team.into_active_model();
-    let now = state.forge_stores().clock.now();
+    let now =
+        state
+            .forge_stores()
+            .clock
+            .now_unlocked(aster_forge_db::clock::WaitBound::RowLocksOf(
+                "a workspace mutation transaction",
+            ))?;
     active.archived_at = Set(Some(now));
     active.updated_at = Set(now);
     team_repo::update(state.writer_db(), active).await?;
@@ -627,7 +641,13 @@ pub(super) async fn restore_team_record(
     let team_id = team.id;
     let team_name = team.name.clone();
     let mut active = team.into_active_model();
-    let now = state.forge_stores().clock.now();
+    let now =
+        state
+            .forge_stores()
+            .clock
+            .now_unlocked(aster_forge_db::clock::WaitBound::RowLocksOf(
+                "a workspace mutation transaction",
+            ))?;
     active.archived_at = Set(None);
     active.updated_at = Set(now);
     let restored = team_repo::update(state.writer_db(), active).await?;

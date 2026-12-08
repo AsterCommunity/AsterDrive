@@ -4,7 +4,7 @@ use crate::errors::{AsterError, Result};
 use aster_drive_model::entities::remote_storage_target_credential::{
     self, Entity as RemoteStorageTargetCredential,
 };
-use aster_forge_utils::time::{Clock as _, SystemClock};
+use aster_forge_utils::time::{SystemClock, TimeSource as _};
 use sea_orm::{
     ColumnTrait, ConnectionTrait, EntityTrait, ExprTrait, QueryFilter, Set,
     sea_query::{Expr, OnConflict},

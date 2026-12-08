@@ -452,23 +452,26 @@ async fn record_runtime_task_run_with_dedupe_key(
     } else {
         1
     };
-    let mut create = TypedTaskCreate::<SystemRuntimeTask>::new(
-        task_name.display_name(),
-        payload,
-        state.forge_stores().clock.now(),
-    )
-    .status(outcome.status())
-    .without_steps()
-    .progress(progress_current, 1)
-    .started_at(started_at)
-    .finished_at(finished_at)
-    .last_error(last_error)
-    .failure_can_retry(if matches!(outcome, RuntimeTaskRunOutcome::Failed { .. }) {
-        Some(false)
-    } else {
-        None
-    })
-    .result(&result)?;
+    let mut create =
+        TypedTaskCreate::<SystemRuntimeTask>::new(
+            task_name.display_name(),
+            payload,
+            state.forge_stores().clock.now_unlocked(
+                aster_forge_db::clock::WaitBound::RowLocksOf("a background task transaction"),
+            )?,
+        )
+        .status(outcome.status())
+        .without_steps()
+        .progress(progress_current, 1)
+        .started_at(started_at)
+        .finished_at(finished_at)
+        .last_error(last_error)
+        .failure_can_retry(if matches!(outcome, RuntimeTaskRunOutcome::Failed { .. }) {
+            Some(false)
+        } else {
+            None
+        })
+        .result(&result)?;
     if let Some(summary) = summary {
         create = create.status_text(summary);
     }

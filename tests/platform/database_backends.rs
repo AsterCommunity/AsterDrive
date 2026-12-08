@@ -153,7 +153,7 @@ async fn assert_revision_expected_head_serializes_concurrent_appends(
     file_repo::increment_blob_ref_count(
         &first_txn,
         file.blob_id,
-        aster_forge_utils::time::Clock::now(&aster_forge_utils::time::SystemClock),
+        aster_forge_utils::time::TimeSource::now(&aster_forge_utils::time::SystemClock),
     )
     .await
     .unwrap();
@@ -458,7 +458,7 @@ async fn assert_revision_property_namespace_case_sensitivity<S, B, E>(
     file_repo::increment_blob_ref_count(
         &txn,
         file_model.blob_id,
-        aster_forge_utils::time::Clock::now(&aster_forge_utils::time::SystemClock),
+        aster_forge_utils::time::TimeSource::now(&aster_forge_utils::time::SystemClock),
     )
     .await
     .unwrap();
@@ -1632,7 +1632,11 @@ async fn test_mysql_blob_publication_adopts_winner_after_snapshot_is_opened() {
                     1,
                     policy.id,
                     "objects/winner",
-                    state.forge_stores.clock.now(),
+                    state
+                        .forge_stores
+                        .clock
+                        .now_unlocked(aster_forge_db::clock::WaitBound::NoLock)
+                        .unwrap(),
                 )
                 .await
             }
@@ -1641,7 +1645,11 @@ async fn test_mysql_blob_publication_adopts_winner_after_snapshot_is_opened() {
                     &competitor,
                     hash,
                     policy.id,
-                    state.forge_stores.clock.now(),
+                    state
+                        .forge_stores
+                        .clock
+                        .now_unlocked(aster_forge_db::clock::WaitBound::NoLock)
+                        .unwrap(),
                 )
                 .await
             }
@@ -1657,7 +1665,11 @@ async fn test_mysql_blob_publication_adopts_winner_after_snapshot_is_opened() {
                     1,
                     policy.id,
                     "objects/loser",
-                    state.forge_stores.clock.now(),
+                    state
+                        .forge_stores
+                        .clock
+                        .now_unlocked(aster_forge_db::clock::WaitBound::NoLock)
+                        .unwrap(),
                 )
                 .await
             }
@@ -1666,7 +1678,11 @@ async fn test_mysql_blob_publication_adopts_winner_after_snapshot_is_opened() {
                     &losing_txn,
                     hash,
                     policy.id,
-                    state.forge_stores.clock.now(),
+                    state
+                        .forge_stores
+                        .clock
+                        .now_unlocked(aster_forge_db::clock::WaitBound::NoLock)
+                        .unwrap(),
                 )
                 .await
             }
@@ -1729,7 +1745,11 @@ async fn test_mysql_blob_publication_returns_its_own_generation_after_a_claim() 
                     1,
                     policy.id,
                     "objects/old",
-                    state.forge_stores.clock.now(),
+                    state
+                        .forge_stores
+                        .clock
+                        .now_unlocked(aster_forge_db::clock::WaitBound::NoLock)
+                        .unwrap(),
                 )
                 .await
             }
@@ -1738,7 +1758,11 @@ async fn test_mysql_blob_publication_returns_its_own_generation_after_a_claim() 
                     &competitor,
                     hash,
                     policy.id,
-                    state.forge_stores.clock.now(),
+                    state
+                        .forge_stores
+                        .clock
+                        .now_unlocked(aster_forge_db::clock::WaitBound::NoLock)
+                        .unwrap(),
                 )
                 .await
             }
@@ -1779,7 +1803,11 @@ async fn test_mysql_blob_publication_returns_its_own_generation_after_a_claim() 
                     1,
                     policy.id,
                     "objects/new",
-                    state.forge_stores.clock.now(),
+                    state
+                        .forge_stores
+                        .clock
+                        .now_unlocked(aster_forge_db::clock::WaitBound::NoLock)
+                        .unwrap(),
                 )
                 .await
             }
@@ -1788,7 +1816,11 @@ async fn test_mysql_blob_publication_returns_its_own_generation_after_a_claim() 
                     &publishing_txn,
                     hash,
                     policy.id,
-                    state.forge_stores.clock.now(),
+                    state
+                        .forge_stores
+                        .clock
+                        .now_unlocked(aster_forge_db::clock::WaitBound::NoLock)
+                        .unwrap(),
                 )
                 .await
             }

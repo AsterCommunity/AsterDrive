@@ -93,7 +93,7 @@ pub(super) async fn prepare_store_from_temp(
         scope,
         crate::services::workspace::scope::WorkspaceOperation::ReadMetadata,
         &access_constraints,
-        state.forge_stores.clock.as_ref(),
+        &state.forge_stores.clock,
     )
     .await?;
     match existing_file_id {
@@ -308,7 +308,7 @@ async fn load_overwrite_context(
         state.writer_db(),
         &old_file,
         &submitted,
-        state.forge_stores.clock.as_ref(),
+        &state.forge_stores.clock,
     )
     .await?;
 

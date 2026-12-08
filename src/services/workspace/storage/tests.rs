@@ -1753,10 +1753,17 @@ async fn persist_preuploaded_blob_keeps_prepared_named_storage_path() {
         policy_id: policy.id,
     };
 
-    let blob =
-        persist_preuploaded_blob(state.writer_db(), &prepared, state.forge_stores.clock.now())
-            .await
-            .expect("prepared blob should persist");
+    let blob = persist_preuploaded_blob(
+        state.writer_db(),
+        &prepared,
+        state
+            .forge_stores
+            .clock
+            .now_unlocked(aster_forge_db::clock::WaitBound::NoLock)
+            .unwrap(),
+    )
+    .await
+    .expect("prepared blob should persist");
 
     assert_eq!(blob.hash, "onedrive-550e8400-e29b-41d4-a716-446655440000");
     assert_eq!(

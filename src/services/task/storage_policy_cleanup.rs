@@ -2,7 +2,7 @@
 
 use aster_forge_db::clock::WaitBound;
 use aster_forge_tasks::TaskExecutionContext;
-use aster_forge_utils::time::{Clock as _, SystemClock};
+use aster_forge_utils::time::{SystemClock, TimeSource as _};
 use chrono::Duration;
 
 use crate::constants::HOUR_SECS;
@@ -63,11 +63,17 @@ pub(crate) async fn create_storage_policy_temp_cleanup_task(
         multipart_uploads: dedup_multipart_targets(multipart_uploads.iter().cloned()),
     };
 
-    let cleanup_after = state.forge_stores().clock.now()
-        + Duration::seconds(u64_to_i64(
-            TEMP_CLEANUP_GRACE_SECS,
-            "storage policy temp cleanup grace",
-        )?);
+    let cleanup_after =
+        state
+            .forge_stores()
+            .clock
+            .now_unlocked(aster_forge_db::clock::WaitBound::RowLocksOf(
+                "a background task transaction",
+            ))?
+            + Duration::seconds(u64_to_i64(
+                TEMP_CLEANUP_GRACE_SECS,
+                "storage policy temp cleanup grace",
+            )?);
     let task = insert_typed_task_record(
         state,
         state.writer_db(),
@@ -77,7 +83,9 @@ pub(crate) async fn create_storage_policy_temp_cleanup_task(
                 policy.id
             ),
             payload,
-            state.forge_stores().clock.now(),
+            state.forge_stores().clock.now_unlocked(
+                aster_forge_db::clock::WaitBound::RowLocksOf("a background task transaction"),
+            )?,
         )
         .next_run_at(cleanup_after)
         .status_text("Waiting for presigned URLs to expire".to_string()),

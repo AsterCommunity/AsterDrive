@@ -130,7 +130,9 @@ async fn apply_desired_state<S: FollowerRuntimeState>(
     active.resolved_transport = Set(desired.resolved_transport);
     active.desired_revision = Set(desired.desired_revision);
     active.applied_revision = Set(0);
-    active.updated_at = Set(state.forge_stores().clock.now());
+    active.updated_at = Set(state.forge_stores().clock.now_unlocked(
+        aster_forge_db::clock::WaitBound::RowLocksOf("a remote node transaction"),
+    )?);
     master_binding_repo::update(state.writer_db(), active).await?;
     Ok(())
 }

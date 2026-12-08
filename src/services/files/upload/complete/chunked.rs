@@ -69,7 +69,7 @@ pub(super) async fn complete_chunked_upload_with_actor_username(
             )
             .await
         },
-        state.forge_stores.clock.as_ref(),
+        &state.forge_stores.clock,
     )
     .await?;
     cleanup_upload_temp_dir(state, &session.id).await;
@@ -384,7 +384,13 @@ async fn publish_chunked_upload(
     publication_source: ChunkedBlobPublication,
     actor_username: Option<&str>,
 ) -> Result<Option<file::Model>> {
-    let now = state.forge_stores.clock.now();
+    let now =
+        state
+            .forge_stores
+            .clock
+            .now_unlocked(aster_forge_db::clock::WaitBound::RowLocksOf(
+                "an upload session transaction",
+            ))?;
     let retry_on_mysql_deadlock = state.writer_db().get_database_backend() == DbBackend::MySql;
     let transaction_session = session.clone();
     let transaction_source = publication_source.clone();
@@ -404,7 +410,7 @@ async fn publish_chunked_upload(
                     workspace_scope_from_session(&session),
                     crate::services::workspace::scope::WorkspaceOperation::CreateFile,
                     &crate::services::workspace::scope::WorkspaceAccessConstraints::default(),
-                    state.forge_stores.clock.as_ref(),
+                    &state.forge_stores.clock,
                 )
                 .await?;
                 storage::lock_storage_usage(txn, workspace_scope_from_session(&session)).await?;
@@ -449,7 +455,7 @@ async fn publish_chunked_upload(
                     txn,
                     &session,
                     &blob,
-                    state.forge_stores.clock.as_ref(),
+                    &state.forge_stores.clock,
                     actor_username.as_deref(),
                 )
                 .await?;

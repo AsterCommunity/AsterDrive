@@ -159,7 +159,7 @@ pub(crate) async fn batch_move_in_scope(
             state.writer_db(),
             file,
             &crate::services::files::lock::SubmittedLockCredentials::none(),
-            state.forge_stores.clock.as_ref(),
+            &state.forge_stores.clock,
         )
         .await
         {
@@ -210,7 +210,7 @@ pub(crate) async fn batch_move_in_scope(
             folder,
             aster_drive_model::types::LockDepth::Infinity,
             &crate::services::files::lock::SubmittedLockCredentials::none(),
-            state.forge_stores.clock.as_ref(),
+            &state.forge_stores.clock,
         )
         .await
         {
@@ -296,7 +296,7 @@ pub(crate) async fn batch_move_in_scope(
                     scope,
                     crate::services::workspace::scope::WorkspaceOperation::Move,
                     &crate::services::workspace::scope::WorkspaceAccessConstraints::default(),
-                    state.forge_stores.clock.as_ref(),
+                    &state.forge_stores.clock,
                 )
                 .await?;
                 let now = access.now();
@@ -314,7 +314,7 @@ pub(crate) async fn batch_move_in_scope(
                         txn,
                         snapshot,
                         &crate::services::files::lock::SubmittedLockCredentials::none(),
-                        state.forge_stores.clock.as_ref(),
+                        &state.forge_stores.clock,
                     )
                     .await?;
                     storage::ensure_active_file_scope(&current, scope)?;
@@ -402,14 +402,14 @@ async fn revalidate_batch_folder_move<C: aster_forge_db::transaction::InTransact
     scope: WorkspaceStorageScope,
     folder_ids_to_move: &[i64],
     target_folder_id: Option<i64>,
-    clock: &dyn aster_forge_utils::time::Clock,
+    clock: &aster_forge_db::clock::Clock,
 ) -> Result<Vec<folder::Model>> {
     let Some(first_folder_id) = folder_ids_to_move.first().copied() else {
         return Ok(Vec::new());
     };
     let workspace_snapshot = folder_repo::find_by_id(db, first_folder_id).await?;
     storage::ensure_active_folder_scope(&workspace_snapshot, scope)?;
-    crate::services::files::lock::lock_workspace_for_mutation_on(
+    let _namespace = crate::services::files::lock::lock_workspace_for_mutation_on(
         db,
         crate::services::files::lock::LockWorkspace::from_folder(&workspace_snapshot)?,
     )

@@ -107,9 +107,17 @@ async fn cleanup_pending_interval_survives_retries_and_resets_only_after_referen
     let db = state.writer_db();
     let blob = create_blob(db, policy.id, "files/pending-interval.bin", 9, 2).await;
     assert!(blob.cleanup_pending_since.is_none());
-    file_repo::decrement_blob_ref_counts_by(db, &[(blob.id, 1)], state.forge_stores.clock.now())
-        .await
-        .unwrap();
+    file_repo::decrement_blob_ref_counts_by(
+        db,
+        &[(blob.id, 1)],
+        state
+            .forge_stores
+            .clock
+            .now_unlocked(aster_forge_db::clock::WaitBound::NoLock)
+            .unwrap(),
+    )
+    .await
+    .unwrap();
     assert!(
         file_repo::find_blob_by_id(db, blob.id)
             .await
@@ -117,33 +125,84 @@ async fn cleanup_pending_interval_survives_retries_and_resets_only_after_referen
             .cleanup_pending_since
             .is_none()
     );
-    file_repo::decrement_blob_ref_counts_by(db, &[(blob.id, 1)], state.forge_stores.clock.now())
-        .await
-        .unwrap();
+    file_repo::decrement_blob_ref_counts_by(
+        db,
+        &[(blob.id, 1)],
+        state
+            .forge_stores
+            .clock
+            .now_unlocked(aster_forge_db::clock::WaitBound::NoLock)
+            .unwrap(),
+    )
+    .await
+    .unwrap();
     let pending = file_repo::find_blob_by_id(db, blob.id)
         .await
         .unwrap()
         .cleanup_pending_since
         .unwrap();
     assert!(
-        file_repo::claim_blob_cleanup(db, blob.id, state.forge_stores.clock.now())
-            .await
-            .unwrap()
+        file_repo::claim_blob_cleanup(
+            db,
+            blob.id,
+            state
+                .forge_stores
+                .clock
+                .now_unlocked(aster_forge_db::clock::WaitBound::NoLock)
+                .unwrap()
+        )
+        .await
+        .unwrap()
     );
     assert!(
-        file_repo::set_blob_ref_count(db, blob.id, 0, state.forge_stores.clock.now())
-            .await
-            .unwrap()
+        file_repo::set_blob_ref_count(
+            db,
+            blob.id,
+            0,
+            state
+                .forge_stores
+                .clock
+                .now_unlocked(aster_forge_db::clock::WaitBound::NoLock)
+                .unwrap()
+        )
+        .await
+        .unwrap()
     );
-    file_repo::decrement_blob_ref_counts_by(db, &[(blob.id, 1)], state.forge_stores.clock.now())
-        .await
-        .unwrap();
-    file_repo::set_blob_ref_count(db, blob.id, 0, state.forge_stores.clock.now())
-        .await
-        .unwrap();
-    file_repo::set_blob_ref_count(db, blob.id, 0, state.forge_stores.clock.now())
-        .await
-        .unwrap();
+    file_repo::decrement_blob_ref_counts_by(
+        db,
+        &[(blob.id, 1)],
+        state
+            .forge_stores
+            .clock
+            .now_unlocked(aster_forge_db::clock::WaitBound::NoLock)
+            .unwrap(),
+    )
+    .await
+    .unwrap();
+    file_repo::set_blob_ref_count(
+        db,
+        blob.id,
+        0,
+        state
+            .forge_stores
+            .clock
+            .now_unlocked(aster_forge_db::clock::WaitBound::NoLock)
+            .unwrap(),
+    )
+    .await
+    .unwrap();
+    file_repo::set_blob_ref_count(
+        db,
+        blob.id,
+        0,
+        state
+            .forge_stores
+            .clock
+            .now_unlocked(aster_forge_db::clock::WaitBound::NoLock)
+            .unwrap(),
+    )
+    .await
+    .unwrap();
     assert_eq!(
         file_repo::find_blob_by_id(db, blob.id)
             .await
@@ -151,9 +210,17 @@ async fn cleanup_pending_interval_survives_retries_and_resets_only_after_referen
             .cleanup_pending_since,
         Some(pending)
     );
-    file_repo::increment_blob_ref_count(db, blob.id, state.forge_stores.clock.now())
-        .await
-        .unwrap();
+    file_repo::increment_blob_ref_count(
+        db,
+        blob.id,
+        state
+            .forge_stores
+            .clock
+            .now_unlocked(aster_forge_db::clock::WaitBound::NoLock)
+            .unwrap(),
+    )
+    .await
+    .unwrap();
     assert!(
         file_repo::find_blob_by_id(db, blob.id)
             .await
@@ -161,15 +228,40 @@ async fn cleanup_pending_interval_survives_retries_and_resets_only_after_referen
             .cleanup_pending_since
             .is_none()
     );
-    file_repo::increment_blob_ref_count_by(db, blob.id, 2, state.forge_stores.clock.now())
-        .await
-        .unwrap();
-    file_repo::increment_blob_ref_counts_by(db, &[(blob.id, 2)], state.forge_stores.clock.now())
-        .await
-        .unwrap();
-    file_repo::decrement_blob_ref_counts_by(db, &[(blob.id, 4)], state.forge_stores.clock.now())
-        .await
-        .unwrap();
+    file_repo::increment_blob_ref_count_by(
+        db,
+        blob.id,
+        2,
+        state
+            .forge_stores
+            .clock
+            .now_unlocked(aster_forge_db::clock::WaitBound::NoLock)
+            .unwrap(),
+    )
+    .await
+    .unwrap();
+    file_repo::increment_blob_ref_counts_by(
+        db,
+        &[(blob.id, 2)],
+        state
+            .forge_stores
+            .clock
+            .now_unlocked(aster_forge_db::clock::WaitBound::NoLock)
+            .unwrap(),
+    )
+    .await
+    .unwrap();
+    file_repo::decrement_blob_ref_counts_by(
+        db,
+        &[(blob.id, 4)],
+        state
+            .forge_stores
+            .clock
+            .now_unlocked(aster_forge_db::clock::WaitBound::NoLock)
+            .unwrap(),
+    )
+    .await
+    .unwrap();
     assert!(
         file_repo::find_blob_by_id(db, blob.id)
             .await
@@ -177,18 +269,34 @@ async fn cleanup_pending_interval_survives_retries_and_resets_only_after_referen
             .cleanup_pending_since
             .is_none()
     );
-    file_repo::decrement_blob_ref_counts_by(db, &[(blob.id, 1)], state.forge_stores.clock.now())
-        .await
-        .unwrap();
+    file_repo::decrement_blob_ref_counts_by(
+        db,
+        &[(blob.id, 1)],
+        state
+            .forge_stores
+            .clock
+            .now_unlocked(aster_forge_db::clock::WaitBound::NoLock)
+            .unwrap(),
+    )
+    .await
+    .unwrap();
     let pending_again = file_repo::find_blob_by_id(db, blob.id)
         .await
         .unwrap()
         .cleanup_pending_since
         .unwrap();
     assert!(pending_again >= pending);
-    file_repo::increment_blob_ref_counts_by(db, &[(blob.id, 1)], state.forge_stores.clock.now())
-        .await
-        .unwrap();
+    file_repo::increment_blob_ref_counts_by(
+        db,
+        &[(blob.id, 1)],
+        state
+            .forge_stores
+            .clock
+            .now_unlocked(aster_forge_db::clock::WaitBound::NoLock)
+            .unwrap(),
+    )
+    .await
+    .unwrap();
     assert!(
         file_repo::find_blob_by_id(db, blob.id)
             .await
@@ -196,9 +304,18 @@ async fn cleanup_pending_interval_survives_retries_and_resets_only_after_referen
             .cleanup_pending_since
             .is_none()
     );
-    file_repo::set_blob_ref_count(db, blob.id, 0, state.forge_stores.clock.now())
-        .await
-        .unwrap();
+    file_repo::set_blob_ref_count(
+        db,
+        blob.id,
+        0,
+        state
+            .forge_stores
+            .clock
+            .now_unlocked(aster_forge_db::clock::WaitBound::NoLock)
+            .unwrap(),
+    )
+    .await
+    .unwrap();
     assert!(
         file_repo::find_blob_by_id(db, blob.id)
             .await
@@ -591,7 +708,11 @@ async fn cleanup_resolves_local_aliases_without_retaining_unrelated_roots() {
             state.writer_db(),
             other.id,
             0,
-            state.forge_stores.clock.now(),
+            state
+                .forge_stores
+                .clock
+                .now_unlocked(aster_forge_db::clock::WaitBound::NoLock)
+                .unwrap(),
         )
         .await
         .unwrap();
@@ -711,9 +832,18 @@ async fn drifted_zero_count_with_a_live_reference_does_not_delete_the_object() {
     create_file(db, user.id, blob.id, 9, "drifted-live.bin").await;
 
     assert!(
-        file_repo::set_blob_ref_count(db, blob.id, 0, state.forge_stores.clock.now())
-            .await
-            .unwrap()
+        file_repo::set_blob_ref_count(
+            db,
+            blob.id,
+            0,
+            state
+                .forge_stores
+                .clock
+                .now_unlocked(aster_forge_db::clock::WaitBound::NoLock)
+                .unwrap()
+        )
+        .await
+        .unwrap()
     );
     assert!(
         ensure_blob_cleanup_if_unreferenced(&state, blob.id).await,
@@ -730,9 +860,18 @@ async fn drifted_zero_count_with_a_live_reference_does_not_delete_the_object() {
     );
 
     assert!(
-        file_repo::set_blob_ref_count(db, blob.id, 0, state.forge_stores.clock.now())
-            .await
-            .unwrap()
+        file_repo::set_blob_ref_count(
+            db,
+            blob.id,
+            0,
+            state
+                .forge_stores
+                .clock
+                .now_unlocked(aster_forge_db::clock::WaitBound::NoLock)
+                .unwrap()
+        )
+        .await
+        .unwrap()
     );
     let drifted = file_repo::find_blob_by_id(db, blob.id).await.unwrap();
     assert_eq!(
@@ -928,14 +1067,31 @@ async fn purge_releasing_a_reference_to_a_claimed_blob_keeps_the_claim() {
     // Drift the count to zero while the file still references the blob, then
     // let a cleanup worker claim it.
     assert!(
-        file_repo::set_blob_ref_count(db, blob.id, 0, state.forge_stores.clock.now())
-            .await
-            .unwrap()
+        file_repo::set_blob_ref_count(
+            db,
+            blob.id,
+            0,
+            state
+                .forge_stores
+                .clock
+                .now_unlocked(aster_forge_db::clock::WaitBound::NoLock)
+                .unwrap()
+        )
+        .await
+        .unwrap()
     );
     assert!(
-        file_repo::claim_blob_cleanup(db, blob.id, state.forge_stores.clock.now())
-            .await
-            .unwrap()
+        file_repo::claim_blob_cleanup(
+            db,
+            blob.id,
+            state
+                .forge_stores
+                .clock
+                .now_unlocked(aster_forge_db::clock::WaitBound::NoLock)
+                .unwrap()
+        )
+        .await
+        .unwrap()
     );
 
     let purged = batch_purge_in_scope(

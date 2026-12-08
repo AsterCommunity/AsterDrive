@@ -8,13 +8,14 @@ use crate::services::workspace::scope::{
 use aster_drive_model::entities::{file, file_blob, wopi_session};
 use aster_forge_db::interleave::Scenario;
 use aster_forge_file_classification::FileCategory;
-use aster_forge_utils::time::{Clock as _, ManualClock, SystemClock};
+use aster_forge_utils::time::{ManualClock, SystemClock, TimeSource as _};
 
 #[tokio::test]
 async fn wopi_session_that_expires_while_authorization_waits_is_rejected() {
     let state = build_cached_state().await;
     let user = create_user(&state, "wopi-wait").await;
     let clock = ManualClock::new(SystemClock.now());
+    let forge_clock = aster_forge_db::clock::Clock::new(std::sync::Arc::new(clock.clone()));
     let now = clock.now();
     let policy = crate::storage::connectors::test_support::insertable_policy(
         crate::storage::connectors::test_support::local_policy("/tmp/wopi-wait-unused".to_string()),
@@ -86,7 +87,7 @@ async fn wopi_session_that_expires_while_authorization_waits_is_rejected() {
         scope,
         WorkspaceOperation::ManageLock,
         &constraints,
-        &clock,
+        &forge_clock,
     )
     .await
     .unwrap();
@@ -98,7 +99,7 @@ async fn wopi_session_that_expires_while_authorization_waits_is_rejected() {
         .unwrap();
     let authorization = scenario.spawn("authorize", {
         let db = state.writer_db().clone();
-        let clock = clock.clone();
+        let forge_clock = forge_clock.clone();
         let constraints = constraints.clone();
         async move {
             let txn = aster_forge_db::transaction::begin(&db).await.unwrap();
@@ -107,7 +108,7 @@ async fn wopi_session_that_expires_while_authorization_waits_is_rejected() {
                 scope,
                 WorkspaceOperation::ManageLock,
                 &constraints,
-                &clock,
+                &forge_clock,
             )
             .await
             .map(|access| access.now());

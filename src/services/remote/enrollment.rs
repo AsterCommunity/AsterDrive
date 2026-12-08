@@ -127,8 +127,20 @@ pub async fn create_enrollment_command<S: SharedRuntimeState>(
     let token_hash = aster_forge_crypto::sha256_hex(token.as_bytes());
     let ack_token_hash = aster_forge_crypto::sha256_hex(ack_token.as_bytes());
     let expires_at =
-        state.forge_stores().clock.now() + Duration::minutes(DEFAULT_ENROLLMENT_TTL_MINUTES);
-    let created_at = state.forge_stores().clock.now();
+        state
+            .forge_stores()
+            .clock
+            .now_unlocked(aster_forge_db::clock::WaitBound::RowLocksOf(
+                "a remote node transaction",
+            ))?
+            + Duration::minutes(DEFAULT_ENROLLMENT_TTL_MINUTES);
+    let created_at =
+        state
+            .forge_stores()
+            .clock
+            .now_unlocked(aster_forge_db::clock::WaitBound::RowLocksOf(
+                "a remote node transaction",
+            ))?;
 
     transaction::with_transaction(state.writer_db(), async |txn| {
         follower_enrollment_session_repo::invalidate_pending_for_managed_follower(
@@ -184,7 +196,9 @@ pub async fn redeem_enrollment_token<S: SharedRuntimeState>(
 
     let token_hash = aster_forge_crypto::sha256_hex(trimmed.as_bytes());
     transaction::with_transaction(state.writer_db(), async |txn| {
-        let now = state.forge_stores().clock.now();
+        let now = state.forge_stores().clock.now_unlocked(
+            aster_forge_db::clock::WaitBound::RowLocksOf("a remote node transaction"),
+        )?;
         let claimed =
             follower_enrollment_session_repo::claim_redeemable_by_token_hash(txn, &token_hash, now)
                 .await?;

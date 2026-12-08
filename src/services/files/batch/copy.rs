@@ -142,7 +142,12 @@ pub(crate) async fn batch_transfer_between_scopes(
         state.writer_db(),
         dest_scope.actor_user_id(),
         crate::services::workspace::activity::ActivitySource::Rest,
-        state.forge_stores.clock.now(),
+        state
+            .forge_stores
+            .clock
+            .now_unlocked(aster_forge_db::clock::WaitBound::RowLocksOf(
+                "a workspace mutation transaction",
+            ))?,
     )
     .await?;
     let mut result = BatchResult::new();
@@ -159,7 +164,7 @@ pub(crate) async fn batch_transfer_between_scopes(
         dest_scope,
         crate::services::workspace::scope::WorkspaceOperation::ReadMetadata,
         &crate::services::workspace::scope::WorkspaceAccessConstraints::default(),
-        state.forge_stores.clock.as_ref(),
+        &state.forge_stores.clock,
     )
     .await?;
     let target_error = load_target_folder_in_scope(state, dest_scope, target_folder_id)

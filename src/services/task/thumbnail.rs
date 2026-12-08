@@ -111,7 +111,10 @@ pub(crate) async fn ensure_thumbnail_task(
         TypedTaskCreate::<ThumbnailGenerateTask>::new(
             display_name,
             payload,
-            state.forge_stores.clock.now(),
+            state
+                .forge_stores
+                .clock
+                .now_unlocked(aster_forge_db::clock::WaitBound::NoLock)?,
         )
         .progress(0, thumbnail_step_count()?),
     )
@@ -186,7 +189,10 @@ pub(crate) async fn ensure_image_preview_task(
         TypedTaskCreate::<ImagePreviewGenerateTask>::new(
             display_name,
             payload,
-            state.forge_stores.clock.now(),
+            state
+                .forge_stores
+                .clock
+                .now_unlocked(aster_forge_db::clock::WaitBound::NoLock)?,
         )
         .progress(0, thumbnail_step_count()?),
     )

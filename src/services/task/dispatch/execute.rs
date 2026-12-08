@@ -147,8 +147,15 @@ impl aster_forge_tasks::ClaimedTaskExecutionStore<background_task::Model, Backgr
             self.state.writer_db(),
             task,
             lease,
-            task_expiration_from(&self.state, self.state.forge_stores.clock.now()),
-            self.state.forge_stores.clock.now(),
+            task_expiration_from(
+                &self.state,
+                self.state.forge_stores.clock.now_unlocked(
+                    aster_forge_db::clock::WaitBound::RowLocksOf("a background task transaction"),
+                )?,
+            ),
+            self.state.forge_stores.clock.now_unlocked(
+                aster_forge_db::clock::WaitBound::RowLocksOf("a background task transaction"),
+            )?,
         )
         .await
     }
@@ -189,7 +196,7 @@ impl aster_forge_tasks::ClaimedTaskExecutionStore<background_task::Model, Backgr
                     crate::services::task::task_scope(task)?,
                     crate::services::workspace::scope::WorkspaceOperation::ReadMetadata,
                     &crate::services::workspace::scope::WorkspaceAccessConstraints::default(),
-                    self.state.forge_stores.clock.as_ref(),
+                    &self.state.forge_stores.clock,
                 )
                 .await?;
             }
@@ -312,7 +319,9 @@ impl aster_forge_tasks::ClaimedTaskExecutionStore<background_task::Model, Backgr
             self.state.writer_db(),
             task.id,
             lease.processing_token,
-            self.state.forge_stores.clock.now(),
+            self.state.forge_stores.clock.now_unlocked(
+                aster_forge_db::clock::WaitBound::RowLocksOf("a background task transaction"),
+            )?,
             BackgroundTaskStatus::Retry,
         )
         .await

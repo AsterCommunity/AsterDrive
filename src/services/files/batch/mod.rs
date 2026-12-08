@@ -85,7 +85,12 @@ pub(crate) async fn batch_delete_in_scope_with_audit(
         state.writer_db(),
         scope.actor_user_id(),
         crate::services::workspace::activity::ActivitySource::Rest,
-        state.forge_stores.clock.now(),
+        state
+            .forge_stores
+            .clock
+            .now_unlocked(aster_forge_db::clock::WaitBound::RowLocksOf(
+                "a workspace mutation transaction",
+            ))?,
     )
     .await?;
     let result =
@@ -241,7 +246,7 @@ pub(crate) async fn batch_move_between_scopes_with_audit(
                 state.writer_db(),
                 file,
                 &crate::services::files::lock::SubmittedLockCredentials::none(),
-                state.forge_stores.clock.as_ref(),
+                &state.forge_stores.clock,
             )
             .await
             .is_err()
@@ -256,7 +261,7 @@ pub(crate) async fn batch_move_between_scopes_with_audit(
                 folder,
                 aster_drive_model::types::LockDepth::Infinity,
                 &crate::services::files::lock::SubmittedLockCredentials::none(),
-                state.forge_stores.clock.as_ref(),
+                &state.forge_stores.clock,
             )
             .await
             .is_err()

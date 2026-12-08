@@ -55,7 +55,7 @@ pub async fn lock(
             timeout,
             presentation_path: Some(path),
         },
-        state.forge_stores().clock.as_ref(),
+        &state.forge_stores().clock,
     )
     .await?;
     transaction::commit(txn).await?;
@@ -83,7 +83,7 @@ pub async fn acquire(
 ) -> Result<resource_lock::Model> {
     acquire_on(
         state.writer_db(),
-        state.forge_stores().clock.as_ref(),
+        &state.forge_stores().clock,
         target,
         mode,
         origin,
@@ -104,7 +104,7 @@ pub async fn acquire(
 /// other writes atomically.
 pub async fn acquire_on(
     db: &DatabaseConnection,
-    clock: &dyn aster_forge_utils::time::Clock,
+    clock: &aster_forge_db::clock::Clock,
     target: LockTarget,
     mode: LockMode,
     origin: LockOrigin,
@@ -152,9 +152,9 @@ pub(crate) async fn acquire_after_namespace_lock_on<
     C: aster_forge_db::transaction::InTransaction,
 >(
     db: &C,
-    namespace: resource_lock_namespace::Model,
+    namespace: aster_forge_db::lock::Locked<'_, resource_lock_namespace::Model>,
     command: LockAcquireCommand,
-    clock: &dyn aster_forge_utils::time::Clock,
+    clock: &aster_forge_db::clock::Clock,
 ) -> Result<resource_lock::Model> {
     let LockAcquireCommand {
         target,
@@ -179,7 +179,7 @@ pub(crate) async fn acquire_after_namespace_lock_on<
     let existing_locks = lock_repo::find_all_by_namespace_for_update(db, namespace.id).await?;
     // The decision time, read after the namespace, target and lock-row locks: a lock that expired
     // while this acquisition waited is replaced, and the new timeout starts now.
-    let now = clock.now();
+    let now = clock.now(&namespace)?;
     let timeout_at = timeout.map(|duration| now + duration);
     let mut projection_changed = false;
     for existing in existing_locks {
@@ -220,7 +220,7 @@ pub(crate) async fn acquire_after_namespace_lock_on<
         },
     )
     .await?;
-    increment_generation(db, namespace).await?;
+    increment_generation(db, &namespace).await?;
     if projection_changed {
         tracing::debug!(
             namespace_id = lock.namespace_id,
@@ -242,7 +242,9 @@ pub async fn unlock(
         let namespace = lock_target_namespace(txn, target.workspace).await?;
         lock_and_revalidate_target(txn, target).await?;
 
-        let now = state.forge_stores().clock.now();
+        let now = state.forge_stores().clock.now_unlocked(
+            aster_forge_db::clock::WaitBound::RowLocksOf("a workspace mutation transaction"),
+        )?;
         let expired =
             lock_repo::delete_expired_by_entity_before(txn, entity_type, entity_id, now).await?;
         let locks = lock_repo::find_all_by_entity_for_update(txn, entity_type, entity_id).await?;
@@ -268,7 +270,7 @@ pub async fn unlock(
             }
         }
         if removed != 0 {
-            increment_generation(txn, namespace).await?;
+            increment_generation(txn, &namespace).await?;
         }
         Ok(())
     })
@@ -397,7 +399,7 @@ pub(crate) async fn mutate_authorized_lock_on<C: aster_forge_db::transaction::In
             active.update(db).await?
         }
     };
-    increment_generation(db, namespace).await?;
+    increment_generation(db, &namespace).await?;
     Ok(updated)
 }
 
@@ -424,7 +426,7 @@ async fn release_snapshot_on(
             ));
         }
         lock_repo::delete_by_id(txn, current.id).await?;
-        increment_generation(txn, namespace).await?;
+        increment_generation(txn, &namespace).await?;
         Ok(current)
     })
     .await
@@ -459,7 +461,7 @@ pub async fn refresh_by_token_on(
         let mut active = current.into_active_model();
         active.timeout_at = Set(new_timeout_at);
         let updated = active.update(txn).await.map_err(AsterError::from)?;
-        increment_generation(txn, namespace).await?;
+        increment_generation(txn, &namespace).await?;
         Ok(updated)
     })
     .await
@@ -496,7 +498,7 @@ pub async fn replace_owner_info_and_timeout_by_token_on(
         active.owner_info = Set(serialized_owner_info);
         active.timeout_at = Set(new_timeout_at);
         let updated = active.update(txn).await.map_err(AsterError::from)?;
-        increment_generation(txn, namespace).await?;
+        increment_generation(txn, &namespace).await?;
         Ok(updated)
     })
     .await
@@ -535,7 +537,7 @@ async fn resolve_entity_target<C: sea_orm::ConnectionTrait>(
 async fn lock_target_namespace<C: aster_forge_db::transaction::InTransaction>(
     db: &C,
     workspace: LockWorkspace,
-) -> Result<resource_lock_namespace::Model> {
+) -> Result<aster_forge_db::lock::Locked<'_, resource_lock_namespace::Model>> {
     let (workspace_type, workspace_id) = workspace.persistence_key();
     match workspace_type {
         LockWorkspaceType::Personal => {
@@ -607,7 +609,7 @@ async fn lock_snapshot_target<C: aster_forge_db::transaction::InTransaction>(
 
 async fn increment_generation<C: sea_orm::ConnectionTrait>(
     db: &C,
-    namespace: resource_lock_namespace::Model,
+    namespace: &resource_lock_namespace::Model,
 ) -> Result<()> {
     lock_namespace_repo::increment_generation(db, namespace).await?;
     Ok(())

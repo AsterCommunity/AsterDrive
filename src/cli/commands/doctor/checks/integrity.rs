@@ -2,7 +2,7 @@
 use super::super::report::{DoctorCheck, DoctorStatus};
 use crate::errors::Result;
 use crate::services::ops::integrity;
-use aster_forge_utils::time::{Clock as _, SystemClock};
+use aster_forge_utils::time::{SystemClock, TimeSource as _};
 
 pub(in crate::cli::commands::doctor) async fn doctor_storage_usage_check(
     db: &sea_orm::DatabaseConnection,

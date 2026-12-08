@@ -114,7 +114,10 @@ pub async fn preview_storage_policy_forced_purge(
     let upload_session_count = upload_session_repo::count_active_by_policy(
         state.writer_db(),
         policy_id,
-        state.forge_stores().clock.now(),
+        state
+            .forge_stores()
+            .clock
+            .now_unlocked(aster_forge_db::clock::WaitBound::NoLock)?,
     )
     .await?;
     build_forced_purge_preview(
@@ -169,7 +172,7 @@ pub async fn create_storage_policy_forced_purge_task(
             txn,
             TypedTaskCreate::<StoragePolicyForcedPurgeTask>::new(
                 format!("Permanently purge storage policy #{}", input.policy_id),
-                payload, state.forge_stores().clock.now(),
+                payload, state.forge_stores().clock.now_unlocked(aster_forge_db::clock::WaitBound::RowLocksOf("a background task transaction"))?,
             )
             .dedupe_key(aster_forge_utils::idempotency_key::IdempotencyKey::parse(&format!(
                 "storage-policy-forced-purge:{}:{}",

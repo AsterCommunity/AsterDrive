@@ -852,7 +852,12 @@ async fn stale_claim_is_recovered_only_when_provider_still_expects_same_offset()
             fixture.state.writer_db(),
             &fixture.session.id,
             1,
-            fixture.state.forge_stores.clock.now(),
+            fixture
+                .state
+                .forge_stores
+                .clock
+                .now_unlocked(aster_forge_db::clock::WaitBound::NoLock)
+                .unwrap(),
         )
         .await
         .unwrap()
@@ -885,7 +890,12 @@ async fn stale_claim_is_recovered_only_when_provider_still_expects_same_offset()
             inconsistent.state.writer_db(),
             &inconsistent.session.id,
             1,
-            fixture.state.forge_stores.clock.now(),
+            fixture
+                .state
+                .forge_stores
+                .clock
+                .now_unlocked(aster_forge_db::clock::WaitBound::NoLock)
+                .unwrap(),
         )
         .await
         .unwrap()
@@ -917,7 +927,12 @@ async fn progress_rebuilds_all_receipts_after_final_session_disappears() {
                 fixture.state.writer_db(),
                 &fixture.session.id,
                 part_number,
-                fixture.state.forge_stores.clock.now(),
+                fixture
+                    .state
+                    .forge_stores
+                    .clock
+                    .now_unlocked(aster_forge_db::clock::WaitBound::NoLock)
+                    .unwrap(),
             )
             .await
             .unwrap()

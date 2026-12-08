@@ -90,7 +90,7 @@ pub(super) async fn load_share_in_scope(
         scope,
         crate::services::workspace::scope::WorkspaceOperation::ReadMetadata,
         &crate::services::workspace::scope::WorkspaceAccessConstraints::default(),
-        state.forge_stores().clock.as_ref(),
+        &state.forge_stores().clock,
     )
     .await?;
     let share = share_repo::find_by_id(state.writer_db(), share_id).await?;
@@ -169,15 +169,14 @@ pub(super) async fn load_share_file_resource(
     let access = crate::services::workspace::scope::authorize_share_resources_on(
         state.writer_db(),
         share,
-        state.forge_stores().clock.now(),
+        state
+            .forge_stores()
+            .clock
+            .now_unlocked(aster_forge_db::clock::WaitBound::NoLock)?,
     )
     .await?;
     access
-        .file_on(
-            state.writer_db(),
-            &file,
-            state.forge_stores().clock.as_ref(),
-        )
+        .file_on(state.writer_db(), &file, &state.forge_stores().clock)
         .await?;
     if file.deleted_at.is_some() {
         return Err(AsterError::file_not_found(format!(
@@ -209,15 +208,14 @@ pub(super) async fn load_share_folder_resource(
     let access = crate::services::workspace::scope::authorize_share_resources_on(
         state.writer_db(),
         share,
-        state.forge_stores().clock.now(),
+        state
+            .forge_stores()
+            .clock
+            .now_unlocked(aster_forge_db::clock::WaitBound::NoLock)?,
     )
     .await?;
     access
-        .folder_on(
-            state.writer_db(),
-            &folder,
-            state.forge_stores().clock.as_ref(),
-        )
+        .folder_on(state.writer_db(), &folder, &state.forge_stores().clock)
         .await?;
     if folder.deleted_at.is_some() {
         return Err(AsterError::folder_not_found(format!(
@@ -255,15 +253,14 @@ pub(super) async fn load_shared_folder_file_target(
     let access = crate::services::workspace::scope::authorize_share_resources_on(
         state.writer_db(),
         &share,
-        state.forge_stores().clock.now(),
+        state
+            .forge_stores()
+            .clock
+            .now_unlocked(aster_forge_db::clock::WaitBound::NoLock)?,
     )
     .await?;
     access
-        .file_on(
-            state.writer_db(),
-            &file,
-            state.forge_stores().clock.as_ref(),
-        )
+        .file_on(state.writer_db(), &file, &state.forge_stores().clock)
         .await?;
     if file.deleted_at.is_some() {
         return Err(AsterError::file_not_found(format!(
@@ -293,15 +290,14 @@ pub(crate) async fn load_shared_folder_file_target_ignoring_download_limit(
     let access = crate::services::workspace::scope::authorize_share_resources_on(
         state.writer_db(),
         &share,
-        state.forge_stores().clock.now(),
+        state
+            .forge_stores()
+            .clock
+            .now_unlocked(aster_forge_db::clock::WaitBound::NoLock)?,
     )
     .await?;
     access
-        .file_on(
-            state.writer_db(),
-            &file,
-            state.forge_stores().clock.as_ref(),
-        )
+        .file_on(state.writer_db(), &file, &state.forge_stores().clock)
         .await?;
     if file.deleted_at.is_some() {
         return Err(AsterError::file_not_found(format!(
@@ -328,15 +324,14 @@ pub(super) async fn load_shared_subfolder_target(
     let access = crate::services::workspace::scope::authorize_share_resources_on(
         state.writer_db(),
         &share,
-        state.forge_stores().clock.now(),
+        state
+            .forge_stores()
+            .clock
+            .now_unlocked(aster_forge_db::clock::WaitBound::NoLock)?,
     )
     .await?;
     access
-        .folder_on(
-            state.writer_db(),
-            &target,
-            state.forge_stores().clock.as_ref(),
-        )
+        .folder_on(state.writer_db(), &target, &state.forge_stores().clock)
         .await?;
     if target.deleted_at.is_some() {
         return Err(AsterError::folder_not_found(format!(
@@ -440,7 +435,7 @@ pub(super) fn remaining_downloads(max_downloads: i64, download_count: i64) -> Op
 pub(super) async fn resolve_share_name(
     db: &DatabaseConnection,
     share: &share::Model,
-    clock: &dyn aster_forge_utils::time::Clock,
+    clock: &aster_forge_db::clock::Clock,
 ) -> Result<(String, String, Option<String>, Option<i64>)> {
     match share_target_for_share(share)? {
         ShareTarget {
@@ -451,7 +446,7 @@ pub(super) async fn resolve_share_name(
             let access = crate::services::workspace::scope::authorize_share_resources_on(
                 db,
                 share,
-                clock.now(),
+                clock.now_unlocked(aster_forge_db::clock::WaitBound::NoLock)?,
             )
             .await?;
             access.file_on(db, &file, clock).await?;
@@ -475,7 +470,7 @@ pub(super) async fn resolve_share_name(
             let access = crate::services::workspace::scope::authorize_share_resources_on(
                 db,
                 share,
-                clock.now(),
+                clock.now_unlocked(aster_forge_db::clock::WaitBound::NoLock)?,
             )
             .await?;
             access.folder_on(db, &folder, clock).await?;

@@ -63,7 +63,16 @@ async fn upload_bytes_with_context(
     data: Bytes,
     context: &ProviderRelayContext,
 ) -> Result<ChunkUploadResponse> {
-    validate_chunk_request(&session, chunk_number, state.forge_stores.clock.now())?;
+    validate_chunk_request(
+        &session,
+        chunk_number,
+        state
+            .forge_stores
+            .clock
+            .now_unlocked(aster_forge_db::clock::WaitBound::RowLocksOf(
+                "an upload session transaction",
+            ))?,
+    )?;
     let expected_size = expected_chunk_size_for_upload(&session, chunk_number)?;
     let actual_size = numbers::usize_to_i64(data.len(), "provider relay chunk size")?;
     if actual_size != expected_size {
@@ -128,7 +137,16 @@ async fn upload_payload_with_context(
     payload: actix_web::dev::Payload,
     context: &ProviderRelayContext,
 ) -> Result<ChunkUploadResponse> {
-    validate_chunk_request(&session, chunk_number, state.forge_stores.clock.now())?;
+    validate_chunk_request(
+        &session,
+        chunk_number,
+        state
+            .forge_stores
+            .clock
+            .now_unlocked(aster_forge_db::clock::WaitBound::RowLocksOf(
+                "an upload session transaction",
+            ))?,
+    )?;
     let expected_size = expected_chunk_size_for_upload(&session, chunk_number)?;
     match claim_or_reconcile(state, &session, chunk_number, expected_size, context).await? {
         ClaimOutcome::Completed => {
@@ -260,7 +278,7 @@ where
                 if !upload_session_part_repo::touch_claimed_part(
                     state.writer_db(),
                     upload_id,
-                    chunk_number + 1, state.forge_stores.clock.now(),
+                    chunk_number + 1, state.forge_stores.clock.now_unlocked(aster_forge_db::clock::WaitBound::RowLocksOf("an upload session transaction"))?,
                 )
                 .await?
                 {
@@ -409,13 +427,16 @@ async fn claim_or_reconcile(
         if chunk_number > current.received_count {
             return Err(out_of_order_error(chunk_number, current.received_count));
         }
-        let claimed = upload_session_part_repo::try_claim_part(
-            &txn,
-            &current.id,
-            chunk_number + 1,
-            state.forge_stores.clock.now(),
-        )
-        .await?;
+        let claimed =
+            upload_session_part_repo::try_claim_part(
+                &txn,
+                &current.id,
+                chunk_number + 1,
+                state.forge_stores.clock.now_unlocked(
+                    aster_forge_db::clock::WaitBound::RowLocksOf("an upload session transaction"),
+                )?,
+            )
+            .await?;
         transaction::commit(txn).await?;
         if claimed {
             return Ok(ClaimOutcome::Claimed);
@@ -434,9 +455,15 @@ async fn claim_or_reconcile(
             )));
         }
 
-        let stale_before = state.forge_stores.clock.now()
-            - chrono::Duration::from_std(CLAIM_STALE_AFTER)
-                .map_err(|error| AsterError::internal_error(error.to_string()))?;
+        let stale_before =
+            state
+                .forge_stores
+                .clock
+                .now_unlocked(aster_forge_db::clock::WaitBound::RowLocksOf(
+                    "an upload session transaction",
+                ))?
+                - chrono::Duration::from_std(CLAIM_STALE_AFTER)
+                    .map_err(|error| AsterError::internal_error(error.to_string()))?;
         if upload_session_part_repo::delete_stale_claim(
             state.writer_db(),
             &session.id,
@@ -552,7 +579,12 @@ async fn finalize_receipt(
         chunk_number + 1,
         PROVIDER_RANGE_RECEIPT,
         expected_size,
-        state.forge_stores.clock.now(),
+        state
+            .forge_stores
+            .clock
+            .now_unlocked(aster_forge_db::clock::WaitBound::RowLocksOf(
+                "an upload session transaction",
+            ))?,
     )
     .await?
     {
@@ -562,7 +594,12 @@ async fn finalize_receipt(
         &txn,
         &session.id,
         chunk_number,
-        state.forge_stores.clock.now(),
+        state
+            .forge_stores
+            .clock
+            .now_unlocked(aster_forge_db::clock::WaitBound::RowLocksOf(
+                "an upload session transaction",
+            ))?,
     )
     .await?
     {

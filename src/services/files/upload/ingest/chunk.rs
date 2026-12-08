@@ -228,7 +228,12 @@ async fn commit_staged_chunk_receipt(
         upload_id,
         chunk_number,
         expected_size,
-        state.forge_stores.clock.now(),
+        state
+            .forge_stores
+            .clock
+            .now_unlocked(aster_forge_db::clock::WaitBound::RowLocksOf(
+                "an upload session transaction",
+            ))?,
     )
     .await?;
     transaction::commit(txn).await?;
@@ -479,7 +484,14 @@ async fn upload_chunk_impl(
     if session.status != UploadSessionStatus::Uploading {
         return Err(upload_session_chunk_unavailable_error(&session));
     }
-    if session.expires_at < state.forge_stores.clock.now() {
+    if session.expires_at
+        < state
+            .forge_stores
+            .clock
+            .now_unlocked(aster_forge_db::clock::WaitBound::RowLocksOf(
+                "an upload session transaction",
+            ))?
+    {
         return Err(AsterError::upload_session_expired("session expired"));
     }
     if chunk_number < 0 || chunk_number >= session.total_chunks {
@@ -538,7 +550,12 @@ async fn upload_chunk_impl(
             db,
             upload_id,
             object_part_number,
-            state.forge_stores.clock.now(),
+            state
+                .forge_stores
+                .clock
+                .now_unlocked(aster_forge_db::clock::WaitBound::RowLocksOf(
+                    "an upload session transaction",
+                ))?,
         )
         .await?
         {
@@ -594,11 +611,19 @@ async fn upload_chunk_impl(
                 object_part_number,
                 &etag,
                 data_len,
-                state.forge_stores.clock.now(),
+                state.forge_stores.clock.now_unlocked(
+                    aster_forge_db::clock::WaitBound::RowLocksOf("an upload session transaction"),
+                )?,
             )
             .await?;
-            increment_session_received_count(&txn, upload_id, state.forge_stores.clock.now())
-                .await?;
+            increment_session_received_count(
+                &txn,
+                upload_id,
+                state.forge_stores.clock.now_unlocked(
+                    aster_forge_db::clock::WaitBound::RowLocksOf("an upload session transaction"),
+                )?,
+            )
+            .await?;
             transaction::commit(txn).await?;
             Ok::<(), AsterError>(())
         }
@@ -711,7 +736,14 @@ async fn upload_chunk_payload_impl(
     if session.status != UploadSessionStatus::Uploading {
         return Err(upload_session_chunk_unavailable_error(&session));
     }
-    if session.expires_at < state.forge_stores.clock.now() {
+    if session.expires_at
+        < state
+            .forge_stores
+            .clock
+            .now_unlocked(aster_forge_db::clock::WaitBound::RowLocksOf(
+                "an upload session transaction",
+            ))?
+    {
         return Err(AsterError::upload_session_expired("session expired"));
     }
     if chunk_number < 0 || chunk_number >= session.total_chunks {
@@ -778,7 +810,7 @@ async fn upload_chunk_payload_impl(
             let (temp_key, multipart_id) = relay_multipart_fields(&session)?;
             let object_part_number = chunk_number + 1;
 
-            if !upload_session_part_repo::try_claim_part(db, &upload_id, object_part_number, state.forge_stores.clock.now()).await? {
+            if !upload_session_part_repo::try_claim_part(db, &upload_id, object_part_number, state.forge_stores.clock.now_unlocked(aster_forge_db::clock::WaitBound::RowLocksOf("an upload session transaction"))?).await? {
                 drain_chunk_payload_exact_size(&mut payload, expected_size, chunk_number).await?;
                 let updated = upload_session_repo::find_by_id(db, &upload_id).await?;
                 tracing::debug!(
@@ -836,10 +868,10 @@ async fn upload_chunk_payload_impl(
                     &upload_id,
                     object_part_number,
                     &etag,
-                    expected_size, state.forge_stores.clock.now(),
+                    expected_size, state.forge_stores.clock.now_unlocked(aster_forge_db::clock::WaitBound::RowLocksOf("an upload session transaction"))?,
                 )
                 .await?;
-                increment_session_received_count(&txn, &upload_id, state.forge_stores.clock.now()).await?;
+                increment_session_received_count(&txn, &upload_id, state.forge_stores.clock.now_unlocked(aster_forge_db::clock::WaitBound::RowLocksOf("an upload session transaction"))?).await?;
                 transaction::commit(txn).await?;
                 Ok::<(), AsterError>(())
             }

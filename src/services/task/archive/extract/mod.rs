@@ -5,7 +5,7 @@ mod staging;
 
 use aster_forge_db::clock::WaitBound;
 use aster_forge_tasks::TaskExecutionContext;
-use aster_forge_utils::time::{Clock as _, SystemClock};
+use aster_forge_utils::time::{SystemClock, TimeSource as _};
 use std::path::Path;
 
 use aster_forge_tasks::{set_task_step_active, set_task_step_succeeded};
@@ -54,7 +54,7 @@ pub(crate) async fn create_archive_extract_task_in_scope(
         scope,
         crate::services::workspace::scope::WorkspaceOperation::ReadMetadata,
         &crate::services::workspace::scope::WorkspaceAccessConstraints::default(),
-        state.forge_stores.clock.as_ref(),
+        &state.forge_stores.clock,
     )
     .await?;
     let source_file = storage::verify_file_access(state, scope, file_id).await?;
