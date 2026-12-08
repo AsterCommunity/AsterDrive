@@ -255,7 +255,7 @@ pub async fn execute_database_migration(
             final_checkpoint.current_table_offset = 0;
             final_checkpoint.copied_rows =
                 table_reports.iter().map(|report| report.copied_rows).sum();
-            final_checkpoint.updated_at_ms = now_ms();
+            final_checkpoint.updated_at_ms = now_ms()?;
             final_checkpoint.heartbeat_at_ms = final_checkpoint.updated_at_ms;
             update_checkpoint(&target_db, &final_checkpoint).await?;
             resume = ResumeReport::from_checkpoint(&final_checkpoint, apply.resumed);

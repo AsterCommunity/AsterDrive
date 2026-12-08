@@ -88,7 +88,9 @@ pub(crate) async fn create_share_in_scope(
                         user_id,
                         file_id,
                         folder_id,
-                        state.forge_stores().clock.now(),
+                        state.forge_stores().clock.now_unlocked(
+                            aster_forge_db::clock::WaitBound::RowLocksOf("a share transaction"),
+                        )?,
                     )
                     .await?
                 }
@@ -98,16 +100,20 @@ pub(crate) async fn create_share_in_scope(
                         team_id,
                         file_id,
                         folder_id,
-                        state.forge_stores().clock.now(),
+                        state.forge_stores().clock.now_unlocked(
+                            aster_forge_db::clock::WaitBound::RowLocksOf("a share transaction"),
+                        )?,
                     )
                     .await?
                 }
             };
 
             if let Some(existing) = existing {
-                let is_expired = existing
-                    .expires_at
-                    .is_some_and(|exp| exp < state.forge_stores().clock.now());
+                let is_expired = existing.expires_at.is_some_and(|exp| {
+                    exp < state.forge_stores().clock.now_unlocked(
+                        aster_forge_db::clock::WaitBound::RowLocksOf("a share transaction"),
+                    )?
+                });
                 if !is_expired {
                     return Err(AsterError::validation_error(
                         "an active share already exists for this resource",
@@ -116,7 +122,9 @@ pub(crate) async fn create_share_in_scope(
                 share_repo::delete(txn, existing.id).await?;
             }
 
-            let now = state.forge_stores().clock.now();
+            let now = state.forge_stores().clock.now_unlocked(
+                aster_forge_db::clock::WaitBound::RowLocksOf("a share transaction"),
+            )?;
             let model = share::ActiveModel {
                 token: Set(id::new_short_token()),
                 user_id: Set(scope.actor_user_id()),
@@ -205,10 +213,13 @@ pub(crate) async fn list_shares_paginated_in_scope(
                     .await?
             }
         };
-        let items =
-            build_my_share_infos(state.reader_db(), shares, state.forge_stores().clock.now())
-                .await?;
-        Ok((items, total))
+        // A listing reads committed rows: no lock precedes the status time.
+        let now = state
+            .forge_stores()
+            .clock
+            .now_unlocked(aster_forge_db::clock::WaitBound::NoLock)?;
+        let items = build_my_share_infos(state.reader_db(), shares, now).await?;
+        Ok::<_, AsterError>((items, total))
     })
     .await?;
     tracing::debug!(
@@ -278,7 +289,9 @@ pub(crate) async fn update_share_in_scope(
 
     active.expires_at = Set(expires_at);
     active.max_downloads = Set(max_downloads);
-    active.updated_at = Set(state.forge_stores().clock.now());
+    active.updated_at = Set(state.forge_stores().clock.now_unlocked(
+        aster_forge_db::clock::WaitBound::RowLocksOf("a share transaction"),
+    )?);
 
     let updated = share_info_from_model_with_user(
         state,

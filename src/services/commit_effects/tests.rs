@@ -448,7 +448,7 @@ fn with_recording_notifier(
     let shared: aster_forge_config::SharedConfigChangeNotifier = notifier.clone();
     let mut observed = state.clone();
     observed.config_sync = aster_forge_config::ConfigSyncRuntime::with_notifier_for_test(
-        "aster_drive",
+        crate::config::PRODUCT_NAMESPACE,
         "commit-effects-test",
         shared,
     );

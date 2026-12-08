@@ -134,7 +134,9 @@ pub async fn create_enrollment_command<S: SharedRuntimeState>(
         follower_enrollment_session_repo::invalidate_pending_for_managed_follower(
             txn,
             remote_node_id,
-            state.forge_stores().clock.now(),
+            state.forge_stores().clock.now_unlocked(
+                aster_forge_db::clock::WaitBound::RowLocksOf("a remote node transaction"),
+            )?,
         )
         .await?;
         follower_enrollment_session_repo::create(
@@ -260,7 +262,9 @@ pub async fn ack_enrollment_token<S: SharedRuntimeState>(
         if !follower_enrollment_session_repo::mark_acked(
             txn,
             enrollment.id,
-            state.forge_stores().clock.now(),
+            state.forge_stores().clock.now_unlocked(
+                aster_forge_db::clock::WaitBound::RowLocksOf("a remote node transaction"),
+            )?,
         )
         .await?
         {

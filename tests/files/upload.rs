@@ -755,7 +755,7 @@ async fn hold_personal_quota_row(
     let txn = aster_forge_db::transaction::begin(state.writer_db())
         .await
         .unwrap();
-    user_repo::lock_by_id(&txn, user_id).await.unwrap();
+    let _user = user_repo::lock_by_id(&txn, user_id).await.unwrap();
     Some(txn)
 }
 

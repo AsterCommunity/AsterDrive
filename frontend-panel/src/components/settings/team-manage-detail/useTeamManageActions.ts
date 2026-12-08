@@ -9,7 +9,7 @@ interface UseTeamManageActionsArgs {
 	canArchiveTeam: boolean;
 	canManageTeam: boolean;
 	currentUserId: number | null;
-	loadAuditEntries: (teamId: number, offset?: number) => Promise<void>;
+	loadAuditEntries: (teamId: number) => Promise<void>;
 	loadMembers: (teamId: number, offset?: number) => Promise<void>;
 	loadTeamDetail: (teamId: number) => Promise<void>;
 	onExit: () => void;

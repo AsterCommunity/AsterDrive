@@ -2,6 +2,7 @@
 
 use aster_drive_model::entities::{background_task, file, storage_policy};
 use aster_forge_crypto::sha256_hex;
+use aster_forge_db::clock::WaitBound;
 use aster_forge_db::transaction;
 use aster_forge_tasks::{TaskExecutionContext, set_task_step_active, set_task_step_succeeded};
 use serde::{Deserialize, Serialize};
@@ -216,7 +217,7 @@ pub(super) async fn process_storage_policy_forced_purge_task(
     task: &background_task::Model,
     context: TaskExecutionContext,
 ) -> Result<()> {
-    let clock = state.forge_stores.clock.as_ref();
+    let clock = &state.forge_stores.clock;
     let lease_guard = context.lease_guard().clone();
     let payload = decode_payload_as::<StoragePolicyForcedPurgeTask>(task)?;
     let mut runtime = decode_runtime(task.runtime_json.as_ref().map(AsRef::as_ref))?;
@@ -226,14 +227,14 @@ pub(super) async fn process_storage_policy_forced_purge_task(
         TASK_STEP_WAITING,
         Some("Worker claimed task"),
         None,
-        clock,
+        clock.now_unlocked(WaitBound::NoLock)?,
     )?;
     set_task_step_active(
         &mut steps,
         TASK_STEP_PREPARE_SOURCES,
         Some("Validating forced purge plan"),
         None,
-        clock,
+        clock.now_unlocked(WaitBound::NoLock)?,
     )?;
     mark_task_progress(
         state,
@@ -271,14 +272,14 @@ pub(super) async fn process_storage_policy_forced_purge_task(
         TASK_STEP_PREPARE_SOURCES,
         Some("Forced purge plan validated"),
         None,
-        clock,
+        clock.now_unlocked(WaitBound::NoLock)?,
     )?;
     set_task_step_active(
         &mut steps,
         TASK_STEP_PURGE_FILES,
         Some("Purging affected file histories"),
         None,
-        clock,
+        clock.now_unlocked(WaitBound::NoLock)?,
     )?;
 
     loop {
@@ -328,14 +329,14 @@ pub(super) async fn process_storage_policy_forced_purge_task(
         TASK_STEP_PURGE_FILES,
         Some("Affected file histories purged"),
         None,
-        clock,
+        clock.now_unlocked(WaitBound::NoLock)?,
     )?;
     set_task_step_active(
         &mut steps,
         TASK_STEP_CLEANUP_OBJECTS,
         Some("Removing unreferenced blob records"),
         None,
-        clock,
+        clock.now_unlocked(WaitBound::NoLock)?,
     )?;
     loop {
         let blobs = file_repo::find_blobs_by_policy_paginated(
@@ -372,14 +373,14 @@ pub(super) async fn process_storage_policy_forced_purge_task(
         TASK_STEP_CLEANUP_OBJECTS,
         Some("Unreferenced blob records removed"),
         None,
-        clock,
+        clock.now_unlocked(WaitBound::NoLock)?,
     )?;
     set_task_step_active(
         &mut steps,
         TASK_STEP_FINISH,
         Some("Deleting storage policy"),
         None,
-        clock,
+        clock.now_unlocked(WaitBound::NoLock)?,
     )?;
     // Upload sessions were abandoned locally above, but retain ordinary policy-delete
     // guards so a newly-created reference can never be silently bypassed.
@@ -390,7 +391,7 @@ pub(super) async fn process_storage_policy_forced_purge_task(
         TASK_STEP_FINISH,
         Some("Storage policy permanently deleted"),
         None,
-        clock,
+        clock.now_unlocked(WaitBound::NoLock)?,
     )?;
     let result = StoragePolicyForcedPurgeTaskResult {
         policy_id: payload.policy_id,

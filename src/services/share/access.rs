@@ -1,6 +1,5 @@
 //! 分享服务子模块：`access`。
 
-use chrono::Utc;
 use std::net::{IpAddr, Ipv6Addr};
 
 use crate::db::repository::{folder_repo, share_repo, user_profile_repo, user_repo};
@@ -49,9 +48,12 @@ pub async fn get_share_info(
     };
     let shared_by = resolve_share_owner_info(state, &share).await?;
 
-    let is_expired = share
-        .expires_at
-        .is_some_and(|exp| exp < state.forge_stores().clock.now());
+    let is_expired = share.expires_at.is_some_and(|exp| {
+        exp < state
+            .forge_stores()
+            .clock
+            .now_unlocked(aster_forge_db::clock::WaitBound::NoLock)?
+    });
 
     let info = SharePublicInfo {
         token: share.token,
@@ -296,7 +298,11 @@ pub async fn check_share_password_cookie(
             value,
             binding,
             share.password.as_deref(),
-            state.forge_stores().clock.now().timestamp(),
+            state
+                .forge_stores()
+                .clock
+                .now_unlocked(aster_forge_db::clock::WaitBound::NoLock)?
+                .timestamp(),
             &state.config().auth.share_cookie_secret,
         ) {
             return Err(AsterError::share_password_required(
@@ -324,7 +330,11 @@ pub(crate) async fn check_share_password_cookie_ignoring_download_limit(
             value,
             binding,
             share.password.as_deref(),
-            state.forge_stores().clock.now().timestamp(),
+            state
+                .forge_stores()
+                .clock
+                .now_unlocked(aster_forge_db::clock::WaitBound::NoLock)?
+                .timestamp(),
             &state.config().auth.share_cookie_secret,
         ) {
             return Err(AsterError::share_password_required(
@@ -462,7 +472,11 @@ pub async fn verify_password_and_sign(
             token,
             binding,
             Some(&effective_hash),
-            state.forge_stores().clock.now().timestamp(),
+            state
+                .forge_stores()
+                .clock
+                .now_unlocked(aster_forge_db::clock::WaitBound::NoLock)?
+                .timestamp(),
             &state.config().auth.share_cookie_secret,
         ),
     })
@@ -471,6 +485,7 @@ pub async fn verify_password_and_sign(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use chrono::Utc;
 
     const SECRET: &str = "share_secret_12345";
     const PASSWORD_HASH: &str = "$argon2id$v=19$m=65536,t=3,p=4$test$saltvalue";

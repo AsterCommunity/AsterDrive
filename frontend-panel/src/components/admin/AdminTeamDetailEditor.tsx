@@ -21,6 +21,7 @@ import { useAdminTeamDetailScrollRestoration } from "@/components/admin/admin-te
 import { useAdminTeamDetailTabs } from "@/components/admin/admin-team-detail/useAdminTeamDetailTabs";
 import { policyGroupRuleCount } from "@/components/admin/user-detail/types";
 import { handleApiError } from "@/hooks/useApiError";
+import { useCursorPageStack } from "@/hooks/useCursorPageStack";
 import type { SortOrder } from "@/lib/pagination";
 import {
 	formatStorageQuotaDraft,
@@ -94,7 +95,7 @@ export function AdminTeamDetailEditor({
 		useAdminTeamDetailTabs({ onPageTabChange, pageTab });
 	const [archiveConfirmValue, setArchiveConfirmValue] = useState("");
 	const [archiving, setArchiving] = useState(false);
-	const [auditOffset, setAuditOffset] = useState(0);
+	const auditPages = useCursorPageStack(teamId);
 	const [memberIdentifier, setMemberIdentifier] = useState("");
 	const [memberMutating, setMemberMutating] = useState(false);
 	const [memberOffset, setMemberOffset] = useState(0);
@@ -157,6 +158,7 @@ export function AdminTeamDetailEditor({
 	const {
 		auditEntries,
 		auditLoading,
+		auditNextCursor,
 		auditTotal,
 		detailLoading,
 		loadAuditEntries,
@@ -169,7 +171,7 @@ export function AdminTeamDetailEditor({
 		ownerCount,
 		team,
 	} = useAdminTeamDetailData({
-		auditOffset,
+		auditCursor: auditPages.cursor,
 		memberFilters,
 		memberOffset,
 		memberSortBy,
@@ -285,11 +287,6 @@ export function AdminTeamDetailEditor({
 		1,
 		Math.ceil(auditTotal / ADMIN_TEAM_DETAIL_AUDIT_PAGE_SIZE),
 	);
-	const auditCurrentPage =
-		Math.floor(auditOffset / ADMIN_TEAM_DETAIL_AUDIT_PAGE_SIZE) + 1;
-	const prevAuditPageDisabled = auditOffset === 0;
-	const nextAuditPageDisabled =
-		auditOffset + ADMIN_TEAM_DETAIL_AUDIT_PAGE_SIZE >= auditTotal;
 
 	useEffect(() => {
 		if (memberOffset < memberTotal || memberTotal === 0) {
@@ -474,7 +471,6 @@ export function AdminTeamDetailEditor({
 		overviewSyncAllowedRef.current = true;
 		setArchiveConfirmValue("");
 		setArchiving(false);
-		setAuditOffset(0);
 		setMemberIdentifier("");
 		setMemberMutating(false);
 		setMemberOffset(0);
@@ -592,16 +588,16 @@ export function AdminTeamDetailEditor({
 	const auditSection = (
 		<AdminTeamDetailAuditSection
 			teamId={teamId}
-			auditCurrentPage={auditCurrentPage}
+			auditCurrentPage={auditPages.pageNumber}
 			auditEntries={auditEntries}
 			auditLoading={auditLoading}
-			auditOffset={auditOffset}
 			auditTotal={auditTotal}
 			auditTotalPages={auditTotalPages}
-			nextAuditPageDisabled={nextAuditPageDisabled}
-			prevAuditPageDisabled={prevAuditPageDisabled}
+			nextAuditPageDisabled={auditNextCursor === null}
+			onNextAuditPage={() => auditPages.goToNextPage(auditNextCursor)}
+			onPreviousAuditPage={auditPages.goToPreviousPage}
+			prevAuditPageDisabled={!auditPages.hasPreviousPage}
 			roleLabel={roleLabel}
-			setAuditOffset={setAuditOffset}
 		/>
 	);
 

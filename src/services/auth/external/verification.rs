@@ -54,7 +54,13 @@ pub(super) async fn create_pending_email_verification_flow(
     verified_email: Option<&str>,
 ) -> Result<PendingExternalAuthEmailVerification> {
     let flow_token = format!("oev_{}", aster_forge_utils::id::new_short_token());
-    let now = state.forge_stores().clock.now();
+    let now =
+        state
+            .forge_stores()
+            .clock
+            .now_unlocked(aster_forge_db::clock::WaitBound::RowLocksOf(
+                "an auth flow transaction",
+            ))?;
     let ttl = u64_to_i64(
         EMAIL_VERIFICATION_FLOW_TTL_SECS,
         "external auth email verification flow ttl",
@@ -74,8 +80,10 @@ pub(super) async fn create_pending_email_verification_flow(
             display_name_snapshot: Set(claims.display_name.clone()),
             preferred_username_snapshot: Set(claims.preferred_username.clone()),
             return_path: Set(return_path.clone()),
-            browser_binding_hash: Set(Some(external_auth_normalize::token_hash(browser_pfoxum))),
-            flow_token_hash: Set(external_auth_normalize::token_hash(&flow_token)),
+            browser_binding_hash: Set(Some(
+                external_auth_normalize::token_hash(browser_pfoxum).into(),
+            )),
+            flow_token_hash: Set(external_auth_normalize::token_hash(&flow_token).into()),
             verification_token_hash: Set(None),
             email_requested_at: Set(None),
             created_at: Set(now),
@@ -106,10 +114,16 @@ pub async fn start_email_verification(
 ) -> Result<ExternalAuthEmailVerificationStartResponse> {
     let flow_token = external_auth_normalize::normalize_flow_token(&input.flow_token, 128)?;
     let email = normalize_email_for_external_auth(&input.email)?;
-    let now = state.forge_stores().clock.now();
+    let now =
+        state
+            .forge_stores()
+            .clock
+            .now_unlocked(aster_forge_db::clock::WaitBound::RowLocksOf(
+                "an auth flow transaction",
+            ))?;
     let flow = external_auth_email_verification_flow_repo::find_active_by_flow_token_hash(
         state.writer_db(),
-        &external_auth_normalize::token_hash(&flow_token),
+        external_auth_normalize::token_hash(&flow_token).as_str(),
         now,
     )
     .await?
@@ -171,7 +185,7 @@ pub async fn start_email_verification(
             &txn,
             flow,
             &email,
-            &verification_token_hash,
+            verification_token_hash.as_str(),
             now,
         )
         .await?
@@ -230,10 +244,16 @@ pub async fn confirm_email_verification(
             "external auth email verification token is missing",
         ));
     }
-    let now = state.forge_stores().clock.now();
+    let now =
+        state
+            .forge_stores()
+            .clock
+            .now_unlocked(aster_forge_db::clock::WaitBound::RowLocksOf(
+                "an auth flow transaction",
+            ))?;
     let flow = external_auth_email_verification_flow_repo::find_active_by_verification_token_hash(
         state.writer_db(),
-        &external_auth_normalize::token_hash(token),
+        external_auth_normalize::token_hash(token).as_str(),
         now,
     )
     .await?
@@ -297,7 +317,9 @@ pub async fn confirm_email_verification(
             let consumed = external_auth_email_verification_flow_repo::mark_consumed_if_unused(
                 txn,
                 flow.id,
-                state.forge_stores().clock.now(),
+                state.forge_stores().clock.now_unlocked(
+                    aster_forge_db::clock::WaitBound::RowLocksOf("an auth flow transaction"),
+                )?,
             )
             .await?;
             if !consumed {
@@ -372,7 +394,7 @@ pub(super) fn ensure_recovery_browser(
     proof: Option<&str>,
 ) -> Result<()> {
     match (flow.browser_binding_hash.as_deref(), proof) {
-        (Some(expected), Some(proof)) if expected == external_auth_normalize::token_hash(proof) => {
+        (Some(expected), Some(proof)) if external_auth_normalize::token_hash(proof) == expected => {
             Ok(())
         }
         _ => Err(AsterError::contact_verification_invalid(

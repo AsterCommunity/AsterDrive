@@ -87,6 +87,8 @@ pub struct MediaMetadataExtractTaskPayload {
     /// Original MIME type of the source file.
     pub source_mime_type: String,
     /// Media category to extract; also accepted under the legacy `kind` key.
+    // TODO(1.0): `kind`, the field's name in task rows written before v0.2.3; remove when stored
+    // task payloads and results of that shape are rewritten or no longer kept.
     #[serde(alias = "kind")]
     pub media_kind: MediaMetadataKind,
 }
@@ -98,6 +100,8 @@ pub struct MediaMetadataExtractTaskResult {
     /// Blob the extraction ran against.
     pub blob_id: i64,
     /// Media category that was extracted; also accepted under the legacy `kind` key.
+    // TODO(1.0): `kind`, the field's name in task rows written before v0.2.3; remove when stored
+    // task payloads and results of that shape are rewritten or no longer kept.
     #[serde(alias = "kind")]
     pub media_kind: MediaMetadataKind,
     /// Final extraction status.

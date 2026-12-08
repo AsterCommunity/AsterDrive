@@ -497,7 +497,10 @@ async fn authorize_proxy_request<S: SharedRuntimeState>(
         &nonce_key,
         "",
         chrono::Utc::now() + chrono::Duration::seconds(INTERNAL_AUTH_NONCE_TTL_SECS as i64),
-        state.forge_stores().clock.now(),
+        state
+            .forge_stores()
+            .clock
+            .now_unlocked(aster_forge_db::clock::WaitBound::NoLock)?,
     )
     .await?
     {

@@ -185,6 +185,7 @@ const sidebar = assertUniqueSidebarLinks([
       },
       { label: '备份与恢复', translations: { en: 'Backup and Restore' }, link: '/ops/backup/' },
       { label: '升级与版本迁移', translations: { en: 'Upgrade and Version Migration' }, link: '/ops/upgrade/' },
+      { label: '升级检查清单', translations: { en: 'Upgrade Checklist' }, link: '/ops/upgrade-checklist/' },
       { label: '故障排查', translations: { en: 'Troubleshooting' }, link: '/ops/troubleshooting/' },
       { label: '运维 CLI', translations: { en: 'Operations CLI' }, link: '/ops/cli/' }
     ]

@@ -91,7 +91,13 @@ pub async fn create_invitation(
 
     let token = id::new_short_token();
     let token_hash = hash::sha256_hex(token.as_bytes());
-    let now = state.forge_stores().clock.now();
+    let now =
+        state
+            .forge_stores()
+            .clock
+            .now_unlocked(aster_forge_db::clock::WaitBound::RowLocksOf(
+                "an invitation transaction",
+            ))?;
     let invitation_ttl_secs = u64_to_i64(
         auth_runtime::user_invitation_ttl_secs(state.runtime_config()),
         "user invitation ttl",
@@ -163,7 +169,10 @@ pub async fn list_invitations(
     offset: u64,
 ) -> Result<OffsetPage<AdminUserInvitationInfo>> {
     let (items, total) = user_invitation_repo::list(state.writer_db(), limit, offset).await?;
-    let now = state.forge_stores().clock.now();
+    let now = state
+        .forge_stores()
+        .clock
+        .now_unlocked(aster_forge_db::clock::WaitBound::NoLock)?;
     let mut infos = Vec::with_capacity(items.len());
     for item in items {
         let invitation = invitation_list_view(item, now);
@@ -180,7 +189,13 @@ pub async fn revoke_invitation(
     id: i64,
 ) -> Result<AdminUserInvitationInfo> {
     let invitation = user_invitation_repo::find_by_id(state.writer_db(), id).await?;
-    let now = state.forge_stores().clock.now();
+    let now =
+        state
+            .forge_stores()
+            .clock
+            .now_unlocked(aster_forge_db::clock::WaitBound::RowLocksOf(
+                "an invitation transaction",
+            ))?;
     let invitation = refresh_expired_status(state.writer_db(), invitation, now).await?;
     if invitation.status != UserInvitationStatus::Pending {
         return Err(invitation_status_error(invitation.status));
@@ -201,9 +216,15 @@ pub async fn verify_public_invitation(
     state: &impl SharedRuntimeState,
     token: &str,
 ) -> Result<PublicUserInvitationInfo> {
-    let invitation =
-        find_valid_invitation_by_token(state.writer_db(), token, state.forge_stores().clock.now())
-            .await?;
+    let invitation = find_valid_invitation_by_token(
+        state.writer_db(),
+        token,
+        state
+            .forge_stores()
+            .clock
+            .now_unlocked(aster_forge_db::clock::WaitBound::NoLock)?,
+    )
+    .await?;
     Ok(PublicUserInvitationInfo {
         email: invitation.email,
         expires_at: invitation.expires_at,
@@ -226,8 +247,14 @@ pub async fn accept_invitation(
     ensure_password_login_enabled(state)?;
     let token_hash = invitation_token_hash(token)?;
     let invitation =
-        find_valid_invitation_by_token(state.writer_db(), token, state.forge_stores().clock.now())
-            .await?;
+        find_valid_invitation_by_token(
+            state.writer_db(),
+            token,
+            state.forge_stores().clock.now_unlocked(
+                aster_forge_db::clock::WaitBound::RowLocksOf("an invitation transaction"),
+            )?,
+        )
+        .await?;
     LocalEmailPolicy::from_runtime_config(state.runtime_config()).check(&invitation.email)?;
     ensure_email_available(state.writer_db(), &invitation.email).await?;
     let password_hash = hash_new_password(state, password).await?;
@@ -242,7 +269,9 @@ pub async fn accept_invitation(
                 return Err(invitation_invalid_error());
             };
             // Read after the invitation row: the expiry is decided at the time of the decision.
-            let now = state.forge_stores().clock.now();
+            let now = state.forge_stores().clock.now_unlocked(
+                aster_forge_db::clock::WaitBound::RowLocksOf("an invitation transaction"),
+            )?;
             let invitation = refresh_expired_status(txn, invitation, now).await?;
             ensure_invitation_flow_active(&invitation, now)?;
             ensure_invitation_not_expired(txn, &invitation, now).await?;

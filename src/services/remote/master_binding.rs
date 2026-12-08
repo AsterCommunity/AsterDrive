@@ -326,13 +326,17 @@ async fn authorize_binding_request<S: FollowerRuntimeState>(
         ));
     }
 
+    // The nonce window is checked by the peer's clock as well: a plain reading (`NoLock`).
+    let now = state
+        .forge_stores()
+        .clock
+        .now_unlocked(aster_forge_db::clock::WaitBound::NoLock)?;
     if !crate::db::repository::auth_once_state_repo::reserve(
         state.writer_db(),
         &nonce_state_key,
         "",
-        state.forge_stores().clock.now()
-            + chrono::Duration::seconds(INTERNAL_AUTH_NONCE_TTL_SECS as i64),
-        state.forge_stores().clock.now(),
+        now + chrono::Duration::seconds(INTERNAL_AUTH_NONCE_TTL_SECS as i64),
+        now,
     )
     .await?
     {

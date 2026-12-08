@@ -43,7 +43,10 @@ pub async fn list_auth_sessions(
     auth_session_repo::list_active_for_user(
         state.writer_db(),
         user_id,
-        state.forge_stores().clock.now(),
+        state
+            .forge_stores()
+            .clock
+            .now_unlocked(aster_forge_db::clock::WaitBound::NoLock)?,
     )
     .await
     .map(|sessions| {
@@ -83,7 +86,9 @@ pub async fn revoke_auth_session(
             &txn,
             user_id,
             session_id,
-            state.forge_stores().clock.now(),
+            state.forge_stores().clock.now_unlocked(
+                aster_forge_db::clock::WaitBound::RowLocksOf("an auth flow transaction"),
+            )?,
         )
         .await?;
         Ok::<bool, AsterError>(
@@ -133,7 +138,9 @@ pub async fn revoke_other_auth_sessions(
             &txn,
             user_id,
             &current_session.id,
-            state.forge_stores().clock.now(),
+            state.forge_stores().clock.now_unlocked(
+                aster_forge_db::clock::WaitBound::RowLocksOf("an auth flow transaction"),
+            )?,
         )
         .await?;
         Ok::<u64, AsterError>(removed)
@@ -158,13 +165,21 @@ pub async fn revoke_other_auth_sessions(
 /// Returns the writer repository error; this operation makes no authorization decision.
 pub async fn cleanup_expired_auth_sessions(state: &impl SharedRuntimeState) -> Result<u64> {
     let sessions =
-        auth_session_repo::delete_expired(state.writer_db(), state.forge_stores().clock.now())
-            .await?;
-    let accesses = crate::db::repository::admin_content_access_repo::delete_expired(
-        state.writer_db(),
-        state.forge_stores().clock.now(),
-    )
-    .await?;
+        auth_session_repo::delete_expired(
+            state.writer_db(),
+            state.forge_stores().clock.now_unlocked(
+                aster_forge_db::clock::WaitBound::RowLocksOf("an auth flow transaction"),
+            )?,
+        )
+        .await?;
+    let accesses =
+        crate::db::repository::admin_content_access_repo::delete_expired(
+            state.writer_db(),
+            state.forge_stores().clock.now_unlocked(
+                aster_forge_db::clock::WaitBound::RowLocksOf("an auth flow transaction"),
+            )?,
+        )
+        .await?;
     Ok(sessions + accesses)
 }
 
@@ -184,7 +199,9 @@ pub async fn revoke_user_sessions(
         // Atomic advancement shares the refresh/password/MFA invalidation boundary.
         user_repo::bump_session_version(&txn, user_id).await?;
         let mut active = user.into_active_model();
-        active.updated_at = Set(state.forge_stores().clock.now());
+        active.updated_at = Set(state.forge_stores().clock.now_unlocked(
+            aster_forge_db::clock::WaitBound::RowLocksOf("an auth flow transaction"),
+        )?);
         let updated = active
             .update(&txn)
             .await

@@ -221,7 +221,13 @@ async fn create_user_with_policy_group<C: ConnectionTrait + TransactionTrait>(
     }
     ensure_email_available(db, &email, None).await?;
 
-    let now = state.forge_stores().clock.now();
+    let now =
+        state
+            .forge_stores()
+            .clock
+            .now_unlocked(aster_forge_db::clock::WaitBound::RowLocksOf(
+                "an auth flow transaction",
+            ))?;
 
     let default_quota = state
         .runtime_config()
@@ -311,7 +317,9 @@ pub(super) async fn create_first_admin<C: ConnectionTrait + TransactionTrait>(
             role: UserRole::Admin,
             status: UserStatus::Active,
             must_change_password: false,
-            email_verified_at: Some(state.forge_stores().clock.now()),
+            email_verified_at: Some(state.forge_stores().clock.now_unlocked(
+                aster_forge_db::clock::WaitBound::RowLocksOf("an auth flow transaction"),
+            )?),
         },
         policy_group_id,
     )
@@ -326,15 +334,15 @@ pub(super) async fn issue_contact_verification_token<
     purpose: VerificationPurpose,
     target: &str,
     ttl_secs: u64,
-    clock: &dyn aster_forge_utils::time::Clock,
+    clock: &aster_forge_db::clock::Clock,
 ) -> Result<String> {
     // Lock the user row first, inside the caller's transaction: the token insert takes a
     // foreign-key lock on it anyway, and taking it up front keeps the user-row -> token-row
     // order of the confirmation flow, so issuance racing a confirmation cannot deadlock.
-    user_repo::lock_by_id(db, user_id).await?;
+    let user = user_repo::lock_by_id(db, user_id).await?;
     // Timestamps come after the lock: a long wait must not backdate `created_at` (shortening
     // the cooldown) or `expires_at`.
-    let now = clock.now();
+    let now = clock.now(&user)?;
     let token = sender::build_verification_token();
     let token_hash = hash::sha256_hex(token.as_bytes());
     let ttl = u64_to_i64(ttl_secs, "contact verification ttl")?;
@@ -409,7 +417,10 @@ pub(super) async fn resend_allowed<C: ConnectionTrait>(
         user_id,
         VerificationChannel::Email,
         purpose,
-        state.forge_stores().clock.now(),
+        state
+            .forge_stores()
+            .clock
+            .now_unlocked(aster_forge_db::clock::WaitBound::NoLock)?,
     )
     .await?
     else {
@@ -421,7 +432,11 @@ pub(super) async fn resend_allowed<C: ConnectionTrait>(
             policy.resend_cooldown_secs,
             "contact verification resend cooldown",
         )?);
-    Ok(allowed_at <= state.forge_stores().clock.now())
+    Ok(allowed_at
+        <= state
+            .forge_stores()
+            .clock
+            .now_unlocked(aster_forge_db::clock::WaitBound::NoLock)?)
 }
 
 pub(super) async fn password_reset_request_allowed<C: ConnectionTrait>(
@@ -435,7 +450,10 @@ pub(super) async fn password_reset_request_allowed<C: ConnectionTrait>(
         user_id,
         VerificationChannel::Email,
         VerificationPurpose::PasswordReset,
-        state.forge_stores().clock.now(),
+        state
+            .forge_stores()
+            .clock
+            .now_unlocked(aster_forge_db::clock::WaitBound::NoLock)?,
     )
     .await?
     else {
@@ -447,7 +465,11 @@ pub(super) async fn password_reset_request_allowed<C: ConnectionTrait>(
             policy.password_reset_request_cooldown_secs,
             "password reset request cooldown",
         )?);
-    Ok(allowed_at <= state.forge_stores().clock.now())
+    Ok(allowed_at
+        <= state
+            .forge_stores()
+            .clock
+            .now_unlocked(aster_forge_db::clock::WaitBound::NoLock)?)
 }
 
 pub(super) async fn update_password_in_connection<C: ConnectionTrait>(

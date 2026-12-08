@@ -17,7 +17,7 @@ async fn memory_limiters(
     config: &crate::config::RateLimitConfig,
     trusted_proxies: &[&str],
 ) -> RouteLimiters {
-    let cache = aster_forge_cache::create_cache_with_policy(
+    let cache = aster_forge_cache::create_cache(
         &CacheConfig::default(),
         aster_forge_cache::CacheBackendFailurePolicy::ReturnError,
         CacheMetrics::disabled(),
@@ -130,7 +130,7 @@ async fn redis_configuration_that_fell_back_to_memory_limits_in_process() {
     let listener = std::net::TcpListener::bind("127.0.0.1:0").expect("reserve a local port");
     let endpoint = format!("redis://{}/0", listener.local_addr().expect("local port"));
     drop(listener);
-    let cache = aster_forge_cache::create_cache_with_policy(
+    let cache = aster_forge_cache::create_cache(
         &CacheConfig {
             backend: "redis".to_string(),
             endpoint: endpoint.into(),

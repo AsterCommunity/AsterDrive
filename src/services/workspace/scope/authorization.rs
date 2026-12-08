@@ -539,7 +539,9 @@ pub(crate) async fn authorize_workspace_on<'db, C: crate::db::authority::Authori
         _ => {}
     }
     let actor = match locking {
-        Some(txn) => user_repo::lock_by_id(txn, scope.actor_user_id()).await?,
+        Some(txn) => user_repo::lock_by_id(txn, scope.actor_user_id())
+            .await?
+            .into_row(),
         None => user_repo::find_by_id(db, scope.actor_user_id()).await?,
     };
     match actor.status.is_active() {

@@ -1,5 +1,4 @@
 use actix_web::{HttpResponse, http::header};
-use aster_forge_utils::time::{Clock as _, SystemClock};
 
 use crate::services::ops::audit::{AuditExportKind, PreparedAuditCsvExport};
 
@@ -22,7 +21,11 @@ fn safe_filename_component(value: &str) -> String {
     }
 }
 
-pub(crate) fn response(export: PreparedAuditCsvExport) -> HttpResponse {
+/// `at` names the export in its file name: a response time (`NoLock`).
+pub(crate) fn response(
+    export: PreparedAuditCsvExport,
+    at: chrono::DateTime<chrono::Utc>,
+) -> HttpResponse {
     let export_name = match export.kind {
         AuditExportKind::System => "system".to_string(),
         AuditExportKind::Team { team_id } => format!("team_{team_id}"),
@@ -30,7 +33,7 @@ pub(crate) fn response(export: PreparedAuditCsvExport) -> HttpResponse {
     let filename = format!(
         "asterdrive_audit_{}_{}.csv",
         safe_filename_component(&export_name),
-        SystemClock.now().format("%Y%m%dT%H%M%SZ")
+        at.format("%Y%m%dT%H%M%SZ")
     );
 
     HttpResponse::Ok()

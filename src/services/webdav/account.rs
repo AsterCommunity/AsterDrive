@@ -261,7 +261,13 @@ async fn create_in_scope(
         .password_hash_runtime()
         .hash_password(&plain_password)
         .await?;
-    let now = state.forge_stores().clock.now();
+    let now =
+        state
+            .forge_stores()
+            .clock
+            .now_unlocked(aster_forge_db::clock::WaitBound::RowLocksOf(
+                "a WebDAV account transaction",
+            ))?;
 
     // 如果指定了 root_folder_id，验证文件夹属于账号所在工作空间。
     let root_folder_path = if let Some(fid) = root_folder_id {
@@ -486,7 +492,9 @@ pub async fn toggle_active(
     let username = account.username.clone();
     let mut active: webdav_account::ActiveModel = account.into();
     active.is_active = Set(new_is_active);
-    active.updated_at = Set(state.forge_stores().clock.now());
+    active.updated_at = Set(state.forge_stores().clock.now_unlocked(
+        aster_forge_db::clock::WaitBound::RowLocksOf("a WebDAV account transaction"),
+    )?);
     let updated = webdav_account_repo::update(state.writer_db(), active)
         .await
         .map(Into::into)?;
@@ -519,7 +527,9 @@ pub async fn toggle_team_active(
     let username = account.username.clone();
     let mut active: webdav_account::ActiveModel = account.into();
     active.is_active = Set(new_is_active);
-    active.updated_at = Set(state.forge_stores().clock.now());
+    active.updated_at = Set(state.forge_stores().clock.now_unlocked(
+        aster_forge_db::clock::WaitBound::RowLocksOf("a WebDAV account transaction"),
+    )?);
     let updated = webdav_account_repo::update(state.writer_db(), active)
         .await
         .map(Into::into)?;
@@ -580,7 +590,9 @@ async fn apply_access_mode_update(
     let username = account.username.clone();
     let mut active: webdav_account::ActiveModel = account.into();
     active.access_mode = Set(access_mode);
-    active.updated_at = Set(state.forge_stores().clock.now());
+    active.updated_at = Set(state.forge_stores().clock.now_unlocked(
+        aster_forge_db::clock::WaitBound::RowLocksOf("a WebDAV account transaction"),
+    )?);
     let updated = webdav_account_repo::update(state.writer_db(), active)
         .await
         .map(Into::into)?;

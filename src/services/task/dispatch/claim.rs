@@ -1,6 +1,6 @@
 //! Atomic queue selection, shared quota authority, and token-fenced claims.
 use super::{
-    TASK_PROCESSING_STALE_SECS,
+    TASK_LEASE_TTL,
     lane::{TaskLane, TaskLaneConfig, lane_lock_key, task_lane},
 };
 use crate::{
@@ -51,13 +51,16 @@ impl<S: SharedRuntimeState + Sync>
                     elapsed_seconds = started.elapsed().as_secs_f64(),
                     "task claim phase finished"
                 );
-                let request = request.at(self.state.forge_stores().clock.now());
+                // The lane's quota lock is held: the claim times are read after it (D1).
+                let now = self.state.forge_stores().clock.now(&setting)?;
+                let stale_before = request.lease_ttl.stale_before(now);
+                let lease_expires_at = request.lease_ttl.expires_at(now);
                 let limit =
                     crate::config::operations::parse_cluster_concurrency(key, &setting.value)?;
                 let available = if let Some(limit) = limit {
                     let active = background_task_repo::count_active_processing_by_kinds(
                         txn,
-                        request.now,
+                        now,
                         request.lane.kinds,
                     )
                     .await?;
@@ -77,8 +80,8 @@ impl<S: SharedRuntimeState + Sync>
                 let selection_started = std::time::Instant::now();
                 let due = background_task_repo::list_claimable_by_kinds_for_update(
                     txn,
-                    request.now,
-                    request.stale_before,
+                    now,
+                    stale_before,
                     request.lane.kinds,
                     aster_forge_tasks::claim_limit_to_u64(available),
                 )
@@ -102,9 +105,9 @@ impl<S: SharedRuntimeState + Sync>
                     txn,
                     available,
                     &candidates,
-                    request.stale_before,
-                    request.now,
-                    request.lease_expires_at,
+                    stale_before,
+                    now,
+                    lease_expires_at,
                 )
                 .await?;
                 Ok(claimed
@@ -133,9 +136,8 @@ pub(super) async fn claim_due_for_lane(
         &BackgroundTaskClaimStore { state },
         lane_config,
         available,
-        TASK_PROCESSING_STALE_SECS,
+        TASK_LEASE_TTL,
         task_lane,
-        state.forge_stores().clock.as_ref(),
     )
     .await
 }
