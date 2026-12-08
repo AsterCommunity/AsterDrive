@@ -95,7 +95,9 @@ pub async fn create_user_by_admin(
             role: UserRole::User,
             status: UserStatus::Active,
             must_change_password,
-            email_verified_at: Some(state.forge_stores().clock.now()),
+            email_verified_at: Some(state.forge_stores().clock.now_unlocked(
+                aster_forge_db::clock::WaitBound::RowLocksOf("an auth flow transaction"),
+            )?),
         },
     )
     .await?;
@@ -149,7 +151,11 @@ pub async fn register(
     let policy = RuntimeContactVerificationPolicy::from_runtime_config(state.runtime_config());
     let site_name = branding::title_or_default(state.runtime_config());
     let email_verified_at =
-        (!auth_policy.register_activation_enabled).then_some(state.forge_stores().clock.now());
+        (!auth_policy.register_activation_enabled).then_some(
+            state.forge_stores().clock.now_unlocked(
+                aster_forge_db::clock::WaitBound::RowLocksOf("an auth flow transaction"),
+            )?,
+        );
     let user = transaction::with_effects(
         state.writer_db(),
         CommitEffects::new(state),
@@ -175,7 +181,7 @@ pub async fn register(
                     VerificationPurpose::RegisterActivation,
                     &user.email,
                     policy.register_activation_ttl_secs,
-                    state.forge_stores().clock.as_ref(),
+                    &state.forge_stores().clock,
                 )
                 .await?;
                 outbox::enqueue(
@@ -271,7 +277,7 @@ pub async fn resend_register_activation(
         VerificationPurpose::RegisterActivation,
         &user.email,
         policy.register_activation_ttl_secs,
-        state.forge_stores().clock.as_ref(),
+        &state.forge_stores().clock,
     )
     .await
     {

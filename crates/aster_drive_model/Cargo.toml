@@ -21,6 +21,8 @@ openapi = [
 [dependencies]
 async-trait = { workspace = true }
 aster_forge_api = { workspace = true }
+# `AccountPublicId::generate`, the one generator of account public ids.
+aster_forge_auth = { workspace = true }
 aster_forge_external_auth = { workspace = true, features = ["sea-orm"] }
 aster_forge_file_classification = { workspace = true, features = ["sea-orm"] }
 aster_forge_tasks = { workspace = true }
@@ -29,7 +31,6 @@ sea-orm = { workspace = true }
 serde = { workspace = true }
 serde_json = { workspace = true }
 tracing = { workspace = true }
-uuid = { workspace = true, features = ["v4"] }
 utoipa = { workspace = true, optional = true }
 
 [dev-dependencies]

@@ -97,6 +97,9 @@ pub(crate) async fn ensure_request_proof_valid(
         request_source.proof,
         request_source.proof_old,
         request_source.timestamp,
-        state.forge_stores().clock.now(),
+        state
+            .forge_stores()
+            .clock
+            .now_unlocked(aster_forge_db::clock::WaitBound::NoLock)?,
     )
 }

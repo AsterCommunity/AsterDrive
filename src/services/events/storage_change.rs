@@ -1,6 +1,5 @@
 //! 存储变更事件广播和缓存失效服务。
 
-use aster_forge_utils::time::{Clock as _, SystemClock};
 use std::{
     collections::{BTreeSet, HashSet},
     sync::Arc,
@@ -246,8 +245,8 @@ impl StorageChangeEvent {
             root_affected,
             affects_quota: false,
             storage_delta: None,
-            // Wall clock: display only.
-            at: SystemClock.now(),
+            // Stamped by `publish`, when the event leaves the process.
+            at: DateTime::UNIX_EPOCH,
         }
     }
 
@@ -281,8 +280,8 @@ impl StorageChangeEvent {
             root_affected,
             affects_quota: false,
             storage_delta: None,
-            // Wall clock: display only.
-            at: SystemClock.now(),
+            // Stamped by `publish`, when the event leaves the process.
+            at: DateTime::UNIX_EPOCH,
         }
     }
 
@@ -313,8 +312,8 @@ impl StorageChangeEvent {
             root_affected: false,
             affects_quota: true,
             storage_delta: None,
-            // Wall clock: display only.
-            at: SystemClock.now(),
+            // Stamped by `publish`, when the event leaves the process.
+            at: DateTime::UNIX_EPOCH,
         }
     }
 
@@ -332,7 +331,16 @@ impl StorageChangeEvent {
 /// Publish a storage-change event: invalidates related caches locally, broadcasts to
 /// local subscribers, and forwards the event to other instances when a transport is
 /// configured. Failures degrade to logged warnings, never to caller errors.
-pub fn publish<S: StorageChangeRuntimeState>(state: &S, event: StorageChangeEvent) {
+pub fn publish<S: StorageChangeRuntimeState>(state: &S, mut event: StorageChangeEvent) {
+    // The event time is a response time read after the change committed (`NoLock`).
+    match state
+        .forge_stores()
+        .clock
+        .now_unlocked(aster_forge_db::clock::WaitBound::NoLock)
+    {
+        Ok(at) => event.at = at,
+        Err(error) => tracing::warn!(%error, "storage change event keeps no server time"),
+    }
     transport::publish_cross_instance(state, &event);
     publish_local(state, event);
 }

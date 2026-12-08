@@ -263,7 +263,7 @@ pub async fn unlock_file(
                 super::session::scope_from_payload(&resolved.payload),
                 crate::services::workspace::scope::WorkspaceOperation::ManageLock,
                 &resolved.access_constraints,
-                state.forge_stores().clock.as_ref(),
+                &state.forge_stores().clock,
             )
             .await?
             .for_resource_lock(active_lock.lock.clone())
@@ -391,7 +391,10 @@ pub(crate) async fn load_active_lock(
     file_id: i64,
 ) -> Result<ActiveWopiLockState> {
     let mut active_locks = Vec::new();
-    let now = state.forge_stores().clock.now();
+    let now = state
+        .forge_stores()
+        .clock
+        .now_unlocked(aster_forge_db::clock::WaitBound::NoLock)?;
 
     for lock in lock::load_after_expiry_cleanup(state, EntityType::File, file_id, now).await? {
         active_locks.push(ActiveWopiLock {
@@ -497,7 +500,7 @@ async fn refresh_lock_model(
         super::session::scope_from_payload(&resolved.payload),
         crate::services::workspace::scope::WorkspaceOperation::ManageLock,
         &resolved.access_constraints,
-        state.forge_stores().clock.as_ref(),
+        &state.forge_stores().clock,
     )
     .await?
     .for_resource_lock(lock.clone())
@@ -506,8 +509,9 @@ async fn refresh_lock_model(
         state.writer_db(),
         &lock.token,
         Some(
-            state.forge_stores().clock.now()
-                + Duration::seconds(wopi::lock_ttl_secs(state.runtime_config())),
+            state.forge_stores().clock.now_unlocked(
+                aster_forge_db::clock::WaitBound::RowLocksOf("a workspace mutation transaction"),
+            )? + Duration::seconds(wopi::lock_ttl_secs(state.runtime_config())),
         ),
     )
     .await?;
@@ -530,7 +534,7 @@ async fn replace_wopi_lock_model(
         super::session::scope_from_payload(&resolved.payload),
         crate::services::workspace::scope::WorkspaceOperation::ManageLock,
         &resolved.access_constraints,
-        state.forge_stores().clock.as_ref(),
+        &state.forge_stores().clock,
     )
     .await?
     .for_resource_lock(lock.clone())
@@ -540,8 +544,9 @@ async fn replace_wopi_lock_model(
         &lock.token,
         owner_info,
         Some(
-            state.forge_stores().clock.now()
-                + Duration::seconds(wopi::lock_ttl_secs(state.runtime_config())),
+            state.forge_stores().clock.now_unlocked(
+                aster_forge_db::clock::WaitBound::RowLocksOf("a workspace mutation transaction"),
+            )? + Duration::seconds(wopi::lock_ttl_secs(state.runtime_config())),
         ),
     )
     .await?;

@@ -1,6 +1,6 @@
 //! 归档任务子模块：`selection`。
 
-use aster_forge_utils::time::{Clock as _, SystemClock};
+use aster_forge_utils::time::{SystemClock, TimeSource as _};
 use std::{
     collections::{HashMap, HashSet},
     io::{self, Write},
@@ -417,7 +417,7 @@ async fn ensure_archive_selection_request_in_scope(
         scope,
         crate::services::workspace::scope::WorkspaceOperation::ReadMetadata,
         &crate::services::workspace::scope::WorkspaceAccessConstraints::default(),
-        state.forge_stores().clock.as_ref(),
+        &state.forge_stores().clock,
     )
     .await?;
     batch::validate_batch_ids(file_ids, folder_ids)?;

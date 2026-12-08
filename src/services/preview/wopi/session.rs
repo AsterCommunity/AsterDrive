@@ -113,10 +113,16 @@ pub(crate) async fn create_launch_session_in_scope(
 
     let wopi_src = build_public_wopi_src(state, file.id, request_origin)?;
     let action_url = resolve_action_url(state, &app_config, &file, &wopi_src).await?;
-    let expires_at = state.forge_stores().clock.now()
-        + Duration::seconds(crate::config::wopi::access_token_ttl_secs(
-            state.runtime_config(),
-        ));
+    let expires_at =
+        state
+            .forge_stores()
+            .clock
+            .now_unlocked(aster_forge_db::clock::WaitBound::RowLocksOf(
+                "a workspace mutation transaction",
+            ))?
+            + Duration::seconds(crate::config::wopi::access_token_ttl_secs(
+                state.runtime_config(),
+            ));
     let access_token = create_access_token_session(
         state,
         &WopiAccessTokenPayload {
@@ -202,10 +208,16 @@ pub(crate) async fn create_access_token_for_file(
     payload: &WopiAccessTokenPayload,
     file_id: i64,
 ) -> Result<String> {
-    let expires_at = state.forge_stores().clock.now()
-        + Duration::seconds(crate::config::wopi::access_token_ttl_secs(
-            state.runtime_config(),
-        ));
+    let expires_at =
+        state
+            .forge_stores()
+            .clock
+            .now_unlocked(aster_forge_db::clock::WaitBound::RowLocksOf(
+                "a workspace mutation transaction",
+            ))?
+            + Duration::seconds(crate::config::wopi::access_token_ttl_secs(
+                state.runtime_config(),
+            ));
     create_access_token_session(
         state,
         &WopiAccessTokenPayload {
@@ -229,7 +241,12 @@ pub(crate) async fn resolve_access_token(
         .ok_or_else(|| AsterError::auth_token_invalid("WOPI access token not found or expired"))?;
     let payload = payload_from_session(&session)?;
     let expires_at = session.expires_at;
-    if expires_at < state.forge_stores().clock.now() {
+    if expires_at
+        < state
+            .forge_stores()
+            .clock
+            .now_unlocked(aster_forge_db::clock::WaitBound::NoLock)?
+    {
         delete_wopi_session(state, &token_hash, session.id).await?;
         return Err(AsterError::auth_token_expired("WOPI access token expired"));
     }
@@ -321,7 +338,13 @@ async fn create_access_token_session(
     let token_hash = aster_forge_crypto::sha256_hex(token.as_bytes());
     let expires_at = DateTime::from_timestamp(payload.exp, 0)
         .ok_or_else(|| AsterError::internal_error("invalid WOPI access token expiry"))?;
-    let now = state.forge_stores().clock.now();
+    let now =
+        state
+            .forge_stores()
+            .clock
+            .now_unlocked(aster_forge_db::clock::WaitBound::RowLocksOf(
+                "a workspace mutation transaction",
+            ))?;
     wopi_session_repo::create(
         state.writer_db(),
         wopi_session::ActiveModel {
@@ -354,5 +377,14 @@ fn payload_from_session(session: &CachedWopiSession) -> Result<WopiAccessTokenPa
 /// Deletes WOPI launch sessions whose access tokens have expired; returns the
 /// number of removed rows. Intended to run as periodic background cleanup.
 pub async fn cleanup_expired(state: &impl SharedRuntimeState) -> Result<u64> {
-    wopi_session_repo::delete_expired(state.writer_db(), state.forge_stores().clock.now()).await
+    wopi_session_repo::delete_expired(
+        state.writer_db(),
+        state
+            .forge_stores()
+            .clock
+            .now_unlocked(aster_forge_db::clock::WaitBound::RowLocksOf(
+                "a workspace mutation transaction",
+            ))?,
+    )
+    .await
 }

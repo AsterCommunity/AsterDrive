@@ -14,7 +14,7 @@ use aster_drive::db::repository::{
     mfa_login_flow_repo, mfa_recovery_code_repo, mfa_totp_setup_flow_repo, policy_repo,
     property_repo, storage_policy_connector_credential_repo, tag_repo, user_repo,
 };
-use aster_drive_migration::{CurrentMigrator, MigratorTrait};
+use aster_drive_migration::{Migrator, MigratorTrait};
 use aster_drive_model::entities::{
     admin_content_access, auth_session, contact_verification_token, follower_enrollment_session,
     managed_follower, master_binding, mfa_factor, mfa_login_flow, mfa_recovery_code,
@@ -44,8 +44,9 @@ const MIGRATION_TAG_NAME: &str = "Migrated Tag";
 const MIGRATION_TAG_NORMALIZED_NAME: &str = "migrated tag";
 const MIGRATION_TAG_COLOR: &str = "#2563eb";
 const MIGRATION_TAG_PROPERTY_NAMESPACE: &str = "system.tags";
-const MIGRATION_SCHEDULED_TASK_ID: &str = "aster_drive:migration_fixture";
-const MIGRATION_RUNTIME_LEASE_ID: &str = "aster_drive.migration_fixture";
+const MIGRATION_SCHEDULED_TASK_NAME: &str = "migration_fixture";
+const MIGRATION_RUNTIME_LEASE_ID: aster_forge_utils::reverse_dns::ReverseDns =
+    aster_forge_utils::reverse_dns::ReverseDns::new("com.astercosm.drive.migration_fixture");
 const MIGRATION_FILE_CREATE_KEY_HASH: &str =
     "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef";
 const MIGRATION_FILE_CREATE_FINGERPRINT: &str =
@@ -253,6 +254,8 @@ mod completions;
 mod config;
 #[path = "cli_cases/database_migration.rs"]
 mod database_migration;
+#[path = "cli_cases/database_migration_forge.rs"]
+mod database_migration_forge;
 #[path = "cli_cases/doctor.rs"]
 mod doctor;
 #[path = "cli_cases/fast_paths.rs"]

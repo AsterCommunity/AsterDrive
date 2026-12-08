@@ -87,7 +87,7 @@ pub(crate) async fn create_empty_in_scope_with_audit(
         scope,
         crate::services::workspace::scope::WorkspaceOperation::ReadMetadata,
         &crate::services::workspace::scope::WorkspaceAccessConstraints::default(),
-        state.forge_stores.clock.as_ref(),
+        &state.forge_stores.clock,
     )
     .await?;
     let (parsed_path, name, name_mode, actor_username, canonical_relative_path) =

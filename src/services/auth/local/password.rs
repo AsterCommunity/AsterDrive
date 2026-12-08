@@ -229,9 +229,9 @@ async fn commit_verified_password_change(
             .await?
             .ok_or_else(|| AsterError::auth_token_invalid("session revoked"))?;
         if session.revoked_at.is_some()
-            || session.refresh_expires_at <= state.forge_stores().clock.now()
+            || session.refresh_expires_at <= state.forge_stores().clock.now(&user)?
             || claims.exp
-                <= usize::try_from(state.forge_stores().clock.now().timestamp())
+                <= usize::try_from(state.forge_stores().clock.now(&user)?.timestamp())
                     .unwrap_or(usize::MAX)
         {
             return Err(AsterError::auth_token_invalid("session expired or revoked"));
@@ -240,7 +240,7 @@ async fn commit_verified_password_change(
             txn,
             user,
             new_password_hash,
-            state.forge_stores().clock.now(),
+            state.forge_stores().clock.now(&user)?,
         )
         .await?;
         auth_session_repo::delete_all_for_user(txn, updated.id).await?;
@@ -277,7 +277,7 @@ pub async fn set_password(
             &txn,
             user,
             new_password_hash,
-            state.forge_stores().clock.now(),
+            state.forge_stores().clock.now(&user)?,
         )
         .await?;
         auth_session_repo::delete_all_for_user(&txn, updated.id).await?;

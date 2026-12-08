@@ -1,5 +1,6 @@
 //! Bounded, resumable folder-tree delete/restore tasks.
 
+use aster_forge_db::clock::WaitBound;
 use aster_forge_db::transaction;
 use aster_forge_tasks::{
     TaskExecutionContext, TaskLeaseGuard, TaskStepInfo, set_task_step_active,
@@ -132,7 +133,7 @@ async fn create_folder_tree_mutation_task_in_scope_with_failed_barrier<
         scope,
         crate::services::workspace::scope::WorkspaceOperation::ReadMetadata,
         &crate::services::workspace::scope::WorkspaceAccessConstraints::default(),
-        state.forge_stores().clock.as_ref(),
+        &state.forge_stores().clock,
     )
     .await?;
     let txn = transaction::begin(state.writer_db()).await?;
@@ -153,7 +154,9 @@ async fn create_folder_tree_mutation_task_in_scope_with_failed_barrier<
         TypedTaskCreate::<FolderTreeMutationTask>::new(
             display_name,
             payload.clone(),
-            state.forge_stores().clock.now(),
+            state.forge_stores().clock.now_unlocked(
+                aster_forge_db::clock::WaitBound::RowLocksOf("a background task transaction"),
+            )?,
         )
         .in_scope(scope)
         .dedupe_key(dedupe_key.clone())
@@ -218,7 +221,7 @@ pub(crate) async fn process_folder_tree_mutation_task(
     task: &background_task::Model,
     context: TaskExecutionContext,
 ) -> Result<()> {
-    let clock = state.forge_stores.clock.as_ref();
+    let clock = &state.forge_stores.clock;
     let lease_guard = context.lease_guard().clone();
     let payload = decode_payload_as::<FolderTreeMutationTask>(task)?;
     let scope = task_scope(task)?;
@@ -233,14 +236,14 @@ pub(crate) async fn process_folder_tree_mutation_task(
             TASK_STEP_WAITING,
             Some("Worker claimed task"),
             None,
-            clock,
+            clock.now_unlocked(WaitBound::NoLock)?,
         )?;
         set_task_step_active(
             &mut steps,
             TASK_STEP_FOLDER_TREE,
             Some("Scanning folder tree"),
             None,
-            clock,
+            clock.now_unlocked(WaitBound::NoLock)?,
         )?;
         mark_task_progress(
             state,
@@ -376,8 +379,7 @@ async fn process_staging(
         if !frame.entered {
             let folder_id = frame.folder_id;
             let staged_total = transaction::with_transaction(state.writer_db(), async |txn| {
-                enforce_task_root_lock(txn, &root, &lock_tokens, state.forge_stores.clock.as_ref())
-                    .await?;
+                enforce_task_root_lock(txn, &root, &lock_tokens, &state.forge_stores.clock).await?;
                 folder_tree_operation_repo::stage_ids(
                     txn,
                     task.id,
@@ -398,8 +400,7 @@ async fn process_staging(
             let folder_id = frame.folder_id;
             let after = frame.next_file_after;
             let ids = transaction::with_transaction(state.writer_db(), async |txn| {
-                enforce_task_root_lock(txn, &root, &lock_tokens, state.forge_stores.clock.as_ref())
-                    .await?;
+                enforce_task_root_lock(txn, &root, &lock_tokens, &state.forge_stores.clock).await?;
                 file_repo::find_ids_by_folder_after_id_in_scope(
                     txn,
                     file_scope,
@@ -420,13 +421,8 @@ async fn process_staging(
                 }
                 let last = ids[ids.len() - 1];
                 let staged_total = transaction::with_transaction(state.writer_db(), async |txn| {
-                    enforce_task_root_lock(
-                        txn,
-                        &root,
-                        &lock_tokens,
-                        state.forge_stores.clock.as_ref(),
-                    )
-                    .await?;
+                    enforce_task_root_lock(txn, &root, &lock_tokens, &state.forge_stores.clock)
+                        .await?;
                     folder_tree_operation_repo::stage_ids(txn, task.id, EntityType::File, &ids)
                         .await
                 })
@@ -445,8 +441,7 @@ async fn process_staging(
             let parent_id = frame.folder_id;
             let after = frame.next_child_after;
             let mut child_page = transaction::with_transaction(state.writer_db(), async |txn| {
-                enforce_task_root_lock(txn, &root, &lock_tokens, state.forge_stores.clock.as_ref())
-                    .await?;
+                enforce_task_root_lock(txn, &root, &lock_tokens, &state.forge_stores.clock).await?;
                 folder_repo::find_child_ids_after_id_in_scope(
                     txn,
                     folder_scope,
@@ -551,7 +546,7 @@ async fn finalize_operation(
     token: &str,
     steps: &mut [TaskStepInfo],
 ) -> Result<()> {
-    let clock = state.forge_stores.clock.as_ref();
+    let clock = &state.forge_stores.clock;
     let lock_tokens = [token.to_string()];
     context.ensure_active()?;
     let marker = operation_lock_marker(task.id);
@@ -574,7 +569,7 @@ async fn finalize_operation(
                     scope,
                     operation,
                     &crate::services::workspace::scope::WorkspaceAccessConstraints::default(),
-                    state.forge_stores.clock.as_ref(),
+                    &state.forge_stores.clock,
                 )
                 .await?;
                 let now = access.now();
@@ -714,7 +709,7 @@ async fn finalize_operation(
                     TASK_STEP_FOLDER_TREE,
                     Some("Folder tree mutation finished"),
                     Some((progress, progress)),
-                    clock,
+                    clock.now_unlocked(WaitBound::NoLock)?,
                 )?;
                 let task_result = FolderTreeMutationTaskResult {
                     file_count,
@@ -737,7 +732,7 @@ async fn finalize_operation(
                 let namespace =
                     lock_namespace_repo::lock_by_id(txn, operation_lock.namespace_id).await?;
                 lock_repo::delete_by_id(txn, operation_lock.id).await?;
-                lock_namespace_repo::increment_generation(txn, namespace).await?;
+                lock_namespace_repo::increment_generation(txn, &namespace).await?;
 
                 let lease = lease_guard.lease();
                 if !background_task_repo::mark_succeeded(
@@ -934,7 +929,7 @@ pub(super) async fn cleanup_terminal_operation_on<C: aster_forge_db::transaction
         }
         let namespace = lock_namespace_repo::lock_by_id(db, operation_lock.namespace_id).await?;
         lock_repo::delete_by_id(db, operation_lock.id).await?;
-        lock_namespace_repo::increment_generation(db, namespace).await?;
+        lock_namespace_repo::increment_generation(db, &namespace).await?;
     }
     Ok(())
 }
@@ -943,7 +938,7 @@ async fn enforce_task_root_lock<C: aster_forge_db::transaction::InTransaction>(
     db: &C,
     root: &folder_entity::Model,
     tokens: &[String],
-    clock: &dyn aster_forge_utils::time::Clock,
+    clock: &aster_forge_db::clock::Clock,
 ) -> Result<()> {
     lock::enforce_folder_mutation_on(
         db,
@@ -1071,7 +1066,7 @@ mod tests {
             .reload(&forge_stores.system_config)
             .await
             .expect("folder-tree memory test runtime config should reload");
-        let cache = aster_forge_cache::create_cache_with_policy(
+        let cache = aster_forge_cache::create_cache(
             &aster_forge_cache::CacheConfig {
                 ..Default::default()
             },
@@ -1097,7 +1092,9 @@ mod tests {
             policy_snapshot: Arc::new(crate::storage::PolicySnapshot::new()),
             config: Arc::new(crate::config::Config::default()),
             cache,
-            config_sync: aster_forge_config::ConfigSyncRuntime::disabled_for_test("aster_drive"),
+            config_sync: aster_forge_config::ConfigSyncRuntime::disabled_for_test(
+                crate::config::PRODUCT_NAMESPACE,
+            ),
             metrics: aster_drive_metrics::NoopMetrics::arc(),
             mail_sender: aster_forge_mail::memory_sender(),
             storage_change_bus,
@@ -1381,7 +1378,7 @@ mod tests {
         let (task, context) = claim_task_with_context(&state, task.id).await;
         let lease = context.lease_guard().lease();
         let txn = transaction::begin(state.writer_db()).await.unwrap();
-        fence_purge_on(&txn, scope.into(), lease, state.forge_stores.clock.as_ref())
+        fence_purge_on(&txn, scope.into(), lease, &state.forge_stores.clock)
             .await
             .unwrap();
         transaction::commit(txn).await.unwrap();
@@ -1392,7 +1389,11 @@ mod tests {
             .unwrap();
         transaction::commit(txn).await.unwrap();
         // Lease times relative to the clock the fence reads after its locks.
-        let fence_now = state.forge_stores.clock.now();
+        let fence_now = state
+            .forge_stores
+            .clock
+            .now_unlocked(aster_forge_db::clock::WaitBound::NoLock)
+            .unwrap();
         for (status, token, expires, expected) in [
             (
                 BackgroundTaskStatus::Processing,
@@ -1437,10 +1438,9 @@ mod tests {
             active.lease_expires_at = Set(Some(expires));
             active.update(state.writer_db()).await.unwrap();
             let txn = transaction::begin(state.writer_db()).await.unwrap();
-            let error =
-                fence_purge_on(&txn, scope.into(), lease, state.forge_stores.clock.as_ref())
-                    .await
-                    .unwrap_err();
+            let error = fence_purge_on(&txn, scope.into(), lease, &state.forge_stores.clock)
+                .await
+                .unwrap_err();
             assert_eq!(error.api_error_code(), expected);
             txn.rollback().await.unwrap();
             // Exercise the real deletion transaction with the old worker's cached file list.
@@ -1779,7 +1779,11 @@ mod tests {
                 super::TypedTaskCreate::<FolderTreeMutationTask>::new(
                     format!("{operation_label} folder tree"),
                     payload.clone(),
-                    state.forge_stores.clock.now(),
+                    state
+                        .forge_stores
+                        .clock
+                        .now_unlocked(aster_forge_db::clock::WaitBound::NoLock)
+                        .unwrap(),
                 )
                 .status(BackgroundTaskStatus::Succeeded)
                 .result(&result)

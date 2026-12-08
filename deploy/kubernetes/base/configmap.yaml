@@ -11,5 +11,4 @@ data:
   ASTER__SERVER__UPLOAD_TEMP_DIR: /data/.uploads
   ASTER__CACHE__BACKEND: redis
   ASTER__CONFIG_SYNC__BACKEND: redis
-  ASTER__CONFIG_SYNC__TOPIC: aster_drive.config_reload
   ASTER__AUTH__BOOTSTRAP_INSECURE_COOKIES: "false"

@@ -62,7 +62,10 @@ pub(crate) async fn create_archive_download_ticket_in_scope(
     params: &task::types::CreateArchiveTaskParams,
 ) -> Result<StreamTicketInfo> {
     let prepared = task::archive::prepare_archive_download_in_scope(state, scope, params).await?;
-    let now = state.forge_stores().clock.now();
+    let now = state
+        .forge_stores()
+        .clock
+        .now_unlocked(aster_forge_db::clock::WaitBound::NoLock)?;
     let expires_at = now + Duration::seconds(STREAM_TICKET_TTL_SECS);
     let token = format!("st_{}", aster_forge_utils::id::new_short_token());
     let payload = StreamTicketPayload {
@@ -92,7 +95,10 @@ pub(crate) async fn create_shared_archive_download_ticket(
 ) -> Result<StreamTicketInfo> {
     let prepared =
         task::archive::prepare_shared_archive_download(state, share_token, params).await?;
-    let now = state.forge_stores().clock.now();
+    let now = state
+        .forge_stores()
+        .clock
+        .now_unlocked(aster_forge_db::clock::WaitBound::NoLock)?;
     let expires_at = now + Duration::seconds(STREAM_TICKET_TTL_SECS);
     let token = format!("st_{}", aster_forge_utils::id::new_short_token());
     let payload = StreamTicketPayload {
@@ -126,7 +132,12 @@ pub(crate) async fn resolve_archive_download_ticket_in_scope(
         .ok_or_else(|| AsterError::validation_error("stream ticket not found or expired"))?;
 
     let expires_at = decode_expiry(payload.exp)?;
-    if expires_at < state.forge_stores().clock.now() {
+    if expires_at
+        < state
+            .forge_stores()
+            .clock
+            .now_unlocked(aster_forge_db::clock::WaitBound::NoLock)?
+    {
         cache::delete_ticket(state, token).await;
         return Err(AsterError::validation_error("stream ticket expired"));
     }
@@ -137,7 +148,7 @@ pub(crate) async fn resolve_archive_download_ticket_in_scope(
         scope,
         crate::services::workspace::scope::WorkspaceOperation::ReadMetadata,
         &crate::services::workspace::scope::WorkspaceAccessConstraints::default(),
-        state.forge_stores().clock.as_ref(),
+        &state.forge_stores().clock,
     )
     .await?;
 
@@ -167,7 +178,12 @@ pub(crate) async fn resolve_shared_archive_download_ticket(
         .ok_or_else(|| AsterError::validation_error("stream ticket not found or expired"))?;
 
     let expires_at = decode_expiry(payload.exp)?;
-    if expires_at < state.forge_stores().clock.now() {
+    if expires_at
+        < state
+            .forge_stores()
+            .clock
+            .now_unlocked(aster_forge_db::clock::WaitBound::NoLock)?
+    {
         cache::delete_ticket(state, token).await;
         return Err(AsterError::validation_error("stream ticket expired"));
     }

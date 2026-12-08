@@ -51,7 +51,7 @@ impl CacheBackend for UnavailableLegacyAuthCache {
         ready: &aster_forge_cache::GcraReady,
         key: &str,
         limit: aster_forge_cache::GcraLimit,
-        clock: &dyn aster_forge_utils::time::Clock,
+        clock: &dyn aster_forge_utils::time::TimeSource,
         fallback: aster_forge_cache::GcraFallback,
     ) -> std::result::Result<aster_forge_cache::GcraOutcome, aster_forge_cache::GcraError> {
         self.inner
@@ -828,7 +828,7 @@ async fn sqlite_audit_failure_rolls_back_reuse_version_and_session_purge() {
         return;
     }
     refresh(&state, &token).await.unwrap();
-    state.writer_db().execute_unprepared("CREATE TRIGGER fail_security_audit BEFORE INSERT ON audit_logs BEGIN SELECT RAISE(ABORT, 'injected audit failure'); END;").await.unwrap();
+    state.writer_db().execute_unprepared("CREATE TRIGGER fail_security_audit BEFORE INSERT ON aster_forge_audit_logs BEGIN SELECT RAISE(ABORT, 'injected audit failure'); END;").await.unwrap();
     let error = local::refresh_tokens(&state, &token, None, None)
         .await
         .unwrap_err();
@@ -877,7 +877,7 @@ async fn sqlite_commit_failure_rolls_back_completed_reuse_writes_and_preserves_a
     ).await.unwrap();
     // The audit insert succeeds. Only COMMIT checks this deliberately invalid deferred reference.
     state.writer_db().execute_unprepared(
-        "CREATE TRIGGER fail_security_commit AFTER INSERT ON audit_logs BEGIN INSERT INTO deferred_auth_failure VALUES (-1); END;"
+        "CREATE TRIGGER fail_security_commit AFTER INSERT ON aster_forge_audit_logs BEGIN INSERT INTO deferred_auth_failure VALUES (-1); END;"
     ).await.unwrap();
     assert_eq!(
         local::refresh_tokens(&state, &token, None, None)
@@ -1270,18 +1270,24 @@ async fn sqlite_unresolved_cas_conflict_returns_no_tokens_and_allows_retry_after
     assert!(refresh(&state, &token).await.is_ok());
 }
 
-/// Signed claims whose subject no account has (not a public id, or the pre-upgrade integer form)
-/// or whose epoch overflows are authentication failures, without persistence effects.
+/// Signed claims whose subject no account has (not a public id, the pre-upgrade integer form, an
+/// unknown canonical id, or an account's id in a non-canonical form) or whose epoch overflows are
+/// authentication failures, without persistence effects.
 #[actix_web::test]
 async fn signed_claims_outside_drive_account_bounds_are_rejected_without_mutation() {
     let (state, access, token, id) = fixture().await;
     let before = auth_session_repo::list_active_for_user(state.writer_db(), id, SystemClock.now())
         .await
         .unwrap();
+    let own_public_id = common::public_id(&state, id).await;
     for (subject, version) in [
-        ("account-uuid", 1),
-        ("9223372036854775808", 1),
-        ("9999999", 1),
+        ("account-uuid".to_string(), 1),
+        ("9223372036854775808".to_string(), 1),
+        ("9999999".to_string(), 1),
+        // A canonical v4 id that no account has.
+        (aster_forge_auth::AccountPublicId::generate().to_string(), 1),
+        // The account's own id, but not in the canonical lowercase form.
+        (own_public_id.to_uppercase(), 1),
     ] {
         for (credential, kind) in [
             (&access, AuthTokenType::Access),
@@ -1290,7 +1296,7 @@ async fn signed_claims_outside_drive_account_bounds_are_rejected_without_mutatio
             let mut typed = claims(&state, credential, kind);
             typed.session_version = aster_forge_auth::SessionVersion::new(version);
             let mut wire = serde_json::to_value(typed).unwrap();
-            wire["sub"] = serde_json::Value::from(subject);
+            wire["sub"] = serde_json::Value::from(subject.as_str());
             let signed = jsonwebtoken::encode(
                 &jsonwebtoken::Header::default(),
                 &wire,

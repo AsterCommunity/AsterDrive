@@ -756,7 +756,7 @@ async fn hold_personal_quota_row(
     let txn = aster_forge_db::transaction::begin(state.writer_db())
         .await
         .unwrap();
-    user_repo::lock_by_id(&txn, user_id).await.unwrap();
+    let _user = user_repo::lock_by_id(&txn, user_id).await.unwrap();
     Some(txn)
 }
 
@@ -1348,7 +1348,11 @@ async fn provider_relay_progress_only_advances_from_the_expected_chunk() {
             state.writer_db(),
             &upload_id,
             0,
-            state.forge_stores.clock.now(),
+            state
+                .forge_stores
+                .clock
+                .now_unlocked(aster_forge_db::clock::WaitBound::NoLock)
+                .unwrap(),
         )
         .await
         .unwrap()
@@ -1358,7 +1362,11 @@ async fn provider_relay_progress_only_advances_from_the_expected_chunk() {
             state.writer_db(),
             &upload_id,
             0,
-            state.forge_stores.clock.now(),
+            state
+                .forge_stores
+                .clock
+                .now_unlocked(aster_forge_db::clock::WaitBound::NoLock)
+                .unwrap(),
         )
         .await
         .unwrap()
@@ -1406,7 +1414,11 @@ async fn provider_relay_claim_heartbeat_only_touches_active_claims() {
             state.writer_db(),
             &upload_id,
             1,
-            state.forge_stores.clock.now()
+            state
+                .forge_stores
+                .clock
+                .now_unlocked(aster_forge_db::clock::WaitBound::NoLock)
+                .unwrap()
         )
         .await
         .unwrap()
@@ -1416,7 +1428,11 @@ async fn provider_relay_claim_heartbeat_only_touches_active_claims() {
             state.writer_db(),
             &upload_id,
             1,
-            state.forge_stores.clock.now()
+            state
+                .forge_stores
+                .clock
+                .now_unlocked(aster_forge_db::clock::WaitBound::NoLock)
+                .unwrap()
         )
         .await
         .unwrap()
@@ -1426,7 +1442,11 @@ async fn provider_relay_claim_heartbeat_only_touches_active_claims() {
             state.writer_db(),
             &upload_id,
             1,
-            state.forge_stores.clock.now()
+            state
+                .forge_stores
+                .clock
+                .now_unlocked(aster_forge_db::clock::WaitBound::NoLock)
+                .unwrap()
         )
         .await
         .unwrap(),
@@ -1439,7 +1459,11 @@ async fn provider_relay_claim_heartbeat_only_touches_active_claims() {
             1,
             "provider-range-v1",
             1,
-            state.forge_stores.clock.now(),
+            state
+                .forge_stores
+                .clock
+                .now_unlocked(aster_forge_db::clock::WaitBound::NoLock)
+                .unwrap(),
         )
         .await
         .unwrap()
@@ -1449,7 +1473,11 @@ async fn provider_relay_claim_heartbeat_only_touches_active_claims() {
             state.writer_db(),
             &upload_id,
             1,
-            state.forge_stores.clock.now()
+            state
+                .forge_stores
+                .clock
+                .now_unlocked(aster_forge_db::clock::WaitBound::NoLock)
+                .unwrap()
         )
         .await
         .unwrap()
@@ -5651,7 +5679,11 @@ async fn staged_completion_is_not_blocked_by_another_unrecoverable_reservation()
             part_number,
             upload::test_support::offset_staging_receipt_etag(),
             5,
-            state.forge_stores.clock.now(),
+            state
+                .forge_stores
+                .clock
+                .now_unlocked(aster_forge_db::clock::WaitBound::NoLock)
+                .unwrap(),
         )
         .await
         .unwrap();
@@ -5717,7 +5749,11 @@ async fn staged_completion_recovers_current_sparse_physical_reservation() {
         1,
         upload::test_support::offset_staging_receipt_etag(),
         SIZE,
-        state.forge_stores.clock.now(),
+        state
+            .forge_stores
+            .clock
+            .now_unlocked(aster_forge_db::clock::WaitBound::NoLock)
+            .unwrap(),
     )
     .await
     .unwrap();
@@ -5777,7 +5813,11 @@ async fn staged_completion_capacity_failure_marks_current_session_failed() {
         1,
         upload::test_support::offset_staging_receipt_etag(),
         SIZE,
-        state.forge_stores.clock.now(),
+        state
+            .forge_stores
+            .clock
+            .now_unlocked(aster_forge_db::clock::WaitBound::NoLock)
+            .unwrap(),
     )
     .await
     .unwrap();
@@ -5916,7 +5956,11 @@ async fn staged_chunk_rejects_receipts_without_their_reservation_file() {
         1,
         upload::test_support::offset_staging_receipt_etag(),
         5,
-        state.forge_stores.clock.now(),
+        state
+            .forge_stores
+            .clock
+            .now_unlocked(aster_forge_db::clock::WaitBound::NoLock)
+            .unwrap(),
     )
     .await
     .unwrap();
@@ -6269,7 +6313,11 @@ async fn test_relay_progress_rejects_zero_and_out_of_range_part_numbers() {
             part_number,
             "etag",
             5,
-            state.forge_stores.clock.now(),
+            state
+                .forge_stores
+                .clock
+                .now_unlocked(aster_forge_db::clock::WaitBound::NoLock)
+                .unwrap(),
         )
         .await
         .unwrap();
@@ -6316,7 +6364,11 @@ async fn test_explicit_staging_kind_does_not_fall_back_when_file_is_missing() {
         1,
         upload::test_support::offset_staging_receipt_etag(),
         10,
-        state.forge_stores.clock.now(),
+        state
+            .forge_stores
+            .clock
+            .now_unlocked(aster_forge_db::clock::WaitBound::NoLock)
+            .unwrap(),
     )
     .await
     .unwrap();
@@ -6541,7 +6593,11 @@ async fn test_upload_session_part_upsert_updates_existing_row_without_duplicates
         1,
         "etag-1",
         5,
-        state.forge_stores.clock.now(),
+        state
+            .forge_stores
+            .clock
+            .now_unlocked(aster_forge_db::clock::WaitBound::NoLock)
+            .unwrap(),
     )
     .await
     .unwrap();
@@ -6555,7 +6611,11 @@ async fn test_upload_session_part_upsert_updates_existing_row_without_duplicates
         1,
         "etag-2",
         7,
-        state.forge_stores.clock.now(),
+        state
+            .forge_stores
+            .clock
+            .now_unlocked(aster_forge_db::clock::WaitBound::NoLock)
+            .unwrap(),
     )
     .await
     .unwrap();
@@ -7258,7 +7318,11 @@ async fn test_file_upload_get_progress_lists_and_sorts_staging_receipts() {
             part_number,
             upload::test_support::offset_staging_receipt_etag(),
             5,
-            state.forge_stores.clock.now(),
+            state
+                .forge_stores
+                .clock
+                .now_unlocked(aster_forge_db::clock::WaitBound::NoLock)
+                .unwrap(),
         )
         .await
         .unwrap();

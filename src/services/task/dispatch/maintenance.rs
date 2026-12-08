@@ -39,7 +39,13 @@ pub async fn cleanup_expired(state: &impl SharedRuntimeState) -> Result<u64> {
 }
 
 async fn cleanup_expired_in_root(state: &impl SharedRuntimeState, temp_root: &str) -> Result<u64> {
-    let now = state.forge_stores().clock.now();
+    let now =
+        state
+            .forge_stores()
+            .clock
+            .now_unlocked(aster_forge_db::clock::WaitBound::RowLocksOf(
+                "a background task transaction",
+            ))?;
     let tasks_root = aster_forge_utils::paths::join_path(temp_root, "tasks");
     let mut entries = match tokio::fs::read_dir(&tasks_root).await {
         Ok(entries) => entries,

@@ -339,7 +339,9 @@ pub async fn create(
                 .await?;
                 crate::services::system_setup::require_needs_storage(txn).await?;
             }
-            let now = state.forge_stores().clock.now();
+            let now = state.forge_stores().clock.now_unlocked(
+                aster_forge_db::clock::WaitBound::RowLocksOf("a storage topology transaction"),
+            )?;
             let model = storage_policy::ActiveModel {
                 name: Set(name),
                 max_file_size: Set(max_file_size),
@@ -367,7 +369,7 @@ pub async fn create(
                     &state.forge_stores().system_config,
                     txn,
                     result.id,
-                    state.forge_stores().clock.as_ref(),
+                    &state.forge_stores().clock,
                 )
                 .await?;
             }
@@ -721,7 +723,9 @@ pub async fn update(
                 active.allowed_types = Set(serialize_allowed_types(&v)?);
             }
             active.storage_config = Set(storage_config);
-            active.updated_at = Set(state.forge_stores().clock.now());
+            active.updated_at = Set(state.forge_stores().clock.now_unlocked(
+                aster_forge_db::clock::WaitBound::RowLocksOf("a storage topology transaction"),
+            )?);
             let result = active
                 .update(txn)
                 .await
@@ -754,7 +758,7 @@ pub async fn update(
                     &state.forge_stores().system_config,
                     txn,
                     result.id,
-                    state.forge_stores().clock.as_ref(),
+                    &state.forge_stores().clock,
                 )
                 .await?;
             }
@@ -890,7 +894,7 @@ mod tests {
             crate::storage::connectors::test_support::migrate_current_storage_test_schema(&db)
                 .await;
         let runtime_config = Arc::new(RuntimeConfig::new());
-        let cache = aster_forge_cache::create_cache_with_policy(
+        let cache = aster_forge_cache::create_cache(
             &CacheConfig {
                 backend: "memory".to_string(),
                 ..Default::default()
@@ -933,7 +937,7 @@ mod tests {
 
     async fn setup_state() -> crate::runtime::PrimaryAppState {
         setup_state_with_config_sync(aster_forge_config::ConfigSyncRuntime::disabled_for_test(
-            "aster_drive",
+            crate::config::PRODUCT_NAMESPACE,
         ))
         .await
     }
@@ -1089,7 +1093,7 @@ mod tests {
         let shared_notifier: aster_forge_config::SharedConfigChangeNotifier = notifier.clone();
         let state = setup_state_with_config_sync(
             aster_forge_config::ConfigSyncRuntime::with_notifier_for_test(
-                "aster_drive",
+                crate::config::PRODUCT_NAMESPACE,
                 "policy-notification-test",
                 shared_notifier,
             ),

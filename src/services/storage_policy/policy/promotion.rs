@@ -83,7 +83,17 @@ pub(super) async fn execute_connector_promotion(
         state.config(),
         &target_connector_id,
     )?;
-    ensure_no_active_uploads(state.writer_db(), id, state.forge_stores().clock.now()).await?;
+    ensure_no_active_uploads(
+        state.writer_db(),
+        id,
+        state
+            .forge_stores()
+            .clock
+            .now_unlocked(aster_forge_db::clock::WaitBound::RowLocksOf(
+                "a storage topology transaction",
+            ))?,
+    )
+    .await?;
 
     let target_values =
         map_promotion_config_values(&promotion.config_mappings, &source_config_values)?;
@@ -209,7 +219,17 @@ async fn commit_connector_promotion(
     let txn = transaction::begin(state.writer_db()).await?;
     let locked = policy_repo::lock_by_id(&txn, policy_id).await?;
     ensure_promotion_policy_unchanged(&commit.existing, &locked)?;
-    ensure_no_active_uploads(&txn, policy_id, state.forge_stores().clock.now()).await?;
+    ensure_no_active_uploads(
+        &txn,
+        policy_id,
+        state
+            .forge_stores()
+            .clock
+            .now_unlocked(aster_forge_db::clock::WaitBound::RowLocksOf(
+                "a storage topology transaction",
+            ))?,
+    )
+    .await?;
     let result = policy_repo::promote_connector(
         &txn,
         locked,

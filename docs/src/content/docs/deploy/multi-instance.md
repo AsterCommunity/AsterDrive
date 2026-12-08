@@ -31,7 +31,7 @@ description: AsterDrive 多 Primary 负载均衡部署契约，覆盖共享依�
 | --- | --- |
 | 权威数据库 | 使用同一份 PostgreSQL 或 MySQL；cluster 不接受 SQLite |
 | Cache | `[cache].backend = "redis"`，并连接同一份共享缓存 |
-| 配置与事件通知 | `[config_sync].backend = "redis"`，所有实例使用相同 endpoint 和 topic |
+| 配置与事件通知 | `[config_sync].backend = "redis"`，所有实例使用相同 endpoint（包括 Redis 数据库编号） |
 | 存储数据面 | 默认策略以及用户、团队可能命中的策略必须从每个 Primary 可访问 |
 | 静态密钥 | `jwt_secret`、`share_cookie_secret`、`direct_link_secret`、`mfa_secret_key`、`storage_credential_secret_key` 在所有 Primary 上保持一致 |
 | 内部代理密钥 | 使用 reverse tunnel 时，所有 Primary 使用相同的 `internal_proxy_secret` |

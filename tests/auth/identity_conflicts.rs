@@ -449,7 +449,7 @@ async fn email_change_confirmation_losing_the_email_reports_the_email() {
         .await
         .unwrap();
     let token = common::extract_verification_token_from_mail_sender_or_outbox(
-        state.writer_db(),
+        &state.forge_stores.mail_outbox,
         &state.mail_sender,
     )
     .await
@@ -688,7 +688,7 @@ async fn email_claims_follow_requests_confirmations_and_account_deletion() {
         .await
         .unwrap();
     let token = common::extract_verification_token_from_mail_sender_or_outbox(
-        state.writer_db(),
+        &state.forge_stores.mail_outbox,
         &state.mail_sender,
     )
     .await
@@ -740,7 +740,7 @@ async fn email_change_confirmation_without_the_pending_claim_reports_the_conflic
         .await
         .unwrap();
     let token = common::extract_verification_token_from_mail_sender_or_outbox(
-        state.writer_db(),
+        &state.forge_stores.mail_outbox,
         &state.mail_sender,
     )
     .await

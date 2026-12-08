@@ -362,14 +362,25 @@ async fn terminate_upload_stage_session(
     }
 
     let upload_id = session.id.as_str();
-    let expires_at = state.forge_stores.clock.now()
-        + Duration::seconds(DEFERRED_UPLOAD_SESSION_CLEANUP_GRACE_SECS);
+    let expires_at =
+        state
+            .forge_stores
+            .clock
+            .now_unlocked(aster_forge_db::clock::WaitBound::RowLocksOf(
+                "an upload session transaction",
+            ))?
+            + Duration::seconds(DEFERRED_UPLOAD_SESSION_CLEANUP_GRACE_SECS);
     match upload_session_repo::try_fail_with_expiration(
         state.writer_db(),
         upload_id,
         session.status,
         expires_at,
-        state.forge_stores.clock.now(),
+        state
+            .forge_stores
+            .clock
+            .now_unlocked(aster_forge_db::clock::WaitBound::RowLocksOf(
+                "an upload session transaction",
+            ))?,
     )
     .await
     {
@@ -461,8 +472,12 @@ async fn cancel_upload_impl(state: &PrimaryAppState, session: upload_session::Mo
                 state.writer_db(),
                 upload_id,
                 UploadSessionStatus::Assembling,
-                assembly_cancellation_expiry(state.forge_stores.clock.now()),
-                state.forge_stores.clock.now(),
+                assembly_cancellation_expiry(state.forge_stores.clock.now_unlocked(
+                    aster_forge_db::clock::WaitBound::RowLocksOf("an upload session transaction"),
+                )?),
+                state.forge_stores.clock.now_unlocked(
+                    aster_forge_db::clock::WaitBound::RowLocksOf("an upload session transaction"),
+                )?,
             )
             .await?;
             if transitioned {
@@ -488,14 +503,25 @@ async fn cancel_upload_impl(state: &PrimaryAppState, session: upload_session::Mo
         | UploadSessionStatus::Failed => {}
     }
 
-    let expires_at = state.forge_stores.clock.now()
-        + Duration::seconds(DEFERRED_UPLOAD_SESSION_CLEANUP_GRACE_SECS);
+    let expires_at =
+        state
+            .forge_stores
+            .clock
+            .now_unlocked(aster_forge_db::clock::WaitBound::RowLocksOf(
+                "an upload session transaction",
+            ))?
+            + Duration::seconds(DEFERRED_UPLOAD_SESSION_CLEANUP_GRACE_SECS);
     let claimed = upload_session_repo::try_fail_with_expiration(
         state.writer_db(),
         upload_id,
         session.status,
         expires_at,
-        state.forge_stores.clock.now(),
+        state
+            .forge_stores
+            .clock
+            .now_unlocked(aster_forge_db::clock::WaitBound::RowLocksOf(
+                "an upload session transaction",
+            ))?,
     )
     .await?;
     if !claimed {
@@ -670,7 +696,13 @@ pub async fn abandon_for_disaster_policy_purge(
 pub async fn cleanup_expired(state: &PrimaryAppState) -> Result<u32> {
     // The sweep's decision time selects expired sessions and judges lease staleness; each
     // transition re-reads the clock for its own failure stamp and deferred grace.
-    let now = state.forge_stores.clock.now();
+    let now =
+        state
+            .forge_stores
+            .clock
+            .now_unlocked(aster_forge_db::clock::WaitBound::RowLocksOf(
+                "an upload session transaction",
+            ))?;
     let expired = upload_session_repo::find_expired(state.writer_db(), now).await?;
     let mut cleaned = 0usize;
     let mut failed = 0usize;
@@ -697,7 +729,9 @@ pub async fn cleanup_expired(state: &PrimaryAppState) -> Result<u32> {
             // The lease check keeps the sweep's decision time (the stricter cut); the failure
             // stamps and the deferred grace start when this session is actually transitioned.
             aster_forge_db::pause_point!("upload_sweep.before_stale_assembly_transition");
-            let transitioned_at = state.forge_stores.clock.now();
+            let transitioned_at = state.forge_stores.clock.now_unlocked(
+                aster_forge_db::clock::WaitBound::RowLocksOf("an upload session transaction"),
+            )?;
             let transitioned = match upload_session_repo::try_fail_with_expiration_if_lease_stale(
                 state.writer_db(),
                 &session.id,

@@ -182,7 +182,7 @@ async fn publish_temp_store(
                     scope,
                     crate::services::workspace::scope::WorkspaceOperation::UpdateContent,
                     &access_constraints,
-                    state.forge_stores.clock.as_ref(),
+                    &state.forge_stores.clock,
                 )
                 .await?;
                 let now = access.now();
@@ -216,8 +216,9 @@ async fn publish_temp_store(
                         ..
                     } => crate::services::files::lock::LockWorkspace::Team { team_id },
                 };
-                crate::services::files::lock::lock_workspace_for_mutation_on(txn, workspace)
-                    .await?;
+                let _namespace =
+                    crate::services::files::lock::lock_workspace_for_mutation_on(txn, workspace)
+                        .await?;
                 if matches!(
                     file_precondition,
                     Some(super::FileWritePrecondition::Missing)

@@ -47,26 +47,25 @@ pub(crate) async fn request(
                         )
                 });
             if cleanup_namespace {
-                crate::services::files::trash::coordination::lock_scope_on(txn, scope.into())
-                    .await?;
+                let _scope_lock =
+                    crate::services::files::trash::coordination::lock_scope_on(txn, scope.into())
+                        .await?;
             }
             crate::services::workspace::scope::authorize_workspace_on(
                 txn,
                 scope,
                 crate::services::workspace::scope::WorkspaceOperation::CancelTask,
                 &crate::services::workspace::scope::WorkspaceAccessConstraints::default(),
-                state.forge_stores().clock.as_ref(),
+                &state.forge_stores().clock,
             )
             .await?;
             let task = background_task::Entity::find_by_id(id)
                 .one_for_update(txn)
-                .await
-                .map(|locked| {
-                    locked
-                        .into_option()
-                        .map(aster_forge_db::lock::Locked::into_row)
-                })?
+                .await?
+                .into_option()
                 .ok_or_else(|| AsterError::record_not_found("task not found"))?;
+            // The cancellation time, read after the authority rows and the task row lock.
+            let now = state.forge_stores().clock.now(&task)?;
             super::ensure_task_in_scope(&task, scope)?;
             if task.kind == BackgroundTaskKind::SystemRuntime {
                 return Err(crate::errors::precondition_failed_with_code(
@@ -99,8 +98,8 @@ pub(crate) async fn request(
                 }
                 _ => {}
             }
-            let mut update = task.clone().into_active_model();
-            update.updated_at = Set(state.forge_stores().clock.now());
+            let mut update = (*task).clone().into_active_model();
+            update.updated_at = Set(now);
             update.status = Set(if queued {
                 BackgroundTaskStatus::Canceled
             } else {
@@ -115,11 +114,8 @@ pub(crate) async fn request(
                 .to_string(),
             ));
             if queued {
-                update.finished_at = Set(Some(state.forge_stores().clock.now()));
-                update.expires_at = Set(super::task_expiration_from(
-                    state,
-                    state.forge_stores().clock.now(),
-                ));
+                update.finished_at = Set(Some(now));
+                update.expires_at = Set(super::task_expiration_from(state, now));
                 update.processing_started_at = Set(None);
                 update.last_heartbeat_at = Set(None);
                 update.lease_expires_at = Set(None);

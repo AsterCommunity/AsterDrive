@@ -66,7 +66,13 @@ pub async fn add_admin_member(
         ));
     }
 
-    let now = state.forge_stores().clock.now();
+    let now =
+        state
+            .forge_stores()
+            .clock
+            .now_unlocked(aster_forge_db::clock::WaitBound::RowLocksOf(
+                "a workspace mutation transaction",
+            ))?;
     let membership = transaction::with_effects(
         state.writer_db(),
         CommitEffects::new(state),
@@ -130,7 +136,9 @@ pub async fn update_admin_member_role(
 
             let mut active = target_membership.clone().into_active_model();
             active.role = Set(role);
-            active.updated_at = Set(state.forge_stores().clock.now());
+            active.updated_at = Set(state.forge_stores().clock.now_unlocked(
+                aster_forge_db::clock::WaitBound::RowLocksOf("a workspace mutation transaction"),
+            )?);
             let updated = team_member_repo::update(txn, active).await?;
             let target_user = user_repo::find_by_id(txn, member_user_id).await?;
             effects.invalidate_team_access_for_member(team_id, member_user_id);
@@ -239,7 +247,13 @@ pub async fn add_member(
         ));
     }
 
-    let now = state.forge_stores().clock.now();
+    let now =
+        state
+            .forge_stores()
+            .clock
+            .now_unlocked(aster_forge_db::clock::WaitBound::RowLocksOf(
+                "a workspace mutation transaction",
+            ))?;
     let membership = transaction::with_effects(
         state.writer_db(),
         CommitEffects::new(state),
@@ -344,7 +358,9 @@ pub async fn update_member_role(
 
             let mut active = target_membership.clone().into_active_model();
             active.role = Set(role);
-            active.updated_at = Set(state.forge_stores().clock.now());
+            active.updated_at = Set(state.forge_stores().clock.now_unlocked(
+                aster_forge_db::clock::WaitBound::RowLocksOf("a workspace mutation transaction"),
+            )?);
             let updated = team_member_repo::update(txn, active).await?;
             let target_user = user_repo::find_by_id(txn, member_user_id).await?;
             effects.invalidate_team_access_for_member(team_id, member_user_id);

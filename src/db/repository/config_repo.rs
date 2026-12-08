@@ -78,14 +78,15 @@ where
     Ok(report.inserted + usize::from(media_inserted))
 }
 
-/// The row of `key` read under its lock in `txn`, or `None` when it does not exist. Reads inside
+/// The row of `key` read under its lock in `txn`, or `None` when it does not exist. The witness
+/// proves the lock for clock reads after it (`Clock::now`). Reads inside
 /// a writer transaction go through the transaction: the store's own pool is the writer, which the
 /// transaction holds on SQLite.
-pub async fn find_locked_in(
+pub async fn find_locked_in<'t>(
     store: &SystemConfigStore,
-    txn: &impl InTransaction,
+    txn: &'t impl InTransaction,
     key: &str,
-) -> Result<Option<SystemConfigEntry>> {
+) -> Result<Option<aster_forge_db::lock::Locked<'t, SystemConfigEntry>>> {
     match store.lock_key_in(txn, key).await {
         Ok(entry) => Ok(Some(entry)),
         Err(SystemConfigStoreError::KeyNotFound { .. }) => Ok(None),

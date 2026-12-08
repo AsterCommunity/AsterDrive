@@ -2,7 +2,7 @@
 
 use crate::errors::{AsterError, Result};
 use aster_drive_model::entities::remote_storage_target::{self, Entity as RemoteStorageTarget};
-use aster_forge_utils::time::{Clock as _, SystemClock};
+use aster_forge_utils::time::{SystemClock, TimeSource as _};
 use sea_orm::sea_query::Expr;
 use sea_orm::{
     ActiveModelTrait, ColumnTrait, ConnectionTrait, EntityTrait, PaginatorTrait, QueryFilter,

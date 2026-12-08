@@ -133,7 +133,7 @@ pub async fn set(
         scope,
         entity_type,
         entity_id,
-        state.forge_stores().clock.as_ref(),
+        &state.forge_stores().clock,
     )
     .await?;
     let current = property_repo::find_by_key(&txn, entity_type, entity_id, namespace, name).await?;
@@ -143,13 +143,16 @@ pub async fn set(
     }
     let property =
         property_repo::upsert(&txn, entity_type, entity_id, namespace, name, value).await?;
-    let ctx = crate::services::workspace::activity::ActivityContext::actor(
-        &txn,
-        user_id,
-        crate::services::workspace::activity::ActivitySource::Rest,
-        state.forge_stores().clock.now(),
-    )
-    .await?;
+    let ctx =
+        crate::services::workspace::activity::ActivityContext::actor(
+            &txn,
+            user_id,
+            crate::services::workspace::activity::ActivitySource::Rest,
+            state.forge_stores().clock.now_unlocked(
+                aster_forge_db::clock::WaitBound::RowLocksOf("a workspace mutation transaction"),
+            )?,
+        )
+        .await?;
     before
         .record(
             &txn,
@@ -184,7 +187,7 @@ pub async fn delete(
         scope,
         entity_type,
         entity_id,
-        state.forge_stores().clock.as_ref(),
+        &state.forge_stores().clock,
     )
     .await?;
     if property_repo::find_by_key(&txn, entity_type, entity_id, namespace, name)
@@ -196,7 +199,9 @@ pub async fn delete(
             &txn,
             user_id,
             crate::services::workspace::activity::ActivitySource::Rest,
-            state.forge_stores().clock.now(),
+            state.forge_stores().clock.now_unlocked(
+                aster_forge_db::clock::WaitBound::RowLocksOf("a workspace mutation transaction"),
+            )?,
         )
         .await?;
         before

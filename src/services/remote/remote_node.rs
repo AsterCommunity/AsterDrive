@@ -197,7 +197,7 @@ pub async fn list_paginated<S: RemoteProtocolRuntimeState>(
             sort_order,
         )
         .await?;
-        Ok((items, total))
+        Ok::<_, AsterError>((items, total))
     })
     .await?;
     let node_ids: Vec<i64> = page.items.iter().map(|model| model.id).collect();
@@ -238,7 +238,13 @@ pub async fn create<S: RemoteProtocolRuntimeState>(
         normalized.is_enabled,
     )?;
     let (access_key, secret_key) = generate_managed_credentials();
-    let now = state.forge_stores().clock.now();
+    let now =
+        state
+            .forge_stores()
+            .clock
+            .now_unlocked(aster_forge_db::clock::WaitBound::RowLocksOf(
+                "a remote node transaction",
+            ))?;
     let created = managed_follower::ActiveModel {
         name: Set(normalized.name),
         base_url: Set(normalized.base_url),
@@ -329,7 +335,9 @@ pub async fn update<S: RemoteProtocolRuntimeState>(
             .checked_add(1)
             .ok_or_else(|| AsterError::internal_error("remote node binding_revision overflow"))?);
     }
-    active.updated_at = Set(state.forge_stores().clock.now());
+    active.updated_at = Set(state.forge_stores().clock.now_unlocked(
+        aster_forge_db::clock::WaitBound::RowLocksOf("a remote node transaction"),
+    )?);
 
     let updated = active
         .update(state.writer_db())
@@ -479,7 +487,13 @@ async fn enrollment_statuses_for_nodes<S: RemoteProtocolRuntimeState>(
             .or_insert(session);
     }
 
-    let now = state.forge_stores().clock.now();
+    let now =
+        state
+            .forge_stores()
+            .clock
+            .now_unlocked(aster_forge_db::clock::WaitBound::RowLocksOf(
+                "a remote node transaction",
+            ))?;
     Ok(node_ids
         .iter()
         .copied()
@@ -514,7 +528,12 @@ async fn enrollment_status_for_node<S: RemoteProtocolRuntimeState>(
     .await?;
     Ok(enrollment_status_from_latest(
         latest.as_ref(),
-        state.forge_stores().clock.now(),
+        state
+            .forge_stores()
+            .clock
+            .now_unlocked(aster_forge_db::clock::WaitBound::RowLocksOf(
+                "a remote node transaction",
+            ))?,
     ))
 }
 
@@ -737,7 +756,9 @@ async fn probe_and_persist_node<S: RemoteProtocolRuntimeState>(
         node.id,
         last_capabilities,
         last_probe_error,
-        Some(state.forge_stores().clock.now()),
+        Some(state.forge_stores().clock.now_unlocked(
+            aster_forge_db::clock::WaitBound::RowLocksOf("a remote node transaction"),
+        )?),
     )
     .await?;
     state
@@ -987,7 +1008,7 @@ mod tests {
         .await
         .expect("remote node service migrations should succeed");
         let runtime_config = Arc::new(RuntimeConfig::new());
-        let cache = aster_forge_cache::create_cache_with_policy(
+        let cache = aster_forge_cache::create_cache(
             &CacheConfig {
                 backend: "memory".to_string(),
                 ..Default::default()
@@ -1099,7 +1120,7 @@ mod tests {
         let shared_notifier: aster_forge_config::SharedConfigChangeNotifier = notifier.clone();
         let state = setup_state(
             aster_forge_config::ConfigSyncRuntime::with_notifier_for_test(
-                "aster_drive",
+                crate::config::PRODUCT_NAMESPACE,
                 "remote-node-notification-failure",
                 shared_notifier,
             ),
@@ -1150,7 +1171,7 @@ mod tests {
     #[tokio::test]
     async fn legacy_transport_falls_back_to_new_reverse_path_when_old_direct_path_is_unavailable() {
         let state = setup_state(aster_forge_config::ConfigSyncRuntime::disabled_for_test(
-            "aster_drive",
+            crate::config::PRODUCT_NAMESPACE,
         ))
         .await;
         let created = create(

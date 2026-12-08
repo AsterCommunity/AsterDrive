@@ -3,7 +3,7 @@
 use aster_drive_metrics::SharedMetricsRecorder;
 use aster_forge_db::{DatabaseConfig, DbHandles};
 use aster_forge_utils::id::RuntimeId;
-use aster_forge_utils::time::Clock;
+use aster_forge_utils::time::TimeSource;
 use sea_orm::DatabaseConnection;
 use std::sync::Arc;
 
@@ -37,7 +37,7 @@ pub async fn open(cfg: &DatabaseConfig, metrics: &SharedMetricsRecorder) -> Resu
 pub async fn migrate(
     writer: &DatabaseConnection,
     instance: RuntimeId,
-    clock: Arc<dyn Clock>,
+    time_source: Arc<dyn TimeSource>,
 ) -> Result<ForgeStores> {
     let ready = match aster_drive_migration::run(writer).await {
         Ok(ready) => ready,
@@ -46,12 +46,12 @@ pub async fn migrate(
             return Err(AsterError::database_operation(error.to_string()));
         }
     };
-    ForgeStores::connect(ready, instance, clock)
+    ForgeStores::connect(ready, instance, time_source)
 }
 
 /// Writes the operator detail of failed migrations. Never send it to a client.
 fn report_migration_failure(
-    error: &aster_drive_migration::MigrationError,
+    error: &aster_forge_db_migration::ForgeMigrationsError,
     out: &mut impl std::io::Write,
 ) {
     if let Err(write_error) = writeln!(
@@ -143,11 +143,13 @@ mod tests {
 
     #[test]
     fn migration_failure_report_writes_the_operator_detail() {
-        let error = aster_drive_migration::MigrationError::SqliteWriterPool { max_connections: 4 };
+        let error = aster_forge_db_migration::ForgeMigrationsError::SqliteWriterPool {
+            max_connections: Some(4),
+        };
         let mut out = Vec::new();
         super::report_migration_failure(&error, &mut out);
         let text = String::from_utf8(out).expect("report should be UTF-8");
         assert!(text.starts_with("database migrations failed: "));
-        assert!(text.contains("configured maximum is 4"));
+        assert!(text.contains("exactly one connection"));
     }
 }

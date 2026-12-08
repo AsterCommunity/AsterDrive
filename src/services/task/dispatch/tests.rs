@@ -96,7 +96,7 @@ pub(super) async fn build_dispatch_test_state() -> crate::runtime::PrimaryAppSta
     .insert(&db)
     .await
     .expect("dispatch owner should exist for worker authorization");
-    let cache = aster_forge_cache::create_cache_with_policy(
+    let cache = aster_forge_cache::create_cache(
         &aster_forge_cache::CacheConfig {
             ..Default::default()
         },
@@ -126,7 +126,9 @@ pub(super) async fn build_dispatch_test_state() -> crate::runtime::PrimaryAppSta
         policy_snapshot: Arc::new(crate::storage::PolicySnapshot::new()),
         config: Arc::new(crate::config::Config::default()),
         cache,
-        config_sync: aster_forge_config::ConfigSyncRuntime::disabled_for_test("aster_drive"),
+        config_sync: aster_forge_config::ConfigSyncRuntime::disabled_for_test(
+            crate::config::PRODUCT_NAMESPACE,
+        ),
         metrics: aster_drive_metrics::NoopMetrics::arc(),
         mail_sender: aster_forge_mail::memory_sender(),
         storage_change_bus,
@@ -850,8 +852,7 @@ async fn task_heartbeat_can_stop_while_sqlite_writer_pool_is_busy() {
         lease_guard,
         stop_token.clone(),
         Duration::from_millis(10),
-        |now| aster_forge_tasks::task_lease_expires_at(now, super::TASK_PROCESSING_STALE_SECS),
-        state.forge_stores.clock.clone(),
+        super::TASK_LEASE_TTL,
     );
     sleep(Duration::from_millis(30)).await;
 
@@ -966,7 +967,7 @@ async fn claim_candidates_for_lane_claims_batch_up_to_rechecked_capacity() {
         &candidates,
         claimed_at - chrono::Duration::seconds(60),
         claimed_at,
-        aster_forge_tasks::task_lease_expires_at(claimed_at, super::TASK_PROCESSING_STALE_SECS),
+        super::TASK_LEASE_TTL.expires_at(claimed_at),
     )
     .await
     .expect("batch claim should succeed");
@@ -1022,7 +1023,7 @@ async fn claim_candidates_for_lane_skips_claim_when_rechecked_capacity_is_full()
         &candidates,
         claimed_at - chrono::Duration::seconds(60),
         claimed_at,
-        aster_forge_tasks::task_lease_expires_at(claimed_at, super::TASK_PROCESSING_STALE_SECS),
+        super::TASK_LEASE_TTL.expires_at(claimed_at),
     )
     .await
     .expect("full lane batch claim should succeed without claiming");
@@ -1073,7 +1074,7 @@ async fn claim_candidates_for_lane_continues_after_stale_candidate_loses_cas() {
         &candidates,
         claimed_at - chrono::Duration::seconds(60),
         claimed_at,
-        aster_forge_tasks::task_lease_expires_at(claimed_at, super::TASK_PROCESSING_STALE_SECS),
+        super::TASK_LEASE_TTL.expires_at(claimed_at),
     )
     .await
     .expect("batch claim should skip stale CAS misses");
@@ -1752,7 +1753,11 @@ async fn cancellation_acknowledgement_is_fenced_to_the_current_owner() {
             &task,
             TaskLease::new(task.id, 1),
             expiry,
-            state.forge_stores.clock.now()
+            state
+                .forge_stores
+                .clock
+                .now_unlocked(aster_forge_db::clock::WaitBound::NoLock)
+                .unwrap()
         )
         .await
         .unwrap()
@@ -1770,7 +1775,11 @@ async fn cancellation_acknowledgement_is_fenced_to_the_current_owner() {
             &task,
             TaskLease::new(task.id, 2),
             expiry,
-            state.forge_stores.clock.now()
+            state
+                .forge_stores
+                .clock
+                .now_unlocked(aster_forge_db::clock::WaitBound::NoLock)
+                .unwrap()
         )
         .await
         .unwrap()
@@ -1923,10 +1932,9 @@ async fn cancellation_fences_outcome_adapters_and_defers_cleanup_to_acknowledgem
                 lease,
                 TaskRetryUpdate {
                     attempt_count: 1,
-                    retry_at: SystemClock.now(),
+                    retry_delay: std::time::Duration::ZERO,
                     storage_error: "retry must not win",
                     display_error: "retry must not win",
-                    failed_steps_json: Some("[]"),
                 },
             )
             .await
@@ -1941,9 +1949,7 @@ async fn cancellation_fences_outcome_adapters_and_defers_cleanup_to_acknowledgem
                     attempt_count: 1,
                     storage_error: "failure must not win",
                     display_error: "failure must not win",
-                    failed_steps_json: Some("[]"),
                     failure_can_retry: false,
-                    finished_at: SystemClock.now(),
                 },
             )
             .await
@@ -1985,4 +1991,11 @@ async fn cancellation_fences_outcome_adapters_and_defers_cleanup_to_acknowledgem
         "only the current owner's cancellation acknowledgement performs terminal cleanup"
     );
     assert!(!store.cancel_task_if_requested(&task, lease).await.unwrap());
+}
+
+#[test]
+fn task_execution_config_heartbeats_within_half_the_lease() {
+    // Forge refuses a heartbeat slower than half the lease; both are constants here.
+    super::execute::execution_config().expect("the task heartbeat and lease are compatible");
+    assert!(super::TASK_HEARTBEAT_INTERVAL * 2 <= super::TASK_LEASE_TTL.as_duration());
 }

@@ -15,6 +15,7 @@ use sea_orm_migration::sea_orm::{ConnectionTrait, DbBackend, Statement};
 const USERS: &str = "users";
 const PUBLIC_ID: &str = "public_id";
 const PUBLIC_ID_INDEX: &str = "idx_users_public_id";
+const PUBLIC_ID_CHECK: &str = "ck_users_public_id_not_empty";
 /// A canonical hyphenated UUID.
 const PUBLIC_ID_LEN: u32 = 36;
 
@@ -60,6 +61,15 @@ impl MigrationTrait for Migration {
                 )
                 .await?;
         }
+        if backend != DbBackend::Sqlite && !has_public_id_check(manager).await? {
+            // NOT NULL alone admits ''; the id is a canonical UUID or nothing.
+            manager
+                .get_connection()
+                .execute_unprepared(&format!(
+                    "ALTER TABLE {USERS} ADD CONSTRAINT {PUBLIC_ID_CHECK} CHECK ({PUBLIC_ID} <> '')"
+                ))
+                .await?;
+        }
         if !manager.has_index(USERS, PUBLIC_ID_INDEX).await? {
             manager
                 .create_index(
@@ -74,16 +84,21 @@ impl MigrationTrait for Migration {
         }
         if backend == DbBackend::Sqlite {
             // The SQLite column keeps its empty default, so an insert that leaves the id out
-            // would store '' (and the next one would collide on the unique index). Refuse it
-            // instead, as NOT NULL without a default does on the other backends.
-            manager
-                .get_connection()
-                .execute_unprepared(
-                    "CREATE TRIGGER IF NOT EXISTS ck_users_public_id_insert \
-                     BEFORE INSERT ON users WHEN NEW.public_id = '' \
-                     BEGIN SELECT RAISE(ABORT, 'users.public_id must be set'); END",
-                )
-                .await?;
+            // would store '' (and the next one would collide on the unique index). Refuse it,
+            // and an update to '', as NOT NULL without a default does on the other backends.
+            for statement in [
+                "CREATE TRIGGER IF NOT EXISTS ck_users_public_id_insert \
+                 BEFORE INSERT ON users WHEN NEW.public_id = '' \
+                 BEGIN SELECT RAISE(ABORT, 'users.public_id must be set'); END",
+                "CREATE TRIGGER IF NOT EXISTS ck_users_public_id_update \
+                 BEFORE UPDATE OF public_id ON users WHEN NEW.public_id = '' \
+                 BEGIN SELECT RAISE(ABORT, 'users.public_id must be set'); END",
+            ] {
+                manager
+                    .get_connection()
+                    .execute_unprepared(statement)
+                    .await?;
+            }
         }
         // Every stored refresh session was issued with the integer subject.
         manager
@@ -92,6 +107,30 @@ impl MigrationTrait for Migration {
             .await?;
         Ok(())
     }
+}
+
+/// Whether the non-empty check exists already (MySQL commits DDL statement by statement, so a
+/// rerun can find it).
+async fn has_public_id_check(manager: &SchemaManager<'_>) -> Result<bool, DbErr> {
+    let backend = manager.get_database_backend();
+    let sql = match backend {
+        DbBackend::Postgres => {
+            format!("SELECT COUNT(*) FROM pg_constraint WHERE conname = '{PUBLIC_ID_CHECK}'")
+        }
+        _ => format!(
+            "SELECT COUNT(*) FROM information_schema.TABLE_CONSTRAINTS \
+             WHERE CONSTRAINT_SCHEMA = DATABASE() AND TABLE_NAME = '{USERS}' \
+             AND CONSTRAINT_NAME = '{PUBLIC_ID_CHECK}'"
+        ),
+    };
+    let count: i64 = manager
+        .get_connection()
+        .query_one_raw(Statement::from_string(backend, sql))
+        .await?
+        .map(|row| row.try_get_by_index(0))
+        .transpose()?
+        .unwrap_or(0);
+    Ok(count > 0)
 }
 
 /// Gives each account without a public id a fresh canonical UUID v4.

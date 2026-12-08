@@ -56,15 +56,11 @@ pub async fn find_active_by_kind_in_workspace<C: ConnectionTrait>(
 pub async fn find_by_id_for_update<C: aster_forge_db::transaction::InTransaction>(
     db: &C,
     id: i64,
-) -> Result<Option<background_task::Model>> {
+) -> Result<Option<aster_forge_db::lock::Locked<'_, background_task::Model>>> {
     BackgroundTask::find_by_id(id)
         .one_for_update(db)
         .await
-        .map(|locked| {
-            locked
-                .into_option()
-                .map(aster_forge_db::lock::Locked::into_row)
-        })
+        .map(aster_forge_db::lock::LockedOne::into_option)
         .map_err(AsterError::from)
 }
 

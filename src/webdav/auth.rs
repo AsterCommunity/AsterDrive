@@ -77,7 +77,7 @@ async fn authorize_account(
         scope,
         crate::services::workspace::scope::WorkspaceOperation::ReadMetadata,
         &access_constraints,
-        state.forge_stores().clock.as_ref(),
+        &state.forge_stores().clock,
     )
     .await?;
     Ok(WebdavAuthResult {
@@ -338,7 +338,7 @@ mod tests {
             RuntimeConfig::with_password_hash_policy(1, password_hash_policy(16))
                 .expect("webdav auth test password hash policy should be valid"),
         );
-        let cache = cache::create_cache_with_policy(
+        let cache = cache::create_cache(
             &CacheConfig::default(),
             aster_forge_cache::CacheBackendFailurePolicy::ReturnError,
             aster_forge_cache::CacheMetrics::disabled(),
@@ -361,7 +361,9 @@ mod tests {
             policy_snapshot: Arc::new(PolicySnapshot::new()),
             config: Arc::new(Config::default()),
             cache,
-            config_sync: aster_forge_config::ConfigSyncRuntime::disabled_for_test("aster_drive"),
+            config_sync: aster_forge_config::ConfigSyncRuntime::disabled_for_test(
+                crate::config::PRODUCT_NAMESPACE,
+            ),
             metrics: aster_drive_metrics::NoopMetrics::arc(),
             mail_sender: sender::runtime_sender(runtime_config),
             storage_change_bus,
@@ -1086,7 +1088,7 @@ mod tests {
             scope,
             WorkspaceOperation::ReadMetadata,
             &result.access_constraints,
-            state.forge_stores.clock.as_ref(),
+            &state.forge_stores.clock,
         )
         .await
         .expect("read-only accounts keep read access");
@@ -1095,7 +1097,7 @@ mod tests {
             scope,
             WorkspaceOperation::UpdateContent,
             &result.access_constraints,
-            state.forge_stores.clock.as_ref(),
+            &state.forge_stores.clock,
         )
         .await;
         let error = match error {
@@ -1115,7 +1117,7 @@ mod tests {
                 },
                 WorkspaceOperation::UpdateMetadata,
                 &cached.access_constraints,
-                state.forge_stores.clock.as_ref(),
+                &state.forge_stores.clock,
             )
             .await
             .is_err()
@@ -1138,7 +1140,7 @@ mod tests {
             },
             WorkspaceOperation::UpdateMetadata,
             &flipped.access_constraints,
-            state.forge_stores.clock.as_ref(),
+            &state.forge_stores.clock,
         )
         .await
         .expect("a flip back to read_write must take effect on the next request");

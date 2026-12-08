@@ -37,7 +37,9 @@ pub async fn create<S: FollowerRuntimeState>(
     let connector_id = connection.connector_config.connector_id.clone();
     let connector_config = encode_connector_config(&connection.connector_config)?;
     let target_id = transaction::with_transaction(state.writer_db(), async |txn| {
-        let now = state.forge_stores().clock.now();
+        let now = state.forge_stores().clock.now_unlocked(
+            aster_forge_db::clock::WaitBound::RowLocksOf("a remote node transaction"),
+        )?;
         let created = remote_storage_target_repo::create(
             txn,
             remote_storage_target::ActiveModel {
@@ -88,7 +90,9 @@ pub async fn update<S: FollowerRuntimeState>(
             Set(existing.desired_revision.checked_add(1).ok_or_else(|| {
                 AsterError::internal_error("remote storage target desired_revision overflow")
             })?);
-        active.updated_at = Set(state.forge_stores().clock.now());
+        active.updated_at = Set(state.forge_stores().clock.now_unlocked(
+            aster_forge_db::clock::WaitBound::RowLocksOf("a remote node transaction"),
+        )?);
         let updated = remote_storage_target_repo::update(txn, active).await?;
         if let Some(connection) = normalized.connection.as_ref() {
             if existing.connector_id.as_deref()

@@ -14,6 +14,13 @@ use sea_orm::{
 use serde_json::Value;
 use std::{any::Any, sync::Arc};
 
+/// A relay's permanent refusal (550), as Forge's SMTP sender reports it.
+fn refused_delivery() -> aster_forge_mail::MailDeliveryError {
+    aster_forge_mail::MailDeliveryError::Smtp(
+        aster_forge_mail::SmtpFailure::refused(550).expect("550 is a permanent reply"),
+    )
+}
+
 #[derive(Default)]
 struct FailingMailSender;
 
@@ -23,7 +30,7 @@ impl aster_forge_mail::MailSender for FailingMailSender {
         &self,
         _message: aster_forge_mail::MailMessage,
     ) -> aster_forge_mail::MailSendResult<()> {
-        Err(aster_forge_mail::MailDeliveryError::NotSent)
+        Err(refused_delivery())
     }
 
     fn send_timeout(&self) -> aster_forge_mail::MailSendTimeout {
@@ -1235,7 +1242,7 @@ async fn test_email_code_delivery_failure_consumes_created_code() {
     assert_eq!(details["template_code"], "login_email_code");
     assert_eq!(
         details["error"],
-        "Mail Delivery Failed: forced mail delivery failure"
+        aster_drive::errors::AsterError::from(refused_delivery()).to_string()
     );
     assert_eq!(audit_count(&audit_logs, AuditAction::MailSend).await, 0);
     assert_eq!(

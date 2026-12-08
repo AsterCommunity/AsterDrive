@@ -10,18 +10,27 @@ use aster_drive_model::types::AuditAction;
 use aster_forge_mail::{MailMessage, MailOutboxStatus, MailSender, RenderedMail};
 use async_trait::async_trait;
 
-/// A sender that fails every delivery: permanently (an unusable recipient address) or
-/// transiently (a timeout).
+/// A sender that fails every delivery: with an SMTP refusal of `reply_code`, or, without one, a
+/// timeout.
 struct FailingMailSender {
     attempts: Mutex<usize>,
-    permanent: bool,
+    reply_code: Option<u16>,
 }
 
 impl FailingMailSender {
-    fn new(permanent: bool) -> Arc<Self> {
+    /// Refuses every mail with `reply_code`, as a relay would.
+    fn refusing(reply_code: u16) -> Arc<Self> {
         Arc::new(Self {
             attempts: Mutex::new(0),
-            permanent,
+            reply_code: Some(reply_code),
+        })
+    }
+
+    /// Times out on every mail.
+    fn timing_out() -> Arc<Self> {
+        Arc::new(Self {
+            attempts: Mutex::new(0),
+            reply_code: None,
         })
     }
 
@@ -34,19 +43,13 @@ impl FailingMailSender {
 impl MailSender for FailingMailSender {
     async fn send(&self, _message: MailMessage) -> aster_forge_mail::MailSendResult<()> {
         *self.attempts.lock().expect("attempt counter lock") += 1;
-        if self.permanent {
-            // TODO(AF #377): a product test sender can build a permanent failure only from
-            // lettre's own address error.
-            Err(aster_forge_mail::MailDeliveryError::InvalidAddress {
-                role: aster_forge_mail::MailAddressRole::Recipient,
-                source: "not an address"
-                    .parse::<lettre::Address>()
-                    .expect_err("the literal is not an address"),
-            })
-        } else {
-            Err(aster_forge_mail::MailDeliveryError::TimedOut {
+        match self.reply_code {
+            Some(code) => Err(aster_forge_mail::MailDeliveryError::Smtp(
+                aster_forge_mail::SmtpFailure::refused(code).expect("a refusal reply code"),
+            )),
+            None => Err(aster_forge_mail::MailDeliveryError::TimedOut {
                 timeout: aster_forge_mail::MailSendTimeout::DEFAULT,
-            })
+            }),
         }
     }
 
@@ -279,7 +282,7 @@ async fn test_mail_outbox_transient_failure_is_retried_without_audit() {
     let state = common::setup().await;
     apply_mail_config(&state);
     enqueue_activation(&state).await;
-    let failing = FailingMailSender::new(false);
+    let failing = FailingMailSender::timing_out();
     let sender: Arc<dyn MailSender> = failing.clone();
 
     let stats = outbox::dispatch_due_with(
@@ -337,7 +340,7 @@ async fn test_mail_outbox_permanent_failure_fails_the_mail_and_audits_it() {
     let state = common::setup().await;
     apply_mail_config(&state);
     let outbox_id = enqueue_activation(&state).await;
-    let failing = FailingMailSender::new(true);
+    let failing = FailingMailSender::refusing(550);
     let sender: Arc<dyn MailSender> = failing.clone();
 
     let stats = outbox::dispatch_due_with(
@@ -371,7 +374,58 @@ async fn test_mail_outbox_permanent_failure_fails_the_mail_and_audits_it() {
     assert_eq!(details["to_address"], "user@example.com");
     assert_eq!(details["template_code"], "register_activation");
     assert_eq!(details["attempt_count"], 1);
-    assert_eq!(details["error"], "the mail recipient address is invalid");
+    // A fixed description of the refusal, never the server's reply text.
+    assert_eq!(
+        details["error"],
+        "the SMTP server refused the mail permanently (reply 550)"
+    );
+}
+
+/// A permanent refusal (a misconfigured relay's 550 or 553) fails the mail on its first attempt;
+/// a transient refusal (4yz) and a refused login (535, fixable by the operator) are retried.
+#[tokio::test]
+async fn test_mail_outbox_smtp_refusals_fail_permanent_replies_at_once_and_retry_the_rest() {
+    for (reply_code, permanent) in [
+        (550, true),
+        (553, true),
+        (451, false),
+        (421, false),
+        (535, false),
+    ] {
+        let state = common::setup().await;
+        apply_mail_config(&state);
+        enqueue_activation(&state).await;
+        let failing = FailingMailSender::refusing(reply_code);
+        let sender: Arc<dyn MailSender> = failing.clone();
+
+        let stats = outbox::dispatch_due_with(
+            &state.forge_stores.mail_outbox,
+            &state.audit_writer,
+            &state.runtime_config,
+            &sender,
+        )
+        .await
+        .unwrap();
+
+        assert_eq!(stats.claimed, 1, "{reply_code}");
+        assert_eq!(failing.attempts(), 1, "{reply_code}");
+        assert_eq!(stats.failed, usize::from(permanent), "{reply_code}");
+        assert_eq!(stats.retried, usize::from(!permanent), "{reply_code}");
+        assert_eq!(
+            state.forge_stores.mail_outbox.count_active().await.unwrap(),
+            u64::from(!permanent),
+            "{reply_code}"
+        );
+        assert_eq!(
+            mail_audit_count(
+                &state.forge_stores.audit_logs,
+                AuditAction::MailDeliveryFailed
+            )
+            .await,
+            u64::from(permanent),
+            "{reply_code}"
+        );
+    }
 }
 
 #[tokio::test]
@@ -398,7 +452,6 @@ async fn test_mail_outbox_undeliverable_rows_are_retried_without_sending() {
     ] {
         let state = common::setup().await;
         apply_mail_config(&state);
-        let now = SystemClock.now();
         let txn = aster_forge_db::transaction::begin(state.writer_db())
             .await
             .unwrap();
@@ -413,8 +466,6 @@ async fn test_mail_outbox_undeliverable_rows_are_retried_without_sending() {
                     to_address: "user@example.com".to_string(),
                     to_name: None,
                     payload_json: aster_forge_mail::StoredMailPayload::from(payload),
-                    next_attempt_at: now,
-                    now,
                 },
             )
             .await

@@ -12,7 +12,10 @@ pub(crate) async fn sample_primary(state: &PrimaryAppState) {
     if !state.metrics().enabled() {
         return;
     }
-    let now = state.forge_stores.clock.now();
+    let now = state
+        .forge_stores
+        .clock
+        .now_unlocked(aster_forge_db::clock::WaitBound::NoLock)?;
     state.db_handles.record_pool_metrics("main");
     let result: Result<()> = tokio::time::timeout(std::time::Duration::from_secs(5), async {
         let uploads = observability_repo::upload_backlog(state.writer_db(), now).await?;
@@ -160,7 +163,11 @@ pub(crate) async fn sample_capacity(state: &impl SharedRuntimeState) {
     state.metrics().snapshot_status(
         "staging_filesystem",
         success,
-        state.forge_stores().clock.now().timestamp() as f64,
+        state
+            .forge_stores()
+            .clock
+            .now_unlocked(aster_forge_db::clock::WaitBound::NoLock)?
+            .timestamp() as f64,
     );
     if !success {
         tracing::warn!("metrics staging capacity sampling failed");

@@ -337,7 +337,7 @@ mod tests {
             _ready: &aster_forge_cache::GcraReady,
             _key: &str,
             _limit: aster_forge_cache::GcraLimit,
-            _clock: &dyn aster_forge_utils::time::Clock,
+            _clock: &dyn aster_forge_utils::time::TimeSource,
             _fallback: aster_forge_cache::GcraFallback,
         ) -> std::result::Result<aster_forge_cache::GcraOutcome, aster_forge_cache::GcraError>
         {
@@ -546,7 +546,7 @@ mod tests {
             .expect("health test policy snapshot should reload");
 
         let runtime_config = Arc::new(RuntimeConfig::new());
-        let cache = cache::create_cache_with_policy(
+        let cache = cache::create_cache(
             &CacheConfig {
                 ..Default::default()
             },
@@ -569,7 +569,9 @@ mod tests {
             policy_snapshot,
             config: Arc::new(Config::default()),
             cache,
-            config_sync: aster_forge_config::ConfigSyncRuntime::disabled_for_test("aster_drive"),
+            config_sync: aster_forge_config::ConfigSyncRuntime::disabled_for_test(
+                crate::config::PRODUCT_NAMESPACE,
+            ),
             metrics: aster_drive_metrics::NoopMetrics::arc(),
             mail_sender: sender::runtime_sender(runtime_config),
             storage_change_bus,

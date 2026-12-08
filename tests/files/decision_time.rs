@@ -6,7 +6,7 @@ use aster_drive::db::repository::{folder_repo, policy_repo, upload_session_repo}
 use aster_drive::services::files::{folder, lock, upload};
 use aster_drive_model::types::{EntityType, LockDepth, UploadSessionKind, UploadSessionStatus};
 use aster_forge_db::interleave::Scenario;
-use aster_forge_utils::time::{Clock as _, ManualClock, SystemClock};
+use aster_forge_utils::time::{ManualClock, SystemClock, TimeSource as _};
 use chrono::Duration;
 use std::sync::Arc;
 
@@ -47,7 +47,7 @@ async fn lock_that_expires_while_the_check_waits_for_the_namespace_counts_as_exp
             &target,
             LockDepth::Resource,
             &lock::SubmittedLockCredentials::none(),
-            &clock,
+            &state.forge_stores.clock,
         )
         .await,
         Err(aster_drive::errors::AsterError::ResourceLocked(_))
@@ -61,14 +61,14 @@ async fn lock_that_expires_while_the_check_waits_for_the_namespace_counts_as_exp
         .unwrap();
     let check = scenario.spawn("check", {
         let db = state.writer_db().clone();
-        let clock = clock.clone();
+        let forge_clock = state.forge_stores.clock.clone();
         async move {
             lock::enforce_folder_mutation(
                 &db,
                 &target,
                 LockDepth::Resource,
                 &lock::SubmittedLockCredentials::none(),
-                &clock,
+                &forge_clock,
             )
             .await
         }

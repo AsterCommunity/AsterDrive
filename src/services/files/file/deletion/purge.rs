@@ -32,7 +32,7 @@ pub(crate) async fn purge_in_scope(
         scope,
         crate::services::workspace::scope::WorkspaceOperation::ReadMetadata,
         &crate::services::workspace::scope::WorkspaceAccessConstraints::default(),
-        state.forge_stores.clock.as_ref(),
+        &state.forge_stores.clock,
     )
     .await?;
 
@@ -196,10 +196,20 @@ async fn batch_purge_in_resource_scope_internal(
         StorageCommitEffects::new(state),
         async |txn, effects| {
             guard
-                .enforce_on(txn, scope, state.forge_stores.clock.as_ref())
+                .enforce_on(txn, scope, &state.forge_stores.clock)
                 .await?;
-            let summary =
-                purge_files_on(txn, effects, scope, files, state.forge_stores.clock.now()).await?;
+            let summary = purge_files_on(
+                txn,
+                effects,
+                scope,
+                files,
+                state.forge_stores.clock.now_unlocked(
+                    aster_forge_db::clock::WaitBound::RowLocksOf(
+                        "a workspace mutation transaction",
+                    ),
+                )?,
+            )
+            .await?;
             if emit_storage_event && summary.purged > 0 {
                 effects.publish_storage_change(
                     storage_change::StorageChangeEvent::new_for_resource_scope(

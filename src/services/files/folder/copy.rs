@@ -224,7 +224,13 @@ async fn create_frontier_children_from_plans_in_scope(
     dest_parent_ids.sort_unstable();
     dest_parent_ids.dedup();
 
-    let now = state.forge_stores.clock.now();
+    let now =
+        state
+            .forge_stores
+            .clock
+            .now_unlocked(aster_forge_db::clock::WaitBound::RowLocksOf(
+                "a workspace mutation transaction",
+            ))?;
     let created_by_username = load_scope_actor_username(db, scope).await?;
     let models: Vec<folder::ActiveModel> = child_plans
         .iter()
@@ -249,7 +255,7 @@ async fn create_frontier_children_from_plans_in_scope(
         scope,
         crate::services::workspace::scope::WorkspaceOperation::Copy,
         &crate::services::workspace::scope::WorkspaceAccessConstraints::default(),
-        state.forge_stores.clock.as_ref(),
+        &state.forge_stores.clock,
     )
     .await?;
     for parent_id in &dest_parent_ids {
@@ -356,7 +362,11 @@ pub(crate) async fn copy_folder_tree_in_scope_with_user_properties(
                     state.writer_db(),
                     scope.actor_user_id(),
                     crate::services::workspace::activity::ActivitySource::Webdav,
-                    state.forge_stores.clock.now(),
+                    state.forge_stores.clock.now_unlocked(
+                        aster_forge_db::clock::WaitBound::RowLocksOf(
+                            "a workspace mutation transaction",
+                        ),
+                    )?,
                 )
                 .await?,
             ),
@@ -452,7 +462,7 @@ async fn copy_folder_tree_between_scopes(
         dest_scope,
         crate::services::workspace::scope::WorkspaceOperation::Copy,
         &crate::services::workspace::scope::WorkspaceAccessConstraints::default(),
-        state.forge_stores.clock.as_ref(),
+        &state.forge_stores.clock,
     )
     .await?;
     let now = access.now();

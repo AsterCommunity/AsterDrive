@@ -284,7 +284,14 @@ pub(crate) async fn advance_session(
             UploadSessionStatus::Uploading,
         ));
     }
-    if session.expires_at <= state.forge_stores.clock.now() {
+    if session.expires_at
+        <= state
+            .forge_stores
+            .clock
+            .now_unlocked(aster_forge_db::clock::WaitBound::RowLocksOf(
+                "an upload session transaction",
+            ))?
+    {
         return Err(AsterError::upload_session_expired("upload session expired"));
     }
     let mut secret = decrypt_provider_session(state, session)?;
@@ -386,7 +393,12 @@ pub(crate) async fn advance_session(
         &session.id,
         previous,
         &next,
-        state.forge_stores.clock.now(),
+        state
+            .forge_stores
+            .clock
+            .now_unlocked(aster_forge_db::clock::WaitBound::RowLocksOf(
+                "an upload session transaction",
+            ))?,
     )
     .await?
     {

@@ -604,7 +604,7 @@ mod tests {
             .reload(&forge_stores.system_config)
             .await
             .expect("config sync service runtime config should load");
-        let cache = aster_forge_cache::create_cache_with_policy(
+        let cache = aster_forge_cache::create_cache(
             &aster_forge_cache::CacheConfig::default(),
             aster_forge_cache::CacheBackendFailurePolicy::ReturnError,
             aster_forge_cache::CacheMetrics::disabled(),
@@ -617,7 +617,7 @@ mod tests {
             .await
             .expect("config sync service test should subscribe");
         let config_sync = aster_forge_config::ConfigSyncRuntime::with_notifier_for_test(
-            super::super::runtime::CONFIG_RELOAD_NAMESPACE,
+            crate::config::PRODUCT_NAMESPACE,
             "service-test-runtime",
             notifier as aster_forge_config::SharedConfigChangeNotifier,
         );

@@ -1,4 +1,5 @@
 import { useReducer, useState } from "react";
+import { useCursorPageStack } from "@/hooks/useCursorPageStack";
 import type { TeamMemberRole, UserStatus } from "@/types/api";
 
 interface TeamDraft {
@@ -24,17 +25,12 @@ interface TeamManageLocalState {
 		teamId: number | null;
 		value: string;
 	};
-	auditPageState: {
-		offset: number;
-		teamId: number | null;
-	};
 	memberState: MemberState;
 	teamDraft: TeamDraft | null;
 }
 
 type TeamManageLocalAction =
 	| { type: "archiveConfirmChanged"; teamId: number | null; value: string }
-	| { type: "auditOffsetChanged"; offset: number; teamId: number | null }
 	| {
 			type: "memberChanged";
 			patch: Partial<Omit<MemberState, "teamId">>;
@@ -56,10 +52,6 @@ const initialTeamManageLocalState: TeamManageLocalState = {
 		teamId: null,
 		value: "",
 	},
-	auditPageState: {
-		offset: 0,
-		teamId: null,
-	},
 	memberState: {
 		...defaultMemberState,
 		teamId: null,
@@ -78,14 +70,6 @@ function teamManageLocalReducer(
 				archiveConfirmDraft: {
 					teamId: action.teamId,
 					value: action.value,
-				},
-			};
-		case "auditOffsetChanged":
-			return {
-				...state,
-				auditPageState: {
-					offset: action.offset,
-					teamId: action.teamId,
 				},
 			};
 		case "memberChanged": {
@@ -116,14 +100,11 @@ export function useTeamManageLocalState(activeTeamId: number | null) {
 		initialTeamManageLocalState,
 	);
 	const [webdavPrefix, setWebdavPrefix] = useState("/webdav");
+	const auditPages = useCursorPageStack(activeTeamId);
 	const memberState =
 		state.memberState.teamId === activeTeamId
 			? state.memberState
 			: { ...defaultMemberState, teamId: activeTeamId };
-	const auditOffset =
-		state.auditPageState.teamId === activeTeamId
-			? state.auditPageState.offset
-			: 0;
 	const archiveConfirmValue =
 		state.archiveConfirmDraft.teamId === activeTeamId
 			? state.archiveConfirmDraft.value
@@ -131,7 +112,7 @@ export function useTeamManageLocalState(activeTeamId: number | null) {
 
 	return {
 		archiveConfirmValue,
-		auditOffset,
+		auditPages,
 		memberIdentifier: memberState.identifier,
 		memberOffset: memberState.offset,
 		memberQuery: memberState.query,
@@ -143,12 +124,6 @@ export function useTeamManageLocalState(activeTeamId: number | null) {
 				type: "archiveConfirmChanged",
 				teamId: activeTeamId,
 				value,
-			}),
-		setAuditOffset: (offset: number) =>
-			dispatch({
-				type: "auditOffsetChanged",
-				offset,
-				teamId: activeTeamId,
 			}),
 		setMemberIdentifier: (identifier: string) =>
 			dispatch({

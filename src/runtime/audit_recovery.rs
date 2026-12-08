@@ -70,7 +70,6 @@ mod tests {
                 details: Some(r#"{"safe":true}"#.into()),
                 ip_address: None,
                 user_agent: None,
-                created_at: SystemClock.now(),
             })
             .await
             .unwrap();
@@ -136,7 +135,7 @@ mod tests {
             assert_eq!(saved["records"][0]["details"], r#"{"safe":true}"#);
             assert_eq!(
                 saved["records"][0]["action"],
-                writer.unconfirmed()[0].action
+                writer.unconfirmed()[0].request().action
             );
             #[cfg(unix)]
             {

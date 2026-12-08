@@ -54,7 +54,10 @@ pub(crate) async fn create_session_for_shared_file_for_origin(
         ShareStreamSubject::ShareFile {
             share_token: share.token.clone(),
         },
-        state.forge_stores().clock.now(),
+        state
+            .forge_stores()
+            .clock
+            .now_unlocked(aster_forge_db::clock::WaitBound::NoLock)?,
         share_stream_session_ttl_secs_i64(state)?,
     );
     let info = build_session_for_shared_file(state, &share, &file, &payload, Some(request_origin))?;
@@ -74,7 +77,10 @@ pub(crate) async fn create_session_for_shared_folder_file_for_origin(
             share_token: share.token.clone(),
             file_id: file.id,
         },
-        state.forge_stores().clock.now(),
+        state
+            .forge_stores()
+            .clock
+            .now_unlocked(aster_forge_db::clock::WaitBound::NoLock)?,
         share_stream_session_ttl_secs_i64(state)?,
     );
     let info = build_session_for_shared_file(state, &share, &file, &payload, Some(request_origin))?;
@@ -207,7 +213,12 @@ async fn resolve_session_target(
     let (payload_segment, signature) = split_token(session_token)?;
     let payload = decode_payload(payload_segment)?;
     let expires_at = decode_expiry(payload.exp)?;
-    if expires_at < state.forge_stores().clock.now() {
+    if expires_at
+        < state
+            .forge_stores()
+            .clock
+            .now_unlocked(aster_forge_db::clock::WaitBound::NoLock)?
+    {
         return Err(AsterError::share_expired("share stream session expired"));
     }
 

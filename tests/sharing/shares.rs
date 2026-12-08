@@ -905,8 +905,8 @@ async fn test_share_batch_delete_removes_multiple_shares() {
 #[actix_web::test]
 async fn test_share_batch_delete_preserves_partial_failures_for_foreign_and_missing_ids() {
     let state = common::setup().await;
-    let db = state.writer_db().clone();
     let mail_sender = state.mail_sender.clone();
+    let mail_outbox = state.forge_stores.mail_outbox.clone();
     let app = create_test_app!(state);
     let (owner_token, _) = register_and_login!(app);
 
@@ -935,7 +935,7 @@ async fn test_share_batch_delete_preserves_partial_failures_for_foreign_and_miss
     let resp = test::call_service(&app, req).await;
     assert_eq!(resp.status(), 201);
 
-    let _ = confirm_latest_contact_verification!(app, db, mail_sender);
+    let _ = confirm_latest_contact_verification!(app, mail_outbox, mail_sender);
 
     let req = test::TestRequest::post()
         .uri("/api/v1/auth/login")

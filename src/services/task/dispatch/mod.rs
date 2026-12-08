@@ -25,8 +25,8 @@ pub(in crate::services::task) use lane::TaskLane;
 use lane::{TASK_LANES, TaskLaneConfig, task_lane_configs};
 
 use super::{
-    TASK_DRAIN_MAX_ROUNDS, TASK_HEARTBEAT_INTERVAL_SECS, TASK_PROCESSING_STALE_SECS,
-    task_expiration_from, truncate_error,
+    TASK_DRAIN_MAX_ROUNDS, TASK_HEARTBEAT_INTERVAL, TASK_LEASE_TTL, task_expiration_from,
+    truncate_error,
 };
 
 pub use maintenance::{cleanup_expired, drain};
@@ -91,7 +91,9 @@ async fn refresh_pending_metric(state: &impl SharedRuntimeState) {
             state.metrics().set_background_tasks_pending(pending);
             match crate::db::repository::background_task_repo::oldest_pending_age_seconds(
                 state.writer_db(),
-                state.forge_stores().clock.now(),
+                state.forge_stores().clock.now_unlocked(
+                    aster_forge_db::clock::WaitBound::RowLocksOf("a background task transaction"),
+                )?,
             )
             .await
             {
@@ -107,7 +109,13 @@ async fn refresh_pending_metric(state: &impl SharedRuntimeState) {
             state.metrics().snapshot_status(
                 "tasks",
                 true,
-                state.forge_stores().clock.now().timestamp() as f64,
+                state
+                    .forge_stores()
+                    .clock
+                    .now_unlocked(aster_forge_db::clock::WaitBound::RowLocksOf(
+                        "a background task transaction",
+                    ))?
+                    .timestamp() as f64,
             );
         }
         Err(error) => {

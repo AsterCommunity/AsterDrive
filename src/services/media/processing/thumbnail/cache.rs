@@ -54,12 +54,15 @@ pub(crate) async fn delete_thumbnail_with_driver(
         }
     }
 
-    if let Err(error) = file_repo::clear_thumbnail_metadata(
-        state.writer_db(),
-        blob.id,
-        state.forge_stores().clock.now(),
-    )
-    .await
+    if let Err(error) =
+        file_repo::clear_thumbnail_metadata(
+            state.writer_db(),
+            blob.id,
+            state.forge_stores().clock.now_unlocked(
+                aster_forge_db::clock::WaitBound::RowLocksOf("a blob transaction"),
+            )?,
+        )
+        .await
     {
         tracing::warn!(
             blob_id = blob.id,
@@ -224,7 +227,12 @@ async fn clear_thumbnail_metadata(state: &PrimaryAppState, blob: &file_blob::Mod
     if let Err(error) = file_repo::clear_thumbnail_metadata(
         state.writer_db(),
         blob.id,
-        state.forge_stores.clock.now(),
+        state
+            .forge_stores
+            .clock
+            .now_unlocked(aster_forge_db::clock::WaitBound::RowLocksOf(
+                "a blob transaction",
+            ))?,
     )
     .await
     {
@@ -248,7 +256,12 @@ pub(super) async fn persist_thumbnail_metadata(
         path,
         processor,
         version,
-        state.forge_stores.clock.now(),
+        state
+            .forge_stores
+            .clock
+            .now_unlocked(aster_forge_db::clock::WaitBound::RowLocksOf(
+                "a blob transaction",
+            ))?,
     )
     .await
     {

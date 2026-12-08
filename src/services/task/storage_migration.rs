@@ -1,5 +1,6 @@
 //! 存储策略间 blob 迁移任务。
 
+use aster_forge_db::clock::WaitBound;
 use aster_forge_tasks::TaskExecutionContext;
 use std::pin::Pin;
 use std::task::{Context, Poll};
@@ -300,7 +301,9 @@ pub(crate) async fn create_storage_policy_migration_task(
                     input.source_policy_id, input.target_policy_id
                 ),
                 payload.clone(),
-                state.forge_stores.clock.now(),
+                state.forge_stores.clock.now_unlocked(
+                    aster_forge_db::clock::WaitBound::RowLocksOf("a background task transaction"),
+                )?,
             )
             .creator_user_id(Some(input.creator_user_id)),
         )
@@ -569,7 +572,7 @@ pub(super) async fn process_storage_policy_migration_task(
     task: &background_task::Model,
     context: TaskExecutionContext,
 ) -> Result<()> {
-    let clock = state.forge_stores.clock.as_ref();
+    let clock = &state.forge_stores.clock;
     let lease_guard = context.lease_guard().clone();
     let payload = decode_payload_as::<StoragePolicyMigrationTask>(task)?;
     let mut steps = parse_task_steps_json(task.steps_json.as_ref().map(|raw| raw.as_ref()))?;
@@ -578,14 +581,14 @@ pub(super) async fn process_storage_policy_migration_task(
         TASK_STEP_WAITING,
         Some("Worker claimed task"),
         None,
-        clock,
+        clock.now_unlocked(WaitBound::NoLock)?,
     )?;
     set_task_step_active(
         &mut steps,
         TASK_STEP_PREPARE_SOURCES,
         Some("Loading storage policies"),
         None,
-        clock,
+        clock.now_unlocked(WaitBound::NoLock)?,
     )?;
     mark_task_progress(
         state,
@@ -641,14 +644,14 @@ pub(super) async fn process_storage_policy_migration_task(
         TASK_STEP_PREPARE_SOURCES,
         Some("Storage policies are ready"),
         None,
-        clock,
+        clock.now_unlocked(WaitBound::NoLock)?,
     )?;
     set_task_step_active(
         &mut steps,
         TASK_STEP_SCAN_BLOBS,
         Some("Scanning source blobs"),
         None,
-        clock,
+        clock.now_unlocked(WaitBound::NoLock)?,
     )?;
     mark_task_progress(
         state,
@@ -714,14 +717,14 @@ pub(super) async fn process_storage_policy_migration_task(
                 TASK_STEP_SCAN_BLOBS,
                 Some("Source blob batch loaded"),
                 None,
-                clock,
+                clock.now_unlocked(WaitBound::NoLock)?,
             )?;
             set_task_step_active(
                 &mut steps,
                 TASK_STEP_MIGRATE_BLOBS,
                 Some("Migrating blobs"),
                 None,
-                clock,
+                clock.now_unlocked(WaitBound::NoLock)?,
             )?;
 
             for blob in blobs {
@@ -794,14 +797,14 @@ pub(super) async fn process_storage_policy_migration_task(
         TASK_STEP_MIGRATE_BLOBS,
         Some("Blob migration finished"),
         None,
-        clock,
+        clock.now_unlocked(WaitBound::NoLock)?,
     )?;
     set_task_step_active(
         &mut steps,
         TASK_STEP_FINISH,
         Some("Finalizing migration"),
         None,
-        clock,
+        clock.now_unlocked(WaitBound::NoLock)?,
     )?;
     let remaining_blobs = i64::try_from(
         file_repo::count_blobs_by_policy(state.writer_db(), payload.source_policy_id).await?,
@@ -825,7 +828,7 @@ pub(super) async fn process_storage_policy_migration_task(
         TASK_STEP_FINISH,
         Some("Storage migration completed"),
         None,
-        clock,
+        clock.now_unlocked(WaitBound::NoLock)?,
     )?;
     let current = checkpoint
         .migrated_blobs
@@ -889,7 +892,11 @@ async fn migrate_recovery_virtual_empty(
                     txn,
                     source_locked.id,
                     target_locked.id,
-                    migration.state.forge_stores.clock.now(),
+                    migration.state.forge_stores.clock.now_unlocked(
+                        aster_forge_db::clock::WaitBound::RowLocksOf(
+                            "a background task transaction",
+                        ),
+                    )?,
                 )
                 .await?;
                 revision_repo::replace_blob_refs(txn, source_locked.id, target_locked.id).await?;
@@ -897,7 +904,11 @@ async fn migrate_recovery_virtual_empty(
                     txn,
                     target_locked.id,
                     source_locked.ref_count,
-                    migration.state.forge_stores.clock.now(),
+                    migration.state.forge_stores.clock.now_unlocked(
+                        aster_forge_db::clock::WaitBound::RowLocksOf(
+                            "a background task transaction",
+                        ),
+                    )?,
                 )
                 .await?;
                 file_repo::delete_blob_by_id(txn, source_locked.id).await?;
@@ -913,7 +924,9 @@ async fn migrate_recovery_virtual_empty(
                 source_blob.id,
                 migration.source_policy_id,
                 migration.target_policy_id,
-                migration.state.forge_stores.clock.now(),
+                migration.state.forge_stores.clock.now_unlocked(
+                    aster_forge_db::clock::WaitBound::RowLocksOf("a background task transaction"),
+                )?,
             )
             .await?;
             if moved {
@@ -1005,7 +1018,9 @@ async fn migrate_one_blob(
                 latest.id,
                 source_policy_id,
                 target_policy_id,
-                migration.state.forge_stores.clock.now(),
+                migration.state.forge_stores.clock.now_unlocked(
+                    aster_forge_db::clock::WaitBound::RowLocksOf("a background task transaction"),
+                )?,
             )
             .await?;
             let outcome = if moved {
@@ -1089,7 +1104,9 @@ async fn migrate_one_blob(
             target_policy_id,
             &target_hash,
             &target_path,
-            migration.state.forge_stores.clock.now(),
+            migration.state.forge_stores.clock.now_unlocked(
+                aster_forge_db::clock::WaitBound::RowLocksOf("a background task transaction"),
+            )?,
         )
         .await?;
         let outcome = if moved {
@@ -1204,7 +1221,12 @@ async fn merge_blob_records(
             txn,
             old_locked.id,
             target_locked.id,
-            state.forge_stores.clock.now(),
+            state
+                .forge_stores
+                .clock
+                .now_unlocked(aster_forge_db::clock::WaitBound::RowLocksOf(
+                    "a background task transaction",
+                ))?,
         )
         .await?;
         revision_repo::replace_blob_refs(txn, old_locked.id, target_locked.id).await?;
@@ -1212,7 +1234,12 @@ async fn merge_blob_records(
             txn,
             target_locked.id,
             old_locked.ref_count,
-            state.forge_stores.clock.now(),
+            state
+                .forge_stores
+                .clock
+                .now_unlocked(aster_forge_db::clock::WaitBound::RowLocksOf(
+                    "a background task transaction",
+                ))?,
         )
         .await?;
         file_repo::delete_blob_by_id(txn, old_locked.id).await?;

@@ -275,7 +275,11 @@ async fn update_with_audit_diff(
     if let Some(is_verified) = email_verified
         && is_verified != existing_email_verified
     {
-        active.email_verified_at = Set(is_verified.then_some(state.forge_stores().clock.now()));
+        active.email_verified_at = Set(is_verified.then_some(
+            state.forge_stores().clock.now_unlocked(
+                aster_forge_db::clock::WaitBound::RowLocksOf("a user account transaction"),
+            )?,
+        ));
     }
     if let Some(role) = role {
         active.role = Set(role);
@@ -310,7 +314,9 @@ async fn update_with_audit_diff(
         }
         active.policy_group_id = Set(Some(group_id));
     }
-    active.updated_at = Set(state.forge_stores().clock.now());
+    active.updated_at = Set(state.forge_stores().clock.now_unlocked(
+        aster_forge_db::clock::WaitBound::RowLocksOf("a user account transaction"),
+    )?);
     let updated = transaction::with_effects(
         state.writer_db(),
         CommitEffects::new(state),
@@ -434,13 +440,7 @@ pub async fn force_delete(
         state.writer_db(),
         StorageCommitEffects::new(state),
         async |txn, effects| {
-            force_delete_on(
-                txn,
-                effects,
-                target_user_id,
-                state.forge_stores.clock.as_ref(),
-            )
-            .await
+            force_delete_on(txn, effects, target_user_id, &state.forge_stores.clock).await
         },
     )
     .await?;
@@ -464,7 +464,7 @@ pub(crate) async fn force_delete_on<C>(
     txn: &C,
     effects: &mut StorageCommitEffects,
     target_user_id: i64,
-    clock: &dyn aster_forge_utils::time::Clock,
+    clock: &aster_forge_db::clock::Clock,
 ) -> Result<ForceDeleteSummary>
 where
     C: aster_forge_db::transaction::InTransaction,
@@ -473,8 +473,8 @@ where
         user_id: target_user_id,
     };
     PurgeGuard::Mutation.enforce_on(txn, scope, clock).await?;
-    let now = clock.now();
     let user = user_repo::lock_by_id(txn, target_user_id).await?;
+    let now = clock.now(&user)?;
     ensure_force_deletable(&user)?;
 
     let share_count = share_repo::delete_all_by_user(txn, target_user_id).await?;

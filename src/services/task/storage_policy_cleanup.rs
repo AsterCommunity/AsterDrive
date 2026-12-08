@@ -1,7 +1,8 @@
 //! 存储策略删除后的临时对象兜底清理任务。
 
+use aster_forge_db::clock::WaitBound;
 use aster_forge_tasks::TaskExecutionContext;
-use aster_forge_utils::time::{Clock as _, SystemClock};
+use aster_forge_utils::time::{SystemClock, TimeSource as _};
 use chrono::Duration;
 
 use crate::constants::HOUR_SECS;
@@ -62,11 +63,17 @@ pub(crate) async fn create_storage_policy_temp_cleanup_task(
         multipart_uploads: dedup_multipart_targets(multipart_uploads.iter().cloned()),
     };
 
-    let cleanup_after = state.forge_stores().clock.now()
-        + Duration::seconds(u64_to_i64(
-            TEMP_CLEANUP_GRACE_SECS,
-            "storage policy temp cleanup grace",
-        )?);
+    let cleanup_after =
+        state
+            .forge_stores()
+            .clock
+            .now_unlocked(aster_forge_db::clock::WaitBound::RowLocksOf(
+                "a background task transaction",
+            ))?
+            + Duration::seconds(u64_to_i64(
+                TEMP_CLEANUP_GRACE_SECS,
+                "storage policy temp cleanup grace",
+            )?);
     let task = insert_typed_task_record(
         state,
         state.writer_db(),
@@ -76,7 +83,9 @@ pub(crate) async fn create_storage_policy_temp_cleanup_task(
                 policy.id
             ),
             payload,
-            state.forge_stores().clock.now(),
+            state.forge_stores().clock.now_unlocked(
+                aster_forge_db::clock::WaitBound::RowLocksOf("a background task transaction"),
+            )?,
         )
         .next_run_at(cleanup_after)
         .status_text("Waiting for presigned URLs to expire".to_string()),
@@ -98,7 +107,7 @@ pub(super) async fn process_storage_policy_temp_cleanup_task(
     task: &background_task::Model,
     context: TaskExecutionContext,
 ) -> Result<()> {
-    let clock = state.forge_stores.clock.as_ref();
+    let clock = &state.forge_stores.clock;
     let lease_guard = context.lease_guard().clone();
     let payload = decode_payload_as::<StoragePolicyTempCleanupTask>(task)?;
     let mut steps = parse_task_steps_json(task.steps_json.as_ref().map(|raw| raw.as_ref()))?;
@@ -109,7 +118,7 @@ pub(super) async fn process_storage_policy_temp_cleanup_task(
         TASK_STEP_PREPARE_SOURCES,
         Some("Preparing deleted policy driver snapshot"),
         None,
-        clock,
+        clock.now_unlocked(WaitBound::NoLock)?,
     )?;
     mark_task_progress(
         state,
@@ -136,7 +145,7 @@ pub(super) async fn process_storage_policy_temp_cleanup_task(
         TASK_STEP_PREPARE_SOURCES,
         Some("Policy driver snapshot is ready"),
         None,
-        clock,
+        clock.now_unlocked(WaitBound::NoLock)?,
     )?;
     context.ensure_active()?;
     set_task_step_active(
@@ -144,7 +153,7 @@ pub(super) async fn process_storage_policy_temp_cleanup_task(
         TASK_STEP_CLEANUP_OBJECTS,
         Some("Deleting temporary upload objects"),
         Some((0, total_targets)),
-        clock,
+        clock.now_unlocked(WaitBound::NoLock)?,
     )?;
     mark_task_progress(
         state,
@@ -239,7 +248,7 @@ pub(super) async fn process_storage_policy_temp_cleanup_task(
         TASK_STEP_CLEANUP_OBJECTS,
         Some("Temporary upload cleanup finished"),
         Some((total_targets, total_targets)),
-        clock,
+        clock.now_unlocked(WaitBound::NoLock)?,
     )?;
     let result = spec::serialize_result::<StoragePolicyTempCleanupTask>(
         &StoragePolicyTempCleanupTaskResult {

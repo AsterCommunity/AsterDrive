@@ -219,7 +219,7 @@ pub(crate) async fn run_upload_completion_stage<C, Fut>(
     expected_status: UploadSessionStatus,
     success_log_message: &'static str,
     completion_future: Fut,
-    clock: &dyn aster_forge_utils::time::Clock,
+    clock: &aster_forge_db::clock::Clock,
 ) -> Result<file::Model>
 where
     C: ConnectionTrait,
@@ -233,7 +233,9 @@ where
         upload_id,
         session.status,
         expected_status,
-        clock.now(),
+        clock.now_unlocked(aster_forge_db::clock::WaitBound::RowLocksOf(
+            "an upload session transaction",
+        ))?,
     )
     .await?;
     let transition_elapsed_ms = transition_started_at.elapsed().as_millis();
@@ -259,7 +261,19 @@ where
         Err(error) => {
             let completion_elapsed_ms = completion_started_at.elapsed().as_millis();
             // The failure is stamped when it happens, not when the stage started.
-            handle_completion_error(db, upload_id, expected_status, &error, clock.now()).await;
+            match clock.now_unlocked(aster_forge_db::clock::WaitBound::RowLocksOf(
+                "an upload session transaction",
+            )) {
+                Ok(failed_at) => {
+                    handle_completion_error(db, upload_id, expected_status, &error, failed_at)
+                        .await;
+                }
+                Err(clock_error) => tracing::warn!(
+                    upload_id,
+                    error = %clock_error,
+                    "upload completion failure left unstamped"
+                ),
+            }
             tracing::debug!(
                 upload_id,
                 expected_status = ?expected_status,
@@ -496,7 +510,7 @@ mod tests {
             "concurrently-deleted-session",
             UploadSessionStatus::Uploading,
             UploadSessionStatus::Uploading,
-            aster_forge_utils::time::Clock::now(&aster_forge_utils::time::SystemClock),
+            aster_forge_utils::time::TimeSource::now(&aster_forge_utils::time::SystemClock),
         )
         .await
         .expect_err("a deleted session cannot acquire the assembly claim");

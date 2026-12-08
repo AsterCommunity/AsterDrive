@@ -89,7 +89,7 @@ pub(crate) async fn ensure_upload_parent_path_with_created<
         scope,
         crate::services::workspace::scope::WorkspaceOperation::CreateFolder,
         &crate::services::workspace::scope::WorkspaceAccessConstraints::default(),
-        state.forge_stores.clock.as_ref(),
+        &state.forge_stores.clock,
     )
     .await?;
     let now = access.now();

@@ -86,8 +86,10 @@ use steps::{parse_task_steps_json, serialize_task_steps};
 use types::{TaskInfo, TaskPresentation, TaskResult};
 
 pub(super) const DEFAULT_TASK_RETENTION_HOURS: i64 = 24;
-pub(super) const TASK_HEARTBEAT_INTERVAL_SECS: u64 = 10;
-pub(super) const TASK_PROCESSING_STALE_SECS: i64 = 60;
+pub(super) const TASK_HEARTBEAT_INTERVAL: std::time::Duration = std::time::Duration::from_secs(10);
+/// A processing task's lease: a worker whose heartbeats stop for this long is reclaimable.
+pub(super) const TASK_LEASE_TTL: aster_forge_tasks::LeaseTtl =
+    aster_forge_tasks::LeaseTtl::secs::<60>();
 pub(super) const TASK_DISPLAY_NAME_MAX_LEN: usize = 512;
 pub(super) const TASK_LAST_ERROR_MAX_LEN: usize = 1024;
 pub(super) const TASK_STATUS_TEXT_MAX_LEN: usize = 255;
@@ -123,7 +125,7 @@ pub(crate) async fn list_tasks_paginated_in_scope(
         scope,
         crate::services::workspace::scope::WorkspaceOperation::ReadMetadata,
         &crate::services::workspace::scope::WorkspaceAccessConstraints::default(),
-        state.forge_stores().clock.as_ref(),
+        &state.forge_stores().clock,
     )
     .await?;
 
@@ -204,7 +206,7 @@ pub(crate) async fn get_task_in_scope(
         scope,
         crate::services::workspace::scope::WorkspaceOperation::ReadMetadata,
         &crate::services::workspace::scope::WorkspaceAccessConstraints::default(),
-        state.forge_stores().clock.as_ref(),
+        &state.forge_stores().clock,
     )
     .await?;
     let task = background_task_repo::find_by_id(state.writer_db(), task_id).await?;
@@ -222,7 +224,7 @@ pub(crate) async fn retry_task_in_scope(
         scope,
         crate::services::workspace::scope::WorkspaceOperation::ReadMetadata,
         &crate::services::workspace::scope::WorkspaceAccessConstraints::default(),
-        state.forge_stores().clock.as_ref(),
+        &state.forge_stores().clock,
     )
     .await?;
     let task = background_task_repo::find_by_id(state.writer_db(), task_id).await?;
@@ -263,20 +265,30 @@ async fn retry_task_record(
     cleanup_task_temp_dir_for_task_kind(state, task.kind, task.id).await?;
     // 手动重试会复用同一条任务记录，而不是新建“子任务”。
     // 这样前端和审计侧只需要跟踪一个稳定 task_id。
+    // Step times are display progress: no lock precedes them (see `steps`).
     let steps_json = serialize_task_steps(&registry::initial_task_steps(
         task.kind,
-        state.forge_stores().clock.as_ref(),
+        state
+            .forge_stores()
+            .clock
+            .now_unlocked(aster_forge_db::clock::WaitBound::NoLock)?,
     ))?;
     let max_attempts = registry::max_attempts(state.runtime_config().as_ref(), task.kind);
 
-    let now = state.forge_stores().clock.now();
+    let now =
+        state
+            .forge_stores()
+            .clock
+            .now_unlocked(aster_forge_db::clock::WaitBound::RowLocksOf(
+                "a background task transaction",
+            ))?;
     let txn = aster_forge_db::transaction::begin(state.writer_db()).await?;
     crate::services::workspace::scope::authorize_workspace_on(
         &txn,
         scope,
         crate::services::workspace::scope::WorkspaceOperation::RetryTask,
         &crate::services::workspace::scope::WorkspaceAccessConstraints::default(),
-        state.forge_stores().clock.as_ref(),
+        &state.forge_stores().clock,
     )
     .await?;
     crate::services::workspace::scope::require_task_control_on(
@@ -287,7 +299,7 @@ async fn retry_task_record(
     .await?;
     match task.kind {
         BackgroundTaskKind::TrashPurgeAll => {
-            crate::services::files::trash::coordination::lock_scope_on(
+            let _scope_lock = crate::services::files::trash::coordination::lock_scope_on(
                 &txn,
                 task_scope(task)?.into(),
             )
@@ -655,12 +667,10 @@ impl<S: BackgroundTaskSpec> TypedTaskCreate<S> {
         self
     }
 
-    fn steps_json(
-        &self,
-        clock: &dyn aster_forge_utils::time::Clock,
-    ) -> Result<Option<StoredTaskSteps>> {
+    fn steps_json(&self, clock: &aster_forge_db::clock::Clock) -> Result<Option<StoredTaskSteps>> {
         if self.include_steps {
-            serialize_task_steps(&registry::initial_task_steps(S::KIND, clock)).map(Some)
+            let at = clock.now_unlocked(aster_forge_db::clock::WaitBound::NoLock)?;
+            serialize_task_steps(&registry::initial_task_steps(S::KIND, at)).map(Some)
         } else {
             Ok(None)
         }
@@ -679,7 +689,7 @@ impl<S: BackgroundTaskSpec> TypedTaskCreate<S> {
         state: &impl SharedRuntimeState,
     ) -> Result<background_task::ActiveModel> {
         let payload_json = spec::serialize_payload::<S>(&self.payload)?;
-        let steps_json = self.steps_json(state.forge_stores().clock.as_ref())?;
+        let steps_json = self.steps_json(&state.forge_stores().clock)?;
         let status_text = self.status_text_for_insert();
         let last_error = self.last_error_for_insert();
 
@@ -764,7 +774,9 @@ pub(in crate::services::task) async fn create_typed_task_record<S: BackgroundTas
         TypedTaskCreate::<S>::new(
             display_name,
             payload.clone(),
-            state.forge_stores().clock.now(),
+            state.forge_stores().clock.now_unlocked(
+                aster_forge_db::clock::WaitBound::RowLocksOf("a background task transaction"),
+            )?,
         )
         .in_scope(scope),
     )
@@ -813,7 +825,7 @@ pub(super) async fn mark_task_progress(
         total,
         status_text,
         steps,
-        state.forge_stores().clock.as_ref(),
+        &state.forge_stores().clock,
     )
     .await
 }
@@ -825,22 +837,22 @@ pub(super) async fn update_task_progress_db(
     total: i64,
     status_text: Option<&str>,
     steps: &[TaskStepInfo],
-    clock: &dyn aster_forge_utils::time::Clock,
+    clock: &aster_forge_db::clock::Clock,
 ) -> Result<()> {
     let status_text = status_text.map(truncate_status_text);
     let steps_json = serialize_task_steps(steps)?;
     let lease = lease_guard.lease();
-    let now = clock.now();
+    // Progress is display state written with the task row, which a heartbeat may hold.
+    let now = clock.now_unlocked(aster_forge_db::clock::WaitBound::RowLocksOf(
+        "a background task transaction",
+    ))?;
     if background_task_repo::mark_progress(
         db,
         background_task_repo::TaskProgressUpdate {
             id: lease.task_id,
             processing_token: lease.processing_token,
             now,
-            lease_expires_at: aster_forge_tasks::task_lease_expires_at(
-                now,
-                TASK_PROCESSING_STALE_SECS,
-            ),
+            lease_expires_at: TASK_LEASE_TTL.expires_at(now),
             current,
             total,
             status_text: status_text.as_deref(),
@@ -862,7 +874,13 @@ pub(super) async fn set_task_runtime_json(
     runtime_json: Option<&str>,
 ) -> Result<()> {
     let lease = lease_guard.lease();
-    let now = state.forge_stores().clock.now();
+    let now =
+        state
+            .forge_stores()
+            .clock
+            .now_unlocked(aster_forge_db::clock::WaitBound::RowLocksOf(
+                "a background task transaction",
+            ))?;
     if background_task_repo::set_runtime_json(
         state.writer_db(),
         lease.task_id,
@@ -885,7 +903,13 @@ pub(super) async fn set_task_display_name(
     display_name: &str,
 ) -> Result<()> {
     let lease = lease_guard.lease();
-    let now = state.forge_stores().clock.now();
+    let now =
+        state
+            .forge_stores()
+            .clock
+            .now_unlocked(aster_forge_db::clock::WaitBound::RowLocksOf(
+                "a background task transaction",
+            ))?;
     let display_name = truncate_display_name(display_name);
     if background_task_repo::set_display_name(
         state.writer_db(),
@@ -912,7 +936,13 @@ pub(super) async fn mark_task_succeeded(
     status_text: Option<&str>,
     steps: &[TaskStepInfo],
 ) -> Result<()> {
-    let now = state.forge_stores().clock.now();
+    let now =
+        state
+            .forge_stores()
+            .clock
+            .now_unlocked(aster_forge_db::clock::WaitBound::RowLocksOf(
+                "a background task transaction",
+            ))?;
     let status_text = status_text.map(truncate_status_text);
     let steps_json = serialize_task_steps(steps)?;
     let lease = lease_guard.lease();
@@ -1861,7 +1891,7 @@ mod tests {
         let create = TypedTaskCreate::<crate::services::task::spec::ThumbnailGenerateTask>::new(
             "thumbnail",
             payload,
-            aster_forge_utils::time::Clock::now(&aster_forge_utils::time::SystemClock),
+            aster_forge_utils::time::TimeSource::now(&aster_forge_utils::time::SystemClock),
         )
         .status_text(long_status_text)
         .last_error(Some(long_error));

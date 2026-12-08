@@ -60,8 +60,16 @@ async fn cleanup_team_upload_sessions(
                 state.writer_db(),
                 &session.id,
                 session.status,
-                state.forge_stores.clock.now(),
-                state.forge_stores.clock.now(),
+                state.forge_stores.clock.now_unlocked(
+                    aster_forge_db::clock::WaitBound::RowLocksOf(
+                        "a workspace mutation transaction",
+                    ),
+                )?,
+                state.forge_stores.clock.now_unlocked(
+                    aster_forge_db::clock::WaitBound::RowLocksOf(
+                        "a workspace mutation transaction",
+                    ),
+                )?,
             )
             .await?
         {
@@ -307,7 +315,14 @@ async fn force_delete_archived_team(state: &PrimaryAppState, team: team::Model) 
 /// returning the number of teams removed and writing a cleanup audit record per team.
 pub async fn cleanup_expired_archived_teams(state: &PrimaryAppState) -> Result<u64> {
     let retention_days = load_team_archive_retention_days(state);
-    let cutoff = state.forge_stores.clock.now() - chrono::Duration::days(retention_days);
+    let cutoff =
+        state
+            .forge_stores
+            .clock
+            .now_unlocked(aster_forge_db::clock::WaitBound::RowLocksOf(
+                "a workspace mutation transaction",
+            ))?
+            - chrono::Duration::days(retention_days);
     let expired = team_repo::find_archived_before(state.writer_db(), cutoff).await?;
 
     let mut deleted = 0u64;

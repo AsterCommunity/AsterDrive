@@ -11,7 +11,6 @@ use crate::errors::{AsterError, Result};
 use crate::services::ops::config::SystemConfig;
 use aster_forge_config::SystemConfigEntry;
 use aster_forge_config::{ConfigSource, ConfigValue, ConfigValueType};
-use aster_forge_utils::time::{Clock as _, SystemClock};
 use secrecy::ExposeSecret;
 use std::{
     collections::{BTreeSet, HashMap},
@@ -27,8 +26,9 @@ pub(super) struct NormalizedImportItem {
 }
 
 impl NormalizedImportItem {
-    pub(super) fn preview(&self) -> SystemConfig {
-        let mut view = preview_system_config(&self.key, &self.value);
+    /// `at` is the preview's display time (`NoLock`).
+    pub(super) fn preview(&self, at: chrono::DateTime<chrono::Utc>) -> SystemConfig {
+        let mut view = preview_system_config(&self.key, &self.value, at);
         view.visibility = self.visibility;
         if self.is_sensitive {
             view.value = ConfigValue::redacted();
@@ -232,7 +232,11 @@ pub(super) fn parse_cli_config_value(key: &str, value: &str) -> Result<ConfigVal
     Ok(ConfigValue::StringArray(values))
 }
 
-pub(super) fn preview_system_config(key: &str, value: &str) -> SystemConfig {
+pub(super) fn preview_system_config(
+    key: &str,
+    value: &str,
+    at: chrono::DateTime<chrono::Utc>,
+) -> SystemConfig {
     let model = if let Some(def) = CONFIG_REGISTRY.get(key) {
         SystemConfigEntry {
             id: 0,
@@ -246,8 +250,7 @@ pub(super) fn preview_system_config(key: &str, value: &str) -> SystemConfig {
             namespace: String::new(),
             category: def.category.to_string(),
             description: def.description.to_string(),
-            // Wall clock: the offline CLI has no runtime state; its process clock is the system clock.
-            updated_at: SystemClock.now(),
+            updated_at: at,
             updated_by: None,
         }
     } else {
@@ -263,8 +266,7 @@ pub(super) fn preview_system_config(key: &str, value: &str) -> SystemConfig {
             namespace: String::new(),
             category: String::new(),
             description: String::new(),
-            // Wall clock: the offline CLI has no runtime state; its process clock is the system clock.
-            updated_at: SystemClock.now(),
+            updated_at: at,
             updated_by: None,
         }
     };

@@ -50,7 +50,7 @@ impl AsterDavFs {
                     self.scope,
                     crate::services::workspace::scope::WorkspaceOperation::Move,
                     &self.access_constraints,
-                    self.state.forge_stores.clock.as_ref(),
+                    &self.state.forge_stores.clock,
                 )
                 .await
                 .map_err(super::super::map_product_mutation_error)?;

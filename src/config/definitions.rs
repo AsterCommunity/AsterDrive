@@ -2684,6 +2684,8 @@ pub static CONFIG_REGISTRY: aster_forge_config::ConfigRegistry =
 
 /// 已弃用但仍需在数据库中清理的 `system_config` 键。
 /// bootstrap 阶段由 `SystemConfigDbBinding::delete_deprecated_keys` 删除这些行。
+// TODO(1.0): deletes system_config rows of retired keys at bootstrap; remove when the supported
+// upgrade floor is past the last release that stored any of them.
 pub const DEPRECATED_SYSTEM_CONFIG_KEYS: &[&str] = &[
     "node_runtime_mode",
     "thumbnail_default_processor",

@@ -24,7 +24,7 @@ pub fn build_storage_change_bus(
     config: &aster_forge_config::ConfigSyncConfig,
 ) -> Result<StorageChangeBus> {
     let transport = if config.backend.trim().eq_ignore_ascii_case("redis") {
-        let topic = storage_change_topic(&config.topic);
+        let topic = storage_change_topic()?;
         let bus = match &config.endpoint {
             aster_forge_config::ConfigSyncEndpoint::Url(endpoint) => {
                 aster_forge_events::RedisEventBus::from_url(endpoint.trim(), topic)
@@ -41,10 +41,13 @@ pub fn build_storage_change_bus(
             ),
         }
         // The endpoint comes from `config_sync`: a refused one stops startup as a configuration
-        // error. The event bus error shows only its kind and code, never the URL or credentials.
+        // error. Built at startup, so the cause chain (an invalid endpoint, a negative Redis
+        // database) is for the operator; each link shows only its kind and code, never the URL or
+        // credentials.
         .map_err(|error| {
             AsterError::config_error(format!(
-                "failed to configure cross-instance storage events: {error}"
+                "failed to configure cross-instance storage events: {}",
+                aster_forge_utils::error::OperatorDetail::new(&error)
             ))
         })?;
         Some(bus)
@@ -141,13 +144,14 @@ fn requires_authoritative_sync(state: aster_forge_events::EventConnectionState) 
     )
 }
 
-fn storage_change_topic(config_topic: &str) -> String {
-    let topic = config_topic.trim();
-    if let Some(prefix) = topic.strip_suffix(".config_reload") {
-        format!("{prefix}.{STORAGE_CHANGE_TOPIC_SUFFIX}")
-    } else {
-        format!("{topic}.{STORAGE_CHANGE_TOPIC_SUFFIX}")
-    }
+/// `<product namespace>.storage_events`: a constant of the product, so a failure is a build
+/// defect, never a configuration one.
+fn storage_change_topic() -> Result<aster_forge_utils::reverse_dns::ReverseDns> {
+    crate::config::PRODUCT_NAMESPACE
+        .join(STORAGE_CHANGE_TOPIC_SUFFIX)
+        .map_err(|error| {
+            AsterError::internal_error(format!("invalid storage event topic: {error}"))
+        })
 }
 
 fn encode_transport_message(
@@ -187,14 +191,10 @@ mod tests {
     use aster_forge_config::ConfigSyncConfig;
 
     #[test]
-    fn derives_storage_topic_without_reusing_config_channel() {
+    fn storage_topic_is_the_product_namespace_storage_events() {
         assert_eq!(
-            storage_change_topic("aster_drive.config_reload"),
-            "aster_drive.storage_events"
-        );
-        assert_eq!(
-            storage_change_topic("custom.notifications"),
-            "custom.notifications.storage_events"
+            storage_change_topic().unwrap().as_str(),
+            "com.astercosm.drive.storage_events"
         );
     }
 
@@ -288,7 +288,6 @@ mod tests {
         let config = ConfigSyncConfig {
             backend: "redis".to_string(),
             endpoint: "http://operator:s3cret-token@cache.internal:6379/0".into(),
-            topic: "aster_drive.config_reload".to_string(),
         };
 
         let error = build_storage_change_bus(&config)
@@ -308,14 +307,16 @@ mod tests {
         let config = ConfigSyncConfig {
             backend: "redis".to_string(),
             endpoint: "redis://127.0.0.1:6379/0".into(),
-            topic: "aster_drive.config_reload".to_string(),
         };
         let bus = build_storage_change_bus(&config).expect("valid Redis config should be accepted");
+        let transport = bus
+            .transport()
+            .expect("Redis backend should create a transport");
+        assert_eq!(transport.topic(), &storage_change_topic().unwrap());
+        // Pub/Sub is not scoped by the Redis database, so the channel names it.
         assert_eq!(
-            bus.transport()
-                .expect("Redis backend should create a transport")
-                .topic(),
-            "aster_drive.storage_events"
+            transport.channel(),
+            "com:astercosm:drive:storage_events:db0"
         );
     }
 
@@ -325,7 +326,6 @@ mod tests {
             let config = ConfigSyncConfig {
                 backend: "redis".to_string(),
                 endpoint: endpoint.into(),
-                topic: "aster_drive.config_reload".to_string(),
             };
             let error = match build_storage_change_bus(&config) {
                 Ok(_) => panic!("invalid Redis endpoint should fail configuration"),
@@ -344,7 +344,6 @@ mod tests {
                 Some("raw user".to_string()),
                 Some("raw#password".to_string()),
             ),
-            topic: "aster_drive.config_reload".to_string(),
         };
 
         let bus = build_storage_change_bus(&config)
@@ -353,7 +352,7 @@ mod tests {
             bus.transport()
                 .expect("Redis backend should create a transport")
                 .topic(),
-            "aster_drive.storage_events"
+            &storage_change_topic().unwrap()
         );
     }
 

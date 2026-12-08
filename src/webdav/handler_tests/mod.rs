@@ -140,7 +140,7 @@ async fn build_webdav_test_state(
         .expect("webdav handler policy snapshot should reload");
 
     let runtime_config = Arc::new(RuntimeConfig::new());
-    let cache = cache::create_cache_with_policy(
+    let cache = cache::create_cache(
         &CacheConfig {
             ..Default::default()
         },
@@ -168,7 +168,9 @@ async fn build_webdav_test_state(
         policy_snapshot,
         config: Arc::new(config),
         cache,
-        config_sync: aster_forge_config::ConfigSyncRuntime::disabled_for_test("aster_drive"),
+        config_sync: aster_forge_config::ConfigSyncRuntime::disabled_for_test(
+            crate::config::PRODUCT_NAMESPACE,
+        ),
         metrics: aster_drive_metrics::NoopMetrics::arc(),
         mail_sender: sender::runtime_sender(runtime_config),
         storage_change_bus,
@@ -190,7 +192,13 @@ async fn create_root_file(
     size: i64,
     storage_path: &str,
 ) -> (file::Model, file_blob::Model) {
-    let now = state.forge_stores.clock.now();
+    let now =
+        state
+            .forge_stores
+            .clock
+            .now_unlocked(aster_forge_db::clock::WaitBound::RowLocksOf(
+                "a WebDAV transaction",
+            ))?;
     let blob = file_repo::create_blob(
         state.writer_db(),
         file_blob::ActiveModel {
@@ -245,7 +253,13 @@ async fn create_test_folder(
     name: &str,
     parent_id: Option<i64>,
 ) -> folder_entity::Model {
-    let now = state.forge_stores.clock.now();
+    let now =
+        state
+            .forge_stores
+            .clock
+            .now_unlocked(aster_forge_db::clock::WaitBound::RowLocksOf(
+                "a WebDAV transaction",
+            ))?;
     folder_entity::ActiveModel {
         name: Set(name.to_string()),
         parent_id: Set(parent_id),

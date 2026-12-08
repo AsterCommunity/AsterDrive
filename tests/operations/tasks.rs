@@ -1670,7 +1670,11 @@ async fn test_outcome_writes_atomically_fence_cancellation_and_processing_token(
                         SystemClock.now() + Duration::seconds(30),
                         "retry outcome",
                         Some("[]"),
-                        state.forge_stores.clock.now(),
+                        state
+                            .forge_stores
+                            .clock
+                            .now_unlocked(aster_forge_db::clock::WaitBound::NoLock)
+                            .unwrap(),
                     )
                     .await
                 }

@@ -55,7 +55,7 @@ pub(super) async fn cleanup_expired_entity_namespaces(
             )
             .await?;
             if removed != 0 {
-                lock_namespace_repo::increment_generation(txn, namespace).await?;
+                lock_namespace_repo::increment_generation(txn, &namespace).await?;
             }
             Ok::<_, crate::errors::AsterError>(())
         })
@@ -66,7 +66,13 @@ pub(super) async fn cleanup_expired_entity_namespaces(
 
 /// Remove expired locks in short namespace-serialized transactions.
 pub async fn cleanup_expired(state: &impl SharedRuntimeState) -> Result<u64> {
-    let now = state.forge_stores().clock.now();
+    let now =
+        state
+            .forge_stores()
+            .clock
+            .now_unlocked(aster_forge_db::clock::WaitBound::RowLocksOf(
+                "a workspace mutation transaction",
+            ))?;
     let namespace_ids = lock_repo::find_expired_before(state.writer_db(), now)
         .await?
         .into_iter()
@@ -80,7 +86,7 @@ pub async fn cleanup_expired(state: &impl SharedRuntimeState) -> Result<u64> {
             let affected =
                 lock_repo::delete_expired_by_namespace_before(txn, namespace_id, now).await?;
             if affected != 0 {
-                lock_namespace_repo::increment_generation(txn, namespace).await?;
+                lock_namespace_repo::increment_generation(txn, &namespace).await?;
             }
             Ok::<u64, crate::errors::AsterError>(affected)
         })
@@ -126,7 +132,7 @@ pub(crate) async fn delete_all_held_by_on<C: aster_forge_db::transaction::InTran
         let affected =
             lock_repo::delete_by_owner_in_namespace(db, namespace_id, holder_user_id).await?;
         if affected != 0 {
-            lock_namespace_repo::increment_generation(db, namespace).await?;
+            lock_namespace_repo::increment_generation(db, &namespace).await?;
             removed = removed.saturating_add(affected);
         }
     }

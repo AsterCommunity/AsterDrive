@@ -12,7 +12,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     )?;
     let provider = provider
         .with_profile(
-            "com.astercosm.drive",
+            &aster_forge_utils::reverse_dns::ReverseDns::new("com.astercosm.drive"),
             aster_forge_metrics::METRICS_PROFILE_VERSION,
         )?
         .with_prometheus()?

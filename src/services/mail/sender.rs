@@ -59,7 +59,11 @@ pub async fn send_test_email(
     email: &str,
     triggered_by: Option<&str>,
 ) -> Result<()> {
-    let timestamp = state.forge_stores().clock.now().to_rfc3339();
+    let timestamp = state
+        .forge_stores()
+        .clock
+        .now_unlocked(aster_forge_db::clock::WaitBound::NoLock)?
+        .to_rfc3339();
     let site_url = site_url::public_site_url(state.runtime_config())
         .unwrap_or_else(|| "(not configured)".to_string());
     let triggered_by = triggered_by.unwrap_or("admin");

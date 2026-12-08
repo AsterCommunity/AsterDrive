@@ -1,7 +1,7 @@
 //! 存储策略服务子模块：`groups`。
 
 use aster_forge_db::transaction;
-use aster_forge_utils::time::{Clock as _, SystemClock};
+use aster_forge_utils::time::{SystemClock, TimeSource as _};
 use chrono::Utc;
 use sea_orm::Set;
 
@@ -195,7 +195,9 @@ pub async fn create_group(
         state.writer_db(),
         CommitEffects::new(state),
         async |txn, effects| {
-            let now = state.forge_stores().clock.now();
+            let now = state.forge_stores().clock.now_unlocked(
+                aster_forge_db::clock::WaitBound::RowLocksOf("a storage topology transaction"),
+            )?;
             let group = policy_group_repo::create_group(
                 txn,
                 storage_policy_group::ActiveModel {
@@ -323,7 +325,9 @@ pub async fn update_group(
             if let Some(value) = execution_preference {
                 active.upload_execution_preference = Set(value.as_str().to_string());
             }
-            active.updated_at = Set(state.forge_stores().clock.now());
+            active.updated_at = Set(state.forge_stores().clock.now_unlocked(
+                aster_forge_db::clock::WaitBound::RowLocksOf("a storage topology transaction"),
+            )?);
             // Every profile mutation invalidates compiled placement snapshot entries.
             active.routing_revision = Set(active
                 .routing_revision
@@ -433,7 +437,13 @@ pub async fn migrate_group_assignments(
         ));
     }
 
-    let now = state.forge_stores().clock.now();
+    let now =
+        state
+            .forge_stores()
+            .clock
+            .now_unlocked(aster_forge_db::clock::WaitBound::RowLocksOf(
+                "a storage topology transaction",
+            ))?;
     let (affected_users, affected_teams) = transaction::with_effects(
         state.writer_db(),
         CommitEffects::new(state),

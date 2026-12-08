@@ -1,7 +1,7 @@
 //! 仓储模块：`lock_namespace_repo`。
 
 use aster_forge_db::lock::LockingSelect;
-use aster_forge_utils::time::{Clock as _, SystemClock};
+use aster_forge_utils::time::{SystemClock, TimeSource as _};
 use sea_orm::{
     ActiveModelTrait, ColumnTrait, ConnectionTrait, DbBackend, EntityTrait, IntoActiveModel,
     QueryFilter, Set,
@@ -18,7 +18,7 @@ pub async fn ensure_and_lock<C: aster_forge_db::transaction::InTransaction>(
     db: &C,
     workspace_type: LockWorkspaceType,
     workspace_id: i64,
-) -> Result<resource_lock_namespace::Model> {
+) -> Result<aster_forge_db::lock::Locked<'_, resource_lock_namespace::Model>> {
     // Wall clock: informational stamp; no decision reads it.
     let now = SystemClock.now();
     resource_lock_namespace::Entity::insert(resource_lock_namespace::ActiveModel {
@@ -42,12 +42,8 @@ pub async fn ensure_and_lock<C: aster_forge_db::transaction::InTransaction>(
         .filter(resource_lock_namespace::Column::WorkspaceId.eq(workspace_id))
         .one_for_update(db)
         .await
-        .map(|locked| {
-            locked
-                .into_option()
-                .map(aster_forge_db::lock::Locked::into_row)
-        })
         .map_err(AsterError::from)?
+        .into_option()
         .ok_or_else(|| AsterError::internal_error("resource lock namespace disappeared"))
 }
 
@@ -84,7 +80,7 @@ pub async fn find_by_workspace<C: ConnectionTrait>(
 pub async fn lock_by_id<C: aster_forge_db::transaction::InTransaction>(
     db: &C,
     namespace_id: i64,
-) -> Result<resource_lock_namespace::Model> {
+) -> Result<aster_forge_db::lock::Locked<'_, resource_lock_namespace::Model>> {
     if db.get_database_backend() == DbBackend::Sqlite {
         resource_lock_namespace::Entity::update_many()
             .col_expr(
@@ -99,12 +95,8 @@ pub async fn lock_by_id<C: aster_forge_db::transaction::InTransaction>(
     resource_lock_namespace::Entity::find_by_id(namespace_id)
         .one_for_update(db)
         .await
-        .map(|locked| {
-            locked
-                .into_option()
-                .map(aster_forge_db::lock::Locked::into_row)
-        })
         .map_err(AsterError::from)?
+        .into_option()
         .ok_or_else(|| AsterError::record_not_found("resource lock namespace"))
 }
 
@@ -113,13 +105,13 @@ pub async fn lock_by_id<C: aster_forge_db::transaction::InTransaction>(
 /// holders that read the old value.
 pub async fn increment_generation<C: ConnectionTrait>(
     db: &C,
-    namespace: resource_lock_namespace::Model,
+    namespace: &resource_lock_namespace::Model,
 ) -> Result<resource_lock_namespace::Model> {
     let generation = namespace
         .generation
         .checked_add(1)
         .ok_or_else(|| AsterError::internal_error("resource lock generation overflow"))?;
-    let mut active = namespace.into_active_model();
+    let mut active = namespace.clone().into_active_model();
     active.generation = Set(generation);
     // Wall clock: informational stamp; no decision reads it.
     active.updated_at = Set(SystemClock.now());

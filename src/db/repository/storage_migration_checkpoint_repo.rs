@@ -1,6 +1,6 @@
 //! `storage_migration_checkpoint` 仓储模块。
 
-use aster_forge_utils::time::{Clock as _, SystemClock};
+use aster_forge_utils::time::{SystemClock, TimeSource as _};
 use sea_orm::{
     ActiveModelTrait, ColumnTrait, Condition, ConnectionTrait, DatabaseConnection, EntityTrait,
     ExprTrait, QueryFilter, RelationTrait, Set, sea_query::Expr,

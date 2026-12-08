@@ -7,7 +7,7 @@ use crate::errors::{AsterError, Result};
 use crate::storage::DriverRegistry;
 use aster_drive_metrics::SharedMetricsRecorder;
 use aster_forge_utils::id::RuntimeId;
-use aster_forge_utils::time::{Clock, SystemClock};
+use aster_forge_utils::time::{SystemClock, TimeSource};
 use std::sync::Arc;
 
 pub(super) struct CommonRuntimeParts {
@@ -36,14 +36,21 @@ pub(super) async fn prepare_common(
     // One runtime id per process: the config sync instance, the mail outbox claimant and the
     // owner of every runtime lease and scheduled task claim.
     let instance = RuntimeId::generate();
-    // The process's one clock: production reads the system clock.
-    let clock: Arc<dyn Clock> = Arc::new(SystemClock);
+    // The process's one time source: production reads the system clock.
+    let time_source: Arc<dyn TimeSource> = Arc::new(SystemClock);
     let config_sync = aster_forge_config::build_config_sync_runtime_with_runtime_id(
         &cfg.config_sync,
-        crate::services::ops::config::runtime::CONFIG_RELOAD_NAMESPACE,
+        crate::config::PRODUCT_NAMESPACE,
         instance.to_string(),
     )
-    .map_err(crate::services::ops::config::runtime::map_config_core_error)?;
+    .map_err(|error| {
+        // Startup only: the cause (an invalid endpoint, a negative Redis database) is for the
+        // operator.
+        AsterError::config_error(format!(
+            "config sync cannot start: {}",
+            error.operator_detail()
+        ))
+    })?;
     let metrics =
         aster_drive_metrics::create_metrics_recorder(crate::config::metrics::create_provider(
             &cfg.observability,
@@ -53,8 +60,14 @@ pub(super) async fn prepare_common(
         )?)
         .map_err(|error| AsterError::config_error(error.to_string()))?;
     let mut db_handles = db::connection::open(&cfg.database_config()?, &metrics).await?;
-    let initialized =
-        initialize_database_state(db_handles.writer(), cfg.as_ref(), mode, instance, clock).await?;
+    let initialized = initialize_database_state(
+        db_handles.writer(),
+        cfg.as_ref(),
+        mode,
+        instance,
+        time_source,
+    )
+    .await?;
     let connector_registry = Arc::new(initialized.connector_registry);
     if matches!(mode, NodeRuntimeMode::Primary) {
         crate::services::ops::deployment::validate_primary_topology(
@@ -125,7 +138,7 @@ async fn create_runtime_cache(
         )),
         None => aster_forge_cache::CacheMetrics::disabled(),
     };
-    aster_forge_cache::create_cache_with_policy(&cfg.cache, failure_policy, cache_metrics)
+    aster_forge_cache::create_cache(&cfg.cache, failure_policy, cache_metrics)
         .await
         .map_err(|error| {
             // Startup only: the operator needs the cause (a refused connection, a TLS
@@ -147,19 +160,19 @@ pub struct InitializedDatabase {
 
 /// Apply schema migrations and initialize product configuration before opening listeners.
 /// Fresh deployments remain in administrator/storage setup instead of creating an implicit storage policy.
-/// `instance` is the process's runtime id and `clock` its one clock, which every Forge store and
-/// every time-sensitive product rule reads.
+/// `instance` is the process's runtime id and `time_source` its one time source, behind the clock
+/// every Forge store and every time-sensitive product rule reads.
 pub async fn initialize_database_state(
     database: &sea_orm::DatabaseConnection,
     cfg: &crate::config::Config,
     mode: NodeRuntimeMode,
     instance: RuntimeId,
-    clock: Arc<dyn Clock>,
+    time_source: Arc<dyn TimeSource>,
 ) -> Result<InitializedDatabase> {
     // TODO(qiniu-native-0.8.0): remove the one-time V1 online conversion entry
     // after the native Kodo upgrade window closes.
     crate::storage::connectors::qiniu::upgrade::convert(database, cfg).await?;
-    let forge_stores = crate::db::connection::migrate(database, instance, clock).await?;
+    let forge_stores = crate::db::connection::migrate(database, instance, time_source).await?;
     let connector_registry = crate::storage::connectors::builtin_storage_connector_registry()?;
 
     if let Some(sqlite_search) = db::sqlite_search::ensure_sqlite_search_ready(database).await? {
@@ -274,12 +287,8 @@ mod tests {
 
     #[tokio::test]
     async fn runtime_cache_accepts_a_rediss_endpoint() {
-        // Drive selects the Redis TLS backend: a `rediss://` endpoint builds a client.
-        aster_forge_redis::client(&aster_forge_redis::RedisEndpoint::Url(
-            "rediss://cache.internal:6380/0".to_owned(),
-        ))
-        .expect("the Drive build should compile Redis TLS");
-
+        // The cache's default Redis client compiles rustls: a `rediss://` endpoint gets as far as
+        // connecting instead of being refused as TLS this build lacks.
         let listener = TcpListener::bind("127.0.0.1:0")
             .expect("cache startup test should reserve a local port");
         let unavailable_endpoint = format!(

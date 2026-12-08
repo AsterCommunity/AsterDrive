@@ -168,7 +168,7 @@ async fn init_upload_for_scope_impl(
         scope,
         crate::services::workspace::scope::WorkspaceOperation::ReadMetadata,
         &crate::services::workspace::scope::WorkspaceAccessConstraints::default(),
-        state.forge_stores.clock.as_ref(),
+        &state.forge_stores.clock,
     )
     .await?;
     tracing::debug!(
@@ -317,7 +317,13 @@ async fn init_chunked_upload_session(
     )?;
     let chunk_size = ctx.policy.chunk_size;
     let total_chunks = numbers::calc_total_chunks(ctx.total_size, chunk_size, "chunked upload")?;
-    let now = state.forge_stores.clock.now();
+    let now =
+        state
+            .forge_stores
+            .clock
+            .now_unlocked(aster_forge_db::clock::WaitBound::RowLocksOf(
+                "an upload session transaction",
+            ))?;
     let expires_at = now + Duration::hours(24);
     let session_kind = session_kind_for_transport(transport, UploadTransport::Chunked)?;
     let staging_admission = staging_admission.ok_or_else(|| {

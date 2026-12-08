@@ -79,10 +79,13 @@ pub(crate) async fn create_token_for_file_in_scope_for_origin(
     request_origin: RequestOrigin<'_>,
 ) -> Result<PreviewLinkInfo> {
     let file = storage::verify_file_access(state, scope, file_id).await?;
-    let payload = build_payload(
-        PreviewSubject::File { file_id: file.id },
-        state.forge_stores().clock.now(),
-    );
+    let payload =
+        build_payload(
+            PreviewSubject::File { file_id: file.id },
+            state.forge_stores().clock.now_unlocked(
+                aster_forge_db::clock::WaitBound::RowLocksOf("a workspace mutation transaction"),
+            )?,
+        );
     build_link_for_file(state, &file, &payload, Some(request_origin)).await
 }
 
@@ -92,13 +95,16 @@ pub async fn create_token_for_shared_file(
     share_token: &str,
 ) -> Result<PreviewLinkInfo> {
     let (share, file) = load_shared_file_ignoring_download_limit(state, share_token).await?;
-    let payload = build_payload(
-        PreviewSubject::SharedFile {
-            share_id: share.id,
-            file_id: file.id,
-        },
-        state.forge_stores().clock.now(),
-    );
+    let payload =
+        build_payload(
+            PreviewSubject::SharedFile {
+                share_id: share.id,
+                file_id: file.id,
+            },
+            state.forge_stores().clock.now_unlocked(
+                aster_forge_db::clock::WaitBound::RowLocksOf("a workspace mutation transaction"),
+            )?,
+        );
     build_link_for_shared_file(state, &share, &file, &payload, None).await
 }
 
@@ -110,13 +116,16 @@ pub async fn create_token_for_shared_file_for_origin(
     request_origin: RequestOrigin<'_>,
 ) -> Result<PreviewLinkInfo> {
     let (share, file) = load_shared_file_ignoring_download_limit(state, share_token).await?;
-    let payload = build_payload(
-        PreviewSubject::SharedFile {
-            share_id: share.id,
-            file_id: file.id,
-        },
-        state.forge_stores().clock.now(),
-    );
+    let payload =
+        build_payload(
+            PreviewSubject::SharedFile {
+                share_id: share.id,
+                file_id: file.id,
+            },
+            state.forge_stores().clock.now_unlocked(
+                aster_forge_db::clock::WaitBound::RowLocksOf("a workspace mutation transaction"),
+            )?,
+        );
     build_link_for_shared_file(state, &share, &file, &payload, Some(request_origin)).await
 }
 
@@ -129,13 +138,16 @@ pub async fn create_token_for_shared_folder_file(
 ) -> Result<PreviewLinkInfo> {
     let (share, file) =
         load_shared_folder_file_ignoring_download_limit(state, share_token, file_id).await?;
-    let payload = build_payload(
-        PreviewSubject::SharedFile {
-            share_id: share.id,
-            file_id: file.id,
-        },
-        state.forge_stores().clock.now(),
-    );
+    let payload =
+        build_payload(
+            PreviewSubject::SharedFile {
+                share_id: share.id,
+                file_id: file.id,
+            },
+            state.forge_stores().clock.now_unlocked(
+                aster_forge_db::clock::WaitBound::RowLocksOf("a workspace mutation transaction"),
+            )?,
+        );
     build_link_for_shared_file(state, &share, &file, &payload, None).await
 }
 
@@ -150,13 +162,16 @@ pub async fn create_token_for_shared_folder_file_for_origin(
 ) -> Result<PreviewLinkInfo> {
     let (share, file) =
         load_shared_folder_file_ignoring_download_limit(state, share_token, file_id).await?;
-    let payload = build_payload(
-        PreviewSubject::SharedFile {
-            share_id: share.id,
-            file_id: file.id,
-        },
-        state.forge_stores().clock.now(),
-    );
+    let payload =
+        build_payload(
+            PreviewSubject::SharedFile {
+                share_id: share.id,
+                file_id: file.id,
+            },
+            state.forge_stores().clock.now_unlocked(
+                aster_forge_db::clock::WaitBound::RowLocksOf("a workspace mutation transaction"),
+            )?,
+        );
     build_link_for_shared_file(state, &share, &file, &payload, Some(request_origin)).await
 }
 
@@ -298,7 +313,12 @@ async fn resolve_token(
     let (payload_segment, signature) = split_token(token)?;
     let payload = decode_payload(payload_segment)?;
     let expires_at = decode_expiry(payload.exp)?;
-    if expires_at <= state.forge_stores().clock.now() {
+    if expires_at
+        <= state
+            .forge_stores()
+            .clock
+            .now_unlocked(aster_forge_db::clock::WaitBound::NoLock)?
+    {
         return Err(AsterError::share_expired("preview link expired"));
     }
 
@@ -340,15 +360,14 @@ async fn resolve_token(
             let access = crate::services::workspace::scope::authorize_share_resources_on(
                 state.writer_db(),
                 &share,
-                state.forge_stores().clock.now(),
+                state
+                    .forge_stores()
+                    .clock
+                    .now_unlocked(aster_forge_db::clock::WaitBound::NoLock)?,
             )
             .await?;
             access
-                .file_on(
-                    state.writer_db(),
-                    &file,
-                    state.forge_stores().clock.as_ref(),
-                )
+                .file_on(state.writer_db(), &file, &state.forge_stores().clock)
                 .await?;
             Ok(ResolvedPreviewTarget::Shared { file })
         }

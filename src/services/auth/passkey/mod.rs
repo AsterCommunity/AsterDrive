@@ -512,7 +512,13 @@ pub async fn finish_registration(
     };
     let (credential, transports, backup_eligible, backed_up, sign_count) =
         passkey_metadata(&passkey)?;
-    let now = state.forge_stores().clock.now();
+    let now =
+        state
+            .forge_stores()
+            .clock
+            .now_unlocked(aster_forge_db::clock::WaitBound::RowLocksOf(
+                "a passkey transaction",
+            ))?;
     let model = passkey::ActiveModel {
         user_id: Set(user.id),
         credential_id: Set(credential_id),
@@ -564,7 +570,12 @@ pub async fn rename_passkey(
         id,
         user_id,
         &name,
-        state.forge_stores().clock.now(),
+        state
+            .forge_stores()
+            .clock
+            .now_unlocked(aster_forge_db::clock::WaitBound::RowLocksOf(
+                "a passkey transaction",
+            ))?,
     )
     .await?
     {
@@ -678,7 +689,13 @@ pub async fn finish_login(
         ));
     }
 
-    let now = state.forge_stores().clock.now();
+    let now =
+        state
+            .forge_stores()
+            .clock
+            .now_unlocked(aster_forge_db::clock::WaitBound::RowLocksOf(
+                "a passkey transaction",
+            ))?;
     let changed = stored.update_credential(&result).ok_or_else(|| {
         AsterError::auth_invalid_credentials("passkey credential update mismatch")
     })?;

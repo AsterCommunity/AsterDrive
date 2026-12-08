@@ -71,5 +71,11 @@ pub async fn export_audit_logs(
         sort.sort_order(),
     )
     .await?;
-    Ok(crate::api::routes::audit_csv::response(export))
+    Ok(crate::api::routes::audit_csv::response(
+        export,
+        state
+            .forge_stores
+            .clock
+            .now_unlocked(aster_forge_db::clock::WaitBound::NoLock)?,
+    ))
 }

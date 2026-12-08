@@ -288,10 +288,10 @@ async fn create_empty_transactional(
             let access = crate::services::workspace::scope::authorize_workspace_on(
                 txn, scope, crate::services::workspace::scope::WorkspaceOperation::CreateFile,
                 &crate::services::workspace::scope::WorkspaceAccessConstraints::default(),
-                state.forge_stores.clock.as_ref(),
+                &state.forge_stores.clock,
             ).await?;
             let now = access.now();
-            crate::services::files::lock::lock_workspace_for_mutation_on(txn, workspace).await?;
+            let _namespace = crate::services::files::lock::lock_workspace_for_mutation_on(txn, workspace).await?;
             lock_storage_usage(txn, scope).await?;
             let idempotency_scope = match scope {
                 WorkspaceStorageScope::Personal { user_id } => {
@@ -362,7 +362,7 @@ async fn create_empty_transactional(
             }
             let base_folder = match folder_id {
                 Some(folder_id) => {
-                    let folder = lock_folder_access_on(txn, scope, folder_id, state.forge_stores.clock.as_ref()).await?;
+                    let folder = lock_folder_access_on(txn, scope, folder_id, &state.forge_stores.clock).await?;
                     Some(resolve_verified_folder_policy_hint_on(txn, scope, folder).await?)
                 }
                 None => None,
@@ -425,7 +425,7 @@ async fn create_empty_transactional(
                 policy.id,
             )?;
             let blob = transaction_prepared.persist_blob_on(txn, now).await?;
-            let file = transaction_prepared.create_file_on(txn, &blob, &crate::services::files::lock::SubmittedLockCredentials::none(), state.forge_stores.clock.as_ref()).await?;
+            let file = transaction_prepared.create_file_on(txn, &blob, &crate::services::files::lock::SubmittedLockCredentials::none(), &state.forge_stores.clock).await?;
             if let Some(claim) = idempotency_claim {
                 file_create_idempotency_repo::complete(txn, claim, file.id).await?;
             }
@@ -528,7 +528,7 @@ pub(crate) async fn store_preuploaded_nondedup(
             db,
             &old_file,
             &submitted,
-            state.forge_stores.clock.as_ref(),
+            &state.forge_stores.clock,
         )
         .await
         {
@@ -599,15 +599,16 @@ pub(crate) async fn store_preuploaded_nondedup(
                         crate::services::files::lock::LockWorkspace::Team { team_id }
                     }
                 };
-                crate::services::files::lock::lock_workspace_for_mutation_on(txn, workspace)
-                    .await?;
+                let _namespace =
+                    crate::services::files::lock::lock_workspace_for_mutation_on(txn, workspace)
+                        .await?;
                 // 凭据和挂载限制跨越上传 body 后仍必须有效；不能只信任打开时的判断。
                 let access = crate::services::workspace::scope::authorize_workspace_on(
                     txn,
                     scope,
                     crate::services::workspace::scope::WorkspaceOperation::UpdateContent,
                     &access_constraints,
-                    state.forge_stores.clock.as_ref(),
+                    &state.forge_stores.clock,
                 )
                 .await?;
                 let now = access.now();
@@ -798,7 +799,7 @@ async fn revalidate_preuploaded_overwrite_target<C: aster_forge_db::transaction:
     scope: WorkspaceStorageScope,
     old_file: &file::Model,
     lock_credentials: &crate::services::files::lock::LockMutationCredentials,
-    clock: &dyn aster_forge_utils::time::Clock,
+    clock: &aster_forge_db::clock::Clock,
 ) -> Result<file::Model> {
     let credentials = lock_credentials.submitted();
     let current_file =

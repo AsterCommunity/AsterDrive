@@ -74,13 +74,9 @@ impl PreparedEmptyFile {
     ) -> Result<Self> {
         let folder = match self.folder_id {
             Some(folder_id) => {
-                let folder = lock_folder_access_on(
-                    txn,
-                    self.scope,
-                    folder_id,
-                    state.forge_stores.clock.as_ref(),
-                )
-                .await?;
+                let folder =
+                    lock_folder_access_on(txn, self.scope, folder_id, &state.forge_stores.clock)
+                        .await?;
                 Some(resolve_verified_folder_policy_hint_on(txn, self.scope, folder).await?)
             }
             None => None,
@@ -135,7 +131,7 @@ impl PreparedEmptyFile {
         txn: &C,
         blob: &file_blob::Model,
         credentials: &crate::services::files::lock::SubmittedLockCredentials<'_>,
-        clock: &dyn aster_forge_utils::time::Clock,
+        clock: &aster_forge_db::clock::Clock,
     ) -> Result<file::Model> {
         let access = crate::services::workspace::scope::authorize_workspace_on(
             txn,

@@ -969,7 +969,7 @@ pub(crate) async fn build_test_state() -> (
     .unwrap();
 
     let runtime_config = Arc::new(RuntimeConfig::new());
-    let cache = cache::create_cache_with_policy(
+    let cache = cache::create_cache(
         &CacheConfig {
             ..Default::default()
         },
@@ -998,7 +998,9 @@ pub(crate) async fn build_test_state() -> (
         policy_snapshot: Arc::new(PolicySnapshot::new()),
         config: Arc::new(config),
         cache,
-        config_sync: aster_forge_config::ConfigSyncRuntime::disabled_for_test("aster_drive"),
+        config_sync: aster_forge_config::ConfigSyncRuntime::disabled_for_test(
+            crate::config::PRODUCT_NAMESPACE,
+        ),
         metrics: aster_drive_metrics::NoopMetrics::arc(),
         mail_sender: sender::runtime_sender(runtime_config),
         storage_change_bus,
@@ -1753,10 +1755,17 @@ async fn persist_preuploaded_blob_keeps_prepared_named_storage_path() {
         policy_id: policy.id,
     };
 
-    let blob =
-        persist_preuploaded_blob(state.writer_db(), &prepared, state.forge_stores.clock.now())
-            .await
-            .expect("prepared blob should persist");
+    let blob = persist_preuploaded_blob(
+        state.writer_db(),
+        &prepared,
+        state
+            .forge_stores
+            .clock
+            .now_unlocked(aster_forge_db::clock::WaitBound::NoLock)
+            .unwrap(),
+    )
+    .await
+    .expect("prepared blob should persist");
 
     assert_eq!(blob.hash, "onedrive-550e8400-e29b-41d4-a716-446655440000");
     assert_eq!(

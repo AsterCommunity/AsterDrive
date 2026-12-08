@@ -79,10 +79,10 @@ pub async fn authenticate_access_token(
         expected_type = expected_type.as_str(),
         "authenticating token"
     );
-    let claims = JwtVerifier::new(
+    // TODO(AF #443): pass the process time source once the startup state carries it.
+    let claims = JwtVerifier::with_system_clock(
         JwtKey::hmac(state.config().auth.jwt_secret.as_bytes()).map_err(map_forge_auth_error)?,
         auth_policy(state)?,
-        state.forge_stores().clock.clone(),
     )
     .verify(token, ForgeTokenType::Access)
     .map_err(map_forge_auth_error)?
@@ -107,9 +107,12 @@ pub async fn authenticate_access_token(
         auth_session_repo::find_by_id_for_user(state.writer_db(), claims.user_id, session_id)
             .await?
             .ok_or_else(|| AsterError::auth_token_invalid("session unavailable"))?;
-    match session.revoked_at.is_none()
-        && session.refresh_expires_at > state.forge_stores().clock.now()
-    {
+    // A plain read of the session row: no lock precedes the expiry comparison.
+    let now = state
+        .forge_stores()
+        .clock
+        .now_unlocked(aster_forge_db::clock::WaitBound::NoLock)?;
+    match session.revoked_at.is_none() && session.refresh_expires_at > now {
         true => {}
         false => return Err(AsterError::auth_token_invalid("session revoked or expired")),
     }
@@ -136,14 +139,14 @@ fn issue_tokens(
     auth_policy: RuntimeAuthPolicy,
     session_id: Option<&str>,
     password_change: bool,
-    clock: std::sync::Arc<dyn aster_forge_utils::time::Clock>,
 ) -> Result<IssuedTokens> {
     let session_id = session_id
         .map(str::to_string)
         .unwrap_or_else(|| uuid::Uuid::new_v4().to_string());
     let policy = signing_policy(auth_policy)?;
     let key = JwtKey::hmac(jwt_secret.as_bytes()).map_err(map_forge_auth_error)?;
-    let signer = JwtSigner::new(key, policy, clock);
+    // TODO(AF #443): pass the process time source once the startup state carries it.
+    let signer = JwtSigner::with_system_clock(key, policy);
     let pair = signer
         .issue(
             public_id
@@ -179,8 +182,12 @@ async fn persist_auth_session<C: ConnectionTrait>(
     tokens: &IssuedTokens,
     ip_address: Option<&str>,
     user_agent: Option<&str>,
-    now: chrono::DateTime<Utc>,
+    clock: &aster_forge_db::clock::Clock,
 ) -> Result<()> {
+    // The insert may wait for the user row a concurrent account transaction holds.
+    let now = clock.now_unlocked(aster_forge_db::clock::WaitBound::RowLocksOf(
+        "a user account transaction",
+    ))?;
     auth_session_repo::create(
         db,
         auth_session::ActiveModel {
@@ -227,7 +234,7 @@ pub async fn issue_tokens_for_user<C: ConnectionTrait>(
         &tokens,
         ip_address,
         user_agent,
-        state.forge_stores().clock.now(),
+        &state.forge_stores().clock,
     )
     .await?;
     Ok((tokens.access_token, tokens.refresh_token))
@@ -249,7 +256,6 @@ fn issue_tokens_for_session_id(
         auth_policy,
         session_id,
         password_change,
-        state.forge_stores().clock.clone(),
     )
 }
 
@@ -274,7 +280,7 @@ pub async fn issue_tokens_for_session(
         &tokens,
         ip_address,
         user_agent,
-        state.forge_stores().clock.now(),
+        &state.forge_stores().clock,
     )
     .await?;
     Ok((tokens.access_token, tokens.refresh_token))
@@ -288,13 +294,7 @@ pub async fn issue_tokens_for_session(
 /// # Errors
 /// Returns product signing-policy or writer persistence errors.
 pub async fn revoke_refresh_token(state: &impl SharedRuntimeState, token: &str) -> Result<bool> {
-    let claims = match verify_token(
-        state.writer_db(),
-        token,
-        &state.config().auth.jwt_secret,
-        state.forge_stores().clock.clone(),
-    )
-    .await
+    let claims = match verify_token(state.writer_db(), token, &state.config().auth.jwt_secret).await
     {
         Ok(claims) => claims,
         Err(AsterError::AuthTokenExpired(_) | AsterError::AuthTokenInvalid(_)) => return Ok(false),
@@ -311,7 +311,10 @@ pub async fn revoke_refresh_token(state: &impl SharedRuntimeState, token: &str) 
         state.writer_db(),
         claims.user_id,
         &session_id,
-        state.forge_stores().clock.now(),
+        state
+            .forge_stores()
+            .clock
+            .now_unlocked(aster_forge_db::clock::WaitBound::NoLock)?,
     )
     .await
 }
@@ -342,16 +345,12 @@ fn signing_policy(policy: RuntimeAuthPolicy) -> Result<JwtPolicy> {
 /// Rejects old formats (an integer subject included), invalid signatures, namespace, identifiers,
 /// time boundaries, or a subject no account has. No account state or permission check is
 /// performed here; those remain the caller's product responsibility.
-pub async fn verify_token(
-    db: &DatabaseConnection,
-    token: &str,
-    secret: &str,
-    clock: std::sync::Arc<dyn aster_forge_utils::time::Clock>,
-) -> Result<Claims> {
+pub async fn verify_token(db: &DatabaseConnection, token: &str, secret: &str) -> Result<Claims> {
     let policy = JwtPolicy::new("aster-drive", "aster-drive-web", 1, 1)
         .map_err(|_| AsterError::internal_error("invalid auth verification policy"))?;
     let key = JwtKey::hmac(secret.as_bytes()).map_err(map_forge_auth_error)?;
-    let verifier = JwtVerifier::new(key, policy, clock);
+    // TODO(AF #443): pass the process time source once the startup state carries it.
+    let verifier = JwtVerifier::with_system_clock(key, policy);
     let verified = match verifier.verify(token, ForgeTokenType::Access) {
         Err(ForgeAuthError::WrongTokenType) => verifier.verify(token, ForgeTokenType::Refresh),
         other => other,
@@ -481,7 +480,6 @@ mod tests {
             policy(),
             Some("session-1"),
             password_change,
-            std::sync::Arc::new(aster_forge_utils::time::SystemClock),
         )
         .unwrap()
     }
@@ -498,18 +496,12 @@ mod tests {
                 policy(),
                 Some("session-1"),
                 false,
-                std::sync::Arc::new(aster_forge_utils::time::SystemClock),
             )
             .err()
             .unwrap(),
-            verify_token(
-                &db,
-                "invalid-token",
-                secret,
-                std::sync::Arc::new(aster_forge_utils::time::SystemClock),
-            )
-            .await
-            .unwrap_err(),
+            verify_token(&db, "invalid-token", secret)
+                .await
+                .unwrap_err(),
         ] {
             let message = error.to_string();
             assert!(message.contains("auth.jwt_secret"));
@@ -556,14 +548,7 @@ mod tests {
         assert_eq!(refresh.jti.unwrap().as_str(), tokens.refresh_jti);
 
         for token in [&tokens.access_token, &tokens.refresh_token] {
-            let claims = verify_token(
-                &db,
-                token,
-                SECRET,
-                std::sync::Arc::new(aster_forge_utils::time::SystemClock),
-            )
-            .await
-            .unwrap();
+            let claims = verify_token(&db, token, SECRET).await.unwrap();
             assert_eq!(claims.user_id, user.id);
             assert_eq!(claims.sub, user.public_id);
         }
@@ -573,14 +558,9 @@ mod tests {
     async fn restriction_maps_from_one_verified_source_and_purpose_cannot_cross() {
         let (db, user) = account_db().await;
         let tokens = pair(&user.public_id, true);
-        let claims = verify_token(
-            &db,
-            &tokens.access_token,
-            SECRET,
-            std::sync::Arc::new(aster_forge_utils::time::SystemClock),
-        )
-        .await
-        .unwrap();
+        let claims = verify_token(&db, &tokens.access_token, SECRET)
+            .await
+            .unwrap();
         assert!(claims.password_change);
         assert!(ensure_token_type(&claims, TokenType::Refresh).is_err());
         let snapshot = AuthSnapshot {
@@ -608,14 +588,9 @@ mod tests {
     async fn a_public_id_no_account_has_is_rejected() {
         let (db, _user) = account_db().await;
         let tokens = pair(UNKNOWN_PUBLIC_ID, false);
-        let error = verify_token(
-            &db,
-            &tokens.access_token,
-            SECRET,
-            std::sync::Arc::new(aster_forge_utils::time::SystemClock),
-        )
-        .await
-        .unwrap_err();
+        let error = verify_token(&db, &tokens.access_token, SECRET)
+            .await
+            .unwrap_err();
         assert!(matches!(error, AsterError::AuthTokenInvalid(_)), "{error}");
     }
 
@@ -649,26 +624,11 @@ mod tests {
         )
         .unwrap();
         assert_eq!(
-            verify_token(
-                &db,
-                &control,
-                SECRET,
-                std::sync::Arc::new(aster_forge_utils::time::SystemClock)
-            )
-            .await
-            .unwrap()
-            .user_id,
+            verify_token(&db, &control, SECRET).await.unwrap().user_id,
             user.id
         );
 
-        let error = verify_token(
-            &db,
-            &token,
-            SECRET,
-            std::sync::Arc::new(aster_forge_utils::time::SystemClock),
-        )
-        .await
-        .unwrap_err();
+        let error = verify_token(&db, &token, SECRET).await.unwrap_err();
         assert!(matches!(error, AsterError::AuthTokenInvalid(_)), "{error}");
     }
 
@@ -679,8 +639,7 @@ mod tests {
             verify_token(
                 &db,
                 &pair(&user.public_id, false).access_token,
-                "a_different_secret_32bytes_xxxxxxxxxxx",
-                std::sync::Arc::new(aster_forge_utils::time::SystemClock)
+                "a_different_secret_32bytes_xxxxxxxxxxx"
             )
             .await
             .is_err()
