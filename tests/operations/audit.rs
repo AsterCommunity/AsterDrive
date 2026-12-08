@@ -6,9 +6,7 @@ use actix_web::test;
 use aster_drive::services::ops::audit;
 use aster_drive_model::entities::workspace_activity;
 use aster_drive_model::types::AuditAction;
-use sea_orm::{
-    ActiveModelTrait, ColumnTrait, EntityTrait, PaginatorTrait, QueryFilter, QueryOrder,
-};
+use sea_orm::{ColumnTrait, EntityTrait, QueryFilter, QueryOrder};
 use serde_json::Value;
 
 macro_rules! fetch_audit_items {

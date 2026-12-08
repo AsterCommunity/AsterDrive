@@ -5,6 +5,7 @@
 )]
 
 pub mod accounts;
+pub mod audit;
 pub mod migrations;
 pub mod task_wakeup;
 

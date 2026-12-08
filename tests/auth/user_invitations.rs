@@ -228,7 +228,6 @@ async fn test_invitation_lifecycle_accepts_and_marks_user_email_verified() {
 #[actix_web::test]
 async fn test_invitation_uses_configured_ttl_for_expiry_and_mail_text() {
     let state = common::setup().await;
-    let db = state.writer_db().clone();
     let mail_outbox = state.forge_stores.mail_outbox.clone();
     state.runtime_config.apply(common::system_config_model(
         auth_runtime::AUTH_USER_INVITATION_TTL_SECS_KEY,
