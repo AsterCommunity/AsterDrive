@@ -2,6 +2,8 @@
 
 mod constants;
 
+use std::sync::Arc;
+
 use actix_web::{Error, HttpResponse, ResponseError, dev::ServiceRequest, web};
 use aster_forge_middleware::actix::cors::{
     CorsMiddlewareError, CorsMiddlewareErrorKind, CorsRejection, RuntimeCors as ForgeRuntimeCors,
@@ -38,13 +40,11 @@ fn cors_rejection_response(reason: CorsRejection) -> HttpResponse {
     AsterError::auth_forbidden(message).error_response()
 }
 
-fn resolve_runtime_policy(req: &ServiceRequest) -> Result<RuntimeCorsPolicy, Error> {
+fn resolve_runtime_policy(req: &ServiceRequest) -> Result<Arc<RuntimeCorsPolicy>, Error> {
     let state = req
         .app_data::<web::Data<PrimaryAppState>>()
         .ok_or_else(|| AsterError::internal_error("PrimaryAppState not found"))?;
-    Ok(crate::config::cors::runtime_cors_policy(
-        state.runtime_config(),
-    ))
+    Ok(state.runtime_config().cors_policy())
 }
 
 fn is_cors_exempt_path(path: &str) -> bool {
@@ -85,12 +85,12 @@ mod tests {
                 App::new().wrap(ForgeRuntimeCors::new(
                     RuntimeCorsConfig::new(
                         |_| {
-                            Ok(RuntimeCorsPolicy {
+                            Ok(Arc::new(RuntimeCorsPolicy {
                                 enabled: true,
                                 allowed_origins: CorsAllowedOrigins::List(vec![]),
                                 allow_credentials: false,
                                 max_age_secs: 0,
-                            })
+                            }))
                         },
                         |_| false,
                         map_cors_error,
