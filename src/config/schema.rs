@@ -242,13 +242,15 @@ pub struct AuthConfig {
     pub storage_credential_secret_key: String,
     /// The MFA key from before the upgrade to validated master keys, read only by the
     /// startup step that reseals legacy envelopes under `master_key`; never an active key.
-    // TODO(v1.0.0): remove legacy MFA envelope migration
+    // TODO(1.0): legacy MFA key for the startup reseal; remove when every supported upgrade path
+    // starts from a release that seals with MasterKey
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub legacy_mfa_secret_key: Option<String>,
     /// The storage credential key from before the upgrade to validated master keys, read only
     /// by the startup step that reseals legacy envelopes under `storage_credential_secret_key`;
     /// never an active key.
-    // TODO(v1.0.0): remove legacy storage credential envelope migration
+    // TODO(1.0): legacy storage credential envelope reseal; remove when every supported upgrade
+    // path starts from a release that seals with MasterKey
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub legacy_storage_credential_secret_key: Option<String>,
     /// Cache-authentication secret for WebDAV sessions.

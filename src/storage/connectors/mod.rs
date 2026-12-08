@@ -139,7 +139,8 @@ pub(crate) async fn normalize_connector_config(
 
 /// How the secrets of a cleanup snapshot payload are sealed, for the startup reseal of legacy
 /// envelopes (`payload` is the snapshot's connector-specific payload).
-// TODO(v1.0.0): remove legacy storage credential envelope migration
+// TODO(1.0): legacy storage credential envelope reseal; remove when every supported upgrade path
+// starts from a release that seals with MasterKey
 pub(crate) enum CleanupSnapshotEnvelope {
     /// The field holds a connector credential ciphertext envelope (JSON) of the policy.
     ConnectorCredential(&'static str),
@@ -149,7 +150,8 @@ pub(crate) enum CleanupSnapshotEnvelope {
 
 /// The sealed fields of a cleanup snapshot payload of `connector_id` for `policy_id`; `None`
 /// when the payload lacks what the fields are bound to (a remote snapshot without its node id).
-// TODO(v1.0.0): remove legacy storage credential envelope migration
+// TODO(1.0): legacy storage credential envelope reseal; remove when every supported upgrade path
+// starts from a release that seals with MasterKey
 pub(crate) fn cleanup_snapshot_envelopes(
     connector_id: &str,
     policy_id: i64,

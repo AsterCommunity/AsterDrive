@@ -170,7 +170,8 @@ pub async fn initialize_database_state(
         )
         .await?;
     }
-    // TODO(v1.0.0): remove legacy MFA and storage credential envelope migration
+    // TODO(1.0): legacy MFA and storage credential envelope reseal; remove when every supported
+    // upgrade path starts from a release that seals with MasterKey
     crate::services::legacy_envelopes::reseal_on_startup(
         database,
         &cfg.auth,

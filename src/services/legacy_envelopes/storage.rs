@@ -189,6 +189,7 @@ impl EnvelopeSource for CleanupTasks {
 
     /// A task written before v0.5.0 (#469): its policy snapshot names a driver type and no
     /// connector. No release since can run it, and it holds no secret to reseal.
+    // TODO(1.0): listing of pre-v0.5 cleanup tasks; remove with the legacy envelope reseal.
     fn obsolete(&self, row: &Self::Row) -> Option<&'static str> {
         let payload = serde_json::from_str::<Value>(row.payload_json.as_ref()).ok()?;
         let policy = payload.get("policy")?;

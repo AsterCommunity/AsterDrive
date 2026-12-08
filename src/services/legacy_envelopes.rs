@@ -27,7 +27,8 @@
 //! reseal is a conditional update on the value it read, so instances starting together never
 //! overwrite each other or a newer secret.
 //!
-//! TODO(v1.0.0): remove legacy MFA and storage credential envelope migration
+//! TODO(1.0): legacy MFA and storage credential envelope reseal; remove when every supported
+//! upgrade path starts from a release that seals with MasterKey
 
 mod mfa;
 mod storage;

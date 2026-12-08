@@ -55,6 +55,8 @@ impl MasterKeySetting {
     }
 
     /// The setting holding the key this one replaced, for the reseal at startup.
+    // TODO(1.0): legacy key settings for the startup reseal; remove when every supported upgrade
+    // path starts from a release that seals with MasterKey.
     pub(crate) const fn legacy_name(self) -> &'static str {
         match self {
             Self::Master => "auth.legacy_mfa_secret_key",
@@ -111,6 +113,10 @@ pub(crate) fn master_key(setting: MasterKeySetting, configured: &str) -> Result<
 }
 
 /// The name `auth.master_key` had before Drive adopted Forge master keys.
+// TODO(AF #415): declare the config.toml rename auth.mfa_secret_key -> auth.master_key (refusing
+// when both are set) and refuse here only the environment name.
+// TODO(1.0): refusal of the renamed key; remove when no supported upgrade path starts from a
+// release that reads auth.mfa_secret_key.
 const RENAMED_MASTER_KEY: &str = "mfa_secret_key";
 
 /// Refuses, before any secret is generated:
