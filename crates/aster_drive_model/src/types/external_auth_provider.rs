@@ -11,7 +11,8 @@ use serde::{Deserialize, Serialize};
 #[sea_orm(rs_type = "String", db_type = "String(StringLen::N(16))")]
 #[serde(rename_all = "snake_case")]
 pub enum ExternalAuthCallbackMode {
-    // TODO(v1.0.0): Remove after legacy provider callback registrations no longer need migration.
+    // TODO(1.0): the legacy callback mode of provider registrations; remove when every stored
+    // registration uses the unified callback (and a migration has rewritten the rest).
     /// Provider-specific callback route inherited from existing registrations.
     #[sea_orm(string_value = "legacy")]
     #[default]

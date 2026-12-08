@@ -71,15 +71,21 @@ async fn wait_for_server(
 /// Verify complete migration history, removed legacy schema and canonical audit defaults on a fresh install.
 async fn assert_current_schema(database_url: &str) {
     let database = connect(database_url).await;
-    let history = aster_drive_migration::inspect_migration_history(&database)
+    // Current with nothing pending: every product migration recorded, none unknown, no gap.
+    let history =
+        aster_forge_db_migration::inspect_product_history::<aster_drive_migration::Migrator, _>(
+            &database,
+            &aster_drive_migration::database_migration_lock_options(),
+        )
         .await
-        .unwrap();
+        .expect("the migration history should be current");
     assert_eq!(
-        history.applied,
-        aster_drive_migration::current_migration_names()
+        history,
+        aster_forge_db_migration::ProductHistory::Current {
+            applied: aster_drive_migration::current_migration_names(),
+            pending: Vec::new(),
+        }
     );
-    assert!(history.pending_current.is_empty());
-    assert!(history.unknown_applied.is_empty());
     let schema = aster_drive_migration::SchemaManager::new(&database);
     assert!(
         !schema
@@ -158,11 +164,19 @@ async fn fresh_server_installs_and_restarts(backend: DbBackend, mode: &str) {
     };
     if let Some(url) = external_url.as_ref() {
         let database = connect(url).await;
-        let history = aster_drive_migration::inspect_migration_history(&database)
-            .await
-            .unwrap();
-        assert_eq!(history.track, aster_drive_migration::MigrationTrack::Empty);
-        assert!(history.applied.is_empty());
+        let history = aster_forge_db_migration::inspect_product_history::<
+            aster_drive_migration::Migrator,
+            _,
+        >(
+            &database,
+            &aster_drive_migration::database_migration_lock_options(),
+        )
+        .await
+        .unwrap();
+        assert!(matches!(
+            history,
+            aster_forge_db_migration::ProductHistory::Empty { .. }
+        ));
         database.close().await.unwrap();
     }
     let url = external_url
@@ -212,14 +226,21 @@ async fn fresh_server_installs_and_restarts(backend: DbBackend, mode: &str) {
     );
     wait_for_server(&mut restart, &client, &base).await;
     let database = connect(inspect_url).await;
-    let history = aster_drive_migration::inspect_migration_history(&database)
+    // Current with nothing pending: every product migration recorded, none unknown, no gap.
+    let history =
+        aster_forge_db_migration::inspect_product_history::<aster_drive_migration::Migrator, _>(
+            &database,
+            &aster_drive_migration::database_migration_lock_options(),
+        )
         .await
-        .unwrap();
+        .expect("the restarted migration history should be current");
     assert_eq!(
-        history.applied,
-        aster_drive_migration::current_migration_names()
+        history,
+        aster_forge_db_migration::ProductHistory::Current {
+            applied: aster_drive_migration::current_migration_names(),
+            pending: Vec::new(),
+        }
     );
-    assert!(history.pending_current.is_empty());
     if mode == "primary" {
         assert_primary_setup(&client, &base, "needs_storage").await;
     }

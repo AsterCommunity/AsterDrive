@@ -39,7 +39,7 @@ pub async fn link_with_password(
     let now = Utc::now();
     let flow = external_auth_email_verification_flow_repo::find_active_by_flow_token_hash(
         state.writer_db(),
-        &external_auth_normalize::token_hash(&flow_token),
+        external_auth_normalize::token_hash(&flow_token).as_str(),
         now,
     )
     .await?

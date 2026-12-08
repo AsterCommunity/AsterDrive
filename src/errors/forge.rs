@@ -150,9 +150,10 @@ impl From<aster_forge_config::ConfigCoreError> for AsterError {
             ConfigCoreError::InvalidDefinition { .. }
             | ConfigCoreError::InvalidSection { .. }
             | ConfigCoreError::Load(_) => Self::config_error(value.to_string()),
-            ConfigCoreError::Store(_) | ConfigCoreError::Notification(_) => {
-                Self::internal_error(value.to_string())
-            }
+            // A product constant (the namespace), not a setting.
+            ConfigCoreError::Store(_)
+            | ConfigCoreError::Notification(_)
+            | ConfigCoreError::ReloadTopic(_) => Self::internal_error(value.to_string()),
         }
     }
 }
@@ -186,6 +187,8 @@ impl From<aster_forge_tasks::TaskCoreError> for AsterError {
             | aster_forge_tasks::TaskCoreError::InvalidClaim { .. }
             | aster_forge_tasks::TaskCoreError::UnknownStep { .. }
             | aster_forge_tasks::TaskCoreError::ShutdownBudgetTooLong { .. }
+            // A heartbeat slower than half the lease: Drive's constants, pinned by a test.
+            | aster_forge_tasks::TaskCoreError::HeartbeatTooSlow { .. }
             | aster_forge_tasks::TaskCoreError::Io { .. } => Self::internal_error(message),
         }
     }
@@ -195,6 +198,15 @@ impl From<aster_forge_utils::idempotency_key::IdempotencyKeyError> for AsterErro
     /// Every idempotency key is built by AsterDrive itself, so a refused one is an internal bug.
     fn from(value: aster_forge_utils::idempotency_key::IdempotencyKeyError) -> Self {
         Self::internal_error(value.to_string())
+    }
+}
+
+impl From<aster_forge_utils::time::TimestampProblem> for AsterError {
+    /// The process clock read a time no backend stores: a host clock before 1970 or past 9999, or
+    /// a time source that breaks its contract. A server fault, never a client's. The problem's
+    /// text names the bound, never the reading.
+    fn from(value: aster_forge_utils::time::TimestampProblem) -> Self {
+        Self::internal_error(format!("the server clock reading is not storable: {value}"))
     }
 }
 

@@ -9,13 +9,19 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Breaking Changes
 
+- **升级检查清单** — 本版本中所有会拒绝启动的配置变化及处理方式，见 [升级检查清单](https://drive.docs.astercosm.com/ops/upgrade-checklist/)。
+
+- **需先升级到 v0.7.3** — 升级到本版本前必须先升级到 v0.7.3。更早的版本先升级到 v0.7.3 并启动一次以完成迁移，再升级到本版本。
+
 - **所有用户都会被登出一次** — 每个账号获得一个公开 ID（随机 UUID v4，迁移 `m20261208_000006_add_user_public_ids`），访问令牌和刷新令牌的主体（`sub`）改为这个公开 ID。升级前签发的令牌携带数字账号 ID，会被拒绝；迁移同时删除所有已保存的会话，所以升级后每个用户都需要重新登录一次。公开 ID 不会改变，也不出现在任何 API 响应中。(#749，部分)
 
 - **基础设施表归 Forge 所有** — `system_config`、`audit_logs`、`mail_outbox`、`scheduled_tasks` 和 `runtime_leases` 迁入 AsterForge 0.1.0-beta.1 自己维护和迁移的 `aster_forge_*` 表（迁移历史在 `aster_forge_migrations`）。迁移 `m20261208_000001` 到 `m20261208_000005` 复制旧表的行并删除旧表。这是硬切换：新实例迁移前必须停掉所有旧实例。(#822)
 
 - **审计日志列表改为游标分页（API 破坏性变更）** — `GET /api/v1/admin/audit-logs`、`GET /api/v1/teams/{id}/audit-logs` 和 `GET /api/v1/admin/teams/{id}/audit-logs` 用 `limit` 和 `cursor` 代替 `offset`（管理员列表保留 `sort_by` 和 `sort_order`），返回 `next_cursor`，最后一页为 `null`。用另一种排序取得的游标会被拒绝，返回 `400 validation.audit_cursor_invalid`。面板对这些列表改用上一页/下一页翻页。
 
-- **`[logging]` 段的新结构** — `level`、按 target 设置级别的 `targets`，以及 `outputs` 列表（`{ kind = "console", format }`、`{ kind = "file", path, format, rotation, retention }`）。旧键 `format`、`file`、`enable_rotation` 和 `max_backups` 在加载时被拒绝。日志文件无法打开或 `RUST_LOG` 无效时，启动直接失败，不再只是警告。文件输出的相对 `path` 仍按配置目录解析。例如 `format = "json"` 加 `file = "logs/asterdrive.log"`，改写为一个 `[[logging.outputs]]` 条目：`kind = "file"`、`path = "logs/asterdrive.log"`、`format = "json"`；完整的键对照表见配置参考。(#827, #834)
+- **`[logging]` 段的新结构** — `level`、按 target 设置级别的 `targets`，以及 `outputs` 列表（`{ kind = "console", format }`、`{ kind = "file", path, format, rotation, retention }`）。`config.toml` 中的旧键 `format`、`file`、`enable_rotation` 和 `max_backups` 会在启动时改写为一个 `[[logging.outputs]]` 条目，改写前原文件保存为 `config.toml.bak-<时间戳>`；有环境变量设置这些键，或值无法对应时，拒绝启动并指出键名。日志文件无法打开或 `RUST_LOG` 无效时，启动直接失败，不再只是警告。文件输出的相对 `path` 仍按配置目录解析。例如 `format = "json"` 加 `file = "logs/asterdrive.log"`，改写为一个 `[[logging.outputs]]` 条目：`kind = "file"`、`path = "logs/asterdrive.log"`、`format = "json"`；完整的键对照表见配置参考。(#827, #834)
+
+- **配置同步和存储事件通道改为推导** — 移除 `[config_sync] topic`。Redis 通道为 `com:astercosm:drive:config_reload:db<N>` 和 `com:astercosm:drive:storage_events:db<N>`，`<N>` 是 endpoint 的数据库编号，共用一台 Redis 的不同部署通过数据库编号区分。启动时会从 `config.toml` 删除 `topic`（先写备份）；有 `ASTER__CONFIG_SYNC__TOPIC` 等环境变量设置该键时拒绝启动。新旧实例互相收不到通知：升级前停掉所有旧实例。Helm chart 移除 `configSyncTopic`。
 
 - **启动时检查 Redis** — `[cache] backend = "redis"` 时，Redis 版本低于 5.0，或 `maxmemory-policy` 可能淘汰键而未设置 `[rate_limit] redis_eviction = "accept_eviction_risk"`，主实例拒绝启动。这些检查保护共享的限流器，`[rate_limit] enabled = false` 时同样执行。(#839)
 

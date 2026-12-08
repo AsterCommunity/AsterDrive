@@ -112,18 +112,7 @@ impl TaskConsumer for LaneConsumer {
             task,
             lease,
             cancel,
-            aster_forge_tasks::ClaimedTaskExecutionConfig {
-                renewal_timeout: aster_forge_tasks::task_lease_renewal_timeout(
-                    super::TASK_PROCESSING_STALE_SECS,
-                    super::TASK_HEARTBEAT_INTERVAL_SECS,
-                ),
-                heartbeat_interval: Duration::from_secs(super::TASK_HEARTBEAT_INTERVAL_SECS),
-                lease_expires_at: |now| {
-                    aster_forge_tasks::task_lease_expires_at(now, super::TASK_PROCESSING_STALE_SECS)
-                },
-                retry_delay_secs: aster_forge_tasks::default_task_retry_delay_secs,
-                clock: self.state.forge_stores.clock.clone(),
-            },
+            super::execute::execution_config()?,
         )
         .await
     }

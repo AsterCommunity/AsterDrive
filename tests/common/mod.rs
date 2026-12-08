@@ -5,6 +5,8 @@
 )]
 
 pub mod accounts;
+pub mod audit;
+pub mod migrations;
 pub mod task_wakeup;
 
 use aster_drive::runtime::PrimaryAppState;
@@ -564,45 +566,6 @@ fn test_container_suite() -> &'static TestContainerSuite {
     SUITE.get_or_init(|| TestContainerSuite::new("asterdrive"))
 }
 
-async fn drop_stale_test_databases(
-    backend: sea_orm::DbBackend,
-    admin_database_url: &str,
-    database_names: &[String],
-) {
-    if database_names.is_empty() {
-        return;
-    }
-
-    use sea_orm::ConnectionTrait;
-
-    let admin_cfg = aster_forge_db::DatabaseConfig {
-        url: admin_database_url.into(),
-        pool_size: 1,
-        retry_count: 0,
-    };
-    let admin_db =
-        aster_drive::db::connection::open(&admin_cfg, &aster_drive_metrics::NoopMetrics::arc())
-            .await
-            .expect("stale test database cleanup should connect")
-            .writer()
-            .clone();
-
-    for database_name in database_names {
-        let drop_sql = format!(
-            "DROP DATABASE IF EXISTS {}",
-            quote_database_identifier(backend, database_name)
-        );
-        admin_db
-            .execute_unprepared(&drop_sql)
-            .await
-            .expect("stale test database should drop");
-    }
-    admin_db
-        .close()
-        .await
-        .expect("stale test database cleanup connection should close");
-}
-
 async fn configure_mysql_test_user(admin_database_url: &str, username: &str, password: &str) {
     use sea_orm::ConnectionTrait;
 
@@ -906,7 +869,9 @@ async fn provision_isolated_test_database_url_with_template(
             let container = MYSQL_TEST_CONTAINER
                 .get_or_init(start_mysql_test_container)
                 .await;
-            container.remember_resource(&isolated_name);
+            container.remember_resource(&aster_forge_test::state::TestResource::Database(
+                isolated_name.clone(),
+            ));
 
             let admin_cfg = aster_forge_db::DatabaseConfig {
                 url: admin_database_url.into(),
@@ -1123,7 +1088,7 @@ pub async fn setup_with_memory_cache() -> PrimaryAppState {
         default_ttl: 60,
         ..Default::default()
     };
-    let cache = aster_forge_cache::create_cache_with_policy(
+    let cache = aster_forge_cache::create_cache(
         &cache_config,
         aster_forge_cache::CacheBackendFailurePolicy::ReturnError,
         aster_forge_cache::CacheMetrics::disabled(),
@@ -1786,7 +1751,7 @@ async fn setup_with_database_url_and_pool_size(
 
     // 测试用内存缓存。
     let cache_config = aster_forge_cache::CacheConfig::default();
-    let cache = aster_forge_cache::create_cache_with_policy(
+    let cache = aster_forge_cache::create_cache(
         &cache_config,
         aster_forge_cache::CacheBackendFailurePolicy::ReturnError,
         aster_forge_cache::CacheMetrics::disabled(),
@@ -1839,7 +1804,9 @@ async fn setup_with_database_url_and_pool_size(
         policy_snapshot,
         config,
         cache,
-        config_sync: aster_forge_config::ConfigSyncRuntime::disabled_for_test("aster_drive"),
+        config_sync: aster_forge_config::ConfigSyncRuntime::disabled_for_test(
+            aster_drive::config::PRODUCT_NAMESPACE,
+        ),
         metrics: aster_drive_metrics::NoopMetrics::arc(),
         mail_sender,
         storage_change_bus,
@@ -2160,11 +2127,14 @@ macro_rules! login_user {
 #[macro_export]
 /// Test helper: consume the latest contact-verification mail token and confirm it via the API.
 macro_rules! confirm_latest_contact_verification {
-    ($app:expr, $db:expr, $mail_sender:expr) => {{
+    ($app:expr, $mail_outbox:expr, $mail_sender:expr) => {{
         use actix_web::test;
 
-        if let Some(token) =
-            common::extract_verification_token_from_mail_sender_or_outbox(&$db, &$mail_sender).await
+        if let Some(token) = common::extract_verification_token_from_mail_sender_or_outbox(
+            &$mail_outbox,
+            &$mail_sender,
+        )
+        .await
         {
             let req = test::TestRequest::get()
                 .uri(&format!(
@@ -2616,6 +2586,20 @@ pub fn audit_key() -> aster_forge_utils::idempotency_key::IdempotencyKey {
         uuid::Uuid::new_v4()
     ))
     .expect("test audit key should parse")
+}
+
+/// The scheduled task store over a database another process migrated, after checking its schema.
+pub async fn existing_scheduled_task_store(
+    db: &sea_orm::DatabaseConnection,
+) -> aster_forge_tasks::ScheduledTaskDbStore {
+    use aster_forge_db::schema::ForgeStore as _;
+    let ready = aster_forge_db::schema::SchemaPreflight::new(db)
+        .require::<aster_forge_tasks::ScheduledTaskDbStore>()
+        .run()
+        .await
+        .expect("the scheduled task schema should be migrated");
+    aster_forge_tasks::ScheduledTaskDbStore::connect(&ready)
+        .expect("the scheduled task store should connect")
 }
 
 /// The runtime lease store over a database another process migrated, after checking its schema.

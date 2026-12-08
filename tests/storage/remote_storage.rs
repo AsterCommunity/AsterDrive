@@ -62,7 +62,7 @@ use bytes::Bytes;
 use chrono::{Duration as ChronoDuration, Utc};
 use futures::TryStreamExt;
 use futures::future::join_all;
-use sea_orm::{ActiveModelTrait, ColumnTrait, EntityTrait, QueryFilter, QueryOrder, Set};
+use sea_orm::{ActiveModelTrait, Set};
 use sha2::{Digest, Sha256};
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::net::TcpStream;
@@ -1669,7 +1669,6 @@ async fn latest_audit_log(
     state: &impl aster_drive::runtime::SharedRuntimeState,
     action: aster_drive_model::types::AuditAction,
 ) -> aster_forge_audit::AuditLogEntry {
-    use aster_drive::runtime::StorageConnectorRuntimeState as _;
     aster_drive::services::ops::audit::flush(state)
         .await
         .unwrap();
@@ -4134,7 +4133,7 @@ async fn setup_internal_hmac_binding_state(
     label: &str,
 ) -> (aster_drive::runtime::PrimaryAppState, String, String) {
     let mut provider_state = common::setup().await;
-    provider_state.cache = aster_forge_cache::create_cache_with_policy(
+    provider_state.cache = aster_forge_cache::create_cache(
         &aster_forge_cache::CacheConfig {
             backend: "memory".to_string(),
             endpoint: Default::default(),

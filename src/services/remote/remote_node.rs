@@ -981,7 +981,7 @@ mod tests {
                 .await
                 .expect("remote node service migrations should succeed");
         let runtime_config = Arc::new(RuntimeConfig::new());
-        let cache = aster_forge_cache::create_cache_with_policy(
+        let cache = aster_forge_cache::create_cache(
             &CacheConfig {
                 backend: "memory".to_string(),
                 ..Default::default()
@@ -1091,7 +1091,7 @@ mod tests {
         let shared_notifier: aster_forge_config::SharedConfigChangeNotifier = notifier.clone();
         let state = setup_state(
             aster_forge_config::ConfigSyncRuntime::with_notifier_for_test(
-                "aster_drive",
+                crate::config::PRODUCT_NAMESPACE,
                 "remote-node-notification-failure",
                 shared_notifier,
             ),
@@ -1142,7 +1142,7 @@ mod tests {
     #[tokio::test]
     async fn legacy_transport_falls_back_to_new_reverse_path_when_old_direct_path_is_unavailable() {
         let state = setup_state(aster_forge_config::ConfigSyncRuntime::disabled_for_test(
-            "aster_drive",
+            crate::config::PRODUCT_NAMESPACE,
         ))
         .await;
         let created = create(

@@ -140,7 +140,9 @@ AsterDrive refuses to start, naming the key to fix, when:
 
 ## Migrating From the Old Keys
 
-The old `format`, `file`, `enable_rotation`, and `max_backups` keys were removed. Writing them in `[logging]` fails configuration load, and so do the matching environment variables such as `ASTER__LOGGING__FORMAT` and `ASTER__LOGGING__FILE`.
+The old `format`, `file`, `enable_rotation`, and `max_backups` keys were removed. When `config.toml` still has them, startup rewrites them into one `[[logging.outputs]]` entry as in the table below, after saving the previous file as `config.toml.bak-<timestamp>` next to it. A read-only check (such as `aster_drive doctor`) reads the file as migrated without changing it.
+
+Startup refuses, naming the key, for what it cannot carry over: an environment variable that sets an old key (such as `ASTER__LOGGING__FORMAT` or `ASTER__LOGGING__FILE`, in any spelling), a `[logging]` section that also has `outputs`, a value of the wrong type, a `format` other than `text` or `json`, and `max_backups = 0`. Edit those by hand.
 
 | Old | New |
 | --- | --- |

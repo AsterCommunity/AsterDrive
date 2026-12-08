@@ -451,7 +451,6 @@ async fn test_mail_outbox_undeliverable_rows_are_retried_without_sending() {
     ] {
         let state = common::setup().await;
         apply_mail_config(&state);
-        let now = chrono::Utc::now();
         let txn = aster_forge_db::transaction::begin(state.writer_db())
             .await
             .unwrap();
@@ -466,8 +465,6 @@ async fn test_mail_outbox_undeliverable_rows_are_retried_without_sending() {
                     to_address: "user@example.com".to_string(),
                     to_name: None,
                     payload_json: aster_forge_mail::StoredMailPayload::from(payload),
-                    next_attempt_at: now,
-                    now,
                 },
             )
             .await
