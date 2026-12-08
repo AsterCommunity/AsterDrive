@@ -3,7 +3,7 @@
 //! design, and AsterDrive#856.
 
 use crate::common;
-use crate::lock_support::{EXCLUSIVE, PROPPATCH, personal};
+use crate::lock_support::{EXCLUSIVE, PROPPATCH, personal, resolved_id};
 
 use aster_drive::db::repository::{file_repo, folder_repo, revision_repo};
 use aster_forge_db::interleave::Scenario;
@@ -22,8 +22,11 @@ async fn root_folder_id(
 
 /// Test 15 and AsterDrive#856: a MOVE onto the source under another spelling renames it in place,
 /// whatever `Overwrite` says, and the renamed file and a file inside the renamed folder keep their
-/// share, versions and dead properties. Where the spelling does not resolve to the source (case on a
-/// case-sensitive database), it is an ordinary MOVE to a new name.
+/// share, versions and dead properties. Where the spelling does not resolve to the source, it is
+/// an ordinary MOVE to a new name. The WebDAV path resolver decides that: letter case resolves
+/// only on a case-insensitive database, and another Unicode normalization of a personal folder
+/// name does not resolve on SQLite and PostgreSQL today. AsterDrive#857 makes every spelling
+/// resolve alike on every database.
 #[actix_web::test]
 async fn a_move_onto_the_source_under_another_spelling_renames_it_in_place() {
     let (app, state) = setup_with_webdav!(with_state);
@@ -119,15 +122,7 @@ async fn a_move_onto_the_source_under_another_spelling_renames_it_in_place() {
                 .unwrap();
                 extras = Some((versions, share.token));
             }
-            let in_place = match kind {
-                "file" => {
-                    file_repo::find_by_name_in_folder(state.writer_db(), user_id, None, renamed)
-                        .await
-                        .unwrap()
-                        .is_some_and(|file| file.id == before)
-                }
-                _ => root_folder_id(&state, user_id, renamed).await == Some(before),
-            };
+            let in_place = resolved_id(&state, user_id, destination).await == Some(before);
 
             let (status, _, body) = dav!(
                 app,
@@ -199,7 +194,9 @@ async fn a_move_onto_the_source_under_another_spelling_renames_it_in_place() {
 }
 
 /// Test 15, locks: a rename in place is never declined, so an unsatisfied lock is the answer;
-/// with its token the rename commits and the lock, rooted at the old URL, is gone.
+/// with its token the rename commits and the lock, rooted at the old URL, is gone. Where the other
+/// spelling is another name (personal folders on SQLite and PostgreSQL today, AsterDrive#857),
+/// the MOVE is an ordinary one, and the locked member keeps the source where it is.
 #[actix_web::test]
 async fn a_rename_in_place_meets_the_locks_of_the_source_tree() {
     let (app, state) = setup_with_webdav!(with_state);
@@ -219,6 +216,7 @@ async fn a_rename_in_place_meets_the_locks_of_the_source_tree() {
         EXCLUSIVE
     );
     let token = token.unwrap();
+    let in_place = resolved_id(&state, user_id, "/webdav/cafe%CC%81/").await == Some(folder);
 
     let refused = dav!(
         app,
@@ -227,6 +225,19 @@ async fn a_rename_in_place_meets_the_locks_of_the_source_tree() {
         "/webdav/caf%C3%A9/",
         [("Destination", "/webdav/cafe%CC%81/")]
     );
+    if !in_place {
+        assert_ne!(refused.0, 201, "{}", refused.2);
+        let (status, _, body) = dav!(app, auth, "GET", "/webdav/caf%C3%A9/m.txt");
+        assert_eq!((status, body.as_str()), (200, "m"));
+        assert!(
+            aster_drive::db::repository::lock_repo::find_by_token(state.writer_db(), &token)
+                .await
+                .unwrap()
+                .is_some(),
+            "the lock stays with the member it protects"
+        );
+        return;
+    }
     assert_eq!(refused.0, 423);
     assert_eq!(root_folder_id(&state, user_id, "café").await, Some(folder));
 
@@ -255,7 +266,11 @@ async fn a_rename_in_place_meets_the_locks_of_the_source_tree() {
 }
 
 /// Test 11, collections, and a destination inside the source under another spelling: 403 before
-/// anything else, for MOVE and for a COPY with members.
+/// anything else, for MOVE and for a COPY with members. Only where the spelling resolves to the
+/// source, as the WebDAV path resolver says: elsewhere it is another name (letter case on a
+/// case-sensitive database; another Unicode normalization of a personal folder name on SQLite
+/// and PostgreSQL today, AsterDrive#857), and the request creates that second folder or, below a
+/// folder that does not exist, answers 409.
 #[actix_web::test]
 async fn a_collection_cannot_go_into_itself_under_any_spelling() {
     let (app, state) = setup_with_webdav!(with_state);
@@ -268,20 +283,35 @@ async fn a_collection_cannot_go_into_itself_under_any_spelling() {
     );
     let folder = root_folder_id(&state, user_id, "café").await.unwrap();
 
+    // The source, the destination, and the other spelling of the folder the destination names.
     let cases = [
         // The destination is the folder that contains the source.
-        ("/webdav/caf%C3%A9/x/", "/webdav/cafe%CC%81/"),
-        ("/webdav/caf%C3%A9/x/", "/webdav/CAF%C3%89/"),
+        (
+            "/webdav/caf%C3%A9/x/",
+            "/webdav/cafe%CC%81/",
+            "/webdav/cafe%CC%81/",
+        ),
+        (
+            "/webdav/caf%C3%A9/x/",
+            "/webdav/CAF%C3%89/",
+            "/webdav/CAF%C3%89/",
+        ),
         // The destination lies inside the source.
-        ("/webdav/caf%C3%A9/", "/webdav/cafe%CC%81/x/inner/"),
-        ("/webdav/caf%C3%A9/", "/webdav/CAF%C3%89/inner/"),
+        (
+            "/webdav/caf%C3%A9/",
+            "/webdav/cafe%CC%81/x/inner/",
+            "/webdav/cafe%CC%81/",
+        ),
+        (
+            "/webdav/caf%C3%A9/",
+            "/webdav/CAF%C3%89/inner/",
+            "/webdav/CAF%C3%89/",
+        ),
     ];
     for method in ["MOVE", "COPY"] {
         for overwrite in ["T", "F"] {
-            for (source, destination) in cases {
-                let aliased = destination.contains("CAF%C3%89");
-                let resolves =
-                    !aliased || root_folder_id(&state, user_id, "CAFÉ").await == Some(folder);
+            for (source, destination, spelling) in cases {
+                let resolves = resolved_id(&state, user_id, spelling).await == Some(folder);
                 let (status, _, body) = dav!(
                     app,
                     auth,
@@ -295,8 +325,29 @@ async fn a_collection_cannot_go_into_itself_under_any_spelling() {
                 );
                 if resolves {
                     assert_eq!(status, 403, "{method} {source} to {destination}: {body}");
+                } else if destination == spelling {
+                    // A second folder with the other spelling; undo the request.
+                    assert_eq!(status, 201, "{method} {source} to {destination}: {body}");
+                    let second = resolved_id(&state, user_id, spelling).await;
+                    assert!(
+                        second.is_some_and(|id| id != folder),
+                        "{method} to {destination}"
+                    );
+                    if method == "MOVE" {
+                        let back = dav!(
+                            app,
+                            auth,
+                            "MOVE",
+                            destination,
+                            [("Destination", source.to_owned())]
+                        );
+                        assert_eq!(back.0, 201, "{}", back.2);
+                    } else {
+                        assert_eq!(dav!(app, auth, "DELETE", destination).0, 204);
+                    }
                 } else {
-                    let _ = dav!(app, auth, "DELETE", destination);
+                    // Below a folder that does not exist.
+                    assert_eq!(status, 409, "{method} {source} to {destination}: {body}");
                 }
                 let (status, _, body) = dav!(app, auth, "GET", "/webdav/caf%C3%A9/x/f.txt");
                 assert_eq!(

@@ -204,7 +204,22 @@ impl AsterDavFs {
         })
     }
 
+    /// The history of the version-controlled file at `path`, or the version it names. A file that
+    /// is not under version control is a 409 here, as RFC 3253 asks of version operations.
     pub(crate) async fn deltav_history_target(
+        &self,
+        path: &aster_forge_webdav::DavPath,
+    ) -> Result<DeltavHistoryTarget, DavBackendError> {
+        let target = self.deltav_history_of(path).await?;
+        if target.selected_revision.is_none() && target.history.deltav_controlled_at.is_none() {
+            return Err(DavBackendError::new(DavBackendErrorKind::Conflict));
+        }
+        Ok(target)
+    }
+
+    /// The history of the file at `path`, or the version it names, whether or not the file is
+    /// under version control.
+    pub(crate) async fn deltav_history_of(
         &self,
         path: &aster_forge_webdav::DavPath,
     ) -> Result<DeltavHistoryTarget, DavBackendError> {
@@ -232,9 +247,6 @@ impl AsterDavFs {
         let history = revision_repo::find_history_by_file_id(self.state.writer_db(), file.id)
             .await
             .map_err(backend_error)?;
-        if history.deltav_controlled_at.is_none() {
-            return Err(DavBackendError::new(DavBackendErrorKind::Conflict));
-        }
         Ok(DeltavHistoryTarget {
             file,
             history,
