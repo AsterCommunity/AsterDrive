@@ -334,10 +334,10 @@ mod tests {
         .await
         .expect("webdav auth test migrations should succeed");
 
-        let runtime_config = Arc::new(
-            RuntimeConfig::with_password_hash_policy(1, password_hash_policy(16))
-                .expect("webdav auth test password hash policy should be valid"),
-        );
+        let runtime_config = Arc::new(RuntimeConfig::with_password_hash_policy(
+            aster_forge_auth::PasswordHashConcurrency::new::<1>(),
+            password_hash_policy(16),
+        ));
         let cache = cache::create_cache(
             &CacheConfig::default(),
             aster_forge_cache::CacheBackendFailurePolicy::ReturnError,

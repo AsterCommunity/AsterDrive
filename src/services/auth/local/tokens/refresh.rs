@@ -4,14 +4,16 @@
 use aster_forge_auth::{
     AccountPublicId, ClientContext, RefreshDecision, RefreshError, RefreshJti, RefreshOutcome,
     RefreshPolicy, RefreshRejection, RefreshRotationRequest, RefreshSession, RefreshSessionStore,
-    RefreshStoreOutcome, RefreshTokenService, Restriction, SessionId, classify_refresh,
+    RefreshStoreOutcome, RefreshTokenService, Restriction, ReuseWindow, SessionId,
+    classify_refresh,
 };
 use chrono::Utc;
 use sea_orm::DatabaseTransaction;
 use std::sync::Arc;
 
-use super::{auth_policy, map_forge_auth_error};
+use super::{map_forge_auth_error, token_lifetimes, token_signer, token_verifier};
 use crate::api::api_error_code::ApiErrorCode;
+use crate::config::auth_runtime::RuntimeAuthPolicy;
 use crate::db::repository::{auth_session_repo, user_repo};
 use crate::errors::{AsterError, Result, auth_forbidden_with_code};
 use crate::runtime::{PrimaryAppState, SharedRuntimeState};
@@ -36,22 +38,18 @@ pub async fn refresh_tokens(
     user_agent: Option<&str>,
 ) -> Result<(String, String)> {
     let result = async {
-        let policy = auth_policy(state)?;
-        let key = aster_forge_auth::JwtKey::hmac(state.config().auth.jwt_secret.as_bytes())
-            .map_err(map_forge_auth_error)?;
+        let secret = &state.config().auth.jwt_secret;
+        let time_source = &state.forge_stores.time_source;
         let service = RefreshTokenService::new(
-            aster_forge_auth::JwtSigner::new(
-                key.clone(),
-                policy.clone(),
-                state.forge_stores.time_source.clone(),
-                Arc::new(aster_forge_auth::RandomIdSource),
-            ),
-            aster_forge_auth::JwtVerifier::new(key, policy, state.forge_stores.time_source.clone()),
+            token_signer(secret, time_source)?,
+            token_verifier(secret, time_source)?,
             Arc::new(DriveRefreshStore {
                 state: state.clone(),
             }),
             // This is a rejection-classification window, never a second-success grace period.
-            RefreshPolicy::SameClientWithin { seconds: 15 },
+            RefreshPolicy::SameClientWithin {
+                window: ReuseWindow::secs::<15>(),
+            },
             state.runtime_config().refresh_coordinator().clone(),
         );
         match service
@@ -61,6 +59,9 @@ pub async fn refresh_tokens(
                     ip_address: ip_address.map(str::to_string),
                     user_agent: user_agent.map(str::to_string),
                 },
+                token_lifetimes(RuntimeAuthPolicy::from_runtime_config(
+                    state.runtime_config(),
+                )),
             )
             .await
         {

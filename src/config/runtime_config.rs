@@ -9,7 +9,7 @@ use crate::config::audit::AuditLogRuntimeSettings;
 use crate::config::avatar_render::AvatarRenderRuntime;
 use crate::config::cors::runtime_cors_policy;
 use crate::errors::Result;
-use aster_forge_auth::PasswordHashRuntime;
+use aster_forge_auth::{PasswordHashConcurrency, PasswordHashRuntime};
 use aster_forge_config::SystemConfigEntry;
 
 /// Shared runtime configuration state for a running process.
@@ -50,7 +50,7 @@ impl RuntimeConfig {
 
     /// Like [`RuntimeConfig::new`], but caps concurrent password hashing at
     /// `max_concurrency`.
-    pub fn with_password_hash_max_concurrency(max_concurrency: usize) -> Result<Self> {
+    pub fn with_password_hash_max_concurrency(max_concurrency: PasswordHashConcurrency) -> Self {
         Self::with_password_hash_policy(
             max_concurrency,
             aster_forge_crypto::PasswordHashPolicy::default(),
@@ -60,12 +60,10 @@ impl RuntimeConfig {
     /// Like [`RuntimeConfig::with_password_hash_max_concurrency`], but also
     /// pins the Argon2 password hashing policy used for verification.
     pub fn with_password_hash_policy(
-        max_concurrency: usize,
+        max_concurrency: PasswordHashConcurrency,
         policy: aster_forge_crypto::PasswordHashPolicy,
-    ) -> Result<Self> {
-        Ok(Self::with_password_hash_runtime(
-            PasswordHashRuntime::with_policy(max_concurrency, policy)?,
-        ))
+    ) -> Self {
+        Self::with_password_hash_runtime(PasswordHashRuntime::with_policy(max_concurrency, policy))
     }
 
     /// Returns the bounded instance resource; reload preserves locks and shutdown state.

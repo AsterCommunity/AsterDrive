@@ -365,9 +365,9 @@ mod tests {
     use super::ensure_password_login_policy;
     use crate::api::api_error_code::ApiErrorCode;
     use crate::config::auth_runtime::{
-        DEFAULT_AUTH_ACCESS_TOKEN_TTL_SECS, DEFAULT_AUTH_ALLOW_USER_REGISTRATION,
+        DEFAULT_AUTH_ACCESS_TOKEN_TTL, DEFAULT_AUTH_ALLOW_USER_REGISTRATION,
         DEFAULT_AUTH_COOKIE_SECURE, DEFAULT_AUTH_PASSKEY_LOGIN_ENABLED,
-        DEFAULT_AUTH_REFRESH_TOKEN_TTL_SECS, DEFAULT_AUTH_REGISTER_ACTIVATION_ENABLED,
+        DEFAULT_AUTH_REFRESH_TOKEN_TTL, DEFAULT_AUTH_REGISTER_ACTIVATION_ENABLED,
         RuntimeAuthPolicy,
     };
 
@@ -378,8 +378,8 @@ mod tests {
             passkey_login_enabled: DEFAULT_AUTH_PASSKEY_LOGIN_ENABLED,
             password_login_enabled,
             register_activation_enabled: DEFAULT_AUTH_REGISTER_ACTIVATION_ENABLED,
-            access_token_ttl_secs: DEFAULT_AUTH_ACCESS_TOKEN_TTL_SECS,
-            refresh_token_ttl_secs: DEFAULT_AUTH_REFRESH_TOKEN_TTL_SECS,
+            access_token_ttl: DEFAULT_AUTH_ACCESS_TOKEN_TTL,
+            refresh_token_ttl: DEFAULT_AUTH_REFRESH_TOKEN_TTL,
         }
     }
 

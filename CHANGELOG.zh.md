@@ -25,6 +25,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 - **启动时检查 Redis** — `[cache] backend = "redis"` 时，Redis 版本低于 5.0，或 `maxmemory-policy` 可能淘汰键而未设置 `[rate_limit] redis_eviction = "accept_eviction_risk"`，主实例拒绝启动。这些检查保护共享的限流器，`[rate_limit] enabled = false` 时同样执行。(#839)
 
+- **密码哈希并发数和令牌有效期的上限** — `[auth] password_hash_max_concurrency` 接受 `1` 到 `64`；更大的值现在会拒绝启动，与 `0` 的处理相同。`auth_access_token_ttl_secs` 和 `auth_refresh_token_ttl_secs` 最长 365 天；已保存的更长的值会写入日志并改用默认值（15 分钟、7 天），与其他无效值的处理相同。已签发的令牌仍然有效。
+
 - **可信代理会被校验** — `[network_trust] trusted_proxies` 中为空、带前后空白，或既不是 IP 地址也不是 CIDR 网段的条目会让配置加载失败，不再被跳过；错误会指出该条目的位置。(#824)
 
 ### Security

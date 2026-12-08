@@ -25,6 +25,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 - **Redis checked at startup** — With `[cache] backend = "redis"`, a primary instance refuses to start on a Redis older than 5.0, or on one whose `maxmemory-policy` may evict keys, unless `[rate_limit] redis_eviction = "accept_eviction_risk"`. The checks guard the shared rate limiter and run even with `[rate_limit] enabled = false`. (#839)
 
+- **Limits on password hashing and token lifetimes** — `[auth] password_hash_max_concurrency` accepts `1` to `64`; a larger value now refuses startup, as `0` already did. `auth_access_token_ttl_secs` and `auth_refresh_token_ttl_secs` work up to 365 days; a longer stored value is logged and the default (15 minutes, 7 days) is used, as for any other invalid value. Tokens already issued stay valid.
+
 - **Trusted proxies are validated** — `[network_trust] trusted_proxies` entries that are empty, carry surrounding whitespace, or are neither an IP address nor a CIDR network refuse the configuration instead of being skipped; the error names the entry's position. (#824)
 
 ### Security

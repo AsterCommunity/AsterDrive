@@ -25,7 +25,6 @@ use aster_forge_external_auth::{
     ExternalAuthProviderKind, ExternalAuthProviderRegistry, default_registry,
 };
 use aster_forge_middleware::actix::csrf::{self, RequestSourceMode};
-use aster_forge_utils::numbers::u64_to_i64;
 
 fn parse_provider_kind(value: &str) -> Result<ExternalAuthProviderKind> {
     value.parse().map_err(|()| {
@@ -538,8 +537,8 @@ fn external_auth_redirect_completion_response(
             let auth_policy = RuntimeAuthPolicy::from_runtime_config(state.runtime_config());
             let secure = auth_policy.cookie_secure;
             let csrf_token = csrf::build_csrf_token();
-            let access_ttl = u64_to_i64(auth_policy.access_token_ttl_secs, "access token ttl")?;
-            let refresh_ttl = u64_to_i64(auth_policy.refresh_token_ttl_secs, "refresh token ttl")?;
+            let access_ttl = i64::from(auth_policy.access_token_ttl.as_secs());
+            let refresh_ttl = i64::from(auth_policy.refresh_token_ttl.as_secs());
             let redirect_url = site_url::public_app_url_or_path(
                 state.runtime_config(),
                 if result.password_change_required {

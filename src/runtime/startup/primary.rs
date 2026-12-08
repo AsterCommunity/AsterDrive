@@ -11,7 +11,7 @@ pub async fn prepare_primary(role: crate::runtime::role::ServeRole) -> Result<Pr
     let runtime_config = Arc::new(
         crate::config::RuntimeConfig::with_password_hash_max_concurrency(
             common.cfg.auth.password_hash_max_concurrency,
-        )?,
+        ),
     );
     runtime_config
         .reload(&common.forge_stores.system_config)
