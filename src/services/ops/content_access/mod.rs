@@ -117,7 +117,20 @@ pub async fn create(
         &id,
     )
     .await?;
-    record_workspace_inspection(&state.forge_stores().audit_logs, &txn, ctx, &payload).await?;
+    record(
+        &state.forge_stores().audit_logs,
+        &txn,
+        ctx,
+        AccessEvidence {
+            scope: &payload.scope,
+            inspection: Some(&payload),
+            action: audit::AuditAction::AdminWorkspaceInspect,
+            file_id: None,
+            revision_id: None,
+            result: "authorized",
+        },
+    )
+    .await?;
     aster_forge_db::transaction::commit(txn).await?;
     Ok(info)
 }
@@ -146,15 +159,26 @@ async fn persist<C: sea_orm::ConnectionTrait>(
     Ok(AdminContentAccessInfo { id, expires_at })
 }
 
-/// Records an authorized workspace inspection as required audit evidence in `db`'s transaction:
-/// the target's identity at the time, the reason and the optional remark.
-async fn record_workspace_inspection(
+/// What one content-access decision leaves as audit evidence.
+struct AccessEvidence<'a> {
+    scope: &'a AccessScope,
+    /// The inspection whose reason and remark are recorded.
+    inspection: Option<&'a WorkspaceAccess>,
+    action: audit::AuditAction,
+    file_id: Option<i64>,
+    revision_id: Option<i64>,
+    result: &'a str,
+}
+
+/// Records `evidence` as required audit evidence in `db`'s transaction, with the target's name at
+/// the time.
+async fn record(
     audit_logs: &aster_forge_audit::AuditLogStore,
     db: &impl aster_forge_db::transaction::InTransaction,
     ctx: &audit::AuditContext,
-    inspection: &WorkspaceAccess,
+    evidence: AccessEvidence<'_>,
 ) -> Result<()> {
-    let scope = &inspection.scope;
+    let scope = evidence.scope;
     let (entity_type, entity_id) = match scope.scope_kind {
         AdminScopeKind::Team => (audit::AuditEntityType::Team, scope.target_id),
         AdminScopeKind::Personal => (audit::AuditEntityType::User, scope.target_id),
@@ -166,19 +190,21 @@ async fn record_workspace_inspection(
     };
     let mut details = serde_json::json!({
         "scope_kind": scope.scope_kind, "target_id": scope.target_id,
-        "file_id": null, "revision_id": null,
-        "result": "authorized", "source": "admin",
-        "reason": inspection.reason,
+        "file_id": evidence.file_id, "revision_id": evidence.revision_id,
+        "result": evidence.result, "source": "admin",
     });
-    if let Some(remark) = &inspection.remark {
-        details["remark"] = serde_json::json!(remark);
+    if let Some(inspection) = evidence.inspection {
+        details["reason"] = serde_json::json!(inspection.reason);
+        if let Some(remark) = &inspection.remark {
+            details["remark"] = serde_json::json!(remark);
+        }
     }
     audit::log_required(
         audit_logs,
         db,
         audit::AuditLogInput {
             ctx,
-            action: audit::AuditAction::AdminWorkspaceInspect,
+            action: evidence.action,
             entity_type,
             entity_id: Some(entity_id),
             entity_name: Some(&entity_name),
