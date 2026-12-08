@@ -1098,6 +1098,7 @@ async fn lock_null_quota_failure_cleans_staged_empty_file() {
     crate::services::storage_policy::policy::ensure_policy_groups_seeded(
         fixture.state.writer_db(),
         &fixture.state.forge_stores.system_config,
+        &fixture.state.forge_stores.clock,
     )
     .await
     .expect("policy groups should be seeded for lock-null storage");

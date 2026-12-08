@@ -426,10 +426,15 @@ async fn manifest_marks_preview_only_names_as_not_extract_compatible() {
     let blob = preview_test_blob(source_size);
     let driver = Arc::new(PreviewMemoryRangeDriver::new(bytes));
 
-    let raw_manifest =
-        scan_manifest_from_storage_range(&source_file, &blob, driver, &preview_test_limits())
-            .await
-            .expect("preview scan should allow display-only names");
+    let raw_manifest = scan_manifest_from_storage_range(
+        &source_file,
+        &blob,
+        driver,
+        &preview_test_limits(),
+        SystemClock.now(),
+    )
+    .await
+    .expect("preview scan should allow display-only names");
     let manifest = build_manifest_from_raw(source_file.id, &raw_manifest, &preview_test_limits())
         .expect("raw manifest should derive preview manifest");
 
@@ -458,6 +463,7 @@ async fn raw_manifest_can_be_redecoded_without_rescanning_storage() {
         &blob,
         driver.clone(),
         &preview_test_limits(),
+        SystemClock.now(),
     )
     .await
     .expect("raw scan should succeed");
@@ -841,6 +847,7 @@ async fn range_manifest_scan_uses_get_range_without_full_stream() {
         &blob,
         driver.clone(),
         &preview_test_limits(),
+        SystemClock.now(),
     )
     .await
     .expect("range manifest scan should succeed");
@@ -861,6 +868,7 @@ async fn virtual_empty_archive_range_scan_is_rejected_before_storage_reads() {
         &preview_test_virtual_empty_blob(),
         driver.clone(),
         &preview_test_limits(),
+        SystemClock.now(),
     )
     .await
     .expect_err("virtual empty blobs are not archive preview sources");

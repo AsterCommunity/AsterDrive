@@ -228,6 +228,7 @@ async fn build_s3_direct_test_state() -> (
     crate::services::storage_policy::policy::ensure_policy_groups_seeded(
         &db,
         &forge_stores.system_config,
+        &forge_stores.clock,
     )
     .await
     .expect("policy groups should be seeded for direct S3 test");

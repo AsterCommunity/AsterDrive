@@ -113,6 +113,7 @@ async fn follower_readiness_tracks_each_enabled_binding_and_setup() {
                 secret_key: "test-secret".into(),
                 is_enabled: true,
             },
+            SystemClock.now(),
         )
         .await
         .unwrap();

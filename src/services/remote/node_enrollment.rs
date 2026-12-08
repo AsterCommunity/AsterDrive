@@ -90,6 +90,7 @@ where
 /// session so the master marks enrollment completed.
 pub async fn enroll(
     db: &DatabaseConnection,
+    clock: &aster_forge_db::clock::Clock,
     input: NodeEnrollmentInput,
 ) -> Result<NodeEnrollmentResult> {
     let master_url = normalize_remote_base_url(&input.master_url)?;
@@ -105,6 +106,7 @@ pub async fn enroll(
                 secret_key: bootstrap.secret_key.clone(),
                 is_enabled: bootstrap.is_enabled,
             },
+            clock.now_unlocked(aster_forge_db::clock::WaitBound::NoLock)?,
         )
         .await?;
         let binding = if binding.resolved_transport == bootstrap.resolved_transport
@@ -134,6 +136,7 @@ pub async fn enroll(
 /// fail on an already-consumed token; all other errors propagate.
 pub async fn bootstrap_from_env_if_configured<F>(
     db: &DatabaseConnection,
+    clock: &aster_forge_db::clock::Clock,
     get_env: &F,
 ) -> Result<NodeEnrollmentBootstrapOutcome>
 where
@@ -144,7 +147,7 @@ where
     };
     let normalized_master_url = normalize_remote_base_url(&input.master_url)?;
 
-    match enroll(db, input).await {
+    match enroll(db, clock, input).await {
         Ok(result) => {
             tracing::info!(
                 master_url = result.binding.master_url,
@@ -524,11 +527,15 @@ mod tests {
         )
         .await;
 
-        let outcome = bootstrap_from_env_if_configured(&db, &|name| match name {
-            BOOTSTRAP_REMOTE_MASTER_URL_ENV => Some(server.base_url.clone()),
-            BOOTSTRAP_REMOTE_ENROLLMENT_TOKEN_ENV => Some("enr_test".to_string()),
-            _ => None,
-        })
+        let outcome = bootstrap_from_env_if_configured(
+            &db,
+            &aster_forge_db::clock::Clock::new(std::sync::Arc::new(SystemClock)),
+            &|name| match name {
+                BOOTSTRAP_REMOTE_MASTER_URL_ENV => Some(server.base_url.clone()),
+                BOOTSTRAP_REMOTE_ENROLLMENT_TOKEN_ENV => Some("enr_test".to_string()),
+                _ => None,
+            },
+        )
         .await
         .expect("bootstrap env enrollment should succeed");
 
@@ -582,11 +589,15 @@ mod tests {
         .await
         .expect("existing binding should insert");
 
-        let outcome = bootstrap_from_env_if_configured(&db, &|name| match name {
-            BOOTSTRAP_REMOTE_MASTER_URL_ENV => Some(server.base_url.clone()),
-            BOOTSTRAP_REMOTE_ENROLLMENT_TOKEN_ENV => Some("enr_completed".to_string()),
-            _ => None,
-        })
+        let outcome = bootstrap_from_env_if_configured(
+            &db,
+            &aster_forge_db::clock::Clock::new(std::sync::Arc::new(SystemClock)),
+            &|name| match name {
+                BOOTSTRAP_REMOTE_MASTER_URL_ENV => Some(server.base_url.clone()),
+                BOOTSTRAP_REMOTE_ENROLLMENT_TOKEN_ENV => Some("enr_completed".to_string()),
+                _ => None,
+            },
+        )
         .await
         .expect("completed token with existing binding should be treated as already configured");
 

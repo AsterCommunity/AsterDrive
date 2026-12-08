@@ -1,7 +1,6 @@
 //! 存储策略服务子模块：`groups`。
 
 use aster_forge_db::transaction;
-use aster_forge_utils::time::{SystemClock, TimeSource as _};
 use sea_orm::Set;
 
 use super::placement::{PlacementMatcher, PlacementPayloadEnvelope};
@@ -37,6 +36,7 @@ use super::shared::{
 pub async fn ensure_policy_groups_seeded(
     db: &sea_orm::DatabaseConnection,
     config_store: &aster_forge_config::SystemConfigStore,
+    clock: &aster_forge_db::clock::Clock,
 ) -> Result<()> {
     if policy_repo::find_default(db).await?.is_none() {
         return Ok(());
@@ -48,7 +48,8 @@ pub async fn ensure_policy_groups_seeded(
         // reading or creating a group. Multiple Primaries run this same startup
         // path, so locking only after group creation would still allow them to
         // create competing default groups.
-        let _topology = lock_default_group_assignment(config_store, &txn).await?;
+        let topology = lock_default_group_assignment(config_store, &txn).await?;
+        let now = clock.now(&topology)?;
         let default_policy = policy_repo::find_default(&txn).await?.ok_or_else(|| {
             AsterError::internal_error(
                 "default storage policy disappeared while reconciling its policy group",
@@ -58,20 +59,11 @@ pub async fn ensure_policy_groups_seeded(
             Some(group) => {
                 let rules = policy_placement_repo::find_all_rules(&txn).await?;
                 if !rules.iter().any(|rule| rule.group_id == group.id) {
-                    create_default_placement_rule(
-                        &txn,
-                        group.id,
-                        default_policy.id,
-                        // Wall clock: informational stamp; no decision reads it.
-                        SystemClock.now(),
-                    )
-                    .await?;
+                    create_default_placement_rule(&txn, group.id, default_policy.id, now).await?;
                 }
                 group
             }
             None => {
-                // Wall clock: informational stamp; no decision reads it.
-                let now = SystemClock.now();
                 let group = policy_group_repo::create_group(
                     &txn,
                     storage_policy_group::ActiveModel {
@@ -105,8 +97,7 @@ pub async fn ensure_policy_groups_seeded(
         };
         policy_group_repo::set_only_default_group(&txn, default_group.id).await?;
 
-        // Wall clock: informational stamp; no decision reads it.
-        user_repo::assign_policy_group_to_unassigned(&txn, default_group.id, SystemClock.now())
+        user_repo::assign_policy_group_to_unassigned(&txn, default_group.id, now)
             .await
             .map_aster_err(AsterError::database_operation)?;
 
@@ -213,7 +204,7 @@ pub async fn create_group(
                 },
             )
             .await?;
-            replace_placement_rules(txn, group.id, &rules).await?;
+            replace_placement_rules(txn, group.id, &rules, now).await?;
             if is_default {
                 let _topology =
                     lock_default_group_assignment(&state.forge_stores().system_config, txn).await?;
@@ -325,9 +316,10 @@ pub async fn update_group(
             if let Some(value) = execution_preference {
                 active.upload_execution_preference = Set(value.as_str().to_string());
             }
-            active.updated_at = Set(state.forge_stores().clock.now_unlocked(
+            let now = state.forge_stores().clock.now_unlocked(
                 aster_forge_db::clock::WaitBound::RowLocksOf("a storage topology transaction"),
-            )?);
+            )?;
+            active.updated_at = Set(now);
             // Every profile mutation invalidates compiled placement snapshot entries.
             active.routing_revision = Set(active
                 .routing_revision
@@ -337,7 +329,7 @@ pub async fn update_group(
             let group = policy_group_repo::update_group(txn, active).await?;
 
             if let Some(updated_rules) = rules {
-                replace_placement_rules(txn, group.id, &updated_rules).await?;
+                replace_placement_rules(txn, group.id, &updated_rules, now).await?;
             }
 
             if is_default == Some(true) {

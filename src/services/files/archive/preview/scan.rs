@@ -1,4 +1,3 @@
-use aster_forge_utils::time::{SystemClock, TimeSource as _};
 use std::path::Path;
 use std::sync::Arc;
 use std::time::Instant;
@@ -34,6 +33,7 @@ pub(crate) async fn scan_manifest_from_temp(
     blob: &file_blob::Model,
     temp_path: &Path,
     limits: &ArchivePreviewLimits,
+    generated_at: chrono::DateTime<chrono::Utc>,
 ) -> Result<ArchiveRawManifest> {
     let path = temp_path.to_path_buf();
     scan_manifest_with_reader(
@@ -41,6 +41,7 @@ pub(crate) async fn scan_manifest_from_temp(
         blob.id,
         blob.hash.clone(),
         limits,
+        generated_at,
         move || {
             let file = std::fs::File::open(&path).map_aster_err_ctx(
                 "open archive preview temp file",
@@ -57,6 +58,7 @@ pub(crate) async fn scan_manifest_from_storage_range(
     blob: &file_blob::Model,
     driver: Arc<dyn StorageDriver>,
     limits: &ArchivePreviewLimits,
+    generated_at: chrono::DateTime<chrono::Utc>,
 ) -> Result<ArchiveRawManifest> {
     let source_size =
         aster_forge_utils::numbers::i64_to_u64(source_file.size, "source archive size")?;
@@ -72,6 +74,7 @@ pub(crate) async fn scan_manifest_from_storage_range(
         blob.id,
         blob.hash.clone(),
         limits,
+        generated_at,
         move || {
             Ok(StorageRangeReader::new(
                 driver,
@@ -89,6 +92,7 @@ async fn scan_manifest_with_reader<R, F>(
     source_blob_id: i64,
     source_hash: String,
     limits: &ArchivePreviewLimits,
+    generated_at: chrono::DateTime<chrono::Utc>,
     make_reader: F,
 ) -> Result<ArchiveRawManifest>
 where
@@ -100,8 +104,7 @@ where
     let raw_signature = limits.raw_signature.clone();
     let deadline =
         Instant::now().checked_add(std::time::Duration::from_secs(limits.max_duration_secs));
-    // Wall clock: display only.
-    let generated_at = SystemClock.now().to_rfc3339();
+    let generated_at = generated_at.to_rfc3339();
     let manifest_source_hash = source_hash.clone();
 
     let manifest = tokio::task::spawn_blocking(move || {

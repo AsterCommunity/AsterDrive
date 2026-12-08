@@ -1,6 +1,5 @@
 //! Blob-level media metadata extraction and cache orchestration.
 
-use aster_forge_utils::time::{SystemClock, TimeSource as _};
 use chrono::{DateTime, Utc};
 use serde::{Deserialize, Serialize};
 
@@ -144,7 +143,13 @@ pub(crate) async fn get_for_file_in_scope(
 /// schedules extraction and returns [`MediaMetadataLookup::Pending`].
 pub async fn get_for_file(state: &PrimaryAppState, f: &file::Model) -> Result<MediaMetadataLookup> {
     if !operations::media_metadata_enabled(state.runtime_config()) {
-        return Ok(MediaMetadataLookup::Ready(disabled_metadata_info(f)));
+        return Ok(MediaMetadataLookup::Ready(disabled_metadata_info(
+            f,
+            state
+                .forge_stores
+                .clock
+                .now_unlocked(aster_forge_db::clock::WaitBound::NoLock)?,
+        )));
     }
 
     let Some(kind) = metadata_kind_for_file(f) else {
@@ -153,6 +158,10 @@ pub async fn get_for_file(state: &PrimaryAppState, f: &file::Model) -> Result<Me
             &blob,
             f,
             "file type is not supported for media metadata",
+            state
+                .forge_stores
+                .clock
+                .now_unlocked(aster_forge_db::clock::WaitBound::NoLock)?,
         )));
     };
 
@@ -168,6 +177,10 @@ pub async fn get_for_file(state: &PrimaryAppState, f: &file::Model) -> Result<Me
                 kind.as_str(),
                 f.name
             ),
+            state
+                .forge_stores
+                .clock
+                .now_unlocked(aster_forge_db::clock::WaitBound::NoLock)?,
         )));
     }
 
@@ -456,7 +469,10 @@ fn info_from_record(record: &blob_media_metadata::Model) -> Result<MediaMetadata
     })
 }
 
-fn disabled_metadata_info(f: &file::Model) -> MediaMetadataInfo {
+fn disabled_metadata_info(
+    f: &file::Model,
+    updated_at: chrono::DateTime<chrono::Utc>,
+) -> MediaMetadataInfo {
     MediaMetadataInfo {
         blob_id: f.blob_id,
         blob_hash: String::new(),
@@ -466,8 +482,8 @@ fn disabled_metadata_info(f: &file::Model) -> MediaMetadataInfo {
         error: Some("media metadata extraction is disabled".to_string()),
         parser: "disabled".to_string(),
         parser_version: PARSER_VERSION.to_string(),
-        // Wall clock: display only; this placeholder info is never persisted.
-        updated_at: SystemClock.now(),
+        // Display only: this placeholder info is never persisted.
+        updated_at,
     }
 }
 
@@ -475,6 +491,7 @@ fn unsupported_kind_metadata_info(
     blob: &file_blob::Model,
     kind: MediaMetadataKind,
     message: impl Into<String>,
+    updated_at: chrono::DateTime<chrono::Utc>,
 ) -> MediaMetadataInfo {
     MediaMetadataInfo {
         blob_id: blob.id,
@@ -485,8 +502,8 @@ fn unsupported_kind_metadata_info(
         error: Some(message.into()),
         parser: VIDEO_UNSUPPORTED_PARSER_NAME.to_string(),
         parser_version: PARSER_VERSION.to_string(),
-        // Wall clock: display only; this placeholder info is never persisted.
-        updated_at: SystemClock.now(),
+        // Display only: this placeholder info is never persisted.
+        updated_at,
     }
 }
 
@@ -494,6 +511,7 @@ fn unsupported_file_metadata_info(
     blob: &file_blob::Model,
     f: &file::Model,
     message: &str,
+    updated_at: chrono::DateTime<chrono::Utc>,
 ) -> MediaMetadataInfo {
     MediaMetadataInfo {
         blob_id: blob.id,
@@ -504,8 +522,8 @@ fn unsupported_file_metadata_info(
         error: Some(message.to_string()),
         parser: VIDEO_UNSUPPORTED_PARSER_NAME.to_string(),
         parser_version: PARSER_VERSION.to_string(),
-        // Wall clock: display only; this placeholder info is never persisted.
-        updated_at: SystemClock.now(),
+        // Display only: this placeholder info is never persisted.
+        updated_at,
     }
 }
 

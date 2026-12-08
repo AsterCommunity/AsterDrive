@@ -106,8 +106,13 @@ pub async fn execute_node_enroll(
         None => config.database_config()?,
     };
     let db = prepare_database_config(&database, &config).await?;
+    // The offline CLI has no runtime state; its process clock is the system clock.
+    let clock = aster_forge_db::clock::Clock::new(std::sync::Arc::new(
+        aster_forge_utils::time::SystemClock,
+    ));
     let result = crate::services::remote::node_enrollment::enroll(
         &db,
+        &clock,
         crate::services::remote::node_enrollment::NodeEnrollmentInput {
             master_url,
             token: token.expose_secret().to_owned(),

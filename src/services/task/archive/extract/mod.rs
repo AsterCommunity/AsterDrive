@@ -5,7 +5,6 @@ mod staging;
 
 use aster_forge_db::clock::WaitBound;
 use aster_forge_tasks::TaskExecutionContext;
-use aster_forge_utils::time::{SystemClock, TimeSource as _};
 use std::path::Path;
 
 use aster_forge_tasks::{set_task_step_active, set_task_step_succeeded};
@@ -72,6 +71,7 @@ pub(crate) async fn create_archive_extract_task_in_scope(
         output_folder_name: resolve_extract_output_folder_name(
             params.output_folder_name.as_ref(),
             &source_file.name,
+            state.forge_stores.clock.now_unlocked(WaitBound::NoLock)?,
         )?,
         filename_encoding: params.filename_encoding,
     };
@@ -330,23 +330,26 @@ fn ensure_extract_source_supported(source_file: &file::Model) -> Result<ArchiveF
 fn resolve_extract_output_folder_name(
     output_folder_name: Option<&String>,
     source_file_name: &str,
+    now: chrono::DateTime<chrono::Utc>,
 ) -> Result<String> {
     let candidate = match output_folder_name.map(|value| value.trim()) {
         Some(value) if !value.is_empty() => value.to_string(),
-        _ => default_extract_output_folder_name(source_file_name),
+        _ => default_extract_output_folder_name(source_file_name, now),
     };
     aster_forge_validation::filename::validate_name(&candidate)?;
     Ok(candidate)
 }
 
-fn default_extract_output_folder_name(source_file_name: &str) -> String {
+fn default_extract_output_folder_name(
+    source_file_name: &str,
+    now: chrono::DateTime<chrono::Utc>,
+) -> String {
     if let Some(stripped) = ArchiveFormat::Zip.strip_extension(source_file_name)
         && !stripped.is_empty()
     {
         return stripped.to_string();
     }
-    // Wall clock: display only; names the output folder.
-    format!("extracted-{}", SystemClock.now().format("%Y%m%d-%H%M%S"))
+    format!("extracted-{}", now.format("%Y%m%d-%H%M%S"))
 }
 
 fn ensure_source_archive_allowed(

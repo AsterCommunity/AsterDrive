@@ -480,6 +480,7 @@ impl SharedServices {
             aster_drive::services::storage_policy::policy::ensure_policy_groups_seeded(
                 &database,
                 &forge_stores.system_config,
+                &forge_stores.clock,
             )
             .await
             .expect("seed default E2E storage policy group");

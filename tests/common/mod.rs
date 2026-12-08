@@ -1753,9 +1753,13 @@ async fn setup_with_database_url_and_pool_size(
     .await
     .unwrap();
 
-    aster_drive::services::storage_policy::policy::ensure_policy_groups_seeded(&db, &config_store)
-        .await
-        .unwrap();
+    aster_drive::services::storage_policy::policy::ensure_policy_groups_seeded(
+        &db,
+        &config_store,
+        &forge_stores.clock,
+    )
+    .await
+    .unwrap();
 
     config_store
         .ensure_system_value_if_missing(

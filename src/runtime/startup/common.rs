@@ -186,6 +186,7 @@ pub async fn initialize_database_state(
         crate::services::storage_policy::policy::ensure_policy_groups_seeded(
             database,
             &forge_stores.system_config,
+            &forge_stores.clock,
         )
         .await?;
     }
@@ -205,6 +206,7 @@ pub async fn initialize_database_state(
         handle_optional_follower_bootstrap(
             crate::services::remote::node_enrollment::bootstrap_from_env_if_configured(
                 database,
+                &forge_stores.clock,
                 &|name| std::env::var(name).ok(),
             )
             .await,

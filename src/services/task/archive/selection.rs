@@ -1,6 +1,5 @@
 //! 归档任务子模块：`selection`。
 
-use aster_forge_utils::time::{SystemClock, TimeSource as _};
 use std::{
     collections::{HashMap, HashSet},
     io::{self, Write},
@@ -359,7 +358,14 @@ pub(super) async fn resolve_archive_download_in_scope(
     )
     .await?;
     ensure_archive_selection_active(scope, &selection)?;
-    let archive_name = resolve_archive_name(&params.archive_name, &selection)?;
+    let archive_name = resolve_archive_name(
+        &params.archive_name,
+        &selection,
+        state
+            .forge_stores()
+            .clock
+            .now_unlocked(aster_forge_db::clock::WaitBound::NoLock)?,
+    )?;
 
     Ok(ResolvedArchiveDownload {
         selection,
@@ -396,7 +402,14 @@ async fn resolve_shared_archive_download(
         &params.folder_ids,
     )
     .await?;
-    let archive_name = resolve_archive_name(&params.archive_name, &selection)?;
+    let archive_name = resolve_archive_name(
+        &params.archive_name,
+        &selection,
+        state
+            .forge_stores()
+            .clock
+            .now_unlocked(aster_forge_db::clock::WaitBound::NoLock)?,
+    )?;
 
     Ok(ResolvedSharedArchiveDownload {
         selection,
@@ -911,10 +924,11 @@ fn archive_relative_dir(folder_path: &str, root_path: &str) -> Result<String> {
 fn resolve_archive_name(
     archive_name: &Option<String>,
     selection: &batch::NormalizedSelection,
+    now: chrono::DateTime<chrono::Utc>,
 ) -> Result<String> {
     let base = match archive_name.as_deref().map(str::trim) {
         Some(name) if !name.is_empty() => name.to_string(),
-        _ => default_archive_name(selection),
+        _ => default_archive_name(selection, now),
     };
     let final_name = normalize_archive_zip_name(&base)?;
     aster_forge_validation::filename::validate_name(&final_name)?;
@@ -940,7 +954,10 @@ fn normalize_archive_zip_name(base: &str) -> Result<String> {
     Ok(format!("{stem}.zip"))
 }
 
-fn default_archive_name(selection: &batch::NormalizedSelection) -> String {
+fn default_archive_name(
+    selection: &batch::NormalizedSelection,
+    now: chrono::DateTime<chrono::Utc>,
+) -> String {
     if selection.folder_ids.len() == 1
         && selection.file_ids.is_empty()
         && let Some(folder) = selection.folder_map.get(&selection.folder_ids[0])
@@ -955,8 +972,7 @@ fn default_archive_name(selection: &batch::NormalizedSelection) -> String {
         return file.name.clone();
     }
 
-    // Wall clock: display only; names the archive.
-    format!("archive-{}", SystemClock.now().format("%Y%m%d-%H%M%S"))
+    format!("archive-{}", now.format("%Y%m%d-%H%M%S"))
 }
 
 #[cfg(test)]

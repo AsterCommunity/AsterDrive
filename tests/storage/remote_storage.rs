@@ -979,6 +979,7 @@ async fn setup_reverse_tunnel_ingress_profile_target(
             secret_key: consumer_node_model.secret_key.clone(),
             is_enabled: true,
         },
+        SystemClock.now(),
     )
     .await
     .expect("provider binding should be created for reverse managed ingress");
@@ -1327,6 +1328,7 @@ async fn test_remote_storage_target_connector_descriptors_follow_remote_capabili
             secret_key: consumer_node_model.secret_key.clone(),
             is_enabled: true,
         },
+        SystemClock.now(),
     )
     .await
     .expect("provider binding should be created");
@@ -1776,6 +1778,7 @@ async fn setup_browser_presigned_cors_fixture(
             secret_key: consumer_node_model.secret_key.clone(),
             is_enabled: true,
         },
+        SystemClock.now(),
     )
     .await
     .expect("provider master binding should be created");
@@ -1881,6 +1884,7 @@ async fn test_remote_storage_target_handles_remote_writes_without_legacy_binding
             secret_key: consumer_node_model.secret_key.clone(),
             is_enabled: true,
         },
+        SystemClock.now(),
     )
     .await
     .expect("provider binding should be created");
@@ -1984,6 +1988,7 @@ async fn test_remote_policy_uses_selected_remote_storage_target_key() {
             secret_key: consumer_node_model.secret_key.clone(),
             is_enabled: true,
         },
+        SystemClock.now(),
     )
     .await
     .expect("provider binding should be created");
@@ -2439,6 +2444,7 @@ async fn test_follower_internal_storage_records_object_audit_logs() {
             secret_key: "object-audit-sk".to_string(),
             is_enabled: true,
         },
+        SystemClock.now(),
     )
     .await
     .expect("provider binding should be created");
@@ -2579,6 +2585,7 @@ async fn test_follower_internal_storage_records_binding_and_profile_audit_logs()
             secret_key: "profile-audit-sk".to_string(),
             is_enabled: true,
         },
+        SystemClock.now(),
     )
     .await
     .expect("provider binding should be created");
@@ -2730,6 +2737,7 @@ async fn test_remote_storage_target_api_isolates_multiple_primary_bindings() {
             secret_key: "managed-sk-a".to_string(),
             is_enabled: true,
         },
+        SystemClock.now(),
     )
     .await
     .expect("provider binding a should be created");
@@ -2742,6 +2750,7 @@ async fn test_remote_storage_target_api_isolates_multiple_primary_bindings() {
             secret_key: "managed-sk-b".to_string(),
             is_enabled: true,
         },
+        SystemClock.now(),
     )
     .await
     .expect("provider binding b should be created");
@@ -2894,6 +2903,7 @@ async fn test_disabled_master_binding_rejects_storage_target_writes_but_keeps_sy
             secret_key: "disabled-write-sk".to_string(),
             is_enabled: true,
         },
+        SystemClock.now(),
     )
     .await
     .expect("provider binding should be created");
@@ -3032,6 +3042,7 @@ async fn test_internal_storage_presigned_put_rejects_payload_exceeding_ingress_l
             secret_key: secret_key.to_string(),
             is_enabled: true,
         },
+        SystemClock.now(),
     )
     .await
     .expect("provider binding should be created");
@@ -3094,6 +3105,7 @@ async fn test_internal_storage_presigned_put_ignores_bytes_beyond_declared_conte
             secret_key: secret_key.to_string(),
             is_enabled: true,
         },
+        SystemClock.now(),
     )
     .await
     .expect("provider binding should be created");
@@ -3830,6 +3842,7 @@ async fn test_internal_storage_compose_rejects_expected_size_exceeding_ingress_l
             secret_key: secret_key.to_string(),
             is_enabled: true,
         },
+        SystemClock.now(),
     )
     .await
     .expect("provider binding should be created");
@@ -3952,6 +3965,7 @@ async fn test_remote_node_failed_probe_preserves_cached_capabilities() {
             secret_key: consumer_node_model.secret_key.clone(),
             is_enabled: true,
         },
+        SystemClock.now(),
     )
     .await
     .expect("provider master binding should be created");
@@ -4124,6 +4138,7 @@ async fn create_internal_hmac_binding(
             secret_key: secret_key.clone(),
             is_enabled: true,
         },
+        SystemClock.now(),
     )
     .await
     .expect("provider binding should be created");
@@ -4169,6 +4184,7 @@ async fn test_internal_storage_capabilities_probe_does_not_require_ingress_profi
             secret_key: secret_key.to_string(),
             is_enabled: true,
         },
+        SystemClock.now(),
     )
     .await
     .expect("provider binding should be created");
@@ -4466,6 +4482,7 @@ async fn test_remote_storage_end_to_end_via_internal_api() {
             secret_key: consumer_node_model.secret_key.clone(),
             is_enabled: true,
         },
+        SystemClock.now(),
     )
     .await
     .expect("provider master binding should be created");
@@ -4761,6 +4778,7 @@ async fn test_remote_storage_end_to_end_via_reverse_tunnel() {
             secret_key: consumer_node_model.secret_key.clone(),
             is_enabled: true,
         },
+        SystemClock.now(),
     )
     .await
     .expect("provider master binding should be created for reverse node");
@@ -4930,6 +4948,7 @@ async fn test_reverse_tunnel_handles_concurrent_requests_across_polls() {
             secret_key: consumer_node_model.secret_key.clone(),
             is_enabled: true,
         },
+        SystemClock.now(),
     )
     .await
     .expect("provider master binding should be created for reverse node");
@@ -5050,6 +5069,7 @@ async fn test_reverse_tunnel_e2e_over_http_with_follower_worker() {
             secret_key: consumer_node_model.secret_key.clone(),
             is_enabled: true,
         },
+        SystemClock.now(),
     )
     .await
     .expect("provider master binding should be created for HTTP reverse node");
@@ -5173,6 +5193,7 @@ async fn test_reverse_tunnel_production_worker_falls_back_to_poll_when_stream_un
             secret_key: consumer_node_model.secret_key.clone(),
             is_enabled: true,
         },
+        SystemClock.now(),
     )
     .await
     .expect("provider binding should be created for poll fallback reverse node");
@@ -5302,6 +5323,7 @@ async fn test_reverse_tunnel_follower_worker_rejects_non_storage_paths() {
             secret_key: consumer_node_model.secret_key.clone(),
             is_enabled: true,
         },
+        SystemClock.now(),
     )
     .await
     .expect("provider binding should be created for path guard test");
@@ -5376,6 +5398,7 @@ async fn test_reverse_tunnel_policy_connection_test_uses_tunnel_registry() {
             secret_key: consumer_node_model.secret_key.clone(),
             is_enabled: true,
         },
+        SystemClock.now(),
     )
     .await
     .expect("provider master binding should be created for reverse node");
@@ -6259,6 +6282,7 @@ async fn test_binding_control_primary_state_overrides_higher_local_revision_whil
             secret_key: node_model.secret_key.clone(),
             is_enabled: true,
         },
+        SystemClock.now(),
     )
     .await
     .expect("follower binding should be created");
@@ -6316,6 +6340,7 @@ async fn test_binding_control_reconciliation_reports_per_binding_pull_failure() 
             secret_key: "unreachable-primary-secret".to_string(),
             is_enabled: true,
         },
+        SystemClock.now(),
     )
     .await
     .expect("unreachable primary binding should be created");
@@ -6604,6 +6629,7 @@ async fn test_direct_and_auto_to_reverse_converges_over_binding_control_plane() 
             secret_key: node_model.secret_key.clone(),
             is_enabled: true,
         },
+        SystemClock.now(),
     )
     .await
     .expect("provider binding should be created");
@@ -6724,6 +6750,7 @@ async fn test_remote_node_reverse_to_direct_converges_over_binding_control_plane
             secret_key: node_model.secret_key.clone(),
             is_enabled: true,
         },
+        SystemClock.now(),
     )
     .await
     .expect("provider binding should be created");
@@ -6789,6 +6816,7 @@ async fn test_direct_without_base_url_to_reverse_converges_without_data_path() {
             secret_key: node_model.secret_key.clone(),
             is_enabled: true,
         },
+        SystemClock.now(),
     )
     .await
     .expect("provider binding should be created");
@@ -6869,6 +6897,7 @@ async fn test_remote_presigned_download_redirects_to_follower() {
             secret_key: consumer_node_model.secret_key.clone(),
             is_enabled: true,
         },
+        SystemClock.now(),
     )
     .await
     .expect("provider master binding should be created");
@@ -7053,6 +7082,7 @@ async fn test_disabling_remote_node_converges_follower_binding_and_blocks_remote
             secret_key: consumer_node_model.secret_key.clone(),
             is_enabled: true,
         },
+        SystemClock.now(),
     )
     .await
     .expect("provider master binding should be created");
@@ -7181,6 +7211,7 @@ async fn test_saved_remote_node_connection_endpoint_returns_precondition_failed_
             secret_key: consumer_node_model.secret_key.clone(),
             is_enabled: true,
         },
+        SystemClock.now(),
     )
     .await
     .expect("provider master binding should be created");
@@ -7445,6 +7476,7 @@ async fn test_health_checks_only_touch_enabled_remote_nodes_in_mixed_sets() {
             secret_key: enabled_node_model.secret_key.clone(),
             is_enabled: true,
         },
+        SystemClock.now(),
     )
     .await
     .expect("provider binding for enabled node should be created");
@@ -7539,6 +7571,7 @@ async fn test_reverse_tunnel_remote_nodes_are_checked_by_health_tests_without_ba
             secret_key: remote_node_model.secret_key.clone(),
             is_enabled: true,
         },
+        SystemClock.now(),
     )
     .await
     .expect("provider binding for reverse health check should be created");
@@ -7618,6 +7651,7 @@ async fn test_thumbnail_endpoint_returns_precondition_failed_when_remote_node_di
             secret_key: consumer_node_model.secret_key.clone(),
             is_enabled: true,
         },
+        SystemClock.now(),
     )
     .await
     .expect("provider master binding should be created");
@@ -7748,6 +7782,7 @@ async fn test_remote_presigned_upload_writes_directly_to_provider() {
             secret_key: consumer_node_model.secret_key.clone(),
             is_enabled: true,
         },
+        SystemClock.now(),
     )
     .await
     .expect("provider master binding should be created");
@@ -7946,6 +7981,7 @@ async fn test_force_delete_policy_cleans_late_remote_presigned_put_e2e() {
             secret_key: consumer_node_model.secret_key.clone(),
             is_enabled: true,
         },
+        SystemClock.now(),
     )
     .await
     .expect("provider master binding should be created");
@@ -8123,6 +8159,7 @@ async fn test_remote_relay_stream_upload_e2e() {
             secret_key: consumer_node_model.secret_key.clone(),
             is_enabled: true,
         },
+        SystemClock.now(),
     )
     .await
     .expect("provider master binding should be created");
@@ -8289,6 +8326,7 @@ async fn test_remote_presigned_upload_browser_cors_follows_bound_master_origin()
             secret_key: consumer_node_model.secret_key.clone(),
             is_enabled: true,
         },
+        SystemClock.now(),
     )
     .await
     .expect("provider master binding should be created");
@@ -8518,6 +8556,7 @@ async fn test_remote_presigned_download_browser_cors_allows_get() {
             secret_key: consumer_node_model.secret_key.clone(),
             is_enabled: true,
         },
+        SystemClock.now(),
     )
     .await
     .expect("provider master binding should be created");
@@ -8702,6 +8741,7 @@ async fn test_internal_storage_get_honors_range_header() {
             secret_key: secret_key.to_string(),
             is_enabled: true,
         },
+        SystemClock.now(),
     )
     .await
     .expect("provider binding should be created");
@@ -8815,6 +8855,7 @@ async fn test_remote_relay_stream_chunked_upload_e2e() {
             secret_key: consumer_node_model.secret_key.clone(),
             is_enabled: true,
         },
+        SystemClock.now(),
     )
     .await
     .expect("provider master binding should be created");
@@ -9135,6 +9176,7 @@ async fn test_remote_presigned_upload_browser_cors_accepts_master_url_with_path_
             secret_key: consumer_node_model.secret_key.clone(),
             is_enabled: true,
         },
+        SystemClock.now(),
     )
     .await
     .expect("provider master binding should be created");
@@ -9254,6 +9296,7 @@ async fn test_remote_presigned_upload_browser_cors_rejects_disabled_binding() {
             secret_key: consumer_node_model.secret_key.clone(),
             is_enabled: true,
         },
+        SystemClock.now(),
     )
     .await
     .expect("provider master binding should be created")
@@ -9702,6 +9745,7 @@ async fn test_remote_presigned_multipart_upload_composes_on_provider_without_ass
             secret_key: consumer_node_model.secret_key.clone(),
             is_enabled: true,
         },
+        SystemClock.now(),
     )
     .await
     .expect("provider master binding should be created");

@@ -2254,12 +2254,20 @@ async fn test_seed_policy_groups_backfills_missing_users_to_default_group() {
     user_active.policy_group_id = Set(None);
     user_active.update(state.writer_db()).await.unwrap();
 
-    policy::ensure_policy_groups_seeded(state.writer_db(), &state.forge_stores.system_config)
-        .await
-        .unwrap();
-    policy::ensure_policy_groups_seeded(state.writer_db(), &state.forge_stores.system_config)
-        .await
-        .unwrap();
+    policy::ensure_policy_groups_seeded(
+        state.writer_db(),
+        &state.forge_stores.system_config,
+        &state.forge_stores.clock,
+    )
+    .await
+    .unwrap();
+    policy::ensure_policy_groups_seeded(
+        state.writer_db(),
+        &state.forge_stores.system_config,
+        &state.forge_stores.clock,
+    )
+    .await
+    .unwrap();
 
     let updated = user_repo::find_by_email(state.writer_db(), "policy-backfill@example.com")
         .await

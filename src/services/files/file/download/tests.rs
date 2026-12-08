@@ -356,7 +356,7 @@ where
     .await
     .expect("download test user should be inserted");
 
-    policy::ensure_policy_groups_seeded(&db, &forge_stores.system_config)
+    policy::ensure_policy_groups_seeded(&db, &forge_stores.system_config, &forge_stores.clock)
         .await
         .expect("download test policy groups should be seeded");
 

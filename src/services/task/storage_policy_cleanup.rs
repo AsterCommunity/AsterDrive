@@ -2,7 +2,6 @@
 
 use aster_forge_db::clock::WaitBound;
 use aster_forge_tasks::TaskExecutionContext;
-use aster_forge_utils::time::{SystemClock, TimeSource as _};
 use chrono::Duration;
 
 use crate::constants::HOUR_SECS;
@@ -130,7 +129,8 @@ pub(super) async fn process_storage_policy_temp_cleanup_task(
     )
     .await?;
 
-    let policy = policy_model_from_snapshot(&payload.policy);
+    let policy =
+        policy_model_from_snapshot(&payload.policy, clock.now_unlocked(WaitBound::NoLock)?);
     let driver = build_cleanup_driver(
         state.driver_registry().connectors(),
         state,
@@ -284,6 +284,7 @@ fn policy_snapshot(policy: &storage_policy::Model) -> StoragePolicyCleanupPolicy
 
 fn policy_model_from_snapshot(
     policy: &StoragePolicyCleanupPolicySnapshot,
+    now: chrono::DateTime<chrono::Utc>,
 ) -> storage_policy::Model {
     storage_policy::Model {
         id: policy.id,
@@ -294,10 +295,9 @@ fn policy_model_from_snapshot(
         allowed_types: StoredStoragePolicyAllowedTypes(policy.allowed_types.clone()),
         is_default: policy.is_default,
         chunk_size: policy.chunk_size,
-        // Wall clock: informational stamp of a transient snapshot model; never persisted.
-        created_at: SystemClock.now(),
-        // Wall clock: informational stamp of a transient snapshot model; never persisted.
-        updated_at: SystemClock.now(),
+        // Stamps of a transient snapshot model; never persisted.
+        created_at: now,
+        updated_at: now,
     }
 }
 

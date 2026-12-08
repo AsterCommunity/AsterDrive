@@ -256,6 +256,7 @@ mod tests {
                 secret_key: "health-secret".to_owned(),
                 is_enabled: true,
             },
+            SystemClock.now(),
         )
         .await
         .unwrap();

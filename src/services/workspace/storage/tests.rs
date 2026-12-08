@@ -1030,6 +1030,7 @@ pub(super) async fn replace_test_policy(
     crate::services::storage_policy::policy::ensure_policy_groups_seeded(
         state.writer_db(),
         &state.forge_stores.system_config,
+        &state.forge_stores.clock,
     )
     .await
     .unwrap();
@@ -1518,6 +1519,7 @@ async fn relative_empty_create_uses_the_final_parent_policy_override() {
     crate::services::storage_policy::policy::ensure_policy_groups_seeded(
         state.writer_db(),
         &state.forge_stores.system_config,
+        &state.forge_stores.clock,
     )
     .await
     .expect("policy groups should seed");
@@ -1585,6 +1587,7 @@ async fn direct_empty_create_resolves_folder_policy_inside_the_writer_transactio
     crate::services::storage_policy::policy::ensure_policy_groups_seeded(
         state.writer_db(),
         &state.forge_stores.system_config,
+        &state.forge_stores.clock,
     )
     .await
     .expect("policy groups should seed");

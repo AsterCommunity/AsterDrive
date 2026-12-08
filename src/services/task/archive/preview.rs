@@ -223,12 +223,24 @@ pub(super) async fn process_archive_preview_task(
         .await?;
         let manifest = match source_archive_path {
             Some(source_archive_path) => {
-                preview::scan_manifest_from_temp(&source_file, &blob, &source_archive_path, &limits)
-                    .await?
+                preview::scan_manifest_from_temp(
+                    &source_file,
+                    &blob,
+                    &source_archive_path,
+                    &limits,
+                    clock.now_unlocked(WaitBound::NoLock)?,
+                )
+                .await?
             }
             None => {
-                preview::scan_manifest_from_storage_range(&source_file, &blob, driver, &limits)
-                    .await?
+                preview::scan_manifest_from_storage_range(
+                    &source_file,
+                    &blob,
+                    driver,
+                    &limits,
+                    clock.now_unlocked(WaitBound::NoLock)?,
+                )
+                .await?
             }
         };
         context.ensure_active()?;

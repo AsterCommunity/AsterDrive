@@ -126,7 +126,7 @@ async fn build_webdav_test_state(
     .await
     .expect("webdav handler user should be inserted");
 
-    policy::ensure_policy_groups_seeded(&db, &forge_stores.system_config)
+    policy::ensure_policy_groups_seeded(&db, &forge_stores.system_config, &forge_stores.clock)
         .await
         .expect("webdav handler policy groups should be seeded");
 
