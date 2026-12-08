@@ -96,7 +96,7 @@ ASTER__CONFIG_SYNC__BACKEND=redis
 ASTER__CONFIG_SYNC__ENDPOINT=redis://127.0.0.1:6379/
 ```
 
-Redis 通道由产品命名空间和 endpoint 的逻辑数据库推导：配置重载使用 `com:astercosm:drive:config_reload:db<N>`，跨实例 Storage SSE 使用 `com:astercosm:drive:storage_events:db<N>`，`<N>` 是 `endpoint` 中的数据库编号。Redis Pub/Sub 本身不按数据库隔离，所以编号是通道名的一部分：共用一台 Redis 的不同部署通过不同的数据库编号区分。同一部署的所有实例必须使用同一个数据库。不再有 `topic` 配置项：仍在配置文件中设置 `[config_sync].topic`，或设置 `ASTER__CONFIG_SYNC__TOPIC` 环境变量，都会导致配置加载失败。
+Redis 通道由产品命名空间和 endpoint 的逻辑数据库推导：配置重载使用 `com:astercosm:drive:config_reload:db<N>`，跨实例 Storage SSE 使用 `com:astercosm:drive:storage_events:db<N>`，`<N>` 是 `endpoint` 中的数据库编号。Redis Pub/Sub 本身不按数据库隔离，所以编号是通道名的一部分：共用一台 Redis 的不同部署通过不同的数据库编号区分。同一部署的所有实例必须使用同一个数据库。不再有 `topic` 配置项：启动时会从 `config.toml` 删除 `[config_sync].topic`（删除前把原文件保存为 `config.toml.bak-<时间戳>`）；有 `ASTER__CONFIG_SYNC__TOPIC` 等环境变量设置该键时拒绝启动。
 
 修改 `[config_sync]` 后需要重启进程。这一组是静态启动配置，不在后台系统设置里动态修改。
 

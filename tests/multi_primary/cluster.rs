@@ -2333,18 +2333,19 @@ async fn fresh_postgres_concurrent_primaries_share_startup_and_setup_state_machi
     assert_eq!(ready_b["data"]["status"], "ready");
 
     let database = services.connect_database().await;
-    let history = aster_drive_migration::inspect_migration_history(&database)
+    // Current with nothing pending: every product migration recorded, none unknown, no gap.
+    let history =
+        aster_forge_db_migration::inspect_product_history::<aster_drive_migration::Migrator, _>(
+            &database,
+            &aster_drive_migration::database_migration_lock_options(),
+        )
         .await
         .expect("inspect migration history after concurrent startup");
     assert_eq!(
-        history.track,
-        aster_drive_migration::MigrationTrack::Current
-    );
-    assert!(history.pending_current.is_empty());
-    assert!(history.unknown_applied.is_empty());
-    assert_eq!(
-        history.applied,
-        aster_drive_migration::current_migration_names()
+        history,
+        aster_forge_db_migration::ProductHistory::Current {
+            pending: Vec::new()
+        }
     );
     assert_eq!(
         aster_drive::db::repository::policy_repo::find_all(&database)

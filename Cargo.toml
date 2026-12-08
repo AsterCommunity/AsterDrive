@@ -294,7 +294,7 @@ aster_forge_middleware = { workspace = true, features = ["metrics"] }
 aster_forge_observability = { workspace = true, optional = true }
 aster_forge_alloc = { workspace = true }
 aster_forge_cache = { workspace = true, features = ["memory", "redis", "runtime-component"] }
-aster_forge_config = { workspace = true, features = ["db", "redis-pubsub", "store"] }
+aster_forge_config = { workspace = true, features = ["config-migrations", "db", "redis-pubsub", "store"] }
 aster_forge_crypto = { workspace = true, features = ["hmac", "secret-envelope"] }
 # Backends and the database TLS backend are selected once, on aster_forge_db_migration in
 # aster_drive_migration.

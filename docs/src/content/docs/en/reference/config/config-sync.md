@@ -96,7 +96,7 @@ ASTER__CONFIG_SYNC__BACKEND=redis
 ASTER__CONFIG_SYNC__ENDPOINT=redis://127.0.0.1:6379/
 ```
 
-The Redis channels derive from the product namespace and the endpoint's logical database: configuration reloads use `com:astercosm:drive:config_reload:db<N>` and cross-instance Storage SSE uses `com:astercosm:drive:storage_events:db<N>`, where `<N>` is the database number in `endpoint`. Redis Pub/Sub is not scoped by database on its own, so the number is part of the channel: deployments that share one Redis server stay apart by using different database numbers. Every instance of one deployment must use the same database. There is no `topic` setting: a configuration that still sets `[config_sync].topic`, in the file or as `ASTER__CONFIG_SYNC__TOPIC`, fails to load.
+The Redis channels derive from the product namespace and the endpoint's logical database: configuration reloads use `com:astercosm:drive:config_reload:db<N>` and cross-instance Storage SSE uses `com:astercosm:drive:storage_events:db<N>`, where `<N>` is the database number in `endpoint`. Redis Pub/Sub is not scoped by database on its own, so the number is part of the channel: deployments that share one Redis server stay apart by using different database numbers. Every instance of one deployment must use the same database. There is no `topic` setting: startup deletes `[config_sync].topic` from `config.toml` (after saving the previous file as `config.toml.bak-<timestamp>`), and refuses while an environment variable such as `ASTER__CONFIG_SYNC__TOPIC` sets it.
 
 Restart the process after changing `[config_sync]`. It is static startup configuration and is not changed dynamically through system settings.
 

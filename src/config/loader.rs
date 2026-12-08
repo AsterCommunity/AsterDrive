@@ -5,6 +5,11 @@ use super::paths::{
 };
 use super::schema::Config;
 use crate::errors::{AsterError, MapAsterErr, Result};
+use aster_forge_config::config_migrations::{
+    ConfigMigration, ConfigMigrationError, ConfigMigrations, LEGACY_LOGGING_OUTPUTS,
+    migrate_config, migrate_config_content,
+};
+use aster_forge_config::environment::EnvironmentKeys;
 use config::{Config as RawConfig, Environment, File, FileFormat};
 use std::collections::HashSet;
 use std::path::{Path, PathBuf};
@@ -23,6 +28,8 @@ pub struct ConfigLoadReport {
     config_path: PathBuf,
     default_created: bool,
     stable_defaults_added: bool,
+    migrated: Vec<String>,
+    migration_backup: Option<PathBuf>,
 }
 
 impl ConfigLoadReport {
@@ -34,7 +41,19 @@ impl ConfigLoadReport {
     /// Human-readable `[INFO]` messages describing the load outcome, for
     /// startup logging and CLI output.
     pub fn messages(&self) -> Vec<String> {
-        let mut messages = Vec::with_capacity(4);
+        let mut messages = Vec::with_capacity(4 + self.migrated.len());
+        for change in &self.migrated {
+            messages.push(format!(
+                "[INFO] Migrated {}: {change}",
+                self.config_path.display()
+            ));
+        }
+        if let Some(backup) = &self.migration_backup {
+            messages.push(format!(
+                "[INFO] Saved the configuration as it was before the migration to: {}",
+                backup.display()
+            ));
+        }
         if self.default_created {
             messages.push(format!(
                 "[INFO] Default configuration written to: {}",
@@ -56,18 +75,32 @@ impl ConfigLoadReport {
     }
 }
 
-/// `[logging]` keys of the releases before AsterForge's logging configuration, which every
-/// generated `config.toml` of those releases contains.
-// TODO(AF #415): declare a config.toml migration of these keys into `[[logging.outputs]]`;
-// until then the loader refuses them with this hint.
-// TODO(1.0): remove the previous-key hint (and the migration declaration that replaces it) when
-// the supported upgrade floor is past the AsterForge 0.1.0-beta.1 release.
-const PREVIOUS_LOGGING_KEYS: [&str; 4] = [
-    "logging.format",
-    "logging.file",
-    "logging.enable_rotation",
-    "logging.max_backups",
-];
+/// The prefix of AsterDrive's environment overrides (`ASTER__SECTION__KEY`).
+const ENV_PREFIX: &str = "ASTER";
+
+/// `config.toml` keys earlier releases wrote, migrated at startup before the file is loaded (a
+/// backup is written first). Environment variables are never rewritten: one that sets an old key
+/// refuses startup and names its replacement.
+const CONFIG_MIGRATIONS: ConfigMigrations<'static> = ConfigMigrations {
+    env_prefix: ENV_PREFIX,
+    migrations: &[
+        // TODO(1.0): the [logging] keys before AsterForge's logging configuration; remove when the
+        // supported upgrade floor is past the AsterForge 0.1.0-beta.1 adoption release.
+        LEGACY_LOGGING_OUTPUTS,
+        // TODO(1.0): the config-sync topic before the channel was derived; remove when the
+        // supported upgrade floor is past the AsterForge 0.1.0-beta.1 adoption release.
+        ConfigMigration::Remove {
+            key: &["config_sync", "topic"],
+            reason: "the reload channel is derived from the product namespace and the Redis \
+                     database number",
+        },
+    ],
+};
+
+/// The loader runs at startup and in the CLI; the refusal names keys and files, never values.
+fn map_config_migration_error(error: ConfigMigrationError) -> AsterError {
+    AsterError::config_error(format!("configuration migration refused: {error}"))
+}
 
 // aster-allow(message-classification): config::ConfigError::Message carries the unknown field only
 // as text; tracked in https://github.com/AsterCommunity/AsterDrive/issues/801
@@ -111,14 +144,8 @@ fn map_static_config_error(error: config::ConfigError) -> AsterError {
         } else {
             "[REDACTED]".to_owned()
         };
-        let hint = if PREVIOUS_LOGGING_KEYS.contains(&path.as_str()) {
-            "; [logging] now takes `level`, `targets` and `[[logging.outputs]]` entries \
-             (console or file); see the logging configuration reference"
-        } else {
-            ""
-        };
         return AsterError::config_error(format!(
-            "unknown static configuration field `{path}` (values redacted){hint}"
+            "unknown static configuration field `{path}` (values redacted)"
         ));
     }
     if error.to_string().contains("observability") {
@@ -130,17 +157,24 @@ fn map_static_config_error(error: config::ConfigError) -> AsterError {
     }
 }
 
-/// config::Environment folds case and replaces `__` with `.` before merging.
-/// Reject colliding spellings instead of allowing process-environment iteration
-/// order to choose authentication or deployment authority. Values are never read.
+/// config-rs's `Environment` source lowercases the whole name (Unicode), removes `<prefix>__` and
+/// turns every `__` into `.`, so several names can set one key. Reject colliding spellings instead
+/// of letting process-environment iteration order choose authentication or deployment authority.
+/// Values are never read. The name handling matches `EnvironmentKeys`; config-rs's path grammar
+/// (array subscripts, unparsable names as literal keys) is not modelled here.
 fn validate_environment_key_collisions(keys: impl IntoIterator<Item = String>) -> Result<()> {
+    let prefix = format!(
+        "{}{}",
+        ENV_PREFIX.to_lowercase(),
+        aster_forge_config::environment::ENVIRONMENT_SEPARATOR
+    );
     let mut seen = HashSet::new();
     for key in keys {
         let folded = key.to_lowercase();
-        let Some(key) = folded.strip_prefix("aster__") else {
+        let Some(key) = folded.strip_prefix(prefix.as_str()) else {
             continue;
         };
-        let key = key.replace("__", ".");
+        let key = key.replace(aster_forge_config::environment::ENVIRONMENT_SEPARATOR, ".");
         if !seen.insert(key.clone()) {
             let diagnostic_key = key
                 .chars()
@@ -171,21 +205,33 @@ pub fn load() -> Result<LoadedConfig> {
         &base_dir,
         &base_dir.join(DEFAULT_CONFIG_PATH),
         env_database_url.as_deref(),
-        true,
+        Some(&EnvironmentKeys::from_process(ENV_PREFIX)),
     )
 }
 
+/// `environment` is the process environment the loader reads (`None`: it reads none).
 fn load_from_path(
     base_dir: &Path,
     config_path: &Path,
     env_database_url: Option<&str>,
-    include_env: bool,
+    environment: Option<&EnvironmentKeys>,
 ) -> Result<LoadedConfig> {
+    let include_env = environment.is_some();
     if include_env {
         validate_process_environment_keys()?;
     }
+    let env_sets_key = |path: &[&str]| environment.is_some_and(|keys| keys.sets(path));
+    // Before anything else reads or writes the file, so a renamed key is moved, not generated.
+    let migration = migrate_config(
+        config_path,
+        &CONFIG_MIGRATIONS,
+        env_sets_key,
+        &aster_forge_utils::time::SystemClock,
+    )
+    .map_err(map_config_migration_error)?;
     let default_created = ensure_default_config_exists(config_path, &Config::default())?;
-    let stable_defaults_config = ensure_stable_default_config_keys(config_path, None)?;
+    let stable_defaults_config =
+        ensure_stable_default_config_keys(config_path, None, env_sets_key)?;
     let stable_defaults_added = stable_defaults_config.is_some();
 
     let mut builder = RawConfig::builder();
@@ -198,8 +244,8 @@ fn load_from_path(
 
     if include_env {
         builder = builder.add_source(
-            Environment::with_prefix("ASTER")
-                .separator("__")
+            Environment::with_prefix(ENV_PREFIX)
+                .separator(aster_forge_config::environment::ENVIRONMENT_SEPARATOR)
                 .try_parsing(true),
         );
     } else if let Some(database_url) = env_database_url {
@@ -225,23 +271,48 @@ fn load_from_path(
             config_path: config_path.to_path_buf(),
             default_created,
             stable_defaults_added,
+            migrated: migration.applied().to_vec(),
+            migration_backup: migration.backup().map(Path::to_path_buf),
         },
     })
 }
 
+/// Reads an old file as the next start will migrate it, without changing it. `environment` as in
+/// [`load_from_path`].
 fn load_read_only_from_path(
     base_dir: &Path,
     config_path: &Path,
-    include_env: bool,
+    environment: Option<&EnvironmentKeys>,
 ) -> Result<Config> {
+    let include_env = environment.is_some();
     if include_env {
         validate_process_environment_keys()?;
     }
-    let mut builder = RawConfig::builder().add_source(File::from(config_path).required(false));
+    let content = match std::fs::read_to_string(config_path) {
+        Ok(content) => Some(content),
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => None,
+        Err(error) => {
+            return Err(AsterError::config_error(format!(
+                "failed to read {}: {error}",
+                config_path.display()
+            )));
+        }
+    };
+    let mut builder = RawConfig::builder();
+    if let Some(content) = content {
+        let migrated = migrate_config_content(
+            config_path,
+            &content,
+            &CONFIG_MIGRATIONS,
+            |path: &[&str]| environment.is_some_and(|keys| keys.sets(path)),
+        )
+        .map_err(map_config_migration_error)?;
+        builder = builder.add_source(File::from_str(migrated.content(), FileFormat::Toml));
+    }
     if include_env {
         builder = builder.add_source(
-            Environment::with_prefix("ASTER")
-                .separator("__")
+            Environment::with_prefix(ENV_PREFIX)
+                .separator(aster_forge_config::environment::ENVIRONMENT_SEPARATOR)
                 .try_parsing(true),
         );
     }
@@ -341,9 +412,12 @@ fn create_default_config(config_path: &Path, default: &Config) -> Result<()> {
     Ok(())
 }
 
+/// `env_sets_key` says whether the environment the loader reads sets a key path; a secret it sets
+/// is not generated into the file.
 fn ensure_stable_default_config_keys(
     config_path: &Path,
     current_content: Option<&str>,
+    env_sets_key: impl Fn(&[&str]) -> bool,
 ) -> Result<Option<String>> {
     let content = match current_content {
         Some(content) => content.to_string(),
@@ -386,7 +460,7 @@ fn ensure_stable_default_config_keys(
             auth_defaults.webdav_auth_cache_secret,
         ),
     ] {
-        if !auth_table.contains_key(key) && std::env::var_os(auth_env_name(key)).is_none() {
+        if !auth_table.contains_key(key) && !env_sets_key(&["auth", key]) {
             auth_table.insert(key, value(secret));
             changed = true;
         }
@@ -404,10 +478,6 @@ fn ensure_stable_default_config_keys(
         )));
     }
     Ok(Some(updated))
-}
-
-fn auth_env_name(key: &str) -> String {
-    format!("ASTER__AUTH__{}", key.to_ascii_uppercase())
 }
 
 fn resolve_loaded_paths(base_dir: &Path, config_path: &Path, cfg: &mut Config) -> Result<()> {
@@ -532,7 +602,11 @@ impl ConfigLocation {
                 self.path.display()
             )));
         }
-        let mut config = load_read_only_from_path(self.base_dir(), &self.path, true)?;
+        let mut config = load_read_only_from_path(
+            self.base_dir(),
+            &self.path,
+            Some(&EnvironmentKeys::from_process(ENV_PREFIX)),
+        )?;
         self.absolutize(&mut config);
         Ok(config)
     }
@@ -548,7 +622,12 @@ impl ConfigLocation {
     /// generated stable keys as needed, loads and validates the configuration,
     /// and absolutizes runtime paths against this location.
     pub fn initialize(&self) -> Result<LoadedConfig> {
-        let mut loaded = load_from_path(self.base_dir(), &self.path, None, true)?;
+        let mut loaded = load_from_path(
+            self.base_dir(),
+            &self.path,
+            None,
+            Some(&EnvironmentKeys::from_process(ENV_PREFIX)),
+        )?;
         self.absolutize(&mut loaded.config);
         Ok(loaded)
     }

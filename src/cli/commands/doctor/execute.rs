@@ -250,66 +250,6 @@ async fn inspect_doctor_migrations(
     db: &DatabaseConnection,
     checks: &mut Vec<DoctorCheck>,
 ) -> Option<DoctorMigrationInspection> {
-    let history = match aster_drive_migration::inspect_migration_history(db).await {
-        Ok(history) => history,
-        Err(err) => {
-            checks.push(doctor_check(
-                "database_migrations",
-                "Database migrations",
-                DoctorStatus::Fail,
-                "failed to inspect migration history",
-                vec![err.to_string()],
-                Some(
-                    "Check the seaql_migrations table and database permissions to ensure migration metadata is readable."
-                        .to_string(),
-                ),
-            ));
-            return None;
-        }
-    };
-
-    if history.track == aster_drive_migration::MigrationTrack::BelowUpgradeFloor {
-        checks.push(doctor_check(
-            "database_migrations",
-            "Database migrations",
-            DoctorStatus::Fail,
-            "database is older than the oldest release this one upgrades from",
-            vec![
-                aster_forge_db_migration::ForgeMigrationsError::BelowUpgradeFloor(
-                    aster_drive_migration::UPGRADE_FLOOR,
-                )
-                .to_string(),
-            ],
-            Some(format!(
-                "Upgrade to {} and start it once so its migrations run, then upgrade to this release.",
-                aster_drive_migration::UPGRADE_FLOOR.release()
-            )),
-        ));
-        return None;
-    }
-
-    if history.track == aster_drive_migration::MigrationTrack::Unknown {
-        let details = if !history.unknown_applied.is_empty() {
-            history.unknown_applied.clone()
-        } else if history.applied.is_empty() {
-            vec!["empty migration history with existing schema objects".to_string()]
-        } else {
-            vec!["non-prefix migration history".to_string()]
-        };
-        checks.push(doctor_check(
-            "database_migrations",
-            "Database migrations",
-            DoctorStatus::Fail,
-            "database contains unknown migration versions",
-            details,
-            Some(
-                "Compare the database with the current migration baseline before running maintenance-oriented CLI commands."
-                    .to_string(),
-            ),
-        ));
-        return None;
-    }
-
     match pending_migrations(db).await {
         Ok(pending) => {
             checks.push(if pending.is_empty() {
@@ -318,12 +258,11 @@ async fn inspect_doctor_migrations(
                     "Database migrations",
                     DoctorStatus::Ok,
                     "no pending migrations",
-                    vec![format!("history_mode={}", history.track.label())],
+                    Vec::new(),
                     None,
                 )
             } else {
-                let mut details = vec![format!("history_mode={}", history.track.label())];
-                details.extend(pending.clone());
+                let details = pending.clone();
                 doctor_check(
                     "database_migrations",
                     "Database migrations",
@@ -338,15 +277,18 @@ async fn inspect_doctor_migrations(
             });
             Some(DoctorMigrationInspection { pending })
         }
+        // A history this build refuses to migrate (older than the upgrade floor, unknown
+        // versions, a gap, tables without history) or one that cannot be read; the message says
+        // which and what to do.
         Err(err) => {
             checks.push(doctor_check(
                 "database_migrations",
                 "Database migrations",
                 DoctorStatus::Fail,
-                "failed to inspect migration history",
+                "the migration history cannot be migrated by this build",
                 vec![err.message().to_string()],
                 Some(
-                    "Check the seaql_migrations table and database permissions to ensure migration metadata is readable."
+                    "Follow the message; if it reports a read failure, check that the seaql_migrations and aster_forge_migrations tables are readable."
                         .to_string(),
                 ),
             ));

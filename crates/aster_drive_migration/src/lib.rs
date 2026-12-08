@@ -13,9 +13,7 @@
 
 pub use sea_orm_migration::prelude::*;
 
-use sea_orm_migration::sea_orm::{
-    ConnectionTrait as SeaConnectionTrait, DatabaseConnection, DbBackend, Statement,
-};
+use sea_orm_migration::sea_orm::DatabaseConnection;
 
 mod m20260512_000001_baseline_schema;
 mod m20260515_000001_add_passkeys;
@@ -107,9 +105,8 @@ mod m20261208_000006_add_user_public_ids;
 pub const BASELINE_MIGRATION_NAME: &str = "m20260512_000001_baseline_schema";
 
 /// The oldest release a database upgrades from: v0.7.3, named by the last migration it applied.
-/// [`run`] refuses an older product history before any change (Forge's
-/// `ForgeMigrationsError::BelowUpgradeFloor`); [`inspect_migration_history`] reports it as
-/// [`MigrationTrack::BelowUpgradeFloor`].
+/// [`run`] refuses an older product history before any change, and Forge's
+/// `inspect_product_history` reports it (`ForgeMigrationsError::BelowUpgradeFloor`).
 pub const UPGRADE_FLOOR: aster_forge_db_migration::UpgradeFloor =
     aster_forge_db_migration::UpgradeFloor::new(
         "m20261127_000001_add_webdav_account_access_mode",
@@ -120,71 +117,17 @@ pub const UPGRADE_FLOOR: aster_forge_db_migration::UpgradeFloor =
 /// instances of different versions serialize on it, so it never changes.
 pub(crate) const MIGRATION_LOCK_NAMESPACE: &str = "aster_drive:database_migrations";
 
-const MIGRATION_TABLE: &str = "seaql_migrations";
 const POSTGRES_MIGRATION_LOCK_KEY: i64 = 0x4153_5445_5244_5249;
 const MYSQL_MIGRATION_LOCK_TIMEOUT_SECONDS: u64 = 300;
-const APPLICATION_SCHEMA_SENTINELS: &[&str] = &["users", "storage_policies", "folders", "files"];
+/// Tables of an existing installation: an empty product history over any of them is refused
+/// (Forge's `UnanchoredProductHistory`) instead of running the baseline over them.
+const EXISTING_INSTALL_MARKERS: &[&str] = &["users", "storage_policies", "folders", "files"];
 
 /// AsterDrive's migrations, in order. [`run`] hands it to Forge's `run_product_migrations`, which
 /// applies it after the Forge entries under the migration lock, with the upgrade floor and (on
 /// SQLite) foreign keys off and checked. Transaction scope is Forge's and sea-orm's per backend;
 /// MySQL commits DDL statement by statement.
 pub struct Migrator;
-
-/// Coarse classification of a database's migration history relative to the
-/// current release line.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum MigrationTrack {
-    /// No migrations applied and no application schema objects exist.
-    Empty,
-    /// Applied history is a prefix of the current release line that includes [`UPGRADE_FLOOR`].
-    Current,
-    /// Applied history lacks [`UPGRADE_FLOOR`]: a release older than v0.7.3 migrated it.
-    BelowUpgradeFloor,
-    /// History contains versions outside the current release line, a gap in it, or empty
-    /// history over pre-existing application tables.
-    Unknown,
-}
-
-impl MigrationTrack {
-    /// Returns the stable lowercase label used in logs and CLI output.
-    pub fn label(self) -> &'static str {
-        match self {
-            Self::Empty => "empty",
-            Self::Current => "current",
-            Self::BelowUpgradeFloor => "below_upgrade_floor",
-            Self::Unknown => "unknown",
-        }
-    }
-}
-
-/// Snapshot of the applied migration table compared against the current release
-/// line.
-#[derive(Debug, Clone)]
-pub struct MigrationHistory {
-    /// Coarse classification of the inspected database.
-    pub track: MigrationTrack,
-    /// Applied migration names in stored order.
-    pub applied: Vec<String>,
-    /// Current-line migrations not yet applied; empty when the history is
-    /// unsupported.
-    pub pending_current: Vec<String>,
-    /// Applied migration names outside the current release line.
-    pub unknown_applied: Vec<String>,
-}
-
-impl MigrationHistory {
-    /// Returns the pending current-line migrations; empty when the history is
-    /// unsupported.
-    pub fn effective_pending(&self) -> &[String] {
-        &self.pending_current
-    }
-
-    /// Whether the database applied any migration outside the current release line.
-    pub fn has_unknown_applied(&self) -> bool {
-        !self.unknown_applied.is_empty()
-    }
-}
 
 /// The Forge domains AsterDrive uses, one migration set each. Dropping a domain whose entries
 /// already ran is refused at startup as unknown Forge history.
@@ -321,76 +264,6 @@ pub fn current_migration_names() -> Vec<String> {
         .collect()
 }
 
-/// Classifies the database migration history without changing schema, for the CLI preflight and
-/// `doctor`. It applies the same [`UPGRADE_FLOOR`] as [`run`], so neither reports a database the
-/// run would refuse as current.
-// TODO(AF #423): replace with Forge's `inspect_product_history` (with Drive's install markers);
-// remove when Drive adopts it.
-pub async fn inspect_migration_history<C>(db: &C) -> Result<MigrationHistory, DbErr>
-where
-    C: SeaConnectionTrait,
-{
-    let applied = applied_migrations(db, db.get_database_backend()).await?;
-    let current_names = current_migration_names();
-
-    let current_lookup = current_names
-        .iter()
-        .map(String::as_str)
-        .collect::<std::collections::HashSet<_>>();
-
-    let unknown_applied = applied
-        .iter()
-        .filter(|name| !current_lookup.contains(name.as_str()))
-        .cloned()
-        .collect::<Vec<_>>();
-
-    let is_current_prefix = applied.len() <= current_names.len()
-        && applied
-            .iter()
-            .zip(current_names.iter())
-            .all(|(applied_name, current_name)| applied_name == current_name);
-    let below_upgrade_floor =
-        !applied.is_empty() && !applied.iter().any(|name| name == UPGRADE_FLOOR.migration());
-
-    let pending_current = if is_current_prefix && !below_upgrade_floor {
-        let applied_lookup = applied
-            .iter()
-            .map(String::as_str)
-            .collect::<std::collections::HashSet<_>>();
-        current_names
-            .iter()
-            .filter(|name| !applied_lookup.contains(name.as_str()))
-            .cloned()
-            .collect::<Vec<_>>()
-    } else {
-        Vec::new()
-    };
-
-    // An empty history over application tables is unknown. The history table itself is no
-    // signal: the migrator creates it before the product step runs. The floor comes first, as in
-    // the run.
-    let track = if below_upgrade_floor {
-        MigrationTrack::BelowUpgradeFloor
-    } else if applied.is_empty() {
-        if application_schema_exists(db).await? {
-            MigrationTrack::Unknown
-        } else {
-            MigrationTrack::Empty
-        }
-    } else if unknown_applied.is_empty() && is_current_prefix {
-        MigrationTrack::Current
-    } else {
-        MigrationTrack::Unknown
-    };
-
-    Ok(MigrationHistory {
-        track,
-        applied,
-        pending_current,
-        unknown_applied,
-    })
-}
-
 /// The product upgrade needs its runtime encryption key and performs online provider
 /// verification before replacing legacy Kodo values. Schema-only tools never guess it.
 pub async fn qiniu_online_upgrade_schema_ready(
@@ -425,108 +298,7 @@ pub fn database_migration_lock_options() -> aster_forge_db_migration::MigrationL
         .with_postgres_transaction(false)
         .with_mysql_timeout_seconds(MYSQL_MIGRATION_LOCK_TIMEOUT_SECONDS)
         .with_upgrade_floor(UPGRADE_FLOOR)
-}
-
-async fn application_schema_exists<C>(db: &C) -> Result<bool, DbErr>
-where
-    C: SeaConnectionTrait,
-{
-    for table_name in APPLICATION_SCHEMA_SENTINELS {
-        if table_exists(db, db.get_database_backend(), table_name).await? {
-            return Ok(true);
-        }
-    }
-
-    Ok(false)
-}
-
-async fn applied_migrations<C>(db: &C, backend: DbBackend) -> Result<Vec<String>, DbErr>
-where
-    C: SeaConnectionTrait,
-{
-    if !table_exists(db, backend, MIGRATION_TABLE).await? {
-        return Ok(Vec::new());
-    }
-
-    let sql = format!(
-        "SELECT {} FROM {} ORDER BY {}",
-        quote_ident(backend, "version"),
-        quote_ident(backend, MIGRATION_TABLE),
-        quote_ident(backend, "version")
-    );
-    let rows = db
-        .query_all_raw(Statement::from_string(backend, sql))
-        .await?;
-
-    rows.into_iter()
-        .map(|row| row.try_get_by_index::<String>(0))
-        .collect()
-}
-
-async fn table_exists<C>(db: &C, backend: DbBackend, table_name: &str) -> Result<bool, DbErr>
-where
-    C: SeaConnectionTrait,
-{
-    let sql = match backend {
-        DbBackend::Sqlite => format!(
-            "SELECT CASE WHEN EXISTS(SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = {}) THEN 1 ELSE 0 END",
-            quote_literal(table_name)
-        ),
-        DbBackend::Postgres => format!(
-            "SELECT CASE WHEN EXISTS(SELECT 1 FROM information_schema.tables \
-             WHERE table_schema = current_schema() AND table_name = {}) THEN 1 ELSE 0 END",
-            quote_literal(table_name)
-        ),
-        DbBackend::MySql => format!(
-            "SELECT CASE WHEN EXISTS(SELECT 1 FROM information_schema.tables \
-             WHERE table_schema = DATABASE() AND table_name = {}) THEN 1 ELSE 0 END",
-            quote_literal(table_name)
-        ),
-        _ => {
-            return Err(migration_state_error(
-                "unsupported database backend for migration table inspection".to_string(),
-            ));
-        }
-    };
-
-    let row = db
-        .query_one_raw(Statement::from_string(backend, sql))
-        .await?
-        .ok_or_else(|| {
-            migration_state_error("table existence query returned no rows".to_string())
-        })?;
-
-    if let Ok(value) = row.try_get_by_index::<i64>(0) {
-        return Ok(value != 0);
-    }
-    if let Ok(value) = row.try_get_by_index::<i32>(0) {
-        return Ok(value != 0);
-    }
-    if let Ok(value) = row.try_get_by_index::<bool>(0) {
-        return Ok(value);
-    }
-
-    Err(migration_state_error(
-        "failed to decode table existence query result".to_string(),
-    ))
-}
-
-fn quote_ident(backend: DbBackend, ident: &str) -> String {
-    match backend {
-        DbBackend::MySql => format!("`{}`", ident.replace('`', "``")),
-        DbBackend::Postgres | DbBackend::Sqlite => {
-            format!("\"{}\"", ident.replace('"', "\"\""))
-        }
-        _ => format!("\"{}\"", ident.replace('"', "\"\"")),
-    }
-}
-
-fn quote_literal(value: &str) -> String {
-    format!("'{}'", value.replace('\'', "''"))
-}
-
-fn migration_state_error(message: String) -> DbErr {
-    DbErr::Custom(message)
+        .with_existing_install_markers(EXISTING_INSTALL_MARKERS)
 }
 
 #[cfg(test)]

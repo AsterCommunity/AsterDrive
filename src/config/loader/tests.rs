@@ -1,7 +1,13 @@
 use super::{
-    ensure_default_config_exists, load_from_path, load_read_only_from_path,
+    ENV_PREFIX, ensure_default_config_exists, load_from_path, load_read_only_from_path,
     validate_environment_key_collisions,
 };
+use aster_forge_config::environment::EnvironmentKeys;
+
+/// The environment this test process runs with, as the loader reads it.
+fn process_environment() -> EnvironmentKeys {
+    EnvironmentKeys::from_process(ENV_PREFIX)
+}
 use crate::config::paths::{
     DEFAULT_CONFIG_PATH, DEFAULT_SQLITE_DATABASE_PATH, DEFAULT_SQLITE_DATABASE_URL,
     DEFAULT_TEMP_DIR, DEFAULT_UPLOAD_TEMP_DIR,
@@ -163,8 +169,8 @@ fn conflicting_environment_aliases_fail_closed_before_config_writes() {
     let dir = make_temp_dir("conflicting-env-alias");
     let path = dir.join(DEFAULT_CONFIG_PATH);
     for result in [
-        load_from_path(&dir, &path, None, true).map(|loaded| loaded.config),
-        load_read_only_from_path(&dir, &path, true),
+        load_from_path(&dir, &path, None, Some(&process_environment())).map(|loaded| loaded.config),
+        load_read_only_from_path(&dir, &path, Some(&process_environment())),
     ] {
         let error = result.unwrap_err().to_string();
         assert!(error.contains("multiple environment variables normalize"));
@@ -183,7 +189,7 @@ fn conflicting_environment_aliases_fail_closed_before_config_writes() {
 fn load_creates_default_config_under_data_dir() {
     let dir = make_temp_dir("create-default");
 
-    let loaded = load_from_path(&dir, &dir.join(DEFAULT_CONFIG_PATH), None, false).unwrap();
+    let loaded = load_from_path(&dir, &dir.join(DEFAULT_CONFIG_PATH), None, None).unwrap();
     let messages = loaded.report.messages();
     let cfg = loaded.config;
     let generated = std::fs::read_to_string(dir.join(DEFAULT_CONFIG_PATH)).unwrap();
@@ -251,7 +257,7 @@ fn load_creates_default_config_under_data_dir() {
 fn read_only_load_uses_defaults_without_creating_config() {
     let dir = make_temp_dir("read-only-default");
 
-    let config = load_read_only_from_path(&dir, &dir.join(DEFAULT_CONFIG_PATH), false).unwrap();
+    let config = load_read_only_from_path(&dir, &dir.join(DEFAULT_CONFIG_PATH), None).unwrap();
 
     assert_eq!(config.deployment.profile, DeploymentProfile::Single);
     assert!(!dir.join(DEFAULT_CONFIG_PATH).exists());
@@ -279,9 +285,9 @@ fn jwt_secret_file_validation_uses_bytes_and_preserves_explicit_values() {
         write(&path, original.as_bytes());
 
         for result in [
-            load_from_path(&dir, &dir.join(DEFAULT_CONFIG_PATH), None, false)
+            load_from_path(&dir, &dir.join(DEFAULT_CONFIG_PATH), None, None)
                 .map(|loaded| loaded.config),
-            load_read_only_from_path(&dir, &dir.join(DEFAULT_CONFIG_PATH), false),
+            load_read_only_from_path(&dir, &dir.join(DEFAULT_CONFIG_PATH), None),
         ] {
             if secret.len() < 32 {
                 let error = result.expect_err("short JWT secret must fail").to_string();
@@ -318,9 +324,18 @@ fn jwt_secret_environment_is_validated_after_overriding_file() {
     write(&path, original.as_bytes());
     let secret = std::env::var("ASTER__AUTH__JWT_SECRET").unwrap();
     for result in [
-        load_from_path(&dir, &dir.join(DEFAULT_CONFIG_PATH), None, true)
-            .map(|loaded| loaded.config),
-        load_read_only_from_path(&dir, &dir.join(DEFAULT_CONFIG_PATH), true),
+        load_from_path(
+            &dir,
+            &dir.join(DEFAULT_CONFIG_PATH),
+            None,
+            Some(&process_environment()),
+        )
+        .map(|loaded| loaded.config),
+        load_read_only_from_path(
+            &dir,
+            &dir.join(DEFAULT_CONFIG_PATH),
+            Some(&process_environment()),
+        ),
     ] {
         let error = result
             .expect_err("short environment secret must fail")
@@ -353,18 +368,27 @@ fn valid_jwt_secret_environment_override_accepts_short_file_value() {
     let original = toml::to_string_pretty(&config).unwrap();
     write(&path, original.as_bytes());
     assert_eq!(
-        load_from_path(&dir, &dir.join(DEFAULT_CONFIG_PATH), None, true)
-            .unwrap()
-            .config
-            .auth
-            .jwt_secret,
+        load_from_path(
+            &dir,
+            &dir.join(DEFAULT_CONFIG_PATH),
+            None,
+            Some(&process_environment())
+        )
+        .unwrap()
+        .config
+        .auth
+        .jwt_secret,
         SECRET
     );
     assert_eq!(
-        load_read_only_from_path(&dir, &dir.join(DEFAULT_CONFIG_PATH), true)
-            .unwrap()
-            .auth
-            .jwt_secret,
+        load_read_only_from_path(
+            &dir,
+            &dir.join(DEFAULT_CONFIG_PATH),
+            Some(&process_environment())
+        )
+        .unwrap()
+        .auth
+        .jwt_secret,
         SECRET
     );
     assert_eq!(std::fs::read_to_string(path).unwrap(), original);
@@ -394,7 +418,7 @@ jwt_secret = "{legacy_jwt_secret}"
         .as_bytes(),
     );
 
-    let cfg = load_from_path(&dir, &dir.join(DEFAULT_CONFIG_PATH), None, false)
+    let cfg = load_from_path(&dir, &dir.join(DEFAULT_CONFIG_PATH), None, None)
         .unwrap()
         .config;
     let updated = std::fs::read_to_string(dir.join(DEFAULT_CONFIG_PATH)).unwrap();
@@ -438,7 +462,7 @@ url = "sqlite://asterdrive.db?mode=rwc"
 "#,
     );
 
-    let cfg = load_from_path(&dir, &dir.join(DEFAULT_CONFIG_PATH), None, false)
+    let cfg = load_from_path(&dir, &dir.join(DEFAULT_CONFIG_PATH), None, None)
         .unwrap()
         .config;
     let updated = std::fs::read_to_string(dir.join(DEFAULT_CONFIG_PATH)).unwrap();
@@ -481,11 +505,52 @@ mfa_secret_key = "file-mfa-secret"
 "#,
     );
 
-    let cfg = load_from_path(&dir, &dir.join(DEFAULT_CONFIG_PATH), None, true)
-        .unwrap()
-        .config;
+    let cfg = load_from_path(
+        &dir,
+        &dir.join(DEFAULT_CONFIG_PATH),
+        None,
+        Some(&process_environment()),
+    )
+    .unwrap()
+    .config;
     let updated = std::fs::read_to_string(dir.join(DEFAULT_CONFIG_PATH)).unwrap();
 
+    assert_eq!(cfg.auth.direct_link_secret, "env-direct-link-secret");
+    assert!(!updated.contains("direct_link_secret"));
+
+    let _ = std::fs::remove_dir_all(dir);
+}
+
+#[test]
+fn load_does_not_backfill_secret_supplied_by_a_dotted_lowercase_name() {
+    if !is_isolated_environment_child() {
+        run_in_isolated_environment(
+            "config::loader::tests::load_does_not_backfill_secret_supplied_by_a_dotted_lowercase_name",
+            &AUTH_SECRET_ENV_NAMES,
+            &[("aster__auth.direct_link_secret", "env-direct-link-secret")],
+        );
+        return;
+    }
+
+    let dir = make_temp_dir("skip-dotted-env-auth-secret-backfill");
+    write(
+        &dir.join(DEFAULT_CONFIG_PATH),
+        br#"[auth]
+jwt_secret = "file-jwt-secret-at-least-32-bytes"
+"#,
+    );
+
+    let cfg = load_from_path(
+        &dir,
+        &dir.join(DEFAULT_CONFIG_PATH),
+        None,
+        Some(&process_environment()),
+    )
+    .unwrap()
+    .config;
+    let updated = std::fs::read_to_string(dir.join(DEFAULT_CONFIG_PATH)).unwrap();
+
+    // config-rs reads the name in any case and with `.`; the probe asks the same question.
     assert_eq!(cfg.auth.direct_link_secret, "env-direct-link-secret");
     assert!(!updated.contains("direct_link_secret"));
 
@@ -517,7 +582,7 @@ url = "sqlite://custom.db?mode=rwc"
 "#,
     );
 
-    let cfg = load_from_path(&dir, &dir.join(DEFAULT_CONFIG_PATH), None, false)
+    let cfg = load_from_path(&dir, &dir.join(DEFAULT_CONFIG_PATH), None, None)
         .unwrap()
         .config;
 
@@ -539,7 +604,7 @@ fn load_ignores_root_sqlite_database_file_for_default_layout() {
     let dir = make_temp_dir("legacy-db");
     write(&dir.join("asterdrive.db"), b"legacy");
 
-    let cfg = load_from_path(&dir, &dir.join(DEFAULT_CONFIG_PATH), None, false)
+    let cfg = load_from_path(&dir, &dir.join(DEFAULT_CONFIG_PATH), None, None)
         .unwrap()
         .config;
 
@@ -573,7 +638,7 @@ remote_storage_target_local_root = "data/remote-storage-targets"
 "#,
     );
 
-    let cfg = load_from_path(&dir, &dir.join(DEFAULT_CONFIG_PATH), None, false)
+    let cfg = load_from_path(&dir, &dir.join(DEFAULT_CONFIG_PATH), None, None)
         .unwrap()
         .config;
 
@@ -617,7 +682,7 @@ endpoint = {{ base_url = "redis://events.internal:6379/0", username = "{raw_user
             .as_bytes(),
         );
 
-    let cfg = load_from_path(&dir, &dir.join(DEFAULT_CONFIG_PATH), None, false)
+    let cfg = load_from_path(&dir, &dir.join(DEFAULT_CONFIG_PATH), None, None)
         .unwrap()
         .config;
     assert_eq!(
@@ -673,7 +738,7 @@ endpoint = "redis://encoded-user:encoded-password@events.internal:6379/0"
 "#,
     );
 
-    let cfg = load_from_path(&dir, &dir.join(DEFAULT_CONFIG_PATH), None, false)
+    let cfg = load_from_path(&dir, &dir.join(DEFAULT_CONFIG_PATH), None, None)
         .unwrap()
         .config;
     assert_eq!(
@@ -736,9 +801,14 @@ fn load_accepts_structured_infrastructure_credentials_from_environment() {
     }
 
     let dir = make_temp_dir("structured-infrastructure-env");
-    let cfg = load_from_path(&dir, &dir.join(DEFAULT_CONFIG_PATH), None, true)
-        .unwrap()
-        .config;
+    let cfg = load_from_path(
+        &dir,
+        &dir.join(DEFAULT_CONFIG_PATH),
+        None,
+        Some(&process_environment()),
+    )
+    .unwrap()
+    .config;
     assert_eq!(
         cfg.database.url,
         Some(aster_forge_db::DatabaseUrl::credentials(
@@ -780,7 +850,7 @@ managed_ingress_local_root = "data/remote-storage-targets"
 "#,
     );
 
-    let cfg = load_from_path(&dir, &dir.join(DEFAULT_CONFIG_PATH), None, false)
+    let cfg = load_from_path(&dir, &dir.join(DEFAULT_CONFIG_PATH), None, None)
         .unwrap()
         .config;
 
@@ -801,7 +871,7 @@ fn load_resolves_relative_database_override_under_data_dir() {
         &dir,
         &dir.join(DEFAULT_CONFIG_PATH),
         Some("sqlite://custom.db?mode=rwc"),
-        false,
+        None,
     )
     .unwrap()
     .config;
@@ -828,7 +898,7 @@ fn load_keeps_data_prefixed_database_override_without_double_data() {
         &dir,
         &dir.join(DEFAULT_CONFIG_PATH),
         Some("sqlite://data/custom.db?mode=rwc"),
-        false,
+        None,
     )
     .unwrap()
     .config;
@@ -853,7 +923,7 @@ fn load_accepts_root_sqlite_database_for_relative_default_override() {
         &dir,
         &dir.join(DEFAULT_CONFIG_PATH),
         Some("sqlite://asterdrive.db?mode=rwc"),
-        false,
+        None,
     )
     .unwrap()
     .config;
@@ -878,7 +948,7 @@ fn load_accepts_root_sqlite_database_for_data_prefixed_default_override() {
         &dir,
         &dir.join(DEFAULT_CONFIG_PATH),
         Some("sqlite://data/asterdrive.db?mode=rwc"),
-        false,
+        None,
     )
     .unwrap()
     .config;
@@ -894,4 +964,5 @@ fn load_accepts_root_sqlite_database_for_data_prefixed_default_override() {
     let _ = std::fs::remove_dir_all(dir);
 }
 
+mod migrations;
 mod validation;

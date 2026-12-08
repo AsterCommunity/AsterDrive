@@ -1,5 +1,6 @@
 //! CLI database migration integration contracts.
 use super::*;
+use aster_forge_db_migration::ForgeMigrationsError;
 
 #[tokio::test]
 async fn database_migration_dry_run_does_not_create_or_change_target() {
@@ -393,23 +394,42 @@ async fn test_migrations_reject_unsupported_historical_migration_history() {
     .unwrap()
     .writer()
     .clone();
-    // sea-orm refuses a version with no migration file; the cause is in the operator detail.
-    aster_drive::db::connection::migrate(&db, aster_forge_utils::id::RuntimeId::generate())
+    assert_history_refused(&db, "m20260502_000001_baseline_schema", |error| {
+        matches!(
+            error,
+            ForgeMigrationsError::UnknownProductHistory(unknown)
+                if unknown.unknown == ["m20260502_000001_baseline_schema"]
+        )
+    })
+    .await;
+}
+
+/// The CLI preflight (`inspect_product_history`) and the run refuse the history the same way,
+/// and the run's error names it.
+async fn assert_history_refused(
+    db: &sea_orm::DatabaseConnection,
+    named: &str,
+    expected: impl Fn(&ForgeMigrationsError) -> bool,
+) {
+    let inspected =
+        aster_forge_db_migration::inspect_product_history::<aster_drive_migration::Migrator, _>(
+            db,
+            &aster_drive_migration::database_migration_lock_options(),
+        )
         .await
-        .map(|_| ())
-        .expect_err("unsupported historical migration rows should be rejected");
-    // TODO(AF #423): assert the refusal names the version and comes before the Forge entries
-    // once Drive adopts `inspect_product_history`; remove when it does.
-    let history = aster_drive_migration::inspect_migration_history(&db)
-        .await
-        .unwrap();
-    assert_eq!(
-        history.track,
-        aster_drive_migration::MigrationTrack::Unknown
+        .expect_err("the preflight must refuse the history");
+    assert!(
+        expected(&inspected),
+        "unexpected preflight error: {inspected}"
     );
-    assert_eq!(
-        history.unknown_applied,
-        ["m20260502_000001_baseline_schema"]
+    let error =
+        aster_drive::db::connection::migrate(db, aster_forge_utils::id::RuntimeId::generate())
+            .await
+            .map(|_| ())
+            .expect_err("the run must refuse the history");
+    assert!(
+        error.to_string().contains(named),
+        "the run's error should name {named}: {error}"
     );
 }
 
@@ -440,15 +460,14 @@ async fn test_migrations_reject_non_prefix_current_migration_history() {
     .await
     .unwrap();
 
-    let history = aster_drive_migration::inspect_migration_history(&db)
-        .await
-        .unwrap();
-    assert_eq!(
-        history.track,
-        aster_drive_migration::MigrationTrack::Unknown
-    );
-    // TODO(AF #423): the run refuses a gap only through `inspect_product_history`; assert it
-    // here once Drive adopts it, and remove this note.
+    let baseline = current_names[0].clone();
+    assert_history_refused(&db, &baseline, |error| {
+        matches!(
+            error,
+            ForgeMigrationsError::ProductHistoryGap(gap) if gap.missing == [baseline.clone()]
+        )
+    })
+    .await;
 }
 
 #[tokio::test]
@@ -473,16 +492,14 @@ async fn test_migrations_reject_existing_schema_with_empty_history() {
     .await
     .unwrap();
 
-    let history = aster_drive_migration::inspect_migration_history(&db)
-        .await
-        .unwrap();
-    assert_eq!(
-        history.track,
-        aster_drive_migration::MigrationTrack::Unknown
-    );
-    // TODO(AF #423): the run refuses this through Drive's install markers (users,
-    // storage_policies, folders, files); assert it here once Drive declares them, and remove
-    // this note.
+    assert_history_refused(&db, "users", |error| {
+        matches!(
+            error,
+            ForgeMigrationsError::UnanchoredProductHistory(unanchored)
+                if unanchored.markers == ["users"]
+        )
+    })
+    .await;
 }
 
 #[tokio::test]

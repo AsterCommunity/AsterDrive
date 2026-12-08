@@ -19,11 +19,11 @@ title: "升级检查清单"
 
 | 配置项 | 什么情况下拒绝启动 | 怎么处理 | 处理方式 |
 |---|---|---|---|
-| `[logging]` 的 `format`、`file`、`enable_rotation`、`max_backups` | 这些键出现在 `config.toml` 中，或以 `ASTER__LOGGING__*` 环境变量出现。错误会指出 `logging.<键名>` | 改用 `level`、`targets` 和 `[[logging.outputs]]`，见 [日志](/reference/config/logging/#从旧版配置迁移) | 手动修改 |
+| `[logging]` 的 `format`、`file`、`enable_rotation`、`max_backups` | `config.toml` 中的这些键会在启动时改写为一个 `[[logging.outputs]]` 条目，改写前原文件保存为 `config.toml.bak-<时间戳>`。以下情况拒绝启动：有环境变量设置了其中某个键（任何写法，例如 `ASTER__LOGGING__FORMAT`）；该段同时已有 `outputs`；值类型不对；`format` 不是 `text` 或 `json`；`max_backups = 0`。错误会指出键名 | 文件：无需处理，除非启动被拒绝，此时修改错误指出的键。环境变量：删除它们，在 `config.toml` 的 `[[logging.outputs]]` 中配置输出。只读的 `config.toml` 会按迁移后的内容读取，但不会被改写，请在下个版本前更新它。见 [日志](/reference/config/logging/#从旧版配置迁移) | 自动（文件，会写备份）；环境变量需手动 |
 | `[network_trust] trusted_proxies` | 某个条目为空、带前后空白，或既不是 IP 地址也不是 CIDR 网段。错误会指出它的位置 | 修正或删除该条目，见 [反向代理](/deploy/reverse-proxy/) | 手动修改 |
 | Redis 版本与淘汰策略 | `[cache] backend = "redis"` 时，Redis 低于 5.0，或 `maxmemory-policy` 可能淘汰键。即使 `[rate_limit] enabled = false` 也会检查 | 升级 Redis 到 5.0 以上并使用 `noeviction`，或设置 `[rate_limit] redis_eviction = "accept_eviction_risk"` 接受风险，见 [限流](/reference/config/rate-limit/) | 手动修改 |
 | 缓存配置错误 | 未知的 `[cache] backend`、无效的地址，或本构建无法使用的 TLS 地址。这些错误在任何部署 profile 下都不再回退到内存缓存；只有 Redis 不可达才会回退，而且只在 `single` profile 下 | 修正 `[cache]` 段，见 [缓存](/reference/config/cache/) | 手动修改 |
-| `[config_sync] topic` | 该键已移除：通知通道由命名空间和 Redis 数据库编号推导 | 删除 `topic` 行和 `ASTER__CONFIG_SYNC__TOPIC` 环境变量。Helm 用户从 values 中删除 `configSyncTopic`；kustomize overlay 从 config map 中删除该变量。见 [配置同步](/reference/config/config-sync/) | 手动修改 |
+| `[config_sync] topic` | 该键已移除：通知通道由命名空间和 Redis 数据库编号推导。`config.toml` 中的这一行会在启动时删除，删除前原文件保存为 `config.toml.bak-<时间戳>`。有环境变量设置该键（任何写法，例如 `ASTER__CONFIG_SYNC__TOPIC`）时拒绝启动 | 文件：无需处理。删除 `ASTER__CONFIG_SYNC__TOPIC` 环境变量：Helm 用户从 values 中删除 `configSyncTopic`；kustomize overlay 从 config map 中删除该变量。只读的 `config.toml` 会按删除该键后的内容读取，但不会被改写。见 [配置同步](/reference/config/config-sync/) | 自动（文件，会写备份）；环境变量需手动 |
 
 <!-- auth-credentials: the auth.mfa_secret_key → auth.master_key row and its section are added with the auth credentials change. -->
 

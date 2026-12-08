@@ -3,9 +3,9 @@
 
 use crate::common;
 
-use aster_drive_migration::{MigrationTrack, Migrator, MigratorTrait};
-use aster_forge_db_migration::ForgeMigrationsError;
+use aster_drive_migration::{Migrator, MigratorTrait};
 use aster_forge_db_migration::test_support::ProductMigrationStop;
+use aster_forge_db_migration::{ForgeMigrationsError, ProductHistory};
 use sea_orm::{ConnectionTrait, Database, DatabaseConnection, Statement};
 
 // TODO(AF #403): one schema-equals-entities check per backend (Drive's entity tables plus the
@@ -190,11 +190,24 @@ async fn single_writer_sqlite() -> DatabaseConnection {
     .clone()
 }
 
-async fn applied_product_migrations(db: &DatabaseConnection) -> Vec<String> {
-    aster_drive_migration::inspect_migration_history(db)
-        .await
-        .expect("the history should inspect")
-        .applied
+async fn product_history(db: &DatabaseConnection) -> Result<ProductHistory, ForgeMigrationsError> {
+    aster_forge_db_migration::inspect_product_history::<Migrator, _>(
+        db,
+        &aster_drive_migration::database_migration_lock_options(),
+    )
+    .await
+}
+
+async fn recorded_product_migrations(db: &DatabaseConnection) -> Vec<String> {
+    db.query_all_raw(Statement::from_string(
+        db.get_database_backend(),
+        "SELECT version FROM seaql_migrations ORDER BY version",
+    ))
+    .await
+    .expect("the history should read")
+    .into_iter()
+    .map(|row| row.try_get_by_index::<String>(0).unwrap())
+    .collect()
 }
 
 #[tokio::test]
@@ -206,14 +219,14 @@ async fn a_history_older_than_v0_7_3_is_refused_before_any_change() {
     )
     .await
     .expect("the history just before v0.7.3 should apply");
-    let before = applied_product_migrations(&db).await;
+    let before = recorded_product_migrations(&db).await;
 
-    // The CLI preflight and `doctor` classify it as the run refuses it.
-    let history = aster_drive_migration::inspect_migration_history(&db)
-        .await
-        .unwrap();
-    assert_eq!(history.track, MigrationTrack::BelowUpgradeFloor);
-    assert!(history.effective_pending().is_empty());
+    // The CLI preflight and `doctor` refuse it as the run does.
+    assert!(matches!(
+        product_history(&db).await,
+        Err(ForgeMigrationsError::BelowUpgradeFloor(floor))
+            if floor == aster_drive_migration::UPGRADE_FLOOR
+    ));
 
     let error = aster_drive_migration::run(&db)
         .await
@@ -230,7 +243,7 @@ async fn a_history_older_than_v0_7_3_is_refused_before_any_change() {
         "the refusal tells the operator what to do: {error}"
     );
     assert_eq!(
-        applied_product_migrations(&db).await,
+        recorded_product_migrations(&db).await,
         before,
         "the refusal must not apply any product migration"
     );
@@ -246,12 +259,10 @@ async fn a_v0_7_3_history_upgrades() {
     .await
     .expect("the v0.7.3 history should apply");
 
-    let history = aster_drive_migration::inspect_migration_history(&db)
-        .await
-        .unwrap();
-    assert_eq!(history.track, MigrationTrack::Current);
+    let history = product_history(&db).await.unwrap();
+    assert!(matches!(history, ProductHistory::Current { .. }));
     assert_eq!(
-        history.effective_pending().first().map(String::as_str),
+        history.pending().first().map(String::as_str),
         Some("m20261130_000001_user_email_claims")
     );
 
@@ -259,7 +270,7 @@ async fn a_v0_7_3_history_upgrades() {
         .await
         .expect("a v0.7.3 history should upgrade");
     assert_eq!(
-        applied_product_migrations(&db).await,
+        recorded_product_migrations(&db).await,
         aster_drive_migration::current_migration_names()
     );
 }

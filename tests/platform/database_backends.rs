@@ -1388,14 +1388,20 @@ async fn test_postgres_migrations_keep_bounded_backfills_with_single_connection_
     aster_drive::db::connection::migrate(&database, aster_forge_utils::id::RuntimeId::generate())
         .await
         .expect("dedicated migration connection must not deadlock the lock pool");
-    let history = aster_drive_migration::inspect_migration_history(&database)
+    // Current with nothing pending: every product migration recorded, none unknown, no gap.
+    let history =
+        aster_forge_db_migration::inspect_product_history::<aster_drive_migration::Migrator, _>(
+            &database,
+            &aster_drive_migration::database_migration_lock_options(),
+        )
         .await
         .expect("single-connection PostgreSQL migration history should be readable");
     assert_eq!(
-        history.applied,
-        aster_drive_migration::current_migration_names()
+        history,
+        aster_forge_db_migration::ProductHistory::Current {
+            pending: Vec::new()
+        }
     );
-    assert!(history.pending_current.is_empty());
 
     database
         .close()
@@ -1768,18 +1774,19 @@ async fn test_mysql_concurrent_fresh_database_migrations_are_serialized() {
     migration_a.expect("first concurrent MySQL migration should succeed");
     migration_b.expect("second concurrent MySQL migration should succeed");
 
-    let history = aster_drive_migration::inspect_migration_history(&database_a)
+    // Current with nothing pending: every product migration recorded, none unknown, no gap.
+    let history =
+        aster_forge_db_migration::inspect_product_history::<aster_drive_migration::Migrator, _>(
+            &database_a,
+            &aster_drive_migration::database_migration_lock_options(),
+        )
         .await
         .expect("concurrent MySQL migration history should be readable");
     assert_eq!(
-        history.track,
-        aster_drive_migration::MigrationTrack::Current
-    );
-    assert!(history.pending_current.is_empty());
-    assert!(history.unknown_applied.is_empty());
-    assert_eq!(
-        history.applied,
-        aster_drive_migration::current_migration_names()
+        history,
+        aster_forge_db_migration::ProductHistory::Current {
+            pending: Vec::new()
+        }
     );
 
     database_a

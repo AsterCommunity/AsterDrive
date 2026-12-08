@@ -5,7 +5,6 @@
 
 use std::path::Path;
 
-use aster_drive_migration::{MigrationHistory, MigrationTrack, inspect_migration_history};
 use sea_orm::{ConnectionTrait, DbBackend, Statement};
 use url::Url;
 
@@ -49,44 +48,29 @@ where
         // The CLI reports to the operator: the cause chain names the failed step.
         other => AsterError::database_operation(other.operator_detail().to_string()),
     })?;
-    let history = inspect_migration_history(db)
+    let product =
+        aster_forge_db_migration::inspect_product_history::<aster_drive_migration::Migrator, _>(
+            db,
+            &aster_drive_migration::database_migration_lock_options(),
+        )
         .await
-        .map_aster_err(AsterError::database_operation)?;
-    match history.track {
-        MigrationTrack::Empty | MigrationTrack::Current => {}
-        // The run refuses it with this text before any change.
-        MigrationTrack::BelowUpgradeFloor => {
-            return Err(AsterError::validation_error(
-                aster_forge_db_migration::ForgeMigrationsError::BelowUpgradeFloor(
-                    aster_drive_migration::UPGRADE_FLOOR,
-                )
-                .to_string(),
-            ));
-        }
-        MigrationTrack::Unknown => {
-            return Err(AsterError::validation_error(format!(
-                "database contains unknown migration versions: {}",
-                unsupported_migration_versions_label(&history)
-            )));
-        }
-    }
+        .map_err(|error| match error {
+            // Refused histories: the message says what the operator does next.
+            aster_forge_db_migration::ForgeMigrationsError::UnanchoredProductHistory(_)
+            | aster_forge_db_migration::ForgeMigrationsError::BelowUpgradeFloor(_)
+            | aster_forge_db_migration::ForgeMigrationsError::UnknownProductHistory(_)
+            | aster_forge_db_migration::ForgeMigrationsError::ProductHistoryGap(_) => {
+                AsterError::validation_error(error.to_string())
+            }
+            other => AsterError::database_operation(other.operator_detail().to_string()),
+        })?;
 
     let mut pending = match forge {
         aster_forge_db_migration::ForgeHistory::Empty => vec![FORGE_HISTORY_EMPTY.to_string()],
         aster_forge_db_migration::ForgeHistory::Current { pending } => pending,
     };
-    pending.extend(history.effective_pending().iter().cloned());
+    pending.extend(product.pending().iter().cloned());
     Ok(pending)
-}
-
-fn unsupported_migration_versions_label(history: &MigrationHistory) -> String {
-    if !history.unknown_applied.is_empty() {
-        history.unknown_applied.join(", ")
-    } else if history.applied.is_empty() {
-        "<empty migration history with existing schema objects>".to_string()
-    } else {
-        "<non-prefix migration history>".to_string()
-    }
 }
 
 pub(in crate::cli) async fn scalar_i64<C>(db: &C, backend: DbBackend, sql: &str) -> Result<i64>
