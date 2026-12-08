@@ -364,6 +364,9 @@ define_errors! {
 
     // ========== E067: external auth provider unreachable ==========
     ExternalAuthProviderUnavailable("E067", "External Auth Provider Unavailable"),
+
+    // ========== E068: external auth provider reply or configuration wrong ==========
+    ExternalAuthProviderInvalid("E068", "External Auth Provider Invalid"),
 }
 
 impl AsterError {
@@ -467,6 +470,7 @@ impl AsterError {
             Self::ExternalAuthProviderUnavailable(_) => {
                 ApiErrorCode::ExternalAuthProviderUnavailable
             }
+            Self::ExternalAuthProviderInvalid(_) => ApiErrorCode::ExternalAuthProviderInvalid,
         }
     }
 
@@ -556,7 +560,8 @@ impl AsterError {
 
             Self::MailNotConfigured(_)
             | Self::MailDeliveryFailed(_)
-            | Self::ExternalAuthProviderUnavailable(_) => StatusCode::SERVICE_UNAVAILABLE,
+            | Self::ExternalAuthProviderUnavailable(_)
+            | Self::ExternalAuthProviderInvalid(_) => StatusCode::SERVICE_UNAVAILABLE,
 
             _ => StatusCode::INTERNAL_SERVER_ERROR,
         }
@@ -607,7 +612,8 @@ impl AsterError {
             | Self::RateLimited(_)
             | Self::MailNotConfigured(_)
             | Self::MailDeliveryFailed(_)
-            | Self::ExternalAuthProviderUnavailable(_) => ResponseLogLevel::Warn,
+            | Self::ExternalAuthProviderUnavailable(_)
+            | Self::ExternalAuthProviderInvalid(_) => ResponseLogLevel::Warn,
             Self::StorageDriverError(_)
                 if self.api_error_code_override()
                     == Some(ApiErrorCode::UploadCapacityUnavailable) =>

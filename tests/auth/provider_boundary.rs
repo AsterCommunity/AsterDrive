@@ -12,7 +12,7 @@ use aster_forge_external_auth::{
     ExternalAuthAuthorizationStart, ExternalAuthCallback, ExternalAuthError, ExternalAuthProfile,
     ExternalAuthProviderConfig, ExternalAuthProviderDescriptor, ExternalAuthProviderDriver,
     ExternalAuthProviderKind as Kind, ExternalAuthProviderRegistry, ExternalAuthProviderTestResult,
-    Result, default_registry,
+    ProviderFailure, ProviderProblem, ProviderStep, Result, default_registry,
 };
 use sea_orm::{ActiveModelTrait, EntityTrait, Set};
 use serde_json::Value;
@@ -24,7 +24,7 @@ use std::sync::{
 #[derive(Clone)]
 struct ProfileDriver {
     kind: Kind,
-    reply: Arc<Mutex<std::result::Result<ExternalAuthProfile, &'static str>>>,
+    reply: Arc<Mutex<std::result::Result<ExternalAuthProfile, ProviderProblem>>>,
     exchanges: Arc<AtomicUsize>,
     probes: Arc<AtomicUsize>,
 }
@@ -100,11 +100,8 @@ impl ExternalAuthProviderDriver for ProfileDriver {
             "http://localhost:8080/api/v1/auth/external-auth/callback"
         );
         self.exchanges.fetch_add(1, Ordering::SeqCst);
-        self.reply.lock().unwrap().clone().map_err(|_| {
-            ExternalAuthError::Provider(aster_forge_external_auth::ProviderFailure::new(
-                aster_forge_external_auth::ProviderStep::TokenExchange,
-                aster_forge_external_auth::ProviderProblem::Refused { error_code: None },
-            ))
+        self.reply.lock().unwrap().clone().map_err(|problem| {
+            ExternalAuthError::Provider(ProviderFailure::new(ProviderStep::TokenExchange, problem))
         })
     }
 
@@ -353,16 +350,37 @@ async fn qq_profile_without_email_requires_local_verification() {
 
 #[actix_web::test]
 async fn provider_exchange_errors_issue_no_session_and_create_no_identity() {
-    for kind in [Kind::GitHub, Kind::Google, Kind::Qq] {
+    for (kind, problem, code) in [
+        (
+            Kind::GitHub,
+            ProviderProblem::Refused { error_code: None },
+            "auth.credentials_failed",
+        ),
+        (
+            Kind::Google,
+            ProviderProblem::Request,
+            "external_auth.provider_unavailable",
+        ),
+        (
+            Kind::Qq,
+            ProviderProblem::Misconfigured {
+                status: None,
+                code: None,
+            },
+            "external_auth.provider_invalid",
+        ),
+    ] {
         let state = common::setup().await;
         external_auth::oauth2::configure_oauth2_public_site_url(&state);
         let driver = ProfileDriver::new(kind);
-        *driver.reply.lock().unwrap() = Err("provider rejected the callback");
+        *driver.reply.lock().unwrap() = Err(problem);
         let app = create_test_app!(state.clone(), driver.registry());
         provider(&state, kind, "error", true).await;
         let flow = begin(&app, kind, "error").await;
         let resp = external_auth::finish_unified_external_auth_callback(&app, &flow).await;
         external_auth::oauth2::assert_oauth2_error_redirect(&resp);
+        let location = resp.headers().get("Location").unwrap().to_str().unwrap();
+        assert!(location.ends_with(&format!("&code={code}")), "{location}");
         assert_eq!(driver.exchanges.load(Ordering::SeqCst), 1);
         assert!(
             external_auth_identity::Entity::find()

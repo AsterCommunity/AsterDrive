@@ -1,7 +1,8 @@
 use sea_orm::{ActiveValue::Set, ConnectionTrait, IntoActiveModel};
 
+use crate::api::api_error_code::ApiErrorCode;
 use crate::db::repository::{auth_policy_repo, external_auth_provider_repo};
-use crate::errors::{AsterError, Result};
+use crate::errors::{AsterError, Result, validation_error_with_code};
 use crate::runtime::SharedRuntimeState;
 use aster_drive_model::entities::external_auth_provider;
 use aster_drive_model::types::external_auth_provider::{
@@ -15,10 +16,11 @@ use aster_forge_external_auth::providers::microsoft::{
     normalize_microsoft_tenant_input, normalize_microsoft_tenant_or_issuer_url,
 };
 use aster_forge_external_auth::{
-    ExternalAuthProviderConfig, ExternalAuthProviderDescriptor, ExternalAuthProviderKind,
-    ExternalAuthProviderOptions, ExternalAuthProviderRegistry, ExternalAuthProviderTestResult,
-    MicrosoftExternalAuthProviderOptions, default_registry, normalize as external_auth_normalize,
-    parse_external_auth_provider_options, serialize_external_auth_provider_options,
+    ExternalAuthError, ExternalAuthProviderConfig, ExternalAuthProviderDescriptor,
+    ExternalAuthProviderKind, ExternalAuthProviderOptions, ExternalAuthProviderRegistry,
+    ExternalAuthProviderTestResult, MicrosoftExternalAuthProviderOptions, ProviderFailureClass,
+    default_registry, normalize as external_auth_normalize, parse_external_auth_provider_options,
+    serialize_external_auth_provider_options,
 };
 use aster_forge_utils::id;
 
@@ -967,7 +969,8 @@ pub async fn test_provider(
     let result = registry
         .driver_for_provider(&runtime_provider)?
         .test_provider(&runtime_provider)
-        .await?;
+        .await
+        .map_err(provider_test_error)?;
     external_auth_provider_repo::touch_updated_at(
         state.writer_db(),
         id,
@@ -988,10 +991,28 @@ pub async fn test_provider_params(
     input: ExternalAuthProviderTestParamsInput,
 ) -> Result<ExternalAuthProviderTestResult> {
     let provider = external_auth_provider_config_from_test_params(input)?;
-    Ok(registry
+    registry
         .driver_for_provider(&provider)?
         .test_provider(&provider)
-        .await?)
+        .await
+        .map_err(provider_test_error)
+}
+
+/// The product error for a failed provider test. The administrator is the one who can fix an
+/// invalid provider, so it is a validation error here, where sign-in reports an unavailable
+/// service.
+fn provider_test_error(error: ExternalAuthError) -> AsterError {
+    match error {
+        ExternalAuthError::Provider(failure)
+            if failure.class() == ProviderFailureClass::Invalid =>
+        {
+            validation_error_with_code(
+                ApiErrorCode::ExternalAuthProviderInvalid,
+                failure.to_string(),
+            )
+        }
+        other => other.into(),
+    }
 }
 
 #[cfg(test)]

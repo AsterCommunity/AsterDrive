@@ -697,7 +697,12 @@ fn external_auth_error_redirect_response(
     error: &AsterError,
 ) -> HttpResponse {
     tracing::warn!(error = ?error.to_string(), "external auth callback failed");
-    let path = if error.http_status().is_server_error() {
+    // The login page has its own text for a failing provider; no other server error is named.
+    let provider_failed = matches!(
+        error,
+        AsterError::ExternalAuthProviderUnavailable(_) | AsterError::ExternalAuthProviderInvalid(_)
+    );
+    let path = if error.http_status().is_server_error() && !provider_failed {
         "/login?external_auth=error".to_string()
     } else {
         format!(

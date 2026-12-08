@@ -13,7 +13,7 @@ use aster_drive_model::entities::external_auth_login_flow;
 use aster_forge_crypto as hash;
 use aster_forge_external_auth::{
     ExternalAuthCallback, ExternalAuthError, ExternalAuthProviderKind,
-    ExternalAuthProviderRegistry, normalize as external_auth_normalize,
+    ExternalAuthProviderRegistry, ProviderFailureClass, normalize as external_auth_normalize,
 };
 use aster_forge_utils::numbers::u64_to_i64;
 
@@ -35,10 +35,29 @@ use super::{
 /// provider settings, so a setting it refuses is a configuration error here, where the same
 /// refusal of an administrator's draft is a validation error. Everything else maps as everywhere
 /// else.
-fn sign_in_error(error: ExternalAuthError) -> AsterError {
+///
+/// An invalid provider fails every user's sign-in until an administrator fixes it, so it is logged
+/// with the provider's name. Forge's error text never holds the provider's reply or a secret.
+fn sign_in_error(
+    provider_kind: ExternalAuthProviderKind,
+    provider_key: &str,
+    error: ExternalAuthError,
+) -> AsterError {
     match error {
         ExternalAuthError::InvalidInput { .. } => AsterError::config_error(error.to_string()),
-        other => other.into(),
+        other => {
+            if let ExternalAuthError::Provider(failure) = &other
+                && failure.class() == ProviderFailureClass::Invalid
+            {
+                tracing::error!(
+                    provider_kind = provider_kind.as_str(),
+                    provider_key,
+                    error = %failure,
+                    "external sign-in fails until the provider or its settings are fixed"
+                );
+            }
+            other.into()
+        }
     }
 }
 
@@ -98,7 +117,7 @@ pub async fn start_login(
         .driver_for_provider(&runtime_provider)?
         .start_authorization(&runtime_provider, &redirect_uri)
         .await
-        .map_err(sign_in_error)?;
+        .map_err(|error| sign_in_error(provider.provider_kind, &provider.key, error))?;
     let now = state
         .forge_stores()
         .clock
@@ -276,7 +295,7 @@ pub async fn finish_callback(
             },
         )
         .await
-        .map_err(sign_in_error)?;
+        .map_err(|error| sign_in_error(provider.provider_kind, &provider.key, error))?;
 
     // Provider exchange is external I/O. Re-read its current settings afterwards instead of
     // authorizing a returned identity with an enabled/domain/verified-email snapshot from before
@@ -396,10 +415,14 @@ pub async fn finish_callback(
 
 #[cfg(test)]
 mod tests {
-    use super::sign_in_error;
     use aster_forge_external_auth::{
-        ExternalAuthError, ExternalAuthFieldProblem, ProviderFailure, ProviderProblem, ProviderStep,
+        ExternalAuthError, ExternalAuthFieldProblem, ExternalAuthProviderKind, ProviderFailure,
+        ProviderProblem, ProviderStep,
     };
+
+    fn sign_in_error(error: ExternalAuthError) -> crate::errors::AsterError {
+        super::sign_in_error(ExternalAuthProviderKind::Oidc, "example", error)
+    }
 
     fn provider(step: ProviderStep, problem: ProviderProblem) -> ExternalAuthError {
         ExternalAuthError::Provider(ProviderFailure::new(step, problem))
@@ -427,14 +450,14 @@ mod tests {
             ),
             (
                 provider(ProviderStep::Discovery, ProviderProblem::InvalidResponse),
-                "E005",
+                "E068",
             ),
             (
                 provider(
                     ProviderStep::Jwks,
                     ProviderProblem::MissingField { field: "keys" },
                 ),
-                "E005",
+                "E068",
             ),
             (
                 provider(

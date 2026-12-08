@@ -279,6 +279,8 @@ Passkey 相关错误：
 
 - `external_auth.provider_disabled`：提供方被禁用。
 - `external_auth.policy_denied`：策略不允许当前外部登录、绑定或创建账号。
+- `external_auth.provider_unavailable`：提供方无法连接、正在限流，或返回服务端错误。稍后重试。
+- `external_auth.provider_invalid`：提供方的应答或提供方配置有误（例如 issuer URL、客户端密钥或 scope），所有用户都无法通过它登录。管理员应运行提供方测试并查看服务端日志。
 
 离线下载：
 
@@ -352,6 +354,8 @@ WebDAV：
 | `auth.mfa_failed`、`auth.mfa_*` | MFA 流程、验证码、恢复码或因子状态错误。 |
 | `passkey.name_invalid` / `passkey.name_too_long` / `passkey.not_discoverable` | Passkey 名称或凭据能力问题。 |
 | `external_auth.provider_disabled` / `external_auth.policy_denied` | 外部认证提供方或策略拒绝。 |
+| `external_auth.provider_unavailable` | 外部认证提供方暂时无法应答，稍后重试。 |
+| `external_auth.provider_invalid` | 外部认证提供方的应答或配置有误，需要管理员修复。 |
 
 ### 文件、上传、文件夹和锁
 
