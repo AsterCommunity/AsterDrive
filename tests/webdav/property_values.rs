@@ -176,7 +176,8 @@ async fn a_property_name_xml_cannot_express_is_left_out() {
     }
 }
 
-/// Releases up to v0.4.0 stored values with an XML declaration.
+/// Releases up to v0.4.0 stored values with an XML declaration. The value is read without it.
+/// Responses carry no declaration of their own, as on master, so none may appear at all.
 #[actix_web::test]
 async fn a_stored_value_with_an_xml_declaration_is_read_without_it() {
     let (app, state) = setup_with_webdav!(with_state);
@@ -204,7 +205,7 @@ async fn a_stored_value_with_an_xml_declaration_is_read_without_it() {
     );
     assert_eq!(status, 207);
     assert_eq!(values(&body, "old"), ["kept"]);
-    assert_eq!(body.matches("<?xml").count(), 1, "{body}");
+    assert!(!body.contains("<?xml"), "{body}");
 }
 
 #[actix_web::test]
