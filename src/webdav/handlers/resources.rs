@@ -150,10 +150,7 @@ async fn mutation_step_error(
     match step_failure(affected_path.clone(), error) {
         Ok(failure) => failure,
         Err(fact) => match dav_fs.locked_write_error(fact).await {
-            DavWriteError::Locked {
-                lock_root,
-                token_submitted,
-            } => DavMutationStepError::locked(affected_path, lock_root, token_submitted),
+            DavWriteError::Locked(refusal) => DavMutationStepError::locked(affected_path, refusal),
             DavWriteError::Backend(error) => {
                 DavMutationStepError::from_backend(affected_path, &error)
             }
@@ -578,7 +575,7 @@ mod tests {
         let affected_path = DavPath::new("/affected").unwrap();
         let fact = crate::errors::BlockingLockFact {
             lock_id: 7,
-            token_submitted: true,
+            refusal: crate::errors::LockRefusalKind::NotUsable,
         };
         assert_eq!(
             step_failure(
@@ -625,7 +622,7 @@ mod tests {
     fn delete_mutation_errors_map_to_protocol_statuses() {
         let fact = crate::errors::BlockingLockFact {
             lock_id: 7,
-            token_submitted: false,
+            refusal: crate::errors::LockRefusalKind::TokenNotSubmitted,
         };
         assert!(matches!(
             delete_failure_response(backend::AsterDavMutationError::Locked(fact)),

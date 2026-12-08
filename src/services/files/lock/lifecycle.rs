@@ -205,7 +205,7 @@ pub(crate) async fn acquire_after_namespace_lock_on<
             return Err(AsterError::resource_locked("resource is already locked")
                 .with_blocking_lock(crate::errors::BlockingLockFact {
                     lock_id: existing.id,
-                    token_submitted: false,
+                    refusal: crate::errors::LockRefusalKind::TokenNotSubmitted,
                 }));
         }
     }

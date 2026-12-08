@@ -1357,16 +1357,14 @@ impl AsterDavFs {
         &self,
         fact: crate::errors::BlockingLockFact,
     ) -> DavWriteError {
-        DavWriteError::Locked {
-            lock_root: lock::response_lock_root(
-                self.state.writer_db(),
-                self.scope,
-                self.root_folder_id,
-                fact.lock_id,
-            )
-            .await,
-            token_submitted: fact.token_submitted,
-        }
+        lock::lock_refusal(
+            self.state.writer_db(),
+            self.scope,
+            self.root_folder_id,
+            fact,
+        )
+        .await
+        .into()
     }
 }
 

@@ -277,16 +277,15 @@ crate::services::workspace::activity::ActivitySource::Webdav,
                         return Err(DavLockError::LimitExceeded);
                     }
                     Err(LockAcquireTransactionError::ParentLocked(fact)) => {
-                        return Err(DavLockError::ParentLocked {
-                            lock_root: response_lock_root(
+                        return Err(DavLockError::ParentLocked(
+                            lock_refusal(
                                 self.state.writer_db(),
                                 self.scope,
                                 self.root_folder_id,
-                                fact.lock_id,
+                                fact,
                             )
                             .await,
-                            token_submitted: fact.token_submitted,
-                        });
+                        ));
                     }
                     Err(LockAcquireTransactionError::Product(error)) => {
                         if let Some(fact) = error.blocking_lock() {

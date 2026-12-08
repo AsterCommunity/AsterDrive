@@ -295,9 +295,30 @@ impl DbLockSystem {
     }
 }
 
+/// The WebDAV refusal for a lock the product named: the one place a [`BlockingLockFact`] becomes
+/// a [`DavLockRefusal`].
+///
+/// [`BlockingLockFact`]: crate::errors::BlockingLockFact
+pub(crate) async fn lock_refusal<C: ConnectionTrait>(
+    db: &C,
+    scope: WorkspaceStorageScope,
+    root_folder_id: Option<i64>,
+    fact: crate::errors::BlockingLockFact,
+) -> aster_forge_webdav::DavLockRefusal {
+    let lock_root = response_lock_root(db, scope, root_folder_id, fact.lock_id).await;
+    match fact.refusal {
+        crate::errors::LockRefusalKind::TokenNotSubmitted => {
+            aster_forge_webdav::DavLockRefusal::TokenNotSubmitted { lock_root }
+        }
+        crate::errors::LockRefusalKind::NotUsable => {
+            aster_forge_webdav::DavLockRefusal::NotUsable { lock_root }
+        }
+    }
+}
+
 /// The root of the lock `lock_id` as this mount shows it. A lock rooted outside the mount, or one
 /// that is gone, shows as `/`: a response never names a path, owner or token the mount cannot see.
-pub(crate) async fn response_lock_root<C: ConnectionTrait>(
+async fn response_lock_root<C: ConnectionTrait>(
     db: &C,
     scope: WorkspaceStorageScope,
     root_folder_id: Option<i64>,

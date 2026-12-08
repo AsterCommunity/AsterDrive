@@ -29,8 +29,17 @@ pub struct AsterErrorPayload {
 pub struct BlockingLockFact {
     /// Row id of the lock.
     pub lock_id: i64,
-    /// Whether the request presented the lock's token but may not use the lock.
-    pub token_submitted: bool,
+    /// Why the lock refused.
+    pub refusal: LockRefusalKind,
+}
+
+/// Why a lock refused a change.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum LockRefusalKind {
+    /// The request did not present the lock's token.
+    TokenNotSubmitted,
+    /// The request presented the token, but its principal may not use the lock.
+    NotUsable,
 }
 
 impl AsterErrorPayload {

@@ -4,7 +4,11 @@ use std::time::SystemTime;
 
 use aster_drive_model::entities::resource_lock;
 use aster_drive_model::types::{EntityType, LockOrigin};
-use aster_forge_webdav::{DavLockFacts, DavMutationCredentials, DavPrincipal, DavPrincipalId};
+use aster_forge_webdav::{
+    DavLockFacts, DavLockRefusal, DavMutationCredentials, DavPath, DavPrincipal, DavPrincipalId,
+};
+
+use crate::errors::LockRefusalKind;
 use chrono::{DateTime, Utc};
 
 use super::hierarchy::RootedLock;
@@ -54,7 +58,7 @@ impl LockMutationCredentials {
                     .find(|rooted| rooted.is_active(now) && !self.satisfies(&rooted.lock))
                     .map(|rooted| BlockingLock {
                         rooted,
-                        token_submitted: false,
+                        refusal: LockRefusalKind::TokenNotSubmitted,
                     });
             }
         };
@@ -77,8 +81,13 @@ impl LockMutationCredentials {
         webdav
             .blocking_lock(target, deep, &facts, SystemTime::from(now))
             .map(|blocking| BlockingLock {
-                rooted: &locks[blocking.index],
-                token_submitted: blocking.token_submitted,
+                rooted: &locks[blocking.index()],
+                // Forge names the refusal with the lock root it is given; only its kind is kept
+                // here, and the WebDAV layer names the root as the request's mount shows it.
+                refusal: match blocking.refusal(DavPath::root()) {
+                    DavLockRefusal::TokenNotSubmitted { .. } => LockRefusalKind::TokenNotSubmitted,
+                    DavLockRefusal::NotUsable { .. } => LockRefusalKind::NotUsable,
+                },
             })
     }
 
@@ -101,8 +110,8 @@ impl LockMutationCredentials {
 pub(crate) struct BlockingLock<'l> {
     /// The lock and its place in the tree.
     pub(crate) rooted: &'l RootedLock,
-    /// Whether a WebDAV request submitted this lock's token but may not use the lock.
-    pub(crate) token_submitted: bool,
+    /// Why the lock refused.
+    pub(crate) refusal: LockRefusalKind,
 }
 
 /// The WebDAV identity of a Drive user. It is the user and not the WebDAV account, so all accounts

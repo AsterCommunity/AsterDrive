@@ -344,7 +344,7 @@ async fn assert_locked_mutation(
     };
     let named = dav_fs.locked_write_error(fact).await;
     assert!(
-        matches!(&named, aster_forge_webdav::DavWriteError::Locked { lock_root, .. } if lock_root == expected_lock_root),
+        matches!(&named, aster_forge_webdav::DavWriteError::Locked(refusal) if refusal.lock_root() == expected_lock_root),
         "expected lock conflict at {expected_lock_root:?}, got {named:?}"
     );
 }

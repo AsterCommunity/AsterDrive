@@ -769,16 +769,14 @@ impl DavWriteHandle for AsterDavWriteHandle {
             Err(WriteFailure::Backend(error)) => Err(error.into()),
             Err(WriteFailure::Locked(fact)) => {
                 let (state, scope, root_folder_id) = self.target();
-                Err(DavWriteError::Locked {
-                    lock_root: crate::webdav::backend::lock::response_lock_root(
-                        state.writer_db(),
-                        scope,
-                        root_folder_id,
-                        fact.lock_id,
-                    )
-                    .await,
-                    token_submitted: fact.token_submitted,
-                })
+                Err(crate::webdav::backend::lock::lock_refusal(
+                    state.writer_db(),
+                    scope,
+                    root_folder_id,
+                    fact,
+                )
+                .await
+                .into())
             }
         }
     }

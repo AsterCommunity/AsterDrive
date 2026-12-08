@@ -46,16 +46,7 @@ fn lock_error_response(prefix: &str, path: &DavPath, error: DavLockError) -> Htt
         DavLockError::Conflict(lock) => {
             return into_xml_response(lock_acquire_conflict_response(prefix, &lock.path));
         }
-        DavLockError::ParentLocked {
-            lock_root,
-            token_submitted,
-        } => write_error_response(
-            prefix,
-            &DavWriteError::Locked {
-                lock_root,
-                token_submitted,
-            },
-        ),
+        DavLockError::ParentLocked(refusal) => write_error_response(prefix, &refusal.into()),
         DavLockError::Forbidden => lock_forbidden_response(),
         DavLockError::LimitExceeded => lock_limit_response(),
         DavLockError::ParentMissing => DavResponse::empty(StatusCode::CONFLICT),

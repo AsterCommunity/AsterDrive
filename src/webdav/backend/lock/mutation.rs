@@ -188,7 +188,7 @@ impl<'a, C: aster_forge_db::transaction::InTransaction> WebDavLockMutation<'a, C
         };
         Err(AsterDavMutationError::Locked(BlockingLockFact {
             lock_id: blocking.rooted.lock.id,
-            token_submitted: blocking.token_submitted,
+            refusal: blocking.refusal,
         }))
     }
 

@@ -212,7 +212,7 @@ async fn enforce_mutation_locks_in_namespace_on<C: aster_forge_db::transaction::
         Some(blocking) => Err(AsterError::resource_locked("resource is locked")
             .with_blocking_lock(crate::errors::BlockingLockFact {
                 lock_id: blocking.rooted.lock.id,
-                token_submitted: blocking.token_submitted,
+                refusal: blocking.refusal,
             })),
         None => Ok(()),
     }
