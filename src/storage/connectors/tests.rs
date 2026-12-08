@@ -401,7 +401,7 @@ fn registry_exposes_each_builtin_connector_once_in_stable_order() {
             QiniuConnector::ID,
         ]
     );
-    assert_eq!(actual.iter().copied().collect::<HashSet<_>>().len(), 11);
+    assert_eq!(actual.iter().collect::<HashSet<_>>().len(), 11);
 }
 
 #[test]
