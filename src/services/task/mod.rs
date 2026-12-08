@@ -276,15 +276,8 @@ async fn retry_task_record(
     ))?;
     let max_attempts = registry::max_attempts(state.runtime_config().as_ref(), task.kind);
 
-    let now =
-        state
-            .forge_stores()
-            .clock
-            .now_unlocked(aster_forge_db::clock::WaitBound::RowLocksOf(
-                "a background task transaction",
-            ))?;
     let txn = aster_forge_db::transaction::begin(state.writer_db()).await?;
-    crate::services::workspace::scope::authorize_workspace_on(
+    let access = crate::services::workspace::scope::authorize_workspace_on(
         &txn,
         scope,
         crate::services::workspace::scope::WorkspaceOperation::RetryTask,
@@ -298,25 +291,29 @@ async fn retry_task_record(
         task.kind,
     )
     .await?;
-    match task.kind {
+    // The retry time is read after the last lock this kind takes: its scope lock, or the
+    // authority rows behind the authorization.
+    let now = match task.kind {
         BackgroundTaskKind::TrashPurgeAll => {
-            let _scope_lock = crate::services::files::trash::coordination::lock_scope_on(
+            let scope_lock = crate::services::files::trash::coordination::lock_scope_on(
                 &txn,
                 task_scope(task)?.into(),
                 &state.forge_stores().clock,
             )
             .await?;
+            state.forge_stores().clock.now(&scope_lock)?
         }
         BackgroundTaskKind::FolderTreeMutation => {
-            let _admission = crate::services::files::trash::coordination::admit_mutation_on(
+            let admission = crate::services::files::trash::coordination::admit_mutation_on(
                 &txn,
                 task_scope(task)?,
                 &state.forge_stores().clock,
             )
             .await?;
+            state.forge_stores().clock.now(&admission)?
         }
-        _ => {}
-    }
+        _ => access.now(),
+    };
     if !background_task_repo::reset_for_manual_retry(
         &txn,
         task.id,

@@ -205,8 +205,8 @@ pub struct ActivityContext {
     pub source: ActivitySource,
     /// UUID shared by all records of this mutation; copied entities therefore correlate both sides.
     pub operation_id: String,
-    /// Decision time of this mutation, read once from the state clock: every record and
-    /// `modified_at` stamp of the operation uses it, and retention later compares against it.
+    /// Decision time of the changes this context records, read from the state clock: their
+    /// records and `modified_at` stamps use it, and retention later compares against it.
     pub now: chrono::DateTime<Utc>,
 }
 
@@ -234,6 +234,45 @@ pub(crate) struct FolderChangeDetails<'a> {
     pub key: Option<&'a str>,
 }
 
+/// The attribution of an operation whose decision time is read later, under its locks.
+///
+/// An operation that locks several resources one after another dates each resource's changes
+/// with its own [`Self::at`]; their records still share the actor and `operation_id`.
+pub(crate) struct ActivityActor {
+    user_id: i64,
+    name: String,
+    source: ActivitySource,
+    operation_id: String,
+}
+
+impl ActivityActor {
+    /// Loads the authenticated actor's current username and starts one operation.
+    pub(crate) async fn load<C: ConnectionTrait>(
+        db: &C,
+        user_id: i64,
+        source: ActivitySource,
+    ) -> Result<Self> {
+        let user = user_repo::find_by_id(db, user_id).await?;
+        Ok(Self {
+            user_id,
+            name: user.username,
+            source,
+            operation_id: uuid::Uuid::new_v4().to_string(),
+        })
+    }
+
+    /// The context of the changes decided at `now`.
+    pub(crate) fn at(&self, now: chrono::DateTime<Utc>) -> ActivityContext {
+        ActivityContext {
+            actor_user_id: Some(self.user_id),
+            actor_name: self.name.clone(),
+            source: self.source,
+            operation_id: self.operation_id.clone(),
+            now,
+        }
+    }
+}
+
 impl ActivityContext {
     /// Builds the context for an authenticated actor, loading the current username from the database.
     pub async fn actor<C: ConnectionTrait>(
@@ -242,14 +281,7 @@ impl ActivityContext {
         source: ActivitySource,
         now: chrono::DateTime<Utc>,
     ) -> Result<Self> {
-        let user = user_repo::find_by_id(db, user_id).await?;
-        Ok(Self {
-            actor_user_id: Some(user_id),
-            actor_name: user.username,
-            source,
-            operation_id: uuid::Uuid::new_v4().to_string(),
-            now,
-        })
+        Ok(ActivityActor::load(db, user_id, source).await?.at(now))
     }
 
     /// Builds the context from the denormalized creator snapshot stored on the created row.
