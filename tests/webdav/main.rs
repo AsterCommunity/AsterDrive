@@ -4,14 +4,16 @@
 #[path = "../common/mod.rs"]
 mod common;
 
+// Shared fixtures and the `dav!` request macro; declared first so every test module sees it.
+#[macro_use]
+mod lock_support;
+
 mod accounts;
 mod client_e2e;
 mod deltav;
 mod download_representation;
 mod file;
 mod litmus_compliance;
-#[macro_use]
-mod lock_support;
 mod lock_discovery;
 mod lock_principals;
 mod lock_system;

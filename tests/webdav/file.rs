@@ -2,7 +2,7 @@
 
 use crate::common;
 
-use aster_forge_webdav::{DavDownloadSource, DavWriteHandle, FsError};
+use aster_forge_webdav::DavWriteHandle;
 use bytes::Bytes;
 
 fn write_temp_fixture(name: &str, contents: &str) -> String {
@@ -117,21 +117,18 @@ async fn test_aster_dav_file_write_mode_persists_empty_and_written_content() {
 }
 
 #[actix_web::test]
-async fn test_aster_dav_fs_reports_quota_and_roundtrips_custom_props() {
-    use aster_drive::db::repository::property_repo;
+async fn test_aster_dav_fs_reports_quota() {
     use aster_drive::db::repository::user_repo;
     use aster_drive::services::files::file;
     use aster_drive::webdav::backend::AsterDavFs;
-    use aster_drive_model::types::EntityType;
-    use aster_forge_webdav::{DavFileSystem, DavPath, DavProp};
+    use aster_forge_webdav::DavFileSystem;
     use sea_orm::{ActiveModelTrait, Set};
 
     let state = common::setup().await;
     let user =
-        common::create_test_account(&state, "davfsprops", "davfsprops@example.com", "pass1234")
+        common::create_test_account(&state, "davfsquota", "davfsquota@example.com", "pass1234")
             .await
             .unwrap();
-
     let content = "quota props";
     let temp_path = write_temp_fixture("quota-props.txt", content);
     file::store_from_temp(
@@ -143,10 +140,6 @@ async fn test_aster_dav_fs_reports_quota_and_roundtrips_custom_props() {
     .unwrap();
 
     let dav_fs = AsterDavFs::new(state.clone(), user.id, None);
-    let file_path = DavPath::new("/quota-props.txt").unwrap();
-
-    assert!(!dav_fs.have_props(&file_path).await);
-
     let (used, total) = dav_fs.get_quota().await.unwrap();
     assert_eq!(used, content.len() as u64);
     assert_eq!(total, None);
@@ -162,141 +155,99 @@ async fn test_aster_dav_fs_reports_quota_and_roundtrips_custom_props() {
     let (used, total) = dav_fs.get_quota().await.unwrap();
     assert_eq!(used, content.len() as u64);
     assert_eq!(total, Some(128));
+}
 
-    let set_results = dav_fs
-        .patch_props(
-            &file_path,
-            vec![(
-                true,
-                DavProp {
-                    name: "color".to_string(),
-                    prefix: None,
-                    namespace: Some("urn:aster:test".to_string()),
-                    xml: Some(b"<A:color xmlns:A=\"urn:aster:test\">blue</A:color>".to_vec()),
-                },
-            )],
-        )
-        .await
-        .unwrap();
-    assert_eq!(set_results.len(), 1);
-    assert_eq!(set_results[0].0, http::StatusCode::OK);
-    assert!(dav_fs.have_props(&file_path).await);
+/// Dead properties round-trip through PROPPATCH and PROPFIND; protected namespaces stay hidden.
+#[actix_web::test]
+async fn custom_properties_roundtrip_and_protected_ones_stay_hidden() {
+    use crate::lock_support::{TeamPrincipals, team_principals};
+    use aster_drive::db::repository::{file_repo, property_repo};
+    use aster_drive_model::types::EntityType;
 
-    let stored_file = aster_drive::db::repository::file_repo::find_by_name_in_folder(
-        state.writer_db(),
-        user.id,
-        None,
-        "quota-props.txt",
-    )
-    .await
-    .unwrap()
-    .expect("stored file should exist");
-    property_repo::upsert(
-        state.writer_db(),
-        EntityType::File,
-        stored_file.id,
-        "system.archive_preview",
-        "zip_manifest.v2",
-        Some("cached"),
-    )
-    .await
-    .unwrap();
-    property_repo::upsert(
-        state.writer_db(),
-        EntityType::File,
-        stored_file.id,
-        "DAV:",
-        "displayname",
-        Some("blocked"),
-    )
-    .await
-    .unwrap();
+    const NOTE: &str = r#"<?xml version="1.0" encoding="utf-8" ?>
+<D:propfind xmlns:D="DAV:"><D:allprop/></D:propfind>"#;
+    let (app, state) = setup_with_webdav!(with_state);
+    let TeamPrincipals { alice, team_id, .. } = team_principals(&state).await;
+    assert_eq!(dav!(app, alice, "PUT", "/webdav/p.txt", [], "p").0, 201);
+    let xml = ("Content-Type", "application/xml");
 
-    let props_without_content = dav_fs.get_props(&file_path, false).await.unwrap();
-    assert_eq!(props_without_content.len(), 1);
+    let set = r#"<?xml version="1.0" encoding="utf-8" ?>
+<D:propertyupdate xmlns:D="DAV:" xmlns:A="urn:aster:test">
+  <D:set><D:prop><A:color>blue</A:color></D:prop></D:set>
+</D:propertyupdate>"#;
     assert_eq!(
-        props_without_content[0].namespace.as_deref(),
-        Some("urn:aster:test")
+        dav!(app, alice, "PROPPATCH", "/webdav/p.txt", [xml], set).0,
+        207
     );
-    assert!(props_without_content[0].xml.is_none());
 
-    let props_with_content = dav_fs.get_props(&file_path, true).await.unwrap();
-    assert_eq!(props_with_content.len(), 1);
-    let xml = props_with_content[0]
-        .xml
-        .as_deref()
-        .expect("stored property should include XML content");
-    let color_prop =
-        aster_forge_webdav::DavXmlElement::parse(xml).expect("stored property XML should parse");
-    assert_eq!(color_prop.name, "color");
-    assert_eq!(color_prop.namespace.as_deref(), Some("urn:aster:test"));
-    assert_eq!(color_prop.text().as_deref(), Some("blue"));
-
-    let remove_results = dav_fs
-        .patch_props(
-            &file_path,
-            vec![(
-                false,
-                DavProp {
-                    name: "color".to_string(),
-                    prefix: None,
-                    namespace: Some("urn:aster:test".to_string()),
-                    xml: None,
-                },
-            )],
+    let stored = file_repo::find_by_name_in_team_folder(state.writer_db(), team_id, None, "p.txt")
+        .await
+        .unwrap()
+        .unwrap();
+    for (namespace, name) in [
+        ("system.archive_preview", "zip_manifest.v2"),
+        ("DAV:", "displayname"),
+    ] {
+        property_repo::upsert(
+            state.writer_db(),
+            EntityType::File,
+            stored.id,
+            namespace,
+            name,
+            Some("blocked"),
         )
         .await
         .unwrap();
-    assert_eq!(remove_results.len(), 1);
-    assert_eq!(remove_results[0].0, http::StatusCode::OK);
-    assert!(!dav_fs.have_props(&file_path).await);
+    }
+    let (status, _, listing) = dav!(
+        app,
+        alice,
+        "PROPFIND",
+        "/webdav/p.txt",
+        [("Depth", "0"), xml],
+        NOTE
+    );
+    assert_eq!(status, 207);
+    assert!(listing.contains("blue"), "{listing}");
+    assert!(!listing.contains("blocked"), "{listing}");
 
-    let missing_path = DavPath::new("/missing.txt").unwrap();
-    assert!(matches!(
-        dav_fs.get_props(&missing_path, false).await,
-        Err(FsError::NotFound)
-    ));
+    let remove = r#"<?xml version="1.0" encoding="utf-8" ?>
+<D:propertyupdate xmlns:D="DAV:" xmlns:A="urn:aster:test">
+  <D:remove><D:prop><A:color/></D:prop></D:remove>
+</D:propertyupdate>"#;
+    assert_eq!(
+        dav!(app, alice, "PROPPATCH", "/webdav/p.txt", [xml], remove).0,
+        207
+    );
+    let (_, _, listing) = dav!(
+        app,
+        alice,
+        "PROPFIND",
+        "/webdav/p.txt",
+        [("Depth", "0"), xml],
+        NOTE
+    );
+    assert!(!listing.contains("blue"), "{listing}");
 }
 
 #[actix_web::test]
-async fn test_aster_dav_fs_download_port_opens_without_temp_files() {
-    use aster_drive::services::files::file;
-    use aster_drive::webdav::backend::AsterDavFs;
-    use aster_forge_webdav::DavPath;
+async fn a_download_opens_without_temp_files() {
+    use crate::lock_support::{TeamPrincipals, team_principals};
 
-    let state = common::setup().await;
-    let user =
-        common::create_test_account(&state, "davreadfb", "davreadfb@example.com", "pass1234")
-            .await
-            .unwrap();
-
+    let (app, state) = setup_with_webdav!(with_state);
+    let TeamPrincipals { alice, .. } = team_principals(&state).await;
     let content = "buffered read fallback";
-    let temp_path = write_temp_fixture("read-fallback.txt", content);
-    file::store_from_temp(
-        &state,
-        user.id,
-        file::StoreFromTempRequest::new(
-            None,
-            "read-fallback.txt",
-            &temp_path,
-            content.len() as i64,
-        ),
-    )
-    .await
-    .unwrap();
+    assert_eq!(
+        dav!(app, alice, "PUT", "/webdav/read-fallback.txt", [], content).0,
+        201
+    );
 
     let runtime_temp_dir =
         aster_forge_utils::paths::runtime_temp_dir(&state.config.server.temp_dir);
     let runtime_path = std::path::Path::new(&runtime_temp_dir);
     let snapshot_before = snapshot_dir_tree(runtime_path).unwrap();
-
-    let dav_fs = AsterDavFs::new(state.clone(), user.id, None);
-    let opened = dav_fs
-        .open_full(&DavPath::new("/read-fallback.txt").unwrap())
-        .await
-        .unwrap();
-    drop(opened);
-
+    let (status, _, body) = dav!(app, alice, "GET", "/webdav/read-fallback.txt");
+    assert_eq!((status, body.as_str()), (200, content));
     let snapshot_after = snapshot_dir_tree(runtime_path).unwrap();
     assert_eq!(
         snapshot_after, snapshot_before,
