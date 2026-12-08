@@ -3085,6 +3085,7 @@ async fn external_auth_identity_lookup_uses_namespace_subject_not_provider_id() 
         state.writer_db(),
         &admin_token,
         &state.config.auth.jwt_secret,
+        &state.forge_stores.time_source,
     )
     .await
     .expect("admin token should verify");

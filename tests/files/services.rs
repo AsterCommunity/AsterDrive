@@ -204,6 +204,7 @@ async fn test_auth_local_change_password() {
         state.writer_db(),
         &login.access_token,
         &state.config.auth.jwt_secret,
+        &state.forge_stores.time_source,
     )
     .await
     .unwrap();
@@ -271,6 +272,7 @@ async fn test_auth_local_verify_token() {
         state.writer_db(),
         &login_result.access_token,
         &state.config.auth.jwt_secret,
+        &state.forge_stores.time_source,
     )
     .await
     .unwrap();
@@ -281,6 +283,7 @@ async fn test_auth_local_verify_token() {
         state.writer_db(),
         "fake.token.here",
         &state.config.auth.jwt_secret,
+        &state.forge_stores.time_source,
     )
     .await;
     assert!(err.is_err());
