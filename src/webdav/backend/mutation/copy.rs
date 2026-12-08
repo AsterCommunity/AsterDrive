@@ -150,9 +150,9 @@ impl AsterDavFs {
                     ResolvedNode::Folder(_) | ResolvedNode::Root => None,
                 });
                 let destination_chain = lock_mutation.target(destination).await?;
-                // The lock decisions' time, read after the step's last row lock. The copy is dated
-                // by the creation grant below, which is read after it.
-                lock_mutation.load_locks(request.clock()).await?;
+                // The step's decision time, read after its last row lock: the lock decisions and
+                // the copy's dates use it.
+                let now = lock_mutation.load_locks(request.clock()).await?;
                 if let (Some(chain), Some(_)) = (&destination_chain, &destination_node) {
                     lock_mutation
                         .ensure_chain_unlocked(&lock_credentials, chain, false)
@@ -186,19 +186,11 @@ impl AsterDavFs {
                     .await
                     .map_err(AsterDavMutationError::FileSystem)?;
                 ensure_valid_name(&destination_name)?;
-                let access = crate::services::workspace::scope::authorize_workspace_on(
-                    txn,
-                    self.scope,
-                    crate::services::workspace::scope::WorkspaceOperation::Copy,
-                    &self.access_constraints,
-                    request.clock(),
-                )
-                .await
-                .map_err(super::super::map_product_mutation_error)?;
-                let creation = access
+                let creation = request
                     .for_file_creation(destination_parent_id, &lock_credentials)
                     .await
-                    .map_err(super::super::map_product_mutation_error)?;
+                    .map_err(super::super::map_product_mutation_error)?
+                    .decided_at(now);
                 let copied = file_ops::duplicate_file_record_without_initial_revision_in_scope_on(
                     &creation,
                     &source_file,
