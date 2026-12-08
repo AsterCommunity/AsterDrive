@@ -226,6 +226,12 @@ impl AsterDavFs {
     /// this filesystem's access constraints. Lock lifecycle handlers use it to
     /// surface the account-level read-only ceiling as 403 Forbidden instead of
     /// the lock-specific token-mismatch responses.
+    /// The WebDAV principal of this filesystem's requests: the authenticated user, whichever of
+    /// their WebDAV accounts the request used.
+    pub(crate) fn principal(&self) -> aster_forge_webdav::DavPrincipal {
+        crate::services::files::lock::webdav_principal(self.scope.actor_user_id())
+    }
+
     pub(crate) async fn authorize_workspace_operation(
         &self,
         operation: crate::services::workspace::scope::WorkspaceOperation,
