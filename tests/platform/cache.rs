@@ -330,9 +330,7 @@ async fn rate_limiting_refuses_to_start_on_an_evicting_redis_unless_accepted() {
         std::sync::Arc::new(aster_forge_utils::time::SystemClock),
     )
     .await;
-    let error = refused
-        .err()
-        .expect("an evicting Redis must refuse startup");
+    let error = refused.expect_err("an evicting Redis must refuse startup");
     let message = error.message();
     assert!(
         message.starts_with("the shared rate limiter cannot start")

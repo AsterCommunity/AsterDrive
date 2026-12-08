@@ -169,7 +169,7 @@ async fn admin_cannot_remove_last_external_provider_when_local_methods_are_disab
             .forge_stores
             .system_config
             .upsert(aster_forge_config::SystemConfigUpsert {
-                key: key,
+                key,
                 value: "false",
                 visibility: None,
                 sensitivity: None,
