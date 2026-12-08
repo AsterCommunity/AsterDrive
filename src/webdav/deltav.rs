@@ -203,7 +203,9 @@ pub(crate) async fn live_extension_values_for_path(
     path: &DavPath,
     prefix: &str,
 ) -> Result<Vec<(DavLiveProperty, DavXmlElement)>, DavBackendError> {
-    let target = filesystem.deltav_history_target(path).await?;
+    // A file that is not under version control gets only the properties RFC 3253 §3.1 defines
+    // for every resource. Those of a version-controlled resource are left out; it is no 409.
+    let target = filesystem.deltav_history_of(path).await?;
     if let Some(revision) = target.selected_revision {
         let revisions = filesystem
             .deltav_revisions(
