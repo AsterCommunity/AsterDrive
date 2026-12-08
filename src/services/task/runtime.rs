@@ -514,7 +514,7 @@ mod tests {
     #[test]
     fn runtime_task_registry_has_unique_complete_metadata() {
         let definitions = registered_system_runtime_tasks();
-        assert_eq!(definitions.len(), 16);
+        assert_eq!(definitions.len(), 17);
 
         let mut wire_values = std::collections::BTreeSet::new();
         for definition in definitions {

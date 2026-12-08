@@ -590,7 +590,7 @@ mod tests {
             descriptor.kind,
             aster_forge_runtime::RuntimeComponentKind::Tasks
         );
-        assert_eq!(descriptor.tasks.len(), 16);
+        assert_eq!(descriptor.tasks.len(), 17);
         assert_eq!(
             descriptor
                 .tasks

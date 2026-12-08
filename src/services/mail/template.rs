@@ -804,6 +804,7 @@ mod tests {
                 MailTemplate::PasswordReset.as_str(),
                 MailTemplate::PasswordResetNotice.as_str(),
                 MailTemplate::ContactChangeNotice.as_str(),
+                MailTemplate::ContactChangeAddressInUse.as_str(),
                 MailTemplate::ExternalAuthEmailVerification.as_str(),
                 MailTemplate::LoginEmailCode.as_str(),
                 MailTemplate::UserInvitation.as_str(),
