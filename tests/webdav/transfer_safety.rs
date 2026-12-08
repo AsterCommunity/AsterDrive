@@ -207,6 +207,48 @@ async fn a_file_cannot_replace_the_folder_that_contains_it_under_any_spelling() 
     }
 }
 
+/// `Overwrite: F` to another spelling of the folder that contains the source: 403, as for the
+/// composed spelling, not the 412 an unrelated existing destination gets. It runs only where the
+/// other spelling resolves to that folder (MySQL today, AsterDrive#857).
+#[actix_web::test]
+async fn overwrite_f_to_another_spelling_of_the_containing_folder_is_refused() {
+    let (app, state) = setup_with_webdav!(with_state);
+    let (user_id, auth) = personal(&state, "contains-f").await;
+    assert_eq!(dav!(app, auth, "MKCOL", "/webdav/caf%C3%A9/").0, 201);
+    assert_eq!(dav!(app, auth, "MKCOL", "/webdav/caf%C3%A9/x/").0, 201);
+    assert_eq!(
+        dav!(app, auth, "PUT", "/webdav/caf%C3%A9/x/f.txt", [], "f").0,
+        201
+    );
+    let folder = resolved_id(&state, user_id, "/webdav/caf%C3%A9/").await;
+    if resolved_id(&state, user_id, "/webdav/cafe%CC%81/").await != folder {
+        return;
+    }
+    for (method, source) in [
+        ("COPY", "/webdav/caf%C3%A9/x/f.txt"),
+        ("MOVE", "/webdav/caf%C3%A9/x/f.txt"),
+        ("COPY", "/webdav/caf%C3%A9/x/"),
+        ("MOVE", "/webdav/caf%C3%A9/x/"),
+    ] {
+        for destination in ["/webdav/caf%C3%A9/", "/webdav/cafe%CC%81/"] {
+            let (status, _, body) = dav!(
+                app,
+                auth,
+                method,
+                source,
+                [
+                    ("Destination", destination.to_owned()),
+                    ("Overwrite", "F".to_owned()),
+                    ("Depth", "infinity".to_owned()),
+                ]
+            );
+            assert_eq!(status, 403, "{method} {source} to {destination}: {body}");
+        }
+    }
+    let (status, _, body) = dav!(app, auth, "GET", "/webdav/caf%C3%A9/x/f.txt");
+    assert_eq!((status, body.as_str()), (200, "f"));
+}
+
 /// COPY onto the source itself under another spelling copies a resource onto itself: 403, and the
 /// file stays, its row included.
 #[actix_web::test]

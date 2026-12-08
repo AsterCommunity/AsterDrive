@@ -3,14 +3,44 @@
 //! `Overwrite: F` (412), and a name the product would not accept.
 
 use aster_drive_model::types::EntityType;
-use aster_forge_webdav::{DavOverwrite, FsError};
+use aster_forge_webdav::{DavOverwrite, DavPath, FsError};
 use sea_orm::ConnectionTrait;
 
 use crate::db::repository::{file_repo, folder_repo};
 use crate::services::files::lock::{LockNode, LockRoot, load_chain_on};
 use crate::services::workspace::storage::WorkspaceStorageScope;
 use crate::webdav::backend::path_resolver::ResolvedNode;
-use crate::webdav::backend::{AsterDavMutationError, map_product_mutation_error};
+use crate::webdav::backend::{
+    AsterDavFs, AsterDavMutationError, map_product_mutation_error, resolve_entity,
+};
+
+impl AsterDavFs {
+    /// Whether the existing resource at `destination` is the one at `source` or contains it, by
+    /// identity on the writer, as the step decides it.
+    ///
+    /// Forge's planner compares path text, and refuses such a destination with 403 before
+    /// `Overwrite: F` could answer 412. Another spelling that resolves to the same folder (case
+    /// or Unicode form, where the database matches them) gets the same 403 from this check. It
+    /// only picks the status before planning; the step decides again in its transaction.
+    pub(crate) async fn destination_contains_source_for_write(
+        &self,
+        source: &DavPath,
+        destination: &DavPath,
+    ) -> Result<bool, FsError> {
+        let (Some(source), Some(destination)) = (
+            resolve_entity(&self.state, self.scope, source, self.root_folder_id).await,
+            resolve_entity(&self.state, self.scope, destination, self.root_folder_id).await,
+        ) else {
+            return Ok(false);
+        };
+        destination_contains_source(self.state.writer_db(), source, destination)
+            .await
+            .map_err(|error| {
+                tracing::warn!(error = %error, "WebDAV transfer containment check failed");
+                FsError::GeneralFailure
+            })
+    }
+}
 
 /// The identity of a resolved node; `None` for the workspace root.
 pub(super) fn identity(node: &ResolvedNode) -> Option<LockNode> {
