@@ -40,7 +40,7 @@ pub struct Config {
     #[serde(default)]
     pub cache: CacheConfig,
     /// Cross-node runtime config synchronization.
-    #[serde(default = "default_config_sync")]
+    #[serde(default)]
     pub config_sync: ConfigSyncConfig,
     /// Logging sinks and levels.
     #[serde(default)]
@@ -90,16 +90,6 @@ impl Config {
     }
 }
 
-fn default_config_sync() -> ConfigSyncConfig {
-    ConfigSyncConfig {
-        backend: aster_forge_config::CONFIG_SYNC_BACKEND_DISABLED.to_string(),
-        topic: aster_forge_config::default_config_sync_topic(
-            crate::constants::PRODUCT_NAMESPACE.as_str(),
-        ),
-        ..ConfigSyncConfig::default()
-    }
-}
-
 /// HTTP server and node-local path configuration (`[server]`).
 #[derive(Debug, Deserialize, Serialize, Clone)]
 pub struct ServerConfig {
@@ -142,10 +132,7 @@ pub struct ServerFollowerConfig {
     pub master_readiness_timeout_secs: NonZeroU64,
     /// follower 受 primary 托管的 local remote storage target 根目录。
     /// primary 下发的本地落点只能在这个根目录下使用相对路径。
-    #[serde(
-        default = "ServerFollowerConfig::default_remote_storage_target_local_root",
-        alias = "managed_ingress_local_root"
-    )]
+    #[serde(default = "ServerFollowerConfig::default_remote_storage_target_local_root")]
     pub remote_storage_target_local_root: String,
 }
 

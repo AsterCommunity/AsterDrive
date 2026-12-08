@@ -130,7 +130,7 @@ async fn setup_state() -> TestFollowerState {
         },
         ..Default::default()
     });
-    let cache = aster_forge_cache::create_cache_with_policy(
+    let cache = aster_forge_cache::create_cache(
         &aster_forge_cache::CacheConfig {
             ..Default::default()
         },
@@ -151,7 +151,9 @@ async fn setup_state() -> TestFollowerState {
         policy_snapshot: Arc::new(crate::storage::PolicySnapshot::new()),
         config,
         cache,
-        config_sync: aster_forge_config::ConfigSyncRuntime::disabled_for_test("aster_drive"),
+        config_sync: aster_forge_config::ConfigSyncRuntime::disabled_for_test(
+            crate::config::PRODUCT_NAMESPACE,
+        ),
         metrics: aster_drive_metrics::NoopMetrics::arc(),
         forge_stores,
     }

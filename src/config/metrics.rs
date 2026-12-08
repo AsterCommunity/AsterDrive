@@ -40,7 +40,7 @@ pub fn create_provider(
         .create_provider(aster_forge_metrics::MetricsIdentity {
             service_name: "asterdrive".into(),
             service_version: env!("CARGO_PKG_VERSION").into(),
-            profile_namespace: crate::constants::PRODUCT_NAMESPACE.as_str().into(),
+            profile_namespace: crate::config::PRODUCT_NAMESPACE,
             role: role.as_str().into(),
             node_mode: Some(node_mode.as_str().into()),
             instance_id: instance_id.to_owned(),
@@ -390,12 +390,7 @@ mod tests {
         ]);
         let config: crate::config::Config = config::Config::builder()
             .add_source(config::File::from_str(input, config::FileFormat::Toml))
-            .add_source(
-                config::Environment::with_prefix("ASTER")
-                    .separator("__")
-                    .try_parsing(true)
-                    .source(Some(environment)),
-            )
+            .add_source(crate::config::loader::environment_source().source(Some(environment)))
             .build()
             .unwrap()
             .try_deserialize()

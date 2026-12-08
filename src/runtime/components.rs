@@ -66,8 +66,7 @@ pub fn primary_http_component(
         let app_state = state.clone();
         #[cfg(feature = "metrics")]
         let metrics_auth =
-            crate::api::routes::health::metrics_basic_auth(&state.config.observability)
-                .map_err(io::Error::other)?;
+            crate::api::routes::health::metrics_basic_auth(&state.config.observability);
         #[cfg(feature = "metrics")]
         let metrics_provider = state
             .metrics
@@ -161,8 +160,7 @@ pub fn follower_http_component(
         let app_state = state.clone();
         #[cfg(feature = "metrics")]
         let metrics_auth =
-            crate::api::routes::health::metrics_basic_auth(&state.config.observability)
-                .map_err(io::Error::other)?;
+            crate::api::routes::health::metrics_basic_auth(&state.config.observability);
         #[cfg(feature = "metrics")]
         let metrics_provider = state
             .metrics
@@ -284,7 +282,7 @@ mod tests {
             .reload(&forge_stores.system_config)
             .await
             .expect("runtime config should load");
-        let cache = aster_forge_cache::create_cache_with_policy(
+        let cache = aster_forge_cache::create_cache(
             &aster_forge_cache::CacheConfig::default(),
             aster_forge_cache::CacheBackendFailurePolicy::ReturnError,
             aster_forge_cache::CacheMetrics::disabled(),
@@ -307,7 +305,9 @@ mod tests {
             policy_snapshot: Arc::new(crate::storage::PolicySnapshot::new()),
             config: Arc::new(crate::config::Config::default()),
             cache,
-            config_sync: aster_forge_config::ConfigSyncRuntime::disabled_for_test("aster_drive"),
+            config_sync: aster_forge_config::ConfigSyncRuntime::disabled_for_test(
+                crate::config::PRODUCT_NAMESPACE,
+            ),
             metrics: aster_drive_metrics::NoopMetrics::arc(),
         }
     }

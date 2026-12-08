@@ -1,5 +1,6 @@
 //! 归档解包任务子模块：`staging`。
 
+use aster_forge_db::clock::WaitBound;
 use aster_forge_tasks::TaskExecutionContext;
 use std::io::Read;
 use std::path::Path;
@@ -50,7 +51,7 @@ struct ArchiveStagingRuntime<'a> {
     handle: &'a tokio::runtime::Handle,
     db: &'a sea_orm::DatabaseConnection,
     context: &'a TaskExecutionContext,
-    clock: &'a dyn aster_forge_utils::time::Clock,
+    clock: &'a aster_forge_db::clock::Clock,
 }
 
 struct ArchiveStagingProgressSink<'a, 'b> {
@@ -92,7 +93,7 @@ impl ArchiveStagingProgressSink<'_, '_> {
             TASK_STEP_EXTRACT_ARCHIVE,
             Some(&status_text),
             Some((self.progress.processed_bytes, self.progress.total_bytes)),
-            self.runtime.clock,
+            self.runtime.clock.now_unlocked(WaitBound::NoLock)?,
         )?;
         self.runtime.handle.block_on(async {
             update_task_progress_db(
@@ -176,7 +177,7 @@ pub(super) struct StageArchiveForExtractParams<'a> {
     pub(super) handle: &'a tokio::runtime::Handle,
     pub(super) db: &'a sea_orm::DatabaseConnection,
     pub(super) context: &'a TaskExecutionContext,
-    pub(super) clock: &'a dyn aster_forge_utils::time::Clock,
+    pub(super) clock: &'a aster_forge_db::clock::Clock,
     pub(super) archive_path: &'a Path,
     pub(super) stage_root: &'a Path,
     pub(super) options: ArchiveExtractStageOptions,
@@ -390,7 +391,7 @@ pub(super) fn stage_zip_archive_for_extract(
         TASK_STEP_EXTRACT_ARCHIVE,
         Some("Archive extracted to staging"),
         Some((progress.total_bytes, progress.total_bytes)),
-        clock,
+        clock.now_unlocked(WaitBound::NoLock)?,
     )?;
 
     Ok(StagedArchiveStats {
@@ -408,7 +409,7 @@ fn set_archive_staging_reading_step(
     handle: &tokio::runtime::Handle,
     db: &sea_orm::DatabaseConnection,
     context: &TaskExecutionContext,
-    clock: &dyn aster_forge_utils::time::Clock,
+    clock: &aster_forge_db::clock::Clock,
     steps: &mut [TaskStepInfo],
     step_progress: Option<(i64, i64)>,
     total_progress: i64,
@@ -418,7 +419,7 @@ fn set_archive_staging_reading_step(
         TASK_STEP_EXTRACT_ARCHIVE,
         Some("Reading archive"),
         step_progress,
-        clock,
+        clock.now_unlocked(WaitBound::NoLock)?,
     )?;
     handle.block_on(async {
         update_task_progress_db(
@@ -437,7 +438,7 @@ fn prepare_archive_staging_after_preflight(
     handle: &tokio::runtime::Handle,
     db: &sea_orm::DatabaseConnection,
     context: &TaskExecutionContext,
-    clock: &dyn aster_forge_utils::time::Clock,
+    clock: &aster_forge_db::clock::Clock,
     steps: &mut [TaskStepInfo],
     options: ArchiveExtractStageOptions,
     total_bytes: i64,

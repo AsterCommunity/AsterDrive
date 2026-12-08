@@ -6,7 +6,7 @@ use aster_drive::{api::pagination::AdminAuditLogSortBy, services::ops::audit};
 use aster_forge_api::SortOrder;
 use aster_forge_audit::{AuditLogBufferConfig, AuditWriter};
 use aster_forge_runtime::{BufferedWriterState, OverflowPolicy};
-use sea_orm::{ConnectionTrait, EntityTrait, PaginatorTrait};
+use sea_orm::ConnectionTrait;
 use std::{sync::Arc, time::Duration};
 use tokio::time::Instant;
 
@@ -259,7 +259,10 @@ async fn direct_failure_stays_owned_and_does_not_replay_successful_batch_records
     assert_eq!(report.snapshot.persisted, 1);
     assert_eq!(report.snapshot.queued, 0);
     assert_eq!(report.snapshot.direct_pending, 1);
-    assert_eq!(state.audit_writer.unconfirmed()[0].entity_id, Some(8));
+    assert_eq!(
+        state.audit_writer.unconfirmed()[0].request().entity_id,
+        Some(8)
+    );
     state.audit_writer.retry_failed();
     state.audit_writer.stop(Instant::now()).await;
     assert_eq!(

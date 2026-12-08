@@ -72,12 +72,12 @@ impl SharedRuntimeState for ReloadTestState {
 fn config_sync_settings_are_disabled_by_default() {
     let runtime = aster_forge_config::build_config_sync_runtime(
         &ConfigSyncConfig::default(),
-        crate::constants::PRODUCT_NAMESPACE.as_str(),
+        crate::config::PRODUCT_NAMESPACE,
     )
     .expect("default config sync should be valid");
 
     assert!(!runtime.enabled());
-    assert_eq!(runtime.namespace(), "com.astercosm.drive");
+    assert_eq!(runtime.namespace(), &crate::config::PRODUCT_NAMESPACE);
     assert!(runtime.runtime_id().starts_with("runtime-"));
 }
 
@@ -87,9 +87,8 @@ fn redis_config_sync_requires_endpoint() {
         &ConfigSyncConfig {
             backend: aster_forge_config::CONFIG_SYNC_BACKEND_REDIS.to_string(),
             endpoint: aster_forge_config::ConfigSyncEndpoint::default(),
-            topic: "aster_drive.test".to_string(),
         },
-        crate::constants::PRODUCT_NAMESPACE.as_str(),
+        crate::config::PRODUCT_NAMESPACE,
     );
     let Err(error) = result else {
         panic!("redis config sync without endpoint should fail");
@@ -220,14 +219,16 @@ async fn reload_state() -> (
         driver_registry,
         policy_snapshot: policy_snapshot.clone(),
         config,
-        cache: aster_forge_cache::create_cache_with_policy(
+        cache: aster_forge_cache::create_cache(
             &aster_forge_cache::CacheConfig::default(),
             aster_forge_cache::CacheBackendFailurePolicy::ReturnError,
             aster_forge_cache::CacheMetrics::disabled(),
         )
         .await
         .expect("the test cache should build"),
-        config_sync: aster_forge_config::ConfigSyncRuntime::disabled_for_test("aster_drive"),
+        config_sync: aster_forge_config::ConfigSyncRuntime::disabled_for_test(
+            crate::config::PRODUCT_NAMESPACE,
+        ),
         metrics: aster_drive_metrics::NoopMetrics::arc(),
     });
 
@@ -248,12 +249,12 @@ async fn remote_notification_reloads_runtime_config_from_authoritative_database(
     let notifier: aster_forge_config::SharedConfigChangeNotifier =
         Arc::new(aster_forge_config::InMemoryConfigNotifier::default());
     let receiver = aster_forge_config::ConfigSyncRuntime::with_notifier_for_test(
-        crate::constants::PRODUCT_NAMESPACE.as_str(),
+        crate::config::PRODUCT_NAMESPACE,
         "receiver-runtime",
         notifier.clone(),
     );
     let publisher = aster_forge_config::ConfigSyncRuntime::with_notifier_for_test(
-        crate::constants::PRODUCT_NAMESPACE.as_str(),
+        crate::config::PRODUCT_NAMESPACE,
         "publisher-runtime",
         notifier,
     );
@@ -377,7 +378,7 @@ async fn disabled_subscription_cancels_without_database_access() {
     let shutdown = tokio_util::sync::CancellationToken::new();
     let worker = tokio::spawn(super::run_config_reload_subscription(
         state,
-        aster_forge_config::ConfigSyncRuntime::disabled_for_test("aster_drive"),
+        aster_forge_config::ConfigSyncRuntime::disabled_for_test(crate::config::PRODUCT_NAMESPACE),
         shutdown.clone(),
     ));
     tokio::task::yield_now().await;
@@ -394,7 +395,7 @@ async fn periodic_snapshot_failure_keeps_old_state_then_recovers_next_interval()
     let notifier: aster_forge_config::SharedConfigChangeNotifier =
         Arc::new(aster_forge_config::InMemoryConfigNotifier::default());
     let runtime = aster_forge_config::ConfigSyncRuntime::with_notifier_for_test(
-        crate::constants::PRODUCT_NAMESPACE.as_str(),
+        crate::config::PRODUCT_NAMESPACE,
         "periodic-recovery",
         notifier,
     );
@@ -487,7 +488,7 @@ async fn initial_config_read_failure_recovers_from_authoritative_database() {
     let notifier: aster_forge_config::SharedConfigChangeNotifier =
         Arc::new(aster_forge_config::InMemoryConfigNotifier::default());
     let runtime = aster_forge_config::ConfigSyncRuntime::with_notifier_for_test(
-        crate::constants::PRODUCT_NAMESPACE.as_str(),
+        crate::config::PRODUCT_NAMESPACE,
         "initial-recovery",
         notifier,
     );
@@ -625,12 +626,12 @@ async fn notification_read_failures_recover_without_republishing() {
     let notifier = Arc::new(SubscriptionProbe::default());
     let transport: aster_forge_config::SharedConfigChangeNotifier = notifier.clone();
     let receiver = aster_forge_config::ConfigSyncRuntime::with_notifier_for_test(
-        crate::constants::PRODUCT_NAMESPACE.as_str(),
+        crate::config::PRODUCT_NAMESPACE,
         "failure-receiver",
         transport.clone(),
     );
     let publisher = aster_forge_config::ConfigSyncRuntime::with_notifier_for_test(
-        crate::constants::PRODUCT_NAMESPACE.as_str(),
+        crate::config::PRODUCT_NAMESPACE,
         "failure-publisher",
         transport,
     );

@@ -5,7 +5,7 @@ use std::{process::Command, time::Duration};
 use crate::common;
 use aster_drive_model::types::AuditAction;
 use aster_forge_test::process::{TestProcess, available_loopback_port};
-use sea_orm::{ColumnTrait, ConnectionTrait, PaginatorTrait, QueryFilter};
+use sea_orm::ConnectionTrait;
 
 async fn lifecycle(mode: &str, fail_shutdown_audit: bool, role: Option<&str>) {
     let port = available_loopback_port();

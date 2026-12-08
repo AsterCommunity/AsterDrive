@@ -140,7 +140,9 @@ ASTER__LOGGING__LEVEL=debug
 
 ## 从旧版配置迁移
 
-旧版的 `format`、`file`、`enable_rotation`、`max_backups` 已删除，写在 `[logging]` 里会让配置加载失败，`ASTER__LOGGING__FORMAT`、`ASTER__LOGGING__FILE` 等对应环境变量同样会失败。
+旧版的 `format`、`file`、`enable_rotation`、`max_backups` 已删除。`config.toml` 中仍有这些键时，启动时会按下表把它们改写为一个 `[[logging.outputs]]` 条目，改写前把原文件保存为同目录下的 `config.toml.bak-<时间戳>`。只读检查（例如 `aster_drive doctor`）按迁移后的内容读取文件，不会修改它。
+
+无法自动迁移的情况会拒绝启动并指出键名：有环境变量设置了旧键（例如 `ASTER__LOGGING__FORMAT`、`ASTER__LOGGING__FILE`，任何写法）；`[logging]` 同时已有 `outputs`；值类型不对；`format` 不是 `text` 或 `json`；`max_backups = 0`。这些需要手动修改。
 
 | 旧写法 | 新写法 |
 | --- | --- |

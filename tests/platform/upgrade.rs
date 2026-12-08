@@ -36,9 +36,14 @@ async fn insert(
 
 /// The pre-adoption schema with one row of each kind the adoption moves or changes.
 async fn seed_pre_forge_database(db: &DatabaseConnection) {
-    common::migrations::migrate_before_forge_import(db)
-        .await
-        .expect("the pre-adoption schema should apply");
+    common::migrations::migrate_until(
+        db,
+        aster_forge_db_migration::test_support::ProductMigrationStop::Before(
+            common::migrations::FIRST_FORGE_IMPORT,
+        ),
+    )
+    .await
+    .expect("the pre-adoption schema should apply");
     let at = fixed_time();
 
     insert(

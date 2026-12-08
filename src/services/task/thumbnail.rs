@@ -6,6 +6,7 @@ use crate::runtime::{PrimaryAppState, TaskRuntimeState};
 use crate::services::media::processing;
 use aster_drive_model::entities::{background_task, file_blob};
 use aster_drive_storage::StorageErrorKind;
+use aster_forge_db::clock::WaitBound;
 use aster_forge_tasks::TaskExecutionContext;
 use aster_forge_tasks::{
     BackgroundTaskSpec, EnsuredTask, TaskEnqueueOutcome, TaskRetryClass, set_task_step_active,
@@ -194,7 +195,7 @@ pub(super) async fn process_thumbnail_generate_task(
     task: &background_task::Model,
     context: TaskExecutionContext,
 ) -> Result<()> {
-    let clock = state.forge_stores.clock.as_ref();
+    let clock = &state.forge_stores.clock;
     let lease_guard = context.lease_guard().clone();
     let payload = decode_payload_as::<ThumbnailGenerateTask>(task)?;
     tracing::debug!(
@@ -211,14 +212,14 @@ pub(super) async fn process_thumbnail_generate_task(
         TASK_STEP_WAITING,
         Some("Worker claimed task"),
         Some((1, 4)),
-        clock,
+        clock.now_unlocked(WaitBound::NoLock)?,
     )?;
     set_task_step_active(
         &mut steps,
         TASK_STEP_INSPECT_SOURCE,
         Some("Loading source blob"),
         Some((1, 4)),
-        clock,
+        clock.now_unlocked(WaitBound::NoLock)?,
     )?;
     mark_task_progress(
         state,
@@ -239,14 +240,14 @@ pub(super) async fn process_thumbnail_generate_task(
         TASK_STEP_INSPECT_SOURCE,
         Some("Source blob is ready"),
         Some((2, 4)),
-        clock,
+        clock.now_unlocked(WaitBound::NoLock)?,
     )?;
     set_task_step_active(
         &mut steps,
         TASK_STEP_RENDER_THUMBNAIL,
         Some("Generating thumbnail"),
         Some((2, 4)),
-        clock,
+        clock.now_unlocked(WaitBound::NoLock)?,
     )?;
     mark_task_progress(
         state,
@@ -284,14 +285,14 @@ pub(super) async fn process_thumbnail_generate_task(
             TASK_STEP_RENDER_THUMBNAIL,
             Some("Existing thumbnail reused"),
             Some((3, 4)),
-            clock,
+            clock.now_unlocked(WaitBound::NoLock)?,
         )?;
         set_task_step_succeeded(
             &mut steps,
             TASK_STEP_PERSIST_THUMBNAIL,
             Some("Existing thumbnail reused"),
             Some((4, 4)),
-            clock,
+            clock.now_unlocked(WaitBound::NoLock)?,
         )?;
     } else {
         set_task_step_succeeded(
@@ -299,14 +300,14 @@ pub(super) async fn process_thumbnail_generate_task(
             TASK_STEP_RENDER_THUMBNAIL,
             Some("Thumbnail rendered"),
             Some((3, 4)),
-            clock,
+            clock.now_unlocked(WaitBound::NoLock)?,
         )?;
         set_task_step_succeeded(
             &mut steps,
             TASK_STEP_PERSIST_THUMBNAIL,
             Some("Thumbnail stored"),
             Some((4, 4)),
-            clock,
+            clock.now_unlocked(WaitBound::NoLock)?,
         )?;
     }
 
@@ -342,7 +343,7 @@ pub(super) async fn process_image_preview_generate_task(
     task: &background_task::Model,
     context: TaskExecutionContext,
 ) -> Result<()> {
-    let clock = state.forge_stores.clock.as_ref();
+    let clock = &state.forge_stores.clock;
     let lease_guard = context.lease_guard().clone();
     let payload = decode_payload_as::<ImagePreviewGenerateTask>(task)?;
     tracing::debug!(
@@ -359,14 +360,14 @@ pub(super) async fn process_image_preview_generate_task(
         TASK_STEP_WAITING,
         Some("Worker claimed task"),
         Some((1, 4)),
-        clock,
+        clock.now_unlocked(WaitBound::NoLock)?,
     )?;
     set_task_step_active(
         &mut steps,
         TASK_STEP_INSPECT_SOURCE,
         Some("Loading source blob"),
         Some((1, 4)),
-        clock,
+        clock.now_unlocked(WaitBound::NoLock)?,
     )?;
     mark_task_progress(
         state,
@@ -387,14 +388,14 @@ pub(super) async fn process_image_preview_generate_task(
         TASK_STEP_INSPECT_SOURCE,
         Some("Source blob is ready"),
         Some((2, 4)),
-        clock,
+        clock.now_unlocked(WaitBound::NoLock)?,
     )?;
     set_task_step_active(
         &mut steps,
         TASK_STEP_RENDER_THUMBNAIL,
         Some("Generating image preview"),
         Some((2, 4)),
-        clock,
+        clock.now_unlocked(WaitBound::NoLock)?,
     )?;
     mark_task_progress(
         state,
@@ -432,14 +433,14 @@ pub(super) async fn process_image_preview_generate_task(
             TASK_STEP_RENDER_THUMBNAIL,
             Some("Existing image preview reused"),
             Some((3, 4)),
-            clock,
+            clock.now_unlocked(WaitBound::NoLock)?,
         )?;
         set_task_step_succeeded(
             &mut steps,
             TASK_STEP_PERSIST_THUMBNAIL,
             Some("Existing image preview reused"),
             Some((4, 4)),
-            clock,
+            clock.now_unlocked(WaitBound::NoLock)?,
         )?;
     } else {
         set_task_step_succeeded(
@@ -447,14 +448,14 @@ pub(super) async fn process_image_preview_generate_task(
             TASK_STEP_RENDER_THUMBNAIL,
             Some("Image preview rendered"),
             Some((3, 4)),
-            clock,
+            clock.now_unlocked(WaitBound::NoLock)?,
         )?;
         set_task_step_succeeded(
             &mut steps,
             TASK_STEP_PERSIST_THUMBNAIL,
             Some("Image preview stored"),
             Some((4, 4)),
-            clock,
+            clock.now_unlocked(WaitBound::NoLock)?,
         )?;
     }
 

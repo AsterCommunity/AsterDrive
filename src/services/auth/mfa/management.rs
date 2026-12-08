@@ -163,7 +163,9 @@ pub async fn start_totp_setup(
     mfa_totp_setup_flow_repo::create(
         state.writer_db(),
         mfa_totp_setup_flow::ActiveModel {
-            flow_token_hash: Set(crypto::token_hash(&flow_token)),
+            flow_token_hash: Set(
+                aster_forge_external_auth::normalize::token_hash(&flow_token).into(),
+            ),
             user_id: Set(user_id),
             secret_ciphertext: Set(encrypted),
             secret_version: Set(1),
@@ -204,7 +206,8 @@ pub async fn verify_totp_setup(
     input: TotpSetupFinishRequest,
     audit_ctx: &audit::AuditContext,
 ) -> Result<TotpSetupFinishResponse> {
-    let flow_token_hash = crypto::token_hash(input.flow_token.trim());
+    let flow_token_hash: String =
+        aster_forge_external_auth::normalize::token_hash(input.flow_token.trim()).into();
     validate_totp_setup(
         state.writer_db(),
         state,

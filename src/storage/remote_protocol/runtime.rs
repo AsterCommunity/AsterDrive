@@ -66,7 +66,7 @@ impl RemoteProtocolRuntime {
         &self,
         db: DatabaseConnection,
         leases: aster_forge_runtime::RuntimeLeaseDbStore,
-        clock: Arc<dyn aster_forge_utils::time::Clock>,
+        clock: aster_forge_db::clock::Clock,
         deployment: &crate::config::DeploymentConfig,
         instance: aster_forge_utils::id::RuntimeId,
     ) -> Result<()> {
@@ -279,7 +279,7 @@ mod tests {
             .configure_tunnel_owner_directory(
                 db,
                 leases,
-                Arc::new(aster_forge_utils::time::SystemClock),
+                aster_forge_db::clock::Clock::new(Arc::new(aster_forge_utils::time::SystemClock)),
                 &deployment,
                 instance.clone(),
             )

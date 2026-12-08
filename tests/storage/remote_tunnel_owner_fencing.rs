@@ -44,7 +44,7 @@ impl Fixture {
         let ready = aster_drive_migration::run(state.writer_db())
             .await
             .expect("migrations should be current")
-            .with_clock(Arc::new(clock.clone()));
+            .with_clock(aster_forge_db::clock::Clock::new(Arc::new(clock.clone())));
         let leases = RuntimeLeaseDbStore::connect(&ready).expect("lease store should connect");
         let now = fixture_time();
         managed_follower::ActiveModel {
@@ -84,7 +84,7 @@ impl Fixture {
         RemoteTunnelOwnerDirectory::from_deployment(
             self.state.writer_db().clone(),
             self.leases.clone(),
-            Arc::new(self.clock.clone()),
+            aster_forge_db::clock::Clock::new(Arc::new(self.clock.clone())),
             &config.deployment,
             RuntimeId::generate(),
         )
@@ -187,7 +187,8 @@ async fn takeover_between_renewal_and_directory_write_keeps_the_new_owners_row()
 async fn owner_is_not_observable_from_the_exact_lease_expiry() {
     let fixture = Fixture::new().await;
     let owner = fixture.directory("http://primary-a:3000");
-    let acquired_at = aster_forge_utils::time::Clock::now(&fixture.clock);
+    // The manual clock has not moved since the fixture set it.
+    let acquired_at = fixture_time();
     let RemoteTunnelOwnerClaim::Owned(_) = owner.try_claim(FOLLOWER_ID).await.unwrap() else {
         panic!("the first claimant should own the tunnel");
     };

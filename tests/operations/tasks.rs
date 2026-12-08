@@ -3384,11 +3384,7 @@ async fn test_personal_archive_compress_task_creates_workspace_file() {
     );
     assert_eq!(status, 201);
 
-    let mut wakeup_probe =
-        common::task_wakeup::TaskWakeupProbe::new(state.background_task_dispatch_wakeup.clone())
-            .await;
-    let archive_wakeup = wakeup_probe.notified();
-    tokio::pin!(archive_wakeup);
+    let mut wakeup = state.background_task_dispatch_wakeup.observe();
     let req = test::TestRequest::post()
         .uri("/api/v1/batch/archive-compress")
         .insert_header(("Cookie", common::access_cookie_header(&token)))
@@ -3404,9 +3400,10 @@ async fn test_personal_archive_compress_task_creates_workspace_file() {
     let body: Value = test::read_body_json(resp).await;
     let task_id = body["data"]["id"].as_i64().unwrap();
     assert_eq!(body["data"]["max_attempts"], 5);
-    tokio::time::timeout(std::time::Duration::from_secs(1), &mut archive_wakeup)
-        .await
-        .expect("archive task creation should wake the dispatcher");
+    assert!(
+        wakeup.take(),
+        "archive task creation should wake the dispatcher"
+    );
     assert_task_steps(
         &body,
         &[
@@ -4100,20 +4097,14 @@ async fn test_retry_task_reloads_max_attempts_from_runtime_config() {
         .insert_header(("Cookie", common::access_cookie_header(&token)))
         .insert_header(common::csrf_header_for(&token))
         .to_request();
-    let mut wakeup_probe =
-        common::task_wakeup::TaskWakeupProbe::new(state.background_task_dispatch_wakeup.clone())
-            .await;
-    let retry_wakeup = wakeup_probe.notified();
-    tokio::pin!(retry_wakeup);
+    let mut wakeup = state.background_task_dispatch_wakeup.observe();
     let resp = test::call_service(&app, req).await;
     assert_eq!(resp.status(), 200);
     let body: Value = test::read_body_json(resp).await;
     assert_eq!(body["data"]["status"], "pending");
     assert_eq!(body["data"]["attempt_count"], 0);
     assert_eq!(body["data"]["max_attempts"], 4);
-    tokio::time::timeout(std::time::Duration::from_secs(1), &mut retry_wakeup)
-        .await
-        .expect("manual task retry should wake the dispatcher");
+    assert!(wakeup.take(), "manual task retry should wake the dispatcher");
 
     let stored = background_task_repo::find_by_id(state.writer_db(), task.id)
         .await

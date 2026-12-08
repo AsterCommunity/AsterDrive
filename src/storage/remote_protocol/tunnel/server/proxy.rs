@@ -775,7 +775,9 @@ mod tests {
         let directory = RemoteTunnelOwnerDirectory::from_deployment(
             db,
             leases,
-            std::sync::Arc::new(aster_forge_utils::time::SystemClock),
+            aster_forge_db::clock::Clock::new(std::sync::Arc::new(
+                aster_forge_utils::time::SystemClock,
+            )),
             &config.deployment,
             aster_forge_utils::id::RuntimeId::generate(),
         )

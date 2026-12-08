@@ -3,13 +3,12 @@ use std::future::Future;
 use std::sync::Arc;
 use std::time::Duration;
 
+use aster_forge_db::clock::{Clock, WaitBound};
 use aster_forge_runtime::{
     RuntimeLeaseAcquire, RuntimeLeaseClaim, RuntimeLeaseDbStore, RuntimeLeaseFence,
     RuntimeLeaseFenceError, RuntimeLeaseStore,
 };
 use aster_forge_utils::id::RuntimeId;
-use aster_forge_utils::reverse_dns::ReverseDns;
-use aster_forge_utils::time::Clock;
 use chrono::{DateTime, Utc};
 
 use crate::config::DeploymentConfig;
@@ -24,9 +23,6 @@ pub const REMOTE_TUNNEL_OWNER_LEASE_TTL: Duration = Duration::from_secs(45);
 /// Interval between owner lease renewals; renewals must run well inside
 /// `REMOTE_TUNNEL_OWNER_LEASE_TTL`.
 pub const REMOTE_TUNNEL_OWNER_RENEW_INTERVAL: Duration = Duration::from_secs(15);
-/// Namespace of the per-follower owner leases: `com.astercosm.drive.remote-tunnel.node-<id>`.
-const REMOTE_TUNNEL_OWNER_LEASE_NAMESPACE: ReverseDns =
-    ReverseDns::new("com.astercosm.drive.remote-tunnel");
 type RemoteTunnelStreamClaimCounter = Arc<tokio::sync::Mutex<usize>>;
 
 /// Snapshot of the primary runtime currently owning one follower's reverse tunnel.
@@ -154,7 +150,7 @@ pub struct RemoteTunnelOwnerDirectory {
     db: sea_orm::DatabaseConnection,
     leases: RuntimeLeaseDbStore,
     /// Dates the directory rows.
-    clock: Arc<dyn Clock>,
+    clock: Clock,
     /// This process's runtime id: the owner of its tunnel leases.
     instance: RuntimeId,
     runtime_id: String,
@@ -175,7 +171,7 @@ impl RemoteTunnelOwnerDirectory {
     pub fn from_deployment(
         db: sea_orm::DatabaseConnection,
         leases: RuntimeLeaseDbStore,
-        clock: Arc<dyn Clock>,
+        clock: Clock,
         deployment: &DeploymentConfig,
         instance: RuntimeId,
     ) -> Result<Option<Self>> {
@@ -240,7 +236,7 @@ impl RemoteTunnelOwnerDirectory {
     /// database, returning the standby view of the current owner when someone
     /// else holds it.
     pub async fn try_claim(&self, remote_node_id: i64) -> Result<RemoteTunnelOwnerClaim> {
-        let lease_id = owner_lease_id(remote_node_id);
+        let lease_id = owner_lease_id(remote_node_id)?;
         let claim = RuntimeLeaseClaim {
             lease_id: &lease_id,
             owner_id: &self.instance,
@@ -396,7 +392,7 @@ impl RemoteTunnelOwnerDirectory {
     ) -> Result<Option<RemoteTunnelOwnerLease>> {
         let Some(holder) = self
             .leases
-            .current_holder(&owner_lease_id(remote_node_id))
+            .current_holder(&owner_lease_id(remote_node_id)?)
             .await
             .map_err(lease_error)?
         else {
@@ -471,15 +467,6 @@ impl RemoteTunnelOwnerDirectory {
         fence: &RuntimeLeaseFence,
     ) -> Result<Option<RemoteTunnelOwnerLease>> {
         aster_forge_db::pause_point!("remote_tunnel_owner.before_directory_write");
-        let now = self.clock.now();
-        let row = remote_tunnel_owner::Model {
-            remote_node_id,
-            runtime_id: self.runtime_id.clone(),
-            internal_endpoint: self.internal_endpoint.clone(),
-            fencing_token: self.fencing_token.clone(),
-            lease_expires_at: lease_expires_at(now),
-            updated_at: now,
-        };
         let leases = &self.leases;
         aster_forge_db::transaction::with_transaction(&self.db, async |txn| {
             match leases.check_fence_in(txn, fence).await {
@@ -487,6 +474,28 @@ impl RemoteTunnelOwnerDirectory {
                 Err(RuntimeLeaseFenceError::Superseded { .. }) => return Ok(None),
                 Err(RuntimeLeaseFenceError::Database(error)) => return Err(error.into()),
             }
+            // Read after the fence check, which holds the lease row; the upsert can still wait for
+            // a release of this follower's directory row, which runs outside the lease.
+            // FIXME(forge): read with `clock.now(&held)` once `check_fence_in` returns a lock
+            // witness.
+            let now = self
+                .clock
+                .now_unlocked(WaitBound::RowLocksOf(
+                    "a tunnel owner release (delete_if_fencing_token)",
+                ))
+                .map_err(|error| {
+                    AsterError::internal_error(format!(
+                        "the clock reads a time no database stores: {error}"
+                    ))
+                })?;
+            let row = remote_tunnel_owner::Model {
+                remote_node_id,
+                runtime_id: self.runtime_id.clone(),
+                internal_endpoint: self.internal_endpoint.clone(),
+                fencing_token: self.fencing_token.clone(),
+                lease_expires_at: lease_expires_at(now),
+                updated_at: now,
+            };
             let model = remote_tunnel_owner_repo::upsert(txn, row).await?;
             Ok::<_, AsterError>(Some(model.into()))
         })
@@ -508,8 +517,16 @@ fn owner_fenced_error(remote_node_id: i64) -> AsterError {
     )
 }
 
-fn owner_lease_id(remote_node_id: i64) -> String {
-    format!("{REMOTE_TUNNEL_OWNER_LEASE_NAMESPACE}.node-{remote_node_id}")
+/// The runtime lease of one follower's tunnel owner: `<product namespace>.remote_tunnel.node_<id>`
+/// (a reverse-DNS segment starts with a letter).
+fn owner_lease_id(remote_node_id: i64) -> Result<aster_forge_utils::reverse_dns::ReverseDns> {
+    crate::config::PRODUCT_NAMESPACE
+        .join(&format!("remote_tunnel.node_{remote_node_id}"))
+        .map_err(|error| {
+            AsterError::internal_error(format!(
+                "invalid tunnel owner lease id for remote node #{remote_node_id}: {error}"
+            ))
+        })
 }
 
 fn lease_expires_at(now: DateTime<Utc>) -> DateTime<Utc> {
@@ -579,7 +596,7 @@ mod tests {
         let directory = RemoteTunnelOwnerDirectory::from_deployment(
             db,
             leases.clone(),
-            Arc::new(aster_forge_utils::time::SystemClock),
+            aster_forge_db::clock::Clock::new(Arc::new(aster_forge_utils::time::SystemClock)),
             &config.deployment,
             RuntimeId::generate(),
         )
@@ -606,7 +623,7 @@ mod tests {
         let first = RemoteTunnelOwnerDirectory::from_deployment(
             db.clone(),
             leases.clone(),
-            Arc::new(aster_forge_utils::time::SystemClock),
+            aster_forge_db::clock::Clock::new(Arc::new(aster_forge_utils::time::SystemClock)),
             &config.deployment,
             RuntimeId::generate(),
         )
@@ -615,7 +632,7 @@ mod tests {
         let second = RemoteTunnelOwnerDirectory::from_deployment(
             db,
             leases.clone(),
-            Arc::new(aster_forge_utils::time::SystemClock),
+            aster_forge_db::clock::Clock::new(Arc::new(aster_forge_utils::time::SystemClock)),
             &config.deployment,
             RuntimeId::generate(),
         )
@@ -643,7 +660,7 @@ mod tests {
         let first = RemoteTunnelOwnerDirectory::from_deployment(
             db.clone(),
             leases.clone(),
-            Arc::new(aster_forge_utils::time::SystemClock),
+            aster_forge_db::clock::Clock::new(Arc::new(aster_forge_utils::time::SystemClock)),
             &config.deployment,
             RuntimeId::generate(),
         )
@@ -652,7 +669,7 @@ mod tests {
         let second = RemoteTunnelOwnerDirectory::from_deployment(
             db,
             leases.clone(),
-            Arc::new(aster_forge_utils::time::SystemClock),
+            aster_forge_db::clock::Clock::new(Arc::new(aster_forge_utils::time::SystemClock)),
             &config.deployment,
             RuntimeId::generate(),
         )
@@ -675,7 +692,7 @@ mod tests {
             RemoteTunnelOwnerDirectory::from_deployment(
                 db.clone(),
                 leases.clone(),
-                Arc::new(aster_forge_utils::time::SystemClock),
+                aster_forge_db::clock::Clock::new(Arc::new(aster_forge_utils::time::SystemClock)),
                 &config.deployment,
                 RuntimeId::generate(),
             )
@@ -685,7 +702,7 @@ mod tests {
         let second = RemoteTunnelOwnerDirectory::from_deployment(
             db,
             leases.clone(),
-            Arc::new(aster_forge_utils::time::SystemClock),
+            aster_forge_db::clock::Clock::new(Arc::new(aster_forge_utils::time::SystemClock)),
             &config.deployment,
             RuntimeId::generate(),
         )
@@ -715,7 +732,7 @@ mod tests {
             RemoteTunnelOwnerDirectory::from_deployment(
                 db.clone(),
                 leases.clone(),
-                Arc::new(aster_forge_utils::time::SystemClock),
+                aster_forge_db::clock::Clock::new(Arc::new(aster_forge_utils::time::SystemClock)),
                 &config.deployment,
                 RuntimeId::generate(),
             )
@@ -746,7 +763,7 @@ mod tests {
             RemoteTunnelOwnerDirectory::from_deployment(
                 db.clone(),
                 leases.clone(),
-                Arc::new(aster_forge_utils::time::SystemClock),
+                aster_forge_db::clock::Clock::new(Arc::new(aster_forge_utils::time::SystemClock)),
                 &config.deployment,
                 RuntimeId::generate(),
             )
@@ -756,7 +773,7 @@ mod tests {
         let second = RemoteTunnelOwnerDirectory::from_deployment(
             db,
             leases.clone(),
-            Arc::new(aster_forge_utils::time::SystemClock),
+            aster_forge_db::clock::Clock::new(Arc::new(aster_forge_utils::time::SystemClock)),
             &config.deployment,
             RuntimeId::generate(),
         )
@@ -808,7 +825,7 @@ mod tests {
             RemoteTunnelOwnerDirectory::from_deployment(
                 db.clone(),
                 leases.clone(),
-                Arc::new(aster_forge_utils::time::SystemClock),
+                aster_forge_db::clock::Clock::new(Arc::new(aster_forge_utils::time::SystemClock)),
                 &config.deployment,
                 RuntimeId::generate(),
             )
@@ -818,7 +835,7 @@ mod tests {
         let second = RemoteTunnelOwnerDirectory::from_deployment(
             db.clone(),
             leases.clone(),
-            Arc::new(aster_forge_utils::time::SystemClock),
+            aster_forge_db::clock::Clock::new(Arc::new(aster_forge_utils::time::SystemClock)),
             &config.deployment,
             RuntimeId::generate(),
         )
@@ -879,7 +896,7 @@ mod tests {
             RemoteTunnelOwnerDirectory::from_deployment(
                 db.clone(),
                 leases.clone(),
-                Arc::new(aster_forge_utils::time::SystemClock),
+                aster_forge_db::clock::Clock::new(Arc::new(aster_forge_utils::time::SystemClock)),
                 &config.deployment,
                 RuntimeId::generate(),
             )
@@ -889,7 +906,7 @@ mod tests {
         let second = RemoteTunnelOwnerDirectory::from_deployment(
             db,
             leases.clone(),
-            Arc::new(aster_forge_utils::time::SystemClock),
+            aster_forge_db::clock::Clock::new(Arc::new(aster_forge_utils::time::SystemClock)),
             &config.deployment,
             RuntimeId::generate(),
         )
@@ -931,7 +948,7 @@ mod tests {
         let owner = RemoteTunnelOwnerDirectory::from_deployment(
             db.clone(),
             leases.clone(),
-            Arc::new(aster_forge_utils::time::SystemClock),
+            aster_forge_db::clock::Clock::new(Arc::new(aster_forge_utils::time::SystemClock)),
             &config.deployment,
             RuntimeId::generate(),
         )
@@ -940,7 +957,7 @@ mod tests {
         let standby = RemoteTunnelOwnerDirectory::from_deployment(
             db,
             leases.clone(),
-            Arc::new(aster_forge_utils::time::SystemClock),
+            aster_forge_db::clock::Clock::new(Arc::new(aster_forge_utils::time::SystemClock)),
             &config.deployment,
             RuntimeId::generate(),
         )
@@ -974,7 +991,7 @@ mod tests {
         let directory = RemoteTunnelOwnerDirectory::from_deployment(
             db.clone(),
             leases.clone(),
-            Arc::new(aster_forge_utils::time::SystemClock),
+            aster_forge_db::clock::Clock::new(Arc::new(aster_forge_utils::time::SystemClock)),
             &config.deployment,
             RuntimeId::generate(),
         )

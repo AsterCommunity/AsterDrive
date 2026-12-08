@@ -46,7 +46,7 @@ async fn scrape_route_on_both_roles_challenges_with_the_product_realm() {
         aster_drive_metrics::create_metrics_recorder(provider.clone()).expect("metrics recorder");
     recorder.record_file_upload("stream", "success");
     let config = observability(true);
-    let auth = super::metrics_basic_auth(&config).expect("product realm is a valid challenge");
+    let auth = super::metrics_basic_auth(&config);
     for routes in [super::primary_routes, super::follower_routes] {
         let app = test::init_service(
             App::new()
@@ -103,7 +103,7 @@ async fn disabled_or_missing_credential_passes_scrapes_through() {
     let mut missing = observability(false);
     missing.prometheus.basic_auth = None;
     for config in [observability(false), missing] {
-        let auth = super::metrics_basic_auth(&config).expect("product realm is a valid challenge");
+        let auth = super::metrics_basic_auth(&config);
         assert!(!auth.enabled());
         let app = test::init_service(
             App::new()

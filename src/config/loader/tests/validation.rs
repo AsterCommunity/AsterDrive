@@ -1,41 +1,6 @@
-//! Loader refusals: previous keys, paths outside the data directory, invalid values.
+//! Loader refusals: paths outside the data directory, invalid values.
 
 use super::*;
-
-#[test]
-fn load_refuses_the_previous_logging_keys() {
-    for content in [
-        "[logging]\nformat = 'json'\n",
-        "[logging]\nfile = 'asterdrive.log'\n",
-        "[logging]\nenable_rotation = true\n",
-        "[logging]\nmax_backups = 3\n",
-    ] {
-        let dir = aster_forge_utils::raii::TempDirGuard::new(
-            make_temp_dir("legacy-logging"),
-            "loader legacy logging test",
-        );
-        write(&dir.path().join(DEFAULT_CONFIG_PATH), content.as_bytes());
-        let error = load_from_path(
-            dir.path(),
-            &dir.path().join(DEFAULT_CONFIG_PATH),
-            None,
-            false,
-        )
-        .expect_err("a previous [logging] key must refuse the configuration");
-        assert_eq!(error.code(), "E003", "{content}: {error}");
-        let key = content
-            .lines()
-            .nth(1)
-            .and_then(|line| line.split_once(' '))
-            .map(|(key, _)| key)
-            .unwrap();
-        assert!(
-            error.message().contains(&format!("`logging.{key}`"))
-                && error.message().contains("[[logging.outputs]]"),
-            "{error}"
-        );
-    }
-}
 
 #[test]
 fn load_resolves_relative_log_file_outputs_against_the_config_directory() {
@@ -51,7 +16,7 @@ fn load_resolves_relative_log_file_outputs_against_the_config_directory() {
         dir.path(),
         &dir.path().join(DEFAULT_CONFIG_PATH),
         None,
-        false,
+        None,
     )
     .unwrap()
     .config;
@@ -78,7 +43,7 @@ temp_dir = "../../outside/.tmp"
 "#,
     );
 
-    let err = load_from_path(&dir, &dir.join(DEFAULT_CONFIG_PATH), None, false).unwrap_err();
+    let err = load_from_path(&dir, &dir.join(DEFAULT_CONFIG_PATH), None, None).unwrap_err();
     assert!(
         err.message()
             .contains(&aster_forge_utils::UtilsError::PathOutsideBaseDir.to_string()),
@@ -98,7 +63,7 @@ url = "sqlite://../../outside/asterdrive.db?mode=rwc"
 "#,
     );
 
-    let err = load_from_path(&dir, &dir.join(DEFAULT_CONFIG_PATH), None, false).unwrap_err();
+    let err = load_from_path(&dir, &dir.join(DEFAULT_CONFIG_PATH), None, None).unwrap_err();
     assert!(
         err.message()
             .contains(&aster_forge_utils::UtilsError::PathOutsideBaseDir.to_string()),
@@ -122,7 +87,7 @@ burst_size = 5
 "#,
     );
 
-    let err = load_from_path(&dir, &dir.join(DEFAULT_CONFIG_PATH), None, false).unwrap_err();
+    let err = load_from_path(&dir, &dir.join(DEFAULT_CONFIG_PATH), None, None).unwrap_err();
     assert!(err.to_string().contains("invalid static configuration"));
 
     let _ = std::fs::remove_dir_all(dir);
@@ -142,7 +107,7 @@ burst_size = 0
 "#,
     );
 
-    let err = load_from_path(&dir, &dir.join(DEFAULT_CONFIG_PATH), None, false).unwrap_err();
+    let err = load_from_path(&dir, &dir.join(DEFAULT_CONFIG_PATH), None, None).unwrap_err();
     assert!(err.to_string().contains("invalid static configuration"));
 
     let _ = std::fs::remove_dir_all(dir);
@@ -164,7 +129,7 @@ fn metrics_credentials_survive_default_backfill_and_reload() {
         dir.path(),
         &dir.path().join(DEFAULT_CONFIG_PATH),
         None,
-        false,
+        None,
     )
     .unwrap();
     assert!(first.report.stable_defaults_added);
@@ -185,7 +150,7 @@ fn metrics_credentials_survive_default_backfill_and_reload() {
         dir.path(),
         &dir.path().join(DEFAULT_CONFIG_PATH),
         None,
-        false,
+        None,
     )
     .unwrap();
     assert!(!second.report.stable_defaults_added);
@@ -234,13 +199,13 @@ fn malformed_observability_values_are_redacted_in_both_load_paths() {
             dir.path(),
             &dir.path().join(DEFAULT_CONFIG_PATH),
             None,
-            false,
+            None,
         )
         .unwrap_err()
         .to_string();
         assert!(!error.contains("credential-marker"), "{error}");
         let error =
-            load_read_only_from_path(dir.path(), &dir.path().join(DEFAULT_CONFIG_PATH), false)
+            load_read_only_from_path(dir.path(), &dir.path().join(DEFAULT_CONFIG_PATH), None)
                 .unwrap_err()
                 .to_string();
         assert!(!error.contains("credential-marker"), "{error}");
@@ -255,7 +220,7 @@ fn forge_validation_errors_remain_configuration_errors_and_redact_values() {
         &path,
         b"[observability.prometheus]\nenabled = 'credential-marker'\n",
     );
-    let error = load_from_path(directory.path(), &path, None, false).unwrap_err();
+    let error = load_from_path(directory.path(), &path, None, None).unwrap_err();
     assert_eq!(error.code(), "E003");
     assert!(!error.to_string().contains("credential-marker"));
 }
@@ -271,13 +236,13 @@ fn worker_section_errors_precede_cross_section_validation() {
     )
     .unwrap();
 
-    let error = load_from_path(directory.path(), &path, None, false).unwrap_err();
+    let error = load_from_path(directory.path(), &path, None, None).unwrap_err();
     assert_eq!(error.code(), "E003");
     assert!(error.message().contains("worker shutdown budget"));
     assert!(!error.message().contains("invalid deployment profile"));
 
     std::fs::write(&path, cluster).unwrap();
-    let error = load_from_path(directory.path(), &path, None, false).unwrap_err();
+    let error = load_from_path(directory.path(), &path, None, None).unwrap_err();
     assert_eq!(error.code(), "E003");
     assert!(
         error
@@ -309,11 +274,11 @@ fn strict_unknown_fields_keep_safe_keys_and_parse_errors_keep_positions_without_
                 dir.path(),
                 &dir.path().join(DEFAULT_CONFIG_PATH),
                 None,
-                false,
+                None,
             )
             .unwrap_err()
             .to_string(),
-            load_read_only_from_path(dir.path(), &dir.path().join(DEFAULT_CONFIG_PATH), false)
+            load_read_only_from_path(dir.path(), &dir.path().join(DEFAULT_CONFIG_PATH), None)
                 .unwrap_err()
                 .to_string(),
         ] {
@@ -334,11 +299,11 @@ fn strict_unknown_fields_keep_safe_keys_and_parse_errors_keep_positions_without_
             dir.path(),
             &dir.path().join(DEFAULT_CONFIG_PATH),
             None,
-            false,
+            None,
         )
         .unwrap_err()
         .to_string(),
-        load_read_only_from_path(dir.path(), &dir.path().join(DEFAULT_CONFIG_PATH), false)
+        load_read_only_from_path(dir.path(), &dir.path().join(DEFAULT_CONFIG_PATH), None)
             .unwrap_err()
             .to_string(),
     ] {

@@ -5,8 +5,8 @@
 )]
 
 pub mod accounts;
+pub mod audit;
 pub mod migrations;
-pub mod task_wakeup;
 
 use aster_drive::runtime::PrimaryAppState;
 use aster_forge_test::{
@@ -868,7 +868,9 @@ async fn provision_isolated_test_database_url_with_template(
             let container = MYSQL_TEST_CONTAINER
                 .get_or_init(start_mysql_test_container)
                 .await;
-            container.remember_resource(&isolated_name);
+            container.remember_resource(&aster_forge_test::state::TestResource::Database(
+                isolated_name.clone(),
+            ));
 
             let admin_cfg = aster_forge_db::DatabaseConfig {
                 url: admin_database_url.into(),
@@ -1085,7 +1087,7 @@ pub async fn setup_with_memory_cache() -> PrimaryAppState {
         default_ttl: 60,
         ..Default::default()
     };
-    let cache = aster_forge_cache::create_cache_with_policy(
+    let cache = aster_forge_cache::create_cache(
         &cache_config,
         aster_forge_cache::CacheBackendFailurePolicy::ReturnError,
         aster_forge_cache::CacheMetrics::disabled(),
@@ -1726,7 +1728,7 @@ async fn setup_with_database_url_and_pool_size(
 
     // 测试用内存缓存。
     let cache_config = aster_forge_cache::CacheConfig::default();
-    let cache = aster_forge_cache::create_cache_with_policy(
+    let cache = aster_forge_cache::create_cache(
         &cache_config,
         aster_forge_cache::CacheBackendFailurePolicy::ReturnError,
         aster_forge_cache::CacheMetrics::disabled(),
@@ -1779,7 +1781,9 @@ async fn setup_with_database_url_and_pool_size(
         policy_snapshot,
         config,
         cache,
-        config_sync: aster_forge_config::ConfigSyncRuntime::disabled_for_test("aster_drive"),
+        config_sync: aster_forge_config::ConfigSyncRuntime::disabled_for_test(
+            aster_drive::config::PRODUCT_NAMESPACE,
+        ),
         metrics: aster_drive_metrics::NoopMetrics::arc(),
         mail_sender,
         storage_change_bus,
@@ -2100,11 +2104,14 @@ macro_rules! login_user {
 #[macro_export]
 /// Test helper: consume the latest contact-verification mail token and confirm it via the API.
 macro_rules! confirm_latest_contact_verification {
-    ($app:expr, $db:expr, $mail_sender:expr) => {{
+    ($app:expr, $mail_outbox:expr, $mail_sender:expr) => {{
         use actix_web::test;
 
-        if let Some(token) =
-            common::extract_verification_token_from_mail_sender_or_outbox(&$db, &$mail_sender).await
+        if let Some(token) = common::extract_verification_token_from_mail_sender_or_outbox(
+            &$mail_outbox,
+            &$mail_sender,
+        )
+        .await
         {
             let req = test::TestRequest::get()
                 .uri(&format!(

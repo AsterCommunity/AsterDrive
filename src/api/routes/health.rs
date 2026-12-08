@@ -15,7 +15,8 @@ const READY_CACHE_UNAVAILABLE_MESSAGE: &str = "Cache unavailable";
 const READY_STORAGE_UNAVAILABLE_MESSAGE: &str = "Storage unavailable";
 /// Realm of the `/health/metrics` Basic challenge.
 #[cfg(feature = "metrics")]
-const METRICS_BASIC_AUTH_REALM: &str = "AsterDrive metrics";
+const METRICS_BASIC_AUTH_REALM: aster_forge_middleware::actix::metrics_auth::MetricsRealm =
+    aster_forge_middleware::actix::metrics_auth::MetricsRealm::new("AsterDrive metrics");
 
 /// Builds the primary-node `/health` scope: liveness, readiness, and optional
 /// memory/metrics routes depending on feature flags and configuration.
@@ -68,23 +69,16 @@ fn attach_optional_routes(
 /// Builds the process-wide scrape credential checker the `/health/metrics` middleware reads from
 /// app data. Construct it once per process, outside the HTTP worker factory, so the password
 /// budget is not multiplied by the worker count; a missing `basic_auth` section disables it.
-///
-/// # Errors
-///
-/// [`MetricsBasicAuthError`](aster_forge_middleware::actix::metrics_auth::MetricsBasicAuthError)
-/// when the product realm cannot be sent in a challenge.
 #[cfg(feature = "metrics")]
 pub fn metrics_basic_auth(
     config: &ObservabilityConfig,
-) -> Result<
-    web::Data<aster_forge_middleware::actix::metrics_auth::MetricsBasicAuth>,
-    aster_forge_middleware::actix::metrics_auth::MetricsBasicAuthError,
-> {
-    aster_forge_middleware::actix::metrics_auth::MetricsBasicAuth::new(
-        config.prometheus.basic_auth.clone().unwrap_or_default(),
-        METRICS_BASIC_AUTH_REALM,
+) -> web::Data<aster_forge_middleware::actix::metrics_auth::MetricsBasicAuth> {
+    web::Data::new(
+        aster_forge_middleware::actix::metrics_auth::MetricsBasicAuth::new(
+            config.prometheus.basic_auth.clone().unwrap_or_default(),
+            METRICS_BASIC_AUTH_REALM,
+        ),
     )
-    .map(web::Data::new)
 }
 
 /// Liveness probe: reports whether this role is running and its local task workers
@@ -364,7 +358,7 @@ mod tests {
             _ready: &aster_forge_cache::GcraReady,
             _key: &str,
             _limit: aster_forge_cache::GcraLimit,
-            _clock: &dyn aster_forge_utils::time::Clock,
+            _clock: &dyn aster_forge_utils::time::TimeSource,
             _fallback: aster_forge_cache::GcraFallback,
         ) -> std::result::Result<aster_forge_cache::GcraOutcome, aster_forge_cache::GcraError>
         {
@@ -573,7 +567,7 @@ mod tests {
             .expect("health test policy snapshot should reload");
 
         let runtime_config = Arc::new(RuntimeConfig::new());
-        let cache = cache::create_cache_with_policy(
+        let cache = cache::create_cache(
             &CacheConfig {
                 ..Default::default()
             },
@@ -596,7 +590,9 @@ mod tests {
             policy_snapshot,
             config: Arc::new(Config::default()),
             cache,
-            config_sync: aster_forge_config::ConfigSyncRuntime::disabled_for_test("aster_drive"),
+            config_sync: aster_forge_config::ConfigSyncRuntime::disabled_for_test(
+                crate::config::PRODUCT_NAMESPACE,
+            ),
             metrics: aster_drive_metrics::NoopMetrics::arc(),
             mail_sender: sender::runtime_sender(runtime_config),
             storage_change_bus,

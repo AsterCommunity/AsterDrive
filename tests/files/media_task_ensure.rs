@@ -115,10 +115,7 @@ async fn every_latest_task_state_maps_to_the_ensure_outcome() {
             assert_eq!(tasks.len(), 1, "{rendition:?}");
             set_status(&state, tasks.into_iter().next().unwrap(), status).await;
 
-            let mut wakeup = common::task_wakeup::TaskWakeupProbe::new(
-                state.background_task_dispatch_wakeup.clone(),
-            )
-            .await;
+            let mut wakeup = state.background_task_dispatch_wakeup.observe();
             let response = request_rendition!(app, token, rendition, file_id);
             let tasks = rendition_tasks(&state, rendition, file_id).await;
             match status {
@@ -132,7 +129,7 @@ async fn every_latest_task_state_maps_to_the_ensure_outcome() {
                         1,
                         "{rendition:?} {status:?}: active task is kept"
                     );
-                    wakeup.notified().await;
+                    assert!(wakeup.take(), "{rendition:?} {status:?}: dispatcher woken");
                 }
                 BackgroundTaskStatus::Failed => {
                     assert_eq!(response.status(), 404, "{rendition:?}");
@@ -143,6 +140,7 @@ async fn every_latest_task_state_maps_to_the_ensure_outcome() {
                         1,
                         "{rendition:?}: a failed task is not rebuilt"
                     );
+                    assert!(!wakeup.take(), "{rendition:?}: a failed task wakes nobody");
                 }
                 BackgroundTaskStatus::Succeeded | BackgroundTaskStatus::Canceled => {
                     assert_eq!(response.status(), 202, "{rendition:?} {status:?}");
@@ -159,7 +157,7 @@ async fn every_latest_task_state_maps_to_the_ensure_outcome() {
                         1,
                         "{rendition:?} {status:?}"
                     );
-                    wakeup.notified().await;
+                    assert!(wakeup.take(), "{rendition:?} {status:?}: dispatcher woken");
                 }
             }
         }

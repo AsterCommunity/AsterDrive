@@ -171,14 +171,11 @@ async fn run_primary_runtime_group(
 ) {
     let stores = state.forge_stores.clone();
     let config = aster_forge_tasks::LeasedScheduledRuntimeConfig::new(
-        // The scheduled task catalog namespace. The adoption migration moved the legacy
-        // `aster_drive` rows here (`m20261208_000002_import_forge_scheduled_tasks`).
-        crate::constants::PRODUCT_NAMESPACE,
+        crate::config::PRODUCT_NAMESPACE,
         SCHEDULER_LEASE_ID,
         stores.instance,
         stores.runtime_leases,
         stores.scheduled_tasks,
-        stores.clock,
         state,
         |panic_message| {
             crate::services::task::RuntimeTaskRunOutcome::failed(
@@ -705,7 +702,7 @@ pub(crate) mod test_support {
         .await
         .expect("runtime config defaults should initialize");
 
-        let cache = aster_forge_cache::create_cache_with_policy(
+        let cache = aster_forge_cache::create_cache(
             &aster_forge_cache::CacheConfig::default(),
             aster_forge_cache::CacheBackendFailurePolicy::ReturnError,
             aster_forge_cache::CacheMetrics::disabled(),
@@ -734,7 +731,9 @@ pub(crate) mod test_support {
             policy_snapshot: Arc::new(crate::storage::PolicySnapshot::new()),
             config: Arc::new(crate::config::Config::default()),
             cache,
-            config_sync: aster_forge_config::ConfigSyncRuntime::disabled_for_test("aster_drive"),
+            config_sync: aster_forge_config::ConfigSyncRuntime::disabled_for_test(
+                crate::config::PRODUCT_NAMESPACE,
+            ),
             metrics: aster_drive_metrics::NoopMetrics::arc(),
             mail_sender: aster_forge_mail::memory_sender(),
             storage_change_bus,

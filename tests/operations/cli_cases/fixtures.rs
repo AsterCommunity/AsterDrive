@@ -159,7 +159,9 @@ async fn seed_runtime_coordination_fixture(db: &DatabaseConnection) {
         .run()
         .await
         .expect("the runtime coordination schema should be migrated")
-        .with_clock(std::sync::Arc::new(clock.clone()));
+        .with_clock(aster_forge_db::clock::Clock::new(std::sync::Arc::new(
+            clock.clone(),
+        )));
     let (tasks, leases) = {
         use aster_forge_db::schema::ForgeStore as _;
         (
@@ -197,7 +199,8 @@ async fn seed_runtime_coordination_fixture(db: &DatabaseConnection) {
             .complete_scheduled_task(aster_forge_tasks::ScheduledTaskCompletion {
                 claim,
                 finished_at: at("2026-07-13T01:20:00Z"),
-                next_run_at: at("2026-07-13T02:00:00Z"),
+                // The store's reading (01:20) plus the interval.
+                interval: std::time::Duration::from_secs(40 * 60),
             })
             .await
             .unwrap()
@@ -207,7 +210,7 @@ async fn seed_runtime_coordination_fixture(db: &DatabaseConnection) {
     clock.set(at("2026-07-13T01:00:00Z"));
     let acquired = leases
         .try_acquire(aster_forge_runtime::RuntimeLeaseClaim {
-            lease_id: MIGRATION_RUNTIME_LEASE_ID,
+            lease_id: &MIGRATION_RUNTIME_LEASE_ID,
             owner_id: &owner,
             ttl: std::time::Duration::from_secs(2 * 3600),
         })
@@ -221,7 +224,7 @@ async fn seed_runtime_coordination_fixture(db: &DatabaseConnection) {
         leases
             .renew(
                 &aster_forge_runtime::RuntimeLeaseFence {
-                    lease_id: MIGRATION_RUNTIME_LEASE_ID.to_owned(),
+                    lease_id: MIGRATION_RUNTIME_LEASE_ID,
                     owner_id: owner.clone(),
                     generation,
                 },
@@ -839,7 +842,7 @@ pub(super) async fn assert_migrated_fixture(
         .expect("the scheduled task should be copied");
     let runtime_lease = common::existing_runtime_lease_store(&target_db)
         .await
-        .find(MIGRATION_RUNTIME_LEASE_ID)
+        .find(&MIGRATION_RUNTIME_LEASE_ID)
         .await
         .expect("read the copied runtime lease")
         .expect("the runtime lease should be copied");
