@@ -23,7 +23,7 @@ title: "升级检查清单"
 | `[network_trust] trusted_proxies` | 某个条目为空、带前后空白，或既不是 IP 地址也不是 CIDR 网段。错误会指出它的位置 | 修正或删除该条目，见 [反向代理](/deploy/reverse-proxy/) | 手动修改 |
 | Redis 版本与淘汰策略 | `[cache] backend = "redis"` 时，Redis 低于 5.0，或 `maxmemory-policy` 可能淘汰键。即使 `[rate_limit] enabled = false` 也会检查 | 升级 Redis 到 5.0 以上并使用 `noeviction`，或设置 `[rate_limit] redis_eviction = "accept_eviction_risk"` 接受风险，见 [限流](/reference/config/rate-limit/) | 手动修改 |
 | 缓存配置错误 | 未知的 `[cache] backend`、无效的地址，或本构建无法使用的 TLS 地址。这些错误在任何部署 profile 下都不再回退到内存缓存；只有 Redis 不可达才会回退，而且只在 `single` profile 下 | 修正 `[cache]` 段，见 [缓存](/reference/config/cache/) | 手动修改 |
-| `[config_sync] topic` | 该键已移除：通知通道由命名空间和 Redis 数据库编号推导 | 删除 `topic` 行，见 [配置同步](/reference/config/config-sync/) | 手动修改 |
+| `[config_sync] topic` | 该键已移除：通知通道由命名空间和 Redis 数据库编号推导 | 删除 `topic` 行和 `ASTER__CONFIG_SYNC__TOPIC` 环境变量。Helm 用户从 values 中删除 `configSyncTopic`；kustomize overlay 从 config map 中删除该变量。见 [配置同步](/reference/config/config-sync/) | 手动修改 |
 
 <!-- auth-credentials: the auth.mfa_secret_key → auth.master_key row and its section are added with the auth credentials change. -->
 
