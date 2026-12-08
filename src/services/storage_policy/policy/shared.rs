@@ -1,7 +1,6 @@
 //! 存储策略服务子模块：`shared`。
 
 use aster_forge_utils::time::{Clock as _, SystemClock};
-use chrono::Utc;
 use sea_orm::Set;
 
 use crate::db::repository::{
@@ -362,7 +361,7 @@ pub(super) async fn ensure_singleton_group_for_policy<C: sea_orm::ConnectionTrai
         }
     }
 
-    let now = Utc::now();
+    let now = chrono::Utc::now();
     let policy = policy_repo::find_by_id(db, policy_id).await?;
     let group = policy_group_repo::create_group(
         db,
@@ -428,7 +427,7 @@ pub(super) async fn set_default_policy_and_group(
     policy_repo::set_only_default(db, policy_id).await?;
     let default_group_id = ensure_singleton_group_for_policy(db, policy_id).await?;
     policy_group_repo::set_only_default_group(db, default_group_id).await?;
-    user_repo::assign_policy_group_to_unassigned(db, default_group_id, Utc::now()).await?;
+    user_repo::assign_policy_group_to_unassigned(db, default_group_id, chrono::Utc::now()).await?;
     Ok(default_group_id)
 }
 

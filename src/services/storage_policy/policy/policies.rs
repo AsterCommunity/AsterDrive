@@ -13,7 +13,6 @@ use aster_drive_storage::{ConnectorConfigEnvelope, StoragePolicyConfigEnvelope};
 use aster_forge_api::load_offset_page;
 use aster_forge_api::{OffsetPage, SortOrder};
 use aster_forge_db::transaction;
-use chrono::Utc;
 use sea_orm::{ActiveModelTrait, Set};
 
 use super::models::{
@@ -1099,7 +1098,7 @@ mod tests {
     #[tokio::test]
     async fn remote_policy_descriptor_requires_explicit_target_key() {
         let state = setup_state().await;
-        let now = Utc::now();
+        let now = chrono::Utc::now();
         let remote_node = crate::db::repository::managed_follower_repo::create(
             state.writer_db(),
             aster_drive_model::entities::managed_follower::ActiveModel {

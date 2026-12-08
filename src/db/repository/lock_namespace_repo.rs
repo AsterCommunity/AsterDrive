@@ -2,7 +2,6 @@
 
 use aster_forge_db::lock::LockingSelect;
 use aster_forge_utils::time::{Clock as _, SystemClock};
-use chrono::Utc;
 use sea_orm::{
     ActiveModelTrait, ColumnTrait, ConnectionTrait, DbBackend, EntityTrait, IntoActiveModel,
     QueryFilter, Set,
