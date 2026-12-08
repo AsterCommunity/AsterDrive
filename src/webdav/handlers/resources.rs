@@ -467,14 +467,13 @@ pub(crate) async fn handle_copy_move(
         DavResourceKind::File
     };
     if is_move {
-        // A MOVE deletes its source: the source with everything below it, and its parent.
+        // A MOVE changes its source and the source's parent. Locks on members are not checked
+        // here: the transfer reports them for each member, in a 207 that names it, and moves the
+        // rest (RFC 4918 §9.9.2).
         let checked = match aster_forge_webdav::enforce_unlocked(
             lock_system,
             &source,
-            match source_kind {
-                DavResourceKind::Collection => DavTreeDepth::Infinity,
-                DavResourceKind::File => DavTreeDepth::Zero,
-            },
+            DavTreeDepth::Zero,
             &credentials,
         )
         .await
@@ -529,13 +528,14 @@ pub(crate) async fn handle_copy_move(
             return aster_forge_webdav::actix::into_response(mutation_plan_error_response(error));
         }
     };
-    // An existing destination with everything below it, and its parent, are two more targets.
+    // An existing destination and its parent are two more targets. Its members are the transfer's
+    // to check, like those of the source (§9.8.3).
     let checked = match destination_kind {
         Some(_) => {
             aster_forge_webdav::enforce_unlocked(
                 lock_system,
                 &destination,
-                plan.destination_depth,
+                DavTreeDepth::Zero,
                 &credentials,
             )
             .await
