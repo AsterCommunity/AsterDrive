@@ -3,7 +3,7 @@ use std::future::Future;
 use std::sync::Arc;
 use std::time::Duration;
 
-use aster_forge_db::clock::{Clock, WaitBound};
+use aster_forge_db::clock::Clock;
 use aster_forge_runtime::{
     RuntimeLeaseAcquire, RuntimeLeaseClaim, RuntimeLeaseDbStore, RuntimeLeaseFence,
     RuntimeLeaseFenceError, RuntimeLeaseStore,
@@ -469,25 +469,14 @@ impl RemoteTunnelOwnerDirectory {
         aster_forge_db::pause_point!("remote_tunnel_owner.before_directory_write");
         let leases = &self.leases;
         aster_forge_db::transaction::with_transaction(&self.db, async |txn| {
-            match leases.check_fence_in(txn, fence).await {
-                Ok(()) => {}
+            let fenced = match leases.check_fence_in(txn, fence).await {
+                Ok(fenced) => fenced,
                 Err(RuntimeLeaseFenceError::Superseded { .. }) => return Ok(None),
                 Err(RuntimeLeaseFenceError::Database(error)) => return Err(error.into()),
-            }
-            // Read after the fence check, which holds the lease row; the upsert can still wait for
-            // a release of this follower's directory row, which runs outside the lease.
-            // FIXME(AF #441): read with `clock.now(&fence)` once `check_fence_in` returns a lock
-            // witness.
-            let now = self
-                .clock
-                .now_unlocked(WaitBound::RowLocksOf(
-                    "a tunnel owner release (delete_if_fencing_token)",
-                ))
-                .map_err(|error| {
-                    AsterError::internal_error(format!(
-                        "the clock reads a time no database stores: {error}"
-                    ))
-                })?;
+            };
+            // Read after the wait for the lease row. The upsert can still wait for a release of
+            // this follower's directory row, which runs outside the lease.
+            let now = self.clock.now(&fenced)?;
             let row = remote_tunnel_owner::Model {
                 remote_node_id,
                 runtime_id: self.runtime_id.clone(),
