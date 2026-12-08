@@ -1,4 +1,3 @@
-use chrono::Utc;
 use sea_orm::{ConnectionTrait, DbBackend};
 use std::time::Instant;
 
@@ -90,7 +89,6 @@ pub(crate) struct FinalizeUploadSessionFileParams<'a> {
     pub size: i64,
     pub policy_id: i64,
     pub storage_path: &'a str,
-    pub now: chrono::DateTime<Utc>,
     pub actor_username: Option<&'a str>,
 }
 
@@ -117,7 +115,6 @@ async fn finalize_upload_session_file_impl(
         size,
         policy_id,
         storage_path,
-        now,
         actor_username,
     } = params;
     let scope = scope_from_session(session);
