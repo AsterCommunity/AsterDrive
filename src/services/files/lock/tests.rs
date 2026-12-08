@@ -966,15 +966,17 @@ async fn team_root_lock_rolls_back_recreated_namespace_after_team_deletion() {
     let path = DavPath::new("/").unwrap();
     assert!(
         matches!(
-            team.lock(DavLockAcquireRequest {
-                path: &path,
-                principal: None,
-                owner: None,
-                timeout: Some(std::time::Duration::from_secs(60)),
-                shared: false,
-                deep: true,
-                credentials: DavMutationCredentials::default(),
-            })
+            team.lock(DavLockAcquireRequest::new(
+                &path,
+                None,
+                Some(std::time::Duration::from_secs(60)),
+                false,
+                true,
+                DavMutationCredentials::without_tokens(
+                    crate::services::files::lock::webdav_principal(fixture.user.id),
+                ),
+            )
+            .expect("an authenticated principal may lock"))
             .await,
             Err(DavLockError::Backend)
         ),
@@ -1024,30 +1026,34 @@ async fn concurrent_webdav_locks_share_one_owner_quota_across_workspaces() {
         let path = DavPath::new("/").unwrap();
         personal_start.wait().await;
         personal
-            .lock(DavLockAcquireRequest {
-                path: &path,
-                principal: None,
-                owner: None,
-                timeout: Some(std::time::Duration::from_secs(60)),
-                shared: false,
-                deep: true,
-                credentials: DavMutationCredentials::default(),
-            })
+            .lock(DavLockAcquireRequest::new(
+                &path,
+                None,
+                Some(std::time::Duration::from_secs(60)),
+                false,
+                true,
+                DavMutationCredentials::without_tokens(
+                    crate::services::files::lock::webdav_principal(fixture.user.id),
+                ),
+            )
+            .expect("an authenticated principal may lock"))
             .await
     });
     let team_start = start.clone();
     let team_task = tokio::spawn(async move {
         let path = DavPath::new("/").unwrap();
         team_start.wait().await;
-        team.lock(DavLockAcquireRequest {
-            path: &path,
-            principal: None,
-            owner: None,
-            timeout: Some(std::time::Duration::from_secs(60)),
-            shared: false,
-            deep: true,
-            credentials: DavMutationCredentials::default(),
-        })
+        team.lock(DavLockAcquireRequest::new(
+                &path,
+                None,
+                Some(std::time::Duration::from_secs(60)),
+                false,
+                true,
+                DavMutationCredentials::without_tokens(
+                    crate::services::files::lock::webdav_principal(fixture.user.id),
+                ),
+            )
+            .expect("an authenticated principal may lock"))
         .await
     });
     start.wait().await;
@@ -1143,15 +1149,17 @@ async fn lock_null_quota_failure_cleans_staged_empty_file() {
     let before = snapshot_dir_tree(&storage_root).unwrap();
 
     let result = lock_system
-        .lock(DavLockAcquireRequest {
-            path: &missing_path,
-            principal: None,
-            owner: None,
-            timeout: Some(std::time::Duration::from_secs(60)),
-            shared: false,
-            deep: false,
-            credentials: DavMutationCredentials::default(),
-        })
+        .lock(DavLockAcquireRequest::new(
+                &missing_path,
+                None,
+                Some(std::time::Duration::from_secs(60)),
+                false,
+                false,
+                DavMutationCredentials::without_tokens(
+                    crate::services::files::lock::webdav_principal(fixture.user.id),
+                ),
+            )
+            .expect("an authenticated principal may lock"))
         .await;
     assert!(
         matches!(result, Err(DavLockError::LimitExceeded)),
@@ -1233,15 +1241,17 @@ async fn expired_webdav_lock_does_not_consume_owner_quota() {
     );
     let path = DavPath::new("/").unwrap();
     let active = team
-        .lock(DavLockAcquireRequest {
-            path: &path,
-            principal: None,
-            owner: None,
-            timeout: Some(std::time::Duration::from_secs(60)),
-            shared: false,
-            deep: true,
-            credentials: DavMutationCredentials::default(),
-        })
+        .lock(DavLockAcquireRequest::new(
+                &path,
+                None,
+                Some(std::time::Duration::from_secs(60)),
+                false,
+                true,
+                DavMutationCredentials::without_tokens(
+                    crate::services::files::lock::webdav_principal(fixture.user.id),
+                ),
+            )
+            .expect("an authenticated principal may lock"))
         .await
         .expect("expired locks must not consume the active-lock quota")
         .lock;
