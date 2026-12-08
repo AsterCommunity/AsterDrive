@@ -541,11 +541,11 @@ crate::services::workspace::activity::ActivitySource::Webdav,
                         txn, workspace,
                     )
                     .await?;
-                    // One decision time, read after the namespace lock.
-                    let now = self.state.forge_stores.clock.now();
-                    crate::services::workspace::scope::authorize_workspace_on(
+                    let request = crate::services::workspace::scope::authorize_workspace_on(
                         txn, self.scope, crate::services::workspace::scope::WorkspaceOperation::ManageLock, &self.access_constraints, self.state.forge_stores.clock.as_ref(),
                     ).await?;
+                    // The request's decision time, read after the namespace and authorization locks.
+                    let now = request.now();
                     self.ensure_lock_quota(txn, now)
                         .await
                         .map_err(|error| match error {
@@ -636,7 +636,7 @@ crate::services::workspace::activity::ActivitySource::Webdav,
                             owner_info: owner_info.clone(),
                             timeout,
                             presentation_path: Some(path_str.clone()),
-                        }, now,
+                        }, request.clock(),
                     )
                     .await
                     .map_err(LockAcquireTransactionError::from)?;

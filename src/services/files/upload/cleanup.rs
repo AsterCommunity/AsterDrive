@@ -668,7 +668,8 @@ pub async fn abandon_for_disaster_policy_purge(
 
 /// 清理过期的上传 session（后台任务调用）
 pub async fn cleanup_expired(state: &PrimaryAppState) -> Result<u32> {
-    // One decision time for the whole sweep: expiry, lease staleness and the deferred grace.
+    // The sweep's decision time selects expired sessions and judges lease staleness; each
+    // transition re-reads the clock for its own failure stamp and deferred grace.
     let now = state.forge_stores.clock.now();
     let expired = upload_session_repo::find_expired(state.writer_db(), now).await?;
     let mut cleaned = 0usize;
@@ -695,6 +696,7 @@ pub async fn cleanup_expired(state: &PrimaryAppState) -> Result<u32> {
             }
             // The lease check keeps the sweep's decision time (the stricter cut); the failure
             // stamps and the deferred grace start when this session is actually transitioned.
+            aster_forge_db::pause_point!("upload_sweep.before_stale_assembly_transition");
             let transitioned_at = state.forge_stores.clock.now();
             let transitioned = match upload_session_repo::try_fail_with_expiration_if_lease_stale(
                 state.writer_db(),
@@ -715,6 +717,7 @@ pub async fn cleanup_expired(state: &PrimaryAppState) -> Result<u32> {
                     continue;
                 }
             };
+            aster_forge_db::pause_point!("upload_sweep.after_stale_assembly_transition");
             if !transitioned {
                 tracing::debug!(
                     session_id = %session.id,

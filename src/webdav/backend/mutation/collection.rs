@@ -25,8 +25,6 @@ impl AsterDavFs {
         operation: DavMutationOperation,
         conditions: DavMutationConditions<'_>,
     ) -> Result<(), AsterDavMutationError> {
-        // One decision time for every lock, expiry and timestamp check of this request.
-        let now = self.state.forge_stores.clock.now();
         let (_, destination_folder, overwritten, source_folder) = transaction::with_effects(
             self.state.writer_db(),
             StorageCommitEffects::new(&self.state),
@@ -34,7 +32,7 @@ impl AsterDavFs {
                 let mut lock_mutation = lock::WebDavLockMutation::begin(txn, self.scope)
                     .await
                     .map_err(map_ancestor_lock_error)?;
-                crate::services::workspace::scope::authorize_workspace_on(
+                let request = crate::services::workspace::scope::authorize_workspace_on(
                     txn,
                     self.scope,
                     crate::services::workspace::scope::WorkspaceOperation::CreateFolder,
@@ -43,6 +41,8 @@ impl AsterDavFs {
                 )
                 .await
                 .map_err(super::super::map_product_mutation_error)?;
+                // The request's decision time, read after the authorization locks.
+                let now = request.now();
                 let lock_credentials = lock::submitted_credentials_on(
                     txn,
                     self.scope,
@@ -152,7 +152,7 @@ impl AsterDavFs {
                             file.id,
                             &lock_credentials.submitted(),
                             crate::services::workspace::activity::ActivitySource::Webdav,
-                            self.state.forge_stores.clock.as_ref(),
+                            request.clock(),
                         )
                         .await
                         .map_err(super::super::map_product_mutation_error)?;

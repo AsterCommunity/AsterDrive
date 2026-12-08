@@ -1036,6 +1036,8 @@ mod tests {
     use aster_forge_db::DatabaseConfig;
     use aster_forge_file_classification::FileCategory;
 
+    mod fence_clock;
+
     async fn build_test_state() -> crate::runtime::PrimaryAppState {
         let db = crate::db::connection::open(
             &DatabaseConfig {
@@ -1384,41 +1386,43 @@ mod tests {
             .await
             .unwrap();
         transaction::commit(txn).await.unwrap();
+        // Lease times relative to the clock the fence reads after its locks.
+        let fence_now = state.forge_stores.clock.now();
         for (status, token, expires, expected) in [
             (
                 BackgroundTaskStatus::Processing,
                 lease.processing_token + 1,
-                Utc::now() + chrono::Duration::minutes(1),
+                fence_now + chrono::Duration::minutes(1),
                 ApiErrorCode::TaskLeaseLost,
             ),
             (
                 BackgroundTaskStatus::Processing,
                 lease.processing_token,
-                Utc::now() - chrono::Duration::minutes(1),
+                fence_now - chrono::Duration::minutes(1),
                 ApiErrorCode::TaskLeaseLost,
             ),
             (
                 BackgroundTaskStatus::Canceling,
                 lease.processing_token,
-                Utc::now() + chrono::Duration::minutes(1),
+                fence_now + chrono::Duration::minutes(1),
                 ApiErrorCode::TaskCancellationRequested,
             ),
             (
                 BackgroundTaskStatus::Succeeded,
                 lease.processing_token,
-                Utc::now() + chrono::Duration::minutes(1),
+                fence_now + chrono::Duration::minutes(1),
                 ApiErrorCode::TaskLeaseLost,
             ),
             (
                 BackgroundTaskStatus::Failed,
                 lease.processing_token,
-                Utc::now() + chrono::Duration::minutes(1),
+                fence_now + chrono::Duration::minutes(1),
                 ApiErrorCode::TaskLeaseLost,
             ),
             (
                 BackgroundTaskStatus::Canceled,
                 lease.processing_token,
-                Utc::now() + chrono::Duration::minutes(1),
+                fence_now + chrono::Duration::minutes(1),
                 ApiErrorCode::TaskLeaseLost,
             ),
         ] {

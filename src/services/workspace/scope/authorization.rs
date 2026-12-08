@@ -147,8 +147,9 @@ pub(crate) struct AuthorizedWorkspaceAccess<'db, C: ConnectionTrait> {
     root_folder_id: Option<i64>,
     wopi_session: Option<WopiSessionBinding>,
     constraints: WorkspaceAccessConstraints,
-    /// The operation's decision time, read once at authorization after its authority locks:
-    /// every expiry and lock check made through this grant compares against it.
+    /// The operation's decision time, read once at authorization after its authority locks: the
+    /// operation's timestamps and its authorization-time checks (WOPI session, grants) use it.
+    /// Lock checks that take further locks re-read the clock after them through `clock()`.
     now: DateTime<Utc>,
     /// The process clock, for checks that take further locks (lock enforcement reads it after
     /// them).
@@ -199,7 +200,8 @@ impl<'db, C: ConnectionTrait> AuthorizedWorkspaceAccess<'db, C> {
     pub(crate) fn scope(&self) -> WorkspaceStorageScope {
         self.scope
     }
-    /// The decision time captured at authorization.
+    /// The decision time captured at authorization, after the authority locks; for stamps and
+    /// authorization-time checks. Lock checks re-read the clock after their own locks.
     pub(crate) fn now(&self) -> DateTime<Utc> {
         self.now
     }
@@ -450,6 +452,7 @@ pub(crate) async fn authorize_workspace_on<'db, C: crate::db::authority::Authori
             "WebDAV account is restricted to read-only access",
         ));
     }
+    aster_forge_db::pause_point!("workspace_authorization.before_locks");
     // Cancellation records task intent while a worker may hold the namespace.
     // Keep current actor/member locking; queued folder cleanup locks its namespace
     // in the cancellation service before acquiring these authority rows.

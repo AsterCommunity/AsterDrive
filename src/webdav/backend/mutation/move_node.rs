@@ -27,8 +27,6 @@ impl AsterDavFs {
         destination: &DavPath,
         conditions: DavMutationConditions<'_>,
     ) -> Result<(), AsterDavMutationError> {
-        // One decision time for every lock, expiry and timestamp check of this request.
-        let now = self.state.forge_stores.clock.now();
         enum Moved {
             File {
                 previous: file_entity::Model,
@@ -47,7 +45,7 @@ impl AsterDavFs {
                 let mut lock_mutation = lock::WebDavLockMutation::begin(txn, self.scope)
                     .await
                     .map_err(map_ancestor_lock_error)?;
-                crate::services::workspace::scope::authorize_workspace_on(
+                let request = crate::services::workspace::scope::authorize_workspace_on(
                     txn,
                     self.scope,
                     crate::services::workspace::scope::WorkspaceOperation::Move,
@@ -56,6 +54,8 @@ impl AsterDavFs {
                 )
                 .await
                 .map_err(super::super::map_product_mutation_error)?;
+                // The request's decision time, read after the authorization locks.
+                let now = request.now();
                 let lock_credentials = lock::submitted_credentials_on(
                     txn,
                     self.scope,
@@ -111,7 +111,7 @@ impl AsterDavFs {
                             Some(MUTATION_FOLDER_TREE_LIMITS),
                             &lock_credentials.submitted(),
                             &self.access_constraints,
-                            self.state.forge_stores.clock.as_ref(),
+                            request.clock(),
                         )
                         .await
                         .map_err(super::super::map_product_mutation_error)?,
@@ -161,7 +161,7 @@ impl AsterDavFs {
                             Some(MUTATION_FOLDER_TREE_LIMITS),
                             &lock_credentials.submitted(),
                             &self.access_constraints,
-                            self.state.forge_stores.clock.as_ref(),
+                            request.clock(),
                         )
                         .await
                         .map_err(super::super::map_product_mutation_error)?,
@@ -210,7 +210,7 @@ impl AsterDavFs {
                                 file.id,
                                 &lock_credentials.submitted(),
                                 crate::services::workspace::activity::ActivitySource::Webdav,
-                                self.state.forge_stores.clock.as_ref(),
+                                request.clock(),
                             )
                             .await
                             .map_err(super::super::map_product_mutation_error)?;

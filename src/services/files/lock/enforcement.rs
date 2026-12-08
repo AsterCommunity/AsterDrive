@@ -77,6 +77,7 @@ pub async fn enforce_file_mutation_on<C: aster_forge_db::transaction::InTransact
         root: LockRoot::File { file_id: file.id },
         depth: LockDepth::Resource,
     };
+    aster_forge_db::pause_point!("lock_enforcement.before_namespace_lock");
     let namespace = lock_workspace_for_mutation_on(txn, target.workspace).await?;
     let current = crate::db::repository::file_repo::lock_by_id(txn, file.id).await?;
     if LockWorkspace::from_file(&current)? != target.workspace {
@@ -116,6 +117,7 @@ pub async fn enforce_folder_mutation_on<C: aster_forge_db::transaction::InTransa
         },
         depth,
     };
+    aster_forge_db::pause_point!("lock_enforcement.before_namespace_lock");
     let namespace = lock_workspace_for_mutation_on(txn, target.workspace).await?;
     let current = folder_repo::lock_by_id(txn, folder.id).await?;
     if LockWorkspace::from_folder(&current)? != target.workspace {
@@ -150,6 +152,7 @@ pub async fn enforce_collection_membership_mutation_on<
     credentials: &SubmittedLockCredentials<'_>,
     clock: &dyn aster_forge_utils::time::Clock,
 ) -> Result<()> {
+    aster_forge_db::pause_point!("lock_enforcement.before_namespace_lock");
     let namespace = lock_workspace_for_mutation_on(txn, workspace).await?;
     let (root, ancestor_parent_id) = match parent_folder_id {
         Some(folder_id) => {
