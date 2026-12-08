@@ -22,7 +22,7 @@ async fn exercise_real_consumers(
             .forge_stores
             .system_config
             .upsert(aster_forge_config::SystemConfigUpsert {
-                key: key,
+                key,
                 value: "60",
                 visibility: None,
                 sensitivity: None,
@@ -258,9 +258,7 @@ async fn real_consumer_diagnostics_preserve_lane_identity_and_safe_failure_bound
                 expected_processing_token: 99,
                 next_processing_token: 100,
             }],
-            Utc::now() - chrono::Duration::minutes(1),
             Utc::now(),
-            Utc::now() + chrono::Duration::minutes(1),
         )
         .await
         .unwrap();

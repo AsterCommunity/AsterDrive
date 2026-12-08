@@ -27,7 +27,6 @@ async fn memory_limiters(
     let limiter = start_rate_limiter(cache, config).await.unwrap();
     let trust = crate::config::NetworkTrustConfig {
         trusted_proxies: TrustedProxies::parse(trusted_proxies).unwrap(),
-        ..Default::default()
     };
     RouteLimiters::new(&limiter, config, &trust, &RateLimitMetrics::disabled()).unwrap()
 }

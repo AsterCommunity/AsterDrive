@@ -717,8 +717,8 @@ mod tests {
                 .forge_stores
                 .system_config
                 .upsert(aster_forge_config::SystemConfigUpsert {
-                    key: key,
-                    value: value,
+                    key,
+                    value,
                     visibility: None,
                     sensitivity: None,
                     updated_by: Some(1),
@@ -774,8 +774,8 @@ mod tests {
                 .forge_stores
                 .system_config
                 .upsert(aster_forge_config::SystemConfigUpsert {
-                    key: key,
-                    value: value,
+                    key,
+                    value,
                     visibility: None,
                     sensitivity: None,
                     updated_by: Some(1),
