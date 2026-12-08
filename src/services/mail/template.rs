@@ -603,7 +603,7 @@ pub fn render(
                 ("expires_in", escape_html(&payload.expires_in)),
                 (
                     "lang",
-                    escape_html(&normalize_mail_template_lang(&payload.lang)),
+                    escape_html(normalize_mail_template_lang(&payload.lang)),
                 ),
             ],
         ),

@@ -5279,7 +5279,7 @@ async fn test_archive_extract_task_rejects_display_only_entry_names() {
         body["data"]["last_error"]
             .as_str()
             .expect("failed task should record last error")
-            .contains("forbidden character ':'"),
+            .contains("a forbidden character"),
         "extract must still reject archive entries that cannot become AsterDrive names"
     );
 }

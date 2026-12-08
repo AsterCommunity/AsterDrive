@@ -288,8 +288,8 @@ impl From<aster_forge_file_classification::FileClassificationError> for AsterErr
 impl From<aster_forge_external_auth::ExternalAuthError> for AsterError {
     /// Maps a refused value to validation, a driver registry problem to configuration, stored flow
     /// or provider state to a stored-state (database operation) error, and a failed HTTP client to
-    /// an internal error; a provider failure by its [`ProviderFailureClass`]. Sign-in maps refused
-    /// provider settings to configuration instead (`services::auth::external::login`).
+    /// an internal error; a provider failure by its step. Sign-in maps a refused provider setting
+    /// to configuration instead (`services::auth::external::login`).
     fn from(error: aster_forge_external_auth::ExternalAuthError) -> Self {
         use aster_forge_external_auth::ExternalAuthError;
 
@@ -300,56 +300,18 @@ impl From<aster_forge_external_auth::ExternalAuthError> for AsterError {
             | ExternalAuthError::DriverAlreadyRegistered { .. }
             | ExternalAuthError::DriverDescriptorMismatch { .. }
             | ExternalAuthError::ProtocolMismatch { .. } => Self::config_error(message),
-            // The message is the failure's fixed `Display` (step, problem, HTTP status, `OAuth2`
-            // error code), never the provider's reply text.
-            ExternalAuthError::Provider(failure) => match ProviderFailureClass::of(&failure) {
-                ProviderFailureClass::Unavailable => {
-                    Self::external_auth_provider_unavailable(message)
-                }
-                // An administrator's draft or stored provider settings, outside sign-in.
-                ProviderFailureClass::Configuration => Self::validation_error(message),
-                ProviderFailureClass::Rejected => Self::auth_invalid_credentials(message),
-            },
+            // Discovery fails on the provider settings (issuer URL, network): a bad request to
+            // the administrator testing them. Every later step rejects the sign-in attempt,
+            // whatever went wrong in it. The message is the failure's fixed `Display` (step,
+            // problem, HTTP status, `OAuth2` error code), never the provider's reply text.
+            ExternalAuthError::Provider(failure) if failure.step().is_discovery() => {
+                Self::validation_error(message)
+            }
+            ExternalAuthError::Provider(_) => Self::auth_invalid_credentials(message),
             ExternalAuthError::InvalidStored { .. } => Self::database_operation(message),
             ExternalAuthError::HttpClient(_) | ExternalAuthError::Tls(_) => {
                 Self::internal_error(message)
             }
-        }
-    }
-}
-
-/// Who is at fault when an exchange with an identity provider fails.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) enum ProviderFailureClass {
-    /// The request did not complete, or the provider answered with a server error: retry later.
-    Unavailable,
-    /// Discovery or JWKS failed otherwise: the provider settings are wrong.
-    Configuration,
-    /// Any other step: the provider rejected the sign-in or returned an unusable identity.
-    Rejected,
-}
-
-impl ProviderFailureClass {
-    /// Classifies `failure` by its step and problem.
-    pub(crate) fn of(failure: &aster_forge_external_auth::ProviderFailure) -> Self {
-        use aster_forge_external_auth::ProviderProblem;
-
-        match failure.problem() {
-            ProviderProblem::Request => Self::Unavailable,
-            ProviderProblem::Status { status, .. } if (500..=599).contains(&status) => {
-                Self::Unavailable
-            }
-            _ if failure.step().is_discovery() => Self::Configuration,
-            ProviderProblem::Status { .. }
-            | ProviderProblem::Refused { .. }
-            | ProviderProblem::InvalidResponse
-            | ProviderProblem::MissingField { .. }
-            | ProviderProblem::UnsupportedTokenType
-            | ProviderProblem::InvalidClaim { .. }
-            | ProviderProblem::IssuerMismatch
-            | ProviderProblem::UntrustedIssuer
-            | ProviderProblem::ClientIdMismatch
-            | ProviderProblem::IdTokenRejected => Self::Rejected,
         }
     }
 }

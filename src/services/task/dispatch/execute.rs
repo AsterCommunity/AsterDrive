@@ -30,14 +30,16 @@ pub(super) async fn run_claimed_tasks(
     .await
 }
 
+/// Forge's execution config with Drive's retry backoff, a plain function of the attempt count.
+pub(super) type TaskExecutionConfig = aster_forge_tasks::ClaimedTaskExecutionConfig<fn(i32) -> i64>;
+
 /// How claimed tasks run: heartbeats every [`TASK_HEARTBEAT_INTERVAL`] on a [`TASK_LEASE_TTL`]
 /// lease, with Forge's retry backoff.
 ///
 /// # Errors
 ///
 /// Forge refuses a heartbeat slower than half the lease; both are constants, pinned by a test.
-pub(super) fn execution_config()
--> Result<aster_forge_tasks::ClaimedTaskExecutionConfig<fn(i32) -> i64>> {
+pub(super) fn execution_config() -> Result<TaskExecutionConfig> {
     Ok(aster_forge_tasks::ClaimedTaskExecutionConfig::new(
         TASK_HEARTBEAT_INTERVAL,
         TASK_LEASE_TTL,

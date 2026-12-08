@@ -10,7 +10,6 @@ use crate::config::operations;
 use crate::errors::{AsterError, MapAsterErr, Result};
 use crate::runtime::PrimaryAppState;
 use aster_forge_tasks::{TaskStepInfo, set_task_step_active};
-use sha2::Digest;
 use tokio::io::AsyncReadExt;
 
 use super::super::steps::TASK_STEP_DOWNLOAD_SOURCE;
@@ -173,7 +172,7 @@ pub(super) async fn download_with_enabled_engines(
                 // Builtin hashes during its exclusive stream write; aria2 is
                 // hashed once from this protected handle after completion.
                 if downloaded.sha256.is_empty() {
-                    let mut hasher = aster_forge_crypto::new_sha256();
+                    let mut hasher = aster_forge_crypto::Sha256Hasher::new();
                     let mut buffer = vec![0u8; 64 * 1024];
                     loop {
                         context.ensure_active()?;
@@ -190,8 +189,7 @@ pub(super) async fn download_with_enabled_engines(
                         }
                         hasher.update(&buffer[..read]);
                     }
-                    downloaded.sha256 =
-                        aster_forge_crypto::sha256_digest_to_hex(&hasher.finalize());
+                    downloaded.sha256 = hasher.finalize_hex();
                 }
                 super::verify_expected_sha256(
                     request.expected_sha256.as_deref(),

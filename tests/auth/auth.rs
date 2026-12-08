@@ -632,6 +632,7 @@ async fn test_register_and_login() {
         state.writer_db(),
         refresh.as_deref().expect("refresh cookie should exist"),
         &state.config.auth.jwt_secret,
+        &state.forge_stores.time_source,
     )
     .await
     .expect("refresh token should verify");
@@ -1451,6 +1452,7 @@ async fn test_refresh_accepts_matching_csrf_token_and_rotates_cookie() {
         state.writer_db(),
         &rotated_refresh,
         &state.config.auth.jwt_secret,
+        &state.forge_stores.time_source,
     )
     .await
     .expect("rotated refresh token should verify");
@@ -1487,6 +1489,7 @@ async fn test_refresh_accepts_matching_csrf_token_and_rotates_cookie() {
         state.writer_db(),
         &next_refresh,
         &state.config.auth.jwt_secret,
+        &state.forge_stores.time_source,
     )
     .await
     .expect("next refresh token should verify");
@@ -1554,10 +1557,14 @@ async fn test_refresh_reuse_detected_revokes_all_sessions() {
     let (_, refresh_a) = register_and_login!(app);
     let (access_b, refresh_b) = login_user_with_auth_cookies!(app, "testuser", "password123");
 
-    let original_claims =
-        local::verify_token(state.writer_db(), &refresh_a, &state.config.auth.jwt_secret)
-            .await
-            .expect("refresh token should verify");
+    let original_claims = local::verify_token(
+        state.writer_db(),
+        &refresh_a,
+        &state.config.auth.jwt_secret,
+        &state.forge_stores.time_source,
+    )
+    .await
+    .expect("refresh token should verify");
     let original_jti = original_claims
         .jti
         .clone()
@@ -1577,10 +1584,14 @@ async fn test_refresh_reuse_detected_revokes_all_sessions() {
     let resp = test::call_service(&app, req).await;
     assert_eq!(resp.status(), 200);
     let rotated_a = common::extract_cookie(&resp, "aster_refresh").unwrap();
-    let rotated_claims =
-        local::verify_token(state.writer_db(), &rotated_a, &state.config.auth.jwt_secret)
-            .await
-            .expect("rotated refresh should verify");
+    let rotated_claims = local::verify_token(
+        state.writer_db(),
+        &rotated_a,
+        &state.config.auth.jwt_secret,
+        &state.forge_stores.time_source,
+    )
+    .await
+    .expect("rotated refresh should verify");
     let rotated_jti = rotated_claims
         .jti
         .clone()
@@ -4177,10 +4188,14 @@ async fn test_logout_clears_cookies_and_revokes_refresh_token() {
     let app = create_test_app!(state.clone());
 
     let (access, refresh) = register_and_login!(app);
-    let refresh_claims =
-        local::verify_token(state.writer_db(), &refresh, &state.config.auth.jwt_secret)
-            .await
-            .expect("refresh token should verify");
+    let refresh_claims = local::verify_token(
+        state.writer_db(),
+        &refresh,
+        &state.config.auth.jwt_secret,
+        &state.forge_stores.time_source,
+    )
+    .await
+    .expect("refresh token should verify");
     let refresh_jti = refresh_claims.jti.expect("refresh token should carry jti");
     assert!(
         auth_session_repo::find_by_refresh_jti(state.writer_db(), &refresh_jti)
@@ -4340,10 +4355,14 @@ async fn test_auth_sessions_list_and_revoke_specific_device() {
     assert_eq!(resp.status(), 200);
     let access_a = common::extract_cookie(&resp, "aster_access").unwrap();
     let refresh_a = common::extract_cookie(&resp, "aster_refresh").unwrap();
-    let refresh_a_claims =
-        local::verify_token(state.writer_db(), &refresh_a, &state.config.auth.jwt_secret)
-            .await
-            .expect("current refresh token should verify");
+    let refresh_a_claims = local::verify_token(
+        state.writer_db(),
+        &refresh_a,
+        &state.config.auth.jwt_secret,
+        &state.forge_stores.time_source,
+    )
+    .await
+    .expect("current refresh token should verify");
     assert_eq!(refresh_a_claims.session_version, 1);
     let refresh_a_jti = refresh_a_claims
         .jti
@@ -4451,10 +4470,14 @@ async fn test_auth_sessions_can_revoke_other_devices() {
     let app = create_test_app!(state.clone());
 
     let (access_a, refresh_a) = register_and_login!(app);
-    let refresh_a_claims =
-        local::verify_token(state.writer_db(), &refresh_a, &state.config.auth.jwt_secret)
-            .await
-            .expect("current refresh token should verify");
+    let refresh_a_claims = local::verify_token(
+        state.writer_db(),
+        &refresh_a,
+        &state.config.auth.jwt_secret,
+        &state.forge_stores.time_source,
+    )
+    .await
+    .expect("current refresh token should verify");
     assert_eq!(refresh_a_claims.session_version, 1);
     let refresh_a_jti = refresh_a_claims
         .jti
@@ -4520,10 +4543,14 @@ async fn test_auth_sessions_can_revoke_current_device_and_clear_cookies() {
     let app = create_test_app!(state.clone());
 
     let (access, refresh) = register_and_login!(app);
-    let refresh_claims =
-        local::verify_token(state.writer_db(), &refresh, &state.config.auth.jwt_secret)
-            .await
-            .expect("refresh token should verify");
+    let refresh_claims = local::verify_token(
+        state.writer_db(),
+        &refresh,
+        &state.config.auth.jwt_secret,
+        &state.forge_stores.time_source,
+    )
+    .await
+    .expect("refresh token should verify");
     let refresh_jti = refresh_claims.jti.expect("refresh token should carry jti");
     let current_session = auth_session_repo::find_by_refresh_jti(state.writer_db(), &refresh_jti)
         .await
@@ -4615,10 +4642,15 @@ async fn test_auth_middleware_ignores_legacy_status_cache_and_rechecks_writer() 
     let state = common::setup_with_memory_cache().await;
     let app = create_test_app!(state.clone());
     let (token, _) = register_and_login!(app);
-    let id = local::verify_token(state.writer_db(), &token, &state.config.auth.jwt_secret)
-        .await
-        .unwrap()
-        .user_id;
+    let id = local::verify_token(
+        state.writer_db(),
+        &token,
+        &state.config.auth.jwt_secret,
+        &state.forge_stores.time_source,
+    )
+    .await
+    .unwrap()
+    .user_id;
     let current = local::get_current_auth_snapshot(&state, id).await.unwrap();
     let key = format!("auth_snapshot:{id}");
     for poison_cache in [false, true] {
@@ -5044,6 +5076,7 @@ async fn test_change_password_rotates_session_and_updates_login_secret() {
         state.writer_db(),
         &rotated_refresh,
         &state.config.auth.jwt_secret,
+        &state.forge_stores.time_source,
     )
     .await
     .expect("rotated refresh token should verify");
@@ -5259,6 +5292,7 @@ async fn test_forced_password_change_restricts_session_and_clears_after_update()
         state.writer_db(),
         &password_change_access,
         state.config.auth.jwt_secret.as_str(),
+        &state.forge_stores.time_source,
     )
     .await
     .expect("password-change access token should verify");
@@ -5270,6 +5304,7 @@ async fn test_forced_password_change_restricts_session_and_clears_after_update()
         state.writer_db(),
         &password_change_refresh,
         state.config.auth.jwt_secret.as_str(),
+        &state.forge_stores.time_source,
     )
     .await
     .expect("password-change refresh token should verify");

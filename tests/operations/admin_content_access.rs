@@ -1005,6 +1005,59 @@ async fn missing_storage_object_fails_without_returning_a_content_body_and_is_au
     );
 }
 
+/// An administrator download leaves its evidence whether it was initialized or failed: the target,
+/// the file and revision, the result, and the inspection's reason and remark.
+#[actix_web::test]
+async fn initialized_and_failed_downloads_record_complete_evidence() {
+    let state = common::setup().await;
+    let app = create_test_app!(state.clone());
+    let (token, _) = register_and_login!(app);
+    let user = user_repo::find_by_username(state.writer_db(), "testuser")
+        .await
+        .unwrap()
+        .unwrap();
+    enable(&state).await;
+    let file_id = upload_test_file!(app, token);
+    let revision = revision_repo::find_current_by_file_id(state.writer_db(), file_id)
+        .await
+        .unwrap();
+    let access = grant!(app, token, user.id);
+    let uri = format!("/api/v1/admin/files/{file_id}/download-init");
+    let unknown_revision = revision.id + 1000;
+    for (revision_id, status) in [(revision.id, 200), (unknown_revision, 404)] {
+        let body = json!({"access_id": access, "revision_id": revision_id});
+        let response = test::call_service(&app, post(&token, &uri, body).to_request()).await;
+        assert_eq!(response.status(), status);
+    }
+
+    let mut audits: Vec<_> = common::audit_entries(&state.forge_stores.audit_logs, None)
+        .await
+        .into_iter()
+        .filter(|entry| entry.action == "admin_revision_download")
+        .collect();
+    audits.sort_by_key(|entry| entry.id);
+    assert_eq!(audits.len(), 2);
+    for (entry, revision_id, result) in [
+        (&audits[0], revision.id, "initialized"),
+        (&audits[1], unknown_revision, "failed"),
+    ] {
+        assert_eq!(entry.user_id, user.id);
+        assert_eq!(entry.entity_type, "user");
+        assert_eq!(entry.entity_id, Some(user.id));
+        assert_eq!(entry.entity_name.as_deref(), Some("testuser"));
+        let details: Value = serde_json::from_str(entry.details.as_deref().unwrap()).unwrap();
+        assert_eq!(
+            details,
+            json!({
+                "scope_kind": "personal", "target_id": user.id,
+                "file_id": file_id, "revision_id": revision_id,
+                "result": result, "source": "admin",
+                "reason": "user_support", "remark": "private case note",
+            })
+        );
+    }
+}
+
 #[actix_web::test]
 async fn audit_access_keeps_target_snapshots_and_never_rewrites_missing_names() {
     let state = common::setup().await;
