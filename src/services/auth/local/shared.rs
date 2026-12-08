@@ -182,7 +182,9 @@ pub(crate) async fn hash_new_password(
         .map_err(AsterError::from)
 }
 
-pub(crate) async fn create_user_with_role<C: ConnectionTrait + TransactionTrait>(
+pub(crate) async fn create_user_with_role<
+    C: ConnectionTrait + TransactionTrait<Transaction: 'static>,
+>(
     db: &C,
     state: &impl SharedRuntimeState,
     input: CreateUserWithRoleInput<'_>,
@@ -198,7 +200,9 @@ pub(crate) async fn create_user_with_role<C: ConnectionTrait + TransactionTrait>
     create_user_with_policy_group(db, state, input, Some(policy_group_id)).await
 }
 
-async fn create_user_with_policy_group<C: ConnectionTrait + TransactionTrait>(
+async fn create_user_with_policy_group<
+    C: ConnectionTrait + TransactionTrait<Transaction: 'static>,
+>(
     db: &C,
     state: &impl SharedRuntimeState,
     input: CreateUserWithRoleInput<'_>,
@@ -297,7 +301,9 @@ async fn create_user_with_policy_group<C: ConnectionTrait + TransactionTrait>(
     Ok(user)
 }
 
-pub(super) async fn create_first_admin<C: ConnectionTrait + TransactionTrait>(
+pub(super) async fn create_first_admin<
+    C: ConnectionTrait + TransactionTrait<Transaction: 'static>,
+>(
     db: &C,
     state: &impl SharedRuntimeState,
     username: &str,
@@ -327,7 +333,7 @@ pub(super) async fn create_first_admin<C: ConnectionTrait + TransactionTrait>(
 }
 
 pub(super) async fn issue_contact_verification_token<
-    C: aster_forge_db::transaction::InTransaction + sea_orm::TransactionTrait,
+    C: aster_forge_db::transaction::InTransaction + TransactionTrait<Transaction: 'static>,
 >(
     db: &C,
     user_id: i64,
