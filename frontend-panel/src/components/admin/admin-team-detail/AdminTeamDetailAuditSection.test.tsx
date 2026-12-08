@@ -2,6 +2,7 @@ import { fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { StrictMode } from "react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { AdminTeamDetailAuditSection } from "@/components/admin/admin-team-detail/AdminTeamDetailAuditSection";
+import { createTeamAuditPage } from "@/test/fixtures";
 
 vi.mock("@/components/files/WorkspaceActivityFeed", () => ({
 	WorkspaceActivityFeed: () => <div data-testid="workspace-activity-feed" />,
@@ -26,7 +27,9 @@ vi.mock("@/services/adminService", () => ({
 	},
 }));
 
-function renderSection() {
+function renderSection(
+	props: Partial<Parameters<typeof AdminTeamDetailAuditSection>[0]> = {},
+) {
 	return render(
 		<StrictMode>
 			<AdminTeamDetailAuditSection
@@ -34,13 +37,14 @@ function renderSection() {
 				auditCurrentPage={1}
 				auditEntries={[]}
 				auditLoading={false}
-				auditOffset={0}
 				auditTotal={0}
 				auditTotalPages={1}
 				nextAuditPageDisabled
+				onNextAuditPage={vi.fn()}
+				onPreviousAuditPage={vi.fn()}
 				prevAuditPageDisabled
 				roleLabel={(role) => role}
-				setAuditOffset={vi.fn()}
+				{...props}
 			/>
 		</StrictMode>,
 	);
@@ -81,5 +85,51 @@ describe("AdminTeamDetailAuditSection", () => {
 		await waitFor(() =>
 			expect(mocks.handleApiError).toHaveBeenCalledWith(error),
 		);
+	});
+
+	it("drives cursor navigation through the page callbacks", () => {
+		const onNextAuditPage = vi.fn();
+		const onPreviousAuditPage = vi.fn();
+		const page = createTeamAuditPage({
+			count: 10,
+			nextCursor: "cursor-page-2",
+			total: 15,
+		});
+		const { rerender } = renderSection({
+			auditEntries: page.items,
+			auditTotal: page.total,
+			auditTotalPages: 2,
+			nextAuditPageDisabled: false,
+			onNextAuditPage,
+			onPreviousAuditPage,
+		});
+		// Buttons in order: export, previous page, next page.
+		const [, previous, next] = screen.getAllByRole("button");
+
+		expect(previous).toBeDisabled();
+		fireEvent.click(next);
+		expect(onNextAuditPage).toHaveBeenCalledTimes(1);
+
+		rerender(
+			<StrictMode>
+				<AdminTeamDetailAuditSection
+					teamId={42}
+					auditCurrentPage={2}
+					auditEntries={page.items}
+					auditLoading={false}
+					auditTotal={page.total}
+					auditTotalPages={2}
+					nextAuditPageDisabled
+					onNextAuditPage={onNextAuditPage}
+					onPreviousAuditPage={onPreviousAuditPage}
+					prevAuditPageDisabled={false}
+					roleLabel={(role) => role}
+				/>
+			</StrictMode>,
+		);
+
+		expect(next).toBeDisabled();
+		fireEvent.click(previous);
+		expect(onPreviousAuditPage).toHaveBeenCalledTimes(1);
 	});
 });

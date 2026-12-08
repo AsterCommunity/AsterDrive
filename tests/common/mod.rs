@@ -5,6 +5,7 @@
 )]
 
 pub mod accounts;
+pub mod migrations;
 pub mod task_wakeup;
 
 use aster_drive::runtime::PrimaryAppState;
@@ -562,45 +563,6 @@ static MYSQL_SCHEMA_TEMPLATE_CACHE: tokio::sync::OnceCell<MySqlSchemaTemplate> =
 fn test_container_suite() -> &'static TestContainerSuite {
     static SUITE: OnceLock<TestContainerSuite> = OnceLock::new();
     SUITE.get_or_init(|| TestContainerSuite::new("asterdrive"))
-}
-
-async fn drop_stale_test_databases(
-    backend: sea_orm::DbBackend,
-    admin_database_url: &str,
-    database_names: &[String],
-) {
-    if database_names.is_empty() {
-        return;
-    }
-
-    use sea_orm::ConnectionTrait;
-
-    let admin_cfg = aster_forge_db::DatabaseConfig {
-        url: admin_database_url.into(),
-        pool_size: 1,
-        retry_count: 0,
-    };
-    let admin_db =
-        aster_drive::db::connection::open(&admin_cfg, &aster_drive_metrics::NoopMetrics::arc())
-            .await
-            .expect("stale test database cleanup should connect")
-            .writer()
-            .clone();
-
-    for database_name in database_names {
-        let drop_sql = format!(
-            "DROP DATABASE IF EXISTS {}",
-            quote_database_identifier(backend, database_name)
-        );
-        admin_db
-            .execute_unprepared(&drop_sql)
-            .await
-            .expect("stale test database should drop");
-    }
-    admin_db
-        .close()
-        .await
-        .expect("stale test database cleanup connection should close");
 }
 
 async fn configure_mysql_test_user(admin_database_url: &str, username: &str, password: &str) {
@@ -1401,8 +1363,9 @@ where
         password,
     )
     .await;
+    let outbox = existing_mail_outbox_store(db).await;
     if let Some(token) =
-        extract_verification_token_from_mail_sender_or_outbox(db, mail_sender).await
+        extract_verification_token_from_mail_sender_or_outbox(&outbox, mail_sender).await
     {
         let request = actix_web::test::TestRequest::get()
             .uri(&format!(
@@ -1958,47 +1921,22 @@ pub fn extract_verification_token_from_mail_sender(
 }
 
 pub async fn extract_verification_token_from_mail_sender_or_outbox(
-    db: &sea_orm::DatabaseConnection,
+    store: &aster_forge_mail::MailOutboxStore,
     sender: &Arc<dyn aster_forge_mail::MailSender>,
 ) -> Option<String> {
     if let Some(token) = extract_verification_token_from_mail_sender(sender) {
         return Some(token);
     }
 
-    use sea_orm::ConnectionTrait;
-
-    // TODO(forge-gap): the outbox store has no read API; tests read its table for a mail not
-    // sent yet.
-    let backend = db.get_database_backend();
-    let row = db
-        .query_one_raw(sea_orm::Statement::from_sql_and_values(
-            backend,
-            match backend {
-                sea_orm::DbBackend::Postgres => {
-                    "SELECT payload_json FROM aster_forge_mail_outbox \
-                     WHERE template_code IN ($1, $2) ORDER BY id DESC LIMIT 1"
-                }
-                _ => {
-                    "SELECT payload_json FROM aster_forge_mail_outbox \
-                     WHERE template_code IN (?, ?) ORDER BY id DESC LIMIT 1"
-                }
-            },
-            [
-                aster_drive::config::mail::MailTemplate::RegisterActivation
-                    .as_str()
-                    .into(),
-                aster_drive::config::mail::MailTemplate::ContactChangeConfirmation
-                    .as_str()
-                    .into(),
-            ],
-        ))
+    // A mail not sent yet: its payload is still in the outbox (a sent row's payload is `{}`).
+    let entry = store
+        .find_latest(&[
+            aster_drive::config::mail::MailTemplate::RegisterActivation.code(),
+            aster_drive::config::mail::MailTemplate::ContactChangeConfirmation.code(),
+        ])
         .await
         .expect("mail outbox lookup should succeed")?;
-    let payload_json: String = row
-        .try_get_by_index(0)
-        .expect("mail outbox payload should be text");
-
-    serde_json::from_str::<serde_json::Value>(&payload_json)
+    serde_json::from_str::<serde_json::Value>(entry.payload_json.as_ref())
         .expect("mail outbox payload should be valid json")
         .get("token")
         .and_then(|value| value.as_str())
@@ -2620,6 +2558,20 @@ pub fn audit_key() -> aster_forge_utils::idempotency_key::IdempotencyKey {
     .expect("test audit key should parse")
 }
 
+/// The scheduled task store over a database another process migrated, after checking its schema.
+pub async fn existing_scheduled_task_store(
+    db: &sea_orm::DatabaseConnection,
+) -> aster_forge_tasks::ScheduledTaskDbStore {
+    use aster_forge_db::schema::ForgeStore as _;
+    let ready = aster_forge_db::schema::SchemaPreflight::new(db)
+        .require::<aster_forge_tasks::ScheduledTaskDbStore>()
+        .run()
+        .await
+        .expect("the scheduled task schema should be migrated");
+    aster_forge_tasks::ScheduledTaskDbStore::connect(&ready)
+        .expect("the scheduled task store should connect")
+}
+
 /// The runtime lease store over a database another process migrated, after checking its schema.
 pub async fn existing_runtime_lease_store(
     db: &sea_orm::DatabaseConnection,
@@ -2652,45 +2604,6 @@ pub async fn existing_mail_outbox_store(
 }
 
 /// One mail row of the outbox, as a test reads it back.
-#[derive(Debug, Clone)]
-pub struct OutboxMail {
-    pub to_address: String,
-    pub template_code: String,
-    pub payload_json: String,
-}
-
-/// The newest outbox mail with `template`, if any.
-// TODO(forge-gap): the outbox store has no read API yet; this reads its table.
-pub async fn latest_outbox_mail(
-    db: &sea_orm::DatabaseConnection,
-    template: aster_drive::config::mail::MailTemplate,
-) -> Option<OutboxMail> {
-    use sea_orm::ConnectionTrait;
-    let backend = db.get_database_backend();
-    let row = db
-        .query_one_raw(sea_orm::Statement::from_sql_and_values(
-            backend,
-            match backend {
-                sea_orm::DbBackend::Postgres => {
-                    "SELECT to_address, template_code, payload_json FROM aster_forge_mail_outbox \
-                     WHERE template_code = $1 ORDER BY id DESC LIMIT 1"
-                }
-                _ => {
-                    "SELECT to_address, template_code, payload_json FROM aster_forge_mail_outbox \
-                     WHERE template_code = ? ORDER BY id DESC LIMIT 1"
-                }
-            },
-            [template.as_str().into()],
-        ))
-        .await
-        .expect("mail outbox lookup should succeed")?;
-    Some(OutboxMail {
-        to_address: row.try_get_by_index(0).expect("to_address"),
-        template_code: row.try_get_by_index(1).expect("template_code"),
-        payload_json: row.try_get_by_index(2).expect("payload_json"),
-    })
-}
-
 /// The system config store over a database another process migrated, after checking its schema.
 pub async fn existing_system_config_store(
     db: &sea_orm::DatabaseConnection,

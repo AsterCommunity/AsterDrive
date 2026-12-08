@@ -1066,23 +1066,12 @@ async fn test_concurrent_setup_across_independent_mysql_connections_creates_one_
 
 #[actix_web::test]
 async fn test_setup_fails_closed_when_lock_config_is_missing() {
-    use sea_orm::ConnectionTrait;
-    use sea_orm::sea_query::{Alias, Expr, ExprTrait, Query};
-
     let state = common::setup().await;
-    // TODO(forge-gap): the store deletes only custom keys; remove the system row directly to
-    // simulate the loss.
+    // Simulate the loss of the system row the setup lock is taken on.
     state
-        .writer_db()
-        .execute(
-            &Query::delete()
-                .from_table(Alias::new("aster_forge_system_config"))
-                .and_where(
-                    Expr::col(Alias::new("key"))
-                        .eq(aster_drive::config::definitions::AUTH_ALLOW_USER_REGISTRATION_KEY),
-                )
-                .to_owned(),
-        )
+        .forge_stores
+        .system_config
+        .delete_any(aster_drive::config::definitions::AUTH_ALLOW_USER_REGISTRATION_KEY)
         .await
         .expect("setup lock fixture should delete");
 

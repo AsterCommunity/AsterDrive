@@ -12,6 +12,8 @@ use crate::services::task::SystemRuntimeTaskKind;
 use aster_forge_tasks::BackgroundTasks;
 
 const MAINTENANCE_CLEANUP_JITTER_CAP: Duration = Duration::from_secs(30);
+/// How long a scheduler leader's lease lasts without a renewal.
+pub const SCHEDULER_LEASE_TTL: Duration = Duration::from_secs(30);
 /// The runtime lease electing the scheduler leader.
 const SCHEDULER_LEASE_ID: aster_forge_utils::reverse_dns::ReverseDns =
     aster_forge_utils::reverse_dns::ReverseDns::new("com.astercosm.drive.background-tasks");
@@ -188,7 +190,7 @@ async fn run_primary_runtime_group(
     )
     .status(status)
     .claim_ttl(Duration::from_secs(120))
-    .lease_ttl(Duration::from_secs(30))
+    .lease_ttl(SCHEDULER_LEASE_TTL)
     .lease_renew_interval(Duration::from_secs(10))
     .lease_standby_retry_interval(Duration::from_secs(5));
 

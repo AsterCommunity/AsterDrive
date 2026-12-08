@@ -8,7 +8,6 @@ import {
 
 interface UseTeamManageViewModelArgs {
 	activeTeamId: number | null;
-	auditOffset: number;
 	auditTotal: number;
 	canAssignOwner: boolean;
 	displayTeam: TeamInfo | null;
@@ -30,7 +29,6 @@ interface UseTeamManageViewModelArgs {
 
 export function useTeamManageViewModel({
 	activeTeamId,
-	auditOffset,
 	auditTotal,
 	canAssignOwner,
 	displayTeam,
@@ -119,17 +117,13 @@ export function useTeamManageViewModel({
 	);
 
 	return {
-		auditCurrentPage: Math.floor(auditOffset / TEAM_MANAGE_AUDIT_PAGE_SIZE) + 1,
 		auditTotalPages,
 		hasMemberFilters,
 		memberCurrentPage,
 		memberFilters,
 		memberTotalPages,
-		nextAuditPageDisabled:
-			auditOffset + TEAM_MANAGE_AUDIT_PAGE_SIZE >= auditTotal,
 		nextMemberPageDisabled:
 			safeMemberOffset + TEAM_MANAGE_MEMBER_PAGE_SIZE >= memberTotal,
-		prevAuditPageDisabled: auditOffset === 0,
 		prevMemberPageDisabled: safeMemberOffset === 0,
 		quota,
 		roleFilterOptions,

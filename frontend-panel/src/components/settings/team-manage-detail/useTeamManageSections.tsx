@@ -23,7 +23,6 @@ interface UseTeamManageSectionsArgs {
 	auditCurrentPage: number;
 	auditEntries: TeamAuditEntryInfo[];
 	auditLoading: boolean;
-	auditOffset: number;
 	auditTotal: number;
 	auditTotalPages: number;
 	canArchiveTeam: boolean;
@@ -55,6 +54,8 @@ interface UseTeamManageSectionsArgs {
 	nextAuditPageDisabled: boolean;
 	nextMemberPageDisabled: boolean;
 	onAddMember: (event: FormEvent<HTMLFormElement>) => void;
+	onNextAuditPage: () => void;
+	onPreviousAuditPage: () => void;
 	onUpdateTeam: (event: FormEvent<HTMLFormElement>) => void;
 	ownerCount: number;
 	prevAuditPageDisabled: boolean;
@@ -66,7 +67,6 @@ interface UseTeamManageSectionsArgs {
 	roleLabel: (role: TeamMemberRole) => string;
 	roleOptions: TeamMemberRole[];
 	setArchiveConfirmValue: (value: string) => void;
-	setAuditOffset: (offset: number) => void;
 	setMemberIdentifier: (value: string) => void;
 	setMemberOffset: (offset: number) => void;
 	setMemberQuery: (value: string) => void;
@@ -91,7 +91,6 @@ export function buildTeamManageSections({
 	auditCurrentPage,
 	auditEntries,
 	auditLoading,
-	auditOffset,
 	auditTotal,
 	auditTotalPages,
 	canArchiveTeam,
@@ -120,6 +119,8 @@ export function buildTeamManageSections({
 	nextAuditPageDisabled,
 	nextMemberPageDisabled,
 	onAddMember,
+	onNextAuditPage,
+	onPreviousAuditPage,
 	onUpdateTeam,
 	ownerCount,
 	prevAuditPageDisabled,
@@ -128,7 +129,6 @@ export function buildTeamManageSections({
 	roleLabel,
 	roleOptions,
 	setArchiveConfirmValue,
-	setAuditOffset,
 	setMemberIdentifier,
 	setMemberOffset,
 	setMemberQuery,
@@ -203,14 +203,14 @@ export function buildTeamManageSections({
 			auditCurrentPage={auditCurrentPage}
 			auditEntries={auditEntries}
 			auditLoading={auditLoading}
-			auditOffset={auditOffset}
 			auditPageSize={TEAM_MANAGE_AUDIT_PAGE_SIZE}
 			auditTotal={auditTotal}
 			auditTotalPages={auditTotalPages}
 			nextAuditPageDisabled={nextAuditPageDisabled}
+			onNextAuditPage={onNextAuditPage}
+			onPreviousAuditPage={onPreviousAuditPage}
 			prevAuditPageDisabled={prevAuditPageDisabled}
 			roleLabel={roleLabel}
-			setAuditOffset={setAuditOffset}
 		/>
 	) : null;
 	const dangerSection = canArchiveTeam ? (

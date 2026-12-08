@@ -1554,10 +1554,10 @@ async fn test_audit_ip_ignores_client_forwarded_headers_without_trusted_proxies(
     );
 }
 
-/// Verify migrated remote target audit supports filters presentation and csv.
+/// A remote-target audit row with the names `m20261105_000002_remote_target_audit_names` gave it
+/// supports filters, presentation and CSV, and the retired names are no API alias.
 #[actix_web::test]
-async fn test_migrated_remote_target_audit_supports_filters_presentation_and_csv() {
-    use aster_drive_migration::{MigratorTrait, SchemaManager};
+async fn test_renamed_remote_target_audit_supports_filters_presentation_and_csv() {
     let state = common::setup().await;
     state
         .forge_stores
@@ -1565,8 +1565,8 @@ async fn test_migrated_remote_target_audit_supports_filters_presentation_and_csv
         .create_many(vec![aster_forge_audit::AuditLogCreate {
             idempotency_key: common::audit_key(),
             user_id: 0,
-            action: "admin_create_remote_ingress_profile".into(),
-            entity_type: "remote_ingress_profile".into(),
+            action: "admin_create_remote_storage_target".into(),
+            entity_type: "remote_storage_target".into(),
             entity_id: Some(61105),
             entity_name: Some("Historical storage target".into()),
             details: Some(r#"{"target_key":"rst_historical","driver_type":"s3"}"#.into()),
@@ -1574,14 +1574,6 @@ async fn test_migrated_remote_target_audit_supports_filters_presentation_and_csv
             user_agent: None,
             created_at: chrono::Utc::now(),
         }])
-        .await
-        .unwrap();
-    let migration = aster_drive_migration::CurrentMigrator::migrations()
-        .into_iter()
-        .find(|migration| migration.name() == "m20261105_000002_remote_target_audit_names")
-        .expect("remote-target audit rename migration should be registered");
-    migration
-        .up(&SchemaManager::new(state.writer_db()))
         .await
         .unwrap();
     let app = create_test_app!(state.clone());

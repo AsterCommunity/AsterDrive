@@ -94,7 +94,7 @@ async fn lifecycle(mode: &str, fail_shutdown_audit: bool, role: Option<&str>) {
     );
     if fail_shutdown_audit {
         db.execute_unprepared(
-            "CREATE TRIGGER fail_shutdown_audit BEFORE INSERT ON audit_logs \
+            "CREATE TRIGGER fail_shutdown_audit BEFORE INSERT ON aster_forge_audit_logs \
              WHEN NEW.action = 'server_shutdown' \
              BEGIN SELECT RAISE(ABORT, 'injected audit failure'); END;",
         )

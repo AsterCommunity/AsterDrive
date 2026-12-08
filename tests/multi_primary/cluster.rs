@@ -1210,16 +1210,37 @@ async fn wait_for_runtime_lease(
     }
 }
 
+/// The scheduler lease row as stored, expired or released included (`current_holder` hides
+/// those). The lease id is the row's key: one scheduler lease row at most.
 async fn load_single_runtime_lease(
     database: &DatabaseConnection,
 ) -> aster_forge_runtime::RuntimeLeaseOwner {
-    // The lease id is the row's key: one scheduler lease row at most.
     common::existing_runtime_lease_store(database)
         .await
-        .current_holder(RUNTIME_LEASE_ID)
+        .find(RUNTIME_LEASE_ID)
         .await
         .expect("read runtime lease")
         .expect("runtime lease should exist")
+        .owner
+}
+
+/// Asserts that `takeover` was acquired only after `previous` expired: a fresh lease runs one
+/// TTL from its acquisition, so its expiry minus the TTL is the acquisition time.
+fn assert_acquired_after_expiry(
+    takeover: &aster_forge_runtime::RuntimeLeaseOwner,
+    previous: &aster_forge_runtime::RuntimeLeaseOwner,
+    context: &str,
+) {
+    let ttl = chrono::Duration::from_std(aster_drive::runtime::tasks::SCHEDULER_LEASE_TTL)
+        .expect("the lease TTL fits a chrono duration");
+    assert!(
+        takeover.generation > previous.generation
+            && takeover.expires_at - ttl >= previous.expires_at,
+        "{context}: the standby must acquire only after the previous lease expired \
+         (previous expiry {}, takeover expiry {})",
+        previous.expires_at,
+        takeover.expires_at
+    );
 }
 
 async fn assert_single_live_runtime_lease(
@@ -1316,7 +1337,8 @@ async fn wait_for_background_task(
     }
 }
 
-async fn create_due_invitation_mail(database: &DatabaseConnection) {
+/// Queues one due invitation mail and returns its outbox id.
+async fn create_due_invitation_mail(database: &DatabaseConnection) -> i64 {
     let payload = aster_drive::services::mail::template::MailTemplatePayload::user_invitation(
         "e2e@example.com",
         "https://drive.example.com/invite/e2e",
@@ -1327,7 +1349,7 @@ async fn create_due_invitation_mail(database: &DatabaseConnection) {
     let txn = aster_forge_db::transaction::begin(database)
         .await
         .expect("begin E2E mail outbox transaction");
-    aster_drive::services::mail::outbox::enqueue(
+    let entry = aster_drive::services::mail::outbox::enqueue(
         &store,
         &txn,
         "e2e@example.com",
@@ -1339,31 +1361,47 @@ async fn create_due_invitation_mail(database: &DatabaseConnection) {
     aster_forge_db::transaction::commit(txn)
         .await
         .expect("commit E2E mail outbox row");
+    entry.id
 }
 
 /// Waits until the outbox holds no unsent mail and the SMTP fixture accepted a message.
+/// Waits until outbox row `outbox_id` is sent and the SMTP peer accepted `expected_messages` in
+/// total. A failed row is a test failure at once, not a pass.
 async fn wait_for_mail_outbox_sent(
     database: &DatabaseConnection,
     services: &SharedServices,
     server_a: &mut ServerProcess,
     server_b: &mut ServerProcess,
+    outbox_id: i64,
+    expected_messages: u64,
 ) {
     let store = common::existing_mail_outbox_store(database).await;
     let deadline = tokio::time::Instant::now() + Duration::from_secs(30);
     loop {
         server_a.assert_running();
         server_b.assert_running();
-        let active = store
-            .count_active()
+        let entry = store
+            .find(outbox_id)
             .await
-            .expect("count active mail outbox rows");
+            .expect("read the mail outbox row")
+            .expect("the mail outbox row should exist");
+        assert_ne!(
+            entry.status,
+            aster_forge_mail::MailOutboxStatus::Failed,
+            "the mail failed: {:?}\n{}\n{}",
+            entry.last_error,
+            server_a.diagnostics(),
+            server_b.diagnostics()
+        );
         let messages = services.smtp.message_count().await;
-        if active == 0 && messages >= 1 {
+        if entry.status == aster_forge_mail::MailOutboxStatus::Sent && messages == expected_messages
+        {
             return;
         }
         if tokio::time::Instant::now() >= deadline {
             panic!(
-                "mail outbox did not send: active={active}, accepted={messages}\n{}\n{}",
+                "mail outbox did not send: status={:?}, accepted={messages}\n{}\n{}",
+                entry.status,
                 server_a.diagnostics(),
                 server_b.diagnostics()
             );
@@ -2826,11 +2864,7 @@ async fn scheduler_has_one_owner_and_standby_takes_over_after_owner_crash() {
                 lease.expires_at > Utc::now(),
                 "new runtime lease owner must publish a live expiration"
             );
-            assert!(
-                lease.generation > lease_after_crash.generation
-                    && lease.expires_at > lease_after_crash.expires_at,
-                "standby must acquire only after the crashed owner's lease expires"
-            );
+            assert_acquired_after_expiry(&lease, &lease_after_crash, "crashed owner");
             break;
         }
         if tokio::time::Instant::now() >= deadline {
@@ -2892,11 +2926,7 @@ async fn partitioned_runtime_owner_is_fenced_after_database_access_recovers() {
         Duration::from_secs(50),
     )
     .await;
-    assert!(
-        takeover.generation > lease_before_partition.generation
-            && takeover.expires_at > lease_before_partition.expires_at,
-        "standby must acquire only after the partitioned owner's lease expires"
-    );
+    assert_acquired_after_expiry(&takeover, &lease_before_partition, "partitioned owner");
 
     services
         .set_database_fault_role_login(&fault_role, true)
@@ -2921,8 +2951,16 @@ async fn partitioned_runtime_owner_is_fenced_after_database_access_recovers() {
         "new owner must keep renewing after the stale owner reconnects"
     );
 
-    create_due_invitation_mail(&database).await;
-    wait_for_mail_outbox_sent(&database, &services, &mut primary_a, &mut primary_b).await;
+    let partition_mail = create_due_invitation_mail(&database).await;
+    wait_for_mail_outbox_sent(
+        &database,
+        &services,
+        &mut primary_a,
+        &mut primary_b,
+        partition_mail,
+        1,
+    )
+    .await;
     tokio::time::sleep(Duration::from_secs(2)).await;
     assert_eq!(
         services.smtp.message_count().await,
@@ -2952,7 +2990,7 @@ async fn scheduled_mail_dispatch_has_one_firing_and_one_delivery_across_primarie
     let _guard = e2e_lock().lock().await;
     let services = SharedServices::start().await;
     let database = services.connect_database().await;
-    create_due_invitation_mail(&database).await;
+    let scheduled_mail = create_due_invitation_mail(&database).await;
 
     let client = aster_forge_http::HttpClient::builder()
         .timeout(Duration::from_secs(5))
@@ -2963,7 +3001,15 @@ async fn scheduled_mail_dispatch_has_one_firing_and_one_delivery_across_primarie
     let mut primary_b = ServerProcess::spawn("primary-b", &services);
     wait_for_health(&client, &mut primary_b).await;
 
-    wait_for_mail_outbox_sent(&database, &services, &mut primary_a, &mut primary_b).await;
+    wait_for_mail_outbox_sent(
+        &database,
+        &services,
+        &mut primary_a,
+        &mut primary_b,
+        scheduled_mail,
+        1,
+    )
+    .await;
     tokio::time::sleep(Duration::from_secs(2)).await;
     assert_eq!(services.smtp.message_count().await, 1);
 
@@ -3291,7 +3337,7 @@ async fn split_roles_isolate_consumption_and_recover_a_zero_worker_backlog() {
     login(&client, &api_b, "admin", ADMIN_PASSWORD).await;
     let task_a = create_trash_purge_task(&client, &api_a, &token).await;
     let task_b = create_trash_purge_task(&client, &api_b, &token).await;
-    create_due_invitation_mail(&db).await;
+    let first_mail = create_due_invitation_mail(&db).await;
     for _ in 0..10 {
         for id in [task_a, task_b] {
             let task = background_task::Entity::find_by_id(id)
@@ -3361,12 +3407,12 @@ async fn split_roles_isolate_consumption_and_recover_a_zero_worker_backlog() {
         assert_eq!(task.status, BackgroundTaskStatus::Succeeded);
         assert_eq!(task.processing_token, 1);
     }
-    wait_for_mail_outbox_sent(&db, &services, &mut worker_a, &mut worker_b).await;
+    wait_for_mail_outbox_sent(&db, &services, &mut worker_a, &mut worker_b, first_mail, 1).await;
     assert_single_live_runtime_lease(&db).await;
     worker_a.terminate_gracefully();
     worker_b.terminate_gracefully();
     let queued = create_trash_purge_task(&client, &api_b, &token).await;
-    create_due_invitation_mail(&db).await;
+    let queued_mail = create_due_invitation_mail(&db).await;
     // API shutdown may flush process-owned state, but may not consume durable queues.
     api_a.terminate_gracefully();
     assert_eq!(
@@ -3399,7 +3445,7 @@ async fn split_roles_isolate_consumption_and_recover_a_zero_worker_backlog() {
     )
     .await;
     assert_eq!(finished.status, BackgroundTaskStatus::Succeeded);
-    wait_for_mail_outbox_sent(&db, &services, &mut resumed, &mut api_b).await;
+    wait_for_mail_outbox_sent(&db, &services, &mut resumed, &mut api_b, queued_mail, 2).await;
     resumed.terminate_gracefully();
     api_b.terminate_gracefully();
     db.close().await.unwrap();
@@ -3422,11 +3468,17 @@ async fn split_workers_execute_concurrently_outside_the_scheduler_lease() {
     let mut api = ServerProcess::spawn_role("concurrency-api", &services, "api");
     wait_for_health(&client, &mut api).await;
     let token = setup_and_login(&client, &api).await;
-    db.execute_unprepared(
-        "UPDATE system_config SET value = '1' WHERE key = 'background_task_max_concurrency'",
-    )
-    .await
-    .unwrap();
+    common::existing_system_config_store(&db)
+        .await
+        .upsert(aster_forge_config::SystemConfigUpsert {
+            key: "background_task_max_concurrency",
+            value: "1",
+            visibility: None,
+            sensitivity: None,
+            updated_by: None,
+        })
+        .await
+        .unwrap();
     let ids = vec![
         create_trash_purge_task(&client, &api, &token).await,
         create_trash_purge_task(&client, &api, &token).await,
@@ -3922,11 +3974,17 @@ async fn split_worker_scaling_measures_throughput_and_queue_wait() {
     let mut api = ServerProcess::spawn_role("scaling-api", &services, "api");
     wait_for_health(&client, &mut api).await;
     let token = setup_and_login(&client, &api).await;
-    db.execute_unprepared(
-        "UPDATE system_config SET value='1' WHERE key='background_task_max_concurrency'",
-    )
-    .await
-    .unwrap();
+    common::existing_system_config_store(&db)
+        .await
+        .upsert(aster_forge_config::SystemConfigUpsert {
+            key: "background_task_max_concurrency",
+            value: "1",
+            visibility: None,
+            sensitivity: None,
+            updated_by: None,
+        })
+        .await
+        .unwrap();
     // A fixed one-second database gate gives each otherwise empty task identical
     // work. This measures queue scheduling, not archive/storage performance.
     db.execute_unprepared("CREATE FUNCTION scaling_work_fixture() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN IF NEW.status='succeeded' AND OLD.kind='trash_purge_all' THEN PERFORM pg_sleep(1); END IF; RETURN NEW; END $$; CREATE TRIGGER scaling_work_fixture BEFORE UPDATE ON background_tasks FOR EACH ROW EXECUTE FUNCTION scaling_work_fixture();").await.unwrap();

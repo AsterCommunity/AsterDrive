@@ -207,7 +207,7 @@ async fn failed_audit_rolls_back_access_grant_and_returns_no_content() {
     // A database failure at the required audit write must roll back the matching authorization.
     state
         .writer_db()
-        .execute_unprepared("DROP TABLE audit_logs")
+        .execute_unprepared("DROP TABLE aster_forge_audit_logs")
         .await
         .unwrap();
     let response = test::call_service(
@@ -756,7 +756,7 @@ async fn audit_failure_withholds_new_init_but_does_not_reaudit_existing_transfer
         .unwrap();
     state
         .writer_db()
-        .execute_unprepared("DROP TABLE audit_logs")
+        .execute_unprepared("DROP TABLE aster_forge_audit_logs")
         .await
         .unwrap();
     let response = test::call_service(
@@ -2119,7 +2119,7 @@ async fn direct_download_uses_minimal_grant_and_init_audit_without_workspace_acc
         .unwrap();
     state
         .writer_db()
-        .execute_unprepared("DROP TABLE audit_logs")
+        .execute_unprepared("DROP TABLE aster_forge_audit_logs")
         .await
         .unwrap();
     let response = test::call_service(&app, post(&admin, &uri, json!({})).to_request()).await;

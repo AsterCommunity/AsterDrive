@@ -42,6 +42,7 @@ vi.mock("@/components/admin/admin-team-detail/useAdminTeamDetailData", () => ({
 	useAdminTeamDetailData: () => ({
 		auditEntries: [],
 		auditLoading: false,
+		auditNextCursor: null,
 		auditTotal: 0,
 		detailLoading: false,
 		loadAuditEntries: state.loadAuditEntries,

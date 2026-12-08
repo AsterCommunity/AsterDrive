@@ -34,14 +34,10 @@ impl MailSender for FailingMailSender {
     async fn send(&self, _message: MailMessage) -> aster_forge_mail::MailSendResult<()> {
         *self.attempts.lock().expect("attempt counter lock") += 1;
         if self.permanent {
-            // TODO(forge-gap): a product test sender can build a permanent failure only from
-            // lettre's own address error.
-            Err(aster_forge_mail::MailDeliveryError::InvalidAddress {
-                role: aster_forge_mail::MailAddressRole::Recipient,
-                source: "not an address"
-                    .parse::<lettre::Address>()
-                    .expect_err("the literal is not an address"),
-            })
+            // A relay's permanent refusal of the recipient (550).
+            Err(aster_forge_mail::MailDeliveryError::Smtp(
+                aster_forge_mail::SmtpFailure::refused(550).expect("550 is a permanent reply"),
+            ))
         } else {
             Err(aster_forge_mail::MailDeliveryError::TimedOut {
                 timeout: aster_forge_mail::MailSendTimeout::DEFAULT,
@@ -370,7 +366,10 @@ async fn test_mail_outbox_permanent_failure_fails_the_mail_and_audits_it() {
     assert_eq!(details["to_address"], "user@example.com");
     assert_eq!(details["template_code"], "register_activation");
     assert_eq!(details["attempt_count"], 1);
-    assert_eq!(details["error"], "the mail recipient address is invalid");
+    assert_eq!(
+        details["error"],
+        "the SMTP server refused the mail permanently (reply 550)"
+    );
 }
 
 #[tokio::test]
