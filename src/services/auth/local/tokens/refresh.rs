@@ -39,13 +39,10 @@ pub async fn refresh_tokens(
         let policy = auth_policy(state)?;
         let key = aster_forge_auth::JwtKey::hmac(state.config().auth.jwt_secret.as_bytes())
             .map_err(map_forge_auth_error)?;
+        // TODO(AF #443): pass the process time source once the startup state carries it.
         let service = RefreshTokenService::new(
-            aster_forge_auth::JwtSigner::new(
-                key.clone(),
-                policy.clone(),
-                state.forge_stores.clock.clone(),
-            ),
-            aster_forge_auth::JwtVerifier::new(key, policy, state.forge_stores.clock.clone()),
+            aster_forge_auth::JwtSigner::with_system_clock(key.clone(), policy.clone()),
+            aster_forge_auth::JwtVerifier::with_system_clock(key, policy),
             Arc::new(DriveRefreshStore {
                 state: state.clone(),
             }),
@@ -114,7 +111,12 @@ impl DriveRefreshStore {
         let unavailable = (
             None,
             RefreshDecision::Reject(RefreshRejection::Unavailable),
-            Utc::now().timestamp(),
+            // No account row exists to lock: a plain reading.
+            self.state
+                .forge_stores
+                .clock
+                .now_unlocked(aster_forge_db::clock::WaitBound::NoLock)?
+                .timestamp(),
         );
         let Some(user_id) =
             user_repo::find_id_by_public_id(db, &request.subject.to_string()).await?
@@ -128,7 +130,7 @@ impl DriveRefreshStore {
         };
         // The decision time is read after the account lock, so a lock wait cannot extend the
         // presented credential's verified expiry.
-        let now = Utc::now().timestamp();
+        let now = self.state.forge_stores.clock.now(&user)?.timestamp();
         let decided = |decision| Ok((Some(user_id), decision, now));
         if !user.status.is_active() {
             return decided(RefreshDecision::Reject(RefreshRejection::AccountDisabled));

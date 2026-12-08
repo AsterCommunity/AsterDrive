@@ -61,7 +61,13 @@ pub async fn delete_link(state: &impl SharedRuntimeState, user_id: i64, id: i64)
 ///
 /// Returns the total number of rows removed; intended for the periodic cleanup task.
 pub async fn cleanup_expired_flows(state: &impl SharedRuntimeState) -> Result<u64> {
-    let now = state.forge_stores().clock.now();
+    let now =
+        state
+            .forge_stores()
+            .clock
+            .now_unlocked(aster_forge_db::clock::WaitBound::RowLocksOf(
+                "an auth flow transaction",
+            ))?;
     let login_flows =
         external_auth_login_flow_repo::cleanup_expired(state.writer_db(), now).await?;
     let email_flows =

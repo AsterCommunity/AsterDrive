@@ -67,7 +67,13 @@ pub async fn update_profile(
     };
 
     let normalized = normalize_display_name(&display_name)?;
-    let now = state.forge_stores().clock.now();
+    let now =
+        state
+            .forge_stores()
+            .clock
+            .now_unlocked(aster_forge_db::clock::WaitBound::RowLocksOf(
+                "a user account transaction",
+            ))?;
 
     let saved = match existing {
         Some(current) => {
@@ -125,7 +131,13 @@ pub async fn update_wopi_user_info(
 ) -> Result<()> {
     user_repo::find_by_id(state.writer_db(), user_id).await?;
     let existing = user_profile_repo::find_by_user_id(state.writer_db(), user_id).await?;
-    let now = state.forge_stores().clock.now();
+    let now =
+        state
+            .forge_stores()
+            .clock
+            .now_unlocked(aster_forge_db::clock::WaitBound::RowLocksOf(
+                "a user account transaction",
+            ))?;
 
     match existing {
         Some(current) => {

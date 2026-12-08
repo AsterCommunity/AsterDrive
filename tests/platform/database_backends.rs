@@ -1389,9 +1389,13 @@ async fn test_postgres_migrations_keep_bounded_backfills_with_single_connection_
             .writer()
             .clone();
 
-    aster_drive::db::connection::migrate(&database, aster_forge_utils::id::RuntimeId::generate())
-        .await
-        .expect("dedicated migration connection must not deadlock the lock pool");
+    aster_drive::db::connection::migrate(
+        &database,
+        aster_forge_utils::id::RuntimeId::generate(),
+        std::sync::Arc::new(aster_forge_utils::time::SystemClock),
+    )
+    .await
+    .expect("dedicated migration connection must not deadlock the lock pool");
     // Current with nothing pending: every product migration recorded, none unknown, no gap.
     let history =
         aster_forge_db_migration::inspect_product_history::<aster_drive_migration::Migrator, _>(

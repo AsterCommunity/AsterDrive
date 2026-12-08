@@ -90,7 +90,13 @@ async fn restore_version_inner(
     file: aster_drive_model::entities::file::Model,
     revision_id: i64,
 ) -> Result<aster_drive_model::entities::file::Model> {
-    let now = state.forge_stores.clock.now();
+    let now =
+        state
+            .forge_stores
+            .clock
+            .now_unlocked(aster_forge_db::clock::WaitBound::RowLocksOf(
+                "a file revision transaction",
+            ))?;
     let (updated, _, target_blob_was_changed) = transaction::with_effects(
         state.writer_db(),
         StorageCommitEffects::new(state),

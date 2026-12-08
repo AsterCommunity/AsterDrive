@@ -102,7 +102,13 @@ pub(super) async fn load_valid_share(
     token: &str,
 ) -> Result<share::Model> {
     let share = load_share_record(state, token).await?;
-    validate_share(&share, state.forge_stores().clock.now())?;
+    validate_share(
+        &share,
+        state
+            .forge_stores()
+            .clock
+            .now_unlocked(aster_forge_db::clock::WaitBound::NoLock)?,
+    )?;
     Ok(share)
 }
 
@@ -111,7 +117,13 @@ pub(crate) async fn load_usable_share_ignoring_download_limit(
     token: &str,
 ) -> Result<share::Model> {
     let share = load_share_record(state, token).await?;
-    validate_share_without_download_limit(&share, state.forge_stores().clock.now())?;
+    validate_share_without_download_limit(
+        &share,
+        state
+            .forge_stores()
+            .clock
+            .now_unlocked(aster_forge_db::clock::WaitBound::NoLock)?,
+    )?;
     Ok(share)
 }
 

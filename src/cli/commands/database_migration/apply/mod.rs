@@ -93,7 +93,7 @@ pub(super) async fn execute_apply_mode(ctx: ApplyModeContext<'_>) -> Result<Appl
     checkpoint.checkpoint.current_table_index =
         usize_to_i64(ctx.source_plans.len(), "source plan count")?;
     checkpoint.checkpoint.current_table_offset = 0;
-    checkpoint.checkpoint.updated_at_ms = now_ms();
+    checkpoint.checkpoint.updated_at_ms = now_ms()?;
     checkpoint.checkpoint.heartbeat_at_ms = checkpoint.checkpoint.updated_at_ms;
     if let Err(error) = update_checkpoint(ctx.target_db, &checkpoint.checkpoint).await {
         mark_checkpoint_failed_best_effort(ctx.target_db, &mut checkpoint.checkpoint, &error).await;
@@ -136,7 +136,7 @@ pub(super) async fn execute_apply_mode(ctx: ApplyModeContext<'_>) -> Result<Appl
     checkpoint.checkpoint.current_table_offset = 0;
     checkpoint.checkpoint.copied_rows = total_source_rows(ctx.source_plans);
     checkpoint.checkpoint.last_error = None;
-    checkpoint.checkpoint.updated_at_ms = now_ms();
+    checkpoint.checkpoint.updated_at_ms = now_ms()?;
     checkpoint.checkpoint.heartbeat_at_ms = checkpoint.checkpoint.updated_at_ms;
 
     let stages = vec![

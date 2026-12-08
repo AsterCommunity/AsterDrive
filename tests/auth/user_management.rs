@@ -674,7 +674,7 @@ async fn concurrent_password_reset_request_reports_the_active_request() {
         .await
         .unwrap();
     // A real request locks the user row before deciding the cooldown and issuing the token.
-    aster_drive::db::repository::user_repo::lock_by_id(&winner, account.id)
+    let _user = aster_drive::db::repository::user_repo::lock_by_id(&winner, account.id)
         .await
         .unwrap();
     let now = chrono::Utc::now();

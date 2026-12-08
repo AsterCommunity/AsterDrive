@@ -105,7 +105,10 @@ pub async fn start_login(
         .start_authorization(&runtime_provider, &redirect_uri)
         .await
         .map_err(sign_in_error)?;
-    let now = state.forge_stores().clock.now();
+    let now = state
+        .forge_stores()
+        .clock
+        .now_unlocked(aster_forge_db::clock::WaitBound::NoLock)?;
     let ttl = u64_to_i64(FLOW_TTL_SECS, "external auth login flow ttl")?;
     let browser_binding_secret = browser_binding_secret();
     new_primary_flow(
@@ -172,27 +175,42 @@ pub async fn finish_callback(
 
     let state_hash = external_auth_normalize::state_hash(state_value);
     let browser_binding_hash = hash::sha256_hex(browser_binding_secret.as_bytes());
-    let candidate = external_auth_login_flow_repo::find_active_by_state_and_browser_binding_hash(
-        state.writer_db(),
-        state_hash.as_str(),
-        &browser_binding_hash,
-        state.forge_stores().clock.now(),
-    )
-    .await?
-    .ok_or_else(|| {
-        AsterError::auth_invalid_credentials("external auth login flow is invalid or expired")
-    })?;
+    let candidate =
+        external_auth_login_flow_repo::find_active_by_state_and_browser_binding_hash(
+            state.writer_db(),
+            state_hash.as_str(),
+            &browser_binding_hash,
+            state.forge_stores().clock.now_unlocked(
+                aster_forge_db::clock::WaitBound::RowLocksOf("an auth flow transaction"),
+            )?,
+        )
+        .await?
+        .ok_or_else(|| {
+            AsterError::auth_invalid_credentials("external auth login flow is invalid or expired")
+        })?;
     plan_transition(
-        &external_login_snapshot(&candidate, state.forge_stores().clock.now()),
+        &external_login_snapshot(
+            &candidate,
+            state.forge_stores().clock.now_unlocked(
+                aster_forge_db::clock::WaitBound::RowLocksOf("an auth flow transaction"),
+            )?,
+        ),
         AuthFlowCommand::Transition {
             expected_revision: external_login_snapshot(
                 &candidate,
-                state.forge_stores().clock.now(),
+                state.forge_stores().clock.now_unlocked(
+                    aster_forge_db::clock::WaitBound::RowLocksOf("an auth flow transaction"),
+                )?,
             )
             .revision,
             to: AuthFlowState::Processing,
         },
-        state.forge_stores().clock.now(),
+        state
+            .forge_stores()
+            .clock
+            .now_unlocked(aster_forge_db::clock::WaitBound::RowLocksOf(
+                "an auth flow transaction",
+            ))?,
     )
     .map_err(|error| match error {
         AuthFlowTransitionError::Expired | AuthFlowTransitionError::Terminal(_) => {
@@ -201,16 +219,19 @@ pub async fn finish_callback(
         _ => AsterError::auth_invalid_credentials("external auth login flow transition is invalid"),
     })?;
 
-    let flow = external_auth_login_flow_repo::consume_by_state_and_browser_binding_hash(
-        state.writer_db(),
-        state_hash.as_str(),
-        &browser_binding_hash,
-        state.forge_stores().clock.now(),
-    )
-    .await?
-    .ok_or_else(|| {
-        AsterError::auth_invalid_credentials("external auth login flow is invalid or expired")
-    })?;
+    let flow =
+        external_auth_login_flow_repo::consume_by_state_and_browser_binding_hash(
+            state.writer_db(),
+            state_hash.as_str(),
+            &browser_binding_hash,
+            state.forge_stores().clock.now_unlocked(
+                aster_forge_db::clock::WaitBound::RowLocksOf("an auth flow transaction"),
+            )?,
+        )
+        .await?
+        .ok_or_else(|| {
+            AsterError::auth_invalid_credentials("external auth login flow is invalid or expired")
+        })?;
     if let Some(error) = query.error.as_deref() {
         let description = query
             .error_description
@@ -285,7 +306,9 @@ pub async fn finish_callback(
             state.writer_db(),
             &provider,
             &user_claims,
-            state.forge_stores().clock.now(),
+            state.forge_stores().clock.now_unlocked(
+                aster_forge_db::clock::WaitBound::RowLocksOf("an auth flow transaction"),
+            )?,
         )
         .await?
         {

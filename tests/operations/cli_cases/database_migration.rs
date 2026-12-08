@@ -430,11 +430,14 @@ async fn assert_history_refused(
         expected(&inspected),
         "unexpected preflight error: {inspected}"
     );
-    let error =
-        aster_drive::db::connection::migrate(db, aster_forge_utils::id::RuntimeId::generate())
-            .await
-            .map(|_| ())
-            .expect_err("the run must refuse the history");
+    let error = aster_drive::db::connection::migrate(
+        db,
+        aster_forge_utils::id::RuntimeId::generate(),
+        std::sync::Arc::new(aster_forge_utils::time::SystemClock),
+    )
+    .await
+    .map(|_| ())
+    .expect_err("the run must refuse the history");
     assert!(
         error.to_string().contains(named),
         "the run's error should name {named}: {error}"

@@ -42,7 +42,6 @@ async fn refresh_cookie_jti(state: &PrimaryAppState, req: &HttpRequest) -> Resul
         state.writer_db(),
         cookie.value(),
         state.config().auth.jwt_secret.as_str(),
-        state.forge_stores.clock.clone(),
     )
     .await
     {
@@ -165,9 +164,13 @@ pub async fn get_storage_events(
         .ok()
         .and_then(|exp| chrono::DateTime::from_timestamp(exp, 0))
         .ok_or_else(|| AsterError::auth_token_invalid("invalid credential expiry"))?;
-    let expires_in = (expires_at - state.forge_stores.clock.now())
-        .to_std()
-        .map_err(|_| AsterError::auth_token_invalid("access token expired"))?;
+    let expires_in = (expires_at
+        - state
+            .forge_stores
+            .clock
+            .now_unlocked(aster_forge_db::clock::WaitBound::NoLock)?)
+    .to_std()
+    .map_err(|_| AsterError::auth_token_invalid("access token expired"))?;
     let expires_at = tokio::time::Instant::now()
         .checked_add(expires_in)
         .ok_or_else(|| AsterError::auth_token_invalid("invalid credential expiry"))?;

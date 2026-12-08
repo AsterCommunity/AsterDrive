@@ -19,9 +19,15 @@ where
     .await
 }
 
-pub(super) fn now_ms() -> i64 {
-    // The CLI has no runtime state: a checkpoint timestamp reads the system clock directly.
-    aster_forge_utils::time::Clock::now(&aster_forge_utils::time::SystemClock).timestamp_millis()
+pub(super) fn now_ms() -> crate::errors::Result<i64> {
+    // The offline CLI has no runtime state, so it reads its own system clock. A checkpoint
+    // stamp is informational progress (`NoLock`).
+    let clock = aster_forge_db::clock::Clock::new(std::sync::Arc::new(
+        aster_forge_utils::time::SystemClock,
+    ));
+    Ok(clock
+        .now_unlocked(aster_forge_db::clock::WaitBound::NoLock)?
+        .timestamp_millis())
 }
 
 pub(super) fn parse_bool(value: &str) -> Option<bool> {

@@ -255,7 +255,10 @@ async fn load_active_ids_from_database(
                 state.reader_db(),
                 user_id,
                 ids,
-                state.forge_stores().clock.now(),
+                state
+                    .forge_stores()
+                    .clock
+                    .now_unlocked(aster_forge_db::clock::WaitBound::NoLock)?,
             )
             .await
         }
@@ -264,7 +267,10 @@ async fn load_active_ids_from_database(
                 state.reader_db(),
                 user_id,
                 ids,
-                state.forge_stores().clock.now(),
+                state
+                    .forge_stores()
+                    .clock
+                    .now_unlocked(aster_forge_db::clock::WaitBound::NoLock)?,
             )
             .await
         }
@@ -273,7 +279,10 @@ async fn load_active_ids_from_database(
                 state.reader_db(),
                 team_id,
                 ids,
-                state.forge_stores().clock.now(),
+                state
+                    .forge_stores()
+                    .clock
+                    .now_unlocked(aster_forge_db::clock::WaitBound::NoLock)?,
             )
             .await
         }
@@ -282,7 +291,10 @@ async fn load_active_ids_from_database(
                 state.reader_db(),
                 team_id,
                 ids,
-                state.forge_stores().clock.now(),
+                state
+                    .forge_stores()
+                    .clock
+                    .now_unlocked(aster_forge_db::clock::WaitBound::NoLock)?,
             )
             .await
         }

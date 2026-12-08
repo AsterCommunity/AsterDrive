@@ -85,7 +85,7 @@ pub async fn request_email_change(
     }
     let mut active = existing.into_active_model();
     active.pending_email = Set(Some(normalized_email.clone()));
-    active.updated_at = Set(state.forge_stores().clock.now());
+    active.updated_at = Set(state.forge_stores().clock.now(&existing)?);
     let updated = active.update(&txn).await.map_err(map_user_email_db_err)?;
     let token = issue_contact_verification_token(
         &txn,
@@ -93,7 +93,7 @@ pub async fn request_email_change(
         VerificationPurpose::ContactChange,
         &normalized_email,
         policy.contact_change_ttl_secs,
-        state.forge_stores().clock.as_ref(),
+        &state.forge_stores().clock,
     )
     .await?;
     outbox::enqueue(
@@ -168,7 +168,7 @@ pub async fn resend_email_change(
         VerificationPurpose::ContactChange,
         &pending_email,
         policy.contact_change_ttl_secs,
-        state.forge_stores().clock.as_ref(),
+        &state.forge_stores().clock,
     )
     .await
     {
@@ -243,7 +243,7 @@ pub async fn request_password_reset(
         VerificationPurpose::PasswordReset,
         &user.email,
         policy.password_reset_ttl_secs,
-        state.forge_stores().clock.as_ref(),
+        &state.forge_stores().clock,
     )
     .await
     {
@@ -301,7 +301,15 @@ pub async fn confirm_password_reset(
             "password reset link is invalid",
         ));
     }
-    ensure_contact_verification_active(&record, state.forge_stores().clock.now())?;
+    ensure_contact_verification_active(
+        &record,
+        state
+            .forge_stores()
+            .clock
+            .now_unlocked(aster_forge_db::clock::WaitBound::RowLocksOf(
+                "an auth flow transaction",
+            ))?,
+    )?;
 
     let new_password_hash = state
         .runtime_config()
@@ -323,7 +331,7 @@ pub async fn confirm_password_reset(
     let consumed = contact_verification_token_repo::mark_consumed_if_unused(
         &txn,
         record.id,
-        state.forge_stores().clock.now(),
+        state.forge_stores().clock.now(&existing_user)?,
     )
     .await?;
     if !consumed {
@@ -336,7 +344,7 @@ pub async fn confirm_password_reset(
         &txn,
         existing_user,
         new_password_hash,
-        state.forge_stores().clock.now(),
+        state.forge_stores().clock.now(&existing_user)?,
     )
     .await?;
     let site_name = branding::title_or_default(state.runtime_config());
@@ -379,7 +387,15 @@ pub async fn confirm_contact_verification(
                 AsterError::contact_verification_invalid("contact verification link is invalid")
             })?;
 
-    ensure_contact_verification_active(&record, state.forge_stores().clock.now())?;
+    ensure_contact_verification_active(
+        &record,
+        state
+            .forge_stores()
+            .clock
+            .now_unlocked(aster_forge_db::clock::WaitBound::RowLocksOf(
+                "an auth flow transaction",
+            ))?,
+    )?;
 
     let target = record.target.clone();
     let purpose = record.purpose;
@@ -402,11 +418,11 @@ pub async fn confirm_contact_verification(
         ));
     }
 
-    let now = state.forge_stores().clock.now();
+    let now = state.forge_stores().clock.now(&existing_user)?;
     let consumed = contact_verification_token_repo::mark_consumed_if_unused(
         &txn,
         record.id,
-        state.forge_stores().clock.now(),
+        state.forge_stores().clock.now(&existing_user)?,
     )
     .await?;
     if !consumed {
@@ -502,7 +518,12 @@ pub async fn cleanup_expired_contact_verification_tokens(
 ) -> Result<u64> {
     contact_verification_token_repo::delete_expired(
         state.writer_db(),
-        state.forge_stores().clock.now(),
+        state
+            .forge_stores()
+            .clock
+            .now_unlocked(aster_forge_db::clock::WaitBound::RowLocksOf(
+                "an auth flow transaction",
+            ))?,
     )
     .await
 }

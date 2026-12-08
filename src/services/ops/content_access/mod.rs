@@ -110,14 +110,17 @@ pub async fn create(
     require_target(state, &payload.scope).await?;
     let txn = aster_forge_db::transaction::begin(state.writer_db()).await?;
     let id = uuid::Uuid::new_v4().simple().to_string();
-    let info = persist(
-        &txn,
-        claims,
-        &AccessPayload::Workspace(payload.clone()),
-        &id,
-        state.forge_stores().clock.now(),
-    )
-    .await?;
+    let info =
+        persist(
+            &txn,
+            claims,
+            &AccessPayload::Workspace(payload.clone()),
+            &id,
+            state.forge_stores().clock.now_unlocked(
+                aster_forge_db::clock::WaitBound::RowLocksOf("an admin content access transaction"),
+            )?,
+        )
+        .await?;
     record(
         &state.forge_stores().audit_logs,
         &txn,

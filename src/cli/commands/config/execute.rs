@@ -91,7 +91,12 @@ async fn execute_config_command_with_runtime(
             } else {
                 "would_add"
             };
-            let preview = ConfigCommandReport::preview_config(normalized_item.preview(), action);
+            // The offline CLI reads its own system clock for the preview's display time.
+            let at = aster_forge_db::clock::Clock::new(std::sync::Arc::new(
+                aster_forge_utils::time::SystemClock,
+            ))
+            .now_unlocked(aster_forge_db::clock::WaitBound::NoLock)?;
+            let preview = ConfigCommandReport::preview_config(normalized_item.preview(at), action);
             if args.dry_run {
                 return Ok(preview);
             }

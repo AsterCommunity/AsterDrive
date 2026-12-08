@@ -3,7 +3,7 @@
 use aster_drive_metrics::SharedMetricsRecorder;
 use aster_forge_db::{DatabaseConfig, DbHandles};
 use aster_forge_utils::id::RuntimeId;
-use aster_forge_utils::time::Clock;
+use aster_forge_utils::time::TimeSource;
 use sea_orm::DatabaseConnection;
 use std::sync::Arc;
 
@@ -37,7 +37,7 @@ pub async fn open(cfg: &DatabaseConfig, metrics: &SharedMetricsRecorder) -> Resu
 pub async fn migrate(
     writer: &DatabaseConnection,
     instance: RuntimeId,
-    clock: Arc<dyn Clock>,
+    time_source: Arc<dyn TimeSource>,
 ) -> Result<ForgeStores> {
     let ready = match aster_drive_migration::run(writer).await {
         Ok(ready) => ready,
@@ -46,7 +46,7 @@ pub async fn migrate(
             return Err(AsterError::database_operation(error.to_string()));
         }
     };
-    ForgeStores::connect(ready, instance, clock)
+    ForgeStores::connect(ready, instance, time_source)
 }
 
 /// Writes the operator detail of failed migrations. Never send it to a client.

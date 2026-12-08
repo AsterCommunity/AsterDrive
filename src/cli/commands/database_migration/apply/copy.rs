@@ -61,7 +61,7 @@ pub(super) async fn copy_tables_with_resume(
         checkpoint.status = "running".to_string();
         checkpoint.current_table = Some(plan.name.clone());
         checkpoint.current_table_index = usize_to_i64(table_index, "migration table index")?;
-        checkpoint.updated_at_ms = now_ms();
+        checkpoint.updated_at_ms = now_ms()?;
         checkpoint.heartbeat_at_ms = checkpoint.updated_at_ms;
         update_checkpoint(target, checkpoint).await?;
 
@@ -89,7 +89,7 @@ pub(super) async fn copy_tables_with_resume(
             checkpoint.current_table_index = usize_to_i64(table_index, "migration table index")?;
             checkpoint.current_table_offset = offset;
             checkpoint.copied_rows += row_count;
-            checkpoint.updated_at_ms = now_ms();
+            checkpoint.updated_at_ms = now_ms()?;
             checkpoint.heartbeat_at_ms = checkpoint.updated_at_ms;
             update_checkpoint(&txn, checkpoint).await?;
             aster_forge_db::transaction::commit(txn)
@@ -119,7 +119,7 @@ pub(super) async fn copy_tables_with_resume(
         checkpoint.current_table_index =
             usize_to_i64(table_index.saturating_add(1), "next migration table index")?;
         checkpoint.current_table_offset = 0;
-        checkpoint.updated_at_ms = now_ms();
+        checkpoint.updated_at_ms = now_ms()?;
         checkpoint.heartbeat_at_ms = checkpoint.updated_at_ms;
         update_checkpoint(target, checkpoint).await?;
     }

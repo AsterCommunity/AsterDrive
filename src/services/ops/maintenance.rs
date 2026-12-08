@@ -44,7 +44,13 @@ pub struct BlobMaintenanceStats {
 pub async fn cleanup_expired_completed_upload_sessions(
     state: &PrimaryAppState,
 ) -> Result<UploadSessionMaintenanceStats> {
-    let now = state.forge_stores.clock.now();
+    let now =
+        state
+            .forge_stores
+            .clock
+            .now_unlocked(aster_forge_db::clock::WaitBound::RowLocksOf(
+                "an upload session transaction",
+            ))?;
     let mut last_id: Option<String> = None;
     let mut stats = UploadSessionMaintenanceStats {
         file_create_idempotencies_deleted: file_create_idempotency_repo::delete_expired(

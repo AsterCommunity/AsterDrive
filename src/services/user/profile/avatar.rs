@@ -3,7 +3,6 @@
 use actix_multipart::Multipart;
 use actix_web::HttpResponse;
 use aster_forge_db::transaction;
-use chrono::Utc;
 use sea_orm::Set;
 use std::time::{Duration, Instant};
 
@@ -305,7 +304,7 @@ async fn publish_staged_avatar(
                 .await?;
                 *callback_published_prefix.lock() = Some(prefix);
 
-                let now = state.forge_stores.clock.now();
+                let now = state.forge_stores.clock.now(&locked_user)?;
                 let saved = match current_profile.clone() {
                     Some(current) => {
                         let mut active: user_profile::ActiveModel = current.into();
@@ -412,7 +411,7 @@ pub async fn set_avatar_source(
             return Ok::<_, AsterError>((user, None, None));
         }
 
-        let now = state.forge_stores().clock.now();
+        let now = state.forge_stores().clock.now(&user)?;
         let saved = match existing.clone() {
             Some(current) => {
                 let next_version = next_avatar_version(Some(&current))?;

@@ -7,7 +7,7 @@ use crate::errors::{AsterError, Result};
 use crate::storage::DriverRegistry;
 use aster_drive_metrics::SharedMetricsRecorder;
 use aster_forge_utils::id::RuntimeId;
-use aster_forge_utils::time::{Clock, SystemClock};
+use aster_forge_utils::time::{SystemClock, TimeSource};
 use std::sync::Arc;
 
 pub(super) struct CommonRuntimeParts {
@@ -36,8 +36,8 @@ pub(super) async fn prepare_common(
     // One runtime id per process: the config sync instance, the mail outbox claimant and the
     // owner of every runtime lease and scheduled task claim.
     let instance = RuntimeId::generate();
-    // The process's one clock: production reads the system clock.
-    let clock: Arc<dyn Clock> = Arc::new(SystemClock);
+    // The process's one time source: production reads the system clock.
+    let time_source: Arc<dyn TimeSource> = Arc::new(SystemClock);
     let config_sync = aster_forge_config::build_config_sync_runtime_with_runtime_id(
         &cfg.config_sync,
         crate::config::PRODUCT_NAMESPACE,
@@ -60,8 +60,14 @@ pub(super) async fn prepare_common(
         )?)
         .map_err(|error| AsterError::config_error(error.to_string()))?;
     let mut db_handles = db::connection::open(&cfg.database_config()?, &metrics).await?;
-    let initialized =
-        initialize_database_state(db_handles.writer(), cfg.as_ref(), mode, instance, clock).await?;
+    let initialized = initialize_database_state(
+        db_handles.writer(),
+        cfg.as_ref(),
+        mode,
+        instance,
+        time_source,
+    )
+    .await?;
     let connector_registry = Arc::new(initialized.connector_registry);
     if matches!(mode, NodeRuntimeMode::Primary) {
         crate::services::ops::deployment::validate_primary_topology(
@@ -153,19 +159,19 @@ pub struct InitializedDatabase {
 
 /// Apply schema migrations and initialize product configuration before opening listeners.
 /// Fresh deployments remain in administrator/storage setup instead of creating an implicit storage policy.
-/// `instance` is the process's runtime id and `clock` its one clock, which every Forge store and
-/// every time-sensitive product rule reads.
+/// `instance` is the process's runtime id and `time_source` its one time source, behind the clock
+/// every Forge store and every time-sensitive product rule reads.
 pub async fn initialize_database_state(
     database: &sea_orm::DatabaseConnection,
     cfg: &crate::config::Config,
     mode: NodeRuntimeMode,
     instance: RuntimeId,
-    clock: Arc<dyn Clock>,
+    time_source: Arc<dyn TimeSource>,
 ) -> Result<InitializedDatabase> {
     // TODO(qiniu-native-0.8.0): remove the one-time V1 online conversion entry
     // after the native Kodo upgrade window closes.
     crate::storage::connectors::qiniu::upgrade::convert(database, cfg).await?;
-    let forge_stores = crate::db::connection::migrate(database, instance, clock).await?;
+    let forge_stores = crate::db::connection::migrate(database, instance, time_source).await?;
     let connector_registry = crate::storage::connectors::builtin_storage_connector_registry()?;
 
     if let Some(sqlite_search) = db::sqlite_search::ensure_sqlite_search_ready(database).await? {

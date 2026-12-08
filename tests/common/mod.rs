@@ -1089,14 +1089,14 @@ pub async fn setup_with_pool_size(pool_size: u32) -> PrimaryAppState {
     .await
 }
 
-/// A clean test state whose one clock (`state.forge_stores.clock`) is `clock`, for tests that
+/// A clean test state whose one clock (`state.forge_stores.clock`) reads `source`, for tests that
 /// assert time behaviour: pass an `aster_forge_utils::time::ManualClock` and move it instead of
 /// sleeping. Every Forge store and every product rule of the state reads it.
 pub async fn setup_with_clock(
-    clock: std::sync::Arc<dyn aster_forge_utils::time::Clock>,
+    source: std::sync::Arc<dyn aster_forge_utils::time::TimeSource>,
 ) -> PrimaryAppState {
     let database_url = resolve_test_database_url().await;
-    setup_with_database_url_and_pool_size(&database_url, 1, clock).await
+    setup_with_database_url_and_pool_size(&database_url, 1, source).await
 }
 
 /// 构建使用内存缓存的测试 PrimaryAppState。
@@ -1625,7 +1625,7 @@ pub async fn setup_with_database_url(database_url: &str) -> PrimaryAppState {
 async fn setup_with_database_url_and_pool_size(
     database_url: &str,
     pool_size: u32,
-    clock: std::sync::Arc<dyn aster_forge_utils::time::Clock>,
+    time_source: std::sync::Arc<dyn aster_forge_utils::time::TimeSource>,
 ) -> PrimaryAppState {
     let pool_size = if database_url.starts_with("sqlite:") {
         1
@@ -1667,7 +1667,7 @@ async fn setup_with_database_url_and_pool_size(
     let forge_stores = aster_drive::db::connection::migrate(
         &db,
         aster_forge_utils::id::RuntimeId::generate(),
-        clock,
+        time_source,
     )
     .await
     .unwrap();

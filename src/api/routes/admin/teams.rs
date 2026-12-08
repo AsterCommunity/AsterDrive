@@ -269,7 +269,13 @@ pub async fn export_team_audit_logs(
         audit::AuditLogFilters::from_query(&query),
     )
     .await?;
-    Ok(crate::api::routes::audit_csv::response(export))
+    Ok(crate::api::routes::audit_csv::response(
+        export,
+        state
+            .forge_stores
+            .clock
+            .now_unlocked(aster_forge_db::clock::WaitBound::NoLock)?,
+    ))
 }
 
 /// Lists a team's members with pagination, filtering, and sorting.

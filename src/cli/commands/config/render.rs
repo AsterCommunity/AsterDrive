@@ -354,7 +354,7 @@ mod tests {
     #[test]
     fn human_values_escape_terminal_controls_without_changing_json_or_multiline_summaries() {
         let raw = "猫's \\ path\x1b[2J\x1b]0;spoofed\x07\r\t\u{009b}31m";
-        let config = preview_system_config("custom.terminal", raw);
+        let config = preview_system_config("custom.terminal", raw, chrono::DateTime::UNIX_EPOCH);
         let palette = CliTerminalPalette::new(false);
         let entry = render_config_entry_human(ConfigCommandKind::Preview, &config, &palette);
         let list = render_config_list_human(
@@ -385,7 +385,11 @@ mod tests {
                 serde_json::from_str(&render_success(format, &report)).unwrap();
             assert_eq!(output["data"]["preview"]["data"]["value"], raw);
         }
-        let multiline = preview_system_config("custom.multiline", "line one\nline two\x1b[2J");
+        let multiline = preview_system_config(
+            "custom.multiline",
+            "line one\nline two\x1b[2J",
+            chrono::DateTime::UNIX_EPOCH,
+        );
         assert_eq!(
             format_config_list_value(&multiline, &palette),
             summarize_multiline_value("line one\nline two\x1b[2J")
@@ -394,7 +398,7 @@ mod tests {
 
     #[test]
     fn human_entry_status_distinguishes_planned_unchanged_and_completed_actions() {
-        let config = preview_system_config("custom.status", "value");
+        let config = preview_system_config("custom.status", "value", chrono::DateTime::UNIX_EPOCH);
         let palette = CliTerminalPalette::new(false);
         for (kind, expected) in [
             (ConfigCommandKind::Preview, "planned, not written"),
