@@ -1399,7 +1399,8 @@ async fn test_postgres_migrations_keep_bounded_backfills_with_single_connection_
     assert_eq!(
         history,
         aster_forge_db_migration::ProductHistory::Current {
-            pending: Vec::new()
+            applied: aster_drive_migration::current_migration_names(),
+            pending: Vec::new(),
         }
     );
 
@@ -1785,7 +1786,8 @@ async fn test_mysql_concurrent_fresh_database_migrations_are_serialized() {
     assert_eq!(
         history,
         aster_forge_db_migration::ProductHistory::Current {
-            pending: Vec::new()
+            applied: aster_drive_migration::current_migration_names(),
+            pending: Vec::new(),
         }
     );
 

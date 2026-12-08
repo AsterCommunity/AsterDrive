@@ -1,6 +1,6 @@
 use super::{
     ENV_PREFIX, ensure_default_config_exists, load_from_path, load_read_only_from_path,
-    validate_environment_key_collisions,
+    refuse_environment_collisions,
 };
 use aster_forge_config::environment::EnvironmentKeys;
 
@@ -126,18 +126,30 @@ fn environment_paths_follow_parser_case_and_dot_normalization() {
             .build()
             .unwrap();
         assert_eq!(parsed.get_string("auth.jwt_secret").unwrap(), "alias-value");
-        let error =
-            validate_environment_key_collisions(["ASTER__AUTH__JWT_SECRET".into(), alias.into()])
-                .unwrap_err();
-        assert!(error.to_string().contains("auth.jwt_secret"));
+        let error = refuse_environment_collisions(&EnvironmentKeys::from_names(
+            ENV_PREFIX,
+            ["ASTER__AUTH__JWT_SECRET", alias],
+        ))
+        .unwrap_err();
+        assert!(error.to_string().contains("auth.jwt_secret"), "{error}");
+        assert!(error.to_string().contains(alias), "{error}");
     }
-    validate_environment_key_collisions([
-        "ASTER__AUTH__JWT_SECRET".into(),
-        "ASTER__SERVER__PORT".into(),
-        "UNRELATED_ENVIRONMENT".into(),
-        "ASTER_CONFIG_FILE".into(),
-    ])
+    refuse_environment_collisions(&EnvironmentKeys::from_names(
+        ENV_PREFIX,
+        [
+            "ASTER__AUTH__JWT_SECRET",
+            "ASTER__SERVER__PORT",
+            "UNRELATED_ENVIRONMENT",
+            "ASTER_CONFIG_FILE",
+        ],
+    ))
     .unwrap();
+    // A key and a key below it collide too: config-rs would apply them in random order.
+    refuse_environment_collisions(&EnvironmentKeys::from_names(
+        ENV_PREFIX,
+        ["ASTER__AUTH", "ASTER__AUTH__JWT_SECRET"],
+    ))
+    .unwrap_err();
 }
 
 #[test]
@@ -173,7 +185,7 @@ fn conflicting_environment_aliases_fail_closed_before_config_writes() {
         load_read_only_from_path(&dir, &path, Some(&process_environment())),
     ] {
         let error = result.unwrap_err().to_string();
-        assert!(error.contains("multiple environment variables normalize"));
+        assert!(error.contains("collide on"), "{error}");
         assert!(error.contains("auth.jwt_secret"));
         assert!(!error.contains("canonical-secret"));
         assert!(!error.contains("attacker-secret"));

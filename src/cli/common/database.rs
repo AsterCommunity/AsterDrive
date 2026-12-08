@@ -38,36 +38,14 @@ where
         &aster_drive_migration::forge_migrations(),
     )
     .await
-    .map_err(|error| match error {
-        aster_forge_db_migration::ForgeMigrationsError::UnknownHistory(unknown) => {
-            AsterError::validation_error(format!(
-                "database contains unknown AsterForge migration versions: {}",
-                unknown.unknown.join(", ")
-            ))
-        }
-        // The CLI reports to the operator: the cause chain names the failed step.
-        // TODO(AF #431): match Forge's refusal kind instead of listing the variants; remove when
-        // ForgeMigrationsError exposes it.
-        other => AsterError::database_operation(other.operator_detail().to_string()),
-    })?;
+    .map_err(history_error)?;
     let product =
         aster_forge_db_migration::inspect_product_history::<aster_drive_migration::Migrator, _>(
             db,
             &aster_drive_migration::database_migration_lock_options(),
         )
         .await
-        .map_err(|error| match error {
-            // Refused histories: the message says what the operator does next.
-            // TODO(AF #431): match Forge's refusal kind instead of listing the variants; remove when
-            // ForgeMigrationsError exposes it.
-            aster_forge_db_migration::ForgeMigrationsError::UnanchoredProductHistory(_)
-            | aster_forge_db_migration::ForgeMigrationsError::BelowUpgradeFloor(_)
-            | aster_forge_db_migration::ForgeMigrationsError::UnknownProductHistory(_)
-            | aster_forge_db_migration::ForgeMigrationsError::ProductHistoryGap(_) => {
-                AsterError::validation_error(error.to_string())
-            }
-            other => AsterError::database_operation(other.operator_detail().to_string()),
-        })?;
+        .map_err(history_error)?;
 
     let mut pending = match forge {
         aster_forge_db_migration::ForgeHistory::Empty => vec![FORGE_HISTORY_EMPTY.to_string()],
@@ -75,6 +53,21 @@ where
     };
     pending.extend(product.pending().iter().cloned());
     Ok(pending)
+}
+
+/// A refused history is the operator's to resolve (the message says how): a validation error.
+/// Anything else (a read failure, a product bug) is a database error carrying the operator
+/// detail; the CLI reports to the operator, never to a client.
+fn history_error(error: aster_forge_db_migration::ForgeMigrationsError) -> AsterError {
+    match error.kind() {
+        aster_forge_db_migration::ForgeMigrationsErrorKind::RefusedHistory => {
+            AsterError::validation_error(error.to_string())
+        }
+        aster_forge_db_migration::ForgeMigrationsErrorKind::Misconfigured
+        | aster_forge_db_migration::ForgeMigrationsErrorKind::Failed => {
+            AsterError::database_operation(error.operator_detail().to_string())
+        }
+    }
 }
 
 pub(in crate::cli) async fn scalar_i64<C>(db: &C, backend: DbBackend, sql: &str) -> Result<i64>

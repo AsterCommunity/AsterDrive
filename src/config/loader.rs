@@ -7,11 +7,10 @@ use super::schema::Config;
 use crate::errors::{AsterError, MapAsterErr, Result};
 use aster_forge_config::config_migrations::{
     ConfigMigration, ConfigMigrationError, ConfigMigrations, LEGACY_LOGGING_OUTPUTS,
-    migrate_config, migrate_config_content,
+    migrate_config, migrate_config_read_only,
 };
 use aster_forge_config::environment::EnvironmentKeys;
 use config::{Config as RawConfig, Environment, File, FileFormat};
-use std::collections::HashSet;
 use std::path::{Path, PathBuf};
 use toml_edit::{DocumentMut, Item, Table, value};
 
@@ -28,10 +27,10 @@ pub struct ConfigLoadReport {
     config_path: PathBuf,
     default_created: bool,
     stable_defaults_added: bool,
-    // TODO(AF #430): Forge reports applied migrations only through logs emitted before logging
-    // is configured; the startup prints these to stderr until it returns them for the operator.
-    migrated: Vec<String>,
-    migration_backup: Option<PathBuf>,
+    /// Forge's report of the `config.toml` migrations (changes by key path, the backup), for
+    /// the operator; `None` when nothing was migrated. Migrations run before logging is set up,
+    /// so this is their only record.
+    migration: Option<String>,
 }
 
 impl ConfigLoadReport {
@@ -43,18 +42,9 @@ impl ConfigLoadReport {
     /// Human-readable `[INFO]` messages describing the load outcome, for
     /// startup logging and CLI output.
     pub fn messages(&self) -> Vec<String> {
-        let mut messages = Vec::with_capacity(4 + self.migrated.len());
-        for change in &self.migrated {
-            messages.push(format!(
-                "[INFO] Migrated {}: {change}",
-                self.config_path.display()
-            ));
-        }
-        if let Some(backup) = &self.migration_backup {
-            messages.push(format!(
-                "[INFO] Saved the configuration as it was before the migration to: {}",
-                backup.display()
-            ));
+        let mut messages = Vec::with_capacity(4);
+        if let Some(migration) = &self.migration {
+            messages.extend(migration.lines().map(|line| format!("[INFO] {line}")));
         }
         if self.default_created {
             messages.push(format!(
@@ -174,45 +164,16 @@ fn map_static_config_error(error: config::ConfigError) -> AsterError {
     }
 }
 
-/// config-rs's `Environment` source lowercases the whole name (Unicode), removes `<prefix>__` and
-/// turns every `__` into `.`, so several names can set one key. Reject colliding spellings instead
-/// of letting process-environment iteration order choose authentication or deployment authority.
-/// Values are never read. The name handling matches `EnvironmentKeys`; config-rs's path grammar
-/// (array subscripts, unparsable names as literal keys) is not modelled here.
-// TODO(AF #432): use `EnvironmentKeys::collisions()`; remove this normalization when it lands.
-fn validate_environment_key_collisions(keys: impl IntoIterator<Item = String>) -> Result<()> {
-    let prefix = format!(
-        "{}{}",
-        ENV_PREFIX.to_lowercase(),
-        aster_forge_config::environment::ENVIRONMENT_SEPARATOR
-    );
-    let mut seen = HashSet::new();
-    for key in keys {
-        let folded = key.to_lowercase();
-        let Some(key) = folded.strip_prefix(prefix.as_str()) else {
-            continue;
-        };
-        let key = key.replace(aster_forge_config::environment::ENVIRONMENT_SEPARATOR, ".");
-        if !seen.insert(key.clone()) {
-            let diagnostic_key = key
-                .chars()
-                .take(96)
-                .filter(|character| {
-                    character.is_ascii_alphanumeric() || matches!(character, '.' | '_' | '-')
-                })
-                .collect::<String>();
-            return Err(AsterError::config_error(format!(
-                "multiple environment variables normalize to configuration key '{diagnostic_key}' (values redacted)"
-            )));
-        }
+/// Refuses environment variables that set the same key, or a key and something below it:
+/// config-rs applies them in `HashMap` order, so the effective value (an authentication secret,
+/// the deployment authority) would be random. Names only, never values.
+fn refuse_environment_collisions(environment: &EnvironmentKeys) -> Result<()> {
+    match environment.collisions().next() {
+        Some(collision) => Err(AsterError::config_error(format!(
+            "{collision} (values redacted)"
+        ))),
+        None => Ok(()),
     }
-    Ok(())
-}
-
-fn validate_process_environment_keys() -> Result<()> {
-    validate_environment_key_collisions(
-        std::env::vars_os().filter_map(|(key, _)| key.into_string().ok()),
-    )
 }
 
 pub fn load() -> Result<LoadedConfig> {
@@ -235,8 +196,8 @@ fn load_from_path(
     environment: Option<&EnvironmentKeys>,
 ) -> Result<LoadedConfig> {
     let include_env = environment.is_some();
-    if include_env {
-        validate_process_environment_keys()?;
+    if let Some(environment) = environment {
+        refuse_environment_collisions(environment)?;
     }
     let env_sets_key = |path: &[&str]| environment.is_some_and(|keys| keys.sets(path));
     // Before anything else reads or writes the file, so a renamed key is moved, not generated.
@@ -285,8 +246,7 @@ fn load_from_path(
             config_path: config_path.to_path_buf(),
             default_created,
             stable_defaults_added,
-            migrated: migration.applied().to_vec(),
-            migration_backup: migration.backup().map(Path::to_path_buf),
+            migration: (!migration.is_empty()).then(|| migration.to_string()),
         },
     })
 }
@@ -299,30 +259,17 @@ fn load_read_only_from_path(
     environment: Option<&EnvironmentKeys>,
 ) -> Result<Config> {
     let include_env = environment.is_some();
-    if include_env {
-        validate_process_environment_keys()?;
+    if let Some(environment) = environment {
+        refuse_environment_collisions(environment)?;
     }
-    // TODO(AF #430): Forge's read-only migration helper reads the file; remove this read when it
-    // lands.
-    let content = match std::fs::read_to_string(config_path) {
-        Ok(content) => Some(content),
-        Err(error) if error.kind() == std::io::ErrorKind::NotFound => None,
-        Err(error) => {
-            return Err(AsterError::config_error(format!(
-                "failed to read {}: {error}",
-                config_path.display()
-            )));
-        }
-    };
     let mut builder = RawConfig::builder();
-    if let Some(content) = content {
-        let migrated = migrate_config_content(
-            config_path,
-            &content,
-            &CONFIG_MIGRATIONS,
-            |path: &[&str]| environment.is_some_and(|keys| keys.sets(path)),
-        )
-        .map_err(map_config_migration_error)?;
+    // A missing file loads the defaults, as before.
+    if let Some(migrated) =
+        migrate_config_read_only(config_path, &CONFIG_MIGRATIONS, |path: &[&str]| {
+            environment.is_some_and(|keys| keys.sets(path))
+        })
+        .map_err(map_config_migration_error)?
+    {
         builder = builder.add_source(File::from_str(migrated.content(), FileFormat::Toml));
     }
     if include_env {

@@ -43,7 +43,7 @@ fn load_migrates_the_previous_logging_keys_and_keeps_a_backup() {
     );
     let messages = loaded.report.messages();
     assert!(
-        messages.iter().any(|message| message.contains("Migrated")),
+        messages.iter().any(|message| message.contains("migrated")),
         "{messages:?}"
     );
     assert!(

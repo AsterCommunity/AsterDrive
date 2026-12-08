@@ -2344,7 +2344,8 @@ async fn fresh_postgres_concurrent_primaries_share_startup_and_setup_state_machi
     assert_eq!(
         history,
         aster_forge_db_migration::ProductHistory::Current {
-            pending: Vec::new()
+            applied: aster_drive_migration::current_migration_names(),
+            pending: Vec::new(),
         }
     );
     assert_eq!(

@@ -82,7 +82,8 @@ async fn assert_current_schema(database_url: &str) {
     assert_eq!(
         history,
         aster_forge_db_migration::ProductHistory::Current {
-            pending: Vec::new()
+            applied: aster_drive_migration::current_migration_names(),
+            pending: Vec::new(),
         }
     );
     let schema = aster_drive_migration::SchemaManager::new(&database);
@@ -236,7 +237,8 @@ async fn fresh_server_installs_and_restarts(backend: DbBackend, mode: &str) {
     assert_eq!(
         history,
         aster_forge_db_migration::ProductHistory::Current {
-            pending: Vec::new()
+            applied: aster_drive_migration::current_migration_names(),
+            pending: Vec::new(),
         }
     );
     if mode == "primary" {
