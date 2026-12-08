@@ -5,7 +5,7 @@ use crate::common;
 
 use aster_drive_migration::{Migrator, MigratorTrait};
 use aster_forge_db_migration::test_support::ProductMigrationStop;
-use aster_forge_db_migration::{ForgeMigrationsError, ProductHistory};
+use aster_forge_db_migration::{ForgeMigrationsError, ForgeMigrationsErrorKind, ProductHistory};
 use sea_orm::{ConnectionTrait, Database, DatabaseConnection, Statement};
 
 // TODO(AF #403): one schema-equals-entities check per backend (Drive's entity tables plus the
@@ -198,16 +198,8 @@ async fn product_history(db: &DatabaseConnection) -> Result<ProductHistory, Forg
     .await
 }
 
-/// Whether the v0.7.3 floor migration's column exists: a refused run must not have applied it.
-async fn has_floor_migration_column(db: &DatabaseConnection) -> bool {
-    aster_drive_migration::SchemaManager::new(db)
-        .has_column("webdav_accounts", "access_mode")
-        .await
-        .expect("the schema should read")
-}
-
 #[tokio::test]
-async fn a_history_older_than_v0_7_3_is_refused_before_any_change() {
+async fn a_history_older_than_v0_7_3_is_refused_with_drives_floor() {
     let db = single_writer_sqlite().await;
     common::migrations::migrate_until(
         &db,
@@ -215,7 +207,6 @@ async fn a_history_older_than_v0_7_3_is_refused_before_any_change() {
     )
     .await
     .expect("the history just before v0.7.3 should apply");
-    assert!(!has_floor_migration_column(&db).await);
 
     // The CLI preflight and `doctor` refuse it as the run does.
     assert!(matches!(
@@ -227,6 +218,9 @@ async fn a_history_older_than_v0_7_3_is_refused_before_any_change() {
     let error = aster_drive_migration::run(&db)
         .await
         .expect_err("a pre-v0.7.3 history must be refused");
+    // That a refusal changes nothing is Forge's contract, tested there; this proves Drive's
+    // configuration: its floor, refused as a history the operator resolves.
+    assert_eq!(error.kind(), ForgeMigrationsErrorKind::RefusedHistory);
     assert!(
         matches!(error, ForgeMigrationsError::BelowUpgradeFloor(floor)
             if floor == aster_drive_migration::UPGRADE_FLOOR),
@@ -237,10 +231,6 @@ async fn a_history_older_than_v0_7_3_is_refused_before_any_change() {
             .to_string()
             .contains("upgrade to v0.7.3 and start it once, then upgrade to this release"),
         "the refusal tells the operator what to do: {error}"
-    );
-    assert!(
-        !has_floor_migration_column(&db).await,
-        "the refusal must not apply the floor migration or any after it"
     );
 }
 
@@ -261,7 +251,6 @@ async fn a_v0_7_3_history_upgrades() {
         Some("m20261130_000001_user_email_claims")
     );
 
-    assert!(has_floor_migration_column(&db).await);
     assert_eq!(
         history.applied().last().map(String::as_str),
         Some(aster_drive_migration::UPGRADE_FLOOR.migration())
