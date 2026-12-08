@@ -21,6 +21,15 @@ pub(crate) const SHARED: &str = r#"<?xml version="1.0" encoding="utf-8" ?>
   <D:owner>test</D:owner>
 </D:lockinfo>"#;
 
+pub(crate) const LOCKDISCOVERY: &str = r#"<?xml version="1.0" encoding="utf-8" ?>
+<D:propfind xmlns:D="DAV:"><D:prop><D:lockdiscovery/></D:prop></D:propfind>"#;
+
+/// The first lock token a response body names.
+pub(crate) fn token_in(body: &str) -> String {
+    let start = body.find("urn:uuid:").expect("the body names a lock token");
+    body[start..start + "urn:uuid:".len() + 36].to_owned()
+}
+
 pub(crate) const PROPPATCH: &str = r#"<?xml version="1.0" encoding="utf-8" ?>
 <D:propertyupdate xmlns:D="DAV:" xmlns:Z="urn:test">
   <D:set><D:prop><Z:note>changed</Z:note></D:prop></D:set>
@@ -77,7 +86,13 @@ async fn member(state: &PrimaryAppState, name: &str) -> user::Model {
     user
 }
 
-async fn account(state: &PrimaryAppState, user_id: i64, team_id: i64) -> String {
+/// A WebDAV account of `user_id` on the team, mounted at `root_folder_id` (`None`: the whole team).
+pub(crate) async fn account(
+    state: &PrimaryAppState,
+    user_id: i64,
+    team_id: i64,
+    root_folder_id: Option<i64>,
+) -> String {
     let now = Utc::now();
     let username = format!("dav-{}", uuid::Uuid::new_v4().simple());
     let password = format!("TEST_PASSWORD_{}", uuid::Uuid::new_v4().simple());
@@ -86,7 +101,7 @@ async fn account(state: &PrimaryAppState, user_id: i64, team_id: i64) -> String 
         team_id: Set(Some(team_id)),
         username: Set(username.clone()),
         password_hash: Set(aster_forge_crypto::hash_password(&password).unwrap()),
-        root_folder_id: Set(None),
+        root_folder_id: Set(root_folder_id),
         is_active: Set(true),
         created_at: Set(now),
         updated_at: Set(now),
@@ -127,9 +142,9 @@ pub(crate) async fn team_principals(state: &PrimaryAppState) -> TeamPrincipals {
         team_id: team.id,
         alice_id: alice.id,
         bob_id: bob.id,
-        alice: account(state, alice.id, team.id).await,
-        alice_second: account(state, alice.id, team.id).await,
-        bob: account(state, bob.id, team.id).await,
+        alice: account(state, alice.id, team.id, None).await,
+        alice_second: account(state, alice.id, team.id, None).await,
+        bob: account(state, bob.id, team.id, None).await,
     }
 }
 
