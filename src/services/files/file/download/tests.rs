@@ -398,7 +398,9 @@ where
         policy_snapshot,
         config: Arc::new(config),
         cache,
-        config_sync: aster_forge_config::ConfigSyncRuntime::disabled_for_test("aster_drive"),
+        config_sync: aster_forge_config::ConfigSyncRuntime::disabled_for_test(
+            crate::config::PRODUCT_NAMESPACE,
+        ),
         metrics: aster_drive_metrics::NoopMetrics::arc(),
         mail_sender: sender::runtime_sender(runtime_config),
         storage_change_bus,

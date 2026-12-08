@@ -417,6 +417,9 @@ aster_forge_config = { workspace = true, features = ["test-support"] }
 aster_forge_mail = { workspace = true, features = ["test-support"] }
 aster_forge_runtime = { workspace = true, features = ["test-support"] }
 aster_forge_tasks = { workspace = true, features = ["test-support"] }
+# The migration stepper of the upgrade tests (`tests/common/migrations.rs`) and the
+# schema-equals-entities check.
+aster_forge_db_migration = { workspace = true, features = ["test-support"] }
 # `ManualClock` for tests that move a store's clock.
 aster_forge_utils = { workspace = true, features = ["test-support"] }
 aster_forge_test = { workspace = true, features = ["mysql", "postgres", "process", "redis", "smtp"] }

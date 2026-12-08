@@ -46,7 +46,8 @@ const MIGRATION_TAG_NORMALIZED_NAME: &str = "migrated tag";
 const MIGRATION_TAG_COLOR: &str = "#2563eb";
 const MIGRATION_TAG_PROPERTY_NAMESPACE: &str = "system.tags";
 const MIGRATION_SCHEDULED_TASK_NAME: &str = "migration_fixture";
-const MIGRATION_RUNTIME_LEASE_ID: &str = "aster_drive.migration_fixture";
+const MIGRATION_RUNTIME_LEASE_ID: aster_forge_utils::reverse_dns::ReverseDns =
+    aster_forge_utils::reverse_dns::ReverseDns::new("com.astercosm.drive.migration_fixture");
 const MIGRATION_FILE_CREATE_KEY_HASH: &str =
     "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef";
 const MIGRATION_FILE_CREATE_FINGERPRINT: &str =

@@ -1074,10 +1074,10 @@ async fn audit_access_keeps_target_snapshots_and_never_rewrites_missing_names() 
     assert_eq!(body["data"]["items"][0]["entity_name"], "supporttarget");
     // Missing names are represented by stable IDs; do not reattribute history to the current account name.
     // Recorded without a name, newest first in the list.
-    state
-        .forge_stores
-        .audit_logs
-        .create_many(vec![aster_forge_audit::AuditLogCreate {
+    common::audit::seed_audit_at(
+        state.writer_db(),
+        record.created_at + chrono::Duration::seconds(1),
+        vec![aster_forge_audit::AuditLogCreate {
             idempotency_key: common::audit_key(),
             user_id: record.user_id,
             action: record.action.clone(),
@@ -1087,10 +1087,10 @@ async fn audit_access_keeps_target_snapshots_and_never_rewrites_missing_names() 
             details: record.details.clone(),
             ip_address: record.ip_address.clone(),
             user_agent: record.user_agent.clone(),
-            created_at: record.created_at + chrono::Duration::seconds(1),
-        }])
-        .await
-        .unwrap();
+        }],
+    )
+    .await
+    .unwrap();
     let response = test::call_service(
         &app,
         get(

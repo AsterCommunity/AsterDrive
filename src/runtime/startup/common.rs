@@ -37,10 +37,17 @@ pub(super) async fn prepare_common(
     let instance = RuntimeId::generate();
     let config_sync = aster_forge_config::build_config_sync_runtime_with_runtime_id(
         &cfg.config_sync,
-        crate::services::ops::config::runtime::CONFIG_RELOAD_NAMESPACE,
+        crate::config::PRODUCT_NAMESPACE,
         instance.to_string(),
     )
-    .map_err(crate::services::ops::config::runtime::map_config_core_error)?;
+    .map_err(|error| {
+        // Startup only: the cause (an invalid endpoint, a negative Redis database) is for the
+        // operator.
+        AsterError::config_error(format!(
+            "config sync cannot start: {}",
+            error.operator_detail()
+        ))
+    })?;
     let metrics =
         aster_drive_metrics::create_metrics_recorder(crate::config::metrics::create_provider(
             &cfg.observability,

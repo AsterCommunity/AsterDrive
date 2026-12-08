@@ -366,7 +366,9 @@ async fn log_uses_owned_writer_and_flush_keeps_admission_open() {
         policy_snapshot: std::sync::Arc::new(crate::storage::PolicySnapshot::new()),
         config: std::sync::Arc::new(crate::config::Config::default()),
         cache,
-        config_sync: aster_forge_config::ConfigSyncRuntime::disabled_for_test("aster_drive"),
+        config_sync: aster_forge_config::ConfigSyncRuntime::disabled_for_test(
+            crate::config::PRODUCT_NAMESPACE,
+        ),
         metrics: aster_drive_metrics::NoopMetrics::arc(),
         mail_sender: aster_forge_mail::memory_sender(),
         storage_change_bus,
@@ -483,7 +485,9 @@ async fn follower_state_can_record_allowed_audit_log() {
         policy_snapshot: std::sync::Arc::new(crate::storage::PolicySnapshot::new()),
         config: std::sync::Arc::new(crate::config::Config::default()),
         cache,
-        config_sync: aster_forge_config::ConfigSyncRuntime::disabled_for_test("aster_drive"),
+        config_sync: aster_forge_config::ConfigSyncRuntime::disabled_for_test(
+            crate::config::PRODUCT_NAMESPACE,
+        ),
         metrics: aster_drive_metrics::NoopMetrics::arc(),
     };
 
@@ -553,7 +557,9 @@ async fn log_with_details_skips_details_when_action_scope_excludes_action() {
         policy_snapshot: std::sync::Arc::new(crate::storage::PolicySnapshot::new()),
         config: std::sync::Arc::new(crate::config::Config::default()),
         cache,
-        config_sync: aster_forge_config::ConfigSyncRuntime::disabled_for_test("aster_drive"),
+        config_sync: aster_forge_config::ConfigSyncRuntime::disabled_for_test(
+            crate::config::PRODUCT_NAMESPACE,
+        ),
         metrics: aster_drive_metrics::NoopMetrics::arc(),
         mail_sender: aster_forge_mail::memory_sender(),
         storage_change_bus,

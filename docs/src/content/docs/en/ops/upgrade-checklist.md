@@ -12,7 +12,7 @@ Back up `config.toml`, the database and local storage first ([Backup and Restore
 | Change | What refuses startup | What to do | Handling |
 |---|---|---|---|
 | Upgrade floor v0.7.3 | A database whose migration history is older than v0.7.3 | Upgrade to v0.7.3 first and start it once so its migrations run, then upgrade to this release | Manual |
-| Stop every old instance | Nothing refuses, but old and new instances must not run together: the migration moves five infrastructure tables in one cutover | Stop all instances, then start one new instance to migrate | Manual |
+| Stop every old instance | Nothing refuses, but old and new instances must not run together: the migration moves five infrastructure tables in one cutover, and the config-sync channel, the storage event channel and the runtime lease ids change, so old and new instances neither hear each other nor share leases | Stop all instances, then start one new instance to migrate | Manual |
 | Everyone signs in again | Nothing refuses: every stored session is revoked and tokens from older releases are rejected | Tell users and API clients to sign in again after the upgrade | Automatic |
 
 ## Configuration

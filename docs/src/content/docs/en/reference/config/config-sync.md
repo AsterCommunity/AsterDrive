@@ -13,7 +13,6 @@ This page explains notification and recovery behavior only. See [Load Balancing 
 [config_sync]
 backend = "disabled"
 endpoint = ""
-topic = "aster_drive.config_reload"
 ```
 
 ## What It Solves
@@ -44,7 +43,6 @@ Single-host, NAS, and one-process deployments do not need Redis:
 [config_sync]
 backend = "disabled"
 endpoint = ""
-topic = "aster_drive.config_reload"
 ```
 
 System settings and CLI writes continue to work when disabled; they simply do not emit cross-process notifications.
@@ -55,14 +53,13 @@ Every instance must:
 
 - connect to the same PostgreSQL, MySQL, or other shared authoritative database
 - connect to the same Redis service
-- use the same `topic`
+- use the same Redis database (the number in the endpoint URL)
 - enable `[config_sync]`
 
 ```toml
 [config_sync]
 backend = "redis"
 endpoint = "redis://127.0.0.1:6379/"
-topic = "aster_drive.config_reload"
 ```
 
 If Redis requires authentication, complete URL strings remain compatible. When a username or password contains reserved characters, prefer raw structured credentials:
@@ -91,17 +88,15 @@ Configuration synchronization does not replicate local SQLite files. Multiple in
 | --- | --- | --- |
 | `backend` | `"disabled"` | `disabled` or `redis` |
 | `endpoint` | `""` | Redis URL, used only with `backend = "redis"` |
-| `topic` | `"aster_drive.config_reload"` | Product reload topic; all instances in a group must match |
 
 Environment variables:
 
 ```bash
 ASTER__CONFIG_SYNC__BACKEND=redis
 ASTER__CONFIG_SYNC__ENDPOINT=redis://127.0.0.1:6379/
-ASTER__CONFIG_SYNC__TOPIC=aster_drive.config_reload
 ```
 
-When Redis configuration synchronization is enabled, AsterDrive derives a separate topic for cross-instance Storage SSE from the same instance configuration: `aster_drive.config_reload` maps to `aster_drive.storage_events`. Configuration reloads and file/folder change events do not share a Redis channel. Every instance must use the same `topic` to receive each other's events.
+The Redis channels derive from the product namespace and the endpoint's logical database: configuration reloads use `com:astercosm:drive:config_reload:db<N>` and cross-instance Storage SSE uses `com:astercosm:drive:storage_events:db<N>`, where `<N>` is the database number in `endpoint`. Redis Pub/Sub is not scoped by database on its own, so the number is part of the channel: deployments that share one Redis server stay apart by using different database numbers. Every instance of one deployment must use the same database. There is no `topic` setting: a configuration that still sets `[config_sync].topic`, in the file or as `ASTER__CONFIG_SYNC__TOPIC`, fails to load.
 
 Restart the process after changing `[config_sync]`. It is static startup configuration and is not changed dynamically through system settings.
 
@@ -152,7 +147,7 @@ Start at least two instances connected to the same database and Redis, then:
 4. Change a test custom configuration entry through the CLI and read it from another instance.
 5. Pause Redis and verify the reconnect warning plus a `sync.required` SSE event; restore Redis and confirm the subscription recovers automatically and the next change synchronizes again.
 
-Add Redis availability and topic consistency across instances to the [production launch checklist](/en/ops/launch-checklist/), and complete the cross-instance checks in [Load Balancing and Multi-Instance Deployments](/en/deploy/multi-instance/#launch-validation).
+Add Redis availability and a consistent Redis database across instances to the [production launch checklist](/en/ops/launch-checklist/), and complete the cross-instance checks in [Load Balancing and Multi-Instance Deployments](/en/deploy/multi-instance/#launch-validation).
 
 ## Common Problems
 
@@ -162,7 +157,7 @@ Check:
 
 - every instance enables `backend = "redis"`
 - `endpoint` is reachable from inside each host or container
-- `topic` matches exactly
+- every instance uses the same Redis database number in `endpoint`
 - every instance connects to the same database
 - logs do not show persistent Redis errors without a later `recovered` observation
 

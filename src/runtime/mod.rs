@@ -495,7 +495,7 @@ pub(crate) mod test_support {
                 .expect("the test cache should build"),
                 config: Arc::new(Config::default()),
                 config_sync: aster_forge_config::ConfigSyncRuntime::disabled_for_test(
-                    "aster_drive",
+                    crate::config::PRODUCT_NAMESPACE,
                 ),
             }
         }
@@ -602,7 +602,9 @@ mod tests {
             policy_snapshot: Arc::new(PolicySnapshot::new()),
             config: Arc::new(Config::default()),
             cache,
-            config_sync: aster_forge_config::ConfigSyncRuntime::disabled_for_test("aster_drive"),
+            config_sync: aster_forge_config::ConfigSyncRuntime::disabled_for_test(
+                crate::config::PRODUCT_NAMESPACE,
+            ),
             metrics: aster_drive_metrics::NoopMetrics::arc(),
             mail_sender: aster_forge_mail::memory_sender(),
             storage_change_bus,

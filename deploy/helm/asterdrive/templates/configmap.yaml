@@ -14,7 +14,6 @@ data:
   ASTER__SERVER__UPLOAD_TEMP_DIR: /data/.uploads
   ASTER__CACHE__BACKEND: redis
   ASTER__CONFIG_SYNC__BACKEND: redis
-  ASTER__CONFIG_SYNC__TOPIC: {{ .Values.config.configSyncTopic | quote }}
   ASTER__AUTH__BOOTSTRAP_INSECURE_COOKIES: "false"
   {{- range $key, $value := .Values.config.extra }}
   {{ $key }}: {{ $value | quote }}

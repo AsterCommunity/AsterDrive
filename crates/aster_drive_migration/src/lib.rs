@@ -617,7 +617,9 @@ fn sqlite_foreign_keys_error(error: DbErr) -> MigrationError {
     ))
 }
 
-fn database_migration_lock_options() -> aster_forge_db_migration::MigrationLockOptions {
+/// The cross-process migration lock every AsterDrive migration run takes (a persistent deployment
+/// contract: instances of different versions serialize on it).
+pub fn database_migration_lock_options() -> aster_forge_db_migration::MigrationLockOptions {
     aster_forge_db_migration::MigrationLockOptions::new(MIGRATION_LOCK_NAMESPACE)
         .with_postgres_advisory_key(POSTGRES_MIGRATION_LOCK_KEY)
         .with_postgres_transaction(false)

@@ -40,7 +40,7 @@ pub struct Config {
     #[serde(default)]
     pub cache: CacheConfig,
     /// Cross-node runtime config synchronization.
-    #[serde(default = "default_config_sync")]
+    #[serde(default)]
     pub config_sync: ConfigSyncConfig,
     /// Logging sinks and levels.
     #[serde(default)]
@@ -87,14 +87,6 @@ impl Config {
             .clone()
             .resolve(crate::config::paths::DEFAULT_CONFIG_SQLITE_DATABASE_URL)
             .map_err(Into::into)
-    }
-}
-
-fn default_config_sync() -> ConfigSyncConfig {
-    ConfigSyncConfig {
-        backend: aster_forge_config::CONFIG_SYNC_BACKEND_DISABLED.to_string(),
-        topic: "aster_drive.config_reload".to_string(),
-        ..ConfigSyncConfig::default()
     }
 }
 

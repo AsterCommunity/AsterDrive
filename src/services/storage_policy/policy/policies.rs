@@ -920,7 +920,7 @@ mod tests {
 
     async fn setup_state() -> crate::runtime::PrimaryAppState {
         setup_state_with_config_sync(aster_forge_config::ConfigSyncRuntime::disabled_for_test(
-            "aster_drive",
+            crate::config::PRODUCT_NAMESPACE,
         ))
         .await
     }
@@ -1076,7 +1076,7 @@ mod tests {
         let shared_notifier: aster_forge_config::SharedConfigChangeNotifier = notifier.clone();
         let state = setup_state_with_config_sync(
             aster_forge_config::ConfigSyncRuntime::with_notifier_for_test(
-                "aster_drive",
+                crate::config::PRODUCT_NAMESPACE,
                 "policy-notification-test",
                 shared_notifier,
             ),

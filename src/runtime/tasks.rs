@@ -12,10 +12,6 @@ use crate::services::task::SystemRuntimeTaskKind;
 use aster_forge_tasks::BackgroundTasks;
 
 const MAINTENANCE_CLEANUP_JITTER_CAP: Duration = Duration::from_secs(30);
-/// AsterDrive's namespace in the scheduled task catalog. The adoption migration moved the legacy
-/// `aster_drive` rows here (`m20261208_000002_import_forge_scheduled_tasks`).
-const SCHEDULED_TASK_NAMESPACE: aster_forge_utils::reverse_dns::ReverseDns =
-    aster_forge_utils::reverse_dns::ReverseDns::new("com.astercosm.drive");
 /// How long a scheduler leader's lease lasts without a renewal.
 pub const SCHEDULER_LEASE_TTL: Duration = Duration::from_secs(30);
 /// The runtime lease electing the scheduler leader.
@@ -175,7 +171,7 @@ async fn run_primary_runtime_group(
 ) {
     let stores = state.forge_stores.clone();
     let config = aster_forge_tasks::LeasedScheduledRuntimeConfig::new(
-        SCHEDULED_TASK_NAMESPACE,
+        crate::config::PRODUCT_NAMESPACE,
         SCHEDULER_LEASE_ID,
         stores.instance,
         stores.runtime_leases,
@@ -736,7 +732,9 @@ pub(crate) mod test_support {
             policy_snapshot: Arc::new(crate::storage::PolicySnapshot::new()),
             config: Arc::new(crate::config::Config::default()),
             cache,
-            config_sync: aster_forge_config::ConfigSyncRuntime::disabled_for_test("aster_drive"),
+            config_sync: aster_forge_config::ConfigSyncRuntime::disabled_for_test(
+                crate::config::PRODUCT_NAMESPACE,
+            ),
             metrics: aster_drive_metrics::NoopMetrics::arc(),
             mail_sender: aster_forge_mail::memory_sender(),
             storage_change_bus,

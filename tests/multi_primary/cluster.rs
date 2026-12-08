@@ -63,7 +63,8 @@ fn sign_internal_request(
     )
 }
 
-const RUNTIME_LEASE_ID: &str = "com.astercosm.drive.background-tasks";
+const RUNTIME_LEASE_ID: aster_forge_utils::reverse_dns::ReverseDns =
+    aster_forge_utils::reverse_dns::ReverseDns::new("com.astercosm.drive.background-tasks");
 const ADMIN_PASSWORD: &str = "AsterDrive-E2E-Password-399!";
 const POLICY_GROUP_USER_PASSWORD: &str = "AsterDrive-Policy-User-399!";
 const SHARED_SECRET: &str = "asterdrive399abcdef0123456789abcdef0123456789abcdef0123456789abcd";
@@ -439,7 +440,6 @@ struct SharedServices {
     smtp: SmtpTestContainer,
     database_url: String,
     redis_url: String,
-    config_topic: String,
     filesystem_root: PathBuf,
     upload_temp_dir: PathBuf,
 }
@@ -512,10 +512,6 @@ impl SharedServices {
             postgres,
             redis,
             smtp,
-            config_topic: format!(
-                "aster_drive.multi_primary_e2e.{}",
-                uuid::Uuid::new_v4().simple()
-            ),
             filesystem_root,
             upload_temp_dir,
         }
@@ -790,7 +786,6 @@ impl ServerProcess {
             .env("ASTER__CACHE__ENDPOINT", &services.redis_url)
             .env("ASTER__CONFIG_SYNC__BACKEND", "redis")
             .env("ASTER__CONFIG_SYNC__ENDPOINT", &services.redis_url)
-            .env("ASTER__CONFIG_SYNC__TOPIC", &services.config_topic)
             .env("ASTER__AUTH__JWT_SECRET", SHARED_SECRET)
             .env("ASTER__AUTH__SHARE_COOKIE_SECRET", SHARED_SECRET)
             .env("ASTER__AUTH__DIRECT_LINK_SECRET", SHARED_SECRET)
@@ -1193,7 +1188,7 @@ async fn wait_for_runtime_lease(
         server.assert_running();
         if let Some(lease) = common::existing_runtime_lease_store(database)
             .await
-            .current_holder(RUNTIME_LEASE_ID)
+            .current_holder(&RUNTIME_LEASE_ID)
             .await
             .expect("query runtime lease")
         {
@@ -1217,7 +1212,7 @@ async fn load_single_runtime_lease(
 ) -> aster_forge_runtime::RuntimeLeaseOwner {
     common::existing_runtime_lease_store(database)
         .await
-        .find(RUNTIME_LEASE_ID)
+        .find(&RUNTIME_LEASE_ID)
         .await
         .expect("read runtime lease")
         .expect("runtime lease should exist")
@@ -1265,7 +1260,7 @@ async fn wait_for_new_runtime_owner(
         server.assert_running();
         if let Some(lease) = common::existing_runtime_lease_store(database)
             .await
-            .current_holder(RUNTIME_LEASE_ID)
+            .current_holder(&RUNTIME_LEASE_ID)
             .await
             .expect("query runtime lease during takeover")
             && lease.owner_id != previous_owner
@@ -3351,7 +3346,7 @@ async fn split_roles_isolate_consumption_and_recover_a_zero_worker_backlog() {
         assert!(
             common::existing_runtime_lease_store(&db)
                 .await
-                .current_holder(RUNTIME_LEASE_ID)
+                .current_holder(&RUNTIME_LEASE_ID)
                 .await
                 .unwrap()
                 .is_none(),
