@@ -41,6 +41,7 @@ title: "WebDAV 协议兼容"
 
 ## `COPY` / `MOVE` 边界
 
+- `Destination` 写的是资源的完整新路径，不是“放进哪个文件夹”。要把 `/b/report.pdf` 移进 `/a/`，应写 `Destination: /a/report.pdf`。写成 `Destination: /a/`，这个文件会**替换掉整个 `/a/` 文件夹**，因为 WebDAV 默认覆盖。自己写脚本时建议带上 `Overwrite: F`，目标已存在就会被拒绝。Finder、Windows 资源管理器和 rclone 发送的都是完整路径。
 - `Destination` 必须位于当前 WebDAV 服务的同一 origin，并且仍在当前 WebDAV 路径前缀下。
 - 跨 WebDAV 服务器的 `COPY` / `MOVE` 不在当前范围。
 - `COPY` 接受 `Depth: 0` 或缺省 / `infinity`，明确拒绝 `Depth: 1`。
