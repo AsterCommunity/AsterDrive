@@ -357,6 +357,9 @@ pub(crate) async fn copy_folder_tree_in_scope_with_user_properties(
         FolderTreeCopyOptions {
             traversal_limits,
             copy_user_properties: true,
+            // Deliberately the operation's start time, read before any lock: the tree is copied
+            // in several transactions whose records share one time, and no single lock covers
+            // them all.
             activity: Some(
                 crate::services::workspace::activity::ActivityContext::actor(
                     state.writer_db(),

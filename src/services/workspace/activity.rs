@@ -261,6 +261,11 @@ impl ActivityActor {
         })
     }
 
+    /// The UUID every record of this operation shares.
+    pub(crate) fn operation_id(&self) -> &str {
+        &self.operation_id
+    }
+
     /// The context of the changes decided at `now`.
     pub(crate) fn at(&self, now: chrono::DateTime<Utc>) -> ActivityContext {
         ActivityContext {
