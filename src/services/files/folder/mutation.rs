@@ -355,7 +355,7 @@ pub(crate) async fn delete_in_scope(
                 traversal_limits,
                 source,
                 access_constraints,
-                state.forge_stores().clock.now(),
+                state.forge_stores().clock.as_ref(),
             )
             .await
         },
@@ -641,7 +641,7 @@ pub(crate) async fn update_in_scope(
                 parent_id,
                 policy_id,
                 source,
-                state.forge_stores().clock.now(),
+                state.forge_stores().clock.as_ref(),
             )
             .await
         },
