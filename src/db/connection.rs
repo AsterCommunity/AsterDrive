@@ -39,14 +39,15 @@ pub async fn migrate(
     instance: RuntimeId,
     time_source: Arc<dyn TimeSource>,
 ) -> Result<ForgeStores> {
-    let ready = match aster_drive_migration::run(writer).await {
-        Ok(ready) => ready,
-        Err(error) => {
-            report_migration_failure(&error, &mut std::io::stderr());
-            return Err(AsterError::database_operation(error.to_string()));
-        }
-    };
-    ForgeStores::connect(ready, instance, time_source)
+    ForgeStores::connect(instance, time_source, async |clock| {
+        aster_drive_migration::run(writer, clock)
+            .await
+            .map_err(|error| {
+                report_migration_failure(&error, &mut std::io::stderr());
+                AsterError::database_operation(error.to_string())
+            })
+    })
+    .await
 }
 
 /// Writes the operator detail of failed migrations. Never send it to a client.

@@ -142,18 +142,20 @@ pub fn forge_migrations() -> aster_forge_db_migration::ForgeMigrations {
 
 /// Runs the pending Forge migrations, then AsterDrive's ([`Migrator`]), under the migration lock,
 /// and verifies the Forge tables. The returned `ForgeReady` is what the Forge stores are built
-/// from. Startup, the CLI and tests migrate through this.
+/// from, and they read `clock`. Startup, the CLI and tests migrate through this.
 ///
 /// # Errors
 ///
 /// `ForgeMigrationsError` names the failed step; its `operator_detail` carries the cause.
 pub async fn run(
     database: &DatabaseConnection,
+    clock: aster_forge_db::clock::Clock,
 ) -> Result<aster_forge_db_migration::ForgeReady, aster_forge_db_migration::ForgeMigrationsError> {
     aster_forge_db_migration::run_product_migrations::<Migrator>(
         database,
         forge_migrations(),
         &database_migration_lock_options(),
+        clock,
     )
     .await
 }
