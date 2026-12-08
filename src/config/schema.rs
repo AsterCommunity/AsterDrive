@@ -140,6 +140,9 @@ pub struct ServerFollowerConfig {
     pub master_readiness_timeout_secs: NonZeroU64,
     /// follower 受 primary 托管的 local remote storage target 根目录。
     /// primary 下发的本地落点只能在这个根目录下使用相对路径。
+    // TODO(1.0): `managed_ingress_local_root`, the key's name before the remote storage target
+    // rename; remove when a config.toml migration (AF #415) rewrites it or the supported upgrade
+    // floor no longer writes it.
     #[serde(
         default = "ServerFollowerConfig::default_remote_storage_target_local_root",
         alias = "managed_ingress_local_root"

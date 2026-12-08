@@ -93,6 +93,9 @@ mod m20261107_000003_mfa_attempt_budgets;
 mod m20261127_000001_add_webdav_account_access_mode;
 mod m20261130_000001_user_email_claims;
 mod m20261130_000002_retire_claimed_blobs_from_dedup_key;
+// TODO(1.0): the Forge table imports (m20261208_000001..=000005) copy pre-adoption tables into
+// Forge's and use `aster_forge_*::legacy`; remove when the migration history is squashed into a
+// 1.0 baseline past the AsterForge 0.1.0-beta.1 release.
 mod m20261208_000001_import_forge_runtime_leases;
 mod m20261208_000002_import_forge_scheduled_tasks;
 mod m20261208_000003_import_forge_system_config;
