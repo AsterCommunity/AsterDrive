@@ -152,11 +152,6 @@ impl From<crate::errors::AsterError> for PatchFailure {
     }
 }
 
-enum DeletedResource {
-    File(file_entity::Model),
-    Folder(aster_drive_model::entities::folder::Model),
-}
-
 /// Continuation position for paged directory listings, which always emit
 /// folders before files.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]

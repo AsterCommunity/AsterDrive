@@ -9,7 +9,7 @@ use crate::services::{
 };
 
 use super::super::{
-    AsterDavFs, AsterDavMutationError, DavMutationConditions, DeletedResource, ResolvedNode,
+    AsterDavFs, AsterDavMutationError, DavMutationConditions, ResolvedNode,
     copy_visible_entity_properties_on, deltav_backend_to_fs_error, lock, path_resolver,
     revalidate_http_conditions,
 };
@@ -146,7 +146,7 @@ impl AsterDavFs {
                 }
                 ensure_overwrite_allowed(overwrite, destination_node.is_some())?;
                 let overwritten = destination_node.as_ref().and_then(|node| match node {
-                    ResolvedNode::File(file) => Some(DeletedResource::File(file.clone())),
+                    ResolvedNode::File(file) => Some(file.clone()),
                     ResolvedNode::Folder(_) | ResolvedNode::Root => None,
                 });
                 let destination_chain = lock_mutation.target(destination).await?;
@@ -255,7 +255,7 @@ impl AsterDavFs {
         )
         .await?;
         if let Some(overwritten) = overwritten.as_ref() {
-            self.log_deleted_resource(destination, overwritten).await;
+            self.log_deleted_file(destination, overwritten).await;
         }
         self.log_file_transfer(
             audit::AuditAction::FileCopy,

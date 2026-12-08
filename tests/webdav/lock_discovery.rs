@@ -2,6 +2,7 @@
 //! (RFC 4918 §6.4, §6.5). A lock rooted above a mount is listed there as rooted at `/`, without
 //! its owner or its real path.
 
+use crate::common;
 use crate::lock_support::{
     EXCLUSIVE, LOCKDISCOVERY, TeamPrincipals, account, team_principals, token_in,
 };
