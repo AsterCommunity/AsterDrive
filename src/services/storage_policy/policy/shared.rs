@@ -302,7 +302,6 @@ pub(super) async fn lock_default_group_assignment(
 #[cfg(test)]
 mod validation_tests {
     use super::*;
-    use aster_forge_utils::time::{Clock as _, SystemClock};
 
     #[test]
     fn placement_rule_text_limits_count_unicode_characters() {
