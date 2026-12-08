@@ -541,7 +541,9 @@ mod tests {
         assert_eq!(refresh.jti.unwrap().as_str(), tokens.refresh_jti);
 
         for token in [&tokens.access_token, &tokens.refresh_token] {
-            let claims = verify_token(&db, token, SECRET, &time_source()).await.unwrap();
+            let claims = verify_token(&db, token, SECRET, &time_source())
+                .await
+                .unwrap();
             assert_eq!(claims.user_id, user.id);
             assert_eq!(claims.sub, user.public_id);
         }
@@ -617,11 +619,16 @@ mod tests {
         )
         .unwrap();
         assert_eq!(
-            verify_token(&db, &control, SECRET, &time_source()).await.unwrap().user_id,
+            verify_token(&db, &control, SECRET, &time_source())
+                .await
+                .unwrap()
+                .user_id,
             user.id
         );
 
-        let error = verify_token(&db, &token, SECRET, &time_source()).await.unwrap_err();
+        let error = verify_token(&db, &token, SECRET, &time_source())
+            .await
+            .unwrap_err();
         assert!(matches!(error, AsterError::AuthTokenInvalid(_)), "{error}");
     }
 

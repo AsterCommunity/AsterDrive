@@ -2,8 +2,8 @@
 
 use std::sync::Arc;
 
-use bytes::Bytes;
 use aster_forge_crypto::Sha256Hasher;
+use bytes::Bytes;
 use tokio::io::AsyncWriteExt;
 
 use crate::db::repository::file_repo;
@@ -579,9 +579,7 @@ impl DavWriteHandle for AsterDavWriteHandle {
                     );
                     return Err(FsError::BadRequest.into());
                 }
-                let precomputed_hash = hasher
-                    .take()
-                    .map(Sha256Hasher::finalize_hex);
+                let precomputed_hash = hasher.take().map(Sha256Hasher::finalize_hex);
                 let resolved_policy_hint = resolved_policy
                     .clone()
                     .filter(|_| declared_size == &Some(written_size));

@@ -28,7 +28,11 @@ fn credential_cache_component(
     credential_material.extend_from_slice(&username_digest);
     credential_material.extend_from_slice(&password_digest);
 
-    let tag = hash::hmac_sign(hash::HmacAlgorithm::Sha256, &cache_key, &credential_material)?;
+    let tag = hash::hmac_sign(
+        hash::HmacAlgorithm::Sha256,
+        &cache_key,
+        &credential_material,
+    )?;
     Ok(hash::bytes_to_hex(tag.as_bytes()))
 }
 

@@ -245,7 +245,6 @@ async fn load_offset_staging_file(
 }
 
 async fn hash_staging_file(path: &str) -> Result<String> {
-
     const HASH_BUFFER_SIZE: usize = 64 * 1024;
 
     let mut file = tokio::fs::File::open(path)

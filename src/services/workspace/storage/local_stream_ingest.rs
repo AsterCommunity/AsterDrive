@@ -1,6 +1,6 @@
 use actix_web::dev;
-use futures::StreamExt;
 use aster_forge_crypto::Sha256Hasher;
+use futures::StreamExt;
 use tokio::io::{AsyncWriteExt, BufWriter};
 
 use crate::api::api_error_code::ApiErrorCode;
@@ -96,8 +96,7 @@ pub(crate) async fn ingest_local_stream(
         return Err(size_mismatch(params.declared_size, size));
     }
 
-    let precomputed_hash =
-        hasher.map(Sha256Hasher::finalize_hex);
+    let precomputed_hash = hasher.map(Sha256Hasher::finalize_hex);
     let result = store_from_temp_with_hints(
         state,
         StoreFromTempParams::new(

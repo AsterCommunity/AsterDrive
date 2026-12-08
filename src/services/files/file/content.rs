@@ -1,8 +1,8 @@
 //! 文件服务子模块：`content`。
 
 use actix_web::web::{Bytes, Payload};
-use futures::StreamExt;
 use aster_forge_crypto::Sha256Hasher;
+use futures::StreamExt;
 use tokio::io::{AsyncWriteExt, BufWriter};
 
 use crate::api::api_error_code::ApiErrorCode;
@@ -176,8 +176,7 @@ pub(crate) async fn stream_request_body_to_temp_upload(
     }
 
     transfer.finish(aster_drive_metrics::TransferOutcome::Success);
-    let precomputed_hash =
-        hasher.map(Sha256Hasher::finalize_hex);
+    let precomputed_hash = hasher.map(Sha256Hasher::finalize_hex);
 
     Ok(StreamedTempUpload {
         temp_path,
