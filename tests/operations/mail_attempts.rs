@@ -48,12 +48,14 @@ async fn test_mail_outbox_fails_a_mail_on_its_sixth_transient_failure() {
     }
     // The outbox store on a clock the test moves past each retry delay.
     let clock = aster_forge_utils::time::ManualClock::new(chrono::Utc::now());
-    let ready = aster_forge_db::schema::SchemaPreflight::new(state.writer_db())
-        .require::<aster_forge_mail::MailOutboxStore>()
-        .run()
-        .await
-        .expect("the mail outbox schema should be migrated")
-        .with_clock(aster_forge_db::clock::Clock::new(Arc::new(clock.clone())));
+    let ready = aster_forge_db::schema::SchemaPreflight::new(
+        state.writer_db(),
+        aster_forge_db::clock::Clock::new(Arc::new(clock.clone())),
+    )
+    .require::<aster_forge_mail::MailOutboxStore>()
+    .run()
+    .await
+    .expect("the mail outbox schema should be migrated");
     let store = {
         use aster_forge_db::schema::ForgeStore as _;
         aster_forge_mail::MailOutboxStore::connect_with(

@@ -215,7 +215,7 @@ async fn a_history_older_than_v0_7_3_is_refused_with_drives_floor() {
             if floor == aster_drive_migration::UPGRADE_FLOOR
     ));
 
-    let error = aster_drive_migration::run(&db)
+    let error = aster_drive_migration::run(&db, common::system_clock())
         .await
         .expect_err("a pre-v0.7.3 history must be refused");
     // That a refusal changes nothing is Forge's contract, tested there; this proves Drive's
@@ -256,7 +256,7 @@ async fn a_v0_7_3_history_upgrades() {
         Some(aster_drive_migration::UPGRADE_FLOOR.migration())
     );
 
-    aster_drive_migration::run(&db)
+    aster_drive_migration::run(&db, common::system_clock())
         .await
         .expect("a v0.7.3 history should upgrade");
     assert_eq!(

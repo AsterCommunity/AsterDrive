@@ -22,6 +22,7 @@ pub async fn migrate_until(
         aster_drive_migration::forge_migrations(),
         &aster_drive_migration::database_migration_lock_options(),
         stop,
+        super::system_clock(),
     )
     .await
     .map(|_| ())
