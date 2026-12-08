@@ -33,7 +33,8 @@ use aster_forge_webdav::{
 };
 
 mod canonical;
-pub(crate) use canonical::submitted_credentials_on;
+mod mutation;
+pub(crate) use mutation::WebDavLockMutation;
 
 #[derive(Debug)]
 enum LockAcquireTransactionError {
@@ -987,6 +988,31 @@ crate::services::workspace::activity::ActivitySource::Webdav,
     }
 }
 
+/// The root of the lock `lock_id` as this mount shows it. A lock rooted outside the mount, or one
+/// that is gone, shows as `/`: a response never names a path, owner or token the mount cannot see.
+pub(crate) async fn response_lock_root<C: ConnectionTrait>(
+    db: &C,
+    scope: WorkspaceStorageScope,
+    root_folder_id: Option<i64>,
+    lock_id: i64,
+) -> DavPath {
+    let projected = match lock_repo::find_by_id(db, lock_id).await {
+        Ok(Some(lock)) => canonical::project_lock_on(db, scope, root_folder_id, &lock).await,
+        Ok(None) => Ok(None),
+        Err(error) => Err(error),
+    };
+    match projected {
+        Ok(Some(lock)) => {
+            DavPath::new(&encode_href(lock.path())).unwrap_or_else(|_| DavPath::root())
+        }
+        Ok(None) => DavPath::root(),
+        Err(error) => {
+            tracing::warn!(%error, lock_id, "failed to project the blocking lock");
+            DavPath::root()
+        }
+    }
+}
+
 // ── Helpers ─────────────────────────────────────────────────────────
 
 fn normalize_path(path: &DavPath) -> String {
@@ -1120,270 +1146,6 @@ async fn lock_target_entity<C: aster_forge_db::transaction::InTransaction>(
             let _team = team_repo::lock_by_id(db, entity_id).await?;
         }
     }
-    Ok(())
-}
-
-/// Revalidates all current locks that overlap one mutation target on the caller's transaction.
-///
-/// Lock roots sharing the same path are satisfied when any active shared-lock token for that root
-/// was submitted. Backend lookup errors remain typed and fail closed.
-#[expect(
-    clippy::too_many_arguments,
-    reason = "the revalidation takes the mutation target and its decision time explicitly"
-)]
-pub(crate) async fn revalidate_mutation_locks<C: aster_forge_db::transaction::InTransaction>(
-    db: &C,
-    namespace_id: i64,
-    scope: WorkspaceStorageScope,
-    root_folder_id: Option<i64>,
-    path: &DavPath,
-    deep: bool,
-    conditions: &super::DavMutationConditions<'_>,
-    now: chrono::DateTime<chrono::Utc>,
-) -> Result<(), DavLockError> {
-    let resolved = resolve_path_to_entity(db, scope, root_folder_id, path)
-        .await
-        .map_err(|_| DavLockError::Backend)?;
-    if resolved == LockPathTarget::Missing {
-        return Ok(());
-    }
-    let target = webdav_lock_target(scope, root_folder_id, resolved, deep);
-    let mut conflicts = Vec::new();
-    for lock in lock_repo::find_all_by_namespace_for_update(db, namespace_id)
-        .await
-        .map_err(|_| DavLockError::Backend)?
-    {
-        if lock.timeout_at.is_some_and(|expires| expires <= now) {
-            continue;
-        }
-        if !crate::services::files::lock::lock_overlaps_target_on(db, &lock, target)
-            .await
-            .map_err(|_| DavLockError::Backend)?
-        {
-            continue;
-        }
-        match canonical::project_lock_on(db, scope, root_folder_id, &lock)
-            .await
-            .map_err(|_| DavLockError::Backend)?
-        {
-            Some(lock) => conflicts.push(lock),
-            // 看不到祖先 token 不表示该锁不存在。仍拒绝修改，但不泄露挂载外信息。
-            None => {
-                return Err(DavLockError::Conflict(Box::new(
-                    dav_lock_conflict_for_request(path, lock.shared(), lock.deep()),
-                )));
-            }
-        }
-    }
-    for lock in &conflicts {
-        let lock_href = href_for_relative(conditions.prefix, lock.path());
-        let submitted = conditions.if_header.map_or_else(Vec::new, |header| {
-            submitted_lock_tokens(
-                header,
-                &lock_href,
-                conditions.request_scheme,
-                conditions.request_host,
-            )
-        });
-        match conflicts.iter().any(|candidate| {
-            same_lock_root(candidate, lock) && submitted.contains(&candidate.token)
-        }) {
-            true => {}
-            false => {
-                return Err(DavLockError::Conflict(Box::new(model_to_dav_lock(
-                    lock, now,
-                ))));
-            }
-        }
-    }
-    Ok(())
-}
-
-/// Serializes mutation preconditions with LOCK acquisition on the target and every materialized
-/// ancestor lock root.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) enum LockMutationAncestorError {
-    Conflict,
-    Backend,
-}
-
-pub(crate) struct WebDavLockMutation<'a, C: aster_forge_db::transaction::InTransaction> {
-    db: &'a C,
-    namespace: aster_forge_db::lock::Locked<'a, resource_lock_namespace::Model>,
-    projection_changed: bool,
-    // 事务内、变更前的 canonical 投影。删除/覆盖后路径可能已不可解析，
-    // 仍按这些已验证的锁 ID 清理/重绑定，绝不重新用历史 path 全局选锁。
-    projected_before: Vec<resource_lock::Model>,
-}
-
-impl<'a, C: aster_forge_db::transaction::InTransaction> WebDavLockMutation<'a, C> {
-    pub(crate) async fn begin(
-        db: &'a C,
-        scope: WorkspaceStorageScope,
-    ) -> Result<Self, LockMutationAncestorError> {
-        let (workspace_type, workspace_id) = lock_workspace(scope).persistence_key();
-        let namespace = lock_namespace_repo::ensure_and_lock(db, workspace_type, workspace_id)
-            .await
-            .map_err(|error| {
-                tracing::warn!(error = %error, ?scope, "failed to lock WebDAV resource-lock namespace");
-                LockMutationAncestorError::Backend
-            })?;
-        Ok(Self {
-            db,
-            namespace,
-            projection_changed: false,
-            projected_before: Vec::new(),
-        })
-    }
-
-    pub(crate) fn namespace_id(&self) -> i64 {
-        self.namespace.id
-    }
-
-    pub(crate) async fn lock_ancestor_entities(
-        &mut self,
-        scope: WorkspaceStorageScope,
-        root_folder_id: Option<i64>,
-        path: &DavPath,
-
-        now: chrono::DateTime<chrono::Utc>,
-    ) -> Result<(), LockMutationAncestorError> {
-        let projected =
-            canonical::projected_locks_on(self.db, self.namespace.id, scope, root_folder_id, now)
-                .await
-                .map_err(|_| LockMutationAncestorError::Backend)?;
-        self.projected_before = projected;
-        let target = path.as_str();
-        for ancestor in dav_path_ancestors(path) {
-            match resolve_path_to_entity(self.db, scope, root_folder_id, &ancestor).await {
-                Ok(LockPathTarget::Entity(entity_type, entity_id)) => {
-                    lock_target_entity(self.db, entity_type.into(), entity_id)
-                        .await
-                        .map_err(|error| {
-                            tracing::warn!(error = %error, path = %ancestor.as_str(), "failed to lock WebDAV mutation ancestor");
-                            LockMutationAncestorError::Backend
-                        })?;
-                }
-                Ok(LockPathTarget::Root) => {
-                    let (entity_type, entity_id) = root_lock_target(scope, root_folder_id);
-                    lock_target_entity(self.db, entity_type, entity_id)
-                        .await
-                        .map_err(|error| {
-                            tracing::warn!(error = %error, path = %ancestor.as_str(), "failed to lock WebDAV mutation root");
-                            LockMutationAncestorError::Backend
-                        })?;
-                }
-                Ok(LockPathTarget::Missing)
-                    if ancestor.as_str().trim_end_matches('/') == target.trim_end_matches('/') => {}
-                Ok(LockPathTarget::Missing) => {
-                    tracing::warn!(path = %ancestor.as_str(), "WebDAV mutation ancestor is missing");
-                    return Err(LockMutationAncestorError::Conflict);
-                }
-                Err(error) => {
-                    tracing::warn!(error = %error, path = %ancestor.as_str(), "failed to resolve WebDAV mutation ancestor");
-                    return Err(LockMutationAncestorError::Backend);
-                }
-            }
-        }
-        Ok(())
-    }
-
-    /// Deletes roots selected from the transaction's canonical pre-mutation projection.
-    pub(crate) async fn delete_rooted_locks(&mut self, path: &DavPath) -> Result<(), DavLockError> {
-        let path_str = normalize_path(path);
-        let locks = self.projected_before.clone();
-        for lock in locks {
-            if lock_path_is_under(&path_str, lock.path()) {
-                delete_lock(self.db, &lock).await?;
-                self.projection_changed = true;
-            }
-        }
-        Ok(())
-    }
-
-    /// Retain the destination root's canonical lock IDs so COPY can rebind every shared lock.
-    pub(crate) async fn delete_descendant_rooted_locks(
-        &mut self,
-        path: &DavPath,
-    ) -> Result<(), DavLockError> {
-        let path_str = normalize_path(path);
-        let locks = self.projected_before.clone();
-        for lock in locks {
-            if lock.path().trim_end_matches('/') != path_str.trim_end_matches('/')
-                && lock_path_is_under(&path_str, lock.path())
-            {
-                delete_lock(self.db, &lock).await?;
-                self.projection_changed = true;
-            }
-        }
-        Ok(())
-    }
-
-    pub(crate) async fn rebind_destination_root_locks(
-        &mut self,
-        path: &DavPath,
-        entity_type: EntityType,
-        entity_id: i64,
-    ) -> Result<(), DavLockError> {
-        let path_str = normalize_path(path);
-        let locks = self.projected_before.clone();
-        for snapshot in locks {
-            if snapshot.path().trim_end_matches('/') != path_str.trim_end_matches('/') {
-                continue;
-            }
-            let current = lock_repo::find_by_id_for_update(self.db, snapshot.id)
-                .await
-                .map_err(|_| DavLockError::Backend)?
-                .ok_or(DavLockError::Backend)?;
-            let mut active = current.into_active_model();
-            let (kind, folder_id, file_id) = match entity_type {
-                EntityType::File => (
-                    aster_drive_model::types::LockRootKind::File,
-                    None,
-                    Some(entity_id),
-                ),
-                EntityType::Folder => (
-                    aster_drive_model::types::LockRootKind::Folder,
-                    Some(entity_id),
-                    None,
-                ),
-            };
-            active.root_kind = Set(kind);
-            active.root_folder_id = Set(folder_id);
-            active.root_file_id = Set(file_id);
-            active.lockroot_path = Set(Some(path_str.clone()));
-            active
-                .update(self.db)
-                .await
-                .map_err(|_| DavLockError::Backend)?;
-            self.projection_changed = true;
-        }
-        Ok(())
-    }
-
-    pub(crate) async fn finish(self) -> Result<(), DavLockError> {
-        if self.projection_changed {
-            lock_namespace_repo::increment_generation(self.db, &self.namespace)
-                .await
-                .map_err(|error| {
-                    tracing::warn!(error = %error, "failed to advance WebDAV lock namespace generation");
-                    DavLockError::Backend
-                })?;
-        }
-        Ok(())
-    }
-}
-
-async fn delete_lock<C: ConnectionTrait>(
-    db: &C,
-    lock: &resource_lock::Model,
-) -> Result<(), DavLockError> {
-    lock_repo::delete_by_id(db, lock.id)
-        .await
-        .map_err(|error| {
-            tracing::warn!(lock_id = lock.id, error = %error, "failed to delete WebDAV lock");
-            DavLockError::Backend
-        })?;
     Ok(())
 }
 

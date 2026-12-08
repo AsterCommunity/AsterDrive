@@ -185,34 +185,3 @@ pub(super) async fn projected_locks_on<C: ConnectionTrait>(
     projected.sort_by_key(|lock| lock.id);
     Ok(projected)
 }
-
-/// 收集已经满足的、与本挂载可见锁根绑定的正向 token 条件。产品层仍验证这些
-/// token 对实际受影响 canonical target 的约束，协议层负责 If/URI 条件语义。
-pub(crate) async fn submitted_credentials_on<C: ConnectionTrait>(
-    db: &C,
-    scope: WorkspaceStorageScope,
-    root_folder_id: Option<i64>,
-    conditions: &super::super::DavMutationConditions<'_>,
-    now: chrono::DateTime<chrono::Utc>,
-) -> crate::errors::Result<LockMutationCredentials> {
-    let namespace = match find_lock_namespace(db, scope).await? {
-        Some(namespace) => namespace,
-        None => return Ok(LockMutationCredentials::None),
-    };
-    let mut tokens = Vec::new();
-    for lock in projected_locks_on(db, namespace.id, scope, root_folder_id, now).await? {
-        let href = href_for_relative(conditions.prefix, lock.path());
-        let submitted = conditions.if_header.map_or_else(Vec::new, |header| {
-            submitted_lock_tokens(
-                header,
-                &href,
-                conditions.request_scheme,
-                conditions.request_host,
-            )
-        });
-        if submitted.iter().any(|token| token == &lock.token) {
-            tokens.push(lock.token)
-        }
-    }
-    Ok(LockMutationCredentials::SubmittedTokens(tokens))
-}

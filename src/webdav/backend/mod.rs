@@ -41,8 +41,8 @@ use aster_forge_webdav::{
     DavBackendError, DavBackendErrorKind, DavConditionalOutcome, DavConditionalResource,
     DavContentStream, DavDirectoryEnumerator, DavDirectoryPage, DavDirectoryPageRequest,
     DavDownloadSource, DavFileSystem, DavLockError, DavMetaData, DavMutationCredentials,
-    DavOpenedDownload, DavPath, DavProp, DavWriteOptions, DavWriteSystem, FsError, FsFuture,
-    IfHeader, plan_http_conditionals,
+    DavOpenedDownload, DavPath, DavProp, DavWriteError, DavWriteOptions, DavWriteSystem, FsError,
+    FsFuture, plan_http_conditionals,
 };
 
 /// AsterDrive WebDAV 文件系统，per-account workspace 实例。
@@ -67,14 +67,20 @@ pub(crate) struct AsterDavDownloadFile {
 pub(crate) use deltav::{AuthorizedDeltavRevision, DeltavCapabilityTarget};
 pub(crate) use metadata::AsterDavMeta;
 
+/// What a WebDAV mutation step checks again in its transaction: the request's lock credentials and
+/// its HTTP preconditions on the request target.
 pub(crate) struct DavMutationConditions<'a> {
-    pub(crate) prefix: &'a str,
-    pub(crate) if_header: Option<&'a IfHeader>,
-    pub(crate) request_scheme: &'a str,
-    pub(crate) request_host: &'a str,
+    pub(crate) credentials: &'a DavMutationCredentials,
     pub(crate) http_headers: &'a http::HeaderMap,
     pub(crate) http_method: aster_forge_webdav::DavMethod,
     pub(crate) http_target: &'a aster_forge_webdav::DavPath,
+}
+
+impl DavMutationConditions<'_> {
+    /// The request's credentials as the product's lock checks take them.
+    pub(crate) fn lock_credentials(&self) -> crate::services::files::lock::LockMutationCredentials {
+        crate::services::files::lock::LockMutationCredentials::WebDav(self.credentials.clone())
+    }
 }
 
 fn deltav_backend_to_fs_error(error: DavBackendError) -> FsError {
@@ -98,7 +104,8 @@ fn deltav_backend_to_fs_error(error: DavBackendError) -> FsError {
 #[derive(Debug)]
 pub(crate) enum AsterDavMutationError {
     FileSystem(FsError),
-    Locked(DavPath),
+    /// A lock refused the change; the port turns it into the lock root this mount shows.
+    Locked(crate::errors::BlockingLockFact),
     Conflict,
     PreconditionFailed,
     Backend,
@@ -108,7 +115,11 @@ impl std::fmt::Display for AsterDavMutationError {
     fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {
             Self::FileSystem(error) => write!(formatter, "webdav filesystem error: {error:?}"),
-            Self::Locked(path) => write!(formatter, "webdav resource locked: {path:?}"),
+            Self::Locked(fact) => write!(
+                formatter,
+                "webdav resource locked by lock #{}",
+                fact.lock_id
+            ),
             Self::Conflict => formatter.write_str("webdav mutation conflict"),
             Self::PreconditionFailed => formatter.write_str("webdav precondition failed"),
             Self::Backend => formatter.write_str("webdav backend error"),
@@ -1818,7 +1829,7 @@ async fn delete_existing_destination_for_overwrite(
                     txn,
                     scope,
                     existing.id,
-                    &crate::services::files::lock::SubmittedLockCredentials::none(),
+                    &crate::services::files::lock::LockMutationCredentials::None,
                     crate::services::workspace::activity::ActivitySource::Webdav,
                     &state.forge_stores.clock,
                 )
@@ -1883,11 +1894,11 @@ fn map_product_mutation_error(error: crate::errors::AsterError) -> AsterDavMutat
     if error.api_error_code() == crate::api::api_error_code::ApiErrorCode::TrashPurgeInProgress {
         AsterDavMutationError::Conflict
     } else {
-        match error {
-            crate::errors::AsterError::ResourceLocked(_) => {
-                AsterDavMutationError::Locked(DavPath::root())
-            }
-            error => AsterDavMutationError::FileSystem(to_fs_error(error)),
+        match (error.blocking_lock(), &error) {
+            (Some(fact), _) => AsterDavMutationError::Locked(fact),
+            // A lock check that found the tree changed under it, not a lock that refused.
+            (None, crate::errors::AsterError::ResourceLocked(_)) => AsterDavMutationError::Conflict,
+            (None, _) => AsterDavMutationError::FileSystem(to_fs_error(error)),
         }
     }
 }
@@ -1918,46 +1929,24 @@ fn to_fs_error(err: crate::errors::AsterError) -> FsError {
             FsError::Exists
         }
 
-        crate::errors::AsterError::ResourceLocked(_) => FsError::Forbidden,
-
         _ => FsError::GeneralFailure,
     }
 }
 
-struct AtomicTargetRevalidation<'a> {
-    path: &'a DavPath,
-    check_locks: bool,
-    deep: bool,
-}
-
-async fn revalidate_atomic_target<C: aster_forge_db::transaction::InTransaction>(
+/// Checks the request's HTTP preconditions again in a mutation step's transaction, when the
+/// step changes the request target itself.
+async fn revalidate_http_conditions<C: aster_forge_db::transaction::InTransaction>(
     db: &C,
-    namespace_id: i64,
     scope: WorkspaceStorageScope,
     root_folder_id: Option<i64>,
-    target: AtomicTargetRevalidation<'_>,
+    path: &DavPath,
     conditions: &DavMutationConditions<'_>,
-    now: chrono::DateTime<chrono::Utc>,
 ) -> Result<(), AsterDavMutationError> {
-    if target.check_locks {
-        lock::revalidate_mutation_locks(
-            db,
-            namespace_id,
-            scope,
-            root_folder_id,
-            target.path,
-            target.deep,
-            conditions,
-            now,
-        )
-        .await
-        .map_err(map_atomic_lock_error)?;
-    }
-    if target.path != conditions.http_target {
+    if path != conditions.http_target {
         return Ok(());
     }
 
-    let node = path_resolver::resolve_path_in_scope(db, scope, target.path, root_folder_id)
+    let node = path_resolver::resolve_path_in_scope(db, scope, path, root_folder_id)
         .await
         .map_err(AsterDavMutationError::FileSystem)?;
     let (etag, last_modified) = match node {
@@ -1992,21 +1981,31 @@ async fn revalidate_atomic_target<C: aster_forge_db::transaction::InTransaction>
     }
 }
 
-fn map_atomic_lock_error(error: DavLockError) -> AsterDavMutationError {
-    match error {
-        DavLockError::Conflict(lock) => AsterDavMutationError::Locked((*lock.path).clone()),
-        DavLockError::TokenMismatch
-        | DavLockError::ParentMissing
-        | DavLockError::LimitExceeded
-        | DavLockError::NotFound
-        | DavLockError::Backend => AsterDavMutationError::Backend,
+impl AsterDavFs {
+    /// The response form of a change the product refused: the lock that refused it, as this
+    /// mount shows it, or the backend failure.
+    pub(crate) async fn write_error(&self, error: crate::errors::AsterError) -> DavWriteError {
+        match error.blocking_lock() {
+            Some(fact) => self.locked_write_error(fact).await,
+            None => DavBackendError::from(to_fs_error(error)).into(),
+        }
     }
-}
 
-fn map_ancestor_lock_error(error: lock::LockMutationAncestorError) -> AsterDavMutationError {
-    match error {
-        lock::LockMutationAncestorError::Conflict => AsterDavMutationError::Conflict,
-        lock::LockMutationAncestorError::Backend => AsterDavMutationError::Backend,
+    /// [`DavWriteError::Locked`] for the lock `fact` names.
+    pub(crate) async fn locked_write_error(
+        &self,
+        fact: crate::errors::BlockingLockFact,
+    ) -> DavWriteError {
+        DavWriteError::Locked {
+            lock_root: lock::response_lock_root(
+                self.state.writer_db(),
+                self.scope,
+                self.root_folder_id,
+                fact.lock_id,
+            )
+            .await,
+            token_submitted: fact.token_submitted,
+        }
     }
 }
 
@@ -2040,29 +2039,23 @@ mod tests {
             http::header::IF_MATCH,
             http::HeaderValue::from_static(value),
         );
+        let credentials = DavMutationCredentials::without_tokens(
+            crate::services::files::lock::webdav_principal(1),
+        );
         let conditions = DavMutationConditions {
-            prefix: "/dav",
-            if_header: None,
-            request_scheme: "http",
-            request_host: "localhost",
+            credentials: &credentials,
             http_headers: &headers,
             http_method: aster_forge_webdav::DavMethod::Delete,
             http_target: &path,
         };
 
         let txn = aster_forge_db::transaction::begin(&db).await.unwrap();
-        let result = revalidate_atomic_target(
+        let result = revalidate_http_conditions(
             &txn,
-            0,
             WorkspaceStorageScope::Personal { user_id: 1 },
             None,
-            AtomicTargetRevalidation {
-                path: &path,
-                check_locks: false,
-                deep: false,
-            },
+            &path,
             &conditions,
-            aster_forge_utils::time::TimeSource::now(&aster_forge_utils::time::SystemClock),
         )
         .await;
         aster_forge_db::transaction::rollback(txn).await.unwrap();

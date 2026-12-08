@@ -21,6 +21,16 @@ pub struct AsterErrorPayload {
     storage_context: Option<StorageErrorContext>,
     database_error_kind: Option<aster_forge_db::DatabaseErrorKind>,
     database_commit_outcome_uncertain: bool,
+    blocking_lock: Option<BlockingLockFact>,
+}
+
+/// The lock that refused a change, for a protocol whose response names it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct BlockingLockFact {
+    /// Row id of the lock.
+    pub lock_id: i64,
+    /// Whether the request presented the lock's token but may not use the lock.
+    pub token_submitted: bool,
 }
 
 impl AsterErrorPayload {
@@ -32,6 +42,7 @@ impl AsterErrorPayload {
             storage_context: None,
             database_error_kind: None,
             database_commit_outcome_uncertain: false,
+            blocking_lock: None,
         }
     }
 
@@ -168,6 +179,23 @@ macro_rules! define_errors {
             pub fn database_commit_outcome_uncertain(&self) -> bool {
                 match self {
                     $(AsterError::$variant(payload) => payload.database_commit_outcome_uncertain(),)*
+                }
+            }
+
+            /// The lock that refused the change, when a lock check produced this error.
+            pub(crate) fn blocking_lock(&self) -> Option<BlockingLockFact> {
+                match self {
+                    $(AsterError::$variant(payload) => payload.blocking_lock,)*
+                }
+            }
+
+            /// Records the lock that refused the change.
+            pub(crate) fn with_blocking_lock(self, fact: BlockingLockFact) -> Self {
+                match self {
+                    $(AsterError::$variant(mut payload) => {
+                        payload.blocking_lock = Some(fact);
+                        AsterError::$variant(payload)
+                    })*
                 }
             }
 

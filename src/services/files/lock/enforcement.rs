@@ -209,7 +209,11 @@ async fn enforce_mutation_locks_in_namespace_on<C: aster_forge_db::transaction::
     let now = clock.now(namespace)?;
     let locks = locks_of_target_on(txn, &chain, deep, locks).await?;
     match credentials.blocking_lock(&chain, deep, &locks, now) {
-        Some(_) => Err(AsterError::resource_locked("resource is locked")),
+        Some(blocking) => Err(AsterError::resource_locked("resource is locked")
+            .with_blocking_lock(crate::errors::BlockingLockFact {
+                lock_id: blocking.rooted.lock.id,
+                token_submitted: blocking.token_submitted,
+            })),
         None => Ok(()),
     }
 }

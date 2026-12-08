@@ -13,10 +13,10 @@ use crate::services::{
 use crate::webdav::handlers::resources::MUTATION_FOLDER_TREE_LIMITS;
 
 use super::super::{
-    AsterDavFs, AsterDavMutationError, AtomicTargetRevalidation, DavMutationConditions,
-    DeletedResource, ResolvedNode, lock, map_ancestor_lock_error, map_atomic_lock_error,
-    path_resolver, revalidate_atomic_target,
+    AsterDavFs, AsterDavMutationError, DavMutationConditions, DeletedResource, ResolvedNode, lock,
+    path_resolver, revalidate_http_conditions,
 };
+use crate::services::files::lock::LockRoot;
 
 impl AsterDavFs {
     /// Moves one resource, destination overwrite state, rooted locks, and derived lock flags in
@@ -42,9 +42,8 @@ impl AsterDavFs {
             self.state.writer_db(),
             StorageCommitEffects::new(&self.state),
             async |txn, effects| {
-                let mut lock_mutation = lock::WebDavLockMutation::begin(txn, self.scope)
-                    .await
-                    .map_err(map_ancestor_lock_error)?;
+                let mut lock_mutation =
+                    lock::WebDavLockMutation::begin(txn, self.scope, self.root_folder_id).await?;
                 let request = crate::services::workspace::scope::authorize_workspace_on(
                     txn,
                     self.scope,
@@ -54,25 +53,12 @@ impl AsterDavFs {
                 )
                 .await
                 .map_err(super::super::map_product_mutation_error)?;
-                // The request's decision time, read after the authorization locks.
-                let now = request.now();
-                let lock_credentials = lock::submitted_credentials_on(
-                    txn,
-                    self.scope,
-                    self.root_folder_id,
-                    &conditions,
-                    now,
-                )
-                .await
-                .map_err(super::super::map_product_mutation_error)?;
+                let lock_credentials = conditions.lock_credentials();
 
                 let mut lock_paths = [source, destination];
                 lock_paths.sort_by(|left, right| left.as_str().cmp(right.as_str()));
                 for path in lock_paths {
-                    lock_mutation
-                        .lock_ancestor_entities(self.scope, self.root_folder_id, path, now)
-                        .await
-                        .map_err(map_ancestor_lock_error)?;
+                    lock_mutation.lock_ancestor_entities(path).await?;
                 }
 
                 let source_node = path_resolver::resolve_path_in_scope(
@@ -102,6 +88,43 @@ impl AsterDavFs {
                 });
 
                 let source_is_collection = matches!(source_node, ResolvedNode::Folder(_));
+                if matches!(source_node, ResolvedNode::Root) {
+                    return Err(AsterDavMutationError::FileSystem(FsError::Forbidden));
+                }
+                let Some(source_chain) = lock_mutation.target(source).await? else {
+                    return Err(AsterDavMutationError::FileSystem(FsError::NotFound));
+                };
+                let destination_chain = lock_mutation.target(destination).await?;
+                // The decision time of the step, read after its last row lock; the move and a
+                // replaced destination are dated with it too.
+                let now = lock_mutation.load_locks(request.clock()).await?;
+                lock_mutation
+                    .ensure_chain_unlocked(&lock_credentials, &source_chain, source_is_collection)
+                    .await?;
+                lock_mutation
+                    .ensure_parent_unlocked(&lock_credentials, source)
+                    .await?;
+                if let (Some(chain), Some(node)) = (&destination_chain, &destination_node) {
+                    lock_mutation
+                        .ensure_chain_unlocked(
+                            &lock_credentials,
+                            chain,
+                            matches!(node, ResolvedNode::Folder(_)),
+                        )
+                        .await?;
+                }
+                lock_mutation
+                    .ensure_parent_unlocked(&lock_credentials, destination)
+                    .await?;
+                revalidate_http_conditions(
+                    txn,
+                    self.scope,
+                    self.root_folder_id,
+                    source,
+                    &conditions,
+                )
+                .await?;
+
                 let _source_tree_lock = match &source_node {
                     ResolvedNode::Folder(folder) => Some(
                         folder::lock_tree_for_deletion_on(
@@ -109,7 +132,7 @@ impl AsterDavFs {
                             self.scope,
                             folder.id,
                             Some(MUTATION_FOLDER_TREE_LIMITS),
-                            &lock_credentials.submitted(),
+                            &lock_credentials,
                             &self.access_constraints,
                             request.clock(),
                         )
@@ -117,42 +140,8 @@ impl AsterDavFs {
                         .map_err(super::super::map_product_mutation_error)?
                         .into_row(),
                     ),
-                    ResolvedNode::File(_) => None,
-                    ResolvedNode::Root => {
-                        return Err(AsterDavMutationError::FileSystem(FsError::Forbidden));
-                    }
+                    ResolvedNode::File(_) | ResolvedNode::Root => None,
                 };
-                revalidate_atomic_target(
-                    txn,
-                    lock_mutation.namespace_id(),
-                    self.scope,
-                    self.root_folder_id,
-                    AtomicTargetRevalidation {
-                        path: source,
-                        check_locks: true,
-                        deep: source_is_collection,
-                    },
-                    &conditions,
-                    now,
-                )
-                .await?;
-                if let Some(parent) = source.parent() {
-                    revalidate_atomic_target(
-                        txn,
-                        lock_mutation.namespace_id(),
-                        self.scope,
-                        self.root_folder_id,
-                        AtomicTargetRevalidation {
-                            path: &parent,
-                            check_locks: true,
-                            deep: false,
-                        },
-                        &conditions,
-                        now,
-                    )
-                    .await?;
-                }
-
                 let prepared_destination_folder = match &destination_node {
                     Some(ResolvedNode::Folder(folder)) => Some(
                         folder::lock_tree_for_deletion_on(
@@ -160,7 +149,7 @@ impl AsterDavFs {
                             self.scope,
                             folder.id,
                             Some(MUTATION_FOLDER_TREE_LIMITS),
-                            &lock_credentials.submitted(),
+                            &lock_credentials,
                             &self.access_constraints,
                             request.clock(),
                         )
@@ -170,38 +159,6 @@ impl AsterDavFs {
                     ),
                     _ => None,
                 };
-                if let Some(node) = &destination_node {
-                    revalidate_atomic_target(
-                        txn,
-                        lock_mutation.namespace_id(),
-                        self.scope,
-                        self.root_folder_id,
-                        AtomicTargetRevalidation {
-                            path: destination,
-                            check_locks: true,
-                            deep: matches!(node, ResolvedNode::Folder(_)),
-                        },
-                        &conditions,
-                        now,
-                    )
-                    .await?;
-                }
-                if let Some(parent) = destination.parent() {
-                    revalidate_atomic_target(
-                        txn,
-                        lock_mutation.namespace_id(),
-                        self.scope,
-                        self.root_folder_id,
-                        AtomicTargetRevalidation {
-                            path: &parent,
-                            check_locks: true,
-                            deep: false,
-                        },
-                        &conditions,
-                        now,
-                    )
-                    .await?;
-                }
 
                 if let Some(node) = destination_node {
                     match (node, prepared_destination_folder) {
@@ -210,7 +167,7 @@ impl AsterDavFs {
                                 txn,
                                 self.scope,
                                 file.id,
-                                &lock_credentials.submitted(),
+                                &lock_credentials,
                                 crate::services::workspace::activity::ActivitySource::Webdav,
                                 request.clock(),
                             )
@@ -229,10 +186,9 @@ impl AsterDavFs {
                         }
                         _ => return Err(AsterDavMutationError::FileSystem(FsError::Forbidden)),
                     }
-                    lock_mutation
-                        .delete_descendant_rooted_locks(destination)
-                        .await
-                        .map_err(map_atomic_lock_error)?;
+                    if let Some(chain) = &destination_chain {
+                        lock_mutation.delete_locks_rooted_below(chain).await?;
+                    }
                 }
 
                 let (destination_parent_id, destination_name) =
@@ -336,18 +292,19 @@ impl AsterDavFs {
                         return Err(AsterDavMutationError::FileSystem(FsError::Forbidden));
                     }
                 };
-                lock_mutation
-                    .delete_rooted_locks(source)
-                    .await
-                    .map_err(map_atomic_lock_error)?;
-                lock_mutation
-                    .rebind_destination_root_locks(destination, entity_type, entity_id)
-                    .await
-                    .map_err(map_atomic_lock_error)?;
-                lock_mutation
-                    .finish()
-                    .await
-                    .map_err(map_atomic_lock_error)?;
+                lock_mutation.delete_locks_rooted_in(&source_chain).await?;
+                if let Some(chain) = &destination_chain {
+                    let root = match entity_type {
+                        EntityType::File => LockRoot::File { file_id: entity_id },
+                        EntityType::Folder => LockRoot::Folder {
+                            folder_id: entity_id,
+                        },
+                    };
+                    lock_mutation
+                        .rebind_locks_rooted_at(chain, root, destination)
+                        .await?;
+                }
+                lock_mutation.finish().await?;
                 effects.publish_storage_change(event);
                 if entity_type == EntityType::Folder {
                     effects
