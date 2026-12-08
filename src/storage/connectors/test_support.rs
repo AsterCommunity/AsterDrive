@@ -54,15 +54,17 @@ pub(crate) async fn existing_forge_stores(
     .expect("the Forge stores should connect to the migrated test database")
 }
 
-/// The persistence of storage credential token providers over a migrated test `database`.
+/// The persistence of storage credential token providers over a migrated test `database`, with a
+/// started audit writer of its own. Flush it before reading the audit rows it records.
 pub(crate) async fn credential_persistence(
     database: &DatabaseConnection,
 ) -> crate::services::storage_policy::credential::OauthCredentialPersistence {
     crate::services::storage_policy::credential::OauthCredentialPersistence {
         db: database.clone(),
-        audit_logs: migrate_current_storage_test_schema(database)
-            .await
-            .audit_logs,
+        audit_writer: crate::runtime::test_support::audit_writer(
+            &migrate_current_storage_test_schema(database).await,
+        )
+        .await,
     }
 }
 
