@@ -1371,7 +1371,7 @@ impl AsterDavFs {
                         .await
                         .map_err(to_fs_error)?;
                     access.file(&file).await.map_err(to_fs_error)?;
-                    crate::services::files::lock::enforce_file_mutation_on(
+                    let _file = crate::services::files::lock::enforce_file_mutation_on(
                         &txn,
                         &file,
                         &credentials.submitted(),
@@ -1385,7 +1385,7 @@ impl AsterDavFs {
                         .await
                         .map_err(to_fs_error)?;
                     access.folder(&folder).await.map_err(to_fs_error)?;
-                    crate::services::files::lock::enforce_folder_mutation_on(
+                    let _folder = crate::services::files::lock::enforce_folder_mutation_on(
                         &txn,
                         &folder,
                         aster_drive_model::types::LockDepth::Resource,
@@ -1457,9 +1457,10 @@ impl AsterDavFs {
                         .await
                         .map_err(|_| FsError::GeneralFailure)?;
                 if history.deltav_controlled_at.is_some() {
-                    crate::services::workspace::storage::lock_storage_usage(&txn, self.scope)
-                        .await
-                        .map_err(to_fs_error)?;
+                    let _usage =
+                        crate::services::workspace::storage::lock_storage_usage(&txn, self.scope)
+                            .await
+                            .map_err(to_fs_error)?;
                     if file.size > 0 {
                         crate::services::workspace::storage::check_quota(
                             &txn, self.scope, file.size,

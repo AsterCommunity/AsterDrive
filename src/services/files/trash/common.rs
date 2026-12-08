@@ -329,18 +329,9 @@ pub(super) async fn purge_folder_forest_in_resource_scope(
             .await?;
             let file_count = all_files.len();
             let folder_count = all_folder_ids.len();
-            let file_summary = file_ops::purge_files_on(
-                txn,
-                effects,
-                scope,
-                all_files,
-                state.forge_stores.clock.now_unlocked(
-                    aster_forge_db::clock::WaitBound::RowLocksOf(
-                        "a workspace mutation transaction",
-                    ),
-                )?,
-            )
-            .await?;
+            let file_summary =
+                file_ops::purge_files_on(txn, effects, scope, all_files, &state.forge_stores.clock)
+                    .await?;
             property_repo::delete_all_for_entities(txn, EntityType::Folder, &all_folder_ids)
                 .await?;
             let deleted_shares = share_repo::delete_by_folder_ids(txn, &all_folder_ids).await?;

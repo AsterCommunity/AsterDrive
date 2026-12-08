@@ -77,10 +77,8 @@ pub(crate) async fn create_share_in_scope(
 
     let created = transaction::with_effects(db, CommitEffects::new(state), async |txn, effects| {
         let result: Result<share::Model> = async {
-            lock_share_resource_in_scope(txn, scope, file_id, folder_id).await?;
-            let now = state.forge_stores().clock.now_unlocked(
-                aster_forge_db::clock::WaitBound::RowLocksOf("a share transaction"),
-            )?;
+            let resource = lock_share_resource_in_scope(txn, scope, target).await?;
+            let now = state.forge_stores().clock.now(&resource)?;
 
             // share 对同一资源只允许保留一条活跃记录。
             // 这里在锁住目标资源后再检查，可避免并发创建时双写活跃 share。

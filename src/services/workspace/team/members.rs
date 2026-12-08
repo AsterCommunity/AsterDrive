@@ -77,7 +77,7 @@ pub async fn add_admin_member(
         state.writer_db(),
         CommitEffects::new(state),
         async |txn, effects| {
-            team_repo::lock_active_by_id(txn, team_id).await?;
+            let _team = team_repo::lock_active_by_id(txn, team_id).await?;
 
             // 先锁团队再查 membership，避免并发添加把同一用户重复插入 team_members。
             if team_member_repo::find_by_team_and_user(txn, team_id, target_user.id)
@@ -118,7 +118,7 @@ pub async fn update_admin_member_role(
         state.writer_db(),
         CommitEffects::new(state),
         async |txn, effects| {
-            team_repo::lock_active_by_id(txn, team_id).await?;
+            let team = team_repo::lock_active_by_id(txn, team_id).await?;
 
             let target_membership =
                 team_member_repo::find_by_team_and_user(txn, team_id, member_user_id)
@@ -136,9 +136,7 @@ pub async fn update_admin_member_role(
 
             let mut active = target_membership.clone().into_active_model();
             active.role = Set(role);
-            active.updated_at = Set(state.forge_stores().clock.now_unlocked(
-                aster_forge_db::clock::WaitBound::RowLocksOf("a workspace mutation transaction"),
-            )?);
+            active.updated_at = Set(state.forge_stores().clock.now(&team)?);
             let updated = team_member_repo::update(txn, active).await?;
             let target_user = user_repo::find_by_id(txn, member_user_id).await?;
             effects.invalidate_team_access_for_member(team_id, member_user_id);
@@ -164,7 +162,7 @@ pub async fn remove_admin_member(
         state.writer_db(),
         CommitEffects::new(state),
         async |txn, effects| {
-            team_repo::lock_active_by_id(txn, team_id).await?;
+            let _team = team_repo::lock_active_by_id(txn, team_id).await?;
 
             let target_membership =
                 team_member_repo::find_by_team_and_user(txn, team_id, member_user_id)
@@ -258,7 +256,7 @@ pub async fn add_member(
         state.writer_db(),
         CommitEffects::new(state),
         async |txn, effects| {
-            team_repo::lock_active_by_id(txn, team_id).await?;
+            let _team = team_repo::lock_active_by_id(txn, team_id).await?;
 
             let actor_membership =
                 team_member_repo::find_by_team_and_user(txn, team_id, actor_user_id)
@@ -318,7 +316,7 @@ pub async fn update_member_role(
         state.writer_db(),
         CommitEffects::new(state),
         async |txn, effects| {
-            team_repo::lock_active_by_id(txn, team_id).await?;
+            let team = team_repo::lock_active_by_id(txn, team_id).await?;
 
             let actor_membership =
                 team_member_repo::find_by_team_and_user(txn, team_id, actor_user_id)
@@ -358,9 +356,7 @@ pub async fn update_member_role(
 
             let mut active = target_membership.clone().into_active_model();
             active.role = Set(role);
-            active.updated_at = Set(state.forge_stores().clock.now_unlocked(
-                aster_forge_db::clock::WaitBound::RowLocksOf("a workspace mutation transaction"),
-            )?);
+            active.updated_at = Set(state.forge_stores().clock.now(&team)?);
             let updated = team_member_repo::update(txn, active).await?;
             let target_user = user_repo::find_by_id(txn, member_user_id).await?;
             effects.invalidate_team_access_for_member(team_id, member_user_id);
@@ -388,7 +384,7 @@ pub async fn remove_member(
         state.writer_db(),
         CommitEffects::new(state),
         async |txn, effects| {
-            team_repo::lock_active_by_id(txn, team_id).await?;
+            let _team = team_repo::lock_active_by_id(txn, team_id).await?;
 
             let actor_membership =
                 team_member_repo::find_by_team_and_user(txn, team_id, actor_user_id)

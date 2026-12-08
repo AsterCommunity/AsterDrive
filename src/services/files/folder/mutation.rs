@@ -389,17 +389,19 @@ pub(crate) struct LockedFolderTreeDeletion {
 }
 
 pub(crate) async fn lock_tree_for_deletion_on<
+    't,
     C: aster_forge_db::transaction::InTransaction + crate::db::authority::AuthorityConnection,
 >(
-    db: &C,
+    db: &'t C,
     scope: WorkspaceStorageScope,
     folder_id: i64,
     traversal_limits: Option<super::FolderTreeTraversalLimits>,
     credentials: &crate::services::files::lock::SubmittedLockCredentials<'_>,
     access_constraints: &crate::services::workspace::scope::WorkspaceAccessConstraints,
     clock: &aster_forge_db::clock::Clock,
-) -> Result<LockedFolderTreeDeletion> {
-    crate::services::files::trash::coordination::admit_mutation_on(db, scope).await?;
+) -> Result<aster_forge_db::lock::Locked<'t, LockedFolderTreeDeletion>> {
+    let _admission =
+        crate::services::files::trash::coordination::admit_mutation_on(db, scope).await?;
     let access = crate::services::workspace::scope::authorize_workspace_on(
         db,
         scope,
@@ -430,12 +432,12 @@ pub(crate) async fn lock_tree_for_deletion_on<
     .await?;
     let (files, folder_ids) =
         collect_locked_folder_tree_in_scope(db, scope, folder_id, traversal_limits).await?;
-    Ok(LockedFolderTreeDeletion {
+    Ok(folder.map(|folder| LockedFolderTreeDeletion {
         actor_user_id: scope.actor_user_id(),
         folder,
         file_ids: files.into_iter().map(|file| file.id).collect(),
         folder_ids,
-    })
+    }))
 }
 
 pub(crate) async fn apply_locked_tree_deletion_on<C: ConnectionTrait>(
@@ -506,12 +508,9 @@ where
         clock,
     )
     .await?;
-    // Decision time for the deletion stamps, read after the tree locks (the namespace witness
-    // stays inside the lock checks).
-    let now = clock.now_unlocked(aster_forge_db::clock::WaitBound::RowLocksOf(
-        "a workspace mutation transaction",
-    ))?;
-    let deletion = apply_locked_tree_deletion_on(txn, locked, now, source).await?;
+    // Decision time for the deletion stamps, read after the tree locks.
+    let now = clock.now(&locked)?;
+    let deletion = apply_locked_tree_deletion_on(txn, locked.into_row(), now, source).await?;
     effects.publish_storage_change(storage_change::StorageChangeEvent::new(
         storage_change::StorageChangeKind::FolderTrashed,
         scope,
@@ -799,7 +798,7 @@ async fn update_folder_row_on<
     }
     let before = current.clone();
     let previous_parent_id = current.parent_id;
-    let mut active: folder::ActiveModel = current.into();
+    let mut active: folder::ActiveModel = current.into_row().into();
     if let Some(n) = name.clone() {
         active.name = Set(n);
     }
@@ -877,20 +876,12 @@ pub(crate) async fn set_icon_in_scope(
 
                 let previous = current.clone();
                 if current.icon_kind == icon_kind && current.icon_value == icon_value {
-                    return Ok((previous, current));
+                    return Ok((previous, current.into_row()));
                 }
-                let mut updated = folder_repo::update_icon(
-                    txn,
-                    current,
-                    icon_kind,
-                    icon_value,
-                    state.forge_stores().clock.now_unlocked(
-                        aster_forge_db::clock::WaitBound::RowLocksOf(
-                            "a workspace mutation transaction",
-                        ),
-                    )?,
-                )
-                .await?;
+                let now = state.forge_stores().clock.now(&current)?;
+                let mut updated =
+                    folder_repo::update_icon(txn, current.into_row(), icon_kind, icon_value, now)
+                        .await?;
                 let _ = audit_context; // Request metadata stays in the security audit boundary.
                 let ctx = crate::services::workspace::activity::ActivityContext::actor(
                     txn,
@@ -963,13 +954,10 @@ pub(crate) async fn admin_set_policy(
                 }
 
                 let previous_policy_id = current.policy_id;
-                let mut active: folder::ActiveModel = current.into();
+                let now = state.forge_stores().clock.now(&current)?;
+                let mut active: folder::ActiveModel = current.into_row().into();
                 active.policy_id = Set(policy_id);
-                active.updated_at = Set(state.forge_stores().clock.now_unlocked(
-                    aster_forge_db::clock::WaitBound::RowLocksOf(
-                        "a workspace mutation transaction",
-                    ),
-                )?);
+                active.updated_at = Set(now);
                 let updated = active.update(txn).await.map_err(AsterError::from)?;
                 Ok((updated, previous_policy_id))
             }
@@ -1049,7 +1037,7 @@ async fn lock_folder_ids_in_order<C: aster_forge_db::transaction::InTransaction>
     ids.sort_unstable();
     ids.dedup();
     for id in ids {
-        folder_repo::lock_by_id(db, id).await?;
+        let _folder = folder_repo::lock_by_id(db, id).await?;
     }
     Ok(())
 }

@@ -318,7 +318,7 @@ pub(crate) async fn batch_move_in_scope(
                     )
                     .await?;
                     storage::ensure_active_file_scope(&current, scope)?;
-                    before_files.push(current);
+                    before_files.push(current.into_row());
                 }
                 let before_folders = revalidate_batch_folder_move(
                     txn,
@@ -446,7 +446,7 @@ async fn revalidate_batch_folder_move<C: aster_forge_db::transaction::InTransact
             )
             .await?;
         }
-        before.push(current);
+        before.push(current.into_row());
     }
 
     Ok(before)
@@ -460,7 +460,7 @@ async fn lock_folder_ids_in_order<C: aster_forge_db::transaction::InTransaction>
     ids.sort_unstable();
     ids.dedup();
     for id in ids {
-        folder_repo::lock_by_id(db, id).await?;
+        let _folder = folder_repo::lock_by_id(db, id).await?;
     }
     Ok(())
 }

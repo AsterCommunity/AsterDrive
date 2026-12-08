@@ -648,14 +648,19 @@ impl ResourceSnapshot {
             aster_drive_model::types::EntityType::File => {
                 let file = crate::db::repository::file_repo::lock_by_id(db, id).await?;
                 super::scope::ensure_active_file_scope(&file, scope)?;
-                lock::enforce_file_mutation_on(db, &file, &SubmittedLockCredentials::none(), clock)
-                    .await?;
-                Ok(Self::File(file))
+                let _current = lock::enforce_file_mutation_on(
+                    db,
+                    &file,
+                    &SubmittedLockCredentials::none(),
+                    clock,
+                )
+                .await?;
+                Ok(Self::File(file.into_row()))
             }
             aster_drive_model::types::EntityType::Folder => {
                 let folder = crate::db::repository::folder_repo::lock_by_id(db, id).await?;
                 super::scope::ensure_active_folder_scope(&folder, scope)?;
-                lock::enforce_folder_mutation_on(
+                let _current = lock::enforce_folder_mutation_on(
                     db,
                     &folder,
                     aster_drive_model::types::LockDepth::Resource,
@@ -663,7 +668,7 @@ impl ResourceSnapshot {
                     clock,
                 )
                 .await?;
-                Ok(Self::Folder(folder))
+                Ok(Self::Folder(folder.into_row()))
             }
         }
     }
@@ -679,12 +684,12 @@ impl ResourceSnapshot {
             aster_drive_model::types::EntityType::File => {
                 let file = crate::db::repository::file_repo::lock_by_id(db, id).await?;
                 super::scope::ensure_active_file_scope(&file, scope)?;
-                Ok(Self::File(file))
+                Ok(Self::File(file.into_row()))
             }
             aster_drive_model::types::EntityType::Folder => {
                 let folder = crate::db::repository::folder_repo::lock_by_id(db, id).await?;
                 super::scope::ensure_active_folder_scope(&folder, scope)?;
-                Ok(Self::Folder(folder))
+                Ok(Self::Folder(folder.into_row()))
             }
         }
     }

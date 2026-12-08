@@ -529,19 +529,19 @@ async fn mutate_tags_on<C: aster_forge_db::transaction::InTransaction>(
         EntityType::File => {
             let f = file_repo::lock_by_id(db, id).await?;
             crate::services::workspace::storage::ensure_active_file_scope(&f, scope)?;
-            crate::services::files::lock::enforce_file_mutation_on(
+            let _current = crate::services::files::lock::enforce_file_mutation_on(
                 db,
                 &f,
                 &crate::services::files::lock::SubmittedLockCredentials::none(),
                 clock,
             )
             .await?;
-            Target::File(f)
+            Target::File(f.into_row())
         }
         EntityType::Folder => {
             let f = folder_repo::lock_by_id(db, id).await?;
             crate::services::workspace::storage::ensure_active_folder_scope(&f, scope)?;
-            crate::services::files::lock::enforce_folder_mutation_on(
+            let _current = crate::services::files::lock::enforce_folder_mutation_on(
                 db,
                 &f,
                 aster_drive_model::types::LockDepth::Resource,
@@ -549,7 +549,7 @@ async fn mutate_tags_on<C: aster_forge_db::transaction::InTransaction>(
                 clock,
             )
             .await?;
-            Target::Folder(f)
+            Target::Folder(f.into_row())
         }
     };
     let before = property_repo::find_by_entity(db, kind, id)

@@ -291,10 +291,10 @@ pub(super) fn serialize_admission(admission: StorageAdmissionConstraints) -> Res
     Ok(payload)
 }
 
-pub(super) async fn lock_default_group_assignment(
+pub(super) async fn lock_default_group_assignment<'t>(
     store: &aster_forge_config::SystemConfigStore,
-    txn: &impl aster_forge_db::transaction::InTransaction,
-) -> Result<()> {
+    txn: &'t impl aster_forge_db::transaction::InTransaction,
+) -> Result<aster_forge_db::lock::Locked<'t, aster_forge_config::SystemConfigEntry>> {
     system_initialization_repo::acquire_storage_topology_lock(store, txn).await
 }
 
@@ -337,7 +337,7 @@ mod validation_tests {
 pub(super) async fn ensure_singleton_group_for_policy<C: sea_orm::ConnectionTrait>(
     db: &C,
     policy_id: i64,
-    clock: &aster_forge_db::clock::Clock,
+    now: chrono::DateTime<chrono::Utc>,
 ) -> Result<i64> {
     let singleton_description = format!(
         "Compatibility singleton profile for storage policy #{}",
@@ -362,10 +362,6 @@ pub(super) async fn ensure_singleton_group_for_policy<C: sea_orm::ConnectionTrai
         }
     }
 
-    // Informational group stamps, after the storage topology lock (held without a witness).
-    let now = clock.now_unlocked(aster_forge_db::clock::WaitBound::RowLocksOf(
-        "a storage topology transaction",
-    ))?;
     let policy = policy_repo::find_by_id(db, policy_id).await?;
     let group = policy_group_repo::create_group(
         db,
@@ -428,18 +424,13 @@ pub(super) async fn set_default_policy_and_group(
     policy_id: i64,
     clock: &aster_forge_db::clock::Clock,
 ) -> Result<i64> {
-    lock_default_group_assignment(store, db).await?;
+    let topology = lock_default_group_assignment(store, db).await?;
+    // Decision time for the topology stamps, read under the storage topology lock.
+    let now = clock.now(&topology)?;
     policy_repo::set_only_default(db, policy_id).await?;
-    let default_group_id = ensure_singleton_group_for_policy(db, policy_id, clock).await?;
+    let default_group_id = ensure_singleton_group_for_policy(db, policy_id, now).await?;
     policy_group_repo::set_only_default_group(db, default_group_id).await?;
-    user_repo::assign_policy_group_to_unassigned(
-        db,
-        default_group_id,
-        clock.now_unlocked(aster_forge_db::clock::WaitBound::RowLocksOf(
-            "a storage topology transaction",
-        ))?,
-    )
-    .await?;
+    user_repo::assign_policy_group_to_unassigned(db, default_group_id, now).await?;
     Ok(default_group_id)
 }
 

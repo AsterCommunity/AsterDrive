@@ -84,7 +84,8 @@ impl AsterDavFs {
                             request.clock(),
                         )
                         .await
-                        .map_err(super::super::map_product_mutation_error)?,
+                        .map_err(super::super::map_product_mutation_error)?
+                        .into_row(),
                     ),
                     (ResolvedNode::File(_), false) => None,
                     _ => return Err(AsterDavMutationError::FileSystem(FsError::Forbidden)),

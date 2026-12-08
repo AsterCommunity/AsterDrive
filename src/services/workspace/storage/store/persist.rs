@@ -242,7 +242,8 @@ async fn publish_temp_store(
                         ));
                     }
                 }
-                crate::services::workspace::storage::lock_storage_usage(txn, scope).await?;
+                let _usage =
+                    crate::services::workspace::storage::lock_storage_usage(txn, scope).await?;
                 operation_context.checkpoint()?;
                 if storage_delta > 0 {
                     check_quota(txn, scope, storage_delta).await?;

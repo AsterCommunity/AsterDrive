@@ -242,9 +242,7 @@ pub async fn unlock(
         let namespace = lock_target_namespace(txn, target.workspace).await?;
         lock_and_revalidate_target(txn, target).await?;
 
-        let now = state.forge_stores().clock.now_unlocked(
-            aster_forge_db::clock::WaitBound::RowLocksOf("a workspace mutation transaction"),
-        )?;
+        let now = state.forge_stores().clock.now(&namespace)?;
         let expired =
             lock_repo::delete_expired_by_entity_before(txn, entity_type, entity_id, now).await?;
         let locks = lock_repo::find_all_by_entity_for_update(txn, entity_type, entity_id).await?;
@@ -359,8 +357,10 @@ enum LockSelector<'a> {
 
 pub(crate) enum AuthorizedLockMutation {
     Release,
+    /// Extends the lock by `timeout` from a time read after the lock rows are held, or makes it
+    /// infinite.
     Refresh {
-        timeout_at: Option<chrono::DateTime<Utc>>,
+        timeout: Option<chrono::Duration>,
     },
 }
 
@@ -393,7 +393,11 @@ pub(crate) async fn mutate_authorized_lock_on<C: aster_forge_db::transaction::In
             lock_repo::delete_by_id(db, current.id).await?;
             current
         }
-        AuthorizedLockMutation::Refresh { timeout_at } => {
+        AuthorizedLockMutation::Refresh { timeout } => {
+            let timeout_at = match timeout {
+                Some(timeout) => Some(grant.clock().now(&namespace)? + timeout),
+                None => None,
+            };
             let mut active = current.into_active_model();
             active.timeout_at = Set(timeout_at);
             active.update(db).await?
@@ -560,7 +564,7 @@ async fn lock_and_revalidate_target<C: aster_forge_db::transaction::InTransactio
                 let _user = user_repo::lock_by_id(db, user_id).await?;
             }
             LockWorkspace::Team { team_id } => {
-                team_repo::lock_by_id(db, team_id).await?;
+                let _team = team_repo::lock_by_id(db, team_id).await?;
             }
         },
         LockRoot::File { file_id } => {

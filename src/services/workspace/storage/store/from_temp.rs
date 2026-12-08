@@ -136,5 +136,5 @@ pub(super) async fn revalidate_overwrite_target<C: aster_forge_db::transaction::
         ));
     }
 
-    Ok(current_file)
+    Ok(current_file.into_row())
 }

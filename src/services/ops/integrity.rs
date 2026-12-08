@@ -1154,7 +1154,7 @@ pub(crate) async fn reconcile_blob_reference_count(
     aster_forge_db::transaction::with_transaction(db, async |txn| {
         // Lock before the first consistent read, including MySQL REPEATABLE READ.
         let mut blob = match file_repo::lock_blob_by_id(txn, blob_id).await {
-            Ok(blob) => blob,
+            Ok(blob) => blob.into_row(),
             Err(AsterError::RecordNotFound(_)) => return Ok(None),
             Err(error) => return Err(error),
         };

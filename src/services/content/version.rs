@@ -159,7 +159,8 @@ async fn restore_version_inner(
 
                 let current_name = current.name.clone();
                 let before_activity = current.clone();
-                let mut active: aster_drive_model::entities::file::ActiveModel = current.into();
+                let mut active: aster_drive_model::entities::file::ActiveModel =
+                    current.into_row().into();
                 active.blob_id = Set(target_blob_id);
                 active.size = Set(target.logical_size);
                 active.mime_type = Set(target_mime.clone());
@@ -249,12 +250,7 @@ async fn delete_version_inner(
                 let reclaimed_bytes = revision.logical_size;
                 revision_repo::tombstone(txn, revision).await?;
                 crate::services::files::file::report_claimed_blob_decrements(
-                    &file_repo::decrement_blob_ref_counts_by(
-                        txn,
-                        &[(blob_id, 1)],
-                        now,
-                    )
-                    .await?,
+                    &file_repo::decrement_blob_ref_counts_by(txn, &[(blob_id, 1)], now).await?,
                     "revision retirement",
                 );
                 if reclaimed_bytes != 0 {
@@ -560,12 +556,7 @@ pub async fn cleanup_excess(state: &PrimaryAppState, file_id: i64) -> Result<()>
                 let size = oldest.logical_size;
                 revision_repo::tombstone(txn, oldest).await?;
                 crate::services::files::file::report_claimed_blob_decrements(
-                    &file_repo::decrement_blob_ref_counts_by(
-                        txn,
-                        &[(blob_id, 1)],
-                        now,
-                    )
-                    .await?,
+                    &file_repo::decrement_blob_ref_counts_by(txn, &[(blob_id, 1)], now).await?,
                     "revision retirement",
                 );
                 if size != 0 {

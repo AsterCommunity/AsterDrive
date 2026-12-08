@@ -23,7 +23,7 @@ pub(crate) async fn try_adopt_existing_dedup_blob_on<
     now: chrono::DateTime<chrono::Utc>,
 ) -> Result<Option<file_blob::Model>> {
     let mut current = match crate::db::repository::file_repo::lock_blob_by_id(db, blob_id).await {
-        Ok(current) => current,
+        Ok(current) => current.into_row(),
         Err(AsterError::RecordNotFound(_)) => return Ok(None),
         Err(error) => return Err(error),
     };

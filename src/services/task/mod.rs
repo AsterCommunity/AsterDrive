@@ -306,8 +306,11 @@ async fn retry_task_record(
             .await?;
         }
         BackgroundTaskKind::FolderTreeMutation => {
-            crate::services::files::trash::coordination::admit_mutation_on(&txn, task_scope(task)?)
-                .await?;
+            let _admission = crate::services::files::trash::coordination::admit_mutation_on(
+                &txn,
+                task_scope(task)?,
+            )
+            .await?;
         }
         _ => {}
     }

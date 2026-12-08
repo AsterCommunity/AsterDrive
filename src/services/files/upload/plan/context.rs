@@ -566,44 +566,50 @@ pub(super) async fn cleanup_created_folders(state: &PrimaryAppState, ctx: &InitU
                 continue;
             }
         };
-        let empty = match ctx.scope {
-            WorkspaceStorageScope::Personal { user_id } => {
-                crate::db::repository::folder_repo::lock_by_id(&txn, folder_id)
-                    .await
-                    .is_ok()
-                    && storage::find_children(&txn, user_id, Some(folder_id))
-                        .await
-                        .map(|items| items.is_empty())
-                        .unwrap_or(false)
-                    && storage::find_by_folder(&txn, user_id, Some(folder_id))
-                        .await
-                        .map(|items| items.is_empty())
-                        .unwrap_or(false)
-            }
-            WorkspaceStorageScope::Team { team_id, .. } => {
-                crate::db::repository::folder_repo::lock_by_id(&txn, folder_id)
-                    .await
-                    .is_ok()
-                    && storage::find_team_children(&txn, team_id, Some(folder_id))
-                        .await
-                        .map(|items| items.is_empty())
-                        .unwrap_or(false)
-                    && storage::find_by_team_folder(&txn, team_id, Some(folder_id))
-                        .await
-                        .map(|items| items.is_empty())
-                        .unwrap_or(false)
-            }
-        };
-        let active_session =
-            upload_session_repo::exists_by_folder_id(
-                &txn,
-                folder_id,
-                state.forge_stores.clock.now_unlocked(
-                    aster_forge_db::clock::WaitBound::RowLocksOf("an upload session transaction"),
-                )?,
-            )
+        let folder_lock = crate::db::repository::folder_repo::lock_by_id(&txn, folder_id)
             .await
-            .unwrap_or(true);
+            .ok();
+        let empty = folder_lock.is_some()
+            && match ctx.scope {
+                WorkspaceStorageScope::Personal { user_id } => {
+                    storage::find_children(&txn, user_id, Some(folder_id))
+                        .await
+                        .map(|items| items.is_empty())
+                        .unwrap_or(false)
+                        && storage::find_by_folder(&txn, user_id, Some(folder_id))
+                            .await
+                            .map(|items| items.is_empty())
+                            .unwrap_or(false)
+                }
+                WorkspaceStorageScope::Team { team_id, .. } => {
+                    storage::find_team_children(&txn, team_id, Some(folder_id))
+                        .await
+                        .map(|items| items.is_empty())
+                        .unwrap_or(false)
+                        && storage::find_by_team_folder(&txn, team_id, Some(folder_id))
+                            .await
+                            .map(|items| items.is_empty())
+                            .unwrap_or(false)
+                }
+            };
+        // Session liveness is decided at a time read under the folder lock; without the lock
+        // or a reading, the folder is kept.
+        let active_session = match folder_lock
+            .as_ref()
+            .map(|folder| state.forge_stores.clock.now(folder))
+        {
+            Some(Ok(now)) => upload_session_repo::exists_by_folder_id(&txn, folder_id, now)
+                .await
+                .unwrap_or(true),
+            Some(Err(error)) => {
+                tracing::warn!(
+                    folder_id,
+                    "upload directory compensation skipped: clock reading failed: {error}"
+                );
+                true
+            }
+            None => true,
+        };
         if empty
             && !active_session
             && let Err(error) = crate::db::repository::folder_repo::delete(&txn, folder_id).await
@@ -642,7 +648,7 @@ pub(super) async fn try_persist_upload_session(
     // transaction makes the race deterministic: either the session is visible to compensation,
     // or the folder was deleted first and this insert fails instead of creating a dangling ref.
     if let Some(folder_id) = params.folder_id {
-        let _ = crate::db::repository::folder_repo::lock_by_id(&txn, folder_id).await?;
+        let _folder = crate::db::repository::folder_repo::lock_by_id(&txn, folder_id).await?;
     }
     let session = upload_session_active_model(params);
     let inserted = upload_session_repo::try_create(&txn, session).await?;
@@ -779,7 +785,7 @@ pub(super) async fn reserve_provider_upload_session(
         ));
     }
     if let Some(folder_id) = params.folder_id {
-        crate::db::repository::folder_repo::lock_by_id(&txn, folder_id).await?;
+        let _folder = crate::db::repository::folder_repo::lock_by_id(&txn, folder_id).await?;
     }
     let inserted =
         upload_session_repo::try_create(&txn, upload_session_active_model(params)).await?;

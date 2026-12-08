@@ -292,7 +292,7 @@ async fn create_empty_transactional(
             ).await?;
             let now = access.now();
             let _namespace = crate::services::files::lock::lock_workspace_for_mutation_on(txn, workspace).await?;
-            lock_storage_usage(txn, scope).await?;
+            let _usage = lock_storage_usage(txn, scope).await?;
             let idempotency_scope = match scope {
                 WorkspaceStorageScope::Personal { user_id } => {
                     file_create_idempotency_repo::FileCreateIdempotencyScope {
@@ -363,7 +363,7 @@ async fn create_empty_transactional(
             let base_folder = match folder_id {
                 Some(folder_id) => {
                     let folder = lock_folder_access_on(txn, scope, folder_id, &state.forge_stores.clock).await?;
-                    Some(resolve_verified_folder_policy_hint_on(txn, scope, folder).await?)
+                    Some(resolve_verified_folder_policy_hint_on(txn, scope, folder.into_row()).await?)
                 }
                 None => None,
             };
@@ -612,7 +612,7 @@ pub(crate) async fn store_preuploaded_nondedup(
                 )
                 .await?;
                 let now = access.now();
-                lock_storage_usage(txn, scope).await?;
+                let _usage = lock_storage_usage(txn, scope).await?;
                 if storage_delta > 0 {
                     check_quota(txn, scope, storage_delta).await?;
                 }
@@ -814,5 +814,5 @@ async fn revalidate_preuploaded_overwrite_target<C: aster_forge_db::transaction:
         ));
     }
 
-    Ok(current_file)
+    Ok(current_file.into_row())
 }

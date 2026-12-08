@@ -90,7 +90,7 @@ pub(crate) async fn purge_files_on<C>(
     effects: &mut StorageCommitEffects,
     scope: WorkspaceResourceScope,
     files: Vec<file::Model>,
-    now: chrono::DateTime<chrono::Utc>,
+    clock: &aster_forge_db::clock::Clock,
 ) -> Result<BatchPurgeSummary>
 where
     C: aster_forge_db::transaction::InTransaction,
@@ -118,7 +118,9 @@ where
     }
     let file_ids: Vec<i64> = files.iter().map(|file| file.id).collect();
     let count = usize_to_u32(files.len(), "purged file count")?;
-    storage::lock_storage_usage_for_resource_scope(txn, scope).await?;
+    let usage = storage::lock_storage_usage_for_resource_scope(txn, scope).await?;
+    // Decision time for the purge stamps, read after the owner's quota row lock.
+    let now = clock.now(&usage)?;
 
     let revision_refs = revision_repo::retire_histories(txn, &file_ids).await?;
 
@@ -198,18 +200,8 @@ async fn batch_purge_in_resource_scope_internal(
             guard
                 .enforce_on(txn, scope, &state.forge_stores.clock)
                 .await?;
-            let summary = purge_files_on(
-                txn,
-                effects,
-                scope,
-                files,
-                state.forge_stores.clock.now_unlocked(
-                    aster_forge_db::clock::WaitBound::RowLocksOf(
-                        "a workspace mutation transaction",
-                    ),
-                )?,
-            )
-            .await?;
+            let summary =
+                purge_files_on(txn, effects, scope, files, &state.forge_stores.clock).await?;
             if emit_storage_event && summary.purged > 0 {
                 effects.publish_storage_change(
                     storage_change::StorageChangeEvent::new_for_resource_scope(

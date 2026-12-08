@@ -413,7 +413,9 @@ async fn publish_chunked_upload(
                     &state.forge_stores.clock,
                 )
                 .await?;
-                storage::lock_storage_usage(txn, workspace_scope_from_session(&session)).await?;
+                let _usage =
+                    storage::lock_storage_usage(txn, workspace_scope_from_session(&session))
+                        .await?;
 
                 let blob = match &publication_source {
                     ChunkedBlobPublication::ExistingDedup {

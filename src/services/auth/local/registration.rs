@@ -330,7 +330,7 @@ pub async fn setup(
         state.writer_db(),
         CommitEffects::new(state),
         async |txn, effects| {
-            system_initialization_repo::acquire_setup_lock(
+            let _setup = system_initialization_repo::acquire_setup_lock(
                 &state.forge_stores().system_config,
                 txn,
             )

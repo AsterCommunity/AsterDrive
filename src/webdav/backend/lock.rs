@@ -582,7 +582,7 @@ crate::services::workspace::activity::ActivitySource::Webdav,
                             let submitted = LockMutationCredentials::SubmittedTokens(
                                 credentials.submitted_lock_tokens.clone(),
                             );
-                            crate::services::workspace::storage::lock_storage_usage(
+                            let _usage = crate::services::workspace::storage::lock_storage_usage(
                                 txn, self.scope,
                             )
                             .await
@@ -777,25 +777,26 @@ crate::services::workspace::activity::ActivitySource::Webdav,
         let path = path.clone();
         let token = token.to_owned();
         Box::pin(async move {
-            let timeout_at = lock_timeout_at(
-                self.state.forge_stores.clock.now_unlocked(
-                    aster_forge_db::clock::WaitBound::RowLocksOf("a WebDAV transaction"),
-                )?,
-                timeout,
-            )
-            .map_err(|_| DavLockError::Backend)?;
+            let lock_timeout = timeout
+                .map(chrono::Duration::from_std)
+                .transpose()
+                .map_err(|_| DavLockError::Backend)?;
             let lock = self
                 .mutate_token(
                     &path,
                     &token,
-                    crate::services::files::lock::AuthorizedLockMutation::Refresh { timeout_at },
+                    crate::services::files::lock::AuthorizedLockMutation::Refresh {
+                        timeout: lock_timeout,
+                    },
                 )
                 .await?;
+            // The response's display time, after the refresh committed.
             let mut result = model_to_dav_lock(
                 &lock,
-                self.state.forge_stores.clock.now_unlocked(
-                    aster_forge_db::clock::WaitBound::RowLocksOf("a WebDAV transaction"),
-                )?,
+                self.state
+                    .forge_stores
+                    .clock
+                    .now_unlocked(aster_forge_db::clock::WaitBound::NoLock)?,
             );
             result.path = Box::new(path);
             result.timeout = timeout;
@@ -973,15 +974,9 @@ crate::services::workspace::activity::ActivitySource::Webdav,
             let mut mutation = WebDavLockMutation::begin(&txn, self.scope)
                 .await
                 .map_err(|_| DavLockError::Backend)?;
+            let now = self.state.forge_stores.clock.now(&mutation.namespace)?;
             mutation
-                .lock_ancestor_entities(
-                    self.scope,
-                    self.root_folder_id,
-                    &path_owned,
-                    self.state.forge_stores.clock.now_unlocked(
-                        aster_forge_db::clock::WaitBound::RowLocksOf("a WebDAV transaction"),
-                    )?,
-                )
+                .lock_ancestor_entities(self.scope, self.root_folder_id, &path_owned, now)
                 .await
                 .map_err(|_| DavLockError::Backend)?;
             mutation.delete_rooted_locks(&path_owned).await?;
@@ -1117,16 +1112,16 @@ async fn lock_target_entity<C: aster_forge_db::transaction::InTransaction>(
 ) -> crate::errors::Result<()> {
     match entity_type {
         ResourceLockTargetType::File => {
-            file_repo::lock_by_id(db, entity_id).await?;
+            let _file = file_repo::lock_by_id(db, entity_id).await?;
         }
         ResourceLockTargetType::Folder => {
-            folder_repo::lock_by_id(db, entity_id).await?;
+            let _folder = folder_repo::lock_by_id(db, entity_id).await?;
         }
         ResourceLockTargetType::PersonalRoot => {
             let _user = user_repo::lock_by_id(db, entity_id).await?;
         }
         ResourceLockTargetType::TeamRoot => {
-            team_repo::lock_by_id(db, entity_id).await?;
+            let _team = team_repo::lock_by_id(db, entity_id).await?;
         }
     }
     Ok(())
@@ -1438,19 +1433,6 @@ fn same_lock_root(left: &resource_lock::Model, right: &resource_lock::Model) -> 
         && left.root_kind == right.root_kind
         && left.root_folder_id == right.root_folder_id
         && left.root_file_id == right.root_file_id
-}
-
-fn lock_timeout_at(
-    now: chrono::DateTime<Utc>,
-    timeout: Option<Duration>,
-) -> Result<Option<chrono::DateTime<Utc>>, ()> {
-    match timeout {
-        Some(timeout) => {
-            let chrono_timeout = chrono::Duration::from_std(timeout).map_err(|_| ())?;
-            Ok(Some(now + chrono_timeout))
-        }
-        None => Ok(None),
-    }
 }
 
 const LOCK_DISCOVERY_METADATA_BUDGET: usize = 16 * 1024 * 1024;
