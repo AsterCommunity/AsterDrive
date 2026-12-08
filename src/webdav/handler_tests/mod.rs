@@ -2268,7 +2268,7 @@ async fn put_transfer_outcome_waits_for_writer_finalization_and_keeps_exact_byte
 #[actix_web::test]
 async fn read_only_webdav_account_rejects_write_methods_without_side_effects() {
     use crate::services::ops::audit::AuditContext;
-    use crate::webdav::auth::{WebdavAuthProtection, authenticate_webdav};
+    use crate::webdav::auth::authenticate_webdav;
     use crate::webdav::backend::lock::DbLockSystem;
     use crate::webdav::handlers::locks::{handle_lock, handle_unlock};
     use crate::webdav::handlers::properties::handle_proppatch;
@@ -2629,7 +2629,7 @@ async fn read_only_webdav_account_rejects_write_methods_without_side_effects() {
 #[actix_web::test]
 async fn read_only_webdav_account_cannot_unlock_a_lock_it_holds() {
     use crate::services::ops::audit::AuditContext;
-    use crate::webdav::auth::{WebdavAuthProtection, authenticate_webdav};
+    use crate::webdav::auth::authenticate_webdav;
     use crate::webdav::backend::lock::DbLockSystem;
     use crate::webdav::handlers::locks::handle_unlock;
     use aster_drive_model::entities::webdav_account;

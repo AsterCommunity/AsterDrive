@@ -2047,7 +2047,7 @@ macro_rules! create_test_app {
                 ))
                 .app_data(web::Data::new(state))
                 .configure(move |cfg| {
-                    aster_drive::api::configure_primary(cfg, &db, &Default::default(), &limiters)
+                    aster_drive::api::configure_primary(cfg, &Default::default(), &limiters)
                 }),
         )
         .await
@@ -2382,7 +2382,7 @@ macro_rules! setup_with_webdav {
                 .app_data(web::Data::new(state.clone()))
                 .configure(move |cfg| {
                     aster_drive::webdav::configure(cfg, &webdav_config, &limiters);
-                    aster_drive::api::configure_primary(cfg, &db1, &Default::default(), &limiters);
+                    aster_drive::api::configure_primary(cfg, &Default::default(), &limiters);
                 }),
         )
         .await;
@@ -2413,7 +2413,7 @@ macro_rules! setup_with_webdav_and_mail {
                 .app_data(web::Data::new(state))
                 .configure(move |cfg| {
                     aster_drive::webdav::configure(cfg, &webdav_config, &limiters);
-                    aster_drive::api::configure_primary(cfg, &db1, &Default::default(), &limiters);
+                    aster_drive::api::configure_primary(cfg, &Default::default(), &limiters);
                 }),
         )
         .await;

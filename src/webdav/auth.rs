@@ -504,7 +504,7 @@ mod tests {
         protection(true, 1, 100, &[]).await
     }
 
-    fn basic_request(username: &str, password: &str) -> HttpRequest {
+    async fn basic_request(username: &str, password: &str) -> HttpRequest {
         basic_request_with(
             username,
             password,
@@ -530,7 +530,7 @@ mod tests {
         )
     }
 
-    fn bearer_request(token: &str) -> HttpRequest {
+    async fn bearer_request(token: &str) -> HttpRequest {
         request_with_auth(
             HeaderValue::from_str(&format!("Bearer {token}"))
                 .expect("bearer auth header should be valid"),
@@ -546,7 +546,7 @@ mod tests {
         let (username, password, user_id, account_id, root_folder_id) =
             seed_webdav_account(&state).await;
 
-        let result = authenticate_webdav(&basic_request(&username, &password), &state)
+        let result = authenticate_webdav(&basic_request(&username, &password).await, &state)
             .await
             .expect("basic auth should succeed");
 
@@ -560,7 +560,7 @@ mod tests {
     async fn cached_basic_auth_rejects_revocation_after_stale_cache_republication() {
         let state = build_auth_test_state().await;
         let (username, password, _, account_id, _) = seed_webdav_account(&state).await;
-        authenticate_webdav(&basic_request(&username, &password), &state)
+        authenticate_webdav(&basic_request(&username, &password).await, &state)
             .await
             .unwrap();
         let stale = super::cache::load_auth(&state, &username, &password)
@@ -579,7 +579,7 @@ mod tests {
             .await
             .unwrap();
         assert!(matches!(
-            authenticate_webdav(&basic_request(&username, &password), &state).await,
+            authenticate_webdav(&basic_request(&username, &password).await, &state).await,
             Err(WebdavAuthError::Rejected)
         ));
     }
@@ -588,7 +588,7 @@ mod tests {
     async fn cached_basic_auth_rechecks_password_verifier_without_invalidation() {
         let state = build_auth_test_state().await;
         let (username, password, _, account_id, _) = seed_webdav_account(&state).await;
-        authenticate_webdav(&basic_request(&username, &password), &state)
+        authenticate_webdav(&basic_request(&username, &password).await, &state)
             .await
             .unwrap();
         let account =
@@ -604,19 +604,22 @@ mod tests {
             .unwrap());
         active.update(state.writer_db()).await.unwrap();
         assert!(matches!(
-            authenticate_webdav(&basic_request(&username, &password), &state).await,
+            authenticate_webdav(&basic_request(&username, &password).await, &state).await,
             Err(WebdavAuthError::Rejected)
         ));
-        authenticate_webdav(&basic_request(&username, "new-webdav-password"), &state)
-            .await
-            .expect("current password remains usable after rotation");
+        authenticate_webdav(
+            &basic_request(&username, "new-webdav-password").await,
+            &state,
+        )
+        .await
+        .expect("current password remains usable after rotation");
     }
 
     #[actix_web::test]
     async fn cached_basic_auth_rechecks_disabled_actor_without_invalidation() {
         let state = build_auth_test_state().await;
         let (username, password, user_id, _, _) = seed_webdav_account(&state).await;
-        authenticate_webdav(&basic_request(&username, &password), &state)
+        authenticate_webdav(&basic_request(&username, &password).await, &state)
             .await
             .unwrap();
         let actor = crate::db::repository::user_repo::find_by_id(state.writer_db(), user_id)
@@ -626,7 +629,7 @@ mod tests {
         active.status = Set(UserStatus::Disabled);
         active.update(state.writer_db()).await.unwrap();
         assert!(matches!(
-            authenticate_webdav(&basic_request(&username, &password), &state).await,
+            authenticate_webdav(&basic_request(&username, &password).await, &state).await,
             Err(WebdavAuthError::Rejected)
         ));
     }
@@ -644,7 +647,7 @@ mod tests {
         active.password_hash = Set(legacy_hash);
         active.update(state.writer_db()).await.unwrap();
 
-        authenticate_webdav(&basic_request(&username, &password), &state)
+        authenticate_webdav(&basic_request(&username, &password).await, &state)
             .await
             .expect("legacy WebDAV password should authenticate");
 
@@ -658,7 +661,7 @@ mod tests {
                 .starts_with("$argon2id$v=19$m=16,t=1,p=1$")
         );
 
-        authenticate_webdav(&basic_request(&username, &password), &state)
+        authenticate_webdav(&basic_request(&username, &password).await, &state)
             .await
             .expect("cached WebDAV authentication should remain valid after rehash");
     }
@@ -668,7 +671,7 @@ mod tests {
         let state = build_auth_test_state().await;
         let (username, _, _, _, _) = seed_webdav_account(&state).await;
 
-        let err = authenticate_webdav(&basic_request(&username, "wrong-password"), &state)
+        let err = authenticate_webdav(&basic_request(&username, "wrong-password").await, &state)
             .await
             .expect_err("wrong password should fail");
 
@@ -679,7 +682,7 @@ mod tests {
     async fn bearer_auth_returns_unsupported_auth_scheme() {
         let state = build_auth_test_state().await;
 
-        let err = authenticate_webdav(&bearer_request("jwt-token"), &state)
+        let err = authenticate_webdav(&bearer_request("jwt-token").await, &state)
             .await
             .expect_err("bearer auth should be rejected");
 
@@ -691,7 +694,7 @@ mod tests {
         let state = build_auth_test_state().await;
         let (username, password, _, _, _) = seed_webdav_account(&state).await;
 
-        authenticate_webdav(&basic_request(&username, &password), &state)
+        authenticate_webdav(&basic_request(&username, &password).await, &state)
             .await
             .expect("first auth should populate cache");
 
@@ -710,7 +713,7 @@ mod tests {
             .expect("account disable should work");
         invalidate_webdav_auth_for_username(&state, &username).await;
 
-        let err = authenticate_webdav(&basic_request(&username, &password), &state)
+        let err = authenticate_webdav(&basic_request(&username, &password).await, &state)
             .await
             .expect_err("invalidated auth should reject a disabled account immediately");
 
@@ -722,7 +725,7 @@ mod tests {
         let state = build_auth_test_state().await;
         let (username, password, _, _, _) = seed_webdav_account(&state).await;
 
-        authenticate_webdav(&basic_request(&username, &password), &state)
+        authenticate_webdav(&basic_request(&username, &password).await, &state)
             .await
             .expect("first auth should populate cache");
 
@@ -746,7 +749,7 @@ mod tests {
             .expect("password update should work");
         invalidate_webdav_auth_for_username(&state, &username).await;
 
-        let err = authenticate_webdav(&basic_request(&username, &password), &state)
+        let err = authenticate_webdav(&basic_request(&username, &password).await, &state)
             .await
             .expect_err("invalidated auth should reject the old password immediately");
 
@@ -1095,7 +1098,7 @@ mod tests {
         active.access_mode = Set(WebdavAccessMode::ReadOnly);
         active.update(state.writer_db()).await.unwrap();
 
-        let result = authenticate_webdav(&basic_request(&username, &password), &state)
+        let result = authenticate_webdav(&basic_request(&username, &password).await, &state)
             .await
             .expect("a read-only account must still authenticate");
         let scope = WorkspaceStorageScope::Personal {
@@ -1122,7 +1125,7 @@ mod tests {
         };
         assert_eq!(error.api_error_code(), ApiErrorCode::WebdavAccessReadOnly);
 
-        let cached = authenticate_webdav(&basic_request(&username, &password), &state)
+        let cached = authenticate_webdav(&basic_request(&username, &password).await, &state)
             .await
             .expect("second authentication exercises the auth cache");
         assert!(
@@ -1145,7 +1148,7 @@ mod tests {
         let mut active = account.into_active_model();
         active.access_mode = Set(WebdavAccessMode::ReadWrite);
         active.update(state.writer_db()).await.unwrap();
-        let flipped = authenticate_webdav(&basic_request(&username, &password), &state)
+        let flipped = authenticate_webdav(&basic_request(&username, &password).await, &state)
             .await
             .expect("authentication after flipping back to read_write");
         authorize_workspace_on(

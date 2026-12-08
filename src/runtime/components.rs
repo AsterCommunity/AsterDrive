@@ -58,7 +58,6 @@ pub fn primary_http_component(
     io::Error,
 > {
     aster_forge_runtime::try_runtime_component_with_shutdown(move |shutdown_token| {
-        let configure_db = state.writer_db().clone();
         let shutdown_data = web::Data::new(shutdown_token.clone());
         role_health.shutdown = shutdown_token.clone();
         let role = role_health.role;
@@ -89,7 +88,6 @@ pub fn primary_http_component(
         )
         .map_err(io::Error::other)?;
         let server = HttpServer::new(move || {
-            let db = configure_db.clone();
             let route_config = app_state.config.clone();
             let limiters = limiters.clone();
             let app = App::new();
@@ -118,12 +116,7 @@ pub fn primary_http_component(
                 .app_data(role_health.clone())
                 .configure(move |cfg| {
                     if role.serves_api() {
-                        crate::api::configure_primary(
-                            cfg,
-                            &db,
-                            &route_config.observability,
-                            &limiters,
-                        );
+                        crate::api::configure_primary(cfg, &route_config.observability, &limiters);
                     } else {
                         cfg.service(crate::api::routes::health::primary_routes(
                             &route_config.observability,

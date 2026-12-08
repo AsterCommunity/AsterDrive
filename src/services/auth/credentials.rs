@@ -87,6 +87,8 @@ pub fn login_backoff(
     if !rate_limit.enabled {
         return LoginBackoff::disabled();
     }
+    // TODO(AF #443): take the process time source and build with `LoginBackoff::with_clock`, so
+    // tests can drive the backoff with the same ManualClock as the stores.
     LoginBackoff::new(
         cache,
         LOGIN_BACKOFF_NAMESPACE.as_str(),
