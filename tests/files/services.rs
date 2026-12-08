@@ -257,7 +257,7 @@ async fn test_auth_local_set_password() {
 async fn test_auth_local_verify_token() {
     let state = common::setup().await;
 
-    common::create_test_account(&state, "bobb", "bob@example.com", "pass1234")
+    let user = common::create_test_account(&state, "bobb", "bob@example.com", "pass1234")
         .await
         .unwrap();
 
@@ -276,7 +276,9 @@ async fn test_auth_local_verify_token() {
     )
     .await
     .unwrap();
-    assert_eq!(claims.sub, claims.user_id.to_string());
+    // The subject is the account's public id, resolved back to the internal one.
+    assert_eq!(claims.sub, common::public_id(&state, user.id).await);
+    assert_eq!(claims.user_id, user.id);
 
     // 假 token
     let err = aster_drive::services::auth::local::verify_token(

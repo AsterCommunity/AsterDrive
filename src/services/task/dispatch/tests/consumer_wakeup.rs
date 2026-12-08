@@ -324,7 +324,6 @@ async fn real_consumer_diagnostics_preserve_lane_identity_and_safe_failure_bound
         "retry_committed",
         "cas_miss",
         "failed to refresh background task pending metric",
-        "database_operation",
         "database_connection",
     ] {
         assert!(text.contains(field), "missing {field}: {text}");

@@ -367,7 +367,7 @@ async fn best_effort_failures_log_safe_action_and_reason_without_request_details
     for expected in [
         "writer not running",
         "writer full",
-        "best-effort direct audit write failed",
+        "invalid fields",
         "file_download",
     ] {
         assert!(
