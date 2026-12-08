@@ -575,7 +575,8 @@ async fn expired_cleanup_is_idempotent_and_empty_database_needs_no_namespace() {
         SystemClock.now(),
     )
     .await
-    .unwrap();
+    .unwrap()
+    .into_row();
     aster_forge_db::transaction::commit(txn).await.unwrap();
     assert_eq!(orphan_namespace.generation, 0);
     assert_eq!(cleanup_expired(&fixture.state).await.unwrap(), 0);

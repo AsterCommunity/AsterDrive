@@ -1132,7 +1132,7 @@ async fn mysql_prior_snapshot_cannot_hide_a_committed_purge_admission() {
     );
     let response = request!(app, token, delete, "/api/v1/trash").await;
     assert_eq!(response.status(), 200);
-    lock_namespace_repo::ensure_and_lock(
+    let _namespace = lock_namespace_repo::ensure_and_lock(
         &txn,
         LockWorkspaceType::Personal,
         user.id,
