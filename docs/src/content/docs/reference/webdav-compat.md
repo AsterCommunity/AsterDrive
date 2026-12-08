@@ -45,11 +45,16 @@ title: "WebDAV 协议兼容"
 - 跨 WebDAV 服务器的 `COPY` / `MOVE` 不在当前范围。
 - `COPY` 接受 `Depth: 0` 或缺省 / `infinity`，明确拒绝 `Depth: 1`。
 - 对文件夹使用 `COPY Depth: 0` 只复制文件夹本身和 dead properties，不复制子项。
-- 请求会检查 ETag 条件、`If` / `Lock-Token` 以及 `Overwrite`。
+- 请求会检查 ETag 条件、`If` / `Lock-Token` 以及 `Overwrite`。写入每个资源时会再次检查 `Overwrite: F`，期间被别人创建的目标仍然返回 `412`。
+- 目标就是源，或者是包含源的文件夹时，返回 `403`；写法不同（不区分大小写的数据库上的大小写，或名字的另一种 Unicode 形式）但解析到同一资源时也一样。
+- `MOVE` 的目标是源的另一种写法时，按原地改名处理：资源保留身份、分享、版本和属性，不进回收站，不论 `Overwrite` 取值都返回 `201`。
+- 文件夹的 `COPY` / `MOVE` 逐个资源执行。源文件夹清空期间别的客户端加入的成员会保留这个文件夹，`207 Multi-Status` 用 `409` 标出它。
 
 ## 锁和版本控制边界
 
-AsterDrive 支持持久化的 exclusive/shared write lock，也会在移动、复制、删除和覆盖前检查相关锁条件。过期锁会清理，管理员也可在后台清理异常残留锁。
+AsterDrive 支持持久化的 exclusive/shared write lock，在移动、复制、删除和覆盖前检查相关锁条件，并在写入的事务里再检查一次。过期锁会清理，管理员也可在后台清理异常残留锁。
+
+锁属于创建它的用户（RFC 4918 §6.4）。提交锁 token 后，这个用户可以通过自己的任意 WebDAV 账号修改锁保护的资源；别的用户提交同一个 token 会得到 `423 Locked`，只有创建者能续期或解锁（否则返回 `403`）。网页端或在线编辑器在 WebDAV 之外加的锁会出现在 `lockdiscovery` 中，但不能通过 WebDAV 使用、续期或解除。锁根在账号挂载文件夹之上的锁，显示为以挂载根为锁根。
 
 对文件夹创建 `Depth: infinity` 锁后，这个锁会覆盖它的后代资源。客户端操作后代文件或文件夹时，只要按 WebDAV 规则在 `If` 头里提交同一个锁 token，AsterDrive 会用父文件夹锁自己的 href 校验 token，不会把有效 token 当成无权限操作。
 
@@ -83,5 +88,6 @@ macOS 的 Finder / WebDAVFS 在挂载后会探测 `._` 前缀的 AppleDouble 元
 | 挂载根 `PROPPATCH` | `403` | 只对具体文件/文件夹写自定义属性 |
 | 跨服务器 `COPY` / `MOVE` | 目标被拒绝 | 先下载再上传，或用客户端同步 |
 | 目录级递归锁 | `Depth: infinity` 锁覆盖后代，后代操作可提交父文件夹锁 token | 确认客户端会在 `If` 头里继续携带锁 token |
+| 别的用户的锁 token | `423 Locked`；续期和 `UNLOCK` 返回 `403` | 请锁的创建者解锁，或由管理员清理该锁 |
 | RFC 3253 DeltaV | 当前不声明 `version-control`，不开放标准 `REPORT` / `VERSION-CONTROL` | 使用 AsterDrive 网页/API 管理版本历史 |
 | macOS `._*` AppleDouble 探测（如 `PROPFIND /webdav/._.`） | `404`（资源不存在，属正常响应） | 客户端行为，可忽略；不要创建这类系统文件 |

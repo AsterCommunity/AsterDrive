@@ -45,11 +45,16 @@ In a handwritten request, declare `xmlns="DAV:"` or use a prefix bound to `DAV:`
 - Cross-server `COPY` and `MOVE` are outside the current scope.
 - `COPY` accepts `Depth: 0` or a missing / `infinity` depth and explicitly rejects `Depth: 1`.
 - For a folder, `COPY Depth: 0` copies only the folder itself and its dead properties, not its children.
-- Requests apply ETag conditions, `If` / `Lock-Token`, and `Overwrite` handling.
+- Requests apply ETag conditions, `If` / `Lock-Token`, and `Overwrite` handling. `Overwrite: F` is checked again when each resource is written, so a destination created meanwhile still answers `412`.
+- A destination that is the source, or a folder that contains it, answers `403`, also when it is spelled differently (letter case on a case-insensitive database, or another Unicode form of the name) and resolves to the same resource.
+- A `MOVE` whose destination is the source under another spelling renames it in place: the resource keeps its identity, shares, versions and properties, nothing goes to the trash, and the response is `201` whatever `Overwrite` says.
+- A folder `COPY` or `MOVE` runs resource by resource. A member another client adds to a source folder while it is being emptied keeps that folder, and the `207 Multi-Status` names it with `409`.
 
 ## Lock and Versioning Boundaries
 
-AsterDrive supports persistent exclusive/shared write locks and checks relevant lock conditions before move, copy, delete, and overwrite operations. Expired locks are cleaned up, and administrators can remove abnormally retained locks from the admin console.
+AsterDrive supports persistent exclusive/shared write locks and checks relevant lock conditions before move, copy, delete, and overwrite operations, and again in the transaction that writes. Expired locks are cleaned up, and administrators can remove abnormally retained locks from the admin console.
+
+A lock belongs to the user who created it (RFC 4918 §6.4). Submitting its token lets that user change what it protects, from any of their WebDAV accounts; another user who submits the same token gets `423 Locked`, and only the creator can refresh or unlock it (`403` otherwise). Locks taken outside WebDAV, by the web UI or by an online editor, are listed in `lockdiscovery` but cannot be used, refreshed or removed through WebDAV. A lock rooted above an account's mount folder is listed as rooted at the mount root.
 
 A collection lock created with `Depth: infinity` covers descendant resources. When a client operates on a descendant and submits the same lock token in the `If` header according to WebDAV rules, AsterDrive validates it against the locked collection's own href instead of treating the valid parent lock token as unauthorized.
 
@@ -83,5 +88,6 @@ To reduce this log noise, unmount WebDAV volumes you are not using or close the 
 | Mount-root `PROPPATCH` | `403` | Store custom properties only on concrete files/folders |
 | Cross-server `COPY` / `MOVE` | Destination is rejected | Download/upload or use client-side synchronization |
 | Recursive collection locks | A `Depth: infinity` lock covers descendants, and descendant operations may submit the parent collection lock token | Confirm that the client keeps sending the lock token in the `If` header |
+| Another user's lock token | `423 Locked`; refresh and `UNLOCK` answer `403` | Ask the lock's creator to unlock, or an administrator to remove the lock |
 | RFC 3253 DeltaV | `version-control` is not advertised; standard `REPORT` / `VERSION-CONTROL` are not exposed | Manage version history in the AsterDrive web UI/API |
 | macOS `._*` AppleDouble probes (e.g. `PROPFIND /webdav/._.`) | `404` (resource does not exist; expected) | Client behavior; safe to ignore; never create these system files |
