@@ -19,6 +19,53 @@ use std::rc::Rc;
 const XML: (&str, &str) = ("Content-Type", "application/xml");
 const NOTE: &str = r#"<?xml version="1.0"?><D:propfind xmlns:D="DAV:" xmlns:Z="urn:test"><D:prop><Z:note/></D:prop></D:propfind>"#;
 
+/// Runs MOVE /a/ to /b/ node by node up to its last step, the one that finishes /a/. /a/ holds
+/// f.txt only. Its lock declines the whole-tree attempt and is released before f.txt has its step.
+macro_rules! move_to_last_step {
+    ($app:expr, $auth:expr, $scenario:expr) => {{
+        let token = dav!(
+            *$app,
+            $auth,
+            "LOCK",
+            "/webdav/a/f.txt",
+            [("Depth", "0"), XML],
+            EXCLUSIVE
+        )
+        .1
+        .unwrap();
+        // PrepareCollection, MoveFile, DeleteCollection.
+        let before_step = $scenario.arm("webdav_mutation.before_step").unwrap();
+        let transfer = $scenario.spawn_local("move", {
+            let app = $app.clone();
+            let auth = $auth.clone();
+            async move {
+                dav!(
+                    *app,
+                    auth,
+                    "MOVE",
+                    "/webdav/a/",
+                    [("Destination", "/webdav/b/")]
+                )
+            }
+        });
+        let first = before_step.reached().await.unwrap();
+        assert_eq!(
+            dav!(
+                *$app,
+                $auth,
+                "UNLOCK",
+                "/webdav/a/f.txt",
+                [("Lock-Token", format!("<{token}>"))]
+            )
+            .0,
+            204
+        );
+        before_step.pass(1);
+        first.release();
+        (before_step.reached().await.unwrap(), transfer)
+    }};
+}
+
 async fn folder_named(
     state: &PrimaryAppState,
     user_id: i64,
@@ -372,48 +419,8 @@ async fn a_node_by_node_move_keeps_the_row_and_adopts_what_the_new_folder_got() 
     assert_eq!(dav!(*app, auth, "PUT", "/webdav/a/f.txt", [], "f").0, 201);
     let before = folder_named(&state, user_id, None, "a").await.unwrap();
     let shared_before = folder_share(&state, user_id, before.id).await;
-    let token = dav!(
-        *app,
-        auth,
-        "LOCK",
-        "/webdav/a/f.txt",
-        [("Depth", "0"), XML],
-        EXCLUSIVE
-    )
-    .1
-    .unwrap();
-
-    // PrepareCollection, MoveFile, DeleteCollection.
     let scenario = Scenario::new();
-    let before_step = scenario.arm("webdav_mutation.before_step").unwrap();
-    let transfer = scenario.spawn_local("move", {
-        let app = app.clone();
-        let auth = auth.clone();
-        async move {
-            dav!(
-                *app,
-                auth,
-                "MOVE",
-                "/webdav/a/",
-                [("Destination", "/webdav/b/")]
-            )
-        }
-    });
-    let first = before_step.reached().await.unwrap();
-    assert_eq!(
-        dav!(
-            *app,
-            auth,
-            "UNLOCK",
-            "/webdav/a/f.txt",
-            [("Lock-Token", format!("<{token}>"))]
-        )
-        .0,
-        204
-    );
-    before_step.pass(1);
-    first.release();
-    let last = before_step.reached().await.unwrap();
+    let (last, transfer) = move_to_last_step!(app, auth, scenario);
 
     let created = folder_named(&state, user_id, None, "b").await.unwrap();
     assert_ne!(created.id, before.id);
@@ -481,47 +488,8 @@ async fn a_foreign_lock_on_the_created_folder_keeps_that_folder() {
         .await
         .unwrap()
         .unwrap();
-    let held = dav!(
-        *app,
-        alice,
-        "LOCK",
-        "/webdav/a/f.txt",
-        [("Depth", "0"), XML],
-        EXCLUSIVE
-    )
-    .1
-    .unwrap();
-
     let scenario = Scenario::new();
-    let before_step = scenario.arm("webdav_mutation.before_step").unwrap();
-    let transfer = scenario.spawn_local("move", {
-        let app = app.clone();
-        let alice = alice.clone();
-        async move {
-            dav!(
-                *app,
-                alice,
-                "MOVE",
-                "/webdav/a/",
-                [("Destination", "/webdav/b/")]
-            )
-        }
-    });
-    let first = before_step.reached().await.unwrap();
-    assert_eq!(
-        dav!(
-            *app,
-            alice,
-            "UNLOCK",
-            "/webdav/a/f.txt",
-            [("Lock-Token", format!("<{held}>"))]
-        )
-        .0,
-        204
-    );
-    before_step.pass(1);
-    first.release();
-    let last = before_step.reached().await.unwrap();
+    let (last, transfer) = move_to_last_step!(app, alice, scenario);
     let created = folder_repo::find_by_name_in_team_parent(state.writer_db(), team_id, None, "b")
         .await
         .unwrap()
@@ -558,4 +526,80 @@ async fn a_foreign_lock_on_the_created_folder_keeps_that_folder() {
             .is_some()
     );
     assert_eq!(dav!(*app, alice, "GET", "/webdav/b/f.txt").2, "f");
+}
+
+/// Both folders had a share when the rows were swapped. Both links were handed out, so both keep
+/// working, and each can be listed, changed and deleted on its own.
+#[actix_web::test]
+async fn two_shares_of_a_kept_folder_work_independently() {
+    let (app, state) = setup_with_webdav!(with_state);
+    let app = Rc::new(app);
+    let (user_id, auth) = personal(&state, "node-move-shares").await;
+    assert_eq!(dav!(*app, auth, "MKCOL", "/webdav/a/").0, 201);
+    assert_eq!(dav!(*app, auth, "PUT", "/webdav/a/f.txt", [], "f").0, 201);
+    let kept = folder_named(&state, user_id, None, "a").await.unwrap();
+    let first = folder_share(&state, user_id, kept.id).await;
+    let scenario = Scenario::new();
+    let (last, transfer) = move_to_last_step!(app, auth, scenario);
+    let created = folder_named(&state, user_id, None, "b").await.unwrap();
+    let second = folder_share(&state, user_id, created.id).await;
+    // Caches the share's record with the folder that is about to go away.
+    share::get_share_info(&state, &second).await.unwrap();
+    last.release();
+    assert_eq!(transfer.join().await.unwrap().0, 201);
+
+    let create = async |folder_id| {
+        share::create_share(
+            &state,
+            user_id,
+            ShareTarget::folder(folder_id),
+            None,
+            None,
+            0,
+        )
+        .await
+    };
+    assert!(
+        create(created.id).await.is_err(),
+        "the removed folder cannot be shared"
+    );
+    for token in [&first, &second] {
+        assert_eq!(
+            share::get_share_info(&state, token).await.unwrap().name,
+            "b"
+        );
+    }
+    let listed = share::list_my_shares_paginated(&state, user_id, 10, 0)
+        .await
+        .unwrap()
+        .items;
+    assert_eq!(listed.len(), 2);
+    assert!(listed.iter().all(|share| share.resource_id == kept.id));
+    let id_of = |token: &str| listed.iter().find(|share| share.token == token).unwrap().id;
+
+    share::update_share(&state, id_of(&first), user_id, None, None, 7)
+        .await
+        .unwrap();
+    let limits = share::list_my_shares_paginated(&state, user_id, 10, 0)
+        .await
+        .unwrap()
+        .items;
+    for (token, limit) in [(&first, 7), (&second, 0)] {
+        let share = limits.iter().find(|share| &share.token == token).unwrap();
+        assert_eq!(share.max_downloads, limit);
+    }
+
+    share::delete_share(&state, id_of(&first), user_id)
+        .await
+        .unwrap();
+    assert!(share::get_share_info(&state, &first).await.is_err());
+    assert!(share::get_share_info(&state, &second).await.is_ok());
+    assert!(
+        create(kept.id).await.is_err(),
+        "the other share is still the folder's active one"
+    );
+    share::delete_share(&state, id_of(&second), user_id)
+        .await
+        .unwrap();
+    assert!(create(kept.id).await.is_ok());
 }
