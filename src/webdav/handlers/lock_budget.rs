@@ -2,7 +2,12 @@
 //!
 //! A deep lock covers every member of a page, and `lockdiscovery` repeats it for each, owner XML
 //! included. The page's copies are counted before they are made, so a wide page under a lock with
-//! a large owner fails with 507 instead of exhausting memory.
+//! a large owner fails instead of exhausting memory.
+//!
+//! What the client sees depends on where the budget runs out, as it did before locks were read
+//! once per request: for the request's own resource the response is a 507 before any header is
+//! sent; for a page of members the 207 has started, and its body ends with a stream error, so the
+//! client sees a truncated multistatus.
 
 use aster_forge_webdav::{
     DavBackendError, DavBackendErrorKind, DavLock, DavXmlElement, DavXmlNode,

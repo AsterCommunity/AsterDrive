@@ -308,7 +308,8 @@ async fn sibling_mounts_do_not_see_or_change_each_others_locks() {
 }
 
 /// A deep lock repeated for every member of a page is counted before it is copied: a large owner
-/// over a wide page ends the response with an error instead of exhausting memory.
+/// over a wide page ends the response with an error instead of exhausting memory. The members are
+/// listed after the 207 started, so the client sees a broken body, not a well-formed multistatus.
 #[actix_web::test]
 async fn propfind_bounds_the_lock_metadata_one_page_copies() {
     let (app, state) = setup_with_webdav!(with_state);
