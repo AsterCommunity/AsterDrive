@@ -285,8 +285,7 @@ fn load_read_only_from_path(
         resolve_loaded_paths(base_dir, config_path, &mut config)?;
         Ok::<_, AsterError>(config)
     })()?;
-    aster_forge_config::ConfigSections::validate_sections(&config)
-        .map_err(map_forge_config_error)?;
+    aster_forge_config::ValidatableConfig::validate(&config).map_err(map_forge_config_error)?;
     Ok(config)
 }
 

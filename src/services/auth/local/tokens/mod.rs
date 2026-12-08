@@ -5,8 +5,10 @@ use aster_forge_auth::{
     JwtPolicy, JwtSigner, JwtVerifier, Restriction as ForgeRestriction,
     SessionId as ForgeSessionId, SessionVersion as ForgeSessionVersion, TokenClaims,
 };
+use aster_forge_utils::time::TimeSource;
 use chrono::Utc;
 use sea_orm::{ActiveValue::Set, ConnectionTrait, DatabaseConnection};
+use std::sync::Arc;
 
 use crate::config::auth_runtime::RuntimeAuthPolicy;
 use crate::db::repository::{auth_session_repo, user_repo};
@@ -79,9 +81,10 @@ pub async fn authenticate_access_token(
         expected_type = expected_type.as_str(),
         "authenticating token"
     );
-    let claims = JwtVerifier::with_system_clock(
+    let claims = JwtVerifier::new(
         JwtKey::hmac(state.config().auth.jwt_secret.as_bytes()).map_err(map_forge_auth_error)?,
         auth_policy(state)?,
+        state.forge_stores().time_source.clone(),
     )
     .verify(token, ForgeTokenType::Access)
     .map_err(map_forge_auth_error)?
@@ -133,13 +136,19 @@ fn issue_tokens(
     auth_policy: RuntimeAuthPolicy,
     session_id: Option<&str>,
     password_change: bool,
+    time_source: &Arc<dyn TimeSource>,
 ) -> Result<IssuedTokens> {
     let session_id = session_id
         .map(str::to_string)
         .unwrap_or_else(|| uuid::Uuid::new_v4().to_string());
     let policy = signing_policy(auth_policy)?;
     let key = JwtKey::hmac(jwt_secret.as_bytes()).map_err(map_forge_auth_error)?;
-    let signer = JwtSigner::with_system_clock(key, policy);
+    let signer = JwtSigner::new(
+        key,
+        policy,
+        time_source.clone(),
+        Arc::new(aster_forge_auth::RandomIdSource),
+    );
     let pair = signer
         .issue(
             public_id
@@ -237,6 +246,7 @@ fn issue_tokens_for_session_id(
         auth_policy,
         session_id,
         password_change,
+        &state.forge_stores().time_source,
     )
 }
 
@@ -267,7 +277,13 @@ pub async fn issue_tokens_for_session(
 /// # Errors
 /// Returns product signing-policy or writer persistence errors.
 pub async fn revoke_refresh_token(state: &impl SharedRuntimeState, token: &str) -> Result<bool> {
-    let claims = match verify_token(state.writer_db(), token, &state.config().auth.jwt_secret).await
+    let claims = match verify_token(
+        state.writer_db(),
+        token,
+        &state.config().auth.jwt_secret,
+        &state.forge_stores().time_source,
+    )
+    .await
     {
         Ok(claims) => claims,
         Err(AsterError::AuthTokenExpired(_) | AsterError::AuthTokenInvalid(_)) => return Ok(false),
@@ -315,11 +331,16 @@ fn signing_policy(policy: RuntimeAuthPolicy) -> Result<JwtPolicy> {
 /// Rejects old formats (an integer subject included), invalid signatures, namespace, identifiers,
 /// time boundaries, or a subject no account has. No account state or permission check is
 /// performed here; those remain the caller's product responsibility.
-pub async fn verify_token(db: &DatabaseConnection, token: &str, secret: &str) -> Result<Claims> {
+pub async fn verify_token(
+    db: &DatabaseConnection,
+    token: &str,
+    secret: &str,
+    time_source: &Arc<dyn TimeSource>,
+) -> Result<Claims> {
     let policy = JwtPolicy::new("aster-drive", "aster-drive-web", 1, 1)
         .map_err(|_| AsterError::internal_error("invalid auth verification policy"))?;
     let key = JwtKey::hmac(secret.as_bytes()).map_err(map_forge_auth_error)?;
-    let verifier = JwtVerifier::with_system_clock(key, policy);
+    let verifier = JwtVerifier::new(key, policy, time_source.clone());
     let verified = match verifier.verify(token, ForgeTokenType::Access) {
         Err(ForgeAuthError::WrongTokenType) => verifier.verify(token, ForgeTokenType::Refresh),
         other => other,
@@ -378,6 +399,11 @@ fn map_forge_auth_error(error: ForgeAuthError) -> AsterError {
 mod tests {
     use super::*;
     use sea_orm::ActiveModelTrait;
+
+    /// The tests' time source: the system clock, as at startup.
+    fn time_source() -> Arc<dyn TimeSource> {
+        Arc::new(aster_forge_utils::time::SystemClock)
+    }
 
     const SECRET: &str = "test_secret_32bytes_xxxxxxxxxxxxxxxxx";
     /// A canonical UUID v4 no account has.
@@ -444,6 +470,7 @@ mod tests {
             policy(),
             Some("session-1"),
             password_change,
+            &time_source(),
         )
         .unwrap()
     }
@@ -460,10 +487,11 @@ mod tests {
                 policy(),
                 Some("session-1"),
                 false,
+                &time_source(),
             )
             .err()
             .unwrap(),
-            verify_token(&db, "invalid-token", secret)
+            verify_token(&db, "invalid-token", secret, &time_source())
                 .await
                 .unwrap_err(),
         ] {
@@ -491,9 +519,10 @@ mod tests {
     async fn issued_pair_carries_the_public_id_and_resolves_the_account() {
         let (db, user) = account_db().await;
         let tokens = pair(&user.public_id, false);
-        let verifier = JwtVerifier::with_system_clock(
+        let verifier = JwtVerifier::new(
             JwtKey::hmac(SECRET.as_bytes()).unwrap(),
             JwtPolicy::new("aster-drive", "aster-drive-web", 900, 604800).unwrap(),
+            time_source(),
         );
         let access = verifier
             .verify(&tokens.access_token, ForgeTokenType::Access)
@@ -512,7 +541,7 @@ mod tests {
         assert_eq!(refresh.jti.unwrap().as_str(), tokens.refresh_jti);
 
         for token in [&tokens.access_token, &tokens.refresh_token] {
-            let claims = verify_token(&db, token, SECRET).await.unwrap();
+            let claims = verify_token(&db, token, SECRET, &time_source()).await.unwrap();
             assert_eq!(claims.user_id, user.id);
             assert_eq!(claims.sub, user.public_id);
         }
@@ -522,7 +551,7 @@ mod tests {
     async fn restriction_maps_from_one_verified_source_and_purpose_cannot_cross() {
         let (db, user) = account_db().await;
         let tokens = pair(&user.public_id, true);
-        let claims = verify_token(&db, &tokens.access_token, SECRET)
+        let claims = verify_token(&db, &tokens.access_token, SECRET, &time_source())
             .await
             .unwrap();
         assert!(claims.password_change);
@@ -552,7 +581,7 @@ mod tests {
     async fn a_public_id_no_account_has_is_rejected() {
         let (db, _user) = account_db().await;
         let tokens = pair(UNKNOWN_PUBLIC_ID, false);
-        let error = verify_token(&db, &tokens.access_token, SECRET)
+        let error = verify_token(&db, &tokens.access_token, SECRET, &time_source())
             .await
             .unwrap_err();
         assert!(matches!(error, AsterError::AuthTokenInvalid(_)), "{error}");
@@ -588,11 +617,11 @@ mod tests {
         )
         .unwrap();
         assert_eq!(
-            verify_token(&db, &control, SECRET).await.unwrap().user_id,
+            verify_token(&db, &control, SECRET, &time_source()).await.unwrap().user_id,
             user.id
         );
 
-        let error = verify_token(&db, &token, SECRET).await.unwrap_err();
+        let error = verify_token(&db, &token, SECRET, &time_source()).await.unwrap_err();
         assert!(matches!(error, AsterError::AuthTokenInvalid(_)), "{error}");
     }
 
@@ -603,7 +632,8 @@ mod tests {
             verify_token(
                 &db,
                 &pair(&user.public_id, false).access_token,
-                "a_different_secret_32bytes_xxxxxxxxxxx"
+                "a_different_secret_32bytes_xxxxxxxxxxx",
+                &time_source(),
             )
             .await
             .is_err()
