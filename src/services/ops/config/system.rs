@@ -589,6 +589,7 @@ mod tests {
             &db,
             aster_forge_utils::id::RuntimeId::generate(),
             &aster_forge_crypto::MasterKey::generate(),
+            std::sync::Arc::new(aster_forge_utils::time::SystemClock),
         )
         .await
         .expect("config sync service test migrations should apply");
@@ -720,8 +721,8 @@ mod tests {
                 .forge_stores
                 .system_config
                 .upsert(aster_forge_config::SystemConfigUpsert {
-                    key: key,
-                    value: value,
+                    key,
+                    value,
                     visibility: None,
                     sensitivity: None,
                     updated_by: Some(1),
@@ -777,8 +778,8 @@ mod tests {
                 .forge_stores
                 .system_config
                 .upsert(aster_forge_config::SystemConfigUpsert {
-                    key: key,
-                    value: value,
+                    key,
+                    value,
                     visibility: None,
                     sensitivity: None,
                     updated_by: Some(1),

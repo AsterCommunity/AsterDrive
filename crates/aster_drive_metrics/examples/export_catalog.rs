@@ -1,4 +1,8 @@
 //! Generate the released schema from the actual descriptors, never a handwritten list.
+
+#[path = "../tests/support/server_metrics.rs"]
+mod server_metrics;
+
 fn main() -> Result<(), Box<dyn std::error::Error>> {
     let provider = aster_forge_metrics::MetricsProvider::builder().with_resource(
         aster_forge_metrics::MetricsResource {
@@ -17,7 +21,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         )?
         .with_prometheus()?
         .build()?;
-    let _recorder = aster_drive_metrics::create_metrics_recorder(provider.clone())?;
+    let _recorder = server_metrics::register(&provider)?;
     let instruments:Vec<_>=provider.descriptors().iter().map(|d|serde_json::json!({
         "name":if d.subsystem.is_empty(){d.name.to_string()}else{format!("{}.{}",d.subsystem,d.name)},
         "prometheus":d.prometheus_name(),

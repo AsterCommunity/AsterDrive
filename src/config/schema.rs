@@ -14,6 +14,7 @@ use aster_forge_metrics::ObservabilityConfig;
 /// silently ignored.
 #[derive(Debug, Deserialize, Serialize, Clone, Default, aster_forge_config::ValidateConfig)]
 #[serde(deny_unknown_fields)]
+#[validate_config(cross_section = Config::cross_section)]
 pub struct Config {
     /// Per-process task consumer shutdown budgets.
     #[serde(default)]
@@ -56,8 +57,10 @@ pub struct Config {
     pub rate_limit: RateLimitConfig,
 }
 
-impl ValidatableConfig for Config {
-    fn validate(&self) -> aster_forge_config::Result<()> {
+impl Config {
+    /// The rules across sections, after every section's own (`ValidateConfig`): the deployment
+    /// profile's requirements on the other sections.
+    fn cross_section(&self) -> aster_forge_config::Result<()> {
         let issues = crate::config::deployment::static_issues(self, None);
         if issues.is_empty() {
             Ok(())
@@ -72,9 +75,7 @@ impl ValidatableConfig for Config {
             ))
         }
     }
-}
 
-impl Config {
     /// The `[database]` section resolved against AsterDrive's default SQLite URL (relative to the
     /// config file's directory; the loader resolves it, configs built in memory keep it relative).
     ///

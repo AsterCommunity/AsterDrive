@@ -469,6 +469,7 @@ pub(crate) mod test_support {
         aster_forge_cache::GcraLimiter::new(
             cache,
             aster_forge_cache::RedisEvictionPolicy::default(),
+            std::sync::Arc::new(aster_forge_utils::time::SystemClock),
         )
         .await
         .expect("memory rate limiter")
@@ -575,6 +576,7 @@ mod tests {
             &db,
             aster_forge_utils::id::RuntimeId::generate(),
             &aster_forge_crypto::MasterKey::generate(),
+            std::sync::Arc::new(aster_forge_utils::time::SystemClock),
         )
         .await
         .unwrap();

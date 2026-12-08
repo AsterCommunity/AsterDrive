@@ -846,7 +846,7 @@ impl From<aster_forge_file_classification::FileClassificationError> for AsterErr
 
 impl From<aster_forge_external_auth::ExternalAuthError> for AsterError {
     fn from(error: aster_forge_external_auth::ExternalAuthError) -> Self {
-        use aster_forge_external_auth::{ExternalAuthError, ProviderProblem};
+        use aster_forge_external_auth::ExternalAuthError;
         let message = error.to_string();
         match error {
             ExternalAuthError::InvalidInput { .. } => Self::validation_error(message),
@@ -856,14 +856,13 @@ impl From<aster_forge_external_auth::ExternalAuthError> for AsterError {
             | ExternalAuthError::ProtocolMismatch { .. }
             | ExternalAuthError::HttpClient(_)
             | ExternalAuthError::Tls(_) => Self::config_error(message),
-            // The provider refused the presented grant or returned an identity that fails
-            // validation: the sign-in attempt is rejected. Anything else is the exchange failing.
-            ExternalAuthError::Provider(failure) => match failure.problem() {
-                ProviderProblem::Refused { .. } | ProviderProblem::InvalidClaim { .. } => {
-                    Self::auth_invalid_credentials(message)
-                }
-                _ => Self::internal_error(message),
-            },
+            // Discovery fails on the provider settings (issuer URL, network): a bad request to
+            // the administrator testing them. Every later step rejects the sign-in attempt,
+            // whatever went wrong in it.
+            ExternalAuthError::Provider(failure) if failure.step().is_discovery() => {
+                Self::validation_error(message)
+            }
+            ExternalAuthError::Provider(_) => Self::auth_invalid_credentials(message),
             ExternalAuthError::InvalidStored { .. } => Self::internal_error(message),
         }
     }
@@ -1529,9 +1528,8 @@ mod tests {
             ExternalAuthError, ExternalAuthFieldProblem, ExternalAuthProviderKind, ProviderFailure,
             ProviderProblem, ProviderStep,
         };
-        let provider = |problem| {
-            ExternalAuthError::Provider(ProviderFailure::new(ProviderStep::TokenExchange, problem))
-        };
+        let provider =
+            |step, problem| ExternalAuthError::Provider(ProviderFailure::new(step, problem));
         let cases = [
             (
                 ExternalAuthError::InvalidInput {
@@ -1547,14 +1545,35 @@ mod tests {
                 "E003",
             ),
             (
-                provider(ProviderProblem::Refused { error_code: None }),
+                provider(ProviderStep::Discovery, ProviderProblem::Request),
+                "E005",
+            ),
+            (
+                provider(ProviderStep::Jwks, ProviderProblem::InvalidResponse),
+                "E005",
+            ),
+            (
+                provider(
+                    ProviderStep::TokenExchange,
+                    ProviderProblem::Refused { error_code: None },
+                ),
                 "E010",
             ),
             (
-                provider(ProviderProblem::InvalidClaim { claim: "aud" }),
+                provider(ProviderStep::TokenExchange, ProviderProblem::Request),
                 "E010",
             ),
-            (provider(ProviderProblem::Request), "E004"),
+            (
+                provider(ProviderStep::IdToken, ProviderProblem::IdTokenRejected),
+                "E010",
+            ),
+            (
+                provider(
+                    ProviderStep::Userinfo,
+                    ProviderProblem::InvalidClaim { claim: "email" },
+                ),
+                "E010",
+            ),
             (
                 ExternalAuthError::InvalidStored {
                     field: "client_secret",

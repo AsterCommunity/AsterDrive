@@ -16,7 +16,7 @@ use aster_forge_db::ForgeReady;
 use aster_forge_db::clock::Clock;
 use aster_forge_db::schema::ForgeStore;
 use aster_forge_utils::id::RuntimeId;
-use aster_forge_utils::time::SystemClock;
+use aster_forge_utils::time::TimeSource;
 
 use crate::config::definitions::{CONFIG_REGISTRY, DEPRECATED_SYSTEM_CONFIG_KEYS};
 use crate::errors::{AsterError, Result};
@@ -41,19 +41,28 @@ pub struct ForgeStores {
     /// The clock every store reads after its locks: the one clock of the process, also handed to
     /// the Forge runtimes and read by Drive (`now(&held)` after a lock, `now_unlocked` otherwise).
     pub clock: Clock,
+    /// The process's one time source, behind `clock`: for Forge APIs that take a source rather
+    /// than a [`Clock`] (JWT signing and verification, login backoff, the rate limiter).
+    pub time_source: Arc<dyn TimeSource>,
     /// This process's runtime id: the mail outbox claimant and the lease and schedule owner.
     pub instance: RuntimeId,
 }
 
 impl ForgeStores {
-    /// Builds every store from the migrations' proof, with the system clock. `master_key`
+    /// Builds every store from the migrations' proof, reading `time_source`: the system clock in
+    /// production, a `ManualClock` in tests that assert time behaviour. `master_key`
     /// (`auth.master_key`) keys the verification code hashes and the cooldown digests.
     ///
     /// # Errors
     ///
     /// Fails when `ready` does not cover a store's tables (a migration set was not extended).
-    pub fn connect(ready: ForgeReady, instance: RuntimeId, master_key: &MasterKey) -> Result<Self> {
-        let clock = Clock::new(Arc::new(SystemClock));
+    pub fn connect(
+        ready: ForgeReady,
+        instance: RuntimeId,
+        master_key: &MasterKey,
+        time_source: Arc<dyn TimeSource>,
+    ) -> Result<Self> {
+        let clock = Clock::new(time_source.clone());
         let ready = ready.with_clock(clock.clone());
         Ok(Self {
             system_config: aster_forge_config::SystemConfigStore::connect_with(
@@ -83,6 +92,7 @@ impl ForgeStores {
             )
             .map_err(store_not_ready)?,
             clock,
+            time_source,
             instance,
         })
     }

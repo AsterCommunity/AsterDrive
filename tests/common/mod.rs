@@ -1101,6 +1101,7 @@ pub async fn setup_with_memory_cache() -> PrimaryAppState {
     let rate_limiter = aster_forge_cache::GcraLimiter::new(
         cache.clone(),
         aster_forge_cache::RedisEvictionPolicy::default(),
+        base.forge_stores.time_source.clone(),
     )
     .await
     .expect("test rate limiter should build on the memory cache");
@@ -1626,6 +1627,7 @@ async fn setup_with_database_url_and_pool_size(
         &db,
         aster_forge_utils::id::RuntimeId::generate(),
         &aster_forge_crypto::MasterKey::new(TEST_MASTER_KEY).unwrap(),
+        std::sync::Arc::new(aster_forge_utils::time::SystemClock),
     )
     .await
     .unwrap();
@@ -1777,6 +1779,7 @@ async fn setup_with_database_url_and_pool_size(
     let rate_limiter = aster_forge_cache::GcraLimiter::new(
         cache.clone(),
         aster_forge_cache::RedisEvictionPolicy::default(),
+        forge_stores.time_source.clone(),
     )
     .await
     .expect("test rate limiter should build on the memory cache");

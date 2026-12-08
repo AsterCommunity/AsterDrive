@@ -294,7 +294,13 @@ pub(super) fn stage_zip_archive_for_extract(
     let mut archive = open_zip_archive(file, deadline).map_aster_err_with(|| {
         AsterError::validation_error("invalid zip archive or metadata budget exceeded")
     })?;
-    set_archive_staging_reading_step(handle, db, context, clock, steps, None, 0)?;
+    let runtime = ArchiveStagingRuntime {
+        handle,
+        db,
+        context,
+        clock,
+    };
+    set_archive_staging_reading_step(runtime, steps, None, 0)?;
     let preflight = scan_zip_archive(
         &mut archive,
         options.limits.scan_limits(),
@@ -312,10 +318,7 @@ pub(super) fn stage_zip_archive_for_extract(
         },
     )?;
     let mut progress = prepare_archive_staging_after_preflight(
-        handle,
-        db,
-        context,
-        clock,
+        runtime,
         steps,
         options,
         preflight.total_uncompressed_bytes,
@@ -332,12 +335,6 @@ pub(super) fn stage_zip_archive_for_extract(
     }
 
     {
-        let runtime = ArchiveStagingRuntime {
-            handle,
-            db,
-            context,
-            clock,
-        };
         let mut progress_sink = ArchiveStagingProgressSink {
             runtime,
             steps,
@@ -406,10 +403,7 @@ pub(super) fn stage_zip_archive_for_extract(
 }
 
 fn set_archive_staging_reading_step(
-    handle: &tokio::runtime::Handle,
-    db: &sea_orm::DatabaseConnection,
-    context: &TaskExecutionContext,
-    clock: &aster_forge_db::clock::Clock,
+    runtime: ArchiveStagingRuntime<'_>,
     steps: &mut [TaskStepInfo],
     step_progress: Option<(i64, i64)>,
     total_progress: i64,
@@ -419,12 +413,12 @@ fn set_archive_staging_reading_step(
         TASK_STEP_EXTRACT_ARCHIVE,
         Some("Reading archive"),
         step_progress,
-        clock.now_unlocked(WaitBound::NoLock)?,
+        runtime.clock.now_unlocked(WaitBound::NoLock)?,
     )?;
-    handle.block_on(async {
+    runtime.handle.block_on(async {
         update_task_progress_db(
-            db,
-            context.lease_guard(),
+            runtime.db,
+            runtime.context.lease_guard(),
             0,
             total_progress,
             Some("Reading archive"),
@@ -435,10 +429,7 @@ fn set_archive_staging_reading_step(
 }
 
 fn prepare_archive_staging_after_preflight(
-    handle: &tokio::runtime::Handle,
-    db: &sea_orm::DatabaseConnection,
-    context: &TaskExecutionContext,
-    clock: &aster_forge_db::clock::Clock,
+    runtime: ArchiveStagingRuntime<'_>,
     steps: &mut [TaskStepInfo],
     options: ArchiveExtractStageOptions,
     total_bytes: i64,
@@ -458,21 +449,14 @@ fn prepare_archive_staging_after_preflight(
         )));
     }
     if unpublished_bytes > 0 {
-        handle
-            .block_on(async { storage::check_quota(db, options.scope, unpublished_bytes).await })?;
+        runtime.handle.block_on(async {
+            storage::check_quota(runtime.db, options.scope, unpublished_bytes).await
+        })?;
     }
     let total_progress = total_bytes
         .checked_mul(2)
         .ok_or_else(|| AsterError::internal_error("archive extract progress overflow"))?;
-    set_archive_staging_reading_step(
-        handle,
-        db,
-        context,
-        clock,
-        steps,
-        Some((0, total_bytes)),
-        total_progress,
-    )?;
+    set_archive_staging_reading_step(runtime, steps, Some((0, total_bytes)), total_progress)?;
 
     Ok(ArchiveStagingProgress {
         total_bytes,

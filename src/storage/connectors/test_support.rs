@@ -27,6 +27,7 @@ pub(crate) async fn migrate_current_storage_test_schema(
         database,
         aster_forge_utils::id::RuntimeId::generate(),
         &aster_forge_crypto::MasterKey::generate(),
+        std::sync::Arc::new(aster_forge_utils::time::SystemClock),
     )
     .await
     .expect("test database migrations should succeed")
@@ -52,6 +53,7 @@ pub(crate) async fn existing_forge_stores(
         ready,
         aster_forge_utils::id::RuntimeId::generate(),
         &aster_forge_crypto::MasterKey::generate(),
+        std::sync::Arc::new(aster_forge_utils::time::SystemClock),
     )
     .expect("the Forge stores should connect to the migrated test database")
 }

@@ -30,6 +30,7 @@ async fn test_database(label: &str) -> (String, std::path::PathBuf) {
         &db,
         aster_forge_utils::id::RuntimeId::generate(),
         &aster_forge_crypto::MasterKey::generate(),
+        std::sync::Arc::new(aster_forge_utils::time::SystemClock),
     )
     .await
     .expect("config CLI test migrations should apply");
