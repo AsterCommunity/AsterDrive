@@ -193,14 +193,7 @@ fn version_properties(
     values.extend(snapshots.iter().map(|property| {
         let property = crate::webdav::backend::revision_dav_prop(property);
         let value = DavPropertyElement::from_stored(&property);
-        DavVersionProperty::value(
-            DavRequestedProperty {
-                name: property.name,
-                prefix: None,
-                namespace: property.namespace,
-            },
-            value,
-        )
+        DavVersionProperty::value(DavRequestedProperty::from(&property), value)
     }));
     values
 }
