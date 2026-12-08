@@ -3239,3 +3239,4 @@ async fn test_wopi_rejects_blank_access_token_query() {
 }
 
 mod co_edit;
+mod webdav_lock;

@@ -246,8 +246,7 @@ async fn one_user_uses_one_lock_from_both_accounts() {
     assert_eq!(unlock.0, 204);
 }
 
-/// Test 5, product lock half; the WOPI half is covered by the credential rule (a WOPI lock has no
-/// creator) and not by an HTTP test yet.
+/// Test 5, product lock half; the WOPI half is in the WOPI protocol tests (`webdav_lock`).
 #[actix_web::test]
 async fn a_product_lock_cannot_be_used_over_webdav() {
     let (app, state) = setup_with_webdav!(with_state);
