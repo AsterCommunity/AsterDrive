@@ -15,6 +15,7 @@ use crate::services::mail::sender;
 use aster_drive_model::entities::{contact_verification_token, user};
 use aster_drive_model::types::user::UserEmailClaimKind;
 use aster_drive_model::types::{UserRole, UserStatus, VerificationChannel, VerificationPurpose};
+use aster_forge_auth::PasswordHash;
 use aster_forge_crypto as hash;
 use aster_forge_db::transaction;
 use aster_forge_utils::numbers::u64_to_i64;
@@ -162,7 +163,7 @@ pub(super) async fn ensure_email_available<C: ConnectionTrait>(
 pub(crate) struct CreateUserWithRoleInput<'a> {
     pub username: &'a str,
     pub email: &'a str,
-    pub password_hash: &'a str,
+    pub password_hash: &'a PasswordHash,
     pub role: UserRole,
     pub status: UserStatus,
     pub must_change_password: bool,
@@ -172,7 +173,7 @@ pub(crate) struct CreateUserWithRoleInput<'a> {
 pub(crate) async fn hash_new_password(
     state: &impl SharedRuntimeState,
     password: &str,
-) -> Result<String> {
+) -> Result<PasswordHash> {
     validate_password(password)?;
     state
         .runtime_config()
@@ -250,7 +251,7 @@ async fn create_user_with_policy_group<
         // The conflict-marker insert below is `Entity::insert`, which skips
         // `ActiveModelBehavior::before_save`: the account's public id is generated here.
         public_id: Set(aster_forge_auth::AccountPublicId::generate().to_string()),
-        password_hash: Set(password_hash.to_string()),
+        password_hash: Set(password_hash.as_str().to_owned()),
         role: Set(role),
         status: Set(status),
         must_change_password: Set(must_change_password),
@@ -308,7 +309,7 @@ pub(super) async fn create_first_admin<
     state: &impl SharedRuntimeState,
     username: &str,
     email: &str,
-    password_hash: &str,
+    password_hash: &PasswordHash,
 ) -> Result<user::Model> {
     tracing::info!("first user registered — granting admin role to '{username}'");
     let policy_group_id =
@@ -481,13 +482,13 @@ pub(super) async fn password_reset_request_allowed<C: ConnectionTrait>(
 pub(super) async fn update_password_in_connection<C: ConnectionTrait>(
     db: &C,
     user: user::Model,
-    new_password_hash: String,
+    new_password_hash: PasswordHash,
     now: chrono::DateTime<Utc>,
 ) -> Result<user::Model> {
     // Keep password writes and atomic generation invalidation in the caller transaction.
     user_repo::bump_session_version(db, user.id).await?;
     let mut active = user.into_active_model();
-    active.password_hash = Set(new_password_hash);
+    active.password_hash = Set(new_password_hash.into_string());
     active.must_change_password = Set(false);
     active.updated_at = Set(now);
     active

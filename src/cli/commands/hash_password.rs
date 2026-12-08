@@ -41,7 +41,7 @@ pub(in crate::cli) async fn execute() -> CliResult<String> {
         .hash_password(password)
         .await
         .map_err(|_| AsterError::internal_error("cannot generate authentication verifier"))?;
-    Ok(hash)
+    Ok(hash.into_string())
 }
 
 #[cfg(test)]

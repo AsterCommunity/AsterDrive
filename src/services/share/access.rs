@@ -427,14 +427,14 @@ async fn upgrade_share_password_hash(
         state.writer_db(),
         share.id,
         current_hash,
-        &new_hash,
+        new_hash.as_str(),
     )
     .await
     {
         Ok(true) => {
             invalidate_share_token_record_cache_for_share(state, share).await;
             tracing::info!(share_id = share.id, "upgraded share password hash policy");
-            Some(new_hash)
+            Some(new_hash.into_string())
         }
         Ok(false) => {
             tracing::debug!(

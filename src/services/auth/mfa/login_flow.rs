@@ -343,7 +343,7 @@ pub async fn send_email_code(
             mfa_email_code::ActiveModel {
                 flow_id: Set(flow.id),
                 user_id: Set(user.id),
-                code_hash: Set(code_hash),
+                code_hash: Set(code_hash.into_string()),
                 expires_at: Set(now + Duration::seconds(ttl)),
                 consumed_at: Set(None),
                 created_at: Set(now),

@@ -70,7 +70,8 @@ pub(crate) async fn create_share_in_scope(
                 .runtime_config()
                 .password_hash_runtime()
                 .hash_password(value)
-                .await?,
+                .await?
+                .into_string(),
         ),
         _ => None,
     };
@@ -260,7 +261,8 @@ pub(crate) async fn update_share_in_scope(
                     .runtime_config()
                     .password_hash_runtime()
                     .hash_password(&password)
-                    .await?,
+                    .await?
+                    .into_string(),
             ))
         };
     }
