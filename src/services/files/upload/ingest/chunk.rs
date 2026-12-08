@@ -10,7 +10,6 @@
 
 use aster_forge_db::transaction;
 use bytes::Bytes;
-use chrono::Utc;
 use futures::StreamExt;
 use tokio::io::AsyncWriteExt;
 
@@ -1543,7 +1542,7 @@ mod tests {
                     0
                 }
                 1 => {
-                    session.expires_at = Utc::now() - chrono::Duration::seconds(1);
+                    session.expires_at = chrono::Utc::now() - chrono::Duration::seconds(1);
                     0
                 }
                 2 => -1,

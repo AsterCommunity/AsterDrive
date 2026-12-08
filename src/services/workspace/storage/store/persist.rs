@@ -156,6 +156,8 @@ async fn publish_temp_store(
     let transaction_revision_etag = revision_etag;
     let transaction_complete_upload_id = complete_upload_id;
     let transaction_policy_snapshot = state.policy_snapshot.clone();
+    // The retried transaction future owns its clock handle: it may not borrow `state`.
+    let transaction_clock = state.forge_stores.clock.clone();
     let create_result = aster_forge_db::transaction::with_transaction_retry(
         state.writer_db(),
         &aster_forge_db::retry::RetryConfig::deadlock(),
@@ -174,6 +176,7 @@ async fn publish_temp_store(
             let revision_etag = transaction_revision_etag.clone();
             let complete_upload_id = transaction_complete_upload_id.clone();
             let policy_snapshot = transaction_policy_snapshot.clone();
+            let clock = transaction_clock.clone();
             let publication = task_publication.clone();
             Box::pin(async move {
                 // 每次重试重新授权，绝不把第一次事务的授权证明带进重试事务。
@@ -182,7 +185,7 @@ async fn publish_temp_store(
                     scope,
                     crate::services::workspace::scope::WorkspaceOperation::UpdateContent,
                     &access_constraints,
-                    &state.forge_stores.clock,
+                    &clock,
                 )
                 .await?;
                 let now = access.now();
