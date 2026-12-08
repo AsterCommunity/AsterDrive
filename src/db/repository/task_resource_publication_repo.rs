@@ -135,30 +135,24 @@ impl TaskResourcePublication {
     }
 
     /// Serializes publication with task takeover. A stale producer must roll its product transaction back.
-    pub async fn lock_owner<C: aster_forge_db::transaction::InTransaction>(
+    pub async fn lock_owner<'t, C: aster_forge_db::transaction::InTransaction>(
         &self,
-        db: &C,
-    ) -> Result<()> {
+        db: &'t C,
+    ) -> Result<aster_forge_db::lock::Locked<'t, background_task::Model>> {
         let query = background_task::Entity::find_by_id(self.lease.task_id)
             .filter(background_task::Column::ProcessingToken.eq(self.lease.processing_token))
             .filter(background_task::Column::Status.eq(BackgroundTaskStatus::Processing));
-        if query
+        query
             .one_for_update(db)
-            .await
-            .map(|locked| {
-                locked
-                    .into_option()
-                    .map(aster_forge_db::lock::Locked::into_row)
-            })?
-            .is_none()
-        {
-            return Err(aster_forge_tasks::TaskCoreError::LeaseLost {
-                task_id: self.lease.task_id,
-                processing_token: self.lease.processing_token,
-            }
-            .into());
-        }
-        Ok(())
+            .await?
+            .into_option()
+            .ok_or_else(|| {
+                aster_forge_tasks::TaskCoreError::LeaseLost {
+                    task_id: self.lease.task_id,
+                    processing_token: self.lease.processing_token,
+                }
+                .into()
+            })
     }
 
     async fn insert<C: ConnectionTrait>(&self, db: &C, resource: Resource) -> Result<()> {

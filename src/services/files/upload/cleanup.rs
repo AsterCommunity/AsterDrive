@@ -362,25 +362,30 @@ async fn terminate_upload_stage_session(
     }
 
     let upload_id = session.id.as_str();
-    let expires_at =
-        state
+    let failed_at =
+        match state
             .forge_stores
             .clock
             .now_unlocked(aster_forge_db::clock::WaitBound::RowLocksOf(
                 "an upload session transaction",
-            ))?
-            + Duration::seconds(DEFERRED_UPLOAD_SESSION_CLEANUP_GRACE_SECS);
+            )) {
+            Ok(failed_at) => failed_at,
+            Err(clock_error) => {
+                tracing::warn!(
+                    upload_id,
+                    error = %clock_error,
+                    "upload session left to expire: its failure has no clock reading"
+                );
+                return;
+            }
+        };
+    let expires_at = failed_at + Duration::seconds(DEFERRED_UPLOAD_SESSION_CLEANUP_GRACE_SECS);
     match upload_session_repo::try_fail_with_expiration(
         state.writer_db(),
         upload_id,
         session.status,
         expires_at,
-        state
-            .forge_stores
-            .clock
-            .now_unlocked(aster_forge_db::clock::WaitBound::RowLocksOf(
-                "an upload session transaction",
-            ))?,
+        failed_at,
     )
     .await
     {

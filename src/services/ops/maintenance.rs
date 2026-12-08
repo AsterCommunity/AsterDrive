@@ -201,9 +201,7 @@ pub async fn reconcile_blob_state(state: &PrimaryAppState) -> Result<BlobMainten
                 state.writer_db(),
                 blob.id,
                 super::integrity::BlobReconcileIntent::Repair,
-                state.forge_stores.clock.now_unlocked(
-                    aster_forge_db::clock::WaitBound::RowLocksOf("a maintenance transaction"),
-                )?,
+                &state.forge_stores.clock,
             )
             .await
             {

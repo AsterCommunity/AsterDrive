@@ -54,15 +54,12 @@ pub(crate) async fn delete_thumbnail_with_driver(
         }
     }
 
-    if let Err(error) =
-        file_repo::clear_thumbnail_metadata(
-            state.writer_db(),
-            blob.id,
-            state.forge_stores().clock.now_unlocked(
-                aster_forge_db::clock::WaitBound::RowLocksOf("a blob transaction"),
-            )?,
-        )
-        .await
+    if let Err(error) = file_repo::clear_thumbnail_metadata(
+        state.writer_db(),
+        blob.id,
+        thumbnail_metadata_time(state)?,
+    )
+    .await
     {
         tracing::warn!(
             blob_id = blob.id,
@@ -224,18 +221,12 @@ async fn read_thumbnail_from_path(
 }
 
 async fn clear_thumbnail_metadata(state: &PrimaryAppState, blob: &file_blob::Model) {
-    if let Err(error) = file_repo::clear_thumbnail_metadata(
-        state.writer_db(),
-        blob.id,
-        state
-            .forge_stores
-            .clock
-            .now_unlocked(aster_forge_db::clock::WaitBound::RowLocksOf(
-                "a blob transaction",
-            ))?,
-    )
-    .await
-    {
+    let cleared = async {
+        let now = thumbnail_metadata_time(state)?;
+        file_repo::clear_thumbnail_metadata(state.writer_db(), blob.id, now).await
+    }
+    .await;
+    if let Err(error) = cleared {
         tracing::warn!(
             blob_id = blob.id,
             "failed to clear stale thumbnail metadata: {error}"
@@ -250,27 +241,31 @@ pub(super) async fn persist_thumbnail_metadata(
     processor: &str,
     version: &str,
 ) {
-    if let Err(error) = file_repo::set_thumbnail_metadata(
-        state.writer_db(),
-        blob.id,
-        path,
-        processor,
-        version,
-        state
-            .forge_stores
-            .clock
-            .now_unlocked(aster_forge_db::clock::WaitBound::RowLocksOf(
-                "a blob transaction",
-            ))?,
-    )
-    .await
-    {
+    let persisted = async {
+        let now = thumbnail_metadata_time(state)?;
+        file_repo::set_thumbnail_metadata(state.writer_db(), blob.id, path, processor, version, now)
+            .await
+    }
+    .await;
+    if let Err(error) = persisted {
         tracing::warn!(
             blob_id = blob.id,
             path,
             "failed to persist thumbnail metadata: {error}"
         );
     }
+}
+
+/// The time of a single thumbnail metadata update, which may wait for the blob's row lock.
+fn thumbnail_metadata_time(
+    state: &impl SharedRuntimeState,
+) -> Result<chrono::DateTime<chrono::Utc>> {
+    Ok(state
+        .forge_stores()
+        .clock
+        .now_unlocked(aster_forge_db::clock::WaitBound::RowLocksOf(
+            "a blob transaction",
+        ))?)
 }
 
 #[cfg(test)]

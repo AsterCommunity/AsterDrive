@@ -384,18 +384,10 @@ async fn publish_chunked_upload(
     publication_source: ChunkedBlobPublication,
     actor_username: Option<&str>,
 ) -> Result<Option<file::Model>> {
-    let now =
-        state
-            .forge_stores
-            .clock
-            .now_unlocked(aster_forge_db::clock::WaitBound::RowLocksOf(
-                "an upload session transaction",
-            ))?;
     let retry_on_mysql_deadlock = state.writer_db().get_database_backend() == DbBackend::MySql;
     let transaction_session = session.clone();
     let transaction_source = publication_source.clone();
     let transaction_actor_username = actor_username.map(str::to_owned);
-    let transaction_now = now;
     let create_result = aster_forge_db::transaction::with_transaction_retry(
         state.writer_db(),
         &aster_forge_db::retry::RetryConfig::deadlock(),
@@ -403,7 +395,6 @@ async fn publish_chunked_upload(
             let session = transaction_session.clone();
             let publication_source = transaction_source.clone();
             let actor_username = transaction_actor_username.clone();
-            let now = transaction_now;
             Box::pin(async move {
                 crate::services::workspace::scope::authorize_workspace_on(
                     txn,
@@ -413,9 +404,10 @@ async fn publish_chunked_upload(
                     &state.forge_stores.clock,
                 )
                 .await?;
-                let _usage =
+                let usage =
                     storage::lock_storage_usage(txn, workspace_scope_from_session(&session))
                         .await?;
+                let now = state.forge_stores.clock.now(&usage)?;
 
                 let blob = match &publication_source {
                     ChunkedBlobPublication::ExistingDedup {

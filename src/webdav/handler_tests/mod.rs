@@ -190,13 +190,11 @@ async fn create_root_file(
     size: i64,
     storage_path: &str,
 ) -> (file::Model, file_blob::Model) {
-    let now =
-        state
-            .forge_stores
-            .clock
-            .now_unlocked(aster_forge_db::clock::WaitBound::RowLocksOf(
-                "a WebDAV transaction",
-            ))?;
+    let now = state
+        .forge_stores
+        .clock
+        .now_unlocked(aster_forge_db::clock::WaitBound::NoLock)
+        .expect("the test clock should read");
     let blob = file_repo::create_blob(
         state.writer_db(),
         file_blob::ActiveModel {
@@ -251,13 +249,11 @@ async fn create_test_folder(
     name: &str,
     parent_id: Option<i64>,
 ) -> folder_entity::Model {
-    let now =
-        state
-            .forge_stores
-            .clock
-            .now_unlocked(aster_forge_db::clock::WaitBound::RowLocksOf(
-                "a WebDAV transaction",
-            ))?;
+    let now = state
+        .forge_stores
+        .clock
+        .now_unlocked(aster_forge_db::clock::WaitBound::NoLock)
+        .expect("the test clock should read");
     folder_entity::ActiveModel {
         name: Set(name.to_string()),
         parent_id: Set(parent_id),

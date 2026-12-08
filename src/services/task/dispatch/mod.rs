@@ -84,6 +84,19 @@ async fn refresh_pending_metric(state: &impl SharedRuntimeState) {
     if !state.metrics().enabled() {
         return;
     }
+    // A metrics sample reads without locks.
+    let now = match state
+        .forge_stores()
+        .clock
+        .now_unlocked(aster_forge_db::clock::WaitBound::NoLock)
+    {
+        Ok(now) => now,
+        Err(error) => {
+            state.metrics().snapshot_status("tasks", false, 0.0);
+            tracing::warn!(%error, "background task pending metric has no clock reading");
+            return;
+        }
+    };
     match crate::db::repository::background_task_repo::count_pending_or_retry(state.writer_db())
         .await
     {
@@ -91,9 +104,7 @@ async fn refresh_pending_metric(state: &impl SharedRuntimeState) {
             state.metrics().set_background_tasks_pending(pending);
             match crate::db::repository::background_task_repo::oldest_pending_age_seconds(
                 state.writer_db(),
-                state.forge_stores().clock.now_unlocked(
-                    aster_forge_db::clock::WaitBound::RowLocksOf("a background task transaction"),
-                )?,
+                now,
             )
             .await
             {
@@ -106,17 +117,9 @@ async fn refresh_pending_metric(state: &impl SharedRuntimeState) {
                     "failed to sample oldest pending task age"
                 ),
             }
-            state.metrics().snapshot_status(
-                "tasks",
-                true,
-                state
-                    .forge_stores()
-                    .clock
-                    .now_unlocked(aster_forge_db::clock::WaitBound::RowLocksOf(
-                        "a background task transaction",
-                    ))?
-                    .timestamp() as f64,
-            );
+            state
+                .metrics()
+                .snapshot_status("tasks", true, now.timestamp() as f64);
         }
         Err(error) => {
             state.metrics().snapshot_status("tasks", false, 0.0);

@@ -153,16 +153,10 @@ pub(super) async fn create_folder_exact_in_scope(
         return Err(folder_repo::duplicate_name_error(&name));
     }
 
-    let now =
-        state
-            .forge_stores
-            .clock
-            .now_unlocked(aster_forge_db::clock::WaitBound::RowLocksOf(
-                "a background task transaction",
-            ))?;
     let created_by_username = load_scope_actor_username(state.writer_db(), scope).await?;
     let txn = aster_forge_db::transaction::begin(state.writer_db()).await?;
-    publication.lock_owner(&txn).await?;
+    let owner = publication.lock_owner(&txn).await?;
+    let now = state.forge_stores.clock.now(&owner)?;
     if let Some(folder) = publication.find_folder(&txn).await? {
         aster_forge_db::transaction::commit(txn).await?;
         return Ok(folder);

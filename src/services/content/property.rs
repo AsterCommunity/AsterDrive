@@ -143,16 +143,13 @@ pub async fn set(
     }
     let property =
         property_repo::upsert(&txn, entity_type, entity_id, namespace, name, value).await?;
-    let ctx =
-        crate::services::workspace::activity::ActivityContext::actor(
-            &txn,
-            user_id,
-            crate::services::workspace::activity::ActivitySource::Rest,
-            state.forge_stores().clock.now_unlocked(
-                aster_forge_db::clock::WaitBound::RowLocksOf("a workspace mutation transaction"),
-            )?,
-        )
-        .await?;
+    let ctx = crate::services::workspace::activity::ActivityContext::actor(
+        &txn,
+        user_id,
+        crate::services::workspace::activity::ActivitySource::Rest,
+        state.forge_stores().clock.now(&before)?,
+    )
+    .await?;
     before
         .record(
             &txn,
@@ -199,9 +196,7 @@ pub async fn delete(
             &txn,
             user_id,
             crate::services::workspace::activity::ActivitySource::Rest,
-            state.forge_stores().clock.now_unlocked(
-                aster_forge_db::clock::WaitBound::RowLocksOf("a workspace mutation transaction"),
-            )?,
+            state.forge_stores().clock.now(&before)?,
         )
         .await?;
         before

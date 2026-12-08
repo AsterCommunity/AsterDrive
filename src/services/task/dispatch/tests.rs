@@ -1459,12 +1459,12 @@ async fn task_publication_is_transactional_and_survives_owner_takeover() {
     );
     let snapshot = publication_folder_snapshot();
     let txn = transaction::begin(&db).await.unwrap();
-    publication.lock_owner(&txn).await.unwrap();
+    let _owner = publication.lock_owner(&txn).await.unwrap();
     publication.insert_folder(&txn, &snapshot).await.unwrap();
     txn.rollback().await.unwrap();
     assert!(publication.find_folder(&db).await.unwrap().is_none());
     let txn = transaction::begin(&db).await.unwrap();
-    publication.lock_owner(&txn).await.unwrap();
+    let _owner = publication.lock_owner(&txn).await.unwrap();
     publication.insert_folder(&txn, &snapshot).await.unwrap();
     transaction::commit(txn).await.unwrap();
     background_task::Entity::update_many()
