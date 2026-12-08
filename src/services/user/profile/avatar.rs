@@ -278,7 +278,7 @@ async fn publish_staged_avatar(
 
                 if !avatar_revision_matches(base_profile.as_ref(), current_profile.as_ref()) {
                     return Ok(PublishOutcome::Superseded {
-                        user: locked_user,
+                        user: locked_user.into_row(),
                         current_profile,
                     });
                 }
@@ -323,7 +323,7 @@ async fn publish_staged_avatar(
                     }
                 };
                 Ok(PublishOutcome::Applied {
-                    user: locked_user,
+                    user: locked_user.into_row(),
                     saved,
                     previous: current_profile,
                 })
@@ -408,7 +408,7 @@ pub async fn set_avatar_source(
         let existing = user_profile_repo::lock_by_user_id(txn, user_id).await?;
 
         if existing.is_none() && source == AvatarSource::None {
-            return Ok::<_, AsterError>((user, None, None));
+            return Ok::<_, AsterError>((user.into_row(), None, None));
         }
 
         let now = state.forge_stores().clock.now(&user)?;
@@ -429,7 +429,7 @@ pub async fn set_avatar_source(
                 user_profile_repo::create(txn, active).await?
             }
         };
-        Ok::<_, AsterError>((user, Some(saved), existing))
+        Ok::<_, AsterError>((user.into_row(), Some(saved), existing))
     })
     .await?;
 

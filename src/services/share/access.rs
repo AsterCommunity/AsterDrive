@@ -47,12 +47,11 @@ pub async fn get_share_info(
     };
     let shared_by = resolve_share_owner_info(state, &share).await?;
 
-    let is_expired = share.expires_at.is_some_and(|exp| {
-        exp < state
-            .forge_stores()
-            .clock
-            .now_unlocked(aster_forge_db::clock::WaitBound::NoLock)?
-    });
+    let now = state
+        .forge_stores()
+        .clock
+        .now_unlocked(aster_forge_db::clock::WaitBound::NoLock)?;
+    let is_expired = share.expires_at.is_some_and(|exp| exp < now);
 
     let info = SharePublicInfo {
         token: share.token,

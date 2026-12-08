@@ -228,21 +228,15 @@ async fn commit_verified_password_change(
         let session = auth_session_repo::lock_by_id_for_user(txn, user.id, &claims.sid)
             .await?
             .ok_or_else(|| AsterError::auth_token_invalid("session revoked"))?;
+        let now = state.forge_stores().clock.now(&user)?;
         if session.revoked_at.is_some()
-            || session.refresh_expires_at <= state.forge_stores().clock.now(&user)?
-            || claims.exp
-                <= usize::try_from(state.forge_stores().clock.now(&user)?.timestamp())
-                    .unwrap_or(usize::MAX)
+            || session.refresh_expires_at <= now
+            || claims.exp <= usize::try_from(now.timestamp()).unwrap_or(usize::MAX)
         {
             return Err(AsterError::auth_token_invalid("session expired or revoked"));
         }
-        let updated = update_password_in_connection(
-            txn,
-            user,
-            new_password_hash,
-            state.forge_stores().clock.now(&user)?,
-        )
-        .await?;
+        let updated =
+            update_password_in_connection(txn, user.into_row(), new_password_hash, now).await?;
         auth_session_repo::delete_all_for_user(txn, updated.id).await?;
         Ok(AuthUserInfo::from(updated))
     })
@@ -273,13 +267,9 @@ pub async fn set_password(
     let result = async {
         let user = user_repo::lock_by_id(&txn, user_id).await?;
         let was_forced = user.must_change_password;
-        let updated = update_password_in_connection(
-            &txn,
-            user,
-            new_password_hash,
-            state.forge_stores().clock.now(&user)?,
-        )
-        .await?;
+        let now = state.forge_stores().clock.now(&user)?;
+        let updated =
+            update_password_in_connection(&txn, user.into_row(), new_password_hash, now).await?;
         auth_session_repo::delete_all_for_user(&txn, updated.id).await?;
         Ok::<_, AsterError>((updated, was_forced))
     }
