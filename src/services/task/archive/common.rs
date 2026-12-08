@@ -168,6 +168,7 @@ pub(super) async fn create_folder_exact_in_scope(
     .await?;
     let owner = publication.lock_owner(&txn).await?;
     if let Some(folder) = publication.find_folder(&txn).await? {
+        access.folder(&folder).await?;
         aster_forge_db::transaction::commit(txn).await?;
         return Ok(folder);
     }
