@@ -415,10 +415,18 @@ mod tests {
     }
 
     #[test]
-    fn sign_in_keeps_discovery_rejected_and_stored_state_errors() {
+    fn sign_in_keeps_every_other_error() {
         let cases = [
             (
                 provider(ProviderStep::Discovery, ProviderProblem::Request),
+                "E067",
+            ),
+            (
+                provider(ProviderStep::TokenExchange, ProviderProblem::Request),
+                "E067",
+            ),
+            (
+                provider(ProviderStep::Discovery, ProviderProblem::InvalidResponse),
                 "E005",
             ),
             (
@@ -427,10 +435,6 @@ mod tests {
                     ProviderProblem::MissingField { field: "keys" },
                 ),
                 "E005",
-            ),
-            (
-                provider(ProviderStep::TokenExchange, ProviderProblem::Request),
-                "E010",
             ),
             (
                 provider(
