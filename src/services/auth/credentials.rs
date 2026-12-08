@@ -176,8 +176,8 @@ impl CredentialAccount for WebdavAccount {
 }
 
 /// Finds the WebDAV account a parsed name names.
-pub(crate) async fn find_webdav_account<C: ConnectionTrait>(
-    db: &C,
+pub(crate) async fn find_webdav_account(
+    db: &sea_orm::DatabaseConnection,
     identifier: &ExactIdentifier,
 ) -> Result<Option<WebdavAccount>> {
     use aster_forge_auth::CredentialIdentifier as _;
