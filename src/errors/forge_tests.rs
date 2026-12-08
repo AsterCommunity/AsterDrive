@@ -63,12 +63,29 @@ fn external_auth_errors_follow_the_drive_mapping_table() {
             "E003",
             StatusCode::INTERNAL_SERVER_ERROR,
         ),
-        // Discovery, an unreachable provider included: its settings are wrong.
+        // Unreachable, or answering with a server error, at any step.
+        (
+            provider(ProviderStep::TokenExchange, ProviderProblem::Request),
+            "E067",
+            StatusCode::SERVICE_UNAVAILABLE,
+        ),
         (
             provider(ProviderStep::Discovery, ProviderProblem::Request),
-            "E005",
-            StatusCode::BAD_REQUEST,
+            "E067",
+            StatusCode::SERVICE_UNAVAILABLE,
         ),
+        (
+            provider(
+                ProviderStep::Userinfo,
+                ProviderProblem::Status {
+                    status: 502,
+                    error_code: None,
+                },
+            ),
+            "E067",
+            StatusCode::SERVICE_UNAVAILABLE,
+        ),
+        // Discovery that the provider answered: its settings are wrong.
         (
             provider(ProviderStep::Discovery, ProviderProblem::InvalidResponse),
             "E005",
@@ -85,23 +102,7 @@ fn external_auth_errors_follow_the_drive_mapping_table() {
             "E005",
             StatusCode::BAD_REQUEST,
         ),
-        // Every later step rejects the sign-in, an unreachable or failing provider included.
-        (
-            provider(ProviderStep::TokenExchange, ProviderProblem::Request),
-            "E010",
-            StatusCode::UNAUTHORIZED,
-        ),
-        (
-            provider(
-                ProviderStep::Userinfo,
-                ProviderProblem::Status {
-                    status: 502,
-                    error_code: None,
-                },
-            ),
-            "E010",
-            StatusCode::UNAUTHORIZED,
-        ),
+        // The provider rejected the sign-in or returned an unusable identity.
         (
             provider(
                 ProviderStep::TokenExchange,
@@ -149,7 +150,7 @@ fn external_auth_errors_follow_the_drive_mapping_table() {
 }
 
 #[test]
-fn an_unreachable_provider_rejects_the_sign_in_without_the_raw_error() {
+fn unreachable_provider_is_a_retryable_service_unavailable_error() {
     use aster_forge_external_auth::{
         ExternalAuthError, ProviderFailure, ProviderProblem, ProviderStep,
     };
@@ -160,8 +161,12 @@ fn an_unreachable_provider_rejects_the_sign_in_without_the_raw_error() {
     );
     let error = AsterError::from(ExternalAuthError::Provider(failure));
 
-    assert_eq!(error.code(), "E010");
-    assert_eq!(error.http_status(), StatusCode::UNAUTHORIZED);
+    assert_eq!(
+        error.client_api_error_code(),
+        ApiErrorCode::ExternalAuthProviderUnavailable
+    );
+    assert!(error.api_error_info().retryable);
+    assert_eq!(error.http_status(), StatusCode::SERVICE_UNAVAILABLE);
     assert!(!error.message().contains("SECRET-TOKEN"), "{error}");
     assert!(!format!("{error:?}").contains("SECRET-TOKEN"));
 }

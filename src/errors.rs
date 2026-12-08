@@ -8,7 +8,7 @@ use crate::api::response::{ApiErrorDiagnostic, ApiErrorInfo};
 use aster_drive_storage::error::infer_storage_error_kind;
 use aster_drive_storage::{StorageError, StorageErrorContext, StorageErrorKind};
 
-mod forge;
+pub(crate) mod forge;
 mod redaction;
 
 /// 错误响应载荷：人类可读消息加可选的结构化上下文
