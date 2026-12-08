@@ -485,6 +485,10 @@ pub(crate) async fn apply_locked_tree_deletion_on<C: ConnectionTrait>(
 ///
 /// The tree is locked before it is re-read, so a concurrent move or child
 /// creation cannot leave part of the tree outside the deletion.
+#[expect(
+    clippy::too_many_arguments,
+    reason = "the tree deletion takes its transaction, effects, scope and clock explicitly"
+)]
 pub(crate) async fn delete_tree_on<C>(
     txn: &C,
     effects: &mut StorageCommitEffects,
@@ -699,6 +703,10 @@ where
     Ok(updated)
 }
 
+#[expect(
+    clippy::too_many_arguments,
+    reason = "the row update takes each patched field and the clock explicitly"
+)]
 async fn update_folder_row_on<
     C: aster_forge_db::transaction::InTransaction + crate::db::authority::AuthorityConnection,
 >(

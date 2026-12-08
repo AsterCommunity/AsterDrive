@@ -1126,6 +1126,10 @@ async fn lock_target_entity<C: aster_forge_db::transaction::InTransaction>(
 ///
 /// Lock roots sharing the same path are satisfied when any active shared-lock token for that root
 /// was submitted. Backend lookup errors remain typed and fail closed.
+#[expect(
+    clippy::too_many_arguments,
+    reason = "the revalidation takes the mutation target and its decision time explicitly"
+)]
 pub(crate) async fn revalidate_mutation_locks<C: aster_forge_db::transaction::InTransaction>(
     db: &C,
     namespace_id: i64,

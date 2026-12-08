@@ -341,6 +341,10 @@ pub async fn mark_succeeded<C: ConnectionTrait>(
 /// Records the attempt count and last error, clears processing and lease bookkeeping and
 /// the status text, and optionally persists a step breakdown. Returns `false` when the
 /// row is not in `Processing` state or the processing token does not match.
+#[expect(
+    clippy::too_many_arguments,
+    reason = "the retry transition lists each persisted field and the caller's time"
+)]
 pub async fn mark_retry<C: ConnectionTrait>(
     db: &C,
     id: i64,
