@@ -180,7 +180,7 @@ async fn a_property_name_xml_cannot_express_is_left_out() {
 #[actix_web::test]
 async fn a_stored_value_with_an_xml_declaration_is_read_without_it() {
     let (app, state) = setup_with_webdav!(with_state);
-    let (user_id, auth) = personal(&state, "value-declaration").await;
+    let (user_id, auth) = personal(&state, "value-xml-decl").await;
     assert_eq!(dav!(app, auth, "PUT", "/webdav/p.txt", [], "p").0, 201);
     property_repo::upsert(
         state.writer_db(),
