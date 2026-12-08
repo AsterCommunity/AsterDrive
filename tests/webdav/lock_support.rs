@@ -86,11 +86,12 @@ async fn member(state: &PrimaryAppState, name: &str) -> user::Model {
     user
 }
 
-/// A WebDAV account of `user_id` on the team, mounted at `root_folder_id` (`None`: the whole team).
+/// A WebDAV account of `user_id` on a team (`None`: the personal workspace), mounted at
+/// `root_folder_id` (`None`: the whole workspace).
 pub(crate) async fn account(
     state: &PrimaryAppState,
     user_id: i64,
-    team_id: i64,
+    team_id: Option<i64>,
     root_folder_id: Option<i64>,
 ) -> String {
     let now = Utc::now();
@@ -98,7 +99,7 @@ pub(crate) async fn account(
     let password = format!("TEST_PASSWORD_{}", uuid::Uuid::new_v4().simple());
     webdav_account::ActiveModel {
         user_id: Set(user_id),
-        team_id: Set(Some(team_id)),
+        team_id: Set(team_id),
         username: Set(username.clone()),
         password_hash: Set(aster_forge_crypto::hash_password(&password).unwrap()),
         root_folder_id: Set(root_folder_id),
@@ -142,9 +143,9 @@ pub(crate) async fn team_principals(state: &PrimaryAppState) -> TeamPrincipals {
         team_id: team.id,
         alice_id: alice.id,
         bob_id: bob.id,
-        alice: account(state, alice.id, team.id, None).await,
-        alice_second: account(state, alice.id, team.id, None).await,
-        bob: account(state, bob.id, team.id, None).await,
+        alice: account(state, alice.id, Some(team.id), None).await,
+        alice_second: account(state, alice.id, Some(team.id), None).await,
+        bob: account(state, bob.id, Some(team.id), None).await,
     }
 }
 

@@ -79,8 +79,8 @@ async fn a_lock_rooted_above_the_mount_is_listed_and_kept_for_its_creator() {
             .await
             .unwrap()
             .unwrap();
-    let alice_narrow = account(&state, alice_id, team_id, Some(sub.id)).await;
-    let bob_narrow = account(&state, bob_id, team_id, Some(sub.id)).await;
+    let alice_narrow = account(&state, alice_id, Some(team_id), Some(sub.id)).await;
+    let bob_narrow = account(&state, bob_id, Some(team_id), Some(sub.id)).await;
     let (status, token, _) = dav!(
         app,
         alice,
