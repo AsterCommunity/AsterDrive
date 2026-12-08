@@ -950,7 +950,7 @@ async fn admin_tests_external_auth_provider_draft_params_without_persisting() {
 }
 
 #[actix_web::test]
-async fn admin_external_auth_provider_test_reports_discovery_failures_as_bad_request() {
+async fn admin_external_auth_provider_test_reports_an_unreachable_issuer_as_unavailable() {
     let state = common::setup().await;
     let app = create_test_app!(state);
     let (admin_token, _) = register_and_login!(app);
@@ -966,9 +966,13 @@ async fn admin_external_auth_provider_test_reports_discovery_failures_as_bad_req
         }))
         .to_request();
     let resp = test::call_service(&app, req).await;
-    assert_eq!(resp.status(), 400);
+    assert_eq!(resp.status(), 503);
     let body: Value = test::read_body_json(resp).await;
-    assert_eq!(body["code"], "bad_request");
+    assert_eq!(
+        body["code"],
+        ApiErrorCode::ExternalAuthProviderUnavailable.as_str()
+    );
+    assert_eq!(body["error"]["retryable"], true);
     assert!(
         body["msg"]
             .as_str()
@@ -977,6 +981,56 @@ async fn admin_external_auth_provider_test_reports_discovery_failures_as_bad_req
         "unexpected error message: {}",
         body["msg"]
     );
+}
+
+/// The provider answers discovery with another issuer's metadata: a bad request, for the
+/// administrator's test and for a sign-in on the stored provider alike.
+#[actix_web::test]
+async fn discovery_the_provider_answers_badly_is_a_bad_request() {
+    let (mock_provider, server) = start_mock_external_auth_provider().await;
+    let state = common::setup().await;
+    configure_oidc_public_site_url(&state);
+    let app = create_test_app!(state);
+    let (admin_token, _) = register_and_login!(app);
+    let provider_key =
+        create_external_auth_provider_key(&app, &admin_token, &mock_provider.issuer, true, false)
+            .await;
+    mock_provider.set_discovery_issuer_override(Some("https://other.example.com".to_string()));
+
+    let admin_test = test::TestRequest::post()
+        .uri("/api/v1/admin/external-auth/providers/test")
+        .insert_header(("Cookie", common::access_cookie_header(&admin_token)))
+        .insert_header(common::csrf_header_for(&admin_token))
+        .set_json(serde_json::json!({
+            "provider_kind": "oidc",
+            "issuer_url": mock_provider.issuer,
+            "client_id": TEST_CLIENT_ID,
+        }))
+        .to_request();
+    let sign_in = test::TestRequest::post()
+        .uri(&format!(
+            "/api/v1/auth/external-auth/oidc/{provider_key}/start"
+        ))
+        .insert_header(("Host", "localhost:8080"))
+        .insert_header(("Origin", TEST_BROWSER_ORIGIN))
+        .set_json(serde_json::json!({ "return_path": "/files" }))
+        .to_request();
+    for (case, request) in [("admin test", admin_test), ("sign-in", sign_in)] {
+        let resp = test::call_service(&app, request).await;
+        assert_eq!(resp.status(), 400, "{case}");
+        let body: Value = test::read_body_json(resp).await;
+        assert_eq!(body["code"], "bad_request", "{case}");
+        assert!(
+            body["msg"]
+                .as_str()
+                .unwrap()
+                .contains("provider discovery failed"),
+            "{case}: unexpected error message: {}",
+            body["msg"]
+        );
+    }
+
+    server.stop(true).await;
 }
 
 #[actix_web::test]

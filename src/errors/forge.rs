@@ -288,10 +288,10 @@ impl From<aster_forge_file_classification::FileClassificationError> for AsterErr
 impl From<aster_forge_external_auth::ExternalAuthError> for AsterError {
     /// Maps a refused value to validation, a driver registry problem to configuration, stored flow
     /// or provider state to a stored-state (database operation) error, and a failed HTTP client to
-    /// an internal error; a provider failure by its [`ProviderFailureClass`]. Sign-in maps refused
-    /// provider settings to configuration instead (`services::auth::external::login`).
+    /// an internal error; a provider failure by its problem, then its step. Sign-in maps a refused
+    /// provider setting to configuration instead (`services::auth::external::login`).
     fn from(error: aster_forge_external_auth::ExternalAuthError) -> Self {
-        use aster_forge_external_auth::ExternalAuthError;
+        use aster_forge_external_auth::{ExternalAuthError, ProviderProblem};
 
         let message = error.to_string();
         match error {
@@ -302,13 +302,19 @@ impl From<aster_forge_external_auth::ExternalAuthError> for AsterError {
             | ExternalAuthError::ProtocolMismatch { .. } => Self::config_error(message),
             // The message is the failure's fixed `Display` (step, problem, HTTP status, `OAuth2`
             // error code), never the provider's reply text.
-            ExternalAuthError::Provider(failure) => match ProviderFailureClass::of(&failure) {
-                ProviderFailureClass::Unavailable => {
+            ExternalAuthError::Provider(failure) => match failure.problem() {
+                // The request did not complete, whatever the step: retry later.
+                ProviderProblem::Request => Self::external_auth_provider_unavailable(message),
+                // The provider answered with a server error, not a refusal: retry later too.
+                ProviderProblem::Status { status, error_code }
+                    if (500..=599).contains(&status) && !refuses_request(error_code) =>
+                {
                     Self::external_auth_provider_unavailable(message)
                 }
-                // An administrator's draft or stored provider settings, outside sign-in.
-                ProviderFailureClass::Configuration => Self::validation_error(message),
-                ProviderFailureClass::Rejected => Self::auth_invalid_credentials(message),
+                // Discovery or JWKS answered badly: the provider settings are wrong.
+                _ if failure.step().is_discovery() => Self::validation_error(message),
+                // The provider rejected the sign-in or returned an unusable identity.
+                _ => Self::auth_invalid_credentials(message),
             },
             ExternalAuthError::InvalidStored { .. } => Self::database_operation(message),
             ExternalAuthError::HttpClient(_) | ExternalAuthError::Tls(_) => {
@@ -318,39 +324,27 @@ impl From<aster_forge_external_auth::ExternalAuthError> for AsterError {
     }
 }
 
-/// Who is at fault when an exchange with an identity provider fails.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) enum ProviderFailureClass {
-    /// The request did not complete, or the provider answered with a server error: retry later.
-    Unavailable,
-    /// Discovery or JWKS failed otherwise: the provider settings are wrong.
-    Configuration,
-    /// Any other step: the provider rejected the sign-in or returned an unusable identity.
-    Rejected,
-}
+/// Whether an `OAuth2` error code refuses the request, whatever HTTP status carries it: some
+/// providers answer a used or expired code with a 5xx status.
+fn refuses_request(code: Option<aster_forge_external_auth::OAuth2ErrorCode>) -> bool {
+    use aster_forge_external_auth::OAuth2ErrorCode;
 
-impl ProviderFailureClass {
-    /// Classifies `failure` by its step and problem.
-    pub(crate) fn of(failure: &aster_forge_external_auth::ProviderFailure) -> Self {
-        use aster_forge_external_auth::ProviderProblem;
-
-        match failure.problem() {
-            ProviderProblem::Request => Self::Unavailable,
-            ProviderProblem::Status { status, .. } if (500..=599).contains(&status) => {
-                Self::Unavailable
-            }
-            _ if failure.step().is_discovery() => Self::Configuration,
-            ProviderProblem::Status { .. }
-            | ProviderProblem::Refused { .. }
-            | ProviderProblem::InvalidResponse
-            | ProviderProblem::MissingField { .. }
-            | ProviderProblem::UnsupportedTokenType
-            | ProviderProblem::InvalidClaim { .. }
-            | ProviderProblem::IssuerMismatch
-            | ProviderProblem::UntrustedIssuer
-            | ProviderProblem::ClientIdMismatch
-            | ProviderProblem::IdTokenRejected => Self::Rejected,
-        }
+    match code {
+        Some(
+            OAuth2ErrorCode::InvalidRequest
+            | OAuth2ErrorCode::InvalidClient
+            | OAuth2ErrorCode::InvalidGrant
+            | OAuth2ErrorCode::UnauthorizedClient
+            | OAuth2ErrorCode::UnsupportedGrantType
+            | OAuth2ErrorCode::InvalidScope
+            | OAuth2ErrorCode::AccessDenied,
+        ) => true,
+        None
+        | Some(
+            OAuth2ErrorCode::ServerError
+            | OAuth2ErrorCode::TemporarilyUnavailable
+            | OAuth2ErrorCode::Other,
+        ) => false,
     }
 }
 
