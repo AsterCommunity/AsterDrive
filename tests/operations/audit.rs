@@ -441,7 +441,10 @@ async fn test_audit_log_limit_is_clamped() {
     let body: Value = test::read_body_json(resp).await;
 
     assert_eq!(body["data"]["limit"], 200);
-    assert_eq!(body["data"]["offset"], 0);
+    assert!(
+        body["data"]["next_cursor"].is_null(),
+        "every entry fits the clamped page"
+    );
 }
 
 #[actix_web::test]
