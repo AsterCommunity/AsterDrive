@@ -2,7 +2,7 @@
 
 use crate::common;
 use aster_drive::runtime::SharedRuntimeState;
-use aster_forge_utils::time::{Clock as _, SystemClock};
+use aster_forge_utils::time::{SystemClock, TimeSource as _};
 
 use actix_web::{App, HttpResponse, HttpServer, test, web};
 use chrono::{Duration, Utc};

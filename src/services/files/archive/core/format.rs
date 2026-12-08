@@ -53,7 +53,7 @@ fn ends_with_ignore_ascii_case(value: &str, suffix: &str) -> bool {
 
 #[cfg(test)]
 mod tests {
-    use aster_forge_utils::time::{Clock as _, SystemClock};
+    use aster_forge_utils::time::{SystemClock, TimeSource as _};
 
     use super::*;
 

@@ -385,7 +385,7 @@ fn can_browser_render_image(file: &file::Model) -> bool {
 
 #[cfg(test)]
 mod tests {
-    use aster_forge_utils::time::{Clock as _, SystemClock};
+    use aster_forge_utils::time::{SystemClock, TimeSource as _};
     use std::sync::Arc;
 
     use async_trait::async_trait;

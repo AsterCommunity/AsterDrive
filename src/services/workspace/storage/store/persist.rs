@@ -476,7 +476,7 @@ mod tests {
     use crate::services::workspace::storage::store::from_temp::prepare::prepare_store_from_temp;
     use crate::services::workspace::storage::tests::{build_test_state, replace_test_policy};
     use crate::services::workspace::storage::{StoreFromTempHints, StoreFromTempParams};
-    use aster_forge_utils::time::{Clock as _, SystemClock};
+    use aster_forge_utils::time::{SystemClock, TimeSource as _};
 
     async fn stage_candidate(
         state: &PrimaryAppState,

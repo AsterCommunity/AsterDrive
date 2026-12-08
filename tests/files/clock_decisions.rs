@@ -6,7 +6,7 @@ use aster_drive::db::repository::{folder_repo, policy_repo, upload_session_repo}
 use aster_drive::services::files::{folder, lock, trash, upload};
 use aster_drive::services::workspace::activity;
 use aster_drive_model::types::{EntityType, UploadSessionKind, UploadSessionStatus};
-use aster_forge_utils::time::{Clock as _, ManualClock, SystemClock};
+use aster_forge_utils::time::{ManualClock, SystemClock, TimeSource as _};
 use chrono::Duration;
 use std::sync::Arc;
 

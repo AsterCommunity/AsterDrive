@@ -1,4 +1,4 @@
-use aster_forge_utils::time::{Clock as _, SystemClock};
+use aster_forge_utils::time::{SystemClock, TimeSource as _};
 use reqwest::Method;
 
 use crate::errors::Result;
@@ -87,7 +87,7 @@ mod tests {
     use super::*;
     use actix_web::{App, HttpRequest, HttpResponse, HttpServer, web};
     use aster_drive_model::types::ResolvedRemoteTransport;
-    use aster_forge_utils::time::{Clock as _, SystemClock};
+    use aster_forge_utils::time::{SystemClock, TimeSource as _};
     use std::sync::{Arc, Mutex};
 
     #[derive(Debug)]

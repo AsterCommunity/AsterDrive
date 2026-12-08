@@ -1,7 +1,7 @@
 //! 集成测试：`generic_oauth2` 外部认证 provider。
 
 use crate::{common, external_auth};
-use aster_forge_utils::time::{Clock as _, SystemClock};
+use aster_forge_utils::time::{SystemClock, TimeSource as _};
 
 use actix_web::test;
 use aster_drive::db::repository::external_auth_provider_repo;

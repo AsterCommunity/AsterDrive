@@ -197,7 +197,7 @@ pub(super) async fn delete_upload_objects(
 
 #[cfg(test)]
 mod tests {
-    use aster_forge_utils::time::{Clock as _, SystemClock};
+    use aster_forge_utils::time::{SystemClock, TimeSource as _};
 
     use super::*;
 

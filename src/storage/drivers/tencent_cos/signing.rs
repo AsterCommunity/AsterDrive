@@ -1,5 +1,5 @@
 use crate::errors::{AsterError, MapAsterErr, Result};
-use aster_forge_utils::time::{Clock as _, SystemClock};
+use aster_forge_utils::time::{SystemClock, TimeSource as _};
 use aws_credential_types::Credentials;
 use aws_runtime::auth::{HttpSignatureType, SigV4OperationSigningConfig};
 use aws_smithy_runtime_api::box_error::BoxError;

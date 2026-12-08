@@ -6,7 +6,7 @@
 //! pre-check and the write inside the same statement, so the conflict paths run on SQLite too.
 
 use crate::common;
-use aster_forge_utils::time::{Clock as _, SystemClock};
+use aster_forge_utils::time::{SystemClock, TimeSource as _};
 
 use actix_web::test;
 use aster_drive::api::api_error_code::ApiErrorCode;

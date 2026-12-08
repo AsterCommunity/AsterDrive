@@ -1,5 +1,5 @@
 use super::*;
-use aster_forge_utils::time::{Clock as _, SystemClock};
+use aster_forge_utils::time::{SystemClock, TimeSource as _};
 
 #[test]
 fn cos_descriptor_advertises_server_upload_without_browser_write_capabilities() {

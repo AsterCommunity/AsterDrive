@@ -4,7 +4,7 @@ use crate::storage::{
     connectors::test_support,
     test_support::{HttpFixture, HttpReply, ResponseGate},
 };
-use aster_forge_utils::time::{Clock as _, ManualClock, SystemClock};
+use aster_forge_utils::time::{ManualClock, SystemClock, TimeSource as _};
 use sea_orm::ActiveModelTrait;
 use serde_json::json;
 
@@ -118,7 +118,7 @@ async fn refresh_is_single_flight_and_persists_rotated_tokens_encrypted() {
 async fn cached_token_is_refreshed_only_when_the_clock_enters_the_refresh_margin() {
     let (db, id, mut persistence) = database().await;
     let clock = ManualClock::new(SystemClock.now());
-    persistence.clock = Arc::new(clock.clone());
+    persistence.clock = aster_forge_db::clock::Clock::new(Arc::new(clock.clone()));
     let mut payload = super::super::tests::payload();
     payload.authorization.as_mut().unwrap().expires_at =
         Some(clock.now() + chrono::Duration::minutes(10));
@@ -534,7 +534,7 @@ async fn cleanup_snapshot_refreshes_without_a_live_policy_row() {
         id,
         payload,
         CredentialUse::Runtime,
-        Arc::new(SystemClock),
+        aster_forge_db::clock::Clock::new(Arc::new(SystemClock)),
     )
     .unwrap();
     Arc::get_mut(&mut provider).unwrap().token_url = format!("{}/token", peer.base);

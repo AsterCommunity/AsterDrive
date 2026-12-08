@@ -1311,7 +1311,7 @@ pub mod test_support {
 mod tests {
     use super::*;
     use actix_web::FromRequest;
-    use aster_forge_utils::time::{Clock as _, SystemClock};
+    use aster_forge_utils::time::{SystemClock, TimeSource as _};
     use std::time::Duration;
 
     /// Build an upload-session fixture with required placement bindings and the state under test.

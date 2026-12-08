@@ -489,7 +489,7 @@ mod tests {
     use aster_drive_model::types::{TeamMemberRole, UserRole, UserStatus, WebdavAccessMode};
     use aster_forge_cache as cache;
     use aster_forge_cache::CacheConfig;
-    use aster_forge_utils::time::{Clock as _, SystemClock};
+    use aster_forge_utils::time::{SystemClock, TimeSource as _};
     use sea_orm::{ActiveModelTrait, IntoActiveModel, Set};
     use std::sync::Arc;
 

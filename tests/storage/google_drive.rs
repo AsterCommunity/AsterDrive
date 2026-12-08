@@ -4,7 +4,7 @@
 use crate::common;
 use actix_web::test;
 use aster_drive::db::repository::storage_policy_connector_credential_repo as credentials;
-use aster_forge_utils::time::{Clock as _, SystemClock};
+use aster_forge_utils::time::{SystemClock, TimeSource as _};
 use serde_json::{Value, json};
 
 fn connection(secret: Option<&str>) -> Value {

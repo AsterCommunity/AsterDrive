@@ -1,7 +1,7 @@
 //! Product migration fixture construction and assertions.
 use super::*;
 use aster_drive_model::entities::{auth_once_state, mfa_attempt_budget};
-use aster_forge_utils::time::{Clock as _, SystemClock};
+use aster_forge_utils::time::{SystemClock, TimeSource as _};
 
 pub(super) async fn seed_migration_fixture(database_url: &str) -> i64 {
     let state = common::setup_with_database_url(database_url).await;

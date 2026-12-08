@@ -409,7 +409,7 @@ fn capacity_probe_timeout_error(context: &str) -> AsterError {
 
 #[cfg(test)]
 mod tests {
-    use aster_forge_utils::time::{Clock as _, SystemClock};
+    use aster_forge_utils::time::{SystemClock, TimeSource as _};
     use std::collections::VecDeque;
     use std::sync::atomic::{AtomicUsize, Ordering};
 

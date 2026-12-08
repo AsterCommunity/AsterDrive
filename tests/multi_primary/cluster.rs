@@ -1,7 +1,7 @@
 //! Real multi-primary acceptance tests backed by PostgreSQL and Redis.
 
 use crate::common;
-use aster_forge_utils::time::{Clock as _, SystemClock};
+use aster_forge_utils::time::{SystemClock, TimeSource as _};
 use std::path::PathBuf;
 use std::process::Command;
 use std::sync::OnceLock;

@@ -84,7 +84,7 @@ pub struct OauthCredentialPersistence {
     /// The audit log store on the same writer pool.
     pub(crate) audit_logs: aster_forge_audit::AuditLogStore,
     /// The process clock.
-    pub(crate) clock: std::sync::Arc<dyn aster_forge_utils::time::Clock>,
+    pub(crate) clock: aster_forge_db::clock::Clock,
 }
 
 impl OauthCredentialPersistence {

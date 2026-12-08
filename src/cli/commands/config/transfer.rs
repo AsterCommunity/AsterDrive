@@ -191,7 +191,7 @@ pub fn validate_item(item: &ImportItem) -> Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use aster_forge_utils::time::{Clock as _, SystemClock};
+    use aster_forge_utils::time::{SystemClock, TimeSource as _};
     use serde_json::{Value, json};
 
     fn valid_backup() -> Value {

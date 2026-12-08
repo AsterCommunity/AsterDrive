@@ -18,7 +18,7 @@ use crate::{
 };
 use aster_drive_model::types::StorageCredentialStatus;
 use aster_drive_storage::{ConnectorId, StorageErrorKind};
-use aster_forge_utils::time::Clock;
+use aster_forge_db::clock::{Clock, WaitBound};
 use chrono::{DateTime, Utc};
 use serde::Deserialize;
 use std::sync::Arc;
@@ -83,7 +83,7 @@ pub(super) struct GoogleTokenProvider {
     http: aster_forge_http::HttpClient,
     usage: CredentialUse,
     /// The process clock: access-token freshness and refresh stamps read it.
-    clock: Arc<dyn Clock>,
+    clock: Clock,
 }
 
 impl std::fmt::Debug for GoogleTokenProvider {
@@ -101,7 +101,7 @@ impl GoogleTokenProvider {
         policy_id: i64,
         payload: GoogleDriveCredentialV1,
         usage: CredentialUse,
-        clock: Arc<dyn Clock>,
+        clock: Clock,
     ) -> Result<Arc<Self>> {
         Ok(Arc::new(Self {
             persistence,
@@ -183,11 +183,10 @@ impl GoogleTokenProvider {
                     "Google Drive authorization is not usable; check credential status",
                 ));
             }
-            if !auth.access_token.is_empty()
-                && auth
-                    .expires_at
-                    .is_some_and(|s| s > self.clock.now() + chrono::Duration::seconds(60))
-            {
+            // The cached token's freshness is an in-memory check: no lock precedes it.
+            let fresh_until =
+                self.clock.now_unlocked(WaitBound::NoLock)? + chrono::Duration::seconds(60);
+            if !auth.access_token.is_empty() && auth.expires_at.is_some_and(|s| s > fresh_until) {
                 return Ok(auth.access_token.clone());
             }
             let refresh = auth
@@ -257,7 +256,10 @@ impl GoogleTokenProvider {
                     "invalid Google OAuth token response",
                 )
             })?;
-            let now = self.clock.now();
+            // The refresh stamps precede the revision-checked credential write.
+            let now = self
+                .clock
+                .now_unlocked(WaitBound::RowLocksOf("a storage credential transaction"))?;
             token.validate(now)?;
             let mut updated = cache.clone();
             let auth = updated.authorization.as_mut().ok_or_else(|| {

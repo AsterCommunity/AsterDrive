@@ -8,7 +8,7 @@ use crate::errors::AsterError;
 use actix_web::{App, HttpRequest, HttpResponse, HttpServer, web};
 use aster_drive_storage::error::StorageErrorKind;
 use aster_drive_storage::{DirectDownloadOptions, StorageCapacityInfo, StorageCapacityStatus};
-use aster_forge_utils::time::{Clock as _, SystemClock};
+use aster_forge_utils::time::{SystemClock, TimeSource as _};
 use std::collections::HashMap;
 use std::sync::{Arc, Mutex};
 use std::time::Duration;

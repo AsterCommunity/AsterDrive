@@ -1,7 +1,7 @@
 //! 集成测试：`auth`。
 
 use crate::common;
-use aster_forge_utils::time::{Clock as _, SystemClock};
+use aster_forge_utils::time::{SystemClock, TimeSource as _};
 
 use actix_web::body::{MessageBody, to_bytes};
 use actix_web::cookie_0_18::SameSite;

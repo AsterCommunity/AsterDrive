@@ -1,7 +1,7 @@
 //! 集成测试：`media_metadata`。
 
 use crate::common;
-use aster_forge_utils::time::{Clock as _, SystemClock};
+use aster_forge_utils::time::{SystemClock, TimeSource as _};
 
 use actix_web::test;
 use aster_drive::db::repository::{background_task_repo, file_repo, media_metadata_repo};

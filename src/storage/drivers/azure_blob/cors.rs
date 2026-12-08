@@ -2,7 +2,7 @@
 //! omitted service properties remain unchanged by Set Blob Service Properties.
 //! <https://learn.microsoft.com/rest/api/storageservices/set-blob-service-properties>
 //! <https://learn.microsoft.com/rest/api/storageservices/cross-origin-resource-sharing--cors--support-for-the-azure-storage-services>
-use aster_forge_utils::time::{Clock as _, SystemClock};
+use aster_forge_utils::time::{SystemClock, TimeSource as _};
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::time::Duration;

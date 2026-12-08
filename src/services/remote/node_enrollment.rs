@@ -321,7 +321,7 @@ mod tests {
     use super::*;
     use crate::config::node_mode::NodeRuntimeMode;
     use actix_web::{App, HttpResponse, HttpServer, web};
-    use aster_forge_utils::time::{Clock as _, SystemClock};
+    use aster_forge_utils::time::{SystemClock, TimeSource as _};
     use sea_orm::{ActiveModelTrait, DatabaseConnection, Set};
     use std::sync::{
         Arc,

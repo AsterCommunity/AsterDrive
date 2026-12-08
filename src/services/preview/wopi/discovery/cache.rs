@@ -137,7 +137,7 @@ fn discovery_cache_ttl(runtime_config: &crate::config::RuntimeConfig) -> Duratio
 
 #[cfg(test)]
 mod tests {
-    use aster_forge_utils::time::{Clock as _, SystemClock};
+    use aster_forge_utils::time::{SystemClock, TimeSource as _};
     use chrono::Duration;
 
     use crate::services::preview::wopi::discovery::types::{

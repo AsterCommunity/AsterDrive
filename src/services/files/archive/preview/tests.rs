@@ -1,5 +1,5 @@
 use aster_forge_tasks::TaskExecutionContext;
-use aster_forge_utils::time::{Clock as _, SystemClock};
+use aster_forge_utils::time::{SystemClock, TimeSource as _};
 use async_trait::async_trait;
 use base64::Engine as _;
 use std::io::Write;

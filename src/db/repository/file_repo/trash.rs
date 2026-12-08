@@ -302,7 +302,7 @@ pub async fn find_all_by_team_paginated<C: ConnectionTrait>(
 mod cursor_budget_tests {
     use super::*;
     use aster_drive_model::entities::folder;
-    use aster_forge_utils::time::{Clock as _, SystemClock};
+    use aster_forge_utils::time::{SystemClock, TimeSource as _};
     use sea_orm::{ActiveModelTrait, Database, DbBackend, Schema, Set};
     use std::sync::{Arc, Mutex};
 

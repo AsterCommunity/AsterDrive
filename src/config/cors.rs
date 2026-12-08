@@ -331,7 +331,7 @@ fn parse_bool_str(value: &str) -> Option<bool> {
 
 #[cfg(test)]
 mod tests {
-    use aster_forge_utils::time::{Clock as _, SystemClock};
+    use aster_forge_utils::time::{SystemClock, TimeSource as _};
 
     use crate::config::RuntimeConfig;
     use crate::config::definitions::CONFIG_CATEGORY_NETWORK;

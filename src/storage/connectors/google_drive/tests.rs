@@ -1,7 +1,7 @@
 use super::super::test_support;
 use super::*;
 use aster_drive_storage::{ConnectorId, StoragePolicyBehaviorConfig};
-use aster_forge_utils::time::{Clock as _, SystemClock};
+use aster_forge_utils::time::{SystemClock, TimeSource as _};
 
 mod acceptance;
 mod boundaries;
@@ -70,7 +70,9 @@ impl TestContext {
             &self.config,
             &self.runtime,
             &self.registry,
-            std::sync::Arc::new(aster_forge_utils::time::SystemClock),
+            aster_forge_db::clock::Clock::new(std::sync::Arc::new(
+                aster_forge_utils::time::SystemClock,
+            )),
             None,
         )
     }
@@ -302,7 +304,7 @@ async fn encrypted_credential_info_failure_states_and_runtime_revocation() {
         policy.id,
         payload(),
         CredentialUse::Runtime,
-        Arc::new(SystemClock),
+        aster_forge_db::clock::Clock::new(Arc::new(SystemClock)),
     )
     .unwrap();
     assert_eq!(provider.access_token().await.unwrap(), "private-access");

@@ -490,7 +490,7 @@ mod tests {
     use super::presigned_multipart_fields;
     use aster_drive_model::entities::upload_session;
     use aster_drive_model::types::{UploadSessionKind, UploadSessionStatus};
-    use aster_forge_utils::time::{Clock as _, SystemClock};
+    use aster_forge_utils::time::{SystemClock, TimeSource as _};
 
     /// Build an upload-session fixture with required placement bindings and the state under test.
     fn session(

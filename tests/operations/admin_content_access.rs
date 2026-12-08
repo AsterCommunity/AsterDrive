@@ -6,7 +6,7 @@ use aster_drive_model::{
     entities::{admin_content_access, file},
     types::UserStatus,
 };
-use aster_forge_utils::time::{Clock as _, SystemClock};
+use aster_forge_utils::time::{SystemClock, TimeSource as _};
 use sea_orm::{
     ActiveModelTrait, ConnectionTrait, EntityTrait, IntoActiveModel, PaginatorTrait, Set,
 };

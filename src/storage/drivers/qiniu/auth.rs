@@ -1,7 +1,7 @@
 //! Go SDK auth/credentials.go: padded URL-safe Base64 and HMAC-SHA1.
 use super::{QiniuDriver, invalid};
 use aster_drive_storage::Result;
-use aster_forge_utils::time::{Clock as _, SystemClock};
+use aster_forge_utils::time::{SystemClock, TimeSource as _};
 use base64::{Engine, engine::general_purpose::URL_SAFE};
 use hmac::{Hmac, KeyInit, Mac};
 use serde_json::json;

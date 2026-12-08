@@ -23,7 +23,7 @@ use aster_drive_storage::{
     MultipartStorageCapabilities, MultipartStorageDriver, MultipartUploadMode,
     PresignedUploadRequest, Result as StorageResult, StorageErrorKind, UploadedMultipartPart,
 };
-use aster_forge_utils::time::{Clock as _, SystemClock};
+use aster_forge_utils::time::{SystemClock, TimeSource as _};
 use async_trait::async_trait;
 use sea_orm::{ActiveModelTrait, DatabaseConnection, Set};
 use std::fs;

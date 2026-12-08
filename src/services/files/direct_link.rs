@@ -334,7 +334,7 @@ pub(crate) fn validate_public_file_name(file: &file::Model, requested_name: &str
 #[cfg(test)]
 mod tests {
     use super::*;
-    use aster_forge_utils::time::{Clock as _, SystemClock};
+    use aster_forge_utils::time::{SystemClock, TimeSource as _};
 
     #[test]
     fn legacy_tokens_reject_unicode_before_suffix_slicing() {

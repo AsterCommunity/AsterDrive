@@ -384,7 +384,7 @@ mod tests {
     use crate::config::definitions::AUTH_USER_INVITATION_TTL_SECS_KEY;
     use crate::config::definitions::CONFIG_CATEGORY_AUTH;
     use aster_forge_config::SystemConfigEntry;
-    use aster_forge_utils::time::{Clock as _, SystemClock};
+    use aster_forge_utils::time::{SystemClock, TimeSource as _};
 
     fn config_model(key: &str, value: &str) -> SystemConfigEntry {
         SystemConfigEntry {

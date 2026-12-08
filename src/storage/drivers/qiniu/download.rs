@@ -1,7 +1,7 @@
 use super::{QiniuDriver, invalid};
 use aster_drive_storage::traits::extensions::DirectDownloadStorageDriver;
 use aster_drive_storage::{DirectDownloadOptions, DirectDownloadRequest, Result};
-use aster_forge_utils::time::{Clock as _, SystemClock};
+use aster_forge_utils::time::{SystemClock, TimeSource as _};
 use serde::{Deserialize, Serialize};
 use std::time::Duration;
 use url::Url;

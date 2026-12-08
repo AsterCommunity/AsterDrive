@@ -4,7 +4,7 @@ use aster_drive_storage::{
     DirectDownloadOptions, DirectDownloadStorageDriver, MultipartStorageDriver,
     ProviderResumableUploadDriver, StorageDriver, StreamUploadDriver,
 };
-use aster_forge_utils::time::{Clock as _, SystemClock};
+use aster_forge_utils::time::{SystemClock, TimeSource as _};
 use base64::{Engine, engine::general_purpose::URL_SAFE};
 use serde_json::json;
 use std::{collections::BTreeMap, sync::Arc};

@@ -194,7 +194,7 @@ mod tests {
     use aster_drive_model::entities::master_binding;
     use aster_drive_model::types::ResolvedRemoteTransport;
     use aster_drive_storage::StorageErrorKind;
-    use aster_forge_utils::time::{Clock as _, SystemClock};
+    use aster_forge_utils::time::{SystemClock, TimeSource as _};
 
     #[tokio::test]
     async fn reconciliation_health_requires_valid_responses_and_recovers_after_failure() {

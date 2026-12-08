@@ -947,7 +947,7 @@ fn ensure_external_provider_count(remaining: usize) -> Result<()> {
 #[cfg(test)]
 mod policy_tests {
     use super::ensure_external_provider_count;
-    use aster_forge_utils::time::{Clock as _, SystemClock};
+    use aster_forge_utils::time::{SystemClock, TimeSource as _};
 
     #[test]
     fn last_external_provider_is_protected() {

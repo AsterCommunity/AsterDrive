@@ -1,7 +1,7 @@
 //! 集成测试：`services`。
 
 use crate::common;
-use aster_forge_utils::time::{Clock as _, SystemClock};
+use aster_forge_utils::time::{SystemClock, TimeSource as _};
 
 use aster_drive::services::files::file::StoreFromTempRequest;
 use std::collections::BTreeSet;

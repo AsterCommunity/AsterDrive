@@ -8,7 +8,7 @@
 //! <https://developers.google.com/workspace/drive/api/reference/rest/v3/about>
 use super::*;
 use aster_drive_storage::{StorageCapacityInfo, StorageCapacityStatus};
-use aster_forge_utils::time::{Clock as _, SystemClock};
+use aster_forge_utils::time::{SystemClock, TimeSource as _};
 
 #[derive(Deserialize)]
 struct About {

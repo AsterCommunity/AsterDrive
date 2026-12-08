@@ -636,7 +636,7 @@ pub async fn bump_session_version<C: ConnectionTrait>(db: &C, id: i64) -> Result
 mod tests {
     use super::*;
     use crate::api::api_error_code::ApiErrorCode;
-    use aster_forge_utils::time::{Clock as _, SystemClock};
+    use aster_forge_utils::time::{SystemClock, TimeSource as _};
     use sea_orm::{DbBackend, QueryTrait};
 
     #[test]

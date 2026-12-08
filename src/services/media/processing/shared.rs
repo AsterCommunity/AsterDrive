@@ -447,7 +447,7 @@ mod tests {
     use aster_drive_model::types::MediaProcessorKind;
     use aster_forge_config::SystemConfigEntry;
     use aster_forge_config::{ConfigSource, ConfigValueType};
-    use aster_forge_utils::time::{Clock as _, SystemClock};
+    use aster_forge_utils::time::{SystemClock, TimeSource as _};
     use std::io::Cursor;
 
     const HASH: &str = "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef";

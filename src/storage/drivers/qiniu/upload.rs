@@ -3,7 +3,7 @@ use aster_drive_storage::{
     ExactSizeReader, MultipartStorageDriver, Result, StorageErrorKind, StreamUploadDriver,
     checked_upload_size, storage_driver_error,
 };
-use aster_forge_utils::time::{Clock as _, SystemClock};
+use aster_forge_utils::time::{SystemClock, TimeSource as _};
 use serde::Deserialize;
 use std::{
     pin::Pin,

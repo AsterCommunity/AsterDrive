@@ -1,4 +1,4 @@
-use aster_forge_utils::time::{Clock as _, SystemClock};
+use aster_forge_utils::time::{SystemClock, TimeSource as _};
 use std::sync::Arc;
 use std::{collections::HashSet, str};
 
@@ -660,7 +660,7 @@ mod tests {
     use crate::runtime::tasks::test_support::setup_primary_state;
     use crate::storage::remote_protocol::tunnel::server::RemoteTunnelOwnerLease;
     use aster_drive_model::entities::managed_follower;
-    use aster_forge_utils::time::{Clock as _, SystemClock};
+    use aster_forge_utils::time::{SystemClock, TimeSource as _};
     use sea_orm::{ActiveModelTrait, Set};
 
     #[test]
@@ -1218,9 +1218,11 @@ mod tests {
         actix_web::rt::spawn(owner_server);
         let directory = Arc::new(claimed_directory().await);
         let broker = ClusterRemoteTunnelBroker::new(
-            Arc::new(RemoteTunnelRegistry::new(Arc::new(
-                aster_forge_utils::time::SystemClock,
-            ))),
+            Arc::new(RemoteTunnelRegistry::new(
+                aster_forge_db::clock::Clock::new(std::sync::aster_forge_db::clock::Clock::new(
+                    Arc::new(aster_forge_utils::time::SystemClock),
+                )),
+            )),
             directory,
         )
         .unwrap();
@@ -1254,9 +1256,11 @@ mod tests {
     async fn proxy_stream_preserves_marked_follower_errors_and_rejects_owner_errors() {
         let directory = Arc::new(claimed_directory().await);
         let broker = ClusterRemoteTunnelBroker::new(
-            Arc::new(RemoteTunnelRegistry::new(Arc::new(
-                aster_forge_utils::time::SystemClock,
-            ))),
+            Arc::new(RemoteTunnelRegistry::new(
+                aster_forge_db::clock::Clock::new(std::sync::aster_forge_db::clock::Clock::new(
+                    Arc::new(aster_forge_utils::time::SystemClock),
+                )),
+            )),
             directory.clone(),
         )
         .unwrap();

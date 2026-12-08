@@ -1,4 +1,4 @@
-use aster_forge_utils::time::Clock;
+use aster_forge_db::clock::{Clock, WaitBound};
 use std::sync::Arc;
 use std::time::Duration;
 
@@ -110,7 +110,7 @@ struct ConnectionLifecycleState {
 /// and connection lifecycle telemetry.
 pub struct RemoteTunnelRegistry {
     /// The process clock: handshake recency and lifecycle audit times read it.
-    clock: Arc<dyn Clock>,
+    clock: Clock,
     metrics: parking_lot::RwLock<Option<aster_drive_metrics::SharedMetricsRecorder>>,
     connections: DashMap<String, RemoteTunnelConnection>,
     stream_lanes: DashMap<String, Vec<Arc<StreamingTunnelLane>>>,
@@ -135,7 +135,7 @@ struct TunnelAuditRuntime {
 impl RemoteTunnelRegistry {
     /// Creates an empty registry reading `clock`; wire metrics, persistence, and audit
     /// config through the setters before serving traffic.
-    pub fn new(clock: Arc<dyn Clock>) -> Self {
+    pub fn new(clock: Clock) -> Self {
         Self {
             clock,
             metrics: parking_lot::RwLock::default(),
@@ -179,7 +179,9 @@ impl RemoteTunnelRegistry {
     /// Reports liveness from the newer of the in-memory handshake timestamp
     /// and the persisted one, judged against the online TTL.
     pub fn is_online(&self, remote_node: &managed_follower::Model) -> bool {
-        let now = self.clock.now();
+        let Some(now) = self.reading() else {
+            return false;
+        };
         let local_last_handshake = self
             .last_handshake_at
             .get(&remote_node.id)
@@ -195,8 +197,21 @@ impl RemoteTunnelRegistry {
     }
 
     pub(crate) fn update_last_handshake(&self, remote_node_id: i64) {
-        self.last_handshake_at
-            .insert(remote_node_id, self.clock.now());
+        if let Some(now) = self.reading() {
+            self.last_handshake_at.insert(remote_node_id, now);
+        }
+    }
+
+    /// The registry's in-memory times (handshake recency, lifecycle audit): no lock precedes
+    /// them. A clock that reads no storable time leaves the event unrecorded, with a warning.
+    fn reading(&self) -> Option<chrono::DateTime<chrono::Utc>> {
+        match self.clock.now_unlocked(WaitBound::NoLock) {
+            Ok(now) => Some(now),
+            Err(error) => {
+                tracing::warn!(%error, "remote tunnel registry cannot read the clock");
+                None
+            }
+        }
     }
 
     pub(crate) fn record_handshake(
@@ -225,14 +240,16 @@ impl RemoteTunnelRegistry {
             (event, state.observation_revision)
         };
         if let Some((state, lane_id)) = event {
-            self.record_lifecycle_audit(
-                remote_node,
-                AuditAction::RemoteNodeConnected,
-                "connected",
-                &state,
-                lane_id.as_deref().or(state.first_lane_id.as_deref()),
-                self.clock.now(),
-            );
+            if let Some(observed_at) = self.reading() {
+                self.record_lifecycle_audit(
+                    remote_node,
+                    AuditAction::RemoteNodeConnected,
+                    "connected",
+                    &state,
+                    lane_id.as_deref().or(state.first_lane_id.as_deref()),
+                    observed_at,
+                );
+            }
         }
         self.schedule_lifecycle_expiry(remote_node.clone(), observation_revision);
     }
@@ -269,14 +286,16 @@ impl RemoteTunnelRegistry {
             }
         };
         if let Some((state, reason)) = graceful_event {
-            self.record_lifecycle_audit(
-                remote_node,
-                reason.action(),
-                reason.as_str(),
-                &state,
-                state.first_lane_id.as_deref(),
-                self.clock.now(),
-            );
+            if let Some(observed_at) = self.reading() {
+                self.record_lifecycle_audit(
+                    remote_node,
+                    reason.action(),
+                    reason.as_str(),
+                    &state,
+                    state.first_lane_id.as_deref(),
+                    observed_at,
+                );
+            }
         }
     }
 
@@ -316,14 +335,16 @@ impl RemoteTunnelRegistry {
             (event, reason)
         };
         let (state, reason) = event;
-        self.record_lifecycle_audit(
-            remote_node,
-            reason.action(),
-            reason.as_str(),
-            &state,
-            state.first_lane_id.as_deref(),
-            self.clock.now(),
-        );
+        if let Some(observed_at) = self.reading() {
+            self.record_lifecycle_audit(
+                remote_node,
+                reason.action(),
+                reason.as_str(),
+                &state,
+                state.first_lane_id.as_deref(),
+                observed_at,
+            );
+        }
     }
 
     fn record_lifecycle_audit(
@@ -470,7 +491,7 @@ pub fn reverse_tunnel_offline_error(remote_node_id: i64) -> crate::errors::Aster
 mod tests {
     use super::*;
     use aster_drive_model::types::RemoteNodeTransportMode;
-    use aster_forge_utils::time::{Clock as _, ManualClock, SystemClock};
+    use aster_forge_utils::time::{ManualClock, SystemClock, TimeSource as _};
 
     fn test_remote_node() -> managed_follower::Model {
         let now = SystemClock.now();
@@ -509,7 +530,7 @@ mod tests {
     #[test]
     fn handshake_goes_offline_when_the_registry_clock_passes_the_ttl() {
         let clock = ManualClock::new(SystemClock.now());
-        let registry = RemoteTunnelRegistry::new(Arc::new(clock.clone()));
+        let registry = RemoteTunnelRegistry::new(Clock::new(Arc::new(clock.clone())));
         let node = test_remote_node();
         registry.update_last_handshake(node.id);
         let ttl = chrono::Duration::from_std(REMOTE_TUNNEL_ONLINE_TTL).unwrap();
@@ -523,7 +544,7 @@ mod tests {
     #[test]
     fn online_status_uses_the_newer_local_or_persisted_handshake() {
         let now = SystemClock.now();
-        let registry = RemoteTunnelRegistry::new(Arc::new(ManualClock::new(now)));
+        let registry = RemoteTunnelRegistry::new(Clock::new(Arc::new(ManualClock::new(now))));
         let mut node = test_remote_node();
         node.tunnel_last_handshake_at = Some(now);
         registry.last_handshake_at.insert(
@@ -542,7 +563,7 @@ mod tests {
 
     #[tokio::test]
     async fn lifecycle_aggregates_four_lanes_into_one_outage_generation() {
-        let registry = Arc::new(RemoteTunnelRegistry::new(Arc::new(SystemClock)));
+        let registry = Arc::new(RemoteTunnelRegistry::new(Clock::new(Arc::new(SystemClock))));
         let node = test_remote_node();
 
         for lane in ["lane-0", "lane-1", "lane-2", "lane-3"] {
@@ -628,7 +649,7 @@ mod tests {
 
     #[tokio::test]
     async fn lifecycle_keeps_strongest_lane_failure_until_aggregate_disconnect() {
-        let registry = Arc::new(RemoteTunnelRegistry::new(Arc::new(SystemClock)));
+        let registry = Arc::new(RemoteTunnelRegistry::new(Clock::new(Arc::new(SystemClock))));
         let node = test_remote_node();
         registry.record_handshake(&node, Some("lane-0"));
         registry.record_handshake(&node, Some("lane-1"));
@@ -646,7 +667,7 @@ mod tests {
 
     #[tokio::test]
     async fn stale_expiry_cannot_disconnect_after_a_new_poll_handshake() {
-        let registry = Arc::new(RemoteTunnelRegistry::new(Arc::new(SystemClock)));
+        let registry = Arc::new(RemoteTunnelRegistry::new(Clock::new(Arc::new(SystemClock))));
         let node = test_remote_node();
         registry.record_handshake(&node, Some("lane-0"));
         let stale_revision = registry
@@ -668,7 +689,7 @@ mod tests {
 
     #[tokio::test]
     async fn graceful_last_lane_disconnects_immediately() {
-        let registry = Arc::new(RemoteTunnelRegistry::new(Arc::new(SystemClock)));
+        let registry = Arc::new(RemoteTunnelRegistry::new(Clock::new(Arc::new(SystemClock))));
         let node = test_remote_node();
         registry.record_handshake(&node, Some("lane-0"));
 

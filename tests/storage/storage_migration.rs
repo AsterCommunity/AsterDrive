@@ -1,7 +1,7 @@
 //! Storage policy blob migration integration tests.
 
 use crate::common;
-use aster_forge_utils::time::{Clock as _, SystemClock};
+use aster_forge_utils::time::{SystemClock, TimeSource as _};
 
 use std::collections::{BTreeMap, HashMap};
 use std::io::Cursor;

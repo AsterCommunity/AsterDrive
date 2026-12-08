@@ -131,7 +131,7 @@ pub async fn count_targets_by_policy<C: ConnectionTrait>(db: &C, policy_id: i64)
 #[cfg(test)]
 mod tests {
     use super::*;
-    use aster_forge_utils::time::{Clock as _, SystemClock};
+    use aster_forge_utils::time::{SystemClock, TimeSource as _};
     use sea_orm::{DbBackend, MockDatabase, MockExecResult};
 
     fn rule(id: i64, group_id: i64) -> storage_policy_group_rule::Model {

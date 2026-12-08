@@ -173,9 +173,7 @@ pub trait FollowerRuntimeState: SharedRuntimeState {
 impl PrimaryAppState {
     /// Creates the remote protocol runtime handed to the driver registry, reading the process
     /// `clock`; one instance per process.
-    pub fn new_remote_protocol(
-        clock: Arc<dyn aster_forge_utils::time::Clock>,
-    ) -> Arc<RemoteProtocolRuntime> {
+    pub fn new_remote_protocol(clock: aster_forge_db::clock::Clock) -> Arc<RemoteProtocolRuntime> {
         Arc::new(RemoteProtocolRuntime::new(clock))
     }
 

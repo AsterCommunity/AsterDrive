@@ -568,7 +568,7 @@ fn new_storage_namespace() -> String {
 mod tests {
     use super::*;
     use actix_web::test::TestRequest;
-    use aster_forge_utils::time::{Clock as _, SystemClock};
+    use aster_forge_utils::time::{SystemClock, TimeSource as _};
 
     fn binding() -> master_binding::Model {
         let now = SystemClock.now();

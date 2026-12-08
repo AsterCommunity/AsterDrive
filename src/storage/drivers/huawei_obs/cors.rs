@@ -2,7 +2,7 @@
 //! developer-docs/zh-CN/design/huawei-obs-cors-contract.md.
 //! This client never uses the separate CDN download domain.
 
-use aster_forge_utils::time::{Clock as _, SystemClock};
+use aster_forge_utils::time::{SystemClock, TimeSource as _};
 use std::sync::Arc;
 
 use aster_forge_http::read_reqwest_body_limited;

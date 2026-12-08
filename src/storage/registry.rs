@@ -555,7 +555,7 @@ mod tests {
     use aster_drive_storage::error::{
         Result as StorageResult, StorageErrorKind, storage_driver_error,
     };
-    use aster_forge_utils::time::{Clock as _, SystemClock};
+    use aster_forge_utils::time::{SystemClock, TimeSource as _};
     use parking_lot::Mutex;
     use std::sync::atomic::{AtomicUsize, Ordering};
     use std::time::Duration;

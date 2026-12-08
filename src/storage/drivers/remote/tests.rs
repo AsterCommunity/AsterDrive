@@ -16,7 +16,7 @@ use aster_drive_storage::traits::extensions::{
     StreamUploadDriver,
 };
 use aster_drive_storage::traits::multipart::MultipartStorageDriver;
-use aster_forge_utils::time::{Clock as _, SystemClock};
+use aster_forge_utils::time::{SystemClock, TimeSource as _};
 use std::collections::HashMap;
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
@@ -475,7 +475,9 @@ async fn presigned_urls_include_base_path_response_options_and_signature() {
 #[tokio::test]
 async fn reverse_tunnel_driver_rejects_presigned_browser_urls() {
     let remote_protocol = crate::runtime::PrimaryAppState::new_remote_protocol(
-        std::sync::Arc::new(aster_forge_utils::time::SystemClock),
+        aster_forge_db::clock::Clock::new(std::sync::aster_forge_db::clock::Clock::new(Arc::new(
+            aster_forge_utils::time::SystemClock,
+        ))),
     );
     let follower = build_reverse_follower_with_capabilities(
         r#"{

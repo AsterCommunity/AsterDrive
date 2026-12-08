@@ -14,7 +14,7 @@ use aster_forge_external_auth::{
     ExternalAuthProviderKind as Kind, ExternalAuthProviderRegistry, ExternalAuthProviderTestResult,
     Result, default_registry,
 };
-use aster_forge_utils::time::{Clock as _, SystemClock};
+use aster_forge_utils::time::{SystemClock, TimeSource as _};
 use sea_orm::{ActiveModelTrait, EntityTrait, Set};
 use serde_json::Value;
 use std::sync::{

@@ -1,6 +1,6 @@
 //! Tests for WebDAV file write handling.
 
-use aster_forge_utils::time::{Clock as _, SystemClock};
+use aster_forge_utils::time::{SystemClock, TimeSource as _};
 #[path = "limit_tests.rs"]
 mod limit_tests;
 

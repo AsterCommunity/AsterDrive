@@ -1,4 +1,4 @@
-use aster_forge_utils::time::Clock;
+use aster_forge_db::clock::{Clock, WaitBound};
 use chrono::{Duration, Utc};
 use secrecy::{ExposeSecret, SecretString};
 use std::{fmt, sync::Arc};
@@ -45,7 +45,7 @@ pub(crate) struct MicrosoftGraphCleanupTokenProvider {
     cache: Mutex<MicrosoftGraphCredentialTokenCache>,
     token_refresher: Arc<dyn MicrosoftGraphTokenRefresher>,
     /// The process clock: access-token freshness and refresh expiry read it.
-    clock: Arc<dyn Clock>,
+    clock: Clock,
 }
 
 #[derive(Clone, Debug)]
@@ -171,7 +171,7 @@ pub(crate) fn build_microsoft_graph_cleanup_token_provider(
     encryption_key: String,
     policy: &storage_policy::Model,
     snapshot: MicrosoftGraphCleanupTokenSnapshot,
-    clock: Arc<dyn Clock>,
+    clock: Clock,
 ) -> Result<Arc<dyn MicrosoftGraphAccessTokenProvider>> {
     build_microsoft_graph_cleanup_token_provider_with_refresher(
         encryption_key,
@@ -187,7 +187,7 @@ pub(super) fn build_microsoft_graph_cleanup_token_provider_with_refresher(
     policy: &storage_policy::Model,
     snapshot: MicrosoftGraphCleanupTokenSnapshot,
     token_refresher: Arc<dyn MicrosoftGraphTokenRefresher>,
-    clock: Arc<dyn Clock>,
+    clock: Clock,
 ) -> Result<Arc<dyn MicrosoftGraphAccessTokenProvider>> {
     let access_token = decrypt_oauth_token(
         &encryption_key,
@@ -321,8 +321,10 @@ impl MicrosoftGraphAccessTokenProvider for MicrosoftGraphCredentialTokenProvider
                     "OneDrive connector credential has not been authorized",
                 )
             })?;
-            if cached_access_token_is_fresh(authorization.expires_at, self.persistence.clock.now())
-            {
+            if cached_access_token_is_fresh(
+                authorization.expires_at,
+                self.persistence.clock.now_unlocked(WaitBound::NoLock)?,
+            ) {
                 return Ok(authorization.access_token.clone());
             }
         }
@@ -403,7 +405,10 @@ impl MicrosoftGraphAccessTokenProvider for MicrosoftGraphCredentialTokenProvider
                 ));
             }
         };
-        let now = self.persistence.clock.now();
+        let now = self
+            .persistence
+            .clock
+            .now_unlocked(WaitBound::RowLocksOf("a storage credential transaction"))?;
         let expires_at = token
             .expires_in
             .and_then(|seconds| (seconds > 0).then(|| now + Duration::seconds(seconds)));
@@ -504,7 +509,10 @@ impl MicrosoftGraphAccessTokenProvider for MicrosoftGraphCleanupTokenProvider {
     async fn access_token(&self) -> Result<String> {
         {
             let cache = self.cache.lock().await;
-            if cached_access_token_is_fresh(cache.expires_at, self.clock.now()) {
+            if cached_access_token_is_fresh(
+                cache.expires_at,
+                self.clock.now_unlocked(WaitBound::NoLock)?,
+            ) {
                 return Ok(cache.access_token.clone());
             }
         }
@@ -558,7 +566,7 @@ impl MicrosoftGraphAccessTokenProvider for MicrosoftGraphCleanupTokenProvider {
                     format!("refresh Microsoft Graph cleanup access token: {error}"),
                 )
             })?;
-        let now = self.clock.now();
+        let now = self.clock.now_unlocked(WaitBound::NoLock)?;
         cache.access_token = token.access_token;
         cache.expires_at = token
             .expires_in
@@ -650,7 +658,10 @@ impl MicrosoftGraphCredentialTokenProvider {
         let expires_at = authorization.expires_at;
         cache.credential = payload;
         cache.revision = credential.revision;
-        if cached_access_token_is_fresh(expires_at, self.persistence.clock.now()) {
+        if cached_access_token_is_fresh(
+            expires_at,
+            self.persistence.clock.now_unlocked(WaitBound::NoLock)?,
+        ) {
             return Ok(Some(access_token));
         }
 

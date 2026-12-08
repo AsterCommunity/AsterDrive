@@ -902,7 +902,9 @@ async fn static_credential_cleanup_snapshot_survives_policy_row_deletion_without
         &config,
         &runtime_config,
         &driver_registry,
-        std::sync::Arc::new(aster_forge_utils::time::SystemClock),
+        aster_forge_db::clock::Clock::new(std::sync::Arc::new(
+            aster_forge_utils::time::SystemClock,
+        )),
         None,
     );
     let snapshot = connector(super::s3::S3Connector::ID)
@@ -2855,7 +2857,9 @@ async fn connector_neutral_factory_builds_native_qiniu_without_a_policy_entity()
         &application_config,
         &runtime_config,
         &registry,
-        std::sync::Arc::new(aster_forge_utils::time::SystemClock),
+        aster_forge_db::clock::Clock::new(std::sync::Arc::new(
+            aster_forge_utils::time::SystemClock,
+        )),
         None,
     );
     let driver = connector

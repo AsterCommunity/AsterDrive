@@ -3,7 +3,7 @@
 //! Provider references: [`GetBucketCors`](https://help.aliyun.com/zh/oss/developer-reference/getbucketcors)
 //! and [`PutBucketCors`](https://help.aliyun.com/zh/oss/developer-reference/putbucketcors).
 
-use aster_forge_utils::time::{Clock as _, SystemClock};
+use aster_forge_utils::time::{SystemClock, TimeSource as _};
 use std::sync::Arc;
 
 use aster_forge_http::read_reqwest_body_limited;

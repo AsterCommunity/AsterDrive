@@ -5,7 +5,7 @@ use actix_web::ResponseError;
 use aster_drive_model::types::MediaProcessorKind;
 use aster_forge_config::SystemConfigEntry;
 use aster_forge_config::{ConfigSource, ConfigValueType};
-use aster_forge_utils::time::{Clock as _, SystemClock};
+use aster_forge_utils::time::{SystemClock, TimeSource as _};
 use image::{GenericImageView, ImageFormat, Rgb, RgbImage};
 use std::io::Cursor;
 

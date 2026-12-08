@@ -1,6 +1,6 @@
 //! Azure Blob 存储驱动集成测试（使用 testcontainers + Azurite）
 
-use aster_forge_utils::time::{Clock as _, SystemClock};
+use aster_forge_utils::time::{SystemClock, TimeSource as _};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Duration;

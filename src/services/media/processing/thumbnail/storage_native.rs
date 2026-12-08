@@ -93,7 +93,7 @@ mod tests {
     use aster_drive_storage::{
         BlobMetadata, NativeThumbnailRequest, NativeThumbnailStorageDriver, StorageDriver,
     };
-    use aster_forge_utils::time::{Clock as _, SystemClock};
+    use aster_forge_utils::time::{SystemClock, TimeSource as _};
     use async_trait::async_trait;
     use std::sync::Mutex;
     use tokio::io::AsyncRead;

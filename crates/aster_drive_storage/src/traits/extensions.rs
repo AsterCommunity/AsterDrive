@@ -12,7 +12,7 @@ use crate::traits::driver::{
     StoragePathVisitor,
 };
 use aster_drive_model::types::{MediaMetadataKind, MediaMetadataPayload};
-use aster_forge_utils::time::{Clock as _, SystemClock};
+use aster_forge_utils::time::{SystemClock, TimeSource as _};
 use async_trait::async_trait;
 use chrono::{DateTime, Utc};
 use serde::{Deserialize, Serialize};
@@ -839,7 +839,7 @@ mod tests {
         StreamUploadCleanup, StreamUploadDriver, checked_upload_size,
     };
     use crate::error::{Result, StorageErrorKind};
-    use aster_forge_utils::time::{Clock as _, SystemClock};
+    use aster_forge_utils::time::{SystemClock, TimeSource as _};
     use async_trait::async_trait;
     use std::io::Cursor;
     use std::pin::Pin;

@@ -1,7 +1,7 @@
 //! Range-read benchmarks for the storage drivers (local, S3, SFTP, OneDrive,
 //! and remote followers), with artifact output and baseline regression gates.
 
-use aster_forge_utils::time::{Clock as _, SystemClock};
+use aster_forge_utils::time::{SystemClock, TimeSource as _};
 use std::collections::BTreeMap;
 use std::error::Error;
 use std::path::{Path, PathBuf};

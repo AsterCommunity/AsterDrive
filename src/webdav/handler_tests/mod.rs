@@ -17,7 +17,7 @@ use aster_drive_storage::{BlobMetadata, StorageDriver, StreamUploadDriver};
 use aster_forge_cache as cache;
 use aster_forge_cache::CacheConfig;
 use aster_forge_db::DatabaseConfig;
-use aster_forge_utils::time::{Clock as _, SystemClock};
+use aster_forge_utils::time::{SystemClock, TimeSource as _};
 use aster_forge_webdav::{
     DavBackendError, DavEvent, DavEventSink, DavLock, DavLockAcquireRequest, DavLockError,
     DavLockSystem, DavMethod, DavMutationCredentials, DavMutationOperation, DavMutationTargetRole,

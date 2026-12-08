@@ -1,6 +1,6 @@
 use super::audit::should_log_upload_completion;
 use super::plan::{CompletionPlan, completion_plan_label, determine_completion_plan};
-use aster_forge_utils::time::{Clock as _, SystemClock};
+use aster_forge_utils::time::{SystemClock, TimeSource as _};
 
 use crate::api::api_error_code::ApiErrorCode;
 use aster_drive_model::entities::upload_session;

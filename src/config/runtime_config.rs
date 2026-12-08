@@ -189,7 +189,7 @@ mod tests {
     use aster_forge_config::SystemConfigEntry;
     use aster_forge_config::{ConfigSource, ConfigValueType};
     use aster_forge_db::DatabaseConfig;
-    use aster_forge_utils::time::{Clock as _, SystemClock};
+    use aster_forge_utils::time::{SystemClock, TimeSource as _};
 
     async fn setup_db() -> crate::db::forge_stores::ForgeStores {
         let db = db::connection::open(

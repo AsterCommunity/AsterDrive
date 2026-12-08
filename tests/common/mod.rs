@@ -4,7 +4,7 @@
     reason = "shared integration-test support exposes helpers used by different test binaries"
 )]
 
-use aster_forge_utils::time::{Clock as _, SystemClock};
+use aster_forge_utils::time::{SystemClock, TimeSource as _};
 pub mod accounts;
 pub mod audit;
 pub mod migrations;

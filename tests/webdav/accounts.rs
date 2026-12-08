@@ -1,7 +1,7 @@
 //! WebDAV 账号管理测试
 
 use crate::common;
-use aster_forge_utils::time::{Clock as _, SystemClock};
+use aster_forge_utils::time::{SystemClock, TimeSource as _};
 
 use actix_web::{App, test, web};
 use aster_drive::config::{RateLimitConfig, RateLimitTier};

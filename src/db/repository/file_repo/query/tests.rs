@@ -1,7 +1,7 @@
 use super::names::{add_normalization_query_variants, normalize_existing_filename};
 use crate::db::repository::file_repo::FileScope;
 use aster_drive_model::entities::file;
-use aster_forge_utils::time::{Clock as _, SystemClock};
+use aster_forge_utils::time::{SystemClock, TimeSource as _};
 use sea_orm::{
     ActiveModelTrait, ConnectOptions, ConnectionTrait, Database, DbBackend, Schema, Set,
 };

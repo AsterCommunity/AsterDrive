@@ -874,7 +874,7 @@ mod tests {
         TaskPresentationCode, TaskResult, TrashPurgeAllTaskPayload,
     };
     use aster_drive_model::types::BackgroundTaskStatus;
-    use aster_forge_utils::time::{Clock as _, SystemClock};
+    use aster_forge_utils::time::{SystemClock, TimeSource as _};
     use serde_json::json;
 
     #[test]

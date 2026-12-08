@@ -1,7 +1,7 @@
 use super::*;
 use aster_forge_metrics::MetricsProvider;
 use aster_forge_tasks::ClaimedTaskExecutionStore;
-use aster_forge_utils::time::{Clock as _, SystemClock};
+use aster_forge_utils::time::{SystemClock, TimeSource as _};
 
 async fn state_with_metrics() -> (crate::runtime::PrimaryAppState, MetricsProvider) {
     let mut state = build_dispatch_test_state().await;

@@ -1,7 +1,7 @@
 //! PostgreSQL / MySQL 生产数据库 smoke tests（使用 testcontainers）
 
 use crate::common;
-use aster_forge_utils::time::{Clock as _, SystemClock};
+use aster_forge_utils::time::{SystemClock, TimeSource as _};
 
 use actix_web::test;
 use sea_orm::{

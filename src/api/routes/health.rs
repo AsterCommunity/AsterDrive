@@ -250,7 +250,7 @@ mod tests {
     use aster_forge_cache::{CacheBackend, CacheConfig, CacheError};
     use aster_forge_db::DatabaseConfig;
     use aster_forge_metrics::ObservabilityConfig;
-    use aster_forge_utils::time::{Clock as _, SystemClock};
+    use aster_forge_utils::time::{SystemClock, TimeSource as _};
     use async_trait::async_trait;
     use sea_orm::{ActiveModelTrait, EntityTrait, IntoActiveModel, Set};
     use std::sync::{

@@ -54,7 +54,7 @@ pub fn new_primary_flow(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use aster_forge_utils::time::{Clock as _, SystemClock};
+    use aster_forge_utils::time::{SystemClock, TimeSource as _};
     use chrono::Duration;
 
     #[test]

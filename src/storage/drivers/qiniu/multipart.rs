@@ -9,7 +9,7 @@ use aster_drive_storage::{
     MultipartStorageDriver, MultipartUploadMode, Result, StorageErrorKind, UploadedMultipartPart,
     storage_driver_error,
 };
-use aster_forge_utils::time::{Clock as _, SystemClock};
+use aster_forge_utils::time::{SystemClock, TimeSource as _};
 use bytes::Bytes;
 use reqwest::Method;
 use serde::Deserialize;

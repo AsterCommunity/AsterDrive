@@ -299,7 +299,7 @@ mod tests {
         hash_password_with_policy,
     };
     use aster_forge_db::DatabaseConfig;
-    use aster_forge_utils::time::{Clock as _, SystemClock};
+    use aster_forge_utils::time::{SystemClock, TimeSource as _};
     use base64::Engine;
     use sea_orm::{ActiveModelTrait, IntoActiveModel, Set};
     use std::num::{NonZeroU32, NonZeroU64};

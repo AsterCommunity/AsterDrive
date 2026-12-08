@@ -1,7 +1,7 @@
 //! 集成测试：`webdav_path_resolver`。
 
 use crate::common;
-use aster_forge_utils::time::{Clock as _, SystemClock};
+use aster_forge_utils::time::{SystemClock, TimeSource as _};
 
 use std::time::Duration;
 

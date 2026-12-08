@@ -160,7 +160,7 @@ mod tests {
     use crate::config::{Config, DeploymentProfile};
     use aster_drive_model::entities::managed_follower;
     use aster_drive_model::types::RemoteNodeTransportMode;
-    use aster_forge_utils::time::{Clock as _, SystemClock};
+    use aster_forge_utils::time::{SystemClock, TimeSource as _};
     use sea_orm::{ActiveModelTrait, Set};
 
     async fn setup_db() -> sea_orm::DatabaseConnection {

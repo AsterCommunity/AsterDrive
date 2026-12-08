@@ -2,7 +2,7 @@ use super::*;
 use crate::storage::connectors::{
     StorageConnectorContext, StorageConnectorCredentialInput, test_support,
 };
-use aster_forge_utils::time::{Clock as _, SystemClock};
+use aster_forge_utils::time::{SystemClock, TimeSource as _};
 use serde_json::json;
 
 fn runtime(value: &str) -> crate::config::RuntimeConfig {
@@ -113,7 +113,9 @@ async fn draft_and_saved_actions_fail_before_provider_io_for_bad_values_or_missi
         &config,
         &runtime,
         &registry,
-        std::sync::Arc::new(aster_forge_utils::time::SystemClock),
+        aster_forge_db::clock::Clock::new(std::sync::Arc::new(
+            aster_forge_utils::time::SystemClock,
+        )),
         None,
     );
     let policy = test_support::policy(
@@ -179,7 +181,9 @@ async fn edited_draft_credentials_keep_saved_secret_accept_rotation_and_reject_o
         &config,
         &runtime,
         &registry,
-        std::sync::Arc::new(aster_forge_utils::time::SystemClock),
+        aster_forge_db::clock::Clock::new(std::sync::Arc::new(
+            aster_forge_utils::time::SystemClock,
+        )),
         None,
     );
     let policy = test_support::insertable_policy(test_support::policy(

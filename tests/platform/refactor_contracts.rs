@@ -2,7 +2,7 @@
 
 // Issue #37 refactor contract tests — 验证 service 层 API 契约未因重构破坏
 use crate::common;
-use aster_forge_utils::time::{Clock as _, SystemClock};
+use aster_forge_utils::time::{SystemClock, TimeSource as _};
 
 use actix_web::test;
 use serde_json::Value;

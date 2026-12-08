@@ -307,7 +307,7 @@ const fn transition_allowed(kind: AuthFlowKind, from: AuthFlowState, to: AuthFlo
 #[cfg(test)]
 mod tests {
     use super::*;
-    use aster_forge_utils::time::{Clock as _, SystemClock};
+    use aster_forge_utils::time::{SystemClock, TimeSource as _};
     use chrono::Duration;
 
     fn snapshot(kind: AuthFlowKind, state: AuthFlowState) -> AuthFlowSnapshot {

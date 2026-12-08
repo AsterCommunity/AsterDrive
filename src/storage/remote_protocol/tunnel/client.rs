@@ -24,7 +24,7 @@ use crate::storage::remote_protocol::{
 use aster_drive_model::entities::master_binding;
 use aster_drive_model::types::ResolvedRemoteTransport;
 use aster_drive_storage::StorageErrorKind;
-use aster_forge_utils::time::{Clock as _, SystemClock};
+use aster_forge_utils::time::{SystemClock, TimeSource as _};
 use bytes::Bytes;
 use futures::{SinkExt, StreamExt};
 use reqwest::Method;
@@ -1561,7 +1561,7 @@ mod tests {
     };
     use actix_web::{App, HttpResponse, HttpServer, web};
     use aster_drive_model::entities::master_binding;
-    use aster_forge_utils::time::{Clock as _, SystemClock};
+    use aster_forge_utils::time::{SystemClock, TimeSource as _};
     use bytes::Bytes;
     use futures::{Sink, Stream};
     use std::collections::HashMap;

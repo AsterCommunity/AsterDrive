@@ -2,7 +2,7 @@
 //! it. The Forge table imports are tested in `upgrade.rs`; the SQLite-safe step is Forge's.
 
 use crate::common;
-use aster_forge_utils::time::{Clock as _, SystemClock};
+use aster_forge_utils::time::{SystemClock, TimeSource as _};
 
 use aster_drive_migration::{Migrator, MigratorTrait};
 use aster_forge_db_migration::test_support::ProductMigrationStop;

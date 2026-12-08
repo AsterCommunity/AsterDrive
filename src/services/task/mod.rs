@@ -1107,7 +1107,7 @@ mod tests {
         BackgroundTaskKind, BackgroundTaskStatus, StoredTaskPayload, StoredTaskResult,
         StoredTaskRuntime,
     };
-    use aster_forge_utils::time::{Clock as _, SystemClock};
+    use aster_forge_utils::time::{SystemClock, TimeSource as _};
     use chrono::Duration;
 
     #[test]

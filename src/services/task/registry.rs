@@ -144,7 +144,7 @@ pub(in crate::services::task) fn task_lane_kinds(lane: TaskLane) -> &'static [Ba
 mod tests {
     use super::*;
     use aster_drive_model::types::{StoredTaskPayload, StoredTaskResult};
-    use aster_forge_utils::time::{Clock as _, SystemClock};
+    use aster_forge_utils::time::{SystemClock, TimeSource as _};
     use chrono::Duration;
 
     #[test]

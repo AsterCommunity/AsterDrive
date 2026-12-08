@@ -489,7 +489,7 @@ mod tests {
     use super::*;
     use aster_drive_model::entities::share;
     use aster_drive_model::types::EntityType;
-    use aster_forge_utils::time::{Clock as _, SystemClock};
+    use aster_forge_utils::time::{SystemClock, TimeSource as _};
     use std::collections::HashMap;
 
     fn mock_share_file(file_id: i64) -> share::Model {

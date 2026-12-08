@@ -23,7 +23,7 @@ mod tests {
         THUMBNAIL_MAX_DIMENSION_KEY,
     };
     use aster_forge_config::{ConfigSource, ConfigValueType, SystemConfigEntry};
-    use aster_forge_utils::time::{Clock as _, SystemClock};
+    use aster_forge_utils::time::{SystemClock, TimeSource as _};
     use std::collections::HashMap;
 
     fn model(key: &str, value: &str, source: ConfigSource) -> SystemConfigEntry {

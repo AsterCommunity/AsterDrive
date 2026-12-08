@@ -1697,7 +1697,9 @@ impl StorageConnector for OneDriveConnector {
         authorization.subject = Some(root_item.id.clone());
         authorization.status = StorageCredentialStatus::Authorized;
         authorization.status_reason = None;
-        authorization.last_validated_at = Some(persistence.clock.now());
+        authorization.last_validated_at = Some(persistence.clock.now_unlocked(
+            aster_forge_db::clock::WaitBound::RowLocksOf("a storage credential transaction"),
+        )?);
         authorization.metadata = OneDriveAuthorizationMetadataV1 {
             cloud: connector_config.cloud,
             drive_id: location.drive_id.clone(),
@@ -1919,7 +1921,7 @@ fn non_empty_string(value: String) -> Option<String> {
 mod tests {
     use super::*;
     use aster_drive_storage::StoragePolicyBehaviorConfig;
-    use aster_forge_utils::time::{Clock as _, SystemClock};
+    use aster_forge_utils::time::{SystemClock, TimeSource as _};
     use sea_orm::{ActiveModelTrait, IntoActiveModel};
 
     mod authorization;

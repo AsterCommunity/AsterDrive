@@ -20,7 +20,7 @@ mod tests {
     use super::*;
     use aster_forge_audit::AuditLogCreate;
     use aster_forge_runtime::{BufferedWriterState, WriteFailureClass};
-    use aster_forge_utils::time::{Clock as _, SystemClock};
+    use aster_forge_utils::time::{SystemClock, TimeSource as _};
     use sea_orm::ConnectionTrait;
 
     /// An audit store over a migrated in-memory database. With `drop_table`, its table is gone

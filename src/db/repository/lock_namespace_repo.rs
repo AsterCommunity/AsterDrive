@@ -136,7 +136,7 @@ pub async fn delete_by_workspace<C: ConnectionTrait>(
 
 #[cfg(test)]
 mod tests {
-    use aster_forge_utils::time::{Clock as _, SystemClock};
+    use aster_forge_utils::time::{SystemClock, TimeSource as _};
     use sea_orm::{DbBackend, EntityTrait, QueryTrait, Set};
 
     use super::*;

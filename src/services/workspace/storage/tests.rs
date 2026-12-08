@@ -21,7 +21,7 @@ use aster_drive_storage::{
 use aster_forge_cache as cache;
 use aster_forge_cache::CacheConfig;
 use aster_forge_db::DatabaseConfig;
-use aster_forge_utils::time::{Clock as _, SystemClock};
+use aster_forge_utils::time::{SystemClock, TimeSource as _};
 use async_trait::async_trait;
 use sea_orm::{
     ActiveModelTrait, ColumnTrait, ConnectionTrait, EntityTrait, IntoActiveModel, PaginatorTrait,

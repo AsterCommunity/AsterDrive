@@ -117,7 +117,7 @@ pub(super) fn decode(raw: &str) -> Result<AuditLogCursor> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use aster_forge_utils::time::{Clock as _, SystemClock};
+    use aster_forge_utils::time::{SystemClock, TimeSource as _};
 
     #[test]
     fn every_sort_value_round_trips() {

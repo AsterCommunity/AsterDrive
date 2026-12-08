@@ -1,6 +1,6 @@
 //! Large-fixture memory benchmark for issue #497 folder delete and restore.
 
-use aster_forge_utils::time::{Clock as _, SystemClock};
+use aster_forge_utils::time::{SystemClock, TimeSource as _};
 #[macro_use]
 #[path = "../common/mod.rs"]
 mod common;

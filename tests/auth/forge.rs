@@ -1,6 +1,6 @@
 //! Forge adapter regressions with the real Drive writer transaction, schema, and HTTP router.
 use crate::common;
-use aster_forge_utils::time::{Clock as _, SystemClock};
+use aster_forge_utils::time::{SystemClock, TimeSource as _};
 
 use actix_web::test;
 use aster_drive::{

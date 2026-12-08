@@ -6,7 +6,7 @@ use super::ref_count::{
 };
 use aster_drive_model::entities::file_blob;
 use aster_drive_model::types::file_blob::FileBlobBacking;
-use aster_forge_utils::time::{Clock as _, SystemClock};
+use aster_forge_utils::time::{SystemClock, TimeSource as _};
 use sea_orm::{
     ColumnTrait, DbBackend, EntityTrait, ExprTrait, QueryFilter, QuerySelect, QueryTrait, Set,
     sea_query::Expr,

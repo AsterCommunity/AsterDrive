@@ -4,7 +4,7 @@
 //! Type A authenticates the encoded path, timestamp, nonce and uid, not
 //! arbitrary query parameters or response-header overrides.
 
-use aster_forge_utils::time::{Clock as _, SystemClock};
+use aster_forge_utils::time::{SystemClock, TimeSource as _};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use aster_drive_storage::{

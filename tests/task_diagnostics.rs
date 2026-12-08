@@ -1,5 +1,5 @@
 //! Keep diagnostic capture isolated from unrelated concurrent integration tests.
-use aster_forge_utils::time::{Clock as _, SystemClock};
+use aster_forge_utils::time::{SystemClock, TimeSource as _};
 #[macro_use]
 #[path = "common/mod.rs"]
 mod common;

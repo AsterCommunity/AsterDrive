@@ -516,7 +516,7 @@ mod tests {
         UserRole, UserStatus, VerificationChannel, VerificationPurpose,
     };
     use aster_forge_db::DatabaseConfig;
-    use aster_forge_utils::time::{Clock as _, SystemClock};
+    use aster_forge_utils::time::{SystemClock, TimeSource as _};
     use chrono::Duration;
     use sea_orm::{ActiveModelTrait, DatabaseConnection, IntoActiveModel, Set};
 

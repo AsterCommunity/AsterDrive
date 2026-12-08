@@ -610,7 +610,7 @@ mod tests {
         RemoteDownloadStrategy, RemoteUploadStrategy, UserRole, UserStatus,
     };
     use aster_forge_db::DatabaseConfig;
-    use aster_forge_utils::time::{Clock as _, SystemClock};
+    use aster_forge_utils::time::{SystemClock, TimeSource as _};
     use sea_orm::{ActiveModelTrait, EntityTrait, Set};
 
     async fn setup_db() -> sea_orm::DatabaseConnection {

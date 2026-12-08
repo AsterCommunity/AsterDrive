@@ -566,7 +566,9 @@ mod tests {
             &config,
             &runtime,
             &registry,
-            std::sync::Arc::new(aster_forge_utils::time::SystemClock),
+            aster_forge_db::clock::Clock::new(std::sync::Arc::new(
+                aster_forge_utils::time::SystemClock,
+            )),
             None,
         );
         let snapshot = QiniuConnector

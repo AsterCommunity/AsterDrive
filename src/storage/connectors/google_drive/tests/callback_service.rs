@@ -5,7 +5,7 @@ use crate::storage::connectors::{
     StorageConnectorRegistry,
 };
 use crate::storage::test_support::{HttpFixture, HttpReply, ResponseGate};
-use aster_forge_utils::time::{Clock as _, SystemClock};
+use aster_forge_utils::time::{SystemClock, TimeSource as _};
 use sea_orm::{ActiveModelTrait, Set};
 use serde_json::json;
 

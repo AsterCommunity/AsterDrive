@@ -4,7 +4,7 @@
 //! Sign the encoded wire path, decimal start time, nonce, uid=0 and CDN key.
 //! Expiration is start time + console validity; business queries are not signed.
 
-use aster_forge_utils::time::{Clock as _, SystemClock};
+use aster_forge_utils::time::{SystemClock, TimeSource as _};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use aster_drive_storage::{

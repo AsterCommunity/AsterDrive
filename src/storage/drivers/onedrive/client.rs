@@ -239,7 +239,7 @@ impl fmt::Debug for StaticMicrosoftGraphAccessTokenProvider {
 #[cfg(test)]
 mod static_provider_tests {
     use super::*;
-    use aster_forge_utils::time::{Clock as _, SystemClock};
+    use aster_forge_utils::time::{SystemClock, TimeSource as _};
 
     #[test]
     fn debug_redacts_static_access_token() {

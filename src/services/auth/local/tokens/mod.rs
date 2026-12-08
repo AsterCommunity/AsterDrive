@@ -408,7 +408,7 @@ fn map_forge_auth_error(error: ForgeAuthError) -> AsterError {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use aster_forge_utils::time::{Clock as _, SystemClock};
+    use aster_forge_utils::time::{SystemClock, TimeSource as _};
     use sea_orm::ActiveModelTrait;
 
     const SECRET: &str = "test_secret_32bytes_xxxxxxxxxxxxxxxxx";

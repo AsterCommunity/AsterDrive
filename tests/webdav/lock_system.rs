@@ -1,7 +1,7 @@
 //! 集成测试：`webdav_lock_system`。
 
 use crate::common;
-use aster_forge_utils::time::{Clock as _, SystemClock};
+use aster_forge_utils::time::{SystemClock, TimeSource as _};
 use aster_forge_webdav::{DavLockAcquireRequest, DavLockError, DavMutationCredentials};
 
 use std::io::Cursor;

@@ -8,7 +8,7 @@ use aster_drive::services::storage_policy::policy::placement::{
     StoragePlacementContext, resolve_placement,
 };
 use aster_forge_file_classification::FileCategory;
-use aster_forge_utils::time::{Clock as _, SystemClock};
+use aster_forge_utils::time::{SystemClock, TimeSource as _};
 
 use actix_web::test;
 use async_trait::async_trait;

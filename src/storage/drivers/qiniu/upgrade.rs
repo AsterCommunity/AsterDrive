@@ -4,7 +4,7 @@ use super::{
     QiniuDownloadDelivery, QiniuDriver, QiniuDriverConfig, QiniuStaticCredentials, http, invalid,
 };
 use aster_drive_storage::{Result, StorageDriver, StorageErrorKind, storage_driver_error};
-use aster_forge_utils::time::{Clock as _, SystemClock};
+use aster_forge_utils::time::{SystemClock, TimeSource as _};
 use serde::{Deserialize, Serialize};
 use std::{collections::BTreeSet, sync::Arc, time::Duration};
 use url::Url;

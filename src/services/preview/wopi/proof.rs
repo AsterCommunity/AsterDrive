@@ -234,7 +234,7 @@ fn dotnet_ticks(value: DateTime<Utc>) -> i64 {
 
 #[cfg(test)]
 mod tests {
-    use aster_forge_utils::time::{Clock as _, SystemClock};
+    use aster_forge_utils::time::{SystemClock, TimeSource as _};
     use std::sync::OnceLock;
 
     use base64::{Engine as _, engine::general_purpose::STANDARD};

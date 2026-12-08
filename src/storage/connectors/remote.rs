@@ -1,5 +1,5 @@
 //! Provider evidence: developer-docs/zh-CN/reference/storage-provider-evidence.md#remote
-use aster_forge_utils::time::{Clock as _, SystemClock};
+use aster_forge_utils::time::{SystemClock, TimeSource as _};
 use async_trait::async_trait;
 use serde::{Deserialize, Serialize};
 use std::sync::Arc;

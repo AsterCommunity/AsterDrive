@@ -175,7 +175,7 @@ pub fn auth_session_snapshot(
 mod tests {
     use super::*;
     use aster_drive_model::types::{UserInvitationStatus, VerificationChannel};
-    use aster_forge_utils::time::{Clock as _, SystemClock};
+    use aster_forge_utils::time::{SystemClock, TimeSource as _};
     use chrono::Duration;
 
     #[test]

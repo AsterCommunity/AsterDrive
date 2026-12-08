@@ -456,7 +456,7 @@ pub(crate) async fn handle_completion_error<C: ConnectionTrait>(
 mod tests {
     use super::*;
     use aster_drive_model::types::UploadSessionStatus;
-    use aster_forge_utils::time::{Clock as _, SystemClock};
+    use aster_forge_utils::time::{SystemClock, TimeSource as _};
     use std::sync::{
         Arc, Mutex,
         atomic::{AtomicUsize, Ordering},

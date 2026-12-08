@@ -1,7 +1,7 @@
 //! 远端存储集成测试。
 
 use crate::common;
-use aster_forge_utils::time::{Clock as _, SystemClock};
+use aster_forge_utils::time::{SystemClock, TimeSource as _};
 
 use std::io::Cursor;
 use std::path::{Path, PathBuf};

@@ -3,7 +3,7 @@
 //! Provider references: [`GET Bucket cors`](https://cloud.tencent.com/document/product/436/8274)
 //! and [`PUT Bucket cors`](https://cloud.tencent.com/document/product/436/8279).
 
-use aster_forge_utils::time::{Clock as _, SystemClock};
+use aster_forge_utils::time::{SystemClock, TimeSource as _};
 use std::sync::Arc;
 use std::time::{SystemTime, UNIX_EPOCH};
 

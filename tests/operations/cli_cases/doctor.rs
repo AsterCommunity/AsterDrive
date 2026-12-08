@@ -1,6 +1,6 @@
 //! CLI doctor integration contracts.
 use super::*;
-use aster_forge_utils::time::{Clock as _, SystemClock};
+use aster_forge_utils::time::{SystemClock, TimeSource as _};
 
 #[tokio::test]
 async fn test_root_binary_doctor_defaults_to_json_output() {

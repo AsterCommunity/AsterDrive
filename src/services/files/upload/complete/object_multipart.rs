@@ -678,7 +678,7 @@ mod tests {
     use aster_drive_storage::{
         BlobMetadata, MultipartStorageDriver, StorageDriver, StorageErrorKind, storage_driver_error,
     };
-    use aster_forge_utils::time::{Clock as _, SystemClock};
+    use aster_forge_utils::time::{SystemClock, TimeSource as _};
     use async_trait::async_trait;
     use std::sync::{Arc, Mutex};
     use std::time::Duration;

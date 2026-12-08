@@ -1,7 +1,7 @@
 //! 上传集成测试（分片 + presigned）
 
 use crate::common;
-use aster_forge_utils::time::{Clock as _, SystemClock};
+use aster_forge_utils::time::{SystemClock, TimeSource as _};
 
 use actix_web::test;
 use aster_drive::api::api_error_code::ApiErrorCode;

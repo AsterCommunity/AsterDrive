@@ -311,7 +311,7 @@ impl From<resource_lock::Model> for CachedLockProjection {
 mod tests {
     use super::*;
     use crate::services::files::lock::{LockRootSummary, ResourceLockState};
-    use aster_forge_utils::time::{Clock as _, SystemClock};
+    use aster_forge_utils::time::{SystemClock, TimeSource as _};
 
     fn projected_lock(
         root_kind: LockRootKind,

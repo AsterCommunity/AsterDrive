@@ -6,7 +6,7 @@
 //! `cargo nextest run --profile external --test webdav client_e2e:: -- --ignored --nocapture`
 
 use crate::common;
-use aster_forge_utils::time::{Clock as _, SystemClock};
+use aster_forge_utils::time::{SystemClock, TimeSource as _};
 
 use actix_web::{App, HttpServer, web};
 use aster_drive::config::WebDavConfig;

@@ -669,7 +669,9 @@ impl StorageConnector for GoogleDriveConnector {
         }
         auth.status = StorageCredentialStatus::Authorized;
         auth.status_reason = None;
-        auth.last_validated_at = Some(persistence.clock.now());
+        auth.last_validated_at = Some(persistence.clock.now_unlocked(
+            aster_forge_db::clock::WaitBound::RowLocksOf("a storage credential transaction"),
+        )?);
         Ok(StorageCredentialValidationOutcome {
             credential: current,
             credential_payload: encode(&payload)?,

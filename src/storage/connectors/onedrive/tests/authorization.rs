@@ -1,6 +1,6 @@
 //! OneDrive's real flow snapshot and shared final-write concurrency boundary.
 use super::*;
-use aster_forge_utils::time::{Clock as _, SystemClock};
+use aster_forge_utils::time::{SystemClock, TimeSource as _};
 
 struct Fixture {
     db: sea_orm::DatabaseConnection,
@@ -56,7 +56,9 @@ impl Fixture {
             &self.config,
             &self.runtime,
             &self.registry,
-            std::sync::Arc::new(aster_forge_utils::time::SystemClock),
+            aster_forge_db::clock::Clock::new(std::sync::Arc::new(
+                aster_forge_utils::time::SystemClock,
+            )),
             None,
         )
     }

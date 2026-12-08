@@ -5,7 +5,7 @@
 //! 属于 `StorageDriver`，应放在 `storage::connectors` 和 connector descriptor。
 
 use crate::error::{MapStorageErr, Result, StorageErrorKind, storage_driver_error};
-use aster_forge_utils::time::{Clock as _, SystemClock};
+use aster_forge_utils::time::{SystemClock, TimeSource as _};
 use async_trait::async_trait;
 use chrono::{DateTime, Utc};
 use serde::{Deserialize, Serialize};

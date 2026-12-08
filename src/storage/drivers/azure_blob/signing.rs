@@ -6,7 +6,7 @@
 //! <https://learn.microsoft.com/rest/api/storageservices/create-service-sas>
 //! <https://learn.microsoft.com/rest/api/storageservices/authorize-with-shared-key>
 
-use aster_forge_utils::time::{Clock as _, SystemClock};
+use aster_forge_utils::time::{SystemClock, TimeSource as _};
 use std::time::Duration;
 
 use aster_drive_storage::{Result, StorageErrorKind, storage_driver_error};
