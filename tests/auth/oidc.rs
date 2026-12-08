@@ -973,7 +973,7 @@ async fn admin_external_auth_provider_test_reports_discovery_failures_as_bad_req
         body["msg"]
             .as_str()
             .unwrap()
-            .contains("OIDC discovery failed"),
+            .contains("provider discovery failed"),
         "unexpected error message: {}",
         body["msg"]
     );
