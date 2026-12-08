@@ -4,7 +4,8 @@
 //! some members may have to stay. Once the source is empty its row takes the place of the created
 //! one, so everything that refers to the folder keeps working. What was attached to the created
 //! folder meanwhile (members, shares, upload sessions, WebDAV account roots, properties, locks at
-//! its URL) moves to the kept row, and the created row is removed. A MOVE that fails partway never
+//! its URL) moves to the kept row, and the created row is removed. An icon or a storage policy set
+//! on the created folder is dropped: the kept folder has its own. A MOVE that fails partway never
 //! gets here and leaves both folders.
 
 use aster_drive_model::entities::folder as folder_entity;
