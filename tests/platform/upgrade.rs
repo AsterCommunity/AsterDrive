@@ -6,7 +6,10 @@ use crate::common;
 use aster_drive_model::entities::{auth_session, user};
 use chrono::{DateTime, Duration, Utc};
 use sea_orm::sea_query::{Alias, Query};
-use sea_orm::{ConnectionTrait, Database, DatabaseConnection, DbBackend, EntityTrait, Statement};
+use sea_orm::{
+    ColumnTrait, ConnectionTrait, Database, DatabaseConnection, DbBackend, EntityTrait,
+    QueryFilter, QuerySelect, Statement,
+};
 
 const LEGACY_TASK_NAME: &str = "upgrade_fixture";
 const ACCOUNTS: [&str; 2] = ["upgrade-alice", "upgrade-bob"];
@@ -176,14 +179,16 @@ async fn seed_pre_forge_database(db: &DatabaseConnection) {
             ],
         )
         .await;
-        let user_id = user::Entity::find()
-            .all(db)
+        // Only the id: the current entity has columns this schema does not.
+        let user_id: i64 = user::Entity::find()
+            .select_only()
+            .column(user::Column::Id)
+            .filter(user::Column::Username.eq(*name))
+            .into_tuple()
+            .one(db)
             .await
             .unwrap()
-            .into_iter()
-            .find(|account| account.username == *name)
-            .expect("the legacy account should exist")
-            .id;
+            .expect("the legacy account should exist");
         insert(
             db,
             "auth_sessions",

@@ -76,7 +76,8 @@ impl RouteLimiters {
 /// Builds the process's one limiter on `cache`, running its GCRA startup checks once: on Redis,
 /// the server version and the eviction setting `config.redis_eviction` accepts. A Redis
 /// configuration that fell back to the memory cache at startup yields an in-process limiter
-/// (`CacheScope::Process`), logged here so per-instance limits are visible.
+/// (`CacheScope::Process`), logged here so per-instance limits are visible. `time_source` is the
+/// process's one time source.
 ///
 /// # Errors
 ///
@@ -85,8 +86,9 @@ impl RouteLimiters {
 pub async fn start_rate_limiter(
     cache: std::sync::Arc<dyn aster_forge_cache::CacheBackend>,
     config: &crate::config::RateLimitConfig,
+    time_source: std::sync::Arc<dyn aster_forge_utils::time::TimeSource>,
 ) -> std::result::Result<GcraLimiter, aster_forge_cache::GcraStartupError> {
-    let limiter = GcraLimiter::new(cache, config.redis_eviction).await?;
+    let limiter = GcraLimiter::new(cache, config.redis_eviction, time_source).await?;
     tracing::info!(
         scope = limiter.scope().as_str(),
         backend = limiter.backend_name(),

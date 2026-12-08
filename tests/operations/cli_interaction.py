@@ -315,7 +315,7 @@ for key, prompt, sensitive in [("branding_title", normal_prompt, False),
 # A legacy invalid value must actually pass through the normal validation rules.
 database_path = database_url.removeprefix("sqlite://").split("?", 1)[0]
 with sqlite3.connect(database_path) as connection:
-    connection.execute("UPDATE system_config SET value = ? WHERE key = ?",
+    connection.execute("UPDATE aster_forge_system_config SET value = ? WHERE key = ?",
                        ("0", "wopi_discovery_cache_ttl_secs"))
 before = cli("get", "wopi_discovery_cache_ttl_secs")
 _, output = interact(["validate", "wopi_discovery_cache_ttl_secs"],

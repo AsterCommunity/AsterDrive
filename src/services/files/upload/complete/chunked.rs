@@ -245,8 +245,6 @@ async fn load_offset_staging_file(
 }
 
 async fn hash_staging_file(path: &str) -> Result<String> {
-    use sha2::{Digest, Sha256};
-
     const HASH_BUFFER_SIZE: usize = 64 * 1024;
 
     let mut file = tokio::fs::File::open(path)
@@ -254,7 +252,7 @@ async fn hash_staging_file(path: &str) -> Result<String> {
         .map_aster_err_ctx("open chunk staging file for hashing", |message| {
             upload_assembly_error_with_code(ApiErrorCode::UploadAssemblyIoFailed, message)
         })?;
-    let mut hasher = Sha256::new();
+    let mut hasher = aster_forge_crypto::Sha256Hasher::new();
     let mut buffer = vec![0u8; HASH_BUFFER_SIZE];
     loop {
         let read = file.read(&mut buffer).await.map_aster_err_ctx(
@@ -268,7 +266,7 @@ async fn hash_staging_file(path: &str) -> Result<String> {
         }
         hasher.update(&buffer[..read]);
     }
-    Ok(aster_forge_crypto::sha256_digest_to_hex(&hasher.finalize()))
+    Ok(hasher.finalize_hex())
 }
 
 async fn finalize_offset_staging_stream_relay(

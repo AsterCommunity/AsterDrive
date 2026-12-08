@@ -19,7 +19,7 @@ use aster_drive_storage::{
     MultipartStorageCapabilities, MultipartStorageDriver, MultipartUploadMode, StorageDriver,
     StorageErrorKind,
 };
-use aster_forge_crypto::{new_sha256, sha256_digest_to_hex, sha256_hex};
+use aster_forge_crypto::{Sha256Hasher, sha256_hex};
 use aster_forge_db::transaction;
 use aster_forge_tasks::{set_task_step_active, set_task_step_succeeded};
 use aster_forge_utils::numbers::u64_to_i64;
@@ -1380,7 +1380,7 @@ async fn copy_blob_multipart(
     let part_size = part_plan.part_size;
     let upload_id = multipart.create_multipart_upload(target_path).await?;
     let mut completed_parts = Vec::new();
-    let mut hasher = new_sha256();
+    let mut hasher = Sha256Hasher::new();
     let mut remaining = blob.size;
     let mut offset = 0_i64;
     let mut part_number = 1_i32;
@@ -1429,7 +1429,7 @@ async fn copy_blob_multipart(
         .await?;
         completed = true;
 
-        let copied_hash = sha256_digest_to_hex(&sha2::Digest::finalize(hasher));
+        let copied_hash = hasher.finalize_hex();
         if is_content_sha256_blob_key(&blob.hash) && copied_hash != blob.hash {
             return Err(verification_mismatch(format!(
                 "copied blob hash mismatch for blob #{}",
@@ -1489,7 +1489,7 @@ async fn ensure_source_range_finished(
 
 async fn upload_multipart_part_with_retry(
     part: MultipartPartRetry<'_>,
-    hasher: &mut sha2::Sha256,
+    hasher: &mut Sha256Hasher,
 ) -> Result<String> {
     for attempt in 1..=MIGRATION_MULTIPART_PART_UPLOAD_MAX_ATTEMPTS {
         part.context.ensure_active()?;
@@ -1646,7 +1646,7 @@ async fn verify_target_object(
         )));
     }
     let mut stream = target_driver.get_stream(target_path).await?;
-    let mut hasher = new_sha256();
+    let mut hasher = Sha256Hasher::new();
     let mut buf = vec![0_u8; 64 * 1024];
     loop {
         context.ensure_active()?;
@@ -1657,9 +1657,9 @@ async fn verify_target_object(
         if read == 0 {
             break;
         }
-        sha2::Digest::update(&mut hasher, &buf[..read]);
+        hasher.update(&buf[..read]);
     }
-    let actual_hash = sha256_digest_to_hex(&sha2::Digest::finalize(hasher));
+    let actual_hash = hasher.finalize_hex();
     if actual_hash != expected_hash {
         return Err(verification_mismatch(format!(
             "target object hash mismatch for {target_path}"
@@ -1759,17 +1759,17 @@ struct HashingReader {
 }
 
 #[derive(Clone)]
-struct HashDigestHandle(std::sync::Arc<std::sync::Mutex<Option<sha2::Sha256>>>);
+struct HashDigestHandle(std::sync::Arc<std::sync::Mutex<Option<Sha256Hasher>>>);
 
 impl HashingReader {
     fn new(inner: Box<dyn AsyncRead + Unpin + Send>, context: TaskExecutionContext) -> Self {
-        Self::with_digest(inner, context, new_sha256())
+        Self::with_digest(inner, context, Sha256Hasher::new())
     }
 
     fn with_digest(
         inner: Box<dyn AsyncRead + Unpin + Send>,
         context: TaskExecutionContext,
-        digest: sha2::Sha256,
+        digest: Sha256Hasher,
     ) -> Self {
         Self {
             inner: Self::wrap_inner(inner),
@@ -1813,7 +1813,7 @@ impl AsyncRead for HashingReader {
                 && let Ok(mut guard) = self.digest.0.lock()
                 && let Some(hasher) = guard.as_mut()
             {
-                sha2::Digest::update(hasher, &filled[before..after]);
+                hasher.update(&filled[before..after]);
             }
         }
         poll
@@ -1821,7 +1821,7 @@ impl AsyncRead for HashingReader {
 }
 
 impl HashDigestHandle {
-    fn finish_hasher(&self) -> Result<sha2::Sha256> {
+    fn finish_hasher(&self) -> Result<Sha256Hasher> {
         let mut guard = self
             .0
             .lock()
@@ -1833,7 +1833,7 @@ impl HashDigestHandle {
 
     fn finish_hex(&self) -> Result<String> {
         let hasher = self.finish_hasher()?;
-        Ok(sha256_digest_to_hex(&sha2::Digest::finalize(hasher)))
+        Ok(hasher.finalize_hex())
     }
 }
 

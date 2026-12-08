@@ -288,7 +288,7 @@ mod tests {
                 .unwrap(),
             )
             .unwrap();
-            aster_forge_config::ConfigSections::validate_sections(&loaded).unwrap();
+            aster_forge_config::ValidatableConfig::validate(&loaded).unwrap();
             assert!(
                 !create_provider(
                     &config,
