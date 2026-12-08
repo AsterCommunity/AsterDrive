@@ -30,7 +30,6 @@ use aster_drive_model::types::VerificationPurpose;
 
 use crate::config::branding;
 use crate::config::local_email_policy::LocalEmailPolicy;
-use crate::db::repository::user_repo;
 use crate::errors::{AsterError, MapAsterErr, Result};
 use crate::runtime::SharedRuntimeState;
 use crate::services::mail::{outbox, template::MailTemplatePayload};

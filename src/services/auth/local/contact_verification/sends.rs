@@ -123,7 +123,7 @@ pub(super) async fn send(
                         RegisterActivationResendOutcome::EmailNotFound,
                     ));
                 };
-                let user = user_repo::lock_by_id(&txn, candidate.id).await?;
+                let user = user_repo::lock_by_id(&txn, candidate.id).await?.into_row();
                 if !user.status.is_active() {
                     return Ok(Sent::ActivationResend(
                         RegisterActivationResendOutcome::AccountDisabled,

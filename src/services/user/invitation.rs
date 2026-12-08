@@ -9,7 +9,7 @@ use utoipa::ToSchema;
 
 use crate::api::api_error_code::ApiErrorCode;
 use crate::config::{auth_runtime, branding, local_email_policy::LocalEmailPolicy, site_url};
-use crate::db::repository::{user_invitation_repo, user_repo};
+use crate::db::repository::user_invitation_repo;
 use crate::errors::{AsterError, Result, validation_error_with_code};
 use crate::runtime::{MailRuntimeState, SharedRuntimeState};
 use crate::services::auth::flow::{AuthFlowState, invitation_snapshot};
