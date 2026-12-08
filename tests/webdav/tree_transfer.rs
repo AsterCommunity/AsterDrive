@@ -3,9 +3,9 @@
 //! design, and AsterDrive#856.
 
 use crate::common;
-use crate::lock_support::{EXCLUSIVE, account};
+use crate::lock_support::{EXCLUSIVE, PROPPATCH, account};
 
-use aster_drive::db::repository::{file_repo, folder_repo};
+use aster_drive::db::repository::{file_repo, folder_repo, revision_repo};
 use aster_forge_db::interleave::Scenario;
 use std::rc::Rc;
 
@@ -28,7 +28,8 @@ async fn root_folder_id(
 }
 
 /// Test 15 and AsterDrive#856: a MOVE onto the source under another spelling renames it in place,
-/// whatever `Overwrite` says. Where the spelling does not resolve to the source (case on a
+/// whatever `Overwrite` says, and the renamed file and a file inside the renamed folder keep their
+/// share, versions and dead properties. Where the spelling does not resolve to the source (case on a
 /// case-sensitive database), it is an ordinary MOVE to a new name.
 #[actix_web::test]
 async fn a_move_onto_the_source_under_another_spelling_renames_it_in_place() {
@@ -72,6 +73,59 @@ async fn a_move_onto_the_source_under_another_spelling_renames_it_in_place() {
                 _ => root_folder_id(&state, user_id, "café").await,
             }
             .unwrap();
+            // The file the rename carries (the file itself, or a member of the folder) gets one
+            // share, one version besides its first, and one dead property.
+            let carried = match kind {
+                "file" => Some((before, source.to_owned(), destination.to_owned())),
+                "tree" => Some((
+                    file_repo::find_by_name_in_folder(
+                        state.writer_db(),
+                        user_id,
+                        Some(before),
+                        "member.txt",
+                    )
+                    .await
+                    .unwrap()
+                    .unwrap()
+                    .id,
+                    format!("{source}member.txt"),
+                    format!("{destination}member.txt"),
+                )),
+                _ => None,
+            };
+            let mut extras = None;
+            if let Some((file_id, path, _)) = &carried {
+                let content = if kind == "file" { "body" } else { "member" };
+                assert_eq!(dav!(app, auth, "PUT", path.as_str(), [], content).0, 204);
+                let (status, _, body) = dav!(
+                    app,
+                    auth,
+                    "PROPPATCH",
+                    path.as_str(),
+                    [("Content-Type", "application/xml")],
+                    PROPPATCH
+                );
+                assert_eq!(status, 207, "{body}");
+                let versions: Vec<i64> =
+                    revision_repo::find_by_file_id(state.writer_db(), *file_id)
+                        .await
+                        .unwrap()
+                        .into_iter()
+                        .map(|revision| revision.id)
+                        .collect();
+                assert!(versions.len() >= 2, "{kind}: a second version");
+                let share = aster_drive::services::share::create_share(
+                    &state,
+                    user_id,
+                    aster_drive::services::share::ShareTarget::file(*file_id),
+                    None,
+                    None,
+                    0,
+                )
+                .await
+                .unwrap();
+                extras = Some((versions, share.token));
+            }
             let in_place = match kind {
                 "file" => {
                     file_repo::find_by_name_in_folder(state.writer_db(), user_id, None, renamed)
@@ -117,6 +171,34 @@ async fn a_move_onto_the_source_under_another_spelling_renames_it_in_place() {
                 let member = format!("{destination}member.txt");
                 let (status, _, body) = dav!(app, auth, "GET", member.as_str());
                 assert_eq!((status, body.as_str()), (200, "member"));
+            }
+            if let (Some((file_id, _, moved)), Some((versions, share_token))) = (&carried, &extras)
+            {
+                aster_drive::services::share::get_share_info(&state, share_token)
+                    .await
+                    .unwrap_or_else(|error| panic!("{kind}: the share still resolves: {error}"));
+                for version in versions {
+                    assert!(
+                        revision_repo::find_by_id_for_file(state.writer_db(), *file_id, *version)
+                            .await
+                            .unwrap()
+                            .is_some(),
+                        "{kind}: version {version} still resolves"
+                    );
+                }
+                let (status, _, body) = dav!(
+                    app,
+                    auth,
+                    "PROPFIND",
+                    moved.as_str(),
+                    [("Depth", "0"), ("Content-Type", "application/xml")],
+                    r#"<?xml version="1.0"?><D:propfind xmlns:D="DAV:" xmlns:Z="urn:test"><D:prop><Z:note/></D:prop></D:propfind>"#
+                );
+                assert_eq!(status, 207);
+                assert!(
+                    body.contains("changed"),
+                    "{kind}: the dead property: {body}"
+                );
             }
             let _ = dav!(app, auth, "DELETE", destination);
         }
