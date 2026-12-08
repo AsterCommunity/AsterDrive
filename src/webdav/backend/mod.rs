@@ -62,7 +62,7 @@ pub(crate) struct AsterDavDownloadFile {
     pub(crate) meta: AsterDavMeta,
 }
 
-pub(crate) use deltav::{AuthorizedDeltavRevision, DeltavCapabilityTarget};
+pub(crate) use deltav::{AuthorizedDeltavRevision, DeltavCapabilityTarget, revision_dav_prop};
 pub(crate) use metadata::AsterDavMeta;
 pub(crate) use representation::AsterDavRepresentation;
 

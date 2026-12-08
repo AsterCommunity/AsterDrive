@@ -27,6 +27,8 @@ title: "WebDAV 协议兼容"
 - 文件上的 `Depth: infinity` 按单资源处理。
 - `/webdav/` 是虚拟挂载根，不是数据库中的真实文件夹。它支持 `PROPFIND`，但对根的 `PROPPATCH` 返回 `403 Forbidden`。
 - 自定义 dead properties 只保存在具体文件或文件夹上；`DAV:` 保护命名空间中的属性由服务端控制。
+- dead property 的值保留空白字符。值和锁 owner 里的注释和处理指令会去掉。通过 REST API 设置的值按文本显示。
+- XML 请求体最多 10,000 个元素（超过返回 `413`），最多 32 层（超过返回 `400`）。
 
 客户端要列出目录时应使用 `Depth: 1`。不要把 WebDAV 挂载当作一次请求就能遍历整棵工作空间的无限递归 API。
 

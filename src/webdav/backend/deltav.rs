@@ -60,6 +60,21 @@ fn backend_error(error: impl std::fmt::Display) -> DavBackendError {
     DavBackendError::new(DavBackendErrorKind::Internal)
 }
 
+/// A property as a revision recorded it.
+pub(crate) fn revision_dav_prop(
+    property: &aster_drive_model::entities::file_revision_property::Model,
+) -> DavProp {
+    DavProp {
+        name: property.name.clone(),
+        prefix: None,
+        namespace: (!property.namespace.is_empty()).then(|| property.namespace.clone()),
+        xml: property
+            .xml_value
+            .as_ref()
+            .map(|value| value.as_bytes().to_vec()),
+    }
+}
+
 impl AsterDavFs {
     async fn ensure_deltav_file_visible_on<C: crate::db::authority::AuthorityConnection>(
         &self,
@@ -291,15 +306,7 @@ impl AsterDavFs {
             .get(&target.revision.id)
             .into_iter()
             .flatten()
-            .map(|property| DavProp {
-                name: property.name.clone(),
-                prefix: None,
-                namespace: (!property.namespace.is_empty()).then(|| property.namespace.clone()),
-                xml: property
-                    .xml_value
-                    .as_ref()
-                    .map(|value| value.as_bytes().to_vec()),
-            })
+            .map(revision_dav_prop)
             .collect())
     }
 

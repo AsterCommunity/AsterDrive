@@ -27,6 +27,8 @@ For account creation, mounting, filename encoding, and same-name limits from the
 - `Depth: infinity` on a file is handled as a single-resource request.
 - `/webdav/` is a virtual mount root, not a persisted folder row. It supports `PROPFIND`, but `PROPPATCH` on the root returns `403 Forbidden`.
 - Custom dead properties are stored only on concrete files or folders. Properties in the protected `DAV:` namespace are controlled by the server.
+- A dead property value keeps its white space. Comments and processing instructions in values and lock owners are dropped. A value set through the REST API is shown as text.
+- An XML request body may have at most 10,000 elements (`413` above that) and 32 levels (`400`).
 
 Clients should use `Depth: 1` to list a directory. Do not use the WebDAV mount as an unbounded recursive workspace-enumeration API.
 

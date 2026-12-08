@@ -50,21 +50,15 @@ impl DavLockSystem for DbLockSystem {
         let credentials = LockMutationCredentials::WebDav(request.credentials().clone());
         let path_str = normalize_path(path);
         let path_owned = path.clone();
-        let owner_clone = request.owner.cloned();
+        let owner = request.owner.cloned();
         let timeout_dur = request.timeout;
 
         Box::pin(async move {
-            let owner_xml = owner_clone
-                .as_ref()
-                .map(serialize_element)
-                .transpose()
-                .map_err(|error| {
-                    tracing::warn!(error = %error, path = %path_str, "failed to serialize WebDAV lock owner XML");
-                    DavLockError::Backend
-                })?;
-            let owner_info = owner_xml.map(|xml| {
+            let owner_info = owner.as_ref().map(|owner| {
                 crate::services::files::lock::ResourceLockOwnerInfo::Webdav(
-                    crate::services::files::lock::WebdavLockOwnerInfo { xml },
+                    crate::services::files::lock::WebdavLockOwnerInfo {
+                        xml: owner.as_str().to_owned(),
+                    },
                 )
             });
             let timeout = timeout_dur
@@ -319,7 +313,7 @@ crate::services::workspace::activity::ActivitySource::Webdav,
                     token: model.token,
                     path: Box::new(path_owned),
                     creator: Some(creator),
-                    owner: owner_clone.map(Box::new),
+                    owner,
                     timeout_at: model.timeout_at.map(SystemTime::from),
                     timeout: timeout_dur,
                     scope,

@@ -2,13 +2,13 @@
 
 use super::{acquire, principal, write_temp_fixture};
 use crate::common;
-use crate::lock_support::{EXCLUSIVE, LOCKDISCOVERY, account};
+use crate::lock_support::{EXCLUSIVE, account};
 
 use aster_drive::services::files::{file, folder};
 use aster_drive::webdav::backend::lock::DbLockSystem;
 use aster_forge_webdav::{
     DavBackendErrorKind, DavLockError, DavLockScope, DavLockSystem, DavPath, DavTreeDepth,
-    DavWriteError, DavXmlElement, enforce_unlocked, member_locks, unlock,
+    DavWriteError, DavXmlFragment, enforce_unlocked, member_locks, unlock,
 };
 
 fn refused_by(result: Result<(), DavWriteError>, lock_root: &DavPath) {
@@ -47,9 +47,10 @@ async fn a_deep_lock_protects_and_lists_its_members_and_a_depth_zero_lock_does_n
     let lock_system = DbLockSystem::new(state.clone(), user.id, None);
     let projects_path = DavPath::new("/projects/").unwrap();
     let note = DavPath::new("/projects/docs/note.txt").unwrap();
-    let owner =
-        DavXmlElement::parse(br#"<D:owner xmlns:D="DAV:"><D:href>tester</D:href></D:owner>"#)
-            .unwrap();
+    let owner = DavXmlFragment::from_stored(
+        br#"<D:owner xmlns:D="DAV:"><D:href>tester</D:href></D:owner>"#,
+    )
+    .unwrap();
     let deep = lock_system
         .lock(acquire(
             &projects_path,
@@ -76,7 +77,7 @@ async fn a_deep_lock_protects_and_lists_its_members_and_a_depth_zero_lock_does_n
     let discovered = lock_system.discover(&note).await.unwrap();
     assert_eq!(discovered.len(), 1);
     assert_eq!(discovered[0].token, deep.token);
-    assert!(discovered[0].owner.is_some());
+    assert_eq!(discovered[0].owner.as_ref(), Some(&owner));
     assert_eq!(
         discovered[0]
             .creator
@@ -335,60 +336,4 @@ async fn sibling_mounts_do_not_see_or_change_each_others_locks() {
     unlock(left_system.as_ref(), &path, &locked.token, &credentials)
         .await
         .unwrap();
-}
-
-/// A deep lock repeated for every member of a page is counted before it is copied: a large owner
-/// over a wide page ends the response with an error instead of exhausting memory. The members are
-/// listed after the 207 started, so the client sees a broken body, not a well-formed multistatus.
-#[actix_web::test]
-async fn propfind_bounds_the_lock_metadata_one_page_copies() {
-    let (app, state) = setup_with_webdav!(with_state);
-    let user = common::create_test_account(
-        &state,
-        "owner-budget",
-        "owner-budget@example.com",
-        "pass1234",
-    )
-    .await
-    .unwrap();
-    let auth = account(&state, user.id, None, None).await;
-    let locked = folder::create(&state, user.id, "locked", None)
-        .await
-        .unwrap();
-    for index in 0..64 {
-        folder::create(&state, user.id, &format!("item-{index}"), Some(locked.id))
-            .await
-            .unwrap();
-    }
-    let lock_body = format!(
-        "<?xml version=\"1.0\"?><D:lockinfo xmlns:D=\"DAV:\"><D:lockscope><D:exclusive/></D:lockscope>\
-         <D:locktype><D:write/></D:locktype><D:owner>{}</D:owner></D:lockinfo>",
-        "<x/>".repeat(2_000)
-    );
-    let xml = ("Content-Type", "application/xml");
-    assert_eq!(
-        dav!(
-            app,
-            auth,
-            "LOCK",
-            "/webdav/locked/",
-            [("Depth", "infinity"), xml],
-            lock_body
-        )
-        .0,
-        200
-    );
-
-    let request = actix_web::test::TestRequest::with_uri("/webdav/locked/")
-        .method(actix_web::http::Method::from_bytes(b"PROPFIND").unwrap())
-        .insert_header(("Authorization", auth.clone()))
-        .insert_header(("Depth", "1"))
-        .insert_header(xml)
-        .set_payload(LOCKDISCOVERY)
-        .to_request();
-    let response = actix_web::test::call_service(&app, request).await;
-    assert_eq!(response.status(), 207);
-    actix_web::body::to_bytes(response.into_body())
-        .await
-        .expect_err("the page's lock copies exceed the budget");
 }

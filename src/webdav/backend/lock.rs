@@ -1,6 +1,5 @@
 //! WebDAV 子模块：`db_lock_system`。
 
-use aster_forge_webdav::DavXmlElement;
 use chrono::Utc;
 use sea_orm::ConnectionTrait;
 
@@ -16,7 +15,8 @@ use crate::webdav::backend::path_resolver::{self, ResolvedNode};
 use aster_drive_model::entities::{resource_lock, resource_lock_namespace};
 use aster_drive_model::types::{EntityType, LockDepth, ResourceLockTargetType};
 use aster_forge_webdav::{
-    DavLock, DavLockPreflightError, DavLockScope, DavPath, DavTreeDepth, FsError, encode_href,
+    DavLock, DavLockPreflightError, DavLockScope, DavPath, DavTreeDepth, DavXmlFragment, FsError,
+    encode_href,
 };
 
 mod canonical;
@@ -479,34 +479,29 @@ async fn lock_target_entity<C: aster_forge_db::transaction::InTransaction>(
     Ok(())
 }
 
-fn serialize_element(elem: &DavXmlElement) -> Result<String, aster_forge_webdav::DavXmlError> {
-    String::from_utf8(elem.to_bytes()?).map_err(|_| aster_forge_webdav::DavXmlError::Malformed)
-}
+/// The owner stored with a WebDAV lock. One that cannot be read is left out, and the lock is still
+/// listed.
+fn stored_owner(lock: &resource_lock::Model) -> Option<DavXmlFragment> {
+    use crate::services::files::lock::{
+        ResourceLockOwnerInfo, deserialize_resource_lock_owner_info,
+    };
 
-fn deserialize_element(xml: &str) -> Option<DavXmlElement> {
-    DavXmlElement::parse(xml.as_bytes()).ok()
-}
-
-fn lock_owner_xml(lock: &resource_lock::Model) -> Option<String> {
-    match crate::services::files::lock::deserialize_resource_lock_owner_info(lock).ok()? {
-        Some(crate::services::files::lock::ResourceLockOwnerInfo::Webdav(payload)) => {
-            Some(payload.xml)
+    let owner = match deserialize_resource_lock_owner_info(lock) {
+        Ok(Some(ResourceLockOwnerInfo::Webdav(payload))) => {
+            DavXmlFragment::from_stored(payload.xml.as_bytes()).ok()
         }
-        _ => None,
+        Ok(_) => return None,
+        Err(_) => None,
+    };
+    if owner.is_none() {
+        tracing::warn!(lock_id = lock.id, "WebDAV lock has an unreadable owner");
     }
+    owner
 }
 
 #[cfg(test)]
 mod tests {
-    use super::{LockAcquireTransactionError, serialize_element};
-    use aster_forge_webdav::DavXmlElement;
-
-    #[test]
-    fn serialize_element_preserves_xml_writer_errors() {
-        let element = DavXmlElement::new("invalid element name");
-
-        assert!(serialize_element(&element).is_err());
-    }
+    use super::LockAcquireTransactionError;
 
     #[test]
     fn lock_acquire_transaction_errors_have_stable_diagnostics() {
