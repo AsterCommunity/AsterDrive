@@ -12,6 +12,8 @@ Stable releases aim to keep upgrade paths clear, but upgrades may still include 
 
 ## Do These Before Upgrading
 
+Before upgrading to the AsterForge 0.1.0-beta.1 release, go through the [Upgrade Checklist](/en/ops/upgrade-checklist/): each item on it refuses startup until it is handled.
+
 No matter which deployment method you use, do these first:
 
 1. **Read the corresponding version section in the [changelog](https://github.com/AsterCommunity/AsterDrive/blob/master/CHANGELOG.md)**, especially `Changed` / `Removed` / `Deprecated`.

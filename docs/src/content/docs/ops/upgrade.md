@@ -12,6 +12,8 @@ title: "升级与版本迁移"
 
 ## 升级前先做这几件事
 
+升级到 AsterForge 0.1.0-beta.1 版本前，先过一遍 [升级检查清单](/ops/upgrade-checklist/)：其中每一项不处理都会拒绝启动。
+
 不管你用哪种部署方式，升级前都该做：
 
 1. **看 [更新日志](https://github.com/AsterCommunity/AsterDrive/blob/master/CHANGELOG.md) 对应版本段** —— 重点看 `Changed` / `Removed` / `Deprecated` 三节

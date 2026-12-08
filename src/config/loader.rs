@@ -58,6 +58,10 @@ impl ConfigLoadReport {
 
 /// `[logging]` keys of the releases before AsterForge's logging configuration, which every
 /// generated `config.toml` of those releases contains.
+// TODO(AF #415): declare a config.toml migration of these keys into `[[logging.outputs]]`;
+// until then the loader refuses them with this hint.
+// TODO(1.0): remove the previous-key hint (and the migration declaration that replaces it) when
+// the supported upgrade floor is past the AsterForge 0.1.0-beta.1 release.
 const PREVIOUS_LOGGING_KEYS: [&str; 4] = [
     "logging.format",
     "logging.file",

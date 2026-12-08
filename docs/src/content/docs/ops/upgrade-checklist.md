@@ -1,0 +1,33 @@
+---
+description: "AsterDrive 升级到 AsterForge 0.1.0-beta.1 版本的检查清单：每一项不处理就会拒绝启动的配置变化，以及它由升级自动迁移还是需要手动修改。"
+title: "升级检查清单"
+---
+
+本版本把 AsterDrive 迁到 AsterForge 0.1.0-beta.1。旧版本接受的一些配置现在会**拒绝启动**，错误信息会指出具体的配置项。升级前请逐项检查本清单：每一行说明变化是什么、要做什么，以及由升级自动迁移还是需要手动修改。
+
+先备份 `config.toml`、数据库和本地存储（[备份与恢复](/ops/backup/)），通用升级步骤见 [升级与版本迁移](/ops/upgrade/)。
+
+## 开始之前
+
+| 变化 | 什么情况下拒绝启动 | 怎么处理 | 处理方式 |
+|---|---|---|---|
+| 升级起点 v0.7.3 | 数据库的迁移历史早于 v0.7.3 | 先升级到 v0.7.3 并启动一次完成迁移，再升级到本版本 | 手动 |
+| 停掉所有旧实例 | 不会拒绝启动，但新旧实例不能同时运行：迁移一次性搬移五张基础设施表 | 停掉所有实例，再启动一个新实例完成迁移 | 手动 |
+| 所有用户重新登录 | 不会拒绝启动：已保存的会话全部失效，旧版本签发的令牌被拒绝 | 通知用户和 API 客户端升级后重新登录 | 自动 |
+
+## 配置
+
+| 配置项 | 什么情况下拒绝启动 | 怎么处理 | 处理方式 |
+|---|---|---|---|
+| `[logging]` 的 `format`、`file`、`enable_rotation`、`max_backups` | 这些键出现在 `config.toml` 中，或以 `ASTER__LOGGING__*` 环境变量出现。错误会指出 `logging.<键名>` | 改用 `level`、`targets` 和 `[[logging.outputs]]`，见 [日志](/reference/config/logging/#从旧版配置迁移) | 手动修改 |
+| `[network_trust] trusted_proxies` | 某个条目为空、带前后空白，或既不是 IP 地址也不是 CIDR 网段。错误会指出它的位置 | 修正或删除该条目，见 [反向代理](/deploy/reverse-proxy/) | 手动修改 |
+| Redis 版本与淘汰策略 | `[cache] backend = "redis"` 时，Redis 低于 5.0，或 `maxmemory-policy` 可能淘汰键。即使 `[rate_limit] enabled = false` 也会检查 | 升级 Redis 到 5.0 以上并使用 `noeviction`，或设置 `[rate_limit] redis_eviction = "accept_eviction_risk"` 接受风险，见 [限流](/reference/config/rate-limit/) | 手动修改 |
+| 缓存配置错误 | 未知的 `[cache] backend`、无效的地址，或本构建无法使用的 TLS 地址。这些错误在任何部署 profile 下都不再回退到内存缓存；只有 Redis 不可达才会回退，而且只在 `single` profile 下 | 修正 `[cache]` 段，见 [缓存](/reference/config/cache/) | 手动修改 |
+| `[config_sync] topic` | 该键已移除：通知通道由命名空间和 Redis 数据库编号推导 | 删除 `topic` 行，见 [配置同步](/reference/config/config-sync/) | 手动修改 |
+
+<!-- auth-credentials: the auth.mfa_secret_key → auth.master_key row and its section are added with the auth credentials change. -->
+
+## 升级之后
+
+- 在启动日志中找到 `rate limiting started` 一行：`scope` 字段表示限额是跨实例共享（`shared`）还是按实例计算（`process`）。
+- 用管理员账号登录一次并打开审计日志：列表改为按游标翻页（上一页/下一页），不再显示页码。

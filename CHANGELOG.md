@@ -9,6 +9,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Breaking Changes
 
+- **Upgrade checklist** — Every configuration change in this release that refuses startup, and what to do about it, is listed in the [upgrade checklist](https://drive.docs.astercosm.com/en/ops/upgrade-checklist/).
+
 - **Upgrade from v0.7.3** — Upgrading to this release requires v0.7.3 first. Older versions upgrade to v0.7.3, start it once so its migrations run, then upgrade to this release.
 
 - **Every user is signed out once** — Each account gets a public id, a random UUID v4 (migration `m20261208_000006_add_user_public_ids`), and access and refresh tokens now carry it as their subject (`sub`). Tokens issued before the upgrade carry the numeric account id and are rejected, and the migration deletes every stored session, so every user signs in again once after upgrading. The public id never changes and is not part of any API response. (#749, partially)
