@@ -43,12 +43,15 @@ pub(crate) async fn existing_forge_stores(
         .require::<aster_forge_mail::MailOutboxStore>()
         .require::<aster_forge_tasks::ScheduledTaskDbStore>()
         .require::<aster_forge_runtime::RuntimeLeaseDbStore>()
+        .require::<aster_forge_auth::verification::VerificationTokenStore>()
+        .require::<aster_forge_auth::verification::CooldownStore>()
         .run()
         .await
         .expect("the test database should already be migrated");
     crate::db::forge_stores::ForgeStores::connect(
         ready,
         aster_forge_utils::id::RuntimeId::generate(),
+        &aster_forge_crypto::MasterKey::generate(),
     )
     .expect("the Forge stores should connect to the migrated test database")
 }

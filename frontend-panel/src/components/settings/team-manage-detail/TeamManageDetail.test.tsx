@@ -1,8 +1,15 @@
-import { fireEvent, render, screen, waitFor } from "@testing-library/react";
+import {
+	fireEvent,
+	render,
+	screen,
+	waitFor,
+	within,
+} from "@testing-library/react";
 import { StrictMode } from "react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { TeamManageDetail } from "@/components/settings/team-manage-detail/TeamManageDetail";
-import type { UserSummary } from "@/types/api";
+import { createTeamAuditPage } from "@/test/fixtures";
+import type { TeamAuditLogListQuery, UserSummary } from "@/types/api";
 
 vi.mock("@/components/files/WorkspaceActivityFeed", () => ({
 	WorkspaceActivityFeed: () => <div data-testid="workspace-activity-feed" />,
@@ -237,5 +244,64 @@ describe("TeamManageDetail", () => {
 		await waitFor(() =>
 			expect(mockState.handleApiError).toHaveBeenCalledWith(error),
 		);
+	});
+
+	it("pages the team audit log by cursor", async () => {
+		teamServiceMocks.listAuditLogs.mockImplementation(
+			async (_teamId: number, query: TeamAuditLogListQuery) =>
+				query.cursor === undefined
+					? createTeamAuditPage({
+							count: 10,
+							nextCursor: "cursor-page-2",
+							total: 15,
+						})
+					: createTeamAuditPage({
+							count: 5,
+							firstId: 11,
+							nextCursor: null,
+							total: 15,
+						}),
+		);
+		renderDetail("audit");
+		// The audit section's buttons are: export, previous page, next page.
+		const pageButton = (direction: "previous" | "next") => {
+			const section = screen
+				.getByRole("heading", { name: "settings:settings_team_audit_title" })
+				.closest("section");
+			if (!section) throw new Error("missing audit section");
+			const buttons = within(section).getAllByRole("button");
+			expect(buttons).toHaveLength(3);
+			return buttons[direction === "previous" ? 1 : 2];
+		};
+
+		await waitFor(() => expect(pageButton("next")).toBeEnabled());
+		expect(teamServiceMocks.listAuditLogs.mock.calls).not.toHaveLength(0);
+		for (const [teamId, query] of teamServiceMocks.listAuditLogs.mock.calls) {
+			expect(teamId).toBe(11);
+			expect(query).toEqual({ limit: 10, cursor: undefined });
+		}
+		expect(pageButton("previous")).toBeDisabled();
+
+		fireEvent.click(pageButton("next"));
+
+		await waitFor(() =>
+			expect(teamServiceMocks.listAuditLogs).toHaveBeenLastCalledWith(11, {
+				limit: 10,
+				cursor: "cursor-page-2",
+			}),
+		);
+		await waitFor(() => expect(pageButton("previous")).toBeEnabled());
+		expect(pageButton("next")).toBeDisabled();
+
+		fireEvent.click(pageButton("previous"));
+
+		await waitFor(() =>
+			expect(teamServiceMocks.listAuditLogs).toHaveBeenLastCalledWith(11, {
+				limit: 10,
+				cursor: undefined,
+			}),
+		);
+		await waitFor(() => expect(pageButton("next")).toBeEnabled());
+		expect(pageButton("previous")).toBeDisabled();
 	});
 });

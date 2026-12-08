@@ -1,23 +1,64 @@
 use super::{
-    ensure_default_config_exists, load_from_path, load_read_only_from_path,
-    validate_environment_key_collisions,
+    ENV_PREFIX, ensure_default_config_exists, load_from_path, load_read_only_from_path,
+    refuse_environment_collisions,
 };
+use aster_forge_config::environment::EnvironmentKeys;
+
+/// The environment this test process runs with, as the loader reads it.
+fn process_environment() -> EnvironmentKeys {
+    EnvironmentKeys::from_process(ENV_PREFIX)
+}
 use crate::config::paths::{
     DEFAULT_CONFIG_PATH, DEFAULT_SQLITE_DATABASE_PATH, DEFAULT_SQLITE_DATABASE_URL,
     DEFAULT_TEMP_DIR, DEFAULT_UPLOAD_TEMP_DIR,
 };
+
+#[cfg(unix)]
+#[test]
+fn generated_config_is_private_and_backfill_rejects_link_aliases() {
+    use std::os::unix::fs::{PermissionsExt, symlink};
+    let dir = make_temp_dir("private-config");
+    let path = dir.join("config.toml");
+    super::write_private_config(&path, "first", true).unwrap();
+    assert_eq!(
+        std::fs::metadata(&path).unwrap().permissions().mode() & 0o777,
+        0o600
+    );
+    std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o644)).unwrap();
+    super::write_private_config(&path, "generated keys", false).unwrap();
+    assert_eq!(
+        std::fs::metadata(&path).unwrap().permissions().mode() & 0o777,
+        0o600
+    );
+    let alias = dir.join("link.toml");
+    symlink(&path, &alias).unwrap();
+    assert!(super::write_private_config(&alias, "overwrite", false).is_err());
+    std::fs::remove_file(&alias).unwrap();
+    std::fs::hard_link(&path, &alias).unwrap();
+    assert!(super::write_private_config(&alias, "overwrite", false).is_err());
+    assert_eq!(std::fs::read_to_string(&path).unwrap(), "generated keys");
+    assert!(super::write_private_config(&path, "overwrite", true).is_err());
+    let fifo = dir.join("config.fifo");
+    assert!(
+        std::process::Command::new("mkfifo")
+            .arg(&fifo)
+            .status()
+            .unwrap()
+            .success()
+    );
+    assert!(super::write_private_config(&fifo, "overwrite", false).is_err());
+    std::fs::remove_dir_all(dir).unwrap();
+}
 use crate::config::{Config, DeploymentProfile, node_mode::NodeRuntimeMode};
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
 const ISOLATED_ENV_CHILD: &str = "ASTER_CONFIG_LOADER_ISOLATED_ENV_CHILD";
-const AUTH_SECRET_ENV_NAMES: [&str; 8] = [
+const AUTH_SECRET_ENV_NAMES: [&str; 6] = [
     "ASTER__AUTH__JWT_SECRET",
     "ASTER__AUTH__SHARE_COOKIE_SECRET",
     "ASTER__AUTH__DIRECT_LINK_SECRET",
     "ASTER__AUTH__MASTER_KEY",
-    "ASTER__AUTH__MFA_SECRET_KEY",
-    "ASTER__AUTH__LEGACY_MFA_SECRET_KEY",
     "ASTER__AUTH__STORAGE_CREDENTIAL_SECRET_KEY",
     "ASTER__AUTH__WEBDAV_AUTH_CACHE_SECRET",
 ];
@@ -66,43 +107,6 @@ fn run_in_isolated_environment(test_name: &str, removed: &[&str], values: &[(&st
     );
 }
 
-#[cfg(unix)]
-#[test]
-fn generated_config_is_private_and_backfill_rejects_link_aliases() {
-    use std::os::unix::fs::{PermissionsExt, symlink};
-    let dir = make_temp_dir("private-config");
-    let path = dir.join("config.toml");
-    super::write_private_config(&path, "first", true).unwrap();
-    assert_eq!(
-        std::fs::metadata(&path).unwrap().permissions().mode() & 0o777,
-        0o600
-    );
-    std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o644)).unwrap();
-    super::write_private_config(&path, "generated keys", false).unwrap();
-    assert_eq!(
-        std::fs::metadata(&path).unwrap().permissions().mode() & 0o777,
-        0o600
-    );
-    let alias = dir.join("link.toml");
-    symlink(&path, &alias).unwrap();
-    assert!(super::write_private_config(&alias, "overwrite", false).is_err());
-    std::fs::remove_file(&alias).unwrap();
-    std::fs::hard_link(&path, &alias).unwrap();
-    assert!(super::write_private_config(&alias, "overwrite", false).is_err());
-    assert_eq!(std::fs::read_to_string(&path).unwrap(), "generated keys");
-    assert!(super::write_private_config(&path, "overwrite", true).is_err());
-    let fifo = dir.join("config.fifo");
-    assert!(
-        std::process::Command::new("mkfifo")
-            .arg(&fifo)
-            .status()
-            .unwrap()
-            .success()
-    );
-    assert!(super::write_private_config(&fifo, "overwrite", false).is_err());
-    std::fs::remove_dir_all(dir).unwrap();
-}
-
 #[test]
 fn environment_paths_follow_parser_case_and_dot_normalization() {
     for alias in [
@@ -122,18 +126,30 @@ fn environment_paths_follow_parser_case_and_dot_normalization() {
             .build()
             .unwrap();
         assert_eq!(parsed.get_string("auth.jwt_secret").unwrap(), "alias-value");
-        let error =
-            validate_environment_key_collisions(["ASTER__AUTH__JWT_SECRET".into(), alias.into()])
-                .unwrap_err();
-        assert!(error.to_string().contains("auth.jwt_secret"));
+        let error = refuse_environment_collisions(&EnvironmentKeys::from_names(
+            ENV_PREFIX,
+            ["ASTER__AUTH__JWT_SECRET", alias],
+        ))
+        .unwrap_err();
+        assert!(error.to_string().contains("auth.jwt_secret"), "{error}");
+        assert!(error.to_string().contains(alias), "{error}");
     }
-    validate_environment_key_collisions([
-        "ASTER__AUTH__JWT_SECRET".into(),
-        "ASTER__SERVER__PORT".into(),
-        "UNRELATED_ENVIRONMENT".into(),
-        "ASTER_CONFIG_FILE".into(),
-    ])
+    refuse_environment_collisions(&EnvironmentKeys::from_names(
+        ENV_PREFIX,
+        [
+            "ASTER__AUTH__JWT_SECRET",
+            "ASTER__SERVER__PORT",
+            "UNRELATED_ENVIRONMENT",
+            "ASTER_CONFIG_FILE",
+        ],
+    ))
     .unwrap();
+    // A key and a key below it collide too: config-rs would apply them in random order.
+    refuse_environment_collisions(&EnvironmentKeys::from_names(
+        ENV_PREFIX,
+        ["ASTER__AUTH", "ASTER__AUTH__JWT_SECRET"],
+    ))
+    .unwrap_err();
 }
 
 #[test]
@@ -165,11 +181,11 @@ fn conflicting_environment_aliases_fail_closed_before_config_writes() {
     let dir = make_temp_dir("conflicting-env-alias");
     let path = dir.join(DEFAULT_CONFIG_PATH);
     for result in [
-        load_from_path(&dir, &path, None, true).map(|loaded| loaded.config),
-        load_read_only_from_path(&dir, &path, true),
+        load_from_path(&dir, &path, None, Some(&process_environment())).map(|loaded| loaded.config),
+        load_read_only_from_path(&dir, &path, Some(&process_environment())),
     ] {
         let error = result.unwrap_err().to_string();
-        assert!(error.contains("multiple environment variables normalize"));
+        assert!(error.contains("collide on"), "{error}");
         assert!(error.contains("auth.jwt_secret"));
         assert!(!error.contains("canonical-secret"));
         assert!(!error.contains("attacker-secret"));
@@ -185,7 +201,7 @@ fn conflicting_environment_aliases_fail_closed_before_config_writes() {
 fn load_creates_default_config_under_data_dir() {
     let dir = make_temp_dir("create-default");
 
-    let loaded = load_from_path(&dir, &dir.join(DEFAULT_CONFIG_PATH), None, false).unwrap();
+    let loaded = load_from_path(&dir, &dir.join(DEFAULT_CONFIG_PATH), None, None).unwrap();
     let messages = loaded.report.messages();
     let cfg = loaded.config;
     let generated = std::fs::read_to_string(dir.join(DEFAULT_CONFIG_PATH)).unwrap();
@@ -253,7 +269,7 @@ fn load_creates_default_config_under_data_dir() {
 fn read_only_load_uses_defaults_without_creating_config() {
     let dir = make_temp_dir("read-only-default");
 
-    let config = load_read_only_from_path(&dir, &dir.join(DEFAULT_CONFIG_PATH), false).unwrap();
+    let config = load_read_only_from_path(&dir, &dir.join(DEFAULT_CONFIG_PATH), None).unwrap();
 
     assert_eq!(config.deployment.profile, DeploymentProfile::Single);
     assert!(!dir.join(DEFAULT_CONFIG_PATH).exists());
@@ -285,7 +301,7 @@ url = "sqlite://custom.db?mode=rwc"
 "#,
     );
 
-    let cfg = load_from_path(&dir, &dir.join(DEFAULT_CONFIG_PATH), None, false)
+    let cfg = load_from_path(&dir, &dir.join(DEFAULT_CONFIG_PATH), None, None)
         .unwrap()
         .config;
 
@@ -307,7 +323,7 @@ fn load_ignores_root_sqlite_database_file_for_default_layout() {
     let dir = make_temp_dir("legacy-db");
     write(&dir.join("asterdrive.db"), b"legacy");
 
-    let cfg = load_from_path(&dir, &dir.join(DEFAULT_CONFIG_PATH), None, false)
+    let cfg = load_from_path(&dir, &dir.join(DEFAULT_CONFIG_PATH), None, None)
         .unwrap()
         .config;
 
@@ -341,7 +357,7 @@ remote_storage_target_local_root = "data/remote-storage-targets"
 "#,
     );
 
-    let cfg = load_from_path(&dir, &dir.join(DEFAULT_CONFIG_PATH), None, false)
+    let cfg = load_from_path(&dir, &dir.join(DEFAULT_CONFIG_PATH), None, None)
         .unwrap()
         .config;
 
@@ -368,9 +384,9 @@ fn load_accepts_structured_infrastructure_credentials_without_exposing_secrets()
     let raw_username = "drive user";
     let raw_password = "raw#[]{}^+=*@:/?%secret";
     write(
-        &dir.join(DEFAULT_CONFIG_PATH),
-        format!(
-            r#"[database]
+            &dir.join(DEFAULT_CONFIG_PATH),
+            format!(
+                r#"[database]
 url = {{ base_url = "postgres://database.internal:5432/asterdrive", username = "{raw_username}", password = "{raw_password}" }}
 
 [cache]
@@ -380,13 +396,12 @@ endpoint = {{ base_url = "redis://cache.internal:6379/0", username = "{raw_usern
 [config_sync]
 backend = "redis"
 endpoint = {{ base_url = "redis://events.internal:6379/0", username = "{raw_username}", password = "{raw_password}" }}
-topic = "aster_drive.config_reload"
 "#
-        )
-        .as_bytes(),
-    );
+            )
+            .as_bytes(),
+        );
 
-    let cfg = load_from_path(&dir, &dir.join(DEFAULT_CONFIG_PATH), None, false)
+    let cfg = load_from_path(&dir, &dir.join(DEFAULT_CONFIG_PATH), None, None)
         .unwrap()
         .config;
     assert_eq!(
@@ -439,11 +454,10 @@ endpoint = "redis://encoded-user:encoded-password@cache.internal:6379/0"
 [config_sync]
 backend = "redis"
 endpoint = "redis://encoded-user:encoded-password@events.internal:6379/0"
-topic = "aster_drive.config_reload"
 "#,
     );
 
-    let cfg = load_from_path(&dir, &dir.join(DEFAULT_CONFIG_PATH), None, false)
+    let cfg = load_from_path(&dir, &dir.join(DEFAULT_CONFIG_PATH), None, None)
         .unwrap()
         .config;
     assert_eq!(
@@ -506,9 +520,14 @@ fn load_accepts_structured_infrastructure_credentials_from_environment() {
     }
 
     let dir = make_temp_dir("structured-infrastructure-env");
-    let cfg = load_from_path(&dir, &dir.join(DEFAULT_CONFIG_PATH), None, true)
-        .unwrap()
-        .config;
+    let cfg = load_from_path(
+        &dir,
+        &dir.join(DEFAULT_CONFIG_PATH),
+        None,
+        Some(&process_environment()),
+    )
+    .unwrap()
+    .config;
     assert_eq!(
         cfg.database.url,
         Some(aster_forge_db::DatabaseUrl::credentials(
@@ -550,7 +569,7 @@ managed_ingress_local_root = "data/remote-storage-targets"
 "#,
     );
 
-    let cfg = load_from_path(&dir, &dir.join(DEFAULT_CONFIG_PATH), None, false)
+    let cfg = load_from_path(&dir, &dir.join(DEFAULT_CONFIG_PATH), None, None)
         .unwrap()
         .config;
 
@@ -571,7 +590,7 @@ fn load_resolves_relative_database_override_under_data_dir() {
         &dir,
         &dir.join(DEFAULT_CONFIG_PATH),
         Some("sqlite://custom.db?mode=rwc"),
-        false,
+        None,
     )
     .unwrap()
     .config;
@@ -598,7 +617,7 @@ fn load_keeps_data_prefixed_database_override_without_double_data() {
         &dir,
         &dir.join(DEFAULT_CONFIG_PATH),
         Some("sqlite://data/custom.db?mode=rwc"),
-        false,
+        None,
     )
     .unwrap()
     .config;
@@ -623,7 +642,7 @@ fn load_accepts_root_sqlite_database_for_relative_default_override() {
         &dir,
         &dir.join(DEFAULT_CONFIG_PATH),
         Some("sqlite://asterdrive.db?mode=rwc"),
-        false,
+        None,
     )
     .unwrap()
     .config;
@@ -648,7 +667,7 @@ fn load_accepts_root_sqlite_database_for_data_prefixed_default_override() {
         &dir,
         &dir.join(DEFAULT_CONFIG_PATH),
         Some("sqlite://data/asterdrive.db?mode=rwc"),
-        false,
+        None,
     )
     .unwrap()
     .config;
@@ -664,290 +683,7 @@ fn load_accepts_root_sqlite_database_for_data_prefixed_default_override() {
     let _ = std::fs::remove_dir_all(dir);
 }
 
-#[test]
-fn load_rejects_relative_paths_outside_base_dir() {
-    let dir = make_temp_dir("path-outside-base-dir");
-    write(
-        &dir.join(DEFAULT_CONFIG_PATH),
-        br#"[server]
-temp_dir = "../../outside/.tmp"
-"#,
-    );
-
-    let err = load_from_path(&dir, &dir.join(DEFAULT_CONFIG_PATH), None, false).unwrap_err();
-    assert!(
-        err.message()
-            .contains(&aster_forge_utils::UtilsError::PathOutsideBaseDir.to_string()),
-        "{err}"
-    );
-
-    let _ = std::fs::remove_dir_all(dir);
-}
-
-#[test]
-fn load_rejects_sqlite_url_outside_base_dir() {
-    let dir = make_temp_dir("sqlite-url-outside-base-dir");
-    write(
-        &dir.join(DEFAULT_CONFIG_PATH),
-        br#"[database]
-url = "sqlite://../../outside/asterdrive.db?mode=rwc"
-"#,
-    );
-
-    let err = load_from_path(&dir, &dir.join(DEFAULT_CONFIG_PATH), None, false).unwrap_err();
-    assert!(
-        err.message()
-            .contains(&aster_forge_utils::UtilsError::PathOutsideBaseDir.to_string()),
-        "{err}"
-    );
-
-    let _ = std::fs::remove_dir_all(dir);
-}
-
-#[test]
-fn load_rejects_zero_rate_limit_values() {
-    let dir = make_temp_dir("invalid-rate-limit-zero");
-    write(
-        &dir.join(DEFAULT_CONFIG_PATH),
-        br#"[rate_limit]
-enabled = true
-
-[rate_limit.auth]
-seconds_per_request = 0
-burst_size = 5
-"#,
-    );
-
-    let err = load_from_path(&dir, &dir.join(DEFAULT_CONFIG_PATH), None, false).unwrap_err();
-    assert!(err.to_string().contains("invalid static configuration"));
-
-    let _ = std::fs::remove_dir_all(dir);
-}
-
-#[test]
-fn load_rejects_zero_rate_limit_burst_size() {
-    let dir = make_temp_dir("invalid-rate-limit-burst-zero");
-    write(
-        &dir.join(DEFAULT_CONFIG_PATH),
-        br#"[rate_limit]
-enabled = true
-
-[rate_limit.auth]
-seconds_per_request = 1
-burst_size = 0
-"#,
-    );
-
-    let err = load_from_path(&dir, &dir.join(DEFAULT_CONFIG_PATH), None, false).unwrap_err();
-    assert!(err.to_string().contains("invalid static configuration"));
-
-    let _ = std::fs::remove_dir_all(dir);
-}
-
-#[cfg(feature = "metrics")]
-#[test]
-fn metrics_credentials_survive_default_backfill_and_reload() {
-    let dir = aster_forge_utils::raii::TempDirGuard::new(
-        make_temp_dir("observability"),
-        "loader observability test",
-    );
-    let hash = aster_forge_crypto::hash_password("scrape:secret").unwrap();
-    let content = format!(
-        "[observability.prometheus]\nenabled = true\n[observability.prometheus.basic_auth]\nenabled = true\nusername = 'scraper'\npassword_hash = '{hash}'\n"
-    );
-    write(&dir.path().join(DEFAULT_CONFIG_PATH), content.as_bytes());
-    let first = load_from_path(
-        dir.path(),
-        &dir.path().join(DEFAULT_CONFIG_PATH),
-        None,
-        false,
-    )
-    .unwrap();
-    assert!(first.report.stable_defaults_added);
-    assert_eq!(
-        first
-            .config
-            .observability
-            .prometheus
-            .basic_auth
-            .as_ref()
-            .unwrap()
-            .password_hash,
-        hash
-    );
-    let persisted = std::fs::read_to_string(dir.path().join(DEFAULT_CONFIG_PATH)).unwrap();
-    assert!(persisted.contains(&hash));
-    let second = load_from_path(
-        dir.path(),
-        &dir.path().join(DEFAULT_CONFIG_PATH),
-        None,
-        false,
-    )
-    .unwrap();
-    assert!(!second.report.stable_defaults_added);
-    assert_eq!(
-        second
-            .config
-            .observability
-            .prometheus
-            .basic_auth
-            .as_ref()
-            .unwrap()
-            .username,
-        "scraper"
-    );
-    assert_eq!(
-        second
-            .config
-            .observability
-            .prometheus
-            .basic_auth
-            .as_ref()
-            .unwrap()
-            .password_hash,
-        hash
-    );
-    assert_eq!(
-        std::fs::read_to_string(dir.path().join(DEFAULT_CONFIG_PATH)).unwrap(),
-        persisted
-    );
-}
-
-#[test]
-fn malformed_observability_values_are_redacted_in_both_load_paths() {
-    for content in [
-        "[observability.prometheus.basic_auth]\nenabled = 'credential-marker'\n",
-        "[observability.otlp_metrics]\nheaders = 'credential-marker'\n",
-        "[observability.prometheus.basic_auth]\npassword_hash = \"credential-marker\n",
-        "[observability.prometheus.basic_auth]\npassword_has = 'credential-marker'\n",
-    ] {
-        let dir = aster_forge_utils::raii::TempDirGuard::new(
-            make_temp_dir("observability"),
-            "loader observability test",
-        );
-        write(&dir.path().join(DEFAULT_CONFIG_PATH), content.as_bytes());
-        let error = load_from_path(
-            dir.path(),
-            &dir.path().join(DEFAULT_CONFIG_PATH),
-            None,
-            false,
-        )
-        .unwrap_err()
-        .to_string();
-        assert!(!error.contains("credential-marker"), "{error}");
-        let error =
-            load_read_only_from_path(dir.path(), &dir.path().join(DEFAULT_CONFIG_PATH), false)
-                .unwrap_err()
-                .to_string();
-        assert!(!error.contains("credential-marker"), "{error}");
-    }
-}
-
-#[test]
-fn forge_validation_errors_remain_configuration_errors_and_redact_values() {
-    let directory = aster_forge_test::temp::TestTempDir::new("observability-error-code");
-    let path = directory.path().join(DEFAULT_CONFIG_PATH);
-    write(
-        &path,
-        b"[observability.prometheus]\nenabled = 'credential-marker'\n",
-    );
-    let error = load_from_path(directory.path(), &path, None, false).unwrap_err();
-    assert_eq!(error.code(), "E003");
-    assert!(!error.to_string().contains("credential-marker"));
-}
-
-#[test]
-fn worker_section_errors_precede_cross_section_validation() {
-    let directory = aster_forge_test::temp::TestTempDir::new("config-validation-order");
-    let path = directory.path().join("config.toml");
-    let cluster = "[deployment]\nprofile = 'cluster'\n[database]\nurl = 'sqlite::memory:'\n";
-    std::fs::write(
-        &path,
-        format!("{cluster}[worker]\ndrain_timeout_secs = 86400\ncancellation_timeout_secs = 1\n"),
-    )
-    .unwrap();
-
-    let error = load_from_path(directory.path(), &path, None, false).unwrap_err();
-    assert_eq!(error.code(), "E003");
-    assert!(error.message().contains("worker shutdown budget"));
-    assert!(!error.message().contains("invalid deployment profile"));
-
-    std::fs::write(&path, cluster).unwrap();
-    let error = load_from_path(directory.path(), &path, None, false).unwrap_err();
-    assert_eq!(error.code(), "E003");
-    assert!(
-        error
-            .message()
-            .contains("invalid deployment profile 'cluster'")
-    );
-}
-
-#[test]
-fn strict_unknown_fields_keep_safe_keys_and_parse_errors_keep_positions_without_values() {
-    for (content, field) in [
-        ("legacy_unused = 'credential-marker'\n", "legacy_unused"),
-        (
-            "[observability.prometheus.basic_auth]\npassword_has = 'credential-marker'\n",
-            "password_has",
-        ),
-        (
-            "[metrics.basic_auth]\nenabled = true\npassword_hash = 'credential-marker'\n",
-            "metrics",
-        ),
-    ] {
-        let dir = aster_forge_utils::raii::TempDirGuard::new(
-            make_temp_dir("strict-fields"),
-            "loader strict fields test",
-        );
-        write(&dir.path().join(DEFAULT_CONFIG_PATH), content.as_bytes());
-        for error in [
-            load_from_path(
-                dir.path(),
-                &dir.path().join(DEFAULT_CONFIG_PATH),
-                None,
-                false,
-            )
-            .unwrap_err()
-            .to_string(),
-            load_read_only_from_path(dir.path(), &dir.path().join(DEFAULT_CONFIG_PATH), false)
-                .unwrap_err()
-                .to_string(),
-        ] {
-            assert!(error.contains(field), "{error}");
-            assert!(!error.contains("credential-marker"), "{error}");
-        }
-    }
-    let dir = aster_forge_utils::raii::TempDirGuard::new(
-        make_temp_dir("parse-position"),
-        "loader parse position test",
-    );
-    write(
-        &dir.path().join(DEFAULT_CONFIG_PATH),
-        b"[observability]\nenvironment = \"credential-marker\n",
-    );
-    for error in [
-        load_from_path(
-            dir.path(),
-            &dir.path().join(DEFAULT_CONFIG_PATH),
-            None,
-            false,
-        )
-        .unwrap_err()
-        .to_string(),
-        load_read_only_from_path(dir.path(), &dir.path().join(DEFAULT_CONFIG_PATH), false)
-            .unwrap_err()
-            .to_string(),
-    ] {
-        assert!(error.contains("bytes "), "{error}");
-        assert!(!error.contains("credential-marker"), "{error}");
-    }
-    let error = super::map_static_config_error(config::ConfigError::FileParse {
-        uri: None,
-        cause: Box::new(std::io::Error::other("credential-marker")),
-    })
-    .to_string();
-    assert!(error.contains("<inline>") && error.contains("position unavailable"));
-    assert!(!error.contains("credential-marker"));
-}
-
+mod environment;
+mod migrations;
 mod secrets;
+mod validation;

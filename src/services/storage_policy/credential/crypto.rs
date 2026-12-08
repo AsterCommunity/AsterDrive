@@ -1,7 +1,6 @@
-//! Storage policy credential token encryption and flow token hashing.
+//! Storage policy credential token encryption.
 
 use crate::errors::{AsterError, MapAsterErr, Result};
-use aster_forge_crypto as hash;
 use aster_forge_crypto::{SecretContext, SecretSealer};
 use serde::{Deserialize, Serialize};
 
@@ -19,10 +18,6 @@ pub struct ConnectorCredentialCiphertextEnvelope {
     pub connector_id: String,
     pub schema_version: u32,
     pub ciphertext: String,
-}
-
-pub fn token_hash(token: &str) -> String {
-    hash::sha256_hex(token.as_bytes())
 }
 
 /// The sealer of storage credentials under the configured
@@ -123,7 +118,8 @@ pub fn decrypt_connector_credential(
 /// Opens a connector credential ciphertext envelope (JSON) owned by `owner_id` with the current
 /// or the legacy key, for a startup step that runs before the reseal of legacy envelopes. `None`
 /// when neither key opens it.
-// TODO(v1.0.0): remove legacy storage credential envelope migration
+// TODO(1.0): legacy storage credential envelope reseal; remove when every supported upgrade path
+// starts from a release that seals with MasterKey
 pub(crate) fn open_connector_credential(
     keys: &crate::services::legacy_envelopes::EnvelopeKeys,
     owner_id: i64,
@@ -146,7 +142,8 @@ pub(crate) fn open_connector_credential(
 /// Reseals the inner envelope of a connector credential ciphertext envelope (JSON) owned by
 /// `owner_id` (a storage policy or a remote storage target), for the startup reseal of legacy
 /// envelopes. A value that is not such an envelope is malformed: no key opens it.
-// TODO(v1.0.0): remove legacy storage credential envelope migration
+// TODO(1.0): legacy storage credential envelope reseal; remove when every supported upgrade path
+// starts from a release that seals with MasterKey
 pub(crate) fn reseal_connector_credential(
     keys: &crate::services::legacy_envelopes::EnvelopeKeys,
     owner_id: i64,

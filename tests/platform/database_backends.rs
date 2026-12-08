@@ -11,7 +11,7 @@ use serde_json::Value;
 use tokio::time::{Duration, timeout};
 
 use aster_drive::db::repository::background_task_repo;
-use aster_drive_migration::{CurrentMigrator, MigratorTrait};
+use aster_drive_migration::{Migrator, MigratorTrait};
 use aster_drive_model::entities::{
     background_task, file_blob, file_create_idempotency, folder_tree_operation_member,
 };
@@ -91,14 +91,14 @@ async fn current_schema_enforces_virtual_empty_and_file_create_idempotency_const
         "scope/key uniqueness must reject a duplicate claim"
     );
 
-    let migrations = CurrentMigrator::migrations();
+    let migrations = Migrator::migrations();
     let migration_position = migrations
         .iter()
         .position(|migration| migration.name() == VIRTUAL_EMPTY_FILE_BLOBS_MIGRATION)
         .expect("virtual-empty file blob migration should be registered");
     let rollback_steps = u32::try_from(migrations.len() - migration_position)
         .expect("migration rollback step count should fit u32");
-    CurrentMigrator::down(state.writer_db(), Some(rollback_steps))
+    Migrator::down(state.writer_db(), Some(rollback_steps))
         .await
         .expect_err("down migration must reject a live virtual-empty blob before changing schema");
     assert_eq!(
@@ -1396,14 +1396,21 @@ async fn test_postgres_migrations_keep_bounded_backfills_with_single_connection_
     )
     .await
     .expect("dedicated migration connection must not deadlock the lock pool");
-    let history = aster_drive_migration::inspect_migration_history(&database)
+    // Current with nothing pending: every product migration recorded, none unknown, no gap.
+    let history =
+        aster_forge_db_migration::inspect_product_history::<aster_drive_migration::Migrator, _>(
+            &database,
+            &aster_drive_migration::database_migration_lock_options(),
+        )
         .await
         .expect("single-connection PostgreSQL migration history should be readable");
     assert_eq!(
-        history.applied,
-        aster_drive_migration::current_migration_names()
+        history,
+        aster_forge_db_migration::ProductHistory::Current {
+            applied: aster_drive_migration::current_migration_names(),
+            pending: Vec::new(),
+        }
     );
-    assert!(history.pending_current.is_empty());
 
     database
         .close()
@@ -1424,12 +1431,12 @@ async fn assert_remote_node_telemetry_rename_round_trip(database_url: String, ba
             .expect("database migration fixture should connect")
             .writer()
             .clone();
-    let migrations = CurrentMigrator::migrations();
+    let migrations = Migrator::migrations();
     let rename_index = migrations
         .iter()
         .position(|migration| migration.name() == "m20260821_000001_rename_remote_node_telemetry")
         .expect("remote-node telemetry rename migration should be registered");
-    CurrentMigrator::up(
+    Migrator::up(
         &database,
         Some(u32::try_from(rename_index).expect("migration index should fit u32")),
     )
@@ -1462,7 +1469,7 @@ async fn assert_remote_node_telemetry_rename_round_trip(database_url: String, ba
         ))
         .await
         .expect("legacy telemetry fixture should insert");
-    CurrentMigrator::up(&database, Some(1))
+    Migrator::up(&database, Some(1))
         .await
         .expect("database should apply telemetry rename");
 
@@ -1490,7 +1497,7 @@ async fn assert_remote_node_telemetry_rename_round_trip(database_url: String, ba
         "2026-08-20T02:03:04+00:00"
     );
 
-    CurrentMigrator::down(&database, Some(1))
+    Migrator::down(&database, Some(1))
         .await
         .expect("database should roll back telemetry rename");
     let row = database
@@ -1778,18 +1785,20 @@ async fn test_mysql_concurrent_fresh_database_migrations_are_serialized() {
     migration_a.expect("first concurrent MySQL migration should succeed");
     migration_b.expect("second concurrent MySQL migration should succeed");
 
-    let history = aster_drive_migration::inspect_migration_history(&database_a)
+    // Current with nothing pending: every product migration recorded, none unknown, no gap.
+    let history =
+        aster_forge_db_migration::inspect_product_history::<aster_drive_migration::Migrator, _>(
+            &database_a,
+            &aster_drive_migration::database_migration_lock_options(),
+        )
         .await
         .expect("concurrent MySQL migration history should be readable");
     assert_eq!(
-        history.track,
-        aster_drive_migration::MigrationTrack::Current
-    );
-    assert!(history.pending_current.is_empty());
-    assert!(history.unknown_applied.is_empty());
-    assert_eq!(
-        history.applied,
-        aster_drive_migration::current_migration_names()
+        history,
+        aster_forge_db_migration::ProductHistory::Current {
+            applied: aster_drive_migration::current_migration_names(),
+            pending: Vec::new(),
+        }
     );
 
     database_a

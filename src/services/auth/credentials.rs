@@ -24,7 +24,6 @@ use aster_forge_auth::{
     LoginBackoff, LoginBackoffPolicy, PasswordHashRuntime,
 };
 use aster_forge_utils::reverse_dns::ReverseDns;
-use aster_forge_utils::time::Clock;
 use aster_forge_validation::login::LoginIdentifier;
 use aster_forge_validation::username::UsernamePolicy;
 use sea_orm::ConnectionTrait;
@@ -84,16 +83,14 @@ impl CredentialVerifiers {
 pub fn login_backoff(
     rate_limit: &RateLimitConfig,
     cache: Arc<dyn aster_forge_cache::CacheBackend>,
-    clock: Arc<dyn Clock>,
 ) -> LoginBackoff {
     if !rate_limit.enabled {
         return LoginBackoff::disabled();
     }
-    LoginBackoff::with_clock(
+    LoginBackoff::new(
         cache,
         LOGIN_BACKOFF_NAMESPACE.as_str(),
         LoginBackoffPolicy::default(),
-        clock,
     )
 }
 

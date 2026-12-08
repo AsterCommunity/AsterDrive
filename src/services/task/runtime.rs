@@ -383,7 +383,7 @@ pub async fn record_scheduled_runtime_task_run(
     outcome: &RuntimeTaskRunOutcome,
 ) -> Result<Option<background_task::Model>> {
     let dedupe_key = aster_forge_tasks::scheduled_task_dedupe_key(
-        "aster_drive",
+        &crate::config::PRODUCT_NAMESPACE,
         task_name.as_str(),
         scheduled_at,
     )?;

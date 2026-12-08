@@ -15,7 +15,8 @@ pub mod file_repo;
 pub mod folder_repo;
 pub mod folder_tree_operation_repo;
 pub mod follower_enrollment_session_repo;
-// TODO(v1.0.0): remove legacy MFA and storage credential envelope migration
+// TODO(1.0): legacy MFA and storage credential envelope reseal; remove when every supported upgrade
+// path starts from a release that seals with MasterKey
 pub mod legacy_envelope_repo;
 pub mod lock_namespace_repo;
 pub mod lock_repo;

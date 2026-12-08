@@ -160,7 +160,7 @@ pub async fn enforce_collection_membership_mutation_on<
         None => {
             match workspace {
                 LockWorkspace::Personal { user_id } => {
-                    user_repo::lock_by_id(txn, user_id).await?;
+                    let _ = user_repo::lock_by_id(txn, user_id).await?;
                 }
                 LockWorkspace::Team { team_id } => {
                     team_repo::lock_by_id(txn, team_id).await?;

@@ -8,6 +8,7 @@ use aster_forge_auth::verification::{
     CooldownDecision, CooldownPeriod, CooldownSubject, Lifetime, MAX_COOLDOWN_SECS,
     MAX_LIFETIME_SECS, VerificationPurpose, VerificationSubject,
 };
+use aster_forge_db::lock::Locked;
 use aster_forge_db::transaction::InTransaction;
 use aster_forge_utils::reverse_dns::ReverseDns;
 
@@ -48,11 +49,11 @@ pub(super) fn cooldown_period(interval_secs: u64) -> Result<CooldownPeriod> {
 }
 
 /// Locks the user row inside the caller's transaction and requires an active account. A missing
-/// and a disabled account answer the same.
+/// and a disabled account answer the same. The witness dates the writes after the lock.
 pub(super) async fn lock_active_user<C: InTransaction>(
     txn: &C,
     user_id: i64,
-) -> Result<user::Model> {
+) -> Result<Locked<'_, user::Model>> {
     let disabled =
         || auth_forbidden_with_code(ApiErrorCode::AuthAccountDisabled, "account is disabled");
     match user_repo::lock_by_id(txn, user_id).await {
@@ -101,7 +102,7 @@ pub(crate) async fn issue_activation_link(
         .await?;
     outbox::enqueue(
         &state.forge_stores().mail_outbox,
-        token.transaction(),
+        &token.transaction(),
         &user.email,
         Some(&user.username),
         MailTemplatePayload::register_activation(

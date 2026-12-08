@@ -1,5 +1,6 @@
 //! 归档解包任务子模块：`import`。
 
+use aster_forge_db::clock::WaitBound;
 use aster_forge_tasks::TaskExecutionContext;
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
@@ -42,7 +43,7 @@ pub(super) async fn materialize_archive_extract_stage(
     root_folder: &folder::Model,
     steps: &mut [TaskStepInfo],
 ) -> Result<ArchiveExtractImportSummary> {
-    let clock = state.forge_stores.clock.as_ref();
+    let clock = &state.forge_stores.clock;
     let lease_guard = context.lease_guard();
     context.ensure_active()?;
     let tree = collect_staged_archive_tree(stage_root)?;
@@ -148,7 +149,7 @@ pub(super) async fn materialize_archive_extract_stage(
             TASK_STEP_IMPORT_RESULT,
             Some(&status_text),
             Some((imported_bytes, extracted_bytes)),
-            clock,
+            clock.now_unlocked(WaitBound::NoLock)?,
         )?;
         mark_task_progress(
             state,

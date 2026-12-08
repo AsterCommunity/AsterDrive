@@ -27,8 +27,10 @@
 //! reseal is a conditional update on the value it read, so instances starting together never
 //! overwrite each other or a newer secret.
 //!
-//! TODO(v1.0.0): remove legacy MFA and storage credential envelope migration
+//! TODO(1.0): legacy MFA and storage credential envelope reseal; remove when every supported
+//! upgrade path starts from a release that seals with MasterKey
 
+mod coerced;
 mod mfa;
 mod storage;
 
@@ -37,6 +39,7 @@ use std::future::Future;
 use aster_forge_crypto::{CryptoError, SecretContext, SecretSealer};
 use chrono::{DateTime, Utc};
 use sea_orm::DatabaseConnection;
+use std::sync::atomic::{AtomicBool, Ordering};
 use zeroize::Zeroizing;
 
 use crate::config::AuthConfig;
@@ -70,12 +73,23 @@ pub(crate) async fn reseal_on_startup(
     storage::reseal(db, auth, now).await
 }
 
-/// The keys of one purpose: the current sealer and, during the upgrade, the legacy key bytes.
+/// The keys of one purpose: the current sealer and, during the upgrade, the key bytes earlier
+/// releases may have sealed with. Built once at startup.
 pub(crate) struct EnvelopeKeys {
     setting: MasterKeySetting,
     context: SecretContext,
     current: SecretSealer,
-    legacy: Option<Zeroizing<Vec<u8>>>,
+    /// Whether the purpose's legacy setting is configured.
+    legacy_configured: bool,
+    /// The legacy setting's value as earlier releases used it, then its coerced form
+    /// ([`coerced`]): an operator may have copied an environment value there.
+    legacy: Vec<Zeroizing<Vec<u8>>>,
+    /// The coerced form of the current key, when it has one: the key earlier releases used when
+    /// it was set through the environment and never changed.
+    coerced_current: Option<Zeroizing<Vec<u8>>>,
+    /// Whether [`Self::coerced_current`] opened an envelope, for the one notice of
+    /// [`finish`].
+    coerced_current_opened: AtomicBool,
 }
 
 impl EnvelopeKeys {
@@ -90,9 +104,20 @@ impl EnvelopeKeys {
             setting,
             context,
             current: SecretSealer::new(context, master_key(setting, auth.envelope_key(setting))?),
-            legacy: auth.legacy_envelope_key(setting).map(|legacy| {
-                Zeroizing::new(setting.legacy_sealing_key(legacy).as_bytes().to_vec())
-            }),
+            legacy_configured: auth.legacy_envelope_key(setting).is_some(),
+            legacy: auth
+                .legacy_envelope_key(setting)
+                .into_iter()
+                .flat_map(|legacy| {
+                    let coerced = coerced::coerced_form(legacy);
+                    [Some(setting.legacy_sealing_key(legacy).to_owned()), coerced]
+                })
+                .flatten()
+                .map(|key| Zeroizing::new(key.into_bytes()))
+                .collect(),
+            coerced_current: coerced::coerced_form(auth.envelope_key(setting))
+                .map(|key| Zeroizing::new(key.into_bytes())),
+            coerced_current_opened: AtomicBool::new(false),
         })
     }
 
@@ -124,25 +149,29 @@ impl EnvelopeKeys {
         }
     }
 
-    /// Opens with the current key, then with the legacy key only when the current one fails to
-    /// authenticate a well-formed envelope.
+    /// Opens with the current key, then, only when the current one fails to authenticate a
+    /// well-formed envelope, with the legacy setting's forms and the current key's coerced form.
+    /// A wrong candidate fails authentication, so trying each is safe.
     fn try_open(&self, aad: &[u8], envelope: &str) -> Attempt {
         match self.current.open(aad, envelope) {
             Ok(opened) => return Attempt::Opened(Opened::Current(opened.into_plaintext())),
             Err(CryptoError::SecretEnvelopeAuthentication) => {}
             Err(_) => return Attempt::Malformed,
         }
-        let Some(legacy) = self.legacy.as_ref() else {
-            return Attempt::Unreadable;
+        let open_with = |key: &[u8]| {
+            aster_forge_crypto::decrypt_secret(key, self.context.as_str().as_bytes(), aad, envelope)
+                .ok()
+                .map(|plaintext| Opened::Legacy(Zeroizing::new(plaintext)))
         };
-        match aster_forge_crypto::decrypt_secret(
-            legacy,
-            self.context.as_str().as_bytes(),
-            aad,
-            envelope,
-        ) {
-            Ok(plaintext) => Attempt::Opened(Opened::Legacy(Zeroizing::new(plaintext))),
-            Err(_) => Attempt::Unreadable,
+        if let Some(opened) = self.legacy.iter().find_map(|key| open_with(key)) {
+            return Attempt::Opened(opened);
+        }
+        match self.coerced_current.as_ref().and_then(|key| open_with(key)) {
+            Some(opened) => {
+                self.coerced_current_opened.store(true, Ordering::Relaxed);
+                Attempt::Opened(opened)
+            }
+            None => Attempt::Unreadable,
         }
     }
 }
@@ -398,7 +427,7 @@ pub(crate) fn finish(
         .filter(|report| report.persistent && !report.unreadable.is_empty())
         .map(|report| report.rows(&report.unreadable))
         .collect::<Vec<_>>();
-    if keys.legacy.is_none() && !unreadable_persistent.is_empty() {
+    if !keys.legacy_configured && !unreadable_persistent.is_empty() {
         return Err(AsterError::config_error(format!(
             "stored secrets cannot be opened with {setting}: {rows}. They were sealed with the \
              key configured before this upgrade: set {legacy} to that previous value and start \
@@ -458,7 +487,14 @@ pub(crate) fn finish(
             );
         }
     }
-    if keys.legacy.is_some() {
+    if keys.coerced_current_opened.load(Ordering::Relaxed) {
+        tracing::info!(
+            setting,
+            "{setting} was set through the environment, and earlier releases read it as a \
+             number or a boolean; the secrets they sealed are resealed under {setting} as configured"
+        );
+    }
+    if keys.legacy_configured {
         for short in short_lived.iter().filter(|short| !short.ids.is_empty()) {
             tracing::warn!(
                 setting,
@@ -487,7 +523,7 @@ pub(crate) async fn list_short_lived<S: ShortLivedSource>(
     keys: &EnvelopeKeys,
     source: &S,
 ) -> Result<ShortLivedReport> {
-    let ids = if keys.legacy.is_some() {
+    let ids = if keys.legacy_configured {
         source.in_progress_ids(db).await?
     } else {
         Vec::new()

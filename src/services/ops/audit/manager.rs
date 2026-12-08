@@ -1,7 +1,6 @@
 use aster_forge_audit::{AuditLogCreate, AuditLogStore, AuditWriter};
 use aster_forge_db::transaction::InTransaction;
 use aster_forge_utils::idempotency_key::{IdempotencyKey, IdempotencyKeyError};
-use chrono::Utc;
 
 use crate::config::RuntimeConfig;
 use crate::runtime::SharedRuntimeState;
@@ -73,7 +72,6 @@ fn audit_log_request(
         details: details.map(|value| value.to_string()),
         ip_address: ctx.ip_address.clone(),
         user_agent: ctx.user_agent.clone(),
-        created_at: Utc::now(),
     })
 }
 
@@ -112,6 +110,10 @@ async fn record_prechecked(
                     action = action.as_str(),
                     "audit record rejected: invalid fields"
                 );
+            }
+            AuditRecordError::Clock(problem) => {
+                tracing::error!(action = action.as_str(), problem = ?problem,
+                    "audit record rejected: the clock gives a time no backend stores");
             }
             AuditRecordError::Full => {
                 tracing::warn!(

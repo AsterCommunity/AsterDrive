@@ -747,7 +747,6 @@ async fn test_search_excludes_deleted() {
 #[actix_web::test]
 async fn test_search_only_own_files() {
     let state = common::setup().await;
-    let db = state.writer_db().clone();
     let mail_sender = state.mail_sender.clone();
     let mail_state = state.clone();
     let app = create_test_app!(state);
@@ -780,7 +779,7 @@ async fn test_search_only_own_files() {
     assert_eq!(resp.status(), 201);
     common::flush_mail_outbox(&mail_state).await;
 
-    let _ = confirm_latest_contact_verification!(app, db, mail_sender);
+    let _ = confirm_latest_contact_verification!(app, forge_stores.mail_outbox, mail_sender);
 
     // Login as user2
     let req = test::TestRequest::post()

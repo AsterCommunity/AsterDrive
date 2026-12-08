@@ -296,7 +296,8 @@ async fn commit_verified_password_change(
         {
             return Err(AsterError::auth_token_invalid("session expired or revoked"));
         }
-        let updated = update_password_in_connection(txn, user, new_password_hash).await?;
+        let updated =
+            update_password_in_connection(txn, user.into_row(), new_password_hash).await?;
         auth_session_repo::delete_all_for_user(txn, updated.id).await?;
         Ok(AuthUserInfo::from(updated))
     })
@@ -325,7 +326,7 @@ pub async fn set_password(
         .await?;
     let txn = transaction::begin(state.writer_db()).await?;
     let result = async {
-        let user = user_repo::lock_by_id(&txn, user_id).await?;
+        let user = user_repo::lock_by_id(&txn, user_id).await?.into_row();
         let was_forced = user.must_change_password;
         let updated = update_password_in_connection(&txn, user, new_password_hash).await?;
         auth_session_repo::delete_all_for_user(&txn, updated.id).await?;

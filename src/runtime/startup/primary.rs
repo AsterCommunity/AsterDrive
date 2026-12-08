@@ -14,7 +14,6 @@ pub async fn prepare_primary(role: crate::runtime::role::ServeRole) -> Result<Pr
             crate::services::auth::credentials::login_backoff(
                 &common.cfg.rate_limit,
                 common.cache.clone(),
-                common.forge_stores.clock.clone(),
             ),
         )?,
     );

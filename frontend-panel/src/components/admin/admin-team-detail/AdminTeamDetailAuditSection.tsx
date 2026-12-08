@@ -14,19 +14,20 @@ import { formatTeamAuditSummary } from "@/lib/team";
 import { adminTeamService } from "@/services/adminService";
 import type { ActivityTarget } from "@/services/workspaceActivityService";
 import type { TeamAuditEntryInfo, TeamMemberRole } from "@/types/api";
+import { ADMIN_TEAM_DETAIL_AUDIT_PAGE_SIZE } from "./adminTeamDetailState";
 
 interface AuditSectionProps {
 	teamId: number;
 	auditCurrentPage: number;
 	auditEntries: TeamAuditEntryInfo[];
 	auditLoading: boolean;
-	auditOffset: number;
 	auditTotal: number;
 	auditTotalPages: number;
 	nextAuditPageDisabled: boolean;
+	onNextAuditPage: () => void;
+	onPreviousAuditPage: () => void;
 	prevAuditPageDisabled: boolean;
 	roleLabel: (role: TeamMemberRole) => string;
-	setAuditOffset: (offset: number | ((offset: number) => number)) => void;
 }
 
 export function AdminTeamDetailAuditSection({
@@ -34,13 +35,13 @@ export function AdminTeamDetailAuditSection({
 	auditCurrentPage,
 	auditEntries,
 	auditLoading,
-	auditOffset: _auditOffset,
 	auditTotal,
 	auditTotalPages,
 	nextAuditPageDisabled,
+	onNextAuditPage,
+	onPreviousAuditPage,
 	prevAuditPageDisabled,
 	roleLabel,
-	setAuditOffset,
 }: AuditSectionProps) {
 	const { t } = useTranslation(["admin", "core", "settings"]);
 	const [exporting, setExporting] = useState(false);
@@ -133,7 +134,7 @@ export function AdminTeamDetailAuditSection({
 							);
 						})}
 					</div>
-					{auditTotal > 10 ? (
+					{auditTotal > ADMIN_TEAM_DETAIL_AUDIT_PAGE_SIZE ? (
 						<div className="mt-4 flex items-center justify-between gap-3 text-sm text-muted-foreground">
 							<span>
 								{t("entries_page", {
@@ -148,11 +149,7 @@ export function AdminTeamDetailAuditSection({
 									variant="outline"
 									size="sm"
 									disabled={prevAuditPageDisabled || auditLoading}
-									onClick={() =>
-										setAuditOffset((currentOffset) =>
-											Math.max(0, currentOffset - 10),
-										)
-									}
+									onClick={onPreviousAuditPage}
 								>
 									<Icon name="CaretLeft" className="size-4" />
 								</Button>
@@ -161,9 +158,7 @@ export function AdminTeamDetailAuditSection({
 									variant="outline"
 									size="sm"
 									disabled={nextAuditPageDisabled || auditLoading}
-									onClick={() =>
-										setAuditOffset((currentOffset) => currentOffset + 10)
-									}
+									onClick={onNextAuditPage}
 								>
 									<Icon name="CaretRight" className="size-4" />
 								</Button>

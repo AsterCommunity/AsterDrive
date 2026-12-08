@@ -28,6 +28,11 @@ pub mod webdav;
 pub mod wopi;
 pub mod worker;
 
+/// AsterDrive's reverse-DNS namespace: the scheduled task catalog, the config-sync reload topic
+/// (`<namespace>.config_reload`), the storage event topic and the metrics profile derive from it.
+pub const PRODUCT_NAMESPACE: aster_forge_utils::reverse_dns::ReverseDns =
+    aster_forge_utils::reverse_dns::ReverseDns::new("com.astercosm.drive");
+
 pub use deployment::{DeploymentConfig, DeploymentProfile};
 pub use loader::{ConfigLoadReport, ConfigLocation};
 pub use runtime_config::RuntimeConfig;
@@ -77,3 +82,6 @@ pub fn try_get_config() -> Option<Arc<Config>> {
 pub fn set_config_for_test(config: Arc<Config>) -> Result<(), Arc<Config>> {
     CONFIG.set(config)
 }
+
+#[cfg(test)]
+mod tests;

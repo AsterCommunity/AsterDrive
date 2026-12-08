@@ -96,7 +96,7 @@ spec:
                   fieldPath: metadata.namespace
             - name: ASTER__DEPLOYMENT__INTERNAL_ENDPOINT
               value: http://$(POD_NAME).{{ $headlessName }}.$(POD_NAMESPACE).svc.{{ .Values.clusterDomain }}:3000
-            {{- range $name := list "ASTER__DEPLOYMENT__PROFILE" "ASTER__SERVER__HOST" "ASTER__SERVER__PORT" "ASTER__SERVER__START_MODE" "ASTER__SERVER__TEMP_DIR" "ASTER__SERVER__UPLOAD_TEMP_DIR" "ASTER__CACHE__BACKEND" "ASTER__CONFIG_SYNC__BACKEND" "ASTER__CONFIG_SYNC__TOPIC" "ASTER__AUTH__BOOTSTRAP_INSECURE_COOKIES" }}
+            {{- range $name := list "ASTER__DEPLOYMENT__PROFILE" "ASTER__SERVER__HOST" "ASTER__SERVER__PORT" "ASTER__SERVER__START_MODE" "ASTER__SERVER__TEMP_DIR" "ASTER__SERVER__UPLOAD_TEMP_DIR" "ASTER__CACHE__BACKEND" "ASTER__CONFIG_SYNC__BACKEND" "ASTER__AUTH__BOOTSTRAP_INSECURE_COOKIES" }}
             - name: {{ $name }}
               valueFrom:
                 configMapKeyRef:

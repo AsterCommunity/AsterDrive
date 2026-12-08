@@ -273,7 +273,9 @@ async fn publish_staged_avatar(
             let avatar_root_dir = transaction_avatar_root_dir.clone();
             let rendered_dir = transaction_rendered_dir.clone();
             Box::pin(async move {
-                let locked_user = user_repo::lock_by_id(txn, transaction_user_id).await?;
+                let locked_user = user_repo::lock_by_id(txn, transaction_user_id)
+                    .await?
+                    .into_row();
                 let current_profile =
                     user_profile_repo::lock_by_user_id(txn, transaction_user_id).await?;
 
@@ -405,7 +407,7 @@ pub async fn set_avatar_source(
         .await;
     let gravatar_base_url = resolve_gravatar_base_url(state);
     let (user, saved, previous) = transaction::with_transaction(state.writer_db(), async |txn| {
-        let user = user_repo::lock_by_id(txn, user_id).await?;
+        let user = user_repo::lock_by_id(txn, user_id).await?.into_row();
         let existing = user_profile_repo::lock_by_user_id(txn, user_id).await?;
 
         if existing.is_none() && source == AvatarSource::None {

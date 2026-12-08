@@ -21,7 +21,7 @@ pub(crate) async fn lock_storage_usage_for_resource_scope<
 ) -> Result<()> {
     match scope {
         WorkspaceResourceScope::Personal { user_id } => {
-            user_repo::lock_by_id(db, user_id).await?;
+            let _ = user_repo::lock_by_id(db, user_id).await?;
         }
         WorkspaceResourceScope::Team { team_id } => {
             team_repo::lock_by_id(db, team_id).await?;

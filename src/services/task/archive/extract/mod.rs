@@ -3,6 +3,7 @@
 mod import;
 mod staging;
 
+use aster_forge_db::clock::WaitBound;
 use aster_forge_tasks::TaskExecutionContext;
 use std::path::Path;
 
@@ -85,7 +86,7 @@ pub(super) async fn process_archive_extract_task(
     task: &background_task::Model,
     context: TaskExecutionContext,
 ) -> Result<()> {
-    let clock = state.forge_stores.clock.as_ref();
+    let clock = &state.forge_stores.clock;
     let lease_guard = context.lease_guard().clone();
     let result = async {
         let scope = task_scope(task)?;
@@ -96,7 +97,7 @@ pub(super) async fn process_archive_extract_task(
             TASK_STEP_WAITING,
             Some("Worker claimed task"),
             None,
-            clock,
+            clock.now_unlocked(WaitBound::NoLock)?,
         )?;
         let source_file = storage::verify_file_access(state, scope, payload.file_id).await?;
         storage::ensure_active_file_scope(&source_file, scope)?;
@@ -113,7 +114,7 @@ pub(super) async fn process_archive_extract_task(
             TASK_STEP_DOWNLOAD_SOURCE,
             Some("Downloading source archive"),
             None,
-            clock,
+            clock.now_unlocked(WaitBound::NoLock)?,
         )?;
         mark_task_progress(
             state,
@@ -145,7 +146,7 @@ pub(super) async fn process_archive_extract_task(
             TASK_STEP_DOWNLOAD_SOURCE,
             Some("Source archive downloaded"),
             None,
-            clock,
+            clock.now_unlocked(WaitBound::NoLock)?,
         )?;
         let steps_for_worker = steps.clone();
 
@@ -168,7 +169,7 @@ pub(super) async fn process_archive_extract_task(
                 handle: &handle,
                 db: &db,
                 context: &context_for_worker,
-                clock: clock_for_worker.as_ref(),
+                clock: &clock_for_worker,
                 archive_path: &source_archive_path_for_worker,
                 stage_root: &stage_root_for_worker,
                 options: stage_options,
@@ -202,7 +203,7 @@ pub(super) async fn process_archive_extract_task(
             TASK_STEP_IMPORT_RESULT,
             Some("Importing extracted files"),
             Some((0, staged.total_bytes)),
-            clock,
+            clock.now_unlocked(WaitBound::NoLock)?,
         )?;
         mark_task_progress(
             state,
@@ -247,7 +248,7 @@ pub(super) async fn process_archive_extract_task(
             TASK_STEP_IMPORT_RESULT,
             Some(&format!("Imported into {}", created_root.name)),
             Some((staged.total_bytes, staged.total_bytes)),
-            clock,
+            clock.now_unlocked(WaitBound::NoLock)?,
         )?;
 
         let result = ArchiveExtractTaskResult {

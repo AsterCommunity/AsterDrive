@@ -547,7 +547,7 @@ async fn lock_and_revalidate_target<C: aster_forge_db::transaction::InTransactio
     match target.root {
         LockRoot::WorkspaceRoot => match target.workspace {
             LockWorkspace::Personal { user_id } => {
-                user_repo::lock_by_id(db, user_id).await?;
+                let _ = user_repo::lock_by_id(db, user_id).await?;
             }
             LockWorkspace::Team { team_id } => {
                 team_repo::lock_by_id(db, team_id).await?;

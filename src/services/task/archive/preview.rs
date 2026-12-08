@@ -1,5 +1,6 @@
 //! 归档预览任务子模块。
 
+use aster_forge_db::clock::WaitBound;
 use aster_forge_tasks::TaskExecutionContext;
 use aster_forge_tasks::{set_task_step_active, set_task_step_succeeded};
 
@@ -110,7 +111,7 @@ pub(super) async fn process_archive_preview_task(
     task: &background_task::Model,
     context: TaskExecutionContext,
 ) -> Result<()> {
-    let clock = state.forge_stores.clock.as_ref();
+    let clock = &state.forge_stores.clock;
     let lease_guard = context.lease_guard().clone();
     let result = async {
         let payload = decode_payload_as::<ArchivePreviewGenerateTask>(task)?;
@@ -120,7 +121,7 @@ pub(super) async fn process_archive_preview_task(
             TASK_STEP_WAITING,
             Some("Worker claimed task"),
             None,
-            clock,
+            clock.now_unlocked(WaitBound::NoLock)?,
         )?;
         let source_file = file_repo::find_by_id(state.writer_db(), payload.file_id).await?;
         ensure_source_file_matches_payload(&source_file, &payload)?;
@@ -158,7 +159,7 @@ pub(super) async fn process_archive_preview_task(
                 TASK_STEP_DOWNLOAD_SOURCE,
                 Some("Source archive range reader ready"),
                 Some((1, 4)),
-                clock,
+                clock.now_unlocked(WaitBound::NoLock)?,
             )?;
             None
         } else {
@@ -168,7 +169,7 @@ pub(super) async fn process_archive_preview_task(
                 TASK_STEP_DOWNLOAD_SOURCE,
                 Some("Downloading source archive"),
                 None,
-                clock,
+                clock.now_unlocked(WaitBound::NoLock)?,
             )?;
             mark_task_progress(
                 state,
@@ -199,7 +200,7 @@ pub(super) async fn process_archive_preview_task(
                 TASK_STEP_DOWNLOAD_SOURCE,
                 Some("Source archive downloaded"),
                 Some((1, 4)),
-                clock,
+                clock.now_unlocked(WaitBound::NoLock)?,
             )?;
             Some(source_archive_path)
         };
@@ -209,7 +210,7 @@ pub(super) async fn process_archive_preview_task(
             TASK_STEP_SCAN_ARCHIVE,
             Some("Scanning archive manifest"),
             Some((1, 4)),
-            clock,
+            clock.now_unlocked(WaitBound::NoLock)?,
         )?;
         mark_task_progress(
             state,
@@ -236,14 +237,14 @@ pub(super) async fn process_archive_preview_task(
             TASK_STEP_SCAN_ARCHIVE,
             Some("Archive manifest scanned"),
             Some((3, 4)),
-            clock,
+            clock.now_unlocked(WaitBound::NoLock)?,
         )?;
         set_task_step_active(
             &mut steps,
             TASK_STEP_PERSIST_MANIFEST,
             Some("Saving archive manifest"),
             Some((3, 4)),
-            clock,
+            clock.now_unlocked(WaitBound::NoLock)?,
         )?;
         mark_task_progress(
             state,
@@ -263,7 +264,7 @@ pub(super) async fn process_archive_preview_task(
             TASK_STEP_PERSIST_MANIFEST,
             Some("Archive manifest ready"),
             Some((4, 4)),
-            clock,
+            clock.now_unlocked(WaitBound::NoLock)?,
         )?;
 
         let result = ArchivePreviewTaskResult {

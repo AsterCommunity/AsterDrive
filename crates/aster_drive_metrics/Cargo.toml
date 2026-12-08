@@ -28,6 +28,8 @@ tokio-util = { workspace = true, features = ["rt"] }
 workspace = true
 
 [dev-dependencies]
+# The metrics profile namespace of the catalog example and the dashboard test.
+aster_forge_utils = { workspace = true }
 serde_json.workspace = true
 tokio = { workspace = true, features = ["macros", "rt-multi-thread"] }
 

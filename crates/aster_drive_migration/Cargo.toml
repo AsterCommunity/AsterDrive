@@ -8,10 +8,6 @@ license.workspace = true
 repository.workspace = true
 publish.workspace = true
 
-[features]
-default = []
-cli = ["sea-orm-migration/cli"]
-
 [lints]
 workspace = true
 
@@ -19,11 +15,6 @@ workspace = true
 name = "aster_drive_migration"
 path = "src/lib.rs"
 doctest = false
-
-[[bin]]
-name = "aster_drive_migration"
-path = "src/main.rs"
-required-features = ["cli"]
 
 [dependencies]
 aster_forge_audit = { workspace = true, features = ["migrations"] }

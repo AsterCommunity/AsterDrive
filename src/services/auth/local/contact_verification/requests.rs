@@ -17,7 +17,6 @@
 use aster_forge_auth::stage::Cooldown;
 use aster_forge_auth::verification::{CooldownDecision, CooldownSubject, VerificationSubject};
 use aster_forge_auth::{AccountId, with_auth_transaction};
-use aster_forge_utils::time::Clock as _;
 use aster_forge_validation::email::NormalizedEmail;
 use chrono::{DateTime, Utc};
 use sea_orm::{ActiveValue::Set, ColumnTrait, EntityTrait, QueryFilter, sea_query::Expr};
@@ -158,7 +157,8 @@ async fn start_email_change(
     let period = cooldown_period(policy.resend_cooldown_secs)?;
     let cooldowns = &state.forge_stores().verification_cooldowns;
     with_auth_transaction(state.writer_db(), async |auth| -> Result<_> {
-        let user = lock_active_user(auth.transaction(), user_id).await?;
+        let txn = auth.transaction();
+        let user = lock_active_user(&txn, user_id).await?;
         if !is_email_verified(&user) {
             return Err(AsterError::auth_pending_activation(
                 "account must be activated before changing email",
@@ -183,8 +183,8 @@ async fn start_email_change(
         {
             return Ok(EmailChangeStep::CoolingDown(retry_after.as_secs().max(1)));
         }
-        let txn = cooling.transaction();
-        let now = state.forge_stores().clock.now();
+        // The account row is locked: the request is dated after the lock wait.
+        let now = state.forge_stores().clock.now(&user)?;
         // Targeted update: only the displayed pending address changes.
         user::Entity::update_many()
             .col_expr(
@@ -193,11 +193,11 @@ async fn start_email_change(
             )
             .col_expr(user::Column::UpdatedAt, Expr::value(now))
             .filter(user::Column::Id.eq(user.id))
-            .exec(txn)
+            .exec(&txn)
             .await
             .map_aster_err(AsterError::database_operation)?;
         auth_mail_request_repo::create(
-            txn,
+            &txn,
             request_row(
                 AuthMailRequestKind::EmailChange,
                 Some(user.id),
@@ -211,7 +211,7 @@ async fn start_email_change(
         )
         .await?;
         Ok(EmailChangeStep::Requested(
-            user_repo::find_by_id(txn, user.id).await?,
+            user_repo::find_by_id(&txn, user.id).await?,
         ))
     })
     .await
@@ -231,7 +231,11 @@ async fn record_anonymous(
         );
         return Ok(());
     }
-    let now = state.forge_stores().clock.now();
+    // The insert locks no existing row: nothing after the reading waits for one.
+    let now = state
+        .forge_stores()
+        .clock
+        .now_unlocked(aster_forge_db::clock::WaitBound::NoLock)?;
     auth_mail_request_repo::create(db, request_row(kind, None, address, request_info, now)).await
 }
 

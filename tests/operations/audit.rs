@@ -6,9 +6,7 @@ use actix_web::test;
 use aster_drive::services::ops::audit;
 use aster_drive_model::entities::workspace_activity;
 use aster_drive_model::types::AuditAction;
-use sea_orm::{
-    ActiveModelTrait, ColumnTrait, EntityTrait, PaginatorTrait, QueryFilter, QueryOrder,
-};
+use sea_orm::{ColumnTrait, EntityTrait, QueryFilter, QueryOrder};
 use serde_json::Value;
 
 macro_rules! fetch_audit_items {
@@ -345,10 +343,10 @@ async fn test_audit_cleanup_retention_zero_keeps_logs() {
         .apply(common::system_config_model("audit_log_retention_days", "0"));
 
     let old_created_at = chrono::Utc::now() - chrono::Duration::days(365);
-    state
-        .forge_stores
-        .audit_logs
-        .create_many(vec![aster_forge_audit::AuditLogCreate {
+    common::audit::seed_audit_at(
+        state.writer_db(),
+        old_created_at,
+        vec![aster_forge_audit::AuditLogCreate {
             idempotency_key: common::audit_key(),
             user_id: 0,
             action: AuditAction::FileUpload.as_str().to_string(),
@@ -358,10 +356,10 @@ async fn test_audit_cleanup_retention_zero_keeps_logs() {
             details: None,
             ip_address: None,
             user_agent: None,
-            created_at: old_created_at,
-        }])
-        .await
-        .unwrap();
+        }],
+    )
+    .await
+    .unwrap();
 
     let deleted = audit::cleanup_expired(&state).await.unwrap();
     assert_eq!(deleted, 0);
@@ -454,10 +452,10 @@ async fn test_audit_csv_export_streams_fixed_schema_filters_and_redacts_secrets(
             Some(serde_json::json!({"note": "unicode 猫\nline"})),
         ),
     ] {
-        state
-            .forge_stores
-            .audit_logs
-            .create_many(vec![aster_forge_audit::AuditLogCreate {
+        common::audit::seed_audit_at(
+            state.writer_db(),
+            created_at,
+            vec![aster_forge_audit::AuditLogCreate {
                 idempotency_key: common::audit_key(),
                 user_id: 1,
                 action: AuditAction::TeamUpdate.as_str().to_string(),
@@ -467,16 +465,16 @@ async fn test_audit_csv_export_streams_fixed_schema_filters_and_redacts_secrets(
                 details: details.map(|value| value.to_string()),
                 ip_address: Some("127.0.0.1".to_string()),
                 user_agent: Some("audit-test\r\nagent".to_string()),
-                created_at,
-            }])
-            .await
-            .expect("audit CSV fixture should insert");
+            }],
+        )
+        .await
+        .expect("audit CSV fixture should insert");
     }
     for index in 0..501 {
-        state
-            .forge_stores
-            .audit_logs
-            .create_many(vec![aster_forge_audit::AuditLogCreate {
+        common::audit::seed_audit_at(
+            state.writer_db(),
+            chrono::Utc::now(),
+            vec![aster_forge_audit::AuditLogCreate {
                 idempotency_key: common::audit_key(),
                 user_id: 1,
                 action: AuditAction::TeamUpdate.as_str().to_string(),
@@ -486,17 +484,17 @@ async fn test_audit_csv_export_streams_fixed_schema_filters_and_redacts_secrets(
                 details: None,
                 ip_address: None,
                 user_agent: None,
-                created_at: chrono::Utc::now(),
-            }])
-            .await
-            .expect("cursor boundary audit fixture should insert");
+            }],
+        )
+        .await
+        .expect("cursor boundary audit fixture should insert");
     }
 
     let formula_name = format!("=HYPERLINK(\"{marker}\")");
-    state
-        .forge_stores
-        .audit_logs
-        .create_many(vec![aster_forge_audit::AuditLogCreate {
+    common::audit::seed_audit_at(
+        state.writer_db(),
+        chrono::Utc::now(),
+        vec![aster_forge_audit::AuditLogCreate {
             idempotency_key: common::audit_key(),
             user_id: 1,
             action: AuditAction::TeamUpdate.as_str().to_string(),
@@ -506,13 +504,13 @@ async fn test_audit_csv_export_streams_fixed_schema_filters_and_redacts_secrets(
             details: None,
             ip_address: None,
             user_agent: None,
-            created_at: chrono::Utc::now(),
-        }])
-        .await
-        .expect("formula audit fixture should insert");
+        }],
+    )
+    .await
+    .expect("formula audit fixture should insert");
 
     let share_token = format!("share-secret-{marker}");
-    state.forge_stores.audit_logs.create_many(vec![
+    common::audit::seed_audit_at(state.writer_db(), chrono::Utc::now(), vec![
 aster_forge_audit::AuditLogCreate {
             idempotency_key: common::audit_key(),
             user_id: 1,
@@ -526,7 +524,6 @@ aster_forge_audit::AuditLogCreate {
             ),
             ip_address: None,
             user_agent: None,
-            created_at: chrono::Utc::now(),
         }
 ])
     .await
@@ -657,10 +654,10 @@ async fn test_audit_csv_export_preserves_admin_and_team_permissions() {
     let team_id = body["data"]["id"].as_i64().unwrap();
 
     let bait = format!("CSV bait outside team {team_id}");
-    state
-        .forge_stores
-        .audit_logs
-        .create_many(vec![aster_forge_audit::AuditLogCreate {
+    common::audit::seed_audit_at(
+        state.writer_db(),
+        chrono::Utc::now(),
+        vec![aster_forge_audit::AuditLogCreate {
             idempotency_key: common::audit_key(),
             user_id: 1,
             action: AuditAction::FileUpload.as_str().to_string(),
@@ -670,10 +667,10 @@ async fn test_audit_csv_export_preserves_admin_and_team_permissions() {
             details: None,
             ip_address: None,
             user_agent: None,
-            created_at: chrono::Utc::now(),
-        }])
-        .await
-        .expect("team export bait audit fixture should insert");
+        }],
+    )
+    .await
+    .expect("team export bait audit fixture should insert");
 
     let admin_export = test::TestRequest::get()
         .uri(&format!("/api/v1/admin/teams/{team_id}/audit-logs/export"))
@@ -725,10 +722,10 @@ async fn test_audit_csv_export_nullable_sort_cursors_cover_both_directions() {
     let app = create_test_app!(state.clone());
     let (token, _) = register_and_login!(app);
     for index in 0..501 {
-        state
-            .forge_stores
-            .audit_logs
-            .create_many(vec![aster_forge_audit::AuditLogCreate {
+        common::audit::seed_audit_at(
+            state.writer_db(),
+            chrono::Utc::now(),
+            vec![aster_forge_audit::AuditLogCreate {
                 idempotency_key: common::audit_key(),
                 user_id: 1,
                 action: AuditAction::TeamUpdate.as_str().to_string(),
@@ -738,10 +735,10 @@ async fn test_audit_csv_export_nullable_sort_cursors_cover_both_directions() {
                 details: None,
                 ip_address: (index % 3 == 0).then(|| format!("192.0.2.{index}")),
                 user_agent: None,
-                created_at: chrono::Utc::now(),
-            }])
-            .await
-            .expect("nullable cursor fixture should insert");
+            }],
+        )
+        .await
+        .expect("nullable cursor fixture should insert");
     }
 
     for sort_by in [
@@ -1554,36 +1551,28 @@ async fn test_audit_ip_ignores_client_forwarded_headers_without_trusted_proxies(
     );
 }
 
-/// Verify migrated remote target audit supports filters presentation and csv.
+/// A remote-target audit row with the names `m20261105_000002_remote_target_audit_names` gave it
+/// supports filters, presentation and CSV, and the retired names are no API alias.
 #[actix_web::test]
-async fn test_migrated_remote_target_audit_supports_filters_presentation_and_csv() {
-    use aster_drive_migration::{MigratorTrait, SchemaManager};
+async fn test_renamed_remote_target_audit_supports_filters_presentation_and_csv() {
     let state = common::setup().await;
-    state
-        .forge_stores
-        .audit_logs
-        .create_many(vec![aster_forge_audit::AuditLogCreate {
+    common::audit::seed_audit_at(
+        state.writer_db(),
+        chrono::Utc::now(),
+        vec![aster_forge_audit::AuditLogCreate {
             idempotency_key: common::audit_key(),
             user_id: 0,
-            action: "admin_create_remote_ingress_profile".into(),
-            entity_type: "remote_ingress_profile".into(),
+            action: "admin_create_remote_storage_target".into(),
+            entity_type: "remote_storage_target".into(),
             entity_id: Some(61105),
             entity_name: Some("Historical storage target".into()),
             details: Some(r#"{"target_key":"rst_historical","driver_type":"s3"}"#.into()),
             ip_address: None,
             user_agent: None,
-            created_at: chrono::Utc::now(),
-        }])
-        .await
-        .unwrap();
-    let migration = aster_drive_migration::CurrentMigrator::migrations()
-        .into_iter()
-        .find(|migration| migration.name() == "m20261105_000002_remote_target_audit_names")
-        .expect("remote-target audit rename migration should be registered");
-    migration
-        .up(&SchemaManager::new(state.writer_db()))
-        .await
-        .unwrap();
+        }],
+    )
+    .await
+    .unwrap();
     let app = create_test_app!(state.clone());
     let (token, _) = register_and_login!(app);
     let filter = "action=admin_create_remote_storage_target&entity_type=remote_storage_target&entity_id=61105";

@@ -132,7 +132,6 @@ jobs:
       ASTER__CACHE__ENDPOINT: redis://127.0.0.1:6379/0
       ASTER__CONFIG_SYNC__BACKEND: redis
       ASTER__CONFIG_SYNC__ENDPOINT: redis://127.0.0.1:6379/0
-      ASTER__CONFIG_SYNC__TOPIC: aster_drive.frontend_cluster_e2e
       ASTER__DATABASE__URL: postgres://postgres:postgres@127.0.0.1:5432/asterdrive
       ASTER__DEPLOYMENT__INTERNAL_ENDPOINT: http://127.0.0.1:3311
       ASTER__DEPLOYMENT__INTERNAL_PROXY_SECRET: e2e-internal-proxy-secret-0123456789abcdef0123456789abcdef

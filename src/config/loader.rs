@@ -5,8 +5,12 @@ use super::paths::{
 };
 use super::schema::Config;
 use crate::errors::{AsterError, MapAsterErr, Result};
+use aster_forge_config::config_migrations::{
+    ConfigMigration, ConfigMigrationError, ConfigMigrations, LEGACY_LOGGING_OUTPUTS,
+    migrate_config, migrate_config_read_only,
+};
+use aster_forge_config::environment::EnvironmentKeys;
 use config::{Config as RawConfig, Environment, File, FileFormat};
-use std::collections::HashSet;
 use std::path::{Path, PathBuf};
 
 #[derive(Debug)]
@@ -22,6 +26,10 @@ pub struct ConfigLoadReport {
     config_path: PathBuf,
     default_created: bool,
     stable_defaults_added: bool,
+    /// Forge's report of the `config.toml` migrations (changes by key path, the backup), for
+    /// the operator; `None` when nothing was migrated. Migrations run before logging is set up,
+    /// so this is their only record.
+    migration: Option<String>,
 }
 
 impl ConfigLoadReport {
@@ -34,6 +42,9 @@ impl ConfigLoadReport {
     /// startup logging and CLI output.
     pub fn messages(&self) -> Vec<String> {
         let mut messages = Vec::with_capacity(4);
+        if let Some(migration) = &self.migration {
+            messages.extend(migration.lines().map(|line| format!("[INFO] {line}")));
+        }
         if self.default_created {
             messages.push(format!(
                 "[INFO] Default configuration written to: {}",
@@ -55,6 +66,56 @@ impl ConfigLoadReport {
     }
 }
 
+/// The prefix of AsterDrive's environment overrides (`ASTER__SECTION__KEY`).
+const ENV_PREFIX: &str = "ASTER";
+
+/// `config.toml` keys earlier releases wrote, migrated at startup before the file is loaded (a
+/// backup is written first). Environment variables are never rewritten: one that sets an old key
+/// refuses startup and names its replacement.
+const CONFIG_MIGRATIONS: ConfigMigrations<'static> = ConfigMigrations {
+    env_prefix: ENV_PREFIX,
+    migrations: &[
+        // TODO(1.0): the [logging] keys before AsterForge's logging configuration; remove when the
+        // supported upgrade floor is past the AsterForge 0.1.0-beta.1 adoption release.
+        LEGACY_LOGGING_OUTPUTS,
+        // TODO(1.0): the config-sync topic before the channel was derived; remove when the
+        // supported upgrade floor is past the AsterForge 0.1.0-beta.1 adoption release.
+        // TODO(1.0): the follower root's name before the remote storage target rename (a serde
+        // alias until this release); remove when the supported upgrade floor is past the
+        // AsterForge 0.1.0-beta.1 adoption release.
+        ConfigMigration::Rename {
+            from: &["server", "follower", "managed_ingress_local_root"],
+            to: &["server", "follower", "remote_storage_target_local_root"],
+        },
+        // TODO(1.0): auth.mfa_secret_key, the name of auth.master_key before Drive adopted Forge
+        // master keys; remove when the supported upgrade floor is past the AsterForge
+        // 0.1.0-beta.1 adoption release. Both names set refuses startup; the old environment name
+        // refuses and names the new one.
+        ConfigMigration::Rename {
+            from: &["auth", "mfa_secret_key"],
+            to: &["auth", "master_key"],
+        },
+        ConfigMigration::Remove {
+            key: &["config_sync", "topic"],
+            reason: "the reload channel is derived from the product namespace and the Redis \
+                     database number",
+        },
+    ],
+};
+
+/// The config-rs source of AsterDrive's environment overrides: `ASTER__SECTION__KEY`. Values stay
+/// strings and convert to each field's type when deserialized, so a string setting such as a
+/// secret `007123` keeps its leading zeros.
+pub(crate) fn environment_source() -> Environment {
+    Environment::with_prefix(ENV_PREFIX)
+        .separator(aster_forge_config::environment::ENVIRONMENT_SEPARATOR)
+}
+
+/// The loader runs at startup and in the CLI; the refusal names keys and files, never values.
+fn map_config_migration_error(error: ConfigMigrationError) -> AsterError {
+    AsterError::config_error(format!("configuration migration refused: {error}"))
+}
+
 // aster-allow(message-classification): config::ConfigError::Message carries the unknown field only
 // as text; tracked in https://github.com/AsterCommunity/AsterDrive/issues/801
 fn map_static_config_error(error: config::ConfigError) -> AsterError {
@@ -69,10 +130,13 @@ fn map_static_config_error(error: config::ConfigError) -> AsterError {
             uri.as_deref().unwrap_or("<inline>"),
         ));
     }
-    // Unknown-field diagnostics contain only a schema key. Keep a bounded,
-    // conventional key name without echoing arbitrary parser text or values.
+    // Unknown-field diagnostics contain only schema keys: the section path the parser
+    // records (`At`) and the field. Keep bounded, conventional key names without echoing
+    // arbitrary parser text or values.
     let mut cause = &error;
-    while let config::ConfigError::At { error, .. } = cause {
+    let mut section = None;
+    while let config::ConfigError::At { error, key, .. } = cause {
+        section = section.or(key.as_deref());
         cause = error;
     }
     if let config::ConfigError::Message(message) = cause
@@ -80,18 +144,22 @@ fn map_static_config_error(error: config::ConfigError) -> AsterError {
             .strip_prefix("unknown field `")
             .and_then(|message| message.split_once('`'))
     {
-        let field = if !field.is_empty()
-            && field.len() <= 128
-            && field
+        let path = match section.filter(|section| !section.is_empty()) {
+            Some(section) => format!("{section}.{field}"),
+            None => field.to_owned(),
+        };
+        let path = if !path.is_empty()
+            && path.len() <= 128
+            && path
                 .bytes()
-                .all(|byte| byte.is_ascii_alphanumeric() || byte == b'_')
+                .all(|byte| byte.is_ascii_alphanumeric() || matches!(byte, b'_' | b'.'))
         {
-            field
+            path
         } else {
-            "[REDACTED]"
+            "[REDACTED]".to_owned()
         };
         return AsterError::config_error(format!(
-            "unknown static configuration field `{field}` (values redacted)"
+            "unknown static configuration field `{path}` (values redacted)"
         ));
     }
     if error.to_string().contains("observability") {
@@ -103,37 +171,16 @@ fn map_static_config_error(error: config::ConfigError) -> AsterError {
     }
 }
 
-/// config::Environment folds case and replaces `__` with `.` before merging.
-/// Reject colliding spellings instead of allowing process-environment iteration
-/// order to choose authentication or deployment authority. Values are never read.
-fn validate_environment_key_collisions(keys: impl IntoIterator<Item = String>) -> Result<()> {
-    let mut seen = HashSet::new();
-    for key in keys {
-        let folded = key.to_lowercase();
-        let Some(key) = folded.strip_prefix("aster__") else {
-            continue;
-        };
-        let key = key.replace("__", ".");
-        if !seen.insert(key.clone()) {
-            let diagnostic_key = key
-                .chars()
-                .take(96)
-                .filter(|character| {
-                    character.is_ascii_alphanumeric() || matches!(character, '.' | '_' | '-')
-                })
-                .collect::<String>();
-            return Err(AsterError::config_error(format!(
-                "multiple environment variables normalize to configuration key '{diagnostic_key}' (values redacted)"
-            )));
-        }
+/// Refuses environment variables that set the same key, or a key and something below it:
+/// config-rs applies them in `HashMap` order, so the effective value (an authentication secret,
+/// the deployment authority) would be random. Names only, never values.
+fn refuse_environment_collisions(environment: &EnvironmentKeys) -> Result<()> {
+    match environment.collisions().next() {
+        Some(collision) => Err(AsterError::config_error(format!(
+            "{collision} (values redacted)"
+        ))),
+        None => Ok(()),
     }
-    Ok(())
-}
-
-fn validate_process_environment_keys() -> Result<()> {
-    validate_environment_key_collisions(
-        std::env::vars_os().filter_map(|(key, _)| key.into_string().ok()),
-    )
 }
 
 pub fn load() -> Result<LoadedConfig> {
@@ -144,22 +191,33 @@ pub fn load() -> Result<LoadedConfig> {
         &base_dir,
         &base_dir.join(DEFAULT_CONFIG_PATH),
         env_database_url.as_deref(),
-        true,
+        Some(&EnvironmentKeys::from_process(ENV_PREFIX)),
     )
 }
 
+/// `environment` is the process environment the loader reads (`None`: it reads none).
 fn load_from_path(
     base_dir: &Path,
     config_path: &Path,
     env_database_url: Option<&str>,
-    include_env: bool,
+    environment: Option<&EnvironmentKeys>,
 ) -> Result<LoadedConfig> {
-    if include_env {
-        validate_process_environment_keys()?;
+    let include_env = environment.is_some();
+    if let Some(environment) = environment {
+        refuse_environment_collisions(environment)?;
     }
-    refuse_unusable_auth_keys(config_path, include_env)?;
+    let env_sets_key = |path: &[&str]| environment.is_some_and(|keys| keys.sets(path));
+    // Before anything else reads or writes the file, so a renamed key is moved, not generated.
+    let migration = migrate_config(
+        config_path,
+        &CONFIG_MIGRATIONS,
+        env_sets_key,
+        &aster_forge_utils::time::SystemClock,
+    )
+    .map_err(map_config_migration_error)?;
+    refuse_unusable_auth_keys(read_existing_config(config_path)?.as_deref(), include_env)?;
     let default_created = ensure_default_config_exists(config_path, &Config::default())?;
-    let generated = ensure_generated_auth_secrets(config_path)?;
+    let generated = ensure_generated_auth_secrets(config_path, env_sets_key)?;
     // A newly created file is reported once, as created, not again as backfilled.
     let stable_defaults_added = !default_created && !generated.written().is_empty();
 
@@ -167,11 +225,7 @@ fn load_from_path(
         RawConfig::builder().add_source(File::from_str(generated.content(), FileFormat::Toml));
 
     if include_env {
-        builder = builder.add_source(
-            Environment::with_prefix("ASTER")
-                .separator("__")
-                .try_parsing(true),
-        );
+        builder = builder.add_source(environment_source());
     } else if let Some(database_url) = env_database_url {
         builder = builder
             .set_override("database.url", database_url)
@@ -195,26 +249,37 @@ fn load_from_path(
             config_path: config_path.to_path_buf(),
             default_created,
             stable_defaults_added,
+            migration: (!migration.is_empty()).then(|| migration.to_string()),
         },
     })
 }
 
+/// Reads an old file as the next start will migrate it, without changing it. `environment` as in
+/// [`load_from_path`].
 fn load_read_only_from_path(
     base_dir: &Path,
     config_path: &Path,
-    include_env: bool,
+    environment: Option<&EnvironmentKeys>,
 ) -> Result<Config> {
-    if include_env {
-        validate_process_environment_keys()?;
+    let include_env = environment.is_some();
+    if let Some(environment) = environment {
+        refuse_environment_collisions(environment)?;
     }
-    refuse_unusable_auth_keys(config_path, include_env)?;
-    let mut builder = RawConfig::builder().add_source(File::from(config_path).required(false));
+    let mut builder = RawConfig::builder();
+    // A missing file loads the defaults, as before.
+    let migrated = migrate_config_read_only(config_path, &CONFIG_MIGRATIONS, |path: &[&str]| {
+        environment.is_some_and(|keys| keys.sets(path))
+    })
+    .map_err(map_config_migration_error)?;
+    refuse_unusable_auth_keys(
+        migrated.as_ref().map(|migrated| migrated.content()),
+        include_env,
+    )?;
+    if let Some(migrated) = &migrated {
+        builder = builder.add_source(File::from_str(migrated.content(), FileFormat::Toml));
+    }
     if include_env {
-        builder = builder.add_source(
-            Environment::with_prefix("ASTER")
-                .separator("__")
-                .try_parsing(true),
-        );
+        builder = builder.add_source(environment_source());
     }
 
     let config = (|| {
@@ -229,30 +294,6 @@ fn load_read_only_from_path(
     aster_forge_config::ConfigSections::validate_sections(&config)
         .map_err(map_forge_config_error)?;
     Ok(config)
-}
-
-/// Runs [`super::auth_secrets::refuse_unusable_auth_keys`] on the file (when it exists) and, when
-/// the environment is read, on the process's variables.
-fn refuse_unusable_auth_keys(config_path: &Path, include_env: bool) -> Result<()> {
-    let content = match std::fs::read_to_string(config_path) {
-        Ok(content) => Some(content),
-        Err(error) if error.kind() == std::io::ErrorKind::NotFound => None,
-        Err(error) => {
-            return Err(AsterError::config_error(format!(
-                "failed to read {}: {error}",
-                config_path.display()
-            )));
-        }
-    };
-    let env = include_env
-        .then(|| {
-            std::env::vars_os().filter_map(|(name, value)| {
-                Some((name.into_string().ok()?, value.into_string().ok()?))
-            })
-        })
-        .into_iter()
-        .flatten();
-    super::auth_secrets::refuse_unusable_auth_keys(content.as_deref(), env)
 }
 
 /// The loader only runs at startup and in the CLI, so its refusal carries the operator detail
@@ -347,19 +388,49 @@ fn create_default_config(config_path: &Path, default: &Config) -> Result<()> {
 
 /// Generates every missing `[auth]` secret and persists it before the configuration is read,
 /// returning the file content to load (it holds the file's values, never an override's).
+/// `env_sets_key` says whether the environment the loader reads sets a key path; a secret it sets
+/// is not generated into the file.
 fn ensure_generated_auth_secrets(
     config_path: &Path,
+    env_sets_key: impl Fn(&[&str]) -> bool,
 ) -> Result<aster_forge_config::generated_secrets::GeneratedSecretsReport> {
     aster_forge_config::generated_secrets::ensure_generated_secrets(
         config_path,
         &super::auth_secrets::GENERATED_AUTH_SECRETS,
-        |name| std::env::var_os(name).is_some(),
+        env_sets_key,
     )
     .map_err(|error| {
         AsterError::config_error(format!(
             "failed to persist generated auth secrets: {error}. Fix the configuration file \
              before starting"
         ))
+    })
+}
+
+/// The configuration file's content, `None` when it does not exist.
+fn read_existing_config(config_path: &Path) -> Result<Option<String>> {
+    match std::fs::read_to_string(config_path) {
+        Ok(content) => Ok(Some(content)),
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(None),
+        Err(error) => Err(AsterError::config_error(format!(
+            "failed to read {}: {error}",
+            config_path.display()
+        ))),
+    }
+}
+
+/// Runs [`super::auth_secrets::refuse_unusable_auth_keys`] on `file_content` (the configuration
+/// after the declared migrations) and, when the environment is read, on the values the loader's
+/// [`environment_source`] sets.
+fn refuse_unusable_auth_keys(file_content: Option<&str>, include_env: bool) -> Result<()> {
+    let env = if include_env {
+        config::Source::collect(&environment_source()).map_err(map_static_config_error)?
+    } else {
+        config::Map::new()
+    };
+    super::auth_secrets::refuse_unusable_auth_keys(file_content, |key| {
+        env.get(key)
+            .and_then(|value| value.clone().into_string().ok())
     })
 }
 
@@ -485,7 +556,11 @@ impl ConfigLocation {
                 self.path.display()
             )));
         }
-        let mut config = load_read_only_from_path(self.base_dir(), &self.path, true)?;
+        let mut config = load_read_only_from_path(
+            self.base_dir(),
+            &self.path,
+            Some(&EnvironmentKeys::from_process(ENV_PREFIX)),
+        )?;
         self.absolutize(&mut config);
         Ok(config)
     }
@@ -501,7 +576,12 @@ impl ConfigLocation {
     /// generated stable keys as needed, loads and validates the configuration,
     /// and absolutizes runtime paths against this location.
     pub fn initialize(&self) -> Result<LoadedConfig> {
-        let mut loaded = load_from_path(self.base_dir(), &self.path, None, true)?;
+        let mut loaded = load_from_path(
+            self.base_dir(),
+            &self.path,
+            None,
+            Some(&EnvironmentKeys::from_process(ENV_PREFIX)),
+        )?;
         self.absolutize(&mut loaded.config);
         Ok(loaded)
     }

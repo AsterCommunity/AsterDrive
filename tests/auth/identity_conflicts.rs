@@ -626,19 +626,7 @@ async fn deleting_an_account_revokes_its_links() {
             .await
             .is_err()
     );
-    // TODO(AF #400): read through the verification store's test-support read.
-    let token_rows = state
-        .writer_db()
-        .query_one_raw(sea_orm::Statement::from_string(
-            state.writer_db().get_database_backend(),
-            "SELECT COUNT(*) FROM aster_forge_auth_verification_tokens",
-        ))
-        .await
-        .unwrap()
-        .unwrap()
-        .try_get_by_index::<i64>(0)
-        .unwrap();
-    assert_eq!(token_rows, 0);
+    assert!(common::stored_verification_links(&state).await.is_empty());
 }
 
 /// Identities are stored canonical (lowercased) and searched case-insensitively on every

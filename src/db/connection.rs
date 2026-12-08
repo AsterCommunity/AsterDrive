@@ -55,7 +55,7 @@ pub async fn migrate(
 
 /// Writes the operator detail of failed migrations. Never send it to a client.
 fn report_migration_failure(
-    error: &aster_drive_migration::MigrationError,
+    error: &aster_forge_db_migration::ForgeMigrationsError,
     out: &mut impl std::io::Write,
 ) {
     if let Err(write_error) = writeln!(
@@ -147,11 +147,13 @@ mod tests {
 
     #[test]
     fn migration_failure_report_writes_the_operator_detail() {
-        let error = aster_drive_migration::MigrationError::SqliteWriterPool { max_connections: 4 };
+        let error = aster_forge_db_migration::ForgeMigrationsError::SqliteWriterPool {
+            max_connections: Some(4),
+        };
         let mut out = Vec::new();
         super::report_migration_failure(&error, &mut out);
         let text = String::from_utf8(out).expect("report should be UTF-8");
         assert!(text.starts_with("database migrations failed: "));
-        assert!(text.contains("configured maximum is 4"));
+        assert!(text.contains("exactly one connection"));
     }
 }

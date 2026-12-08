@@ -2,7 +2,8 @@
 //! paging every row holding an envelope and replacing a sealed value only while the row still
 //! holds what was read, so concurrent reseals and newer writes are never overwritten.
 //!
-//! TODO(v1.0.0): remove legacy MFA and storage credential envelope migration
+//! TODO(1.0): legacy MFA and storage credential envelope reseal; remove when every supported
+//! upgrade path starts from a release that seals with MasterKey
 
 use chrono::{DateTime, Utc};
 use sea_orm::{
