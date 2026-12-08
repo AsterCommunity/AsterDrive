@@ -35,9 +35,13 @@ async fn database() -> DatabaseConnection {
     .expect("legacy envelope test database should connect")
     .writer()
     .clone();
-    crate::db::connection::migrate(&db, aster_forge_utils::id::RuntimeId::generate())
-        .await
-        .expect("legacy envelope test migrations should run");
+    crate::db::connection::migrate(
+        &db,
+        aster_forge_utils::id::RuntimeId::generate(),
+        std::sync::Arc::new(aster_forge_utils::time::SystemClock),
+    )
+    .await
+    .expect("legacy envelope test migrations should run");
     db
 }
 
@@ -132,7 +136,7 @@ async fn insert_setup_flow(
     expires_in: Duration,
 ) -> i64 {
     mfa_totp_setup_flow::ActiveModel {
-        flow_token_hash: Set(aster_forge_external_auth::normalize::token_hash(&format!(
+        flow_token_hash: Set(aster_forge_crypto::TokenHash::of(&format!(
             "mfs_{user_id}_{expires_in}"
         ))
         .into()),
