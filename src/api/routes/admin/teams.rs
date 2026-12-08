@@ -215,6 +215,7 @@ pub async fn restore_team(
     ),
     responses(
         (status = 200, description = "Team audit log entries", body = inline(ApiResponse<aster_forge_api::CursorPage<audit::TeamAuditEntryInfo, String>>)),
+        (status = 400, description = "Invalid cursor"),
         (status = 401, description = crate::api::constants::OPENAPI_UNAUTHORIZED),
         (status = 403, description = "Forbidden"),
         (status = 404, description = crate::api::constants::OPENAPI_NOT_FOUND),
