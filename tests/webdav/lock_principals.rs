@@ -549,3 +549,38 @@ async fn a_refresh_whose_lock_expires_meanwhile_fails_and_the_lock_stays_gone() 
         204
     );
 }
+
+/// Test 7. A token counts as submitted wherever it appears in `If` (RFC 4918 §7.5.2, §10.4.1),
+/// here tagged with a member of the locked collection.
+#[actix_web::test]
+async fn a_token_tagged_with_a_member_url_is_submitted_for_the_collection_lock() {
+    let (app, state) = setup_with_webdav!(with_state);
+    let TeamPrincipals { alice, .. } = team_principals(&state).await;
+    assert_eq!(dav!(app, alice, "MKCOL", "/webdav/locked/").0, 201);
+    assert_eq!(
+        dav!(app, alice, "PUT", "/webdav/locked/member", [], "m").0,
+        201
+    );
+    let (_, token, _) = dav!(
+        app,
+        alice,
+        "LOCK",
+        "/webdav/locked/",
+        [("Depth", "infinity"), ("Content-Type", "application/xml")],
+        EXCLUSIVE
+    );
+    let token = token.unwrap();
+    let put = dav!(
+        app,
+        alice,
+        "PUT",
+        "/webdav/locked/member",
+        [("If", tagged("/locked/member", &token))],
+        "changed"
+    );
+    assert_eq!(put.0, 204);
+    assert_eq!(
+        dav!(app, alice, "GET", "/webdav/locked/member").2,
+        "changed"
+    );
+}

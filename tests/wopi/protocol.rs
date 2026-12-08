@@ -3237,3 +3237,5 @@ async fn test_wopi_rejects_blank_access_token_query() {
     let body: Value = test::read_body_json(resp).await;
     assert_eq!(body["msg"], "value cannot be empty");
 }
+
+mod co_edit;
