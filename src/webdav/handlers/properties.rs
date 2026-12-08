@@ -658,21 +658,19 @@ async fn preload_property_values(
             dead_properties.insert(path.clone(), properties);
         }
     }
-    let locks = if requirements.locks && include_property_content {
-        targets
-            .iter()
-            .map(|(path, _)| {
-                let locks = request_locks
-                    .iter()
-                    .filter(|lock| lock.covers(path))
-                    .map(|lock| lock_xml(lock, prefix))
-                    .collect();
-                (path.clone(), locks)
-            })
-            .collect()
-    } else {
-        HashMap::new()
-    };
+    let mut locks = HashMap::new();
+    if requirements.locks && include_property_content {
+        let mut remaining = super::lock_budget::PAGE_LOCK_METADATA_BUDGET;
+        for (path, _) in targets {
+            let mut covering = Vec::new();
+            for lock in request_locks.iter().filter(|lock| lock.covers(path)) {
+                super::lock_budget::reserve(&mut remaining, super::lock_budget::lock_cost(lock))
+                    .map_err(PropfindPreloadError::Backend)?;
+                covering.push(lock_xml(lock, prefix));
+            }
+            locks.insert(path.clone(), covering);
+        }
+    }
     Ok(PropfindPreload {
         dead_properties,
         locks,
