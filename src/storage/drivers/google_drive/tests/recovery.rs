@@ -11,6 +11,7 @@ fn driver(peer: &HttpFixture) -> GoogleDriveDriver {
         false,
         String::new(),
         Duration::from_secs(10),
+        crate::storage::test_clock(),
     )
     .unwrap();
     driver.api = format!("{}/drive/v3", peer.base);
@@ -189,6 +190,7 @@ async fn truncated_download_body_returns_a_retryable_error_instead_of_partial_by
         false,
         String::new(),
         Duration::from_secs(10),
+        crate::storage::test_clock(),
     )
     .unwrap();
     driver.api = format!("{base}/drive/v3");

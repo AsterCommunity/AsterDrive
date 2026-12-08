@@ -163,7 +163,10 @@ impl StorageConnector for LocalConnector {
         let _ = (context, credential);
         let config: LocalConnectorConfigV1 =
             super::common::decode_normalized_connector_config(connector_config)?;
-        Ok(Box::new(LocalDriver::new(&config.base_path)?))
+        Ok(Box::new(LocalDriver::new(
+            &config.base_path,
+            context.clock().clone(),
+        )?))
     }
 
     fn build_runtime_driver(
@@ -173,7 +176,7 @@ impl StorageConnector for LocalConnector {
     ) -> Result<super::StorageConnectorDriver> {
         let config = Self::decode_config(policy)?;
         Ok(super::StorageConnectorDriver::storage(std::sync::Arc::new(
-            LocalDriver::new(&config.base_path)?,
+            LocalDriver::new(&config.base_path, registry.clock().clone())?,
         )))
     }
 

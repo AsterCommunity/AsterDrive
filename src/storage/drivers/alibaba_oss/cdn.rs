@@ -4,7 +4,6 @@
 //! Type A authenticates the encoded path, timestamp, nonce and uid, not
 //! arbitrary query parameters or response-header overrides.
 
-use aster_forge_utils::time::{SystemClock, TimeSource as _};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use aster_drive_storage::{
@@ -97,9 +96,9 @@ impl CdnConfig {
         path: &str,
         expires: Duration,
         options: &DirectDownloadOptions,
+        now: chrono::DateTime<chrono::Utc>,
     ) -> Result<Option<DirectDownloadRequest>> {
-        // Wall clock: sent to the provider, which checks it against its own clock.
-        let now = std::time::SystemTime::from(SystemClock.now())
+        let now = std::time::SystemTime::from(now)
             .duration_since(UNIX_EPOCH)
             .map_err(|_| {
                 storage_driver_error(
@@ -222,7 +221,7 @@ mod tests {
         config.download_delivery = OssDownloadDelivery::AlibabaCdnTypeA;
         let mut credentials = sample_credentials();
         credentials.cdn_auth_key = Some("aliyuncdnexp1234".into());
-        match super::super::AlibabaOssDriver::new(config, credentials)
+        match super::super::AlibabaOssDriver::new(config, credentials, crate::storage::test_clock())
             .unwrap()
             .download_delivery
         {

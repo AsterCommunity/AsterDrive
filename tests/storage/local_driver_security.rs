@@ -22,7 +22,8 @@ mod tests {
         std::os::unix::fs::symlink(&outside, base.join("escape"))
             .expect("symlink escape should be created");
 
-        let driver = LocalDriver::new(&base.to_string_lossy()).expect("driver should initialize");
+        let driver = LocalDriver::new(&base.to_string_lossy(), crate::common::system_clock())
+            .expect("driver should initialize");
         let result = driver.put("escape/pwned.txt", b"nope").await;
 
         assert!(result.is_err());

@@ -109,8 +109,11 @@ mod tests {
                     std::env::temp_dir().join(format!("upload-body-{}", uuid::Uuid::new_v4()));
                 tokio::fs::create_dir_all(&root).await.unwrap();
                 let driver = Arc::new(
-                    crate::storage::drivers::local::LocalDriver::new(root.to_str().unwrap())
-                        .unwrap(),
+                    crate::storage::drivers::local::LocalDriver::new(
+                        root.to_str().unwrap(),
+                        crate::storage::test_clock(),
+                    )
+                    .unwrap(),
                 );
                 driver.put("object.bin", b"original").await.unwrap();
                 let logs = crate::runtime::test_logs::TestLogs::default();

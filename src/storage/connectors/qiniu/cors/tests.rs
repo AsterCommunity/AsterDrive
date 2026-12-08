@@ -106,7 +106,7 @@ fn origins_follow_cos_canonicalization_and_entire_invalid_config_fails_closed() 
 async fn draft_and_saved_actions_fail_before_provider_io_for_bad_values_or_missing_origins() {
     let db = sea_orm::Database::connect("sqlite::memory:").await.unwrap();
     let config = crate::config::Config::default();
-    let registry = crate::storage::DriverRegistry::noop().unwrap();
+    let registry = crate::storage::DriverRegistry::noop(crate::storage::test_clock()).unwrap();
     let runtime = crate::config::RuntimeConfig::new();
     let context = StorageConnectorContext::new(
         &db,
@@ -174,7 +174,7 @@ async fn edited_draft_credentials_keep_saved_secret_accept_rotation_and_reject_o
     test_support::migrate_current_storage_test_schema(&db).await;
     let mut config = crate::config::Config::default();
     config.auth.storage_credential_secret_key = "qiniu-cors-tests-encryption-master-key-32".into();
-    let registry = crate::storage::DriverRegistry::noop().unwrap();
+    let registry = crate::storage::DriverRegistry::noop(crate::storage::test_clock()).unwrap();
     let runtime = runtime(r#"["https://drive.test"]"#);
     let context = StorageConnectorContext::new(
         &db,

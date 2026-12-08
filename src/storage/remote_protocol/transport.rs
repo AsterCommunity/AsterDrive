@@ -1,4 +1,3 @@
-use aster_forge_utils::time::{SystemClock, TimeSource as _};
 use std::sync::{Arc, LazyLock};
 use std::time::Duration;
 
@@ -225,10 +224,17 @@ pub struct DirectHttpTransport {
     access_key: String,
     secret_key: String,
     client: aster_forge_http::HttpClient,
+    /// The process clock, read for request signatures and presigned expiries.
+    clock: aster_forge_db::clock::Clock,
 }
 
 impl DirectHttpTransport {
-    pub fn new(base_url: &str, access_key: &str, secret_key: &str) -> Result<Self> {
+    pub fn new(
+        base_url: &str,
+        access_key: &str,
+        secret_key: &str,
+        clock: aster_forge_db::clock::Clock,
+    ) -> Result<Self> {
         let base_url = normalize_remote_base_url(base_url)?;
         if base_url.is_empty() {
             return Err(AsterError::validation_error(
@@ -250,6 +256,7 @@ impl DirectHttpTransport {
             access_key: access_key.trim().to_string(),
             secret_key: secret_key.to_string(),
             client: remote_http_client()?,
+            clock,
         })
     }
 
@@ -278,8 +285,10 @@ impl RemoteTransport for DirectHttpTransport {
         let content_length = request.body.content_length()?;
         let body_sha256 = request.body.body_sha256();
         let url = self.url_for_request(&request.path_and_query)?;
-        // Wall clock: inter-node signature timestamp; the peer checks it against its own clock.
-        let request_timestamp = SystemClock.now().timestamp();
+        // The peer checks the signature timestamp against its own clock.
+        let request_timestamp = crate::storage::drivers::driver_time(&self.clock)
+            .map_err(AsterError::from)?
+            .timestamp();
         let request_nonce = uuid::Uuid::new_v4().to_string();
         let mut builder = signed_request(
             &self.client,
@@ -344,7 +353,8 @@ impl RemoteTransport for DirectHttpTransport {
     ) -> Result<String> {
         let mut url = self.url_for_request(path_and_query)?;
         let request_target = path_and_query_for_url(&url);
-        let expires_at = presigned_expires_at(expires)?;
+        let expires_at =
+            presigned_expires_at(expires, crate::storage::drivers::driver_time(&self.clock)?)?;
         let signature = super::auth::sign_presigned_request(
             &self.secret_key,
             method.as_str(),
@@ -851,7 +861,7 @@ fn remote_http_client() -> Result<aster_forge_http::HttpClient> {
     })
 }
 
-fn presigned_expires_at(expires: Duration) -> Result<i64> {
+fn presigned_expires_at(expires: Duration, now: chrono::DateTime<chrono::Utc>) -> Result<i64> {
     let expires_secs = i64::try_from(expires.as_secs()).map_err(|_| {
         crate::errors::storage_driver_error(
             StorageErrorKind::Precondition,
@@ -865,17 +875,13 @@ fn presigned_expires_at(expires: Duration) -> Result<i64> {
         ));
     }
 
-    // Wall clock: presigned expiry checked by the follower against its own clock.
-    SystemClock
-        .now()
-        .timestamp()
-        .checked_add(expires_secs)
-        .ok_or_else(|| {
-            crate::errors::storage_driver_error(
-                StorageErrorKind::Precondition,
-                "remote presigned URL expiry overflow",
-            )
-        })
+    // The follower checks the expiry against its own clock.
+    now.timestamp().checked_add(expires_secs).ok_or_else(|| {
+        crate::errors::storage_driver_error(
+            StorageErrorKind::Precondition,
+            "remote presigned URL expiry overflow",
+        )
+    })
 }
 
 #[cfg(test)]

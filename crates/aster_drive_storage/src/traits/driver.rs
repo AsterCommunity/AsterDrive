@@ -5,7 +5,6 @@
 //! 属于 `StorageDriver`，应放在 `storage::connectors` 和 connector descriptor。
 
 use crate::error::{MapStorageErr, Result, StorageErrorKind, storage_driver_error};
-use aster_forge_utils::time::{SystemClock, TimeSource as _};
 use async_trait::async_trait;
 use chrono::{DateTime, Utc};
 use serde::{Deserialize, Serialize};
@@ -96,16 +95,20 @@ pub struct DirectDownloadRequest {
 }
 
 impl DirectDownloadRequest {
-    /// Builds a request for a temporary URL that expires after `expires_in`.
+    /// Builds a request for a temporary URL that expires `expires_in` after `now`.
     ///
     /// If the duration cannot be represented as a `chrono::Duration` or the
     /// resulting timestamp overflows, `expires_at` stays `None` rather than
     /// failing the constructor.
-    pub fn temporary_url(url: impl Into<String>, expires_in: std::time::Duration) -> Self {
-        // Wall clock: informational expiry of a provider URL; the provider enforces it.
+    pub fn temporary_url(
+        url: impl Into<String>,
+        expires_in: std::time::Duration,
+        now: DateTime<Utc>,
+    ) -> Self {
+        // Informational expiry of a provider URL; the provider enforces it.
         let expires_at = chrono::Duration::from_std(expires_in)
             .ok()
-            .and_then(|duration| SystemClock.now().checked_add_signed(duration));
+            .and_then(|duration| now.checked_add_signed(duration));
         Self {
             url: url.into(),
             credentials: DirectDownloadCredentials::Omit,

@@ -337,11 +337,7 @@ fn stream_frame_encode_rejects_metadata_above_limit() {
 
 #[tokio::test]
 async fn registry_send_dispatches_to_poll_connection_and_completes_response() {
-    let registry = Arc::new(RemoteTunnelRegistry::new(
-        aster_forge_db::clock::Clock::new(std::sync::aster_forge_db::clock::Clock::new(Arc::new(
-            aster_forge_utils::time::SystemClock,
-        ))),
-    ));
+    let registry = Arc::new(RemoteTunnelRegistry::new(crate::storage::test_clock()));
     let node = build_remote_node(42, "poll-access");
     let (request_rx, _registration) = registry.register_poll(&node);
     let send_handle = tokio::spawn({
@@ -420,11 +416,7 @@ async fn registry_send_dispatches_to_poll_connection_and_completes_response() {
 
 #[tokio::test]
 async fn registry_poll_accepts_body_at_exact_policy_limit() {
-    let registry = Arc::new(RemoteTunnelRegistry::new(
-        aster_forge_db::clock::Clock::new(std::sync::aster_forge_db::clock::Clock::new(Arc::new(
-            aster_forge_utils::time::SystemClock,
-        ))),
-    ));
+    let registry = Arc::new(RemoteTunnelRegistry::new(crate::storage::test_clock()));
     let node = build_remote_node(61, "poll-exact-limit");
     let (request_rx, _registration) = registry.register_poll(&node);
     let exact_limit =
@@ -491,11 +483,7 @@ async fn registry_poll_accepts_body_at_exact_policy_limit() {
 
 #[tokio::test]
 async fn registry_poll_rejects_one_byte_over_policy_limit_before_dispatch() {
-    let registry = Arc::new(RemoteTunnelRegistry::new(
-        aster_forge_db::clock::Clock::new(std::sync::aster_forge_db::clock::Clock::new(Arc::new(
-            aster_forge_utils::time::SystemClock,
-        ))),
-    ));
+    let registry = Arc::new(RemoteTunnelRegistry::new(crate::storage::test_clock()));
     let node = build_remote_node(62, "poll-over-limit");
     let (request_rx, _registration) = registry.register_poll(&node);
 
@@ -527,11 +515,7 @@ async fn registry_poll_rejects_one_byte_over_policy_limit_before_dispatch() {
 
 #[tokio::test]
 async fn registry_poll_rejects_oversized_metadata_before_dispatch() {
-    let registry = Arc::new(RemoteTunnelRegistry::new(
-        aster_forge_db::clock::Clock::new(std::sync::aster_forge_db::clock::Clock::new(Arc::new(
-            aster_forge_utils::time::SystemClock,
-        ))),
-    ));
+    let registry = Arc::new(RemoteTunnelRegistry::new(crate::storage::test_clock()));
     let node = build_remote_node(63, "poll-metadata-over-limit");
     let (request_rx, _registration) = registry.register_poll(&node);
     let oversized_path = format!(
@@ -567,11 +551,7 @@ async fn registry_poll_rejects_oversized_metadata_before_dispatch() {
 
 #[tokio::test]
 async fn poll_last_handshake_keeps_tunnel_online_between_poll_cycles() {
-    let registry = RemoteTunnelRegistry::new(aster_forge_db::clock::Clock::new(
-        std::sync::aster_forge_db::clock::Clock::new(Arc::new(
-            aster_forge_utils::time::SystemClock,
-        )),
-    ));
+    let registry = RemoteTunnelRegistry::new(crate::storage::test_clock());
     let node = build_remote_node(43, "poll-online-gap");
     let (_request_rx, registration) = registry.register_poll(&node);
     drop(registration);
@@ -584,11 +564,7 @@ async fn poll_last_handshake_keeps_tunnel_online_between_poll_cycles() {
 
 #[tokio::test]
 async fn stale_poll_registration_guard_does_not_remove_newer_connection() {
-    let registry = Arc::new(RemoteTunnelRegistry::new(
-        aster_forge_db::clock::Clock::new(std::sync::aster_forge_db::clock::Clock::new(Arc::new(
-            aster_forge_utils::time::SystemClock,
-        ))),
-    ));
+    let registry = Arc::new(RemoteTunnelRegistry::new(crate::storage::test_clock()));
     let node = build_remote_node(50, "poll-reconnect");
     let (_stale_rx, stale_guard) = registry.register_poll(&node);
     let (current_rx, _current_guard) = registry.register_poll(&node);
@@ -649,11 +625,7 @@ async fn stale_poll_registration_guard_does_not_remove_newer_connection() {
 
 #[tokio::test]
 async fn poll_request_sender_does_not_remove_connection_for_same_key_wrong_node() {
-    let registry = Arc::new(RemoteTunnelRegistry::new(
-        aster_forge_db::clock::Clock::new(std::sync::aster_forge_db::clock::Clock::new(Arc::new(
-            aster_forge_utils::time::SystemClock,
-        ))),
-    ));
+    let registry = Arc::new(RemoteTunnelRegistry::new(crate::storage::test_clock()));
     let node = build_remote_node(56, "poll-shared-key");
     let wrong_node = build_remote_node(57, "poll-shared-key");
     let (request_rx, _registration) = registry.register_poll(&node);
@@ -730,11 +702,7 @@ async fn poll_request_sender_does_not_remove_connection_for_same_key_wrong_node(
 
 #[tokio::test]
 async fn poll_completion_rejects_wrong_node_without_consuming_pending() {
-    let registry = Arc::new(RemoteTunnelRegistry::new(
-        aster_forge_db::clock::Clock::new(std::sync::aster_forge_db::clock::Clock::new(Arc::new(
-            aster_forge_utils::time::SystemClock,
-        ))),
-    ));
+    let registry = Arc::new(RemoteTunnelRegistry::new(crate::storage::test_clock()));
     let node = build_remote_node(51, "poll-owner");
     let wrong_node = build_remote_node(52, "poll-wrong");
     let (request_rx, _registration) = registry.register_poll(&node);
@@ -796,11 +764,7 @@ async fn poll_completion_rejects_wrong_node_without_consuming_pending() {
 
 #[test]
 fn registry_tracks_stream_lane_until_registration_guard_drops() {
-    let registry = Arc::new(RemoteTunnelRegistry::new(
-        aster_forge_db::clock::Clock::new(std::sync::aster_forge_db::clock::Clock::new(Arc::new(
-            aster_forge_utils::time::SystemClock,
-        ))),
-    ));
+    let registry = Arc::new(RemoteTunnelRegistry::new(crate::storage::test_clock()));
     let node = build_remote_node(43, "stream-access");
 
     let (lane_id, _request_rx, guard) = registry.register_stream_lane(&node);
@@ -813,11 +777,7 @@ fn registry_tracks_stream_lane_until_registration_guard_drops() {
 
 #[tokio::test]
 async fn registry_reports_stream_lane_busy_only_for_matching_in_flight_request() {
-    let registry = Arc::new(RemoteTunnelRegistry::new(
-        aster_forge_db::clock::Clock::new(std::sync::aster_forge_db::clock::Clock::new(Arc::new(
-            aster_forge_utils::time::SystemClock,
-        ))),
-    ));
+    let registry = Arc::new(RemoteTunnelRegistry::new(crate::storage::test_clock()));
     let node = build_remote_node(45, "stream-busy");
     let (lane_id, mut request_rx, _guard) = registry.register_stream_lane(&node);
     let send_handle = tokio::spawn({
@@ -874,11 +834,7 @@ async fn registry_reports_stream_lane_busy_only_for_matching_in_flight_request()
 
 #[tokio::test]
 async fn registry_stream_invalid_start_does_not_consume_pending_response() {
-    let registry = Arc::new(RemoteTunnelRegistry::new(
-        aster_forge_db::clock::Clock::new(std::sync::aster_forge_db::clock::Clock::new(Arc::new(
-            aster_forge_utils::time::SystemClock,
-        ))),
-    ));
+    let registry = Arc::new(RemoteTunnelRegistry::new(crate::storage::test_clock()));
     let node = build_remote_node(53, "stream-invalid-start");
     let (lane_id, mut request_rx, _guard) = registry.register_stream_lane(&node);
     let send_handle = tokio::spawn({
@@ -936,11 +892,7 @@ async fn registry_stream_invalid_start_does_not_consume_pending_response() {
 
 #[tokio::test]
 async fn registry_stream_request_roundtrips_start_body_and_end() {
-    let registry = Arc::new(RemoteTunnelRegistry::new(
-        aster_forge_db::clock::Clock::new(std::sync::aster_forge_db::clock::Clock::new(Arc::new(
-            aster_forge_utils::time::SystemClock,
-        ))),
-    ));
+    let registry = Arc::new(RemoteTunnelRegistry::new(crate::storage::test_clock()));
     let node = build_remote_node(44, "stream-roundtrip");
     let (lane_id, mut request_rx, _guard) = registry.register_stream_lane(&node);
 
@@ -1056,11 +1008,7 @@ async fn registry_stream_request_roundtrips_start_body_and_end() {
 
 #[tokio::test]
 async fn registry_serializes_stream_requests_on_single_lane_until_body_drops() {
-    let registry = Arc::new(RemoteTunnelRegistry::new(
-        aster_forge_db::clock::Clock::new(std::sync::aster_forge_db::clock::Clock::new(Arc::new(
-            aster_forge_utils::time::SystemClock,
-        ))),
-    ));
+    let registry = Arc::new(RemoteTunnelRegistry::new(crate::storage::test_clock()));
     let node = build_remote_node(54, "stream-single-lane");
     let (lane_id, mut request_rx, _guard) = registry.register_stream_lane(&node);
 
@@ -1164,11 +1112,7 @@ async fn registry_serializes_stream_requests_on_single_lane_until_body_drops() {
 
 #[tokio::test]
 async fn registry_allows_concurrent_stream_requests_on_multiple_lanes() {
-    let registry = Arc::new(RemoteTunnelRegistry::new(
-        aster_forge_db::clock::Clock::new(std::sync::aster_forge_db::clock::Clock::new(Arc::new(
-            aster_forge_utils::time::SystemClock,
-        ))),
-    ));
+    let registry = Arc::new(RemoteTunnelRegistry::new(crate::storage::test_clock()));
     let node = build_remote_node(55, "stream-multi-lane");
     let (lane_a, mut request_rx_a, _guard_a) = registry.register_stream_lane(&node);
     let (lane_b, mut request_rx_b, _guard_b) = registry.register_stream_lane(&node);
@@ -1250,11 +1194,7 @@ async fn registry_allows_concurrent_stream_requests_on_multiple_lanes() {
 
 #[tokio::test]
 async fn registry_stream_completion_rejects_wrong_node_and_lane_without_consuming_pending() {
-    let registry = Arc::new(RemoteTunnelRegistry::new(
-        aster_forge_db::clock::Clock::new(std::sync::aster_forge_db::clock::Clock::new(Arc::new(
-            aster_forge_utils::time::SystemClock,
-        ))),
-    ));
+    let registry = Arc::new(RemoteTunnelRegistry::new(crate::storage::test_clock()));
     let node = build_remote_node(45, "stream-owner");
     let wrong_node = build_remote_node(46, "stream-wrong");
     let (lane_id, mut request_rx, _guard) = registry.register_stream_lane(&node);
@@ -1325,11 +1265,7 @@ async fn registry_stream_completion_rejects_wrong_node_and_lane_without_consumin
 
 #[tokio::test]
 async fn registry_stream_error_frame_fails_waiting_start() {
-    let registry = Arc::new(RemoteTunnelRegistry::new(
-        aster_forge_db::clock::Clock::new(std::sync::aster_forge_db::clock::Clock::new(Arc::new(
-            aster_forge_utils::time::SystemClock,
-        ))),
-    ));
+    let registry = Arc::new(RemoteTunnelRegistry::new(crate::storage::test_clock()));
     let node = build_remote_node(47, "stream-error");
     let (lane_id, mut request_rx, _guard) = registry.register_stream_lane(&node);
 
@@ -1376,11 +1312,7 @@ async fn registry_stream_error_frame_fails_waiting_start() {
 
 #[tokio::test]
 async fn registry_stream_error_frame_after_start_surfaces_as_body_read_error() {
-    let registry = Arc::new(RemoteTunnelRegistry::new(
-        aster_forge_db::clock::Clock::new(std::sync::aster_forge_db::clock::Clock::new(Arc::new(
-            aster_forge_utils::time::SystemClock,
-        ))),
-    ));
+    let registry = Arc::new(RemoteTunnelRegistry::new(crate::storage::test_clock()));
     let node = build_remote_node(49, "stream-body-error");
     let (lane_id, mut request_rx, _guard) = registry.register_stream_lane(&node);
 
@@ -1444,11 +1376,7 @@ async fn registry_stream_error_frame_after_start_surfaces_as_body_read_error() {
 
 #[tokio::test]
 async fn registry_stream_body_send_failure_notifies_follower_and_releases_pending() {
-    let registry = Arc::new(RemoteTunnelRegistry::new(
-        aster_forge_db::clock::Clock::new(std::sync::aster_forge_db::clock::Clock::new(Arc::new(
-            aster_forge_utils::time::SystemClock,
-        ))),
-    ));
+    let registry = Arc::new(RemoteTunnelRegistry::new(crate::storage::test_clock()));
     let node = build_remote_node(58, "stream-reader-drop");
     let (lane_id, mut request_rx, _guard) = registry.register_stream_lane(&node);
 
@@ -1527,11 +1455,7 @@ async fn registry_stream_body_send_failure_notifies_follower_and_releases_pendin
 
 #[tokio::test]
 async fn dropping_stream_registration_fails_pending_stream_request_and_releases_lane() {
-    let registry = Arc::new(RemoteTunnelRegistry::new(
-        aster_forge_db::clock::Clock::new(std::sync::aster_forge_db::clock::Clock::new(Arc::new(
-            aster_forge_utils::time::SystemClock,
-        ))),
-    ));
+    let registry = Arc::new(RemoteTunnelRegistry::new(crate::storage::test_clock()));
     let node = build_remote_node(48, "stream-drop");
     let (lane_id, mut request_rx, guard) = registry.register_stream_lane(&node);
 

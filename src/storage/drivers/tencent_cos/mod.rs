@@ -52,6 +52,8 @@ pub struct TencentCosDriver {
     download_delivery: CosDownloadDelivery,
     cdn_auth_validity_seconds: u32,
     cdn_auth_key: Option<String>,
+    /// The process clock, read for provider signatures and reported times.
+    clock: aster_forge_db::clock::Clock,
 }
 
 /// COS 驱动的连接与下载交付配置。
@@ -245,6 +247,7 @@ impl TencentCosDriver {
     pub fn new(
         config: TencentCosDriverConfig,
         credentials: TencentCosStaticCredentials,
+        clock: aster_forge_db::clock::Clock,
     ) -> Result<Self> {
         Self::validate_config(&config, &credentials)?;
         let normalized = normalize_s3_endpoint_and_bucket(&config.endpoint, &config.bucket)
@@ -272,6 +275,7 @@ impl TencentCosDriver {
                 true => S3DriverOptions::path_style(),
                 false => S3DriverOptions::virtual_hosted_style(),
             },
+            clock.clone(),
             |builder| {
                 signing::configure_cos_auth(
                     builder,
@@ -306,6 +310,7 @@ impl TencentCosDriver {
             download_delivery: config.download_delivery,
             cdn_auth_validity_seconds: config.cdn_auth_validity_seconds,
             cdn_auth_key: credentials.cdn_auth_key,
+            clock,
         })
     }
 
@@ -354,7 +359,11 @@ impl DirectDownloadStorageDriver for TencentCosDriver {
                 let expires =
                     super::s3::presigned::clamp_presign_ttl(expires, "COS resolve_download_url");
                 let url = self.signed_custom_download_url(path, expires, &options)?;
-                Ok(Some(DirectDownloadRequest::temporary_url(url, expires)))
+                Ok(Some(DirectDownloadRequest::temporary_url(
+                    url,
+                    expires,
+                    crate::storage::drivers::driver_time(&self.clock)?,
+                )))
             }
             CosDownloadDelivery::CosOrigin => {
                 self.storage

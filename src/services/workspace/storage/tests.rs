@@ -115,6 +115,7 @@ impl CountingUploadDriver {
         Self {
             inner: crate::storage::drivers::local::LocalDriver::new(
                 &crate::storage::connectors::test_support::local_base_path(policy),
+                crate::storage::test_clock(),
             )
             .expect("counting test driver should initialize"),
             put_file_count: AtomicUsize::new(0),
@@ -360,6 +361,7 @@ impl BlockingPutFileDriver {
             Self {
                 inner: crate::storage::drivers::local::LocalDriver::new(
                     &crate::storage::connectors::test_support::local_base_path(policy),
+                    crate::storage::test_clock(),
                 )
                 .expect("blocking test driver should initialize"),
                 put_file_entered: Mutex::new(Some(entered_tx)),
@@ -476,6 +478,7 @@ impl BlockingLocalPathDriver {
             Self {
                 inner: crate::storage::drivers::local::LocalDriver::new(
                     &crate::storage::connectors::test_support::local_base_path(policy),
+                    crate::storage::test_clock(),
                 )
                 .expect("blocking local path test driver should initialize"),
                 target_entered: Mutex::new(Some(entered_tx)),
@@ -831,6 +834,7 @@ impl CancelAfterLocalPathDriver {
         Self {
             inner: crate::storage::drivers::local::LocalDriver::new(
                 &crate::storage::connectors::test_support::local_base_path(policy),
+                crate::storage::test_clock(),
             )
             .expect("cancel after local path test driver should initialize"),
             cancelled,
@@ -992,7 +996,8 @@ pub(crate) async fn build_test_state() -> (
         forge_stores: forge_stores.clone(),
         rate_limiter: crate::runtime::test_support::memory_rate_limiter().await,
         driver_registry: Arc::new(
-            DriverRegistry::noop().expect("built-in storage connector registry"),
+            DriverRegistry::noop(crate::storage::test_clock())
+                .expect("built-in storage connector registry"),
         ),
         runtime_config: runtime_config.clone(),
         policy_snapshot: Arc::new(PolicySnapshot::new()),

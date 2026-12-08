@@ -364,7 +364,8 @@ async fn log_uses_owned_writer_and_flush_keeps_admission_open() {
         forge_stores: forge_stores.clone(),
         rate_limiter: crate::runtime::test_support::memory_rate_limiter().await,
         driver_registry: std::sync::Arc::new(
-            crate::storage::DriverRegistry::noop().expect("built-in storage connector registry"),
+            crate::storage::DriverRegistry::noop(crate::storage::test_clock())
+                .expect("built-in storage connector registry"),
         ),
         runtime_config,
         policy_snapshot: std::sync::Arc::new(crate::storage::PolicySnapshot::new()),
@@ -485,7 +486,8 @@ async fn follower_state_can_record_allowed_audit_log() {
         audit_writer: crate::runtime::test_support::audit_writer(&forge_stores).await,
         db_handles: aster_forge_db::DbHandles::single(db.clone()),
         driver_registry: std::sync::Arc::new(
-            crate::storage::DriverRegistry::noop().expect("built-in storage connector registry"),
+            crate::storage::DriverRegistry::noop(crate::storage::test_clock())
+                .expect("built-in storage connector registry"),
         ),
         runtime_config,
         policy_snapshot: std::sync::Arc::new(crate::storage::PolicySnapshot::new()),
@@ -557,7 +559,8 @@ async fn log_with_details_skips_details_when_action_scope_excludes_action() {
         forge_stores: forge_stores.clone(),
         rate_limiter: crate::runtime::test_support::memory_rate_limiter().await,
         driver_registry: std::sync::Arc::new(
-            crate::storage::DriverRegistry::noop().expect("built-in storage connector registry"),
+            crate::storage::DriverRegistry::noop(crate::storage::test_clock())
+                .expect("built-in storage connector registry"),
         ),
         runtime_config,
         policy_snapshot: std::sync::Arc::new(crate::storage::PolicySnapshot::new()),

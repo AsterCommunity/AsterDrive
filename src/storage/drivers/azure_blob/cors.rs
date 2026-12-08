@@ -2,7 +2,6 @@
 //! omitted service properties remain unchanged by Set Blob Service Properties.
 //! <https://learn.microsoft.com/rest/api/storageservices/set-blob-service-properties>
 //! <https://learn.microsoft.com/rest/api/storageservices/cross-origin-resource-sharing--cors--support-for-the-azure-storage-services>
-use aster_forge_utils::time::{SystemClock, TimeSource as _};
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::time::Duration;
@@ -119,9 +118,7 @@ impl AzureBlobDriver {
         body: Option<String>,
     ) -> Result<(String, Option<String>)> {
         let url = self.blob_service_properties_url()?;
-        // Wall clock: sent to the provider, which checks it against its own clock.
-        let date = SystemClock
-            .now()
+        let date = crate::storage::drivers::driver_time(&self.clock)?
             .format("%a, %d %b %Y %H:%M:%S GMT")
             .to_string();
         let content_type = match body {

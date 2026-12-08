@@ -51,6 +51,7 @@ fn azure_driver(endpoint: &str, container: &str, base_path: &str) -> AzureBlobDr
             account_name: AZURITE_ACCOUNT.to_string(),
             account_key: AZURITE_ACCOUNT_KEY.to_string(),
         },
+        crate::common::system_clock(),
     )
     .expect("create AzureBlobDriver")
 }
@@ -708,8 +709,7 @@ async fn test_azure_blob_server_get_targets_configured_host_with_sas_query() {
             azure_cdn_cache_max_age_seconds: 300,
             ..Default::default()
         },
-        AzureBlobStaticCredentials { account_name: AZURITE_ACCOUNT.into(), account_key: AZURITE_ACCOUNT_KEY.into() },
-    ).unwrap();
+        AzureBlobStaticCredentials { account_name: AZURITE_ACCOUNT.into(), account_key: AZURITE_ACCOUNT_KEY.into() }, crate::common::system_clock()).unwrap();
     let body = driver.get("docs/space dir/文件+plus.txt").await.unwrap();
     assert_eq!(body, b"hello");
     let request = capture.await.unwrap();

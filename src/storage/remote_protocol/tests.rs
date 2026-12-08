@@ -589,8 +589,13 @@ fn ingress_profile_update_debug_redacts_optional_credentials() {
 
 #[test]
 fn storage_target_path_encodes_path_separators_inside_target_key() {
-    let client = RemoteStorageClient::new("http://storage.example.com", "ak", "sk")
-        .expect("remote client should build");
+    let client = RemoteStorageClient::new(
+        "http://storage.example.com",
+        "ak",
+        "sk",
+        crate::storage::test_clock(),
+    )
+    .expect("remote client should build");
 
     assert_eq!(
         client.storage_target_path(" a/b "),
@@ -600,11 +605,32 @@ fn storage_target_path_encodes_path_separators_inside_target_key() {
 
 #[test]
 fn remote_client_new_validates_required_fields_and_scheme() {
-    assert!(RemoteStorageClient::new("", "ak", "sk").is_err());
-    assert!(RemoteStorageClient::new("http://storage.example.com", "  ", "sk").is_err());
-    assert!(RemoteStorageClient::new("http://storage.example.com", "ak", "  ").is_err());
+    assert!(RemoteStorageClient::new("", "ak", "sk", crate::storage::test_clock()).is_err());
+    assert!(
+        RemoteStorageClient::new(
+            "http://storage.example.com",
+            "  ",
+            "sk",
+            crate::storage::test_clock()
+        )
+        .is_err()
+    );
+    assert!(
+        RemoteStorageClient::new(
+            "http://storage.example.com",
+            "ak",
+            "  ",
+            crate::storage::test_clock()
+        )
+        .is_err()
+    );
 
-    let err = match RemoteStorageClient::new("ftp://storage.example.com", "ak", "sk") {
+    let err = match RemoteStorageClient::new(
+        "ftp://storage.example.com",
+        "ak",
+        "sk",
+        crate::storage::test_clock(),
+    ) {
         Ok(_) => panic!("non-http scheme should fail"),
         Err(error) => error,
     };
@@ -613,9 +639,13 @@ fn remote_client_new_validates_required_fields_and_scheme() {
 
 #[test]
 fn remote_presigned_url_normalizes_base_url_and_rejects_invalid_expiry() {
-    let client =
-        RemoteStorageClient::new("http://storage.example.com/root/?q=1#frag", " ak ", "sk")
-            .expect("remote client should build");
+    let client = RemoteStorageClient::new(
+        "http://storage.example.com/root/?q=1#frag",
+        " ak ",
+        "sk",
+        crate::storage::test_clock(),
+    )
+    .expect("remote client should build");
 
     let url = client
         .presigned_url(
@@ -825,8 +855,13 @@ fn remote_status_error_preserves_known_api_codes() {
 #[tokio::test]
 async fn remote_client_object_profile_and_compose_paths_roundtrip() {
     let (server, log) = spawn_protocol_server().await;
-    let client = RemoteStorageClient::new(&server.base_url, " access-key ", "secret-key")
-        .expect("remote client should build");
+    let client = RemoteStorageClient::new(
+        &server.base_url,
+        " access-key ",
+        "secret-key",
+        crate::storage::test_clock(),
+    )
+    .expect("remote client should build");
 
     let capabilities = client
         .probe_capabilities()
@@ -1134,6 +1169,7 @@ async fn remote_client_maps_envelope_errors_and_missing_data() {
         &format!("http://127.0.0.1:{}", addr.port()),
         "access-key",
         "secret-key",
+        crate::storage::test_clock(),
     )
     .expect("remote client should build");
 
@@ -1155,6 +1191,7 @@ async fn remote_client_maps_envelope_errors_and_missing_data() {
         &format!("http://127.0.0.1:{}", addr.port()),
         "null-data",
         "secret-key",
+        crate::storage::test_clock(),
     )
     .expect("null-data client should build");
     let null_error = null_client
@@ -1238,6 +1275,7 @@ async fn remote_client_probe_rejects_v2_capabilities_without_capacity_support() 
         &format!("http://127.0.0.1:{}", addr.port()),
         "access-key",
         "secret-key",
+        crate::storage::test_clock(),
     )
     .expect("remote client should build");
 
@@ -1295,6 +1333,7 @@ async fn remote_client_capacity_maps_missing_data_and_unsupported_errors() {
         &format!("http://127.0.0.1:{}", missing_addr.port()),
         "access-key",
         "secret-key",
+        crate::storage::test_clock(),
     )
     .expect("missing client should build");
 
@@ -1334,6 +1373,7 @@ async fn remote_client_capacity_maps_missing_data_and_unsupported_errors() {
         &format!("http://127.0.0.1:{}", unsupported_addr.port()),
         "access-key",
         "secret-key",
+        crate::storage::test_clock(),
     )
     .expect("unsupported client should build");
 

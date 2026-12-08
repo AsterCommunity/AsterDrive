@@ -487,8 +487,10 @@ async fn build_deletion_test_state() -> (
     config.server.upload_temp_dir = temp_root.join(".uploads").to_string_lossy().into_owned();
 
     let driver = TrackingDeleteDriver::default();
-    let driver_registry =
-        Arc::new(DriverRegistry::noop().expect("built-in storage connector registry"));
+    let driver_registry = Arc::new(
+        DriverRegistry::noop(crate::storage::test_clock())
+            .expect("built-in storage connector registry"),
+    );
     driver_registry.insert_for_test(policy.id, Arc::new(driver.clone()));
     let policy_snapshot = Arc::new(PolicySnapshot::new());
     driver_registry
@@ -655,8 +657,13 @@ async fn cleanup_resolves_local_aliases_without_retaining_unrelated_roots() {
         )
         .unwrap()
         .unwrap();
-        let first_driver =
-            Arc::new(crate::storage::drivers::local::LocalDriver::new(&local.base_path).unwrap());
+        let first_driver = Arc::new(
+            crate::storage::drivers::local::LocalDriver::new(
+                &local.base_path,
+                crate::storage::test_clock(),
+            )
+            .unwrap(),
+        );
         state
             .driver_registry()
             .insert_for_test(policy.id, first_driver.clone());
@@ -685,7 +692,11 @@ async fn cleanup_resolves_local_aliases_without_retaining_unrelated_roots() {
         .unwrap()
         .unwrap();
         let other_driver = Arc::new(
-            crate::storage::drivers::local::LocalDriver::new(&other_local.base_path).unwrap(),
+            crate::storage::drivers::local::LocalDriver::new(
+                &other_local.base_path,
+                crate::storage::test_clock(),
+            )
+            .unwrap(),
         );
         state
             .driver_registry()

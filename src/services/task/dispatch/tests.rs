@@ -120,7 +120,8 @@ pub(super) async fn build_dispatch_test_state() -> crate::runtime::PrimaryAppSta
         forge_stores: forge_stores.clone(),
         rate_limiter: crate::runtime::test_support::memory_rate_limiter().await,
         driver_registry: Arc::new(
-            crate::storage::DriverRegistry::noop().expect("built-in storage connector registry"),
+            crate::storage::DriverRegistry::noop(crate::storage::test_clock())
+                .expect("built-in storage connector registry"),
         ),
         runtime_config,
         policy_snapshot: Arc::new(crate::storage::PolicySnapshot::new()),

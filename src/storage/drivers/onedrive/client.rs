@@ -239,7 +239,6 @@ impl fmt::Debug for StaticMicrosoftGraphAccessTokenProvider {
 #[cfg(test)]
 mod static_provider_tests {
     use super::*;
-    use aster_forge_utils::time::{SystemClock, TimeSource as _};
 
     #[test]
     fn debug_redacts_static_access_token() {
@@ -699,7 +698,11 @@ impl MicrosoftGraphClient {
 
     /// Reads drive quota; a drive without a quota facet reports
     /// [`StorageCapacityStatus::Unavailable`].
-    pub async fn capacity_info(&self, drive_id: &str) -> Result<StorageCapacityInfo> {
+    pub async fn capacity_info(
+        &self,
+        drive_id: &str,
+        observed_at: chrono::DateTime<chrono::Utc>,
+    ) -> Result<StorageCapacityInfo> {
         let drive: MicrosoftGraphDrive = self
             .get_json(
                 &format!("/drives/{}", encode_path_segment(drive_id)),
@@ -713,7 +716,7 @@ impl MicrosoftGraphClient {
                 available_bytes: None,
                 used_bytes: None,
                 source: "microsoft_graph".to_string(),
-                observed_at: SystemClock.now(),
+                observed_at,
             });
         };
         Ok(StorageCapacityInfo {
@@ -722,7 +725,7 @@ impl MicrosoftGraphClient {
             available_bytes: quota.remaining,
             used_bytes: quota.used,
             source: "microsoft_graph".to_string(),
-            observed_at: SystemClock.now(),
+            observed_at,
         })
     }
 

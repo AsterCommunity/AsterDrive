@@ -444,8 +444,9 @@ pub(crate) trait StorageConnector: Send + Sync {
         &self,
         policy: &storage_policy::Model,
         credential: StorageConnectorRuntimeCredential,
+        clock: aster_forge_db::clock::Clock,
     ) -> Result<Arc<dyn StorageDriver>> {
-        let _ = (policy, credential);
+        let _ = (policy, credential, clock);
         Err(crate::errors::storage_driver_error(
             StorageErrorKind::Unsupported,
             format!(

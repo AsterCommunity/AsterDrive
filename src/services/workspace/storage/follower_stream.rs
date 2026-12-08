@@ -534,7 +534,9 @@ mod tests {
     async fn successful_local_publish_renames_verified_attempt() {
         let root = test_root("successful-publish");
         tokio::fs::create_dir_all(&root).await.unwrap();
-        let driver = Arc::new(LocalDriver::new(root.to_str().unwrap()).unwrap());
+        let driver = Arc::new(
+            LocalDriver::new(root.to_str().unwrap(), crate::storage::test_clock()).unwrap(),
+        );
         let payload: FollowerUploadBody = Box::pin(futures::stream::once(async {
             Ok(Bytes::from_static(b"published"))
         }));
@@ -564,7 +566,9 @@ mod tests {
     async fn compose_uses_native_local_publish_and_cleans_parts() {
         let root = test_root("compose-publish");
         tokio::fs::create_dir_all(&root).await.unwrap();
-        let driver = Arc::new(LocalDriver::new(root.to_str().unwrap()).unwrap());
+        let driver = Arc::new(
+            LocalDriver::new(root.to_str().unwrap(), crate::storage::test_clock()).unwrap(),
+        );
         driver.put("part-a", b"hello ").await.unwrap();
         driver.put("part-b", b"world").await.unwrap();
 
@@ -593,7 +597,8 @@ mod tests {
     async fn native_local_publish_moves_empty_and_existing_objects_without_copy() {
         let root = test_root("native-rename");
         tokio::fs::create_dir_all(&root).await.unwrap();
-        let driver = LocalDriver::new(root.to_str().unwrap()).unwrap();
+        let driver =
+            LocalDriver::new(root.to_str().unwrap(), crate::storage::test_clock()).unwrap();
         for bytes in [b"".as_slice(), b"replacement".as_slice()] {
             driver.put("staged", bytes).await.unwrap();
             driver.put("target", b"original").await.unwrap();
@@ -629,7 +634,9 @@ mod tests {
     async fn compose_size_mismatch_preserves_original_and_parts_and_cleans_attempt() {
         let root = test_root("compose-size");
         tokio::fs::create_dir_all(&root).await.unwrap();
-        let driver = Arc::new(LocalDriver::new(root.to_str().unwrap()).unwrap());
+        let driver = Arc::new(
+            LocalDriver::new(root.to_str().unwrap(), crate::storage::test_clock()).unwrap(),
+        );
         driver.put("part", b"new").await.unwrap();
         driver.put("object.bin", b"original").await.unwrap();
         for expected_size in [2, 4] {
@@ -656,7 +663,9 @@ mod tests {
     async fn payload_error_aborts_stage_and_removes_local_staging() {
         let root = test_root("payload-error");
         tokio::fs::create_dir_all(&root).await.unwrap();
-        let driver = Arc::new(LocalDriver::new(root.to_str().unwrap()).unwrap());
+        let driver = Arc::new(
+            LocalDriver::new(root.to_str().unwrap(), crate::storage::test_clock()).unwrap(),
+        );
         let payload: FollowerUploadBody = Box::pin(futures::stream::iter([
             Ok(Bytes::from_static(b"partial")),
             Err(AsterError::validation_error("injected payload failure")),
@@ -690,7 +699,9 @@ mod tests {
         tokio::fs::create_dir_all(root.join("object.bin"))
             .await
             .unwrap();
-        let driver = Arc::new(LocalDriver::new(root.to_str().unwrap()).unwrap());
+        let driver = Arc::new(
+            LocalDriver::new(root.to_str().unwrap(), crate::storage::test_clock()).unwrap(),
+        );
         let payload: FollowerUploadBody = Box::pin(futures::stream::once(async {
             Ok(Bytes::from_static(b"valid"))
         }));
@@ -728,7 +739,9 @@ mod tests {
         tokio::fs::write(root.join("object.bin"), b"original")
             .await
             .unwrap();
-        let driver = Arc::new(LocalDriver::new(root.to_str().unwrap()).unwrap());
+        let driver = Arc::new(
+            LocalDriver::new(root.to_str().unwrap(), crate::storage::test_clock()).unwrap(),
+        );
         let payload: FollowerUploadBody = Box::pin(futures::stream::once(async {
             Ok(Bytes::from_static(b"tampered"))
         }));
@@ -763,7 +776,8 @@ mod tests {
     async fn stage_with_relay_timeout_aborts_put_and_compose_attempts() {
         let root = test_root("timeout");
         tokio::fs::create_dir_all(&root).await.unwrap();
-        let driver = LocalDriver::new(root.to_str().unwrap()).unwrap();
+        let driver =
+            LocalDriver::new(root.to_str().unwrap(), crate::storage::test_clock()).unwrap();
 
         {
             let attempt_path = "put.bin";

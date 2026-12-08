@@ -309,7 +309,7 @@ pub async fn test_remote_node_params(
     validate_request(&*body)?;
     let body = body.into_inner();
     let base_url = body.base_url.clone();
-    let capabilities = remote_node::test_connection_params(body.into()).await?;
+    let capabilities = remote_node::test_connection_params(state.get_ref(), body.into()).await?;
     let ctx = audit::AuditContext::from_request(&req, &claims);
     audit::log_with_details(
         state.get_ref(),

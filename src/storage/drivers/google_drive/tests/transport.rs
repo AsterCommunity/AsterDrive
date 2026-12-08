@@ -10,6 +10,7 @@ fn driver(base: &str) -> GoogleDriveDriver {
         false,
         String::new(),
         Duration::from_secs(10),
+        crate::storage::test_clock(),
     )
     .unwrap();
 

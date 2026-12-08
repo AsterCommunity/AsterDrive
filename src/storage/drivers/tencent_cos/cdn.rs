@@ -3,7 +3,6 @@
 //! <https://cloud.tencent.com/document/product/228/41625>
 //! Only sign/t are emitted: Type D does not authenticate response overrides.
 
-use aster_forge_utils::time::{SystemClock, TimeSource as _};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use aster_drive_storage::{
@@ -52,8 +51,7 @@ impl TencentCosDriver {
         expires: Duration,
         options: &DirectDownloadOptions,
     ) -> Result<Option<DirectDownloadRequest>> {
-        // Wall clock: sent to the provider, which checks it against its own clock.
-        let now = std::time::SystemTime::from(SystemClock.now())
+        let now = std::time::SystemTime::from(crate::storage::drivers::driver_time(&self.clock)?)
             .duration_since(UNIX_EPOCH)
             .map_err(|_| {
                 storage_driver_error(
@@ -219,7 +217,7 @@ mod tests {
         config.base_path.clear();
         let mut credentials = sample_credentials();
         credentials.cdn_auth_key = Some("dimtm5evg50ijsx2hvuwyfoiu65".into());
-        TencentCosDriver::new(config, credentials).unwrap()
+        TencentCosDriver::new(config, credentials, crate::storage::test_clock()).unwrap()
     }
 
     #[test]

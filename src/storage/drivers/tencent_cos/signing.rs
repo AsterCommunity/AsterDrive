@@ -1,5 +1,4 @@
 use crate::errors::{AsterError, MapAsterErr, Result};
-use aster_forge_utils::time::{SystemClock, TimeSource as _};
 use aws_credential_types::Credentials;
 use aws_runtime::auth::{HttpSignatureType, SigV4OperationSigningConfig};
 use aws_smithy_runtime_api::box_error::BoxError;
@@ -274,8 +273,7 @@ impl TencentCosDriver {
             params.push(("response-content-type".to_string(), value.clone()));
         }
 
-        // Wall clock: sent to the provider, which checks it against its own clock.
-        let start = std::time::SystemTime::from(SystemClock.now())
+        let start = std::time::SystemTime::from(crate::storage::drivers::driver_time(&self.clock)?)
             .duration_since(UNIX_EPOCH)
             .map_aster_err_ctx("read system time", AsterError::storage_driver_error)?
             .as_secs();
@@ -733,6 +731,7 @@ mod tests {
                 access_key: "AKIDEXAMPLE".to_string(),
                 secret_key: "SECRETEXAMPLE".to_string(),
             },
+            crate::storage::test_clock(),
         )
         .expect("valid Tencent COS driver")
     }

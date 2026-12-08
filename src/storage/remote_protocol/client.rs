@@ -65,9 +65,16 @@ pub struct RemoteStorageClient {
 impl RemoteStorageClient {
     /// 创建直连 HTTP 传输客户端：`base_url` 为远端节点地址，`access_key` /
     /// `secret_key` 为远端节点签发的内部凭据。
-    pub fn new(base_url: &str, access_key: &str, secret_key: &str) -> Result<Self> {
+    pub fn new(
+        base_url: &str,
+        access_key: &str,
+        secret_key: &str,
+        clock: aster_forge_db::clock::Clock,
+    ) -> Result<Self> {
         Ok(Self {
-            transport: Arc::new(DirectHttpTransport::new(base_url, access_key, secret_key)?),
+            transport: Arc::new(DirectHttpTransport::new(
+                base_url, access_key, secret_key, clock,
+            )?),
             storage_target_key: None,
             policy_max_file_size: 0,
             metrics: aster_drive_metrics::NoopMetrics::arc(),

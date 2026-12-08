@@ -84,7 +84,8 @@ async fn runtime_factory_requires_authorization_and_reloads_revocation() {
                 StorageConnectorRuntimeCredential::new(
                     ConnectorId::declared(GoogleDriveConnector::ID),
                     ()
-                )
+                ),
+                crate::storage::test_clock()
             )
             .is_err()
     );

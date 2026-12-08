@@ -695,7 +695,8 @@ async fn test_state_with_driver_and_options(
         .expect("test policy should insert");
 
     let driver_registry = Arc::new(
-        crate::storage::DriverRegistry::noop().expect("built-in storage connector registry"),
+        crate::storage::DriverRegistry::noop(crate::storage::test_clock())
+            .expect("built-in storage connector registry"),
     );
     driver_registry.insert_for_test(policy.id, driver);
     let policy_snapshot = Arc::new(crate::storage::PolicySnapshot::new());

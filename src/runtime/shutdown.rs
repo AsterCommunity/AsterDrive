@@ -68,7 +68,7 @@ mod tests {
             audit_writer: crate::runtime::test_support::audit_writer(&forge_stores).await,
             db_handles: aster_forge_db::DbHandles::single(db.clone()),
             driver_registry: Arc::new(
-                crate::storage::DriverRegistry::noop()
+                crate::storage::DriverRegistry::noop(crate::storage::test_clock())
                     .expect("built-in storage connector registry"),
             ),
             runtime_config,

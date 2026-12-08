@@ -3,7 +3,6 @@ use aster_drive_storage::{
     ExactSizeReader, MultipartStorageDriver, Result, StorageErrorKind, StreamUploadDriver,
     checked_upload_size, storage_driver_error,
 };
-use aster_forge_utils::time::{SystemClock, TimeSource as _};
 use serde::Deserialize;
 use std::{
     pin::Pin,
@@ -138,8 +137,7 @@ impl QiniuDriver {
         let key = self.key(path)?;
         let token = self.upload_token(
             &key,
-            // Wall clock: sent to the provider, which checks it against its own clock.
-            SystemClock.now().timestamp() + 3600,
+            crate::storage::drivers::driver_time(&self.clock)?.timestamp() + 3600,
             Some(size),
             false,
         )?;

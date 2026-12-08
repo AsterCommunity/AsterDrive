@@ -81,7 +81,7 @@ async fn google_drive_real_provider_acceptance() {
         .unwrap()
         .unwrap();
     let driver = GoogleDriveConnector
-        .build_authorized_driver(&context.policy, runtime)
+        .build_authorized_driver(&context.policy, runtime, crate::storage::test_clock())
         .unwrap();
     let path = format!("acceptance/{}", uuid::Uuid::new_v4());
     let cancel_path = format!("acceptance/{}", uuid::Uuid::new_v4());

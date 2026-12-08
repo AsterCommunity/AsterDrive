@@ -2,7 +2,6 @@
 //! developer-docs/zh-CN/design/huawei-obs-cors-contract.md.
 //! This client never uses the separate CDN download domain.
 
-use aster_forge_utils::time::{SystemClock, TimeSource as _};
 use std::sync::Arc;
 
 use aster_forge_http::read_reqwest_body_limited;
@@ -51,6 +50,7 @@ pub(crate) struct ObsCorsClient {
     bucket: String,
     use_cname: bool,
     credentials: HuaweiObsStaticCredentials,
+    clock: aster_forge_db::clock::Clock,
 }
 
 #[derive(serde::Serialize)]
@@ -68,6 +68,7 @@ impl ObsCorsClient {
     pub(crate) fn new(
         config: &HuaweiObsDriverConfig,
         credentials: &HuaweiObsStaticCredentials,
+        clock: aster_forge_db::clock::Clock,
     ) -> Result<Self> {
         let use_cname = config.use_cname;
         let normalized = HuaweiObsDriver::normalize_endpoint(
@@ -112,6 +113,7 @@ impl ObsCorsClient {
                 secret_key: credentials.secret_key.clone(),
                 cdn_auth_key: None,
             },
+            clock,
         })
     }
 
@@ -206,8 +208,7 @@ impl ObsCorsClient {
             self.use_cname,
             &self.credentials,
             md5.as_deref(),
-            // Wall clock: sent to the provider, which checks it against its own clock.
-            std::time::SystemTime::from(SystemClock.now()),
+            std::time::SystemTime::from(crate::storage::drivers::driver_time(&self.clock)?),
         )
         .map_aster_err_ctx("sign OBS CORS request", AsterError::storage_driver_error)?;
         let mut request = self.client.request(

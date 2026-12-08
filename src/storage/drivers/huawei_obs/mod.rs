@@ -91,6 +91,8 @@ pub struct NormalizedHuaweiObsEndpoint {
 pub struct HuaweiObsDriver {
     storage: S3CompatibleDriver,
     download_delivery: DownloadDelivery,
+    /// The process clock, read for provider signatures and reported times.
+    clock: aster_forge_db::clock::Clock,
 }
 
 enum DownloadDelivery {
@@ -256,6 +258,7 @@ impl HuaweiObsDriver {
     pub fn new(
         config: HuaweiObsDriverConfig,
         credentials: HuaweiObsStaticCredentials,
+        clock: aster_forge_db::clock::Clock,
     ) -> Result<Self> {
         Self::validate_config(&config, &credentials)?;
         let normalized = Self::normalize_endpoint(
@@ -308,6 +311,7 @@ impl HuaweiObsDriver {
                     true => S3DriverOptions::path_style(),
                     false => S3DriverOptions::virtual_hosted_style(),
                 },
+                clock.clone(),
                 move |builder| signing::configure_obs_auth(builder, bucket, use_cname),
             )?),
             MultipartStorageCapabilities {
@@ -323,6 +327,7 @@ impl HuaweiObsDriver {
         Ok(Self {
             storage,
             download_delivery,
+            clock,
         })
     }
 
@@ -354,9 +359,12 @@ impl aster_drive_storage::DirectDownloadStorageDriver for HuaweiObsDriver {
                     .resolve_download_url(path, expires, options)
                     .await
             }
-            DownloadDelivery::HuaweiCdnTypeASha256(config) => {
-                config.download_request(path, expires, &options)
-            }
+            DownloadDelivery::HuaweiCdnTypeASha256(config) => config.download_request(
+                path,
+                expires,
+                &options,
+                crate::storage::drivers::driver_time(&self.clock)?,
+            ),
         }
     }
 }

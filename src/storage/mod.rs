@@ -25,3 +25,9 @@ pub use connectors::{
 };
 pub use policy_snapshot::PolicySnapshot;
 pub use registry::DriverRegistry;
+
+/// The process clock of a unit test that builds a registry or driver by hand: the system clock.
+#[cfg(test)]
+pub(crate) fn test_clock() -> aster_forge_db::clock::Clock {
+    aster_forge_db::clock::Clock::new(std::sync::Arc::new(aster_forge_utils::time::SystemClock))
+}

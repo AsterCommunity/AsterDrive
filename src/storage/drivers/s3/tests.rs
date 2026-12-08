@@ -36,6 +36,7 @@ fn mocked_driver(
 
     (
         S3Driver {
+            clock: crate::storage::test_clock(),
             client: aws_sdk_s3::Client::from_conf(config),
             bucket: "test-bucket".to_string(),
             base_path: String::new(),
@@ -61,6 +62,7 @@ fn replay_driver(events: Vec<ReplayEvent>, base_path: &str) -> (S3Driver, Static
 
     (
         S3Driver {
+            clock: crate::storage::test_clock(),
             client: aws_sdk_s3::Client::from_conf(config),
             bucket: "test-bucket".to_string(),
             base_path: base_path.to_string(),
@@ -186,6 +188,7 @@ fn new_keeps_generic_s3_endpoint_path_unchanged() {
         sample_config("https://s3.example.test/custom/path", "archive"),
         sample_credentials(),
         S3DriverOptions::default(),
+        crate::storage::test_clock(),
         std::convert::identity,
     )
     .expect("generic S3-compatible driver");
@@ -204,6 +207,7 @@ fn new_applies_timeout_config() {
         config,
         sample_credentials(),
         S3DriverOptions::default(),
+        crate::storage::test_clock(),
         std::convert::identity,
     )
     .expect("driver should build with timeout config");
@@ -233,6 +237,7 @@ fn new_applies_signing_region_from_config() {
         config,
         sample_credentials(),
         S3DriverOptions::default(),
+        crate::storage::test_clock(),
         std::convert::identity,
     )
     .expect("driver should build with configured region");
@@ -249,6 +254,7 @@ fn new_defaults_signing_region_to_auto() {
         sample_config("https://s3.example.test", "bucket"),
         sample_credentials(),
         S3DriverOptions::default(),
+        crate::storage::test_clock(),
         std::convert::identity,
     )
     .expect("driver should build with default region");
@@ -265,6 +271,7 @@ async fn presigned_put_request_uses_configured_addressing_style() {
         sample_config("https://s3.example.test", "bucket"),
         sample_credentials(),
         S3DriverOptions::default(),
+        crate::storage::test_clock(),
         std::convert::identity,
     )
     .expect("path-style driver");
@@ -272,6 +279,7 @@ async fn presigned_put_request_uses_configured_addressing_style() {
         sample_config("https://s3.example.test", "bucket"),
         sample_credentials(),
         S3DriverOptions::virtual_hosted_style(),
+        crate::storage::test_clock(),
         std::convert::identity,
     )
     .expect("override virtual-hosted driver");
@@ -281,6 +289,7 @@ async fn presigned_put_request_uses_configured_addressing_style() {
         virtual_hosted_config,
         sample_credentials(),
         S3DriverOptions::default(),
+        crate::storage::test_clock(),
         std::convert::identity,
     )
     .expect("virtual-hosted driver");

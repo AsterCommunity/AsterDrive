@@ -1105,7 +1105,7 @@ mod tests {
             forge_stores: forge_stores.clone(),
             rate_limiter: crate::runtime::test_support::memory_rate_limiter().await,
             driver_registry: Arc::new(
-                crate::storage::DriverRegistry::noop()
+                crate::storage::DriverRegistry::noop(crate::storage::test_clock())
                     .expect("built-in storage connector registry"),
             ),
             runtime_config,

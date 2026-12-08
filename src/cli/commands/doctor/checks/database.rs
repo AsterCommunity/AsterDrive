@@ -115,7 +115,11 @@ pub(in crate::cli::commands::doctor) async fn doctor_storage_policy_check(
     };
 
     let snapshot = crate::storage::PolicySnapshot::new();
-    let driver_registry = match crate::storage::DriverRegistry::noop() {
+    // The offline CLI has no runtime state; its process clock is the system clock.
+    let clock = aster_forge_db::clock::Clock::new(std::sync::Arc::new(
+        aster_forge_utils::time::SystemClock,
+    ));
+    let driver_registry = match crate::storage::DriverRegistry::noop(clock) {
         Ok(registry) => registry,
         Err(err) => {
             return DoctorCheck {

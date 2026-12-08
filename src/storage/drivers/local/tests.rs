@@ -110,7 +110,7 @@ async fn get_range_returns_partial_bytes() {
     tokio::fs::create_dir_all(&base).await.unwrap();
 
     let base_path = test_base_path(&base);
-    let driver = super::LocalDriver::new(&base_path).unwrap();
+    let driver = super::LocalDriver::new(&base_path, crate::storage::test_clock()).unwrap();
     driver.put("sample.txt", b"Hello, world!").await.unwrap();
 
     // offset=7, length=5 -> "world"
@@ -139,7 +139,7 @@ async fn get_range_uses_one_seekable_reader_and_reads_only_the_requested_bytes()
     let base = unique_temp_dir("native-range-cost-test");
     tokio::fs::create_dir_all(&base).await.unwrap();
     let base_path = test_base_path(&base);
-    let driver = super::LocalDriver::new(&base_path).unwrap();
+    let driver = super::LocalDriver::new(&base_path, crate::storage::test_clock()).unwrap();
     let data = (0_u8..=127).collect::<Vec<_>>();
     driver.put("sample.bin", &data).await.unwrap();
 
@@ -158,7 +158,7 @@ async fn capacity_info_reports_filesystem_space_for_base_path() {
     tokio::fs::create_dir_all(&base).await.unwrap();
 
     let base_path = test_base_path(&base);
-    let driver = super::LocalDriver::new(&base_path).unwrap();
+    let driver = super::LocalDriver::new(&base_path, crate::storage::test_clock()).unwrap();
 
     let capacity = driver
         .capacity_info()
@@ -182,7 +182,7 @@ async fn capacity_info_reports_filesystem_space_for_base_path() {
 
 #[test]
 fn capacity_probe_policy_uses_the_low_latency_local_profile() {
-    let driver = super::LocalDriver::new("./data/uploads").unwrap();
+    let driver = super::LocalDriver::new("./data/uploads", crate::storage::test_clock()).unwrap();
 
     let policy = driver.capacity_probe_policy();
 
@@ -197,7 +197,8 @@ async fn capacity_info_uses_existing_ancestor_for_uncreated_storage_root() {
     let parent = unique_temp_dir("capacity-uncreated-root-test");
     tokio::fs::create_dir_all(&parent).await.unwrap();
     let base = parent.join("not-created").join("nested");
-    let driver = super::LocalDriver::new(base.to_str().unwrap()).unwrap();
+    let driver =
+        super::LocalDriver::new(base.to_str().unwrap(), crate::storage::test_clock()).unwrap();
 
     let capacity = driver
         .capacity_info()
@@ -219,7 +220,7 @@ async fn promote_local_file_if_absent_does_not_overwrite_existing_target() {
     tokio::fs::create_dir_all(&base).await.unwrap();
 
     let base_path = test_base_path(&base);
-    let driver = super::LocalDriver::new(&base_path).unwrap();
+    let driver = super::LocalDriver::new(&base_path, crate::storage::test_clock()).unwrap();
     let target = "ab/cd/existing";
     let target_full = driver.full_path(target).unwrap();
     tokio::fs::create_dir_all(target_full.parent().unwrap())
@@ -255,7 +256,7 @@ async fn promote_local_file_if_absent_reports_created_target() {
     tokio::fs::create_dir_all(&base).await.unwrap();
 
     let base_path = test_base_path(&base);
-    let driver = super::LocalDriver::new(&base_path).unwrap();
+    let driver = super::LocalDriver::new(&base_path, crate::storage::test_clock()).unwrap();
     let target = "ab/cd/new";
     let target_full = driver.full_path(target).unwrap();
 
@@ -287,7 +288,7 @@ async fn promote_local_file_if_absent_rejects_existing_size_mismatch() {
     tokio::fs::create_dir_all(&base).await.unwrap();
 
     let base_path = test_base_path(&base);
-    let driver = super::LocalDriver::new(&base_path).unwrap();
+    let driver = super::LocalDriver::new(&base_path, crate::storage::test_clock()).unwrap();
     let target = "ab/cd/existing";
     let target_full = driver.full_path(target).unwrap();
     tokio::fs::create_dir_all(target_full.parent().unwrap())
@@ -320,7 +321,7 @@ async fn promote_local_file_if_absent_rolls_back_linked_size_mismatch() {
     tokio::fs::create_dir_all(&base).await.unwrap();
 
     let base_path = test_base_path(&base);
-    let driver = super::LocalDriver::new(&base_path).unwrap();
+    let driver = super::LocalDriver::new(&base_path, crate::storage::test_clock()).unwrap();
     let target = "ab/cd/new-target";
     let target_full = driver.full_path(target).unwrap();
 
@@ -354,7 +355,7 @@ async fn put_rejects_symlink_escape_inside_storage_root() {
     std::os::unix::fs::symlink(&outside, base.join("escape")).unwrap();
 
     let base_path = test_base_path(&base);
-    let driver = super::LocalDriver::new(&base_path).unwrap();
+    let driver = super::LocalDriver::new(&base_path, crate::storage::test_clock()).unwrap();
     let result = driver.put("escape/pwned.txt", b"nope").await;
 
     assert!(result.is_err());
@@ -387,7 +388,7 @@ async fn list_paths_returns_sorted_recursive_files_and_honors_prefix() {
     tokio::fs::create_dir_all(&base).await.unwrap();
 
     let base_path = test_base_path(&base);
-    let driver = super::LocalDriver::new(&base_path).unwrap();
+    let driver = super::LocalDriver::new(&base_path, crate::storage::test_clock()).unwrap();
     driver.put("b/two.txt", b"2").await.unwrap();
     driver.put("a/one.txt", b"1").await.unwrap();
     driver.put("a/nested/three.txt", b"3").await.unwrap();
@@ -420,7 +421,7 @@ async fn scan_paths_visits_single_file_and_missing_prefix() {
     tokio::fs::create_dir_all(&base).await.unwrap();
 
     let base_path = test_base_path(&base);
-    let driver = super::LocalDriver::new(&base_path).unwrap();
+    let driver = super::LocalDriver::new(&base_path, crate::storage::test_clock()).unwrap();
     driver.put("folder/file.txt", b"content").await.unwrap();
 
     let mut visitor = CollectingVisitor { paths: Vec::new() };
@@ -445,7 +446,7 @@ async fn scan_paths_walks_directories_in_stable_order() {
     tokio::fs::create_dir_all(&base).await.unwrap();
 
     let base_path = test_base_path(&base);
-    let driver = super::LocalDriver::new(&base_path).unwrap();
+    let driver = super::LocalDriver::new(&base_path, crate::storage::test_clock()).unwrap();
     driver.put("root/z.txt", b"z").await.unwrap();
     driver.put("root/a.txt", b"a").await.unwrap();
     driver.put("root/child/b.txt", b"b").await.unwrap();
@@ -471,7 +472,7 @@ async fn copy_metadata_stream_and_delete_roundtrip() {
     tokio::fs::create_dir_all(&base).await.unwrap();
 
     let base_path = test_base_path(&base);
-    let driver = super::LocalDriver::new(&base_path).unwrap();
+    let driver = super::LocalDriver::new(&base_path, crate::storage::test_clock()).unwrap();
     driver.put("src/file.txt", b"copy me").await.unwrap();
 
     let copied = driver
@@ -503,7 +504,7 @@ async fn copy_publish_failure_preserves_existing_target_and_cleans_temporary_fil
     let base = unique_temp_dir("local-copy-publish-failure");
     tokio::fs::create_dir_all(&base).await.unwrap();
     let base_path = test_base_path(&base);
-    let driver = super::LocalDriver::new(&base_path).unwrap();
+    let driver = super::LocalDriver::new(&base_path, crate::storage::test_clock()).unwrap();
     driver.put("source.bin", b"verified source").await.unwrap();
     tokio::fs::create_dir_all(base.join("target.bin"))
         .await
@@ -539,7 +540,8 @@ async fn copy_publish_failure_preserves_existing_target_and_cleans_temporary_fil
 async fn stream_attempt_rejects_truncation_without_replacing_visible_object() {
     let base = unique_temp_dir("local-stream-attempt-test");
     tokio::fs::create_dir_all(&base).await.unwrap();
-    let driver = super::LocalDriver::new(&test_base_path(&base)).unwrap();
+    let driver =
+        super::LocalDriver::new(&test_base_path(&base), crate::storage::test_clock()).unwrap();
     driver.put("object.bin", b"previous").await.unwrap();
     let attempt = StreamUploadAttempt::new("object.bin", 64).unwrap();
 
@@ -561,7 +563,8 @@ async fn stream_attempt_rejects_truncation_without_replacing_visible_object() {
 async fn stream_attempt_covers_zero_overlong_abort_and_retry_boundaries() {
     let base = unique_temp_dir("local-stream-attempt-boundaries");
     tokio::fs::create_dir_all(&base).await.unwrap();
-    let driver = super::LocalDriver::new(&test_base_path(&base)).unwrap();
+    let driver =
+        super::LocalDriver::new(&test_base_path(&base), crate::storage::test_clock()).unwrap();
 
     driver
         .put_reader("empty.bin", Box::new(std::io::Cursor::new(Vec::new())), 0)
@@ -629,7 +632,8 @@ async fn stream_attempt_covers_zero_overlong_abort_and_retry_boundaries() {
 async fn stream_attempt_bounds_overlong_reader_to_declared_size_plus_probe() {
     let base = unique_temp_dir("local-stream-attempt-overlong-bound");
     tokio::fs::create_dir_all(&base).await.unwrap();
-    let driver = super::LocalDriver::new(&test_base_path(&base)).unwrap();
+    let driver =
+        super::LocalDriver::new(&test_base_path(&base), crate::storage::test_clock()).unwrap();
     driver.put("object.bin", b"previous").await.unwrap();
     let observed = Arc::new(AtomicUsize::new(0));
 
@@ -670,7 +674,9 @@ async fn stream_attempt_bounds_overlong_reader_to_declared_size_plus_probe() {
 async fn same_target_stream_attempts_use_isolated_staging_paths() {
     let base = unique_temp_dir("local-concurrent-attempt-test");
     tokio::fs::create_dir_all(&base).await.unwrap();
-    let driver = std::sync::Arc::new(super::LocalDriver::new(&test_base_path(&base)).unwrap());
+    let driver = std::sync::Arc::new(
+        super::LocalDriver::new(&test_base_path(&base), crate::storage::test_clock()).unwrap(),
+    );
     let first = StreamUploadAttempt::new("object.bin", 5).unwrap();
     let second = StreamUploadAttempt::new("object.bin", 6).unwrap();
 
@@ -710,7 +716,8 @@ async fn same_target_stream_attempts_use_isolated_staging_paths() {
 async fn missing_local_objects_keep_structured_not_found_classification() {
     let base = unique_temp_dir("local-not-found-classification");
     tokio::fs::create_dir_all(&base).await.unwrap();
-    let driver = super::LocalDriver::new(&test_base_path(&base)).unwrap();
+    let driver =
+        super::LocalDriver::new(&test_base_path(&base), crate::storage::test_clock()).unwrap();
 
     for error in [
         driver.metadata("missing.bin").await.unwrap_err(),

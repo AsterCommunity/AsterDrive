@@ -534,9 +534,12 @@ mod tests {
         tokio::fs::create_dir_all(root.path()).await.unwrap();
         let base = root.path().join("objects");
         let policy = crate::storage::connectors::test_support::local_policy(base.to_string_lossy());
-        let driver =
-            crate::storage::drivers::local::LocalDriver::new(base.to_str().unwrap()).unwrap();
-        let registry = crate::storage::DriverRegistry::noop().unwrap();
+        let driver = crate::storage::drivers::local::LocalDriver::new(
+            base.to_str().unwrap(),
+            crate::storage::test_clock(),
+        )
+        .unwrap();
+        let registry = crate::storage::DriverRegistry::noop(crate::storage::test_clock()).unwrap();
         let payload = b"two chunked uploads with identical logical content";
         let hash = aster_forge_crypto::sha256_hex(payload);
         let mut candidates = Vec::new();

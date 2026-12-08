@@ -54,6 +54,8 @@ pub struct GoogleDriveDriver {
     capacity_probe_timeout: Duration,
     api: String,
     upload: String,
+    /// The process clock, read for provider signatures and reported times.
+    clock: aster_forge_db::clock::Clock,
 }
 
 impl std::fmt::Debug for GoogleDriveDriver {
@@ -77,6 +79,7 @@ impl GoogleDriveDriver {
         app_data_folder: bool,
         base_path: String,
         capacity_probe_timeout: Duration,
+        clock: aster_forge_db::clock::Clock,
     ) -> Result<Self> {
         if app_data_folder && (root_folder_id.is_some() || shared_drive_id.is_some()) {
             return Err(storage_driver_error(
@@ -119,6 +122,7 @@ impl GoogleDriveDriver {
             capacity_probe_timeout,
             api: API.into(),
             upload: UPLOAD.into(),
+            clock,
         })
     }
 

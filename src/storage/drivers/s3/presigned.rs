@@ -82,6 +82,7 @@ impl DirectDownloadStorageDriver for S3Driver {
         Ok(Some(DirectDownloadRequest::temporary_url(
             url.uri().to_string(),
             expires,
+            crate::storage::drivers::driver_time(&self.clock)?,
         )))
     }
 }

@@ -3,7 +3,6 @@
 //! Provider references: [`GetBucketCors`](https://help.aliyun.com/zh/oss/developer-reference/getbucketcors)
 //! and [`PutBucketCors`](https://help.aliyun.com/zh/oss/developer-reference/putbucketcors).
 
-use aster_forge_utils::time::{SystemClock, TimeSource as _};
 use std::sync::Arc;
 
 use aster_forge_http::read_reqwest_body_limited;
@@ -51,6 +50,7 @@ pub(crate) struct OssCorsClient {
     region: String,
     access_key: String,
     secret_key: String,
+    clock: aster_forge_db::clock::Clock,
 }
 
 pub(crate) struct OssCorsApplyResult {
@@ -65,6 +65,7 @@ impl OssCorsClient {
     pub(super) fn new(
         config: &AlibabaOssDriverConfig,
         credentials: &AlibabaOssStaticCredentials,
+        clock: aster_forge_db::clock::Clock,
     ) -> Result<Self> {
         let (endpoint, use_cname) = match config.server_side_endpoint.trim() {
             "" => (config.endpoint.as_str(), config.use_cname),
@@ -105,6 +106,7 @@ impl OssCorsClient {
             region: config.region.clone(),
             access_key: credentials.access_key.clone(),
             secret_key: credentials.secret_key.clone(),
+            clock,
         })
     }
 
@@ -203,8 +205,7 @@ impl OssCorsClient {
                 region: &self.region,
                 access_key: &self.access_key,
                 secret_key: &self.secret_key,
-                // Wall clock: sent to the provider, which checks it against its own clock.
-                now: SystemClock.now(),
+                now: crate::storage::drivers::driver_time(&self.clock)?,
             },
             xml.as_ref().map(|_| "application/xml"),
             md5.as_deref(),
@@ -629,7 +630,8 @@ mod tests {
     fn selects_current_bucket_and_server_side_endpoint() {
         let mut config = sample_driver_config();
         let credentials = sample_credentials();
-        let client = OssCorsClient::new(&config, &credentials).unwrap();
+        let client =
+            OssCorsClient::new(&config, &credentials, crate::storage::test_clock()).unwrap();
         assert_eq!(client.bucket, "asterdrive-test");
         assert_eq!(
             client.url.as_str(),
@@ -637,7 +639,8 @@ mod tests {
         );
 
         config.endpoint = "https://asterdrive-test.oss-cn-hangzhou.aliyuncs.com".into();
-        let client = OssCorsClient::new(&config, &credentials).unwrap();
+        let client =
+            OssCorsClient::new(&config, &credentials, crate::storage::test_clock()).unwrap();
         assert_eq!(
             client.url.as_str(),
             "https://asterdrive-test.oss-cn-hangzhou.aliyuncs.com/?cors"
@@ -645,11 +648,13 @@ mod tests {
 
         config.endpoint = "https://files.example.test".into();
         config.use_cname = true;
-        let client = OssCorsClient::new(&config, &credentials).unwrap();
+        let client =
+            OssCorsClient::new(&config, &credentials, crate::storage::test_clock()).unwrap();
         assert_eq!(client.url.as_str(), "https://files.example.test/?cors");
 
         config.server_side_endpoint = "https://oss-cn-hangzhou-internal.aliyuncs.com".into();
-        let client = OssCorsClient::new(&config, &credentials).unwrap();
+        let client =
+            OssCorsClient::new(&config, &credentials, crate::storage::test_clock()).unwrap();
         assert_eq!(
             client.url.as_str(),
             "https://asterdrive-test.oss-cn-hangzhou-internal.aliyuncs.com/?cors"
@@ -791,6 +796,7 @@ mod tests {
         let mut url = Url::parse(&endpoint).unwrap();
         url.set_query(Some("cors"));
         let client = OssCorsClient {
+            clock: crate::storage::test_clock(),
             client: aster_forge_http::HttpClient::builder()
                 .user_agent(aster_drive_outbound::OUTBOUND_HTTP_USER_AGENT)
                 .build()
@@ -883,6 +889,7 @@ mod tests {
                 Url::parse(&format!("http://{}", listener.local_addr().unwrap())).unwrap();
             url.set_query(Some("cors"));
             let client = OssCorsClient {
+                clock: crate::storage::test_clock(),
                 client: aster_forge_http::HttpClient::builder()
                     .user_agent(aster_drive_outbound::OUTBOUND_HTTP_USER_AGENT)
                     .build()
@@ -935,6 +942,7 @@ mod tests {
         let mut url = Url::parse(&format!("http://{}", listener.local_addr().unwrap())).unwrap();
         url.set_query(Some("cors"));
         let client = OssCorsClient {
+            clock: crate::storage::test_clock(),
             client: aster_forge_http::HttpClient::builder()
                 .user_agent(aster_drive_outbound::OUTBOUND_HTTP_USER_AGENT)
                 .build()

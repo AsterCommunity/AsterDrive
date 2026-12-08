@@ -25,9 +25,10 @@ impl DirectDownloadStorageDriver for RemoteDriver {
                 "reverse tunnel remote nodes do not support presigned download URLs",
             ));
         }
+        let now = crate::storage::drivers::driver_time(&self.clock)?;
         self.client
             .presigned_url(&self.object_key(path), expires, options)
-            .map(|url| Some(DirectDownloadRequest::temporary_url(url, expires)))
+            .map(|url| Some(DirectDownloadRequest::temporary_url(url, expires, now)))
             .map_err(Into::into)
     }
 }

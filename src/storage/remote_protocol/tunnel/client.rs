@@ -24,7 +24,6 @@ use crate::storage::remote_protocol::{
 use aster_drive_model::entities::master_binding;
 use aster_drive_model::types::ResolvedRemoteTransport;
 use aster_drive_storage::StorageErrorKind;
-use aster_forge_utils::time::{SystemClock, TimeSource as _};
 use bytes::Bytes;
 use futures::{SinkExt, StreamExt};
 use reqwest::Method;
@@ -75,19 +74,23 @@ enum StreamLaneExit {
 
 struct BindingConnectionState {
     metrics: aster_drive_metrics::SharedMetricsRecorder,
+    /// The process clock, read for the signatures of requests to the primary.
+    clock: aster_forge_db::clock::Clock,
     primary_shutdown: AtomicBool,
 }
 
-impl Default for BindingConnectionState {
-    fn default() -> Self {
+impl BindingConnectionState {
+    fn new(
+        metrics: aster_drive_metrics::SharedMetricsRecorder,
+        clock: aster_forge_db::clock::Clock,
+    ) -> Self {
         Self {
-            metrics: aster_drive_metrics::NoopMetrics::arc(),
+            metrics,
+            clock,
             primary_shutdown: AtomicBool::new(false),
         }
     }
-}
 
-impl BindingConnectionState {
     fn mark_primary_shutdown(&self) {
         self.primary_shutdown.store(true, Ordering::Release);
     }
@@ -213,6 +216,7 @@ async fn reconcile_binding_workers(
             workers,
             binding,
             state.metrics.clone(),
+            state.forge_stores.clock.clone(),
         )
         .await;
     }
@@ -226,6 +230,7 @@ async fn ensure_binding_worker(
     workers: &mut HashMap<i64, BindingTunnelWorker>,
     binding: master_binding::Model,
     metrics: aster_drive_metrics::SharedMetricsRecorder,
+    clock: aster_forge_db::clock::Clock,
 ) {
     let binding_id = binding.id;
     let fingerprint = binding_worker_fingerprint(&binding);
@@ -252,7 +257,15 @@ async fn ensure_binding_worker(
     let worker_shutdown = parent_shutdown.child_token();
     let loop_shutdown = worker_shutdown.clone();
     let handle = tokio::spawn(async move {
-        run_binding_tunnel_loop(client, binding, local_base_url, loop_shutdown, metrics).await;
+        run_binding_tunnel_loop(
+            client,
+            binding,
+            local_base_url,
+            loop_shutdown,
+            metrics,
+            clock,
+        )
+        .await;
     });
     workers.insert(
         binding_id,
@@ -300,7 +313,7 @@ async fn run_binding_poll_loop(
         let result = tokio::select! {
             biased;
             _ = shutdown_token.cancelled() => break,
-            result = poll_once(&client, &binding, &local_base_url) => result,
+            result = poll_once(&client, &binding, &local_base_url, &connection_state.clock) => result,
         };
 
         match result {
@@ -323,7 +336,9 @@ async fn run_binding_poll_loop(
                 backoff = FOLLOWER_TUNNEL_BASE_BACKOFF;
             }
             Err(error) => {
-                if let Err(mark_error) = mark_tunnel_error(&client, &binding, error.message()).await
+                if let Err(mark_error) =
+                    mark_tunnel_error(&client, &binding, error.message(), &connection_state.clock)
+                        .await
                 {
                     tracing::debug!(
                         binding_id = binding.id,
@@ -367,12 +382,10 @@ async fn run_binding_tunnel_loop(
     local_base_url: String,
     shutdown_token: CancellationToken,
     metrics: aster_drive_metrics::SharedMetricsRecorder,
+    clock: aster_forge_db::clock::Clock,
 ) {
     let task_shutdown = shutdown_token.child_token();
-    let connection_state = Arc::new(BindingConnectionState {
-        metrics,
-        ..BindingConnectionState::default()
-    });
+    let connection_state = Arc::new(BindingConnectionState::new(metrics, clock));
     let mut tasks = JoinSet::new();
     for lane_index in 0..FOLLOWER_TUNNEL_STREAM_LANES {
         let lane_client = client.clone();
@@ -545,19 +558,21 @@ async fn poll_once(
     client: &aster_forge_http::HttpClient,
     binding: &master_binding::Model,
     local_base_url: &str,
+    clock: &aster_forge_db::clock::Clock,
 ) -> Result<()> {
     let poll_url = format!("{}{}", binding.master_url, REMOTE_TUNNEL_POLL_PATH);
     let body = serde_json::to_vec(&serde_json::json!({ "access_key": binding.access_key }))
         .map_err(|error| AsterError::internal_error(format!("encode tunnel poll: {error}")))?;
     let response =
-        send_signed_master_request(client, binding, Method::POST, &poll_url, Some(body)).await?;
+        send_signed_master_request(client, binding, Method::POST, &poll_url, Some(body), clock)
+            .await?;
     let poll =
         parse_api_response::<RemoteTunnelPollResponse>(response, "reverse tunnel poll").await?;
     let Some(request) = poll.request else {
         return Ok(());
     };
     let response = execute_tunnel_request(client, local_base_url, &request).await?;
-    complete_request(client, binding, response).await
+    complete_request(client, binding, response, clock).await
 }
 
 async fn connect_stream_lane_once(
@@ -570,7 +585,7 @@ async fn connect_stream_lane_once(
     connection_state: &BindingConnectionState,
 ) -> Result<StreamLaneExit> {
     let connect_url = stream_connect_url(&binding.master_url)?;
-    let request = signed_master_ws_request(binding, &connect_url)?;
+    let request = signed_master_ws_request(binding, &connect_url, &connection_state.clock)?;
     let connected = tokio::select! {
         biased;
         _ = shutdown_token.cancelled() => return Ok(StreamLaneExit::Shutdown),
@@ -1342,14 +1357,21 @@ async fn complete_request(
     client: &aster_forge_http::HttpClient,
     binding: &master_binding::Model,
     response: RemoteTunnelResponse,
+    clock: &aster_forge_db::clock::Clock,
 ) -> Result<()> {
     let complete_url = format!("{}{}", binding.master_url, REMOTE_TUNNEL_COMPLETE_PATH);
     let body = serde_json::to_vec(&response).map_err(|error| {
         AsterError::internal_error(format!("encode tunnel completion: {error}"))
     })?;
-    let response =
-        send_signed_master_request(client, binding, Method::POST, &complete_url, Some(body))
-            .await?;
+    let response = send_signed_master_request(
+        client,
+        binding,
+        Method::POST,
+        &complete_url,
+        Some(body),
+        clock,
+    )
+    .await?;
     parse_empty_api_response(response, "reverse tunnel completion").await
 }
 
@@ -1357,6 +1379,7 @@ async fn mark_tunnel_error(
     client: &aster_forge_http::HttpClient,
     binding: &master_binding::Model,
     error: &str,
+    clock: &aster_forge_db::clock::Clock,
 ) -> Result<()> {
     let request_id = aster_forge_utils::id::new_uuid();
     let response = RemoteTunnelResponse {
@@ -1365,15 +1388,18 @@ async fn mark_tunnel_error(
         headers: Vec::new(),
         body: error.as_bytes().to_vec(),
     };
-    complete_request(client, binding, response).await
+    complete_request(client, binding, response, clock).await
 }
 
 fn signed_master_ws_request(
     binding: &master_binding::Model,
     url: &str,
+    clock: &aster_forge_db::clock::Clock,
 ) -> Result<tokio_tungstenite::tungstenite::handshake::client::Request> {
-    // Wall clock: inter-node signature timestamp; the peer checks it against its own clock.
-    let timestamp = SystemClock.now().timestamp();
+    // The peer checks the signature timestamp against its own clock.
+    let timestamp = clock
+        .now_unlocked(aster_forge_db::clock::WaitBound::NoLock)?
+        .timestamp();
     let nonce = aster_forge_utils::id::new_uuid();
     let signature = sign_internal_request(
         &binding.secret_key,
@@ -1697,6 +1723,7 @@ mod tests {
         let request = signed_master_ws_request(
             &binding,
             "ws://master.example.com/api/v1/internal/remote-tunnel/connect",
+            &crate::storage::test_clock(),
         )
         .expect("websocket request should build");
 
@@ -2041,6 +2068,7 @@ mod tests {
             &mut workers,
             binding,
             aster_drive_metrics::NoopMetrics::arc(),
+            crate::storage::test_clock(),
         )
         .await;
 

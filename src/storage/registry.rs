@@ -77,20 +77,26 @@ pub struct DriverRegistry {
     remote_protocol: RwLock<Option<Arc<RemoteProtocolRuntime>>>,
     capacity_probes: CapacityProbeCoordinator,
     staging_capacity: StagingCapacityCoordinator,
+    /// The process clock; the drivers this registry builds keep a handle to it.
+    clock: aster_forge_db::clock::Clock,
 }
 
 const STORAGE_CONNECTOR_METRIC_LABEL: &str = "storage_connector";
 
 impl DriverRegistry {
     /// Build a registry backed by the built-in storage connector registry.
-    pub fn new(metrics: SharedMetricsRecorder) -> Result<Self> {
+    pub fn new(
+        metrics: SharedMetricsRecorder,
+        clock: aster_forge_db::clock::Clock,
+    ) -> Result<Self> {
         let connectors = Arc::new(builtin_storage_connector_registry()?);
-        Ok(Self::with_connectors(metrics, connectors))
+        Ok(Self::with_connectors(metrics, connectors, clock))
     }
 
     pub(crate) fn with_connectors(
         metrics: SharedMetricsRecorder,
         connectors: Arc<StorageConnectorRegistry>,
+        clock: aster_forge_db::clock::Clock,
     ) -> Self {
         Self {
             drivers: DashMap::new(),
@@ -104,14 +110,20 @@ impl DriverRegistry {
             connectors,
             metrics,
             remote_protocol: RwLock::new(None),
-            capacity_probes: CapacityProbeCoordinator::new(),
+            capacity_probes: CapacityProbeCoordinator::new(clock.clone()),
             staging_capacity: StagingCapacityCoordinator::new(),
+            clock,
         }
     }
 
     /// Build a registry without metrics recording, primarily for tests.
-    pub fn noop() -> Result<Self> {
-        Self::new(aster_drive_metrics::NoopMetrics::arc())
+    pub fn noop(clock: aster_forge_db::clock::Clock) -> Result<Self> {
+        Self::new(aster_drive_metrics::NoopMetrics::arc(), clock)
+    }
+
+    /// The process clock the drivers read.
+    pub(crate) fn clock(&self) -> &aster_forge_db::clock::Clock {
+        &self.clock
     }
 
     pub(crate) fn connectors(&self) -> &StorageConnectorRegistry {
@@ -782,7 +794,8 @@ mod tests {
     fn registry_with_follower(
         follower: aster_drive_model::entities::managed_follower::Model,
     ) -> DriverRegistry {
-        let registry = DriverRegistry::noop().expect("built-in storage connector registry");
+        let registry = DriverRegistry::noop(crate::storage::test_clock())
+            .expect("built-in storage connector registry");
         registry
             .managed_followers_by_id
             .write()
@@ -807,8 +820,11 @@ mod tests {
             })])
             .expect("capturing connector registry"),
         );
-        let registry =
-            DriverRegistry::with_connectors(aster_drive_metrics::NoopMetrics::arc(), connectors);
+        let registry = DriverRegistry::with_connectors(
+            aster_drive_metrics::NoopMetrics::arc(),
+            connectors,
+            crate::storage::test_clock(),
+        );
         let policy = local_policy();
 
         let first = registry
@@ -987,8 +1003,11 @@ mod tests {
 
     #[test]
     fn metrics_enabled_driver_is_wrapped_once_and_cached() {
-        let registry = DriverRegistry::new(Arc::new(CapturingMetrics::default()))
-            .expect("built-in storage connector registry");
+        let registry = DriverRegistry::new(
+            Arc::new(CapturingMetrics::default()),
+            crate::storage::test_clock(),
+        )
+        .expect("built-in storage connector registry");
         let policy = local_policy();
 
         let driver1 = registry
@@ -1006,8 +1025,11 @@ mod tests {
 
     #[test]
     fn uncached_driver_build_does_not_populate_shared_cache() {
-        let registry = DriverRegistry::new(Arc::new(CapturingMetrics::default()))
-            .expect("built-in storage connector registry");
+        let registry = DriverRegistry::new(
+            Arc::new(CapturingMetrics::default()),
+            crate::storage::test_clock(),
+        )
+        .expect("built-in storage connector registry");
         let policy = local_policy();
 
         let uncached = registry
@@ -1034,8 +1056,11 @@ mod tests {
 
     #[test]
     fn cached_driver_lookup_is_read_only() {
-        let registry = DriverRegistry::new(Arc::new(CapturingMetrics::default()))
-            .expect("built-in storage connector registry");
+        let registry = DriverRegistry::new(
+            Arc::new(CapturingMetrics::default()),
+            crate::storage::test_clock(),
+        )
+        .expect("built-in storage connector registry");
         let policy = local_policy();
 
         assert!(
@@ -1058,7 +1083,7 @@ mod tests {
 
     #[test]
     fn retired_policy_snapshot_cannot_poison_a_current_driver_lookup() {
-        let registry = DriverRegistry::noop().unwrap();
+        let registry = DriverRegistry::noop(crate::storage::test_clock()).unwrap();
         let old = local_policy();
         let mut current = old.clone();
         current.storage_config = crate::storage::connectors::test_support::local_policy(
@@ -1096,7 +1121,7 @@ mod tests {
     async fn credential_reload_retires_cached_drivers_even_when_policy_fields_are_equal() {
         let db = sea_orm::Database::connect("sqlite::memory:").await.unwrap();
         crate::storage::connectors::test_support::migrate_current_storage_test_schema(&db).await;
-        let registry = DriverRegistry::noop().unwrap();
+        let registry = DriverRegistry::noop(crate::storage::test_clock()).unwrap();
         let policy = local_policy();
         let first = registry.get_driver(&policy).unwrap();
         let old_generation = registry.credential_generation.load(Ordering::Acquire);
@@ -1116,8 +1141,8 @@ mod tests {
     #[tokio::test]
     async fn metrics_enabled_multipart_driver_records_operations() {
         let metrics = Arc::new(CapturingMetrics::default());
-        let registry =
-            DriverRegistry::new(metrics.clone()).expect("built-in storage connector registry");
+        let registry = DriverRegistry::new(metrics.clone(), crate::storage::test_clock())
+            .expect("built-in storage connector registry");
         let policy = remote_policy(Some(7));
         let driver = Arc::new(TestMultipartDriver);
         let storage: Arc<dyn StorageDriver> = driver.clone();
@@ -1149,7 +1174,8 @@ mod tests {
 
     #[test]
     fn remote_policy_requires_remote_node_id() {
-        let registry = DriverRegistry::noop().expect("built-in storage connector registry");
+        let registry = DriverRegistry::noop(crate::storage::test_clock())
+            .expect("built-in storage connector registry");
 
         let error = match registry.get_driver(&remote_policy(None)) {
             Ok(_) => panic!("remote policy without node id should fail"),
@@ -1166,7 +1192,8 @@ mod tests {
 
     #[test]
     fn remote_policy_requires_loaded_follower() {
-        let registry = DriverRegistry::noop().expect("built-in storage connector registry");
+        let registry = DriverRegistry::noop(crate::storage::test_clock())
+            .expect("built-in storage connector registry");
 
         let error = match registry.get_driver(&remote_policy(Some(7))) {
             Ok(_) => panic!("remote policy without loaded follower should fail"),

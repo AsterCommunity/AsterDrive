@@ -1212,8 +1212,11 @@ mod tests {
         let source_bytes = tiny_png();
         let source_hash = aster_forge_crypto::sha256_hex(&source_bytes);
         let driver = Arc::new(
-            LocalDriver::new(&storage_root.to_string_lossy())
-                .expect("image preview route local driver should build"),
+            LocalDriver::new(
+                &storage_root.to_string_lossy(),
+                crate::storage::test_clock(),
+            )
+            .expect("image preview route local driver should build"),
         );
         let source_path = "objects/source.png";
         driver
@@ -1269,8 +1272,10 @@ mod tests {
         .await
         .expect("image preview route revision should insert");
 
-        let driver_registry =
-            Arc::new(DriverRegistry::noop().expect("built-in storage connector registry"));
+        let driver_registry = Arc::new(
+            DriverRegistry::noop(crate::storage::test_clock())
+                .expect("built-in storage connector registry"),
+        );
         driver_registry.insert_for_test(policy.id, driver);
         let policy_snapshot = Arc::new(PolicySnapshot::new());
         driver_registry

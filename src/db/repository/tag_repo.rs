@@ -12,6 +12,10 @@ use aster_forge_db::{pagination::fetch_offset_page, search_query::lower_like_con
 
 /// Inserts a new tag with `sort_order` 0; duplicate display names within the
 /// same scope are the caller's concern, not enforced here.
+#[expect(
+    clippy::too_many_arguments,
+    reason = "tag creation lists each persisted field and the caller's time"
+)]
 pub async fn create(
     db: &DatabaseConnection,
     scope_type: TagScopeType,

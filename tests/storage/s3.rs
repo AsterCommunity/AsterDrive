@@ -31,6 +31,7 @@ fn s3_driver(endpoint: &str, bucket: &str) -> S3Driver {
             secret_key: "rustfsadmin123".to_string(),
         },
         S3DriverOptions::default(),
+        crate::common::system_clock(),
         std::convert::identity,
     )
     .expect("failed to create S3Driver")

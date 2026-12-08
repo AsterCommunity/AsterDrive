@@ -6,7 +6,6 @@
 //! <https://learn.microsoft.com/rest/api/storageservices/create-service-sas>
 //! <https://learn.microsoft.com/rest/api/storageservices/authorize-with-shared-key>
 
-use aster_forge_utils::time::{SystemClock, TimeSource as _};
 use std::time::Duration;
 
 use aster_drive_storage::{Result, StorageErrorKind, storage_driver_error};
@@ -24,8 +23,7 @@ impl AzureBlobDriver {
         response_headers: AzureBlobResponseHeaders<'_>,
         signed_protocol: &str,
     ) -> Result<String> {
-        // Wall clock: sent to the provider, which checks it against its own clock.
-        let now = SystemClock.now();
+        let now = crate::storage::drivers::driver_time(&self.clock)?;
         let starts_on = now - chrono::Duration::minutes(5);
         let expires_on = now
             + chrono::Duration::from_std(expires).map_err(|error| {

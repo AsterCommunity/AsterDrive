@@ -40,6 +40,8 @@ pub struct OneDriveDriver {
     base_path: String,
     policy_chunk_size: i64,
     capacity_probe_timeout: std::time::Duration,
+    /// The process clock, read for provider signatures and reported times.
+    clock: aster_forge_db::clock::Clock,
 }
 
 // Microsoft Graph documents the simple PUT content limit as 250 MB, not 250 MiB.
@@ -116,6 +118,7 @@ impl OneDriveDriver {
         base_path: impl Into<String>,
         policy_chunk_size: i64,
         capacity_probe_timeout: std::time::Duration,
+        clock: aster_forge_db::clock::Clock,
     ) -> Self {
         Self {
             client,
@@ -124,6 +127,7 @@ impl OneDriveDriver {
             base_path: base_path.into(),
             policy_chunk_size,
             capacity_probe_timeout,
+            clock,
         }
     }
 
@@ -524,7 +528,8 @@ impl StorageDriver for OneDriveDriver {
     }
 
     async fn capacity_info(&self) -> aster_drive_storage::Result<StorageCapacityInfo> {
-        self.client.capacity_info(&self.drive_id).await
+        let observed_at = crate::storage::drivers::driver_time(&self.clock)?;
+        self.client.capacity_info(&self.drive_id, observed_at).await
     }
 
     fn capacity_probe_policy(&self) -> aster_drive_storage::StorageCapacityProbePolicy {
@@ -968,6 +973,7 @@ mod tests {
             "",
             5 * 1024 * 1024,
             Duration::from_secs(10),
+            crate::storage::test_clock(),
         )
     }
 
@@ -993,6 +999,7 @@ mod tests {
             "",
             5 * 1024 * 1024,
             Duration::from_secs(23),
+            crate::storage::test_clock(),
         );
 
         let policy = driver.capacity_probe_policy();
@@ -1066,6 +1073,7 @@ mod tests {
             "",
             GRAPH_SIMPLE_UPLOAD_IN_MEMORY_MAX_BYTES as i64,
             Duration::from_secs(10),
+            crate::storage::test_clock(),
         );
         let boundary = GRAPH_SIMPLE_UPLOAD_IN_MEMORY_MAX_BYTES;
 
@@ -1123,6 +1131,7 @@ mod tests {
             "",
             1,
             Duration::from_secs(10),
+            crate::storage::test_clock(),
         );
         let attempt = StreamUploadAttempt::new(NAMED_PATH, 2).unwrap();
 
@@ -1177,6 +1186,7 @@ mod tests {
             "",
             1,
             Duration::from_secs(10),
+            crate::storage::test_clock(),
         );
 
         driver
@@ -1247,6 +1257,7 @@ mod tests {
             "",
             1,
             Duration::from_secs(10),
+            crate::storage::test_clock(),
         );
         let attempt = StreamUploadAttempt::new(NAMED_PATH, 2).unwrap();
         let stage_driver = driver.clone();
@@ -1298,6 +1309,7 @@ mod tests {
             "",
             1,
             Duration::from_secs(10),
+            crate::storage::test_clock(),
         );
         let attempt = StreamUploadAttempt::new(NAMED_PATH, 2).unwrap();
         let stage_driver = driver.clone();
@@ -1404,6 +1416,7 @@ mod tests {
             "",
             5 * 1024 * 1024,
             Duration::from_secs(10),
+            crate::storage::test_clock(),
         );
 
         let provider_resumable = driver
@@ -1457,6 +1470,7 @@ mod tests {
             "",
             5 * 1024 * 1024,
             Duration::from_secs(10),
+            crate::storage::test_clock(),
         );
         let provider = driver
             .extensions()
@@ -1691,6 +1705,7 @@ mod tests {
             "",
             1,
             Duration::from_secs(10),
+            crate::storage::test_clock(),
         );
 
         driver

@@ -31,6 +31,7 @@ pub(super) fn driver() -> QiniuDriver {
             access_key: "MY_ACCESS_KEY".into(),
             secret_key: "MY_SECRET_KEY".into(),
         },
+        crate::storage::test_clock(),
     )
     .unwrap()
 }
@@ -1417,12 +1418,19 @@ async fn management_signatures_include_bodies_and_reject_non_utf8_input() {
     for bucket in ["", "bad:bucket", "bad/bucket"] {
         let mut cfg = config();
         cfg.bucket = bucket.into();
-        assert!(QiniuDriver::new(cfg, driver.credentials.clone()).is_err());
+        assert!(
+            QiniuDriver::new(
+                cfg,
+                driver.credentials.clone(),
+                crate::storage::test_clock()
+            )
+            .is_err()
+        );
     }
     for key in ["", "bad:key", "bad\r\nkey"] {
         let mut credentials = driver.credentials.clone();
         credentials.access_key = key.into();
-        assert!(QiniuDriver::new(config(), credentials).is_err());
+        assert!(QiniuDriver::new(config(), credentials, crate::storage::test_clock()).is_err());
     }
 }
 
@@ -1532,7 +1540,8 @@ async fn data_transfers_outlive_control_deadline_but_keep_idle_read_timeout() {
     let mut settings = config();
     settings.operation_timeout = Duration::from_millis(200);
     settings.read_timeout = Duration::from_millis(250);
-    let mut driver = QiniuDriver::new(settings, driver().credentials).unwrap();
+    let mut driver =
+        QiniuDriver::new(settings, driver().credentials, crate::storage::test_clock()).unwrap();
     driver.config.download_origin = base.clone();
     *driver.endpoints.lock().await = Some(Endpoints {
         upload: Url::parse(&base).unwrap(),

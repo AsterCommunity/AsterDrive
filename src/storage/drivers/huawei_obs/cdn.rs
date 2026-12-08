@@ -4,7 +4,6 @@
 //! Sign the encoded wire path, decimal start time, nonce, uid=0 and CDN key.
 //! Expiration is start time + console validity; business queries are not signed.
 
-use aster_forge_utils::time::{SystemClock, TimeSource as _};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use aster_drive_storage::{
@@ -134,9 +133,9 @@ impl CdnConfig {
         path: &str,
         expires: Duration,
         options: &DirectDownloadOptions,
+        now: chrono::DateTime<chrono::Utc>,
     ) -> Result<Option<DirectDownloadRequest>> {
-        // Wall clock: sent to the provider, which checks it against its own clock.
-        let now = std::time::SystemTime::from(SystemClock.now())
+        let now = std::time::SystemTime::from(now)
             .duration_since(UNIX_EPOCH)
             .map_err(|_| {
                 storage_driver_error(

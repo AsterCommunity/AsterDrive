@@ -28,6 +28,7 @@ fn driver(config: AzureBlobDriverConfig) -> AzureBlobDriver {
             account_name: "account".into(),
             account_key: "c2VjcmV0".into(),
         },
+        crate::storage::test_clock(),
     )
     .unwrap()
 }

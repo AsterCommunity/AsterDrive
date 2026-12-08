@@ -46,7 +46,7 @@ impl Fixture {
             policy,
             config,
             runtime: crate::config::RuntimeConfig::new(),
-            registry: crate::storage::DriverRegistry::noop().unwrap(),
+            registry: crate::storage::DriverRegistry::noop(crate::storage::test_clock()).unwrap(),
         }
     }
 

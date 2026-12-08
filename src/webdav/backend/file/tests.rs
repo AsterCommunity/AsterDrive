@@ -248,8 +248,10 @@ async fn build_s3_direct_test_state() -> (
     config.server.temp_dir = temp_root.join(".tmp").to_string_lossy().into_owned();
     config.server.upload_temp_dir = temp_root.join(".uploads").to_string_lossy().into_owned();
 
-    let driver_registry =
-        Arc::new(DriverRegistry::noop().expect("built-in storage connector registry"));
+    let driver_registry = Arc::new(
+        DriverRegistry::noop(crate::storage::test_clock())
+            .expect("built-in storage connector registry"),
+    );
     let mock_driver = MockDirectS3Driver::default();
     driver_registry.insert_for_test(policy.id, Arc::new(mock_driver.clone()));
     let policy_snapshot = Arc::new(PolicySnapshot::new());

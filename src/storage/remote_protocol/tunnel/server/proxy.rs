@@ -1,4 +1,3 @@
-use aster_forge_utils::time::{SystemClock, TimeSource as _};
 use std::sync::Arc;
 use std::{collections::HashSet, str};
 
@@ -118,8 +117,8 @@ impl ClusterRemoteTunnelBroker {
             Some(query) => format!("{}?{query}", url.path()),
             None => url.path().to_string(),
         };
-        // Wall clock: inter-node signature timestamp; the peer checks it against its own clock.
-        let timestamp = SystemClock.now().timestamp();
+        // The peer checks the signature timestamp against its own clock.
+        let timestamp = self.local.signature_timestamp()?;
         let nonce = aster_forge_utils::id::new_uuid();
         // proxy body 是流式转发，无法预计算 digest，签空串占位
         let signature = sign_internal_request(
@@ -459,7 +458,11 @@ async fn authorize_proxy_request<S: SharedRuntimeState>(
         .map_err(|_| AsterError::auth_token_invalid("invalid tunnel proxy timestamp"))?;
     let nonce = proxy_header(req.headers(), INTERNAL_AUTH_NONCE_HEADER)?;
     let signature = proxy_header(req.headers(), INTERNAL_AUTH_SIGNATURE_HEADER)?;
-    if (state.forge_stores().clock.now().timestamp() - timestamp).abs() > INTERNAL_AUTH_SKEW_SECS {
+    let now = state
+        .forge_stores()
+        .clock
+        .now_unlocked(aster_forge_db::clock::WaitBound::NoLock)?;
+    if (now.timestamp() - timestamp).abs() > INTERNAL_AUTH_SKEW_SECS {
         return Err(AsterError::auth_token_invalid(
             "tunnel proxy timestamp is outside allowed skew",
         ));
@@ -1218,11 +1221,7 @@ mod tests {
         actix_web::rt::spawn(owner_server);
         let directory = Arc::new(claimed_directory().await);
         let broker = ClusterRemoteTunnelBroker::new(
-            Arc::new(RemoteTunnelRegistry::new(
-                aster_forge_db::clock::Clock::new(std::sync::aster_forge_db::clock::Clock::new(
-                    Arc::new(aster_forge_utils::time::SystemClock),
-                )),
-            )),
+            Arc::new(RemoteTunnelRegistry::new(crate::storage::test_clock())),
             directory,
         )
         .unwrap();
@@ -1256,11 +1255,7 @@ mod tests {
     async fn proxy_stream_preserves_marked_follower_errors_and_rejects_owner_errors() {
         let directory = Arc::new(claimed_directory().await);
         let broker = ClusterRemoteTunnelBroker::new(
-            Arc::new(RemoteTunnelRegistry::new(
-                aster_forge_db::clock::Clock::new(std::sync::aster_forge_db::clock::Clock::new(
-                    Arc::new(aster_forge_utils::time::SystemClock),
-                )),
-            )),
+            Arc::new(RemoteTunnelRegistry::new(crate::storage::test_clock())),
             directory.clone(),
         )
         .unwrap();

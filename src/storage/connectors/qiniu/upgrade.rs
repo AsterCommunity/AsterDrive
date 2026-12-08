@@ -39,11 +39,15 @@ struct Credentials {
     qiniu_secret_key: String,
 }
 
-pub(crate) async fn convert(db: &DatabaseConnection, config: &Config) -> Result<()> {
+pub(crate) async fn convert(
+    db: &DatabaseConnection,
+    config: &Config,
+    clock: aster_forge_db::clock::Clock,
+) -> Result<()> {
     convert_with(
         db,
         &config.auth.storage_credential_secret_key,
-        &OfficialResolver,
+        &OfficialResolver { clock },
     )
     .await
 }

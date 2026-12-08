@@ -12,7 +12,6 @@ use crate::traits::driver::{
     StoragePathVisitor,
 };
 use aster_drive_model::types::{MediaMetadataKind, MediaMetadataPayload};
-use aster_forge_utils::time::{SystemClock, TimeSource as _};
 use async_trait::async_trait;
 use chrono::{DateTime, Utc};
 use serde::{Deserialize, Serialize};
@@ -548,28 +547,26 @@ pub trait ProviderResumableUploadDriver: Send + Sync {
 
 impl StorageCapacityInfo {
     /// Builds an `Unsupported` observation from `source`, with no byte data.
-    pub fn unsupported(source: impl Into<String>) -> Self {
+    pub fn unsupported(source: impl Into<String>, observed_at: DateTime<Utc>) -> Self {
         Self {
             status: StorageCapacityStatus::Unsupported,
             total_bytes: None,
             available_bytes: None,
             used_bytes: None,
             source: source.into(),
-            // Wall clock: display only.
-            observed_at: SystemClock.now(),
+            observed_at,
         }
     }
 
     /// Builds an `Unavailable` observation from `source`, with no byte data.
-    pub fn unavailable(source: impl Into<String>) -> Self {
+    pub fn unavailable(source: impl Into<String>, observed_at: DateTime<Utc>) -> Self {
         Self {
             status: StorageCapacityStatus::Unavailable,
             total_bytes: None,
             available_bytes: None,
             used_bytes: None,
             source: source.into(),
-            // Wall clock: display only.
-            observed_at: SystemClock.now(),
+            observed_at,
         }
     }
 

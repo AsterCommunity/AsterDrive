@@ -386,7 +386,8 @@ async fn build_lock_test_fixture_with_pool_size(pool_size: u32) -> LockTestFixtu
         forge_stores: forge_stores.clone(),
         rate_limiter: crate::runtime::test_support::memory_rate_limiter().await,
         driver_registry: Arc::new(
-            DriverRegistry::noop().expect("built-in storage connector registry"),
+            DriverRegistry::noop(crate::storage::test_clock())
+                .expect("built-in storage connector registry"),
         ),
         runtime_config: runtime_config.clone(),
         policy_snapshot: Arc::new(PolicySnapshot::new()),

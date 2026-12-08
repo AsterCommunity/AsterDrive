@@ -43,6 +43,7 @@ impl Server {
             false,
             String::new(),
             std::time::Duration::from_secs(10),
+            crate::storage::test_clock(),
         )
         .unwrap();
         driver.api = format!("{}/drive/v3", self.base);
@@ -206,6 +207,7 @@ fn query_and_session_boundaries_keep_objects_and_credentials_private() {
         false,
         String::new(),
         std::time::Duration::from_secs(10),
+        crate::storage::test_clock(),
     )
     .unwrap();
     assert!(

@@ -74,8 +74,12 @@ impl Fixture {
         let mut config = super::super::tests::sample_config(&endpoint, "archive-123");
         config.use_cname = true;
         Self {
-            driver: TencentCosDriver::new(config, super::super::tests::sample_credentials())
-                .unwrap(),
+            driver: TencentCosDriver::new(
+                config,
+                super::super::tests::sample_credentials(),
+                crate::storage::test_clock(),
+            )
+            .unwrap(),
             pending,
             requests,
             handle,

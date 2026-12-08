@@ -44,6 +44,11 @@ const TEST_DATABASE_BACKEND_ENV: &str = "ASTER_TEST_DATABASE_BACKEND";
 pub const TEST_FUTURE_SHARE_EXPIRY_RFC3339: &str = "2099-12-31T23:59:59Z";
 pub const DELTAV_VERSION_HREF_PREFIX: &str = "/webdav/.asterdrive-deltav/versions/";
 
+/// A process clock over the system clock, for drivers and clients a test builds by hand.
+pub fn system_clock() -> aster_forge_db::clock::Clock {
+    aster_forge_db::clock::Clock::new(std::sync::Arc::new(aster_forge_utils::time::SystemClock))
+}
+
 pub fn deltav_version_entries(xml: &str) -> Vec<(String, String)> {
     use aster_forge_webdav::DavXmlElement as Element;
 
@@ -1807,7 +1812,8 @@ async fn setup_with_database_url_and_pool_size(
     runtime_config.reload(&config_store).await.unwrap();
 
     let driver_registry = std::sync::Arc::new(
-        aster_drive::storage::DriverRegistry::noop().expect("built-in storage connector registry"),
+        aster_drive::storage::DriverRegistry::noop(forge_stores.clock.clone())
+            .expect("built-in storage connector registry"),
     );
     let policy_snapshot = std::sync::Arc::new(aster_drive::storage::PolicySnapshot::new());
     driver_registry

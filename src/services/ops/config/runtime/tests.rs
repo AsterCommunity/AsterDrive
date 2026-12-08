@@ -196,7 +196,8 @@ async fn reload_state() -> (
         .expect("initial runtime config should load");
     let config = Arc::new(crate::config::Config::default());
     let driver_registry = Arc::new(
-        crate::storage::DriverRegistry::noop().expect("built-in storage connector registry"),
+        crate::storage::DriverRegistry::noop(crate::storage::test_clock())
+            .expect("built-in storage connector registry"),
     );
     driver_registry
         .reload_primary_state(

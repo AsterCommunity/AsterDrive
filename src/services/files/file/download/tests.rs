@@ -275,6 +275,7 @@ impl DirectDownloadStorageDriver for PresignedCountingStreamDriver {
         Ok(Some(DirectDownloadRequest::temporary_url(
             url.to_string(),
             expires,
+            aster_forge_utils::time::TimeSource::now(&aster_forge_utils::time::SystemClock),
         )))
     }
 }
@@ -360,8 +361,10 @@ where
         .await
         .expect("download test policy groups should be seeded");
 
-    let driver_registry =
-        Arc::new(DriverRegistry::noop().expect("built-in storage connector registry"));
+    let driver_registry = Arc::new(
+        DriverRegistry::noop(crate::storage::test_clock())
+            .expect("built-in storage connector registry"),
+    );
     driver_registry.insert_for_test(policy.id, Arc::new(driver.clone()));
     let policy_snapshot = Arc::new(PolicySnapshot::new());
     driver_registry
@@ -986,6 +989,7 @@ async fn onedrive_strict_resource_handles_relax_only_authorized_blob_consumers()
         "",
         5_242_880,
         std::time::Duration::from_secs(10),
+        crate::storage::test_clock(),
     );
     let (state, file, blob, _) = build_download_test_state_with_policy(
         driver,

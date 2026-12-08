@@ -25,6 +25,8 @@ pub struct S3Driver {
     client: Client,
     bucket: String,
     base_path: String,
+    /// The process clock, read for provider signatures and reported times.
+    clock: aster_forge_db::clock::Clock,
 }
 
 /// [`S3Driver`] 的连接配置。
@@ -110,6 +112,7 @@ impl S3Driver {
         driver_config: S3DriverConfig,
         credentials: S3StaticCredentials,
         driver_options: S3DriverOptions,
+        clock: aster_forge_db::clock::Clock,
         configure: F,
     ) -> Result<Self>
     where
@@ -157,6 +160,7 @@ impl S3Driver {
             client,
             bucket: normalized.bucket,
             base_path: driver_config.base_path,
+            clock,
         })
     }
 

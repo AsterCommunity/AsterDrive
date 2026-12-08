@@ -9,7 +9,7 @@ use tokio::io::{AsyncReadExt, AsyncWriteExt};
 fn selects_current_bucket_origin_and_cname_without_using_cdn() {
     let mut config = sample_driver_config("https://obs.cn-north-4.myhuaweicloud.com", false);
     let credentials = sample_credentials();
-    let client = ObsCorsClient::new(&config, &credentials).unwrap();
+    let client = ObsCorsClient::new(&config, &credentials, crate::storage::test_clock()).unwrap();
     assert_eq!(client.bucket, "archive-bucket");
     assert_eq!(
         client.url.as_str(),
@@ -17,7 +17,7 @@ fn selects_current_bucket_origin_and_cname_without_using_cdn() {
     );
 
     config.endpoint = "https://archive-bucket.obs.cn-north-4.myhuaweicloud.com".into();
-    let client = ObsCorsClient::new(&config, &credentials).unwrap();
+    let client = ObsCorsClient::new(&config, &credentials, crate::storage::test_clock()).unwrap();
     assert_eq!(
         client.url.as_str(),
         "https://archive-bucket.obs.cn-north-4.myhuaweicloud.com/?cors"
@@ -26,7 +26,7 @@ fn selects_current_bucket_origin_and_cname_without_using_cdn() {
     config.cdn_domain = Some("https://cdn.example.test".into());
     config.endpoint = "https://files.example.test".into();
     config.use_cname = true;
-    let client = ObsCorsClient::new(&config, &credentials).unwrap();
+    let client = ObsCorsClient::new(&config, &credentials, crate::storage::test_clock()).unwrap();
     assert_eq!(client.url.as_str(), "https://files.example.test/?cors");
 }
 
@@ -158,6 +158,7 @@ async fn get_then_put_uses_bucket_cors_endpoint_and_preserves_rules() {
     let mut url = Url::parse(&endpoint).unwrap();
     url.set_query(Some("cors"));
     let client = ObsCorsClient {
+        clock: crate::storage::test_clock(),
         client: aster_forge_http::HttpClient::builder()
             .user_agent(aster_drive_outbound::OUTBOUND_HTTP_USER_AGENT)
             .build()
@@ -257,6 +258,7 @@ async fn equivalent_rule_skips_put_and_read_failure_never_overwrites() {
         let mut url = Url::parse(&format!("http://{}", listener.local_addr().unwrap())).unwrap();
         url.set_query(Some("cors"));
         let client = ObsCorsClient {
+            clock: crate::storage::test_clock(),
             client: aster_forge_http::HttpClient::builder()
                 .user_agent(aster_drive_outbound::OUTBOUND_HTTP_USER_AGENT)
                 .build()
@@ -312,6 +314,7 @@ async fn no_configuration_creates_rule_and_write_failure_is_redacted() {
     let mut url = Url::parse(&format!("http://{}", listener.local_addr().unwrap())).unwrap();
     url.set_query(Some("cors"));
     let client = ObsCorsClient {
+        clock: crate::storage::test_clock(),
         client: aster_forge_http::HttpClient::builder()
             .user_agent(aster_drive_outbound::OUTBOUND_HTTP_USER_AGENT)
             .build()
@@ -573,6 +576,7 @@ async fn unsafe_reads_and_capacity_never_write_or_follow_redirects() {
         let client = ObsCorsClient::new(
             &sample_driver_config(&endpoint, true),
             &sample_credentials(),
+            crate::storage::test_clock(),
         )
         .unwrap();
         let server = tokio::spawn(async move {
@@ -647,7 +651,9 @@ async fn total_deadline_caps_body_reads_and_preserves_shorter_operation_timeout(
         config.operation_timeout = Duration::from_secs(operation_timeout);
         // Isolate the total deadline from the timeout between individual reads.
         config.read_timeout = Duration::from_secs(120);
-        let client = ObsCorsClient::new(&config, &sample_credentials()).unwrap();
+        let client =
+            ObsCorsClient::new(&config, &sample_credentials(), crate::storage::test_clock())
+                .unwrap();
         let server = tokio::spawn(async move {
             let (mut stream, _) = listener.accept().await.unwrap();
             assert!(

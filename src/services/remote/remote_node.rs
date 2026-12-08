@@ -452,9 +452,10 @@ pub async fn require_completed_enrollment<S: RemoteProtocolRuntimeState>(
 /// connection test) and returns the capability snapshot without persisting
 /// anything.
 pub async fn test_connection_params(
+    state: &impl crate::runtime::SharedRuntimeState,
     input: TestRemoteNodeInput,
 ) -> Result<RemoteStorageCapabilities> {
-    probe_connection(&input).await
+    probe_connection(&input, &state.forge_stores().clock).await
 }
 
 async fn remote_node_info<S: RemoteProtocolRuntimeState>(
@@ -614,8 +615,16 @@ pub fn serialize_capabilities(capabilities: &RemoteStorageCapabilities) -> Strin
     serde_json::to_string(capabilities).unwrap_or_else(|_| "{}".to_string())
 }
 
-async fn probe_connection(input: &TestRemoteNodeInput) -> Result<RemoteStorageCapabilities> {
-    let client = RemoteStorageClient::new(&input.base_url, &input.access_key, &input.secret_key)?;
+async fn probe_connection(
+    input: &TestRemoteNodeInput,
+    clock: &aster_forge_db::clock::Clock,
+) -> Result<RemoteStorageCapabilities> {
+    let client = RemoteStorageClient::new(
+        &input.base_url,
+        &input.access_key,
+        &input.secret_key,
+        clock.clone(),
+    )?;
     client.probe_capabilities().await
 }
 
@@ -1028,7 +1037,8 @@ mod tests {
             forge_stores: forge_stores.clone(),
             rate_limiter: crate::runtime::test_support::memory_rate_limiter().await,
             driver_registry: Arc::new(
-                DriverRegistry::noop().expect("built-in storage connector registry"),
+                DriverRegistry::noop(crate::storage::test_clock())
+                    .expect("built-in storage connector registry"),
             ),
             runtime_config: runtime_config.clone(),
             policy_snapshot: Arc::new(PolicySnapshot::new()),

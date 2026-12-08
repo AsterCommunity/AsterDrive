@@ -225,6 +225,7 @@ impl RemoteTunnelRegistry {
 
         let request_id = aster_forge_utils::id::new_uuid();
         let response_nonce = take_expected_response_nonce(&mut extra_headers)?;
+        let timestamp = self.signature_timestamp()?;
         let (start_tx, start_rx) = oneshot::channel();
         let (body_tx, body_rx) = mpsc::channel(REMOTE_TUNNEL_STREAM_CHANNEL_CAPACITY);
         let response_complete = Arc::new(AtomicBool::new(false));
@@ -256,6 +257,7 @@ impl RemoteTunnelRegistry {
             content_length,
             &declared_sha256,
             &response_nonce,
+            timestamp,
         )
         .chain(extra_headers)
         .collect();

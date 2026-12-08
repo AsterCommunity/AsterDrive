@@ -37,6 +37,8 @@ pub struct AlibabaOssDriver {
     storage: S3CompatibleDriver,
     public_driver: Arc<S3Driver>,
     download_delivery: DownloadDelivery,
+    /// The process clock, read for provider signatures and reported times.
+    clock: aster_forge_db::clock::Clock,
 }
 
 enum DownloadDelivery {
@@ -208,6 +210,7 @@ impl AlibabaOssDriver {
     pub fn new(
         config: AlibabaOssDriverConfig,
         credentials: AlibabaOssStaticCredentials,
+        clock: aster_forge_db::clock::Clock,
     ) -> Result<Self> {
         Self::validate_config(&config, &credentials)?;
 
@@ -216,10 +219,17 @@ impl AlibabaOssDriver {
             &config,
             &credentials,
             config.use_cname,
+            clock.clone(),
         )?);
         let backend_driver = match config.server_side_endpoint.trim() {
             "" => public_driver.clone(),
-            endpoint => Arc::new(build_oss_s3_driver(endpoint, &config, &credentials, false)?),
+            endpoint => Arc::new(build_oss_s3_driver(
+                endpoint,
+                &config,
+                &credentials,
+                false,
+                clock.clone(),
+            )?),
         };
 
         let download_delivery = match (
@@ -248,6 +258,7 @@ impl AlibabaOssDriver {
             storage: S3CompatibleDriver::from_s3_driver(backend_driver),
             public_driver,
             download_delivery,
+            clock,
         })
     }
 
@@ -259,9 +270,10 @@ impl AlibabaOssDriver {
         config: &AlibabaOssDriverConfig,
         credentials: &AlibabaOssStaticCredentials,
         origins: &[String],
+        clock: aster_forge_db::clock::Clock,
     ) -> crate::errors::Result<cors::OssCorsApplyResult> {
         Self::validate_config(config, credentials)?;
-        cors::OssCorsClient::new(config, credentials)?
+        cors::OssCorsClient::new(config, credentials, clock)?
             .configure(origins)
             .await
     }
@@ -302,6 +314,7 @@ fn build_oss_s3_driver(
     config: &AlibabaOssDriverConfig,
     credentials: &AlibabaOssStaticCredentials,
     use_cname: bool,
+    clock: aster_forge_db::clock::Clock,
 ) -> Result<S3Driver> {
     let normalized = normalize_oss_endpoint(endpoint, &config.bucket, use_cname, "OSS endpoint")?;
     let bucket = normalized.bucket.clone();
@@ -328,6 +341,7 @@ fn build_oss_s3_driver(
             true => S3DriverOptions::path_style(),
             false => S3DriverOptions::virtual_hosted_style(),
         },
+        clock,
         move |builder| {
             signing::configure_oss_auth(builder, signer_bucket, signer_region, use_cname)
         },
@@ -562,9 +576,12 @@ impl DirectDownloadStorageDriver for AlibabaOssDriver {
         options: DirectDownloadOptions,
     ) -> Result<Option<aster_drive_storage::DirectDownloadRequest>> {
         match &self.download_delivery {
-            DownloadDelivery::AlibabaCdnTypeA(config) => {
-                config.download_request(path, expires, &options)
-            }
+            DownloadDelivery::AlibabaCdnTypeA(config) => config.download_request(
+                path,
+                expires,
+                &options,
+                crate::storage::drivers::driver_time(&self.clock)?,
+            ),
             DownloadDelivery::OssOrigin => {
                 // OSS rejects response-content-type with 0017-00000902.
                 // The object's stored Content-Type remains authoritative.

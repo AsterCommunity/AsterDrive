@@ -23,6 +23,8 @@ pub(crate) const DEFAULT_LOCAL_STORAGE_PATH: &str = "./data/uploads";
 /// Filesystem-backed storage driver rooted at the connector-resolved base path.
 pub struct LocalDriver {
     pub(super) base_path: PathBuf,
+    /// The process clock, read for capacity observations.
+    pub(super) clock: aster_forge_db::clock::Clock,
 }
 
 impl LocalDriver {
@@ -31,9 +33,10 @@ impl LocalDriver {
     /// Database entities deliberately stay outside the driver boundary. The
     /// local connector owns policy/config decoding and passes only the runtime
     /// value needed for filesystem I/O.
-    pub fn new(base_path: &str) -> Result<Self> {
+    pub fn new(base_path: &str, clock: aster_forge_db::clock::Clock) -> Result<Self> {
         Ok(Self {
             base_path: resolved_base_path(base_path)?,
+            clock,
         })
     }
 

@@ -154,8 +154,12 @@ fn official_endpoint_region_parser_handles_nonregional_and_invalid_hosts() {
 
 #[test]
 fn driver_exposes_s3_compatible_capabilities_with_public_presigning() {
-    let driver = AlibabaOssDriver::new(sample_config(), sample_credentials())
-        .expect("OSS driver should build");
+    let driver = AlibabaOssDriver::new(
+        sample_config(),
+        sample_credentials(),
+        crate::storage::test_clock(),
+    )
+    .expect("OSS driver should build");
     let extensions = driver.extensions();
 
     assert!(driver.supports_efficient_range());
@@ -173,8 +177,8 @@ fn driver_exposes_s3_compatible_capabilities_with_public_presigning() {
 async fn public_presigned_url_ignores_server_side_endpoint() {
     let mut config = sample_config();
     config.server_side_endpoint = "https://oss-cn-hangzhou-internal.aliyuncs.com".to_string();
-    let driver =
-        AlibabaOssDriver::new(config, sample_credentials()).expect("OSS driver should build");
+    let driver = AlibabaOssDriver::new(config, sample_credentials(), crate::storage::test_clock())
+        .expect("OSS driver should build");
 
     let presigned = driver
         .extensions()
@@ -202,8 +206,8 @@ async fn public_presigned_url_ignores_server_side_endpoint() {
 async fn presigned_upload_part_request_uses_public_endpoint() {
     let mut config = sample_config();
     config.server_side_endpoint = "https://oss-cn-hangzhou-internal.aliyuncs.com".to_string();
-    let driver =
-        AlibabaOssDriver::new(config, sample_credentials()).expect("OSS driver should build");
+    let driver = AlibabaOssDriver::new(config, sample_credentials(), crate::storage::test_clock())
+        .expect("OSS driver should build");
 
     let request = driver
         .extensions()
@@ -238,8 +242,8 @@ async fn public_presigned_url_uses_cname_without_bucket_wire_path() {
     config.endpoint = "https://files.example.test".to_string();
     config.use_cname = true;
     config.server_side_endpoint = "https://oss-cn-hangzhou-internal.aliyuncs.com".to_string();
-    let driver =
-        AlibabaOssDriver::new(config, sample_credentials()).expect("OSS CNAME driver should build");
+    let driver = AlibabaOssDriver::new(config, sample_credentials(), crate::storage::test_clock())
+        .expect("OSS CNAME driver should build");
 
     let request = driver
         .extensions()
@@ -264,7 +268,8 @@ async fn cname_presigned_requests_preserve_encoded_keys_and_final_domain() {
     let mut config = sample_config();
     config.endpoint = "https://asterdrive-test.files.example.test:9443".to_string();
     config.use_cname = true;
-    let driver = AlibabaOssDriver::new(config, sample_credentials()).unwrap();
+    let driver =
+        AlibabaOssDriver::new(config, sample_credentials(), crate::storage::test_clock()).unwrap();
     let key = "目录/a b+%2F#?.txt";
     let ttl = Duration::from_secs(300);
     let download = driver
@@ -306,8 +311,8 @@ async fn cname_presigned_requests_preserve_encoded_keys_and_final_domain() {
 async fn public_presigned_get_omits_unsupported_content_type_override() {
     let mut config = sample_config();
     config.server_side_endpoint = "https://oss-cn-hangzhou-internal.aliyuncs.com".to_string();
-    let driver =
-        AlibabaOssDriver::new(config, sample_credentials()).expect("OSS driver should build");
+    let driver = AlibabaOssDriver::new(config, sample_credentials(), crate::storage::test_clock())
+        .expect("OSS driver should build");
 
     let url = driver
         .extensions()
@@ -360,7 +365,8 @@ async fn cdn_download_url_with_type_a_auth() {
     let mut config = sample_config();
     config.cdn_domain = Some(" https://cdn.example.com/ ".into());
     config.download_delivery = OssDownloadDelivery::AlibabaCdnTypeA;
-    let driver = AlibabaOssDriver::new(config, sample_credentials()).unwrap();
+    let driver =
+        AlibabaOssDriver::new(config, sample_credentials(), crate::storage::test_clock()).unwrap();
     let result = driver
         .resolve_download_url(
             "files/document.pdf",
@@ -395,7 +401,8 @@ async fn cdn_blob_download_uses_cdn_with_provider_headers_allowed() {
     let mut config = sample_config();
     config.cdn_domain = Some("https://cdn.example.com".into());
     config.download_delivery = OssDownloadDelivery::AlibabaCdnTypeA;
-    let driver = AlibabaOssDriver::new(config, sample_credentials()).unwrap();
+    let driver =
+        AlibabaOssDriver::new(config, sample_credentials(), crate::storage::test_clock()).unwrap();
     let result = driver
         .resolve_download_url(
             "files/document.pdf",
@@ -422,7 +429,8 @@ async fn cdn_blob_download_uses_cdn_with_provider_headers_allowed() {
 async fn no_cdn_uses_oss_v4_without_cdn_key() {
     let mut credentials = sample_credentials();
     credentials.cdn_auth_key = None;
-    let driver = AlibabaOssDriver::new(sample_config(), credentials).unwrap();
+    let driver =
+        AlibabaOssDriver::new(sample_config(), credentials, crate::storage::test_clock()).unwrap();
     let result = driver
         .resolve_download_url(
             "files/video.mp4",
@@ -443,7 +451,7 @@ async fn oss_origin_delivery_does_not_activate_stored_cdn_settings() {
     config.cdn_domain = Some("https://cdn.example.com".into());
     let mut credentials = sample_credentials();
     credentials.cdn_auth_key = None;
-    let driver = AlibabaOssDriver::new(config, credentials).unwrap();
+    let driver = AlibabaOssDriver::new(config, credentials, crate::storage::test_clock()).unwrap();
     let result = driver
         .resolve_download_url("file", Duration::from_secs(60), Default::default())
         .await
@@ -516,7 +524,8 @@ async fn cdn_strict_response_headers_request_relay_instead_of_unsigned_overrides
     let mut config = sample_config();
     config.cdn_domain = Some("https://cdn.example.com".into());
     config.download_delivery = OssDownloadDelivery::AlibabaCdnTypeA;
-    let driver = AlibabaOssDriver::new(config, sample_credentials()).unwrap();
+    let driver =
+        AlibabaOssDriver::new(config, sample_credentials(), crate::storage::test_clock()).unwrap();
     for options in [
         DirectDownloadOptions {
             response_content_disposition: Some("attachment; filename=report.pdf".into()),
@@ -554,7 +563,8 @@ async fn cdn_and_cname_keep_presigned_uploads_on_oss_v4() {
     config.endpoint = "https://files.example.test".into();
     config.use_cname = true;
     config.server_side_endpoint = "https://oss-cn-hangzhou-internal.aliyuncs.com".into();
-    let driver = AlibabaOssDriver::new(config, sample_credentials()).unwrap();
+    let driver =
+        AlibabaOssDriver::new(config, sample_credentials(), crate::storage::test_clock()).unwrap();
     for request in [
         driver
             .presigned_put_request("objects/report.txt", Duration::from_secs(60))

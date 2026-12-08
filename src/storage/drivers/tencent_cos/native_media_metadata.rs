@@ -1,4 +1,3 @@
-use aster_forge_utils::time::{SystemClock, TimeSource as _};
 use std::sync::Arc;
 
 use aster_forge_xml::{ElementRef, NodeRef, OwnedDocument, ParseOptions};
@@ -30,8 +29,7 @@ fn media_info_xml_options() -> ParseOptions {
 
 impl TencentCosDriver {
     pub(super) fn signed_ci_media_info_url(&self, path: &str) -> Result<String> {
-        // Wall clock: sent to the provider, which checks it against its own clock.
-        let now = SystemClock.now();
+        let now = crate::storage::drivers::driver_time(&self.clock)?;
         let start = now.timestamp();
         let end = (now
             + chrono::Duration::from_std(MAX_COS_THUMBNAIL_TTL)

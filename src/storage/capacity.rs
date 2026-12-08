@@ -155,17 +155,23 @@ impl CapacityProbeState {
 pub(crate) struct CapacityProbeCoordinator {
     states: DashMap<i64, Arc<CapacityProbeState>>,
     probe_limit: Arc<Semaphore>,
+    /// The process clock, read for observations this coordinator reports itself.
+    clock: aster_forge_db::clock::Clock,
 }
 
 impl CapacityProbeCoordinator {
-    pub(crate) fn new() -> Self {
-        Self::with_max_concurrent_probes(MAX_CONCURRENT_CAPACITY_PROBES)
+    pub(crate) fn new(clock: aster_forge_db::clock::Clock) -> Self {
+        Self::with_max_concurrent_probes(MAX_CONCURRENT_CAPACITY_PROBES, clock)
     }
 
-    fn with_max_concurrent_probes(max_concurrent_probes: usize) -> Self {
+    fn with_max_concurrent_probes(
+        max_concurrent_probes: usize,
+        clock: aster_forge_db::clock::Clock,
+    ) -> Self {
         Self {
             states: DashMap::new(),
             probe_limit: Arc::new(Semaphore::new(max_concurrent_probes.max(1))),
+            clock,
         }
     }
 
@@ -347,6 +353,7 @@ impl CapacityProbeCoordinator {
         };
         let probe_limit = self.probe_limit.clone();
         let probe_timeout = probe_policy.probe_timeout;
+        let clock = self.clock.clone();
         tokio::spawn(async move {
             let _refresh_guard = refresh_guard;
             let started_at = Instant::now();
@@ -356,9 +363,12 @@ impl CapacityProbeCoordinator {
                 })?;
                 match driver.capacity_info().await {
                     Ok(capacity) => Ok(capacity),
-                    Err(error) if error.kind() == StorageErrorKind::Unsupported => Ok(
-                        StorageCapacityInfo::unsupported(format!("{connector_id}_driver")),
-                    ),
+                    Err(error) if error.kind() == StorageErrorKind::Unsupported => {
+                        Ok(StorageCapacityInfo::unsupported(
+                            format!("{connector_id}_driver"),
+                            clock.now_unlocked(aster_forge_db::clock::WaitBound::NoLock)?,
+                        ))
+                    }
                     Err(error) => Err(AsterError::from(error)),
                 }
             };
@@ -565,7 +575,10 @@ mod tests {
     }
 
     fn coordinator(max_concurrent: usize) -> CapacityProbeCoordinator {
-        CapacityProbeCoordinator::with_max_concurrent_probes(max_concurrent)
+        CapacityProbeCoordinator::with_max_concurrent_probes(
+            max_concurrent,
+            crate::storage::test_clock(),
+        )
     }
 
     fn sufficient(bytes: i64) -> aster_drive_storage::Result<StorageCapacityInfo> {
@@ -932,7 +945,8 @@ mod tests {
 
     #[tokio::test]
     async fn probe_timeout_is_bounded_and_retryable() {
-        let coordinator = CapacityProbeCoordinator::with_max_concurrent_probes(1);
+        let coordinator =
+            CapacityProbeCoordinator::with_max_concurrent_probes(1, crate::storage::test_clock());
         let policy = policy(7);
         let driver = Arc::new(
             ProbeDriver::new(vec![], sufficient(100), Duration::from_millis(100))
@@ -1045,7 +1059,10 @@ mod tests {
             coordinator.observed_minima(),
             [Some(20), Some(100), Some(70)]
         );
-        second.publish(Ok(StorageCapacityInfo::unsupported("test")));
+        second.publish(Ok(StorageCapacityInfo::unsupported(
+            "test",
+            SystemClock.now(),
+        )));
         assert_eq!(
             coordinator.observed_minima(),
             [Some(30), Some(100), Some(70)]

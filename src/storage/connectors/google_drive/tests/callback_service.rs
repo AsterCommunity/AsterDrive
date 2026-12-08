@@ -165,6 +165,7 @@ async fn service_callback_commits_credentials_once_and_reloads_the_runtime() {
             )))])
             .unwrap(),
         ),
+        crate::storage::test_clock(),
     ));
     let before = repo::find_by_policy(&context.db, context.policy.id)
         .await

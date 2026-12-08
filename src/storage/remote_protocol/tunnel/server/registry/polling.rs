@@ -155,6 +155,7 @@ impl RemoteTunnelRegistry {
                 content_length,
                 &declared_body_sha256(&extra_headers),
                 &response_nonce,
+                self.signature_timestamp()?,
             )
             .chain(extra_headers)
             .collect(),

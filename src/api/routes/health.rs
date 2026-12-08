@@ -453,8 +453,10 @@ mod tests {
             crate::storage::connectors::test_support::migrate_current_storage_test_schema(&db)
                 .await;
 
-        let driver_registry =
-            Arc::new(DriverRegistry::noop().expect("built-in storage connector registry"));
+        let driver_registry = Arc::new(
+            DriverRegistry::noop(crate::storage::test_clock())
+                .expect("built-in storage connector registry"),
+        );
         let now = SystemClock.now();
         let policy_group_id = if let Some(driver) = driver.clone() {
             let mut policy = crate::storage::connectors::test_support::local_policy("");

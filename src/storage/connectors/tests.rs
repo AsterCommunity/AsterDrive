@@ -895,8 +895,8 @@ async fn static_credential_cleanup_snapshot_survives_policy_row_deletion_without
     let mut config = crate::config::Config::default();
     config.auth.storage_credential_secret_key = KEY.to_string();
     let runtime_config = crate::config::RuntimeConfig::default();
-    let driver_registry =
-        crate::storage::DriverRegistry::noop().expect("built-in storage connector registry");
+    let driver_registry = crate::storage::DriverRegistry::noop(crate::storage::test_clock())
+        .expect("built-in storage connector registry");
     let context = StorageConnectorContext::new(
         &db,
         &config,
@@ -2851,7 +2851,7 @@ async fn connector_neutral_factory_builds_native_qiniu_without_a_policy_entity()
     let db = sea_orm::Database::connect("sqlite::memory:").await.unwrap();
     let application_config = crate::config::Config::default();
     let runtime_config = crate::config::RuntimeConfig::default();
-    let registry = crate::storage::DriverRegistry::noop().unwrap();
+    let registry = crate::storage::DriverRegistry::noop(crate::storage::test_clock()).unwrap();
     let context = StorageConnectorContext::new(
         &db,
         &application_config,

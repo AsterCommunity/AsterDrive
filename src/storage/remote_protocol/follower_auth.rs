@@ -1,4 +1,3 @@
-use aster_forge_utils::time::{SystemClock, TimeSource as _};
 use reqwest::Method;
 
 use crate::errors::Result;
@@ -17,6 +16,7 @@ pub async fn send_signed_master_request(
     method: Method,
     url: &str,
     body: Option<Vec<u8>>,
+    clock: &aster_forge_db::clock::Clock,
 ) -> Result<reqwest::Response> {
     let content_length = body
         .as_ref()
@@ -43,8 +43,10 @@ pub async fn send_signed_master_request(
             format!("parse remote master request url: {error}"),
         )
     })?;
-    // Wall clock: inter-node signature timestamp; the peer checks it against its own clock.
-    let timestamp = SystemClock.now().timestamp();
+    // The peer checks the signature timestamp against its own clock.
+    let timestamp = clock
+        .now_unlocked(aster_forge_db::clock::WaitBound::NoLock)?
+        .timestamp();
     let nonce = aster_forge_utils::id::new_uuid();
     let signature = sign_internal_request(
         &binding.secret_key,
@@ -188,6 +190,7 @@ mod tests {
             Method::GET,
             &format!("{}{get_path}", binding.master_url),
             None,
+            &crate::storage::test_clock(),
         )
         .await
         .expect("bodyless signed request should send");
@@ -199,6 +202,7 @@ mod tests {
             Method::POST,
             &format!("{}{post_path}", binding.master_url),
             Some(post_body.clone()),
+            &crate::storage::test_clock(),
         )
         .await
         .expect("signed request with body should send");

@@ -105,6 +105,7 @@ fn exposes_s3_shaped_runtime_capabilities_under_obs_signing() {
     let driver = HuaweiObsDriver::new(
         config("https://obs.cn-north-4.myhuaweicloud.com", false),
         credentials(),
+        crate::storage::test_clock(),
     )
     .expect("valid OBS driver");
 
@@ -121,6 +122,7 @@ fn obs_reports_upload_part_limits() {
     let driver = HuaweiObsDriver::new(
         config("https://obs.cn-north-4.myhuaweicloud.com", false),
         credentials(),
+        crate::storage::test_clock(),
     )
     .expect("valid OBS driver");
     let capability = driver
@@ -137,7 +139,8 @@ fn obs_reports_upload_part_limits() {
 fn custom_domain_allows_region_to_be_omitted() {
     let mut config = config("https://files.example.com", true);
     config.region.clear();
-    HuaweiObsDriver::new(config, credentials()).expect("custom-domain OBS driver");
+    HuaweiObsDriver::new(config, credentials(), crate::storage::test_clock())
+        .expect("custom-domain OBS driver");
 
     HuaweiObsDriver::normalize_endpoint(
         "https://archive-bucket.example.com",
@@ -158,7 +161,12 @@ async fn cname_driver_presigns_download_upload_and_parts_on_the_final_domain() {
         "https://files.example.test:9443",
         "https://archive-bucket.files.example.test",
     ] {
-        let driver = HuaweiObsDriver::new(config(endpoint, true), credentials()).unwrap();
+        let driver = HuaweiObsDriver::new(
+            config(endpoint, true),
+            credentials(),
+            crate::storage::test_clock(),
+        )
+        .unwrap();
         let key = "目录/a b+%2F#?.txt";
         let ttl = Duration::from_secs(300);
         let download = driver
@@ -213,7 +221,7 @@ async fn cdn_delivery_keeps_upload_and_multipart_presigning_on_obs() {
     config.cdn_domain = Some("https://cdn.example.test".into());
     let mut credentials = credentials();
     credentials.cdn_auth_key = Some("HuaweiCdnKey0123456789".into());
-    let driver = HuaweiObsDriver::new(config, credentials).unwrap();
+    let driver = HuaweiObsDriver::new(config, credentials, crate::storage::test_clock()).unwrap();
     let ttl = Duration::from_secs(60);
     let download = driver
         .resolve_download_url("目录/a%2F.txt", ttl, Default::default())
@@ -247,7 +255,7 @@ async fn origin_mode_ignores_dormant_cdn_address_and_credentials() {
     use aster_drive_storage::DirectDownloadStorageDriver;
     let mut config = config("https://obs.cn-north-4.myhuaweicloud.com", false);
     config.cdn_domain = Some("https://cdn.example.test".into());
-    let driver = HuaweiObsDriver::new(config, credentials()).unwrap();
+    let driver = HuaweiObsDriver::new(config, credentials(), crate::storage::test_clock()).unwrap();
     let request = driver
         .resolve_download_url("report.txt", Duration::from_secs(60), Default::default())
         .await
@@ -286,7 +294,7 @@ async fn cdn_does_not_route_backend_io_or_bucket_actions_to_delivery_domain() {
     config.cdn_domain = Some("https://cdn.example.test".into());
     let mut credentials = credentials();
     credentials.cdn_auth_key = Some("HuaweiCdnKey0123456789".into());
-    let driver = HuaweiObsDriver::new(config, credentials).unwrap();
+    let driver = HuaweiObsDriver::new(config, credentials, crate::storage::test_clock()).unwrap();
     driver.put("report.txt", b"content").await.unwrap();
     assert_eq!(driver.get("report.txt").await.unwrap(), b"content");
     let mut range = driver.get_range("report.txt", 1, Some(3)).await.unwrap();

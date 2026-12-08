@@ -130,8 +130,10 @@ async fn build_webdav_test_state(
         .await
         .expect("webdav handler policy groups should be seeded");
 
-    let driver_registry =
-        Arc::new(DriverRegistry::noop().expect("built-in storage connector registry"));
+    let driver_registry = Arc::new(
+        DriverRegistry::noop(crate::storage::test_clock())
+            .expect("built-in storage connector registry"),
+    );
     driver_registry.insert_for_test(policy.id, driver);
     let policy_snapshot = Arc::new(PolicySnapshot::new());
     driver_registry

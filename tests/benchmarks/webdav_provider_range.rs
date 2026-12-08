@@ -537,7 +537,7 @@ async fn build_local_provider() -> BenchResult<ProviderBuild> {
     ));
     tokio::fs::create_dir_all(&root).await?;
     let root_string = root.to_string_lossy().into_owned();
-    let driver = LocalDriver::new(&root_string)?;
+    let driver = LocalDriver::new(&root_string, system_clock())?;
     Ok(ProviderBuild::Ready(ProviderFixture {
         provider: "local".to_string(),
         driver: Box::new(driver),
@@ -581,6 +581,7 @@ fn build_s3_provider() -> BenchResult<ProviderBuild> {
             secret_key: env_required("ASTER_BENCH_S3_SECRET_KEY")?,
         },
         S3DriverOptions::default(),
+        system_clock(),
         |builder| builder,
     )?;
     Ok(ProviderBuild::Ready(ProviderFixture {
@@ -630,6 +631,7 @@ fn build_onedrive_provider() -> BenchResult<ProviderBuild> {
         base_path.clone(),
         10 * 1024 * 1024,
         std::time::Duration::from_secs(10),
+        system_clock(),
     );
     Ok(ProviderBuild::Ready(ProviderFixture {
         provider: "onedrive".to_string(),
@@ -731,6 +733,7 @@ fn build_remote_provider() -> BenchResult<ProviderBuild> {
             capacity_probe_timeout: std::time::Duration::from_secs(10),
         },
         &follower,
+        system_clock(),
     )?;
     Ok(ProviderBuild::Ready(ProviderFixture {
         provider: "remote".to_string(),
@@ -1080,7 +1083,7 @@ pub async fn contract_multi_range_accounting() {
     ));
     tokio::fs::create_dir_all(&root).await.unwrap();
     let root_string = root.to_string_lossy().into_owned();
-    let driver = LocalDriver::new(&root_string).unwrap();
+    let driver = LocalDriver::new(&root_string, system_clock()).unwrap();
     let payload = deterministic_payload(1024).unwrap();
     driver.put("contract.bin", &payload).await.unwrap();
     let ranges = [
@@ -1144,7 +1147,7 @@ pub async fn contract_failed_benchmark_cleans_fixture() {
     ));
     tokio::fs::create_dir_all(&root).await.unwrap();
     let root_string = root.to_string_lossy().into_owned();
-    let driver = LocalDriver::new(&root_string).unwrap();
+    let driver = LocalDriver::new(&root_string, system_clock()).unwrap();
     let payload = deterministic_payload(32).unwrap();
     driver.put("contract.bin", &payload).await.unwrap();
     let provider_fixture = ProviderFixture {
@@ -1172,7 +1175,7 @@ pub async fn contract_unowned_fixture_is_preserved() {
     ));
     tokio::fs::create_dir_all(&root).await.unwrap();
     let root_string = root.to_string_lossy().into_owned();
-    let driver = LocalDriver::new(&root_string).unwrap();
+    let driver = LocalDriver::new(&root_string, system_clock()).unwrap();
     driver.put("external.bin", b"external").await.unwrap();
     let provider_fixture = ProviderFixture {
         provider: "local".to_string(),
@@ -1450,6 +1453,11 @@ fn env_optional(name: &str) -> Option<String> {
         .ok()
         .map(|value| value.trim().to_string())
         .filter(|value| !value.is_empty())
+}
+
+/// A process clock over the system clock, for drivers and clients a test builds by hand.
+fn system_clock() -> aster_forge_db::clock::Clock {
+    aster_forge_db::clock::Clock::new(std::sync::Arc::new(aster_forge_utils::time::SystemClock))
 }
 
 fn env_required(name: &str) -> BenchResult<String> {

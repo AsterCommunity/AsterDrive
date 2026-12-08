@@ -33,7 +33,11 @@ pub async fn authorize_remote_node_request<S: SharedRuntimeState>(
     let nonce = header_value(headers, INTERNAL_AUTH_NONCE_HEADER)?;
     let signature = header_value(headers, INTERNAL_AUTH_SIGNATURE_HEADER)?;
 
-    let now = state.forge_stores().clock.now().timestamp();
+    let now = state
+        .forge_stores()
+        .clock
+        .now_unlocked(aster_forge_db::clock::WaitBound::NoLock)?
+        .timestamp();
     if (now - timestamp).abs() > INTERNAL_AUTH_SKEW_SECS {
         return Err(AsterError::auth_token_invalid(
             "remote node auth timestamp is outside allowed skew",

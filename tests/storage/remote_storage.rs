@@ -1076,6 +1076,7 @@ async fn test_remote_storage_targets_use_reverse_tunnel_without_base_url() {
         &provider_server.base_url,
         &consumer_node_model.access_key,
         &consumer_node_model.secret_key,
+        crate::common::system_clock(),
     )
     .expect("managed ingress direct client should build for verification")
     .with_policy_context(&created.target_key, 0);
@@ -1915,6 +1916,7 @@ async fn test_remote_storage_target_handles_remote_writes_without_legacy_binding
         &provider_server.base_url,
         &consumer_node_model.access_key,
         &consumer_node_model.secret_key,
+        crate::common::system_clock(),
     )
     .expect("managed ingress client should build");
     let missing_target_error = client
@@ -2464,6 +2466,7 @@ async fn test_follower_internal_storage_records_object_audit_logs() {
         &provider_server.base_url,
         &binding.access_key,
         &binding.secret_key,
+        crate::common::system_clock(),
     )
     .expect("remote storage client should build")
     .with_policy_context(&target.target_key, 0);
@@ -2599,6 +2602,7 @@ async fn test_follower_internal_storage_records_binding_and_profile_audit_logs()
         &provider_server.base_url,
         &binding.access_key,
         &binding.secret_key,
+        crate::common::system_clock(),
     )
     .expect("remote storage client should build");
     client
@@ -2762,12 +2766,20 @@ async fn test_remote_storage_target_api_isolates_multiple_primary_bindings() {
         .await
         .expect("provider binding registry should reload");
 
-    let client_a =
-        RemoteStorageClient::new(&provider_server.base_url, "managed-ak-a", "managed-sk-a")
-            .expect("remote storage client should build");
-    let client_b =
-        RemoteStorageClient::new(&provider_server.base_url, "managed-ak-b", "managed-sk-b")
-            .expect("remote storage client should build");
+    let client_a = RemoteStorageClient::new(
+        &provider_server.base_url,
+        "managed-ak-a",
+        "managed-sk-a",
+        crate::common::system_clock(),
+    )
+    .expect("remote storage client should build");
+    let client_b = RemoteStorageClient::new(
+        &provider_server.base_url,
+        "managed-ak-b",
+        "managed-sk-b",
+        crate::common::system_clock(),
+    )
+    .expect("remote storage client should build");
 
     let target_a = client_a
         .create_storage_target(&remote_local_target(
@@ -2917,6 +2929,7 @@ async fn test_disabled_master_binding_rejects_storage_target_writes_but_keeps_sy
         &provider_server.base_url,
         &binding.access_key,
         &binding.secret_key,
+        crate::common::system_clock(),
     )
     .expect("remote storage client should build");
     let target = client
@@ -3593,9 +3606,14 @@ async fn test_internal_storage_zero_byte_put_commits_empty_object() {
         .expect("provider binding should exist");
     let server = spawn_internal_storage_server(provider_state.follower_view()).await;
     let object_key = "empty-object.bin";
-    let client = RemoteStorageClient::new(&server.base_url, &access_key, &secret_key)
-        .unwrap()
-        .with_policy_context(&target.target_key, 0);
+    let client = RemoteStorageClient::new(
+        &server.base_url,
+        &access_key,
+        &secret_key,
+        crate::common::system_clock(),
+    )
+    .unwrap()
+    .with_policy_context(&target.target_key, 0);
 
     client
         .put_bytes(object_key, &[])
@@ -3626,9 +3644,14 @@ async fn test_internal_storage_compose_rejects_empty_parts_and_negative_size() {
     let target =
         create_managed_local_ingress_for_binding(&provider_state, &access_key, &access_key).await;
     let server = spawn_internal_storage_server(provider_state.follower_view()).await;
-    let client = RemoteStorageClient::new(&server.base_url, &access_key, &secret_key)
-        .unwrap()
-        .with_policy_context(&target.target_key, 0);
+    let client = RemoteStorageClient::new(
+        &server.base_url,
+        &access_key,
+        &secret_key,
+        crate::common::system_clock(),
+    )
+    .unwrap()
+    .with_policy_context(&target.target_key, 0);
 
     let empty_parts = client
         .compose_objects("empty-parts.bin", Vec::new(), 0)
@@ -3680,9 +3703,14 @@ async fn setup_compose_attempt_fixture(label: &str) -> ComposeAttemptFixture {
         .expect("provider binding lookup should succeed")
         .expect("provider binding should exist");
     let server = spawn_internal_storage_server(provider_state.follower_view()).await;
-    let client = RemoteStorageClient::new(&server.base_url, &access_key, &secret_key)
-        .unwrap()
-        .with_policy_context(&target.target_key, 0);
+    let client = RemoteStorageClient::new(
+        &server.base_url,
+        &access_key,
+        &secret_key,
+        crate::common::system_clock(),
+    )
+    .unwrap()
+    .with_policy_context(&target.target_key, 0);
     ComposeAttemptFixture {
         provider_state,
         access_key,
@@ -7133,6 +7161,7 @@ async fn test_disabling_remote_node_converges_follower_binding_and_blocks_remote
         &provider_server.base_url,
         &consumer_node_model.access_key,
         &consumer_node_model.secret_key,
+        crate::common::system_clock(),
     )
     .expect("manual remote client should initialize");
     let probe_error = forbidden_client

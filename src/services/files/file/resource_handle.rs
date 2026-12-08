@@ -529,6 +529,7 @@ mod tests {
             Ok(Some(DirectDownloadRequest::temporary_url(
                 url.to_string(),
                 expires,
+                aster_forge_utils::time::TimeSource::now(&aster_forge_utils::time::SystemClock),
             )))
         }
     }
@@ -625,8 +626,10 @@ mod tests {
             .await
             .expect("resource handle policy groups should be seeded");
 
-        let driver_registry =
-            Arc::new(DriverRegistry::noop().expect("built-in storage connector registry"));
+        let driver_registry = Arc::new(
+            DriverRegistry::noop(crate::storage::test_clock())
+                .expect("built-in storage connector registry"),
+        );
         driver_registry.insert_for_test(policy.id, Arc::new(driver));
         let policy_snapshot = Arc::new(PolicySnapshot::new());
         driver_registry
@@ -785,6 +788,7 @@ mod tests {
                         access_key: "AKEXAMPLE".into(),
                         secret_key: "SKEXAMPLE".into(),
                     },
+                    crate::storage::test_clock(),
                 )
                 .unwrap();
                 let config = serde_json::json!({"bucket":"archive", "base_path":"tenant", "download_origin":"https://origin.example.test", "download_delivery":delivery, "download_base_url":"https://cdn.example.test", "object_storage_download_strategy":"presigned", "provider_resumable_upload_strategy":"server_relay"});
@@ -926,6 +930,7 @@ mod tests {
                 secret_key: "SECRETEXAMPLE".into(),
                 cdn_auth_key: Some("CdnSecret0123456789".into()),
             },
+            crate::storage::test_clock(),
         )
         .unwrap();
         let policy = crate::storage::connectors::test_support::policy(
@@ -1044,8 +1049,7 @@ mod tests {
                     access_key: "AKIDEXAMPLE".into(),
                     secret_key: "SECRETEXAMPLE".into(),
                     cdn_auth_key: Some("CdnKey0123456789".into()),
-                },
-            )
+                }, crate::storage::test_clock())
             .unwrap();
             let policy = crate::storage::connectors::test_support::policy(
                 "asterdrive.storage.alibaba_oss",
@@ -1165,8 +1169,7 @@ mod tests {
                     access_key: "AKIDEXAMPLE".into(),
                     secret_key: "SECRETEXAMPLE".into(),
                     cdn_auth_key: Some("CdnKey0123456789".into()),
-                },
-            )
+                }, crate::storage::test_clock())
             .unwrap();
             let policy = crate::storage::connectors::test_support::policy(
                 "asterdrive.storage.huawei_obs",

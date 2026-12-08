@@ -37,7 +37,7 @@ pub async fn reconcile_all<S: FollowerRuntimeState>(
     let mut pulls = futures::stream::iter(bindings.into_iter().map(|binding| async move {
         let result = tokio::time::timeout(
             crate::config::node_mode::FOLLOWER_BINDING_CONTROL_TIMEOUT,
-            pull_desired_state(client, &binding),
+            pull_desired_state(client, &binding, &state.forge_stores().clock),
         )
         .await
         .unwrap_or_else(|_| {
@@ -140,12 +140,14 @@ async fn apply_desired_state<S: FollowerRuntimeState>(
 async fn pull_desired_state(
     client: &aster_forge_http::HttpClient,
     binding: &master_binding::Model,
+    clock: &aster_forge_db::clock::Clock,
 ) -> Result<Option<RemoteBindingDesiredState>> {
     let url = format!(
         "{}{REMOTE_NODE_BINDING_STATE_PATH}?applied_revision={}",
         binding.master_url, binding.applied_revision
     );
-    let response = send_signed_master_request(client, binding, Method::GET, &url, None).await?;
+    let response =
+        send_signed_master_request(client, binding, Method::GET, &url, None, clock).await?;
     if response.status() == reqwest::StatusCode::NOT_FOUND {
         return Ok(None);
     }
@@ -352,6 +354,7 @@ mod tests {
                 .build()
                 .expect("test HTTP client"),
             &binding,
+            &crate::storage::test_clock(),
         )
         .await
         .expect_err("non-success binding control response should fail");

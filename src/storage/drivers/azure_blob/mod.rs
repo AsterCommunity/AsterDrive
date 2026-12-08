@@ -92,6 +92,8 @@ pub struct AzureBlobDriver {
     base_path: String,
     chunk_size: i64,
     front_door: Option<cdn::FrontDoorConfig>,
+    /// The process clock, read for provider signatures and reported times.
+    clock: aster_forge_db::clock::Clock,
 }
 
 /// Connection and delivery settings for the Azure Blob driver.
@@ -153,6 +155,7 @@ impl AzureBlobDriver {
     pub fn new(
         config: AzureBlobDriverConfig,
         credentials: AzureBlobStaticCredentials,
+        clock: aster_forge_db::clock::Clock,
     ) -> Result<Self> {
         Self::validate_config(&config, &credentials)?;
         let normalized =
@@ -166,6 +169,7 @@ impl AzureBlobDriver {
             base_path: config.base_path,
             chunk_size: effective_object_multipart_chunk_size(config.chunk_size),
             front_door,
+            clock,
         })
     }
 
@@ -519,7 +523,12 @@ mod tests {
     #[tokio::test]
     async fn numbered_browser_request_declares_block_identity_without_a_response_header_parser() {
         use aster_drive_storage::{BrowserUploadCompletion, MultipartStorageDriver};
-        let driver = AzureBlobDriver::new(sample_config(), sample_credentials()).unwrap();
+        let driver = AzureBlobDriver::new(
+            sample_config(),
+            sample_credentials(),
+            crate::storage::test_clock(),
+        )
+        .unwrap();
         let id = driver.create_multipart_upload("object").await.unwrap();
         let request = driver
             .browser_part_request("object", &id, 3, Duration::from_secs(60))
@@ -585,8 +594,12 @@ mod tests {
 
     #[test]
     fn new_trims_credentials_and_applies_minimum_chunk_size() {
-        let driver = AzureBlobDriver::new(sample_config(), sample_credentials())
-            .expect("valid Azure driver");
+        let driver = AzureBlobDriver::new(
+            sample_config(),
+            sample_credentials(),
+            crate::storage::test_clock(),
+        )
+        .expect("valid Azure driver");
 
         assert_eq!(driver.endpoint, "https://acct.blob.core.windows.net");
         assert_eq!(driver.container, "photos");
@@ -720,8 +733,12 @@ mod tests {
 
     #[test]
     fn sas_response_headers_are_serialized_and_signed_together() {
-        let driver = AzureBlobDriver::new(sample_config(), sample_credentials())
-            .expect("valid Azure driver");
+        let driver = AzureBlobDriver::new(
+            sample_config(),
+            sample_credentials(),
+            crate::storage::test_clock(),
+        )
+        .expect("valid Azure driver");
         let headers = AzureBlobResponseHeaders {
             cache_control: Some("private, max-age=0"),
             content_disposition: Some("attachment; filename=报告.txt"),
@@ -772,8 +789,12 @@ mod tests {
 
     #[test]
     fn sas_urls_without_response_headers_do_not_serialize_override_fields() {
-        let driver = AzureBlobDriver::new(sample_config(), sample_credentials())
-            .expect("valid Azure driver");
+        let driver = AzureBlobDriver::new(
+            sample_config(),
+            sample_credentials(),
+            crate::storage::test_clock(),
+        )
+        .expect("valid Azure driver");
         let url = driver
             .blob_url(
                 &driver.endpoint,
@@ -802,8 +823,9 @@ mod tests {
     fn custom_domain_host_changes_url_but_not_sas_canonical_resource() {
         let mut config = sample_config();
         config.endpoint = "https://files.contoso.example".to_string();
-        let driver = AzureBlobDriver::new(config, sample_credentials())
-            .expect("valid custom-domain Azure driver");
+        let driver =
+            AzureBlobDriver::new(config, sample_credentials(), crate::storage::test_clock())
+                .expect("valid custom-domain Azure driver");
         let url = driver
             .blob_url(
                 &driver.endpoint,
@@ -832,8 +854,12 @@ mod tests {
 
     #[test]
     fn builds_encoded_blob_and_container_sas_urls() {
-        let driver = AzureBlobDriver::new(sample_config(), sample_credentials())
-            .expect("valid Azure driver");
+        let driver = AzureBlobDriver::new(
+            sample_config(),
+            sample_credentials(),
+            crate::storage::test_clock(),
+        )
+        .expect("valid Azure driver");
         let blob_url = driver
             .blob_url(
                 &driver.endpoint,
@@ -872,7 +898,8 @@ mod tests {
         config.endpoint = "http://127.0.0.1:10000/devstoreaccount1".to_string();
         let mut credentials = sample_credentials();
         credentials.account_name = "devstoreaccount1".to_string();
-        let driver = AzureBlobDriver::new(config, credentials).expect("valid Azurite driver");
+        let driver = AzureBlobDriver::new(config, credentials, crate::storage::test_clock())
+            .expect("valid Azurite driver");
         let blob_url = driver
             .blob_url(
                 &driver.endpoint,
@@ -889,8 +916,12 @@ mod tests {
 
     #[tokio::test]
     async fn download_sas_signs_response_overrides_without_changing_the_object_path() {
-        let driver = AzureBlobDriver::new(sample_config(), sample_credentials())
-            .expect("valid Azure driver");
+        let driver = AzureBlobDriver::new(
+            sample_config(),
+            sample_credentials(),
+            crate::storage::test_clock(),
+        )
+        .expect("valid Azure driver");
         let filename = "报告 100%+计划.pdf";
         let disposition =
             crate::services::files::file::DownloadDisposition::Attachment.header_value(filename);
@@ -934,8 +965,12 @@ mod tests {
 
     #[tokio::test]
     async fn download_sas_defaults_and_other_operations_omit_response_overrides() {
-        let driver = AzureBlobDriver::new(sample_config(), sample_credentials())
-            .expect("valid Azure driver");
+        let driver = AzureBlobDriver::new(
+            sample_config(),
+            sample_credentials(),
+            crate::storage::test_clock(),
+        )
+        .expect("valid Azure driver");
         let download = driver
             .resolve_download_url(
                 "files/opaque-id",
@@ -975,8 +1010,12 @@ mod tests {
 
     #[test]
     fn chunk_size_respects_configured_minimum_and_azure_block_limits() {
-        let driver = AzureBlobDriver::new(sample_config(), sample_credentials())
-            .expect("valid Azure driver");
+        let driver = AzureBlobDriver::new(
+            sample_config(),
+            sample_credentials(),
+            crate::storage::test_clock(),
+        )
+        .expect("valid Azure driver");
         let configured = effective_object_multipart_chunk_size(1);
         let configured_u64 = u64::try_from(configured).expect("configured chunk size");
 
@@ -1037,6 +1076,7 @@ mod tests {
                 ..sample_config()
             },
             sample_credentials(),
+            crate::storage::test_clock(),
         )
         .expect("driver should retain oversized config for runtime validation");
         assert!(oversized_config.chunk_size_for_content(0).is_err());

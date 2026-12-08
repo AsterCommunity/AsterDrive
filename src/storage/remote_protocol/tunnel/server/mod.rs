@@ -129,7 +129,10 @@ pub async fn poll<S: RemoteProtocolRuntimeState>(
     persist_poll_handshake(
         state.writer_db().clone(),
         remote_node.id,
-        state.forge_stores().clock.now(),
+        state
+            .forge_stores()
+            .clock
+            .now_unlocked(aster_forge_db::clock::WaitBound::NoLock)?,
     );
     // A successful control-plane handshake means the runtime path recovered. This clears only
     // transient tunnel telemetry and leaves the separate probe `last_probe_error` untouched.
@@ -262,7 +265,10 @@ async fn run_connected_stream<S: RemoteProtocolRuntimeState>(
     managed_follower_repo::touch_tunnel_success(
         state.writer_db(),
         remote_node.id,
-        state.forge_stores().clock.now(),
+        state
+            .forge_stores()
+            .clock
+            .now_unlocked(aster_forge_db::clock::WaitBound::NoLock)?,
     )
     .await?;
     // Stream registration is the same successful tunnel handshake as poll registration, so it

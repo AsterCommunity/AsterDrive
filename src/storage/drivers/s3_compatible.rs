@@ -344,6 +344,7 @@ mod tests {
                 secret_key: "secret-key".to_string(),
             },
             super::super::s3::S3DriverOptions::default(),
+            crate::storage::test_clock(),
             std::convert::identity,
         )?;
         Ok(S3CompatibleDriver::from_s3_driver(Arc::new(driver)))

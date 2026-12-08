@@ -1,5 +1,4 @@
 //! Provider evidence: developer-docs/zh-CN/reference/storage-provider-evidence.md#remote
-use aster_forge_utils::time::{SystemClock, TimeSource as _};
 use async_trait::async_trait;
 use serde::{Deserialize, Serialize};
 use std::sync::Arc;
@@ -358,7 +357,11 @@ impl StorageConnector for RemoteConnector {
         let driver = if let Some(remote_protocol) = registry.remote_protocol() {
             Arc::new(remote_protocol.driver_for_config(&driver_config, &remote_node)?)
         } else {
-            Arc::new(RemoteDriver::new(&driver_config, &remote_node)?)
+            Arc::new(RemoteDriver::new(
+                &driver_config,
+                &remote_node,
+                registry.clock().clone(),
+            )?)
         };
         Ok(super::StorageConnectorDriver::multipart(driver))
     }
@@ -441,6 +444,9 @@ impl StorageConnector for RemoteConnector {
     ) -> Result<Arc<dyn StorageDriver>> {
         let remote = remote_snapshot_from_cleanup_input(snapshots)?;
         let encryption_key = &context.config().auth.storage_credential_secret_key;
+        let now = context
+            .clock()
+            .now_unlocked(aster_forge_db::clock::WaitBound::NoLock)?;
         let follower = managed_follower::Model {
             id: remote.id,
             name: remote.name.clone(),
@@ -472,10 +478,9 @@ impl StorageConnector for RemoteConnector {
             tunnel_last_handshake_at: None,
             binding_revision: 1,
             binding_applied_revision: 0,
-            // Wall clock: informational stamp of a transient model; never persisted.
-            created_at: SystemClock.now(),
-            // Wall clock: informational stamp of a transient model; never persisted.
-            updated_at: SystemClock.now(),
+            // Stamps of a transient model; never persisted.
+            created_at: now,
+            updated_at: now,
         };
         let config = Self::decode_config(policy)?;
         Ok(Arc::new(context.remote_protocol()?.driver_for_config(

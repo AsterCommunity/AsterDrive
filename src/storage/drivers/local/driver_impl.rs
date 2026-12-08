@@ -1,4 +1,3 @@
-use aster_forge_utils::time::{SystemClock, TimeSource as _};
 use async_trait::async_trait;
 use std::path::{Path, PathBuf};
 use tokio::io::{AsyncRead, AsyncSeekExt};
@@ -158,6 +157,7 @@ impl StorageDriver for LocalDriver {
 
     async fn capacity_info(&self) -> aster_drive_storage::Result<StorageCapacityInfo> {
         let base_path = self.base_path.clone();
+        let observed_at = crate::storage::drivers::driver_time(&self.clock)?;
         tokio::task::spawn_blocking(move || {
             let probe_path = nearest_existing_capacity_path(&base_path)?;
             let total = aster_fs::total_space(&probe_path)
@@ -182,8 +182,7 @@ impl StorageDriver for LocalDriver {
                         .map_storage_err(StorageErrorKind::Misconfigured)?,
                 ),
                 source: "local_filesystem".to_string(),
-                // Wall clock: display only.
-                observed_at: SystemClock.now(),
+                observed_at,
             })
         })
         .await

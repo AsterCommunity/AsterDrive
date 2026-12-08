@@ -173,8 +173,12 @@ pub async fn capacity_info(
     let policy = policy_repo::find_by_id(state.reader_db(), id).await?;
     let driver = state.driver_registry().get_driver(&policy)?;
     let blob_summary = file_repo::summarize_blobs_by_policy(state.reader_db(), policy.id).await?;
+    let observed_at = state
+        .forge_stores()
+        .clock
+        .now_unlocked(aster_forge_db::clock::WaitBound::NoLock)?;
     let (capacity, diagnostic) =
-        capacity_info_or_status(driver.as_ref(), &policy.connector_id).await;
+        capacity_info_or_status(driver.as_ref(), &policy.connector_id, observed_at).await;
     Ok(StoragePolicyCapacityInfo {
         policy_id: policy.id,
         connector_id: policy.connector_id,
@@ -189,10 +193,11 @@ pub async fn capacity_info(
 ///
 /// Unsupported drivers yield an explicit unsupported status; other failures
 /// are logged and returned as an unavailable status with a sanitized
-/// diagnostic. Capacity never fails the caller's request.
+/// diagnostic, both observed at `observed_at`. Capacity never fails the caller's request.
 pub(crate) async fn capacity_info_or_status(
     driver: &dyn aster_drive_storage::StorageDriver,
     connector_id: &str,
+    observed_at: chrono::DateTime<chrono::Utc>,
 ) -> (
     aster_drive_storage::StorageCapacityInfo,
     Option<StoragePolicyDiagnostic>,
@@ -202,10 +207,10 @@ pub(crate) async fn capacity_info_or_status(
         Err(error) if error.kind() == aster_drive_storage::StorageErrorKind::Unsupported => {
             let error = AsterError::from(error);
             (
-                aster_drive_storage::StorageCapacityInfo::unsupported(format!(
-                    "{}_driver",
-                    connector_id
-                )),
+                aster_drive_storage::StorageCapacityInfo::unsupported(
+                    format!("{}_driver", connector_id),
+                    observed_at,
+                ),
                 StoragePolicyDiagnostic::from_error(&error),
             )
         }
@@ -223,10 +228,10 @@ pub(crate) async fn capacity_info_or_status(
                 "storage capacity observability failed"
             );
             (
-                aster_drive_storage::StorageCapacityInfo::unavailable(format!(
-                    "{}_driver",
-                    connector_id
-                )),
+                aster_drive_storage::StorageCapacityInfo::unavailable(
+                    format!("{}_driver", connector_id),
+                    observed_at,
+                ),
                 StoragePolicyDiagnostic::from_error(&error),
             )
         }
@@ -942,7 +947,8 @@ mod tests {
             forge_stores: forge_stores.clone(),
             rate_limiter: crate::runtime::test_support::memory_rate_limiter().await,
             driver_registry: Arc::new(
-                DriverRegistry::noop().expect("built-in storage connector registry"),
+                DriverRegistry::noop(crate::storage::test_clock())
+                    .expect("built-in storage connector registry"),
             ),
             runtime_config: runtime_config.clone(),
             policy_snapshot: Arc::new(PolicySnapshot::new()),
@@ -1016,12 +1022,14 @@ mod tests {
 
     #[tokio::test]
     async fn capacity_errors_keep_connector_identity_and_retryability() {
+        let observed_at =
+            aster_forge_utils::time::TimeSource::now(&aster_forge_utils::time::SystemClock);
         let unsupported = CapacityErrorDriver(storage_driver_error(
             aster_drive_storage::StorageErrorKind::Unsupported,
             "capacity is not exposed",
         ));
         let (capacity, diagnostic) =
-            capacity_info_or_status(&unsupported, "asterdrive.storage.s3").await;
+            capacity_info_or_status(&unsupported, "asterdrive.storage.s3", observed_at).await;
         assert_eq!(capacity.status, StorageCapacityStatus::Unsupported);
         assert_eq!(capacity.source, "asterdrive.storage.s3_driver");
         assert!(!diagnostic.unwrap().retryable);
@@ -1031,7 +1039,7 @@ mod tests {
             "capacity probe timed out",
         ));
         let (capacity, diagnostic) =
-            capacity_info_or_status(&transient, "asterdrive.storage.local").await;
+            capacity_info_or_status(&transient, "asterdrive.storage.local", observed_at).await;
         assert_eq!(capacity.status, StorageCapacityStatus::Unavailable);
         assert!(diagnostic.unwrap().retryable);
     }

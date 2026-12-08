@@ -84,14 +84,23 @@ fn build_reverse_follower_with_capabilities(last_capabilities: &str) -> managed_
 }
 
 fn build_driver(base_url: &str, base_path: &str) -> RemoteDriver {
-    RemoteDriver::new(&build_config(base_path), &build_follower(base_url))
-        .expect("remote driver should build")
+    RemoteDriver::new(
+        &build_config(base_path),
+        &build_follower(base_url),
+        crate::storage::test_clock(),
+    )
+    .expect("remote driver should build")
 }
 
 fn build_target_scoped_driver(base_url: &str, base_path: &str, target_key: &str) -> RemoteDriver {
     let mut config = build_config(base_path);
     config.remote_storage_target_key = target_key.to_string();
-    RemoteDriver::new(&config, &build_follower(base_url)).expect("remote driver should build")
+    RemoteDriver::new(
+        &config,
+        &build_follower(base_url),
+        crate::storage::test_clock(),
+    )
+    .expect("remote driver should build")
 }
 
 fn build_driver_with_capabilities_err(
@@ -102,6 +111,7 @@ fn build_driver_with_capabilities_err(
     match RemoteDriver::new(
         &build_config(base_path),
         &build_follower_with_capabilities(base_url, last_capabilities),
+        crate::storage::test_clock(),
     ) {
         Ok(_) => panic!("remote driver should reject capabilities"),
         Err(error) => error,
@@ -119,6 +129,7 @@ fn capacity_probe_policy_uses_the_configured_network_timeout() {
             &serde_json::to_string(&RemoteStorageCapabilities::current())
                 .expect("current capabilities should serialize"),
         ),
+        crate::storage::test_clock(),
     )
     .expect("remote driver should build");
 
@@ -158,8 +169,12 @@ fn multipart_planning_uses_remote_compose_limits_not_target_native_limits() {
         "http://127.0.0.1:1",
         &serde_json::to_string(&capabilities).expect("capabilities should serialize"),
     );
-    let driver =
-        RemoteDriver::new(&build_config("base"), &follower).expect("remote driver should build");
+    let driver = RemoteDriver::new(
+        &build_config("base"),
+        &follower,
+        crate::storage::test_clock(),
+    )
+    .expect("remote driver should build");
     let multipart = driver
         .extensions()
         .multipart
@@ -187,8 +202,12 @@ fn target_runtime_capability_can_disable_range_stream_and_multipart() {
         "http://127.0.0.1:1",
         &serde_json::to_string(&capabilities).expect("capabilities should serialize"),
     );
-    let driver =
-        RemoteDriver::new(&build_config("base"), &follower).expect("remote driver should build");
+    let driver = RemoteDriver::new(
+        &build_config("base"),
+        &follower,
+        crate::storage::test_clock(),
+    )
+    .expect("remote driver should build");
     assert!(!driver.supports_efficient_range());
     assert!(driver.extensions().stream_upload.is_some());
     assert!(driver.extensions().multipart.is_none());
@@ -474,11 +493,8 @@ async fn presigned_urls_include_base_path_response_options_and_signature() {
 
 #[tokio::test]
 async fn reverse_tunnel_driver_rejects_presigned_browser_urls() {
-    let remote_protocol = crate::runtime::PrimaryAppState::new_remote_protocol(
-        aster_forge_db::clock::Clock::new(std::sync::aster_forge_db::clock::Clock::new(Arc::new(
-            aster_forge_utils::time::SystemClock,
-        ))),
-    );
+    let remote_protocol =
+        crate::runtime::PrimaryAppState::new_remote_protocol(crate::storage::test_clock());
     let follower = build_reverse_follower_with_capabilities(
         r#"{
             "protocol_version":"v7",

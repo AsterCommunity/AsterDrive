@@ -1,7 +1,6 @@
 use super::{QiniuDriver, invalid};
 use aster_drive_storage::traits::extensions::DirectDownloadStorageDriver;
 use aster_drive_storage::{DirectDownloadOptions, DirectDownloadRequest, Result};
-use aster_forge_utils::time::{SystemClock, TimeSource as _};
 use serde::{Deserialize, Serialize};
 use std::time::Duration;
 use url::Url;
@@ -75,9 +74,7 @@ impl QiniuDriver {
         );
         let seconds =
             i64::try_from(ttl.as_secs()).map_err(|_| invalid("Kodo source expiry overflow"))?;
-        // Wall clock: sent to the provider, which checks it against its own clock.
-        SystemClock
-            .now()
+        crate::storage::drivers::driver_time(&self.clock)?
             .timestamp()
             .checked_add(seconds)
             .ok_or_else(|| invalid("Kodo source deadline overflow"))
@@ -158,9 +155,7 @@ impl DirectDownloadStorageDriver for QiniuDriver {
         let expires = self.download_ttl(domain, expires);
         let seconds =
             i64::try_from(expires.as_secs()).map_err(|_| invalid("Kodo download TTL overflow"))?;
-        // Wall clock: sent to the provider, which checks it against its own clock.
-        let deadline = SystemClock
-            .now()
+        let deadline = crate::storage::drivers::driver_time(&self.clock)?
             .timestamp()
             .checked_add(seconds)
             .ok_or_else(|| invalid("Kodo download deadline overflow"))?;

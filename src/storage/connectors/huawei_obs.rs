@@ -376,6 +376,7 @@ impl HuaweiObsConnector {
         HuaweiObsDriver::new(
             Self::driver_config(config),
             Self::driver_credentials(credentials),
+            registry.clock().clone(),
         )
         .map_err(Into::into)
     }
@@ -512,12 +513,12 @@ impl StorageConnector for HuaweiObsConnector {
         connector_config: &aster_drive_storage::ConnectorConfigEnvelope,
         credential: &StorageConnectorCredentialInput,
     ) -> Result<Box<dyn StorageDriver>> {
-        let _ = context;
         let config = super::common::decode_normalized_connector_config(connector_config)?;
         let credentials = super::common::decode_static_credential(credential, Self::ID)?;
         Ok(Box::new(HuaweiObsDriver::new(
             Self::driver_config(config),
             Self::driver_credentials(credentials),
+            context.clock().clone(),
         )?))
     }
 
@@ -549,6 +550,7 @@ impl StorageConnector for HuaweiObsConnector {
         Ok(std::sync::Arc::new(HuaweiObsDriver::new(
             Self::driver_config(config),
             Self::driver_credentials(credentials),
+            context.clock().clone(),
         )?))
     }
 
@@ -575,7 +577,7 @@ impl StorageConnector for HuaweiObsConnector {
                     )?;
                 let config = Self::driver_config(config);
                 let credentials = Self::driver_credentials(credentials);
-                let result = ObsCorsClient::new(&config, &credentials)?
+                let result = ObsCorsClient::new(&config, &credentials, context.clock().clone())?
                     .configure(&origins)
                     .await?;
                 StorageConnectorActionResult::with_output(input.action_id, result)
@@ -616,7 +618,7 @@ impl StorageConnector for HuaweiObsConnector {
                 let credentials = super::common::decode_static_credential(&credential, Self::ID)?;
                 let config = Self::driver_config(config);
                 let credentials = Self::driver_credentials(credentials);
-                let result = ObsCorsClient::new(&config, &credentials)?
+                let result = ObsCorsClient::new(&config, &credentials, context.clock().clone())?
                     .configure(&origins)
                     .await?;
                 StorageConnectorActionResult::with_output(input.action_id, result)

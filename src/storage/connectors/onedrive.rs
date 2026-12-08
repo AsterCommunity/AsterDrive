@@ -1429,7 +1429,7 @@ impl StorageConnector for OneDriveConnector {
             )
         })?;
         Ok(super::StorageConnectorDriver::storage(
-            self.build_authorized_driver(policy, credential)?,
+            self.build_authorized_driver(policy, credential, registry.clock().clone())?,
         ))
     }
 
@@ -1590,6 +1590,7 @@ impl StorageConnector for OneDriveConnector {
         &self,
         policy: &storage_policy::Model,
         credential: StorageConnectorRuntimeCredential,
+        clock: aster_forge_db::clock::Clock,
     ) -> Result<Arc<dyn StorageDriver>> {
         let credential = credential.require::<OneDriveRuntimeCredential>(Self::ID)?;
         let config = Self::decode_config(policy)?;
@@ -1643,6 +1644,7 @@ impl StorageConnector for OneDriveConnector {
             config.base_path,
             policy.chunk_size,
             std::time::Duration::from_secs(config.capacity_probe_timeout_secs),
+            clock,
         )))
     }
 
@@ -1776,6 +1778,7 @@ impl StorageConnector for OneDriveConnector {
             connector_config.base_path,
             policy.chunk_size,
             std::time::Duration::from_secs(connector_config.capacity_probe_timeout_secs),
+            context.clock().clone(),
         )))
     }
 }

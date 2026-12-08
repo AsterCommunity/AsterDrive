@@ -31,8 +31,12 @@ pub(super) fn sample_credentials() -> TencentCosStaticCredentials {
 }
 
 fn sample_driver(endpoint: &str, bucket: &str) -> TencentCosDriver {
-    TencentCosDriver::new(sample_config(endpoint, bucket), sample_credentials())
-        .expect("driver should build")
+    TencentCosDriver::new(
+        sample_config(endpoint, bucket),
+        sample_credentials(),
+        crate::storage::test_clock(),
+    )
+    .expect("driver should build")
 }
 
 #[tokio::test]
@@ -220,6 +224,7 @@ fn cos_reports_upload_part_limits() {
     let driver = TencentCosDriver::new(
         sample_config("https://cos.ap-guangzhou.myqcloud.com", "bucket-1250000000"),
         sample_credentials(),
+        crate::storage::test_clock(),
     )
     .expect("COS driver");
     let capability = driver
@@ -237,7 +242,8 @@ async fn custom_download_base_url_builds_and_signs_the_final_host() {
     let mut config = sample_config("https://cos.ap-guangzhou.myqcloud.com", "bucket-1250000000");
     config.download_base_url = Some("https://cdn.example.test/assets".to_string());
     config.download_delivery = super::CosDownloadDelivery::CustomOrigin;
-    let driver = TencentCosDriver::new(config, sample_credentials()).expect("COS driver");
+    let driver = TencentCosDriver::new(config, sample_credentials(), crate::storage::test_clock())
+        .expect("COS driver");
 
     let request = driver
         .resolve_download_url(
@@ -318,7 +324,8 @@ fn cname_endpoint_rejects_ambiguous_url_components() {
 async fn cname_driver_presigns_final_host_and_encoded_object_key() {
     let mut config = sample_config("https://files.example.test:9443", "bucket-1250000000");
     config.use_cname = true;
-    let driver = TencentCosDriver::new(config, sample_credentials()).unwrap();
+    let driver =
+        TencentCosDriver::new(config, sample_credentials(), crate::storage::test_clock()).unwrap();
     let key = "目录/a b+%2F#?.txt";
     let ttl = Duration::from_secs(300);
     let download = driver
@@ -347,7 +354,8 @@ async fn cname_driver_presigns_final_host_and_encoded_object_key() {
 fn cname_native_processing_and_cors_use_bucket_bound_host() {
     let mut config = sample_config("https://files.example.test", "bucket-1250000000");
     config.use_cname = true;
-    let driver = TencentCosDriver::new(config, sample_credentials()).unwrap();
+    let driver =
+        TencentCosDriver::new(config, sample_credentials(), crate::storage::test_clock()).unwrap();
     let key = "目录/a b+%2F#?.png";
     for signed in [
         driver.signed_ci_thumbnail_url(key, 320, 240).unwrap(),
@@ -384,7 +392,12 @@ fn cname_native_processing_and_cors_use_bucket_bound_host() {
 async fn default_origin_ignores_dormant_delivery_url_and_custom_origin_requires_one() {
     let mut config = sample_config("https://cos.ap-guangzhou.myqcloud.com", "bucket-1250000000");
     config.download_base_url = Some("https://download.example.test/assets".into());
-    let driver = TencentCosDriver::new(config.clone(), sample_credentials()).unwrap();
+    let driver = TencentCosDriver::new(
+        config.clone(),
+        sample_credentials(),
+        crate::storage::test_clock(),
+    )
+    .unwrap();
     let result = driver
         .resolve_download_url("file.txt", Duration::from_secs(60), Default::default())
         .await
@@ -396,9 +409,18 @@ async fn default_origin_ignores_dormant_delivery_url_and_custom_origin_requires_
     );
     config.download_delivery = super::CosDownloadDelivery::CustomOrigin;
     config.download_base_url = None;
-    assert!(TencentCosDriver::new(config.clone(), sample_credentials()).is_err());
+    assert!(
+        TencentCosDriver::new(
+            config.clone(),
+            sample_credentials(),
+            crate::storage::test_clock()
+        )
+        .is_err()
+    );
     config.download_base_url = Some("".into());
-    assert!(TencentCosDriver::new(config, sample_credentials()).is_err());
+    assert!(
+        TencentCosDriver::new(config, sample_credentials(), crate::storage::test_clock()).is_err()
+    );
 }
 
 #[tokio::test]
@@ -407,7 +429,8 @@ async fn custom_download_origin_keeps_uploads_on_safe_server_relay() {
     let mut config = sample_config("https://cos.ap-guangzhou.myqcloud.com", "bucket-1250000000");
     config.download_delivery = super::CosDownloadDelivery::CustomOrigin;
     config.download_base_url = Some("https://download.example.test/assets".into());
-    let driver = TencentCosDriver::new(config, sample_credentials()).unwrap();
+    let driver =
+        TencentCosDriver::new(config, sample_credentials(), crate::storage::test_clock()).unwrap();
     assert!(
         driver
             .presigned_put_request("file", Duration::from_secs(60))

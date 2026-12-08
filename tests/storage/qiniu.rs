@@ -40,6 +40,7 @@ async fn native_kodo_cloud_acceptance_and_read_only_existing_object_takeover() {
             access_key: read(fields[2]),
             secret_key: read(fields[3]),
         },
+        crate::common::system_clock(),
     )
     .expect("native configuration");
     // This is a read-only probe: it never renames, copies, deletes or reuploads the supplied object.

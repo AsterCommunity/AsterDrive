@@ -1,7 +1,6 @@
 //! Go SDK auth/credentials.go: padded URL-safe Base64 and HMAC-SHA1.
 use super::{QiniuDriver, invalid};
 use aster_drive_storage::Result;
-use aster_forge_utils::time::{SystemClock, TimeSource as _};
 use base64::{Engine, engine::general_purpose::URL_SAFE};
 use hmac::{Hmac, KeyInit, Mac};
 use serde_json::json;
@@ -44,8 +43,9 @@ impl QiniuDriver {
     }
 
     pub(super) fn sign_management(&self, request: &mut reqwest::Request) -> Result<()> {
-        // Wall clock: sent to the provider, which checks it against its own clock.
-        let date = SystemClock.now().format("%Y%m%dT%H%M%SZ").to_string();
+        let date = crate::storage::drivers::driver_time(&self.clock)?
+            .format("%Y%m%dT%H%M%SZ")
+            .to_string();
         let content_type = request
             .headers()
             .get(reqwest::header::CONTENT_TYPE)

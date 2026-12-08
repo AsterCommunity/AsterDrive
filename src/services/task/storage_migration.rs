@@ -408,6 +408,7 @@ async fn build_storage_policy_migration_preflight(
         crate::services::storage_policy::policy::capacity_info_or_status(
             target_driver.as_ref(),
             &target_policy.connector_id,
+            state.forge_stores.clock.now_unlocked(WaitBound::NoLock)?,
         )
         .await;
     let target_capacity_check =
@@ -2028,8 +2029,11 @@ mod tests {
         let root =
             std::env::temp_dir().join(format!("aster-migration-verify-{}", uuid::Uuid::new_v4()));
         std::fs::create_dir_all(&root).unwrap();
-        let driver =
-            crate::storage::drivers::local::LocalDriver::new(root.to_str().unwrap()).unwrap();
+        let driver = crate::storage::drivers::local::LocalDriver::new(
+            root.to_str().unwrap(),
+            crate::storage::test_clock(),
+        )
+        .unwrap();
         let context = TaskExecutionContext::new(
             TaskLease::new(42, 7),
             std::time::Duration::from_secs(60),

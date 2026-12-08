@@ -1,4 +1,3 @@
-use aster_forge_utils::time::{SystemClock, TimeSource as _};
 use http::Method;
 
 use crate::storage::remote_protocol::{
@@ -14,6 +13,7 @@ pub(super) fn request_headers(
     content_length: Option<u64>,
     body_sha256: &str,
     nonce: &str,
+    timestamp: i64,
 ) -> impl Iterator<Item = (String, String)> {
     signed_headers(
         remote_node,
@@ -22,6 +22,7 @@ pub(super) fn request_headers(
         content_length,
         body_sha256,
         nonce,
+        timestamp,
     )
     .into_iter()
     .chain(std::iter::once((
@@ -43,9 +44,8 @@ fn signed_headers(
     content_length: Option<u64>,
     body_sha256: &str,
     nonce: &str,
+    timestamp: i64,
 ) -> Vec<(String, String)> {
-    // Wall clock: inter-node signature timestamp; the peer checks it against its own clock.
-    let timestamp = SystemClock.now().timestamp();
     let signature = sign_internal_request(
         &remote_node.secret_key,
         method.as_str(),

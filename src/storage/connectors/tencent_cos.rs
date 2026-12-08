@@ -318,6 +318,7 @@ impl TencentCosConnector {
         Ok(TencentCosDriver::new(
             Self::driver_config(config),
             Self::driver_credentials(credentials),
+            registry.clock().clone(),
         )?)
     }
 }
@@ -509,12 +510,12 @@ impl StorageConnector for TencentCosConnector {
         connector_config: &aster_drive_storage::ConnectorConfigEnvelope,
         credential: &StorageConnectorCredentialInput,
     ) -> Result<Box<dyn StorageDriver>> {
-        let _ = context;
         let config = super::common::decode_normalized_connector_config(connector_config)?;
         let credentials = super::common::decode_static_credential(credential, Self::ID)?;
         Ok(Box::new(TencentCosDriver::new(
             Self::driver_config(config),
             Self::driver_credentials(credentials),
+            context.clock().clone(),
         )?))
     }
 
@@ -546,6 +547,7 @@ impl StorageConnector for TencentCosConnector {
         Ok(std::sync::Arc::new(TencentCosDriver::new(
             Self::driver_config(config),
             Self::driver_credentials(credentials),
+            context.clock().clone(),
         )?))
     }
 
@@ -600,6 +602,7 @@ impl StorageConnector for TencentCosConnector {
                 let driver = TencentCosDriver::new(
                     Self::driver_config(config),
                     Self::driver_credentials(credentials),
+                    context.clock().clone(),
                 )?;
                 let result =
                     configure_tencent_cos_cors_for_policy(context.runtime_config(), driver).await?;

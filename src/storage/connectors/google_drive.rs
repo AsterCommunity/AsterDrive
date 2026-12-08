@@ -421,7 +421,7 @@ impl StorageConnector for GoogleDriveConnector {
             )
         })?;
         Ok(super::StorageConnectorDriver::storage(
-            self.build_authorized_driver(policy, credential)?,
+            self.build_authorized_driver(policy, credential, registry.clock().clone())?,
         ))
     }
 
@@ -429,6 +429,7 @@ impl StorageConnector for GoogleDriveConnector {
         &self,
         policy: &storage_policy::Model,
         credential: StorageConnectorRuntimeCredential,
+        clock: aster_forge_db::clock::Clock,
     ) -> Result<Arc<dyn StorageDriver>> {
         let config = Self::decode_config(policy)?;
         let credential = credential.require::<GoogleDriveRuntimeCredential>(Self::ID)?;
@@ -439,6 +440,7 @@ impl StorageConnector for GoogleDriveConnector {
             config.app_data_folder,
             config.base_path,
             std::time::Duration::from_secs(config.capacity_probe_timeout_secs),
+            clock,
         )?))
     }
 
@@ -635,6 +637,7 @@ impl StorageConnector for GoogleDriveConnector {
             config.app_data_folder,
             config.base_path,
             std::time::Duration::from_secs(config.capacity_probe_timeout_secs),
+            persistence.clock.clone(),
         )?;
         let (root_item_id, root_item_name) = driver.validate_root().await?;
         // Token resolution can refresh the encrypted row. Never write the old tokens back.
@@ -765,6 +768,7 @@ impl StorageConnector for GoogleDriveConnector {
             config.app_data_folder,
             config.base_path,
             std::time::Duration::from_secs(config.capacity_probe_timeout_secs),
+            context.clock().clone(),
         )?))
     }
 }

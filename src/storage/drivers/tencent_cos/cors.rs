@@ -3,7 +3,6 @@
 //! Provider references: [`GET Bucket cors`](https://cloud.tencent.com/document/product/436/8274)
 //! and [`PUT Bucket cors`](https://cloud.tencent.com/document/product/436/8279).
 
-use aster_forge_utils::time::{SystemClock, TimeSource as _};
 use std::sync::Arc;
 use std::time::{SystemTime, UNIX_EPOCH};
 
@@ -99,7 +98,7 @@ impl TencentCosDriver {
 
     async fn get_bucket_cors(&self) -> Result<CosCorsConfiguration> {
         let url = self.bucket_cors_url()?;
-        let key_time = cos_key_time()?;
+        let key_time = cos_key_time(crate::storage::drivers::driver_time(&self.clock)?)?;
         let headers = self.signed_cos_request_headers("GET", &url, &[], &key_time)?;
         let response = self
             .client
@@ -163,7 +162,7 @@ impl TencentCosDriver {
         let url = self.bucket_cors_url()?;
         let body = build_cors_configuration_xml(config)?;
         let content_md5 = content_md5_base64(body.as_bytes());
-        let key_time = cos_key_time()?;
+        let key_time = cos_key_time(crate::storage::drivers::driver_time(&self.clock)?)?;
         let headers = self.signed_cos_request_headers(
             "PUT",
             &url,
@@ -516,9 +515,8 @@ fn element_text(element: &ElementRef<'_, Arc<[u8]>>) -> Option<String> {
     non_empty_xml_text(element.text().as_deref())
 }
 
-fn cos_key_time() -> Result<String> {
-    // Wall clock: sent to the provider, which checks it against its own clock.
-    let now = std::time::SystemTime::from(SystemClock.now())
+fn cos_key_time(now: chrono::DateTime<chrono::Utc>) -> Result<String> {
+    let now = std::time::SystemTime::from(now)
         .duration_since(UNIX_EPOCH)
         .map_aster_err_ctx("COS signing clock", AsterError::storage_driver_error)?
         .as_secs();

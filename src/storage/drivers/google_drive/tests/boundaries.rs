@@ -11,6 +11,7 @@ fn driver(peer: &HttpFixture) -> GoogleDriveDriver {
         false,
         String::new(),
         std::time::Duration::from_secs(10),
+        crate::storage::test_clock(),
     )
     .unwrap();
     driver.api = format!("{}/drive/v3", peer.base);
@@ -497,7 +498,8 @@ async fn appdata_and_account_roots_use_their_own_spaces_and_parent_scope() {
             None,
             true,
             String::new(),
-            std::time::Duration::from_secs(10)
+            std::time::Duration::from_secs(10),
+            crate::storage::test_clock()
         )
         .is_err()
     );
@@ -512,6 +514,7 @@ fn logical_keys_enforce_utf8_bytes_and_session_urls_enforce_origin_and_shape() {
         false,
         String::new(),
         std::time::Duration::from_secs(10),
+        crate::storage::test_clock(),
     )
     .unwrap();
     let max = 124 - APP_KEY.len();
@@ -882,6 +885,7 @@ fn capacity_probe_policy_uses_the_configured_network_budget() {
         false,
         String::new(),
         Duration::from_secs(17),
+        crate::storage::test_clock(),
     )
     .unwrap();
     let policy = driver.capacity_probe_policy();

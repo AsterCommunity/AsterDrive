@@ -317,13 +317,13 @@ impl StorageConnector for S3Connector {
         connector_config: &aster_drive_storage::ConnectorConfigEnvelope,
         credential: &StorageConnectorCredentialInput,
     ) -> Result<Box<dyn StorageDriver>> {
-        let _ = context;
         let config = super::common::decode_normalized_connector_config(connector_config)?;
         let credentials = super::common::decode_static_credential(credential, Self::ID)?;
         Ok(Box::new(S3Driver::new(
             Self::driver_config(config),
             Self::driver_credentials(credentials),
             S3DriverOptions::default(),
+            context.clock().clone(),
             std::convert::identity,
         )?))
     }
@@ -341,6 +341,7 @@ impl StorageConnector for S3Connector {
                 Self::driver_config(config),
                 Self::driver_credentials(credentials),
                 S3DriverOptions::default(),
+                registry.clock().clone(),
                 std::convert::identity,
             )?),
         ))
@@ -365,6 +366,7 @@ impl StorageConnector for S3Connector {
             Self::driver_config(config),
             Self::driver_credentials(credentials),
             S3DriverOptions::default(),
+            context.clock().clone(),
             std::convert::identity,
         )?))
     }

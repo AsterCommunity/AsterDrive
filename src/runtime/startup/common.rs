@@ -83,6 +83,7 @@ pub(super) async fn prepare_common(
     let driver_registry = Arc::new(DriverRegistry::with_connectors(
         metrics.clone(),
         connector_registry,
+        initialized.forge_stores.clock.clone(),
     ));
     let policy_snapshot = Arc::new(crate::storage::PolicySnapshot::new());
     driver_registry
@@ -171,7 +172,13 @@ pub async fn initialize_database_state(
 ) -> Result<InitializedDatabase> {
     // TODO(qiniu-native-0.8.0): remove the one-time V1 online conversion entry
     // after the native Kodo upgrade window closes.
-    crate::storage::connectors::qiniu::upgrade::convert(database, cfg).await?;
+    crate::storage::connectors::qiniu::upgrade::convert(
+        database,
+        cfg,
+        // Runs before the Forge stores exist, on the same process time source as their clock.
+        aster_forge_db::clock::Clock::new(time_source.clone()),
+    )
+    .await?;
     let forge_stores = crate::db::connection::migrate(database, instance, time_source).await?;
     let connector_registry = crate::storage::connectors::builtin_storage_connector_registry()?;
 

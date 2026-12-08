@@ -45,6 +45,7 @@ impl DirectDownloadStorageDriver for AzureBlobDriver {
             self.blob_url(endpoint, path, "r", expires, response_headers)?
                 .to_string(),
             expires,
+            crate::storage::drivers::driver_time(&self.clock)?,
         )))
     }
 }

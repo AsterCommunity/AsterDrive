@@ -378,12 +378,12 @@ impl StorageConnector for AzureBlobConnector {
         connector_config: &aster_drive_storage::ConnectorConfigEnvelope,
         credential: &StorageConnectorCredentialInput,
     ) -> Result<Box<dyn StorageDriver>> {
-        let _ = context;
         let config = super::common::decode_normalized_connector_config(connector_config)?;
         let credentials = super::common::decode_static_credential(credential, Self::ID)?;
         Ok(Box::new(AzureBlobDriver::new(
             Self::driver_config(0, config),
             Self::driver_credentials(credentials),
+            context.clock().clone(),
         )?))
     }
 
@@ -399,6 +399,7 @@ impl StorageConnector for AzureBlobConnector {
             std::sync::Arc::new(AzureBlobDriver::new(
                 Self::driver_config(policy.chunk_size, config),
                 Self::driver_credentials(credentials),
+                registry.clock().clone(),
             )?),
         ))
     }
@@ -421,6 +422,7 @@ impl StorageConnector for AzureBlobConnector {
         Ok(std::sync::Arc::new(AzureBlobDriver::new(
             Self::driver_config(policy.chunk_size, config),
             Self::driver_credentials(credentials),
+            context.clock().clone(),
         )?))
     }
 
@@ -450,6 +452,7 @@ impl StorageConnector for AzureBlobConnector {
         let driver = AzureBlobDriver::new(
             Self::driver_config(policy.chunk_size, config),
             Self::driver_credentials(credentials),
+            context.clock().clone(),
         )?;
         configure_azure_blob_cors_for_policy(context.runtime_config(), driver, input.action_id)
             .await
@@ -485,6 +488,7 @@ impl StorageConnector for AzureBlobConnector {
         let driver = AzureBlobDriver::new(
             Self::driver_config(0, config),
             Self::driver_credentials(credentials),
+            context.clock().clone(),
         )?;
         configure_azure_blob_cors_for_policy(context.runtime_config(), driver, input.action_id)
             .await

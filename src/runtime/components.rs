@@ -315,7 +315,7 @@ mod tests {
             )),
             db_handles: aster_forge_db::DbHandles::single(db),
             driver_registry: Arc::new(
-                crate::storage::DriverRegistry::noop()
+                crate::storage::DriverRegistry::noop(crate::storage::test_clock())
                     .expect("built-in storage connector registry"),
             ),
             runtime_config,

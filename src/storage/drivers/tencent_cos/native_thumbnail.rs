@@ -1,4 +1,3 @@
-use aster_forge_utils::time::{SystemClock, TimeSource as _};
 use async_trait::async_trait;
 use url::Url;
 
@@ -20,8 +19,7 @@ impl TencentCosDriver {
     ) -> Result<String> {
         let width = max_width.max(1);
         let height = max_height.max(1);
-        // Wall clock: sent to the provider, which checks it against its own clock.
-        let now = SystemClock.now();
+        let now = crate::storage::drivers::driver_time(&self.clock)?;
         let start = now.timestamp();
         let end = (now
             + chrono::Duration::from_std(MAX_COS_THUMBNAIL_TTL)

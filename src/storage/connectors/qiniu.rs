@@ -246,10 +246,12 @@ impl QiniuConnector {
     fn build_driver(
         config: QiniuConnectorConfigV2,
         credentials: QiniuStaticCredentialsV1,
+        clock: aster_forge_db::clock::Clock,
     ) -> Result<QiniuDriver> {
         QiniuDriver::new(
             Self::driver_config(config),
             Self::driver_credentials(credentials),
+            clock,
         )
         .map_err(Into::into)
     }
@@ -274,6 +276,7 @@ impl StorageConnector for QiniuConnector {
         let driver = Self::build_driver(
             super::common::decode_normalized_connector_config(&config)?,
             super::common::decode_static_credential(&credential, Self::ID)?,
+            context.clock().clone(),
         )?;
         super::StorageConnectorActionResult::with_output(
             input.action_id,
@@ -292,6 +295,7 @@ impl StorageConnector for QiniuConnector {
         let driver = Self::build_driver(
             Self::decode_config(policy)?,
             super::common::runtime_static_credential(context.driver_registry(), policy, Self::ID)?,
+            context.clock().clone(),
         )?;
         super::StorageConnectorActionResult::with_output(
             input.action_id,
@@ -314,6 +318,7 @@ impl StorageConnector for QiniuConnector {
         let driver = Self::build_driver(
             super::common::decode_normalized_connector_config(&config)?,
             super::common::decode_static_credential(&credentials, Self::ID)?,
+            context.clock().clone(),
         )?;
         Self::probe(&driver).await
     }
@@ -326,6 +331,7 @@ impl StorageConnector for QiniuConnector {
         let driver = Self::build_driver(
             Self::decode_config(policy)?,
             super::common::runtime_static_credential(context.driver_registry(), policy, Self::ID)?,
+            context.clock().clone(),
         )?;
         Self::probe(&driver).await
     }
@@ -409,10 +415,13 @@ impl StorageConnector for QiniuConnector {
         connector_config: &aster_drive_storage::ConnectorConfigEnvelope,
         credential: &StorageConnectorCredentialInput,
     ) -> Result<Box<dyn StorageDriver>> {
-        let _ = context;
         let config = super::common::decode_normalized_connector_config(connector_config)?;
         let credentials = super::common::decode_static_credential(credential, Self::ID)?;
-        Ok(Box::new(Self::build_driver(config, credentials)?))
+        Ok(Box::new(Self::build_driver(
+            config,
+            credentials,
+            context.clock().clone(),
+        )?))
     }
 
     fn build_runtime_driver(
@@ -424,7 +433,11 @@ impl StorageConnector for QiniuConnector {
         let credentials: QiniuStaticCredentialsV1 =
             super::common::runtime_static_credential(registry, policy, Self::ID)?;
         Ok(super::StorageConnectorDriver::multipart(
-            std::sync::Arc::new(Self::build_driver(config, credentials)?),
+            std::sync::Arc::new(Self::build_driver(
+                config,
+                credentials,
+                registry.clock().clone(),
+            )?),
         ))
     }
 
@@ -446,6 +459,7 @@ impl StorageConnector for QiniuConnector {
         Ok(std::sync::Arc::new(Self::build_driver(
             config,
             credentials,
+            context.clock().clone(),
         )?))
     }
 
@@ -534,7 +548,7 @@ mod tests {
         let policy=test_support::insertable_policy(test_support::policy(QiniuConnector::ID,2,serde_json::json!({"bucket":"archive","base_path":"tenant","download_origin":"https://origin.example.test","download_delivery":"origin","provider_resumable_upload_strategy":"server_relay","object_storage_download_strategy":"presigned"}),Default::default())).insert(&db).await.unwrap();
         let mut config = crate::config::Config::default();
         config.auth.storage_credential_secret_key = "native-qiniu-cleanup-test-master-key".into();
-        let registry = crate::storage::DriverRegistry::noop().unwrap();
+        let registry = crate::storage::DriverRegistry::noop(crate::storage::test_clock()).unwrap();
         let runtime = crate::config::RuntimeConfig::new();
         assert!(
             QiniuConnector

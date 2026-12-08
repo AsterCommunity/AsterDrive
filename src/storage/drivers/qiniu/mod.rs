@@ -80,6 +80,8 @@ pub struct QiniuDriver {
     /// Bucket configuration uses UC, independently of upload/RS/download hosts.
     bucket_api: Url,
     endpoints: std::sync::Arc<Mutex<Option<Endpoints>>>,
+    /// The process clock, read for provider signatures and reported times.
+    clock: aster_forge_db::clock::Clock,
 }
 
 struct Endpoints {
@@ -138,7 +140,11 @@ impl QiniuDriver {
 
     /// Builds the driver once per policy with pooled, redirect-rejecting HTTP
     /// clients shared by reqwest clones.
-    pub fn new(mut config: QiniuDriverConfig, credentials: QiniuStaticCredentials) -> Result<Self> {
+    pub fn new(
+        mut config: QiniuDriverConfig,
+        credentials: QiniuStaticCredentials,
+        clock: aster_forge_db::clock::Clock,
+    ) -> Result<Self> {
         Self::validate_config(&config, &credentials)?;
         config.base_path = config.base_path.trim_matches('/').to_string();
         // DriverRegistry caches this driver by policy; reqwest clones share each
@@ -175,6 +181,7 @@ impl QiniuDriver {
             bucket_api: Url::parse("https://uc.qiniuapi.com")
                 .map_err(|_| invalid("invalid bucket configuration URL"))?,
             endpoints: std::sync::Arc::new(Mutex::new(None)),
+            clock,
         })
     }
 

@@ -28,6 +28,7 @@ fn driver(peer: &HttpFixture, appdata: bool, shared: bool, base: &str) -> Google
         appdata,
         base.into(),
         Duration::from_secs(10),
+        crate::storage::test_clock(),
     )
     .unwrap();
     driver.api = format!("{}/drive/v3", peer.base);

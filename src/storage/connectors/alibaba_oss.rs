@@ -498,12 +498,12 @@ impl StorageConnector for AlibabaOssConnector {
         connector_config: &aster_drive_storage::ConnectorConfigEnvelope,
         credential: &StorageConnectorCredentialInput,
     ) -> Result<Box<dyn StorageDriver>> {
-        let _ = context;
         let config = super::common::decode_normalized_connector_config(connector_config)?;
         let credentials = super::common::decode_static_credential(credential, Self::ID)?;
         Ok(Box::new(AlibabaOssDriver::new(
             Self::driver_config(config),
             Self::driver_credentials(credentials),
+            context.clock().clone(),
         )?))
     }
 
@@ -519,6 +519,7 @@ impl StorageConnector for AlibabaOssConnector {
             std::sync::Arc::new(AlibabaOssDriver::new(
                 Self::driver_config(config),
                 Self::driver_credentials(credentials),
+                registry.clock().clone(),
             )?),
         ))
     }
@@ -541,6 +542,7 @@ impl StorageConnector for AlibabaOssConnector {
         Ok(std::sync::Arc::new(AlibabaOssDriver::new(
             Self::driver_config(config),
             Self::driver_credentials(credentials),
+            context.clock().clone(),
         )?))
     }
 
@@ -567,9 +569,13 @@ impl StorageConnector for AlibabaOssConnector {
                     )?;
                 let config = Self::driver_config(config);
                 let credentials = Self::driver_credentials(credentials);
-                let result =
-                    AlibabaOssDriver::configure_asterdrive_cors(&config, &credentials, &origins)
-                        .await?;
+                let result = AlibabaOssDriver::configure_asterdrive_cors(
+                    &config,
+                    &credentials,
+                    &origins,
+                    context.clock().clone(),
+                )
+                .await?;
                 StorageConnectorActionResult::with_output(
                     input.action_id,
                     AlibabaOssCorsActionOutput::from(result),
@@ -611,9 +617,13 @@ impl StorageConnector for AlibabaOssConnector {
                 let credentials = super::common::decode_static_credential(&credential, Self::ID)?;
                 let config = Self::driver_config(config);
                 let credentials = Self::driver_credentials(credentials);
-                let result =
-                    AlibabaOssDriver::configure_asterdrive_cors(&config, &credentials, &origins)
-                        .await?;
+                let result = AlibabaOssDriver::configure_asterdrive_cors(
+                    &config,
+                    &credentials,
+                    &origins,
+                    context.clock().clone(),
+                )
+                .await?;
                 StorageConnectorActionResult::with_output(
                     input.action_id,
                     AlibabaOssCorsActionOutput::from(result),

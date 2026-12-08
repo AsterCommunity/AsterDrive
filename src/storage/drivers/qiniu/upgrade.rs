@@ -4,7 +4,6 @@ use super::{
     QiniuDownloadDelivery, QiniuDriver, QiniuDriverConfig, QiniuStaticCredentials, http, invalid,
 };
 use aster_drive_storage::{Result, StorageDriver, StorageErrorKind, storage_driver_error};
-use aster_forge_utils::time::{SystemClock, TimeSource as _};
 use serde::{Deserialize, Serialize};
 use std::{collections::BTreeSet, sync::Arc, time::Duration};
 use url::Url;
@@ -40,7 +39,9 @@ pub(crate) trait NativeUpgradeResolver: Send + Sync {
     ) -> Result<NativeLocation>;
 }
 
-pub(crate) struct OfficialResolver;
+pub(crate) struct OfficialResolver {
+    pub(crate) clock: aster_forge_db::clock::Clock,
+}
 
 #[derive(Deserialize)]
 struct Service {
@@ -99,12 +100,13 @@ impl NativeUpgradeResolver for OfficialResolver {
         old: &LegacyConfig,
         credentials: QiniuStaticCredentials,
     ) -> Result<NativeLocation> {
-        let source = Arc::new(legacy_source_driver(old, &credentials)?);
+        let source = Arc::new(legacy_source_driver(old, &credentials, self.clock.clone())?);
         let signer = discovery_driver(
             old.bucket.clone(),
             old.base_path.clone(),
             "https://unused.invalid".into(),
             credentials.clone(),
+            self.clock.clone(),
         )?;
         let discovery = OfficialDiscovery {
             signer,
@@ -121,6 +123,7 @@ impl NativeUpgradeResolver for OfficialResolver {
 fn legacy_source_driver(
     old: &LegacyConfig,
     credentials: &QiniuStaticCredentials,
+    clock: aster_forge_db::clock::Clock,
 ) -> Result<crate::storage::drivers::s3::S3Driver> {
     use crate::storage::drivers::s3::{
         S3Driver, S3DriverConfig, S3DriverOptions, S3StaticCredentials,
@@ -157,6 +160,7 @@ fn legacy_source_driver(
             secret_key: credentials.secret_key.clone(),
         },
         S3DriverOptions::virtual_hosted_style(),
+        clock,
         |builder| {
             builder
                 .request_checksum_calculation(
@@ -249,6 +253,7 @@ impl UpgradeDiscovery for OfficialDiscovery {
             prefix.to_string(),
             origin.to_string(),
             self.credentials.clone(),
+            self.signer.clock.clone(),
         )?;
         candidate.read_upgrade_probe(key, nonce).await
     }
@@ -349,6 +354,7 @@ fn discovery_driver(
     base_path: String,
     origin: String,
     credentials: QiniuStaticCredentials,
+    clock: aster_forge_db::clock::Clock,
 ) -> Result<QiniuDriver> {
     QiniuDriver::new(
         QiniuDriverConfig {
@@ -363,6 +369,7 @@ fn discovery_driver(
             operation_timeout: Duration::from_secs(20),
         },
         credentials,
+        clock,
     )
 }
 
@@ -374,8 +381,7 @@ impl QiniuDriver {
         let url = self.private_url(
             &self.config.download_origin,
             path,
-            // Wall clock: sent to the provider, which checks it against its own clock.
-            SystemClock.now().timestamp() + 60,
+            crate::storage::drivers::driver_time(&self.clock)?.timestamp() + 60,
             &[],
         )?;
         let response = http::checked(
@@ -703,6 +709,7 @@ mod tests {
             "existing/prefix".into(),
             "https://unused.test".into(),
             credentials(),
+            crate::storage::test_clock(),
         )
         .unwrap();
         signer.region_query = Url::parse(&format!("{}/v4/query", peer.base)).unwrap();
@@ -777,6 +784,7 @@ mod tests {
             "existing/prefix".into(),
             "https://source.example.test".into(),
             credentials(),
+            crate::storage::test_clock(),
         )
         .unwrap();
         driver.config.download_origin = peer.base.clone();
@@ -818,12 +826,14 @@ mod tests {
             let mut old = old();
             old.endpoint = endpoint.into();
             assert_eq!(
-                OfficialResolver
-                    .resolve(&old, credentials())
-                    .await
-                    .err()
-                    .unwrap()
-                    .kind(),
+                OfficialResolver {
+                    clock: crate::storage::test_clock()
+                }
+                .resolve(&old, credentials())
+                .await
+                .err()
+                .unwrap()
+                .kind(),
                 StorageErrorKind::Misconfigured
             );
         }
@@ -837,7 +847,8 @@ mod tests {
         ] {
             let mut old = old();
             old.endpoint = endpoint.into();
-            let source = legacy_source_driver(&old, &credentials()).unwrap();
+            let source =
+                legacy_source_driver(&old, &credentials(), crate::storage::test_clock()).unwrap();
             assert!(source.supports_efficient_range());
         }
     }

@@ -42,11 +42,17 @@ pub struct RemoteDriver {
     max_multipart_object_size: Option<u64>,
     target_runtime_capabilities: Option<RemoteStorageTargetRuntimeCapabilities>,
     capacity_probe_timeout: std::time::Duration,
+    /// The process clock, read for provider signatures and reported times.
+    clock: aster_forge_db::clock::Clock,
 }
 
 impl RemoteDriver {
     /// 从 follower 记录构建驱动：校验协议兼容性并采纳其上报的 compose/multipart 限制。
-    pub fn new(config: &RemoteDriverConfig, follower: &managed_follower::Model) -> Result<Self> {
+    pub fn new(
+        config: &RemoteDriverConfig,
+        follower: &managed_follower::Model,
+        clock: aster_forge_db::clock::Clock,
+    ) -> Result<Self> {
         Self::from_client(
             config,
             follower,
@@ -54,7 +60,9 @@ impl RemoteDriver {
                 &follower.base_url,
                 &follower.access_key,
                 &follower.secret_key,
+                clock.clone(),
             )?,
+            clock,
         )
     }
 
@@ -62,14 +70,16 @@ impl RemoteDriver {
         config: &RemoteDriverConfig,
         follower: &managed_follower::Model,
         client: RemoteStorageClient,
+        clock: aster_forge_db::clock::Clock,
     ) -> Result<Self> {
-        Self::from_client(config, follower, client)
+        Self::from_client(config, follower, client, clock)
     }
 
     fn from_client(
         config: &RemoteDriverConfig,
         follower: &managed_follower::Model,
         client: RemoteStorageClient,
+        clock: aster_forge_db::clock::Clock,
     ) -> Result<Self> {
         let resolver = RemoteCapabilityResolver::from_remote_node(follower);
         resolver.ensure_protocol_compatible("remote storage driver")?;
@@ -109,6 +119,7 @@ impl RemoteDriver {
             max_multipart_object_size,
             target_runtime_capabilities,
             capacity_probe_timeout: config.capacity_probe_timeout,
+            clock,
         })
     }
 

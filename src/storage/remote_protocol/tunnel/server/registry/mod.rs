@@ -202,6 +202,11 @@ impl RemoteTunnelRegistry {
         }
     }
 
+    /// The timestamp of a request signature, which the peer checks against its own clock.
+    pub(super) fn signature_timestamp(&self) -> crate::errors::Result<i64> {
+        Ok(self.clock.now_unlocked(WaitBound::NoLock)?.timestamp())
+    }
+
     /// The registry's in-memory times (handshake recency, lifecycle audit): no lock precedes
     /// them. A clock that reads no storable time leaves the event unrecorded, with a warning.
     fn reading(&self) -> Option<chrono::DateTime<chrono::Utc>> {

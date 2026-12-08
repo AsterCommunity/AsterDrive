@@ -148,7 +148,8 @@ async fn setup_state() -> TestFollowerState {
         audit_writer: crate::runtime::test_support::audit_writer(&forge_stores).await,
         db,
         driver_registry: Arc::new(
-            crate::storage::DriverRegistry::noop().expect("built-in storage connector registry"),
+            crate::storage::DriverRegistry::noop(crate::storage::test_clock())
+                .expect("built-in storage connector registry"),
         ),
         runtime_config: Arc::new(crate::config::RuntimeConfig::new()),
         policy_snapshot: Arc::new(crate::storage::PolicySnapshot::new()),

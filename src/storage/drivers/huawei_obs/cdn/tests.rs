@@ -115,7 +115,12 @@ fn type_a_rejects_invalid_time_and_overflow() {
 #[test]
 fn type_a_uses_uuid_nonce_and_omits_origin_authentication() {
     let result = config()
-        .download_request("file", Duration::from_secs(300), &Default::default())
+        .download_request(
+            "file",
+            Duration::from_secs(300),
+            &Default::default(),
+            aster_forge_utils::time::TimeSource::now(&aster_forge_utils::time::SystemClock),
+        )
         .unwrap()
         .unwrap();
     let url = Url::parse(&result.url).unwrap();
