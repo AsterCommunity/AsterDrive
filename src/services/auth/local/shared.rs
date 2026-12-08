@@ -90,16 +90,6 @@ async fn insert_user_with_conflict_marker<C: ConnectionTrait>(
     }
 }
 
-pub(super) fn map_user_email_db_err(err: DbErr) -> AsterError {
-    if aster_forge_db::database_error_kind(&err)
-        == Some(aster_forge_db::DatabaseErrorKind::UniqueConstraint)
-    {
-        email_exists_error()
-    } else {
-        AsterError::from(err)
-    }
-}
-
 /// Refuses an address another account owns. Only a confirmed address is owned; a pending email
 /// change reserves nothing.
 pub(crate) async fn ensure_email_available<C: ConnectionTrait>(db: &C, email: &str) -> Result<()> {
