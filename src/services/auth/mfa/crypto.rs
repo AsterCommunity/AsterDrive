@@ -54,7 +54,6 @@ pub fn setup_flow_aad(user_id: i64) -> String {
 mod tests {
     use super::{MFA_SECRET_CONTEXT, decrypt_secret, encrypt_secret, factor_aad};
     use crate::config::AuthConfig;
-    use crate::config::auth_secrets::{MasterKeySetting, master_key};
 
     const TEST_MASTER_KEY: &str = "forge-secret-envelope-test-master-key";
     const TEST_SECRET: &[u8] = b"JBSWY3DPEHPK3PXP";

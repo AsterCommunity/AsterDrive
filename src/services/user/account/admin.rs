@@ -471,7 +471,7 @@ where
         user_id: target_user_id,
     };
     PurgeGuard::Mutation.enforce_on(txn, scope).await?;
-    let user = user_repo::lock_by_id(txn, target_user_id).await?;
+    let user = user_repo::lock_by_id(txn, target_user_id).await?.into_row();
     ensure_force_deletable(&user)?;
 
     let share_count = share_repo::delete_all_by_user(txn, target_user_id).await?;
