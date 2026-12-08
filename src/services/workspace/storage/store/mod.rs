@@ -283,20 +283,12 @@ async fn create_empty_transactional(
             crate::services::files::lock::LockWorkspace::Team { team_id }
         }
     };
-    let transaction_filename = filename.clone();
-    let transaction_idempotency =
-        idempotency.map(|(key_hash, fingerprint)| (key_hash.to_owned(), fingerprint.to_owned()));
-    let transaction_relative_parent = relative_parent;
-    let transaction_state = state.clone();
+    let (filename, relative_parent) = (filename.as_str(), relative_parent.as_ref());
     let retry_on_mysql_deadlock = state.writer_db().get_database_backend() == DbBackend::MySql;
     let result = aster_forge_db::transaction::with_transaction_retry(
         state.writer_db(),
         &aster_forge_db::retry::RetryConfig::deadlock(),
-        move |txn| {
-            let transaction_filename = transaction_filename.clone();
-            let transaction_idempotency = transaction_idempotency.clone();
-            let relative_parent = transaction_relative_parent.clone();
-            let state = transaction_state.clone();
+        |aster_forge_db::transaction::Attempt { txn, .. }| {
             Box::pin(async move {
             // 重放同样会返回当前文件元数据，必须先验证 actor 的当前资格。
             // 不能让 idempotency 命中绕过授权或在旧成员退出团队后继续泄露结果。
@@ -326,7 +318,7 @@ async fn create_empty_transactional(
                 },
             };
             let mut idempotency_claim = None;
-            if let Some((key_hash, fingerprint)) = &transaction_idempotency {
+            if let Some((key_hash, fingerprint)) = idempotency {
                 if let Some(existing) = file_create_idempotency_repo::find(
                     txn,
                     idempotency_scope,
@@ -337,7 +329,7 @@ async fn create_empty_transactional(
                     if existing.expires_at <= now {
                         file_create_idempotency_repo::delete(txn, existing.id).await?;
                     } else {
-                        if existing.request_fingerprint != *fingerprint {
+                        if existing.request_fingerprint != fingerprint {
                             return Err(AsterError::conflict(
                                 "idempotency key was already used with a different create-empty request",
                             ));
@@ -390,7 +382,7 @@ async fn create_empty_transactional(
             )
             .await?;
             let (resolved_folder_id, resolved_folder) =
-                if let Some((parsed, actor_username)) = &relative_parent {
+                if let Some((parsed, actor_username)) = relative_parent {
                     let transaction_parsed = ParsedUploadPath {
                         base_folder_id: parsed.base_folder_id,
                         base_folder,
@@ -398,7 +390,7 @@ async fn create_empty_transactional(
                         filename: parsed.filename.clone(),
                     };
                     let parent = ensure_upload_parent_path_on(
-                        &state,
+                        state,
                         txn,
                         scope,
                         &transaction_parsed,
@@ -419,12 +411,12 @@ async fn create_empty_transactional(
                     (folder_id, base_folder)
                 };
             let policy = crate::services::workspace::storage::resolve_blob_policy_for_write(
-                &state,
+                state,
                 BlobPolicyRequest {
                     scope,
                     folder_id: resolved_folder_id,
                     folder_hint: resolved_folder,
-                    filename: &transaction_filename,
+                    filename,
                     file_size: 0,
                     mime_type: "application/octet-stream",
                     existing_file_id: None,
@@ -435,7 +427,7 @@ async fn create_empty_transactional(
             let transaction_prepared = PreparedEmptyFile::with_resolved_policy(
                 scope,
                 resolved_folder_id,
-                &transaction_filename,
+                filename,
                 name_mode,
                 policy.id,
             )?;
@@ -575,36 +567,24 @@ pub(crate) async fn store_preuploaded_nondedup(
     });
 
     let retry_on_mysql_deadlock = state.writer_db().get_database_backend() == DbBackend::MySql;
-    let transaction_access_constraints = access_constraints.clone();
-    let transaction_verified_blob = verified_blob.clone();
-    let transaction_overwrite_ctx = overwrite_ctx.clone();
-    let transaction_mime = mime.clone();
-    let transaction_filename = filename.clone();
-    let transaction_actor_username = actor_username.map(str::to_owned);
-    let transaction_lock_credentials = lock_credentials.clone();
-    let transaction_complete_upload_id = complete_upload_id.map(str::to_owned);
+    let (access_constraints, verified, overwrite_ctx, lock_credentials) = (
+        &access_constraints,
+        &verified_blob,
+        overwrite_ctx.as_ref(),
+        &lock_credentials,
+    );
+    let (filename, mime) = (filename.as_str(), mime.as_str());
     let event_kind = if existing_file_id.is_some() {
         storage_change::StorageChangeKind::FileUpdated
     } else {
         storage_change::StorageChangeKind::FileCreated
     };
-    let fresh_effects = StorageCommitEffects::new(state);
     let create_result = aster_forge_db::transaction::with_effects_retry(
         state.writer_db(),
         &aster_forge_db::retry::RetryConfig::deadlock(),
-        move || fresh_effects.clone(),
-        async move |txn, effects| {
-            let access_constraints = transaction_access_constraints.clone();
-            let verified_blob = transaction_verified_blob.clone();
-            let overwrite_ctx = transaction_overwrite_ctx.clone();
-            let mime = transaction_mime.clone();
-            let filename = transaction_filename.clone();
-            let actor_username = transaction_actor_username.clone();
-            let lock_credentials = transaction_lock_credentials.clone();
-            let complete_upload_id = transaction_complete_upload_id.clone();
-            // Boxed: the publication body is a large future, and inlining it into
-            // every caller's future overflows test-thread stacks in debug builds.
-            let published: Result<file::Model> = Box::pin(async move {
+        || StorageCommitEffects::new(state),
+        |aster_forge_db::transaction::Attempt { txn, effects, .. }| {
+            Box::pin(async move {
                 let workspace = match scope {
                     WorkspaceStorageScope::Personal { user_id } => {
                         crate::services::files::lock::LockWorkspace::Personal { user_id }
@@ -621,7 +601,7 @@ pub(crate) async fn store_preuploaded_nondedup(
                     txn,
                     scope,
                     crate::services::workspace::scope::WorkspaceOperation::UpdateContent,
-                    &access_constraints,
+                    access_constraints,
                     &state.forge_stores.clock,
                 )
                 .await?;
@@ -631,20 +611,17 @@ pub(crate) async fn store_preuploaded_nondedup(
                     check_quota(txn, scope, storage_delta).await?;
                 }
 
-                let blob = persist_preuploaded_blob(txn, verified_blob.prepared(), now).await?;
-                debug_assert_eq!(blob.size, verified_blob.size());
-                debug_assert_eq!(blob.policy_id, verified_blob.policy_id());
-                debug_assert_eq!(
-                    blob.storage_path.as_deref(),
-                    Some(verified_blob.storage_path())
-                );
+                let blob = persist_preuploaded_blob(txn, verified.prepared(), now).await?;
+                debug_assert_eq!(blob.size, verified.size());
+                debug_assert_eq!(blob.policy_id, verified.policy_id());
+                debug_assert_eq!(blob.storage_path.as_deref(), Some(verified.storage_path()));
 
                 let result = if let Some((old_file, _old_blob)) = overwrite_ctx {
                     let current_file = revalidate_preuploaded_overwrite_target(
                         txn,
                         scope,
-                        &old_file,
-                        &lock_credentials,
+                        old_file,
+                        lock_credentials,
                         access.clock(),
                     )
                     .await?;
@@ -663,8 +640,8 @@ pub(crate) async fn store_preuploaded_nondedup(
                     active.blob_id = Set(blob.id);
                     active.size = Set(blob.size);
                     let classification =
-                        aster_forge_file_classification::classify_file(&current_name, &mime);
-                    active.mime_type = Set(mime.clone());
+                        aster_forge_file_classification::classify_file(&current_name, mime);
+                    active.mime_type = Set(mime.to_owned());
                     active.extension = Set(classification.extension);
                     active.compound_extension = Set(classification.compound_extension);
                     active.file_category = Set(classification.category);
@@ -687,7 +664,7 @@ pub(crate) async fn store_preuploaded_nondedup(
                     .await?;
 
                     let actor_username = match actor_username {
-                        Some(username) => username,
+                        Some(username) => username.to_owned(),
                         None => {
                             crate::services::workspace::storage::load_scope_actor_username(
                                 txn, scope,
@@ -702,7 +679,7 @@ pub(crate) async fn store_preuploaded_nondedup(
                         crate::db::repository::revision_repo::NewRevision {
                             blob_id: blob.id,
                             logical_size: blob.size,
-                            mime_type: &mime,
+                            mime_type: mime,
                             content_sha256: None,
                             creator_user_id: Some(scope.actor_user_id()),
                             creator_display_name: &actor_username,
@@ -721,17 +698,17 @@ pub(crate) async fn store_preuploaded_nondedup(
                     updated
                 } else {
                     let creation = access
-                        .for_file_creation(folder_id, &lock_credentials)
+                        .for_file_creation(folder_id, lock_credentials)
                         .await?;
                     let created = create_file_from_blob(CreateFileFromBlobParams {
                         creation: &creation,
                         activity_source,
                         creation_action: aster_drive_model::types::AuditAction::FileUpload,
-                        filename: &filename,
-                        mime_type: Some(&mime),
+                        filename,
+                        mime_type: Some(mime),
                         blob: &blob,
                         now,
-                        actor_username: actor_username.as_deref(),
+                        actor_username,
                         name_mode: NewFileNameMode::ResolveUnique,
                     })
                     .await?;
@@ -741,7 +718,7 @@ pub(crate) async fn store_preuploaded_nondedup(
                     created
                 };
 
-                if let Some(upload_id) = complete_upload_id.as_deref()
+                if let Some(upload_id) = complete_upload_id
                     && !crate::db::repository::upload_session_repo::complete_if_assembling(
                         txn, upload_id, result.id, now,
                     )
@@ -753,21 +730,18 @@ pub(crate) async fn store_preuploaded_nondedup(
                     .with_api_error_code(ApiErrorCode::UploadStatusConflict));
                 }
 
+                effects.publish_storage_change(
+                    storage_change::StorageChangeEvent::new(
+                        event_kind,
+                        scope,
+                        vec![result.id],
+                        vec![],
+                        vec![result.folder_id],
+                    )
+                    .with_storage_delta(storage_delta),
+                );
                 Ok::<file::Model, AsterError>(result)
             })
-            .await;
-            let result = published?;
-            effects.publish_storage_change(
-                storage_change::StorageChangeEvent::new(
-                    event_kind,
-                    scope,
-                    vec![result.id],
-                    vec![],
-                    vec![result.folder_id],
-                )
-                .with_storage_delta(storage_delta),
-            );
-            Ok(result)
         },
         move |error: &AsterError| {
             retry_on_mysql_deadlock

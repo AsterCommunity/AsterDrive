@@ -331,24 +331,18 @@ impl AsterDavFs {
         let file_id = file.id;
         let lock_credentials =
             crate::services::files::lock::LockMutationCredentials::WebDav(credentials);
-        let scope = self.scope;
-        let access_constraints = self.access_constraints.clone();
-        // The retried transaction future owns its clock handle: it may not borrow `self`.
-        let transaction_clock = self.state.forge_stores.clock.clone();
+        let lock_credentials = &lock_credentials;
         let activated = aster_forge_db::transaction::with_transaction_retry(
             self.state.writer_db(),
             &aster_forge_db::retry::RetryConfig::deadlock(),
-            move |txn| {
-                let constraints = access_constraints.clone();
-                let clock = transaction_clock.clone();
-                let lock_credentials = lock_credentials.clone();
+            |aster_forge_db::transaction::Attempt { txn, .. }| {
                 Box::pin(async move {
                     let access = crate::services::workspace::scope::authorize_workspace_on(
                         txn,
-                        scope,
+                        self.scope,
                         crate::services::workspace::scope::WorkspaceOperation::UpdateMetadata,
-                        &constraints,
-                        &clock,
+                        &self.access_constraints,
+                        &self.state.forge_stores.clock,
                     )
                     .await?;
                     let file = file_repo::find_by_id(txn, file_id).await?;
@@ -356,7 +350,7 @@ impl AsterDavFs {
                     let _file = crate::services::files::lock::enforce_file_mutation_on(
                         txn,
                         &file,
-                        &lock_credentials,
+                        lock_credentials,
                         access.clock(),
                     )
                     .await?;

@@ -142,68 +142,53 @@ async fn publish_temp_store(
     } = prepared.clone();
 
     let retry_on_mysql_deadlock = state.writer_db().get_database_backend() == DbBackend::MySql;
-    let transaction_access_constraints = access_constraints.clone();
-    let transaction_operation_context = operation_context.clone();
-    let transaction_source = publication_source.clone();
-    let transaction_filename = filename.clone();
-    let transaction_mime = mime.clone();
-    let transaction_overwrite_ctx = overwrite_ctx.clone();
-    let transaction_actor_username = actor_username.clone();
-    let transaction_lock_credentials = lock_credentials.clone();
-    let transaction_file_precondition = file_precondition;
-    let transaction_expected_current_revision_id = expected_current_revision_id;
-    let transaction_expected_current_revision_etag = expected_current_revision_etag;
-    let transaction_revision_etag = revision_etag;
-    let transaction_complete_upload_id = complete_upload_id;
-    let transaction_policy_snapshot = state.policy_snapshot.clone();
-    // The retried transaction future owns its clock handle: it may not borrow `state`.
-    let transaction_clock = state.forge_stores.clock.clone();
+    // Every attempt borrows what it reads; only the overwrite context is consumed, so it is
+    // cloned per attempt.
+    let (access_constraints, operation_context, publication_source) =
+        (&access_constraints, &operation_context, &publication_source);
+    let (filename, mime, overwrite_ctx, lock_credentials) = (
+        filename.as_str(),
+        mime.as_str(),
+        &overwrite_ctx,
+        &lock_credentials,
+    );
+    let (actor_username, expected_current_revision_etag, revision_etag, complete_upload_id) = (
+        actor_username.as_deref(),
+        expected_current_revision_etag.as_deref(),
+        revision_etag.as_deref(),
+        complete_upload_id.as_deref(),
+    );
+    let publication = task_publication.as_ref();
     let create_result = aster_forge_db::transaction::with_transaction_retry(
         state.writer_db(),
         &aster_forge_db::retry::RetryConfig::deadlock(),
-        move |txn| {
-            let access_constraints = transaction_access_constraints.clone();
-            let operation_context = transaction_operation_context.clone();
-            let publication_source = transaction_source.clone();
-            let filename = transaction_filename.clone();
-            let mime = transaction_mime.clone();
-            let overwrite_ctx = transaction_overwrite_ctx.clone();
-            let actor_username = transaction_actor_username.clone();
-            let lock_credentials = transaction_lock_credentials.clone();
-            let file_precondition = transaction_file_precondition;
-            let expected_current_revision_id = transaction_expected_current_revision_id;
-            let expected_current_revision_etag = transaction_expected_current_revision_etag.clone();
-            let revision_etag = transaction_revision_etag.clone();
-            let complete_upload_id = transaction_complete_upload_id.clone();
-            let policy_snapshot = transaction_policy_snapshot.clone();
-            let clock = transaction_clock.clone();
-            let publication = task_publication.clone();
+        |aster_forge_db::transaction::Attempt { txn, .. }| {
             Box::pin(async move {
                 // 每次重试重新授权，绝不把第一次事务的授权证明带进重试事务。
                 let access = crate::services::workspace::scope::authorize_workspace_on(
                     txn,
                     scope,
                     crate::services::workspace::scope::WorkspaceOperation::UpdateContent,
-                    &access_constraints,
-                    &clock,
+                    access_constraints,
+                    &state.forge_stores.clock,
                 )
                 .await?;
                 let now = access.now();
                 if existing_file_id.is_some() {
                     crate::services::workspace::storage::ensure_blob_write_admission(
-                        &policy_snapshot,
+                        &state.policy_snapshot,
                         &crate::services::workspace::storage::BlobPolicyRequest {
                             scope,
                             folder_id,
                             folder_hint: None,
-                            filename: &filename,
+                            filename,
                             file_size: size,
-                            mime_type: &mime,
+                            mime_type: mime,
                             existing_file_id,
                         },
                     )?;
                 }
-                if let Some(publication) = &publication {
+                if let Some(publication) = publication {
                     let _owner = publication.lock_owner(txn).await?;
                     if let Some(file) = publication.find_file(txn).await? {
                         access.file(&file).await?;
@@ -228,12 +213,12 @@ async fn publish_temp_store(
                 ) {
                     let existing = match scope {
                         WorkspaceStorageScope::Personal { user_id } => {
-                            file_repo::find_by_name_in_folder(txn, user_id, folder_id, &filename)
+                            file_repo::find_by_name_in_folder(txn, user_id, folder_id, filename)
                                 .await?
                         }
                         WorkspaceStorageScope::Team { team_id, .. } => {
                             file_repo::find_by_name_in_team_folder(
-                                txn, team_id, folder_id, &filename,
+                                txn, team_id, folder_id, filename,
                             )
                             .await?
                         }
@@ -253,7 +238,7 @@ async fn publish_temp_store(
                 }
                 operation_context.checkpoint()?;
 
-                let Some(blob) = resolve_publication_blob(txn, &publication_source, now).await?
+                let Some(blob) = resolve_publication_blob(txn, publication_source, now).await?
                 else {
                     // Cleanup or migration won the row before the adoption lock.
                     // The caller will materialize a private candidate outside this Tx.
@@ -266,23 +251,23 @@ async fn publish_temp_store(
                         activity_source: operation_context.activity_source(),
                         activity_action: operation_context.content_action(),
                         folder_id,
-                        filename: &filename,
-                        mime: &mime,
+                        filename,
+                        mime,
                         blob: &blob,
-                        overwrite_ctx,
+                        overwrite_ctx: overwrite_ctx.clone(),
                         now,
                         storage_delta,
                         new_file_mode,
-                        actor_username: actor_username.as_deref(),
-                        lock_credentials: &lock_credentials,
+                        actor_username,
+                        lock_credentials,
                         file_precondition: file_precondition.as_ref(),
                         expected_current_revision_id,
-                        expected_current_revision_etag: expected_current_revision_etag.as_deref(),
-                        revision_etag: revision_etag.as_deref(),
+                        expected_current_revision_etag,
+                        revision_etag,
                     },
                 )
                 .await?;
-                if let Some(upload_id) = complete_upload_id.as_deref()
+                if let Some(upload_id) = complete_upload_id
                     && !crate::db::repository::upload_session_repo::complete_if_assembling(
                         txn, upload_id, result.id, now,
                     )
@@ -295,11 +280,11 @@ async fn publish_temp_store(
                         crate::api::api_error_code::ApiErrorCode::UploadStatusConflict,
                     ));
                 }
-                if let Some(publication) = &publication {
+                if let Some(publication) = publication {
                     publication.insert_file(txn, &result).await?;
                 }
                 operation_context.checkpoint()?;
-                let retained_candidate = match &publication_source {
+                let retained_candidate = match publication_source {
                     TempBlobPublication::Staged(verified) => {
                         blob.storage_path.as_deref() == Some(verified.storage_path())
                     }
@@ -321,7 +306,7 @@ async fn publish_temp_store(
 
     match create_result {
         Ok(Some((result, created, retained_candidate))) => {
-            match (&publication_source, retained_candidate) {
+            match (publication_source, retained_candidate) {
                 (TempBlobPublication::Staged(verified), false) => {
                     cleanup_unpublished_temp_blob(
                         verified,
@@ -338,7 +323,7 @@ async fn publish_temp_store(
         Ok(None) => Ok(None),
         Err(error) => {
             if !error.database_commit_outcome_uncertain() {
-                match &publication_source {
+                match publication_source {
                     TempBlobPublication::Staged(verified) => {
                         cleanup_unpublished_temp_blob(
                             verified,

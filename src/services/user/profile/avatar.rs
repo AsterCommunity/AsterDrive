@@ -251,35 +251,23 @@ async fn publish_staged_avatar(
             "create avatar user directory",
             AsterError::storage_driver_error,
         )?;
-    let published_prefix = std::sync::Arc::new(parking_lot::Mutex::new(None));
-    let callback_published_prefix = published_prefix.clone();
-    let callback_metrics = state.metrics().clone();
+    let published_prefix = parking_lot::Mutex::new(None);
+    let (published, rendered) = (&published_prefix, &rendered_dir);
     let transaction_user_id = user.id;
     let transaction_submission_id = staged.submission_id;
-    let transaction_base_profile = base_profile.cloned();
-    let transaction_avatar_root_dir = avatar_root_dir.to_path_buf();
-    let transaction_rendered_dir = rendered_dir.clone();
-    // The boxed transaction future may not borrow `state`.
-    let transaction_clock = state.forge_stores.clock.clone();
     let transaction_result: Result<PublishOutcome> = transaction::with_transaction_retry(
         state.writer_db(),
         &aster_forge_db::retry::RetryConfig {
             max_retries: 0,
             ..aster_forge_db::retry::RetryConfig::deadlock()
         },
-        move |txn| {
-            let callback_published_prefix = callback_published_prefix.clone();
-            let metrics = callback_metrics.clone();
-            let base_profile = transaction_base_profile.clone();
-            let avatar_root_dir = transaction_avatar_root_dir.clone();
-            let rendered_dir = transaction_rendered_dir.clone();
-            let clock = transaction_clock.clone();
+        |transaction::Attempt { txn, .. }| {
             Box::pin(async move {
                 let locked_user = user_repo::lock_by_id(txn, transaction_user_id).await?;
                 let current_profile =
                     user_profile_repo::lock_by_user_id(txn, transaction_user_id).await?;
 
-                if !avatar_revision_matches(base_profile.as_ref(), current_profile.as_ref()) {
+                if !avatar_revision_matches(base_profile, current_profile.as_ref()) {
                     return Ok(PublishOutcome::Superseded {
                         user: locked_user.into_row(),
                         current_profile,
@@ -289,25 +277,25 @@ async fn publish_staged_avatar(
                 user_repo::check_quota(txn, transaction_user_id, output_size).await?;
                 let version = next_avatar_version(current_profile.as_ref())?;
                 let prefix_key = user_avatar_prefix(transaction_user_id, version);
-                let prefix = user_avatar_dir(&avatar_root_dir, transaction_user_id, version);
+                let prefix = user_avatar_dir(avatar_root_dir, transaction_user_id, version);
                 // Keep publish before the profile row update while the row lock is held:
                 // committing first could expose a profile that points at a missing file.
                 // The parent mkdir runs before the transaction, final destinations are never
                 // pre-deleted, and max_retries=0 prevents replaying this atomic rename.
                 publish_avatar_directory(
-                    &rendered_dir,
+                    rendered,
                     &prefix,
                     &AvatarPublishContext {
                         user_id: transaction_user_id,
                         version,
                         submission_id: transaction_submission_id,
                     },
-                    &metrics,
+                    state.metrics(),
                 )
                 .await?;
-                *callback_published_prefix.lock() = Some(prefix);
+                *published.lock() = Some(prefix);
 
-                let now = clock.now(&locked_user)?;
+                let now = state.forge_stores.clock.now(&locked_user)?;
                 let saved = match current_profile.clone() {
                     Some(current) => {
                         let mut active: user_profile::ActiveModel = current.into();

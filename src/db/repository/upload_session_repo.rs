@@ -7,7 +7,7 @@ use aster_forge_db::lock::LockingSelect;
 use chrono::{DateTime, Utc};
 use sea_orm::{
     ActiveModelTrait, ColumnTrait, ConnectionTrait, EntityTrait, ExprTrait, PaginatorTrait,
-    QueryFilter, QueryOrder, QuerySelect, TransactionTrait, sea_query::Expr,
+    QueryFilter, QueryOrder, QuerySelect, sea_query::Expr,
 };
 
 /// Finds an upload session by id.
@@ -52,7 +52,7 @@ pub async fn create<C: ConnectionTrait>(
 /// The insert runs in its own savepoint when `db` is a transaction: a failed INSERT aborts a
 /// PostgreSQL transaction, so the id lookup that tells an id conflict from any other unique
 /// conflict could not run in the caller's transaction otherwise.
-pub async fn try_create<C: ConnectionTrait + TransactionTrait<Transaction: 'static>>(
+pub async fn try_create<C: ConnectionTrait + aster_forge_db::transaction::BeginTransaction>(
     db: &C,
     model: upload_session::ActiveModel,
 ) -> Result<bool> {
