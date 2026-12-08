@@ -32,7 +32,7 @@ use crate::db::repository::{auth_mail_request_repo, user_repo};
 use crate::errors::{AsterError, MapAsterErr, Result};
 use crate::runtime::SharedRuntimeState;
 use crate::services::auth::local::{
-    AuthUserInfo, UserAuditInfo, ensure_password_login_enabled, is_email_verified,
+    UserAuditInfo, ensure_password_login_enabled, is_email_verified,
 };
 use crate::services::ops::audit::{self, AuditRequestInfo};
 
@@ -107,9 +107,9 @@ pub async fn request_email_change(
     state: &impl SharedRuntimeState,
     user_id: i64,
     new_email: &str,
-) -> Result<AuthUserInfo> {
+) -> Result<UserAuditInfo> {
     match start_email_change(state, user_id, new_email).await? {
-        EmailChangeStep::Requested(user) => Ok(AuthUserInfo::from(user)),
+        EmailChangeStep::Requested(user) => Ok(user),
         EmailChangeStep::CoolingDown(retry_after) => Err(AsterError::rate_limited(format!(
             "please wait {retry_after} seconds before requesting another email change"
         ))),
@@ -131,10 +131,7 @@ pub async fn resend_email_change(
     };
     Ok(
         match start_email_change(state, user_id, &pending_email).await? {
-            EmailChangeStep::Requested(user) => Some(UserAuditInfo {
-                id: user.id,
-                username: user.username,
-            }),
+            EmailChangeStep::Requested(user) => Some(user),
             EmailChangeStep::CoolingDown(_) => None,
         },
     )
@@ -142,7 +139,7 @@ pub async fn resend_email_change(
 
 /// One email change request, decided inside the transaction.
 enum EmailChangeStep {
-    Requested(user::Model),
+    Requested(UserAuditInfo),
     CoolingDown(u64),
 }
 
@@ -210,9 +207,10 @@ async fn start_email_change(
             ),
         )
         .await?;
-        Ok(EmailChangeStep::Requested(
-            user_repo::find_by_id(&txn, user.id).await?,
-        ))
+        Ok(EmailChangeStep::Requested(UserAuditInfo {
+            id: user.id,
+            username: user.username.clone(),
+        }))
     })
     .await
 }

@@ -329,12 +329,19 @@ fn the_previous_master_key_name_in_the_file_is_migrated_with_a_backup() {
 }
 
 /// The read-only load reads the previous name as the next start will migrate it, without
-/// changing the file.
+/// changing the file. The file holds every secret, as an earlier release left it: the read-only
+/// load generates no missing envelope key.
 #[test]
 fn the_read_only_load_migrates_the_previous_master_key_name_in_memory() {
     let dir = make_temp_dir("read-only-master-key");
     let path = dir.join(DEFAULT_CONFIG_PATH);
-    let original = format!("[auth]\nmfa_secret_key = \"{PREVIOUS_KEY}\"\n");
+    let mut table = toml::Table::try_from(Config::default()).unwrap();
+    let Some(toml::Value::Table(auth)) = table.get_mut("auth") else {
+        panic!("default configuration has an auth table");
+    };
+    auth.remove("master_key").unwrap();
+    auth.insert("mfa_secret_key".to_owned(), PREVIOUS_KEY.into());
+    let original = toml::to_string_pretty(&table).unwrap();
     write(&path, original.as_bytes());
 
     let config = load_read_only_from_path(&dir, &path, None).unwrap();

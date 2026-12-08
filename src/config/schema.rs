@@ -271,13 +271,7 @@ impl Default for AuthConfig {
 
 impl AuthConfig {
     pub(crate) fn validate(&self) -> crate::errors::Result<()> {
-        let minimum = aster_forge_auth::JwtAlgorithm::Hs256.minimum_key_bytes();
-        let actual = self.jwt_secret.len();
-        if actual < minimum {
-            return Err(crate::errors::AsterError::config_error(format!(
-                "auth.jwt_secret must be at least {minimum} bytes for HS256 (got {actual} bytes)"
-            )));
-        }
+        crate::config::auth_secrets::check_jwt_secret(&self.jwt_secret)?;
         for setting in crate::config::auth_secrets::MasterKeySetting::ALL {
             crate::config::auth_secrets::master_key(setting, self.envelope_key(setting))?;
         }

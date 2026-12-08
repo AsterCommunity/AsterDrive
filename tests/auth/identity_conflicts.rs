@@ -493,11 +493,12 @@ async fn a_pending_email_change_reserves_nothing() {
     let state = ownership_fixture(1).await;
     let alice = find_user(&state, "alice").await.unwrap();
 
-    let requested = local::request_email_change(&state, alice.id, "contested@example.com")
+    local::request_email_change(&state, alice.id, "contested@example.com")
         .await
         .unwrap();
+    let alice = find_user(&state, "alice").await.unwrap();
     assert_eq!(
-        requested.pending_email.as_deref(),
+        alice.pending_email.as_deref(),
         Some("contested@example.com")
     );
     let link = confirmation_link_to(&state, "contested@example.com").await;
@@ -578,10 +579,11 @@ async fn an_email_change_to_an_owned_address_mails_a_notice_and_no_link() {
     let earlier = confirmation_link_to(&state, "alice-next@example.com").await;
     tokio::time::sleep(std::time::Duration::from_millis(1100)).await;
 
-    let requested = local::request_email_change(&state, alice.id, "bob@example.com")
+    local::request_email_change(&state, alice.id, "bob@example.com")
         .await
         .expect("the answer does not reveal that the address is registered");
-    assert_eq!(requested.pending_email.as_deref(), Some("bob@example.com"));
+    let alice = find_user(&state, "alice").await.unwrap();
+    assert_eq!(alice.pending_email.as_deref(), Some("bob@example.com"));
     common::flush_mail_outbox(&state).await;
 
     let sender = aster_forge_mail::memory_sender_ref(&state.mail_sender)
