@@ -331,3 +331,101 @@ async fn a_password_reset_rechecks_the_address_on_the_locked_row() {
     assert_eq!(issued_links(&state).await, 0);
     assert_eq!(queued_mail(&state).await, 0);
 }
+
+/// `alice` with a requested and mailed change to `alice-next@example.com`, her one-second send
+/// cooldown over.
+async fn pending_change_fixture() -> (PrimaryAppState, user::Model, String) {
+    let state = fixture().await;
+    state.runtime_config.apply(common::system_config_model(
+        aster_drive::config::definitions::AUTH_CONTACT_VERIFICATION_RESEND_COOLDOWN_SECS_KEY,
+        "1",
+    ));
+    let alice = find(state.writer_db(), "alice").await;
+    let link = request_and_mail_change(&state, alice.id, "alice-next@example.com").await;
+    (state, alice, link)
+}
+
+/// Requests a change to `address`, mails its link and waits for the cooldown to end.
+async fn request_and_mail_change(state: &PrimaryAppState, user_id: i64, address: &str) -> String {
+    local::request_email_change(state, user_id, address)
+        .await
+        .unwrap();
+    common::flush_mail_outbox(state).await;
+    let link = common::extract_verification_token_from_mail_sender(&state.mail_sender)
+        .expect("the confirmation link is mailed");
+    tokio::time::sleep(std::time::Duration::from_millis(1100)).await;
+    link
+}
+
+/// Runs `meanwhile` after a resend read the pending address and before it locks the account row
+/// (the resend holds no connection there, so this works on every backend), and checks that the
+/// resend then answers like one that sent nothing.
+async fn resend_does_nothing_after<T>(
+    state: &PrimaryAppState,
+    user_id: i64,
+    meanwhile: impl Future<Output = T>,
+) -> T {
+    let scenario = aster_forge_db::interleave::Scenario::new();
+    let found = scenario
+        .arm("email_change.resend.found")
+        .expect("the point arms");
+    let resend_state = state.clone();
+    let resend = scenario.spawn_local("resend", async move {
+        local::resend_email_change(&resend_state, user_id).await
+    });
+
+    let paused = found
+        .reached()
+        .await
+        .expect("the resend read the pending address");
+    let output = meanwhile.await;
+    paused.release();
+    let resent = resend
+        .join()
+        .await
+        .expect("the resend finishes")
+        .expect("a superseded resend is not an error");
+
+    assert_eq!(resent, None);
+    assert_eq!(waiting_requests(state).await, 0);
+    output
+}
+
+/// The change is confirmed while it is being resent: the resend changes nothing.
+#[actix_web::test]
+async fn a_resend_of_a_change_confirmed_meanwhile_does_nothing() {
+    let (state, alice, link) = pending_change_fixture().await;
+
+    resend_does_nothing_after(&state, alice.id, async {
+        local::confirm_contact_verification(&state, &link)
+            .await
+            .unwrap();
+    })
+    .await;
+
+    let alice = find(state.writer_db(), "alice").await;
+    assert_eq!(alice.email, "alice-next@example.com");
+    assert_eq!(alice.pending_email, None);
+}
+
+/// A newer change is requested while the older one is being resent: the newer one keeps its
+/// address and its link. Its cooldown is over, so only the recheck stops the resend.
+#[actix_web::test]
+async fn a_resend_keeps_a_newer_change_requested_meanwhile() {
+    let (state, alice, _) = pending_change_fixture().await;
+
+    let newer_link = resend_does_nothing_after(
+        &state,
+        alice.id,
+        request_and_mail_change(&state, alice.id, "alice-other@example.com"),
+    )
+    .await;
+
+    let pending = find(state.writer_db(), "alice").await.pending_email;
+    assert_eq!(pending.as_deref(), Some("alice-other@example.com"));
+    local::confirm_contact_verification(&state, &newer_link)
+        .await
+        .expect("the newer link still works");
+    let alice = find(state.writer_db(), "alice").await;
+    assert_eq!(alice.email, "alice-other@example.com");
+}

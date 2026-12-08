@@ -14,9 +14,10 @@
 //! before. The per-IP `auth` rate-limit tier in front bounds how fast rows arrive; past
 //! [`MAX_WAITING_REQUESTS`] waiting rows new requests are dropped (logged) with the same answer.
 
-use aster_forge_auth::stage::Cooldown;
+use aster_forge_auth::stage::{Account, AccountHeld, Cooldown};
 use aster_forge_auth::verification::{CooldownDecision, CooldownSubject, VerificationSubject};
-use aster_forge_auth::{AccountId, with_auth_transaction};
+use aster_forge_auth::{AccountId, AuthTxn, with_auth_transaction};
+use aster_forge_db::lock::Locked;
 use aster_forge_validation::email::NormalizedEmail;
 use chrono::{DateTime, Utc};
 use sea_orm::{ActiveValue::Set, ColumnTrait, EntityTrait, QueryFilter, sea_query::Expr};
@@ -110,7 +111,14 @@ pub async fn request_email_change(
 ) -> Result<UserAuditInfo> {
     let address = NormalizedEmail::parse(new_email)?;
     LocalEmailPolicy::from_runtime_config(state.runtime_config()).check(address.as_str())?;
-    match start_email_change(state, user_id, &address).await? {
+    let step = with_auth_transaction(state.writer_db(), async |auth| -> Result<_> {
+        let txn = auth.transaction();
+        let user = lock_active_user(&txn, user_id).await?;
+        let account = auth.account_locked(AccountId::new(user.id));
+        record_email_change(state, account, &user, &address).await
+    })
+    .await?;
+    match step {
         EmailChangeStep::Requested(user) => Ok(user),
         EmailChangeStep::CoolingDown(retry_after) => Err(AsterError::rate_limited(format!(
             "please wait {retry_after} seconds before requesting another email change"
@@ -118,8 +126,9 @@ pub async fn request_email_change(
     }
 }
 
-/// Requests the pending email change again. `None` when no change is pending or the account's
-/// cooldown is running, so the answer does not reveal either. Like the confirmation, it accepts
+/// Requests the pending email change again. `None` when no change is pending, the account's
+/// cooldown is running, or the change was confirmed or replaced before the account row was
+/// locked, so the answer does not reveal which. Like the confirmation, it accepts
 /// a pending address the allowlist no longer covers and refuses a blocked one.
 ///
 /// # Errors
@@ -135,10 +144,22 @@ pub async fn resend_email_change(
     let address = NormalizedEmail::parse(&pending_email)?;
     LocalEmailPolicy::from_runtime_config(state.runtime_config())
         .check_not_blocked(address.as_str())?;
-    Ok(match start_email_change(state, user_id, &address).await? {
-        EmailChangeStep::Requested(user) => Some(user),
-        EmailChangeStep::CoolingDown(_) => None,
+    aster_forge_db::pause_point!("email_change.resend.found");
+    with_auth_transaction(state.writer_db(), async |auth| -> Result<_> {
+        let txn = auth.transaction();
+        let user = lock_active_user(&txn, user_id).await?;
+        if user.pending_email.as_deref() != Some(pending_email.as_str()) {
+            return Ok(None);
+        }
+        let account = auth.account_locked(AccountId::new(user.id));
+        Ok(
+            match record_email_change(state, account, &user, &address).await? {
+                EmailChangeStep::Requested(user) => Some(user),
+                EmailChangeStep::CoolingDown(_) => None,
+            },
+        )
     })
+    .await
 }
 
 /// One email change request, decided inside the transaction.
@@ -147,76 +168,72 @@ enum EmailChangeStep {
     CoolingDown(u64),
 }
 
-/// Records the request to change to `address`, which the caller checked against the local email
-/// policy.
-async fn start_email_change(
+/// Records the request of the locked account `user` to change to `address`, which the caller
+/// checked against the local email policy, and starts the account's cooldown.
+async fn record_email_change(
     state: &impl SharedRuntimeState,
-    user_id: i64,
+    account: AuthTxn<'_, Account, AccountHeld>,
+    user: &Locked<'_, user::Model>,
     address: &NormalizedEmail,
 ) -> Result<EmailChangeStep> {
+    if !is_email_verified(user) {
+        return Err(AsterError::auth_pending_activation(
+            "account must be activated before changing email",
+        ));
+    }
+    if user.email == address.as_str() {
+        return Err(AsterError::validation_error(
+            "new email must be different from current email",
+        ));
+    }
     let policy = RuntimeContactVerificationPolicy::from_runtime_config(state.runtime_config());
-    let period = cooldown_period(policy.resend_cooldown_secs)?;
-    let cooldowns = &state.forge_stores().verification_cooldowns;
-    with_auth_transaction(state.writer_db(), async |auth| -> Result<_> {
-        let txn = auth.transaction();
-        let user = lock_active_user(&txn, user_id).await?;
-        if !is_email_verified(&user) {
-            return Err(AsterError::auth_pending_activation(
-                "account must be activated before changing email",
-            ));
-        }
-        if user.email == address.as_str() {
-            return Err(AsterError::validation_error(
-                "new email must be different from current email",
-            ));
-        }
-        let account = auth.account_locked(AccountId::new(user.id));
-        let subject = VerificationSubject::account_of(&account)?;
-        let cooling = account.advance::<Cooldown>();
-        if let CooldownDecision::CoolingDown { retry_after } = cooldowns
-            .try_start_in(
-                &cooling,
-                &CONTACT_CHANGE,
-                &[CooldownSubject::Subject(&subject)],
-                period,
-            )
-            .await?
-        {
-            return Ok(EmailChangeStep::CoolingDown(retry_after.as_secs().max(1)));
-        }
-        // The account row is locked: the request is dated after the lock wait.
-        let now = state.forge_stores().clock.now(&user)?;
-        // Targeted update: only the displayed pending address changes.
-        user::Entity::update_many()
-            .col_expr(
-                user::Column::PendingEmail,
-                Expr::value(Some(address.as_str().to_owned())),
-            )
-            .col_expr(user::Column::UpdatedAt, Expr::value(now))
-            .filter(user::Column::Id.eq(user.id))
-            .exec(&txn)
-            .await
-            .map_aster_err(AsterError::database_operation)?;
-        auth_mail_request_repo::create(
-            &txn,
-            request_row(
-                AuthMailRequestKind::EmailChange,
-                Some(user.id),
-                address.as_str().to_owned(),
-                &AuditRequestInfo {
-                    ip_address: None,
-                    user_agent: None,
-                },
-                now,
-            ),
+    let subject = VerificationSubject::account_of(&account)?;
+    let cooling = account.advance::<Cooldown>();
+    if let CooldownDecision::CoolingDown { retry_after } = state
+        .forge_stores()
+        .verification_cooldowns
+        .try_start_in(
+            &cooling,
+            &CONTACT_CHANGE,
+            &[CooldownSubject::Subject(&subject)],
+            cooldown_period(policy.resend_cooldown_secs)?,
         )
-        .await?;
-        Ok(EmailChangeStep::Requested(UserAuditInfo {
-            id: user.id,
-            username: user.username.clone(),
-        }))
-    })
-    .await
+        .await?
+    {
+        return Ok(EmailChangeStep::CoolingDown(retry_after.as_secs().max(1)));
+    }
+    let txn = cooling.transaction();
+    // The account row is locked: the request is dated after the lock wait.
+    let now = state.forge_stores().clock.now(user)?;
+    // Targeted update: only the displayed pending address changes.
+    user::Entity::update_many()
+        .col_expr(
+            user::Column::PendingEmail,
+            Expr::value(Some(address.as_str().to_owned())),
+        )
+        .col_expr(user::Column::UpdatedAt, Expr::value(now))
+        .filter(user::Column::Id.eq(user.id))
+        .exec(&txn)
+        .await
+        .map_aster_err(AsterError::database_operation)?;
+    auth_mail_request_repo::create(
+        &txn,
+        request_row(
+            AuthMailRequestKind::EmailChange,
+            Some(user.id),
+            address.as_str().to_owned(),
+            &AuditRequestInfo {
+                ip_address: None,
+                user_agent: None,
+            },
+            now,
+        ),
+    )
+    .await?;
+    Ok(EmailChangeStep::Requested(UserAuditInfo {
+        id: user.id,
+        username: user.username.clone(),
+    }))
 }
 
 async fn record_anonymous(
