@@ -280,6 +280,7 @@ pub(crate) async fn create_storage_policy_migration_task(
         let second_policy_id = input.source_policy_id.max(input.target_policy_id);
         let _first_policy = policy_repo::lock_by_id(txn, first_policy_id).await?;
         let second_policy = policy_repo::lock_by_id(txn, second_policy_id).await?;
+        let now = state.forge_stores.clock.now(&second_policy)?;
         if storage_migration_checkpoint_repo::has_active_conflict(
             txn,
             input.source_policy_id,
@@ -301,7 +302,7 @@ pub(crate) async fn create_storage_policy_migration_task(
                     input.source_policy_id, input.target_policy_id
                 ),
                 payload.clone(),
-                state.forge_stores.clock.now(&second_policy)?,
+                now,
             )
             .creator_user_id(Some(input.creator_user_id)),
         )
@@ -315,6 +316,7 @@ pub(crate) async fn create_storage_policy_migration_task(
                 plan_hash: &plan_hash,
                 stage: CHECKPOINT_STAGE_PREPARE_POLICIES,
             },
+            now,
         )
         .await?;
         Ok(task)
@@ -632,6 +634,7 @@ pub(super) async fn process_storage_policy_migration_task(
         task.id,
         CHECKPOINT_STAGE_MIGRATE_BLOBS,
         None,
+        clock.now_unlocked(WaitBound::NoLock)?,
     )
     .await?;
     let mut checkpoint =
@@ -678,6 +681,7 @@ pub(super) async fn process_storage_policy_migration_task(
             task.id,
             CHECKPOINT_STAGE_MIGRATE_VIRTUAL_EMPTY,
             None,
+            clock.now_unlocked(WaitBound::NoLock)?,
         )
         .await?;
         migrate_recovery_virtual_empty(&migration_context, &mut checkpoint).await?;
@@ -788,6 +792,7 @@ pub(super) async fn process_storage_policy_migration_task(
         task.id,
         CHECKPOINT_STAGE_COMPLETE,
         None,
+        clock.now_unlocked(WaitBound::NoLock)?,
     )
     .await?;
     set_task_step_succeeded(
@@ -936,6 +941,11 @@ async fn migrate_recovery_virtual_empty(
             cursor,
             checkpoint_delta(outcome),
             None,
+            migration
+                .state
+                .forge_stores
+                .clock
+                .now_unlocked(WaitBound::NoLock)?,
         )
         .await
     })
@@ -1029,6 +1039,7 @@ async fn migrate_one_blob(
                 latest.id,
                 checkpoint_delta(outcome),
                 None,
+                state.forge_stores.clock.now_unlocked(WaitBound::NoLock)?,
             )
             .await?;
             Ok(outcome)
@@ -1117,6 +1128,7 @@ async fn migrate_one_blob(
             latest.id,
             checkpoint_delta(outcome),
             None,
+            state.forge_stores.clock.now_unlocked(WaitBound::NoLock)?,
         )
         .await?;
         Ok::<_, AsterError>(outcome)
@@ -1193,6 +1205,7 @@ async fn merge_blob_records(
                 old_blob.id,
                 checkpoint_delta(outcome),
                 None,
+                state.forge_stores.clock.now_unlocked(WaitBound::NoLock)?,
             )
             .await?;
             return Ok(outcome);
@@ -1222,6 +1235,7 @@ async fn merge_blob_records(
             old_locked.id,
             checkpoint_delta(outcome),
             None,
+            now,
         )
         .await?;
         Ok(outcome)
@@ -1243,6 +1257,7 @@ async fn advance_checkpoint(
         last_processed_blob_id,
         checkpoint_delta(outcome),
         last_error,
+        state.forge_stores.clock.now_unlocked(WaitBound::NoLock)?,
     )
     .await?;
     Ok(outcome)

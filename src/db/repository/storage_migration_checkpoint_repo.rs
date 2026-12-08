@@ -1,6 +1,5 @@
 //! `storage_migration_checkpoint` 仓储模块。
 
-use aster_forge_utils::time::{SystemClock, TimeSource as _};
 use sea_orm::{
     ActiveModelTrait, ColumnTrait, Condition, ConnectionTrait, DatabaseConnection, EntityTrait,
     ExprTrait, QueryFilter, RelationTrait, Set, sea_query::Expr,
@@ -49,9 +48,8 @@ pub struct CheckpointDelta {
 pub async fn create<C: ConnectionTrait>(
     db: &C,
     input: CreateCheckpointInput<'_>,
+    now: chrono::DateTime<chrono::Utc>,
 ) -> Result<storage_migration_checkpoint::Model> {
-    // Wall clock: informational stamp; no decision reads it.
-    let now = SystemClock.now();
     storage_migration_checkpoint::ActiveModel {
         task_id: Set(input.task_id),
         source_policy_id: Set(input.source_policy_id),
@@ -110,9 +108,8 @@ pub async fn advance<C: ConnectionTrait>(
     last_processed_blob_id: i64,
     delta: CheckpointDelta,
     last_error: Option<&str>,
+    now: chrono::DateTime<chrono::Utc>,
 ) -> Result<storage_migration_checkpoint::Model> {
-    // Wall clock: informational stamp; no decision reads it.
-    let updated = SystemClock.now();
     let result = StorageMigrationCheckpoint::update_many()
         .col_expr(
             storage_migration_checkpoint::Column::Stage,
@@ -159,7 +156,7 @@ pub async fn advance<C: ConnectionTrait>(
         )
         .col_expr(
             storage_migration_checkpoint::Column::UpdatedAt,
-            Expr::value(updated),
+            Expr::value(now),
         )
         .filter(storage_migration_checkpoint::Column::TaskId.eq(task_id))
         .exec(db)
@@ -187,6 +184,7 @@ pub async fn set_stage(
     task_id: i64,
     stage: &str,
     last_error: Option<&str>,
+    now: chrono::DateTime<chrono::Utc>,
 ) -> Result<storage_migration_checkpoint::Model> {
     let result = StorageMigrationCheckpoint::update_many()
         .col_expr(
@@ -199,8 +197,7 @@ pub async fn set_stage(
         )
         .col_expr(
             storage_migration_checkpoint::Column::UpdatedAt,
-            // Wall clock: informational stamp; no decision reads it.
-            Expr::value(SystemClock.now()),
+            Expr::value(now),
         )
         .filter(storage_migration_checkpoint::Column::TaskId.eq(task_id))
         .exec(db)

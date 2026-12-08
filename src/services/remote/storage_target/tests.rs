@@ -666,6 +666,7 @@ async fn reconciliation_does_not_apply_stale_desired_revision_result() {
         existing.desired_revision,
         Some(existing.desired_revision),
         "stale validation result",
+        SystemClock.now(),
     )
     .await
     .unwrap();

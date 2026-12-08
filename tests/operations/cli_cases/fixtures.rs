@@ -520,6 +520,7 @@ async fn seed_tag_fixture(db: &DatabaseConnection, file_id: i64) {
         MIGRATION_TAG_NAME,
         MIGRATION_TAG_NORMALIZED_NAME,
         MIGRATION_TAG_COLOR,
+        SystemClock.now(),
     )
     .await
     .unwrap();

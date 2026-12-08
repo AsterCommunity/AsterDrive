@@ -375,6 +375,10 @@ pub(crate) async fn create_in_scope(
         &name,
         &normalized_name,
         &color,
+        state
+            .forge_stores()
+            .clock
+            .now_unlocked(aster_forge_db::clock::WaitBound::NoLock)?,
     )
     .await?;
     storage_change::publish(
@@ -415,6 +419,10 @@ pub(crate) async fn update_in_scope(
         new_name.as_deref(),
         normalized_name.as_deref(),
         new_color.as_deref(),
+        state
+            .forge_stores()
+            .clock
+            .now_unlocked(aster_forge_db::clock::WaitBound::NoLock)?,
     )
     .await?;
     let counts = property_repo::count_entities_by_tag_ids(

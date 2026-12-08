@@ -4,7 +4,6 @@ use crate::errors::{AsterError, Result};
 use aster_drive_model::entities::remote_storage_target_credential::{
     self, Entity as RemoteStorageTargetCredential,
 };
-use aster_forge_utils::time::{SystemClock, TimeSource as _};
 use sea_orm::{
     ColumnTrait, ConnectionTrait, EntityTrait, ExprTrait, QueryFilter, Set,
     sea_query::{Expr, OnConflict},
@@ -33,9 +32,8 @@ pub async fn upsert<C: ConnectionTrait>(
     connector_id: String,
     schema_version: i32,
     ciphertext: String,
+    now: chrono::DateTime<chrono::Utc>,
 ) -> Result<remote_storage_target_credential::Model> {
-    // Wall clock: informational stamp; no decision reads it.
-    let now = SystemClock.now();
     let active = remote_storage_target_credential::ActiveModel {
         target_id: Set(target_id),
         connector_id: Set(connector_id),

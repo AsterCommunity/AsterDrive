@@ -219,12 +219,14 @@ async fn commit_connector_promotion(
     let txn = transaction::begin(state.writer_db()).await?;
     let locked = policy_repo::lock_by_id(&txn, policy_id).await?;
     ensure_promotion_policy_unchanged(&commit.existing, &locked)?;
-    ensure_no_active_uploads(&txn, policy_id, state.forge_stores().clock.now(&locked)?).await?;
+    let now = state.forge_stores().clock.now(&locked)?;
+    ensure_no_active_uploads(&txn, policy_id, now).await?;
     let result = policy_repo::promote_connector(
         &txn,
         locked.into_row(),
         commit.target_connector_id.as_str().to_string(),
         commit.encoded_storage_config,
+        now,
     )
     .await?;
     if let Some(credential) = commit.credential {

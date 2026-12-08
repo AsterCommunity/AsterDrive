@@ -122,7 +122,7 @@ where
     // Decision time for the purge stamps, read after the owner's quota row lock.
     let now = clock.now(&usage)?;
 
-    let revision_refs = revision_repo::retire_histories(txn, &file_ids).await?;
+    let revision_refs = revision_repo::retire_histories(txn, &file_ids, now).await?;
 
     crate::db::repository::property_repo::delete_all_for_entities(
         txn,

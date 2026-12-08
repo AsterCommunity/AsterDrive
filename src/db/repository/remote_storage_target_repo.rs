@@ -2,7 +2,6 @@
 
 use crate::errors::{AsterError, Result};
 use aster_drive_model::entities::remote_storage_target::{self, Entity as RemoteStorageTarget};
-use aster_forge_utils::time::{SystemClock, TimeSource as _};
 use sea_orm::sea_query::Expr;
 use sea_orm::{
     ActiveModelTrait, ColumnTrait, ConnectionTrait, EntityTrait, PaginatorTrait, QueryFilter,
@@ -84,6 +83,7 @@ pub async fn update_reconciliation_if_revision<C: ConnectionTrait>(
     desired_revision: i64,
     applied_revision: Option<i64>,
     last_error: &str,
+    now: chrono::DateTime<chrono::Utc>,
 ) -> Result<remote_storage_target::Model> {
     let mut query = RemoteStorageTarget::update_many()
         .filter(remote_storage_target::Column::Id.eq(target_id))
@@ -92,11 +92,7 @@ pub async fn update_reconciliation_if_revision<C: ConnectionTrait>(
             remote_storage_target::Column::LastError,
             Expr::value(last_error.to_string()),
         )
-        .col_expr(
-            remote_storage_target::Column::UpdatedAt,
-            // Wall clock: informational stamp; no decision reads it.
-            Expr::value(SystemClock.now()),
-        );
+        .col_expr(remote_storage_target::Column::UpdatedAt, Expr::value(now));
     if let Some(applied_revision) = applied_revision {
         query = query.col_expr(
             remote_storage_target::Column::AppliedRevision,

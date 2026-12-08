@@ -248,7 +248,7 @@ async fn delete_version_inner(
                     AsterError::record_not_found("version content has been purged")
                 })?;
                 let reclaimed_bytes = revision.logical_size;
-                revision_repo::tombstone(txn, revision).await?;
+                revision_repo::tombstone(txn, revision, now).await?;
                 crate::services::files::file::report_claimed_blob_decrements(
                     &file_repo::decrement_blob_ref_counts_by(txn, &[(blob_id, 1)], now).await?,
                     "revision retirement",
@@ -554,7 +554,7 @@ pub async fn cleanup_excess(state: &PrimaryAppState, file_id: i64) -> Result<()>
                     AsterError::internal_error("active historical revision has no blob")
                 })?;
                 let size = oldest.logical_size;
-                revision_repo::tombstone(txn, oldest).await?;
+                revision_repo::tombstone(txn, oldest, now).await?;
                 crate::services::files::file::report_claimed_blob_decrements(
                     &file_repo::decrement_blob_ref_counts_by(txn, &[(blob_id, 1)], now).await?,
                     "revision retirement",

@@ -1,6 +1,5 @@
 //! 仓储模块：`tag_repo`。
 
-use aster_forge_utils::time::{SystemClock, TimeSource as _};
 use sea_orm::{
     ActiveModelTrait, ColumnTrait, ConnectionTrait, DatabaseConnection, EntityTrait,
     IntoActiveModel, PaginatorTrait, QueryFilter, QueryOrder, Set, sea_query::Expr,
@@ -21,9 +20,8 @@ pub async fn create(
     name: &str,
     normalized_name: &str,
     color: &str,
+    now: chrono::DateTime<chrono::Utc>,
 ) -> Result<tag::Model> {
-    // Wall clock: informational stamp; no decision reads it.
-    let now = SystemClock.now();
     tag::ActiveModel {
         scope_type: Set(scope_type),
         owner_user_id: Set(owner_user_id),
@@ -176,6 +174,7 @@ pub async fn update(
     name: Option<&str>,
     normalized_name: Option<&str>,
     color: Option<&str>,
+    now: chrono::DateTime<chrono::Utc>,
 ) -> Result<tag::Model> {
     let mut active = tag.into_active_model();
     if let Some(name) = name {
@@ -187,8 +186,7 @@ pub async fn update(
     if let Some(color) = color {
         active.color = Set(color.to_string());
     }
-    // Wall clock: informational stamp; no decision reads it.
-    active.updated_at = Set(SystemClock.now());
+    active.updated_at = Set(now);
     active.update(db).await.map_err(AsterError::from)
 }
 
@@ -206,11 +204,14 @@ pub async fn count(db: &DatabaseConnection) -> Result<u64> {
     Tag::find().count(db).await.map_err(AsterError::from)
 }
 
-/// Refreshes a tag's `updated_at` to now; succeeds even when the id is absent.
-pub async fn touch(db: &DatabaseConnection, id: i64) -> Result<()> {
-    // Wall clock: informational stamp; no decision reads it.
+/// Refreshes a tag's `updated_at` to `now`; succeeds even when the id is absent.
+pub async fn touch(
+    db: &DatabaseConnection,
+    id: i64,
+    now: chrono::DateTime<chrono::Utc>,
+) -> Result<()> {
     Tag::update_many()
-        .col_expr(tag::Column::UpdatedAt, Expr::value(SystemClock.now()))
+        .col_expr(tag::Column::UpdatedAt, Expr::value(now))
         .filter(tag::Column::Id.eq(id))
         .exec(db)
         .await

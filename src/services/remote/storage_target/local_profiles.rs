@@ -213,6 +213,10 @@ async fn persist_credential<S: FollowerRuntimeState>(
                 connection.connector_config.connector_id.to_string(),
                 schema_version,
                 ciphertext,
+                state
+                    .forge_stores()
+                    .clock
+                    .now_unlocked(aster_forge_db::clock::WaitBound::NoLock)?,
             )
             .await
             .map(|_| ())

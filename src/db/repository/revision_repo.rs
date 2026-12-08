@@ -1,7 +1,6 @@
 //! Repository for the canonical immutable file revision ledger.
 
 use aster_forge_db::lock::LockingSelect;
-use aster_forge_utils::time::{SystemClock, TimeSource as _};
 use std::collections::HashMap;
 
 use chrono::Utc;
@@ -614,12 +613,12 @@ pub async fn find_history_by_file_id<C: ConnectionTrait>(
 pub async fn activate_deltav<C: ConnectionTrait>(
     db: &C,
     file_id: i64,
+    now: chrono::DateTime<chrono::Utc>,
 ) -> Result<file_revision_history::Model> {
     FileRevisionHistory::update_many()
         .col_expr(
             file_revision_history::Column::DeltavControlledAt,
-            // Wall clock: informational stamp; no decision reads it.
-            Expr::value(Some(SystemClock.now())),
+            Expr::value(Some(now)),
         )
         .col_expr(
             file_revision_history::Column::DeltavRootRevisionId,
@@ -1051,7 +1050,11 @@ pub async fn find_oldest_non_current<C: ConnectionTrait>(
 ///
 /// A live successor revision is relinked to this revision's predecessor first so the
 /// version chain stays connected.
-pub async fn tombstone<C: ConnectionTrait>(db: &C, revision: file_revision::Model) -> Result<()> {
+pub async fn tombstone<C: ConnectionTrait>(
+    db: &C,
+    revision: file_revision::Model,
+    now: chrono::DateTime<chrono::Utc>,
+) -> Result<()> {
     let successor = FileRevision::find()
         .filter(file_revision::Column::HistoryId.eq(revision.history_id))
         .filter(file_revision::Column::PredecessorRevisionId.eq(revision.id))
@@ -1066,8 +1069,6 @@ pub async fn tombstone<C: ConnectionTrait>(db: &C, revision: file_revision::Mode
     }
     let mut active: file_revision::ActiveModel = revision.into();
     active.blob_id = Set(None);
-    // Wall clock: informational stamp; no decision reads it.
-    let now = SystemClock.now();
     active.retired_at = Set(Some(now));
     active.purged_at = Set(Some(now));
     active.update(db).await.map_err(AsterError::from)?;
@@ -1083,6 +1084,7 @@ pub async fn tombstone<C: ConnectionTrait>(db: &C, revision: file_revision::Mode
 pub async fn retire_histories<C: ConnectionTrait>(
     db: &C,
     file_ids: &[i64],
+    now: chrono::DateTime<chrono::Utc>,
 ) -> Result<Vec<(i64, i64)>> {
     if file_ids.is_empty() {
         return Ok(Vec::new());
@@ -1108,8 +1110,6 @@ pub async fn retire_histories<C: ConnectionTrait>(
                 .map(|blob_id| (blob_id, revision.logical_size))
         })
         .collect();
-    // Wall clock: informational stamp; no decision reads it.
-    let now = SystemClock.now();
     FileRevision::update_many()
         .col_expr(
             file_revision::Column::BlobId,
@@ -1300,6 +1300,7 @@ pub async fn replace_blob_refs<C: ConnectionTrait>(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use aster_forge_utils::time::{SystemClock, TimeSource as _};
     use sea_orm::{ConnectOptions, Database, EntityTrait, QueryFilter};
     use std::sync::Arc;
     use tokio::sync::Barrier;
@@ -1311,7 +1312,9 @@ mod tests {
         aster_forge_db::transaction::with_transaction_retry(
             db,
             &aster_forge_db::retry::RetryConfig::deadlock(),
-            move |txn| Box::pin(async move { activate_deltav(txn, file_id).await }),
+            move |txn| {
+                Box::pin(async move { activate_deltav(txn, file_id, SystemClock.now()).await })
+            },
             |error: &AsterError| {
                 error
                     .database_error_kind()
@@ -1383,7 +1386,9 @@ mod tests {
         .unwrap();
 
         let old = FileRevision::find_by_id(1).one(&db).await.unwrap().unwrap();
-        retire_histories(&db, &[7]).await.unwrap();
+        retire_histories(&db, &[7], SystemClock.now())
+            .await
+            .unwrap();
         let retired = FileRevision::find_by_id(1).one(&db).await.unwrap().unwrap();
         assert_eq!(retired.retired_at, old.retired_at);
         assert_eq!(retired.purged_at, old.purged_at);

@@ -337,7 +337,7 @@ impl AsterDavFs {
                     .await?;
                     let file = file_repo::find_by_id(txn, file_id).await?;
                     access.file(&file).await?;
-                    revision_repo::activate_deltav(txn, file_id).await
+                    revision_repo::activate_deltav(txn, file_id, access.now()).await
                 })
             },
             |error: &crate::errors::AsterError| {

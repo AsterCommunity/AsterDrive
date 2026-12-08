@@ -7,7 +7,6 @@ use aster_forge_api::SortOrder;
 use aster_forge_db::lock::LockingSelect;
 use aster_forge_db::pagination::fetch_offset_page;
 use aster_forge_db::sort::{order_by_column_with_id, order_by_id};
-use aster_forge_utils::time::{SystemClock, TimeSource as _};
 use sea_orm::{
     ActiveModelTrait, ColumnTrait, ConnectionTrait, DatabaseConnection, EntityTrait, ExprTrait,
     QueryFilter, QueryOrder, Select, Set, sea_query::Expr,
@@ -174,12 +173,12 @@ pub async fn promote_connector<C: ConnectionTrait>(
     policy: storage_policy::Model,
     target_connector_id: String,
     storage_config: aster_drive_model::types::StoredStoragePolicyConfig,
+    now: chrono::DateTime<chrono::Utc>,
 ) -> Result<storage_policy::Model> {
     let mut active: storage_policy::ActiveModel = policy.into();
     active.connector_id = Set(target_connector_id);
     active.storage_config = Set(storage_config);
-    // Wall clock: informational stamp; no decision reads it.
-    active.updated_at = Set(SystemClock.now());
+    active.updated_at = Set(now);
     active.update(db).await.map_err(AsterError::from)
 }
 
