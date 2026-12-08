@@ -41,6 +41,7 @@ In a handwritten request, declare `xmlns="DAV:"` or use a prefix bound to `DAV:`
 
 ## `COPY` / `MOVE` Boundaries
 
+- `Destination` is the complete new path of the resource, not the folder to put it in. To move `/b/report.pdf` into `/a/`, send `Destination: /a/report.pdf`. With `Destination: /a/`, the file **replaces the whole `/a/` folder**, because WebDAV overwrites by default. When you write your own scripts, send `Overwrite: F` so that an existing target is refused. Finder, Windows Explorer, and rclone send the complete path.
 - `Destination` must use the same origin as the current WebDAV server and remain under the current WebDAV path prefix.
 - Cross-server `COPY` and `MOVE` are outside the current scope.
 - `COPY` accepts `Depth: 0` or a missing / `infinity` depth and explicitly rejects `Depth: 1`.
