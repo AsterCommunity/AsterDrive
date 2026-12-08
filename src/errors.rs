@@ -725,6 +725,8 @@ impl From<aster_forge_tasks::TaskCoreError> for AsterError {
             | aster_forge_tasks::TaskCoreError::InvalidClaim { .. }
             | aster_forge_tasks::TaskCoreError::UnknownStep { .. }
             | aster_forge_tasks::TaskCoreError::ShutdownBudgetTooLong { .. }
+            // A heartbeat slower than half the lease: Drive's constants, pinned by a test.
+            | aster_forge_tasks::TaskCoreError::HeartbeatTooSlow { .. }
             | aster_forge_tasks::TaskCoreError::Io { .. } => Self::internal_error(message),
         }
     }
