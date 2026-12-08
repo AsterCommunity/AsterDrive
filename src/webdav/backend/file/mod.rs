@@ -14,7 +14,9 @@ use crate::services::workspace::storage::{self, WorkspaceStorageScope};
 use aster_drive_storage::StorageDriver;
 use aster_forge_utils::numbers::{i64_to_u64, u64_to_i64};
 
-use aster_forge_webdav::{DavBackendError, DavBackendErrorKind, DavWriteHandle, FsError};
+use aster_forge_webdav::{
+    DavBackendError, DavBackendErrorKind, DavWriteError, DavWriteHandle, FsError,
+};
 
 mod receive_limits;
 use receive_limits::ReceiveLimits;
@@ -36,7 +38,8 @@ pub(crate) struct DavWriteOpenContext {
     pub(crate) existing_file_id: Option<i64>,
     pub(crate) declared_size: Option<u64>,
     pub(crate) payload_limit: u64,
-    pub(crate) submitted_lock_tokens: Vec<String>,
+    pub(crate) root_folder_id: Option<i64>,
+    pub(crate) lock_credentials: crate::services::files::lock::LockMutationCredentials,
     pub(crate) audit_ctx: AuditContext,
     pub(crate) file_precondition: Option<storage::FileWritePrecondition>,
 }
@@ -80,7 +83,8 @@ enum WriteMode {
         filename: String,
         existing_file_id: Option<i64>,
         file_precondition: Option<storage::FileWritePrecondition>,
-        submitted_lock_tokens: Vec<String>,
+        root_folder_id: Option<i64>,
+        lock_credentials: crate::services::files::lock::LockMutationCredentials,
         audit_ctx: AuditContext,
         declared_size: Option<i64>,
         resolved_policy: Option<aster_drive_model::entities::storage_policy::Model>,
@@ -96,7 +100,8 @@ enum WriteMode {
         folder_id: Option<i64>,
         filename: String,
         existing_file_id: Option<i64>,
-        submitted_lock_tokens: Vec<String>,
+        root_folder_id: Option<i64>,
+        lock_credentials: crate::services::files::lock::LockMutationCredentials,
         audit_ctx: AuditContext,
         declared_size: i64,
         policy: aster_drive_model::entities::storage_policy::Model,
@@ -129,7 +134,8 @@ impl AsterDavWriteHandle {
                 existing_file_id,
                 declared_size,
                 payload_limit,
-                submitted_lock_tokens: Vec::new(),
+                root_folder_id: None,
+                lock_credentials: crate::services::files::lock::LockMutationCredentials::None,
                 file_precondition: None,
                 audit_ctx: AuditContext {
                     user_id,
@@ -153,7 +159,8 @@ impl AsterDavWriteHandle {
             existing_file_id,
             declared_size,
             payload_limit,
-            submitted_lock_tokens,
+            root_folder_id,
+            lock_credentials,
             audit_ctx,
             file_precondition,
         } = context;
@@ -298,7 +305,8 @@ impl AsterDavWriteHandle {
                         folder_id,
                         filename,
                         existing_file_id,
-                        submitted_lock_tokens,
+                        root_folder_id,
+                        lock_credentials,
                         audit_ctx,
                         declared_size: size_hint,
                         policy,
@@ -334,7 +342,8 @@ impl AsterDavWriteHandle {
                 filename,
                 existing_file_id,
                 file_precondition,
-                submitted_lock_tokens,
+                root_folder_id,
+                lock_credentials,
                 audit_ctx,
                 declared_size,
                 resolved_policy,
@@ -478,6 +487,26 @@ impl Drop for AsterDavWriteHandle {
     }
 }
 
+impl AsterDavWriteHandle {
+    /// Where the write goes, to name a refusing lock as the mount shows it.
+    fn target(&self) -> (&PrimaryAppState, WorkspaceStorageScope, Option<i64>) {
+        match &self.mode {
+            WriteMode::Write {
+                state,
+                scope,
+                root_folder_id,
+                ..
+            }
+            | WriteMode::WriteDirect {
+                state,
+                scope,
+                root_folder_id,
+                ..
+            } => (state, *scope, *root_folder_id),
+        }
+    }
+}
+
 impl DavWriteHandle for AsterDavWriteHandle {
     async fn write_bytes(&mut self, buf: Bytes) -> Result<(), DavBackendError> {
         if let Some(error) = self.failure {
@@ -537,11 +566,11 @@ impl DavWriteHandle for AsterDavWriteHandle {
         result.map_err(Into::into)
     }
 
-    async fn finish(mut self) -> Result<(), DavBackendError> {
+    async fn finish(mut self) -> Result<(), DavWriteError> {
         if let Some(error) = self.failure {
-            return Err(error.into());
+            return Err(DavBackendError::from(error).into());
         }
-        let result: Result<(), FsError> = match &mut self.mode {
+        let result: Result<(), WriteFailure> = match &mut self.mode {
             WriteMode::Write {
                 state,
                 scope,
@@ -550,7 +579,8 @@ impl DavWriteHandle for AsterDavWriteHandle {
                 filename,
                 existing_file_id,
                 file_precondition,
-                submitted_lock_tokens,
+                root_folder_id: _,
+                lock_credentials,
                 audit_ctx,
                 declared_size,
                 resolved_policy,
@@ -599,10 +629,7 @@ impl DavWriteHandle for AsterDavWriteHandle {
                         temp_path,
                         size: written_size,
                         existing_file_id: *existing_file_id,
-                        lock_credentials:
-                            crate::services::files::lock::LockMutationCredentials::SubmittedTokens(
-                                submitted_lock_tokens.clone(),
-                            ),
+                        lock_credentials: lock_credentials.clone(),
                         file_precondition: *file_precondition,
                         expected_current_revision_id: None,
                         expected_current_revision_etag: None,
@@ -646,7 +673,8 @@ impl DavWriteHandle for AsterDavWriteHandle {
                 folder_id,
                 filename,
                 existing_file_id,
-                submitted_lock_tokens,
+                root_folder_id: _,
+                lock_credentials,
                 audit_ctx,
                 declared_size,
                 policy,
@@ -709,10 +737,7 @@ impl DavWriteHandle for AsterDavWriteHandle {
                         mime_type: None,
                         size: *declared_size,
                         existing_file_id: *existing_file_id,
-                        lock_credentials:
-                            crate::services::files::lock::LockMutationCredentials::SubmittedTokens(
-                                submitted_lock_tokens.clone(),
-                            ),
+                        lock_credentials: lock_credentials.clone(),
                         policy,
                         preuploaded_blob: prepared_upload,
                         actor_username: None,
@@ -739,7 +764,23 @@ impl DavWriteHandle for AsterDavWriteHandle {
                 Ok(())
             }
         };
-        result.map_err(Into::into)
+        match result {
+            Ok(()) => Ok(()),
+            Err(WriteFailure::Backend(error)) => Err(error.into()),
+            Err(WriteFailure::Locked(fact)) => {
+                let (state, scope, root_folder_id) = self.target();
+                Err(DavWriteError::Locked {
+                    lock_root: crate::webdav::backend::lock::response_lock_root(
+                        state.writer_db(),
+                        scope,
+                        root_folder_id,
+                        fact.lock_id,
+                    )
+                    .await,
+                    token_submitted: fact.token_submitted,
+                })
+            }
+        }
     }
 
     async fn abort(mut self) -> Result<(), DavBackendError> {
@@ -748,19 +789,41 @@ impl DavWriteHandle for AsterDavWriteHandle {
     }
 }
 
-fn map_store_error(error: crate::errors::AsterError) -> DavBackendError {
+/// Why a write did not commit: a lock the product named, or another failure.
+enum WriteFailure {
+    Locked(crate::errors::BlockingLockFact),
+    Backend(DavBackendError),
+}
+
+impl From<FsError> for WriteFailure {
+    fn from(error: FsError) -> Self {
+        Self::Backend(error.into())
+    }
+}
+
+impl From<DavBackendError> for WriteFailure {
+    fn from(error: DavBackendError) -> Self {
+        Self::Backend(error)
+    }
+}
+
+fn map_store_error(error: crate::errors::AsterError) -> WriteFailure {
+    if let Some(fact) = error.blocking_lock() {
+        return WriteFailure::Locked(fact);
+    }
     tracing::warn!("WebDAV store failed: {error}");
     let kind = match &error {
         crate::errors::AsterError::FileTooLarge(_) => DavBackendErrorKind::PayloadTooLarge,
         crate::errors::AsterError::StorageQuotaExceeded(_) => {
             DavBackendErrorKind::InsufficientStorage
         }
-        crate::errors::AsterError::ResourceLocked(_) => DavBackendErrorKind::Locked,
+        // A lock check that found the tree changed under it, not a lock that refused.
+        crate::errors::AsterError::ResourceLocked(_) => DavBackendErrorKind::Conflict,
         crate::errors::AsterError::AuthForbidden(_) => DavBackendErrorKind::Forbidden,
         _ if file_repo::is_any_duplicate_name_error(&error) => DavBackendErrorKind::AlreadyExists,
         _ => DavBackendErrorKind::Internal,
     };
-    DavBackendError::new(kind)
+    WriteFailure::Backend(DavBackendError::new(kind))
 }
 
 #[cfg(test)]

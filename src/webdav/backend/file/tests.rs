@@ -363,7 +363,8 @@ async fn known_size_s3_write_with_precondition_uses_transactional_temp_upload() 
             declared_size: Some(
                 u64::try_from(payload.len()).expect("payload length should fit u64"),
             ),
-            submitted_lock_tokens: vec![],
+            root_folder_id: None,
+            lock_credentials: crate::services::files::lock::LockMutationCredentials::None,
             audit_ctx: crate::services::ops::audit::AuditContext {
                 user_id: user.id,
                 ip_address: None,
@@ -537,7 +538,8 @@ async fn known_size_temp_write_rejects_declared_overflow_during_write() {
             existing_file_id: None,
             payload_limit: Config::default().webdav.payload_limit,
             declared_size: Some(8),
-            submitted_lock_tokens: vec![],
+            root_folder_id: None,
+            lock_credentials: crate::services::files::lock::LockMutationCredentials::None,
             file_precondition: Some(
                 crate::services::workspace::storage::FileWritePrecondition::Missing,
             ),

@@ -291,6 +291,7 @@ pub(crate) fn immutable_method_rejection(
 struct DriveVersionControlPort<'a> {
     filesystem: &'a AsterDavFs,
     path: &'a DavPath,
+    credentials: &'a aster_forge_webdav::DavMutationCredentials,
 }
 
 #[async_trait]
@@ -298,8 +299,10 @@ impl DavVersionControlPort for DriveVersionControlPort<'_> {
     async fn version_control(
         &self,
         _plan: DavVersionControlPlan,
-    ) -> Result<DavVersionControlResult, DavBackendError> {
-        self.filesystem.activate_deltav(self.path).await?;
+    ) -> Result<DavVersionControlResult, aster_forge_webdav::DavWriteError> {
+        self.filesystem
+            .activate_deltav(self.path, self.credentials.clone())
+            .await?;
         Ok(DavVersionControlResult {
             response_extensions: Vec::new(),
         })
@@ -315,41 +318,38 @@ pub(crate) async fn handle_version_control(
     snapshot: &DavCapabilitySnapshot,
 ) -> HttpResponse {
     let path = &request_head.target;
-    if let Err(response) = aster_forge_webdav::actix::enforce_if_header_with_backends(
-        request_head.if_header.as_ref(),
+    let credentials = match aster_forge_webdav::resolve_mutation_credentials(
+        request_head,
+        filesystem.principal(),
         filesystem,
         lock_system,
-        path,
         prefix,
-        &request_head.origin.scheme,
-        &request_head.origin.host,
     )
     .await
     {
-        return crate::webdav::if_evaluation_error_response(response);
-    }
-    if let Err(response) = aster_forge_webdav::actix::enforce_unlocked(
-        lock_system,
-        path,
-        false,
-        prefix,
-        request_head.if_header.as_ref(),
-        &request_head.origin.scheme,
-        &request_head.origin.host,
-    )
-    .await
+        Ok(credentials) => credentials,
+        Err(error) => return crate::webdav::if_evaluation_error_response(error),
+    };
+    if let Err(error) =
+        aster_forge_webdav::enforce_unlocked(lock_system, path, false, &credentials).await
     {
-        return crate::webdav::lock_enforcement_error_response(response, prefix);
+        return aster_forge_webdav::actix::into_response(aster_forge_webdav::write_error_response(
+            prefix, &error,
+        ));
     }
     let plan = match plan_version_control_request(snapshot, body) {
         Ok(plan) => plan,
         Err(error) => return forge_response(version_control_plan_error_response(snapshot, error)),
     };
-    let port = DriveVersionControlPort { filesystem, path };
+    let port = DriveVersionControlPort {
+        filesystem,
+        path,
+        credentials: &credentials,
+    };
     match execute_version_control(&port, plan).await {
         Ok(result) => forge_response(version_control_response(result)),
         Err(error) => aster_forge_webdav::actix::into_response(
-            aster_forge_webdav::backend_error_response(&error),
+            aster_forge_webdav::write_error_response(prefix, &error),
         ),
     }
 }

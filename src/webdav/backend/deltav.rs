@@ -303,10 +303,13 @@ impl AsterDavFs {
             .collect())
     }
 
+    /// Puts the file at `path` under version control. The file's locks are checked again with the
+    /// request's credentials in the transaction that changes it.
     pub(crate) async fn activate_deltav(
         &self,
         path: &aster_forge_webdav::DavPath,
-    ) -> Result<file_revision_history::Model, DavBackendError> {
+        credentials: aster_forge_webdav::DavMutationCredentials,
+    ) -> Result<file_revision_history::Model, aster_forge_webdav::DavWriteError> {
         let node = path_resolver::resolve_path_in_scope(
             self.state.writer_db(),
             self.scope,
@@ -316,19 +319,22 @@ impl AsterDavFs {
         .await
         .map_err(DavBackendError::from)?;
         let ResolvedNode::File(file) = node else {
-            return Err(DavBackendError::new(DavBackendErrorKind::NotFound));
+            return Err(DavBackendError::new(DavBackendErrorKind::NotFound).into());
         };
         let file_id = file.id;
+        let lock_credentials =
+            crate::services::files::lock::LockMutationCredentials::WebDav(credentials);
         let scope = self.scope;
         let access_constraints = self.access_constraints.clone();
         // The retried transaction future owns its clock handle: it may not borrow `self`.
         let transaction_clock = self.state.forge_stores.clock.clone();
-        aster_forge_db::transaction::with_transaction_retry(
+        let activated = aster_forge_db::transaction::with_transaction_retry(
             self.state.writer_db(),
             &aster_forge_db::retry::RetryConfig::deadlock(),
             move |txn| {
                 let constraints = access_constraints.clone();
                 let clock = transaction_clock.clone();
+                let lock_credentials = lock_credentials.clone();
                 Box::pin(async move {
                     let access = crate::services::workspace::scope::authorize_workspace_on(
                         txn,
@@ -340,6 +346,13 @@ impl AsterDavFs {
                     .await?;
                     let file = file_repo::find_by_id(txn, file_id).await?;
                     access.file(&file).await?;
+                    let _file = crate::services::files::lock::enforce_file_mutation_on(
+                        txn,
+                        &file,
+                        &lock_credentials,
+                        access.clock(),
+                    )
+                    .await?;
                     revision_repo::activate_deltav(txn, file_id).await
                 })
             },
@@ -349,7 +362,11 @@ impl AsterDavFs {
                     .is_some_and(aster_forge_db::DatabaseErrorKind::is_transient_locking)
             },
         )
-        .await
-        .map_err(backend_error)
+        .await;
+        match activated {
+            Ok(history) => Ok(history),
+            Err(error) if error.blocking_lock().is_some() => Err(self.write_error(error).await),
+            Err(error) => Err(backend_error(error).into()),
+        }
     }
 }

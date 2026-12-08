@@ -92,7 +92,6 @@ fn deltav_backend_to_fs_error(error: DavBackendError) -> FsError {
         DavBackendErrorKind::PayloadTooLarge => FsError::TooLarge,
         DavBackendErrorKind::InvalidInput => FsError::BadRequest,
         DavBackendErrorKind::Conflict
-        | DavBackendErrorKind::Locked
         | DavBackendErrorKind::Unsupported
         | DavBackendErrorKind::Internal => {
             tracing::warn!(kind = ?error.kind, "DeltaV backend failure crossed the filesystem adapter");
@@ -133,6 +132,24 @@ impl From<aster_forge_db::DbError> for AsterDavMutationError {
     fn from(error: aster_forge_db::DbError) -> Self {
         tracing::warn!(%error, "webdav mutation transaction boundary failed");
         Self::Backend
+    }
+}
+
+/// A failed PROPPATCH: a product refusal keeps its lock until the response names it.
+enum PatchFailure {
+    FileSystem(FsError),
+    Product(crate::errors::AsterError),
+}
+
+impl From<FsError> for PatchFailure {
+    fn from(error: FsError) -> Self {
+        Self::FileSystem(error)
+    }
+}
+
+impl From<crate::errors::AsterError> for PatchFailure {
+    fn from(error: crate::errors::AsterError) -> Self {
+        Self::Product(error)
     }
 }
 
@@ -226,6 +243,18 @@ impl AsterDavFs {
     /// this filesystem's access constraints. Lock lifecycle handlers use it to
     /// surface the account-level read-only ceiling as 403 Forbidden instead of
     /// the lock-specific token-mismatch responses.
+    /// Whether `left` and `right` name the same resource, decided by identity on the writer, so
+    /// that two spellings of one name (case, Unicode form) count as one resource.
+    pub(crate) async fn same_resource_for_write(&self, left: &DavPath, right: &DavPath) -> bool {
+        match (
+            resolve_entity(&self.state, self.scope, left, self.root_folder_id).await,
+            resolve_entity(&self.state, self.scope, right, self.root_folder_id).await,
+        ) {
+            (Some(left), Some(right)) => left == right,
+            _ => false,
+        }
+    }
+
     /// The WebDAV principal of this filesystem's requests: the authenticated user, whichever of
     /// their WebDAV accounts the request used.
     pub(crate) fn principal(&self) -> aster_forge_webdav::DavPrincipal {
@@ -716,7 +745,7 @@ impl AsterDavFs {
         path: &DavPath,
         options: DavWriteOptions,
         file_precondition: Option<crate::services::workspace::storage::FileWritePrecondition>,
-    ) -> Result<AsterDavWriteHandle, DavBackendError> {
+    ) -> Result<AsterDavWriteHandle, DavWriteError> {
         // Reject read-only WebDAV accounts before any temp file is staged or
         // request body is consumed. The authoritative recheck still runs
         // inside the store transaction at finish time; this precheck only
@@ -763,13 +792,16 @@ impl AsterDavFs {
                 existing_file_id,
                 declared_size: options.expected_length,
                 payload_limit: self.payload_limit,
-                submitted_lock_tokens: options.credentials.submitted_lock_tokens,
+                root_folder_id: self.root_folder_id,
+                lock_credentials: crate::services::files::lock::LockMutationCredentials::WebDav(
+                    options.credentials,
+                ),
                 audit_ctx: self.audit_ctx.clone(),
                 file_precondition,
             },
         )
         .await
-        .map_err(DavBackendError::from)
+        .map_err(|error| DavBackendError::from(error).into())
     }
 }
 
@@ -780,7 +812,7 @@ impl DavWriteSystem for AsterDavFs {
         &'a self,
         path: &'a DavPath,
         options: DavWriteOptions,
-    ) -> Result<Self::Handle, DavBackendError> {
+    ) -> Result<Self::Handle, DavWriteError> {
         self.open_write_with_precondition(path, options, None).await
     }
 }
@@ -833,12 +865,13 @@ impl DavFileSystem for AsterDavFs {
         &'a self,
         path: &'a DavPath,
         credentials: DavMutationCredentials,
-    ) -> FsFuture<'a, ()> {
+    ) -> Pin<Box<dyn std::future::Future<Output = Result<(), DavWriteError>> + Send + 'a>> {
         Box::pin(async move {
+            let fs_error = |error: FsError| DavWriteError::from(DavBackendError::from(error));
             // MKCOL reaches the folder service directly, whose own authorization
             // carries no WebDAV constraints; the account-level read-only ceiling
             // must be enforced here with this filesystem's credential binding.
-            crate::services::workspace::scope::authorize_workspace_on(
+            if let Err(error) = crate::services::workspace::scope::authorize_workspace_on(
                 self.state.writer_db(),
                 self.scope,
                 crate::services::workspace::scope::WorkspaceOperation::CreateFolder,
@@ -846,7 +879,9 @@ impl DavFileSystem for AsterDavFs {
                 &self.state.forge_stores.clock,
             )
             .await
-            .map_err(to_fs_error)?;
+            {
+                return Err(self.write_error(error).await);
+            }
 
             match path_resolver::resolve_path_cached_in_scope(
                 &self.state,
@@ -856,9 +891,9 @@ impl DavFileSystem for AsterDavFs {
             )
             .await
             {
-                Ok(_) => return Err(FsError::Exists),
+                Ok(_) => return Err(fs_error(FsError::Exists)),
                 Err(FsError::NotFound) => {}
-                Err(err) => return Err(err),
+                Err(err) => return Err(fs_error(err)),
             }
 
             let (parent_id, name) = path_resolver::resolve_parent_cached_in_scope(
@@ -867,22 +902,25 @@ impl DavFileSystem for AsterDavFs {
                 path,
                 self.root_folder_id,
             )
-            .await?;
+            .await
+            .map_err(fs_error)?;
 
             let state = self.app_state();
-            folder::create_in_scope(
+            // The folder service checks the parent's locks again in its transaction; a lock
+            // that appeared since the request's check answers like that check would have.
+            if let Err(error) = folder::create_in_scope(
                 &state,
                 self.scope(),
                 &name,
                 parent_id,
-                crate::services::files::lock::LockMutationCredentials::SubmittedTokens(
-                    credentials.submitted_lock_tokens,
-                ),
+                crate::services::files::lock::LockMutationCredentials::WebDav(credentials),
                 crate::services::workspace::activity::ActivitySource::Webdav,
                 &self.access_constraints,
             )
             .await
-            .map_err(to_fs_error)?;
+            {
+                return Err(self.write_error(error).await);
+            }
 
             Ok(())
         })
@@ -1321,26 +1359,29 @@ impl DavFileSystem for AsterDavFs {
             Ok(result)
         })
     }
-
-    fn patch_props<'a>(
-        &'a self,
-        path: &'a DavPath,
-        patches: Vec<(bool, DavProp)>,
-    ) -> FsFuture<'a, Vec<(http::StatusCode, DavProp)>> {
-        // 必需的协议 trait adapter：没有请求条件的直接调用使用“未提交 token”策略。
-        // HTTP 用例把 If/header 条件交给同一个 owning 实现，在实际事务内复核。
-        self.patch_properties(path, patches, None)
-    }
 }
 
 impl AsterDavFs {
-    pub(crate) fn patch_properties<'a>(
-        &'a self,
-        path: &'a DavPath,
+    pub(crate) async fn patch_properties(
+        &self,
+        path: &DavPath,
         patches: Vec<(bool, DavProp)>,
-        conditions: Option<DavMutationConditions<'a>>,
-    ) -> FsFuture<'a, Vec<(http::StatusCode, DavProp)>> {
-        Box::pin(async move {
+        conditions: DavMutationConditions<'_>,
+    ) -> Result<Vec<(http::StatusCode, DavProp)>, DavWriteError> {
+        match self.patch_properties_inner(path, patches, conditions).await {
+            Ok(results) => Ok(results),
+            Err(PatchFailure::FileSystem(error)) => Err(DavBackendError::from(error).into()),
+            Err(PatchFailure::Product(error)) => Err(self.write_error(error).await),
+        }
+    }
+
+    async fn patch_properties_inner(
+        &self,
+        path: &DavPath,
+        patches: Vec<(bool, DavProp)>,
+        conditions: DavMutationConditions<'_>,
+    ) -> Result<Vec<(http::StatusCode, DavProp)>, PatchFailure> {
+        {
             let (entity_type, entity_id) =
                 resolve_entity(&self.state, self.scope, path, self.root_folder_id)
                     .await
@@ -1368,49 +1409,31 @@ impl AsterDavFs {
                 &self.access_constraints,
                 &self.state.forge_stores.clock,
             )
-            .await
-            .map_err(to_fs_error)?;
-            let credentials = match &conditions {
-                Some(conditions) => lock::submitted_credentials_on(
-                    &txn,
-                    self.scope,
-                    self.root_folder_id,
-                    conditions,
-                    access.now(),
-                )
-                .await
-                .map_err(to_fs_error)?,
-                None => crate::services::files::lock::LockMutationCredentials::None,
-            };
+            .await?;
+            let credentials = conditions.lock_credentials();
             match entity_type {
                 EntityType::File => {
-                    let file = file_repo::find_by_id(&txn, entity_id)
-                        .await
-                        .map_err(to_fs_error)?;
-                    access.file(&file).await.map_err(to_fs_error)?;
+                    let file = file_repo::find_by_id(&txn, entity_id).await?;
+                    access.file(&file).await?;
                     let _file = crate::services::files::lock::enforce_file_mutation_on(
                         &txn,
                         &file,
-                        &credentials.submitted(),
+                        &credentials,
                         access.clock(),
                     )
-                    .await
-                    .map_err(to_fs_error)?;
+                    .await?;
                 }
                 EntityType::Folder => {
-                    let folder = folder_repo::find_by_id(&txn, entity_id)
-                        .await
-                        .map_err(to_fs_error)?;
-                    access.folder(&folder).await.map_err(to_fs_error)?;
+                    let folder = folder_repo::find_by_id(&txn, entity_id).await?;
+                    access.folder(&folder).await?;
                     let _folder = crate::services::files::lock::enforce_folder_mutation_on(
                         &txn,
                         &folder,
                         aster_drive_model::types::LockDepth::Resource,
-                        &credentials.submitted(),
+                        &credentials,
                         access.clock(),
                     )
-                    .await
-                    .map_err(to_fs_error)?;
+                    .await?;
                 }
             }
 
@@ -1421,8 +1444,7 @@ impl AsterDavFs {
                     entity_type,
                     entity_id,
                 )
-                .await
-                .map_err(to_fs_error)?;
+                .await?;
             let mut applied = Vec::with_capacity(patches.len());
 
             for (set, prop) in &patches {
@@ -1476,14 +1498,12 @@ impl AsterDavFs {
                 if history.deltav_controlled_at.is_some() {
                     let _usage =
                         crate::services::workspace::storage::lock_storage_usage(&txn, self.scope)
-                            .await
-                            .map_err(to_fs_error)?;
+                            .await?;
                     if file.size > 0 {
                         crate::services::workspace::storage::check_quota(
                             &txn, self.scope, file.size,
                         )
-                        .await
-                        .map_err(to_fs_error)?;
+                        .await?;
                     }
                     let actor_username =
                         crate::services::workspace::storage::load_scope_actor_username(
@@ -1491,9 +1511,7 @@ impl AsterDavFs {
                         )
                         .await
                         .map_err(|_| FsError::GeneralFailure)?;
-                    file_repo::increment_blob_ref_count(&txn, file.blob_id, access.now())
-                        .await
-                        .map_err(to_fs_error)?;
+                    file_repo::increment_blob_ref_count(&txn, file.blob_id, access.now()).await?;
                     crate::db::repository::revision_repo::append(
                         &txn,
                         file.id,
@@ -1518,8 +1536,7 @@ impl AsterDavFs {
                         crate::services::workspace::storage::update_storage_used(
                             &txn, self.scope, file.size,
                         )
-                        .await
-                        .map_err(to_fs_error)?;
+                        .await?;
                     }
                     controlled_revision_file_id = Some(file.id);
                 }
@@ -1532,8 +1549,7 @@ impl AsterDavFs {
                     crate::services::workspace::activity::ActivitySource::Webdav,
                     access.now(),
                 )
-                .await
-                .map_err(to_fs_error)?;
+                .await?;
                 for ((set, prop), applied) in patches.iter().zip(&applied) {
                     if !applied {
                         continue;
@@ -1541,7 +1557,7 @@ impl AsterDavFs {
                     before_activity.record(&txn,&ctx,crate::services::workspace::activity::ActivityChange::with_details(
                         if *set { audit::AuditAction::PropertySet } else { audit::AuditAction::PropertyDelete },
                         serde_json::json!({"namespace":prop.namespace.as_deref().unwrap_or(""),"property_name":prop.name})
-                    )).await.map_err(to_fs_error)?;
+                    )).await?;
                 }
             }
 
@@ -1550,9 +1566,7 @@ impl AsterDavFs {
                 .map_err(|_| FsError::GeneralFailure)?;
 
             if let Some(file_id) = controlled_revision_file_id {
-                crate::services::content::version::cleanup_excess(&self.state, file_id)
-                    .await
-                    .map_err(to_fs_error)?;
+                crate::services::content::version::cleanup_excess(&self.state, file_id).await?;
             }
 
             for ((set, prop), applied) in patches.iter().zip(applied.iter()) {
@@ -1588,7 +1602,7 @@ impl AsterDavFs {
                 .zip(protocol_plan.statuses)
                 .map(|((_, prop), status)| (status, prop))
                 .collect())
-        })
+        }
     }
 }
 

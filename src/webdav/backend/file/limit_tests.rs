@@ -33,7 +33,8 @@ fn context(user_id: i64, name: &str) -> DavWriteOpenContext {
         existing_file_id: None,
         declared_size: None,
         payload_limit: Config::default().webdav.payload_limit,
-        submitted_lock_tokens: vec![],
+        root_folder_id: None,
+        lock_credentials: crate::services::files::lock::LockMutationCredentials::None,
         file_precondition: None,
         audit_ctx: crate::services::ops::audit::AuditContext {
             user_id,

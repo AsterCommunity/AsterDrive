@@ -321,31 +321,24 @@ pub(crate) async fn handle_proppatch(
     if path.as_str() == "/" {
         return responses::unsupported_root_proppatch();
     }
-    if let Err(response) = aster_forge_webdav::actix::enforce_if_header_with_backends(
-        request_head.if_header.as_ref(),
+    let credentials = match aster_forge_webdav::resolve_mutation_credentials(
+        request_head,
+        dav_fs.principal(),
         dav_fs,
         lock_system,
-        &path,
         prefix,
-        &request_head.origin.scheme,
-        &request_head.origin.host,
     )
     .await
     {
-        return crate::webdav::if_evaluation_error_response(response);
-    }
-    if let Err(response) = aster_forge_webdav::actix::enforce_unlocked(
-        lock_system,
-        &path,
-        false,
-        prefix,
-        request_head.if_header.as_ref(),
-        &request_head.origin.scheme,
-        &request_head.origin.host,
-    )
-    .await
+        Ok(credentials) => credentials,
+        Err(error) => return crate::webdav::if_evaluation_error_response(error),
+    };
+    if let Err(error) =
+        aster_forge_webdav::enforce_unlocked(lock_system, &path, false, &credentials).await
     {
-        return crate::webdav::lock_enforcement_error_response(response, prefix);
+        return aster_forge_webdav::actix::into_response(aster_forge_webdav::write_error_response(
+            prefix, &error,
+        ));
     }
 
     let patches = match parse_proppatch_request(body) {
@@ -358,20 +351,18 @@ pub(crate) async fn handle_proppatch(
         }
     };
     let conditions = crate::webdav::backend::DavMutationConditions {
-        prefix,
-        if_header: request_head.if_header.as_ref(),
-        request_scheme: &request_head.origin.scheme,
-        request_host: &request_head.origin.host,
+        credentials: &credentials,
         http_headers,
         http_method: request_head.method,
         http_target: &path,
     };
-    let results = match dav_fs
-        .patch_properties(&path, patches, Some(conditions))
-        .await
-    {
+    let results = match dav_fs.patch_properties(&path, patches, conditions).await {
         Ok(results) => results,
-        Err(error) => return fs_error_response(error),
+        Err(error) => {
+            return aster_forge_webdav::actix::into_response(
+                aster_forge_webdav::write_error_response(prefix, &error),
+            );
+        }
     };
     let response = build_proppatch_item(
         href_for_dav_path(prefix, &path),

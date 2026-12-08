@@ -244,52 +244,28 @@ pub(crate) async fn handle_put(
             )
     });
 
-    let request_scheme = request_head.origin.scheme.as_str();
-    let request_host = request_head.origin.host.as_str();
-    if let Err(resp) = aster_forge_webdav::actix::enforce_if_header_with_backends(
-        request_head.if_header.as_ref(),
+    let credentials = match aster_forge_webdav::resolve_mutation_credentials(
+        request_head,
+        dav_fs.principal(),
         dav_fs,
         lock_system,
-        &path,
         prefix,
-        request_scheme,
-        request_host,
-    )
-    .await
-    {
-        return crate::webdav::if_evaluation_error_response(resp);
-    }
-    let mut credentials = match aster_forge_webdav::actix::enforce_unlocked(
-        lock_system,
-        &path,
-        false,
-        prefix,
-        request_head.if_header.as_ref(),
-        request_scheme,
-        request_host,
     )
     .await
     {
         Ok(credentials) => credentials,
-        Err(error) => return crate::webdav::lock_enforcement_error_response(error, prefix),
+        Err(error) => return crate::webdav::if_evaluation_error_response(error),
     };
-    if !plan.resource_existed {
-        let parent_credentials = match aster_forge_webdav::actix::enforce_parent_unlocked(
-            lock_system,
-            &path,
-            prefix,
-            request_head.if_header.as_ref(),
-            request_scheme,
-            request_host,
-        )
-        .await
-        {
-            Ok(credentials) => credentials,
-            Err(error) => {
-                return crate::webdav::lock_enforcement_error_response(error, prefix);
-            }
-        };
-        credentials.merge(parent_credentials);
+    // An existing resource is the target; a new one changes only its parent.
+    let checked = if plan.resource_existed {
+        aster_forge_webdav::enforce_unlocked(lock_system, &path, false, &credentials).await
+    } else {
+        aster_forge_webdav::enforce_parent_unlocked(lock_system, &path, &credentials).await
+    };
+    if let Err(error) = checked {
+        return aster_forge_webdav::actix::into_response(aster_forge_webdav::write_error_response(
+            prefix, &error,
+        ));
     }
 
     if !matches!(&plan.write, DavPutWritePlan::Replace) {
@@ -314,7 +290,7 @@ pub(crate) async fn handle_put(
         Err(error) => {
             tracing::warn!(path = %relative, error = %error, "WebDAV PUT open failed");
             return aster_forge_webdav::actix::into_response(
-                aster_forge_webdav::backend_error_response(&error),
+                aster_forge_webdav::write_error_response(prefix, &error),
             );
         }
     };
@@ -355,9 +331,9 @@ pub(crate) async fn handle_put(
     if let Err(error) = writer.finish().await {
         transfer.finish(aster_drive_metrics::TransferOutcome::Failure);
         tracing::warn!(path = %relative, error = %error, "WebDAV PUT finish failed");
-        return aster_forge_webdav::actix::into_response(
-            aster_forge_webdav::backend_error_response(&error),
-        );
+        return aster_forge_webdav::actix::into_response(aster_forge_webdav::write_error_response(
+            prefix, &error,
+        ));
     }
 
     transfer.finish(aster_drive_metrics::TransferOutcome::Success);
