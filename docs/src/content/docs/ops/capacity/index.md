@@ -212,7 +212,7 @@ UNION ALL SELECT 'file_revisions', COUNT(*) FROM file_revisions
 UNION ALL SELECT 'shares', COUNT(*) FROM shares
 UNION ALL SELECT 'upload_sessions', COUNT(*) FROM upload_sessions
 UNION ALL SELECT 'background_tasks', COUNT(*) FROM background_tasks
-UNION ALL SELECT 'audit_logs', COUNT(*) FROM audit_logs;
+UNION ALL SELECT 'aster_forge_audit_logs', COUNT(*) FROM aster_forge_audit_logs;
 ```
 
 如果某张表在你的版本里还不存在，删掉对应行再跑。别在生产高峰期拿复杂统计反复扫大表，真要查就挑低峰。

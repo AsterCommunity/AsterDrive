@@ -469,6 +469,7 @@ pub(crate) mod test_support {
         aster_forge_cache::GcraLimiter::new(
             cache,
             aster_forge_cache::RedisEvictionPolicy::default(),
+            std::sync::Arc::new(aster_forge_utils::time::SystemClock),
         )
         .await
         .expect("memory rate limiter")
@@ -571,10 +572,13 @@ mod tests {
         .unwrap()
         .writer()
         .clone();
-        let forge_stores =
-            crate::db::connection::migrate(&db, aster_forge_utils::id::RuntimeId::generate())
-                .await
-                .unwrap();
+        let forge_stores = crate::db::connection::migrate(
+            &db,
+            aster_forge_utils::id::RuntimeId::generate(),
+            std::sync::Arc::new(aster_forge_utils::time::SystemClock),
+        )
+        .await
+        .unwrap();
 
         let cache = aster_forge_cache::create_cache(
             &CacheConfig {

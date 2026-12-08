@@ -32,7 +32,11 @@ pub async fn migrate_until(
 pub async fn migrate_to_current(
     db: &sea_orm::DatabaseConnection,
 ) -> aster_drive::db::forge_stores::ForgeStores {
-    aster_drive::db::connection::migrate(db, aster_forge_utils::id::RuntimeId::generate())
-        .await
-        .expect("the database should migrate to the current schema")
+    aster_drive::db::connection::migrate(
+        db,
+        aster_forge_utils::id::RuntimeId::generate(),
+        std::sync::Arc::new(aster_forge_utils::time::SystemClock),
+    )
+    .await
+    .expect("the database should migrate to the current schema")
 }

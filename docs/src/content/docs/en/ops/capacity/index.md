@@ -212,7 +212,7 @@ UNION ALL SELECT 'file_revisions', COUNT(*) FROM file_revisions
 UNION ALL SELECT 'shares', COUNT(*) FROM shares
 UNION ALL SELECT 'upload_sessions', COUNT(*) FROM upload_sessions
 UNION ALL SELECT 'background_tasks', COUNT(*) FROM background_tasks
-UNION ALL SELECT 'audit_logs', COUNT(*) FROM audit_logs;
+UNION ALL SELECT 'aster_forge_audit_logs', COUNT(*) FROM aster_forge_audit_logs;
 ```
 
 If a table does not exist in your version, remove that row and rerun. Do not repeatedly run expensive statistics against large production tables during peak hours.

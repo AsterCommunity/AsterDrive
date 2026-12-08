@@ -26,9 +26,13 @@ async fn test_database(label: &str) -> (String, std::path::PathBuf) {
     .expect("config CLI test database should connect")
     .writer()
     .clone();
-    crate::db::connection::migrate(&db, aster_forge_utils::id::RuntimeId::generate())
-        .await
-        .expect("config CLI test migrations should apply");
+    crate::db::connection::migrate(
+        &db,
+        aster_forge_utils::id::RuntimeId::generate(),
+        std::sync::Arc::new(aster_forge_utils::time::SystemClock),
+    )
+    .await
+    .expect("config CLI test migrations should apply");
     db.close()
         .await
         .expect("config CLI test database should close");

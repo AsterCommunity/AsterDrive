@@ -948,9 +948,13 @@ async fn test_sqlite_folder_tree_staging_primary_key_and_task_cascade() {
         .expect("SQLite folder-tree migration matrix database should connect")
         .writer()
         .clone();
-    aster_drive::db::connection::migrate(&db, aster_forge_utils::id::RuntimeId::generate())
-        .await
-        .expect("SQLite folder-tree migration matrix should apply");
+    aster_drive::db::connection::migrate(
+        &db,
+        aster_forge_utils::id::RuntimeId::generate(),
+        std::sync::Arc::new(aster_forge_utils::time::SystemClock),
+    )
+    .await
+    .expect("SQLite folder-tree migration matrix should apply");
 
     assert_folder_tree_staging_primary_key_and_task_cascade(&db).await;
 }
@@ -1385,9 +1389,13 @@ async fn test_postgres_migrations_keep_bounded_backfills_with_single_connection_
             .writer()
             .clone();
 
-    aster_drive::db::connection::migrate(&database, aster_forge_utils::id::RuntimeId::generate())
-        .await
-        .expect("dedicated migration connection must not deadlock the lock pool");
+    aster_drive::db::connection::migrate(
+        &database,
+        aster_forge_utils::id::RuntimeId::generate(),
+        std::sync::Arc::new(aster_forge_utils::time::SystemClock),
+    )
+    .await
+    .expect("dedicated migration connection must not deadlock the lock pool");
     // Current with nothing pending: every product migration recorded, none unknown, no gap.
     let history =
         aster_forge_db_migration::inspect_product_history::<aster_drive_migration::Migrator, _>(
@@ -1765,11 +1773,13 @@ async fn test_mysql_concurrent_fresh_database_migrations_are_serialized() {
     let (migration_a, migration_b) = tokio::join!(
         aster_drive::db::connection::migrate(
             &database_a,
-            aster_forge_utils::id::RuntimeId::generate()
+            aster_forge_utils::id::RuntimeId::generate(),
+            std::sync::Arc::new(aster_forge_utils::time::SystemClock)
         ),
         aster_drive::db::connection::migrate(
             &database_b,
-            aster_forge_utils::id::RuntimeId::generate()
+            aster_forge_utils::id::RuntimeId::generate(),
+            std::sync::Arc::new(aster_forge_utils::time::SystemClock)
         ),
     );
     migration_a.expect("first concurrent MySQL migration should succeed");

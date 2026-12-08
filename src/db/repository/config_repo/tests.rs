@@ -16,6 +16,7 @@ async fn setup_db() -> (DatabaseConnection, SystemConfigStore) {
     let stores = crate::db::connection::migrate(
         handles.writer(),
         aster_forge_utils::id::RuntimeId::generate(),
+        std::sync::Arc::new(aster_forge_utils::time::SystemClock),
     )
     .await
     .expect("config repo migrations should succeed");
