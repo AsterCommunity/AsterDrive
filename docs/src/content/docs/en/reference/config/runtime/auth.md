@@ -8,7 +8,7 @@ Entry point: `Admin -> System Settings -> Authentication and Cookies`. For other
 This group decides browser login behavior and session safety.
 
 - **`Authentication Cookie Sent Only Over HTTPS`** - Fresh installations start disabled so the first login can work over HTTP; creating the administrator from an HTTPS origin enables it before automatic login. Keep it enabled in production, and leave it disabled only for local or intranet plain-HTTP environments.
-- **`Access Token TTL`, `Refresh Token TTL`** - Control how long login state is maintained.
+- **`Access Token TTL`, `Refresh Token TTL`** - Control how long login state is maintained. Each accepts `1` second to 365 days; a primary instance refuses to start while another value is stored.
 - **`Registration Activation Link TTL`**
 - **`Email Address Change Link TTL`**
 - **`Password Reset Link TTL`**
