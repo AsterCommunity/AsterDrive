@@ -368,6 +368,7 @@ mod tests {
                         ..Default::default()
                     },
                     cache.clone(),
+                    forge_stores.time_source.clone(),
                 ),
             )
             .expect("webdav auth test password hash policy should be valid"),

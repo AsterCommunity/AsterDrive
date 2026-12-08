@@ -24,6 +24,7 @@ use aster_forge_auth::{
     LoginBackoff, LoginBackoffPolicy, PasswordHashRuntime,
 };
 use aster_forge_utils::reverse_dns::ReverseDns;
+use aster_forge_utils::time::TimeSource;
 use aster_forge_validation::login::LoginIdentifier;
 use aster_forge_validation::username::UsernamePolicy;
 use sea_orm::ConnectionTrait;
@@ -79,20 +80,20 @@ impl CredentialVerifiers {
 }
 
 /// The login failure backoff of this deployment, on the shared cache, or a disabled one when
-/// `[rate_limit] enabled` is off.
+/// `[rate_limit] enabled` is off. It reads `time_source`, the process's one time source.
 pub fn login_backoff(
     rate_limit: &RateLimitConfig,
     cache: Arc<dyn aster_forge_cache::CacheBackend>,
+    time_source: Arc<dyn TimeSource>,
 ) -> LoginBackoff {
     if !rate_limit.enabled {
         return LoginBackoff::disabled();
     }
-    // TODO(AF #443): take the process time source and build with `LoginBackoff::with_clock`, so
-    // tests can drive the backoff with the same ManualClock as the stores.
     LoginBackoff::new(
         cache,
         LOGIN_BACKOFF_NAMESPACE.as_str(),
         LoginBackoffPolicy::default(),
+        time_source,
     )
 }
 

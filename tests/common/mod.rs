@@ -1215,6 +1215,7 @@ pub async fn configure_test_password_hash_runtime(
             aster_drive::services::auth::credentials::login_backoff(
                 &state.config.rate_limit,
                 state.cache.clone(),
+                state.forge_stores.time_source.clone(),
             ),
         )
         .unwrap(),
@@ -1239,6 +1240,7 @@ pub async fn use_login_backoff(
             aster_drive::services::auth::credentials::login_backoff(
                 rate_limit,
                 state.cache.clone(),
+                state.forge_stores.time_source.clone(),
             ),
         )
         .unwrap(),
@@ -1808,6 +1810,7 @@ async fn setup_with_database_url_and_pool_size(
             aster_drive::services::auth::credentials::login_backoff(
                 &config.rate_limit,
                 cache.clone(),
+                forge_stores.time_source.clone(),
             ),
         )
         .unwrap(),
