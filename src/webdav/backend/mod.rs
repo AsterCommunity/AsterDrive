@@ -7,6 +7,7 @@ pub mod file;
 pub mod lock;
 mod metadata;
 mod mutation;
+pub(crate) use mutation::DeleteTarget;
 pub mod path_resolver;
 mod representation;
 

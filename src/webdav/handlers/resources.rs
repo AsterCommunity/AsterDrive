@@ -58,6 +58,7 @@ impl AsterDavMutationPort<'_> {
 
 impl DavMutationPort for AsterDavMutationPort<'_> {
     async fn execute(&self, command: DavMutationCommand) -> Result<(), DavMutationStepError> {
+        aster_forge_db::pause_point!("webdav_mutation.before_step");
         let affected_path = command.affected_path().clone();
         let conditions = self.conditions();
         let result = match command.step {
@@ -66,7 +67,12 @@ impl DavMutationPort for AsterDavMutationPort<'_> {
                     return Err(DavMutationStepError::backend(affected_path));
                 };
                 self.dav_fs
-                    .copy_file_with_locks(&command.source, destination, conditions)
+                    .copy_file_with_locks(
+                        &command.source,
+                        destination,
+                        command.overwrite,
+                        conditions,
+                    )
                     .await
             }
             DavMutationStepKind::MoveFile => {
@@ -74,7 +80,7 @@ impl DavMutationPort for AsterDavMutationPort<'_> {
                     return Err(DavMutationStepError::backend(affected_path));
                 };
                 self.dav_fs
-                    .move_with_locks(&command.source, destination, conditions)
+                    .move_with_locks(&command.source, destination, command.overwrite, conditions)
                     .await
             }
             DavMutationStepKind::PrepareCollection => {
@@ -86,6 +92,7 @@ impl DavMutationPort for AsterDavMutationPort<'_> {
                         &command.source,
                         destination,
                         command.operation,
+                        command.overwrite,
                         conditions,
                     )
                     .await
@@ -94,7 +101,7 @@ impl DavMutationPort for AsterDavMutationPort<'_> {
                 self.dav_fs
                     .delete_with_locks(
                         &command.source,
-                        false,
+                        backend::DeleteTarget::File,
                         command.operation,
                         command.role,
                         conditions,
@@ -105,7 +112,7 @@ impl DavMutationPort for AsterDavMutationPort<'_> {
                 self.dav_fs
                     .delete_with_locks(
                         &command.source,
-                        true,
+                        backend::DeleteTarget::EmptyCollection,
                         command.operation,
                         command.role,
                         conditions,
@@ -336,7 +343,11 @@ pub(crate) async fn handle_delete(
     match dav_fs
         .delete_with_locks(
             &path,
-            meta.is_dir(),
+            if meta.is_dir() {
+                backend::DeleteTarget::CollectionTree
+            } else {
+                backend::DeleteTarget::File
+            },
             DavMutationOperation::Delete,
             aster_forge_webdav::DavMutationTargetRole::Source,
             conditions,

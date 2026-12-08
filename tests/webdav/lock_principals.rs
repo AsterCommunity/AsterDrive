@@ -498,9 +498,9 @@ async fn a_refresh_whose_lock_expires_meanwhile_fails_and_the_lock_stays_gone() 
     let state = common::setup_with_clock(Arc::new(clock.clone())).await;
     let app = Rc::new(webdav_app!(state));
     let TeamPrincipals { alice, .. } = team_principals(&state).await;
-    assert_eq!(dav!(app, alice, "PUT", "/webdav/r.txt", [], "r").0, 201);
+    assert_eq!(dav!(*app, alice, "PUT", "/webdav/r.txt", [], "r").0, 201);
     let (_, token, _) = dav!(
-        app,
+        *app,
         alice,
         "LOCK",
         "/webdav/r.txt",
@@ -523,7 +523,7 @@ async fn a_refresh_whose_lock_expires_meanwhile_fails_and_the_lock_stays_gone() 
         let token = token.clone();
         async move {
             dav!(
-                app,
+                *app,
                 alice,
                 "LOCK",
                 "/webdav/r.txt",
@@ -544,5 +544,8 @@ async fn a_refresh_whose_lock_expires_meanwhile_fails_and_the_lock_stays_gone() 
         .await
         .unwrap();
     assert!(lock.is_none_or(|lock| lock.timeout_at.is_some_and(|at| at <= clock.now())));
-    assert_eq!(dav!(app, alice, "PUT", "/webdav/r.txt", [], "after").0, 204);
+    assert_eq!(
+        dav!(*app, alice, "PUT", "/webdav/r.txt", [], "after").0,
+        204
+    );
 }

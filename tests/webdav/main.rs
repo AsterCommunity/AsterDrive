@@ -19,3 +19,4 @@ mod lock_principals;
 mod lock_system;
 mod path_resolver;
 mod protocol;
+mod transfer_safety;

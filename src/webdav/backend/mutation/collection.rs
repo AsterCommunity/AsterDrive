@@ -1,6 +1,6 @@
 use aster_drive_model::types::EntityType;
 use aster_forge_db::transaction;
-use aster_forge_webdav::{DavMutationOperation, DavPath, FsError};
+use aster_forge_webdav::{DavMutationOperation, DavOverwrite, DavPath, FsError};
 use sea_orm::Set;
 
 use crate::db::repository::folder_repo;
@@ -13,16 +13,23 @@ use super::super::{
     AsterDavFs, AsterDavMutationError, DavMutationConditions, DeletedResource, ResolvedNode,
     copy_visible_entity_properties_on, lock, path_resolver, revalidate_http_conditions,
 };
+use super::safety::{ensure_overwrite_allowed, ensure_valid_name, identity, parent_inside_source};
 use crate::services::files::lock::LockRoot;
 
 impl AsterDavFs {
     /// Prepares one collection destination for recursive COPY/MOVE while preserving the existing
     /// destination lock scope in the same writer commit.
+    ///
+    /// A MOVE into the source itself or below it is 403: it would cut the tree off from the root.
+    /// A COPY may: a `Depth: 0` COPY of `/a/` to `/a/x/` creates one empty collection, and a COPY
+    /// with members has been refused by the tree transfer before any step. An existing destination
+    /// under `Overwrite: F` is 412; a new collection deeper than the folder limit is 400.
     pub(crate) async fn prepare_collection_with_locks(
         &self,
         source: &DavPath,
         destination: &DavPath,
         operation: DavMutationOperation,
+        overwrite: DavOverwrite,
         conditions: DavMutationConditions<'_>,
     ) -> Result<(), AsterDavMutationError> {
         let (_, destination_folder, overwritten, source_folder) = transaction::with_effects(
@@ -69,6 +76,26 @@ impl AsterDavFs {
                     Err(FsError::NotFound) => None,
                     Err(error) => return Err(AsterDavMutationError::FileSystem(error)),
                 };
+                let (destination_parent_id, destination_name) =
+                    path_resolver::resolve_parent_in_scope(
+                        txn,
+                        self.scope,
+                        destination,
+                        self.root_folder_id,
+                    )
+                    .await
+                    .map_err(AsterDavMutationError::FileSystem)?;
+                ensure_valid_name(&destination_name)?;
+                if operation == DavMutationOperation::Move {
+                    let into_source = destination_node.as_ref().and_then(identity)
+                        == Some((EntityType::Folder, source_folder.id))
+                        || parent_inside_source(txn, source_folder.id, destination_parent_id)
+                            .await?;
+                    if into_source {
+                        return Err(AsterDavMutationError::FileSystem(FsError::Forbidden));
+                    }
+                }
+                ensure_overwrite_allowed(overwrite, destination_node.is_some())?;
                 let overwritten = destination_node.as_ref().and_then(|node| match node {
                     ResolvedNode::File(file) => Some(DeletedResource::File(file.clone())),
                     ResolvedNode::Folder(_) | ResolvedNode::Root => None,
@@ -98,15 +125,6 @@ impl AsterDavFs {
                     &conditions,
                 )
                 .await?;
-                let (destination_parent_id, destination_name) =
-                    path_resolver::resolve_parent_in_scope(
-                        txn,
-                        self.scope,
-                        destination,
-                        self.root_folder_id,
-                    )
-                    .await
-                    .map_err(AsterDavMutationError::FileSystem)?;
                 let destination_folder = match destination_node {
                     Some(ResolvedNode::Folder(folder)) => Some(folder),
                     Some(ResolvedNode::File(file)) => {
@@ -130,6 +148,21 @@ impl AsterDavFs {
                 let (destination_folder, created) = if let Some(folder) = destination_folder {
                     (folder, false)
                 } else {
+                    // The folder limit of a REST create applies to each collection a per-node
+                    // transfer creates too.
+                    crate::services::files::folder::hierarchy::ensure_insertion_depth_on(
+                        txn,
+                        self.scope,
+                        destination_parent_id,
+                        1,
+                    )
+                    .await
+                    .map_err(|error| match error {
+                        crate::errors::AsterError::ValidationError(_) => {
+                            AsterDavMutationError::FileSystem(FsError::BadRequest)
+                        }
+                        error => super::super::map_product_mutation_error(error),
+                    })?;
                     let created_by_username =
                         crate::services::workspace::storage::load_scope_actor_username(
                             txn, self.scope,

@@ -13,13 +13,27 @@ use super::super::{
     AsterDavFs, AsterDavMutationError, DavMutationConditions, ResolvedNode, lock, path_resolver,
     revalidate_http_conditions,
 };
+use super::safety::has_members;
+
+/// What one DELETE commit removes.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum DeleteTarget {
+    /// One file.
+    File,
+    /// A collection that must be empty: the last step of a per-node DELETE or MOVE. A member that
+    /// another request added meanwhile had no step of its own, so the step answers 409 and removes
+    /// nothing (RFC 4918 §9.6.1).
+    EmptyCollection,
+    /// A collection with everything below it, for a DELETE request that does it in one commit.
+    CollectionTree,
+}
 
 impl AsterDavFs {
     /// Deletes one resource and all locks rooted in its namespace in one writer commit.
     pub(crate) async fn delete_with_locks(
         &self,
         path: &DavPath,
-        is_collection: bool,
+        target: DeleteTarget,
         operation: DavMutationOperation,
         role: DavMutationTargetRole,
         conditions: DavMutationConditions<'_>,
@@ -55,8 +69,12 @@ impl AsterDavFs {
                 )
                 .await
                 .map_err(AsterDavMutationError::FileSystem)?;
-                match (&node, is_collection) {
-                    (ResolvedNode::Folder(_), true) | (ResolvedNode::File(_), false) => {}
+                match (&node, target) {
+                    (
+                        ResolvedNode::Folder(_),
+                        DeleteTarget::EmptyCollection | DeleteTarget::CollectionTree,
+                    )
+                    | (ResolvedNode::File(_), DeleteTarget::File) => {}
                     _ => return Err(AsterDavMutationError::FileSystem(FsError::Forbidden)),
                 }
                 let Some(chain) = lock_mutation.target(path).await? else {
@@ -66,11 +84,22 @@ impl AsterDavFs {
                 // dated with it too.
                 let now = lock_mutation.load_locks(request.clock()).await?;
                 lock_mutation
-                    .ensure_chain_unlocked(&lock_credentials, &chain, is_collection)
+                    .ensure_chain_unlocked(
+                        &lock_credentials,
+                        &chain,
+                        target == DeleteTarget::CollectionTree,
+                    )
                     .await?;
                 lock_mutation
                     .ensure_parent_unlocked(&lock_credentials, path)
                     .await?;
+                // Decided under the namespace row, which every new member takes first.
+                if let (ResolvedNode::Folder(folder), DeleteTarget::EmptyCollection) =
+                    (&node, target)
+                    && has_members(txn, self.scope, folder.id).await?
+                {
+                    return Err(AsterDavMutationError::Conflict);
+                }
                 revalidate_http_conditions(txn, self.scope, self.root_folder_id, path, &conditions)
                     .await?;
 

@@ -14,7 +14,7 @@ async fn a_download_whose_version_disappears_is_planned_again_for_the_current_on
     let (app, state) = setup_with_webdav!(with_state);
     let app = Rc::new(app);
     let TeamPrincipals { alice, team_id, .. } = team_principals(&state).await;
-    assert_eq!(dav!(app, alice, "PUT", "/webdav/f.txt", [], "two").0, 201);
+    assert_eq!(dav!(*app, alice, "PUT", "/webdav/f.txt", [], "two").0, 201);
     let planned = file_repo::find_by_name_in_team_folder(state.writer_db(), team_id, None, "f.txt")
         .await
         .unwrap()
@@ -47,7 +47,10 @@ async fn a_download_whose_version_disappears_is_planned_again_for_the_current_on
     let paused = before_open.reached().await.unwrap();
     // A new version replaces the planned one, whose bytes are then removed.
     before_open.pass(1);
-    assert_eq!(dav!(app, alice, "PUT", "/webdav/f.txt", [], "three").0, 204);
+    assert_eq!(
+        dav!(*app, alice, "PUT", "/webdav/f.txt", [], "three").0,
+        204
+    );
     let policy = state
         .policy_snapshot
         .get_policy(planned_blob.policy_id)
@@ -61,7 +64,7 @@ async fn a_download_whose_version_disappears_is_planned_again_for_the_current_on
 
     let (status, etag, body) = download.join().await.unwrap();
     assert_eq!((status, body.as_str()), (200, "three"));
-    let (_, _, current) = dav!(app, alice, "PROPFIND", "/webdav/f.txt", [("Depth", "0")]);
+    let (_, _, current) = dav!(*app, alice, "PROPFIND", "/webdav/f.txt", [("Depth", "0")]);
     let etag = etag.expect("a 200 carries the entity tag of what it sent");
     assert!(current.contains(etag.trim_matches('"')), "{current}");
 }
