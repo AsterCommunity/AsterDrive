@@ -968,7 +968,15 @@ pub async fn test_provider(
         .driver_for_provider(&runtime_provider)?
         .test_provider(&runtime_provider)
         .await?;
-    external_auth_provider_repo::touch_updated_at(state.writer_db(), id, Utc::now()).await?;
+    external_auth_provider_repo::touch_updated_at(
+        state.writer_db(),
+        id,
+        state
+            .forge_stores()
+            .clock
+            .now_unlocked(aster_forge_db::clock::WaitBound::NoLock)?,
+    )
+    .await?;
     Ok(result)
 }
 

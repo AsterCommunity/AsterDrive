@@ -46,6 +46,11 @@ async fn execute_config_command_with_runtime(
     };
     let db = connect_existing_database(database, access).await?;
     let store = existing_system_config_store(&db).await?;
+    // The offline CLI has no runtime state, so it owns one clock for the command. Previews show
+    // a display time (`NoLock`).
+    let clock = aster_forge_db::clock::Clock::new(std::sync::Arc::new(
+        aster_forge_utils::time::SystemClock,
+    ));
 
     match command {
         ConfigCommand::List => Ok(ConfigCommandReport::list(
@@ -91,11 +96,9 @@ async fn execute_config_command_with_runtime(
             } else {
                 "would_add"
             };
-            // The offline CLI reads its own system clock for the preview's display time.
-            let at = aster_forge_db::clock::Clock::new(std::sync::Arc::new(
-                aster_forge_utils::time::SystemClock,
-            ))
-            .now_unlocked(aster_forge_db::clock::WaitBound::NoLock)?;
+            let at = clock
+                .now_unlocked(aster_forge_db::clock::WaitBound::NoLock)
+                .map_err(AsterError::from)?;
             let preview = ConfigCommandReport::preview_config(normalized_item.preview(at), action);
             if args.dry_run {
                 return Ok(preview);
@@ -165,10 +168,11 @@ async fn execute_config_command_with_runtime(
             let current = store.list_all().await.map_err(AsterError::from)?;
             let entries = resolve_validate_entries(args, &current)?;
             let normalized = normalize_entries(&current, &entries)?;
-            let previews: Vec<SystemConfig> = normalized
-                .iter()
-                .map(NormalizedImportItem::preview)
-                .collect();
+            let at = clock
+                .now_unlocked(aster_forge_db::clock::WaitBound::NoLock)
+                .map_err(AsterError::from)?;
+            let previews: Vec<SystemConfig> =
+                normalized.iter().map(|item| item.preview(at)).collect();
             Ok(ConfigCommandReport::list(
                 ConfigCommandKind::Validate,
                 previews,
@@ -190,10 +194,10 @@ async fn execute_config_command_with_runtime(
                         key: item.key.clone(),
                     })
                     .collect();
-                let previews = normalized
-                    .iter()
-                    .map(NormalizedImportItem::preview)
-                    .collect();
+                let at = clock
+                    .now_unlocked(aster_forge_db::clock::WaitBound::NoLock)
+                    .map_err(AsterError::from)?;
+                let previews = normalized.iter().map(|item| item.preview(at)).collect();
                 let preview = ConfigCommandReport::preview_list(previews, changes);
                 if args.dry_run {
                     return Ok(preview);

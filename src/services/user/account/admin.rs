@@ -558,7 +558,7 @@ where
 
     Ok(ForceDeleteSummary {
         user_id: user.id,
-        username: user.username,
+        username: user.username.clone(),
         file_count,
         folder_count,
         share_count,

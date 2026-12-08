@@ -114,7 +114,7 @@ pub async fn create_invitation(
     let result = async {
         ensure_email_available(&txn, &email).await?;
         for existing in user_invitation_repo::find_pending_by_email(&txn, &email).await? {
-            user_invitation_repo::mark_revoked_if_pending(&txn, existing.id).await?;
+            user_invitation_repo::mark_revoked_if_pending(&txn, existing.id, now).await?;
         }
 
         let invitation = user_invitation_repo::create(
