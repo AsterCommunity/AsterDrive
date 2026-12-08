@@ -603,3 +603,137 @@ async fn two_shares_of_a_kept_folder_work_independently() {
         .unwrap();
     assert!(create(kept.id).await.is_ok());
 }
+
+async fn lock_exists(state: &PrimaryAppState, token: &str) -> bool {
+    lock_repo::find_by_token(state.writer_db(), token)
+        .await
+        .unwrap()
+        .is_some()
+}
+
+/// A member locked after the check before a DELETE: the transaction refuses the whole tree.
+#[actix_web::test]
+async fn a_member_locked_before_the_delete_commits_keeps_the_tree() {
+    let (app, state) = setup_with_webdav!(with_state);
+    let app = Rc::new(app);
+    let (user_id, auth) = personal(&state, "delete-late-lock").await;
+    assert_eq!(dav!(*app, auth, "MKCOL", "/webdav/a/").0, 201);
+    for name in ["f.txt", "other.txt"] {
+        let path = format!("/webdav/a/{name}");
+        assert_eq!(dav!(*app, auth, "PUT", path.as_str(), [], name).0, 201);
+    }
+    let before = folder_named(&state, user_id, None, "a").await;
+
+    let scenario = Scenario::new();
+    let before_transaction = scenario.arm("webdav_delete.before_transaction").unwrap();
+    let delete = scenario.spawn_local("delete", {
+        let app = app.clone();
+        let auth = auth.clone();
+        async move { dav!(*app, auth, "DELETE", "/webdav/a/") }
+    });
+    let paused = before_transaction.reached().await.unwrap();
+    let token = dav!(
+        *app,
+        auth,
+        "LOCK",
+        "/webdav/a/f.txt",
+        [("Depth", "0"), XML],
+        EXCLUSIVE
+    )
+    .1
+    .unwrap();
+    paused.release();
+
+    let (status, _, body) = delete.join().await.unwrap();
+    assert_eq!(status, 423, "{body}");
+    assert!(body.contains("/webdav/a/f.txt"), "{body}");
+    assert_eq!(folder_named(&state, user_id, None, "a").await, before);
+    assert!(trash_is_empty(&state).await);
+    assert!(lock_exists(&state, &token).await);
+}
+
+/// The emptied source folder is locked before the last step, which finishes it: by keeping its row
+/// when the MOVE created the destination, by deleting it when the destination existed. Both refuse.
+#[actix_web::test]
+async fn a_lock_on_the_emptied_source_keeps_it_where_it_is() {
+    for destination_exists in [false, true] {
+        let (app, state) = setup_with_webdav!(with_state);
+        let app = Rc::new(app);
+        let (user_id, auth) = personal(&state, "source-late-lock").await;
+        assert_eq!(dav!(*app, auth, "MKCOL", "/webdav/a/").0, 201);
+        assert_eq!(dav!(*app, auth, "PUT", "/webdav/a/f.txt", [], "f").0, 201);
+        if destination_exists {
+            assert_eq!(dav!(*app, auth, "MKCOL", "/webdav/b/").0, 201);
+        }
+        let scenario = Scenario::new();
+        let (last, transfer) = move_to_last_step!(app, auth, scenario);
+        let source = folder_named(&state, user_id, None, "a").await;
+        let destination = folder_named(&state, user_id, None, "b").await;
+        assert!(source.is_some() && destination.is_some());
+        let token = dav!(
+            *app,
+            auth,
+            "LOCK",
+            "/webdav/a/",
+            [("Depth", "0"), XML],
+            EXCLUSIVE
+        )
+        .1
+        .unwrap();
+        last.release();
+
+        let (status, _, body) = transfer.join().await.unwrap();
+        assert_eq!(status, 207, "{destination_exists}: {body}");
+        assert!(
+            body.contains("/webdav/a/") && body.contains("423"),
+            "{destination_exists}: {body}"
+        );
+        assert_eq!(folder_named(&state, user_id, None, "a").await, source);
+        assert_eq!(folder_named(&state, user_id, None, "b").await, destination);
+        assert!(trash_is_empty(&state).await);
+        assert!(lock_exists(&state, &token).await);
+        assert_eq!(dav!(*app, auth, "GET", "/webdav/b/f.txt").2, "f");
+    }
+}
+
+/// A MOVE onto a collection with locked members, without their tokens: neither the member it would
+/// replace nor the one it would delete changes. The rest moves.
+#[actix_web::test]
+async fn locked_members_of_the_destination_survive_a_move_without_their_tokens() {
+    let (app, state) = setup_with_webdav!(with_state);
+    let (_, auth) = personal(&state, "destination-locks").await;
+    for path in ["/webdav/a/", "/webdav/b/"] {
+        assert_eq!(dav!(app, auth, "MKCOL", path).0, 201);
+    }
+    for (path, content) in [
+        ("/webdav/a/f.txt", "new"),
+        ("/webdav/a/open.txt", "open"),
+        ("/webdav/b/f.txt", "old"),
+        ("/webdav/b/old.txt", "old"),
+    ] {
+        assert_eq!(dav!(app, auth, "PUT", path, [], content).0, 201);
+    }
+    let locked = ["/webdav/b/f.txt", "/webdav/b/old.txt"];
+    let mut tokens = Vec::new();
+    for path in locked {
+        let lock = dav!(app, auth, "LOCK", path, [("Depth", "0"), XML], EXCLUSIVE);
+        tokens.push(lock.1.unwrap());
+    }
+
+    let (status, _, body) = dav!(
+        app,
+        auth,
+        "MOVE",
+        "/webdav/a/",
+        [("Destination", "/webdav/b/")]
+    );
+    assert_eq!(status, 207, "{body}");
+    for (path, token) in locked.into_iter().zip(&tokens) {
+        assert!(body.contains(path), "{path}: {body}");
+        assert_eq!(dav!(app, auth, "GET", path).2, "old", "{path}");
+        assert!(lock_exists(&state, token).await, "{path}");
+    }
+    assert_eq!(dav!(app, auth, "GET", "/webdav/a/f.txt").2, "new");
+    assert_eq!(dav!(app, auth, "GET", "/webdav/b/open.txt").2, "open");
+    assert!(trash_is_empty(&state).await);
+}

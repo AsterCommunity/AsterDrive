@@ -407,6 +407,7 @@ pub(crate) async fn handle_delete(
         http_method: request_head.method,
         http_target: &request_head.target,
     };
+    aster_forge_db::pause_point!("webdav_delete.before_transaction");
     match dav_fs
         .delete_with_locks(
             &path,
