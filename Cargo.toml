@@ -414,6 +414,8 @@ lettre = { version = "0.11.25", default-features = false }
 aes-gcm = { workspace = true }
 # `transaction::test_support::fail_commit` injects an unknown commit outcome.
 aster_forge_db = { workspace = true, features = ["test-support"] }
+# `VerificationTokenStore::list`: tests read the stored verification links.
+aster_forge_auth = { workspace = true, features = ["test-support"] }
 aster_forge_logging = { workspace = true, features = ["test-support"] }
 aster_forge_test = { workspace = true, features = ["mysql", "postgres", "process", "redis", "smtp"] }
 aws-smithy-http-client = { workspace = true, features = ["test-util"] }

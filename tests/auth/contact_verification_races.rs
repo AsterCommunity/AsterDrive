@@ -84,19 +84,8 @@ async fn waiting_requests(state: &PrimaryAppState) -> u64 {
         .unwrap()
 }
 
-async fn issued_links(state: &PrimaryAppState) -> i64 {
-    // TODO(AF #400): read through the verification store's test-support read.
-    state
-        .writer_db()
-        .query_one_raw(sea_orm::Statement::from_string(
-            state.writer_db().get_database_backend(),
-            "SELECT COUNT(*) FROM aster_forge_auth_verification_tokens",
-        ))
-        .await
-        .unwrap()
-        .unwrap()
-        .try_get_by_index::<i64>(0)
-        .unwrap()
+async fn issued_links(state: &PrimaryAppState) -> usize {
+    common::stored_verification_links(state).await.len()
 }
 
 async fn queued_mail(state: &PrimaryAppState) -> u64 {

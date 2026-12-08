@@ -2003,6 +2003,33 @@ pub async fn extract_verification_token_from_mail_sender_or_outbox(
         .map(str::to_string)
 }
 
+/// Every stored verification link of Drive's purposes (activation, password reset, email change),
+/// live or not, through the store's test-support read.
+pub async fn stored_verification_links(
+    state: &PrimaryAppState,
+) -> Vec<aster_forge_auth::verification::VerificationTokenSnapshot> {
+    // Drive's purposes, as stored (pinned by the contact verification unit tests).
+    let mut links = Vec::new();
+    for purpose in [
+        "com.astercosm.drive.register-activation",
+        "com.astercosm.drive.password-reset",
+        "com.astercosm.drive.contact-change",
+    ] {
+        let purpose = aster_forge_auth::verification::VerificationPurpose::new(
+            aster_forge_utils::reverse_dns::ReverseDns::new(purpose),
+        );
+        links.extend(
+            state
+                .forge_stores
+                .verification_tokens
+                .list(&purpose)
+                .await
+                .expect("verification links should list"),
+        );
+    }
+    links
+}
+
 pub fn system_config_model(key: &str, value: &str) -> aster_forge_config::SystemConfigEntry {
     aster_forge_config::SystemConfigEntry {
         id: 0,
