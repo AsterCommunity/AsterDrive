@@ -323,6 +323,64 @@ async fn query_and_export_deadlines_leave_records_owned_and_join_before_database
     );
 }
 
+/// An accepted record whose write fails is logged by class, without its contents or the database
+/// error, and stays with the writer.
+#[tokio::test]
+async fn a_failed_write_logs_its_class_without_request_details() {
+    use sea_orm::ConnectionTrait;
+    use tracing::instrument::WithSubscriber;
+    let mut state = common::setup().await;
+    state.audit_writer.stop(Instant::now()).await;
+    // The second record overflows the queue into the direct-write lane, which reports its result.
+    state.audit_writer = Arc::new(AuditWriter::with_config(
+        state.forge_stores.audit_logs.clone(),
+        AuditLogBufferConfig::new(1, 100, Duration::from_secs(3600)),
+        OverflowPolicy::DirectWrite,
+        None,
+    ));
+    state
+        .writer_db()
+        .execute_unprepared("DROP TABLE aster_forge_audit_logs")
+        .await
+        .unwrap();
+    let directory = aster_forge_test::temp::TestTempDir::new("audit-write-failure-logs");
+    let path = directory.join("events.log");
+    let subscriber = tracing_subscriber::fmt()
+        .without_time()
+        .with_ansi(false)
+        .with_writer(std::sync::Mutex::new(std::fs::File::create(&path).unwrap()))
+        .finish();
+    async {
+        state.audit_writer.start().await.unwrap();
+        for _ in 0..2 {
+            audit::log_with_writer_and_config(
+                &state.audit_writer,
+                &state.runtime_config,
+                audit::AuditLogInput {
+                    ctx: &audit::AuditContext::system(),
+                    action: audit::AuditAction::FileDownload,
+                    entity_type: audit::AuditEntityType::File,
+                    entity_id: Some(1),
+                    entity_name: Some("DO_NOT_LOG_AUDIT_REQUEST"),
+                },
+                || Some(serde_json::json!({"password": "DO_NOT_LOG_AUDIT_REQUEST"})),
+            )
+            .await;
+        }
+    }
+    .with_subscriber(subscriber)
+    .await;
+    let logs = std::fs::read_to_string(path).unwrap();
+    assert!(
+        logs.contains("audit direct write failed") && logs.contains("file_download"),
+        "{logs}"
+    );
+    assert!(!logs.contains("DO_NOT_LOG_AUDIT_REQUEST"), "{logs}");
+    assert!(!logs.contains("aster_forge_audit_logs"), "{logs}");
+    state.audit_writer.stop(Instant::now()).await;
+    assert_eq!(state.audit_writer.unconfirmed().len(), 2);
+}
+
 #[tokio::test]
 async fn best_effort_failures_log_safe_action_and_reason_without_request_details() {
     use tracing::instrument::WithSubscriber;
