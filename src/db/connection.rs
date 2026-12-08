@@ -3,7 +3,9 @@
 use aster_drive_metrics::SharedMetricsRecorder;
 use aster_forge_db::{DatabaseConfig, DbHandles};
 use aster_forge_utils::id::RuntimeId;
+use aster_forge_utils::time::TimeSource;
 use sea_orm::DatabaseConnection;
+use std::sync::Arc;
 
 use crate::db::forge_stores::ForgeStores;
 use crate::errors::{AsterError, Result};
@@ -49,8 +51,14 @@ pub async fn migrate(
     writer: &DatabaseConnection,
     instance: RuntimeId,
     master_key: &aster_forge_crypto::MasterKey,
+    time_source: Arc<dyn TimeSource>,
 ) -> Result<ForgeStores> {
-    ForgeStores::connect(run_migrations(writer).await?, instance, master_key)
+    ForgeStores::connect(
+        run_migrations(writer).await?,
+        instance,
+        master_key,
+        time_source,
+    )
 }
 
 /// Writes the operator detail of failed migrations. Never send it to a client.

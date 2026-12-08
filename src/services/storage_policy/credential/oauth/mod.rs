@@ -116,7 +116,7 @@ pub async fn start_authorization(
     let now = Utc::now();
     let ttl =
         aster_forge_utils::numbers::u64_to_i64(start.expires_in, "storage authorization flow ttl")?;
-    let state_hash: String = aster_forge_external_auth::normalize::token_hash(&start.state).into();
+    let state_hash: String = aster_forge_crypto::TokenHash::of(&start.state).into();
     storage_policy_authorization_flow_repo::cancel_pending_for_policy(
         state.writer_db(),
         policy_id,
@@ -219,7 +219,7 @@ pub(crate) async fn finish_authorization_callback(
     let now = Utc::now();
     let flow = storage_policy_authorization_flow_repo::consume_by_state_hash(
         &txn,
-        aster_forge_external_auth::normalize::token_hash(state_value).as_str(),
+        aster_forge_crypto::TokenHash::of(state_value).as_str(),
         now,
     )
     .await

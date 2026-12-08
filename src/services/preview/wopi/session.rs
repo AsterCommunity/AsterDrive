@@ -3,6 +3,7 @@
 //! 这里的 token 不是普通登录 JWT，而是“某个用户、某个 app、某个 file、某个 session_version”
 //! 的一次性 WOPI 访问授权。所有后续 WOPI 操作都会先在这里解出作用域和目标文件。
 
+use aster_forge_crypto::TokenHash;
 use chrono::{DateTime, Duration, Utc};
 use sea_orm::Set;
 use serde::{Deserialize, Serialize};
@@ -65,24 +66,25 @@ pub(crate) struct ResolvedWopiAccess {
     pub(crate) access_constraints: crate::services::workspace::scope::WorkspaceAccessConstraints,
 }
 
-fn wopi_session_cache_key(token_hash: &str) -> String {
-    format!("wopi_session:{token_hash}")
+fn wopi_session_cache_key(token_hash: &TokenHash) -> String {
+    format!("wopi_session:{}", token_hash.as_str())
 }
 
 async fn load_wopi_session_by_hash(
     state: &impl SharedRuntimeState,
-    token_hash: &str,
+    token_hash: &TokenHash,
 ) -> Result<Option<CachedWopiSession>> {
     // The database row is the revocation source of truth. Do not short-circuit this
     // lookup with a runtime cache, or an updated/deleted WOPI session can remain
     // usable until the cache TTL expires.
-    let session = wopi_session_repo::find_by_token_hash(state.writer_db(), token_hash).await?;
+    let session =
+        wopi_session_repo::find_by_token_hash(state.writer_db(), token_hash.as_str()).await?;
     Ok(session.as_ref().map(CachedWopiSession::from))
 }
 
 async fn delete_wopi_session(
     state: &impl SharedRuntimeState,
-    token_hash: &str,
+    token_hash: &TokenHash,
     session_id: i64,
 ) -> Result<()> {
     wopi_session_repo::delete_by_id(state.writer_db(), session_id).await?;
@@ -223,7 +225,7 @@ pub(crate) async fn resolve_access_token(
     access_token: &str,
     request_source: WopiRequestSource<'_>,
 ) -> Result<ResolvedWopiAccess> {
-    let token_hash = aster_forge_crypto::sha256_hex(access_token.as_bytes());
+    let token_hash = TokenHash::of(access_token);
     let session = load_wopi_session_by_hash(state, &token_hash)
         .await?
         .ok_or_else(|| AsterError::auth_token_invalid("WOPI access token not found or expired"))?;
@@ -318,14 +320,14 @@ async fn create_access_token_session(
     payload: &WopiAccessTokenPayload,
 ) -> Result<String> {
     let token = format!("wopi_{}", aster_forge_utils::id::new_short_token());
-    let token_hash = aster_forge_crypto::sha256_hex(token.as_bytes());
+    let token_hash = TokenHash::of(&token);
     let expires_at = DateTime::from_timestamp(payload.exp, 0)
         .ok_or_else(|| AsterError::internal_error("invalid WOPI access token expiry"))?;
     let now = Utc::now();
     wopi_session_repo::create(
         state.writer_db(),
         wopi_session::ActiveModel {
-            token_hash: Set(token_hash),
+            token_hash: Set(token_hash.into()),
             actor_user_id: Set(payload.actor_user_id),
             session_version: Set(payload.session_version),
             team_id: Set(payload.team_id),

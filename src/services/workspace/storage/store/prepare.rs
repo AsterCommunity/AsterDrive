@@ -1,7 +1,7 @@
 use std::sync::Arc;
 
+use aster_forge_crypto::Sha256Hasher;
 use chrono::Utc;
-use sha2::{Digest, Sha256};
 
 use super::{DedupTarget, TempBlobPlan};
 use crate::api::api_error_code::ApiErrorCode;
@@ -265,7 +265,7 @@ async fn compute_dedup_target(
     let file_hash = match precomputed_hash {
         Some(file_hash) => file_hash.to_string(),
         None => {
-            let mut hasher = Sha256::new();
+            let mut hasher = Sha256Hasher::new();
             let mut reader = tokio::fs::File::open(temp_path)
                 .await
                 .map_aster_err_ctx("open temp", upload_hash_temp_open_failed)?;
@@ -282,7 +282,7 @@ async fn compute_dedup_target(
                 hasher.update(&buf[..n]);
             }
             operation_context.checkpoint()?;
-            aster_forge_crypto::sha256_digest_to_hex(&hasher.finalize())
+            hasher.finalize_hex()
         }
     };
 

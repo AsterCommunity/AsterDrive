@@ -952,6 +952,7 @@ async fn test_sqlite_folder_tree_staging_primary_key_and_task_cascade() {
         &db,
         aster_forge_utils::id::RuntimeId::generate(),
         &aster_forge_crypto::MasterKey::generate(),
+        std::sync::Arc::new(aster_forge_utils::time::SystemClock),
     )
     .await
     .expect("SQLite folder-tree migration matrix should apply");
@@ -1393,6 +1394,7 @@ async fn test_postgres_migrations_keep_bounded_backfills_with_single_connection_
         &database,
         aster_forge_utils::id::RuntimeId::generate(),
         &aster_forge_crypto::MasterKey::generate(),
+        std::sync::Arc::new(aster_forge_utils::time::SystemClock),
     )
     .await
     .expect("dedicated migration connection must not deadlock the lock pool");
@@ -1775,12 +1777,14 @@ async fn test_mysql_concurrent_fresh_database_migrations_are_serialized() {
         aster_drive::db::connection::migrate(
             &database_a,
             aster_forge_utils::id::RuntimeId::generate(),
-            &master_key
+            &master_key,
+            std::sync::Arc::new(aster_forge_utils::time::SystemClock)
         ),
         aster_drive::db::connection::migrate(
             &database_b,
             aster_forge_utils::id::RuntimeId::generate(),
-            &master_key
+            &master_key,
+            std::sync::Arc::new(aster_forge_utils::time::SystemClock)
         ),
     );
     migration_a.expect("first concurrent MySQL migration should succeed");

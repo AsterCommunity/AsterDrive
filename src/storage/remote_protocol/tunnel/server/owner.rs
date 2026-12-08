@@ -524,6 +524,7 @@ mod tests {
             &db,
             RuntimeId::generate(),
             &aster_forge_crypto::MasterKey::generate(),
+            std::sync::Arc::new(aster_forge_utils::time::SystemClock),
         )
         .await
         .expect("owner directory migrations should run")

@@ -1080,7 +1080,22 @@ pub async fn setup() -> PrimaryAppState {
 /// 指定的连接数，以便集成测试覆盖真实并发事务。
 pub async fn setup_with_pool_size(pool_size: u32) -> PrimaryAppState {
     let database_url = resolve_test_database_url().await;
-    setup_with_database_url_and_pool_size(&database_url, pool_size).await
+    setup_with_database_url_and_pool_size(
+        &database_url,
+        pool_size,
+        std::sync::Arc::new(aster_forge_utils::time::SystemClock),
+    )
+    .await
+}
+
+/// A clean test state whose one clock (`state.forge_stores.clock`) reads `source`, for tests that
+/// assert time behaviour: pass an `aster_forge_utils::time::ManualClock` and move it instead of
+/// sleeping. Every Forge store and every product rule of the state reads it.
+pub async fn setup_with_clock(
+    source: std::sync::Arc<dyn aster_forge_utils::time::TimeSource>,
+) -> PrimaryAppState {
+    let database_url = resolve_test_database_url().await;
+    setup_with_database_url_and_pool_size(&database_url, 1, source).await
 }
 
 /// 构建使用内存缓存的测试 PrimaryAppState。
@@ -1101,6 +1116,7 @@ pub async fn setup_with_memory_cache() -> PrimaryAppState {
     let rate_limiter = aster_forge_cache::GcraLimiter::new(
         cache.clone(),
         aster_forge_cache::RedisEvictionPolicy::default(),
+        base.forge_stores.time_source.clone(),
     )
     .await
     .expect("test rate limiter should build on the memory cache");
@@ -1606,12 +1622,18 @@ async fn clone_mysql_schema_from_template(db: &sea_orm::DatabaseConnection) {
 
 /// 构建一个干净的测试 PrimaryAppState（指定数据库 URL）
 pub async fn setup_with_database_url(database_url: &str) -> PrimaryAppState {
-    setup_with_database_url_and_pool_size(database_url, 1).await
+    setup_with_database_url_and_pool_size(
+        database_url,
+        1,
+        std::sync::Arc::new(aster_forge_utils::time::SystemClock),
+    )
+    .await
 }
 
 async fn setup_with_database_url_and_pool_size(
     database_url: &str,
     pool_size: u32,
+    time_source: std::sync::Arc<dyn aster_forge_utils::time::TimeSource>,
 ) -> PrimaryAppState {
     let pool_size = if database_url.starts_with("sqlite:") {
         1
@@ -1654,6 +1676,7 @@ async fn setup_with_database_url_and_pool_size(
         &db,
         aster_forge_utils::id::RuntimeId::generate(),
         &aster_forge_crypto::MasterKey::new(TEST_MASTER_KEY).unwrap(),
+        time_source,
     )
     .await
     .unwrap();
@@ -1812,6 +1835,7 @@ async fn setup_with_database_url_and_pool_size(
     let rate_limiter = aster_forge_cache::GcraLimiter::new(
         cache.clone(),
         aster_forge_cache::RedisEvictionPolicy::default(),
+        forge_stores.time_source.clone(),
     )
     .await
     .expect("test rate limiter should build on the memory cache");

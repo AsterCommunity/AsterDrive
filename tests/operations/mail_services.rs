@@ -91,11 +91,22 @@ async fn enqueue_activation(state: &aster_drive::runtime::PrimaryAppState) -> i6
     entry.id
 }
 
+/// The audit entries of `state` with every queued one persisted: "no entry" must not hold merely
+/// because the writer still buffers it.
+async fn persisted_audit_entries(
+    state: &aster_drive::runtime::PrimaryAppState,
+) -> Vec<aster_forge_audit::AuditLogEntry> {
+    aster_drive::services::ops::audit::flush(state)
+        .await
+        .unwrap();
+    common::audit_entries(&state.forge_stores.audit_logs, None).await
+}
+
 async fn latest_mail_audit_entry(
-    store: &aster_forge_audit::AuditLogStore,
+    state: &aster_drive::runtime::PrimaryAppState,
     action: AuditAction,
 ) -> aster_forge_audit::AuditLogEntry {
-    common::audit_entries(store, None)
+    persisted_audit_entries(state)
         .await
         .into_iter()
         .filter(|entry| entry.action == AsRef::<str>::as_ref(&(action)))
@@ -103,8 +114,11 @@ async fn latest_mail_audit_entry(
         .expect("mail audit entry should exist")
 }
 
-async fn mail_audit_count(store: &aster_forge_audit::AuditLogStore, action: AuditAction) -> u64 {
-    common::audit_entries(store, None)
+async fn mail_audit_count(
+    state: &aster_drive::runtime::PrimaryAppState,
+    action: AuditAction,
+) -> u64 {
+    persisted_audit_entries(state)
         .await
         .into_iter()
         .filter(|entry| entry.action == AsRef::<str>::as_ref(&(action)))
@@ -254,8 +268,7 @@ async fn test_mail_outbox_dispatch_sends_enqueued_mail_and_audits_the_send() {
     assert!(message.text_body.contains("alice"));
     assert!(message.text_body.contains("https://drive.example.com"));
 
-    let audit_entry =
-        latest_mail_audit_entry(&state.forge_stores.audit_logs, AuditAction::MailSend).await;
+    let audit_entry = latest_mail_audit_entry(&state, AuditAction::MailSend).await;
     assert_eq!(audit_entry.user_id, 0);
     assert_eq!(audit_entry.entity_type, "mail");
     assert_eq!(audit_entry.entity_id, Some(outbox_id));
@@ -295,17 +308,10 @@ async fn test_mail_outbox_transient_failure_is_retried_without_audit() {
         1
     );
     assert_eq!(
-        mail_audit_count(
-            &state.forge_stores.audit_logs,
-            AuditAction::MailDeliveryFailed
-        )
-        .await,
+        mail_audit_count(&state, AuditAction::MailDeliveryFailed).await,
         0
     );
-    assert_eq!(
-        mail_audit_count(&state.forge_stores.audit_logs, AuditAction::MailSend).await,
-        0
-    );
+    assert_eq!(mail_audit_count(&state, AuditAction::MailSend).await, 0);
 }
 
 #[tokio::test]
@@ -321,10 +327,7 @@ async fn test_mail_outbox_dispatch_respects_mail_audit_action_scope() {
     let stats = outbox::dispatch_due(&state).await.unwrap();
 
     assert_eq!(stats.sent, 1);
-    assert_eq!(
-        mail_audit_count(&state.forge_stores.audit_logs, AuditAction::MailSend).await,
-        0
-    );
+    assert_eq!(mail_audit_count(&state, AuditAction::MailSend).await, 0);
 }
 
 #[tokio::test]
@@ -353,11 +356,7 @@ async fn test_mail_outbox_permanent_failure_fails_the_mail_and_audits_it() {
         0
     );
 
-    let audit_entry = latest_mail_audit_entry(
-        &state.forge_stores.audit_logs,
-        AuditAction::MailDeliveryFailed,
-    )
-    .await;
+    let audit_entry = latest_mail_audit_entry(&state, AuditAction::MailDeliveryFailed).await;
     assert_eq!(audit_entry.user_id, 0);
     assert_eq!(audit_entry.entity_type, "mail");
     assert_eq!(audit_entry.entity_id, Some(outbox_id));

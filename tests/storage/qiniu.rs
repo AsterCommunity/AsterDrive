@@ -251,7 +251,8 @@ async fn native_kodo_schema_only_upgrade_preserves_unverified_configuration() {
         aster_drive::db::connection::migrate(
             db,
             aster_forge_utils::id::RuntimeId::generate(),
-            &aster_forge_crypto::MasterKey::generate()
+            &aster_forge_crypto::MasterKey::generate(),
+            std::sync::Arc::new(aster_forge_utils::time::SystemClock)
         )
         .await
         .is_err()

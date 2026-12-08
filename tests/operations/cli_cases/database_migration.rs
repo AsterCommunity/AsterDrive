@@ -77,6 +77,7 @@ async fn test_migrations_use_current_baseline_for_fresh_install() {
         &db,
         aster_forge_utils::id::RuntimeId::generate(),
         &aster_forge_crypto::MasterKey::generate(),
+        std::sync::Arc::new(aster_forge_utils::time::SystemClock),
     )
     .await
     .unwrap();
@@ -342,19 +343,22 @@ async fn test_migration_backfills_storage_migration_result_renamed_opaque_count(
     .await
     .unwrap();
 
-    common::migrations::migrate_to_current(&db).await;
+    // Only the backfill: the production path refuses a database this old (the v0.7.3 floor), and
+    // the current entity has columns this schema does not.
+    Migrator::up(&db, Some(1)).await.unwrap();
 
-    let task = aster_drive_model::entities::background_task::Entity::find()
-        .one(&db)
+    let result: String = db
+        .query_one_raw(Statement::from_string(
+            DbBackend::Sqlite,
+            "SELECT result_json FROM background_tasks",
+        ))
         .await
         .unwrap()
-        .expect("legacy task should remain");
-    let result = task
-        .result_json
-        .as_ref()
+        .expect("legacy task should remain")
+        .try_get_by_index(0)
         .expect("legacy task result should remain");
     let parsed: aster_drive::services::task::types::StoragePolicyMigrationTaskResult =
-        serde_json::from_str(result.as_ref())
+        serde_json::from_str(&result)
             .expect("backfilled storage migration result should match current schema");
     assert_eq!(parsed.renamed_opaque_blobs, 0);
 }
@@ -378,6 +382,7 @@ async fn test_migrations_reject_unsupported_historical_migration_history() {
         &db,
         aster_forge_utils::id::RuntimeId::generate(),
         &aster_forge_crypto::MasterKey::generate(),
+        std::sync::Arc::new(aster_forge_utils::time::SystemClock),
     )
     .await
     .unwrap();
@@ -434,6 +439,7 @@ async fn assert_history_refused(
         db,
         aster_forge_utils::id::RuntimeId::generate(),
         &aster_forge_crypto::MasterKey::generate(),
+        std::sync::Arc::new(aster_forge_utils::time::SystemClock),
     )
     .await
     .map(|_| ())
@@ -463,6 +469,7 @@ async fn test_migrations_reject_non_prefix_current_migration_history() {
         &db,
         aster_forge_utils::id::RuntimeId::generate(),
         &aster_forge_crypto::MasterKey::generate(),
+        std::sync::Arc::new(aster_forge_utils::time::SystemClock),
     )
     .await
     .unwrap();

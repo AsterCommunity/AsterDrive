@@ -124,7 +124,7 @@ pub async fn create_enrollment_command<S: SharedRuntimeState>(
     })?;
     let token = format!("enr_{}", aster_forge_utils::id::new_short_token());
     let ack_token = format!("enr_ack_{}", aster_forge_utils::id::new_short_token());
-    let token_hash = aster_forge_crypto::sha256_hex(token.as_bytes());
+    let token_hash = aster_forge_crypto::TokenHash::of(&token);
     let ack_token_hash = aster_forge_crypto::sha256_hex(ack_token.as_bytes());
     let expires_at = Utc::now() + Duration::minutes(DEFAULT_ENROLLMENT_TTL_MINUTES);
     let created_at = Utc::now();
@@ -139,7 +139,7 @@ pub async fn create_enrollment_command<S: SharedRuntimeState>(
             txn,
             follower_enrollment_session::ActiveModel {
                 managed_follower_id: Set(remote_node_id),
-                token_hash: Set(token_hash.clone()),
+                token_hash: Set(token_hash.as_str().to_owned()),
                 ack_token_hash: Set(ack_token_hash.clone()),
                 expires_at: Set(expires_at),
                 redeemed_at: Set(None),
@@ -178,15 +178,19 @@ pub async fn redeem_enrollment_token<S: SharedRuntimeState>(
         return Err(AsterError::validation_error("token cannot be blank"));
     }
 
-    let token_hash = aster_forge_crypto::sha256_hex(trimmed.as_bytes());
+    let token_hash = aster_forge_crypto::TokenHash::of(trimmed);
     transaction::with_transaction(state.writer_db(), async |txn| {
         let now = Utc::now();
-        let claimed =
-            follower_enrollment_session_repo::claim_redeemable_by_token_hash(txn, &token_hash, now)
-                .await?;
-        let enrollment = follower_enrollment_session_repo::find_by_token_hash(txn, &token_hash)
-            .await?
-            .ok_or_else(|| AsterError::validation_error("invalid enrollment token"))?;
+        let claimed = follower_enrollment_session_repo::claim_redeemable_by_token_hash(
+            txn,
+            token_hash.as_str(),
+            now,
+        )
+        .await?;
+        let enrollment =
+            follower_enrollment_session_repo::find_by_token_hash(txn, token_hash.as_str())
+                .await?
+                .ok_or_else(|| AsterError::validation_error("invalid enrollment token"))?;
 
         if !claimed {
             return Err(redeem_claim_error(&enrollment, now));

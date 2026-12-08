@@ -202,7 +202,7 @@ fn config_sync_endpoint_is_blank(endpoint: &aster_forge_config::ConfigSyncEndpoi
 mod tests {
     use super::{DeploymentProfile, static_issues};
     use crate::config::Config;
-    use aster_forge_config::{ConfigSections, ValidatableConfig};
+    use aster_forge_config::ValidatableConfig;
 
     #[test]
     fn profile_capabilities_are_mapped_in_one_place() {
@@ -218,7 +218,6 @@ mod tests {
 
         assert!(static_issues(&config, None).is_empty());
         assert!(config.validate().is_ok());
-        assert!(config.validate_sections().is_ok());
     }
 
     #[test]

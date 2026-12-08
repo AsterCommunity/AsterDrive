@@ -73,6 +73,7 @@ async fn setup_database_url() -> String {
         &db,
         aster_forge_utils::id::RuntimeId::generate(),
         &aster_forge_crypto::MasterKey::generate(),
+        std::sync::Arc::new(aster_forge_utils::time::SystemClock),
     )
     .await
     .unwrap();

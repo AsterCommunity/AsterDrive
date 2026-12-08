@@ -29,3 +29,6 @@ impl CliContext {
         Ok(Self { config, database })
     }
 }
+
+#[cfg(test)]
+mod tests;

@@ -10,7 +10,7 @@ use crate::services::auth::flow::{
     new_primary_flow, plan_transition,
 };
 use aster_drive_model::entities::external_auth_login_flow;
-use aster_forge_crypto as hash;
+use aster_forge_crypto::TokenHash;
 use aster_forge_external_auth::{
     ExternalAuthCallback, ExternalAuthProviderKind, ExternalAuthProviderRegistry,
     normalize as external_auth_normalize,
@@ -94,7 +94,7 @@ pub async fn start_login(
         AuthFlowKind::ExternalLogin,
         format!(
             "external-login:{}",
-            external_auth_normalize::state_hash(&auth_start.state).as_str()
+            TokenHash::of(&auth_start.state).as_str()
         ),
         now + Duration::seconds(ttl),
         now,
@@ -102,8 +102,8 @@ pub async fn start_login(
     .map_err(|_| AsterError::auth_invalid_credentials("external auth flow could not start"))?;
     let flow = external_auth_login_flow::ActiveModel {
         provider_id: Set(provider.id),
-        state_hash: Set(external_auth_normalize::state_hash(&auth_start.state).into()),
-        browser_binding_hash: Set(Some(hash::sha256_hex(browser_binding_secret.as_bytes()))),
+        state_hash: Set(TokenHash::of(&auth_start.state).into()),
+        browser_binding_hash: Set(Some(TokenHash::of(&browser_binding_secret).into())),
         nonce: Set(auth_start.nonce),
         pkce_verifier: Set(auth_start.pkce_verifier),
         redirect_uri: Set(redirect_uri),
@@ -152,12 +152,12 @@ pub async fn finish_callback(
         AsterError::auth_invalid_credentials("external auth login flow is invalid or expired")
     })?;
 
-    let state_hash = external_auth_normalize::state_hash(state_value);
-    let browser_binding_hash = hash::sha256_hex(browser_binding_secret.as_bytes());
+    let state_hash = TokenHash::of(state_value);
+    let browser_binding_hash = TokenHash::of(browser_binding_secret);
     let candidate = external_auth_login_flow_repo::find_active_by_state_and_browser_binding_hash(
         state.writer_db(),
         state_hash.as_str(),
-        &browser_binding_hash,
+        browser_binding_hash.as_str(),
         Utc::now(),
     )
     .await?
@@ -182,7 +182,7 @@ pub async fn finish_callback(
     let flow = external_auth_login_flow_repo::consume_by_state_and_browser_binding_hash(
         state.writer_db(),
         state_hash.as_str(),
-        &browser_binding_hash,
+        browser_binding_hash.as_str(),
         Utc::now(),
     )
     .await?

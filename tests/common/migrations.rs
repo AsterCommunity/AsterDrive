@@ -36,6 +36,7 @@ pub async fn migrate_to_current(
         db,
         aster_forge_utils::id::RuntimeId::generate(),
         &aster_forge_crypto::MasterKey::generate(),
+        std::sync::Arc::new(aster_forge_utils::time::SystemClock),
     )
     .await
     .expect("the database should migrate to the current schema")

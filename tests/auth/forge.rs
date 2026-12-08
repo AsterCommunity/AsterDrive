@@ -119,9 +119,10 @@ async fn fixture() -> (PrimaryAppState, String, String, i64) {
 
 /// Inspects tokens with the real strict verifier, without relying on unchecked JWT JSON.
 fn claims(state: &PrimaryAppState, token: &str, kind: AuthTokenType) -> TokenClaims {
-    JwtVerifier::with_system_clock(
+    JwtVerifier::new(
         JwtKey::hmac(state.config.auth.jwt_secret.as_bytes()).unwrap(),
         JwtPolicy::new("aster-drive", "aster-drive-web", 900, 604800).unwrap(),
+        state.forge_stores.time_source.clone(),
     )
     .verify(token, kind)
     .unwrap()

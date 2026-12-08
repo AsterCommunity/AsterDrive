@@ -5638,9 +5638,14 @@ async fn test_webdav_hides_and_rejects_system_property_namespace() {
     .await;
 
     let (token, _) = register_and_login!(app);
-    let claims = local::verify_token(state.writer_db(), &token, &state.config.auth.jwt_secret)
-        .await
-        .expect("access token should verify");
+    let claims = local::verify_token(
+        state.writer_db(),
+        &token,
+        &state.config.auth.jwt_secret,
+        &state.forge_stores.time_source,
+    )
+    .await
+    .expect("access token should verify");
     let auth = create_webdav_basic_auth!(app, token);
 
     let req = test::TestRequest::put()
