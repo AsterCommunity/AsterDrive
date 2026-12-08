@@ -476,7 +476,7 @@ impl RemoteTunnelOwnerDirectory {
             }
             // Read after the fence check, which holds the lease row; the upsert can still wait for
             // a release of this follower's directory row, which runs outside the lease.
-            // FIXME(forge): read with `clock.now(&held)` once `check_fence_in` returns a lock
+            // FIXME(AF #441): read with `clock.now(&fence)` once `check_fence_in` returns a lock
             // witness.
             let now = self
                 .clock
