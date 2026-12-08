@@ -14,7 +14,7 @@ use aster_drive::db::repository::{
     mfa_login_flow_repo, mfa_recovery_code_repo, mfa_totp_setup_flow_repo, policy_repo,
     property_repo, storage_policy_connector_credential_repo, tag_repo, user_repo,
 };
-use aster_drive_migration::{CurrentMigrator, MigratorTrait};
+use aster_drive_migration::{Migrator, MigratorTrait};
 use aster_drive_model::entities::{
     admin_content_access, auth_session, contact_verification_token, follower_enrollment_session,
     managed_follower, master_binding, mfa_factor, mfa_login_flow, mfa_recovery_code,

@@ -52,11 +52,23 @@ where
     let history = inspect_migration_history(db)
         .await
         .map_aster_err(AsterError::database_operation)?;
-    if history.track == MigrationTrack::Unknown {
-        return Err(AsterError::validation_error(format!(
-            "database contains unknown migration versions: {}",
-            unsupported_migration_versions_label(&history)
-        )));
+    match history.track {
+        MigrationTrack::Empty | MigrationTrack::Current => {}
+        // The run refuses it with this text before any change.
+        MigrationTrack::BelowUpgradeFloor => {
+            return Err(AsterError::validation_error(
+                aster_forge_db_migration::ForgeMigrationsError::BelowUpgradeFloor(
+                    aster_drive_migration::UPGRADE_FLOOR,
+                )
+                .to_string(),
+            ));
+        }
+        MigrationTrack::Unknown => {
+            return Err(AsterError::validation_error(format!(
+                "database contains unknown migration versions: {}",
+                unsupported_migration_versions_label(&history)
+            )));
+        }
     }
 
     let mut pending = match forge {

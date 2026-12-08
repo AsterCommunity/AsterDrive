@@ -268,6 +268,26 @@ async fn inspect_doctor_migrations(
         }
     };
 
+    if history.track == aster_drive_migration::MigrationTrack::BelowUpgradeFloor {
+        checks.push(doctor_check(
+            "database_migrations",
+            "Database migrations",
+            DoctorStatus::Fail,
+            "database is older than the oldest release this one upgrades from",
+            vec![
+                aster_forge_db_migration::ForgeMigrationsError::BelowUpgradeFloor(
+                    aster_drive_migration::UPGRADE_FLOOR,
+                )
+                .to_string(),
+            ],
+            Some(format!(
+                "Upgrade to {} and start it once so its migrations run, then upgrade to this release.",
+                aster_drive_migration::UPGRADE_FLOOR.release()
+            )),
+        ));
+        return None;
+    }
+
     if history.track == aster_drive_migration::MigrationTrack::Unknown {
         let details = if !history.unknown_applied.is_empty() {
             history.unknown_applied.clone()

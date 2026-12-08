@@ -7,11 +7,13 @@
 /// The first migration that moves legacy tables into Forge's.
 pub const FIRST_FORGE_IMPORT: &str = "m20261208_000001_import_forge_runtime_leases";
 
-/// Runs Forge's migrations and AsterDrive's up to, not including, the Forge table imports: the
-/// schema of the last release before the Forge adoption, with `audit_logs`, `system_config`,
-/// `mail_outbox`, `scheduled_tasks` and `runtime_leases` still Drive's.
-pub async fn migrate_before_forge_import(
+/// Runs the production migration path (Forge's migrations, then AsterDrive's), stopping
+/// AsterDrive's at `stop`. `Before(FIRST_FORGE_IMPORT)` gives the schema of the last release
+/// before the Forge adoption, with `audit_logs`, `system_config`, `mail_outbox`,
+/// `scheduled_tasks` and `runtime_leases` still Drive's.
+pub async fn migrate_until(
     db: &sea_orm::DatabaseConnection,
+    stop: aster_forge_db_migration::test_support::ProductMigrationStop,
 ) -> Result<(), aster_forge_db_migration::test_support::MigrateUntilError> {
     aster_forge_db_migration::test_support::run_product_migrations_until::<
         aster_drive_migration::Migrator,
@@ -19,7 +21,7 @@ pub async fn migrate_before_forge_import(
         db,
         aster_drive_migration::forge_migrations(),
         &aster_drive_migration::database_migration_lock_options(),
-        aster_forge_db_migration::test_support::ProductMigrationStop::Before(FIRST_FORGE_IMPORT),
+        stop,
     )
     .await
     .map(|_| ())
