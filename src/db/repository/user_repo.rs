@@ -798,12 +798,12 @@ mod tests {
 
         assert_eq!(conflict, Some(IdentityConflict::Email));
         assert_eq!(statements.len(), 2, "{statements:?}");
-        assert!(
-            statements[1].as_str().contains(r#""email" = ?"#),
-            "{statements:?}"
-        );
-        assert!(
-            !statements[1].as_str().contains("pending_email"),
+        // The select list names every column; only the condition decides what matches.
+        let (_, condition) = statements[1]
+            .split_once(" WHERE ")
+            .expect("the email lookup is filtered");
+        assert_eq!(
+            condition, r#""users"."email" = ? LIMIT ?"#,
             "{statements:?}"
         );
     }
