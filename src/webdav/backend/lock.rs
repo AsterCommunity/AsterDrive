@@ -26,6 +26,16 @@ mod port;
 use discovery::model_to_dav_lock;
 pub(crate) use mutation::WebDavLockMutation;
 
+/// The lock reads of a request on its resolved target, so they resolve nothing again.
+pub(crate) trait TargetLocks: aster_forge_webdav::DavLockSystem {
+    /// The active locks that cover `collection` or one of its direct members, each once.
+    fn member_locks_of(
+        &self,
+        collection: &crate::webdav::backend::ResolvedTarget,
+    ) -> impl std::future::Future<Output = Result<Vec<DavLock>, aster_forge_webdav::DavBackendError>>
+    + Send;
+}
+
 #[derive(Debug)]
 enum LockAcquireTransactionError {
     TargetBecameMissing,
@@ -90,40 +100,19 @@ pub struct DbLockSystem {
 }
 
 impl DbLockSystem {
-    /// Creates a lock system for the user's personal workspace, optionally
-    /// confined to `root_folder_id` and its subtree.
-    pub fn new(state: PrimaryAppState, user_id: i64, root_folder_id: Option<i64>) -> Box<Self> {
-        Box::new(Self {
-            state,
-            scope: WorkspaceStorageScope::Personal { user_id },
-            access_constraints:
-                crate::services::workspace::scope::WorkspaceAccessConstraints::for_root(
-                    root_folder_id,
-                ),
-            root_folder_id,
-            audit_ctx: AuditContext {
-                user_id,
-                ip_address: None,
-                user_agent: None,
-            },
-            #[cfg(test)]
-            lock_transaction_test_barrier: std::sync::Arc::new(std::sync::Mutex::new(None)),
-        })
-    }
-
-    pub(crate) fn new_with_audit(
+    /// The lock system of one request, over the workspace `read` authorizes, optionally confined
+    /// to `root_folder_id` and its subtree. Its lock reads need no authorization of their own;
+    /// lock writes authorize in their transaction.
+    pub fn new(
         state: PrimaryAppState,
-        scope: WorkspaceStorageScope,
+        read: crate::services::workspace::scope::ReadGrant,
         root_folder_id: Option<i64>,
         audit_ctx: AuditContext,
     ) -> Box<Self> {
         Box::new(Self {
             state,
-            scope,
-            access_constraints:
-                crate::services::workspace::scope::WorkspaceAccessConstraints::for_root(
-                    root_folder_id,
-                ),
+            scope: read.scope(),
+            access_constraints: read.constraints().clone(),
             root_folder_id,
             audit_ctx,
             #[cfg(test)]
@@ -142,14 +131,6 @@ impl DbLockSystem {
                 tracing::warn!(%error, "WebDAV lock read has no clock reading");
                 failure
             })
-    }
-
-    pub(crate) fn with_access_constraints(
-        mut self: Box<Self>,
-        constraints: crate::services::workspace::scope::WorkspaceAccessConstraints,
-    ) -> Box<Self> {
-        self.access_constraints = constraints;
-        self
     }
 
     #[cfg(test)]

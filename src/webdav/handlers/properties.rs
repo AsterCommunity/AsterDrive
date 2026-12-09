@@ -21,7 +21,8 @@ use aster_forge_webdav::{
 };
 use futures::Stream;
 
-use crate::webdav::backend::AsterDavFs;
+use crate::webdav::backend::lock::TargetLocks;
+use crate::webdav::backend::{AsterDavFs, ResolvedTarget, TargetCollection};
 use crate::webdav::capability::DriveDavCapabilityProvider;
 use crate::webdav::responses;
 use crate::webdav::{
@@ -145,17 +146,23 @@ impl DavLivePropertyValueSnapshot for PropfindValues {
     }
 }
 
-pub(crate) async fn handle_propfind(
+/// PROPFIND on `target`, which the request resolved once: no step below resolves its path again.
+#[expect(
+    clippy::too_many_arguments,
+    reason = "The handler receives the request, its resolved target and the request's adapters."
+)]
+pub(crate) async fn handle_propfind<L: TargetLocks>(
     request_head: &DavRequestHead,
+    target: &ResolvedTarget,
     dav_fs: &AsterDavFs,
-    lock_system: &dyn DavLockSystem,
+    lock_system: &L,
     prefix: &str,
     body: &[u8],
     capability_snapshot: &DavCapabilitySnapshot,
     maximum_duration: Duration,
 ) -> HttpResponse {
     let deadline = PropfindDeadline::new(maximum_duration);
-    let path = request_head.target.clone();
+    let path = target.path().clone();
     match deadline
         .run(aster_forge_webdav::actix::enforce_if_header_with_backends(
             request_head.if_header.as_ref(),
@@ -182,7 +189,7 @@ pub(crate) async fn handle_propfind(
 
     let request_started_at = Instant::now();
     let metadata_started_at = Instant::now();
-    let root_meta = match deadline.run(dav_fs.metadata(&path)).await {
+    let root_meta = match deadline.run(dav_fs.metadata_of(target)).await {
         Ok(Ok(meta)) => meta,
         Ok(Err(error)) => return fs_error_response(error),
         Err(_) => return propfind_deadline_response(maximum_duration),
@@ -212,10 +219,7 @@ pub(crate) async fn handle_propfind(
     // The locks of the whole request, read once: those of the resource and of its members.
     let request_locks =
         if requirements.locks && !matches!(request_kind, DavPropfindRequest::PropName) {
-            match deadline
-                .run(aster_forge_webdav::member_locks(lock_system, &path))
-                .await
-            {
+            match deadline.run(lock_system.member_locks_of(target)).await {
                 Ok(Ok(locks)) => locks,
                 Ok(Err(error)) => {
                     return aster_forge_webdav::actix::into_response(
@@ -228,7 +232,7 @@ pub(crate) async fn handle_propfind(
             Vec::new()
         };
     crate::webdav::observation::add_backend_call();
-    let root_identity = dav_fs.read_identity(&path).await;
+    let root_identity = target.identity();
     let mut root_preload = match preload_property_values(
         dav_fs,
         &request_locks,
@@ -302,10 +306,22 @@ pub(crate) async fn handle_propfind(
         "WebDAV PROPFIND response stream prepared"
     );
 
+    // Only a Depth 1 listing of a collection reads its members.
+    let collection = if depth == Depth::One && root_is_dir {
+        match target.collection(dav_fs) {
+            Ok(collection) => Some(collection),
+            Err(error) => {
+                return aster_forge_webdav::actix::into_response(
+                    aster_forge_webdav::backend_error_response(&error),
+                );
+            }
+        }
+    } else {
+        None
+    };
     let source = propfind_item_stream(
         root_item,
-        depth,
-        root_is_dir,
+        collection,
         path,
         relative,
         dav_fs.clone(),
@@ -400,8 +416,7 @@ pub(crate) async fn handle_proppatch(
 )]
 fn propfind_item_stream(
     root_item: DavMultiStatusItem,
-    depth: Depth,
-    root_is_dir: bool,
+    collection: Option<TargetCollection>,
     root_path: DavPath,
     root_relative: String,
     dav_fs: AsterDavFs,
@@ -415,16 +430,16 @@ fn propfind_item_stream(
 ) -> impl Stream<Item = Result<DavMultiStatusItem, DavMultiStatusSourceError>> + Send + 'static {
     async_stream::stream! {
         yield Ok(root_item);
-        if depth != Depth::One || !root_is_dir {
+        let Some(collection) = collection else {
             return;
-        }
+        };
 
         let mut state = DavDirectoryPageState::new();
         let mut resource_count = 1usize;
 
         loop {
             let page = match deadline.run(read_next_directory_page(
-                    &dav_fs,
+                    &collection,
                     &root_path,
                     &mut state,
                     PROPFIND_PAGE_ENTRIES,

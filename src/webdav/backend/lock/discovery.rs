@@ -50,24 +50,6 @@ pub(super) async fn target_chain<C: ConnectionTrait>(
 }
 
 impl DbLockSystem {
-    async fn authorize_read(&self) -> Result<(), DavBackendError> {
-        crate::services::workspace::scope::authorize_workspace_on(
-            self.state.writer_db(),
-            self.scope,
-            crate::services::workspace::scope::WorkspaceOperation::ReadMetadata,
-            &self.access_constraints,
-            &self.state.forge_stores.clock,
-        )
-        .await
-        .map(|_| ())
-        .map_err(|error| match error {
-            crate::errors::AsterError::AuthForbidden(_) => {
-                DavBackendError::new(DavBackendErrorKind::Forbidden)
-            }
-            error => internal(&error, "authorize the lock read"),
-        })
-    }
-
     /// Every lock of the workspace, placed in the tree. A fixed number of queries per tree level,
     /// never one per lock or per member.
     async fn workspace_locks(&self) -> Result<Vec<RootedLock>, DavBackendError> {
@@ -94,7 +76,6 @@ impl DbLockSystem {
         path: &DavPath,
         depth: LockDepth,
     ) -> Result<Vec<DavLock>, DavBackendError> {
-        self.authorize_read().await?;
         let db = self.state.writer_db();
         let target = target_chain(db, self.scope, self.root_folder_id, path)
             .await
@@ -121,7 +102,6 @@ impl DbLockSystem {
         &self,
         collection: &DavPath,
     ) -> Result<Vec<DavLock>, DavBackendError> {
-        self.authorize_read().await?;
         let db = self.state.writer_db();
         let Some(chain) = target_chain(db, self.scope, self.root_folder_id, collection)
             .await
@@ -129,10 +109,18 @@ impl DbLockSystem {
         else {
             return Ok(Vec::new());
         };
+        self.locks_of_members_of_chain(&chain).await
+    }
+
+    /// The locks that cover the collection with `chain`, or one of its direct members, each once.
+    async fn locks_of_members_of_chain(
+        &self,
+        chain: &[LockNode],
+    ) -> Result<Vec<DavLock>, DavBackendError> {
         let locks = self.workspace_locks().await?;
         let selected = locks.iter().filter(|rooted| {
-            let covers_collection = rooted.concerns(&chain, LockDepth::Resource);
-            let on_member = rooted.root.len() == chain.len() + 1 && rooted.root.starts_with(&chain);
+            let covers_collection = rooted.concerns(chain, LockDepth::Resource);
+            let on_member = rooted.root.len() == chain.len() + 1 && rooted.root.starts_with(chain);
             covers_collection || on_member
         });
         self.dav_locks(selected).await
@@ -279,5 +267,23 @@ pub(super) fn model_to_dav_lock(
             .map(|t| (t - now).to_std().unwrap_or(std::time::Duration::ZERO)),
         scope: dav_lock_scope(lock.mode),
         depth: dav_lock_depth(lock.depth),
+    }
+}
+
+impl super::TargetLocks for DbLockSystem {
+    async fn member_locks_of(
+        &self,
+        collection: &crate::webdav::backend::ResolvedTarget,
+    ) -> Result<Vec<DavLock>, DavBackendError> {
+        let crate::webdav::backend::TargetNode::Found { chain, .. } = collection.node() else {
+            return Ok(Vec::new());
+        };
+        let mut locks = self.locks_of_members_of_chain(chain).await?;
+        // An expired lock is gone (RFC 4918 §6.6), as Forge's `member_locks` drops it.
+        let now = SystemTime::from(
+            self.plain_read_time(DavBackendError::new(DavBackendErrorKind::Internal))?,
+        );
+        locks.retain(|lock| lock.timeout_at.is_none_or(|timeout_at| timeout_at > now));
+        Ok(locks)
     }
 }

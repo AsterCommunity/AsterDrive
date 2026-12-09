@@ -56,24 +56,25 @@ pub(crate) fn apply_browser_content_isolation(
     }
 }
 
+/// GET or HEAD of the request's resolved target: its current version, planned once and re-planned
+/// once if that version is replaced before its bytes open.
 pub(crate) async fn handle_get_head(
     req: &HttpRequest,
     request_head: &DavRequestHead,
+    target: &backend::ResolvedTarget,
     dav_fs: &backend::AsterDavFs,
     lock_system: &dyn DavLockSystem,
     prefix: &str,
     method: DavDownloadMethod,
-    _capabilities: &DavCapabilitySnapshot,
 ) -> HttpResponse {
-    let path = request_head.target.clone();
-    let relative = path.as_str().to_owned();
+    let path = target.path();
     let request_scheme = request_head.origin.scheme.as_str();
     let request_host = request_head.origin.host.as_str();
     if let Err(resp) = aster_forge_webdav::actix::enforce_if_header_with_backends(
         request_head.if_header.as_ref(),
         dav_fs,
         lock_system,
-        &path,
+        path,
         prefix,
         request_scheme,
         request_host,
@@ -87,9 +88,9 @@ pub(crate) async fn handle_get_head(
         req,
         dav_fs,
         method,
-        &relative,
+        path.as_str(),
         || async {
-            match dav_fs.representation(&path).await {
+            match dav_fs.representation_of(target).await {
                 Ok(Some(representation)) => Ok(representation),
                 // A collection has no representation to download.
                 Ok(None) => Err(DavBackendError::new(DavBackendErrorKind::Unsupported)),

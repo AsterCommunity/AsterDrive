@@ -1,6 +1,6 @@
 use aster_drive_model::entities::{file, file_blob, file_revision, file_revision_history};
 use aster_forge_webdav::{
-    DavBackendError, DavBackendErrorKind, DavResourceState, DavVersioningState, FsError,
+    DavBackendError, DavBackendErrorKind, DavResourceState, DavVersioningState,
 };
 
 use crate::db::repository::{file_repo, revision_repo};
@@ -109,41 +109,44 @@ impl AsterDavFs {
         })
     }
 
+    /// The capability facts of a request target that the request already resolved.
     pub(crate) async fn deltav_capability_target(
         &self,
-        path: &aster_forge_webdav::DavPath,
+        target: &super::ResolvedTarget,
     ) -> Result<DeltavCapabilityTarget, DavBackendError> {
-        match crate::webdav::deltav::classify_reserved_path(path) {
-            crate::webdav::deltav::ReservedDeltavPath::Version(public_id) => {
-                self.load_deltav_revision(&public_id).await?;
+        let node = match target.node() {
+            super::TargetNode::Version(public_id) => {
+                self.load_deltav_revision(public_id).await?;
                 return Ok(DeltavCapabilityTarget::regular(
                     DavResourceState::File,
                     DavVersioningState::Version,
                 ));
             }
-            crate::webdav::deltav::ReservedDeltavPath::Reserved => {
+            _ if matches!(
+                crate::webdav::deltav::classify_reserved_path(target.path()),
+                crate::webdav::deltav::ReservedDeltavPath::Reserved
+            ) =>
+            {
                 return Ok(DeltavCapabilityTarget::reserved_unmapped());
             }
-            crate::webdav::deltav::ReservedDeltavPath::Ordinary => {}
-        }
-
-        match path_resolver::resolve_path_cached_in_scope(
-            &self.state,
-            self.scope,
-            path,
-            self.root_folder_id,
-        )
-        .await
-        {
-            Ok(ResolvedNode::Root) => Ok(DeltavCapabilityTarget::regular(
+            super::TargetNode::Missing => {
+                return Ok(DeltavCapabilityTarget::regular(
+                    DavResourceState::Unmapped,
+                    DavVersioningState::Unsupported,
+                ));
+            }
+            super::TargetNode::Found { node, .. } => node,
+        };
+        match node {
+            ResolvedNode::Root => Ok(DeltavCapabilityTarget::regular(
                 DavResourceState::MountRoot,
                 DavVersioningState::Unsupported,
             )),
-            Ok(ResolvedNode::Folder(_)) => Ok(DeltavCapabilityTarget::regular(
+            ResolvedNode::Folder(_) => Ok(DeltavCapabilityTarget::regular(
                 DavResourceState::Collection,
                 DavVersioningState::Unsupported,
             )),
-            Ok(ResolvedNode::File(file)) => {
+            ResolvedNode::File(file) => {
                 let history =
                     revision_repo::find_history_by_file_id(self.state.writer_db(), file.id)
                         .await
@@ -157,11 +160,6 @@ impl AsterDavFs {
                     },
                 ))
             }
-            Err(FsError::NotFound) => Ok(DeltavCapabilityTarget::regular(
-                DavResourceState::Unmapped,
-                DavVersioningState::Unsupported,
-            )),
-            Err(error) => Err(error.into()),
         }
     }
 

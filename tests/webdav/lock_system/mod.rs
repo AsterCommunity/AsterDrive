@@ -22,6 +22,36 @@ pub(super) fn write_temp_fixture(name: &str, contents: &str) -> String {
     path
 }
 
+/// The lock system of a request by `user_id` in their personal workspace, optionally confined to
+/// `root_folder_id`: authorized first, as a request is.
+pub(super) async fn personal_lock_system(
+    state: &aster_drive::runtime::PrimaryAppState,
+    user_id: i64,
+    root_folder_id: Option<i64>,
+) -> Box<aster_drive::webdav::backend::lock::DbLockSystem> {
+    use aster_drive::services::workspace::scope::{
+        ReadGrant, WorkspaceAccessConstraints, WorkspaceStorageScope,
+    };
+    let read = ReadGrant::authorize(
+        state.writer_db(),
+        WorkspaceStorageScope::Personal { user_id },
+        WorkspaceAccessConstraints::for_root(root_folder_id),
+        &state.forge_stores.clock,
+    )
+    .await
+    .expect("the user may read their own workspace");
+    aster_drive::webdav::backend::lock::DbLockSystem::new(
+        state.clone(),
+        read,
+        root_folder_id,
+        aster_drive::services::ops::audit::AuditContext {
+            user_id,
+            ip_address: None,
+            user_agent: None,
+        },
+    )
+}
+
 /// Credentials of `user_id` that submit no token, as Drive names its WebDAV principals: by user,
 /// whichever account the request came through.
 pub(super) fn principal(user_id: i64) -> DavMutationCredentials {

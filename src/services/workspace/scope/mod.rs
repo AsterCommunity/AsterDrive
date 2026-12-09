@@ -13,10 +13,10 @@ pub(crate) use resource_access::{
 };
 
 pub(crate) use authorization::{
-    AuthorizedFileCreation, AuthorizedResourceLock, AuthorizedWorkspaceAccess,
-    WorkspaceAccessConstraints, WorkspaceOperation, authorize_workspace_on,
-    require_task_control_on,
+    AuthorizedFileCreation, AuthorizedResourceLock, AuthorizedWorkspaceAccess, WorkspaceOperation,
+    authorize_workspace_on, require_task_control_on,
 };
+pub use authorization::{ReadGrant, WorkspaceAccessConstraints};
 
 use crate::api::api_error_code::ApiErrorCode;
 use crate::db::repository::{file_repo, folder_repo, team_member_repo, team_repo, user_repo};
@@ -32,9 +32,19 @@ use serde::{Deserialize, Serialize};
 /// 个人空间里两者通常是同一个人；团队空间里则必须同时保留 `team_id`
 /// 和 `actor_user_id`，否则后续无法同时做成员校验和归属校验。
 #[derive(Clone, Copy, Debug)]
-pub(crate) enum WorkspaceStorageScope {
-    Personal { user_id: i64 },
-    Team { team_id: i64, actor_user_id: i64 },
+pub enum WorkspaceStorageScope {
+    /// The personal workspace of `user_id`, who also acts in it.
+    Personal {
+        /// The owner and actor.
+        user_id: i64,
+    },
+    /// The workspace of `team_id`, in which `actor_user_id` acts.
+    Team {
+        /// The owning team.
+        team_id: i64,
+        /// The member who acts.
+        actor_user_id: i64,
+    },
 }
 
 /// 只描述资源归属空间，不携带当前操作者。

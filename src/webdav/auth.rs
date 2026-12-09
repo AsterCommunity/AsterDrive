@@ -18,6 +18,8 @@ use crate::services::workspace::storage::WorkspaceStorageScope;
 #[derive(Debug)]
 pub(crate) struct WebdavAuthResult {
     pub(crate) account_id: i64,
+    /// The account's read authorization, for the request's lock reads.
+    pub(crate) read: crate::services::workspace::scope::ReadGrant,
     pub(crate) access_constraints: crate::services::workspace::scope::WorkspaceAccessConstraints,
     pub(crate) scope: WorkspaceStorageScope,
     /// 限制访问范围：None = 全部，Some(folder_id) = 只能访问该文件夹及子目录
@@ -72,16 +74,16 @@ async fn authorize_account(
             account.root_folder_id,
             !account.access_mode.allows_mutation(),
         );
-    crate::services::workspace::scope::authorize_workspace_on(
+    let read = crate::services::workspace::scope::ReadGrant::authorize(
         state.writer_db(),
         scope,
-        crate::services::workspace::scope::WorkspaceOperation::ReadMetadata,
-        &access_constraints,
+        access_constraints.clone(),
         &state.forge_stores().clock,
     )
     .await?;
     Ok(WebdavAuthResult {
         account_id: account.id,
+        read,
         scope,
         root_folder_id: account.root_folder_id,
         access_constraints,
