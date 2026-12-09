@@ -325,7 +325,10 @@ fn mutation_conditions<'a>(
     }
 }
 
-fn assert_forbidden_mutation(result: Result<(), crate::webdav::backend::AsterDavMutationError>) {
+/// The mutation failed with `FsError::Forbidden`, whatever it returns on success.
+fn assert_forbidden_mutation<T: std::fmt::Debug>(
+    result: Result<T, crate::webdav::backend::AsterDavMutationError>,
+) {
     let is_forbidden = matches!(
         &result,
         Err(crate::webdav::backend::AsterDavMutationError::FileSystem(
@@ -338,9 +341,10 @@ fn assert_forbidden_mutation(result: Result<(), crate::webdav::backend::AsterDav
     );
 }
 
-async fn assert_locked_mutation(
+/// The mutation failed on a lock rooted at `expected_lock_root`, whatever it returns on success.
+async fn assert_locked_mutation<T: std::fmt::Debug>(
     dav_fs: &AsterDavFs,
-    result: Result<(), crate::webdav::backend::AsterDavMutationError>,
+    result: Result<T, crate::webdav::backend::AsterDavMutationError>,
     expected_lock_root: &DavPath,
 ) {
     let Err(crate::webdav::backend::AsterDavMutationError::Locked(fact)) = result else {

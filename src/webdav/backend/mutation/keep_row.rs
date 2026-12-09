@@ -289,18 +289,12 @@ impl AsterDavFs {
             now,
         )
         .await?;
-        activity::folder_changed(
-            txn,
-            &ctx,
-            kept,
-            &mut current,
-            if kept.parent_id == current.parent_id {
-                AuditAction::FolderRename
-            } else {
-                AuditAction::FolderMove
-            },
-        )
-        .await?;
+        let action = if kept.parent_id == current.parent_id {
+            AuditAction::FolderRename
+        } else {
+            AuditAction::FolderMove
+        };
+        activity::folder_changed(txn, &ctx, kept, &mut current, action).await?;
 
         for (kind, folder_id, parents) in [
             (
