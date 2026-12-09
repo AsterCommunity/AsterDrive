@@ -2,7 +2,7 @@
 //! or ranges, and must not exceed what this change measured.
 
 use crate::common;
-use crate::lock_support::personal;
+use crate::lock_support::{account, personal, resolved_id};
 
 use std::backtrace::Backtrace;
 use std::sync::{Arc, Mutex};
@@ -95,8 +95,14 @@ async fn statements_do_not_grow_with_members_or_ranges() {
     });
     state.db_handles = aster_forge_db::DbHandles::single(db);
     let backend = sea_orm::ConnectionTrait::get_database_backend(state.writer_db());
+    // The ranged reads below must fall in one download audit window however long the run takes,
+    // so that only the first of them records the download.
+    state.runtime_config.apply(common::system_config_model(
+        aster_drive::config::definitions::WEBDAV_DOWNLOAD_AUDIT_COALESCE_WINDOW_SECS_KEY,
+        "86400",
+    ));
     let app = webdav_app!(state);
-    let (_, auth) = personal(&state, "statement-counts").await;
+    let (user_id, auth) = personal(&state, "statement-counts").await;
 
     let mut listings = Vec::new();
     let mut moves = Vec::new();
@@ -177,6 +183,53 @@ async fn statements_do_not_grow_with_members_or_ranges() {
             assert_eq!(status, 207, "{body}");
         }
     }
+    // An account confined to `/mount/` lists `/mount/listed/`, whose 257 subfolders fill two
+    // pages of 256.
+    assert_eq!(dav!(app, auth, "MKCOL", "/webdav/mount/").0, 201);
+    assert_eq!(dav!(app, auth, "MKCOL", "/webdav/mount/listed/").0, 201);
+    let mount = resolved_id(&state, user_id, "/webdav/mount/")
+        .await
+        .unwrap();
+    let listed = resolved_id(&state, user_id, "/webdav/mount/listed/")
+        .await
+        .unwrap();
+    let now = chrono::Utc::now();
+    aster_drive::db::repository::folder_repo::create_many(
+        state.writer_db(),
+        (0..257)
+            .map(|index| aster_drive_model::entities::folder::ActiveModel {
+                name: sea_orm::Set(format!("member-{index:03}")),
+                parent_id: sea_orm::Set(Some(listed)),
+                team_id: sea_orm::Set(None),
+                owner_user_id: sea_orm::Set(Some(user_id)),
+                created_by_user_id: sea_orm::Set(Some(user_id)),
+                created_by_username: sea_orm::Set("statement-counts".to_owned()),
+                policy_id: sea_orm::Set(None),
+                created_at: sea_orm::Set(now),
+                updated_at: sea_orm::Set(now),
+                deleted_at: sea_orm::Set(None),
+                ..Default::default()
+            })
+            .collect(),
+    )
+    .await
+    .unwrap();
+    let confined = account(&state, user_id, None, Some(mount)).await;
+    statements.lock().unwrap().clear();
+    let (status, _, body) = dav!(
+        app,
+        confined,
+        "PROPFIND",
+        "/webdav/listed/",
+        [("Depth", "1"), ("Content-Type", "application/xml")],
+        ALLPROP
+    );
+    let confined_listing = std::mem::take(&mut *statements.lock().unwrap());
+    assert_eq!(status, 207);
+    assert!(
+        body.contains("member-000") && body.contains("member-256"),
+        "both pages are listed: {body}"
+    );
     // Every count is measured before any is checked, so one run reports all of them. The bounds
     // are this change's measured counts on each database; on SQLite, master ran PROPFIND 13 and
     // 13, MOVE 231 and 5,262, and GET 20 and 18 statements for the same requests.
@@ -214,12 +267,13 @@ async fn statements_do_not_grow_with_members_or_ranges() {
     let lengths = |runs: &[Vec<Statement>]| runs.iter().map(Vec::len).collect::<Vec<_>>();
     let counts = format!(
         "PROPFIND {:?}, MOVE {:?}, GET {:?} after a recorded GET of {}, PROPFIND at depths 2 and 8 \
-         {:?}",
+         {:?}, confined PROPFIND over two pages {}",
         lengths(&listings),
         lengths(&moves),
         lengths(&downloads),
         recorded_download.len(),
-        lengths(&resolutions)
+        lengths(&resolutions),
+        confined_listing.len()
     );
     assert_eq!(
         listings[0].len(),
