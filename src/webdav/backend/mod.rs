@@ -927,15 +927,13 @@ impl AsterDavFs {
         conditions: DavMutationConditions<'_>,
     ) -> Result<Vec<(http::StatusCode, DavProp)>, PatchFailure> {
         {
-            let (entity_type, entity_id) =
-                resolve_entity(&self.state, self.scope, path, self.root_folder_id)
-                    .await
-                    .ok_or(FsError::NotFound)?;
-
             let protocol_plan = plan_atomic_proppatch(patches.iter().map(|(_, prop)| {
                 property_repo::is_protected_namespace(prop.namespace.as_deref().unwrap_or(""))
             }));
             if !protocol_plan.apply {
+                resolve_entity(&self.state, self.scope, path, self.root_folder_id)
+                    .await
+                    .ok_or(FsError::NotFound)?;
                 return Ok(patches
                     .into_iter()
                     .zip(protocol_plan.statuses)
@@ -956,6 +954,20 @@ impl AsterDavFs {
                 &self.state.forge_stores.clock,
             )
             .await?;
+            // The entity is resolved under the namespace lock this authorization took, so the
+            // preconditions checked below are those of the entity the properties are written to.
+            let (entity_type, entity_id) = match path_resolver::resolve_path_in_scope(
+                &txn,
+                self.scope,
+                path,
+                self.root_folder_id,
+            )
+            .await?
+            {
+                ResolvedNode::File(file) => (EntityType::File, file.id),
+                ResolvedNode::Folder(folder) => (EntityType::Folder, folder.id),
+                ResolvedNode::Root => return Err(FsError::NotFound.into()),
+            };
             let credentials = conditions.lock_credentials();
             match entity_type {
                 EntityType::File => {
