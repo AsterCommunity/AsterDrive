@@ -6,11 +6,12 @@ use crate::lock_support::{
     EXCLUSIVE, PROPPATCH, TeamPrincipals, account, personal, team_principals,
 };
 
-use aster_drive::db::repository::{file_repo, folder_repo, lock_repo, user_repo};
+use aster_drive::db::repository::{file_repo, folder_repo, lock_repo, property_repo, user_repo};
 use aster_drive::runtime::PrimaryAppState;
 use aster_drive::services::files::upload;
 use aster_drive::services::share::{self, ShareTarget};
 use aster_drive_model::entities::{file, folder};
+use aster_drive_model::types::EntityType;
 use aster_forge_db::interleave::Scenario;
 use chrono::{Duration, Utc};
 use sea_orm::{ActiveModelTrait, ConnectionTrait, DbBackend, EntityTrait, Set};
@@ -205,6 +206,12 @@ async fn a_tree_move_replaces_a_collection_and_keeps_the_lock_at_its_url() {
         207
     );
     let source = folder_named(&state, user_id, None, "a").await.unwrap();
+    let replaced = folder_named(&state, user_id, None, "b").await.unwrap();
+    let replaced_member =
+        file_repo::find_by_name_in_folder(state.writer_db(), user_id, Some(replaced.id), "old.txt")
+            .await
+            .unwrap()
+            .unwrap();
     let token = dav!(
         app,
         auth,
@@ -246,6 +253,36 @@ async fn a_tree_move_replaces_a_collection_and_keeps_the_lock_at_its_url() {
     assert!(
         !body.contains("changed"),
         "the old property is gone: {body}"
+    );
+    // The replaced collection, its member and its property are in the trash, not purged.
+    assert!(
+        folder_repo::find_by_id(state.writer_db(), replaced.id)
+            .await
+            .unwrap()
+            .deleted_at
+            .is_some(),
+        "the replaced collection is in the trash"
+    );
+    assert!(
+        file_repo::find_by_id(state.writer_db(), replaced_member.id)
+            .await
+            .unwrap()
+            .deleted_at
+            .is_some(),
+        "its member is in the trash"
+    );
+    assert!(
+        property_repo::find_by_key(
+            state.writer_db(),
+            EntityType::Folder,
+            replaced.id,
+            "urn:test",
+            "note"
+        )
+        .await
+        .unwrap()
+        .is_some(),
+        "its property stays with it"
     );
     let lock = lock_repo::find_by_token(state.writer_db(), &token)
         .await
