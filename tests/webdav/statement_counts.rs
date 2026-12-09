@@ -119,6 +119,10 @@ async fn statements_do_not_grow_with_members_or_ranges() {
         moves.push(std::mem::take(&mut *statements.lock().unwrap()));
         assert_eq!(status, 201, "{body}");
     }
+    // A first read fills the path and folder caches; both measured reads then find them filled,
+    // so they differ only in their ranges.
+    let (status, _, _) = dav!(app, auth, "GET", "/webdav/large-moved/0.txt");
+    assert_eq!(status, 200);
     let mut downloads = Vec::new();
     for range in ["bytes=0-0", "bytes=0-0,2-2,4-4"] {
         statements.lock().unwrap().clear();
