@@ -327,10 +327,32 @@ pub(crate) async fn resolve_path_in_scope<C: ConnectionTrait>(
     path: &DavPath,
     root_folder_id: Option<i64>,
 ) -> Result<ResolvedNode, FsError> {
+    resolve_path_with_folders_in_scope(db, scope, path, root_folder_id)
+        .await
+        .map(|resolved| resolved.node)
+}
+
+/// A path resolved together with the folders it walked through below the root: the folder
+/// itself last, or the parents of a file.
+pub(crate) struct ResolvedPath {
+    pub(crate) node: ResolvedNode,
+    pub(crate) folders: Vec<folder::Model>,
+}
+
+/// [`resolve_path_in_scope`], keeping the folders of the walk.
+pub(crate) async fn resolve_path_with_folders_in_scope<C: ConnectionTrait>(
+    db: &C,
+    scope: WorkspaceStorageScope,
+    path: &DavPath,
+    root_folder_id: Option<i64>,
+) -> Result<ResolvedPath, FsError> {
     let segments = path_segments(path);
 
     if segments.is_empty() {
-        return Ok(ResolvedNode::Root);
+        return Ok(ResolvedPath {
+            node: ResolvedNode::Root,
+            folders: Vec::new(),
+        });
     }
 
     let folders = resolve_folder_chain(db, scope, root_folder_id, &segments).await?;
@@ -339,7 +361,10 @@ pub(crate) async fn resolve_path_in_scope<C: ConnectionTrait>(
         let Some(folder) = folders.last().cloned() else {
             return Err(FsError::NotFound);
         };
-        return Ok(ResolvedNode::Folder(folder));
+        return Ok(ResolvedPath {
+            node: ResolvedNode::Folder(folder),
+            folders,
+        });
     }
 
     // Only the last segment may be a file; anything earlier must have resolved as a folder chain.
@@ -362,11 +387,13 @@ pub(crate) async fn resolve_path_in_scope<C: ConnectionTrait>(
     }
     .map_err(|_| FsError::GeneralFailure)?;
 
-    if let Some(file) = file {
-        return Ok(ResolvedNode::File(file));
+    match file {
+        Some(file) => Ok(ResolvedPath {
+            node: ResolvedNode::File(file),
+            folders,
+        }),
+        None => Err(FsError::NotFound),
     }
-
-    Err(FsError::NotFound)
 }
 
 async fn resolve_folder_chain<C: ConnectionTrait>(

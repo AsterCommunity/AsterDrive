@@ -10,15 +10,17 @@ use aster_forge_webdav::{
     dav_capability_profile, plan_capabilities,
 };
 
-use crate::webdav::backend::AsterDavFs;
+use crate::webdav::backend::{AsterDavFs, ResolvedTarget};
 
+/// The capabilities of one request's target, which the request resolved once.
 pub(crate) struct DriveDavCapabilityProvider<'a> {
     filesystem: &'a AsterDavFs,
+    target: &'a ResolvedTarget,
 }
 
 impl<'a> DriveDavCapabilityProvider<'a> {
-    pub(crate) const fn new(filesystem: &'a AsterDavFs) -> Self {
-        Self { filesystem }
+    pub(crate) const fn new(filesystem: &'a AsterDavFs, target: &'a ResolvedTarget) -> Self {
+        Self { filesystem, target }
     }
 
     pub(crate) fn declaration_for<T: Into<crate::webdav::backend::DeltavCapabilityTarget>>(
@@ -195,14 +197,15 @@ impl DavCapabilityProvider for DriveDavCapabilityProvider<'_> {
         DavVersionControlExtension
     );
 
+    /// Forge asks about the request's target only: the provider is built for it.
     async fn capabilities(
         &self,
-        target: &DavCapabilityTarget,
+        _target: &DavCapabilityTarget,
         _context: &DavCapabilityContext,
     ) -> Result<DavCapabilityDeclaration, DavBackendError> {
         let target = self
             .filesystem
-            .deltav_capability_target(&target.path)
+            .deltav_capability_target(self.target)
             .await?;
         Ok(Self::declaration_for(target))
     }

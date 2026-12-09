@@ -943,26 +943,42 @@ async fn concurrent_workspace_namespace_delete_has_one_winner() {
     );
 }
 
-#[tokio::test]
-async fn team_root_lock_rolls_back_recreated_namespace_after_team_deletion() {
-    let fixture = build_lock_test_fixture().await;
-    team_repo::delete(fixture.state.writer_db(), fixture.team.id)
-        .await
-        .expect("team fixture should delete");
-
-    let team = crate::webdav::backend::lock::DbLockSystem::new_with_audit(
-        fixture.state.clone(),
+/// The lock system of a request by the fixture's user in the fixture's team.
+async fn team_lock_system(
+    fixture: &LockTestFixture,
+) -> Box<crate::webdav::backend::lock::DbLockSystem> {
+    let read = crate::services::workspace::scope::ReadGrant::authorize(
+        fixture.state.writer_db(),
         crate::services::workspace::storage::WorkspaceStorageScope::Team {
             team_id: fixture.team.id,
             actor_user_id: fixture.user.id,
         },
+        crate::services::workspace::scope::WorkspaceAccessConstraints::for_root(None),
+        &fixture.state.forge_stores.clock,
+    )
+    .await
+    .expect("the fixture's user may read the team");
+    crate::webdav::backend::lock::DbLockSystem::new_with_audit(
+        fixture.state.clone(),
+        read,
         None,
         crate::services::ops::audit::AuditContext {
             user_id: fixture.user.id,
             ip_address: None,
             user_agent: None,
         },
-    );
+    )
+}
+
+#[tokio::test]
+async fn team_root_lock_rolls_back_recreated_namespace_after_team_deletion() {
+    let fixture = build_lock_test_fixture().await;
+    // The request was authorized before the team was deleted.
+    let team = team_lock_system(&fixture).await;
+    team_repo::delete(fixture.state.writer_db(), fixture.team.id)
+        .await
+        .expect("team fixture should delete");
+
     let path = DavPath::new("/").unwrap();
     assert!(
         matches!(
@@ -1005,20 +1021,10 @@ async fn concurrent_webdav_locks_share_one_owner_quota_across_workspaces() {
         fixture.state.clone(),
         fixture.user.id,
         None,
-    );
-    let mut team = crate::webdav::backend::lock::DbLockSystem::new_with_audit(
-        fixture.state.clone(),
-        crate::services::workspace::storage::WorkspaceStorageScope::Team {
-            team_id: fixture.team.id,
-            actor_user_id: fixture.user.id,
-        },
-        None,
-        crate::services::ops::audit::AuditContext {
-            user_id: fixture.user.id,
-            ip_address: None,
-            user_agent: None,
-        },
-    );
+    )
+    .await
+    .unwrap();
+    let mut team = team_lock_system(&fixture).await;
     let transactions_started = Arc::new(Barrier::new(2));
     personal.set_lock_transaction_test_barrier(transactions_started.clone());
     team.set_lock_transaction_test_barrier(transactions_started);
@@ -1112,7 +1118,9 @@ async fn lock_null_quota_failure_cleans_staged_empty_file() {
         fixture.state.clone(),
         fixture.user.id,
         None,
-    );
+    )
+    .await
+    .unwrap();
     let missing_path = DavPath::new("/quota-race.txt").unwrap();
     lock_system
         .prepare_lock(&missing_path)
@@ -1234,19 +1242,7 @@ async fn expired_webdav_lock_does_not_consume_owner_quota() {
         "a lock expiring exactly at the quota cutoff must be treated as expired"
     );
 
-    let team = crate::webdav::backend::lock::DbLockSystem::new_with_audit(
-        fixture.state.clone(),
-        crate::services::workspace::storage::WorkspaceStorageScope::Team {
-            team_id: fixture.team.id,
-            actor_user_id: fixture.user.id,
-        },
-        None,
-        crate::services::ops::audit::AuditContext {
-            user_id: fixture.user.id,
-            ip_address: None,
-            user_agent: None,
-        },
-    );
+    let team = team_lock_system(&fixture).await;
     let path = DavPath::new("/").unwrap();
     let active = team
         .lock(

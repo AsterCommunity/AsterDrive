@@ -13,7 +13,7 @@ pub(crate) use resource_access::{
 };
 
 pub(crate) use authorization::{
-    AuthorizedFileCreation, AuthorizedResourceLock, AuthorizedWorkspaceAccess,
+    AuthorizedFileCreation, AuthorizedResourceLock, AuthorizedWorkspaceAccess, ReadGrant,
     WorkspaceAccessConstraints, WorkspaceOperation, authorize_workspace_on,
     require_task_control_on,
 };

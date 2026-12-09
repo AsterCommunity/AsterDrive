@@ -11,6 +11,7 @@ pub(crate) use mutation::DeleteTarget;
 pub mod path_resolver;
 mod properties;
 mod representation;
+mod target;
 
 use aster_forge_db::transaction;
 use std::pin::Pin;
@@ -65,6 +66,7 @@ pub(crate) struct AsterDavDownloadFile {
 pub(crate) use deltav::{AuthorizedDeltavRevision, DeltavCapabilityTarget, revision_dav_prop};
 pub(crate) use metadata::AsterDavMeta;
 pub(crate) use representation::AsterDavRepresentation;
+pub(crate) use target::{ResolvedTarget, TargetCollection, TargetNode};
 
 /// What a WebDAV mutation step checks again in its transaction: the request's lock credentials and
 /// its HTTP preconditions on the request target.
@@ -488,6 +490,17 @@ impl AsterDavFs {
         let folder_id = self
             .resolve_directory_id(request.path, writer_authoritative)
             .await?;
+        self.read_directory_page_in(folder_id, request, writer_authoritative)
+            .await
+    }
+
+    /// A page of the collection `folder_id` (`None` for the workspace root).
+    async fn read_directory_page_in(
+        &self,
+        folder_id: Option<i64>,
+        request: DavDirectoryPageRequest<'_, AsterDavDirectoryCursor>,
+        writer_authoritative: bool,
+    ) -> Result<DavDirectoryPage<AsterDavDirEntry, AsterDavDirectoryCursor>, DavBackendError> {
         let fetch_size = request
             .maximum_entries
             .checked_add(1)
@@ -798,27 +811,7 @@ impl DavFileSystem for AsterDavFs {
                 self.root_folder_id,
             )
             .await?;
-
-            let meta: Box<dyn DavMetaData> = match node {
-                ResolvedNode::Root => Box::new(AsterDavMeta::root()),
-                ResolvedNode::Folder(f) => Box::new(AsterDavMeta::from_folder(&f)),
-                ResolvedNode::File(authorized) => {
-                    let (file, _, revision) =
-                        file_ops::load_current_download_snapshot(&self.state, authorized.id)
-                            .await
-                            .map_err(to_fs_error)?;
-                    crate::services::workspace::storage::ensure_active_file_scope(
-                        &file, self.scope,
-                    )
-                    .map_err(to_fs_error)?;
-                    if file.folder_id != authorized.folder_id || file.name != authorized.name {
-                        return Err(FsError::NotFound);
-                    }
-                    Box::new(AsterDavMeta::from_file(&file, revision.etag))
-                }
-            };
-
-            Ok(meta)
+            self.metadata_of_node(&node).await
         })
     }
 
@@ -1201,21 +1194,6 @@ async fn resolve_entity(
     root_folder_id: Option<i64>,
 ) -> Option<(EntityType, i64)> {
     match path_resolver::resolve_path_cached_in_scope(state, scope, path, root_folder_id).await {
-        Ok(ResolvedNode::File(f)) => Some((EntityType::File, f.id)),
-        Ok(ResolvedNode::Folder(f)) => Some((EntityType::Folder, f.id)),
-        _ => None,
-    }
-}
-
-async fn resolve_entity_for_read(
-    state: &PrimaryAppState,
-    scope: WorkspaceStorageScope,
-    path: &DavPath,
-    root_folder_id: Option<i64>,
-) -> Option<(EntityType, i64)> {
-    match path_resolver::resolve_path_cached_for_read_in_scope(state, scope, path, root_folder_id)
-        .await
-    {
         Ok(ResolvedNode::File(f)) => Some((EntityType::File, f.id)),
         Ok(ResolvedNode::Folder(f)) => Some((EntityType::Folder, f.id)),
         _ => None,

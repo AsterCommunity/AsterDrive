@@ -437,6 +437,45 @@ pub(crate) async fn require_task_control_on<C: ConnectionTrait>(
     }
 }
 
+/// Proof that the actor may read the workspace's metadata within its constraints, decided once
+/// for a request. It says who may read what, never when: it keeps no decision time, and every
+/// decision under a lock reads its own time after that lock.
+#[derive(Clone, Debug)]
+pub(crate) struct ReadGrant {
+    scope: WorkspaceStorageScope,
+    constraints: WorkspaceAccessConstraints,
+}
+
+impl ReadGrant {
+    /// Authorizes `ReadMetadata` for `scope` under `constraints`; the only way to get a grant.
+    pub(crate) async fn authorize<C: crate::db::authority::AuthorityConnection>(
+        db: &C,
+        scope: WorkspaceStorageScope,
+        constraints: WorkspaceAccessConstraints,
+        clock: &aster_forge_db::clock::Clock,
+    ) -> Result<Self> {
+        authorize_workspace_on(
+            db,
+            scope,
+            WorkspaceOperation::ReadMetadata,
+            &constraints,
+            clock,
+        )
+        .await?;
+        Ok(Self { scope, constraints })
+    }
+
+    /// The workspace the grant covers.
+    pub(crate) const fn scope(&self) -> WorkspaceStorageScope {
+        self.scope
+    }
+
+    /// The restrictions the read was authorized under.
+    pub(crate) const fn constraints(&self) -> &WorkspaceAccessConstraints {
+        &self.constraints
+    }
+}
+
 /// Check current product authority. Mutation callers use their writer transaction, which locks
 /// the authority rows; on a pool a mutating check is a pre-check without locks (see
 /// [`crate::db::authority`]). Namespace serialization precedes owner/actor/credential rows,
