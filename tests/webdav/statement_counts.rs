@@ -119,9 +119,10 @@ async fn statements_do_not_grow_with_members_or_ranges() {
         moves.push(std::mem::take(&mut *statements.lock().unwrap()));
         assert_eq!(status, 201, "{body}");
     }
-    // A first ranged read records the file's ranged download in the audit log, and later ranged
-    // reads within the audit window coalesce into it; both measured reads then do the same work,
-    // so they differ only in their ranges.
+    // The first ranged read of the file in a fresh audit window records the ranged download in
+    // the audit log; later ranged reads within the window coalesce into that record, so the two
+    // reads after it do the same work and differ only in their ranges.
+    statements.lock().unwrap().clear();
     let (status, _, _) = dav!(
         app,
         auth,
@@ -129,6 +130,7 @@ async fn statements_do_not_grow_with_members_or_ranges() {
         "/webdav/large-moved/0.txt",
         [("Range", "bytes=0-0")]
     );
+    let recorded_download = std::mem::take(&mut *statements.lock().unwrap());
     assert_eq!(status, 206);
     let mut downloads = Vec::new();
     for range in ["bytes=0-0", "bytes=0-0,2-2,4-4"] {
@@ -148,10 +150,11 @@ async fn statements_do_not_grow_with_members_or_ranges() {
     // GET 20 and 18 statements for the same requests.
     let lengths = |runs: &[Vec<Statement>]| runs.iter().map(Vec::len).collect::<Vec<_>>();
     let counts = format!(
-        "PROPFIND {:?}, MOVE {:?}, GET {:?}",
+        "PROPFIND {:?}, MOVE {:?}, GET {:?} after a recorded GET of {}",
         lengths(&listings),
         lengths(&moves),
-        lengths(&downloads)
+        lengths(&downloads),
+        recorded_download.len()
     );
     assert_eq!(
         listings[0].len(),
@@ -184,9 +187,21 @@ async fn statements_do_not_grow_with_members_or_ranges() {
         numbered(&downloads[0]),
         numbered(&downloads[1])
     );
+    const GET_BOUND: usize = 10;
     assert!(
-        downloads[1].len() <= 10,
+        downloads[1].len() <= GET_BOUND,
         "{counts}\nGET:\n{}",
         numbered(&downloads[1])
+    );
+    // Recording the download reads the file's folder path for the record's details: the folder
+    // row (`folders WHERE id IN`) and its ancestors (the recursive ancestor query). The record
+    // itself goes to the audit writer, which buffers it and writes on its own connection. A read
+    // that records nothing costs the bound; one that records every time also makes the reads
+    // above cost two more.
+    assert_eq!(
+        recorded_download.len(),
+        GET_BOUND + 2,
+        "{counts}\nGET recording its download:\n{}",
+        numbered(&recorded_download)
     );
 }
