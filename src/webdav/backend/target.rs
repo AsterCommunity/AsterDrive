@@ -21,6 +21,9 @@ use super::{AsterDavDirectoryCursor, AsterDavFs, AsterDavMeta, deltav_backend_to
 
 /// A request target, resolved once on the writer. [`AsterDavFs::resolve_target`] is the only way
 /// to get one.
+///
+/// Resolving once holds for one request. Anything carried across requests, such as a paging
+/// cursor or an id inside a token, is validated again by the request that uses it.
 pub(crate) struct ResolvedTarget {
     path: DavPath,
     node: TargetNode,
