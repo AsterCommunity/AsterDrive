@@ -100,35 +100,10 @@ pub struct DbLockSystem {
 }
 
 impl DbLockSystem {
-    /// A lock system for the user's personal workspace, optionally confined to `root_folder_id`
-    /// and its subtree. It authorizes the read once, here.
-    ///
-    /// # Errors
-    ///
-    /// Fails when the user may not read the workspace.
-    pub async fn new(
-        state: PrimaryAppState,
-        user_id: i64,
-        root_folder_id: Option<i64>,
-    ) -> crate::errors::Result<Box<Self>> {
-        let read = crate::services::workspace::scope::ReadGrant::authorize(
-            state.writer_db(),
-            WorkspaceStorageScope::Personal { user_id },
-            crate::services::workspace::scope::WorkspaceAccessConstraints::for_root(root_folder_id),
-            &state.forge_stores.clock,
-        )
-        .await?;
-        let audit_ctx = AuditContext {
-            user_id,
-            ip_address: None,
-            user_agent: None,
-        };
-        Ok(Self::new_with_audit(state, read, root_folder_id, audit_ctx))
-    }
-
-    /// The lock system of one request, over the workspace `read` authorizes. Its lock reads need
-    /// no authorization of their own; lock writes authorize in their transaction.
-    pub(crate) fn new_with_audit(
+    /// The lock system of one request, over the workspace `read` authorizes, optionally confined
+    /// to `root_folder_id` and its subtree. Its lock reads need no authorization of their own;
+    /// lock writes authorize in their transaction.
+    pub fn new(
         state: PrimaryAppState,
         read: crate::services::workspace::scope::ReadGrant,
         root_folder_id: Option<i64>,

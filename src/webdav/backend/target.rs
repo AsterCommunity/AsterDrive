@@ -15,10 +15,7 @@ use crate::webdav::deltav::{ReservedDeltavPath, classify_reserved_path};
 
 use super::dir_entry::AsterDavDirEntry;
 use super::path_resolver::{self, ResolvedNode};
-use super::{
-    AsterDavDirectoryCursor, AsterDavFs, AsterDavMeta, deltav_backend_to_fs_error, file_ops,
-    to_fs_error,
-};
+use super::{AsterDavDirectoryCursor, AsterDavFs, AsterDavMeta, deltav_backend_to_fs_error};
 
 /// A request target, resolved once on the writer. [`AsterDavFs::resolve_target`] is the only way
 /// to get one.
@@ -209,16 +206,7 @@ impl AsterDavFs {
             ResolvedNode::Root => Box::new(AsterDavMeta::root()),
             ResolvedNode::Folder(folder) => Box::new(AsterDavMeta::from_folder(folder)),
             ResolvedNode::File(authorized) => {
-                let (file, _, revision) =
-                    file_ops::load_current_download_snapshot(&self.state, authorized.id)
-                        .await
-                        .map_err(to_fs_error)?;
-                crate::services::workspace::storage::ensure_active_file_scope(&file, self.scope)
-                    .map_err(to_fs_error)?;
-                if file.folder_id != authorized.folder_id || file.name != authorized.name {
-                    return Err(FsError::NotFound);
-                }
-                Box::new(AsterDavMeta::from_file(&file, revision.etag))
+                Box::new(self.current_download_file(authorized).await?.meta)
             }
         })
     }

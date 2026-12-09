@@ -142,7 +142,7 @@ pub async fn webdav_handler(
         webdav.payload_limit,
     )
     .with_access_constraints(auth_result.access_constraints);
-    let lock_system = backend::lock::DbLockSystem::new_with_audit(
+    let lock_system = backend::lock::DbLockSystem::new(
         state.get_ref().clone(),
         auth_result.read,
         auth_result.root_folder_id,
@@ -288,11 +288,11 @@ pub async fn webdav_handler(
                     handlers::transfer::handle_get_head(
                         &req,
                         &request_head,
+                        &target,
                         &dav_fs,
                         lock_system.as_ref(),
                         &webdav.prefix,
                         download_method,
-                        &capability_snapshot,
                     )
                     .await
                 }

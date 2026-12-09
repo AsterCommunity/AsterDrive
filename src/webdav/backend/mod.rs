@@ -276,25 +276,12 @@ impl AsterDavFs {
         self.scope
     }
 
-    pub(crate) async fn resolve_download_target(
+    /// The current version of `authorized`, a file the request resolved: `NotFound` once the
+    /// file left the workspace, its folder or its name.
+    pub(crate) async fn current_download_file(
         &self,
-        path: &DavPath,
-    ) -> Result<Option<AsterDavDownloadFile>, FsError> {
-        let node = path_resolver::resolve_path_cached_for_read_in_scope(
-            &self.state,
-            self.scope,
-            path,
-            self.root_folder_id,
-        )
-        .await?;
-
-        let authorized = match node {
-            ResolvedNode::Root | ResolvedNode::Folder(_) => {
-                return Ok(None);
-            }
-            ResolvedNode::File(file) => file,
-        };
-
+        authorized: &file_entity::Model,
+    ) -> Result<AsterDavDownloadFile, FsError> {
         let (file, blob, revision) =
             file_ops::load_current_download_snapshot(&self.state, authorized.id)
                 .await
@@ -305,8 +292,7 @@ impl AsterDavFs {
             return Err(FsError::NotFound);
         }
         let meta = AsterDavMeta::from_file(&file, revision.etag);
-
-        Ok(Some(AsterDavDownloadFile { file, blob, meta }))
+        Ok(AsterDavDownloadFile { file, blob, meta })
     }
 
     pub(crate) async fn metadata_for_write(&self, path: &DavPath) -> Result<AsterDavMeta, FsError> {
@@ -321,16 +307,7 @@ impl AsterDavFs {
             ResolvedNode::Root => Ok(AsterDavMeta::root()),
             ResolvedNode::Folder(folder) => Ok(AsterDavMeta::from_folder(&folder)),
             ResolvedNode::File(authorized) => {
-                let (file, _, revision) =
-                    file_ops::load_current_download_snapshot(&self.state, authorized.id)
-                        .await
-                        .map_err(to_fs_error)?;
-                crate::services::workspace::storage::ensure_active_file_scope(&file, self.scope)
-                    .map_err(to_fs_error)?;
-                if file.folder_id != authorized.folder_id || file.name != authorized.name {
-                    return Err(FsError::NotFound);
-                }
-                Ok(AsterDavMeta::from_file(&file, revision.etag))
+                Ok(self.current_download_file(&authorized).await?.meta)
             }
         }
     }
