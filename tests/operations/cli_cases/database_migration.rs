@@ -1,6 +1,7 @@
 //! CLI database migration integration contracts.
 use super::*;
 use aster_forge_db_migration::ForgeMigrationsError;
+use aster_forge_utils::time::{SystemClock, TimeSource as _};
 
 #[tokio::test]
 async fn database_migration_dry_run_does_not_create_or_change_target() {

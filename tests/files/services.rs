@@ -3495,7 +3495,7 @@ async fn test_team_service_degrades_missing_creator_rows() {
 
 #[actix_web::test]
 async fn test_folder_repo_find_expired_deleted_includes_team_folders() {
-    use chrono::{Duration, Utc};
+    use chrono::Duration;
     use sea_orm::Set;
 
     let state = common::setup().await;
@@ -3550,7 +3550,6 @@ async fn test_folder_repo_find_expired_deleted_includes_team_folders() {
 
 #[actix_web::test]
 async fn test_folder_repo_find_all_by_user_excludes_team_folders() {
-    use chrono::Utc;
     use sea_orm::Set;
 
     let state = common::setup().await;
@@ -3637,7 +3636,6 @@ async fn test_folder_repo_find_all_by_user_excludes_team_folders() {
 
 #[actix_web::test]
 async fn test_folder_repo_top_level_deleted_pagination_is_stable_for_equal_timestamps() {
-    use chrono::Utc;
     use sea_orm::Set;
 
     let state = common::setup().await;
@@ -3844,7 +3842,7 @@ async fn test_team_service_list_user_team_ids_filters_archived_teams() {
 /// Verify team archive cleanup deletes expired team data.
 #[actix_web::test]
 async fn test_team_archive_cleanup_deletes_expired_team_data() {
-    use chrono::{Duration, Utc};
+    use chrono::Duration;
     use sea_orm::{EntityTrait, IntoActiveModel, Set};
 
     let state = common::setup().await;
