@@ -55,11 +55,6 @@ async fn statements_do_not_grow_with_members_or_ranges() {
         moves.push(statements.load(Ordering::SeqCst));
         assert_eq!(status, 201, "{body}");
     }
-    assert_eq!(listings[0], listings[1], "PROPFIND: {listings:?}");
-    assert!(listings[1] <= 16, "PROPFIND: {listings:?}");
-    assert_eq!(moves[0], moves[1], "MOVE: {moves:?}");
-    assert!(moves[1] <= 60, "MOVE: {moves:?}");
-
     let mut downloads = Vec::new();
     for range in ["bytes=0-0", "bytes=0-0,2-2,4-4"] {
         statements.store(0, Ordering::SeqCst);
@@ -73,5 +68,11 @@ async fn statements_do_not_grow_with_members_or_ranges() {
         downloads.push(statements.load(Ordering::SeqCst));
         assert_eq!(status, 206);
     }
-    assert_eq!(downloads[0], downloads[1], "one resolve for every range");
+    // Every count is measured before any is checked, so one run reports all of them.
+    let counts = format!("PROPFIND {listings:?}, MOVE {moves:?}, GET {downloads:?}");
+    assert_eq!(listings[0], listings[1], "{counts}");
+    assert!(listings[1] <= 16, "{counts}");
+    assert_eq!(moves[0], moves[1], "{counts}");
+    assert!(moves[1] <= 60, "{counts}");
+    assert_eq!(downloads[0], downloads[1], "one resolve for every range: {counts}");
 }
