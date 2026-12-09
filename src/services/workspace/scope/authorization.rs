@@ -42,7 +42,7 @@ impl WorkspaceOperation {
 
 /// Restrictions carried across body receipt/provider staging, not an authorization decision.
 #[derive(Clone, Default)]
-pub(crate) struct WorkspaceAccessConstraints {
+pub struct WorkspaceAccessConstraints {
     root_folder_id: Option<i64>,
     webdav_credential: Option<WebdavCredentialBinding>,
     wopi_session: Option<WopiSessionBinding>,
@@ -106,7 +106,9 @@ impl WorkspaceAccessConstraints {
         }
     }
 
-    pub(crate) fn for_root(root_folder_id: Option<i64>) -> Self {
+    /// Access confined to `root_folder_id` and its subtree, or to the whole workspace when `None`,
+    /// bound to no credential or session.
+    pub fn for_root(root_folder_id: Option<i64>) -> Self {
         Self {
             root_folder_id,
             webdav_credential: None,
@@ -441,15 +443,20 @@ pub(crate) async fn require_task_control_on<C: ConnectionTrait>(
 /// for a request. It says who may read what, never when: it keeps no decision time, and every
 /// decision under a lock reads its own time after that lock.
 #[derive(Clone, Debug)]
-pub(crate) struct ReadGrant {
+pub struct ReadGrant {
     scope: WorkspaceStorageScope,
     constraints: WorkspaceAccessConstraints,
 }
 
 impl ReadGrant {
     /// Authorizes `ReadMetadata` for `scope` under `constraints`; the only way to get a grant.
-    pub(crate) async fn authorize<C: crate::db::authority::AuthorityConnection>(
-        db: &C,
+    ///
+    /// # Errors
+    ///
+    /// Fails when the actor may not read the workspace under `constraints`, or the authority
+    /// rows cannot be read.
+    pub async fn authorize(
+        db: &sea_orm::DatabaseConnection,
         scope: WorkspaceStorageScope,
         constraints: WorkspaceAccessConstraints,
         clock: &aster_forge_db::clock::Clock,

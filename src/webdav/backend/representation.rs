@@ -6,10 +6,15 @@ use std::time::SystemTime;
 use aster_drive_model::entities::{file as file_entity, file_blob};
 use aster_forge_utils::http_range::HttpByteRange;
 use aster_forge_webdav::{
-    DavBackendError, DavMetaData, DavOpenedDownload, DavPath, DavRepresentation, FsResult,
+    DavBackendError, DavBackendErrorKind, DavMetaData, DavOpenedDownload, DavRepresentation,
+    FsResult,
 };
 
-use super::{AsterDavFs, AsterDavMeta, AuthorizedDeltavRevision, exact_length_stream};
+use super::path_resolver::ResolvedNode;
+use super::{
+    AsterDavFs, AsterDavMeta, AuthorizedDeltavRevision, ResolvedTarget, TargetNode,
+    exact_length_stream,
+};
 
 /// A selected version of a file, bound to the filesystem that opens its bytes.
 pub(crate) struct AsterDavRepresentation<'a> {
@@ -50,16 +55,35 @@ impl<'a> AsterDavRepresentation<'a> {
 }
 
 impl AsterDavFs {
-    /// The current version of the file at `path`, or `None` for a collection.
-    pub(crate) async fn representation(
+    /// The current version of the file the request resolved, or `None` for a collection.
+    pub(crate) async fn representation_of(
         &self,
-        path: &DavPath,
+        target: &ResolvedTarget,
     ) -> Result<Option<AsterDavRepresentation<'_>>, DavBackendError> {
-        Ok(self
-            .resolve_download_target(path)
+        let authorized = match target.node() {
+            TargetNode::Found {
+                node: ResolvedNode::File(file),
+                ..
+            } => file,
+            TargetNode::Found {
+                node: ResolvedNode::Root | ResolvedNode::Folder(_),
+                ..
+            } => return Ok(None),
+            // A version is served by its own handler; at this point it is no workspace file.
+            TargetNode::Version(_) | TargetNode::Missing => {
+                return Err(DavBackendError::new(DavBackendErrorKind::NotFound));
+            }
+        };
+        let current = self
+            .current_download_file(authorized)
             .await
-            .map_err(DavBackendError::from)?
-            .map(|target| AsterDavRepresentation::new(self, target.file, target.blob, target.meta)))
+            .map_err(DavBackendError::from)?;
+        Ok(Some(AsterDavRepresentation::new(
+            self,
+            current.file,
+            current.blob,
+            current.meta,
+        )))
     }
 
     /// One immutable revision of a file.

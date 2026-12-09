@@ -1,11 +1,10 @@
 //! Which locks a path meets, and which lock refuses a change.
 
-use super::{acquire, principal, write_temp_fixture};
+use super::{acquire, personal_lock_system, principal, write_temp_fixture};
 use crate::common;
 use crate::lock_support::{EXCLUSIVE, account};
 
 use aster_drive::services::files::{file, folder};
-use aster_drive::webdav::backend::lock::DbLockSystem;
 use aster_forge_webdav::{
     DavBackendErrorKind, DavLockError, DavLockScope, DavLockSystem, DavPath, DavTreeDepth,
     DavWriteError, DavXmlFragment, enforce_unlocked, member_locks, unlock,
@@ -44,9 +43,7 @@ async fn a_deep_lock_protects_and_lists_its_members_and_a_depth_zero_lock_does_n
         .await
         .unwrap();
     }
-    let lock_system = DbLockSystem::new(state.clone(), user.id, None)
-        .await
-        .unwrap();
+    let lock_system = personal_lock_system(&state, user.id, None).await;
     let projects_path = DavPath::new("/projects/").unwrap();
     let note = DavPath::new("/projects/docs/note.txt").unwrap();
     let owner = DavXmlFragment::from_stored(
@@ -211,9 +208,7 @@ async fn an_encoded_path_meets_the_same_lock_as_its_decoded_form() {
     let file_encoded =
         DavPath::new("/%E7%9B%AE%E5%BD%95%20%E7%A9%BA%E9%97%B4/%23%20%E6%96%87%E4%BB%B6.txt")
             .unwrap();
-    let lock_system = DbLockSystem::new(state.clone(), user.id, None)
-        .await
-        .unwrap();
+    let lock_system = personal_lock_system(&state, user.id, None).await;
     let deep = lock_system
         .lock(acquire(
             &folder_raw,
@@ -262,9 +257,7 @@ async fn every_lookup_reports_a_backend_failure_instead_of_no_locks() {
         common::create_test_account(&state, "lock-fail", "lock-fail@example.com", "pass1234")
             .await
             .unwrap();
-    let lock_system = DbLockSystem::new(state.clone(), user.id, None)
-        .await
-        .unwrap();
+    let lock_system = personal_lock_system(&state, user.id, None).await;
     state.writer_db().clone().close().await.unwrap();
     let path = DavPath::new("/backend-failure.txt").unwrap();
 
@@ -308,12 +301,8 @@ async fn sibling_mounts_do_not_see_or_change_each_others_locks() {
         .await
         .unwrap();
     }
-    let left_system = DbLockSystem::new(state.clone(), user.id, Some(left.id))
-        .await
-        .unwrap();
-    let right_system = DbLockSystem::new(state.clone(), user.id, Some(right.id))
-        .await
-        .unwrap();
+    let left_system = personal_lock_system(&state, user.id, Some(left.id)).await;
+    let right_system = personal_lock_system(&state, user.id, Some(right.id)).await;
     let path = DavPath::new("/same.txt").unwrap();
     let locked = left_system
         .lock(acquire(

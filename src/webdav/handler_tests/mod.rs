@@ -701,15 +701,18 @@ async fn handle_get_returns_response_before_consuming_the_storage_stream() {
         .to_http_request();
     let lock_system = NoopLockSystem::default();
     let request_head = parsed_request_head(&req);
-    let capabilities = capability_snapshot(aster_forge_webdav::DavResourceState::File);
+    let target = dav_fs
+        .resolve_target(&request_head.target)
+        .await
+        .expect("the GET target should resolve");
     let response = handle_get_head(
         &req,
         &request_head,
+        &target,
         &dav_fs,
         &lock_system,
         "/webdav",
         aster_forge_webdav::DavDownloadMethod::Get,
-        &capabilities,
     )
     .await;
 
@@ -752,7 +755,10 @@ async fn handle_get_range_uses_driver_range_without_opening_full_stream() {
         .to_http_request();
     let lock_system = NoopLockSystem::default();
     let request_head = parsed_request_head(&req);
-    let capabilities = capability_snapshot(aster_forge_webdav::DavResourceState::File);
+    let target = dav_fs
+        .resolve_target(&request_head.target)
+        .await
+        .expect("the GET target should resolve");
     let event_sink = Arc::new(CapturingDavEventSink::default());
     let observation = crate::webdav::observation::DavObservation::new(
         request_head.clone(),
@@ -763,11 +769,11 @@ async fn handle_get_range_uses_driver_range_without_opening_full_stream() {
         handle_get_head(
             &req,
             &request_head,
+            &target,
             &dav_fs,
             &lock_system,
             "/webdav",
             aster_forge_webdav::DavDownloadMethod::Get,
-            &capabilities,
         )
         .await
     })
@@ -830,14 +836,18 @@ async fn handle_get_fails_transfer_on_driver_error_or_early_eof() {
             .uri("/webdav/short.txt")
             .to_http_request();
         let request_head = parsed_request_head(&req);
+        let target = dav_fs
+            .resolve_target(&request_head.target)
+            .await
+            .expect("the GET target should resolve");
         let response = handle_get_head(
             &req,
             &request_head,
+            &target,
             &dav_fs,
             &NoopLockSystem::default(),
             "/webdav",
             aster_forge_webdav::DavDownloadMethod::Get,
-            &capability_snapshot(aster_forge_webdav::DavResourceState::File),
         )
         .await;
 
@@ -872,14 +882,18 @@ async fn dropping_get_body_drops_the_unread_storage_reader() {
         .uri("/webdav/cancelled.txt")
         .to_http_request();
     let request_head = parsed_request_head(&req);
+    let target = dav_fs
+        .resolve_target(&request_head.target)
+        .await
+        .expect("the GET target should resolve");
     let response = handle_get_head(
         &req,
         &request_head,
+        &target,
         &dav_fs,
         &NoopLockSystem::default(),
         "/webdav",
         aster_forge_webdav::DavDownloadMethod::Get,
-        &capability_snapshot(aster_forge_webdav::DavResourceState::File),
     )
     .await;
 
@@ -913,14 +927,18 @@ async fn handle_get_multi_range_opens_each_final_range_once() {
         .insert_header((header::RANGE, "bytes=0-1,100-101"))
         .to_http_request();
     let request_head = parsed_request_head(&req);
+    let target = dav_fs
+        .resolve_target(&request_head.target)
+        .await
+        .expect("the GET target should resolve");
     let response = handle_get_head(
         &req,
         &request_head,
+        &target,
         &dav_fs,
         &NoopLockSystem::default(),
         "/webdav",
         aster_forge_webdav::DavDownloadMethod::Get,
-        &capability_snapshot(aster_forge_webdav::DavResourceState::File),
     )
     .await;
 
@@ -1594,9 +1612,24 @@ async fn mutation_port_revalidates_canonical_literal_percent_parents() {
         ));
     }
 
-    let lock_system = DbLockSystem::new(state.clone(), user.id, None)
-        .await
-        .unwrap();
+    let read = crate::services::workspace::scope::ReadGrant::authorize(
+        state.writer_db(),
+        crate::services::workspace::storage::WorkspaceStorageScope::Personal { user_id: user.id },
+        crate::services::workspace::scope::WorkspaceAccessConstraints::for_root(None),
+        &state.forge_stores.clock,
+    )
+    .await
+    .unwrap();
+    let lock_system = DbLockSystem::new(
+        state.clone(),
+        read,
+        None,
+        crate::services::ops::audit::AuditContext {
+            user_id: user.id,
+            ip_address: None,
+            user_agent: None,
+        },
+    );
     for path in [
         &copy_parent_path,
         &collection_parent_path,
@@ -1907,15 +1940,18 @@ async fn handle_head_does_not_open_the_storage_stream() {
         .to_http_request();
     let lock_system = NoopLockSystem::default();
     let request_head = parsed_request_head(&req);
-    let capabilities = capability_snapshot(aster_forge_webdav::DavResourceState::File);
+    let target = dav_fs
+        .resolve_target(&request_head.target)
+        .await
+        .expect("the GET target should resolve");
     let response = handle_get_head(
         &req,
         &request_head,
+        &target,
         &dav_fs,
         &lock_system,
         "/webdav",
         aster_forge_webdav::DavDownloadMethod::Head,
-        &capabilities,
     )
     .await;
 
@@ -2268,8 +2304,7 @@ async fn read_only_webdav_account_rejects_write_methods_without_side_effects() {
         payload_limit,
     )
     .with_access_constraints(auth.access_constraints);
-    let lock_system =
-        DbLockSystem::new_with_audit(state.clone(), auth.read, auth.root_folder_id, audit_ctx);
+    let lock_system = DbLockSystem::new(state.clone(), auth.read, auth.root_folder_id, audit_ctx);
     let system_file_policy = crate::webdav::system_file::SystemFileBlockPolicy::from_runtime_config(
         &state.runtime_config,
     );
@@ -2280,15 +2315,19 @@ async fn read_only_webdav_account_rejects_write_methods_without_side_effects() {
         .uri("/webdav/guarded.txt")
         .to_http_request();
     let request_head = parsed_request_head(&req);
+    let target = dav_fs
+        .resolve_target(&request_head.target)
+        .await
+        .expect("the GET target should resolve");
     let capabilities = capability_snapshot(aster_forge_webdav::DavResourceState::File);
     let response = handle_get_head(
         &req,
         &request_head,
+        &target,
         &dav_fs,
         lock_system.as_ref(),
         "/webdav",
         aster_forge_webdav::DavDownloadMethod::Get,
-        &capabilities,
     )
     .await;
     assert_eq!(response.status(), StatusCode::OK, "GET must still work");
@@ -2637,8 +2676,7 @@ async fn read_only_webdav_account_cannot_unlock_a_lock_it_holds() {
         payload_limit,
     )
     .with_access_constraints(auth.access_constraints);
-    let lock_system =
-        DbLockSystem::new_with_audit(state.clone(), auth.read, auth.root_folder_id, audit_ctx);
+    let lock_system = DbLockSystem::new(state.clone(), auth.read, auth.root_folder_id, audit_ctx);
 
     let path = DavPath::new("/guarded.txt").unwrap();
     let acquired = lock_system
