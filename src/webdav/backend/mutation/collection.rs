@@ -1,6 +1,6 @@
-use aster_drive_model::types::EntityType;
+use aster_drive_model::types::{EntityType, LockDepth};
 use aster_forge_db::transaction;
-use aster_forge_webdav::{DavMutationOperation, DavPath, FsError};
+use aster_forge_webdav::{DavMutationOperation, DavOverwrite, DavPath, FsError};
 use sea_orm::Set;
 
 use crate::db::repository::folder_repo;
@@ -10,32 +10,42 @@ use crate::services::{
 };
 
 use super::super::{
-    AsterDavFs, AsterDavMutationError, AtomicTargetRevalidation, DavMutationConditions,
-    DeletedResource, ResolvedNode, copy_visible_entity_properties_on, lock,
-    map_ancestor_lock_error, map_atomic_lock_error, path_resolver, revalidate_atomic_target,
+    AsterDavFs, AsterDavMutationError, DavMutationConditions, ResolvedNode,
+    copy_visible_entity_properties_on, lock, path_resolver, revalidate_http_conditions,
 };
+use super::keep_row::CreatedCollection;
+use super::safety::{ensure_overwrite_allowed, ensure_valid_name, identity, parent_inside_source};
+use crate::services::files::lock::LockRoot;
 
 impl AsterDavFs {
     /// Prepares one collection destination for recursive COPY/MOVE while preserving the existing
     /// destination lock scope in the same writer commit.
+    ///
+    /// A MOVE into the source itself or below it is 403: it would cut the tree off from the root.
+    /// A COPY may: a `Depth: 0` COPY of `/a/` to `/a/x/` creates one empty collection, and a COPY
+    /// with members has been refused by the tree transfer before any step. An existing destination
+    /// under `Overwrite: F` is 412; a new collection deeper than the folder limit is 400.
+    ///
+    /// Returns the folder a MOVE created, so that its last step can keep the source row.
     pub(crate) async fn prepare_collection_with_locks(
         &self,
         source: &DavPath,
         destination: &DavPath,
         operation: DavMutationOperation,
+        overwrite: DavOverwrite,
         conditions: DavMutationConditions<'_>,
-    ) -> Result<(), AsterDavMutationError> {
-        let (_, destination_folder, overwritten, source_folder) = transaction::with_effects(
+    ) -> Result<Option<CreatedCollection>, AsterDavMutationError> {
+        let (created, destination_folder, overwritten, source_folder) = transaction::with_effects(
             self.state.writer_db(),
             StorageCommitEffects::new(&self.state),
             async |txn, effects| {
                 let mut lock_mutation = lock::WebDavLockMutation::begin(
                     txn,
                     self.scope,
+                    self.root_folder_id,
                     &self.state.forge_stores.clock,
                 )
-                .await
-                .map_err(map_ancestor_lock_error)?;
+                .await?;
                 let request = crate::services::workspace::scope::authorize_workspace_on(
                     txn,
                     self.scope,
@@ -45,22 +55,8 @@ impl AsterDavFs {
                 )
                 .await
                 .map_err(super::super::map_product_mutation_error)?;
-                // The request's decision time, read after the authorization locks.
-                let now = request.now();
-                let lock_credentials = lock::submitted_credentials_on(
-                    txn,
-                    self.scope,
-                    self.root_folder_id,
-                    &conditions,
-                    now,
-                )
-                .await
-                .map_err(super::super::map_product_mutation_error)?;
-
-                lock_mutation
-                    .lock_ancestor_entities(self.scope, self.root_folder_id, destination, now)
-                    .await
-                    .map_err(map_ancestor_lock_error)?;
+                let lock_credentials = conditions.lock_credentials();
+                lock_mutation.lock_ancestor_entities(destination).await?;
                 let source_folder = match path_resolver::resolve_path_in_scope(
                     txn,
                     self.scope,
@@ -76,20 +72,6 @@ impl AsterDavFs {
                         .into_row(),
                     _ => return Err(AsterDavMutationError::FileSystem(FsError::Forbidden)),
                 };
-                revalidate_atomic_target(
-                    txn,
-                    lock_mutation.namespace_id(),
-                    self.scope,
-                    self.root_folder_id,
-                    AtomicTargetRevalidation {
-                        path: source,
-                        check_locks: operation == DavMutationOperation::Move,
-                        deep: false,
-                    },
-                    &conditions,
-                    now,
-                )
-                .await?;
                 let destination_node = match path_resolver::resolve_path_in_scope(
                     txn,
                     self.scope,
@@ -102,42 +84,6 @@ impl AsterDavFs {
                     Err(FsError::NotFound) => None,
                     Err(error) => return Err(AsterDavMutationError::FileSystem(error)),
                 };
-                let overwritten = destination_node.as_ref().and_then(|node| match node {
-                    ResolvedNode::File(file) => Some(DeletedResource::File(file.clone())),
-                    ResolvedNode::Folder(_) | ResolvedNode::Root => None,
-                });
-                if destination_node.is_some() {
-                    revalidate_atomic_target(
-                        txn,
-                        lock_mutation.namespace_id(),
-                        self.scope,
-                        self.root_folder_id,
-                        AtomicTargetRevalidation {
-                            path: destination,
-                            check_locks: true,
-                            deep: false,
-                        },
-                        &conditions,
-                        now,
-                    )
-                    .await?;
-                }
-                if let Some(parent) = destination.parent() {
-                    revalidate_atomic_target(
-                        txn,
-                        lock_mutation.namespace_id(),
-                        self.scope,
-                        self.root_folder_id,
-                        AtomicTargetRevalidation {
-                            path: &parent,
-                            check_locks: true,
-                            deep: false,
-                        },
-                        &conditions,
-                        now,
-                    )
-                    .await?;
-                }
                 let (destination_parent_id, destination_name) =
                     path_resolver::resolve_parent_in_scope(
                         txn,
@@ -147,6 +93,46 @@ impl AsterDavFs {
                     )
                     .await
                     .map_err(AsterDavMutationError::FileSystem)?;
+                ensure_valid_name(&destination_name)?;
+                if operation == DavMutationOperation::Move {
+                    let into_source = destination_node.as_ref().and_then(identity)
+                        == Some((EntityType::Folder, source_folder.id))
+                        || parent_inside_source(txn, source_folder.id, destination_parent_id)
+                            .await?;
+                    if into_source {
+                        return Err(AsterDavMutationError::FileSystem(FsError::Forbidden));
+                    }
+                }
+                ensure_overwrite_allowed(overwrite, destination_node.is_some())?;
+                let overwritten = destination_node.as_ref().and_then(|node| match node {
+                    ResolvedNode::File(file) => Some(file.clone()),
+                    ResolvedNode::Folder(_) | ResolvedNode::Root => None,
+                });
+                let destination_chain = lock_mutation.target(destination).await?;
+                // The decision time of the step, read after its last row lock; the new folder is
+                // dated with it too.
+                let now = lock_mutation.load_locks(request.clock()).await?;
+                if operation == DavMutationOperation::Move {
+                    lock_mutation
+                        .ensure_unlocked(&lock_credentials, source, LockDepth::Resource)
+                        .await?;
+                }
+                if let Some(chain) = &destination_chain {
+                    lock_mutation
+                        .ensure_chain_unlocked(&lock_credentials, chain, LockDepth::Resource)
+                        .await?;
+                }
+                lock_mutation
+                    .ensure_parent_unlocked(&lock_credentials, destination)
+                    .await?;
+                revalidate_http_conditions(
+                    txn,
+                    self.scope,
+                    self.root_folder_id,
+                    source,
+                    &conditions,
+                )
+                .await?;
                 let destination_folder = match destination_node {
                     Some(ResolvedNode::Folder(folder)) => Some(folder),
                     Some(ResolvedNode::File(file)) => {
@@ -154,7 +140,7 @@ impl AsterDavFs {
                             txn,
                             self.scope,
                             file.id,
-                            &lock_credentials.submitted(),
+                            &lock_credentials,
                             crate::services::workspace::activity::ActivitySource::Webdav,
                             request.clock(),
                         )
@@ -170,6 +156,21 @@ impl AsterDavFs {
                 let (destination_folder, created) = if let Some(folder) = destination_folder {
                     (folder, false)
                 } else {
+                    // The folder limit of a REST create applies to each collection a per-node
+                    // transfer creates too.
+                    crate::services::files::folder::hierarchy::ensure_insertion_depth_on(
+                        txn,
+                        self.scope,
+                        destination_parent_id,
+                        1,
+                    )
+                    .await
+                    .map_err(|error| match error {
+                        crate::errors::AsterError::ValidationError(_) => {
+                            AsterDavMutationError::FileSystem(FsError::BadRequest)
+                        }
+                        error => super::super::map_product_mutation_error(error),
+                    })?;
                     let created_by_username =
                         crate::services::workspace::storage::load_scope_actor_username(
                             txn, self.scope,
@@ -206,18 +207,18 @@ impl AsterDavFs {
                 )
                 .await
                 .map_err(AsterDavMutationError::FileSystem)?;
-                lock_mutation
-                    .rebind_destination_root_locks(
-                        destination,
-                        EntityType::Folder,
-                        destination_folder.id,
-                    )
-                    .await
-                    .map_err(map_atomic_lock_error)?;
-                lock_mutation
-                    .finish()
-                    .await
-                    .map_err(map_atomic_lock_error)?;
+                if let Some(chain) = &destination_chain {
+                    lock_mutation
+                        .rebind_locks_rooted_at(
+                            chain,
+                            LockRoot::Folder {
+                                folder_id: destination_folder.id,
+                            },
+                            destination,
+                        )
+                        .await?;
+                }
+                lock_mutation.finish().await?;
                 effects.publish_storage_change(storage_change::StorageChangeEvent::new(
                     if created {
                         storage_change::StorageChangeKind::FolderCreated
@@ -239,7 +240,7 @@ impl AsterDavFs {
         )
         .await?;
         if let Some(overwritten) = overwritten.as_ref() {
-            self.log_deleted_resource(destination, overwritten).await;
+            self.log_deleted_file(destination, overwritten).await;
         }
         self.log_folder_transfer(
             if operation == DavMutationOperation::Move {
@@ -253,6 +254,12 @@ impl AsterDavFs {
             &destination_folder,
         )
         .await;
-        Ok(())
+        Ok(
+            (created && operation == DavMutationOperation::Move).then(|| CreatedCollection {
+                source_id: source_folder.id,
+                folder_id: destination_folder.id,
+                path: destination.clone(),
+            }),
+        )
     }
 }

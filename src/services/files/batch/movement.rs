@@ -158,7 +158,7 @@ pub(crate) async fn batch_move_in_scope(
         if let Err(error) = crate::services::files::lock::enforce_file_mutation(
             state.writer_db(),
             file,
-            &crate::services::files::lock::SubmittedLockCredentials::none(),
+            &crate::services::files::lock::LockMutationCredentials::None,
             &state.forge_stores.clock,
         )
         .await
@@ -209,7 +209,7 @@ pub(crate) async fn batch_move_in_scope(
             state.writer_db(),
             folder,
             aster_drive_model::types::LockDepth::Infinity,
-            &crate::services::files::lock::SubmittedLockCredentials::none(),
+            &crate::services::files::lock::LockMutationCredentials::None,
             &state.forge_stores.clock,
         )
         .await
@@ -313,7 +313,7 @@ pub(crate) async fn batch_move_in_scope(
                     let current = crate::services::files::lock::enforce_file_mutation_on(
                         txn,
                         snapshot,
-                        &crate::services::files::lock::SubmittedLockCredentials::none(),
+                        &crate::services::files::lock::LockMutationCredentials::None,
                         &state.forge_stores.clock,
                     )
                     .await?;
@@ -340,7 +340,7 @@ pub(crate) async fn batch_move_in_scope(
                     access
                         .collection(
                             parent,
-                            &crate::services::files::lock::SubmittedLockCredentials::none(),
+                            &crate::services::files::lock::LockMutationCredentials::None,
                         )
                         .await?;
                 }
@@ -429,7 +429,7 @@ async fn revalidate_batch_folder_move<C: aster_forge_db::transaction::InTransact
             db,
             &folder,
             aster_drive_model::types::LockDepth::Infinity,
-            &crate::services::files::lock::SubmittedLockCredentials::none(),
+            &crate::services::files::lock::LockMutationCredentials::None,
             clock,
         )
         .await?;

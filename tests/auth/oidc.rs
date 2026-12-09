@@ -170,7 +170,7 @@ async fn admin_cannot_remove_last_external_provider_when_local_methods_are_disab
             .forge_stores
             .system_config
             .upsert(aster_forge_config::SystemConfigUpsert {
-                key: key,
+                key,
                 value: "false",
                 visibility: None,
                 sensitivity: None,
@@ -984,10 +984,10 @@ async fn admin_external_auth_provider_test_reports_an_unreachable_issuer_as_unav
     );
 }
 
-/// The provider answers discovery with another issuer's metadata: a bad request, for the
-/// administrator's test and for a sign-in on the stored provider alike.
+/// The provider answers discovery with another issuer's metadata: a bad request for the
+/// administrator's test, an unavailable service for a sign-in on the stored provider.
 #[actix_web::test]
-async fn discovery_the_provider_answers_badly_is_a_bad_request() {
+async fn discovery_the_provider_answers_badly_reports_an_invalid_provider() {
     let (mock_provider, server) = start_mock_external_auth_provider().await;
     let state = common::setup().await;
     configure_oidc_public_site_url(&state);
@@ -1016,11 +1016,19 @@ async fn discovery_the_provider_answers_badly_is_a_bad_request() {
         .insert_header(("Origin", TEST_BROWSER_ORIGIN))
         .set_json(serde_json::json!({ "return_path": "/files" }))
         .to_request();
-    for (case, request) in [("admin test", admin_test), ("sign-in", sign_in)] {
+    for (case, request, status) in [
+        ("admin test", admin_test, 400_u16),
+        ("sign-in", sign_in, 503),
+    ] {
         let resp = test::call_service(&app, request).await;
-        assert_eq!(resp.status(), 400, "{case}");
+        assert_eq!(resp.status(), status, "{case}");
         let body: Value = test::read_body_json(resp).await;
-        assert_eq!(body["code"], "bad_request", "{case}");
+        assert_eq!(
+            body["code"],
+            ApiErrorCode::ExternalAuthProviderInvalid.as_str(),
+            "{case}"
+        );
+        assert_eq!(body["error"]["retryable"], false, "{case}");
         assert!(
             body["msg"]
                 .as_str()

@@ -7,7 +7,8 @@ use std::time::Duration;
 
 use aster_forge_webdav::{
     DavBackendErrorKind, DavDirectoryEntry, DavDirectoryEnumerator, DavDirectoryPageRequest,
-    DavFileSystem, DavPath, DavWriteHandle, DavWriteOptions, DavWriteSystem, FsError,
+    DavFileSystem, DavMutationCredentials, DavPath, DavPrincipal, DavPrincipalId, DavWriteError,
+    DavWriteHandle, DavWriteMode, DavWriteOptions, DavWriteSystem, FsError,
 };
 use bytes::Bytes;
 use sea_orm::{ActiveModelTrait, Set};
@@ -20,14 +21,13 @@ fn write_temp_fixture(name: &str, contents: &str) -> String {
     path
 }
 
-fn write_open_options(create_new: bool) -> DavWriteOptions {
+fn write_open_options(user_id: i64) -> DavWriteOptions {
     DavWriteOptions {
-        truncate: true,
-        create: false,
-        create_new,
         expected_length: None,
         checksum: None,
-        credentials: Default::default(),
+        credentials: DavMutationCredentials::without_tokens(DavPrincipal::Authenticated(
+            DavPrincipalId::new(user_id.to_string()).unwrap(),
+        )),
     }
 }
 
@@ -742,7 +742,11 @@ async fn test_aster_dav_fs_deep_write_create_new_and_overwrite_boundaries() {
 
     let new_file_path = DavPath::new("/projects/docs/reports/new.txt").unwrap();
     let mut new_file = dav_fs
-        .open_write(&new_file_path, write_open_options(true))
+        .open_write(
+            &new_file_path,
+            DavWriteMode::CreateOnly,
+            write_open_options(user.id),
+        )
         .await
         .unwrap();
     new_file
@@ -759,12 +763,22 @@ async fn test_aster_dav_fs_deep_write_create_new_and_overwrite_boundaries() {
     assert_eq!(stored.size, "first version".len() as i64);
 
     assert!(matches!(
-        dav_fs.open_write(&new_file_path, write_open_options(true)).await,
-        Err(error) if error.kind == DavBackendErrorKind::AlreadyExists
+        dav_fs
+            .open_write(
+                &new_file_path,
+                DavWriteMode::CreateOnly,
+                write_open_options(user.id)
+            )
+            .await,
+        Err(DavWriteError::PreconditionFailed)
     ));
 
     let mut overwrite = dav_fs
-        .open_write(&new_file_path, write_open_options(false))
+        .open_write(
+            &new_file_path,
+            DavWriteMode::ReplaceOnly,
+            write_open_options(user.id),
+        )
         .await
         .unwrap();
     overwrite
@@ -784,10 +798,11 @@ async fn test_aster_dav_fs_deep_write_create_new_and_overwrite_boundaries() {
         dav_fs
             .open_write(
                 &DavPath::new("/projects/missing/new.txt").unwrap(),
-                write_open_options(false),
+                DavWriteMode::ReplaceOnly,
+                write_open_options(user.id),
             )
             .await,
-        Err(error) if error.kind == DavBackendErrorKind::Conflict
+        Err(DavWriteError::Backend(error)) if error.kind == DavBackendErrorKind::Conflict
     ));
 
     let parent_names = [projects.name, docs.name, reports.name];
@@ -799,10 +814,9 @@ async fn test_aster_dav_fs_copy_file_publishes_storage_event() {
     use aster_drive::services::events::storage_change::{
         StorageChangeKind, StorageChangeWorkspace,
     };
-    use aster_drive::webdav::backend::AsterDavFs;
     use aster_drive::webdav::backend::path_resolver::{ResolvedNode, resolve_path};
 
-    let state = common::setup().await;
+    let (app, state) = setup_with_webdav!(with_state);
     let user = common::create_test_account(
         &state,
         "davfscopyfile",
@@ -815,11 +829,17 @@ async fn test_aster_dav_fs_copy_file_publishes_storage_event() {
         seed_nested_file(&state, user.id, None).await;
 
     let mut rx = state.storage_change_bus.subscribe();
-    let dav_fs = AsterDavFs::new(state.clone(), user.id, None);
 
-    let source = DavPath::new("/projects/docs/reports/q1.txt").unwrap();
     let destination = DavPath::new("/projects/docs/reports/q1-copy.txt").unwrap();
-    dav_fs.copy(&source, &destination).await.unwrap();
+    let auth = crate::lock_support::account(&state, user.id, None, None).await;
+    let copy = dav!(
+        app,
+        auth,
+        "COPY",
+        "/webdav/projects/docs/reports/q1.txt",
+        [("Destination", "/webdav/projects/docs/reports/q1-copy.txt")]
+    );
+    assert_eq!(copy.0, 201);
 
     let event = recv_storage_event(&mut rx).await;
     assert_eq!(event.kind, StorageChangeKind::FileCreated);
@@ -846,10 +866,9 @@ async fn test_aster_dav_fs_remove_dir_publishes_storage_event() {
     use aster_drive::services::events::storage_change::{
         StorageChangeKind, StorageChangeWorkspace,
     };
-    use aster_drive::webdav::backend::AsterDavFs;
     use aster_drive::webdav::backend::path_resolver::resolve_path;
 
-    let state = common::setup().await;
+    let (app, state) = setup_with_webdav!(with_state);
     let user = common::create_test_account(
         &state,
         "davfsremovedir",
@@ -862,10 +881,10 @@ async fn test_aster_dav_fs_remove_dir_publishes_storage_event() {
         seed_nested_file(&state, user.id, None).await;
 
     let mut rx = state.storage_change_bus.subscribe();
-    let dav_fs = AsterDavFs::new(state.clone(), user.id, None);
 
     let target = DavPath::new("/projects/docs/").unwrap();
-    dav_fs.remove_dir(&target).await.unwrap();
+    let auth = crate::lock_support::account(&state, user.id, None, None).await;
+    assert_eq!(dav!(app, auth, "DELETE", "/webdav/projects/docs/").0, 204);
 
     let event = recv_storage_event(&mut rx).await;
     assert_eq!(event.kind, StorageChangeKind::FolderTrashed);
@@ -888,10 +907,9 @@ async fn test_aster_dav_fs_copy_folder_publishes_storage_event() {
     use aster_drive::services::events::storage_change::{
         StorageChangeKind, StorageChangeWorkspace,
     };
-    use aster_drive::webdav::backend::AsterDavFs;
     use aster_drive::webdav::backend::path_resolver::{ResolvedNode, resolve_path};
 
-    let state = common::setup().await;
+    let (app, state) = setup_with_webdav!(with_state);
     let user = common::create_test_account(
         &state,
         "davfscopyfolder",
@@ -904,11 +922,16 @@ async fn test_aster_dav_fs_copy_folder_publishes_storage_event() {
         seed_nested_file(&state, user.id, None).await;
 
     let mut rx = state.storage_change_bus.subscribe();
-    let dav_fs = AsterDavFs::new(state.clone(), user.id, None);
 
-    let source = DavPath::new("/projects/docs/").unwrap();
-    let destination = DavPath::new("/projects/docs-copy/").unwrap();
-    dav_fs.copy(&source, &destination).await.unwrap();
+    let auth = crate::lock_support::account(&state, user.id, None, None).await;
+    let copy = dav!(
+        app,
+        auth,
+        "COPY",
+        "/webdav/projects/docs/",
+        [("Destination", "/webdav/projects/docs-copy/")]
+    );
+    assert_eq!(copy.0, 201);
 
     let event = recv_storage_event(&mut rx).await;
     assert_eq!(event.kind, StorageChangeKind::FolderCreated);

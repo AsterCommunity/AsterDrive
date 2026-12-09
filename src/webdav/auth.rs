@@ -334,10 +334,10 @@ mod tests {
         .await
         .expect("webdav auth test migrations should succeed");
 
-        let runtime_config = Arc::new(
-            RuntimeConfig::with_password_hash_policy(1, password_hash_policy(16))
-                .expect("webdav auth test password hash policy should be valid"),
-        );
+        let runtime_config = Arc::new(RuntimeConfig::with_password_hash_policy(
+            aster_forge_auth::PasswordHashConcurrency::new::<1>(),
+            password_hash_policy(16),
+        ));
         let cache = cache::create_cache(
             &CacheConfig::default(),
             aster_forge_cache::CacheBackendFailurePolicy::ReturnError,
@@ -413,7 +413,8 @@ mod tests {
                 .password_hash_runtime()
                 .hash_password(&password)
                 .await
-                .expect("webdav auth test password hash should work")),
+                .expect("webdav auth test password hash should work")
+                .into_string()),
             root_folder_id: Set(root_folder_id),
             is_active: Set(true),
             created_at: Set(now),
@@ -563,7 +564,8 @@ mod tests {
             .password_hash_runtime()
             .hash_password("new-webdav-password")
             .await
-            .unwrap());
+            .unwrap()
+            .into_string());
         active.update(state.writer_db()).await.unwrap();
         assert!(matches!(
             authenticate_webdav(&basic_request(&username, &password), &state).await,
@@ -701,7 +703,8 @@ mod tests {
             .password_hash_runtime()
             .hash_password("new-webdav-password")
             .await
-            .expect("webdav auth test password hash should work"));
+            .expect("webdav auth test password hash should work")
+            .into_string());
         active
             .update(state.writer_db())
             .await

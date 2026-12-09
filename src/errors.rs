@@ -21,6 +21,25 @@ pub struct AsterErrorPayload {
     storage_context: Option<StorageErrorContext>,
     database_error_kind: Option<aster_forge_db::DatabaseErrorKind>,
     database_commit_outcome_uncertain: bool,
+    blocking_lock: Option<BlockingLockFact>,
+}
+
+/// The lock that refused a change, for a protocol whose response names it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct BlockingLockFact {
+    /// Row id of the lock.
+    pub lock_id: i64,
+    /// Why the lock refused.
+    pub refusal: LockRefusalKind,
+}
+
+/// Why a lock refused a change.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum LockRefusalKind {
+    /// The request did not present the lock's token.
+    TokenNotSubmitted,
+    /// The request presented the token, but its principal may not use the lock.
+    NotUsable,
 }
 
 impl AsterErrorPayload {
@@ -32,6 +51,7 @@ impl AsterErrorPayload {
             storage_context: None,
             database_error_kind: None,
             database_commit_outcome_uncertain: false,
+            blocking_lock: None,
         }
     }
 
@@ -168,6 +188,23 @@ macro_rules! define_errors {
             pub fn database_commit_outcome_uncertain(&self) -> bool {
                 match self {
                     $(AsterError::$variant(payload) => payload.database_commit_outcome_uncertain(),)*
+                }
+            }
+
+            /// The lock that refused the change, when a lock check produced this error.
+            pub(crate) fn blocking_lock(&self) -> Option<BlockingLockFact> {
+                match self {
+                    $(AsterError::$variant(payload) => payload.blocking_lock,)*
+                }
+            }
+
+            /// Records the lock that refused the change.
+            pub(crate) fn with_blocking_lock(self, fact: BlockingLockFact) -> Self {
+                match self {
+                    $(AsterError::$variant(mut payload) => {
+                        payload.blocking_lock = Some(fact);
+                        AsterError::$variant(payload)
+                    })*
                 }
             }
 
@@ -327,6 +364,9 @@ define_errors! {
 
     // ========== E067: external auth provider unreachable ==========
     ExternalAuthProviderUnavailable("E067", "External Auth Provider Unavailable"),
+
+    // ========== E068: external auth provider reply or configuration wrong ==========
+    ExternalAuthProviderInvalid("E068", "External Auth Provider Invalid"),
 }
 
 impl AsterError {
@@ -430,6 +470,7 @@ impl AsterError {
             Self::ExternalAuthProviderUnavailable(_) => {
                 ApiErrorCode::ExternalAuthProviderUnavailable
             }
+            Self::ExternalAuthProviderInvalid(_) => ApiErrorCode::ExternalAuthProviderInvalid,
         }
     }
 
@@ -519,7 +560,8 @@ impl AsterError {
 
             Self::MailNotConfigured(_)
             | Self::MailDeliveryFailed(_)
-            | Self::ExternalAuthProviderUnavailable(_) => StatusCode::SERVICE_UNAVAILABLE,
+            | Self::ExternalAuthProviderUnavailable(_)
+            | Self::ExternalAuthProviderInvalid(_) => StatusCode::SERVICE_UNAVAILABLE,
 
             _ => StatusCode::INTERNAL_SERVER_ERROR,
         }
@@ -570,7 +612,8 @@ impl AsterError {
             | Self::RateLimited(_)
             | Self::MailNotConfigured(_)
             | Self::MailDeliveryFailed(_)
-            | Self::ExternalAuthProviderUnavailable(_) => ResponseLogLevel::Warn,
+            | Self::ExternalAuthProviderUnavailable(_)
+            | Self::ExternalAuthProviderInvalid(_) => ResponseLogLevel::Warn,
             Self::StorageDriverError(_)
                 if self.api_error_code_override()
                     == Some(ApiErrorCode::UploadCapacityUnavailable) =>

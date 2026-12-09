@@ -44,39 +44,25 @@ const TEST_DATABASE_BACKEND_ENV: &str = "ASTER_TEST_DATABASE_BACKEND";
 pub const TEST_FUTURE_SHARE_EXPIRY_RFC3339: &str = "2099-12-31T23:59:59Z";
 pub const DELTAV_VERSION_HREF_PREFIX: &str = "/webdav/.asterdrive-deltav/versions/";
 
-/// A process clock over the system clock, for drivers and clients a test builds by hand.
-pub fn system_clock() -> aster_forge_db::clock::Clock {
-    aster_forge_db::clock::Clock::new(std::sync::Arc::new(aster_forge_utils::time::SystemClock))
-}
-
 pub fn deltav_version_entries(xml: &str) -> Vec<(String, String)> {
-    use aster_forge_webdav::DavXmlElement as Element;
-
-    let multistatus = Element::parse_reader(std::io::Cursor::new(xml.as_bytes()))
+    let document = aster_forge_xml::BorrowedDocument::parse(xml.as_bytes())
         .expect("DeltaV Multi-Status XML should parse");
-    multistatus
+    document
+        .root()
         .child_elements()
-        .filter(|element| element.name == "response")
+        .filter(|element| element.name() == "response")
         .filter_map(|response| {
-            let href = response
-                .child_elements()
-                .find(|element| element.name == "href")
-                .and_then(Element::text)?;
+            let href = response.get_child("href")?.text()?.into_owned();
             if !href.starts_with(DELTAV_VERSION_HREF_PREFIX) {
                 return None;
             }
             let version_name = response
                 .child_elements()
-                .filter(|element| element.name == "propstat")
-                .filter_map(|propstat| {
-                    propstat
-                        .child_elements()
-                        .find(|element| element.name == "prop")
-                })
-                .flat_map(Element::child_elements)
-                .filter(|property| property.name == "version-name")
-                .filter_map(Element::text)
-                .find(|value| !value.is_empty())?;
+                .filter(|element| element.name() == "propstat")
+                .filter_map(|propstat| propstat.get_child("prop")?.get_child("version-name"))
+                .filter_map(|property| property.text())
+                .find(|value| !value.is_empty())?
+                .into_owned();
             Some((href, version_name))
         })
         .collect()
@@ -1229,14 +1215,13 @@ pub async fn configure_test_password_hash_policy(state: &mut PrimaryAppState, me
 pub async fn configure_test_password_hash_runtime(
     state: &mut PrimaryAppState,
     memory_kib: u32,
-    max_concurrency: usize,
+    max_concurrency: u32,
 ) {
     let runtime_config = std::sync::Arc::new(
         aster_drive::config::RuntimeConfig::with_password_hash_policy(
-            max_concurrency,
+            max_concurrency.try_into().unwrap(),
             test_password_hash_policy(memory_kib),
-        )
-        .unwrap(),
+        ),
     );
     runtime_config
         .reload(&state.forge_stores.system_config)
@@ -1715,7 +1700,7 @@ async fn setup_with_database_url_and_pool_size(
                 "test-storage-credential-secret-key-for-integration-tests".to_string(),
             webdav_auth_cache_secret: "test-webdav-auth-cache-secret-for-integration-tests"
                 .to_string(),
-            password_hash_max_concurrency: 1,
+            password_hash_max_concurrency: aster_forge_auth::PasswordHashConcurrency::new::<1>(),
             bootstrap_insecure_cookies: true,
         },
         ..Default::default()
@@ -1807,8 +1792,10 @@ async fn setup_with_database_url_and_pool_size(
 
     let password_hash_policy = test_password_hash_policy(8);
     let runtime_config = std::sync::Arc::new(
-        aster_drive::config::RuntimeConfig::with_password_hash_policy(1, password_hash_policy)
-            .unwrap(),
+        aster_drive::config::RuntimeConfig::with_password_hash_policy(
+            aster_forge_auth::PasswordHashConcurrency::new::<1>(),
+            password_hash_policy,
+        ),
     );
     runtime_config.reload(&config_store).await.unwrap();
 
@@ -2603,12 +2590,17 @@ pub async fn audit_entries(
     }
 }
 
+/// A Forge clock over the system time, for stores and migrations whose time a test does not move.
+pub fn system_clock() -> aster_forge_db::clock::Clock {
+    aster_forge_db::clock::Clock::new(Arc::new(aster_forge_utils::time::SystemClock))
+}
+
 /// The audit store over a database another process migrated, after checking its schema.
 pub async fn existing_audit_store(
     db: &sea_orm::DatabaseConnection,
 ) -> aster_forge_audit::AuditLogStore {
     use aster_forge_db::schema::ForgeStore as _;
-    let ready = aster_forge_db::schema::SchemaPreflight::new(db)
+    let ready = aster_forge_db::schema::SchemaPreflight::new(db, system_clock())
         .require::<aster_forge_audit::AuditLogStore>()
         .run()
         .await
@@ -2638,7 +2630,7 @@ pub async fn existing_scheduled_task_store(
     db: &sea_orm::DatabaseConnection,
 ) -> aster_forge_tasks::ScheduledTaskDbStore {
     use aster_forge_db::schema::ForgeStore as _;
-    let ready = aster_forge_db::schema::SchemaPreflight::new(db)
+    let ready = aster_forge_db::schema::SchemaPreflight::new(db, system_clock())
         .require::<aster_forge_tasks::ScheduledTaskDbStore>()
         .run()
         .await
@@ -2652,7 +2644,7 @@ pub async fn existing_runtime_lease_store(
     db: &sea_orm::DatabaseConnection,
 ) -> aster_forge_runtime::RuntimeLeaseDbStore {
     use aster_forge_db::schema::ForgeStore as _;
-    let ready = aster_forge_db::schema::SchemaPreflight::new(db)
+    let ready = aster_forge_db::schema::SchemaPreflight::new(db, system_clock())
         .require::<aster_forge_runtime::RuntimeLeaseDbStore>()
         .run()
         .await
@@ -2666,7 +2658,7 @@ pub async fn existing_mail_outbox_store(
     db: &sea_orm::DatabaseConnection,
 ) -> aster_forge_mail::MailOutboxStore {
     use aster_forge_db::schema::ForgeStore as _;
-    let ready = aster_forge_db::schema::SchemaPreflight::new(db)
+    let ready = aster_forge_db::schema::SchemaPreflight::new(db, system_clock())
         .require::<aster_forge_mail::MailOutboxStore>()
         .run()
         .await
@@ -2684,7 +2676,7 @@ pub async fn existing_system_config_store(
     db: &sea_orm::DatabaseConnection,
 ) -> aster_forge_config::SystemConfigStore {
     use aster_forge_db::schema::ForgeStore as _;
-    let ready = aster_forge_db::schema::SchemaPreflight::new(db)
+    let ready = aster_forge_db::schema::SchemaPreflight::new(db, system_clock())
         .require::<aster_forge_config::SystemConfigStore>()
         .run()
         .await

@@ -303,11 +303,10 @@ async fn load_overwrite_context(
     };
 
     let old_file = verify_file_access(state, scope, existing_id).await?;
-    let submitted = lock_credentials.submitted();
     crate::services::files::lock::enforce_file_mutation(
         state.writer_db(),
         &old_file,
-        &submitted,
+        lock_credentials,
         &state.forge_stores.clock,
     )
     .await?;

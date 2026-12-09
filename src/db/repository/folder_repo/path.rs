@@ -483,6 +483,62 @@ pub(crate) async fn find_subtree_height<C: ConnectionTrait>(
     Ok(depth + 1)
 }
 
+/// The live folder `root_id` and every live folder below it, the root first, in one query.
+/// The caller serializes workspace mutations, so the tree does not change under the result.
+pub(crate) async fn find_subtree_ids<C: ConnectionTrait>(
+    db: &C,
+    scope: super::common::FolderScope,
+    root_id: i64,
+) -> Result<Vec<i64>> {
+    #[derive(FromQueryResult)]
+    struct Member {
+        id: i64,
+    }
+
+    let backend = db.get_database_backend();
+    let maximum_depth = aster_drive_model::types::folder::MAX_FOLDER_DEPTH;
+    let (scope_column, scope_id) = match scope {
+        super::common::FolderScope::Personal { user_id } => ("owner_user_id", user_id),
+        super::common::FolderScope::Team { team_id } => ("team_id", team_id),
+    };
+    let (root_placeholder, scope_placeholder, depth_type) = match backend {
+        DbBackend::Postgres => ("$1", "$2", "BIGINT"),
+        DbBackend::MySql => ("?", "?", "SIGNED"),
+        _ => ("?", "?", "INTEGER"),
+    };
+    let hint = match backend {
+        DbBackend::MySql => format!(
+            "/*+ SET_VAR(cte_max_recursion_depth = {}) */",
+            maximum_depth + 1
+        ),
+        _ => String::new(),
+    };
+    let sql = format!(
+        "WITH RECURSIVE subtree (id, depth) AS ( \
+             SELECT f.id, CAST(0 AS {depth_type}) FROM folders f \
+             WHERE f.id = {root_placeholder} AND f.{scope_column} = {scope_placeholder} \
+               AND f.deleted_at IS NULL \
+             UNION ALL \
+             SELECT child.id, subtree.depth + 1 FROM folders child \
+             JOIN subtree ON child.parent_id = subtree.id \
+             WHERE child.{scope_column} = {scope_placeholder} \
+               AND child.deleted_at IS NULL AND subtree.depth < {maximum_depth} \
+         ) SELECT {hint} id FROM subtree ORDER BY depth, id"
+    );
+    let mut values = vec![root_id.into(), scope_id.into()];
+    if backend != DbBackend::Postgres {
+        values.push(scope_id.into());
+    }
+    let members = Member::find_by_statement(Statement::from_sql_and_values(backend, sql, values))
+        .all(db)
+        .await
+        .map_err(AsterError::from)?;
+    if members.is_empty() {
+        return Err(AsterError::folder_not_found(format!("folder #{root_id}")));
+    }
+    Ok(members.into_iter().map(|member| member.id).collect())
+}
+
 fn requested_segments_subquery(segments: &[String]) -> Result<sea_orm::sea_query::SelectStatement> {
     Ok(Query::select()
         .column(Asterisk)

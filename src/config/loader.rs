@@ -5,6 +5,7 @@ use super::paths::{
 };
 use super::schema::Config;
 use crate::errors::{AsterError, MapAsterErr, Result};
+use aster_forge_auth::{BoundedSetting, PasswordHashConcurrencyBounds};
 use aster_forge_config::config_migrations::{
     ConfigMigration, ConfigMigrationError, ConfigMigrations, LEGACY_LOGGING_OUTPUTS,
     migrate_config, migrate_config_read_only,
@@ -121,6 +122,16 @@ fn map_static_config_error(error: config::ConfigError) -> AsterError {
         return AsterError::config_error(format!(
             "invalid static configuration TOML in {} at {position} (values redacted)",
             uri.as_deref().unwrap_or("<inline>"),
+        ));
+    }
+    if let config::ConfigError::At { key: Some(key), .. }
+    | config::ConfigError::Type { key: Some(key), .. } = &error
+        && key == "auth.password_hash_max_concurrency"
+    {
+        return AsterError::config_error(format!(
+            "{key} must be a whole number from {} to {}",
+            PasswordHashConcurrencyBounds::MIN,
+            PasswordHashConcurrencyBounds::MAX
         ));
     }
     // Unknown-field diagnostics contain only schema keys: the section path the parser

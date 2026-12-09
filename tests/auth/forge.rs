@@ -10,7 +10,7 @@ use aster_drive::{
 };
 use aster_drive_model::entities::auth_session;
 use aster_drive_model::types::{AuditAction, UserStatus};
-use aster_forge_auth::{AuthTokenType, JwtKey, JwtPolicy, JwtVerifier, TokenClaims};
+use aster_forge_auth::{AuthTokenType, JwtDomain, JwtKey, JwtLeeway, JwtVerifier, TokenClaims};
 use aster_forge_cache::{CacheBackend, CacheExt};
 use sea_orm::{
     ActiveModelTrait, ColumnTrait, ConnectionTrait, EntityTrait, IntoActiveModel, PaginatorTrait,
@@ -122,7 +122,8 @@ async fn fixture() -> (PrimaryAppState, String, String, i64) {
 fn claims(state: &PrimaryAppState, token: &str, kind: AuthTokenType) -> TokenClaims {
     JwtVerifier::new(
         JwtKey::hmac(state.config.auth.jwt_secret.as_bytes()).unwrap(),
-        JwtPolicy::new("aster-drive", "aster-drive-web", 900, 604800).unwrap(),
+        JwtDomain::new("aster-drive", "aster-drive-web").unwrap(),
+        JwtLeeway::secs::<0>(),
         state.forge_stores.time_source.clone(),
     )
     .verify(token, kind)

@@ -5,8 +5,10 @@ use std::collections::HashSet;
 
 use crate::api::pagination::AdminShareSortBy;
 use crate::errors::{AsterError, Result};
+use aster_drive_model::entities::folder;
 use aster_drive_model::entities::share::{self, Entity as Share};
 use aster_forge_api::SortOrder;
+use aster_forge_db::lock::{Locked, LockingSelect};
 use aster_forge_db::pagination::fetch_offset_page;
 use aster_forge_db::sort::{order_by_column_with_id, order_by_id};
 use sea_orm::{
@@ -475,6 +477,36 @@ pub async fn delete_by_folder_ids<C: ConnectionTrait>(db: &C, folder_ids: &[i64]
         .await
         .map_err(AsterError::from)?;
     Ok(res.rows_affected)
+}
+
+/// Points the shares of the folder `from` at `to` and returns their tokens.
+///
+/// Creating a share locks its folder row first, so with both rows locked no share can appear
+/// meanwhile. The locking read also sees rows newer than the transaction's MySQL snapshot. The
+/// workspace filter lets both statements use an index, so they lock only this folder's shares.
+pub(crate) async fn rebind_folder<C: aster_forge_db::transaction::InTransaction>(
+    txn: &C,
+    from: &Locked<'_, folder::Model>,
+    to: &Locked<'_, folder::Model>,
+) -> Result<Vec<String>> {
+    let scope = match (from.team_id, from.owner_user_id) {
+        (Some(team_id), _) => ShareScope::Team { team_id },
+        (None, Some(user_id)) => ShareScope::Personal { user_id },
+        (None, None) => return Err(AsterError::internal_error("folder has no workspace")),
+    };
+    let of_folder = || scope_condition(scope).add(share::Column::FolderId.eq(from.id));
+    let shares = Share::find()
+        .filter(of_folder())
+        .all_for_update(txn)
+        .await
+        .map_err(AsterError::from)?;
+    Share::update_many()
+        .col_expr(share::Column::FolderId, Expr::value(Some(to.id)))
+        .filter(of_folder())
+        .exec(txn)
+        .await
+        .map_err(AsterError::from)?;
+    Ok(shares.iter().map(|share| share.token.clone()).collect())
 }
 
 /// 原子递增 view_count

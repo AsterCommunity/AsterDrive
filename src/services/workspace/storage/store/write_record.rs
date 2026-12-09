@@ -138,7 +138,7 @@ pub(super) async fn write_file_record_from_temp<C: aster_forge_db::transaction::
         updated
     } else {
         let creation = access
-            .for_file_creation(folder_id, &lock_credentials.submitted())
+            .for_file_creation(folder_id, lock_credentials)
             .await?;
         create_file_from_blob(CreateFileFromBlobParams {
             creation: &creation,

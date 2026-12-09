@@ -978,15 +978,19 @@ async fn team_root_lock_rolls_back_recreated_namespace_after_team_deletion() {
     let path = DavPath::new("/").unwrap();
     assert!(
         matches!(
-            team.lock(DavLockAcquireRequest {
-                path: &path,
-                principal: None,
-                owner: None,
-                timeout: Some(std::time::Duration::from_secs(60)),
-                shared: false,
-                deep: true,
-                credentials: DavMutationCredentials::default(),
-            })
+            team.lock(
+                DavLockAcquireRequest::new(
+                    &path,
+                    None,
+                    Some(std::time::Duration::from_secs(60)),
+                    aster_forge_webdav::DavLockScope::Exclusive,
+                    aster_forge_webdav::DavTreeDepth::Infinity,
+                    DavMutationCredentials::without_tokens(
+                        crate::services::files::lock::webdav_principal(fixture.user.id),
+                    ),
+                )
+                .expect("an authenticated principal may lock")
+            )
             .await,
             Err(DavLockError::Backend)
         ),
@@ -1036,30 +1040,38 @@ async fn concurrent_webdav_locks_share_one_owner_quota_across_workspaces() {
         let path = DavPath::new("/").unwrap();
         personal_start.wait().await;
         personal
-            .lock(DavLockAcquireRequest {
-                path: &path,
-                principal: None,
-                owner: None,
-                timeout: Some(std::time::Duration::from_secs(60)),
-                shared: false,
-                deep: true,
-                credentials: DavMutationCredentials::default(),
-            })
+            .lock(
+                DavLockAcquireRequest::new(
+                    &path,
+                    None,
+                    Some(std::time::Duration::from_secs(60)),
+                    aster_forge_webdav::DavLockScope::Exclusive,
+                    aster_forge_webdav::DavTreeDepth::Infinity,
+                    DavMutationCredentials::without_tokens(
+                        crate::services::files::lock::webdav_principal(fixture.user.id),
+                    ),
+                )
+                .expect("an authenticated principal may lock"),
+            )
             .await
     });
     let team_start = start.clone();
     let team_task = tokio::spawn(async move {
         let path = DavPath::new("/").unwrap();
         team_start.wait().await;
-        team.lock(DavLockAcquireRequest {
-            path: &path,
-            principal: None,
-            owner: None,
-            timeout: Some(std::time::Duration::from_secs(60)),
-            shared: false,
-            deep: true,
-            credentials: DavMutationCredentials::default(),
-        })
+        team.lock(
+            DavLockAcquireRequest::new(
+                &path,
+                None,
+                Some(std::time::Duration::from_secs(60)),
+                aster_forge_webdav::DavLockScope::Exclusive,
+                aster_forge_webdav::DavTreeDepth::Infinity,
+                DavMutationCredentials::without_tokens(
+                    crate::services::files::lock::webdav_principal(fixture.user.id),
+                ),
+            )
+            .expect("an authenticated principal may lock"),
+        )
         .await
     });
     start.wait().await;
@@ -1160,15 +1172,19 @@ async fn lock_null_quota_failure_cleans_staged_empty_file() {
     let before = snapshot_dir_tree(&storage_root).unwrap();
 
     let result = lock_system
-        .lock(DavLockAcquireRequest {
-            path: &missing_path,
-            principal: None,
-            owner: None,
-            timeout: Some(std::time::Duration::from_secs(60)),
-            shared: false,
-            deep: false,
-            credentials: DavMutationCredentials::default(),
-        })
+        .lock(
+            DavLockAcquireRequest::new(
+                &missing_path,
+                None,
+                Some(std::time::Duration::from_secs(60)),
+                aster_forge_webdav::DavLockScope::Exclusive,
+                aster_forge_webdav::DavTreeDepth::Zero,
+                DavMutationCredentials::without_tokens(
+                    crate::services::files::lock::webdav_principal(fixture.user.id),
+                ),
+            )
+            .expect("an authenticated principal may lock"),
+        )
         .await;
     assert!(
         matches!(result, Err(DavLockError::LimitExceeded)),
@@ -1254,15 +1270,19 @@ async fn expired_webdav_lock_does_not_consume_owner_quota() {
     );
     let path = DavPath::new("/").unwrap();
     let active = team
-        .lock(DavLockAcquireRequest {
-            path: &path,
-            principal: None,
-            owner: None,
-            timeout: Some(std::time::Duration::from_secs(60)),
-            shared: false,
-            deep: true,
-            credentials: DavMutationCredentials::default(),
-        })
+        .lock(
+            DavLockAcquireRequest::new(
+                &path,
+                None,
+                Some(std::time::Duration::from_secs(60)),
+                aster_forge_webdav::DavLockScope::Exclusive,
+                aster_forge_webdav::DavTreeDepth::Infinity,
+                DavMutationCredentials::without_tokens(
+                    crate::services::files::lock::webdav_principal(fixture.user.id),
+                ),
+            )
+            .expect("an authenticated principal may lock"),
+        )
         .await
         .expect("expired locks must not consume the active-lock quota")
         .lock;
@@ -1343,7 +1363,7 @@ async fn exclusive_and_shared_compatibility_is_enforced() {
 }
 
 #[tokio::test]
-async fn protocol_locks_require_their_internal_token_not_a_matching_holder() {
+async fn protocol_locks_are_not_satisfied_by_a_matching_holder_or_another_origin() {
     let fixture = build_lock_test_fixture().await;
     let target = LockTarget {
         workspace: LockWorkspace::Personal {
@@ -1370,7 +1390,7 @@ async fn protocol_locks_require_their_internal_token_not_a_matching_holder() {
     let error = enforce_file_mutation(
         fixture.state.writer_db(),
         &fixture.file,
-        &LockMutationCredentials::HolderUser(fixture.user.id).submitted(),
+        &LockMutationCredentials::HolderUser(fixture.user.id),
         &fixture.state.forge_stores.clock,
     )
     .await
@@ -1380,14 +1400,21 @@ async fn protocol_locks_require_their_internal_token_not_a_matching_holder() {
         crate::errors::AsterError::ResourceLocked(_)
     ));
 
-    enforce_file_mutation(
+    // A WOPI credential carrying the token does not fit a lock of another origin either.
+    let error = enforce_file_mutation(
         fixture.state.writer_db(),
         &fixture.file,
-        &LockMutationCredentials::SubmittedTokens(vec![webdav_lock.token]).submitted(),
+        &LockMutationCredentials::Wopi {
+            token: webdav_lock.token,
+        },
         &fixture.state.forge_stores.clock,
     )
     .await
-    .expect("the internal WebDAV lock token should authorize the mutation");
+    .expect_err("a WOPI credential must not authorize a WebDAV lock");
+    assert!(matches!(
+        error,
+        crate::errors::AsterError::ResourceLocked(_)
+    ));
 }
 
 #[tokio::test]

@@ -233,9 +233,7 @@ pub(crate) async fn create_in_scope(
                 )
                 .await?;
                 let now = access.now();
-                access
-                    .collection(parent_id, &lock_credentials.submitted())
-                    .await?;
+                access.collection(parent_id, &lock_credentials).await?;
                 let workspace = match scope {
                     WorkspaceStorageScope::Personal { user_id } => {
                         crate::services::files::lock::LockWorkspace::Personal { user_id }
@@ -244,12 +242,11 @@ pub(crate) async fn create_in_scope(
                         crate::services::files::lock::LockWorkspace::Team { team_id }
                     }
                 };
-                let submitted = lock_credentials.submitted();
                 crate::services::files::lock::enforce_collection_membership_mutation_on(
                     txn,
                     workspace,
                     parent_id,
-                    &submitted,
+                    &lock_credentials,
                     &state.forge_stores().clock,
                 )
                 .await?;
@@ -396,7 +393,7 @@ pub(crate) async fn lock_tree_for_deletion_on<
     scope: WorkspaceStorageScope,
     folder_id: i64,
     traversal_limits: Option<super::FolderTreeTraversalLimits>,
-    credentials: &crate::services::files::lock::SubmittedLockCredentials<'_>,
+    credentials: &crate::services::files::lock::LockMutationCredentials,
     access_constraints: &crate::services::workspace::scope::WorkspaceAccessConstraints,
     clock: &aster_forge_db::clock::Clock,
 ) -> Result<aster_forge_db::lock::Locked<'t, LockedFolderTreeDeletion>> {
@@ -507,7 +504,7 @@ where
         scope,
         folder_id,
         traversal_limits,
-        &crate::services::files::lock::SubmittedLockCredentials::none(),
+        &crate::services::files::lock::LockMutationCredentials::None,
         access_constraints,
         clock,
     )
@@ -746,7 +743,7 @@ async fn update_folder_row_on<
         txn,
         &preview,
         aster_drive_model::types::LockDepth::Infinity,
-        &crate::services::files::lock::SubmittedLockCredentials::none(),
+        &crate::services::files::lock::LockMutationCredentials::None,
         access.clock(),
     )
     .await?;
@@ -768,7 +765,7 @@ async fn update_folder_row_on<
                 txn,
                 workspace,
                 current.parent_id,
-                &crate::services::files::lock::SubmittedLockCredentials::none(),
+                &crate::services::files::lock::LockMutationCredentials::None,
                 access.clock(),
             )
             .await?;
@@ -776,7 +773,7 @@ async fn update_folder_row_on<
                 txn,
                 workspace,
                 target_parent,
-                &crate::services::files::lock::SubmittedLockCredentials::none(),
+                &crate::services::files::lock::LockMutationCredentials::None,
                 access.clock(),
             )
             .await?;
@@ -871,7 +868,7 @@ pub(crate) async fn set_icon_in_scope(
                     txn,
                     &preview,
                     aster_drive_model::types::LockDepth::Resource,
-                    &crate::services::files::lock::SubmittedLockCredentials::none(),
+                    &crate::services::files::lock::LockMutationCredentials::None,
                     &state.forge_stores().clock,
                 )
                 .await?;
@@ -946,7 +943,7 @@ pub(crate) async fn admin_set_policy(
                     txn,
                     &snapshot,
                     aster_drive_model::types::LockDepth::Resource,
-                    &crate::services::files::lock::SubmittedLockCredentials::none(),
+                    &crate::services::files::lock::LockMutationCredentials::None,
                     &state.forge_stores().clock,
                 )
                 .await?;

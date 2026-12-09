@@ -85,7 +85,7 @@ pub(crate) async fn ensure_subtree_placement_on<C: ConnectionTrait>(
     ensure_result_depth(parent_depth, height)
 }
 
-pub(super) async fn load_folder_chain_map<C: ConnectionTrait>(
+pub(crate) async fn load_folder_chain_map<C: ConnectionTrait>(
     db: &C,
     folder_ids: &[i64],
 ) -> Result<HashMap<i64, folder::Model>> {

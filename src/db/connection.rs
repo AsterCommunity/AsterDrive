@@ -1,7 +1,8 @@
 //! Opening the database through AsterForge: the writer, the migrations and the Forge stores.
 
 use aster_drive_metrics::SharedMetricsRecorder;
-use aster_forge_db::{DatabaseConfig, DbHandles};
+use aster_forge_db::clock::Clock;
+use aster_forge_db::{DatabaseConfig, DbHandles, ForgeReady};
 use aster_forge_utils::id::RuntimeId;
 use aster_forge_utils::time::TimeSource;
 use sea_orm::DatabaseConnection;
@@ -28,8 +29,7 @@ pub async fn open(cfg: &DatabaseConfig, metrics: &SharedMetricsRecorder) -> Resu
 }
 
 /// Runs the Forge and AsterDrive migrations on `writer` and builds the Forge stores from the
-/// verified result. A failure writes its operator detail (the driver's own message, which may
-/// quote SQL and values) to stderr only; the returned error keeps the redacted text.
+/// verified result (see [`run_migrations`]).
 ///
 /// # Errors
 ///
@@ -39,14 +39,26 @@ pub async fn migrate(
     instance: RuntimeId,
     time_source: Arc<dyn TimeSource>,
 ) -> Result<ForgeStores> {
-    let ready = match aster_drive_migration::run(writer).await {
-        Ok(ready) => ready,
-        Err(error) => {
+    ForgeStores::connect(instance, time_source, async |clock| {
+        run_migrations(writer, clock).await
+    })
+    .await
+}
+
+/// Runs the Forge and AsterDrive migrations on `writer` with the process `clock`, as the step
+/// [`ForgeStores::connect`] takes. A failure writes its operator detail (the driver's own message,
+/// which may quote SQL and values) to stderr only; the returned error keeps the redacted text.
+///
+/// # Errors
+///
+/// The failed migration step.
+pub async fn run_migrations(writer: &DatabaseConnection, clock: Clock) -> Result<ForgeReady> {
+    aster_drive_migration::run(writer, clock)
+        .await
+        .map_err(|error| {
             report_migration_failure(&error, &mut std::io::stderr());
-            return Err(AsterError::database_operation(error.to_string()));
-        }
-    };
-    ForgeStores::connect(ready, instance, time_source)
+            AsterError::database_operation(error.to_string())
+        })
 }
 
 /// Writes the operator detail of failed migrations. Never send it to a client.

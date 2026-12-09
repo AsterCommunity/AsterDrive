@@ -82,7 +82,7 @@ Changing it makes all existing WebDAV authentication cache entries miss and repo
 
 This is the maximum number of Argon2 password hashing or verification tasks that each AsterDrive process runs at the same time. The default is `2`. Argon2 runs on the blocking thread pool instead of an Actix async worker; authentication work above the limit waits asynchronously.
 
-The current default password policy uses about `64 MiB` of working memory per task, so the default limit permits about `128 MiB` of concurrent Argon2 working memory per process. In a multi-Primary deployment, each process enforces its own limit. Small-memory instances can reduce it to `1`; before increasing it, account for instance memory, concurrent logins, and WebDAV/MFA authentication traffic. The value must be greater than `0`, and changing it requires a restart.
+The current default password policy uses about `64 MiB` of working memory per task, so the default limit permits about `128 MiB` of concurrent Argon2 working memory per process. In a multi-Primary deployment, each process enforces its own limit. Small-memory instances can reduce it to `1`; before increasing it, account for instance memory, concurrent logins, and WebDAV/MFA authentication traffic. The value must be between `1` and `64`; AsterDrive refuses to start with any other value. Changing it requires a restart.
 
 The service continues to verify password hashes created with the previous lower work factor. After a successful user login, WebDAV credential check, or share-password verification, it progressively upgrades the stored hash without changing the plaintext password.
 
@@ -129,8 +129,8 @@ ASTER__AUTH__BOOTSTRAP_INSECURE_COOKIES=false
 The following settings are not in `config.toml`; they are all maintained in the admin console:
 
 - `auth_cookie_secure` - Whether cookies are sent only over HTTPS
-- `auth_access_token_ttl_secs` - Access token TTL
-- `auth_refresh_token_ttl_secs` - Refresh token TTL
+- `auth_access_token_ttl_secs` - Access token TTL, `1` to `31536000` seconds (365 days)
+- `auth_refresh_token_ttl_secs` - Refresh token TTL, same range
 - `auth_register_activation_ttl_secs` - Registration activation link TTL
 - `auth_contact_change_ttl_secs` - Email address change link TTL
 - `auth_password_reset_ttl_secs` - Password reset link TTL

@@ -17,6 +17,7 @@ pub(super) fn default_retry_class(error: &AsterError) -> TaskRetryClass {
         | AsterError::ExternalAuthProviderUnavailable(_) => TaskRetryClass::Auto,
         AsterError::DatabaseOperation(_)
         | AsterError::ConfigError(_)
+        | AsterError::ExternalAuthProviderInvalid(_)
         | AsterError::InternalError(_) => TaskRetryClass::Manual,
         AsterError::StorageQuotaExceeded(_)
         | AsterError::ResourceLocked(_)
@@ -98,6 +99,7 @@ mod tests {
         for error in [
             AsterError::database_operation("query failed"),
             AsterError::config_error("invalid runtime config"),
+            AsterError::external_auth_provider_invalid("wrong client secret"),
             AsterError::internal_error("unexpected state"),
             AsterError::storage_quota_exceeded("quota exceeded"),
             AsterError::resource_locked("resource locked"),

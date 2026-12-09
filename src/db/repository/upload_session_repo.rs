@@ -1,13 +1,14 @@
 //! 仓储模块：`upload_session_repo`。
 
 use crate::errors::{AsterError, Result};
+use aster_drive_model::entities::folder;
 use aster_drive_model::entities::upload_session::{self, Entity as UploadSession};
 use aster_drive_model::types::{UploadSessionKind, UploadSessionStatus};
-use aster_forge_db::lock::LockingSelect;
+use aster_forge_db::lock::{Locked, LockingSelect};
 use chrono::{DateTime, Utc};
 use sea_orm::{
     ActiveModelTrait, ColumnTrait, ConnectionTrait, EntityTrait, ExprTrait, PaginatorTrait,
-    QueryFilter, QueryOrder, QuerySelect, TransactionTrait, sea_query::Expr,
+    QueryFilter, QueryOrder, QuerySelect, sea_query::Expr,
 };
 
 /// Finds an upload session by id.
@@ -52,7 +53,7 @@ pub async fn create<C: ConnectionTrait>(
 /// The insert runs in its own savepoint when `db` is a transaction: a failed INSERT aborts a
 /// PostgreSQL transaction, so the id lookup that tells an id conflict from any other unique
 /// conflict could not run in the caller's transaction otherwise.
-pub async fn try_create<C: ConnectionTrait + TransactionTrait>(
+pub async fn try_create<C: ConnectionTrait + aster_forge_db::transaction::BeginTransaction>(
     db: &C,
     model: upload_session::ActiveModel,
 ) -> Result<bool> {
@@ -564,6 +565,22 @@ pub async fn list_temp_keys_by_policy<C: ConnectionTrait>(
         .await
         .map_err(AsterError::from)?;
     Ok(keys.into_iter().flatten().collect())
+}
+
+/// Points the upload sessions into the folder `from` at `to`. Creating a session locks its folder
+/// row first, so with both rows locked no session can appear meanwhile.
+pub(crate) async fn rebind_folder<C: aster_forge_db::transaction::InTransaction>(
+    txn: &C,
+    from: &Locked<'_, folder::Model>,
+    to: &Locked<'_, folder::Model>,
+) -> Result<()> {
+    UploadSession::update_many()
+        .col_expr(upload_session::Column::FolderId, Expr::value(Some(to.id)))
+        .filter(upload_session::Column::FolderId.eq(from.id))
+        .exec(txn)
+        .await
+        .map_err(AsterError::from)?;
+    Ok(())
 }
 
 /// 批量删除用户的所有上传会话

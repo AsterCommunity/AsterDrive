@@ -415,11 +415,7 @@ async fn test_mail_outbox_smtp_refusals_fail_permanent_replies_at_once_and_retry
             "{reply_code}"
         );
         assert_eq!(
-            mail_audit_count(
-                &state.forge_stores.audit_logs,
-                AuditAction::MailDeliveryFailed
-            )
-            .await,
+            mail_audit_count(&state, AuditAction::MailDeliveryFailed).await,
             u64::from(permanent),
             "{reply_code}"
         );

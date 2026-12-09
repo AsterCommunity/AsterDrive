@@ -2,5 +2,6 @@
 	"external_auth_provider_disabled": "This external authentication provider is disabled",
 	"external_auth_policy_denied": "The external authentication policy does not allow this action",
 	"external_auth_callback_redirect_uri_required": "Public site URL is required before this external authentication provider can build its callback URL. Configure it in system settings",
-	"external_auth_provider_unavailable": "The external authentication provider cannot be reached right now. Try again later"
+	"external_auth_provider_unavailable": "The external authentication provider cannot be reached right now. Try again later",
+	"external_auth_provider_invalid": "The external authentication provider or its settings are not working correctly. Contact your administrator"
 }

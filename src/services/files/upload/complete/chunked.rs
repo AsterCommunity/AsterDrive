@@ -383,34 +383,25 @@ async fn publish_chunked_upload(
     actor_username: Option<&str>,
 ) -> Result<Option<file::Model>> {
     let retry_on_mysql_deadlock = state.writer_db().get_database_backend() == DbBackend::MySql;
-    let transaction_session = session.clone();
-    let transaction_source = publication_source.clone();
-    let transaction_actor_username = actor_username.map(str::to_owned);
-    // The retried transaction future owns its clock handle: it may not borrow `state`.
-    let transaction_clock = state.forge_stores.clock.clone();
+    let (publication, clock) = (&publication_source, &state.forge_stores.clock);
     let create_result = aster_forge_db::transaction::with_transaction_retry(
         state.writer_db(),
         &aster_forge_db::retry::RetryConfig::deadlock(),
-        move |txn| {
-            let session = transaction_session.clone();
-            let publication_source = transaction_source.clone();
-            let actor_username = transaction_actor_username.clone();
-            let clock = transaction_clock.clone();
+        |aster_forge_db::transaction::Attempt { txn, .. }| {
             Box::pin(async move {
                 crate::services::workspace::scope::authorize_workspace_on(
                     txn,
-                    workspace_scope_from_session(&session),
+                    workspace_scope_from_session(session),
                     crate::services::workspace::scope::WorkspaceOperation::CreateFile,
                     &crate::services::workspace::scope::WorkspaceAccessConstraints::default(),
-                    &clock,
+                    clock,
                 )
                 .await?;
                 let usage =
-                    storage::lock_storage_usage(txn, workspace_scope_from_session(&session))
-                        .await?;
+                    storage::lock_storage_usage(txn, workspace_scope_from_session(session)).await?;
                 let now = clock.now(&usage)?;
 
-                let blob = match &publication_source {
+                let blob = match publication {
                     ChunkedBlobPublication::ExistingDedup {
                         blob_id,
                         hash,
@@ -448,14 +439,14 @@ async fn publish_chunked_upload(
 
                 let created = storage::finalize_upload_session_blob_with_actor_username(
                     txn,
-                    &session,
+                    session,
                     &blob,
-                    &clock,
-                    actor_username.as_deref(),
+                    clock,
+                    actor_username,
                 )
                 .await?;
 
-                let retained_candidate = match &publication_source {
+                let retained_candidate = match publication {
                     ChunkedBlobPublication::Staged(verified) => {
                         blob.storage_path.as_deref() == Some(verified.storage_path())
                     }

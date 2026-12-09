@@ -665,7 +665,7 @@ async fn seed_runtime_config(database: &DatabaseConnection, smtp_port: u16) {
         common::existing_system_config_store(database)
             .await
             .upsert(aster_forge_config::SystemConfigUpsert {
-                key: key,
+                key,
                 value: &value,
                 visibility: None,
                 sensitivity: None,
@@ -3306,8 +3306,8 @@ async fn split_roles_isolate_consumption_and_recover_a_zero_worker_backlog() {
         common::existing_system_config_store(&db)
             .await
             .upsert(aster_forge_config::SystemConfigUpsert {
-                key: key,
-                value: value,
+                key,
+                value,
                 visibility: None,
                 sensitivity: None,
                 updated_by: None,

@@ -1,20 +1,63 @@
-//! WebDAV LOCK / UNLOCK handlers and lock XML helpers.
+//! WebDAV LOCK / UNLOCK handlers.
+//!
+//! Both evaluate the request's `If` header once and pass the resulting credentials to Forge, which
+//! decides who may create, refresh or remove a lock.
 
 use std::time::Duration;
 
 use actix_web::http::StatusCode;
 use actix_web::{HttpRequest, HttpResponse};
 use aster_forge_webdav::{
-    DavLockPlan, DavLockPlanError, DavMutationCredentials, DavRequestHead, DavXmlError, FsError,
-    lock_acquire_success_response, lock_conflict_response, lock_limit_response,
-    lock_refresh_success_response, lock_xml_error_response, plan_lock_request,
-    unlock_success_response, unlock_token_mismatch_response,
+    DavLockAcquireRequest, DavLockError, DavLockPlan, DavLockPlanError, DavLockPreflightError,
+    DavLockSystem, DavPath, DavRequestHead, DavResponse, DavXmlError, FsError,
+    lock_acquire_conflict_response, lock_acquire_success_response, lock_forbidden_response,
+    lock_limit_response, lock_refresh_success_response, lock_xml_error_response, plan_lock_request,
+    refresh_lock, refresh_token_mismatch_response, resolve_mutation_credentials, unlock,
+    unlock_success_response, unlock_token_mismatch_response, write_error_response,
 };
 
 use crate::webdav::{backend, responses};
-use aster_forge_webdav::{DavLockError, DavLockPreflightError, DavLockSystem};
 
 const MAX_LOCK_DURATION_SECS: u64 = 604_800;
+
+/// Lock lifecycle changes are refused up front at this filesystem's authorization ceiling, so a
+/// denial answers 403 (RFC 4918 §8.1: authorization errors first) instead of a token mismatch.
+async fn authorize_lock_management(dav_fs: &backend::AsterDavFs) -> Option<HttpResponse> {
+    match dav_fs
+        .authorize_workspace_operation(
+            crate::services::workspace::scope::WorkspaceOperation::ManageLock,
+        )
+        .await
+    {
+        Ok(()) => None,
+        Err(crate::errors::AsterError::AuthForbidden(_)) => Some(
+            aster_forge_webdav::actix::into_response(lock_forbidden_response()),
+        ),
+        Err(error) => {
+            tracing::warn!(error = %error, "WebDAV lock authorization failed");
+            Some(responses::empty(StatusCode::INTERNAL_SERVER_ERROR))
+        }
+    }
+}
+
+/// The response to a lock failure that is the same for LOCK and UNLOCK.
+fn lock_error_response(prefix: &str, path: &DavPath, error: DavLockError) -> HttpResponse {
+    let response = match error {
+        DavLockError::Conflict(lock) => {
+            return into_xml_response(lock_acquire_conflict_response(prefix, &lock.path));
+        }
+        DavLockError::ParentLocked(refusal) => write_error_response(prefix, &refusal.into()),
+        DavLockError::Forbidden => lock_forbidden_response(),
+        DavLockError::LimitExceeded => lock_limit_response(),
+        DavLockError::ParentMissing => DavResponse::empty(http::StatusCode::CONFLICT),
+        DavLockError::NotFound => DavResponse::empty(http::StatusCode::NOT_FOUND),
+        DavLockError::TokenMismatch | DavLockError::Backend => {
+            tracing::warn!(path = %path.as_str(), "WebDAV lock request failed in the backend");
+            DavResponse::empty(http::StatusCode::INTERNAL_SERVER_ERROR)
+        }
+    };
+    aster_forge_webdav::actix::into_response(response)
+}
 
 pub(crate) async fn handle_lock(
     req: &HttpRequest,
@@ -29,17 +72,18 @@ pub(crate) async fn handle_lock(
         Ok(headers) => headers,
         Err(error) => return aster_forge_webdav::actix::protocol_error_response(error),
     };
-
-    let request_scheme = request_head.origin.scheme.as_str();
-    let request_host = request_head.origin.host.as_str();
+    let principal = dav_fs.principal();
     let plan = match plan_lock_request(
         &headers,
         body,
         request_head,
-        prefix,
+        &principal,
         Duration::from_secs(MAX_LOCK_DURATION_SECS),
     ) {
         Ok(plan) => plan,
+        Err(DavLockPlanError::AnonymousPrincipal) => {
+            return aster_forge_webdav::actix::into_response(lock_forbidden_response());
+        }
         Err(DavLockPlanError::Protocol(error)) => {
             return aster_forge_webdav::actix::protocol_error_response(error);
         }
@@ -47,85 +91,33 @@ pub(crate) async fn handle_lock(
             return into_xml_response(lock_xml_error_response(error));
         }
     };
-
-    // Lock lifecycle mutation is denied up front at this filesystem's
-    // authorization ceiling so permission denials answer 403 (RFC 4918 8.1:
-    // authorization errors take precedence) instead of the lock token
-    // mismatch responses; only backend failures answer 5xx.
-    if let Err(error) = dav_fs
-        .authorize_workspace_operation(
-            crate::services::workspace::scope::WorkspaceOperation::ManageLock,
-        )
-        .await
-    {
-        if matches!(error, crate::errors::AsterError::AuthForbidden(_)) {
-            return responses::fs_error_response(aster_forge_webdav::FsError::Forbidden);
-        }
-        tracing::warn!(error = %error, "WebDAV lock authorization failed");
-        return responses::empty(actix_web::http::StatusCode::INTERNAL_SERVER_ERROR);
+    if let Some(response) = authorize_lock_management(dav_fs).await {
+        return response;
     }
+    // Both forms of LOCK evaluate `If`: a false header is 412 (RFC 4918 §10.4.3).
+    let credentials =
+        match resolve_mutation_credentials(request_head, principal, dav_fs, lock_system, prefix)
+            .await
+        {
+            Ok(credentials) => credentials,
+            Err(error) => return crate::webdav::if_evaluation_error_response(error),
+        };
 
     match plan {
         DavLockPlan::Refresh { token, timeout } => {
-            if let Err(resp) = aster_forge_webdav::actix::enforce_if_header_with_backends(
-                request_head.if_header.as_ref(),
-                dav_fs,
-                lock_system,
-                &path,
-                prefix,
-                request_scheme,
-                request_host,
-            )
-            .await
-            {
-                return crate::webdav::if_evaluation_error_response(resp);
+            match refresh_lock(lock_system, &path, &token, Some(timeout), &credentials).await {
+                Ok(lock) => into_xml_response(lock_refresh_success_response(&lock, prefix)),
+                Err(DavLockError::TokenMismatch) => {
+                    into_xml_response(refresh_token_mismatch_response())
+                }
+                Err(error) => lock_error_response(prefix, &path, error),
             }
-            match lock_system
-                .check(&path, None, false, false, std::slice::from_ref(&token))
-                .await
-            {
-                Ok(()) => {}
-                Err(DavLockError::Conflict(_) | DavLockError::TokenMismatch) => {
-                    return responses::precondition_failed();
-                }
-                Err(DavLockError::LimitExceeded) => {
-                    return aster_forge_webdav::actix::into_response(lock_limit_response());
-                }
-                Err(DavLockError::ParentMissing) => {
-                    return responses::empty(StatusCode::CONFLICT);
-                }
-                Err(DavLockError::NotFound) => {
-                    return responses::empty(StatusCode::NOT_FOUND);
-                }
-                Err(DavLockError::Backend) => {
-                    return responses::empty(StatusCode::INTERNAL_SERVER_ERROR);
-                }
-            }
-            let lock = match lock_system.refresh(&path, &token, Some(timeout)).await {
-                Ok(lock) => lock,
-                Err(DavLockError::TokenMismatch | DavLockError::Conflict(_)) => {
-                    return responses::precondition_failed();
-                }
-                Err(DavLockError::LimitExceeded) => {
-                    return aster_forge_webdav::actix::into_response(lock_limit_response());
-                }
-                Err(DavLockError::ParentMissing) => {
-                    return responses::empty(StatusCode::CONFLICT);
-                }
-                Err(DavLockError::NotFound) => {
-                    return responses::empty(StatusCode::NOT_FOUND);
-                }
-                Err(DavLockError::Backend) => {
-                    return responses::empty(StatusCode::INTERNAL_SERVER_ERROR);
-                }
-            };
-            into_xml_response(lock_refresh_success_response(&lock, prefix))
         }
         DavLockPlan::Acquire {
             owner,
             timeout,
-            shared,
-            deep,
+            scope,
+            depth,
         } => {
             if let Err(error) = lock_system.prepare_lock(&path).await {
                 return match error {
@@ -137,69 +129,47 @@ pub(crate) async fn handle_lock(
                     }
                 };
             }
-
-            let credentials = match dav_fs.metadata_for_write(&path).await {
-                Ok(_) => DavMutationCredentials::default(),
-                Err(FsError::NotFound) => match aster_forge_webdav::actix::enforce_parent_unlocked(
-                    lock_system,
-                    &path,
-                    prefix,
-                    request_head.if_header.as_ref(),
-                    request_scheme,
-                    request_host,
-                )
-                .await
-                {
-                    Ok(credentials) => credentials,
-                    Err(error) => {
-                        return crate::webdav::lock_enforcement_error_response(error, prefix);
+            // A lock on an unmapped URL creates a resource, which changes the parent only.
+            match dav_fs.metadata_for_write(&path).await {
+                Ok(_) => {}
+                Err(FsError::NotFound) => {
+                    if let Err(error) = aster_forge_webdav::enforce_parent_unlocked(
+                        lock_system,
+                        &path,
+                        &credentials,
+                    )
+                    .await
+                    {
+                        return aster_forge_webdav::actix::into_response(write_error_response(
+                            prefix, &error,
+                        ));
                     }
-                },
+                }
                 Err(error) => {
                     return aster_forge_webdav::actix::into_response(
                         aster_forge_webdav::backend_error_response(&error.into()),
                     );
                 }
+            }
+            let request = match DavLockAcquireRequest::new(
+                &path,
+                owner.as_ref(),
+                Some(timeout),
+                scope,
+                depth,
+                credentials,
+            ) {
+                Ok(request) => request,
+                Err(error) => return lock_error_response(prefix, &path, error),
             };
-
-            let result = match lock_system
-                .lock(aster_forge_webdav::DavLockAcquireRequest {
-                    path: &path,
-                    principal: None,
-                    owner: owner.as_ref(),
-                    timeout: Some(timeout),
-                    shared,
-                    deep,
-                    credentials,
-                })
-                .await
-            {
-                Ok(result) => result,
-                Err(DavLockError::Conflict(lock)) => {
-                    return into_xml_response(lock_conflict_response(prefix, &lock.path));
-                }
-                Err(DavLockError::TokenMismatch) => {
-                    return responses::precondition_failed();
-                }
-                Err(DavLockError::LimitExceeded) => {
-                    return aster_forge_webdav::actix::into_response(lock_limit_response());
-                }
-                Err(DavLockError::ParentMissing) => {
-                    return responses::empty(StatusCode::CONFLICT);
-                }
-                Err(DavLockError::NotFound) => {
-                    return responses::empty(StatusCode::NOT_FOUND);
-                }
-                Err(DavLockError::Backend) => {
-                    return responses::empty(StatusCode::INTERNAL_SERVER_ERROR);
-                }
-            };
-
-            into_xml_response(lock_acquire_success_response(
-                &result.lock,
-                prefix,
-                result.resource_existed,
-            ))
+            match lock_system.lock(request).await {
+                Ok(result) => into_xml_response(lock_acquire_success_response(
+                    &result.lock,
+                    prefix,
+                    result.resource_existed,
+                )),
+                Err(error) => lock_error_response(prefix, &path, error),
+            }
         }
     }
 }
@@ -209,23 +179,11 @@ pub(crate) async fn handle_unlock(
     request_head: &DavRequestHead,
     dav_fs: &backend::AsterDavFs,
     lock_system: &dyn DavLockSystem,
+    prefix: &str,
 ) -> HttpResponse {
-    // Unlock lifecycle mutation is denied up front at this filesystem's
-    // authorization ceiling so permission denials answer 403 (RFC 4918 9.11.1),
-    // matching the LOCK handler contract; only backend failures answer 5xx.
-    if let Err(error) = dav_fs
-        .authorize_workspace_operation(
-            crate::services::workspace::scope::WorkspaceOperation::ManageLock,
-        )
-        .await
-    {
-        if matches!(error, crate::errors::AsterError::AuthForbidden(_)) {
-            return responses::fs_error_response(aster_forge_webdav::FsError::Forbidden);
-        }
-        tracing::warn!(error = %error, "WebDAV unlock authorization failed");
-        return responses::empty(actix_web::http::StatusCode::INTERNAL_SERVER_ERROR);
+    if let Some(response) = authorize_lock_management(dav_fs).await {
+        return response;
     }
-
     let path = request_head.target.clone();
     let headers = match aster_forge_webdav::actix::converted_headers(req.headers()) {
         Ok(headers) => headers,
@@ -235,24 +193,28 @@ pub(crate) async fn handle_unlock(
         Ok(token) => token,
         Err(error) => return aster_forge_webdav::actix::protocol_error_response(error),
     };
+    // UNLOCK evaluates `If` like every method that changes a lock.
+    let credentials = match resolve_mutation_credentials(
+        request_head,
+        dav_fs.principal(),
+        dav_fs,
+        lock_system,
+        prefix,
+    )
+    .await
+    {
+        Ok(credentials) => credentials,
+        Err(error) => return crate::webdav::if_evaluation_error_response(error),
+    };
 
-    match lock_system.unlock(&path, &token).await {
+    match unlock(lock_system, &path, &token, &credentials).await {
         Ok(()) => aster_forge_webdav::actix::into_response(unlock_success_response()),
-        Err(DavLockError::TokenMismatch | DavLockError::Conflict(_)) => {
-            into_xml_response(unlock_token_mismatch_response())
-        }
-        Err(DavLockError::LimitExceeded) => {
-            aster_forge_webdav::actix::into_response(lock_limit_response())
-        }
-        Err(DavLockError::ParentMissing) => responses::empty(StatusCode::CONFLICT),
-        Err(DavLockError::NotFound) => responses::empty(StatusCode::NOT_FOUND),
-        Err(DavLockError::Backend) => responses::empty(StatusCode::INTERNAL_SERVER_ERROR),
+        Err(DavLockError::TokenMismatch) => into_xml_response(unlock_token_mismatch_response()),
+        Err(error) => lock_error_response(prefix, &path, error),
     }
 }
 
-fn into_xml_response(
-    response: Result<aster_forge_webdav::DavResponse, DavXmlError>,
-) -> HttpResponse {
+fn into_xml_response(response: Result<DavResponse, DavXmlError>) -> HttpResponse {
     match response {
         Ok(response) => aster_forge_webdav::actix::into_response(response),
         Err(_) => responses::empty(StatusCode::INTERNAL_SERVER_ERROR),

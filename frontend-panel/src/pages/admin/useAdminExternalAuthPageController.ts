@@ -32,12 +32,23 @@ import { usePageTitle } from "@/hooks/usePageTitle";
 import { writeTextToClipboard } from "@/lib/clipboard";
 import { parsePageSizeOption } from "@/lib/pagination";
 import { adminExternalAuthService } from "@/services/adminService";
+import { isApiErrorWithCode } from "@/services/http";
 import type {
 	AdminExternalAuthProviderInfo,
 	AdminExternalAuthProviderKindInfo,
 	ExternalAuthProviderKind,
 	ExternalAuthProviderTestResult,
 } from "@/types/api";
+import { ApiErrorCode } from "@/types/api-helpers";
+
+// The translated text sends users to the administrator, who needs the reason instead.
+function handleProviderTestError(error: unknown) {
+	if (isApiErrorWithCode(error, ApiErrorCode.ExternalAuthProviderInvalid)) {
+		toast.error(error.message);
+		return;
+	}
+	handleApiError(error);
+}
 
 type AdminExternalAuthUiState = {
 	createStep: number;
@@ -599,7 +610,7 @@ export function useAdminExternalAuthPageController({
 			applyTestResult(result);
 			return true;
 		} catch (error) {
-			handleApiError(error);
+			handleProviderTestError(error);
 			return false;
 		}
 	};
@@ -610,7 +621,7 @@ export function useAdminExternalAuthPageController({
 			const result = await adminExternalAuthService.test(provider.id);
 			applyTestResult(result, { touchedProviderId: provider.id });
 		} catch (error) {
-			handleApiError(error);
+			handleProviderTestError(error);
 		} finally {
 			dispatchUi({ id: null, type: "set_testing_id" });
 		}

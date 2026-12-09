@@ -33,7 +33,7 @@ endpoint = ""
                     └─ 从共享数据库全量 reload
 ```
 
-Redis **不保存配置值**，也不替代数据库。通知中的 key 只用于观测和清理派生缓存；接收方仍从数据库加载权威值。
+Redis **不保存配置值**，也不替代数据库。通知中的 key 只说明要重载什么；接收方从数据库加载权威值。
 
 ## 单实例保持默认
 
@@ -120,12 +120,12 @@ Redis 通道由产品命名空间和 endpoint 的逻辑数据库推导：配置�
 - `[cache].backend = "redis"` 在启动构造阶段连接失败时，`cluster` profile 的实例直接启动失败；`single` profile 改用进程内 memory cache 继续启动（见[缓存配置](/reference/config/cache/)）
 - `[config_sync].backend = "redis"` 的 backend、endpoint URL 等配置无效，导致通知后端无法构造时，实例启动失败
 - Redis URL 合法但服务暂时不可达时，实例可以完成启动；订阅 supervisor 会记录 `disconnected`，使用有界指数退避和抖动自动重连
-- 管理 API 或 CLI 已完成数据库写入，但随后发布通知失败时，命令会返回错误；本地值已经写入，其他实例可能要等重启或下一条成功通知后才重新加载
+- 管理 API 或 CLI 已完成数据库写入，但随后发布通知失败时，命令会返回错误；本地值已经写入，其他实例会在下一次核对数据库时应用该值，约 3 分钟内
 
 运行期间 Redis 短暂断开时，config reload 和 Storage SSE 的订阅都会进入 `disconnected` / `reconnecting` 状态。Drive 会向本地存活的 SSE 客户端发送一次 `sync.required`，提示前端从权威 API 刷新。Redis 恢复后无需重启实例：订阅进入 `recovered`，config reload 会从权威数据库执行完整 runtime config 与 storage topology reconcile，Storage SSE 则继续接收新的跨实例事件。Redis pub/sub 不提供历史回放，断线窗口内丢失的具体 Storage SSE 事件由 `sync.required` 的全量刷新覆盖。
 
 :::caution[Redis pub/sub 不补发历史消息]
-Redis pub/sub 不是持久消息队列。某个实例离线期间错过的通知不会在它恢复后重放；但实例每次启动都会从数据库全量加载，所以重启后会回到权威状态。
+Redis pub/sub 不是持久消息队列。某个实例离线期间错过的通知不会在它恢复后重放；但实例每次启动都会从数据库全量加载；启用配置同步后，还会大约每 3 分钟把运行时配置与数据库核对一次，所以会自行回到权威状态。
 :::
 
 ## 和缓存 Redis 的关系

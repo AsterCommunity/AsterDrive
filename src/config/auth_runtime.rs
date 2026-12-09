@@ -1,5 +1,8 @@
 //! 配置子模块：`auth_runtime`。
 
+use aster_forge_auth::{BoundedSetting, TokenLifetime, TokenLifetimeBounds, TokenLifetimes};
+use aster_forge_config::SystemConfigEntry;
+
 use crate::config::RuntimeConfig;
 use crate::errors::{AsterError, Result};
 
@@ -25,10 +28,10 @@ const FAILSAFE_AUTH_COOKIE_SECURE: bool = true;
 pub const DEFAULT_AUTH_ALLOW_USER_REGISTRATION: bool = true;
 /// Default for `auth_register_activation_enabled`: email activation is required.
 pub const DEFAULT_AUTH_REGISTER_ACTIVATION_ENABLED: bool = true;
-/// Default access token TTL in seconds (15 minutes).
-pub const DEFAULT_AUTH_ACCESS_TOKEN_TTL_SECS: u64 = 900;
-/// Default refresh token TTL in seconds (7 days).
-pub const DEFAULT_AUTH_REFRESH_TOKEN_TTL_SECS: u64 = 604800;
+/// Default access token TTL (15 minutes).
+pub const DEFAULT_AUTH_ACCESS_TOKEN_TTL: TokenLifetime = TokenLifetime::secs::<900>();
+/// Default refresh token TTL (7 days).
+pub const DEFAULT_AUTH_REFRESH_TOKEN_TTL: TokenLifetime = TokenLifetime::secs::<604800>();
 /// Default register-activation link TTL in seconds (24 hours).
 pub const DEFAULT_AUTH_REGISTER_ACTIVATION_TTL_SECS: u64 = 86_400;
 /// Default contact (email) change confirmation link TTL in seconds (24 hours).
@@ -57,7 +60,8 @@ pub const DEFAULT_AUTH_EMAIL_CODE_LOGIN_RESEND_COOLDOWN_SECS: u64 = 60;
 /// Snapshot of the runtime auth policy read once per request scope.
 ///
 /// Invalid or missing runtime values fall back to the safe defaults declared
-/// in this module.
+/// in this module. An invalid token lifetime refuses startup, and while the
+/// instance runs, the last valid one stays in use.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct RuntimeAuthPolicy {
     /// Whether auth cookies are marked `Secure` (HTTPS-only).
@@ -70,10 +74,10 @@ pub struct RuntimeAuthPolicy {
     pub password_login_enabled: bool,
     /// Whether new accounts must confirm their email before activation.
     pub register_activation_enabled: bool,
-    /// Access token TTL in seconds; strictly positive.
-    pub access_token_ttl_secs: u64,
-    /// Refresh token TTL in seconds; strictly positive.
-    pub refresh_token_ttl_secs: u64,
+    /// Access token TTL.
+    pub access_token_ttl: TokenLifetime,
+    /// Refresh token TTL.
+    pub refresh_token_ttl: TokenLifetime,
 }
 
 /// TTLs and cooldowns for email verification flows, in seconds.
@@ -140,35 +144,10 @@ impl RuntimeAuthPolicy {
             DEFAULT_AUTH_PASSWORD_LOGIN_ENABLED,
         );
 
-        let access_token_ttl_secs = match runtime_config.get(AUTH_ACCESS_TOKEN_TTL_SECS_KEY) {
-            Some(raw) => match parse_positive_u64(&raw) {
-                Some(value) => value,
-                None => {
-                    tracing::warn!(
-                        key = AUTH_ACCESS_TOKEN_TTL_SECS_KEY,
-                        value = %raw,
-                        "invalid runtime auth access token ttl config; using default"
-                    );
-                    DEFAULT_AUTH_ACCESS_TOKEN_TTL_SECS
-                }
-            },
-            None => DEFAULT_AUTH_ACCESS_TOKEN_TTL_SECS,
-        };
-
-        let refresh_token_ttl_secs = match runtime_config.get(AUTH_REFRESH_TOKEN_TTL_SECS_KEY) {
-            Some(raw) => match parse_positive_u64(&raw) {
-                Some(value) => value,
-                None => {
-                    tracing::warn!(
-                        key = AUTH_REFRESH_TOKEN_TTL_SECS_KEY,
-                        value = %raw,
-                        "invalid runtime auth refresh token ttl config; using default"
-                    );
-                    DEFAULT_AUTH_REFRESH_TOKEN_TTL_SECS
-                }
-            },
-            None => DEFAULT_AUTH_REFRESH_TOKEN_TTL_SECS,
-        };
+        let TokenLifetimes {
+            access: access_token_ttl,
+            refresh: refresh_token_ttl,
+        } = runtime_config.token_lifetimes();
 
         Self {
             cookie_secure,
@@ -176,8 +155,8 @@ impl RuntimeAuthPolicy {
             passkey_login_enabled,
             password_login_enabled,
             register_activation_enabled,
-            access_token_ttl_secs,
-            refresh_token_ttl_secs,
+            access_token_ttl,
+            refresh_token_ttl,
         }
     }
 
@@ -314,6 +293,57 @@ pub fn normalize_token_ttl_config_value(key: &str, value: &str) -> Result<String
     Ok(ttl.to_string())
 }
 
+/// Validates a token lifetime for `key` against Forge's range and returns its
+/// canonical decimal form.
+pub fn normalize_token_lifetime_config_value(key: &str, value: &str) -> Result<String> {
+    value
+        .parse::<TokenLifetime>()
+        .map(|lifetime| lifetime.to_string())
+        .map_err(|_| {
+            AsterError::validation_error(format!("{key} must be {}", token_lifetime_range()))
+        })
+}
+
+/// The allowed token lifetimes, for error messages.
+pub(crate) fn token_lifetime_range() -> String {
+    format!(
+        "a whole number of seconds from {} to {}",
+        TokenLifetimeBounds::MIN,
+        TokenLifetimeBounds::MAX
+    )
+}
+
+/// Refuses startup while a stored token lifetime is invalid. The error names every such key and
+/// the command that sets it to its default.
+pub(crate) fn ensure_stored_token_lifetimes(configs: &[SystemConfigEntry]) -> Result<()> {
+    let commands = [
+        (
+            AUTH_ACCESS_TOKEN_TTL_SECS_KEY,
+            DEFAULT_AUTH_ACCESS_TOKEN_TTL,
+        ),
+        (
+            AUTH_REFRESH_TOKEN_TTL_SECS_KEY,
+            DEFAULT_AUTH_REFRESH_TOKEN_TTL,
+        ),
+    ]
+    .into_iter()
+    .filter(|(key, _)| {
+        configs
+            .iter()
+            .any(|config| config.key == *key && config.value.parse::<TokenLifetime>().is_err())
+    })
+    .map(|(key, default)| format!("`aster_drive config set {key} {default}`"))
+    .collect::<Vec<_>>();
+    if commands.is_empty() {
+        return Ok(());
+    }
+    Err(AsterError::config_error(format!(
+        "a stored token lifetime must be {}; set a valid value, then start again: {}",
+        token_lifetime_range(),
+        commands.join(" and ")
+    )))
+}
+
 /// User invitation link TTL in seconds, read from the runtime config with the
 /// module default applied for missing or invalid values.
 pub fn user_invitation_ttl_secs(runtime_config: &RuntimeConfig) -> u64 {
@@ -371,13 +401,14 @@ mod tests {
         AUTH_EMAIL_CODE_LOGIN_RESEND_COOLDOWN_SECS_KEY, AUTH_EMAIL_CODE_LOGIN_TTL_SECS_KEY,
         AUTH_PASSKEY_LOGIN_ENABLED_KEY, AUTH_PASSWORD_LOGIN_ENABLED_KEY,
         AUTH_REFRESH_TOKEN_TTL_SECS_KEY, AUTH_REGISTER_ACTIVATION_ENABLED_KEY,
-        DEFAULT_AUTH_ACCESS_TOKEN_TTL_SECS, DEFAULT_AUTH_ALLOW_USER_REGISTRATION,
+        DEFAULT_AUTH_ACCESS_TOKEN_TTL, DEFAULT_AUTH_ALLOW_USER_REGISTRATION,
         DEFAULT_AUTH_EMAIL_CODE_LOGIN_ALLOW_TOTP_FALLBACK, DEFAULT_AUTH_EMAIL_CODE_LOGIN_ENABLED,
         DEFAULT_AUTH_EMAIL_CODE_LOGIN_RESEND_COOLDOWN_SECS, DEFAULT_AUTH_EMAIL_CODE_LOGIN_TTL_SECS,
         DEFAULT_AUTH_PASSKEY_LOGIN_ENABLED, DEFAULT_AUTH_PASSWORD_LOGIN_ENABLED,
-        DEFAULT_AUTH_REFRESH_TOKEN_TTL_SECS, DEFAULT_AUTH_REGISTER_ACTIVATION_ENABLED,
+        DEFAULT_AUTH_REFRESH_TOKEN_TTL, DEFAULT_AUTH_REGISTER_ACTIVATION_ENABLED,
         DEFAULT_AUTH_USER_INVITATION_TTL_SECS, FAILSAFE_AUTH_COOKIE_SECURE, RuntimeAuthPolicy,
-        RuntimeEmailCodeLoginPolicy, normalize_email_code_login_bool_config_value,
+        RuntimeEmailCodeLoginPolicy, ensure_stored_token_lifetimes,
+        normalize_email_code_login_bool_config_value, normalize_token_lifetime_config_value,
         normalize_token_ttl_config_value, user_invitation_ttl_secs,
     };
     use crate::config::RuntimeConfig;
@@ -426,14 +457,8 @@ mod tests {
             policy.password_login_enabled,
             DEFAULT_AUTH_PASSWORD_LOGIN_ENABLED
         );
-        assert_eq!(
-            policy.access_token_ttl_secs,
-            DEFAULT_AUTH_ACCESS_TOKEN_TTL_SECS
-        );
-        assert_eq!(
-            policy.refresh_token_ttl_secs,
-            DEFAULT_AUTH_REFRESH_TOKEN_TTL_SECS
-        );
+        assert_eq!(policy.access_token_ttl, DEFAULT_AUTH_ACCESS_TOKEN_TTL);
+        assert_eq!(policy.refresh_token_ttl, DEFAULT_AUTH_REFRESH_TOKEN_TTL);
     }
 
     #[test]
@@ -454,8 +479,48 @@ mod tests {
         assert!(!policy.register_activation_enabled);
         assert!(!policy.passkey_login_enabled);
         assert!(!policy.password_login_enabled);
-        assert_eq!(policy.access_token_ttl_secs, 120);
-        assert_eq!(policy.refresh_token_ttl_secs, 3600);
+        assert_eq!(policy.access_token_ttl.as_secs(), 120);
+        assert_eq!(policy.refresh_token_ttl.as_secs(), 3600);
+    }
+
+    /// Too long by a second, not a 32-bit number, zero, negative and not a number.
+    const INVALID_LIFETIMES: [&str; 5] = ["31536001", "4294967296", "0", "-1", "soon"];
+
+    #[test]
+    fn startup_names_every_invalid_stored_token_lifetime() {
+        let access = |value| config_model(AUTH_ACCESS_TOKEN_TTL_SECS_KEY, value);
+        let refresh = |value| config_model(AUTH_REFRESH_TOKEN_TTL_SECS_KEY, value);
+        ensure_stored_token_lifetimes(&[]).unwrap();
+        ensure_stored_token_lifetimes(&[access("1"), refresh("31536000")]).unwrap();
+
+        for value in INVALID_LIFETIMES {
+            let error = ensure_stored_token_lifetimes(&[access(value), refresh(value)])
+                .unwrap_err()
+                .to_string();
+            assert!(error.contains("from 1 to 31536000"), "{error}");
+            for command in [
+                "`aster_drive config set auth_access_token_ttl_secs 900`",
+                "`aster_drive config set auth_refresh_token_ttl_secs 604800`",
+            ] {
+                assert!(error.contains(command), "{error}");
+            }
+        }
+        let error = ensure_stored_token_lifetimes(&[access("900"), refresh("0")])
+            .unwrap_err()
+            .to_string();
+        assert!(!error.contains(AUTH_ACCESS_TOKEN_TTL_SECS_KEY), "{error}");
+    }
+
+    #[test]
+    fn saving_a_token_lifetime_checks_its_range() {
+        let save =
+            |value| normalize_token_lifetime_config_value(AUTH_ACCESS_TOKEN_TTL_SECS_KEY, value);
+        assert_eq!(save(" 31536000 ").unwrap(), "31536000");
+        for value in INVALID_LIFETIMES {
+            let error = save(value).unwrap_err().to_string();
+            assert!(error.contains(AUTH_ACCESS_TOKEN_TTL_SECS_KEY), "{error}");
+            assert!(error.contains("from 1 to 31536000"), "{error}");
+        }
     }
 
     #[test]

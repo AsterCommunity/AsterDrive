@@ -330,9 +330,7 @@ async fn rate_limiting_refuses_to_start_on_an_evicting_redis_unless_accepted() {
         std::sync::Arc::new(aster_forge_utils::time::SystemClock),
     )
     .await;
-    let error = refused
-        .err()
-        .expect("an evicting Redis must refuse startup");
+    let error = refused.expect_err("an evicting Redis must refuse startup");
     match &error {
         aster_forge_cache::GcraStartupError::RedisEvictionUnsafe { policy, .. } => {
             assert_eq!(policy, "allkeys-lru");
@@ -378,10 +376,7 @@ async fn rate_limiting_refuses_to_start_on_redis_before_5() {
         std::sync::Arc::new(aster_forge_utils::time::SystemClock),
     )
     .await;
-    match refused
-        .err()
-        .expect("Redis 4 has no GCRA support Forge accepts")
-    {
+    match refused.expect_err("Redis 4 has no GCRA support Forge accepts") {
         aster_forge_cache::GcraStartupError::RedisVersionUnsupported { found, required } => {
             assert!(found.starts_with("4."), "{found}");
             assert_eq!(required, "5.0");

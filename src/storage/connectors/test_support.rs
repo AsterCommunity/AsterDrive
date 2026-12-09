@@ -37,31 +37,36 @@ pub(crate) async fn migrate_current_storage_test_schema(
 pub(crate) async fn existing_forge_stores(
     database: &DatabaseConnection,
 ) -> crate::db::forge_stores::ForgeStores {
-    let ready = aster_forge_db::schema::SchemaPreflight::new(database)
-        .require::<aster_forge_config::SystemConfigStore>()
-        .require::<aster_forge_audit::AuditLogStore>()
-        .require::<aster_forge_mail::MailOutboxStore>()
-        .require::<aster_forge_tasks::ScheduledTaskDbStore>()
-        .require::<aster_forge_runtime::RuntimeLeaseDbStore>()
-        .run()
-        .await
-        .expect("the test database should already be migrated");
     crate::db::forge_stores::ForgeStores::connect(
-        ready,
         aster_forge_utils::id::RuntimeId::generate(),
         std::sync::Arc::new(aster_forge_utils::time::SystemClock),
+        async |clock| {
+            Ok(
+                aster_forge_db::schema::SchemaPreflight::new(database, clock)
+                    .require::<aster_forge_config::SystemConfigStore>()
+                    .require::<aster_forge_audit::AuditLogStore>()
+                    .require::<aster_forge_mail::MailOutboxStore>()
+                    .require::<aster_forge_tasks::ScheduledTaskDbStore>()
+                    .require::<aster_forge_runtime::RuntimeLeaseDbStore>()
+                    .run()
+                    .await
+                    .expect("the test database should already be migrated"),
+            )
+        },
     )
+    .await
     .expect("the Forge stores should connect to the migrated test database")
 }
 
-/// The persistence of storage credential token providers over a migrated test `database`.
+/// The persistence of storage credential token providers over a migrated test `database`, with a
+/// started audit writer of its own. Flush it before reading the audit rows it records.
 pub(crate) async fn credential_persistence(
     database: &DatabaseConnection,
 ) -> crate::services::storage_policy::credential::OauthCredentialPersistence {
     let forge_stores = migrate_current_storage_test_schema(database).await;
     crate::services::storage_policy::credential::OauthCredentialPersistence {
         db: database.clone(),
-        audit_logs: forge_stores.audit_logs,
+        audit_writer: crate::runtime::test_support::audit_writer(&forge_stores).await,
         clock: forge_stores.clock,
     }
 }

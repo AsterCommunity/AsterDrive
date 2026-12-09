@@ -86,6 +86,28 @@ pub(super) async fn build_file_display_path(
     }
 }
 
+/// Returns the folder an earlier run of the task published. Like a published file, it is handed
+/// back only while the actor can still reach it; locks and limits of its parent do not matter.
+async fn find_published_folder(
+    state: &PrimaryAppState,
+    scope: WorkspaceStorageScope,
+    publication: &crate::db::repository::task_resource_publication_repo::TaskResourcePublication,
+) -> Result<Option<folder::Model>> {
+    let access = crate::services::workspace::scope::authorize_workspace_on(
+        state.writer_db(),
+        scope,
+        crate::services::workspace::scope::WorkspaceOperation::ReadMetadata,
+        &crate::services::workspace::scope::WorkspaceAccessConstraints::default(),
+        &state.forge_stores.clock,
+    )
+    .await?;
+    let folder = publication.find_folder(state.writer_db()).await?;
+    if let Some(folder) = &folder {
+        access.folder(folder).await?;
+    }
+    Ok(folder)
+}
+
 pub(super) async fn create_unique_folder_in_scope(
     state: &PrimaryAppState,
     scope: WorkspaceStorageScope,
@@ -93,7 +115,7 @@ pub(super) async fn create_unique_folder_in_scope(
     base_name: &str,
     publication: &crate::db::repository::task_resource_publication_repo::TaskResourcePublication,
 ) -> Result<folder::Model> {
-    if let Some(folder) = publication.find_folder(state.writer_db()).await? {
+    if let Some(folder) = find_published_folder(state, scope, publication).await? {
         return Ok(folder);
     }
     let normalized_base_name =
@@ -133,7 +155,7 @@ pub(super) async fn create_folder_exact_in_scope(
     name: &str,
     publication: &crate::db::repository::task_resource_publication_repo::TaskResourcePublication,
 ) -> Result<folder::Model> {
-    if let Some(folder) = publication.find_folder(state.writer_db()).await? {
+    if let Some(folder) = find_published_folder(state, scope, publication).await? {
         return Ok(folder);
     }
     let name = aster_forge_validation::filename::normalize_validate_name(name)?;
@@ -155,12 +177,31 @@ pub(super) async fn create_folder_exact_in_scope(
 
     let created_by_username = load_scope_actor_username(state.writer_db(), scope).await?;
     let txn = aster_forge_db::transaction::begin(state.writer_db()).await?;
+    // The same order as file publication: the workspace namespace first, then the task row.
+    // Every path that adds a member to a folder holds the namespace row, so a transaction that
+    // found the folder empty under that row can delete it.
+    let access = crate::services::workspace::scope::authorize_workspace_on(
+        &txn,
+        scope,
+        crate::services::workspace::scope::WorkspaceOperation::CreateFolder,
+        &crate::services::workspace::scope::WorkspaceAccessConstraints::default(),
+        &state.forge_stores.clock,
+    )
+    .await?;
     let owner = publication.lock_owner(&txn).await?;
-    let now = state.forge_stores.clock.now(&owner)?;
     if let Some(folder) = publication.find_folder(&txn).await? {
+        access.folder(&folder).await?;
         aster_forge_db::transaction::commit(txn).await?;
         return Ok(folder);
     }
+    access
+        .collection(
+            parent_id,
+            &crate::services::files::lock::LockMutationCredentials::None,
+        )
+        .await?;
+    folder_ops::hierarchy::ensure_insertion_depth_on(&txn, scope, parent_id, 1).await?;
+    let now = state.forge_stores.clock.now(&owner)?;
     let folder = crate::services::workspace::activity::create_folder(
         &txn,
         folder::ActiveModel {

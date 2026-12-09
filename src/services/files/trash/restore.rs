@@ -68,7 +68,7 @@ async fn restore_file_in_scope(
                 access
                     .collection(
                         restored_parent_id,
-                        &crate::services::files::lock::SubmittedLockCredentials::none(),
+                        &crate::services::files::lock::LockMutationCredentials::None,
                     )
                     .await?;
                 let current = file_repo::lock_by_id(txn, id).await?;
@@ -192,7 +192,7 @@ async fn restore_folder_in_scope(
                 access
                     .collection(
                         restored_parent_id,
-                        &crate::services::files::lock::SubmittedLockCredentials::none(),
+                        &crate::services::files::lock::LockMutationCredentials::None,
                     )
                     .await?;
                 let workspace = crate::services::files::lock::LockWorkspace::from_folder(&folder)?;
@@ -211,7 +211,7 @@ async fn restore_folder_in_scope(
                         txn,
                         workspace,
                         parent,
-                        &crate::services::files::lock::SubmittedLockCredentials::none(),
+                        &crate::services::files::lock::LockMutationCredentials::None,
                         &state.forge_stores().clock,
                     )
                     .await?;

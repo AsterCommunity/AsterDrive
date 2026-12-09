@@ -252,8 +252,8 @@ async fn email_confirmation_rechecks_blocklist_without_reapplying_allowlist() {
                 .forge_stores
                 .system_config
                 .upsert(aster_forge_config::SystemConfigUpsert {
-                    key: key,
-                    value: value,
+                    key,
+                    value,
                     visibility: None,
                     sensitivity: None,
                     updated_by: None,

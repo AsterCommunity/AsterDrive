@@ -186,7 +186,7 @@ pub(crate) async fn batch_duplicate_file_records_with_specs_in_scope(
     access
         .collection(
             dest_folder_id,
-            &crate::services::files::lock::SubmittedLockCredentials::none(),
+            &crate::services::files::lock::LockMutationCredentials::None,
         )
         .await?;
     let _usage = storage::lock_storage_usage(&txn, scope).await?;
@@ -328,7 +328,7 @@ pub(crate) async fn duplicate_file_record_in_scope_on<
     let creation = access
         .for_file_creation(
             dest_folder_id,
-            &crate::services::files::lock::SubmittedLockCredentials::none(),
+            &crate::services::files::lock::LockMutationCredentials::None,
         )
         .await?;
     let new_file = duplicate_file_record_without_initial_revision_in_scope_on(
@@ -508,7 +508,7 @@ pub(crate) async fn batch_duplicate_file_records_to_mixed_folders_in_scope(
         access
             .collection(
                 Some(parent_id),
-                &crate::services::files::lock::SubmittedLockCredentials::none(),
+                &crate::services::files::lock::LockMutationCredentials::None,
             )
             .await?;
     }

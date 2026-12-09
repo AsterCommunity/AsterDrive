@@ -44,7 +44,7 @@ const INITIAL_LOCALE_REQUESTS: readonly LocaleLoadRequest[] = [
 	{ namespace: "auth", parts: ["navigation", "setup"] },
 	"login",
 	"validation",
-	{ namespace: "errors", parts: ["generic", "auth"] },
+	{ namespace: "errors", parts: ["generic", "auth", "external-auth"] },
 	"offline",
 ];
 const AUTHENTICATED_SHELL_LOCALE_REQUESTS: readonly LocaleLoadRequest[] = [

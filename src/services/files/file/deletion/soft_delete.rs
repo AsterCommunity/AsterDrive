@@ -23,7 +23,7 @@ pub(crate) async fn delete_in_scope(
                 txn,
                 scope,
                 id,
-                &crate::services::files::lock::SubmittedLockCredentials::none(),
+                &crate::services::files::lock::LockMutationCredentials::None,
                 source,
                 &state.forge_stores.clock,
             )
@@ -58,7 +58,7 @@ pub(crate) async fn delete_in_scope_on<
     db: &C,
     scope: WorkspaceStorageScope,
     id: i64,
-    credentials: &crate::services::files::lock::SubmittedLockCredentials<'_>,
+    credentials: &crate::services::files::lock::LockMutationCredentials,
     source: crate::services::workspace::activity::ActivitySource,
     clock: &aster_forge_db::clock::Clock,
 ) -> Result<file::Model> {

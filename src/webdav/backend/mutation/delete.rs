@@ -1,4 +1,5 @@
 use aster_drive_model::entities::file as file_entity;
+use aster_drive_model::types::LockDepth;
 use aster_forge_db::transaction;
 use aster_forge_webdav::{DavMutationOperation, DavMutationTargetRole, DavPath, FsError};
 
@@ -10,17 +11,30 @@ use crate::services::{
 use crate::webdav::handlers::resources::MUTATION_FOLDER_TREE_LIMITS;
 
 use super::super::{
-    AsterDavFs, AsterDavMutationError, AtomicTargetRevalidation, DavMutationConditions,
-    ResolvedNode, lock, map_ancestor_lock_error, map_atomic_lock_error, path_resolver,
-    revalidate_atomic_target,
+    AsterDavFs, AsterDavMutationError, DavMutationConditions, ResolvedNode, lock, path_resolver,
+    revalidate_http_conditions,
 };
+use super::safety::has_members;
+
+/// What one DELETE commit removes.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum DeleteTarget {
+    /// One file.
+    File,
+    /// A collection that must be empty: the last step of a per-node DELETE or MOVE. A member that
+    /// another request added meanwhile had no step of its own, so the step answers 409 and removes
+    /// nothing (RFC 4918 §9.6.1).
+    EmptyCollection,
+    /// A collection with everything below it, for a DELETE request that does it in one commit.
+    CollectionTree,
+}
 
 impl AsterDavFs {
     /// Deletes one resource and all locks rooted in its namespace in one writer commit.
     pub(crate) async fn delete_with_locks(
         &self,
         path: &DavPath,
-        is_collection: bool,
+        target: DeleteTarget,
         operation: DavMutationOperation,
         role: DavMutationTargetRole,
         conditions: DavMutationConditions<'_>,
@@ -37,10 +51,10 @@ impl AsterDavFs {
                 let mut lock_mutation = lock::WebDavLockMutation::begin(
                     txn,
                     self.scope,
+                    self.root_folder_id,
                     &self.state.forge_stores.clock,
                 )
-                .await
-                .map_err(map_ancestor_lock_error)?;
+                .await?;
                 let request = crate::services::workspace::scope::authorize_workspace_on(
                     txn,
                     self.scope,
@@ -50,22 +64,8 @@ impl AsterDavFs {
                 )
                 .await
                 .map_err(super::super::map_product_mutation_error)?;
-                // The request's decision time, read after the authorization locks.
-                let now = request.now();
-                let lock_credentials = lock::submitted_credentials_on(
-                    txn,
-                    self.scope,
-                    self.root_folder_id,
-                    &conditions,
-                    now,
-                )
-                .await
-                .map_err(super::super::map_product_mutation_error)?;
-
-                lock_mutation
-                    .lock_ancestor_entities(self.scope, self.root_folder_id, path, now)
-                    .await
-                    .map_err(map_ancestor_lock_error)?;
+                let lock_credentials = conditions.lock_credentials();
+                lock_mutation.lock_ancestor_entities(path).await?;
 
                 let node = path_resolver::resolve_path_in_scope(
                     txn,
@@ -75,15 +75,53 @@ impl AsterDavFs {
                 )
                 .await
                 .map_err(AsterDavMutationError::FileSystem)?;
+                match (&node, target) {
+                    (
+                        ResolvedNode::Folder(_),
+                        DeleteTarget::EmptyCollection | DeleteTarget::CollectionTree,
+                    )
+                    | (ResolvedNode::File(_), DeleteTarget::File) => {}
+                    _ => return Err(AsterDavMutationError::FileSystem(FsError::Forbidden)),
+                }
+                let Some(chain) = lock_mutation.target(path).await? else {
+                    return Err(AsterDavMutationError::FileSystem(FsError::NotFound));
+                };
+                // The decision time of the step, read after its last row lock; the deletion is
+                // dated with it too.
+                let now = lock_mutation.load_locks(request.clock()).await?;
+                lock_mutation
+                    .ensure_chain_unlocked(
+                        &lock_credentials,
+                        &chain,
+                        match target {
+                            DeleteTarget::CollectionTree => LockDepth::Infinity,
+                            DeleteTarget::File | DeleteTarget::EmptyCollection => {
+                                LockDepth::Resource
+                            }
+                        },
+                    )
+                    .await?;
+                lock_mutation
+                    .ensure_parent_unlocked(&lock_credentials, path)
+                    .await?;
+                // Decided under the namespace row, which every new member takes first.
+                if let (ResolvedNode::Folder(folder), DeleteTarget::EmptyCollection) =
+                    (&node, target)
+                    && has_members(txn, self.scope, folder.id).await?
+                {
+                    return Err(AsterDavMutationError::Conflict);
+                }
+                revalidate_http_conditions(txn, self.scope, self.root_folder_id, path, &conditions)
+                    .await?;
 
-                let prepared_folder = match (&node, is_collection) {
-                    (ResolvedNode::Folder(folder), true) => Some(
+                let prepared_folder = match &node {
+                    ResolvedNode::Folder(folder) => Some(
                         folder::lock_tree_for_deletion_on(
                             txn,
                             self.scope,
                             folder.id,
                             Some(MUTATION_FOLDER_TREE_LIMITS),
-                            &lock_credentials.submitted(),
+                            &lock_credentials,
                             &self.access_constraints,
                             request.clock(),
                         )
@@ -91,40 +129,8 @@ impl AsterDavFs {
                         .map_err(super::super::map_product_mutation_error)?
                         .into_row(),
                     ),
-                    (ResolvedNode::File(_), false) => None,
-                    _ => return Err(AsterDavMutationError::FileSystem(FsError::Forbidden)),
+                    ResolvedNode::File(_) | ResolvedNode::Root => None,
                 };
-
-                revalidate_atomic_target(
-                    txn,
-                    lock_mutation.namespace_id(),
-                    self.scope,
-                    self.root_folder_id,
-                    AtomicTargetRevalidation {
-                        path,
-                        check_locks: true,
-                        deep: is_collection,
-                    },
-                    &conditions,
-                    now,
-                )
-                .await?;
-                if let Some(parent) = path.parent() {
-                    revalidate_atomic_target(
-                        txn,
-                        lock_mutation.namespace_id(),
-                        self.scope,
-                        self.root_folder_id,
-                        AtomicTargetRevalidation {
-                            path: &parent,
-                            check_locks: true,
-                            deep: false,
-                        },
-                        &conditions,
-                        now,
-                    )
-                    .await?;
-                }
 
                 let deleted = match (node, prepared_folder) {
                     (ResolvedNode::File(file), None) => {
@@ -132,7 +138,7 @@ impl AsterDavFs {
                             txn,
                             self.scope,
                             file.id,
-                            &lock_credentials.submitted(),
+                            &lock_credentials,
                             crate::services::workspace::activity::ActivitySource::Webdav,
                             request.clock(),
                         )
@@ -152,14 +158,8 @@ impl AsterDavFs {
                     ),
                     _ => return Err(AsterDavMutationError::FileSystem(FsError::Forbidden)),
                 };
-                lock_mutation
-                    .delete_rooted_locks(path)
-                    .await
-                    .map_err(map_atomic_lock_error)?;
-                lock_mutation
-                    .finish()
-                    .await
-                    .map_err(map_atomic_lock_error)?;
+                lock_mutation.delete_locks_rooted_in(&chain).await?;
+                lock_mutation.finish().await?;
                 match &deleted {
                     Deleted::File(file) => {
                         effects.publish_storage_change(storage_change::StorageChangeEvent::new(

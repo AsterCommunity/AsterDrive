@@ -43,6 +43,9 @@ describe("i18n", () => {
 			"使用 Passkey 登录",
 		);
 		expect(i18n.getResource("zh", "login", "back_to_sign_in")).toBe("返回登录");
+		expect(i18n.t("errors:external_auth_provider_invalid")).toBe(
+			"外部认证提供方或其配置有误，请联系管理员",
+		);
 		expect(i18n.t("auth:go_to_login")).toBe("去登录");
 		expect(i18n.t("auth:storage_setup_state_load_failed_title")).toBe(
 			"初始化状态读取失败",
@@ -410,6 +413,7 @@ describe("i18n", () => {
 				ApiErrorCode.ConfigPublicSiteUrlInvalid,
 				ApiErrorCode.ExternalAuthCallbackRedirectUriRequired,
 				ApiErrorCode.ExternalAuthProviderUnavailable,
+				ApiErrorCode.ExternalAuthProviderInvalid,
 				ApiErrorCode.PolicyStorageAccessKeyRequired,
 				ApiErrorCode.PolicyStorageSecretKeyRequired,
 				ApiErrorCode.PolicyStorageBucketRequired,

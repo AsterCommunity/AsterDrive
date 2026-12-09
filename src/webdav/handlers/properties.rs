@@ -12,11 +12,12 @@ use aster_forge_webdav::{
     DavExtensionPackage, DavFileSystem, DavLiveProperty, DavLivePropertyMetadata,
     DavLivePropertyRequirements, DavLivePropertyValueSnapshot, DavLock, DavLockSystem, DavLockXml,
     DavMetaData, DavMultiStatusItem, DavMultiStatusLimits, DavMultiStatusSourceError, DavPath,
-    DavProp, DavPropfindRequest, DavQuotaSnapshot, DavRequestHead, DavResourceState, DavXmlElement,
-    Depth, FsError, build_live_propfind_item, build_proppatch_item, dav_dead_property_element,
-    live_property_requirements, multistatus_stream_response_with_cancellation,
-    property_multistatus_response, propfind_finite_depth_response, propfind_request_label,
-    propfind_xml_error_response, proppatch_xml_error_response, read_next_directory_page,
+    DavProp, DavPropfindRequest, DavQuotaSnapshot, DavRequestHead, DavRequestedProperty,
+    DavResourceState, DavXmlElement, Depth, FsError, build_live_propfind_item,
+    build_proppatch_item, dav_property_name_element, live_property_requirements,
+    multistatus_stream_response_with_cancellation, property_multistatus_response,
+    propfind_finite_depth_response, propfind_request_label, propfind_xml_error_response,
+    proppatch_xml_error_response, read_next_directory_page,
 };
 use futures::Stream;
 
@@ -26,6 +27,7 @@ use crate::webdav::responses;
 use crate::webdav::{
     child_relative_path, display_name, fs_error_response, href_for_dav_path, href_for_relative,
 };
+use aster_drive_model::types::EntityType;
 
 const PROPFIND_PAGE_ENTRIES: usize = 256;
 const PROPFIND_MAXIMUM_PAGES: usize = 40;
@@ -104,6 +106,7 @@ struct PropfindMetadata {
 
 struct PropfindPageResource {
     path: DavPath,
+    entity: (EntityType, i64),
     relative: String,
     metadata: PropfindMetadata,
     capabilities: DavCapabilitySnapshot,
@@ -142,18 +145,15 @@ impl DavLivePropertyValueSnapshot for PropfindValues {
     }
 }
 
-pub(crate) async fn handle_propfind<L>(
+pub(crate) async fn handle_propfind(
     request_head: &DavRequestHead,
     dav_fs: &AsterDavFs,
-    lock_system: &L,
+    lock_system: &dyn DavLockSystem,
     prefix: &str,
     body: &[u8],
     capability_snapshot: &DavCapabilitySnapshot,
     maximum_duration: Duration,
-) -> HttpResponse
-where
-    L: DavLockSystem + Clone + Send + Sync + 'static,
-{
+) -> HttpResponse {
     let deadline = PropfindDeadline::new(maximum_duration);
     let path = request_head.target.clone();
     match deadline
@@ -209,11 +209,31 @@ where
         }
     };
     let preload_started_at = Instant::now();
+    // The locks of the whole request, read once: those of the resource and of its members.
+    let request_locks =
+        if requirements.locks && !matches!(request_kind, DavPropfindRequest::PropName) {
+            match deadline
+                .run(aster_forge_webdav::member_locks(lock_system, &path))
+                .await
+            {
+                Ok(Ok(locks)) => locks,
+                Ok(Err(error)) => {
+                    return aster_forge_webdav::actix::into_response(
+                        aster_forge_webdav::backend_error_response(&error),
+                    );
+                }
+                Err(_) => return propfind_deadline_response(maximum_duration),
+            }
+        } else {
+            Vec::new()
+        };
+    crate::webdav::observation::add_backend_call();
+    let root_identity = dav_fs.read_identity(&path).await;
     let mut root_preload = match preload_property_values(
         dav_fs,
-        lock_system,
+        &request_locks,
         prefix,
-        std::slice::from_ref(&path),
+        &[(path.clone(), root_identity)],
         requirements,
         !matches!(request_kind, DavPropfindRequest::PropName),
         &deadline,
@@ -289,7 +309,7 @@ where
         path,
         relative,
         dav_fs.clone(),
-        lock_system.clone(),
+        std::sync::Arc::new(request_locks),
         prefix.to_owned(),
         request_kind,
         requirements,
@@ -321,63 +341,55 @@ pub(crate) async fn handle_proppatch(
     if path.as_str() == "/" {
         return responses::unsupported_root_proppatch();
     }
-    if let Err(response) = aster_forge_webdav::actix::enforce_if_header_with_backends(
-        request_head.if_header.as_ref(),
+    let credentials = match aster_forge_webdav::resolve_mutation_credentials(
+        request_head,
+        dav_fs.principal(),
         dav_fs,
         lock_system,
-        &path,
         prefix,
-        &request_head.origin.scheme,
-        &request_head.origin.host,
     )
     .await
     {
-        return crate::webdav::if_evaluation_error_response(response);
-    }
-    if let Err(response) = aster_forge_webdav::actix::enforce_unlocked(
+        Ok(credentials) => credentials,
+        Err(error) => return crate::webdav::if_evaluation_error_response(error),
+    };
+    if let Err(error) = aster_forge_webdav::enforce_unlocked(
         lock_system,
         &path,
-        false,
-        prefix,
-        request_head.if_header.as_ref(),
-        &request_head.origin.scheme,
-        &request_head.origin.host,
+        aster_forge_webdav::DavTreeDepth::Zero,
+        &credentials,
     )
     .await
     {
-        return crate::webdav::lock_enforcement_error_response(response, prefix);
+        return aster_forge_webdav::actix::into_response(aster_forge_webdav::write_error_response(
+            prefix, &error,
+        ));
     }
 
     let patches = match parse_proppatch_request(body) {
         Ok(patches) => patches,
-        Err(ProppatchRequestError::Request(error)) => {
-            return forge_response(proppatch_xml_error_response(error));
-        }
-        Err(ProppatchRequestError::Serialization) => {
-            return responses::empty(StatusCode::INTERNAL_SERVER_ERROR);
-        }
+        Err(error) => return forge_response(proppatch_xml_error_response(error)),
     };
     let conditions = crate::webdav::backend::DavMutationConditions {
-        prefix,
-        if_header: request_head.if_header.as_ref(),
-        request_scheme: &request_head.origin.scheme,
-        request_host: &request_head.origin.host,
+        credentials: &credentials,
         http_headers,
         http_method: request_head.method,
         http_target: &path,
     };
-    let results = match dav_fs
-        .patch_properties(&path, patches, Some(conditions))
-        .await
-    {
+    let results = match dav_fs.patch_properties(&path, patches, conditions).await {
         Ok(results) => results,
-        Err(error) => return fs_error_response(error),
+        Err(error) => {
+            return aster_forge_webdav::actix::into_response(
+                aster_forge_webdav::write_error_response(prefix, &error),
+            );
+        }
     };
     let response = build_proppatch_item(
         href_for_dav_path(prefix, &path),
-        results
-            .into_iter()
-            .map(|(status, prop)| (status.as_u16(), prop_element(&prop))),
+        results.into_iter().map(|(status, prop)| {
+            let property = DavRequestedProperty::from(&prop);
+            (status.as_u16(), dav_property_name_element(&property))
+        }),
     );
     forge_response(property_multistatus_response(vec![response]))
 }
@@ -386,24 +398,21 @@ pub(crate) async fn handle_proppatch(
     clippy::too_many_arguments,
     reason = "The stream owns the authenticated product adapters and immutable per-request PROPFIND contract."
 )]
-fn propfind_item_stream<L>(
+fn propfind_item_stream(
     root_item: DavMultiStatusItem,
     depth: Depth,
     root_is_dir: bool,
     root_path: DavPath,
     root_relative: String,
     dav_fs: AsterDavFs,
-    lock_system: L,
+    request_locks: std::sync::Arc<Vec<DavLock>>,
     prefix: String,
     request_kind: DavPropfindRequest,
     requirements: DavLivePropertyRequirements,
     quota: Option<DavQuotaSnapshot>,
     deadline: PropfindDeadline,
     observation: Option<std::sync::Arc<crate::webdav::observation::DavObservation>>,
-) -> impl Stream<Item = Result<DavMultiStatusItem, DavMultiStatusSourceError>> + Send + 'static
-where
-    L: DavLockSystem + Clone + Send + Sync + 'static,
-{
+) -> impl Stream<Item = Result<DavMultiStatusItem, DavMultiStatusSourceError>> + Send + 'static {
     async_stream::stream! {
         yield Ok(root_item);
         if depth != Depth::One || !root_is_dir {
@@ -513,6 +522,7 @@ where
                 };
                 resources.push(PropfindPageResource {
                     path: child_path,
+                    entity: entry.entity(),
                     relative: child_relative,
                     metadata,
                     capabilities,
@@ -520,15 +530,15 @@ where
                 });
             }
 
-            let paths = resources
+            let targets = resources
                 .iter()
-                .map(|resource| resource.path.clone())
+                .map(|resource| (resource.path.clone(), Some(resource.entity)))
                 .collect::<Vec<_>>();
             let mut preload = match preload_property_values(
                 &dav_fs,
-                &lock_system,
+                &request_locks,
                 &prefix,
-                &paths,
+                &targets,
                 requirements,
                 !matches!(request_kind, DavPropfindRequest::PropName),
                 &deadline,
@@ -605,46 +615,62 @@ where
     clippy::too_many_arguments,
     reason = "The bounded preload receives explicit protocol requirements, deadline, and non-authoritative observation context."
 )]
-async fn preload_property_values<L: DavLockSystem>(
+async fn preload_property_values(
     dav_fs: &AsterDavFs,
-    lock_system: &L,
+    request_locks: &[DavLock],
     prefix: &str,
-    paths: &[DavPath],
+    targets: &[(DavPath, Option<(EntityType, i64)>)],
     requirements: DavLivePropertyRequirements,
     include_property_content: bool,
     deadline: &PropfindDeadline,
     observation: Option<&crate::webdav::observation::DavObservation>,
 ) -> Result<PropfindPreload, PropfindPreloadError> {
-    let dead_properties = if requirements.dead_properties {
+    let mut dead_properties = HashMap::new();
+    if requirements.dead_properties {
         if let Some(observation) = observation {
             observation.add_backend_call();
         }
-        deadline
-            .run(dav_fs.get_props_many(paths, include_property_content))
+        // One query for the page, by the ids its listing already holds.
+        let entities = targets
+            .iter()
+            .filter_map(|(_, entity)| *entity)
+            .collect::<Vec<_>>();
+        let mut by_entity = deadline
+            .run(dav_fs.dead_properties_of(&entities, include_property_content))
             .await
             .map_err(|_| PropfindPreloadError::Cancelled)?
-            .map_err(PropfindPreloadError::FileSystem)?
-    } else {
-        HashMap::new()
-    };
-    let locks = if requirements.locks && include_property_content {
-        if let Some(observation) = observation {
-            observation.add_backend_call();
+            .map_err(PropfindPreloadError::FileSystem)?;
+        for (path, entity) in targets {
+            let properties = match entity {
+                Some(entity) => by_entity.remove(entity).unwrap_or_default(),
+                // A DeltaV version is no file or folder; its properties are the revision's.
+                None if matches!(
+                    crate::webdav::deltav::classify_reserved_path(path),
+                    crate::webdav::deltav::ReservedDeltavPath::Version(_)
+                ) =>
+                {
+                    deadline
+                        .run(dav_fs.deltav_dead_properties(path))
+                        .await
+                        .map_err(|_| PropfindPreloadError::Cancelled)?
+                        .map_err(PropfindPreloadError::Backend)?
+                }
+                None => Vec::new(),
+            };
+            dead_properties.insert(path.clone(), properties);
         }
-        deadline
-            .run(lock_system.discover_many(paths))
-            .await
-            .map_err(|_| PropfindPreloadError::Cancelled)?
-            .map_err(PropfindPreloadError::Backend)?
-            .into_iter()
-            .map(|(path, locks)| {
-                let locks = locks.iter().map(|lock| lock_xml(lock, prefix)).collect();
-                (path, locks)
-            })
-            .collect()
-    } else {
-        HashMap::new()
-    };
+    }
+    let mut locks = HashMap::new();
+    if requirements.locks && include_property_content {
+        for (path, _) in targets {
+            let covering = request_locks
+                .iter()
+                .filter(|lock| lock.covers(path))
+                .map(|lock| lock_xml(lock, prefix))
+                .collect();
+            locks.insert(path.clone(), covering);
+        }
+    }
     Ok(PropfindPreload {
         dead_properties,
         locks,
@@ -721,10 +747,10 @@ fn values_for(
 fn lock_xml(lock: &DavLock, prefix: &str) -> DavLockXml {
     DavLockXml {
         token: lock.token.clone(),
-        owner: lock.owner.as_deref().cloned(),
+        owner: lock.owner.clone(),
         timeout: lock.timeout,
-        shared: lock.shared,
-        deep: lock.deep,
+        scope: lock.scope,
+        depth: lock.depth,
         root_href: href_for_dav_path(prefix, &lock.path),
     }
 }
@@ -735,42 +761,27 @@ fn parse_propfind_request(
     aster_forge_webdav::parse_propfind_request(body)
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-enum ProppatchRequestError {
-    Request(aster_forge_webdav::DavXmlError),
-    Serialization,
-}
-
-fn parse_proppatch_request(body: &[u8]) -> Result<Vec<(bool, DavProp)>, ProppatchRequestError> {
-    aster_forge_webdav::parse_proppatch_request(body)
-        .map_err(ProppatchRequestError::Request)?
+fn parse_proppatch_request(
+    body: &[u8],
+) -> Result<
+    Vec<(aster_forge_webdav::DavPropertyPatchAction, DavProp)>,
+    aster_forge_webdav::DavXmlError,
+> {
+    Ok(aster_forge_webdav::parse_proppatch_request(body)?
         .into_iter()
         .map(|patch| {
-            let xml = patch
-                .property
-                .element
-                .to_bytes()
-                .map_err(|_| ProppatchRequestError::Serialization)?;
-            Ok((
-                patch.set,
+            let property = &patch.property;
+            (
+                patch.action,
                 DavProp {
-                    name: patch.property.name,
-                    prefix: patch.property.prefix,
-                    namespace: patch.property.namespace,
-                    xml: Some(xml),
+                    name: property.name().to_owned(),
+                    prefix: property.prefix().map(str::to_owned),
+                    namespace: property.namespace().map(str::to_owned),
+                    xml: Some(property.as_str().as_bytes().to_vec()),
                 },
-            ))
+            )
         })
-        .collect()
-}
-
-fn prop_element(prop: &DavProp) -> DavXmlElement {
-    let property = aster_forge_webdav::DavRequestedProperty {
-        name: prop.name.clone(),
-        namespace: prop.namespace.clone(),
-        prefix: prop.prefix.clone(),
-    };
-    dav_dead_property_element(&property, None, prop.xml.as_deref())
+        .collect())
 }
 
 fn forge_response<E: std::fmt::Debug>(

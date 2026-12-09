@@ -541,7 +541,7 @@ async fn mutate_tags_on<C: aster_forge_db::transaction::InTransaction>(
             let current = crate::services::files::lock::enforce_file_mutation_on(
                 db,
                 &f,
-                &crate::services::files::lock::SubmittedLockCredentials::none(),
+                &crate::services::files::lock::LockMutationCredentials::None,
                 clock,
             )
             .await?;
@@ -554,7 +554,7 @@ async fn mutate_tags_on<C: aster_forge_db::transaction::InTransaction>(
                 db,
                 &f,
                 aster_drive_model::types::LockDepth::Resource,
-                &crate::services::files::lock::SubmittedLockCredentials::none(),
+                &crate::services::files::lock::LockMutationCredentials::None,
                 clock,
             )
             .await?;

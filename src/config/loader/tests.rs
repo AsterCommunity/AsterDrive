@@ -248,7 +248,7 @@ fn load_creates_default_config_under_data_dir() {
     assert!(generated.contains("storage_credential_secret_key"));
     assert!(generated.contains("webdav_auth_cache_secret"));
     assert!(generated.contains("password_hash_max_concurrency = 2"));
-    assert_eq!(cfg.auth.password_hash_max_concurrency, 2);
+    assert_eq!(cfg.auth.password_hash_max_concurrency.get(), 2);
     assert!(cfg.auth.bootstrap_insecure_cookies);
     assert!(generated.contains("bootstrap_insecure_cookies = true"));
     assert!(
@@ -314,6 +314,22 @@ fn jwt_secret_file_validation_uses_bytes_and_preserves_explicit_values() {
             }
         }
         assert_eq!(std::fs::read_to_string(&path).unwrap(), original);
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+}
+
+#[test]
+fn a_refused_password_hash_concurrency_names_the_key_and_the_range() {
+    let field = "password_hash_max_concurrency = ";
+    for value in ["0", "65", "-1", "\"many\""] {
+        let dir = make_temp_dir("password-hash-concurrency");
+        let path = dir.join(DEFAULT_CONFIG_PATH);
+        let valid = toml::to_string_pretty(&Config::default()).unwrap();
+        let refused = valid.replace(&format!("{field}2"), &format!("{field}{value}"));
+        write(&path, refused.as_bytes());
+        let error = load_read_only_from_path(&dir, &path, None).unwrap_err();
+        let expected = "auth.password_hash_max_concurrency must be a whole number from 1 to 64";
+        assert!(error.to_string().contains(expected), "{value}: {error}");
         std::fs::remove_dir_all(dir).unwrap();
     }
 }

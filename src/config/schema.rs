@@ -231,9 +231,9 @@ pub struct AuthConfig {
     pub storage_credential_secret_key: String,
     /// Cache-authentication secret for WebDAV sessions.
     pub webdav_auth_cache_secret: String,
-    /// Upper bound on concurrent Argon2 verifications.
+    /// Upper bound on concurrent Argon2 verifications, 1 to 64.
     #[serde(default = "AuthConfig::default_password_hash_max_concurrency")]
-    pub password_hash_max_concurrency: usize,
+    pub password_hash_max_concurrency: aster_forge_auth::PasswordHashConcurrency,
     /// 首次初始化 system_config 时，是否把 auth_cookie_secure 设为 false；默认允许 HTTP 首启。
     #[serde(default = "AuthConfig::default_bootstrap_insecure_cookies")]
     pub bootstrap_insecure_cookies: bool,
@@ -297,7 +297,7 @@ impl AuthConfig {
         Self::random_hex_secret()
     }
 
-    fn default_password_hash_max_concurrency() -> usize {
+    fn default_password_hash_max_concurrency() -> aster_forge_auth::PasswordHashConcurrency {
         aster_forge_auth::DEFAULT_PASSWORD_HASH_MAX_CONCURRENCY
     }
 

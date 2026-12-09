@@ -3,31 +3,25 @@
 use actix_web::http::StatusCode;
 use actix_web::{HttpRequest, HttpResponse};
 use aster_drive_model::entities::{file_revision, file_revision_property};
-use aster_forge_utils::http_range::HttpByteRange;
 use aster_forge_utils::http_validators;
 use aster_forge_webdav::{
     DavBackendError, DavBackendErrorKind, DavCancellationToken, DavCapabilitySnapshot,
-    DavDownloadOpenError, DavDownloadPlanError, DavDownloadSource, DavExpandPropertyProvider,
-    DavExpandPropertyValue, DavIfResourceState, DavIfStateResolver, DavLiveProperty, DavLockSystem,
-    DavMetaData, DavMethod, DavOpenedDownload, DavPath, DavReportErrorResponsePolicy,
-    DavReportLimits, DavReportPlanError, DavReportRequest, DavRequestHead, DavRequestedProperty,
-    DavResponse, DavResponseBody, DavVersionControlPlan, DavVersionControlPort,
-    DavVersionControlResult, DavVersionProperty, DavVersionReportItem, DavVersioningPrecondition,
-    DavVersioningState, DavXmlElement, DavXmlNode, dav_element, dav_text_element,
-    execute_expand_property, execute_version_control, open_download,
-    plan_download_response_with_multi_range, plan_report_request_with_limits,
-    plan_version_control_request, report_plan_error_response, version_control_plan_error_response,
-    version_control_response, version_tree_response, versioning_precondition_response,
+    DavExpandPropertyProvider, DavExpandPropertyValue, DavIfResourceState, DavIfStateResolver,
+    DavLiveProperty, DavLockSystem, DavMethod, DavPath, DavPropertyElement,
+    DavReportErrorResponsePolicy, DavReportLimits, DavReportPlanError, DavReportRequest,
+    DavRequestHead, DavRequestedProperty, DavResponse, DavVersionControlPlan,
+    DavVersionControlPort, DavVersionControlResult, DavVersionProperty, DavVersionReportItem,
+    DavVersioningPrecondition, DavVersioningState, DavXmlElement, DavXmlNode, dav_element,
+    dav_text_element, execute_expand_property, execute_version_control,
+    plan_report_request_with_limits, plan_version_control_request, report_plan_error_response,
+    version_control_plan_error_response, version_control_response, version_tree_response,
+    versioning_precondition_response,
 };
 use async_trait::async_trait;
 use std::collections::HashMap;
 use std::time::Duration;
 
-use crate::webdav::{
-    backend::{self, AsterDavFs, AsterDavMeta, AuthorizedDeltavRevision},
-    handlers::transfer::MULTI_RANGE_POLICY,
-    responses,
-};
+use crate::webdav::{backend::AsterDavFs, responses};
 
 pub(crate) const DELTAV_NAMESPACE_PATH: &str = "/.asterdrive-deltav";
 const VERSION_RESOURCE_PREFIX: &str = "/.asterdrive-deltav/versions/";
@@ -196,19 +190,10 @@ fn version_properties(
             http_validators::try_format_http_date(revision.created_at.into()).unwrap_or_default(),
         ),
     ];
-    values.extend(snapshots.iter().filter_map(|property| {
-        let element = property
-            .xml_value
-            .as_deref()
-            .and_then(|xml| DavXmlElement::parse(xml.as_bytes()).ok())?;
-        Some(DavVersionProperty::value(
-            DavRequestedProperty {
-                name: property.name.clone(),
-                prefix: None,
-                namespace: (!property.namespace.is_empty()).then(|| property.namespace.clone()),
-            },
-            element,
-        ))
+    values.extend(snapshots.iter().map(|property| {
+        let property = crate::webdav::backend::revision_dav_prop(property);
+        let value = DavPropertyElement::from_stored(&property);
+        DavVersionProperty::value(DavRequestedProperty::from(&property), value)
     }));
     values
 }
@@ -218,7 +203,9 @@ pub(crate) async fn live_extension_values_for_path(
     path: &DavPath,
     prefix: &str,
 ) -> Result<Vec<(DavLiveProperty, DavXmlElement)>, DavBackendError> {
-    let target = filesystem.deltav_history_target(path).await?;
+    // A file that is not under version control gets only the properties RFC 3253 §3.1 defines
+    // for every resource. Those of a version-controlled resource are left out; it is no 409.
+    let target = filesystem.deltav_history_of(path).await?;
     if let Some(revision) = target.selected_revision {
         let revisions = filesystem
             .deltav_revisions(
@@ -229,37 +216,27 @@ pub(crate) async fn live_extension_values_for_path(
         if revisions.len() > REPORT_LIMITS.multistatus.maximum_items {
             return Err(DavBackendError::new(DavBackendErrorKind::PayloadTooLarge));
         }
-        let ids = revisions
-            .iter()
-            .map(|revision| revision.id)
-            .collect::<Vec<_>>();
-        let snapshots = filesystem.deltav_revision_properties(&ids).await?;
-        return Ok(version_properties(
-            &revision,
-            &revisions,
-            snapshots
-                .get(&revision.id)
-                .map(Vec::as_slice)
-                .unwrap_or(&[]),
-            prefix,
-        )
-        .into_iter()
-        .filter_map(|property| {
-            let live = match property.property.name.as_str() {
-                "comment" => DavLiveProperty::Comment,
-                "creator-displayname" => DavLiveProperty::CreatorDisplayName,
-                "predecessor-set" => DavLiveProperty::PredecessorSet,
-                "successor-set" => DavLiveProperty::SuccessorSet,
-                "checkout-set" => DavLiveProperty::CheckoutSet,
-                "version-name" => DavLiveProperty::VersionName,
-                _ => return None,
-            };
-            match property.result {
-                aster_forge_webdav::DavVersionPropertyResult::Value(value) => Some((live, value)),
-                _ => None,
-            }
-        })
-        .collect());
+        // Only the DAV: properties are read below, so the recorded ones are not loaded.
+        return Ok(version_properties(&revision, &revisions, &[], prefix)
+            .into_iter()
+            .filter_map(|property| {
+                let live = match property.property.name.as_str() {
+                    "comment" => DavLiveProperty::Comment,
+                    "creator-displayname" => DavLiveProperty::CreatorDisplayName,
+                    "predecessor-set" => DavLiveProperty::PredecessorSet,
+                    "successor-set" => DavLiveProperty::SuccessorSet,
+                    "checkout-set" => DavLiveProperty::CheckoutSet,
+                    "version-name" => DavLiveProperty::VersionName,
+                    _ => return None,
+                };
+                match property.result {
+                    aster_forge_webdav::DavVersionPropertyResult::Value(
+                        DavPropertyElement::Element(value),
+                    ) => Some((live, value)),
+                    _ => None,
+                }
+            })
+            .collect());
     }
     let revision = filesystem.deltav_current_revision(target.file.id).await?;
     Ok(live_extension_values(
@@ -291,6 +268,7 @@ pub(crate) fn immutable_method_rejection(
 struct DriveVersionControlPort<'a> {
     filesystem: &'a AsterDavFs,
     path: &'a DavPath,
+    credentials: &'a aster_forge_webdav::DavMutationCredentials,
 }
 
 #[async_trait]
@@ -298,8 +276,10 @@ impl DavVersionControlPort for DriveVersionControlPort<'_> {
     async fn version_control(
         &self,
         _plan: DavVersionControlPlan,
-    ) -> Result<DavVersionControlResult, DavBackendError> {
-        self.filesystem.activate_deltav(self.path).await?;
+    ) -> Result<DavVersionControlResult, aster_forge_webdav::DavWriteError> {
+        self.filesystem
+            .activate_deltav(self.path, self.credentials.clone())
+            .await?;
         Ok(DavVersionControlResult {
             response_extensions: Vec::new(),
         })
@@ -315,41 +295,43 @@ pub(crate) async fn handle_version_control(
     snapshot: &DavCapabilitySnapshot,
 ) -> HttpResponse {
     let path = &request_head.target;
-    if let Err(response) = aster_forge_webdav::actix::enforce_if_header_with_backends(
-        request_head.if_header.as_ref(),
+    let credentials = match aster_forge_webdav::resolve_mutation_credentials(
+        request_head,
+        filesystem.principal(),
         filesystem,
         lock_system,
-        path,
         prefix,
-        &request_head.origin.scheme,
-        &request_head.origin.host,
     )
     .await
     {
-        return crate::webdav::if_evaluation_error_response(response);
-    }
-    if let Err(response) = aster_forge_webdav::actix::enforce_unlocked(
+        Ok(credentials) => credentials,
+        Err(error) => return crate::webdav::if_evaluation_error_response(error),
+    };
+    if let Err(error) = aster_forge_webdav::enforce_unlocked(
         lock_system,
         path,
-        false,
-        prefix,
-        request_head.if_header.as_ref(),
-        &request_head.origin.scheme,
-        &request_head.origin.host,
+        aster_forge_webdav::DavTreeDepth::Zero,
+        &credentials,
     )
     .await
     {
-        return crate::webdav::lock_enforcement_error_response(response, prefix);
+        return aster_forge_webdav::actix::into_response(aster_forge_webdav::write_error_response(
+            prefix, &error,
+        ));
     }
     let plan = match plan_version_control_request(snapshot, body) {
         Ok(plan) => plan,
         Err(error) => return forge_response(version_control_plan_error_response(snapshot, error)),
     };
-    let port = DriveVersionControlPort { filesystem, path };
+    let port = DriveVersionControlPort {
+        filesystem,
+        path,
+        credentials: &credentials,
+    };
     match execute_version_control(&port, plan).await {
         Ok(result) => forge_response(version_control_response(result)),
         Err(error) => aster_forge_webdav::actix::into_response(
-            aster_forge_webdav::backend_error_response(&error),
+            aster_forge_webdav::write_error_response(prefix, &error),
         ),
     }
 }
@@ -413,31 +395,22 @@ impl DavExpandPropertyProvider for HistoryExpandProvider {
             return Ok(None);
         };
         match &value.result {
-            aster_forge_webdav::DavVersionPropertyResult::Value(element) => {
-                if property.name.ends_with("-set") || property.name == "checked-in" {
-                    let hrefs = element
-                        .children
-                        .iter()
-                        .filter_map(|child| match child {
-                            DavXmlNode::Element(element) if element.name == "href" => Some(
-                                element
-                                    .children
-                                    .iter()
-                                    .filter_map(|child| match child {
-                                        DavXmlNode::Text(text) | DavXmlNode::CData(text) => {
-                                            Some(text.as_str())
-                                        }
-                                        _ => None,
-                                    })
-                                    .collect::<String>(),
-                            ),
-                            _ => None,
-                        })
-                        .collect::<Vec<_>>();
-                    Ok(Some(DavExpandPropertyValue::Hrefs(hrefs)))
-                } else {
-                    Ok(Some(DavExpandPropertyValue::Element(element.clone())))
-                }
+            // The server's own href lists. A stored property keeps its value, whatever its name.
+            aster_forge_webdav::DavVersionPropertyResult::Value(DavPropertyElement::Element(
+                element,
+            )) if property.namespace.as_deref() == Some("DAV:")
+                && (property.name.ends_with("-set") || property.name == "checked-in") =>
+            {
+                Ok(Some(DavExpandPropertyValue::Hrefs(
+                    element
+                        .child_elements()
+                        .filter(|child| child.name == "href")
+                        .filter_map(DavXmlElement::text)
+                        .collect(),
+                )))
+            }
+            aster_forge_webdav::DavVersionPropertyResult::Value(value) => {
+                Ok(Some(DavExpandPropertyValue::Element(value.clone())))
             }
             aster_forge_webdav::DavVersionPropertyResult::Missing => Ok(None),
             aster_forge_webdav::DavVersionPropertyResult::BackendError(kind) => {
@@ -653,73 +626,18 @@ async fn enforce_immutable_if(
     .await
 }
 
-struct ImmutableRevisionSource<'a> {
-    filesystem: &'a AsterDavFs,
-    target: &'a AuthorizedDeltavRevision,
-}
-
-impl ImmutableRevisionSource<'_> {
-    async fn open(
-        &self,
-        range: Option<HttpByteRange>,
-    ) -> Result<DavOpenedDownload, DavBackendError> {
-        crate::webdav::observation::add_backend_open();
-        let expected_length = range.map_or_else(
-            || u64::try_from(self.target.revision.logical_size).unwrap_or_default(),
-            |range| range.length(),
-        );
-        let (offset, length) = range.map_or((None, None), |range| {
-            (Some(range.start()), Some(range.length()))
-        });
-        let reader = self
-            .filesystem
-            .open_download_stream_for_file(&self.target.file, &self.target.blob, offset, length)
-            .await
-            .map_err(DavBackendError::from)?;
-        Ok(DavOpenedDownload::new(
-            backend::exact_length_stream(reader, expected_length),
-            expected_length,
-        ))
-    }
-}
-
-impl DavDownloadSource for ImmutableRevisionSource<'_> {
-    type Metadata = AsterDavMeta;
-
-    async fn metadata<'a>(&'a self, _path: &'a DavPath) -> Result<Self::Metadata, DavBackendError> {
-        Ok(AsterDavMeta::from_revision(
-            &self.target.file,
-            &self.target.revision,
-        ))
-    }
-
-    async fn open_full<'a>(
-        &'a self,
-        _path: &'a DavPath,
-    ) -> Result<DavOpenedDownload, DavBackendError> {
-        self.open(None).await
-    }
-
-    async fn open_range<'a>(
-        &'a self,
-        _path: &'a DavPath,
-        range: HttpByteRange,
-    ) -> Result<DavOpenedDownload, DavBackendError> {
-        self.open(Some(range)).await
-    }
-}
-
 pub(crate) async fn handle_version_get_head(
     req: &HttpRequest,
     request_head: &DavRequestHead,
     filesystem: &AsterDavFs,
     prefix: &str,
-    head_only: bool,
+    method: aster_forge_webdav::DavDownloadMethod,
 ) -> HttpResponse {
     let ReservedDeltavPath::Version(public_id) = classify_reserved_path(&request_head.target)
     else {
         return responses::empty(StatusCode::NOT_FOUND);
     };
+    // A revision never changes, so `If` is evaluated once against its entity tag.
     let target = match filesystem.load_deltav_revision(&public_id).await {
         Ok(target) => target,
         Err(error) => {
@@ -740,73 +658,34 @@ pub(crate) async fn handle_version_get_head(
             }
         };
     }
-    let source = ImmutableRevisionSource {
+    let mut first = Some(target);
+    crate::webdav::handlers::transfer::serve_download(
+        req,
         filesystem,
-        target: &target,
-    };
-    let metadata = match source.metadata(&request_head.target).await {
-        Ok(metadata) => metadata,
-        Err(error) => {
-            return aster_forge_webdav::actix::into_response(
-                aster_forge_webdav::backend_error_response(&error),
+        method,
+        request_head.target.as_str(),
+        || {
+            let selected = first.take();
+            async {
+                let target = match selected {
+                    Some(target) => target,
+                    None => filesystem.load_deltav_revision(&public_id).await?,
+                };
+                Ok(filesystem.revision_representation(target))
+            }
+        },
+        |response, content_type| {
+            crate::webdav::handlers::transfer::apply_browser_content_isolation(
+                response,
+                content_type,
             );
-        }
-    };
-    let headers = match aster_forge_webdav::actix::converted_headers(req.headers()) {
-        Ok(headers) => headers,
-        Err(error) => return aster_forge_webdav::actix::protocol_error_response(error),
-    };
-    let content_type = metadata
-        .content_type()
-        .unwrap_or("application/octet-stream");
-    let last_modified = match metadata.modified() {
-        Ok(value) => value,
-        Err(error) => return crate::webdav::fs_error_response(error),
-    };
-    let etag = metadata.etag();
-    let plan = match plan_download_response_with_multi_range(
-        &headers,
-        head_only,
-        metadata.len(),
-        content_type,
-        etag.as_deref(),
-        last_modified,
-        MULTI_RANGE_POLICY,
-    ) {
-        Ok(plan) => plan,
-        Err(DavDownloadPlanError::Protocol(error)) => {
-            return aster_forge_webdav::actix::protocol_error_response(error);
-        }
-        Err(DavDownloadPlanError::InvalidRepresentation) => {
-            return responses::empty(StatusCode::INTERNAL_SERVER_ERROR);
-        }
-    };
-    let mut response = plan.response;
-    crate::webdav::handlers::transfer::apply_browser_content_isolation(&mut response, content_type);
-    response.headers.insert(
-        http::header::CACHE_CONTROL,
-        http::HeaderValue::from_static("private, max-age=31536000, immutable"),
-    );
-    match open_download(&source, &request_head.target, plan.body).await {
-        Ok(Some(opened)) => response.body = DavResponseBody::Stream(opened.stream),
-        Ok(None) if head_only => {
-            // Actix derives a zero Content-Length from an empty body at the real HTTP
-            // boundary. A metadata-only stream preserves the representation length
-            // selected by the Forge HEAD plan while still opening no storage stream.
-            response.body = DavResponseBody::Stream(Box::pin(futures::stream::empty()));
-        }
-        Ok(None) => {}
-        Err(DavDownloadOpenError::Backend(error)) => {
-            return aster_forge_webdav::actix::into_response(
-                aster_forge_webdav::backend_error_response(&error),
+            response.headers.insert(
+                http::header::CACHE_CONTROL,
+                http::HeaderValue::from_static("private, max-age=31536000, immutable"),
             );
-        }
-        Err(DavDownloadOpenError::LengthMismatch { planned, opened }) => {
-            tracing::warn!(planned, opened, "immutable revision download length drift");
-            return responses::empty(StatusCode::INTERNAL_SERVER_ERROR);
-        }
-    }
-    aster_forge_webdav::actix::into_response(response)
+        },
+    )
+    .await
 }
 
 fn forge_response<E: std::fmt::Debug>(

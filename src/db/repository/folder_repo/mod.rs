@@ -11,13 +11,16 @@ pub use common::{
     duplicate_name_error, duplicate_name_message, is_any_duplicate_name_error,
     is_duplicate_name_error, map_bulk_name_db_err, map_name_db_err,
 };
+pub(crate) use mutation::reparent_children;
 pub use mutation::{
-    clear_policy_references, create, create_many, create_or_find_by_name_in_parent,
-    create_or_find_by_name_in_parent_with_created, create_or_find_by_name_in_team_parent,
-    create_or_find_by_name_in_team_parent_with_created, delete, delete_many, move_many_to_parent,
-    update_icon,
+    advance_updated_at, clear_policy_references, create, create_many,
+    create_or_find_by_name_in_parent, create_or_find_by_name_in_parent_with_created,
+    create_or_find_by_name_in_team_parent, create_or_find_by_name_in_team_parent_with_created,
+    delete, delete_many, move_many_to_parent, update_icon,
 };
-pub(crate) use path::{find_ancestor_models, find_subtree_height, find_team_ancestor_models};
+pub(crate) use path::{
+    find_ancestor_models, find_subtree_height, find_subtree_ids, find_team_ancestor_models,
+};
 pub use path::{find_ancestors, resolve_path_chain};
 pub use query::{
     find_all_children, find_all_children_in_parents, find_all_files_in_folder, find_by_id,

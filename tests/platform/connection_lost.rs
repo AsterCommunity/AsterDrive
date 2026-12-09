@@ -5,7 +5,7 @@ use crate::common;
 
 use aster_drive::errors::AsterError;
 use aster_forge_db::DatabaseErrorKind;
-use sea_orm::{ConnectionTrait, DbBackend, Statement, TransactionTrait};
+use sea_orm::{ConnectionTrait, DbBackend, Statement};
 
 /// A closed pool hands out no connection: no statement ran, so the failure is a connection
 /// error, on every backend.
@@ -50,7 +50,9 @@ async fn a_session_the_server_ends_is_classified_as_connection_lost() {
         _ => return,
     };
 
-    let txn = db.begin().await.expect("the transaction begins");
+    let txn = aster_forge_db::transaction::begin(db)
+        .await
+        .expect("the transaction begins");
     let session: i64 = txn
         .query_one_raw(Statement::from_string(backend, session_sql))
         .await

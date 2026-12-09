@@ -195,6 +195,13 @@ impl<'db, C: ConnectionTrait> AuthorizedFileCreation<'db, C> {
     pub(crate) fn now(&self) -> DateTime<Utc> {
         self.access.now
     }
+    /// Dates the new file with a decision time the caller read later in the same transaction,
+    /// after its own locks, so that one operation keeps one decision time (a WebDAV step's lock
+    /// decision time).
+    pub(crate) fn decided_at(mut self, now: DateTime<Utc>) -> Self {
+        self.access.now = now;
+        self
+    }
 }
 
 impl<'db, C: ConnectionTrait> AuthorizedWorkspaceAccess<'db, C> {
@@ -263,7 +270,7 @@ impl<'db, C: ConnectionTrait> AuthorizedWorkspaceAccess<'db, C> {
     pub(crate) async fn for_file_creation(
         self,
         folder_id: Option<i64>,
-        credentials: &crate::services::files::lock::SubmittedLockCredentials<'_>,
+        credentials: &crate::services::files::lock::LockMutationCredentials,
     ) -> Result<AuthorizedFileCreation<'db, C>>
     where
         C: aster_forge_db::transaction::InTransaction,
@@ -286,7 +293,7 @@ impl<'db, C: ConnectionTrait> AuthorizedWorkspaceAccess<'db, C> {
     pub(crate) async fn collection(
         &self,
         folder_id: Option<i64>,
-        credentials: &crate::services::files::lock::SubmittedLockCredentials<'_>,
+        credentials: &crate::services::files::lock::LockMutationCredentials,
     ) -> Result<()>
     where
         C: aster_forge_db::transaction::InTransaction,

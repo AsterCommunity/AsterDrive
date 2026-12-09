@@ -32,9 +32,10 @@ pub use common::{
     duplicate_name_error, duplicate_name_message, is_any_duplicate_name_error,
     is_duplicate_name_error, map_bulk_name_db_err, map_name_db_err,
 };
+pub(crate) use mutation::reparent_files;
 pub use mutation::{
-    CreateFileWithBlobInput, create, create_many, create_with_blob, move_many_to_folder,
-    replace_file_blob_refs,
+    CreateFileWithBlobInput, advance_updated_at_in_folders, create, create_many, create_with_blob,
+    move_many_to_folder, replace_file_blob_refs,
 };
 pub use query::{
     AdminBlobUploaderRef, AdminFileFilters, StoragePolicyPurgeImpact, count_live_files,

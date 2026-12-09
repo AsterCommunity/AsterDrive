@@ -42,13 +42,6 @@ pub(crate) fn if_evaluation_error_response(
     }
 }
 
-pub(crate) fn lock_enforcement_error_response(
-    error: aster_forge_webdav::DavLockEnforcementError,
-    prefix: &str,
-) -> HttpResponse {
-    aster_forge_webdav::actix::lock_enforcement_error_response(error, prefix)
-}
-
 /// WebDAV 共享状态（单例）
 pub struct WebDavState {
     /// URL path prefix the WebDAV scope is mounted under.
@@ -271,7 +264,10 @@ pub async fn webdav_handler(
                 .await
             }
             DavMethod::Get | DavMethod::Head => {
-                let head_only = request_head.method == DavMethod::Head;
+                let download_method = match request_head.method {
+                    DavMethod::Head => aster_forge_webdav::DavDownloadMethod::Head,
+                    _ => aster_forge_webdav::DavDownloadMethod::Get,
+                };
                 if capability_snapshot.declaration().versioning.state
                     == aster_forge_webdav::DavVersioningState::Version
                 {
@@ -280,7 +276,7 @@ pub async fn webdav_handler(
                         &request_head,
                         &dav_fs,
                         &webdav.prefix,
-                        head_only,
+                        download_method,
                     )
                     .await
                 } else {
@@ -290,7 +286,7 @@ pub async fn webdav_handler(
                         &dav_fs,
                         lock_system.as_ref(),
                         &webdav.prefix,
-                        head_only,
+                        download_method,
                         &capability_snapshot,
                     )
                     .await
@@ -363,8 +359,14 @@ pub async fn webdav_handler(
                 .await
             }
             DavMethod::Unlock => {
-                handlers::locks::handle_unlock(&req, &request_head, &dav_fs, lock_system.as_ref())
-                    .await
+                handlers::locks::handle_unlock(
+                    &req,
+                    &request_head,
+                    &dav_fs,
+                    lock_system.as_ref(),
+                    &webdav.prefix,
+                )
+                .await
             }
             DavMethod::VersionControl => {
                 deltav::handle_version_control(

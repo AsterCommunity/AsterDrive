@@ -46,7 +46,7 @@ async fn lock_that_expires_while_the_check_waits_for_the_namespace_counts_as_exp
             state.writer_db(),
             &target,
             LockDepth::Resource,
-            &lock::SubmittedLockCredentials::none(),
+            &lock::LockMutationCredentials::None,
             &state.forge_stores.clock,
         )
         .await,
@@ -67,7 +67,7 @@ async fn lock_that_expires_while_the_check_waits_for_the_namespace_counts_as_exp
                 &db,
                 &target,
                 LockDepth::Resource,
-                &lock::SubmittedLockCredentials::none(),
+                &lock::LockMutationCredentials::None,
                 &forge_clock,
             )
             .await

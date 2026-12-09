@@ -117,6 +117,73 @@ async fn version_tree_report(
     String::from_utf8(test::read_body(resp).await.to_vec()).expect("REPORT XML should be UTF-8")
 }
 
+/// A file that is not under version control lists only the properties RFC 3253 §3.1 defines for
+/// every resource. A property of a version-controlled one is 404 in its propstat, never a 409
+/// for the whole PROPFIND. A version report on the file stays refused: it offers no REPORT.
+#[actix_web::test]
+async fn a_file_without_version_control_answers_propfind_without_its_version_properties() {
+    let app = setup_with_webdav!();
+    let (token, _) = register_and_login!(app);
+    let auth = create_webdav_auth(&app, &token).await;
+    put_file(&app, &auth, "/webdav/plain.txt").await;
+    let propfind = async |body: &str| {
+        let req = test::TestRequest::default()
+            .method(actix_web::http::Method::from_bytes(b"PROPFIND").unwrap())
+            .uri("/webdav/plain.txt")
+            .insert_header(("Authorization", auth.clone()))
+            .insert_header(("Depth", "0"))
+            .insert_header(("Content-Type", "application/xml"))
+            .set_payload(body.to_owned())
+            .to_request();
+        let resp = test::call_service(&app, req).await;
+        let status = resp.status().as_u16();
+        let body = String::from_utf8(test::read_body(resp).await.to_vec()).unwrap();
+        (status, body)
+    };
+
+    for request in [
+        r#"<D:propfind xmlns:D="DAV:"><D:propname/></D:propfind>"#,
+        r#"<D:propfind xmlns:D="DAV:"><D:allprop/></D:propfind>"#,
+    ] {
+        let (status, body) = propfind(request).await;
+        assert_eq!(status, 207, "{request}: {body}");
+        assert!(body.contains("getetag"), "{request}: {body}");
+        for controlled_only in ["checked-in", "auto-version", "version-name"] {
+            assert!(!body.contains(controlled_only), "{request}: {body}");
+        }
+    }
+
+    let (status, body) = propfind(
+        r#"<D:propfind xmlns:D="DAV:"><D:prop><D:checked-in/><D:comment/><D:getetag/></D:prop></D:propfind>"#,
+    )
+    .await;
+    assert_eq!(status, 207, "{body}");
+    let document = aster_forge_xml::BorrowedDocument::parse(body.as_bytes()).unwrap();
+    let mut statuses = std::collections::BTreeMap::new();
+    for propstat in document
+        .root()
+        .descendants()
+        .filter(|element| element.name() == "propstat")
+    {
+        let status = propstat.get_child("status").unwrap().text().unwrap();
+        for property in propstat.get_child("prop").unwrap().child_elements() {
+            statuses.insert(property.name().to_owned(), status.clone().into_owned());
+        }
+    }
+    assert_eq!(statuses["checked-in"], "HTTP/1.1 404 Not Found", "{body}");
+    assert_eq!(statuses["comment"], "HTTP/1.1 200 OK", "{body}");
+    assert_eq!(statuses["getetag"], "HTTP/1.1 200 OK", "{body}");
+
+    let req = test::TestRequest::default()
+        .method(actix_web::http::Method::from_bytes(b"REPORT").unwrap())
+        .uri("/webdav/plain.txt")
+        .insert_header(("Authorization", auth.clone()))
+        .insert_header(("Content-Type", "application/xml"))
+        .set_payload("<D:version-tree xmlns:D=\"DAV:\"/>")
+        .to_request();
+    assert_eq!(test::call_service(&app, req).await.status(), 405);
+}
+
 #[actix_web::test]
 async fn deltav_version_control_report_and_immutable_resource_workflow() {
     let app = setup_with_webdav!();

@@ -126,6 +126,40 @@ pub async fn move_many_to_folder<C: ConnectionTrait>(
     Ok(())
 }
 
+/// Moves `updated_at` of the live files in `folder_ids` forward to `now`; a later value stays.
+/// Their URLs changed, and a URL's Last-Modified never goes back (RFC 4918 §8.8).
+pub async fn advance_updated_at_in_folders<C: ConnectionTrait>(
+    db: &C,
+    folder_ids: &[i64],
+    now: chrono::DateTime<Utc>,
+) -> Result<u64> {
+    let mut advanced = 0;
+    for chunk in folder_ids.chunks(500) {
+        let result = File::update_many()
+            .col_expr(file::Column::UpdatedAt, Expr::value(now))
+            .filter(file::Column::FolderId.is_in(chunk.iter().copied()))
+            .filter(file::Column::DeletedAt.is_null())
+            .filter(file::Column::UpdatedAt.lt(now))
+            .exec(db)
+            .await
+            .map_err(AsterError::from)?;
+        advanced += result.rows_affected;
+    }
+    Ok(advanced)
+}
+
+/// Puts every file of the folder `from`, trashed ones included, into the folder `to`. Their
+/// timestamps stay: the caller keeps their URLs.
+pub(crate) async fn reparent_files<C: ConnectionTrait>(db: &C, from: i64, to: i64) -> Result<()> {
+    File::update_many()
+        .col_expr(file::Column::FolderId, Expr::value(Some(to)))
+        .filter(file::Column::FolderId.eq(from))
+        .exec(db)
+        .await
+        .map_err(AsterError::from)?;
+    Ok(())
+}
+
 /// Repoints every file row backed by `old_blob_id` to `new_blob_id` (blob merge during
 /// migration/dedup) and refreshes their `updated_at`. Returns the number of rows moved;
 /// no-op returning 0 when the two ids are equal.

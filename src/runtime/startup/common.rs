@@ -88,13 +88,18 @@ pub(super) async fn prepare_common(
     driver_registry
         .reload_policy_snapshot(&policy_snapshot, &database)
         .await?;
+    // Built before the credential reload: the token providers it creates keep this writer, the
+    // one the node starts later.
+    let audit_writer = Arc::new(aster_forge_audit::AuditWriter::new(
+        initialized.forge_stores.audit_logs.clone(),
+    ));
     match mode {
         NodeRuntimeMode::Primary => {
             driver_registry
                 .reload_primary_state(
                     &crate::services::storage_policy::credential::OauthCredentialPersistence {
                         db: database.clone(),
-                        audit_logs: initialized.forge_stores.audit_logs.clone(),
+                        audit_writer: audit_writer.clone(),
                         clock: initialized.forge_stores.clock.clone(),
                     },
                     cfg.as_ref(),
@@ -109,9 +114,7 @@ pub(super) async fn prepare_common(
     Ok(CommonRuntimeParts {
         cfg,
         db_handles,
-        audit_writer: Arc::new(aster_forge_audit::AuditWriter::new(
-            initialized.forge_stores.audit_logs.clone(),
-        )),
+        audit_writer,
         forge_stores: initialized.forge_stores,
         driver_registry,
         policy_snapshot,
@@ -169,16 +172,14 @@ pub async fn initialize_database_state(
     instance: RuntimeId,
     time_source: Arc<dyn TimeSource>,
 ) -> Result<InitializedDatabase> {
-    // TODO(qiniu-native-0.8.0): remove the one-time V1 online conversion entry
-    // after the native Kodo upgrade window closes.
-    crate::storage::connectors::qiniu::upgrade::convert(
-        database,
-        cfg,
-        // Runs before the Forge stores exist, on the same process time source as their clock.
-        aster_forge_db::clock::Clock::new(time_source.clone()),
-    )
+    let forge_stores = ForgeStores::connect(instance, time_source, async |clock| {
+        // TODO(qiniu-native-0.8.0): remove the one-time V1 online conversion entry
+        // after the native Kodo upgrade window closes. It runs before the migrations, whose
+        // Kodo gate refuses unconverted rows.
+        crate::storage::connectors::qiniu::upgrade::convert(database, cfg, clock.clone()).await?;
+        crate::db::connection::run_migrations(database, clock).await
+    })
     .await?;
-    let forge_stores = crate::db::connection::migrate(database, instance, time_source).await?;
     let connector_registry = crate::storage::connectors::builtin_storage_connector_registry()?;
 
     if let Some(sqlite_search) = db::sqlite_search::ensure_sqlite_search_ready(database).await? {

@@ -82,7 +82,7 @@ bootstrap_insecure_cookies = true
 
 这是每个 AsterDrive 进程同时执行的 Argon2 密码哈希或验证任务上限，默认是 `2`。Argon2 使用 blocking 线程池执行，不会占住 Actix 异步 worker；超过上限的认证任务会异步等待。
 
-当前默认密码策略每个任务使用约 `64 MiB` 工作内存，因此默认上限对应每个进程最多约 `128 MiB` 的并发 Argon2 工作内存。多 Primary 部署时，这个限制按进程分别计算。小内存实例可以降到 `1`；提高之前要同时核对实例内存、登录并发和 WebDAV/MFA 认证流量。值必须大于 `0`，修改后需要重启。
+当前默认密码策略每个任务使用约 `64 MiB` 工作内存，因此默认上限对应每个进程最多约 `128 MiB` 的并发 Argon2 工作内存。多 Primary 部署时，这个限制按进程分别计算。小内存实例可以降到 `1`；提高之前要同时核对实例内存、登录并发和 WebDAV/MFA 认证流量。值必须在 `1` 到 `64` 之间，其他值会让 AsterDrive 拒绝启动；修改后需要重启。
 
 服务会继续验证旧版较低参数的密码 hash，并在用户成功登录、WebDAV 凭据成功验证或分享密码成功验证后渐进升级；这个过程不会修改明文密码。
 
@@ -129,8 +129,8 @@ ASTER__AUTH__BOOTSTRAP_INSECURE_COOKIES=false
 下面这些不在 `config.toml` 里，全在后台维护：
 
 - `auth_cookie_secure` —— Cookie 是否仅 HTTPS 发送
-- `auth_access_token_ttl_secs` —— 访问令牌有效期
-- `auth_refresh_token_ttl_secs` —— 刷新令牌有效期
+- `auth_access_token_ttl_secs` —— 访问令牌有效期，`1` 到 `31536000` 秒（365 天）
+- `auth_refresh_token_ttl_secs` —— 刷新令牌有效期，范围相同
 - `auth_register_activation_ttl_secs` —— 注册激活链接有效期
 - `auth_contact_change_ttl_secs` —— 邮箱改绑链接有效期
 - `auth_password_reset_ttl_secs` —— 密码重置链接有效期

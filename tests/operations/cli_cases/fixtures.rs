@@ -154,15 +154,15 @@ async fn seed_runtime_coordination_fixture(db: &DatabaseConnection) {
             .with_timezone(&Utc)
     };
     let clock = aster_forge_utils::time::ManualClock::new(at("2026-07-13T01:00:00Z"));
-    let ready = aster_forge_db::schema::SchemaPreflight::new(db)
-        .require::<aster_forge_tasks::ScheduledTaskDbStore>()
-        .require::<aster_forge_runtime::RuntimeLeaseDbStore>()
-        .run()
-        .await
-        .expect("the runtime coordination schema should be migrated")
-        .with_clock(aster_forge_db::clock::Clock::new(std::sync::Arc::new(
-            clock.clone(),
-        )));
+    let ready = aster_forge_db::schema::SchemaPreflight::new(
+        db,
+        aster_forge_db::clock::Clock::new(std::sync::Arc::new(clock.clone())),
+    )
+    .require::<aster_forge_tasks::ScheduledTaskDbStore>()
+    .require::<aster_forge_runtime::RuntimeLeaseDbStore>()
+    .run()
+    .await
+    .expect("the runtime coordination schema should be migrated");
     let (tasks, leases) = {
         use aster_forge_db::schema::ForgeStore as _;
         (
@@ -177,13 +177,16 @@ async fn seed_runtime_coordination_fixture(db: &DatabaseConnection) {
     );
 
     // Catalogued at 01:00, claimed at 01:15, finished at 01:20, due again at 02:00.
-    tasks
-        .ensure_scheduled_task(aster_forge_tasks::ScheduledTaskCatalogEntry {
-            key: &key,
-            display_name: "Migration fixture",
-        })
-        .await
-        .unwrap();
+    assert!(
+        tasks
+            .ensure_scheduled_task(aster_forge_tasks::ScheduledTaskCatalogEntry {
+                key: &key,
+                display_name: "Migration fixture",
+            })
+            .await
+            .unwrap(),
+        "the fixture task is new"
+    );
     clock.set(at("2026-07-13T01:15:00Z"));
     let claim = tasks
         .claim_scheduled_task(aster_forge_tasks::ScheduledTaskClaimRequest {

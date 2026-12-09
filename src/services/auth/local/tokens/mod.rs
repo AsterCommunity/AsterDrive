@@ -1,9 +1,10 @@
 //! 认证服务子模块：`tokens`。
 
 use aster_forge_auth::{
-    AccountPublicId, AuthError as ForgeAuthError, AuthTokenType as ForgeTokenType, JwtKey,
-    JwtPolicy, JwtSigner, JwtVerifier, Restriction as ForgeRestriction,
+    AccountPublicId, AuthError as ForgeAuthError, AuthTokenType as ForgeTokenType, JwtDomain,
+    JwtKey, JwtLeeway, JwtSigner, JwtVerifier, Restriction as ForgeRestriction,
     SessionId as ForgeSessionId, SessionVersion as ForgeSessionVersion, TokenClaims,
+    TokenLifetimes,
 };
 use aster_forge_utils::time::TimeSource;
 use chrono::Utc;
@@ -81,11 +82,10 @@ pub async fn authenticate_access_token(
         expected_type = expected_type.as_str(),
         "authenticating token"
     );
-    let claims = JwtVerifier::new(
-        JwtKey::hmac(state.config().auth.jwt_secret.as_bytes()).map_err(map_forge_auth_error)?,
-        auth_policy(state)?,
-        state.forge_stores().time_source.clone(),
-    )
+    let claims = token_verifier(
+        &state.config().auth.jwt_secret,
+        &state.forge_stores().time_source,
+    )?
     .verify(token, ForgeTokenType::Access)
     .map_err(map_forge_auth_error)?
     .into_claims();
@@ -146,15 +146,7 @@ fn issue_tokens(
     let session_id = session_id
         .map(str::to_string)
         .unwrap_or_else(|| uuid::Uuid::new_v4().to_string());
-    let policy = signing_policy(auth_policy)?;
-    let key = JwtKey::hmac(jwt_secret.as_bytes()).map_err(map_forge_auth_error)?;
-    let signer = JwtSigner::new(
-        key,
-        policy,
-        time_source.clone(),
-        Arc::new(aster_forge_auth::RandomIdSource),
-    );
-    let pair = signer
+    let pair = token_signer(jwt_secret, time_source)?
         .issue(
             public_id
                 .parse::<AccountPublicId>()
@@ -170,6 +162,7 @@ fn issue_tokens(
             } else {
                 ForgeRestriction::None
             },
+            token_lifetimes(auth_policy),
         )
         .map_err(|_| AsterError::internal_error("failed to issue auth token pair"))?;
     Ok(IssuedTokens {
@@ -333,22 +326,38 @@ pub async fn revoke_refresh_token(state: &impl SharedRuntimeState, token: &str) 
     .await
 }
 
-/// Uses the product's current runtime TTLs for both login and refresh issuance.
-fn auth_policy(state: &impl SharedRuntimeState) -> Result<JwtPolicy> {
-    signing_policy(RuntimeAuthPolicy::from_runtime_config(
-        state.runtime_config(),
+/// The one signing domain of all local-web-session entry points.
+fn token_domain() -> Result<JwtDomain> {
+    JwtDomain::new("aster-drive", "aster-drive-web")
+        .map_err(|_| AsterError::internal_error("invalid auth signing domain"))
+}
+
+/// The strict verifier of that domain; it accepts no clock skew.
+fn token_verifier(secret: &str, time_source: &Arc<dyn TimeSource>) -> Result<JwtVerifier> {
+    Ok(JwtVerifier::new(
+        JwtKey::hmac(secret.as_bytes()).map_err(map_forge_auth_error)?,
+        token_domain()?,
+        JwtLeeway::secs::<0>(),
+        time_source.clone(),
     ))
 }
 
-/// One strict signing domain shared by all local-web-session entry points.
-fn signing_policy(policy: RuntimeAuthPolicy) -> Result<JwtPolicy> {
-    JwtPolicy::new(
-        "aster-drive",
-        "aster-drive-web",
-        policy.access_token_ttl_secs,
-        policy.refresh_token_ttl_secs,
-    )
-    .map_err(|_| AsterError::internal_error("invalid auth signing policy"))
+/// The signer of that domain.
+fn token_signer(secret: &str, time_source: &Arc<dyn TimeSource>) -> Result<JwtSigner> {
+    Ok(JwtSigner::new(
+        JwtKey::hmac(secret.as_bytes()).map_err(map_forge_auth_error)?,
+        token_domain()?,
+        time_source.clone(),
+        Arc::new(aster_forge_auth::RandomIdSource),
+    ))
+}
+
+/// The current runtime TTLs, for both login and refresh issuance.
+fn token_lifetimes(policy: RuntimeAuthPolicy) -> TokenLifetimes {
+    TokenLifetimes {
+        access: policy.access_token_ttl,
+        refresh: policy.refresh_token_ttl,
+    }
 }
 
 /// Validates either local token purpose for logout/session-identification callers, and resolves
@@ -365,10 +374,7 @@ pub async fn verify_token(
     secret: &str,
     time_source: &Arc<dyn TimeSource>,
 ) -> Result<Claims> {
-    let policy = JwtPolicy::new("aster-drive", "aster-drive-web", 1, 1)
-        .map_err(|_| AsterError::internal_error("invalid auth verification policy"))?;
-    let key = JwtKey::hmac(secret.as_bytes()).map_err(map_forge_auth_error)?;
-    let verifier = JwtVerifier::new(key, policy, time_source.clone());
+    let verifier = token_verifier(secret, time_source)?;
     let verified = match verifier.verify(token, ForgeTokenType::Access) {
         Err(ForgeAuthError::WrongTokenType) => verifier.verify(token, ForgeTokenType::Refresh),
         other => other,
@@ -445,8 +451,8 @@ mod tests {
             passkey_login_enabled: true,
             password_login_enabled: true,
             register_activation_enabled: false,
-            access_token_ttl_secs: 900,
-            refresh_token_ttl_secs: 604800,
+            access_token_ttl: aster_forge_auth::TokenLifetime::secs::<900>(),
+            refresh_token_ttl: aster_forge_auth::TokenLifetime::secs::<604800>(),
         }
     }
 
@@ -554,7 +560,8 @@ mod tests {
         let tokens = pair(&user.public_id, false);
         let verifier = JwtVerifier::new(
             JwtKey::hmac(SECRET.as_bytes()).unwrap(),
-            JwtPolicy::new("aster-drive", "aster-drive-web", 900, 604800).unwrap(),
+            JwtDomain::new("aster-drive", "aster-drive-web").unwrap(),
+            JwtLeeway::secs::<0>(),
             time_source(),
         );
         let access = verifier

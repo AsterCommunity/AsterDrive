@@ -304,7 +304,7 @@ mod tests {
                 host: "localhost".to_string(),
             },
             depth: None,
-            overwrite: None,
+            overwrite: aster_forge_webdav::DavOverwrite::Allowed,
             destination: None,
             if_header: None,
         }

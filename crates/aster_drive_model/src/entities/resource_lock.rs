@@ -129,19 +129,6 @@ impl Model {
         self.lockroot_path.as_deref().unwrap_or("/")
     }
 
-    /// Whether the lock is compatible with other shared locks on the same
-    /// hierarchy.
-    #[must_use]
-    pub const fn shared(&self) -> bool {
-        matches!(self.mode, LockMode::Shared)
-    }
-
-    /// Whether the lock covers the whole subtree below its root.
-    #[must_use]
-    pub const fn deep(&self) -> bool {
-        matches!(self.depth, LockDepth::Infinity)
-    }
-
     /// Account holding the lock; `None` for application-owned locks.
     #[must_use]
     pub const fn owner_id(&self) -> Option<i64> {

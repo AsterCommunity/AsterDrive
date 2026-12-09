@@ -109,6 +109,29 @@ async fn refresh_is_single_flight_and_persists_rotated_tokens_encrypted() {
     assert_eq!(auth.refresh_token.as_deref(), Some("rotated-refresh"));
     assert!(auth.last_refreshed_at.is_some());
     assert!(!format!("{provider:?}").contains("private-"));
+    // The refresh is audited once, through the best-effort writer.
+    persistence
+        .audit_writer
+        .flush(tokio::time::Instant::now() + std::time::Duration::from_secs(5))
+        .await
+        .expect("the audit writer should flush");
+    let audit = crate::runtime::test_support::audit_entries(
+        &test_support::migrate_current_storage_test_schema(&db)
+            .await
+            .audit_logs,
+        Some(aster_drive_model::types::AuditAction::AdminTriggerStorageAction),
+    )
+    .await;
+    assert_eq!(audit.len(), 1);
+    assert_eq!(audit[0].entity_id, Some(id));
+    let details: serde_json::Value =
+        serde_json::from_str(audit[0].details.as_deref().expect("OAuth audit details")).unwrap();
+    assert_eq!(
+        details["oauth_event"],
+        OAUTH_AUDIT_EVENT_CREDENTIAL_REFRESHED
+    );
+    assert_eq!(details["result"], OAUTH_AUDIT_RESULT_SUCCESS);
+    assert!(!details.to_string().contains("rotated-"));
     peer.stop().await;
 }
 

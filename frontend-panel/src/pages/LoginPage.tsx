@@ -102,6 +102,18 @@ const LOGIN_UNAVAILABLE_ERROR_CODES = new Set<string>([
 	ApiErrorCode.AuthAccountDisabled,
 ]);
 
+// The provider failures an external sign-in callback names in its redirect.
+const EXTERNAL_AUTH_PROVIDER_ERROR_KEYS = new Map<string, string>([
+	[
+		ApiErrorCode.ExternalAuthProviderUnavailable,
+		"errors:external_auth_provider_unavailable",
+	],
+	[
+		ApiErrorCode.ExternalAuthProviderInvalid,
+		"errors:external_auth_provider_invalid",
+	],
+]);
+
 function isLoginUnavailableError(error: unknown) {
 	return (
 		error instanceof ApiError && LOGIN_UNAVAILABLE_ERROR_CODES.has(error.code)
@@ -249,6 +261,9 @@ function useLoginPageController() {
 		const mfaStatus = searchParams.get("mfa");
 		const externalAuthStatus = searchParams.get("external_auth");
 		const externalAuthMessage = searchParams.get("message");
+		const externalAuthErrorKey = EXTERNAL_AUTH_PROVIDER_ERROR_KEYS.get(
+			searchParams.get("code") ?? "",
+		);
 		const recoverableFlow = parseRecoverableAuthUrlFlow(search);
 		const invitationStatus = searchParams.get("invitation");
 		const verification = getContactVerificationRedirectState(search);
@@ -363,7 +378,8 @@ function useLoginPageController() {
 		} else if (externalAuthStatus === "error") {
 			toast.error(t("external_auth_login_failed"), {
 				description:
-					externalAuthMessage || t("external_auth_login_failed_desc"),
+					externalAuthMessage ||
+					t(externalAuthErrorKey ?? "external_auth_login_failed_desc"),
 				id: "external-auth-login-error",
 			});
 		}

@@ -4128,6 +4128,25 @@ async fn test_admin_policies() {
 }
 
 #[actix_web::test]
+async fn admin_config_refuses_a_token_lifetime_over_a_year() {
+    let state = common::setup().await;
+    let app = create_test_app!(state);
+    let (token, _) = register_and_login!(app);
+    for key in ["auth_access_token_ttl_secs", "auth_refresh_token_ttl_secs"] {
+        for (value, status) in [(31_536_001, 400_u16), (31_536_000, 200)] {
+            let req = test::TestRequest::put()
+                .uri(&format!("/api/v1/admin/config/{key}"))
+                .insert_header(("Cookie", common::access_cookie_header(&token)))
+                .insert_header(common::csrf_header_for(&token))
+                .set_json(serde_json::json!({ "value": value.to_string() }))
+                .to_request();
+            let resp = test::call_service(&app, req).await;
+            assert_eq!(resp.status(), status, "{key} = {value}");
+        }
+    }
+}
+
+#[actix_web::test]
 async fn test_admin_config() {
     let state = common::setup().await;
     let app = create_test_app!(state);

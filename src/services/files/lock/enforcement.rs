@@ -4,61 +4,11 @@ use sea_orm::{ConnectionTrait, DatabaseConnection};
 use crate::db::repository::{folder_repo, lock_namespace_repo, lock_repo, team_repo, user_repo};
 use crate::errors::{AsterError, Result};
 use aster_drive_model::entities::{file, folder, resource_lock};
-use aster_drive_model::types::{LockDepth, LockOrigin, LockRootKind};
+use aster_drive_model::types::{EntityType, LockDepth, LockRootKind};
 
+use super::credentials::{LockMutationCredentials, LockNode};
 use super::domain::{LockRoot, LockTarget, LockWorkspace};
-
-/// Lock-satisfying evidence submitted with a mutation request, e.g. a
-/// WebDAV `If` header token or an authenticated lock holder.
-#[derive(Debug, Default)]
-pub struct SubmittedLockCredentials<'a> {
-    /// Authenticated user id presented as the lock holder; only satisfies
-    /// locks created by Drive itself.
-    pub holder_user_id: Option<i64>,
-    /// Raw lock tokens presented by the client.
-    pub tokens: &'a [String],
-}
-
-/// Caller-supplied credentials for mutating a possibly locked resource.
-#[derive(Debug, Clone, Default, PartialEq, Eq)]
-pub enum LockMutationCredentials {
-    /// No credentials; the mutation must hit no lock.
-    #[default]
-    None,
-    /// The authenticated user claims to be the lock holder.
-    HolderUser(i64),
-    /// The client submitted lock tokens, typically via WebDAV `If`.
-    SubmittedTokens(Vec<String>),
-}
-
-impl LockMutationCredentials {
-    /// Converts the credentials into their borrowable enforcement form.
-    #[must_use]
-    pub fn submitted(&self) -> SubmittedLockCredentials<'_> {
-        match self {
-            Self::None => SubmittedLockCredentials::none(),
-            Self::HolderUser(user_id) => SubmittedLockCredentials {
-                holder_user_id: Some(*user_id),
-                tokens: &[],
-            },
-            Self::SubmittedTokens(tokens) => SubmittedLockCredentials {
-                holder_user_id: None,
-                tokens,
-            },
-        }
-    }
-}
-
-impl SubmittedLockCredentials<'_> {
-    /// Empty credentials that satisfy no lock.
-    #[must_use]
-    pub const fn none() -> Self {
-        Self {
-            holder_user_id: None,
-            tokens: &[],
-        }
-    }
-}
+use super::hierarchy::locks_of_target_on;
 
 /// Checks that the file can be mutated inside the caller's transaction,
 /// row-locking the file first and rejecting any lock that covers it and
@@ -69,7 +19,7 @@ impl SubmittedLockCredentials<'_> {
 pub async fn enforce_file_mutation_on<'t, C: aster_forge_db::transaction::InTransaction>(
     txn: &'t C,
     file: &file::Model,
-    credentials: &SubmittedLockCredentials<'_>,
+    credentials: &LockMutationCredentials,
     clock: &aster_forge_db::clock::Clock,
 ) -> Result<aster_forge_db::lock::Locked<'t, file::Model>> {
     let target = LockTarget {
@@ -107,7 +57,7 @@ pub async fn enforce_folder_mutation_on<'t, C: aster_forge_db::transaction::InTr
     txn: &'t C,
     folder: &folder::Model,
     depth: LockDepth,
-    credentials: &SubmittedLockCredentials<'_>,
+    credentials: &LockMutationCredentials,
     clock: &aster_forge_db::clock::Clock,
 ) -> Result<aster_forge_db::lock::Locked<'t, folder::Model>> {
     let target = LockTarget {
@@ -149,7 +99,7 @@ pub async fn enforce_collection_membership_mutation_on<
     txn: &C,
     workspace: LockWorkspace,
     parent_folder_id: Option<i64>,
-    credentials: &SubmittedLockCredentials<'_>,
+    credentials: &LockMutationCredentials,
     clock: &aster_forge_db::clock::Clock,
 ) -> Result<()> {
     aster_forge_db::pause_point!("lock_enforcement.before_namespace_lock");
@@ -195,7 +145,7 @@ pub async fn enforce_collection_membership_mutation_on<
 pub async fn enforce_file_mutation(
     db: &DatabaseConnection,
     file: &file::Model,
-    credentials: &SubmittedLockCredentials<'_>,
+    credentials: &LockMutationCredentials,
     clock: &aster_forge_db::clock::Clock,
 ) -> Result<()> {
     transaction::with_transaction(db, async |txn| {
@@ -210,7 +160,7 @@ pub async fn enforce_folder_mutation(
     db: &DatabaseConnection,
     folder: &folder::Model,
     depth: LockDepth,
-    credentials: &SubmittedLockCredentials<'_>,
+    credentials: &LockMutationCredentials,
     clock: &aster_forge_db::clock::Clock,
 ) -> Result<()> {
     transaction::with_transaction(db, async |txn| {
@@ -246,36 +196,30 @@ async fn enforce_mutation_locks_in_namespace_on<C: aster_forge_db::transaction::
     >,
     target: LockTarget,
     parent_folder_id: Option<i64>,
-    credentials: &SubmittedLockCredentials<'_>,
+    credentials: &LockMutationCredentials,
     clock: &aster_forge_db::clock::Clock,
 ) -> Result<()> {
-    let ancestor_ids = load_ancestor_ids(txn, target.workspace, parent_folder_id).await?;
-
+    let mut chain: Vec<LockNode> = load_ancestor_ids(txn, target.workspace, parent_folder_id)
+        .await?
+        .into_iter()
+        .map(|id| (EntityType::Folder, id))
+        .collect();
+    if let Some(node) = target.root.entity() {
+        chain.push(node);
+    }
     let locks = lock_repo::find_all_by_namespace_for_update(txn, namespace.id).await?;
     // The decision time, read after the namespace, target and lock-row locks this check holds:
     // a lock that expired while the transaction waited counts as expired.
     let now = clock.now(namespace)?;
-    for lock in &locks {
-        let expired_or_satisfied = lock.timeout_at.is_some_and(|expires_at| expires_at <= now)
-            || locks.iter().any(|candidate| {
-                candidate.root_kind == lock.root_kind
-                    && candidate.root_folder_id == lock.root_folder_id
-                    && candidate.root_file_id == lock.root_file_id
-                    && candidate.timeout_at.is_none_or(|expiry| expiry > now)
-                    && lock_is_satisfied(candidate, credentials)
-            });
-        if expired_or_satisfied {
-            continue;
-        }
-        let covers = lock_covers_target(lock, target, &ancestor_ids)
-            || target_covers_lock_on(txn, target, lock).await?;
-        match covers {
-            true => {}
-            false => continue,
-        }
-        return Err(AsterError::resource_locked("resource is locked"));
+    let locks = locks_of_target_on(txn, &chain, target.depth, locks).await?;
+    match credentials.blocking_lock(&chain, target.depth, &locks, now) {
+        Some(blocking) => Err(AsterError::resource_locked("resource is locked")
+            .with_blocking_lock(crate::errors::BlockingLockFact {
+                lock_id: blocking.rooted.lock.id,
+                refusal: blocking.refusal,
+            })),
+        None => Ok(()),
     }
-    Ok(())
 }
 
 /// 判断请求的深度范围是否包含已有锁。旧 evaluator 只检查“已有锁覆盖目标”，
@@ -388,15 +332,4 @@ fn lock_covers_target(
                         .is_some_and(|folder_id| ancestor_ids.contains(&folder_id))
         }
     }
-}
-
-fn lock_is_satisfied(
-    lock: &resource_lock::Model,
-    credentials: &SubmittedLockCredentials<'_>,
-) -> bool {
-    credentials.tokens.iter().any(|token| token == &lock.token)
-        || lock.origin == LockOrigin::Product
-            && credentials
-                .holder_user_id
-                .is_some_and(|user_id| lock.holder_user_id == Some(user_id))
 }

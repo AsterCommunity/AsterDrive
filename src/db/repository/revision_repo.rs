@@ -1312,7 +1312,7 @@ mod tests {
         aster_forge_db::transaction::with_transaction_retry(
             db,
             &aster_forge_db::retry::RetryConfig::deadlock(),
-            move |txn| {
+            move |aster_forge_db::transaction::Attempt { txn, .. }| {
                 Box::pin(async move { activate_deltav(txn, file_id, SystemClock.now()).await })
             },
             |error: &AsterError| {

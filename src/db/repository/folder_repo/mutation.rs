@@ -234,6 +234,42 @@ pub async fn move_many_to_parent<C: ConnectionTrait>(
     Ok(())
 }
 
+/// Moves `updated_at` of the folders `ids` forward to `now`; a later value stays.
+pub async fn advance_updated_at<C: ConnectionTrait>(
+    db: &C,
+    ids: &[i64],
+    now: chrono::DateTime<Utc>,
+) -> Result<u64> {
+    let mut advanced = 0;
+    for chunk in ids.chunks(500) {
+        let result = Folder::update_many()
+            .col_expr(folder::Column::UpdatedAt, Expr::value(now))
+            .filter(folder::Column::Id.is_in(chunk.iter().copied()))
+            .filter(folder::Column::UpdatedAt.lt(now))
+            .exec(db)
+            .await
+            .map_err(AsterError::from)?;
+        advanced += result.rows_affected;
+    }
+    Ok(advanced)
+}
+
+/// Gives every child folder of `from`, trashed ones included, the parent `to`. Their timestamps
+/// stay: the caller keeps their URLs.
+pub(crate) async fn reparent_children<C: ConnectionTrait>(
+    db: &C,
+    from: i64,
+    to: i64,
+) -> Result<()> {
+    Folder::update_many()
+        .col_expr(folder::Column::ParentId, Expr::value(Some(to)))
+        .filter(folder::Column::ParentId.eq(from))
+        .exec(db)
+        .await
+        .map_err(AsterError::from)?;
+    Ok(())
+}
+
 /// 硬删除文件夹记录（回收站清理用）
 pub async fn delete<C: ConnectionTrait>(db: &C, id: i64) -> Result<()> {
     Folder::delete_by_id(id)

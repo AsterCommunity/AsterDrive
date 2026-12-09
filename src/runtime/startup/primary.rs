@@ -11,10 +11,10 @@ pub async fn prepare_primary(role: crate::runtime::role::ServeRole) -> Result<Pr
     let runtime_config = Arc::new(
         crate::config::RuntimeConfig::with_password_hash_max_concurrency(
             common.cfg.auth.password_hash_max_concurrency,
-        )?,
+        ),
     );
     runtime_config
-        .reload(&common.forge_stores.system_config)
+        .load_at_startup(&common.forge_stores.system_config)
         .await?;
     let mail_sender = crate::services::mail::sender::runtime_sender(runtime_config.clone());
     let rate_limiter = crate::api::middleware::rate_limit::start_rate_limiter(

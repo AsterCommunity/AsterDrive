@@ -5,7 +5,8 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use aster_forge_config::{
-    ConfigReloadObservation, ConfigSyncConnectionObservation, ConfigSyncRuntime,
+    ConfigCheck, ConfigReloadObservation, ConfigSyncConnectionObservation, ConfigSyncRuntime,
+    RuntimeConfigChange,
 };
 use tokio_util::sync::CancellationToken;
 
@@ -220,65 +221,72 @@ where
         );
     };
     let reconcile_state = state.clone();
+    let check_state = state.clone();
 
-    let subscription = runtime.run_reload_subscription_with_reconcile_and_observers(
-        shutdown.clone(),
-        move || {
-            let state = reconcile_state.clone();
-            async move {
-                tracing::debug!(
-                    "reconciling runtime config after config sync subscription connected"
-                );
-                state
-                    .runtime_config()
-                    .reload(&state.forge_stores().system_config)
-                    .await
-                    .map_err(aster_forge_config::ConfigCoreError::store)?;
-                reconcile_storage_topology(state.as_ref())
-                    .await
-                    .map_err(aster_forge_config::ConfigCoreError::store)?;
-                super::system::invalidate_all_dependent_public_config_caches();
-                Ok(())
-            }
-        },
-        move |message| {
-            let state = state.clone();
-            async move {
-                tracing::debug!(
-                    keys = ?message.keys,
-                    origin_runtime_id = %message.origin_runtime_id,
-                    "reloading runtime config after remote config sync notification"
-                );
-                state
-                    .runtime_config()
-                    .reload(&state.forge_stores().system_config)
-                    .await
-                    .map_err(aster_forge_config::ConfigCoreError::store)?;
-                if message
-                    .keys
-                    .iter()
-                    .any(|key| key == STORAGE_TOPOLOGY_RELOAD_KEY)
-                {
+    let subscription = runtime
+        .reload_subscription(
+            ConfigCheck {
+                store: &check_state.forge_stores().system_config,
+                cache: check_state.runtime_config().values(),
+            },
+            move || {
+                let state = reconcile_state.clone();
+                async move {
+                    tracing::debug!(
+                        "reconciling runtime config after config sync subscription connected"
+                    );
+                    state
+                        .runtime_config()
+                        .reload(&state.forge_stores().system_config)
+                        .await
+                        .map_err(aster_forge_config::ConfigCoreError::store)?;
                     reconcile_storage_topology(state.as_ref())
                         .await
                         .map_err(aster_forge_config::ConfigCoreError::store)?;
-                }
-                reconcile_user_policy_groups(state.as_ref(), &message.keys)
-                    .await
-                    .map_err(aster_forge_config::ConfigCoreError::store)?;
-                if message.keys.is_empty() {
                     super::system::invalidate_all_dependent_public_config_caches();
-                } else {
-                    for key in &message.keys {
-                        super::system::invalidate_dependent_public_config_caches(key);
-                    }
+                    Ok(())
                 }
-                Ok(())
-            }
-        },
-        Some(&reload_observer),
-        Some(&connection_observer),
-    );
+            },
+            move |message| {
+                let state = state.clone();
+                async move {
+                    tracing::debug!(
+                        keys = ?message.keys,
+                        origin_runtime_id = %message.origin_runtime_id,
+                        "reloading runtime config after remote config sync notification"
+                    );
+                    let changes = state
+                        .runtime_config()
+                        .reload(&state.forge_stores().system_config)
+                        .await
+                        .map_err(aster_forge_config::ConfigCoreError::store)?;
+                    // The reload also applies changes whose own notification was lost, so the
+                    // message keys do not say what changed.
+                    for change in &changes {
+                        super::system::invalidate_dependent_public_config_caches(match change {
+                            RuntimeConfigChange::Upserted(config) => &config.key,
+                            RuntimeConfigChange::Removed(key) => key,
+                        });
+                    }
+                    if message
+                        .keys
+                        .iter()
+                        .any(|key| key == STORAGE_TOPOLOGY_RELOAD_KEY)
+                    {
+                        reconcile_storage_topology(state.as_ref())
+                            .await
+                            .map_err(aster_forge_config::ConfigCoreError::store)?;
+                    }
+                    reconcile_user_policy_groups(state.as_ref(), &message.keys)
+                        .await
+                        .map_err(aster_forge_config::ConfigCoreError::store)?;
+                    Ok(())
+                }
+            },
+        )
+        .reload_observer(&reload_observer)
+        .connection_observer(&connection_observer)
+        .run(shutdown.clone());
     let periodic_reconciliation = async move {
         let mut reconcile_tick = tokio::time::interval_at(
             tokio::time::Instant::now() + POLICY_SNAPSHOT_RECONCILE_INTERVAL,

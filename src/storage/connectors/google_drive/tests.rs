@@ -27,7 +27,7 @@ impl TestContext {
         let forge_stores = test_support::migrate_current_storage_test_schema(&db).await;
         let persistence = crate::services::storage_policy::credential::OauthCredentialPersistence {
             db: db.clone(),
-            audit_logs: forge_stores.audit_logs.clone(),
+            audit_writer: crate::runtime::test_support::audit_writer(&forge_stores).await,
             clock: forge_stores.clock.clone(),
         };
         let policy = test_support::insertable_policy(test_support::policy(

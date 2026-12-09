@@ -22,9 +22,6 @@ fn external_auth_errors_follow_the_drive_mapping_table() {
     };
 
     let provider = |step, problem| ExternalAuthError::Provider(ProviderFailure::new(step, problem));
-    let status =
-        |step, status, error_code| provider(step, ProviderProblem::Status { status, error_code });
-    let refused = ProviderProblem::Refused { error_code: None };
     let cases = [
         (
             ExternalAuthError::InvalidInput {
@@ -65,146 +62,18 @@ fn external_auth_errors_follow_the_drive_mapping_table() {
             "E003",
             StatusCode::INTERNAL_SERVER_ERROR,
         ),
-        // Unreachable at any step, or answering with a server error that refuses nothing.
+        // One failure per Forge class; which failure belongs to which class is Forge's rule.
         (
             provider(ProviderStep::TokenExchange, ProviderProblem::Request),
             "E067",
             StatusCode::SERVICE_UNAVAILABLE,
         ),
         (
-            provider(ProviderStep::Discovery, ProviderProblem::Request),
-            "E067",
-            StatusCode::SERVICE_UNAVAILABLE,
-        ),
-        (
-            status(ProviderStep::Userinfo, 502, None),
-            "E067",
-            StatusCode::SERVICE_UNAVAILABLE,
-        ),
-        (
-            status(ProviderStep::TokenExchange, 503, None),
-            "E067",
-            StatusCode::SERVICE_UNAVAILABLE,
-        ),
-        (
-            status(
-                ProviderStep::TokenExchange,
-                500,
-                Some(OAuth2ErrorCode::ServerError),
-            ),
-            "E067",
-            StatusCode::SERVICE_UNAVAILABLE,
-        ),
-        (
-            status(
-                ProviderStep::TokenExchange,
-                500,
-                Some(OAuth2ErrorCode::TemporarilyUnavailable),
-            ),
-            "E067",
-            StatusCode::SERVICE_UNAVAILABLE,
-        ),
-        (
-            status(
-                ProviderStep::TokenExchange,
-                500,
-                Some(OAuth2ErrorCode::Other),
-            ),
-            "E067",
-            StatusCode::SERVICE_UNAVAILABLE,
-        ),
-        (
-            status(ProviderStep::Discovery, 503, None),
-            "E067",
-            StatusCode::SERVICE_UNAVAILABLE,
-        ),
-        // Discovery that the provider answered: its settings are wrong.
-        (
-            status(
-                ProviderStep::Discovery,
-                500,
-                Some(OAuth2ErrorCode::InvalidRequest),
-            ),
-            "E005",
-            StatusCode::BAD_REQUEST,
-        ),
-        (
-            provider(ProviderStep::Discovery, ProviderProblem::InvalidResponse),
-            "E005",
-            StatusCode::BAD_REQUEST,
-        ),
-        (
             provider(
-                ProviderStep::Jwks,
-                ProviderProblem::Status {
-                    status: 404,
-                    error_code: None,
+                ProviderStep::TokenExchange,
+                ProviderProblem::Refused {
+                    error_code: Some(OAuth2ErrorCode::InvalidGrant),
                 },
-            ),
-            "E005",
-            StatusCode::BAD_REQUEST,
-        ),
-        // The provider rejected the sign-in (a refusal sent with a 5xx status included) or
-        // returned an unusable identity.
-        (
-            status(
-                ProviderStep::TokenExchange,
-                500,
-                Some(OAuth2ErrorCode::InvalidRequest),
-            ),
-            "E010",
-            StatusCode::UNAUTHORIZED,
-        ),
-        (
-            status(
-                ProviderStep::TokenExchange,
-                500,
-                Some(OAuth2ErrorCode::InvalidClient),
-            ),
-            "E010",
-            StatusCode::UNAUTHORIZED,
-        ),
-        (
-            status(
-                ProviderStep::TokenExchange,
-                500,
-                Some(OAuth2ErrorCode::InvalidGrant),
-            ),
-            "E010",
-            StatusCode::UNAUTHORIZED,
-        ),
-        (
-            status(
-                ProviderStep::TokenExchange,
-                500,
-                Some(OAuth2ErrorCode::UnauthorizedClient),
-            ),
-            "E010",
-            StatusCode::UNAUTHORIZED,
-        ),
-        (
-            status(
-                ProviderStep::TokenExchange,
-                500,
-                Some(OAuth2ErrorCode::UnsupportedGrantType),
-            ),
-            "E010",
-            StatusCode::UNAUTHORIZED,
-        ),
-        (
-            status(
-                ProviderStep::TokenExchange,
-                500,
-                Some(OAuth2ErrorCode::InvalidScope),
-            ),
-            "E010",
-            StatusCode::UNAUTHORIZED,
-        ),
-        (
-            status(
-                ProviderStep::TokenExchange,
-                500,
-                Some(OAuth2ErrorCode::AccessDenied),
             ),
             "E010",
             StatusCode::UNAUTHORIZED,
@@ -213,30 +82,12 @@ fn external_auth_errors_follow_the_drive_mapping_table() {
             provider(
                 ProviderStep::TokenExchange,
                 ProviderProblem::Status {
-                    status: 400,
-                    error_code: None,
+                    status: 401,
+                    error_code: Some(OAuth2ErrorCode::InvalidClient),
                 },
             ),
-            "E010",
-            StatusCode::UNAUTHORIZED,
-        ),
-        (
-            provider(ProviderStep::TokenExchange, refused),
-            "E010",
-            StatusCode::UNAUTHORIZED,
-        ),
-        (
-            provider(ProviderStep::IdToken, ProviderProblem::IdTokenRejected),
-            "E010",
-            StatusCode::UNAUTHORIZED,
-        ),
-        (
-            provider(
-                ProviderStep::Userinfo,
-                ProviderProblem::InvalidClaim { claim: "email" },
-            ),
-            "E010",
-            StatusCode::UNAUTHORIZED,
+            "E068",
+            StatusCode::SERVICE_UNAVAILABLE,
         ),
         // Stored flow or provider state.
         (
@@ -275,6 +126,22 @@ fn unreachable_provider_is_a_retryable_service_unavailable_error() {
     assert_eq!(error.http_status(), StatusCode::SERVICE_UNAVAILABLE);
     assert!(!error.message().contains("SECRET-TOKEN"), "{error}");
     assert!(!format!("{error:?}").contains("SECRET-TOKEN"));
+}
+
+#[test]
+fn invalid_provider_has_its_own_code_and_is_not_retryable() {
+    use aster_forge_external_auth::{
+        ExternalAuthError, ProviderFailure, ProviderProblem, ProviderStep,
+    };
+
+    let failure = ProviderFailure::new(ProviderStep::Discovery, ProviderProblem::InvalidResponse);
+    let error = AsterError::from(ExternalAuthError::Provider(failure));
+
+    assert_eq!(
+        error.client_api_error_code(),
+        ApiErrorCode::ExternalAuthProviderInvalid
+    );
+    assert!(!error.api_error_info().retryable);
 }
 
 #[test]

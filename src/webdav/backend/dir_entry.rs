@@ -2,10 +2,12 @@
 
 use crate::webdav::backend::metadata::AsterDavMeta;
 use aster_drive_model::entities::{file, file_revision, folder};
+use aster_drive_model::types::EntityType;
 use aster_forge_webdav::{DavDirectoryEntry, DavVersioningState};
 
 #[derive(Debug)]
 pub struct AsterDavDirEntry {
+    entity: (EntityType, i64),
     name: Vec<u8>,
     stable_key: Vec<u8>,
     metadata: AsterDavMeta,
@@ -16,6 +18,7 @@ pub struct AsterDavDirEntry {
 impl AsterDavDirEntry {
     pub fn from_folder(folder: &folder::Model) -> Self {
         Self {
+            entity: (EntityType::Folder, folder.id),
             name: folder.name.as_bytes().to_vec(),
             stable_key: stable_key(0, folder.id),
             metadata: AsterDavMeta::from_folder(folder),
@@ -30,6 +33,7 @@ impl AsterDavDirEntry {
         deltav_controlled: bool,
     ) -> Self {
         Self {
+            entity: (EntityType::File, file.id),
             name: file.name.as_bytes().to_vec(),
             stable_key: stable_key(1, file.id),
             metadata: AsterDavMeta::from_file(file, revision.etag.clone()),
@@ -40,6 +44,11 @@ impl AsterDavDirEntry {
             },
             revision: Some(revision),
         }
+    }
+
+    /// The file or folder this entry lists, so that a page reads its properties by identity.
+    pub(crate) const fn entity(&self) -> (EntityType, i64) {
+        self.entity
     }
 
     pub(crate) const fn versioning_state(&self) -> DavVersioningState {

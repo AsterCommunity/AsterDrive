@@ -1,13 +1,14 @@
 //! 仓储模块：`webdav_account_repo`。
 
 use sea_orm::{
-    ActiveModelTrait, ColumnTrait, ConnectionTrait, DatabaseConnection, EntityTrait, QueryFilter,
-    QueryOrder, sea_query::Expr,
+    ActiveModelTrait, ColumnTrait, Condition, ConnectionTrait, DatabaseConnection, EntityTrait,
+    QueryFilter, QueryOrder, sea_query::Expr,
 };
 
 use crate::errors::{AsterError, Result};
+use aster_drive_model::entities::folder;
 use aster_drive_model::entities::webdav_account::{self, Entity as WebdavAccount};
-use aster_forge_db::lock::LockingSelect;
+use aster_forge_db::lock::{Locked, LockingSelect};
 use aster_forge_db::pagination::fetch_offset_page;
 
 /// Loads a WebDAV account by id, returning `record_not_found` when absent.
@@ -203,6 +204,41 @@ pub async fn delete(db: &DatabaseConnection, id: i64) -> Result<()> {
         .await
         .map_err(AsterError::from)?;
     Ok(())
+}
+
+/// Points the accounts mounted at the folder `from` at `to` and returns their usernames. The
+/// workspace filter lets both statements use an index, so they lock only that workspace's accounts.
+pub(crate) async fn rebind_root_folder<C: aster_forge_db::transaction::InTransaction>(
+    txn: &C,
+    from: &Locked<'_, folder::Model>,
+    to: &Locked<'_, folder::Model>,
+) -> Result<Vec<String>> {
+    let workspace = match (from.team_id, from.owner_user_id) {
+        (Some(team_id), _) => Condition::all().add(webdav_account::Column::TeamId.eq(team_id)),
+        (None, Some(user_id)) => Condition::all()
+            .add(webdav_account::Column::UserId.eq(user_id))
+            .add(webdav_account::Column::TeamId.is_null()),
+        (None, None) => return Err(AsterError::internal_error("folder has no workspace")),
+    };
+    let mounted = workspace.add(webdav_account::Column::RootFolderId.eq(from.id));
+    let accounts = WebdavAccount::find()
+        .filter(mounted.clone())
+        .all_for_update(txn)
+        .await
+        .map_err(AsterError::from)?;
+    WebdavAccount::update_many()
+        .col_expr(
+            webdav_account::Column::RootFolderId,
+            Expr::value(Some(to.id)),
+        )
+        .filter(mounted)
+        .exec(txn)
+        .await
+        .map_err(AsterError::from)?;
+    Ok(accounts
+        .iter()
+        .map(|account| account.username.clone())
+        .collect())
 }
 
 /// 批量删除用户的所有 WebDAV 账号

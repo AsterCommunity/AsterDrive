@@ -193,10 +193,21 @@ pub(crate) async fn acquire_after_namespace_lock_on<
             continue;
         }
 
-        if super::enforcement::lock_overlaps_target_on(db, &existing, target).await?
-            && (mode == LockMode::Exclusive || existing.mode == LockMode::Exclusive)
+        // RFC 4918 §9.10.5 makes shared locks compatible with each other only among locks that
+        // WebDAV principals created. A lock no WebDAV principal created is somebody else's, so a new
+        // WebDAV lock conflicts with it whatever the scopes.
+        let incompatible = mode == LockMode::Exclusive
+            || existing.mode == LockMode::Exclusive
+            || origin == LockOrigin::WebDav
+                && super::credentials::webdav_creator(&existing).is_none();
+        if incompatible
+            && super::enforcement::lock_overlaps_target_on(db, &existing, target).await?
         {
-            return Err(AsterError::resource_locked("resource is already locked"));
+            return Err(AsterError::resource_locked("resource is already locked")
+                .with_blocking_lock(crate::errors::BlockingLockFact {
+                    lock_id: existing.id,
+                    refusal: crate::errors::LockRefusalKind::TokenNotSubmitted,
+                }));
         }
     }
 
@@ -402,16 +413,22 @@ pub(crate) async fn mutate_authorized_lock_on<C: aster_forge_db::transaction::In
             ));
         }
     }
+    // The lock can expire between the request's decision and this transaction: an expired lock is
+    // gone and never comes back (RFC 4918 §6.6).
+    let now = grant.clock().now(&namespace)?;
+    if current
+        .timeout_at
+        .is_some_and(|expires_at| expires_at <= now)
+    {
+        return Err(AsterError::record_not_found("lock expired"));
+    }
     let updated = match mutation {
         AuthorizedLockMutation::Release => {
             lock_repo::delete_by_id(db, current.id).await?;
             current
         }
         AuthorizedLockMutation::Refresh { timeout } => {
-            let timeout_at = match timeout {
-                Some(timeout) => Some(grant.clock().now(&namespace)? + timeout),
-                None => None,
-            };
+            let timeout_at = timeout.map(|timeout| now + timeout);
             let mut active = current.into_active_model();
             active.timeout_at = Set(timeout_at);
             active.update(db).await?
