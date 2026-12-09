@@ -116,8 +116,8 @@ impl ResolvedTarget {
 
 /// The listing of a resolved collection: every page starts from the collection's id, so paging
 /// resolves no path. For an account confined to a folder, each page is read in one read snapshot
-/// with the check that the collection is still an active folder inside that folder, so the check
-/// holds for the page it guards.
+/// of the writer with the check that the collection is still an active folder inside that folder,
+/// so the check holds for the page it guards.
 #[derive(Clone)]
 pub(crate) struct TargetCollection {
     dav_fs: AsterDavFs,
@@ -132,7 +132,6 @@ impl DavDirectoryEnumerator for TargetCollection {
         &'a self,
         request: DavDirectoryPageRequest<'a, Self::Cursor>,
     ) -> Result<DavDirectoryPage<Self::Entry, Self::Cursor>, DavBackendError> {
-        let reader = self.dav_fs.state.reader_db();
         let confined = match (self.dav_fs.root_folder_id, self.folder_id) {
             (Some(mount), Some(folder_id)) if mount != folder_id => Some((mount, folder_id)),
             // The workspace, or the mount folder itself, is always inside the mount.
@@ -141,16 +140,23 @@ impl DavDirectoryEnumerator for TargetCollection {
         let Some((mount, folder_id)) = confined else {
             return self
                 .dav_fs
-                .read_directory_page_in(reader, self.folder_id, request)
+                .read_directory_page_in(self.dav_fs.state.reader_db(), self.folder_id, request)
                 .await;
         };
-        aster_forge_db::transaction::with_read_snapshot(reader, async |txn| {
-            self.ensure_inside_mount(txn, mount, folder_id).await?;
-            Ok(self
-                .dav_fs
-                .read_directory_page_in(txn, self.folder_id, request)
-                .await?)
-        })
+        // The mount check decides what the account may see, so it reads the writer, as every
+        // authorization does: the reader may lag. The page is read in the same snapshot. On SQLite
+        // the snapshot holds the single writer connection for one page; nothing in it uses
+        // another connection.
+        aster_forge_db::transaction::with_read_snapshot(
+            self.dav_fs.state.writer_db(),
+            async |txn| {
+                self.ensure_inside_mount(txn, mount, folder_id).await?;
+                Ok(self
+                    .dav_fs
+                    .read_directory_page_in(txn, self.folder_id, request)
+                    .await?)
+            },
+        )
         .await
         .map_err(|error| match error {
             ConfinedPageError::Page(error) => error,
