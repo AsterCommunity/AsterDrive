@@ -244,17 +244,17 @@ impl RemoteTunnelRegistry {
             };
             (event, state.observation_revision)
         };
-        if let Some((state, lane_id)) = event {
-            if let Some(observed_at) = self.reading() {
-                self.record_lifecycle_audit(
-                    remote_node,
-                    AuditAction::RemoteNodeConnected,
-                    "connected",
-                    &state,
-                    lane_id.as_deref().or(state.first_lane_id.as_deref()),
-                    observed_at,
-                );
-            }
+        if let Some((state, lane_id)) = event
+            && let Some(observed_at) = self.reading()
+        {
+            self.record_lifecycle_audit(
+                remote_node,
+                AuditAction::RemoteNodeConnected,
+                "connected",
+                &state,
+                lane_id.as_deref().or(state.first_lane_id.as_deref()),
+                observed_at,
+            );
         }
         self.schedule_lifecycle_expiry(remote_node.clone(), observation_revision);
     }
@@ -290,17 +290,17 @@ impl RemoteTunnelRegistry {
                 None
             }
         };
-        if let Some((state, reason)) = graceful_event {
-            if let Some(observed_at) = self.reading() {
-                self.record_lifecycle_audit(
-                    remote_node,
-                    reason.action(),
-                    reason.as_str(),
-                    &state,
-                    state.first_lane_id.as_deref(),
-                    observed_at,
-                );
-            }
+        if let Some((state, reason)) = graceful_event
+            && let Some(observed_at) = self.reading()
+        {
+            self.record_lifecycle_audit(
+                remote_node,
+                reason.action(),
+                reason.as_str(),
+                &state,
+                state.first_lane_id.as_deref(),
+                observed_at,
+            );
         }
     }
 
