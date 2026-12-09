@@ -74,6 +74,8 @@ struct Bounds {
     move_tree: usize,
     /// A ranged GET whose download the audit log already recorded.
     get: usize,
+    /// PROPFIND Depth 1 over two pages by an account confined to a folder.
+    confined_propfind: usize,
 }
 
 const ALLPROP: &str =
@@ -232,12 +234,15 @@ async fn statements_do_not_grow_with_members_or_ranges() {
     );
     // Every count is measured before any is checked, so one run reports all of them. The bounds
     // are this change's measured counts on each database; on SQLite, master ran PROPFIND 13 and
-    // 13, MOVE 231 and 5,262, and GET 20 and 18 statements for the same requests.
+    // 13, MOVE 231 and 5,262, and GET 20 and 18 statements for the same requests. A confined
+    // account's listing costs one `TargetCollection::ensure_inside_mount` statement per page,
+    // read in the page's snapshot, and is the same on every database.
     let bounds = match backend {
         sea_orm::DatabaseBackend::Sqlite => Bounds {
             propfind: 12,
             move_tree: 53,
             get: 10,
+            confined_propfind: 17,
         },
         // SQLite's, and on MOVE the `SELECT 1` that Forge's `transaction::commit` runs before
         // COMMIT (`ensure_not_aborted`): PostgreSQL answers COMMIT of an aborted transaction with
@@ -246,6 +251,7 @@ async fn statements_do_not_grow_with_members_or_ranges() {
             propfind: 12,
             move_tree: 54,
             get: 10,
+            confined_propfind: 17,
         },
         // SQLite's, and on MOVE:
         // - the SELECT after `relocate_tree`'s folder UPDATE, as MySQL has no RETURNING;
@@ -261,6 +267,7 @@ async fn statements_do_not_grow_with_members_or_ranges() {
             propfind: 12,
             move_tree: 57,
             get: 12,
+            confined_propfind: 17,
         },
         other => panic!("no measured statement counts for {other:?}"),
     };
@@ -335,5 +342,10 @@ async fn statements_do_not_grow_with_members_or_ranges() {
         "{counts}\nPROPFIND at depth 2:\n{}\nPROPFIND at depth 8:\n{}",
         numbered(&resolutions[0]),
         numbered(&resolutions[1])
+    );
+    assert!(
+        confined_listing.len() <= bounds.confined_propfind,
+        "{counts}\nConfined PROPFIND over two pages:\n{}",
+        numbered(&confined_listing)
     );
 }
