@@ -38,7 +38,7 @@ use crate::services::{
 use crate::webdav::handlers::resources::MUTATION_FOLDER_TREE_LIMITS;
 
 use super::super::{
-    AsterDavFs, AsterDavMutationError, DavMutationConditions, DeletedResource, ResolvedNode, lock,
+    AsterDavFs, AsterDavMutationError, DavMutationConditions, ResolvedNode, lock,
     map_product_mutation_error, path_resolver, revalidate_http_conditions,
 };
 use super::safety::{
@@ -89,6 +89,13 @@ struct Moved {
     previous: folder_entity::Model,
     current: folder_entity::Model,
     replaced: Option<DeletedResource>,
+}
+
+/// The destination a MOVE replaced, for its audit record. A file replaces no collection: that
+/// MOVE runs node by node, where a file step refuses it.
+enum DeletedResource {
+    File(aster_drive_model::entities::file::Model),
+    Folder(folder_entity::Model),
 }
 
 /// An existing destination that the MOVE deletes first (RFC 4918 §9.9.3).
@@ -371,8 +378,12 @@ impl AsterDavFs {
         destination: &DavPath,
         moved: &Moved,
     ) -> DavTreeTransferOutcome {
-        if let Some(replaced) = &moved.replaced {
-            self.log_deleted_resource(destination, replaced).await;
+        match &moved.replaced {
+            Some(DeletedResource::File(file)) => self.log_deleted_file(destination, file).await,
+            Some(DeletedResource::Folder(folder)) => {
+                self.log_deleted_folder(destination, folder).await;
+            }
+            None => {}
         }
         self.log_folder_transfer(
             audit::AuditAction::FolderMove,
@@ -498,18 +509,12 @@ impl AsterDavFs {
             now,
         )
         .await?;
-        activity::folder_changed(
-            txn,
-            &ctx,
-            folder,
-            &mut current,
-            if folder.parent_id == current.parent_id {
-                AuditAction::FolderRename
-            } else {
-                AuditAction::FolderMove
-            },
-        )
-        .await?;
+        let action = if folder.parent_id == current.parent_id {
+            AuditAction::FolderRename
+        } else {
+            AuditAction::FolderMove
+        };
+        activity::folder_changed(txn, &ctx, folder, &mut current, action).await?;
         Ok(current)
     }
 }
