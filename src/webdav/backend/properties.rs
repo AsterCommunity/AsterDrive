@@ -3,18 +3,12 @@
 use std::collections::HashMap;
 
 use aster_drive_model::types::EntityType;
-use aster_forge_webdav::{DavPath, DavProp, FsError};
+use aster_forge_webdav::{DavProp, FsError};
 
-use super::{AsterDavFs, entity_prop_to_dav_prop, resolve_entity_for_read};
+use super::{AsterDavFs, entity_prop_to_dav_prop};
 use crate::db::repository::property_repo;
 
 impl AsterDavFs {
-    /// The identity of the resource at `path` for a read; `None` for the root and for a path
-    /// that names no file or folder.
-    pub(crate) async fn read_identity(&self, path: &DavPath) -> Option<(EntityType, i64)> {
-        resolve_entity_for_read(&self.state, self.scope, path, self.root_folder_id).await
-    }
-
     /// The visible dead properties of `entities`, in one query.
     pub(crate) async fn dead_properties_of(
         &self,

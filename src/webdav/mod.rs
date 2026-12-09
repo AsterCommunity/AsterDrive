@@ -141,14 +141,13 @@ pub async fn webdav_handler(
         audit_ctx.clone(),
         webdav.payload_limit,
     )
-    .with_access_constraints(auth_result.access_constraints.clone());
+    .with_access_constraints(auth_result.access_constraints);
     let lock_system = backend::lock::DbLockSystem::new_with_audit(
         state.get_ref().clone(),
-        auth_result.scope,
+        auth_result.read,
         auth_result.root_folder_id,
         audit_ctx,
-    )
-    .with_access_constraints(auth_result.access_constraints);
+    );
     let request_target = match aster_forge_webdav::actix::request_target(&req, &webdav.prefix) {
         Ok(target) => target,
         Err(error) => return aster_forge_webdav::actix::protocol_error_response(error),
@@ -160,7 +159,12 @@ pub async fn webdav_handler(
     let capability_context = aster_forge_webdav::DavCapabilityContext {
         principal: Some(auth_result.scope.actor_user_id().to_string()),
     };
-    let capability_provider = capability::DriveDavCapabilityProvider::new(&dav_fs);
+    // The request's target, resolved once for everything below that needs it.
+    let target = match dav_fs.resolve_target(&request_target.target).await {
+        Ok(target) => target,
+        Err(error) => return responses::fs_error_response(error),
+    };
+    let capability_provider = capability::DriveDavCapabilityProvider::new(&dav_fs, &target);
     let capability_snapshot = match aster_forge_webdav::actix::capability_snapshot(
         &capability_provider,
         &capability_target,
@@ -243,6 +247,7 @@ pub async fn webdav_handler(
             DavMethod::Propfind => {
                 handlers::properties::handle_propfind(
                     &request_head,
+                    &target,
                     &dav_fs,
                     lock_system.as_ref(),
                     &webdav.prefix,

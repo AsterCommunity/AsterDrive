@@ -36,7 +36,9 @@ async fn an_unrepresentable_timeout_is_refused_and_stores_nothing() {
     .await
     .unwrap();
     stored_file(&state, user.id, "timeout.txt").await;
-    let lock_system = DbLockSystem::new(state.clone(), user.id, None);
+    let lock_system = DbLockSystem::new(state.clone(), user.id, None)
+        .await
+        .unwrap();
     let path = DavPath::new("/timeout.txt").unwrap();
     let request = DavLockAcquireRequest::new(
         &path,
@@ -85,7 +87,9 @@ async fn an_expired_lock_is_replaced_and_an_active_one_conflicts() {
     .await
     .unwrap();
 
-    let lock_system = DbLockSystem::new(state.clone(), user.id, None);
+    let lock_system = DbLockSystem::new(state.clone(), user.id, None)
+        .await
+        .unwrap();
     let path = DavPath::new("/expired.txt").unwrap();
     let replacement = lock_system
         .lock(acquire(
@@ -166,7 +170,9 @@ async fn shared_locks_coexist_and_refuse_an_exclusive_one() {
             .await
             .unwrap();
     stored_file(&state, user.id, "shared.txt").await;
-    let lock_system = DbLockSystem::new(state.clone(), user.id, None);
+    let lock_system = DbLockSystem::new(state.clone(), user.id, None)
+        .await
+        .unwrap();
     let path = DavPath::new("/shared.txt").unwrap();
 
     let first = lock_system
@@ -227,7 +233,9 @@ async fn an_exclusive_lock_refuses_a_shared_one() {
             .await
             .unwrap();
     stored_file(&state, user.id, "exclusive.txt").await;
-    let lock_system = DbLockSystem::new(state.clone(), user.id, None);
+    let lock_system = DbLockSystem::new(state.clone(), user.id, None)
+        .await
+        .unwrap();
     let path = DavPath::new("/exclusive.txt").unwrap();
     let exclusive = lock_system
         .lock(acquire(
@@ -266,7 +274,9 @@ async fn a_missing_file_becomes_a_lock_null_resource_and_the_root_locks_the_work
     )
     .await
     .unwrap();
-    let lock_system = DbLockSystem::new(state.clone(), user.id, None);
+    let lock_system = DbLockSystem::new(state.clone(), user.id, None)
+        .await
+        .unwrap();
     let credentials = principal(user.id);
 
     let missing_path = DavPath::new("/missing.txt").unwrap();
@@ -346,8 +356,12 @@ async fn the_same_path_in_two_workspaces_has_independent_locks() {
         stored_file(&state, user.id, "same.txt").await;
     }
     let path = DavPath::new("/same.txt").unwrap();
-    let first_system = DbLockSystem::new(state.clone(), first.id, None);
-    let second_system = DbLockSystem::new(state.clone(), second.id, None);
+    let first_system = DbLockSystem::new(state.clone(), first.id, None)
+        .await
+        .unwrap();
+    let second_system = DbLockSystem::new(state.clone(), second.id, None)
+        .await
+        .unwrap();
     let first_lock = first_system
         .lock(acquire(
             &path,
