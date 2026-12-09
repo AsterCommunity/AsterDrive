@@ -464,8 +464,6 @@ use utoipa::{Modify, OpenApi};
             aster_forge_api::LimitOffsetQuery,
             crate::api::pagination::FolderListQuery,
             crate::api::pagination::TrashListQuery,
-            aster_forge_api::OffsetPage<crate::services::ops::audit::AuditLogEntry>,
-            aster_forge_api::OffsetPage<crate::services::ops::audit::TeamAuditEntryInfo>,
             aster_forge_api::OffsetPage<crate::api::dto::admin::AdminFileInfo>,
             aster_forge_api::OffsetPage<crate::api::dto::admin::AdminFileBlobInfo>,
             aster_forge_api::OffsetPage<crate::services::user::account::UserInfo>,

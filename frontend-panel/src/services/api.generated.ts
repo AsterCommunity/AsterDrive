@@ -10186,59 +10186,6 @@ export interface components {
             total: number;
         };
         /** @description Serialized offset page response. */
-        OffsetPage_AuditLogEntry: {
-            /** @description Items in the current page. */
-            items: {
-                /** @description Audited action. */
-                action: components["schemas"]["AuditAction"];
-                /** @description When the action was performed (UTC). */
-                created_at: string;
-                /**
-                 * @description Sanitized JSON details of the action, serialized as a string; `None`
-                 *     when the entry recorded no details or the stored payload was invalid.
-                 */
-                details?: string | null;
-                /**
-                 * Format: int64
-                 * @description Id of the targeted entity, when it has a numeric identity.
-                 */
-                entity_id?: number | null;
-                /**
-                 * @description Display name of the targeted entity; omitted for share entries so
-                 *     share tokens never reach responses.
-                 */
-                entity_name?: string | null;
-                /** @description Type of the entity the action targeted. */
-                entity_type: components["schemas"]["AuditEntityType"];
-                /**
-                 * Format: int64
-                 * @description Audit entry id.
-                 */
-                id: number;
-                /** @description Client IP recorded with the action, if known. */
-                ip_address?: string | null;
-                presentation?: components["schemas"]["AuditPresentation"] | null;
-                user?: components["schemas"]["UserSummary"] | null;
-                /** @description Client user agent recorded with the action, if known. */
-                user_agent?: string | null;
-            }[];
-            /**
-             * Format: int64
-             * @description Effective page size.
-             */
-            limit: number;
-            /**
-             * Format: int64
-             * @description Offset used for this page.
-             */
-            offset: number;
-            /**
-             * Format: int64
-             * @description Total number of items matching the query.
-             */
-            total: number;
-        };
-        /** @description Serialized offset page response. */
         OffsetPage_MyShareInfo: {
             /** @description Items in the current page. */
             items: {
@@ -10767,42 +10714,6 @@ export interface components {
                 team_id?: number | null;
                 /** @description When the task record was last updated. */
                 updated_at: string;
-            }[];
-            /**
-             * Format: int64
-             * @description Effective page size.
-             */
-            limit: number;
-            /**
-             * Format: int64
-             * @description Offset used for this page.
-             */
-            offset: number;
-            /**
-             * Format: int64
-             * @description Total number of items matching the query.
-             */
-            total: number;
-        };
-        /** @description Serialized offset page response. */
-        OffsetPage_TeamAuditEntryInfo: {
-            /** @description Items in the current page. */
-            items: {
-                /** @description Audited action. */
-                action: components["schemas"]["AuditAction"];
-                actor?: components["schemas"]["UserSummary"] | null;
-                /** @description When the action was performed (UTC). */
-                created_at: string;
-                /**
-                 * Format: int64
-                 * @description Audit entry id.
-                 */
-                id: number;
-                member?: components["schemas"]["UserSummary"] | null;
-                next_role?: components["schemas"]["TeamMemberRole"] | null;
-                presentation?: components["schemas"]["AuditPresentation"] | null;
-                previous_role?: components["schemas"]["TeamMemberRole"] | null;
-                role?: components["schemas"]["TeamMemberRole"] | null;
             }[];
             /**
              * Format: int64
