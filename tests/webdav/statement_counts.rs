@@ -74,5 +74,8 @@ async fn statements_do_not_grow_with_members_or_ranges() {
     assert!(listings[1] <= 16, "{counts}");
     assert_eq!(moves[0], moves[1], "{counts}");
     assert!(moves[1] <= 60, "{counts}");
-    assert_eq!(downloads[0], downloads[1], "one resolve for every range: {counts}");
+    assert_eq!(
+        downloads[0], downloads[1],
+        "one resolve for every range: {counts}"
+    );
 }
