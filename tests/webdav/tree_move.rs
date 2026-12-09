@@ -189,7 +189,7 @@ async fn a_folder_rename_keeps_shares_uploads_account_roots_and_properties() {
 #[actix_web::test]
 async fn a_tree_move_replaces_a_collection_and_keeps_the_lock_at_its_url() {
     let (app, state) = setup_with_webdav!(with_state);
-    let (user_id, auth) = personal(&state, "tree-move-replace").await;
+    let (user_id, auth) = personal(&state, "tree-replace").await;
     for path in ["/webdav/a/", "/webdav/b/"] {
         assert_eq!(dav!(app, auth, "MKCOL", path).0, 201);
     }
@@ -311,7 +311,7 @@ async fn a_tree_move_never_moves_last_modified_back() {
 #[actix_web::test]
 async fn a_failed_tree_move_leaves_both_trees_untouched() {
     let (app, state) = setup_with_webdav!(with_state);
-    let (user_id, auth) = personal(&state, "tree-move-rollback").await;
+    let (user_id, auth) = personal(&state, "tree-rollback").await;
     for (folder, name) in [("a", "new"), ("b", "old")] {
         let path = format!("/webdav/{folder}/");
         assert_eq!(dav!(app, auth, "MKCOL", path.as_str()).0, 201);
@@ -373,7 +373,7 @@ async fn a_failed_tree_move_leaves_both_trees_untouched() {
 #[actix_web::test]
 async fn a_lock_below_the_destination_declines_the_tree_move() {
     let (app, state) = setup_with_webdav!(with_state);
-    let (_, auth) = personal(&state, "tree-move-lock-below").await;
+    let (_, auth) = personal(&state, "tree-lock-below").await;
     for (folder, content) in [("a", "new"), ("b", "old")] {
         let path = format!("/webdav/{folder}/");
         assert_eq!(dav!(app, auth, "MKCOL", path.as_str()).0, 201);
@@ -703,7 +703,7 @@ async fn a_lock_on_the_emptied_source_keeps_it_where_it_is() {
 #[actix_web::test]
 async fn locked_members_of_the_destination_survive_a_move_without_their_tokens() {
     let (app, state) = setup_with_webdav!(with_state);
-    let (_, auth) = personal(&state, "destination-locks").await;
+    let (_, auth) = personal(&state, "dest-locks").await;
     for path in ["/webdav/a/", "/webdav/b/"] {
         assert_eq!(dav!(app, auth, "MKCOL", path).0, 201);
     }
