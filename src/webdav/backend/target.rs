@@ -9,6 +9,7 @@ use aster_forge_webdav::{
     DavBackendError, DavBackendErrorKind, DavDirectoryEnumerator, DavDirectoryPage,
     DavDirectoryPageRequest, DavMetaData, DavPath, FsError,
 };
+use sea_orm::ConnectionTrait;
 
 use crate::db::repository::folder_repo;
 use crate::services::files::lock::{LockNode, LockRoot, load_chain_on};
@@ -114,9 +115,9 @@ impl ResolvedTarget {
 }
 
 /// The listing of a resolved collection: every page starts from the collection's id, so paging
-/// resolves no path. For an account confined to a folder, each page checks before and after its
-/// read that the collection is still an active folder inside that folder, so a page read while
-/// the collection was elsewhere is never returned.
+/// resolves no path. For an account confined to a folder, each page is read in one read snapshot
+/// with the check that the collection is still an active folder inside that folder, so the check
+/// holds for the page it guards.
 #[derive(Clone)]
 pub(crate) struct TargetCollection {
     dav_fs: AsterDavFs,
@@ -131,28 +132,44 @@ impl DavDirectoryEnumerator for TargetCollection {
         &'a self,
         request: DavDirectoryPageRequest<'a, Self::Cursor>,
     ) -> Result<DavDirectoryPage<Self::Entry, Self::Cursor>, DavBackendError> {
-        self.ensure_inside_mount().await?;
-        let page = self
-            .dav_fs
-            .read_directory_page_in(self.folder_id, request, false)
-            .await?;
-        self.ensure_inside_mount().await?;
-        Ok(page)
+        let reader = self.dav_fs.state.reader_db();
+        let confined = match (self.dav_fs.root_folder_id, self.folder_id) {
+            (Some(mount), Some(folder_id)) if mount != folder_id => Some((mount, folder_id)),
+            // The workspace, or the mount folder itself, is always inside the mount.
+            _ => None,
+        };
+        let Some((mount, folder_id)) = confined else {
+            return self
+                .dav_fs
+                .read_directory_page_in(reader, self.folder_id, request)
+                .await;
+        };
+        aster_forge_db::transaction::with_read_snapshot(reader, async |txn| {
+            self.ensure_inside_mount(txn, mount, folder_id).await?;
+            Ok(self
+                .dav_fs
+                .read_directory_page_in(txn, self.folder_id, request)
+                .await?)
+        })
+        .await
+        .map_err(|error| match error {
+            ConfinedPageError::Page(error) => error,
+            ConfinedPageError::Snapshot(error) => {
+                tracing::warn!(%error, "WebDAV listing could not take a read snapshot");
+                DavBackendError::new(DavBackendErrorKind::Internal)
+            }
+        })
     }
 }
 
 impl TargetCollection {
-    /// `NotFound` once the collection left the account's mount folder or a folder above it is in
-    /// the trash, read where the page is read. An account without a mount folder, and the mount
-    /// folder itself, need no check.
-    async fn ensure_inside_mount(&self) -> Result<(), DavBackendError> {
-        let (Some(mount), Some(folder_id)) = (self.dav_fs.root_folder_id, self.folder_id) else {
-            return Ok(());
-        };
-        if mount == folder_id {
-            return Ok(());
-        }
-        let db = self.dav_fs.state.reader_db();
+    /// `NotFound` once `folder_id` left the `mount` folder or a folder above it is in the trash.
+    async fn ensure_inside_mount<C: ConnectionTrait>(
+        &self,
+        db: &C,
+        mount: i64,
+        folder_id: i64,
+    ) -> Result<(), DavBackendError> {
         let ancestors = match self.dav_fs.scope {
             WorkspaceStorageScope::Personal { user_id } => {
                 folder_repo::find_ancestor_models(db, user_id, folder_id).await
@@ -170,6 +187,33 @@ impl TargetCollection {
             return Err(DavBackendError::new(DavBackendErrorKind::NotFound));
         }
         Ok(())
+    }
+}
+
+/// A failed page of a confined listing: the page's own failure, or the read snapshot around it.
+enum ConfinedPageError {
+    Page(DavBackendError),
+    Snapshot(aster_forge_db::DbError),
+}
+
+impl From<DavBackendError> for ConfinedPageError {
+    fn from(error: DavBackendError) -> Self {
+        Self::Page(error)
+    }
+}
+
+impl From<aster_forge_db::DbError> for ConfinedPageError {
+    fn from(error: aster_forge_db::DbError) -> Self {
+        Self::Snapshot(error)
+    }
+}
+
+impl std::fmt::Display for ConfinedPageError {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Self::Page(error) => std::fmt::Display::fmt(error, formatter),
+            Self::Snapshot(error) => std::fmt::Display::fmt(error, formatter),
+        }
     }
 }
 
