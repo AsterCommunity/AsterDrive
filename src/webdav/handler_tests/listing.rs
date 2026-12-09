@@ -40,7 +40,9 @@ async fn second_page_after(
 
     let mut moved: folder_entity::ActiveModel = listed.into();
     change(&mut moved);
-    moved.update(state.writer_db()).await.unwrap();
+    if moved.is_changed() {
+        moved.update(state.writer_db()).await.unwrap();
+    }
     let second = collection
         .read_directory_page(DavDirectoryPageRequest {
             path: &path,

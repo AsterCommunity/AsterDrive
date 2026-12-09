@@ -12,6 +12,7 @@ use aster_forge_webdav::{
 use sea_orm::ConnectionTrait;
 
 use crate::db::repository::folder_repo;
+use crate::runtime::SharedRuntimeState as _;
 use crate::services::files::lock::{LockNode, LockRoot, load_chain_on};
 use crate::services::workspace::storage::WorkspaceStorageScope;
 use crate::webdav::deltav::{ReservedDeltavPath, classify_reserved_path};
@@ -147,7 +148,7 @@ impl DavDirectoryEnumerator for TargetCollection {
         // authorization does: the reader may lag. The page is read in the same snapshot. On SQLite
         // the snapshot holds the single writer connection for one page; nothing in it uses
         // another connection.
-        aster_forge_db::transaction::with_read_snapshot(
+        aster_forge_db::transaction::with_read_snapshot::<_, _, _, ConfinedPageError>(
             self.dav_fs.state.writer_db(),
             async |txn| {
                 self.ensure_inside_mount(txn, mount, folder_id).await?;
