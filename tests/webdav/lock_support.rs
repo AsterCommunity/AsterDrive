@@ -133,8 +133,13 @@ pub(crate) async fn resolved_id(state: &PrimaryAppState, user_id: i64, href: &st
     }
 }
 
-/// A user and a WebDAV account on their whole personal workspace.
+/// A user and a WebDAV account on their whole personal workspace. `name` is the username, so it
+/// follows the username rule: 4 to 16 bytes.
 pub(crate) async fn personal(state: &PrimaryAppState, name: &str) -> (i64, String) {
+    assert!(
+        (4..=16).contains(&name.len()),
+        "test username {name:?} must be 4 to 16 bytes long, like every username"
+    );
     let user =
         crate::common::create_test_account(state, name, &format!("{name}@example.com"), "pass1234")
             .await
