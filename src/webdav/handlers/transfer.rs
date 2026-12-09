@@ -57,7 +57,9 @@ pub(crate) fn apply_browser_content_isolation(
 }
 
 /// GET or HEAD of the request's resolved target: its current version, planned once and re-planned
-/// once if that version is replaced before its bytes open.
+/// once if that version is replaced before its bytes open. The `If` header is evaluated before
+/// each selection, so a condition that held for the replaced version does not serve its
+/// successor.
 pub(crate) async fn handle_get_head(
     req: &HttpRequest,
     request_head: &DavRequestHead,
@@ -70,19 +72,6 @@ pub(crate) async fn handle_get_head(
     let path = target.path();
     let request_scheme = request_head.origin.scheme.as_str();
     let request_host = request_head.origin.host.as_str();
-    if let Err(resp) = aster_forge_webdav::actix::enforce_if_header_with_backends(
-        request_head.if_header.as_ref(),
-        dav_fs,
-        lock_system,
-        path,
-        prefix,
-        request_scheme,
-        request_host,
-    )
-    .await
-    {
-        return crate::webdav::if_evaluation_error_response(resp);
-    }
 
     serve_download(
         req,
@@ -90,11 +79,24 @@ pub(crate) async fn handle_get_head(
         method,
         path.as_str(),
         || async {
+            aster_forge_webdav::actix::enforce_if_header_with_backends(
+                request_head.if_header.as_ref(),
+                dav_fs,
+                lock_system,
+                path,
+                prefix,
+                request_scheme,
+                request_host,
+            )
+            .await
+            .map_err(|error| {
+                DownloadSelectionError::Refused(crate::webdav::if_evaluation_error_response(error))
+            })?;
             match dav_fs.representation_of(target).await {
                 Ok(Some(representation)) => Ok(representation),
                 // A collection has no representation to download.
-                Ok(None) => Err(DavBackendError::new(DavBackendErrorKind::Unsupported)),
-                Err(error) => Err(error),
+                Ok(None) => Err(DavBackendError::new(DavBackendErrorKind::Unsupported).into()),
+                Err(error) => Err(error.into()),
             }
         },
         apply_browser_content_isolation,
@@ -102,12 +104,26 @@ pub(crate) async fn handle_get_head(
     .await
 }
 
+/// Why no representation was selected for a download.
+pub(crate) enum DownloadSelectionError {
+    /// The backend failed or found nothing to serve.
+    Backend(DavBackendError),
+    /// A request condition refused the selection; the response says why.
+    Refused(HttpResponse),
+}
+
+impl From<DavBackendError> for DownloadSelectionError {
+    fn from(error: DavBackendError) -> Self {
+        Self::Backend(error)
+    }
+}
+
 /// Plans and opens one GET/HEAD response from a representation `resolve` selects.
 ///
 /// The response's headers and its bytes come from that one version. If its bytes disappear
 /// between the plan and the open, the version was replaced: it is resolved and planned once more,
 /// so the preconditions, `If-Range` and `Range` apply to what is current. A second loss is a
-/// storage fault (500), never 404 or 412.
+/// storage fault (500), never 404. A selection `resolve` refuses answers with its own response.
 pub(crate) async fn serve_download<'f, Resolve, Selected>(
     req: &HttpRequest,
     dav_fs: &'f backend::AsterDavFs,
@@ -118,8 +134,9 @@ pub(crate) async fn serve_download<'f, Resolve, Selected>(
 ) -> HttpResponse
 where
     Resolve: FnMut() -> Selected,
-    Selected:
-        std::future::Future<Output = Result<backend::AsterDavRepresentation<'f>, DavBackendError>>,
+    Selected: std::future::Future<
+            Output = Result<backend::AsterDavRepresentation<'f>, DownloadSelectionError>,
+        >,
 {
     let headers = match aster_forge_webdav::actix::converted_headers(req.headers()) {
         Ok(headers) => headers,
@@ -128,11 +145,12 @@ where
     for attempt in 0..2 {
         let representation = match resolve().await {
             Ok(representation) => representation,
-            Err(error) => {
+            Err(DownloadSelectionError::Backend(error)) => {
                 return aster_forge_webdav::actix::into_response(
                     aster_forge_webdav::backend_error_response(&error),
                 );
             }
+            Err(DownloadSelectionError::Refused(response)) => return response,
         };
         crate::webdav::observation::add_backend_call();
         crate::webdav::observation::add_resource();
