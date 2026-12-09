@@ -222,8 +222,7 @@ export type AuditPresentation = components["schemas"]["AuditPresentation"];
 export type AuditPresentationMessage =
 	components["schemas"]["AuditPresentationMessage"];
 export type AuditLogEntry = components["schemas"]["AuditLogEntry"];
-export type AuditLogPage =
-	components["schemas"]["CursorPage_AuditLogEntry_String"];
+export type AuditLogPage = OperationData<"list_audit_logs">;
 export type AdminAuditLogSortBy = components["schemas"]["AdminAuditLogSortBy"];
 export type AdminLockSortBy = components["schemas"]["AdminLockSortBy"];
 export type AdminOverview = components["schemas"]["AdminOverview"];
@@ -273,8 +272,7 @@ export type AdminTeamMemberListQuery =
 export type AdminTeamMemberSortBy =
 	components["schemas"]["AdminTeamMemberSortBy"];
 export type TeamAuditEntryInfo = components["schemas"]["TeamAuditEntryInfo"];
-export type TeamAuditPage =
-	components["schemas"]["CursorPage_TeamAuditEntryInfo_String"];
+export type TeamAuditPage = OperationData<"list_team_audit_logs">;
 export type TeamMemberPage = components["schemas"]["TeamMemberPage"];
 export type BackgroundTaskKind = components["schemas"]["BackgroundTaskKind"];
 export type BackgroundTaskStatus =
