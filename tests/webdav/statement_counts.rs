@@ -1,5 +1,5 @@
-//! How many statements a WebDAV request runs. The counts must not grow with the number of members;
-//! the upper bounds are those of the adaptation design.
+//! How many statements a WebDAV request runs. The counts must not grow with the number of members
+//! or ranges, and must not exceed what this change measured.
 
 use crate::common;
 use crate::lock_support::personal;
@@ -119,10 +119,17 @@ async fn statements_do_not_grow_with_members_or_ranges() {
         moves.push(std::mem::take(&mut *statements.lock().unwrap()));
         assert_eq!(status, 201, "{body}");
     }
-    // A first read fills the path and folder caches; both measured reads then find them filled,
+    // A first ranged read records the file's ranged download in the audit log, and later ranged
+    // reads within the audit window coalesce into it; both measured reads then do the same work,
     // so they differ only in their ranges.
-    let (status, _, _) = dav!(app, auth, "GET", "/webdav/large-moved/0.txt");
-    assert_eq!(status, 200);
+    let (status, _, _) = dav!(
+        app,
+        auth,
+        "GET",
+        "/webdav/large-moved/0.txt",
+        [("Range", "bytes=0-0")]
+    );
+    assert_eq!(status, 206);
     let mut downloads = Vec::new();
     for range in ["bytes=0-0", "bytes=0-0,2-2,4-4"] {
         statements.lock().unwrap().clear();
@@ -136,7 +143,9 @@ async fn statements_do_not_grow_with_members_or_ranges() {
         downloads.push(std::mem::take(&mut *statements.lock().unwrap()));
         assert_eq!(status, 206);
     }
-    // Every count is measured before any is checked, so one run reports all of them.
+    // Every count is measured before any is checked, so one run reports all of them. The bounds
+    // are this change's measured counts; master ran PROPFIND 13 and 13, MOVE 231 and 5,262, and
+    // GET 20 and 18 statements for the same requests.
     let lengths = |runs: &[Vec<Statement>]| runs.iter().map(Vec::len).collect::<Vec<_>>();
     let counts = format!(
         "PROPFIND {:?}, MOVE {:?}, GET {:?}",
@@ -152,7 +161,7 @@ async fn statements_do_not_grow_with_members_or_ranges() {
         numbered(&listings[1])
     );
     assert!(
-        listings[1].len() <= 16,
+        listings[1].len() <= 12,
         "{counts}\nPROPFIND:\n{}",
         numbered(&listings[1])
     );
@@ -164,7 +173,7 @@ async fn statements_do_not_grow_with_members_or_ranges() {
         numbered(&moves[1])
     );
     assert!(
-        moves[1].len() <= 60,
+        moves[1].len() <= 53,
         "{counts}\nMOVE:\n{}",
         numbered(&moves[1])
     );
@@ -173,6 +182,11 @@ async fn statements_do_not_grow_with_members_or_ranges() {
         downloads[1].len(),
         "one resolve for every range: {counts}\nGET, one range:\n{}\nGET, three ranges:\n{}",
         numbered(&downloads[0]),
+        numbered(&downloads[1])
+    );
+    assert!(
+        downloads[1].len() <= 10,
+        "{counts}\nGET:\n{}",
         numbered(&downloads[1])
     );
 }
