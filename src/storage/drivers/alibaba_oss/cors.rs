@@ -624,6 +624,7 @@ mod tests {
     use crate::storage::drivers::alibaba_oss::tests::{
         sample_config as sample_driver_config, sample_credentials,
     };
+    use chrono::{TimeZone, Utc};
     use tokio::io::{AsyncReadExt, AsyncWriteExt};
 
     #[test]

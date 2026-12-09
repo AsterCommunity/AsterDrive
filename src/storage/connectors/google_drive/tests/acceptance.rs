@@ -2,7 +2,7 @@
 //! Google permissions, indexing behavior, session cancellation or OAuth consent.
 use super::*;
 use aster_drive_storage::StreamUploadAttempt;
-use aster_forge_utils::time::{SystemClock, TimeSource as _};
+use aster_forge_utils::time::SystemClock;
 use futures::FutureExt;
 use serde_json::json;
 use tokio::io::AsyncReadExt;

@@ -171,7 +171,7 @@ impl StorageConnector for LocalConnector {
 
     fn build_runtime_driver(
         &self,
-        _registry: &crate::storage::DriverRegistry,
+        registry: &crate::storage::DriverRegistry,
         policy: &storage_policy::Model,
     ) -> Result<super::StorageConnectorDriver> {
         let config = Self::decode_config(policy)?;

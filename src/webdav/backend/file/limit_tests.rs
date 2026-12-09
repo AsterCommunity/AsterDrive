@@ -7,7 +7,7 @@ use aster_drive_model::entities::{
     folder, storage_policy_group_rule as rule, storage_policy_group_rule_target as target, team,
     team_member,
 };
-use aster_forge_utils::time::{SystemClock, TimeSource as _};
+use aster_forge_utils::time::SystemClock;
 use aster_forge_webdav::{DavBackendError, DavWriteError};
 use sea_orm::{ActiveValue::NotSet, ColumnTrait, EntityTrait, QueryFilter};
 

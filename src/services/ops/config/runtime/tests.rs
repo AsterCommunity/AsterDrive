@@ -205,6 +205,7 @@ async fn reload_state() -> (
             &crate::services::storage_policy::credential::OauthCredentialPersistence {
                 db: db.clone(),
                 audit_writer: audit_writer.clone(),
+                clock: forge_stores.clock.clone(),
             },
             config.as_ref(),
         )

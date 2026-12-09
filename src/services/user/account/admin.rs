@@ -542,12 +542,8 @@ where
     }
     effects.cleanup_detached_upload_sessions(upload_sessions);
 
-    let lock_count = crate::services::files::lock::delete_all_held_by_on(
-        txn,
-        target_user_id,
-        &state.forge_stores().clock,
-    )
-    .await?;
+    let lock_count =
+        crate::services::files::lock::delete_all_held_by_on(txn, target_user_id, clock).await?;
     crate::services::files::lock::delete_workspace_namespace_on(
         txn,
         LockWorkspaceType::Personal,

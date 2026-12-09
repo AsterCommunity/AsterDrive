@@ -5,7 +5,7 @@ use crate::storage::connectors::{
     StorageConnectorRegistry,
 };
 use crate::storage::test_support::{HttpFixture, HttpReply, ResponseGate};
-use aster_forge_utils::time::{SystemClock, TimeSource as _};
+use aster_forge_utils::time::SystemClock;
 use sea_orm::{ActiveModelTrait, Set};
 use serde_json::json;
 
@@ -66,7 +66,7 @@ impl StorageConnector for LocalOAuthEndpoint {
         policy: &storage_policy::Model,
         flow: &aster_drive_model::entities::storage_policy_authorization_flow::Model,
         code: &str,
-        now: chrono::DateTime<Utc>,
+        now: chrono::DateTime<chrono::Utc>,
     ) -> std::result::Result<
         StorageConnectorAuthorizationCallback,
         StorageConnectorAuthorizationError,

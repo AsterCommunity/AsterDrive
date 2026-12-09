@@ -8,7 +8,7 @@ use crate::services::workspace::scope::{
 use aster_drive_model::entities::{file, file_blob, wopi_session};
 use aster_forge_db::interleave::Scenario;
 use aster_forge_file_classification::FileCategory;
-use aster_forge_utils::time::{ManualClock, SystemClock, TimeSource as _};
+use aster_forge_utils::time::{ManualClock, SystemClock};
 
 #[tokio::test]
 async fn wopi_session_that_expires_while_authorization_waits_is_rejected() {

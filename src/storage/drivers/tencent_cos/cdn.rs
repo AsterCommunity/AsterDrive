@@ -51,7 +51,7 @@ impl TencentCosDriver {
         expires: Duration,
         options: &DirectDownloadOptions,
     ) -> Result<Option<DirectDownloadRequest>> {
-        let now = std::time::SystemTime::from(crate::storage::drivers::driver_time(&self.clock)?)
+        let now = SystemTime::from(crate::storage::drivers::driver_time(&self.clock)?)
             .duration_since(UNIX_EPOCH)
             .map_err(|_| {
                 storage_driver_error(

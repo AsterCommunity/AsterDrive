@@ -98,7 +98,7 @@ impl CdnConfig {
         options: &DirectDownloadOptions,
         now: chrono::DateTime<chrono::Utc>,
     ) -> Result<Option<DirectDownloadRequest>> {
-        let now = std::time::SystemTime::from(now)
+        let now = SystemTime::from(now)
             .duration_since(UNIX_EPOCH)
             .map_err(|_| {
                 storage_driver_error(

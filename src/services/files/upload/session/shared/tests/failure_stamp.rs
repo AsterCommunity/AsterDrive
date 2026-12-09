@@ -3,7 +3,7 @@
 use super::*;
 use aster_drive_model::entities::user;
 use aster_drive_model::types::{UploadSessionKind, UserRole, UserStatus};
-use aster_forge_utils::time::{ManualClock, SystemClock, TimeSource as _};
+use aster_forge_utils::time::{ManualClock, SystemClock};
 use sea_orm::ActiveModelTrait;
 
 #[tokio::test]

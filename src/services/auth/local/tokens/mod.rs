@@ -432,7 +432,7 @@ fn map_forge_auth_error(error: ForgeAuthError) -> AsterError {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use aster_forge_utils::time::{SystemClock, TimeSource as _};
+    use aster_forge_utils::time::SystemClock;
     use sea_orm::ActiveModelTrait;
 
     /// The tests' time source: the system clock, as at startup.

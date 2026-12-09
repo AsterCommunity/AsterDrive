@@ -1,6 +1,6 @@
 use super::*;
 use crate::storage::test_support::{HttpFixture, HttpReply, ResponseGate};
-use aster_forge_utils::time::{SystemClock, TimeSource as _};
+use aster_forge_utils::time::SystemClock;
 use serde_json::json;
 
 fn input(value: serde_json::Value) -> StorageConnectorCredentialInput {

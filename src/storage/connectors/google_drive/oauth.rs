@@ -50,7 +50,7 @@ impl GoogleDriveConnector {
         policy: &storage_policy::Model,
         flow: &aster_drive_model::entities::storage_policy_authorization_flow::Model,
         code: &str,
-        now: chrono::DateTime<Utc>,
+        now: chrono::DateTime<chrono::Utc>,
         token_endpoint: &str,
     ) -> Result<StorageConnectorAuthorizationCallback> {
         if flow.provider != StorageCredentialProvider::GoogleDrive

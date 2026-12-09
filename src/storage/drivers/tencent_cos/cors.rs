@@ -516,7 +516,7 @@ fn element_text(element: &ElementRef<'_, Arc<[u8]>>) -> Option<String> {
 }
 
 fn cos_key_time(now: chrono::DateTime<chrono::Utc>) -> Result<String> {
-    let now = std::time::SystemTime::from(now)
+    let now = SystemTime::from(now)
         .duration_since(UNIX_EPOCH)
         .map_aster_err_ctx("COS signing clock", AsterError::storage_driver_error)?
         .as_secs();

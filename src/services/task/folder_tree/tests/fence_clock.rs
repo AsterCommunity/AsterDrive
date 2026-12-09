@@ -6,7 +6,7 @@ use crate::api::api_error_code::ApiErrorCode;
 use crate::services::files::trash::coordination::fence_purge_on;
 use aster_forge_db::interleave::Scenario;
 use aster_forge_db::transaction;
-use aster_forge_utils::time::{ManualClock, SystemClock, TimeSource as _};
+use aster_forge_utils::time::{ManualClock, SystemClock};
 
 #[tokio::test]
 async fn purge_lease_that_expires_while_the_fence_waits_counts_as_lost() {
