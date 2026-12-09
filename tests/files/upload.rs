@@ -7343,7 +7343,6 @@ async fn test_file_upload_get_progress_uses_db_parts_for_terminal_relay_multipar
     use aster_drive::db::repository::{upload_session_part_repo, upload_session_repo};
     use aster_drive::services::files::upload;
     use aster_drive_model::types::UploadSessionStatus;
-    use chrono::Utc;
     use sea_orm::Set;
 
     let state = common::setup().await;

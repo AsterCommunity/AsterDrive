@@ -4101,7 +4101,7 @@ async fn test_team_archive_cleanup_deletes_expired_team_data() {
 #[cfg(unix)]
 #[actix_web::test]
 async fn test_team_archive_cleanup_keeps_team_when_upload_temp_delete_fails() {
-    use chrono::{Duration, Utc};
+    use chrono::Duration;
     use sea_orm::{IntoActiveModel, Set};
 
     let state = common::setup().await;
@@ -4228,7 +4228,7 @@ async fn test_team_archive_cleanup_keeps_team_when_upload_temp_delete_fails() {
 
 #[actix_web::test]
 async fn test_team_archive_cleanup_processes_multiple_file_and_folder_batches() {
-    use chrono::{Duration, Utc};
+    use chrono::Duration;
     use sea_orm::{ColumnTrait, EntityTrait, IntoActiveModel, PaginatorTrait, QueryFilter, Set};
 
     let state = common::setup().await;
@@ -4448,7 +4448,7 @@ async fn test_team_archive_cleanup_processes_multiple_file_and_folder_batches() 
 
 #[actix_web::test]
 async fn test_team_archive_cleanup_respects_configured_retention() {
-    use chrono::{Duration, Utc};
+    use chrono::Duration;
     use sea_orm::{IntoActiveModel, Set};
 
     let state = common::setup().await;
@@ -4514,7 +4514,7 @@ async fn test_team_archive_cleanup_keeps_permanent_provider_object_shared_with_p
     use aster_drive::db::repository::{file_repo, policy_repo, team_repo, upload_session_repo};
     use aster_drive_model::entities::{file, file_blob, upload_session};
     use aster_drive_model::types::{UploadSessionKind, UploadSessionStatus};
-    use chrono::{Duration, Utc};
+    use chrono::Duration;
     use sea_orm::{ActiveModelTrait, IntoActiveModel, Set};
 
     let state = common::setup().await;

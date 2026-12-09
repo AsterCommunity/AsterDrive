@@ -5,7 +5,6 @@
 use base64::Engine;
 
 use super::*;
-use aster_forge_utils::time::{SystemClock, TimeSource as _};
 
 /// A WebDAV account of `user_id` on its personal workspace, as a `Basic` authorization value.
 async fn webdav_account(db: &DatabaseConnection, user_id: i64) -> String {

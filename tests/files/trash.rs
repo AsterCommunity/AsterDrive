@@ -960,7 +960,7 @@ async fn test_restore_folder_moves_to_root_when_parent_is_deleted() {
 async fn test_cleanup_expired_falls_back_to_default_retention_for_invalid_config() {
     use aster_drive::db::repository::{file_repo, folder_repo};
     use aster_drive::services::{files::file, files::folder, files::trash};
-    use chrono::{Duration, Utc};
+    use chrono::Duration;
     use sea_orm::{ActiveModelTrait, Set};
 
     let state = common::setup().await;
@@ -1069,7 +1069,7 @@ async fn test_cleanup_expired_falls_back_to_default_retention_for_invalid_config
 async fn test_cleanup_expired_only_counts_top_level_deleted_folders() {
     use aster_drive::db::repository::folder_repo;
     use aster_drive::services::{files::folder, files::trash};
-    use chrono::{Duration, Utc};
+    use chrono::Duration;
     use sea_orm::{ActiveModelTrait, Set};
 
     let state = common::setup().await;
