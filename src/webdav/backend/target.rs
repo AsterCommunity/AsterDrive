@@ -25,6 +25,11 @@ pub(crate) struct ResolvedTarget {
 }
 
 /// What a request target is.
+#[expect(
+    clippy::large_enum_variant,
+    reason = "the size is the resolved row, which only a found target has; one value per request, \
+              built once and passed by reference, never copied in a loop"
+)]
 pub(crate) enum TargetNode {
     /// A version resource below the DeltaV prefix; it has no row of its own.
     Version(String),
