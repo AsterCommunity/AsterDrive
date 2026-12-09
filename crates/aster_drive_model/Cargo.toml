@@ -34,7 +34,7 @@ tracing = { workspace = true }
 utoipa = { workspace = true, optional = true }
 
 [dev-dependencies]
-chrono = { workspace = true }
+aster_forge_utils = { workspace = true }
 
 [lints]
 workspace = true
