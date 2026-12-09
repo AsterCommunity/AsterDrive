@@ -49,6 +49,18 @@
       "Review: Human Approved": {
         "color": "C2E0C6",
         "description": "A maintainer reviewed and approved this pull request without an automatic review"
+      },
+      "Stack: Blocked": {
+        "color": "D93F0B",
+        "description": "Waits for the pull request it is stacked on to merge first"
+      },
+      "Stack: Needs Build": {
+        "color": "FBCA04",
+        "description": "The stack moved with a resolved or semantic conflict; build again before merging"
+      },
+      "Stack: Needs Review": {
+        "color": "5319E7",
+        "description": "The stack moved with a behaviour change; review again before merging"
       }
     },
     "applicability": {
@@ -58,7 +70,10 @@
       "CI: Running": ["pull_request"],
       "CI: Passed": ["pull_request"],
       "Review: CodeRabbit": ["pull_request"],
-      "Review: Human Approved": ["pull_request"]
+      "Review: Human Approved": ["pull_request"],
+      "Stack: Blocked": ["pull_request"],
+      "Stack: Needs Build": ["pull_request"],
+      "Stack: Needs Review": ["pull_request"]
     },
     "rules": [
       { "label": "Rust", "paths": ["**/*.rs", "**/Cargo.toml", "**/Cargo.lock", "rust-toolchain.toml", ".config/nextest.toml"] },
