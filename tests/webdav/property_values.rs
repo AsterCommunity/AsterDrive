@@ -286,3 +286,67 @@ async fn a_request_body_with_too_many_elements_is_413() {
         assert_eq!(status, 413, "{method}: {response}");
     }
 }
+
+/// A PROPPATCH whose `If-Match` held when the request was planned checks it again in the
+/// transaction that writes the properties: when the file changes before that transaction, it
+/// answers 412 and stores nothing.
+#[actix_web::test]
+async fn a_proppatch_whose_if_match_no_longer_holds_stores_nothing() {
+    let (app, state) = setup_with_webdav!(with_state);
+    let app = std::rc::Rc::new(app);
+    let (user_id, auth) = personal(&state, "value-if-match").await;
+    assert_eq!(dav!(*app, auth, "PUT", "/webdav/p.txt", [], "one").0, 201);
+    let request = actix_web::test::TestRequest::get()
+        .uri("/webdav/p.txt")
+        .insert_header(("Authorization", auth.clone()))
+        .to_request();
+    let response = actix_web::test::call_service(&*app, request).await;
+    let etag = response
+        .headers()
+        .get("ETag")
+        .and_then(|value| value.to_str().ok())
+        .expect("a file has an entity tag")
+        .to_owned();
+    let set = format!(
+        "<D:propertyupdate xmlns:D=\"DAV:\"><D:set><D:prop xmlns:A=\"{NAMESPACE}\">\
+         <A:note>kept</A:note></D:prop></D:set></D:propertyupdate>"
+    );
+
+    let scenario = aster_forge_db::interleave::Scenario::new();
+    let before_transaction = scenario.arm("webdav_proppatch.before_transaction").unwrap();
+    let patch = scenario.spawn_local("proppatch", {
+        let app = app.clone();
+        let auth = auth.clone();
+        let etag = etag.clone();
+        let set = set.clone();
+        async move {
+            dav!(
+                *app,
+                auth,
+                "PROPPATCH",
+                "/webdav/p.txt",
+                [XML, ("If-Match", etag)],
+                set
+            )
+        }
+    });
+    let paused = before_transaction.reached().await.unwrap();
+    assert_eq!(dav!(*app, auth, "PUT", "/webdav/p.txt", [], "two").0, 204);
+    paused.release();
+
+    let (status, _, body) = patch.join().await.unwrap();
+    assert_eq!(status, 412, "{body}");
+    let file_id = file_id(&state, user_id, "p.txt").await;
+    assert!(
+        property_repo::find_by_key(
+            state.writer_db(),
+            EntityType::File,
+            file_id,
+            NAMESPACE,
+            "note"
+        )
+        .await
+        .unwrap()
+        .is_none()
+    );
+}

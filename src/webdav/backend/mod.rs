@@ -140,6 +140,20 @@ impl From<aster_forge_db::DbError> for AsterDavMutationError {
 enum PatchFailure {
     FileSystem(FsError),
     Product(crate::errors::AsterError),
+    /// The request's HTTP preconditions no longer hold in the property transaction.
+    PreconditionFailed,
+}
+
+impl From<AsterDavMutationError> for PatchFailure {
+    fn from(error: AsterDavMutationError) -> Self {
+        match error {
+            AsterDavMutationError::PreconditionFailed => Self::PreconditionFailed,
+            AsterDavMutationError::FileSystem(error) => Self::FileSystem(error),
+            AsterDavMutationError::Locked(_)
+            | AsterDavMutationError::Conflict
+            | AsterDavMutationError::Backend => Self::FileSystem(FsError::GeneralFailure),
+        }
+    }
 }
 
 impl From<FsError> for PatchFailure {
@@ -902,6 +916,7 @@ impl AsterDavFs {
             Ok(results) => Ok(results),
             Err(PatchFailure::FileSystem(error)) => Err(DavBackendError::from(error).into()),
             Err(PatchFailure::Product(error)) => Err(self.write_error(error).await),
+            Err(PatchFailure::PreconditionFailed) => Err(DavWriteError::PreconditionFailed),
         }
     }
 
@@ -928,6 +943,7 @@ impl AsterDavFs {
                     .collect());
             }
 
+            aster_forge_db::pause_point!("webdav_proppatch.before_transaction");
             let txn = transaction::begin(self.state.writer_db())
                 .await
                 .map_err(|_| FsError::GeneralFailure)?;
@@ -966,6 +982,10 @@ impl AsterDavFs {
                     .await?;
                 }
             }
+            // The preconditions held when the request was planned; they must still hold for the
+            // entity this transaction changes.
+            revalidate_http_conditions(&txn, self.scope, self.root_folder_id, path, &conditions)
+                .await?;
 
             let before_activity =
                 crate::services::workspace::activity::ResourceSnapshot::lock_authorized(
