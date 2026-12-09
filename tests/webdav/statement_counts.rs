@@ -66,6 +66,16 @@ fn numbered(statements: &[Statement]) -> String {
         .join("\n")
 }
 
+/// The most statements each measured request may run on one database.
+struct Bounds {
+    /// PROPFIND Depth 1 of a collection.
+    propfind: usize,
+    /// MOVE of a collection.
+    move_tree: usize,
+    /// A ranged GET whose download the audit log already recorded.
+    get: usize,
+}
+
 const ALLPROP: &str =
     r#"<?xml version="1.0"?><D:propfind xmlns:D="DAV:"><D:allprop/></D:propfind>"#;
 
@@ -84,6 +94,7 @@ async fn statements_do_not_grow_with_members_or_ranges() {
         });
     });
     state.db_handles = aster_forge_db::DbHandles::single(db);
+    let backend = sea_orm::ConnectionTrait::get_database_backend(state.writer_db());
     let app = webdav_app!(state);
     let (_, auth) = personal(&state, "statement-counts").await;
 
@@ -145,16 +156,70 @@ async fn statements_do_not_grow_with_members_or_ranges() {
         downloads.push(std::mem::take(&mut *statements.lock().unwrap()));
         assert_eq!(status, 206);
     }
+    // The same request on a folder two and eight levels below the root.
+    let mut folder = String::from("/webdav");
+    let mut resolutions = Vec::new();
+    for level in 1..=8 {
+        folder.push_str(&format!("/level-{level}"));
+        let collection = format!("{folder}/");
+        assert_eq!(dav!(app, auth, "MKCOL", collection.as_str()).0, 201);
+        if level == 2 || level == 8 {
+            statements.lock().unwrap().clear();
+            let (status, _, body) = dav!(
+                app,
+                auth,
+                "PROPFIND",
+                collection.as_str(),
+                [("Depth", "0"), ("Content-Type", "application/xml")],
+                ALLPROP
+            );
+            resolutions.push(std::mem::take(&mut *statements.lock().unwrap()));
+            assert_eq!(status, 207, "{body}");
+        }
+    }
     // Every count is measured before any is checked, so one run reports all of them. The bounds
-    // are this change's measured counts; master ran PROPFIND 13 and 13, MOVE 231 and 5,262, and
-    // GET 20 and 18 statements for the same requests.
+    // are this change's measured counts on each database; on SQLite, master ran PROPFIND 13 and
+    // 13, MOVE 231 and 5,262, and GET 20 and 18 statements for the same requests.
+    let bounds = match backend {
+        sea_orm::DatabaseBackend::Sqlite => Bounds {
+            propfind: 12,
+            move_tree: 53,
+            get: 10,
+        },
+        // SQLite's, and on MOVE the `SELECT 1` that Forge's `transaction::commit` runs before
+        // COMMIT (`ensure_not_aborted`): PostgreSQL answers COMMIT of an aborted transaction with
+        // a rollback and no error, so the probe tells the two apart.
+        sea_orm::DatabaseBackend::Postgres => Bounds {
+            propfind: 12,
+            move_tree: 54,
+            get: 10,
+        },
+        // SQLite's, and on MOVE:
+        // - the SELECT after `relocate_tree`'s folder UPDATE, as MySQL has no RETURNING;
+        // - three sibling-folder scans. MySQL takes the per-segment fallback
+        //   `resolve_path_chain_iteratively`, one query per segment, and its
+        //   `find_by_name_in_parent_in_scope` lists every sibling folder to compare normalized
+        //   names when the exact name misses, here for each of the three resolutions of the
+        //   destination (AsterDrive#867, AsterDrive#857).
+        // On GET, the same fallback: the walk of `/large-moved/0.txt` also looks up the file's name
+        // as a folder in `large-moved`, a second segment query, and lists the folder's
+        // subfolders when it misses.
+        sea_orm::DatabaseBackend::MySql => Bounds {
+            propfind: 12,
+            move_tree: 57,
+            get: 12,
+        },
+        other => panic!("no measured statement counts for {other:?}"),
+    };
     let lengths = |runs: &[Vec<Statement>]| runs.iter().map(Vec::len).collect::<Vec<_>>();
     let counts = format!(
-        "PROPFIND {:?}, MOVE {:?}, GET {:?} after a recorded GET of {}",
+        "PROPFIND {:?}, MOVE {:?}, GET {:?} after a recorded GET of {}, PROPFIND at depths 2 and 8 \
+         {:?}",
         lengths(&listings),
         lengths(&moves),
         lengths(&downloads),
-        recorded_download.len()
+        recorded_download.len(),
+        lengths(&resolutions)
     );
     assert_eq!(
         listings[0].len(),
@@ -164,7 +229,7 @@ async fn statements_do_not_grow_with_members_or_ranges() {
         numbered(&listings[1])
     );
     assert!(
-        listings[1].len() <= 12,
+        listings[1].len() <= bounds.propfind,
         "{counts}\nPROPFIND:\n{}",
         numbered(&listings[1])
     );
@@ -176,7 +241,7 @@ async fn statements_do_not_grow_with_members_or_ranges() {
         numbered(&moves[1])
     );
     assert!(
-        moves[1].len() <= 53,
+        moves[1].len() <= bounds.move_tree,
         "{counts}\nMOVE:\n{}",
         numbered(&moves[1])
     );
@@ -187,9 +252,8 @@ async fn statements_do_not_grow_with_members_or_ranges() {
         numbered(&downloads[0]),
         numbered(&downloads[1])
     );
-    const GET_BOUND: usize = 10;
     assert!(
-        downloads[1].len() <= GET_BOUND,
+        downloads[1].len() <= bounds.get,
         "{counts}\nGET:\n{}",
         numbered(&downloads[1])
     );
@@ -200,8 +264,22 @@ async fn statements_do_not_grow_with_members_or_ranges() {
     // above cost two more.
     assert_eq!(
         recorded_download.len(),
-        GET_BOUND + 2,
+        bounds.get + 2,
         "{counts}\nGET recording its download:\n{}",
         numbered(&recorded_download)
+    );
+    // SQLite and PostgreSQL resolve a path in one recursive query, whatever its depth. MySQL takes
+    // the per-segment fallback `resolve_path_chain_iteratively`, one query per segment, so six
+    // more segments cost six more statements there; see AsterDrive#867.
+    let extra_segment_cost = match backend {
+        sea_orm::DatabaseBackend::MySql => 6,
+        _ => 0,
+    };
+    assert_eq!(
+        resolutions[1].len(),
+        resolutions[0].len() + extra_segment_cost,
+        "{counts}\nPROPFIND at depth 2:\n{}\nPROPFIND at depth 8:\n{}",
+        numbered(&resolutions[0]),
+        numbered(&resolutions[1])
     );
 }
