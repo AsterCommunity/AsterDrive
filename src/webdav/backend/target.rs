@@ -10,7 +10,9 @@ use aster_forge_webdav::{
     DavDirectoryPageRequest, DavMetaData, DavPath, FsError,
 };
 
+use crate::db::repository::folder_repo;
 use crate::services::files::lock::{LockNode, LockRoot, load_chain_on};
+use crate::services::workspace::storage::WorkspaceStorageScope;
 use crate::webdav::deltav::{ReservedDeltavPath, classify_reserved_path};
 
 use super::dir_entry::AsterDavDirEntry;
@@ -109,7 +111,8 @@ impl ResolvedTarget {
 }
 
 /// The listing of a resolved collection: every page starts from the collection's id, so paging
-/// resolves no path.
+/// resolves no path. For an account confined to a folder, each page first checks that the
+/// collection is still an active folder inside that folder.
 #[derive(Clone)]
 pub(crate) struct TargetCollection {
     dav_fs: AsterDavFs,
@@ -124,9 +127,45 @@ impl DavDirectoryEnumerator for TargetCollection {
         &'a self,
         request: DavDirectoryPageRequest<'a, Self::Cursor>,
     ) -> Result<DavDirectoryPage<Self::Entry, Self::Cursor>, DavBackendError> {
+        self.ensure_inside_mount().await?;
         self.dav_fs
             .read_directory_page_in(self.folder_id, request, false)
             .await
+    }
+}
+
+impl TargetCollection {
+    /// `NotFound` once the collection left the account's mount folder or one folder on the way
+    /// to it is in the trash, read where the page is read. An account without a mount folder,
+    /// and the mount folder itself, need no check.
+    async fn ensure_inside_mount(&self) -> Result<(), DavBackendError> {
+        let (Some(mount), Some(folder_id)) = (self.dav_fs.root_folder_id, self.folder_id) else {
+            return Ok(());
+        };
+        if mount == folder_id {
+            return Ok(());
+        }
+        let db = self.dav_fs.state.reader_db();
+        let ancestors = match self.dav_fs.scope {
+            WorkspaceStorageScope::Personal { user_id } => {
+                folder_repo::find_ancestor_models(db, user_id, folder_id).await
+            }
+            WorkspaceStorageScope::Team { team_id, .. } => {
+                folder_repo::find_team_ancestor_models(db, team_id, folder_id).await
+            }
+        }
+        .map_err(|error| {
+            tracing::warn!(%error, "WebDAV listing could not load the collection's ancestors");
+            DavBackendError::new(DavBackendErrorKind::Internal)
+        })?;
+        let mut below_mount = ancestors
+            .iter()
+            .skip_while(|folder| folder.id != mount)
+            .peekable();
+        if below_mount.peek().is_none() || below_mount.any(|folder| folder.deleted_at.is_some()) {
+            return Err(DavBackendError::new(DavBackendErrorKind::NotFound));
+        }
+        Ok(())
     }
 }
 
