@@ -419,18 +419,13 @@ impl AsterDavFs {
         }
     }
 
-    async fn folder_page(
+    async fn folder_page<C: ConnectionTrait>(
         &self,
+        db: &C,
         parent_id: Option<i64>,
         after_id: Option<i64>,
         limit: u64,
-        writer_authoritative: bool,
     ) -> Result<Vec<aster_drive_model::entities::folder::Model>, DavBackendError> {
-        let db = if writer_authoritative {
-            self.state.writer_db()
-        } else {
-            self.state.reader_db()
-        };
         match self.scope {
             WorkspaceStorageScope::Personal { user_id } => {
                 folder_repo::find_children_after_id(db, user_id, parent_id, after_id, limit).await
@@ -446,18 +441,13 @@ impl AsterDavFs {
         })
     }
 
-    async fn file_page(
+    async fn file_page<C: ConnectionTrait>(
         &self,
+        db: &C,
         folder_id: Option<i64>,
         after_id: Option<i64>,
         limit: u64,
-        writer_authoritative: bool,
     ) -> Result<Vec<file_entity::Model>, DavBackendError> {
-        let db = if writer_authoritative {
-            self.state.writer_db()
-        } else {
-            self.state.reader_db()
-        };
         match self.scope {
             WorkspaceStorageScope::Personal { user_id } => {
                 file_repo::find_by_folder_after_id(db, user_id, folder_id, after_id, limit).await
@@ -481,16 +471,21 @@ impl AsterDavFs {
         let folder_id = self
             .resolve_directory_id(request.path, writer_authoritative)
             .await?;
-        self.read_directory_page_in(folder_id, request, writer_authoritative)
-            .await
+        if writer_authoritative {
+            self.read_directory_page_in(self.state.writer_db(), folder_id, request)
+                .await
+        } else {
+            self.read_directory_page_in(self.state.reader_db(), folder_id, request)
+                .await
+        }
     }
 
-    /// A page of the collection `folder_id` (`None` for the workspace root).
-    async fn read_directory_page_in(
+    /// A page of the collection `folder_id` (`None` for the workspace root), read on `db`.
+    async fn read_directory_page_in<C: ConnectionTrait>(
         &self,
+        db: &C,
         folder_id: Option<i64>,
         request: DavDirectoryPageRequest<'_, AsterDavDirectoryCursor>,
-        writer_authoritative: bool,
     ) -> Result<DavDirectoryPage<AsterDavDirEntry, AsterDavDirectoryCursor>, DavBackendError> {
         let fetch_size = request
             .maximum_entries
@@ -503,17 +498,15 @@ impl AsterDavFs {
             None => (None, None),
             Some(AsterDavDirectoryCursor::Folders(id)) => (Some(*id), None),
             Some(AsterDavDirectoryCursor::Files(id)) => {
-                let files = self
-                    .file_page(folder_id, Some(*id), fetch_size, writer_authoritative)
-                    .await?;
+                let files = self.file_page(db, folder_id, Some(*id), fetch_size).await?;
                 return self
-                    .file_only_page(files, request.maximum_entries, writer_authoritative)
+                    .file_only_page(db, files, request.maximum_entries)
                     .await;
             }
         };
 
         let folders = self
-            .folder_page(folder_id, folder_after, fetch_size, writer_authoritative)
+            .folder_page(db, folder_id, folder_after, fetch_size)
             .await?;
         if folders.len() > request.maximum_entries {
             let returned = folders
@@ -540,10 +533,7 @@ impl AsterDavFs {
         let remaining = request.maximum_entries.saturating_sub(entries.len());
         if remaining == 0 {
             let last_id = folders.last().map(|folder| folder.id);
-            let has_more_files = !self
-                .file_page(folder_id, None, 1, writer_authoritative)
-                .await?
-                .is_empty();
+            let has_more_files = !self.file_page(db, folder_id, None, 1).await?.is_empty();
             return Ok(DavDirectoryPage {
                 entries,
                 next_cursor: has_more_files
@@ -556,15 +546,12 @@ impl AsterDavFs {
             .and_then(|value| usize_to_u64(value, "WebDAV file page fetch size").ok())
             .ok_or_else(|| DavBackendError::new(DavBackendErrorKind::InvalidInput))?;
         let files = self
-            .file_page(folder_id, file_after, file_fetch_size, writer_authoritative)
+            .file_page(db, folder_id, file_after, file_fetch_size)
             .await?;
         let has_more_files = files.len() > remaining;
         let returned_files = files.into_iter().take(remaining).collect::<Vec<_>>();
         let last_file_id = returned_files.last().map(|file| file.id);
-        entries.extend(
-            self.file_entries(&returned_files, writer_authoritative)
-                .await?,
-        );
+        entries.extend(self.file_entries(db, &returned_files).await?);
         Ok(DavDirectoryPage {
             entries,
             next_cursor: has_more_files
@@ -572,16 +559,11 @@ impl AsterDavFs {
         })
     }
 
-    async fn file_entries(
+    async fn file_entries<C: ConnectionTrait>(
         &self,
+        db: &C,
         files: &[file_entity::Model],
-        writer_authoritative: bool,
     ) -> Result<Vec<AsterDavDirEntry>, DavBackendError> {
-        let db = if writer_authoritative {
-            self.state.writer_db()
-        } else {
-            self.state.reader_db()
-        };
         let file_ids = files.iter().map(|file| file.id).collect::<Vec<_>>();
         let revisions =
             crate::db::repository::revision_repo::current_revision_snapshots_by_file_ids(
@@ -611,18 +593,18 @@ impl AsterDavFs {
             .collect()
     }
 
-    async fn file_only_page(
+    async fn file_only_page<C: ConnectionTrait>(
         &self,
+        db: &C,
         files: Vec<file_entity::Model>,
         maximum_entries: usize,
-        writer_authoritative: bool,
     ) -> Result<DavDirectoryPage<AsterDavDirEntry, AsterDavDirectoryCursor>, DavBackendError> {
         let has_more = files.len() > maximum_entries;
         let returned = files.into_iter().take(maximum_entries).collect::<Vec<_>>();
         let next_cursor = has_more
             .then(|| AsterDavDirectoryCursor::Files(returned.last().map_or(0, |file| file.id)));
         Ok(DavDirectoryPage {
-            entries: self.file_entries(&returned, writer_authoritative).await?,
+            entries: self.file_entries(db, &returned).await?,
             next_cursor,
         })
     }
