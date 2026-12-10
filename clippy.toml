@@ -1,7 +1,7 @@
 disallowed-methods = [
   # BEGIN aster-automation managed block (sync with scripts/clippy-contract.mjs; do not edit)
   { path = "sea_orm::TransactionTrait::begin", reason = "use aster_forge_db::transaction::{with_transaction, with_effects, begin}" },
-  { path = "sea_orm::TransactionTrait::begin_with_config", reason = "use aster_forge_db::transaction::{with_read_snapshot, begin_read_snapshot}" },
+  { path = "sea_orm::TransactionTrait::begin_with_config", reason = "use aster_forge_db::transaction::with_read_snapshot (begin_read_snapshot is crate-private since AsterCommunity/AsterForge#611)" },
   { path = "sea_orm::TransactionTrait::begin_with_options", reason = "use aster_forge_db::transaction::{with_transaction, with_read_snapshot}" },
   { path = "sea_orm::TransactionTrait::transaction", reason = "use aster_forge_db::transaction::{with_transaction, with_effects}" },
   { path = "sea_orm::TransactionTrait::transaction_with_config", reason = "use aster_forge_db::transaction::{with_transaction, with_read_snapshot}" },
