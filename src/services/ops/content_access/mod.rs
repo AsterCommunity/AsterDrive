@@ -12,7 +12,7 @@ pub use workspace::{
 
 use crate::{
     api::api_error_code::ApiErrorCode,
-    db::repository::{admin_content_access_repo, config_repo, team_repo, user_repo},
+    db::repository::{admin_content_access_repo, team_repo, user_repo},
     errors::{Result, auth_forbidden_with_code},
     runtime::SharedRuntimeState,
     services::{auth::local::Claims, ops::audit, workspace::scope::WorkspaceResourceScope},
@@ -30,13 +30,13 @@ fn denied(code: ApiErrorCode) -> crate::errors::AsterError {
 
 /// Read the authority, not a potentially stale per-instance configuration projection.
 pub async fn is_enabled(state: &impl SharedRuntimeState) -> Result<bool> {
-    Ok(config_repo::find_by_key(
-        state.writer_db(),
-        ADMIN_WORKSPACE_CONTENT_ACCESS_ENABLED_KEY,
-    )
-    .await?
-    .and_then(|m| crate::config::bool_like::parse_bool_like(&m.value))
-    .unwrap_or(false))
+    Ok(state
+        .forge_stores()
+        .system_config
+        .find(ADMIN_WORKSPACE_CONTENT_ACCESS_ENABLED_KEY)
+        .await?
+        .and_then(|m| crate::config::bool_like::parse_bool_like(&m.value))
+        .unwrap_or(false))
 }
 
 async fn require_target(
@@ -118,13 +118,17 @@ pub async fn create(
     )
     .await?;
     record(
+        &state.forge_stores().audit_logs,
         &txn,
         ctx,
-        &payload.scope,
-        Some(&payload),
-        audit::AuditAction::AdminWorkspaceInspect,
-        (None, None),
-        "authorized",
+        AccessEvidence {
+            scope: &payload.scope,
+            inspection: Some(&payload),
+            action: audit::AuditAction::AdminWorkspaceInspect,
+            file_id: None,
+            revision_id: None,
+            result: "authorized",
+        },
     )
     .await?;
     aster_forge_db::transaction::commit(txn).await?;
@@ -155,15 +159,26 @@ async fn persist<C: sea_orm::ConnectionTrait>(
     Ok(AdminContentAccessInfo { id, expires_at })
 }
 
-async fn record<C: sea_orm::ConnectionTrait>(
-    db: &C,
-    ctx: &audit::AuditContext,
-    scope: &AccessScope,
-    inspection: Option<&WorkspaceAccess>,
+/// What one content-access decision leaves as audit evidence.
+struct AccessEvidence<'a> {
+    scope: &'a AccessScope,
+    /// The inspection whose reason and remark are recorded.
+    inspection: Option<&'a WorkspaceAccess>,
     action: audit::AuditAction,
-    target: (Option<i64>, Option<i64>),
-    result: &str,
+    file_id: Option<i64>,
+    revision_id: Option<i64>,
+    result: &'a str,
+}
+
+/// Records `evidence` as required audit evidence in `db`'s transaction, with the target's name at
+/// the time.
+async fn record(
+    audit_logs: &aster_forge_audit::AuditLogStore,
+    db: &impl aster_forge_db::transaction::InTransaction,
+    ctx: &audit::AuditContext,
+    evidence: AccessEvidence<'_>,
 ) -> Result<()> {
+    let scope = evidence.scope;
     let (entity_type, entity_id) = match scope.scope_kind {
         AdminScopeKind::Team => (audit::AuditEntityType::Team, scope.target_id),
         AdminScopeKind::Personal => (audit::AuditEntityType::User, scope.target_id),
@@ -175,20 +190,21 @@ async fn record<C: sea_orm::ConnectionTrait>(
     };
     let mut details = serde_json::json!({
         "scope_kind": scope.scope_kind, "target_id": scope.target_id,
-        "file_id": target.0, "revision_id": target.1,
-        "result": result, "source": "admin",
+        "file_id": evidence.file_id, "revision_id": evidence.revision_id,
+        "result": evidence.result, "source": "admin",
     });
-    if let Some(inspection) = inspection {
+    if let Some(inspection) = evidence.inspection {
         details["reason"] = serde_json::json!(inspection.reason);
         if let Some(remark) = &inspection.remark {
             details["remark"] = serde_json::json!(remark);
         }
     }
     audit::log_required(
+        audit_logs,
         db,
         audit::AuditLogInput {
             ctx,
-            action,
+            action: evidence.action,
             entity_type,
             entity_id: Some(entity_id),
             entity_name: Some(&entity_name),

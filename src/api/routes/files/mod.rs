@@ -1,8 +1,6 @@
 //! 文件 API 路由聚合入口。
 
 use crate::api::middleware::auth::JwtAuth;
-use crate::api::middleware::rate_limit;
-use crate::config::{NetworkTrustConfig, RateLimitConfig};
 use actix_web::middleware::Condition;
 use actix_web::web;
 use aster_forge_middleware::actix::rate_limit::RateLimit;
@@ -51,14 +49,13 @@ pub(crate) use self::versions::{team_delete_version, team_list_versions, team_re
 /// limiter: file access, resumable/chunked upload, content edits, locks, copies,
 /// and version history.
 pub fn routes(
-    rl: &RateLimitConfig,
-    network_trust: &NetworkTrustConfig,
+    limiters: &crate::api::middleware::rate_limit::RouteLimiters,
 ) -> impl actix_web::dev::HttpServiceFactory + use<> {
-    let limiter = rate_limit::build_rate_limit(&rl.api, &network_trust.trusted_proxies);
+    let limiter = limiters.api.clone();
 
     web::scope("/files")
         .wrap(JwtAuth)
-        .wrap(Condition::new(rl.enabled, RateLimit::new(&limiter)))
+        .wrap(Condition::new(limiters.enabled, RateLimit::new(&limiter)))
         // Web app "new file" action for empty text/document placeholders.
         .route("/new", web::post().to(create_empty))
         // Web app resumable upload bootstrap; placed before /{id} to avoid conflicts.

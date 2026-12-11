@@ -14,6 +14,7 @@ use aster_forge_metrics::ObservabilityConfig;
 /// silently ignored.
 #[derive(Debug, Deserialize, Serialize, Clone, Default, aster_forge_config::ValidateConfig)]
 #[serde(deny_unknown_fields)]
+#[validate_config(cross_section = Config::cross_section)]
 pub struct Config {
     /// Per-process task consumer shutdown budgets.
     #[serde(default)]
@@ -30,9 +31,9 @@ pub struct Config {
     /// HTTP listener, temp dirs, and node start role.
     #[serde(default)]
     pub server: ServerConfig,
-    /// Database connection URL and pool settings.
+    /// Database connection URL and pool settings; [`Config::database_config`] resolves it.
     #[serde(default)]
-    pub database: DatabaseConfig,
+    pub database: aster_forge_db::DatabaseConfigInput,
     /// Static auth secrets and password hashing concurrency.
     #[serde(default)]
     pub auth: AuthConfig,
@@ -40,7 +41,7 @@ pub struct Config {
     #[serde(default)]
     pub cache: CacheConfig,
     /// Cross-node runtime config synchronization.
-    #[serde(default = "default_config_sync")]
+    #[serde(default)]
     pub config_sync: ConfigSyncConfig,
     /// Logging sinks and levels.
     #[serde(default)]
@@ -56,26 +57,37 @@ pub struct Config {
     pub rate_limit: RateLimitConfig,
 }
 
-impl ValidatableConfig for Config {
-    fn validate(&self) -> aster_forge_config::Result<()> {
+impl Config {
+    /// The rules across sections, after every section's own (`ValidateConfig`): the deployment
+    /// profile's requirements on the other sections.
+    fn cross_section(&self) -> aster_forge_config::Result<()> {
         let issues = crate::config::deployment::static_issues(self, None);
         if issues.is_empty() {
             Ok(())
         } else {
-            Err(ConfigCoreError::invalid_value(format!(
-                "invalid deployment profile '{}': {}",
-                self.deployment.profile.as_str(),
-                issues.join("; ")
-            )))
+            Err(ConfigCoreError::invalid_section(
+                "deployment",
+                crate::errors::AsterError::config_error(format!(
+                    "invalid deployment profile '{}': {}",
+                    self.deployment.profile.as_str(),
+                    issues.join("; ")
+                )),
+            ))
         }
     }
-}
 
-fn default_config_sync() -> ConfigSyncConfig {
-    ConfigSyncConfig {
-        backend: aster_forge_config::CONFIG_SYNC_BACKEND_DISABLED.to_string(),
-        topic: "aster_drive.config_reload".to_string(),
-        ..ConfigSyncConfig::default()
+    /// The `[database]` section resolved against AsterDrive's default SQLite URL (relative to the
+    /// config file's directory; the loader resolves it, configs built in memory keep it relative).
+    ///
+    /// # Errors
+    ///
+    /// The section's validation error (empty or unsupported URL, a backend this build does not
+    /// compile, a zero pool size).
+    pub fn database_config(&self) -> crate::errors::Result<aster_forge_db::DatabaseConfig> {
+        self.database
+            .clone()
+            .resolve(crate::config::paths::DEFAULT_CONFIG_SQLITE_DATABASE_URL)
+            .map_err(Into::into)
     }
 }
 
@@ -121,10 +133,7 @@ pub struct ServerFollowerConfig {
     pub master_readiness_timeout_secs: NonZeroU64,
     /// follower 受 primary 托管的 local remote storage target 根目录。
     /// primary 下发的本地落点只能在这个根目录下使用相对路径。
-    #[serde(
-        default = "ServerFollowerConfig::default_remote_storage_target_local_root",
-        alias = "managed_ingress_local_root"
-    )]
+    #[serde(default = "ServerFollowerConfig::default_remote_storage_target_local_root")]
     pub remote_storage_target_local_root: String,
 }
 
@@ -197,45 +206,6 @@ impl ServerConfig {
 
     fn default_upload_temp_min_free_bytes() -> u64 {
         256 * 1024 * 1024
-    }
-}
-
-/// Database connection configuration (`[database]`).
-#[derive(Debug, Deserialize, Serialize, Clone)]
-pub struct DatabaseConfig {
-    /// Connection URL (string) or structured credentials; SQLite paths resolve
-    /// against the config file's directory.
-    #[serde(default = "DatabaseConfig::default_url")]
-    pub url: aster_forge_db::DatabaseUrl,
-    /// Maximum connections per pool.
-    #[serde(default = "DatabaseConfig::default_pool_size")]
-    pub pool_size: u32,
-    /// Connection retry attempts during startup before giving up.
-    #[serde(default = "DatabaseConfig::default_retry_count")]
-    pub retry_count: u32,
-}
-
-impl Default for DatabaseConfig {
-    fn default() -> Self {
-        Self {
-            url: Self::default_url(),
-            pool_size: Self::default_pool_size(),
-            retry_count: Self::default_retry_count(),
-        }
-    }
-}
-
-impl DatabaseConfig {
-    fn default_url() -> aster_forge_db::DatabaseUrl {
-        crate::config::paths::DEFAULT_CONFIG_SQLITE_DATABASE_URL.into()
-    }
-
-    fn default_pool_size() -> u32 {
-        10
-    }
-
-    fn default_retry_count() -> u32 {
-        3
     }
 }
 
@@ -342,16 +312,10 @@ impl ValidatableConfig for ServerConfig {
     }
 }
 
-impl ValidatableConfig for DatabaseConfig {
-    fn validate(&self) -> aster_forge_config::Result<()> {
-        Ok(())
-    }
-}
-
 impl ValidatableConfig for AuthConfig {
     fn validate(&self) -> aster_forge_config::Result<()> {
         self.validate()
-            .map_err(|error| ConfigCoreError::invalid_value(error.message().to_string()))
+            .map_err(|error| ConfigCoreError::invalid_section("auth", error))
     }
 }
 
@@ -408,9 +372,10 @@ impl ValidatableConfig for WebDavConfig {
 /// 这组受信代理信息会影响真实客户端 IP 的判定，供限流、认证审计等模块共用。
 #[derive(Debug, Deserialize, Serialize, Clone, Default)]
 pub struct NetworkTrustConfig {
-    /// 受信任的上游代理 IP 列表（CIDR 格式或单 IP）。
+    /// 受信任的上游代理 IP 列表（CIDR 格式或单 IP）。An entry that is not an address refuses the
+    /// configuration at load.
     #[serde(default)]
-    pub trusted_proxies: Vec<String>,
+    pub trusted_proxies: aster_forge_utils::net::TrustedProxies,
 }
 
 impl ValidatableConfig for NetworkTrustConfig {
@@ -424,14 +389,14 @@ impl ValidatableConfig for NetworkTrustConfig {
 /// `X-Forwarded-For` 一律忽略，只记 TCP peer 地址。
 #[derive(Clone)]
 pub struct TrustedClientNetworks {
-    proxies: std::sync::Arc<[ipnet::IpNet]>,
+    proxies: aster_forge_utils::net::TrustedProxies,
 }
 
 impl TrustedClientNetworks {
-    /// 坏条目解析失败时由 Forge helper 记 warn 并跳过，不阻断启动。
+    /// The validated proxies of the loaded configuration; a bad entry already refused the load.
     pub fn from_config(config: &NetworkTrustConfig) -> Self {
         Self {
-            proxies: aster_forge_utils::net::parse_trusted_proxies(&config.trusted_proxies).into(),
+            proxies: config.trusted_proxies.clone(),
         }
     }
 
@@ -439,7 +404,7 @@ impl TrustedClientNetworks {
     pub fn real_ip(&self, req: &actix_web::HttpRequest) -> Option<std::net::IpAddr> {
         let peer = req.peer_addr()?.ip();
         Some(
-            aster_forge_middleware::actix::client_ip::real_ip_from_trusted_headers(
+            aster_forge_middleware::actix::client_ip::real_ip_from_headers(
                 req.headers(),
                 peer,
                 &self.proxies,
@@ -472,6 +437,11 @@ pub struct RateLimitConfig {
     /// Tier for expensive bulk or admin write operations.
     #[serde(default = "RateLimitConfig::default_write")]
     pub write: RateLimitTier,
+    /// How rate limiting treats a Redis cache that may evict keys: `require_no_eviction` (the
+    /// default) refuses to start unless Redis never evicts; `accept_eviction_risk` starts anyway,
+    /// and an evicted bucket may admit up to one extra burst.
+    #[serde(default)]
+    pub redis_eviction: aster_forge_cache::RedisEvictionPolicy,
 }
 
 impl Default for RateLimitConfig {
@@ -482,6 +452,7 @@ impl Default for RateLimitConfig {
             public: Self::default_public(),
             api: Self::default_api(),
             write: Self::default_write(),
+            redis_eviction: aster_forge_cache::RedisEvictionPolicy::default(),
         }
     }
 }
@@ -615,17 +586,26 @@ mod trusted_networks_tests {
 
     fn config_for(entries: &[&str]) -> NetworkTrustConfig {
         NetworkTrustConfig {
-            trusted_proxies: entries.iter().map(|s| s.to_string()).collect(),
+            trusted_proxies: aster_forge_utils::net::TrustedProxies::parse(entries)
+                .expect("test trusted proxies should parse"),
         }
     }
 
     #[test]
-    fn from_config_skips_invalid_entries_and_accepts_plain_ips() {
-        let trusted = TrustedClientNetworks::from_config(&config_for(&[
-            "10.0.0.0/8",
-            "not-a-network",
-            "172.16.5.9",
-        ]));
+    fn invalid_trusted_proxy_entries_refuse_the_config_load() {
+        for entry in ["not-a-network", " 10.0.0.0/8", "10.0.0.0/33", ""] {
+            let toml = format!("[network_trust]\ntrusted_proxies = [\"{entry}\"]\n");
+            assert!(
+                toml::from_str::<super::Config>(&toml).is_err(),
+                "trusted proxy entry {entry:?} must refuse the configuration"
+            );
+        }
+    }
+
+    #[test]
+    fn from_config_accepts_cidr_and_plain_ip_entries() {
+        let trusted =
+            TrustedClientNetworks::from_config(&config_for(&["10.0.0.0/8", "172.16.5.9"]));
         let req = actix_test::TestRequest::default()
             .peer_addr("10.1.2.3:40000".parse().unwrap())
             .insert_header(("X-Forwarded-For", "203.0.113.7"))

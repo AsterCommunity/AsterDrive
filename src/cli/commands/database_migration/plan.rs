@@ -57,15 +57,15 @@ pub(super) const COPY_TABLE_ORDER: &[&str] = &[
     "master_bindings",
     "remote_storage_targets",
     "remote_storage_target_credentials",
-    "system_config",
-    "audit_logs",
+    "aster_forge_system_config",
+    "aster_forge_audit_logs",
     "workspace_activities",
-    "mail_outbox",
+    "aster_forge_mail_outbox",
     "background_tasks",
     "task_resource_publications",
     "folder_tree_operation_members",
-    aster_forge_db::RUNTIME_LEASES_TABLE,
-    aster_forge_db::SCHEDULED_TASKS_TABLE,
+    "aster_forge_runtime_leases",
+    "aster_forge_scheduled_tasks",
     "storage_migration_checkpoints",
     "entity_properties",
     "resource_lock_namespaces",
@@ -74,6 +74,8 @@ pub(super) const COPY_TABLE_ORDER: &[&str] = &[
 ];
 
 pub(super) const MIGRATION_TABLE: &str = "seaql_migrations";
+/// The Forge migration history; the target writes its own when it migrates.
+pub(super) const FORGE_MIGRATION_TABLE: &str = "aster_forge_migrations";
 pub(super) const CHECKPOINT_TABLE: &str = "aster_cli_database_migrations";
 pub(super) const DEFAULT_COPY_BATCH_SIZE: i64 = 200;
 pub(super) const PROGRESS_ENV: &str = "ASTER_CLI_PROGRESS";
@@ -146,7 +148,7 @@ fn validate_source_tables(backend: DbBackend, existing_tables: &[String]) -> Res
     let known: BTreeSet<&str> = COPY_TABLE_ORDER
         .iter()
         .copied()
-        .chain([MIGRATION_TABLE, CHECKPOINT_TABLE])
+        .chain([MIGRATION_TABLE, FORGE_MIGRATION_TABLE, CHECKPOINT_TABLE])
         .chain(LEGACY_STORAGE_TABLES.iter().copied())
         .collect();
     let unexpected: Vec<String> = existing_tables

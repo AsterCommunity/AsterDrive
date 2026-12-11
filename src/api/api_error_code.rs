@@ -361,6 +361,8 @@ define_api_error_codes! {
     ValidationRequestHostInvalid => "validation.request_host_invalid",
     ValidationRequestSchemeInvalid => "validation.request_scheme_invalid",
     ValidationRequestHeaderValueInvalid => "validation.request_header_value_invalid",
+    // audit log cursor pages: a malformed cursor, or one from another sort order.
+    ValidationAuditCursorInvalid => "validation.audit_cursor_invalid",
     ValidationSystemAlreadyInitialized => "validation.system_already_initialized",
     ValidationSystemNotInitialized => "validation.system_not_initialized",
 

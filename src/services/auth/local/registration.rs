@@ -178,6 +178,7 @@ pub async fn register(
                 )
                 .await?;
                 outbox::enqueue(
+                    &state.forge_stores().mail_outbox,
                     txn,
                     &user.email,
                     Some(&user.username),
@@ -279,6 +280,7 @@ pub async fn resend_register_activation(
         Err(err) => return Err(err),
     };
     outbox::enqueue(
+        &state.forge_stores().mail_outbox,
         &txn,
         &user.email,
         Some(&user.username),
@@ -320,7 +322,11 @@ pub async fn setup(
         state.writer_db(),
         CommitEffects::new(state),
         async |txn, effects| {
-            system_initialization_repo::acquire_setup_lock(txn).await?;
+            system_initialization_repo::acquire_setup_lock(
+                &state.forge_stores().system_config,
+                txn,
+            )
+            .await?;
             ensure_initial_admin_setup_required(txn).await?;
             let user = create_first_admin(txn, state, username, email, &password_hash)
                 .await

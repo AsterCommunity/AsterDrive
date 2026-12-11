@@ -15,7 +15,7 @@ use super::common::{FolderScope, map_bulk_name_db_err, map_name_db_err};
 
 /// 个人空间 get-or-create：在指定父文件夹下按名插入文件夹；命中 live-name 唯一索引时
 /// 加锁重读并返回既有记录，而不是报错。
-pub async fn create_or_find_by_name_in_parent<C: ConnectionTrait>(
+pub async fn create_or_find_by_name_in_parent<C: aster_forge_db::transaction::InTransaction>(
     db: &C,
     model: folder::ActiveModel,
     user_id: i64,
@@ -34,7 +34,9 @@ pub async fn create_or_find_by_name_in_parent<C: ConnectionTrait>(
 
 /// 同 [`create_or_find_by_name_in_parent`]，额外返回 `created` 标志：`true` 表示本次
 /// 新建，`false` 表示返回的是既有记录。
-pub async fn create_or_find_by_name_in_parent_with_created<C: ConnectionTrait>(
+pub async fn create_or_find_by_name_in_parent_with_created<
+    C: aster_forge_db::transaction::InTransaction,
+>(
     db: &C,
     model: folder::ActiveModel,
     user_id: i64,
@@ -52,7 +54,9 @@ pub async fn create_or_find_by_name_in_parent_with_created<C: ConnectionTrait>(
 }
 
 /// 团队空间版本的 [`create_or_find_by_name_in_parent`]。
-pub async fn create_or_find_by_name_in_team_parent<C: ConnectionTrait>(
+pub async fn create_or_find_by_name_in_team_parent<
+    C: aster_forge_db::transaction::InTransaction,
+>(
     db: &C,
     model: folder::ActiveModel,
     team_id: i64,
@@ -63,7 +67,9 @@ pub async fn create_or_find_by_name_in_team_parent<C: ConnectionTrait>(
 }
 
 /// 团队空间版本的 [`create_or_find_by_name_in_parent_with_created`]。
-pub async fn create_or_find_by_name_in_team_parent_with_created<C: ConnectionTrait>(
+pub async fn create_or_find_by_name_in_team_parent_with_created<
+    C: aster_forge_db::transaction::InTransaction,
+>(
     db: &C,
     model: folder::ActiveModel,
     team_id: i64,
@@ -74,7 +80,7 @@ pub async fn create_or_find_by_name_in_team_parent_with_created<C: ConnectionTra
         .await
 }
 
-async fn create_or_find_in_scope<C: ConnectionTrait>(
+async fn create_or_find_in_scope<C: aster_forge_db::transaction::InTransaction>(
     db: &C,
     model: folder::ActiveModel,
     scope: FolderScope,
@@ -97,7 +103,7 @@ async fn create_or_find_in_scope<C: ConnectionTrait>(
         .ok_or_else(|| AsterError::internal_error("folder insert conflict could not be reloaded"))
 }
 
-async fn create_or_find_in_scope_with_created<C: ConnectionTrait>(
+async fn create_or_find_in_scope_with_created<C: aster_forge_db::transaction::InTransaction>(
     db: &C,
     model: folder::ActiveModel,
     scope: FolderScope,

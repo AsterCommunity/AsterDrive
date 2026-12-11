@@ -1021,9 +1021,7 @@ async fn test_admin_storage_driver_descriptors_expose_capability_matrix() {
 #[actix_web::test]
 async fn test_policy_connector_promotion_preserves_namespace_and_rekeys_credential() {
     use aster_drive::db::repository::{policy_repo, storage_policy_connector_credential_repo};
-    use aster_drive_model::entities::audit_log;
     use aster_drive_model::types::AuditAction;
-    use sea_orm::{ColumnTrait, EntityTrait, QueryFilter, QueryOrder};
 
     let state = common::setup().await;
     let db = state.writer_db().clone();
@@ -1085,13 +1083,14 @@ async fn test_policy_connector_promotion_preserves_namespace_and_rekeys_credenti
     assert_eq!(credential_after.revision, credential_before.revision + 1);
     assert_ne!(credential_after.ciphertext, credential_before.ciphertext);
 
-    let audit = audit_log::Entity::find()
-        .filter(audit_log::Column::Action.eq(AuditAction::AdminUpdatePolicy.as_str()))
-        .filter(audit_log::Column::EntityId.eq(policy_id))
-        .order_by_desc(audit_log::Column::CreatedAt)
-        .one(&db)
+    let audit = common::audit_entries(&state.forge_stores.audit_logs, None)
         .await
-        .unwrap()
+        .into_iter()
+        .filter(|entry| {
+            entry.action == AsRef::<str>::as_ref(&(AuditAction::AdminUpdatePolicy.as_str()))
+                && entry.entity_id == Some(policy_id)
+        })
+        .max_by_key(|entry| entry.id)
         .expect("promotion should write an atomic policy audit row");
     let details: Value = serde_json::from_str(audit.details.as_deref().unwrap()).unwrap();
     assert_eq!(details["promotion_id"], "promote_from_s3");
@@ -2249,10 +2248,10 @@ async fn test_seed_policy_groups_backfills_missing_users_to_default_group() {
     user_active.policy_group_id = Set(None);
     user_active.update(state.writer_db()).await.unwrap();
 
-    policy::ensure_policy_groups_seeded(state.writer_db())
+    policy::ensure_policy_groups_seeded(state.writer_db(), &state.forge_stores.system_config)
         .await
         .unwrap();
-    policy::ensure_policy_groups_seeded(state.writer_db())
+    policy::ensure_policy_groups_seeded(state.writer_db(), &state.forge_stores.system_config)
         .await
         .unwrap();
 
@@ -2600,10 +2599,12 @@ async fn test_policy_delete_rejects_upload_sessions_unless_forced() {
         .unwrap()
         .expect("registered user should exist");
     let upload_id = uuid::Uuid::new_v4().to_string();
-    let temp_dir = std::path::PathBuf::from(aster_forge_utils::paths::upload_temp_dir(
-        &state.config.server.upload_temp_dir,
-        &upload_id,
-    ));
+    let temp_dir = std::path::PathBuf::from(
+        aster_drive::services::files::upload::temp_layout::session_dir(
+            &state.config.server.upload_temp_dir,
+            &upload_id,
+        ),
+    );
     tokio::fs::create_dir_all(&temp_dir).await.unwrap();
     tokio::fs::write(temp_dir.join("chunk-0"), b"partial")
         .await
@@ -3077,7 +3078,7 @@ async fn test_policy_force_delete_still_rejects_blob_references() {
     .await
     .unwrap();
 
-    let temp_path = aster_forge_utils::paths::temp_file_path(
+    let temp_path = aster_forge_utils::paths::join_path(
         &state.config.server.temp_dir,
         &uuid::Uuid::new_v4().to_string(),
     );

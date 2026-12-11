@@ -91,7 +91,7 @@ impl std::error::Error for StorageAuthorizationCallbackError {}
 /// flow for the policy, and persists the new flow so exactly one callback with
 /// the matching state can consume it. Audits a successful start.
 pub async fn start_authorization(
-    state: &(impl StorageConnectorRuntimeState + Sync),
+    state: &(impl SharedRuntimeState + Sync),
     req: &actix_web::HttpRequest,
     policy_id: i64,
     created_by_user_id: i64,
@@ -116,7 +116,7 @@ pub async fn start_authorization(
     let now = Utc::now();
     let ttl =
         aster_forge_utils::numbers::u64_to_i64(start.expires_in, "storage authorization flow ttl")?;
-    let state_hash = super::crypto::token_hash(&start.state);
+    let state_hash: String = aster_forge_crypto::TokenHash::of(&start.state).into();
     storage_policy_authorization_flow_repo::cancel_pending_for_policy(
         state.writer_db(),
         policy_id,
@@ -219,7 +219,7 @@ pub(crate) async fn finish_authorization_callback(
     let now = Utc::now();
     let flow = storage_policy_authorization_flow_repo::consume_by_state_hash(
         &txn,
-        &super::crypto::token_hash(state_value),
+        aster_forge_crypto::TokenHash::of(state_value).as_str(),
         now,
     )
     .await

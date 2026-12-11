@@ -87,11 +87,11 @@ mod tests {
         discovery_cache_ttl_secs, lock_ttl_secs, normalize_ttl_config_value,
     };
     use crate::config::RuntimeConfig;
-    use aster_forge_db::system_config;
+    use aster_forge_config::SystemConfigEntry;
     use chrono::Utc;
 
-    fn config_model(key: &str, value: &str) -> system_config::Model {
-        system_config::Model {
+    fn config_model(key: &str, value: &str) -> SystemConfigEntry {
+        SystemConfigEntry {
             id: 1,
             key: key.to_string(),
             value: value.to_string(),

@@ -651,7 +651,6 @@ mod tests {
     use crate::config::{Config, DeploymentProfile};
     use crate::runtime::tasks::test_support::setup_primary_state;
     use crate::storage::remote_protocol::tunnel::server::RemoteTunnelOwnerLease;
-    use aster_drive_migration::Migrator;
     use aster_drive_model::entities::managed_follower;
     use sea_orm::{ActiveModelTrait, Set};
 
@@ -729,17 +728,26 @@ mod tests {
     }
 
     async fn claimed_directory() -> RemoteTunnelOwnerDirectory {
-        let db = crate::db::connect_with_metrics(
-            &crate::config::DatabaseConfig {
+        let db = crate::db::connection::open(
+            &aster_forge_db::DatabaseConfig {
                 url: "sqlite::memory:".into(),
                 pool_size: 1,
                 retry_count: 0,
             },
-            aster_drive_metrics::NoopMetrics::arc(),
+            &aster_drive_metrics::NoopMetrics::arc(),
         )
         .await
-        .unwrap();
-        Migrator::up(&db, None).await.unwrap();
+        .unwrap()
+        .writer()
+        .clone();
+        let leases = crate::db::connection::migrate(
+            &db,
+            aster_forge_utils::id::RuntimeId::generate(),
+            std::sync::Arc::new(aster_forge_utils::time::SystemClock),
+        )
+        .await
+        .unwrap()
+        .runtime_leases;
         let now = chrono::Utc::now();
         managed_follower::ActiveModel {
             id: Set(7),
@@ -767,10 +775,14 @@ mod tests {
         config.deployment.internal_endpoint = "http://primary-a:3000".to_string();
         config.deployment.internal_proxy_secret =
             "proxy-secret-for-tests-at-least-32-bytes".to_string();
-        let directory =
-            RemoteTunnelOwnerDirectory::from_deployment(db, &config.deployment, "runtime-a")
-                .unwrap()
-                .unwrap();
+        let directory = RemoteTunnelOwnerDirectory::from_deployment(
+            db,
+            leases,
+            &config.deployment,
+            aster_forge_utils::id::RuntimeId::generate(),
+        )
+        .unwrap()
+        .unwrap();
         directory.try_claim(7).await.unwrap();
         directory
     }

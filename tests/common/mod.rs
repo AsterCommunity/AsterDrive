@@ -4,6 +4,9 @@
     reason = "shared integration-test support exposes helpers used by different test binaries"
 )]
 
+pub mod accounts;
+pub mod audit;
+pub mod migrations;
 pub mod task_wakeup;
 
 use aster_drive::runtime::PrimaryAppState;
@@ -451,11 +454,6 @@ pub fn remote_policy_config(
     .0
 }
 
-fn init_test_process_state() {
-    static INIT: OnceLock<()> = OnceLock::new();
-    INIT.get_or_init(|| aster_forge_auth::initialize_jwt_crypto_provider().unwrap());
-}
-
 pub async fn set_foreign_key_checks(
     db: &sea_orm::DatabaseConnection,
     enabled: bool,
@@ -568,55 +566,20 @@ fn test_container_suite() -> &'static TestContainerSuite {
     SUITE.get_or_init(|| TestContainerSuite::new("asterdrive"))
 }
 
-async fn drop_stale_test_databases(
-    backend: sea_orm::DbBackend,
-    admin_database_url: &str,
-    database_names: &[String],
-) {
-    if database_names.is_empty() {
-        return;
-    }
-
-    use sea_orm::ConnectionTrait;
-
-    let admin_cfg = aster_drive::config::DatabaseConfig {
-        url: admin_database_url.into(),
-        pool_size: 1,
-        retry_count: 0,
-    };
-    let admin_db =
-        aster_drive::db::connect_with_metrics(&admin_cfg, aster_drive_metrics::NoopMetrics::arc())
-            .await
-            .expect("stale test database cleanup should connect");
-
-    for database_name in database_names {
-        let drop_sql = format!(
-            "DROP DATABASE IF EXISTS {}",
-            quote_database_identifier(backend, database_name)
-        );
-        admin_db
-            .execute_unprepared(&drop_sql)
-            .await
-            .expect("stale test database should drop");
-    }
-    admin_db
-        .close()
-        .await
-        .expect("stale test database cleanup connection should close");
-}
-
 async fn configure_mysql_test_user(admin_database_url: &str, username: &str, password: &str) {
     use sea_orm::ConnectionTrait;
 
-    let admin_cfg = aster_drive::config::DatabaseConfig {
+    let admin_cfg = aster_forge_db::DatabaseConfig {
         url: admin_database_url.into(),
         pool_size: 1,
         retry_count: 0,
     };
     let admin_db =
-        aster_drive::db::connect_with_metrics(&admin_cfg, aster_drive_metrics::NoopMetrics::arc())
+        aster_drive::db::connection::open(&admin_cfg, &aster_drive_metrics::NoopMetrics::arc())
             .await
-            .expect("mysql test admin connection should succeed");
+            .expect("mysql test admin connection should succeed")
+            .writer()
+            .clone();
 
     let username = quote_mysql_string(username);
     let password = quote_mysql_string(password);
@@ -745,14 +708,8 @@ fn configured_test_database_backend() -> TestDatabaseBackend {
 
 async fn start_mysql_test_container() -> MysqlTestContainer {
     let container = MysqlTestContainer::start(test_container_suite()).await;
+    // `start` already dropped the databases of runs that died before cleaning up.
     configure_mysql_test_user(container.root_url(), "aster", "asterpass").await;
-    drop_stale_test_databases(
-        sea_orm::DbBackend::MySql,
-        container.root_url(),
-        container.stale_resources(),
-    )
-    .await;
-    container.forget_resources(container.stale_resources());
     container
 }
 
@@ -912,19 +869,23 @@ async fn provision_isolated_test_database_url_with_template(
             let container = MYSQL_TEST_CONTAINER
                 .get_or_init(start_mysql_test_container)
                 .await;
-            container.remember_resource(&isolated_name);
+            container.remember_resource(&aster_forge_test::state::TestResource::Database(
+                isolated_name.clone(),
+            ));
 
-            let admin_cfg = aster_drive::config::DatabaseConfig {
+            let admin_cfg = aster_forge_db::DatabaseConfig {
                 url: admin_database_url.into(),
                 pool_size: 1,
                 retry_count: 0,
             };
-            let admin_db = aster_drive::db::connect_with_metrics(
+            let admin_db = aster_drive::db::connection::open(
                 &admin_cfg,
-                aster_drive_metrics::NoopMetrics::arc(),
+                &aster_drive_metrics::NoopMetrics::arc(),
             )
             .await
-            .expect("MySQL test admin connection should succeed");
+            .expect("MySQL test admin connection should succeed")
+            .writer()
+            .clone();
             admin_db
                 .execute_unprepared(&format!(
                     "CREATE DATABASE {}",
@@ -977,17 +938,17 @@ fn fixture_database_name(prefix: &str, fingerprint: &str, max_len: usize) -> Str
 async fn fixture_database_is_usable(database_url: &str) -> bool {
     use sea_orm::{ConnectionTrait, Statement};
 
-    let db_cfg = aster_drive::config::DatabaseConfig {
+    let db_cfg = aster_forge_db::DatabaseConfig {
         url: database_url.into(),
         pool_size: 1,
         retry_count: 0,
     };
-    let Ok(db) =
-        aster_drive::db::connect_with_metrics(&db_cfg, aster_drive_metrics::NoopMetrics::arc())
-            .await
+    let Ok(handles) =
+        aster_drive::db::connection::open(&db_cfg, &aster_drive_metrics::NoopMetrics::arc()).await
     else {
         return false;
     };
+    let db = handles.writer().clone();
     let backend = db.get_database_backend();
     let usable = db
         .query_one_raw(Statement::from_string(
@@ -1028,19 +989,23 @@ async fn ensure_postgres_template_locked(
     let template_name = fixture_database_name("asterdrive_pg", fingerprint, 63);
     container.drop_shared_database(&template_name).await;
     let template = container.create_shared_database(&template_name).await;
-    let db_cfg = aster_drive::config::DatabaseConfig {
+    let db_cfg = aster_forge_db::DatabaseConfig {
         url: postgres_test_session_url(template.url()).into(),
         pool_size: 1,
         retry_count: 0,
     };
-    let db =
-        aster_drive::db::connect_with_metrics(&db_cfg, aster_drive_metrics::NoopMetrics::arc())
-            .await
-            .expect("postgres template database connection should succeed");
-    use aster_drive_migration::Migrator;
-    Migrator::up(&db, None)
+    let db = aster_drive::db::connection::open(&db_cfg, &aster_drive_metrics::NoopMetrics::arc())
         .await
-        .expect("postgres template database migrations should succeed");
+        .expect("postgres template database connection should succeed")
+        .writer()
+        .clone();
+    aster_drive::db::connection::migrate(
+        &db,
+        aster_forge_utils::id::RuntimeId::generate(),
+        std::sync::Arc::new(aster_forge_utils::time::SystemClock),
+    )
+    .await
+    .expect("postgres template database migrations should succeed");
     db.close()
         .await
         .expect("postgres template database should close cleanly");
@@ -1115,7 +1080,6 @@ pub async fn setup() -> PrimaryAppState {
 /// SQLite 的生产连接适配器会固定为单 writer connection；PostgreSQL/MySQL 使用调用方
 /// 指定的连接数，以便集成测试覆盖真实并发事务。
 pub async fn setup_with_pool_size(pool_size: u32) -> PrimaryAppState {
-    init_test_process_state();
     let database_url = resolve_test_database_url().await;
     setup_with_database_url_and_pool_size(&database_url, pool_size).await
 }
@@ -1128,11 +1092,26 @@ pub async fn setup_with_memory_cache() -> PrimaryAppState {
         default_ttl: 60,
         ..Default::default()
     };
-    let cache = aster_forge_cache::create_cache(&cache_config).await;
+    let cache = aster_forge_cache::create_cache(
+        &cache_config,
+        aster_forge_cache::CacheBackendFailurePolicy::ReturnError,
+        aster_forge_cache::CacheMetrics::disabled(),
+    )
+    .await
+    .expect("the test cache should build");
+    let rate_limiter = aster_forge_cache::GcraLimiter::new(
+        cache.clone(),
+        aster_forge_cache::RedisEvictionPolicy::default(),
+        base.forge_stores.time_source.clone(),
+    )
+    .await
+    .expect("test rate limiter should build on the memory cache");
 
     PrimaryAppState {
         audit_writer: base.audit_writer,
         db_handles: base.db_handles,
+        forge_stores: base.forge_stores,
+        rate_limiter,
         driver_registry: base.driver_registry,
         runtime_config: base.runtime_config,
         policy_snapshot: base.policy_snapshot,
@@ -1222,7 +1201,10 @@ pub async fn configure_test_password_hash_runtime(
         )
         .unwrap(),
     );
-    runtime_config.reload(state.writer_db()).await.unwrap();
+    runtime_config
+        .reload(&state.forge_stores.system_config)
+        .await
+        .unwrap();
     state.runtime_config = runtime_config;
 }
 
@@ -1389,8 +1371,9 @@ where
         password,
     )
     .await;
+    let outbox = existing_mail_outbox_store(db).await;
     if let Some(token) =
-        extract_verification_token_from_mail_sender_or_outbox(db, mail_sender).await
+        extract_verification_token_from_mail_sender_or_outbox(&outbox, mail_sender).await
     {
         let request = actix_web::test::TestRequest::get()
             .uri(&format!(
@@ -1495,17 +1478,19 @@ async fn ensure_mysql_schema_template_locked(
             if let Some(template) = MYSQL_SCHEMA_TEMPLATE_CACHE.get() {
                 return template.clone();
             }
-            let db_cfg = aster_drive::config::DatabaseConfig {
+            let db_cfg = aster_forge_db::DatabaseConfig {
                 url: container.database_url(state.resource()).into(),
                 pool_size: 1,
                 retry_count: 0,
             };
-            let db = aster_drive::db::connect_with_metrics(
+            let db = aster_drive::db::connection::open(
                 &db_cfg,
-                aster_drive_metrics::NoopMetrics::arc(),
+                &aster_drive_metrics::NoopMetrics::arc(),
             )
             .await
-            .expect("mysql schema template connection should succeed");
+            .expect("mysql schema template connection should succeed")
+            .writer()
+            .clone();
             let template = load_mysql_schema_template(&db).await;
             db.close()
                 .await
@@ -1520,18 +1505,23 @@ async fn ensure_mysql_schema_template_locked(
     let template_name = fixture_database_name("asterdrive_mysql", fingerprint, 64);
     container.drop_shared_database(&template_name).await;
     container.create_shared_database(&template_name).await;
-    let db_cfg = aster_drive::config::DatabaseConfig {
+    let db_cfg = aster_forge_db::DatabaseConfig {
         url: container.database_url(&template_name).into(),
         pool_size: 1,
         retry_count: 0,
     };
-    let db =
-        aster_drive::db::connect_with_metrics(&db_cfg, aster_drive_metrics::NoopMetrics::arc())
-            .await
-            .expect("mysql schema template connection should succeed");
-    aster_drive_migration::Migrator::up(&db, None)
+    let db = aster_drive::db::connection::open(&db_cfg, &aster_drive_metrics::NoopMetrics::arc())
         .await
-        .expect("mysql schema template migrations should succeed");
+        .expect("mysql schema template connection should succeed")
+        .writer()
+        .clone();
+    aster_drive::db::connection::migrate(
+        &db,
+        aster_forge_utils::id::RuntimeId::generate(),
+        std::sync::Arc::new(aster_forge_utils::time::SystemClock),
+    )
+    .await
+    .expect("mysql schema template migrations should succeed");
     let template = load_mysql_schema_template(&db).await;
     db.close()
         .await
@@ -1601,49 +1591,52 @@ async fn setup_with_database_url_and_pool_size(
     database_url: &str,
     pool_size: u32,
 ) -> PrimaryAppState {
-    init_test_process_state();
     let pool_size = if database_url.starts_with("sqlite:") {
         1
     } else {
         pool_size
     };
-    let db_cfg = aster_drive::config::DatabaseConfig {
+    let db_cfg = aster_forge_db::DatabaseConfig {
         url: database_url.into(),
         pool_size,
         retry_count: 0,
     };
-    let schema_db_cfg = aster_drive::config::DatabaseConfig {
-        url: database_url.into(),
-        pool_size: 1,
-        retry_count: 0,
-    };
-    let schema_db = aster_drive::db::connect_with_metrics(
-        &schema_db_cfg,
-        aster_drive_metrics::NoopMetrics::arc(),
-    )
-    .await
-    .unwrap();
-
-    // 跑迁移
-    let used_mysql_schema_template = should_use_mysql_schema_template(database_url);
-    if used_mysql_schema_template {
+    if should_use_mysql_schema_template(database_url) {
+        // The template clone runs on one session, closed before the test pool opens.
+        let schema_db_cfg = aster_forge_db::DatabaseConfig {
+            url: database_url.into(),
+            pool_size: 1,
+            retry_count: 0,
+        };
+        let schema_db = aster_drive::db::connection::open(
+            &schema_db_cfg,
+            &aster_drive_metrics::NoopMetrics::arc(),
+        )
+        .await
+        .unwrap()
+        .writer()
+        .clone();
         clone_mysql_schema_from_template(&schema_db).await;
-    } else {
-        aster_drive_migration::Migrator::up(&schema_db, None)
-            .await
-            .unwrap();
-    }
-    let db = if pool_size == 1 {
-        schema_db
-    } else {
         schema_db
             .close()
             .await
-            .expect("schema setup connection should close before opening concurrent writer pool");
-        aster_drive::db::connect_with_metrics(&db_cfg, aster_drive_metrics::NoopMetrics::arc())
+            .expect("schema setup connection should close before opening the test pool");
+    }
+    let mut db_handles =
+        aster_drive::db::connection::open(&db_cfg, &aster_drive_metrics::NoopMetrics::arc())
             .await
-            .expect("concurrent test writer pool should connect")
-    };
+            .expect("test writer pool should connect");
+    let db = db_handles.writer().clone();
+    // Migrates a fresh database; on a cloned template it only verifies the schema.
+    let forge_stores = aster_drive::db::connection::migrate(
+        &db,
+        aster_forge_utils::id::RuntimeId::generate(),
+        std::sync::Arc::new(aster_forge_utils::time::SystemClock),
+    )
+    .await
+    .unwrap();
+    db_handles.attach_reader().await.unwrap();
+    let config_store = forge_stores.system_config.clone();
     // 每个测试用独立临时目录避免并行竞争
     let test_dir = format!("/tmp/asterdrive-test-{}", uuid::Uuid::new_v4());
     let temp_dir = format!("{test_dir}/temp");
@@ -1718,33 +1711,43 @@ async fn setup_with_database_url_and_pool_size(
     .await
     .unwrap();
 
-    aster_drive::services::storage_policy::policy::ensure_policy_groups_seeded(&db)
+    aster_drive::services::storage_policy::policy::ensure_policy_groups_seeded(&db, &config_store)
         .await
         .unwrap();
 
-    aster_drive::db::repository::config_repo::ensure_system_value_if_missing(
-        &db,
-        aster_drive::config::auth_runtime::AUTH_COOKIE_SECURE_KEY,
-        "false",
-    )
-    .await
-    .unwrap();
-
-    aster_drive::db::repository::config_repo::ensure_defaults_with_env(&db, &|_| None)
+    config_store
+        .ensure_system_value_if_missing(
+            aster_drive::config::auth_runtime::AUTH_COOKIE_SECURE_KEY,
+            "false",
+        )
         .await
         .unwrap();
-    aster_drive::db::repository::config_repo::upsert(
-        &db,
-        aster_drive::config::avatar::AVATAR_DIR_KEY,
-        &avatar_dir,
-        0,
-    )
+
+    aster_drive::db::repository::config_repo::ensure_defaults_with_env(&db, &config_store, &|_| {
+        None
+    })
     .await
     .unwrap();
+    config_store
+        .upsert(aster_forge_config::SystemConfigUpsert {
+            key: aster_drive::config::avatar::AVATAR_DIR_KEY,
+            value: &avatar_dir,
+            visibility: None,
+            sensitivity: None,
+            updated_by: Some(0),
+        })
+        .await
+        .unwrap();
 
     // 测试用内存缓存。
     let cache_config = aster_forge_cache::CacheConfig::default();
-    let cache = aster_forge_cache::create_cache(&cache_config).await;
+    let cache = aster_forge_cache::create_cache(
+        &cache_config,
+        aster_forge_cache::CacheBackendFailurePolicy::ReturnError,
+        aster_forge_cache::CacheMetrics::disabled(),
+    )
+    .await
+    .expect("the test cache should build");
 
     // 初始化全局 config（WebDAV file.rs 内部调 get_config() 需要）
     // OnceLock 只设置一次，后续调用忽略
@@ -1755,7 +1758,7 @@ async fn setup_with_database_url_and_pool_size(
         aster_drive::config::RuntimeConfig::with_password_hash_policy(1, password_hash_policy)
             .unwrap(),
     );
-    runtime_config.reload(&db).await.unwrap();
+    runtime_config.reload(&config_store).await.unwrap();
 
     let driver_registry = std::sync::Arc::new(
         aster_drive::storage::DriverRegistry::noop().expect("built-in storage connector registry"),
@@ -1775,21 +1778,26 @@ async fn setup_with_database_url_and_pool_size(
     remote_protocol.set_persistence_db(db.clone());
     driver_registry.set_remote_protocol(remote_protocol.clone());
 
+    let rate_limiter = aster_forge_cache::GcraLimiter::new(
+        cache.clone(),
+        aster_forge_cache::RedisEvictionPolicy::default(),
+        forge_stores.time_source.clone(),
+    )
+    .await
+    .expect("test rate limiter should build on the memory cache");
     PrimaryAppState {
-        audit_writer: audit_writer(&db).await,
-        db_handles: aster_drive::db::connect_reader_for_writer_with_metrics(
-            &db_cfg,
-            db.clone(),
-            aster_drive_metrics::NoopMetrics::arc(),
-        )
-        .await
-        .unwrap(),
+        audit_writer: audit_writer(&forge_stores).await,
+        db_handles,
+        forge_stores,
+        rate_limiter,
         driver_registry,
         runtime_config,
         policy_snapshot,
         config,
         cache,
-        config_sync: aster_forge_config::ConfigSyncRuntime::disabled_for_test("aster_drive"),
+        config_sync: aster_forge_config::ConfigSyncRuntime::disabled_for_test(
+            aster_drive::config::PRODUCT_NAMESPACE,
+        ),
         metrics: aster_drive_metrics::NoopMetrics::arc(),
         mail_sender,
         storage_change_bus,
@@ -1832,22 +1840,35 @@ pub async fn drain_task_to_terminal(
 }
 
 pub async fn flush_mail_outbox(state: &PrimaryAppState) {
-    flush_mail_outbox_with(state.writer_db(), &state.runtime_config, &state.mail_sender).await;
+    flush_mail_outbox_with(
+        &state.forge_stores,
+        &state.audit_writer,
+        &state.runtime_config,
+        &state.mail_sender,
+    )
+    .await;
 }
 
 pub async fn flush_mail_outbox_with(
-    db: &sea_orm::DatabaseConnection,
+    stores: &aster_drive::db::forge_stores::ForgeStores,
+    audit_writer: &aster_forge_audit::AuditWriter,
     runtime_config: &std::sync::Arc<aster_drive::config::RuntimeConfig>,
     mail_sender: &std::sync::Arc<dyn aster_forge_mail::MailSender>,
 ) {
     const MAX_ATTEMPTS: usize = 8;
 
     for attempt in 0..MAX_ATTEMPTS {
-        aster_drive::services::mail::outbox::drain_with(db, runtime_config, mail_sender)
-            .await
-            .expect("mail outbox drain should succeed");
+        aster_drive::services::mail::outbox::drain_with(
+            &stores.mail_outbox,
+            audit_writer,
+            runtime_config,
+            mail_sender,
+        )
+        .await
+        .expect("mail outbox drain should succeed");
 
-        let active = aster_forge_db::MailOutboxDbStore::new(db.clone())
+        let active = stores
+            .mail_outbox
             .count_active()
             .await
             .expect("mail outbox active count should succeed");
@@ -1868,14 +1889,14 @@ pub async fn flush_mail_outbox_with(
 pub fn extract_cookie<B>(resp: &actix_web::dev::ServiceResponse<B>, name: &str) -> Option<String> {
     let value = resp
         .response()
-        .cookies()
+        .cookies_0_18()
         .find(|c| c.name() == name)
         .map(|c| c.value().to_string())?;
 
     if matches!(name, "aster_access" | "aster_refresh")
         && let Some(csrf_token) = resp
             .response()
-            .cookies()
+            .cookies_0_18()
             .find(|cookie| cookie.name() == "aster_csrf")
             .map(|cookie| cookie.value().to_string())
     {
@@ -1918,34 +1939,30 @@ pub fn extract_verification_token_from_mail_sender(
 }
 
 pub async fn extract_verification_token_from_mail_sender_or_outbox(
-    db: &sea_orm::DatabaseConnection,
+    store: &aster_forge_mail::MailOutboxStore,
     sender: &Arc<dyn aster_forge_mail::MailSender>,
 ) -> Option<String> {
     if let Some(token) = extract_verification_token_from_mail_sender(sender) {
         return Some(token);
     }
 
-    use sea_orm::{ColumnTrait, EntityTrait, QueryFilter, QueryOrder};
-
-    let row = aster_forge_db::mail_outbox::Entity::find()
-        .filter(aster_forge_db::mail_outbox::Column::TemplateCode.is_in([
-            aster_forge_mail::MailTemplateCode::RegisterActivation,
-            aster_forge_mail::MailTemplateCode::ContactChangeConfirmation,
-        ]))
-        .order_by_desc(aster_forge_db::mail_outbox::Column::Id)
-        .one(db)
+    // A mail not sent yet: its payload is still in the outbox (a sent row's payload is `{}`).
+    let entry = store
+        .find_latest(&[
+            aster_drive::config::mail::MailTemplate::RegisterActivation.code(),
+            aster_drive::config::mail::MailTemplate::ContactChangeConfirmation.code(),
+        ])
         .await
         .expect("mail outbox lookup should succeed")?;
-
-    serde_json::from_str::<serde_json::Value>(row.payload_json.as_ref())
+    serde_json::from_str::<serde_json::Value>(entry.payload_json.as_ref())
         .expect("mail outbox payload should be valid json")
         .get("token")
         .and_then(|value| value.as_str())
         .map(str::to_string)
 }
 
-pub fn system_config_model(key: &str, value: &str) -> aster_forge_db::system_config::Model {
-    aster_forge_db::system_config::Model {
+pub fn system_config_model(key: &str, value: &str) -> aster_forge_config::SystemConfigEntry {
+    aster_forge_config::SystemConfigEntry {
         id: 0,
         key: key.to_string(),
         value: value.to_string(),
@@ -1969,6 +1986,7 @@ macro_rules! create_test_app {
         use actix_web::{App, test, web};
         let state = $state;
         let db = state.writer_db().clone();
+        let limiters = common::route_limiters(&state);
         let app = App::new();
         $(let app = app.app_data(web::Data::new($registry));)?
         test::init_service(
@@ -1982,7 +2000,7 @@ macro_rules! create_test_app {
                 ))
                 .app_data(web::Data::new(state))
                 .configure(move |cfg| {
-                    aster_drive::api::configure_primary(cfg, &db, &Default::default(), &Default::default())
+                    aster_drive::api::configure_primary(cfg, &db, &Default::default(), &limiters)
                 }),
         )
         .await
@@ -2100,11 +2118,14 @@ macro_rules! login_user {
 #[macro_export]
 /// Test helper: consume the latest contact-verification mail token and confirm it via the API.
 macro_rules! confirm_latest_contact_verification {
-    ($app:expr, $db:expr, $mail_sender:expr) => {{
+    ($app:expr, $mail_outbox:expr, $mail_sender:expr) => {{
         use actix_web::test;
 
-        if let Some(token) =
-            common::extract_verification_token_from_mail_sender_or_outbox(&$db, &$mail_sender).await
+        if let Some(token) = common::extract_verification_token_from_mail_sender_or_outbox(
+            &$mail_outbox,
+            &$mail_sender,
+        )
+        .await
         {
             let req = test::TestRequest::get()
                 .uri(&format!(
@@ -2303,6 +2324,7 @@ macro_rules! setup_with_webdav {
         let db1 = state.writer_db().clone();
         let db2 = state.writer_db().clone();
         let webdav_config = aster_drive::config::WebDavConfig::default();
+        let limiters = common::route_limiters(&state);
         let app = test::init_service(
             App::new()
                 .wrap(aster_forge_middleware::actix::security_headers::default_headers())
@@ -2313,12 +2335,7 @@ macro_rules! setup_with_webdav {
                 .app_data(web::Data::new(state.clone()))
                 .configure(move |cfg| {
                     aster_drive::webdav::configure(cfg, &webdav_config, &db2);
-                    aster_drive::api::configure_primary(
-                        cfg,
-                        &db1,
-                        &Default::default(),
-                        &Default::default(),
-                    );
+                    aster_drive::api::configure_primary(cfg, &db1, &Default::default(), &limiters);
                 }),
         )
         .await;
@@ -2338,6 +2355,7 @@ macro_rules! setup_with_webdav_and_mail {
         let db1 = state.writer_db().clone();
         let db2 = state.writer_db().clone();
         let webdav_config = aster_drive::config::WebDavConfig::default();
+        let limiters = common::route_limiters(&state);
         let app = test::init_service(
             App::new()
                 .wrap(aster_forge_middleware::actix::security_headers::default_headers())
@@ -2348,12 +2366,7 @@ macro_rules! setup_with_webdav_and_mail {
                 .app_data(web::Data::new(state))
                 .configure(move |cfg| {
                     aster_drive::webdav::configure(cfg, &webdav_config, &db2);
-                    aster_drive::api::configure_primary(
-                        cfg,
-                        &db1,
-                        &Default::default(),
-                        &Default::default(),
-                    );
+                    aster_drive::api::configure_primary(cfg, &db1, &Default::default(), &limiters);
                 }),
         )
         .await;
@@ -2362,8 +2375,12 @@ macro_rules! setup_with_webdav_and_mail {
 }
 
 /// Each integration fixture owns and explicitly starts its audit worker.
-pub async fn audit_writer(db: &sea_orm::DatabaseConnection) -> Arc<aster_forge_audit::AuditWriter> {
-    let writer = Arc::new(aster_forge_audit::AuditWriter::new(db.clone()));
+pub async fn audit_writer(
+    stores: &aster_drive::db::forge_stores::ForgeStores,
+) -> Arc<aster_forge_audit::AuditWriter> {
+    let writer = Arc::new(aster_forge_audit::AuditWriter::new(
+        stores.audit_logs.clone(),
+    ));
     writer
         .start()
         .await
@@ -2381,14 +2398,18 @@ pub async fn admin_download_init(
     revision_id: Option<i64>,
 ) -> aster_drive::services::ops::content_access::AdminDownloadInfo {
     use aster_drive::services::ops::{audit::AuditContext, content_access::*};
-    aster_drive::db::repository::config_repo::upsert(
-        state.writer_db(),
-        "admin_workspace_content_access_enabled",
-        "true",
-        0,
-    )
-    .await
-    .unwrap();
+    state
+        .forge_stores
+        .system_config
+        .upsert(aster_forge_config::SystemConfigUpsert {
+            key: "admin_workspace_content_access_enabled",
+            value: "true",
+            visibility: None,
+            sensitivity: None,
+            updated_by: Some(0),
+        })
+        .await
+        .unwrap();
     let (claims, _) = aster_drive::services::auth::local::authenticate_access_token(state, token)
         .await
         .unwrap();
@@ -2484,4 +2505,161 @@ pub async fn drop_failing_trigger(db: &sea_orm::DatabaseConnection, name: &str, 
             .await
             .expect("failure trigger should drop");
     }
+}
+
+/// The route rate-limit tiers of `state`, as the HTTP component builds them, without metrics.
+pub fn route_limiters(
+    state: &PrimaryAppState,
+) -> aster_drive::api::middleware::rate_limit::RouteLimiters {
+    aster_drive::api::middleware::rate_limit::RouteLimiters::new(
+        &state.rate_limiter,
+        &state.config.rate_limit,
+        &state.config.network_trust,
+        &aster_forge_middleware::shared::rate_limit::RateLimitMetrics::disabled(),
+    )
+    .expect("test rate-limit tiers should build")
+}
+
+/// Every audit entry with `action` (`None`: every entry), newest first.
+pub async fn audit_entries(
+    store: &aster_forge_audit::AuditLogStore,
+    action: Option<aster_drive_model::types::AuditAction>,
+) -> Vec<aster_forge_audit::AuditLogEntry> {
+    let filter = aster_forge_audit::AuditLogFilter {
+        action: action.map(|action| action.as_str()),
+        ..Default::default()
+    };
+    let mut entries = Vec::new();
+    let mut cursor = None;
+    loop {
+        let page = store
+            .find_with_filters_cursor(aster_forge_audit::AuditLogQuery {
+                filter,
+                order: aster_forge_audit::AuditLogOrder::default(),
+                limit: 1000,
+                cursor: cursor.as_ref(),
+            })
+            .await
+            .expect("audit log query should succeed");
+        entries.extend(page.items);
+        match page.next_cursor {
+            Some(next) => cursor = Some(next),
+            None => return entries,
+        }
+    }
+}
+
+/// A Forge clock over the system time, for stores and migrations whose time a test does not move.
+pub fn system_clock() -> aster_forge_db::clock::Clock {
+    aster_forge_db::clock::Clock::new(Arc::new(aster_forge_utils::time::SystemClock))
+}
+
+/// The audit store over a database another process migrated, after checking its schema.
+pub async fn existing_audit_store(
+    db: &sea_orm::DatabaseConnection,
+) -> aster_forge_audit::AuditLogStore {
+    use aster_forge_db::schema::ForgeStore as _;
+    let ready = aster_forge_db::schema::SchemaPreflight::new(db, system_clock())
+        .require::<aster_forge_audit::AuditLogStore>()
+        .run()
+        .await
+        .expect("the audit schema should be migrated");
+    aster_forge_audit::AuditLogStore::connect(&ready).expect("the audit store should connect")
+}
+
+/// The public id of account `user_id`: the subject of its tokens.
+pub async fn public_id(state: &PrimaryAppState, user_id: i64) -> String {
+    aster_drive::db::repository::user_repo::find_by_id(state.writer_db(), user_id)
+        .await
+        .expect("the account should exist")
+        .public_id
+}
+
+/// A fresh idempotency key for an audit row a test writes directly.
+pub fn audit_key() -> aster_forge_utils::idempotency_key::IdempotencyKey {
+    aster_forge_utils::idempotency_key::IdempotencyKey::parse(&format!(
+        "drive-test:{}",
+        uuid::Uuid::new_v4()
+    ))
+    .expect("test audit key should parse")
+}
+
+/// The scheduled task store over a database another process migrated, after checking its schema.
+pub async fn existing_scheduled_task_store(
+    db: &sea_orm::DatabaseConnection,
+) -> aster_forge_tasks::ScheduledTaskDbStore {
+    use aster_forge_db::schema::ForgeStore as _;
+    let ready = aster_forge_db::schema::SchemaPreflight::new(db, system_clock())
+        .require::<aster_forge_tasks::ScheduledTaskDbStore>()
+        .run()
+        .await
+        .expect("the scheduled task schema should be migrated");
+    aster_forge_tasks::ScheduledTaskDbStore::connect(&ready)
+        .expect("the scheduled task store should connect")
+}
+
+/// The runtime lease store over a database another process migrated, after checking its schema.
+pub async fn existing_runtime_lease_store(
+    db: &sea_orm::DatabaseConnection,
+) -> aster_forge_runtime::RuntimeLeaseDbStore {
+    use aster_forge_db::schema::ForgeStore as _;
+    let ready = aster_forge_db::schema::SchemaPreflight::new(db, system_clock())
+        .require::<aster_forge_runtime::RuntimeLeaseDbStore>()
+        .run()
+        .await
+        .expect("the runtime lease schema should be migrated");
+    aster_forge_runtime::RuntimeLeaseDbStore::connect(&ready)
+        .expect("the runtime lease store should connect")
+}
+
+/// The mail outbox store over a database another process migrated, after checking its schema.
+pub async fn existing_mail_outbox_store(
+    db: &sea_orm::DatabaseConnection,
+) -> aster_forge_mail::MailOutboxStore {
+    use aster_forge_db::schema::ForgeStore as _;
+    let ready = aster_forge_db::schema::SchemaPreflight::new(db, system_clock())
+        .require::<aster_forge_mail::MailOutboxStore>()
+        .run()
+        .await
+        .expect("the mail outbox schema should be migrated");
+    aster_forge_mail::MailOutboxStore::connect_with(
+        &ready,
+        aster_forge_utils::id::RuntimeId::generate(),
+    )
+    .expect("the mail outbox store should connect")
+}
+
+/// One mail row of the outbox, as a test reads it back.
+/// The system config store over a database another process migrated, after checking its schema.
+pub async fn existing_system_config_store(
+    db: &sea_orm::DatabaseConnection,
+) -> aster_forge_config::SystemConfigStore {
+    use aster_forge_db::schema::ForgeStore as _;
+    let ready = aster_forge_db::schema::SchemaPreflight::new(db, system_clock())
+        .require::<aster_forge_config::SystemConfigStore>()
+        .run()
+        .await
+        .expect("the system config schema should be migrated");
+    aster_forge_config::SystemConfigStore::connect_with(
+        &ready,
+        aster_forge_config::SystemConfigStoreConfig::new(
+            &aster_drive::config::definitions::CONFIG_REGISTRY,
+            aster_drive::config::definitions::DEPRECATED_SYSTEM_CONFIG_KEYS,
+        ),
+    )
+    .expect("the system config store should connect")
+}
+
+/// The route rate-limit tiers of `config` on `state`'s limiter and trusted proxies, without metrics.
+pub fn route_limiters_with(
+    state: &PrimaryAppState,
+    config: &aster_drive::config::RateLimitConfig,
+) -> aster_drive::api::middleware::rate_limit::RouteLimiters {
+    aster_drive::api::middleware::rate_limit::RouteLimiters::new(
+        &state.rate_limiter,
+        config,
+        &state.config.network_trust,
+        &aster_forge_middleware::shared::rate_limit::RateLimitMetrics::disabled(),
+    )
+    .expect("test rate-limit tiers should build")
 }

@@ -17,7 +17,7 @@ master_readiness_timeout_secs = 90  # must exceed 60 seconds (reconcile interval
 remote_storage_target_local_root = "remote-storage-targets"
 
 [database]
-url = "sqlite://asterdrive.db?mode=rwc"  # 或 postgres://user:pass@localhost/asterdrive
+url = "sqlite://asterdrive.db?mode=rwc"  # 可省略（默认即此 SQLite）；或 postgres://user:pass@localhost/asterdrive，要求 TLS 加 ?sslmode=require
 # PostgreSQL/MySQL 原始凭据可写成 inline table，无需手工 percent-encode：
 # url = { base_url = "postgres://localhost:5432/asterdrive", username = "RAW_USERNAME", password = "RAW_PASSWORD" }
 pool_size = 10
@@ -44,14 +44,24 @@ default_ttl = 3600
 backend = "disabled" # "disabled" | "redis"
 endpoint = ""
 # endpoint = { base_url = "redis://localhost:6379/0", username = "", password = "RAW_PASSWORD" }
-topic = "aster_drive.config_reload"
+# 通知通道由产品命名空间和 endpoint 的 Redis 数据库编号推导（com:astercosm:drive:config_reload:db0）；
+# 共用一台 Redis 的不同部署用不同的数据库编号区分。
 
 [logging]
-level = "info"            # trace | debug | info | warn | error
+level = "info"            # off | error | warn | info | debug | trace；设置 RUST_LOG 时整体替换 level 和 targets
+# targets = { aster_forge_db = "debug" }  # 按模块路径单独设置级别，最长匹配优先
+
+# 输出列表；写了就替换默认值。console 和 file 各最多一个
+[[logging.outputs]]
+kind = "console"          # 输出到 stdout
 format = "text"           # "text" | "json"
-file = ""                 # 留空 = stdout only
-enable_rotation = true    # 按天轮转（仅 file 非空时生效）
-max_backups = 5           # 保留的历史日志文件数量
+
+# [[logging.outputs]]
+# kind = "file"
+# path = "logs/asterdrive.log"  # 相对路径按本文件所在目录解析；文件打不开会拒绝启动
+# format = "json"               # "text" | "json"
+# rotation = "daily"            # "never" | "hourly" | "daily"
+# retention = 5                 # 保留的轮转文件数，或 "all"；rotation = "never" 时不能写
 
 [webdav]
 prefix = "/webdav"
@@ -59,11 +69,12 @@ payload_limit = 10737418240  # 10 GiB
 xml_payload_limit = 1048576  # 1 MiB，仅限制 PROPFIND/PROPPATCH/REPORT/LOCK 等 XML 控制请求
 
 [network_trust]
-trusted_proxies = []  # 仅填写实际连接到 AsterDrive、由你控制的代理 IP 或 CIDR
+trusted_proxies = []  # 仅填写实际连接到 AsterDrive、由你控制的代理 IP 或 CIDR；写错的条目会拒绝加载
 
 # Rate limiting 配置（默认不启用，按需开启）
 # [rate_limit]
 # enabled = true
+# redis_eviction = "require_no_eviction"  # cache 用 Redis 时要求 noeviction；"accept_eviction_risk" 接受淘汰风险
 #
 # [rate_limit.auth]     # 认证接口：登录/注册/refresh（防暴力破解）
 # seconds_per_request = 2

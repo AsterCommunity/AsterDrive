@@ -36,7 +36,7 @@ pub async fn verify_challenge(
     )?;
     let audit_info = audit::AuditRequestInfo::from_request(&req);
     let proof = req
-        .cookie(&super::cookies::mfa_binding_cookie_name(&body.flow_token))
+        .cookie_0_18(&super::cookies::mfa_binding_cookie_name(&body.flow_token))
         .map(|c| c.value().to_string());
     let result = mfa::verify_challenge(
         state.get_ref(),
@@ -81,7 +81,7 @@ pub async fn send_email_code(
     )?;
     let audit_info = audit::AuditRequestInfo::from_request(&req);
     let proof = req
-        .cookie(&super::cookies::mfa_binding_cookie_name(&body.flow_token))
+        .cookie_0_18(&super::cookies::mfa_binding_cookie_name(&body.flow_token))
         .map(|c| c.value().to_string());
     Ok(HttpResponse::Ok().json(crate::api::response::success(
         mfa::send_email_code(

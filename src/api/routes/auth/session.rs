@@ -31,14 +31,28 @@ use super::cookies::{
     clear_access_cookie, clear_csrf_cookie, clear_refresh_cookie,
 };
 
-fn refresh_cookie_jti(state: &PrimaryAppState, req: &HttpRequest) -> Option<String> {
-    let refresh_token = req.cookie(REFRESH_COOKIE)?.value().to_string();
-    let claims =
-        local::verify_token(&refresh_token, state.config().auth.jwt_secret.as_str()).ok()?;
-    if claims.token_type != TokenType::Refresh {
-        return None;
-    }
-    claims.jti
+/// The refresh session of the request's refresh cookie: `None` when the cookie is missing or
+/// holds no valid refresh token. Resolving the token reads the account, so a database failure is
+/// an error, never "no current session".
+async fn refresh_cookie_jti(state: &PrimaryAppState, req: &HttpRequest) -> Result<Option<String>> {
+    let Some(cookie) = req.cookie_0_18(REFRESH_COOKIE) else {
+        return Ok(None);
+    };
+    let claims = match local::verify_token(
+        state.writer_db(),
+        cookie.value(),
+        state.config().auth.jwt_secret.as_str(),
+        &state.forge_stores.time_source,
+    )
+    .await
+    {
+        Ok(claims) => claims,
+        Err(AsterError::AuthTokenInvalid(_) | AsterError::AuthTokenExpired(_)) => return Ok(None),
+        Err(error) => return Err(error),
+    };
+    Ok((claims.token_type == TokenType::Refresh)
+        .then_some(claims.jti)
+        .flatten())
 }
 
 pub(super) fn authenticated_login_response(
@@ -53,9 +67,9 @@ pub(super) fn authenticated_login_response(
     let access_ttl = u64_to_i64(auth_policy.access_token_ttl_secs, "access token ttl")?;
     let refresh_ttl = u64_to_i64(auth_policy.refresh_token_ttl_secs, "refresh token ttl")?;
     Ok(HttpResponse::Ok()
-        .cookie(build_access_cookie(access_token, access_ttl, secure))
-        .cookie(build_refresh_cookie(refresh_token, refresh_ttl, secure))
-        .cookie(build_csrf_cookie(&csrf_token, refresh_ttl, secure))
+        .cookie_0_18(build_access_cookie(access_token, access_ttl, secure))
+        .cookie_0_18(build_refresh_cookie(refresh_token, refresh_ttl, secure))
+        .cookie_0_18(build_csrf_cookie(&csrf_token, refresh_ttl, secure))
         .json(crate::api::response::success(if password_change_required {
             LoginResponse::PasswordChangeRequired {
                 expires_in: auth_policy.access_token_ttl_secs,
@@ -81,7 +95,7 @@ pub(super) fn login_completion_response(
         PrimaryLoginCompletion::MfaRequired(challenge) => {
             let mut response = HttpResponse::Ok();
             if let Some(binding) = challenge.browser_binding {
-                response.cookie(super::cookies::build_mfa_binding_cookie(
+                response.cookie_0_18(super::cookies::build_mfa_binding_cookie(
                     &challenge.flow_token,
                     &binding.secret,
                     RuntimeAuthPolicy::from_runtime_config(state.runtime_config()).cookie_secure,
@@ -364,7 +378,7 @@ pub async fn refresh(state: web::Data<PrimaryAppState>, req: HttpRequest) -> Res
     let audit_info = AuditRequestInfo::from_request(&req);
     let auth_policy = RuntimeAuthPolicy::from_runtime_config(state.get_ref().runtime_config());
     let refresh_tok = req
-        .cookie(REFRESH_COOKIE)
+        .cookie_0_18(REFRESH_COOKIE)
         .map(|c| c.value().to_string())
         .ok_or_else(|| AsterError::auth_token_invalid("missing refresh cookie"))?;
 
@@ -381,9 +395,9 @@ pub async fn refresh(state: web::Data<PrimaryAppState>, req: HttpRequest) -> Res
     let access_ttl = u64_to_i64(auth_policy.access_token_ttl_secs, "access token ttl")?;
     let refresh_ttl = u64_to_i64(auth_policy.refresh_token_ttl_secs, "refresh token ttl")?;
     Ok(HttpResponse::Ok()
-        .cookie(build_access_cookie(&access, access_ttl, secure))
-        .cookie(build_refresh_cookie(&refresh_token, refresh_ttl, secure))
-        .cookie(build_csrf_cookie(&csrf_token, refresh_ttl, secure))
+        .cookie_0_18(build_access_cookie(&access, access_ttl, secure))
+        .cookie_0_18(build_refresh_cookie(&refresh_token, refresh_ttl, secure))
+        .cookie_0_18(build_csrf_cookie(&csrf_token, refresh_ttl, secure))
         .json(crate::api::response::success(AuthTokenResp {
             expires_in: auth_policy.access_token_ttl_secs,
         })))
@@ -401,7 +415,7 @@ pub async fn refresh(state: web::Data<PrimaryAppState>, req: HttpRequest) -> Res
     ),
 )]
 pub async fn logout(state: web::Data<PrimaryAppState>, req: HttpRequest) -> HttpResponse {
-    if access_cookie_token(&req).is_some() || req.cookie(REFRESH_COOKIE).is_some() {
+    if access_cookie_token(&req).is_some() || req.cookie_0_18(REFRESH_COOKIE).is_some() {
         if let Err(error) = csrf::ensure_request_source_allowed(
             &req,
             &site_url::public_site_urls(state.get_ref().runtime_config()),
@@ -416,7 +430,7 @@ pub async fn logout(state: web::Data<PrimaryAppState>, req: HttpRequest) -> Http
 
     let audit_info = AuditRequestInfo::from_request(&req);
     if let Some(refresh_token) = req
-        .cookie(REFRESH_COOKIE)
+        .cookie_0_18(REFRESH_COOKIE)
         .map(|cookie| cookie.value().to_string())
         && let Err(error) = local::revoke_refresh_token(state.get_ref(), &refresh_token).await
     {
@@ -426,7 +440,7 @@ pub async fn logout(state: web::Data<PrimaryAppState>, req: HttpRequest) -> Http
         return actix_web::ResponseError::error_response(&error);
     }
     for token in [
-        req.cookie(REFRESH_COOKIE)
+        req.cookie_0_18(REFRESH_COOKIE)
             .map(|cookie| cookie.value().to_string()),
         access_cookie_token(&req),
         bearer_token(&req),
@@ -442,9 +456,9 @@ pub async fn logout(state: web::Data<PrimaryAppState>, req: HttpRequest) -> Http
     let secure =
         RuntimeAuthPolicy::from_runtime_config(state.get_ref().runtime_config()).cookie_secure;
     HttpResponse::Ok()
-        .cookie(clear_access_cookie(secure))
-        .cookie(clear_refresh_cookie(secure))
-        .cookie(clear_csrf_cookie(secure))
+        .cookie_0_18(clear_access_cookie(secure))
+        .cookie_0_18(clear_refresh_cookie(secure))
+        .cookie_0_18(clear_csrf_cookie(secure))
         .json(crate::api::response::empty_success())
 }
 
@@ -508,7 +522,7 @@ pub async fn list_sessions(
     let sessions = local::list_auth_sessions(
         state.get_ref(),
         claims.user_id,
-        refresh_cookie_jti(state.get_ref(), &req).as_deref(),
+        refresh_cookie_jti(state.get_ref(), &req).await?.as_deref(),
     )
     .await?;
     Ok(HttpResponse::Ok().json(crate::api::response::success(sessions)))
@@ -533,6 +547,7 @@ pub async fn delete_other_sessions(
     claims: web::ReqData<Claims>,
 ) -> Result<HttpResponse> {
     let current_refresh_jti = refresh_cookie_jti(state.get_ref(), &req)
+        .await?
         .ok_or_else(|| AsterError::auth_token_invalid("missing current refresh session"))?;
     let removed =
         local::revoke_other_auth_sessions(state.get_ref(), claims.user_id, &current_refresh_jti)
@@ -582,7 +597,7 @@ pub async fn delete_session(
     claims: web::ReqData<Claims>,
     path: web::Path<String>,
 ) -> Result<HttpResponse> {
-    let current_refresh_jti = refresh_cookie_jti(state.get_ref(), &req);
+    let current_refresh_jti = refresh_cookie_jti(state.get_ref(), &req).await?;
     let revoked_current = local::revoke_auth_session(
         state.get_ref(),
         claims.user_id,
@@ -613,9 +628,9 @@ pub async fn delete_session(
     let mut response = HttpResponse::Ok();
     if revoked_current {
         response
-            .cookie(clear_access_cookie(secure))
-            .cookie(clear_refresh_cookie(secure))
-            .cookie(clear_csrf_cookie(secure));
+            .cookie_0_18(clear_access_cookie(secure))
+            .cookie_0_18(clear_refresh_cookie(secure))
+            .cookie_0_18(clear_csrf_cookie(secure));
     }
     Ok(response.json(crate::api::response::empty_success()))
 }
@@ -654,6 +669,7 @@ pub async fn put_password(
     let (access_token, refresh_token) = local::issue_tokens_for_session(
         state.get_ref(),
         user.id,
+        &claims.sub,
         user.session_version,
         ctx.ip_address.as_deref(),
         ctx.user_agent.as_deref(),
@@ -665,10 +681,13 @@ pub async fn put_password(
     let access_ttl = u64_to_i64(auth_policy.access_token_ttl_secs, "access token ttl")?;
     let refresh_ttl = u64_to_i64(auth_policy.refresh_token_ttl_secs, "refresh token ttl")?;
     Ok(HttpResponse::Ok()
-        .cookie(build_access_cookie(&access_token, access_ttl, secure))
-        .cookie(build_refresh_cookie(&refresh_token, refresh_ttl, secure))
-        .cookie(build_csrf_cookie(&csrf_token, refresh_ttl, secure))
+        .cookie_0_18(build_access_cookie(&access_token, access_ttl, secure))
+        .cookie_0_18(build_refresh_cookie(&refresh_token, refresh_ttl, secure))
+        .cookie_0_18(build_csrf_cookie(&csrf_token, refresh_ttl, secure))
         .json(crate::api::response::success(AuthTokenResp {
             expires_in: auth_policy.access_token_ttl_secs,
         })))
 }
+
+#[cfg(test)]
+mod tests;

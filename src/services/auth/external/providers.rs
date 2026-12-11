@@ -189,7 +189,10 @@ fn admin_provider_options(
     raw_options: &str,
     legacy_issuer_url: Option<&str>,
 ) -> Result<ExternalAuthProviderOptions> {
-    let mut options = parse_external_auth_provider_options(raw_options);
+    // Admin input, not a stored row: a malformed document is the request's fault.
+    let mut options = parse_external_auth_provider_options(raw_options).map_err(|_| {
+        AsterError::validation_error("external auth provider options must be a JSON object")
+    })?;
     if provider_kind == ExternalAuthProviderKind::Microsoft && options.microsoft.is_none() {
         let Some(legacy_issuer_url) = legacy_issuer_url else {
             return normalize_provider_options(provider_kind, options);
@@ -243,7 +246,7 @@ pub(super) fn external_auth_provider_config(
         key: provider.key.clone(),
         provider_kind: provider.provider_kind,
         protocol: provider.protocol,
-        options: parse_external_auth_provider_options(provider.options.as_ref()),
+        options: parse_external_auth_provider_options(provider.options.as_ref())?,
         issuer_url: provider.issuer_url.clone(),
         authorization_url: provider.authorization_url.clone(),
         token_url: provider.token_url.clone(),
@@ -844,9 +847,16 @@ pub async fn update_provider(
     let provider = if input.enabled.is_some() {
         let txn = transaction::begin(state.writer_db()).await?;
         let result = async {
-            auth_policy_repo::acquire_login_method_lock(&txn).await?;
+            auth_policy_repo::acquire_login_method_lock(&state.forge_stores().system_config, &txn)
+                .await?;
             let current = external_auth_provider_repo::find_by_id(&txn, existing.id).await?;
-            if current.enabled && !auth_policy_repo::any_builtin_login_method_enabled(&txn).await? {
+            if current.enabled
+                && !auth_policy_repo::any_builtin_login_method_enabled(
+                    &state.forge_stores().system_config,
+                    &txn,
+                )
+                .await?
+            {
                 ensure_external_provider_remains_available(&txn, Some(existing.id)).await?;
             }
             external_auth_provider_repo::update(&txn, active).await
@@ -881,9 +891,16 @@ pub async fn delete_provider(state: &impl SharedRuntimeState, id: i64) -> Result
     }
     let txn = transaction::begin(state.writer_db()).await?;
     let result = async {
-        auth_policy_repo::acquire_login_method_lock(&txn).await?;
+        auth_policy_repo::acquire_login_method_lock(&state.forge_stores().system_config, &txn)
+            .await?;
         let current = external_auth_provider_repo::find_by_id(&txn, id).await?;
-        if current.enabled && !auth_policy_repo::any_builtin_login_method_enabled(&txn).await? {
+        if current.enabled
+            && !auth_policy_repo::any_builtin_login_method_enabled(
+                &state.forge_stores().system_config,
+                &txn,
+            )
+            .await?
+        {
             ensure_external_provider_remains_available(&txn, Some(id)).await?;
         }
         external_auth_provider_repo::delete(&txn, id).await

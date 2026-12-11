@@ -1,7 +1,7 @@
 use aster_forge_cache::CacheConfig;
-use aster_forge_cache::{CacheExt, create_cache};
+use aster_forge_cache::{CacheExt, CacheMetrics, CacheScope, RedisEvictionPolicy};
 use testcontainers::{
-    GenericImage,
+    GenericImage, ImageExt,
     core::{IntoContainerPort, WaitFor},
     runners::AsyncRunner,
 };
@@ -16,7 +16,13 @@ fn cache_config(backend: &str, default_ttl: u64) -> CacheConfig {
 
 #[tokio::test]
 async fn test_create_cache_memory_backend_preserves_runtime_semantics() {
-    let cache = create_cache(&cache_config("memory", 60)).await;
+    let cache = aster_forge_cache::create_cache(
+        &cache_config("memory", 60),
+        aster_forge_cache::CacheBackendFailurePolicy::ReturnError,
+        CacheMetrics::disabled(),
+    )
+    .await
+    .expect("the test cache should build");
 
     assert_eq!(cache.backend_name(), "memory");
     cache.health_check().await.unwrap();
@@ -45,7 +51,13 @@ async fn test_create_cache_memory_backend_preserves_runtime_semantics() {
 
 #[tokio::test]
 async fn test_memory_cache_round_trips_json_and_ignores_invalid_json() {
-    let cache = create_cache(&cache_config("memory", 60)).await;
+    let cache = aster_forge_cache::create_cache(
+        &cache_config("memory", 60),
+        aster_forge_cache::CacheBackendFailurePolicy::ReturnError,
+        CacheMetrics::disabled(),
+    )
+    .await
+    .expect("the test cache should build");
 
     assert_eq!(cache.backend_name(), "memory");
     cache.set("json", &vec!["alpha", "beta"], Some(60)).await;
@@ -59,8 +71,35 @@ async fn test_memory_cache_round_trips_json_and_ignores_invalid_json() {
 }
 
 #[tokio::test]
+async fn test_unknown_cache_backend_is_a_configuration_error() {
+    // A configuration error never falls back to memory, whatever the availability policy.
+    for policy in [
+        aster_forge_cache::CacheBackendFailurePolicy::ReturnError,
+        aster_forge_cache::CacheBackendFailurePolicy::FallbackToMemory,
+    ] {
+        let refused = aster_forge_cache::create_cache(
+            &cache_config("unknown-backend", 60),
+            policy,
+            CacheMetrics::disabled(),
+        )
+        .await;
+
+        assert!(matches!(
+            refused,
+            Err(aster_forge_cache::CacheError::InvalidConfiguration { .. })
+        ));
+    }
+}
+
+#[tokio::test]
 async fn test_memory_cache_delete_and_invalidate_prefix_remove_entries_and_reservations() {
-    let cache = create_cache(&cache_config("unknown-backend", 60)).await;
+    let cache = aster_forge_cache::create_cache(
+        &cache_config("memory", 60),
+        aster_forge_cache::CacheBackendFailurePolicy::ReturnError,
+        CacheMetrics::disabled(),
+    )
+    .await
+    .expect("the test cache should build");
 
     cache.set_bytes("folder:1", b"one".to_vec(), Some(60)).await;
     cache.set_bytes("folder:2", b"two".to_vec(), Some(60)).await;
@@ -90,7 +129,13 @@ async fn test_memory_cache_delete_and_invalidate_prefix_remove_entries_and_reser
 
 #[tokio::test]
 async fn test_memory_cache_set_if_absent_is_atomic_for_concurrent_callers() {
-    let cache = create_cache(&cache_config("memory", 60)).await;
+    let cache = aster_forge_cache::create_cache(
+        &cache_config("memory", 60),
+        aster_forge_cache::CacheBackendFailurePolicy::ReturnError,
+        CacheMetrics::disabled(),
+    )
+    .await
+    .expect("the test cache should build");
     let mut tasks = Vec::new();
 
     for i in 0..24 {
@@ -115,7 +160,13 @@ async fn test_memory_cache_set_if_absent_is_atomic_for_concurrent_callers() {
 
 #[tokio::test]
 async fn test_memory_cache_zero_ttl_entries_expire_immediately() {
-    let cache = create_cache(&cache_config("memory", 60)).await;
+    let cache = aster_forge_cache::create_cache(
+        &cache_config("memory", 60),
+        aster_forge_cache::CacheBackendFailurePolicy::ReturnError,
+        CacheMetrics::disabled(),
+    )
+    .await
+    .expect("the test cache should build");
 
     cache.set_bytes("expired", b"value".to_vec(), Some(0)).await;
     assert_eq!(cache.get_bytes("expired").await, None);
@@ -134,13 +185,23 @@ async fn test_memory_cache_zero_ttl_entries_expire_immediately() {
 }
 
 #[tokio::test]
-async fn test_redis_backend_with_invalid_url_falls_back_to_memory() {
-    let cache = create_cache(&CacheConfig {
-        backend: "redis".to_string(),
-        endpoint: "not a redis url".into(),
-        default_ttl: 60,
-    })
-    .await;
+async fn test_unreachable_redis_falls_back_to_memory_under_the_fallback_policy() {
+    // A free local port: the Redis endpoint is valid but nothing answers (an availability
+    // failure; a configuration error never falls back).
+    let listener = std::net::TcpListener::bind("127.0.0.1:0").expect("reserve a local port");
+    let endpoint = format!("redis://{}/0", listener.local_addr().expect("local port"));
+    drop(listener);
+    let cache = aster_forge_cache::create_cache(
+        &CacheConfig {
+            backend: "redis".to_string(),
+            endpoint: endpoint.into(),
+            default_ttl: 60,
+        },
+        aster_forge_cache::CacheBackendFailurePolicy::FallbackToMemory,
+        CacheMetrics::disabled(),
+    )
+    .await
+    .expect("an unreachable Redis falls back to memory");
 
     assert_eq!(cache.backend_name(), "memory");
     cache
@@ -161,12 +222,17 @@ async fn test_redis_cache_round_trips_against_real_redis_container() {
         .get_host_port_ipv4(IntoContainerPort::tcp(6379))
         .await
         .expect("resolve mapped Redis port");
-    let cache = create_cache(&CacheConfig {
-        backend: "redis".to_string(),
-        endpoint: format!("redis://127.0.0.1:{port}/0").into(),
-        default_ttl: 60,
-    })
-    .await;
+    let cache = aster_forge_cache::create_cache(
+        &CacheConfig {
+            backend: "redis".to_string(),
+            endpoint: format!("redis://127.0.0.1:{port}/0").into(),
+            default_ttl: 60,
+        },
+        aster_forge_cache::CacheBackendFailurePolicy::ReturnError,
+        CacheMetrics::disabled(),
+    )
+    .await
+    .expect("the test cache should build");
 
     assert_eq!(cache.backend_name(), "redis");
     cache.health_check().await.unwrap();
@@ -204,4 +270,174 @@ async fn test_redis_cache_round_trips_against_real_redis_container() {
 
     cache.delete("other:1").await;
     assert_eq!(cache.get_bytes("other:1").await, None);
+}
+
+async fn start_redis(
+    tag: &str,
+    args: &[&str],
+) -> (testcontainers::ContainerAsync<GenericImage>, CacheConfig) {
+    let mut cmd = vec!["redis-server".to_string()];
+    cmd.extend(args.iter().map(|arg| (*arg).to_string()));
+    let container = GenericImage::new("redis", tag)
+        .with_exposed_port(IntoContainerPort::tcp(6379))
+        .with_wait_for(WaitFor::message_on_stdout("Ready to accept connections"))
+        .with_cmd(cmd)
+        .start()
+        .await
+        .expect("failed to start Redis test container");
+    let port = container
+        .get_host_port_ipv4(IntoContainerPort::tcp(6379))
+        .await
+        .expect("resolve mapped Redis port");
+    let config = CacheConfig {
+        backend: "redis".to_string(),
+        endpoint: format!("redis://127.0.0.1:{port}/0").into(),
+        default_ttl: 60,
+    };
+    (container, config)
+}
+
+fn rate_limit_config(redis_eviction: RedisEvictionPolicy) -> aster_drive::config::RateLimitConfig {
+    aster_drive::config::RateLimitConfig {
+        redis_eviction,
+        ..Default::default()
+    }
+}
+
+#[tokio::test]
+async fn rate_limiting_refuses_to_start_on_an_evicting_redis_unless_accepted() {
+    let (_container, config) = start_redis(
+        "7-alpine",
+        &["--maxmemory", "64mb", "--maxmemory-policy", "allkeys-lru"],
+    )
+    .await;
+    let cache = aster_forge_cache::create_cache(
+        &config,
+        aster_forge_cache::CacheBackendFailurePolicy::ReturnError,
+        CacheMetrics::disabled(),
+    )
+    .await
+    .expect("the test cache should build");
+    assert_eq!(cache.backend_name(), "redis");
+
+    // The checks guard the shared limiter itself, so disabling the route tiers does not skip them.
+    let refused = aster_drive::api::middleware::rate_limit::start_rate_limiter(
+        cache.clone(),
+        &aster_drive::config::RateLimitConfig {
+            enabled: false,
+            ..rate_limit_config(RedisEvictionPolicy::RequireNoEviction)
+        },
+        std::sync::Arc::new(aster_forge_utils::time::SystemClock),
+    )
+    .await;
+    let error = refused.expect_err("an evicting Redis must refuse startup");
+    let message = error.message();
+    assert!(
+        message.starts_with("the shared rate limiter cannot start")
+            && message.contains("[rate_limit] enabled = false")
+            && message.contains("redis_eviction"),
+        "{error}"
+    );
+
+    let accepted = aster_drive::api::middleware::rate_limit::start_rate_limiter(
+        cache,
+        &rate_limit_config(RedisEvictionPolicy::AcceptEvictionRisk),
+        std::sync::Arc::new(aster_forge_utils::time::SystemClock),
+    )
+    .await
+    .expect("an accepted eviction risk starts");
+    assert_eq!(accepted.scope(), CacheScope::Shared);
+}
+
+#[tokio::test]
+async fn rate_limiting_refuses_to_start_on_redis_before_5() {
+    let (_container, config) = start_redis("4-alpine", &[]).await;
+    let cache = aster_forge_cache::create_cache(
+        &config,
+        aster_forge_cache::CacheBackendFailurePolicy::ReturnError,
+        CacheMetrics::disabled(),
+    )
+    .await
+    .expect("the test cache should build");
+    assert_eq!(cache.backend_name(), "redis");
+
+    let refused = aster_drive::api::middleware::rate_limit::start_rate_limiter(
+        cache,
+        &rate_limit_config(RedisEvictionPolicy::AcceptEvictionRisk),
+        std::sync::Arc::new(aster_forge_utils::time::SystemClock),
+    )
+    .await;
+    assert!(
+        refused.is_err(),
+        "Redis 4 has no GCRA support Forge accepts"
+    );
+}
+
+#[actix_web::test]
+async fn instances_on_one_redis_share_the_auth_allowance() {
+    use actix_web::{App, HttpResponse, test, web};
+    use aster_drive::api::middleware::rate_limit::{RouteLimiters, start_rate_limiter};
+    use aster_forge_middleware::actix::rate_limit::RateLimit;
+    use aster_forge_middleware::shared::rate_limit::RateLimitMetrics;
+
+    let (_container, cache_config) = start_redis("7-alpine", &[]).await;
+    let config = aster_drive::config::RateLimitConfig {
+        enabled: true,
+        auth: aster_drive::config::RateLimitTier {
+            seconds_per_request: std::num::NonZeroU64::new(3600).unwrap(),
+            burst_size: std::num::NonZeroU32::new(1).unwrap(),
+        },
+        ..rate_limit_config(RedisEvictionPolicy::RequireNoEviction)
+    };
+    // Two instances: each builds its own cache connection and limiter, as a process would.
+    let mut instances = Vec::new();
+    for _ in 0..2 {
+        let cache = aster_forge_cache::create_cache(
+            &cache_config,
+            aster_forge_cache::CacheBackendFailurePolicy::ReturnError,
+            CacheMetrics::disabled(),
+        )
+        .await
+        .expect("the test cache should build");
+        let limiter = start_rate_limiter(
+            cache,
+            &config,
+            std::sync::Arc::new(aster_forge_utils::time::SystemClock),
+        )
+        .await
+        .unwrap();
+        assert_eq!(limiter.scope(), CacheScope::Shared);
+        let limiters = RouteLimiters::new(
+            &limiter,
+            &config,
+            &aster_drive::config::NetworkTrustConfig::default(),
+            &RateLimitMetrics::disabled(),
+        )
+        .unwrap();
+        instances.push(
+            test::init_service(
+                App::new().service(
+                    web::resource("/probe")
+                        .wrap(RateLimit::new(&limiters.auth))
+                        .route(web::post().to(|| async { HttpResponse::Ok().finish() })),
+                ),
+            )
+            .await,
+        );
+    }
+    let request = || {
+        test::TestRequest::post()
+            .uri("/probe")
+            .peer_addr("192.0.2.10:1234".parse().unwrap())
+            .to_request()
+    };
+
+    assert_eq!(
+        test::call_service(&instances[0], request()).await.status(),
+        200
+    );
+    assert_eq!(
+        test::call_service(&instances[1], request()).await.status(),
+        429
+    );
 }

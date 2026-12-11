@@ -1,11 +1,9 @@
 //! API 路由：`tasks`。
 
 use crate::api::middleware::auth::JwtAuth;
-use crate::api::middleware::rate_limit;
 #[cfg(all(debug_assertions, feature = "openapi"))]
 use crate::api::response::ApiResponse;
 use crate::api::routes::team_scope;
-use crate::config::{NetworkTrustConfig, RateLimitConfig};
 use crate::errors::Result;
 use crate::runtime::PrimaryAppState;
 use crate::services::{
@@ -24,14 +22,13 @@ use aster_forge_middleware::actix::rate_limit::RateLimit;
 /// Builds the personal `/api/v1/tasks` route scope behind JWT auth and the API rate
 /// limiter (background task list, retry, cancel, offline download).
 pub fn routes(
-    rl: &RateLimitConfig,
-    network_trust: &NetworkTrustConfig,
+    limiters: &crate::api::middleware::rate_limit::RouteLimiters,
 ) -> impl actix_web::dev::HttpServiceFactory + use<> {
-    let limiter = rate_limit::build_rate_limit(&rl.api, &network_trust.trusted_proxies);
+    let limiter = limiters.api.clone();
 
     web::scope("/tasks")
         .wrap(JwtAuth)
-        .wrap(Condition::new(rl.enabled, RateLimit::new(&limiter)))
+        .wrap(Condition::new(limiters.enabled, RateLimit::new(&limiter)))
         .route("", web::get().to(list_tasks))
         .route("/offline-download", web::post().to(create_offline_download))
         .route("/{id}", web::get().to(get_task))

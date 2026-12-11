@@ -240,11 +240,10 @@ pub(in crate::services::remote::storage_target) async fn load_connection_from_ta
             "remote storage target credential schema version",
         )
         .and_then(|value| {
-            u32::try_from(value).map_err(|_| {
-                aster_forge_utils::UtilsError::numeric_conversion(format!(
-                    "remote storage target credential schema version exceeds u32 range: {value}"
-                ))
-            })
+            aster_forge_utils::numbers::usize_to_u32(
+                value,
+                "remote storage target credential schema version",
+            )
         })
         .map_err(|error| AsterError::database_operation(error.to_string()))?;
         let expected_schema_version = connector

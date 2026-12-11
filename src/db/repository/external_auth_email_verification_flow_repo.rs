@@ -119,7 +119,7 @@ pub async fn cleanup_expired(db: &DatabaseConnection, now: chrono::DateTime<Utc>
 
 /// Called inside the authenticated completion transaction. SQL locks lifecycle state before
 /// deciding consumption; SQLite obtains writer admission before its first snapshot read.
-pub async fn lock_by_id<C: ConnectionTrait>(
+pub async fn lock_by_id<C: aster_forge_db::transaction::InTransaction>(
     db: &C,
     id: i64,
 ) -> Result<Option<external_auth_email_verification_flow::Model>> {
@@ -139,5 +139,10 @@ pub async fn lock_by_id<C: ConnectionTrait>(
     ExternalAuthEmailVerificationFlow::find_by_id(id)
         .one_for_update(db)
         .await
+        .map(|locked| {
+            locked
+                .into_option()
+                .map(aster_forge_db::lock::Locked::into_row)
+        })
         .map_err(AsterError::from)
 }

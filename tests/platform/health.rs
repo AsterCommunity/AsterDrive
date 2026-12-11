@@ -21,13 +21,11 @@ async fn follower_readiness_tracks_each_enabled_binding_and_setup() {
     };
 
     struct ReadinessProbe(Arc<AtomicBool>);
-    impl aster_forge_metrics::DbMetricsRecorder for ReadinessProbe {
+    impl aster_forge_metrics::MetricsRecorder for ReadinessProbe {
         fn enabled(&self) -> bool {
             true
         }
-        fn record_db_query(&self, _: &aster_forge_metrics::DbQueryMetric) {}
-    }
-    impl aster_forge_metrics::MetricsRecorder for ReadinessProbe {
+
         fn role_readiness(&self, ready: bool) {
             self.0.store(ready, Ordering::SeqCst);
         }

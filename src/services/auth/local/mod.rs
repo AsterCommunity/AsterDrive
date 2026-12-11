@@ -253,6 +253,8 @@ impl From<AuthUserInfo> for user::ActiveModel {
             id: Set(info.id),
             username: Set(info.username),
             email: Set(info.email),
+            // Never changed after insert; the projection does not carry it.
+            public_id: ActiveValue::NotSet,
             password_hash: ActiveValue::NotSet,
             role: Set(info.role),
             status: Set(info.status),
@@ -553,7 +555,14 @@ pub async fn log_logout_for_token(
     token: &str,
     request_info: &AuditRequestInfo,
 ) -> bool {
-    let Ok(claims) = verify_token(token, &state.config().auth.jwt_secret) else {
+    let Ok(claims) = verify_token(
+        state.writer_db(),
+        token,
+        &state.config().auth.jwt_secret,
+        &state.forge_stores().time_source,
+    )
+    .await
+    else {
         return false;
     };
 

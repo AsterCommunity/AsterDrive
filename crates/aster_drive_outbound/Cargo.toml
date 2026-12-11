@@ -22,6 +22,9 @@ tokio = { workspace = true, features = ["net", "time"] }
 tokio-util = { workspace = true, features = ["rt"] }
 
 [dev-dependencies]
+# The product selects the TLS backend on aster_forge_http; this crate's own TLS tests select the
+# same one.
+aster_forge_http = { workspace = true, features = ["rustls-aws-lc-rs"] }
 tracing-subscriber.workspace = true
 rcgen.workspace = true
 tokio-rustls.workspace = true

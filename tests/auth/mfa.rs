@@ -3,7 +3,6 @@ use crate::common;
 use actix_web::{body::MessageBody, http::StatusCode, test};
 use aster_drive::config::{auth_runtime, mail};
 use aster_drive::services::auth::mfa::totp;
-use aster_drive_model::entities::audit_log;
 use aster_drive_model::entities::{mfa_factor, mfa_totp_used_step};
 use aster_drive_model::types::AuditAction;
 use chrono::{Duration, Utc};
@@ -14,6 +13,13 @@ use sea_orm::{
 use serde_json::Value;
 use std::{any::Any, sync::Arc};
 
+/// A relay's permanent refusal (550), as Forge's SMTP sender reports it.
+fn refused_delivery() -> aster_forge_mail::MailDeliveryError {
+    aster_forge_mail::MailDeliveryError::Smtp(
+        aster_forge_mail::SmtpFailure::refused(550).expect("550 is a permanent reply"),
+    )
+}
+
 #[derive(Default)]
 struct FailingMailSender;
 
@@ -23,9 +29,11 @@ impl aster_forge_mail::MailSender for FailingMailSender {
         &self,
         _message: aster_forge_mail::MailMessage,
     ) -> aster_forge_mail::MailSendResult<()> {
-        Err(aster_forge_mail::MailDeliveryError::Delivery(
-            "forced mail delivery failure".to_string(),
-        ))
+        Err(refused_delivery())
+    }
+
+    fn send_timeout(&self) -> aster_forge_mail::MailSendTimeout {
+        aster_forge_mail::MailSendTimeout::DEFAULT
     }
 
     fn as_any(&self) -> &dyn Any {
@@ -249,23 +257,26 @@ async fn find_mfa_flow_by_token(
 }
 
 async fn audit_entries(
-    db: &sea_orm::DatabaseConnection,
+    store: &aster_forge_audit::AuditLogStore,
     action: AuditAction,
-) -> Vec<audit_log::Model> {
-    audit_log::Entity::find()
-        .filter(audit_log::Column::Action.eq(action))
-        .order_by_asc(audit_log::Column::Id)
-        .all(db)
-        .await
-        .expect("audit query should succeed")
+) -> Vec<aster_forge_audit::AuditLogEntry> {
+    {
+        let mut entries: Vec<_> = common::audit_entries(store, None)
+            .await
+            .into_iter()
+            .filter(|entry| entry.action == AsRef::<str>::as_ref(&(action)))
+            .collect();
+        entries.sort_by_key(|entry| entry.id);
+        entries
+    }
 }
 
-async fn audit_count(db: &sea_orm::DatabaseConnection, action: AuditAction) -> u64 {
-    audit_log::Entity::find()
-        .filter(audit_log::Column::Action.eq(action))
-        .count(db)
+async fn audit_count(store: &aster_forge_audit::AuditLogStore, action: AuditAction) -> u64 {
+    common::audit_entries(store, None)
         .await
-        .expect("audit count should succeed")
+        .into_iter()
+        .filter(|entry| entry.action == AsRef::<str>::as_ref(&(action)))
+        .count() as u64
 }
 
 async fn account_budget(
@@ -859,6 +870,7 @@ async fn test_email_code_send_records_mail_delivery_and_security_audits() {
     let state = common::setup().await;
     apply_email_code_login_config(&state, false);
     let db = state.writer_db().clone();
+    let audit_logs = state.forge_stores.audit_logs.clone();
     let app = create_test_app!(state.clone());
     register_user(&app, "emailaudit", "emailaudit@example.com", "password123").await;
 
@@ -875,7 +887,7 @@ async fn test_email_code_send_records_mail_delivery_and_security_audits() {
     aster_drive::services::ops::audit::flush(&state)
         .await
         .unwrap();
-    let mail_entries = audit_entries(&db, AuditAction::MailSend).await;
+    let mail_entries = audit_entries(&audit_logs, AuditAction::MailSend).await;
     assert_eq!(mail_entries.len(), 1);
     let mail_entry = &mail_entries[0];
     assert_eq!(mail_entry.user_id, flow.user_id);
@@ -889,7 +901,7 @@ async fn test_email_code_send_records_mail_delivery_and_security_audits() {
     assert!(details.get("attempt_count").is_none());
     assert!(details.get("error").is_none());
 
-    let security_entries = audit_entries(&db, AuditAction::UserMfaEmailCodeSend).await;
+    let security_entries = audit_entries(&audit_logs, AuditAction::UserMfaEmailCodeSend).await;
     assert_eq!(security_entries.len(), 1);
     assert_eq!(security_entries[0].user_id, flow.user_id);
     assert_eq!(security_entries[0].entity_type, "mfa_factor");
@@ -1198,7 +1210,8 @@ async fn test_email_code_delivery_failure_consumes_created_code() {
     apply_email_code_login_config(&state, false);
     state.mail_sender = Arc::new(FailingMailSender);
     let db = state.writer_db().clone();
-    let app = create_test_app!(state);
+    let audit_logs = state.forge_stores.audit_logs.clone();
+    let app = create_test_app!(state.clone());
     register_user(&app, "emailfail", "emailfail@example.com", "password123").await;
 
     let resp = login_raw(&app, "emailfail", "password123").await;
@@ -1220,7 +1233,10 @@ async fn test_email_code_delivery_failure_consumes_created_code() {
         .unwrap();
     assert!(code_row.consumed_at.is_some());
 
-    let failed_entries = audit_entries(&db, AuditAction::MailDeliveryFailed).await;
+    aster_drive::services::ops::audit::flush(&state)
+        .await
+        .unwrap();
+    let failed_entries = audit_entries(&audit_logs, AuditAction::MailDeliveryFailed).await;
     assert_eq!(failed_entries.len(), 1);
     let details: Value =
         serde_json::from_str(failed_entries[0].details.as_deref().unwrap()).unwrap();
@@ -1228,10 +1244,13 @@ async fn test_email_code_delivery_failure_consumes_created_code() {
     assert_eq!(details["template_code"], "login_email_code");
     assert_eq!(
         details["error"],
-        "Mail Delivery Failed: forced mail delivery failure"
+        aster_drive::errors::AsterError::from(refused_delivery()).to_string()
     );
-    assert_eq!(audit_count(&db, AuditAction::MailSend).await, 0);
-    assert_eq!(audit_count(&db, AuditAction::UserMfaEmailCodeSend).await, 0);
+    assert_eq!(audit_count(&audit_logs, AuditAction::MailSend).await, 0);
+    assert_eq!(
+        audit_count(&audit_logs, AuditAction::UserMfaEmailCodeSend).await,
+        0
+    );
 }
 
 #[tokio::test]

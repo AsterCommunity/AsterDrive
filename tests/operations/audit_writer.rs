@@ -3,11 +3,10 @@
 use crate::common;
 use actix_web::test;
 use aster_drive::{api::pagination::AdminAuditLogSortBy, services::ops::audit};
-use aster_drive_model::entities::audit_log;
 use aster_forge_api::SortOrder;
 use aster_forge_audit::{AuditLogBufferConfig, AuditWriter};
 use aster_forge_runtime::{BufferedWriterState, OverflowPolicy};
-use sea_orm::{ConnectionTrait, EntityTrait, PaginatorTrait};
+use sea_orm::ConnectionTrait;
 use std::{sync::Arc, time::Duration};
 use tokio::time::Instant;
 
@@ -42,20 +41,18 @@ async fn writers_and_follower_views_have_explicit_instance_ownership() {
     assert_eq!(second.audit_writer.snapshot().queued, 0);
     audit::flush(&second).await.unwrap();
     assert_eq!(
-        audit_log::Entity::find()
-            .count(second.writer_db())
+        common::audit_entries(&second.forge_stores.audit_logs, None)
             .await
-            .unwrap(),
+            .len(),
         0
     );
     audit::flush(&first).await.unwrap();
     record(&first).await;
     audit::flush(&first).await.unwrap();
     assert_eq!(
-        audit_log::Entity::find()
-            .count(first.writer_db())
+        common::audit_entries(&first.forge_stores.audit_logs, None)
             .await
-            .unwrap(),
+            .len(),
         2
     );
     first
@@ -85,7 +82,7 @@ async fn best_effort_admission_rejection_preserves_folder_creation() {
         .await;
     // A one-record rejecting buffer exercises Full as well as NotRunning/Stopped.
     let writer = Arc::new(AuditWriter::with_config(
-        state.writer_db().clone(),
+        state.forge_stores.audit_logs.clone(),
         AuditLogBufferConfig::new(1, 100, Duration::from_secs(3600)),
         OverflowPolicy::Reject,
         None,
@@ -123,17 +120,17 @@ async fn query_export_and_cleanup_reject_incomplete_persistence_without_exposing
     // A deterministic DB-level rejection is portable across supported databases.
     state
         .writer_db()
-        .execute_unprepared("DROP TABLE audit_logs")
+        .execute_unprepared("DROP TABLE aster_forge_audit_logs")
         .await
         .unwrap();
-    state.audit_writer = Arc::new(AuditWriter::new(state.writer_db().clone()));
+    state.audit_writer = Arc::new(AuditWriter::new(state.forge_stores.audit_logs.clone()));
     state.audit_writer.start().await.unwrap();
     record(&state).await;
     let error = audit::query(
         &state,
         Default::default(),
         10,
-        0,
+        None,
         AdminAuditLogSortBy::CreatedAt,
         SortOrder::Desc,
     )
@@ -177,6 +174,7 @@ async fn mandatory_audit_failure_rolls_back_the_product_transaction() {
         .unwrap();
     // Invalid request is rejected by the DB helper, without admission into memory.
     let error = audit::log_with_transaction(
+        &state.forge_stores.audit_logs,
         &transaction,
         &state.runtime_config,
         audit::AuditLogInput {
@@ -212,7 +210,7 @@ async fn direct_failure_stays_owned_and_does_not_replay_successful_batch_records
     let mut state = common::setup().await;
     state.audit_writer.stop(Instant::now()).await;
     state.audit_writer = Arc::new(AuditWriter::with_config(
-        state.writer_db().clone(),
+        state.forge_stores.audit_logs.clone(),
         AuditLogBufferConfig::new(1, 100, Duration::from_secs(3600)),
         OverflowPolicy::DirectWrite,
         None,
@@ -223,13 +221,13 @@ async fn direct_failure_stays_owned_and_does_not_replay_successful_batch_records
     // rejected before admission and must not occupy the retained direct lane.
     let trigger = match state.writer_db().get_database_backend() {
         sea_orm::DbBackend::Sqlite => {
-            "CREATE TRIGGER reject_direct_audit BEFORE INSERT ON audit_logs WHEN NEW.entity_id = 8 BEGIN SELECT RAISE(ABORT, 'injected audit persistence failure'); END"
+            "CREATE TRIGGER reject_direct_audit BEFORE INSERT ON aster_forge_audit_logs WHEN NEW.entity_id = 8 BEGIN SELECT RAISE(ABORT, 'injected audit persistence failure'); END"
         }
         sea_orm::DbBackend::Postgres => {
-            "CREATE FUNCTION reject_direct_audit() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN IF NEW.entity_id = 8 THEN RAISE EXCEPTION 'injected audit persistence failure'; END IF; RETURN NEW; END $$; CREATE TRIGGER reject_direct_audit BEFORE INSERT ON audit_logs FOR EACH ROW EXECUTE FUNCTION reject_direct_audit();"
+            "CREATE FUNCTION reject_direct_audit() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN IF NEW.entity_id = 8 THEN RAISE EXCEPTION 'injected audit persistence failure'; END IF; RETURN NEW; END $$; CREATE TRIGGER reject_direct_audit BEFORE INSERT ON aster_forge_audit_logs FOR EACH ROW EXECUTE FUNCTION reject_direct_audit();"
         }
         sea_orm::DbBackend::MySql => {
-            "CREATE TRIGGER reject_direct_audit BEFORE INSERT ON audit_logs FOR EACH ROW BEGIN IF NEW.entity_id = 8 THEN SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT = 'injected audit persistence failure'; END IF; END"
+            "CREATE TRIGGER reject_direct_audit BEFORE INSERT ON aster_forge_audit_logs FOR EACH ROW BEGIN IF NEW.entity_id = 8 THEN SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT = 'injected audit persistence failure'; END IF; END"
         }
         _ => panic!("unsupported test database backend"),
     };
@@ -259,14 +257,16 @@ async fn direct_failure_stays_owned_and_does_not_replay_successful_batch_records
     assert_eq!(report.snapshot.persisted, 1);
     assert_eq!(report.snapshot.queued, 0);
     assert_eq!(report.snapshot.direct_pending, 1);
-    assert_eq!(state.audit_writer.unconfirmed()[0].entity_id, Some(8));
+    assert_eq!(
+        state.audit_writer.unconfirmed()[0].request().entity_id,
+        Some(8)
+    );
     state.audit_writer.retry_failed();
     state.audit_writer.stop(Instant::now()).await;
     assert_eq!(
-        audit_log::Entity::find()
-            .count(state.writer_db())
+        common::audit_entries(&state.forge_stores.audit_logs, None)
             .await
-            .unwrap(),
+            .len(),
         1
     );
 }
@@ -287,7 +287,7 @@ async fn query_and_export_deadlines_leave_records_owned_and_join_before_database
         &state,
         Default::default(),
         10,
-        0,
+        None,
         AdminAuditLogSortBy::CreatedAt,
         SortOrder::Desc,
     )
@@ -312,12 +312,69 @@ async fn query_and_export_deadlines_leave_records_owned_and_join_before_database
     tokio::time::resume();
     transaction.rollback().await.unwrap();
     assert_eq!(
-        audit_log::Entity::find()
-            .count(state.writer_db())
+        common::audit_entries(&state.forge_stores.audit_logs, None)
             .await
-            .unwrap(),
+            .len(),
         0
     );
+}
+
+/// An accepted record whose write fails is logged by class, without its contents or the database
+/// error, and stays with the writer.
+#[tokio::test]
+async fn a_failed_write_logs_its_class_without_request_details() {
+    use sea_orm::ConnectionTrait;
+    use tracing::instrument::WithSubscriber;
+    let mut state = common::setup().await;
+    state.audit_writer.stop(Instant::now()).await;
+    // The second record overflows the queue into the direct-write lane, which reports its result.
+    state.audit_writer = Arc::new(AuditWriter::with_config(
+        state.forge_stores.audit_logs.clone(),
+        AuditLogBufferConfig::new(1, 100, Duration::from_secs(3600)),
+        OverflowPolicy::DirectWrite,
+        None,
+    ));
+    state
+        .writer_db()
+        .execute_unprepared("DROP TABLE aster_forge_audit_logs")
+        .await
+        .unwrap();
+    let directory = aster_forge_test::temp::TestTempDir::new("audit-write-failure-logs");
+    let path = directory.join("events.log");
+    let subscriber = tracing_subscriber::fmt()
+        .without_time()
+        .with_ansi(false)
+        .with_writer(std::sync::Mutex::new(std::fs::File::create(&path).unwrap()))
+        .finish();
+    async {
+        state.audit_writer.start().await.unwrap();
+        for _ in 0..2 {
+            audit::log_with_writer_and_config(
+                &state.audit_writer,
+                &state.runtime_config,
+                audit::AuditLogInput {
+                    ctx: &audit::AuditContext::system(),
+                    action: audit::AuditAction::FileDownload,
+                    entity_type: audit::AuditEntityType::File,
+                    entity_id: Some(1),
+                    entity_name: Some("DO_NOT_LOG_AUDIT_REQUEST"),
+                },
+                || Some(serde_json::json!({"password": "DO_NOT_LOG_AUDIT_REQUEST"})),
+            )
+            .await;
+        }
+    }
+    .with_subscriber(subscriber)
+    .await;
+    let logs = std::fs::read_to_string(path).unwrap();
+    assert!(
+        logs.contains("audit direct write failed") && logs.contains("file_download"),
+        "{logs}"
+    );
+    assert!(!logs.contains("DO_NOT_LOG_AUDIT_REQUEST"), "{logs}");
+    assert!(!logs.contains("aster_forge_audit_logs"), "{logs}");
+    state.audit_writer.stop(Instant::now()).await;
+    assert_eq!(state.audit_writer.unconfirmed().len(), 2);
 }
 
 #[tokio::test]
@@ -326,7 +383,7 @@ async fn best_effort_failures_log_safe_action_and_reason_without_request_details
     let mut state = common::setup().await;
     state.audit_writer.stop(Instant::now()).await;
     state.audit_writer = Arc::new(AuditWriter::with_config(
-        state.writer_db().clone(),
+        state.forge_stores.audit_logs.clone(),
         AuditLogBufferConfig::new(1, 100, Duration::from_secs(3600)),
         OverflowPolicy::Reject,
         None,
@@ -344,8 +401,8 @@ async fn best_effort_failures_log_safe_action_and_reason_without_request_details
         state.audit_writer.start().await.unwrap();
         record(&state).await;
         record(&state).await; // Full also rejects without direct fallback.
-        audit::log_with_db_and_config(
-            state.writer_db(),
+        audit::log_with_writer_and_config(
+            &state.audit_writer,
             &state.runtime_config,
             audit::AuditLogInput {
                 ctx: &audit::AuditContext::system(),
@@ -364,7 +421,7 @@ async fn best_effort_failures_log_safe_action_and_reason_without_request_details
     for expected in [
         "writer not running",
         "writer full",
-        "best-effort direct audit write failed",
+        "invalid fields",
         "file_download",
     ] {
         assert!(
@@ -379,10 +436,9 @@ async fn best_effort_failures_log_safe_action_and_reason_without_request_details
         .await;
     assert_eq!(report.snapshot.persisted, 1);
     assert_eq!(
-        audit_log::Entity::find()
-            .count(state.writer_db())
+        common::audit_entries(&state.forge_stores.audit_logs, None)
             .await
-            .unwrap(),
+            .len(),
         1
     );
 }

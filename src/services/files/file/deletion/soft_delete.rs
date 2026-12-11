@@ -7,7 +7,6 @@ use crate::services::{
 };
 use aster_drive_model::entities::file;
 use aster_forge_db::transaction;
-use sea_orm::ConnectionTrait;
 
 pub(crate) async fn delete_in_scope(
     state: &PrimaryAppState,
@@ -52,7 +51,9 @@ pub(crate) async fn delete_in_scope(
 ///
 /// 所有入口传递实际锁凭据；协议不能用裸 boolean 绕过产品层锁校验。
 /// 父集合成员移除与目标内容修改是两个独立约束，都在同一个 writer transaction 内验证。
-pub(crate) async fn delete_in_scope_on<C: ConnectionTrait>(
+pub(crate) async fn delete_in_scope_on<
+    C: aster_forge_db::transaction::InTransaction + crate::db::authority::AuthorityConnection,
+>(
     db: &C,
     scope: WorkspaceStorageScope,
     id: i64,

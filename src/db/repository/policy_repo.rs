@@ -25,10 +25,18 @@ pub async fn find_by_id<C: ConnectionTrait>(db: &C, id: i64) -> Result<storage_p
 /// Loads a policy under an exclusive row lock inside the caller's transaction
 /// (row locking only on PostgreSQL/MySQL; SQLite relies on its single-writer
 /// semantics). Returns the policy-not-found error when absent.
-pub async fn lock_by_id<C: ConnectionTrait>(db: &C, id: i64) -> Result<storage_policy::Model> {
+pub async fn lock_by_id<C: aster_forge_db::transaction::InTransaction>(
+    db: &C,
+    id: i64,
+) -> Result<storage_policy::Model> {
     StoragePolicy::find_by_id(id)
         .one_for_update(db)
         .await
+        .map(|locked| {
+            locked
+                .into_option()
+                .map(aster_forge_db::lock::Locked::into_row)
+        })
         .map_err(AsterError::from)?
         .ok_or_else(|| AsterError::storage_policy_not_found(format!("policy #{id}")))
 }

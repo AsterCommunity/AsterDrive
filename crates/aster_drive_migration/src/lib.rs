@@ -13,10 +13,7 @@
 
 pub use sea_orm_migration::prelude::*;
 
-use sea_orm_migration::sea_orm::{
-    ConnectionTrait as SeaConnectionTrait, DatabaseConnection, DatabaseExecutor, DbBackend,
-    Statement,
-};
+use sea_orm_migration::sea_orm::DatabaseConnection;
 
 mod m20260512_000001_baseline_schema;
 mod m20260515_000001_add_passkeys;
@@ -93,117 +90,78 @@ mod m20261107_000003_mfa_attempt_budgets;
 mod m20261127_000001_add_webdav_account_access_mode;
 mod m20261130_000001_user_email_claims;
 mod m20261130_000002_retire_claimed_blobs_from_dedup_key;
+// TODO(1.0): the Forge table imports (m20261208_000001..=000005) copy pre-adoption tables into
+// Forge's and use `aster_forge_*::legacy`; remove when the migration history is squashed into a
+// 1.0 baseline past the AsterForge 0.1.0-beta.1 release.
+mod m20261208_000001_import_forge_runtime_leases;
+mod m20261208_000002_import_forge_scheduled_tasks;
+mod m20261208_000003_import_forge_system_config;
+mod m20261208_000004_import_forge_mail_outbox;
+mod m20261208_000005_import_forge_audit_logs;
+mod m20261208_000006_add_user_public_ids;
+
 /// Migration name of the merged baseline schema; the anchor every supported
 /// history starts from.
 pub const BASELINE_MIGRATION_NAME: &str = "m20260512_000001_baseline_schema";
 
-const MIGRATION_TABLE: &str = "seaql_migrations";
-const RESOURCE_LOCK_REFACTOR_MIGRATION: &str = "m20260803_000001_refactor_resource_locks";
-const STORAGE_POLICY_CONNECTOR_CONFIGS_MIGRATION: &str =
-    "m20260803_000002_storage_policy_connector_configs";
-const STORAGE_POLICY_CONNECTOR_CREDENTIALS_MIGRATION: &str =
-    "m20260803_000003_add_storage_policy_connector_credentials";
-const POSTGRES_MIGRATION_LOCK_KEY: i64 = 0x4153_5445_5244_5249;
-const MYSQL_MIGRATION_LOCK_NAME: &str = "aster_drive:database_migrations";
-const MYSQL_MIGRATION_LOCK_TIMEOUT_SECONDS: u64 = 300;
-const APPLICATION_SCHEMA_SENTINELS: &[&str] = &[
-    "users",
-    "storage_policies",
-    "folders",
-    "files",
-    "system_config",
-];
+/// The oldest release a database upgrades from: v0.7.3, named by the last migration it applied.
+/// [`run`] refuses an older product history before any change, and Forge's
+/// `inspect_product_history` reports it (`ForgeMigrationsError::BelowUpgradeFloor`).
+pub const UPGRADE_FLOOR: aster_forge_db_migration::UpgradeFloor =
+    aster_forge_db_migration::UpgradeFloor::new(
+        "m20261127_000001_add_webdav_account_access_mode",
+        "v0.7.3",
+    );
 
-/// SeaORM migrator entry point for AsterDrive product migrations.
+/// Migration lock namespace (also the MySQL named lock). It is a persistent deployment contract:
+/// instances of different versions serialize on it, so it never changes.
+pub(crate) const MIGRATION_LOCK_NAMESPACE: &str = "aster_drive:database_migrations";
+
+const POSTGRES_MIGRATION_LOCK_KEY: i64 = 0x4153_5445_5244_5249;
+const MYSQL_MIGRATION_LOCK_TIMEOUT_SECONDS: u64 = 300;
+/// Tables of an existing installation: an empty product history over any of them is refused
+/// (Forge's `UnanchoredProductHistory`) instead of running the baseline over them.
+const EXISTING_INSTALL_MARKERS: &[&str] = &["users", "storage_policies", "folders", "files"];
+
+/// AsterDrive's migrations, in order. [`run`] hands it to Forge's `run_product_migrations`, which
+/// applies it after the Forge entries under the migration lock, with the upgrade floor and (on
+/// SQLite) foreign keys off and checked. Transaction scope is Forge's and sea-orm's per backend;
+/// MySQL commits DDL statement by statement.
 pub struct Migrator;
 
-/// Ordered registry of every migration on the current release line.
-pub struct CurrentMigrator;
-
-/// Coarse classification of a database's migration history relative to the
-/// current release line.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum MigrationTrack {
-    /// No migrations applied and no application schema objects exist.
-    Empty,
-    /// Applied history matches the current release line, including the recognized
-    /// storage-refactor branch suffix.
-    Current,
-    /// History contains versions outside the current release line, or empty
-    /// history over pre-existing schema objects.
-    Unknown,
+/// The Forge domains AsterDrive uses, one migration set each. Dropping a domain whose entries
+/// already ran is refused at startup as unknown Forge history.
+pub fn forge_migrations() -> aster_forge_db_migration::ForgeMigrations {
+    aster_forge_db_migration::ForgeMigrations::new()
+        .extend(aster_forge_runtime::migrations())
+        .extend(aster_forge_tasks::migrations())
+        .extend(aster_forge_config::migrations())
+        .extend(aster_forge_mail::migrations())
+        .extend(aster_forge_audit::migrations())
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-enum EmptyDatabaseState {
-    Empty,
-    HasObjects,
-}
-
-impl MigrationTrack {
-    /// Returns the stable lowercase label used in logs and CLI output.
-    pub fn label(self) -> &'static str {
-        match self {
-            Self::Empty => "empty",
-            Self::Current => "current",
-            Self::Unknown => "unknown",
-        }
-    }
-}
-
-/// Snapshot of the applied migration table compared against the current release
-/// line.
-#[derive(Debug, Clone)]
-pub struct MigrationHistory {
-    /// Coarse classification of the inspected database.
-    pub track: MigrationTrack,
-    /// Applied migration names in stored order.
-    pub applied: Vec<String>,
-    /// Current-line migrations not yet applied; empty when the history is
-    /// unsupported.
-    pub pending_current: Vec<String>,
-    /// Applied migration names outside the current release line.
-    pub unknown_applied: Vec<String>,
-}
-
-impl MigrationHistory {
-    /// Returns the pending current-line migrations; empty when the history is
-    /// unsupported.
-    pub fn effective_pending(&self) -> &[String] {
-        &self.pending_current
-    }
-
-    /// Whether the database applied any migration outside the current release line.
-    pub fn has_unknown_applied(&self) -> bool {
-        !self.unknown_applied.is_empty()
-    }
-}
-
-impl Migrator {
-    /// Applies pending migrations.
-    ///
-    /// An explicit step count runs that many SeaORM steps directly; `None` runs
-    /// the full product upgrade under the migration lock, including SQLite
-    /// foreign-key handling and migration history validation.
-    pub async fn up(database: &DatabaseConnection, steps: Option<u32>) -> Result<(), DbErr> {
-        match steps {
-            Some(step_count) => {
-                <CurrentMigrator as MigratorTrait>::up(database, Some(step_count)).await
-            }
-            None => apply_database_migrations(database).await,
-        }
-    }
+/// Runs the pending Forge migrations, then AsterDrive's ([`Migrator`]), under the migration lock,
+/// and verifies the Forge tables. The returned `ForgeReady` is what the Forge stores are built
+/// from, and they read `clock`. Startup, the CLI and tests migrate through this.
+///
+/// # Errors
+///
+/// `ForgeMigrationsError` names the failed step; its `operator_detail` carries the cause.
+pub async fn run(
+    database: &DatabaseConnection,
+    clock: aster_forge_db::clock::Clock,
+) -> Result<aster_forge_db_migration::ForgeReady, aster_forge_db_migration::ForgeMigrationsError> {
+    aster_forge_db_migration::run_product_migrations::<Migrator>(
+        database,
+        forge_migrations(),
+        &database_migration_lock_options(),
+        clock,
+    )
+    .await
 }
 
 #[async_trait::async_trait]
 impl MigratorTrait for Migrator {
-    fn migrations() -> Vec<Box<dyn MigrationTrait>> {
-        <CurrentMigrator as MigratorTrait>::migrations()
-    }
-}
-
-#[async_trait::async_trait]
-impl MigratorTrait for CurrentMigrator {
     /// Register the ordered historical upgrades and current compatibility cleanup steps.
     fn migrations() -> Vec<Box<dyn MigrationTrait>> {
         vec![
@@ -290,140 +248,22 @@ impl MigratorTrait for CurrentMigrator {
             Box::new(m20261127_000001_add_webdav_account_access_mode::Migration),
             Box::new(m20261130_000001_user_email_claims::Migration),
             Box::new(m20261130_000002_retire_claimed_blobs_from_dedup_key::Migration),
+            Box::new(m20261208_000001_import_forge_runtime_leases::Migration),
+            Box::new(m20261208_000002_import_forge_scheduled_tasks::Migration),
+            Box::new(m20261208_000003_import_forge_system_config::Migration),
+            Box::new(m20261208_000004_import_forge_mail_outbox::Migration),
+            Box::new(m20261208_000005_import_forge_audit_logs::Migration),
+            Box::new(m20261208_000006_add_user_public_ids::Migration),
         ]
     }
 }
 
 /// Returns the ordered migration names registered on the current release line.
 pub fn current_migration_names() -> Vec<String> {
-    <CurrentMigrator as MigratorTrait>::migrations()
+    <Migrator as MigratorTrait>::migrations()
         .into_iter()
         .map(|migration| migration.name().to_string())
         .collect()
-}
-
-/// Classifies the database migration history without changing schema.
-///
-/// Recognizes the storage-refactor branch suffix as current-line history; see
-/// [`MigrationHistory`] for the resulting fields.
-pub async fn inspect_migration_history<C>(db: &C) -> Result<MigrationHistory, DbErr>
-where
-    C: SeaConnectionTrait,
-{
-    let applied = applied_migrations(db, db.get_database_backend()).await?;
-    let current_names = current_migration_names();
-
-    let current_lookup = current_names
-        .iter()
-        .map(String::as_str)
-        .collect::<std::collections::HashSet<_>>();
-
-    let unknown_applied = applied
-        .iter()
-        .filter(|name| !current_lookup.contains(name.as_str()))
-        .cloned()
-        .collect::<Vec<_>>();
-
-    let is_current_prefix = applied.len() <= current_names.len()
-        && applied
-            .iter()
-            .zip(current_names.iter())
-            .all(|(applied_name, current_name)| applied_name == current_name);
-    let is_supported_storage_refactor_history =
-        is_storage_refactor_branch_history(&applied, &current_names);
-    let is_supported_current_history = is_current_prefix || is_supported_storage_refactor_history;
-
-    let pending_current = if is_supported_current_history {
-        let applied_lookup = applied
-            .iter()
-            .map(String::as_str)
-            .collect::<std::collections::HashSet<_>>();
-        current_names
-            .iter()
-            .filter(|name| !applied_lookup.contains(name.as_str()))
-            .cloned()
-            .collect::<Vec<_>>()
-    } else {
-        Vec::new()
-    };
-
-    let track = if applied.is_empty() {
-        match inspect_empty_database_state(db).await? {
-            EmptyDatabaseState::Empty => MigrationTrack::Empty,
-            EmptyDatabaseState::HasObjects => MigrationTrack::Unknown,
-        }
-    } else if unknown_applied.is_empty() && is_supported_current_history {
-        MigrationTrack::Current
-    } else {
-        MigrationTrack::Unknown
-    };
-
-    Ok(MigrationHistory {
-        track,
-        applied,
-        pending_current,
-        unknown_applied,
-    })
-}
-
-/// Recognize databases that ran the storage refactor branch before it merged master.
-///
-/// That branch appended its two storage-policy migrations directly after the July
-/// migration tail, while master independently appended the resource-lock refactor at
-/// the same boundary. Accept only that exact, ordered branch suffix; arbitrary gaps in
-/// migration history remain unsupported.
-fn is_storage_refactor_branch_history(applied: &[String], current: &[String]) -> bool {
-    let Some(resource_lock_index) = current
-        .iter()
-        .position(|name| name == RESOURCE_LOCK_REFACTOR_MIGRATION)
-    else {
-        return false;
-    };
-    let branch_migrations = [
-        STORAGE_POLICY_CONNECTOR_CONFIGS_MIGRATION,
-        STORAGE_POLICY_CONNECTOR_CREDENTIALS_MIGRATION,
-    ];
-    let common_prefix = &current[..resource_lock_index];
-    if applied.len() <= common_prefix.len()
-        || applied.len() > common_prefix.len() + branch_migrations.len()
-        || applied[..common_prefix.len()] != *common_prefix
-    {
-        return false;
-    }
-
-    let applied_branch_suffix = &applied[common_prefix.len()..];
-    applied_branch_suffix
-        .iter()
-        .map(String::as_str)
-        .eq(branch_migrations
-            .into_iter()
-            .take(applied_branch_suffix.len()))
-}
-
-async fn inspect_empty_database_state<C>(db: &C) -> Result<EmptyDatabaseState, DbErr>
-where
-    C: SeaConnectionTrait,
-{
-    if migration_table_exists(db).await? || application_schema_exists(db).await? {
-        Ok(EmptyDatabaseState::HasObjects)
-    } else {
-        Ok(EmptyDatabaseState::Empty)
-    }
-}
-
-/// Applies all pending migrations under the product migration lock.
-///
-/// SQLite additionally runs with foreign keys disabled and validates them
-/// afterwards; other backends take the shared Forge migration lock.
-pub async fn apply_database_migrations(database: &DatabaseConnection) -> Result<(), DbErr> {
-    if database.get_database_backend() == DbBackend::Sqlite {
-        return apply_sqlite_database_migrations(database).await;
-    }
-    let options = database_migration_lock_options().with_postgres_transaction(false);
-    aster_forge_db_migration::with_migration_lock(database, &options, |connection| {
-        Box::pin(apply_database_migrations_unlocked(connection))
-    })
-    .await
 }
 
 /// The product upgrade needs its runtime encryption key and performs online provider
@@ -452,314 +292,20 @@ pub async fn qiniu_online_upgrade_schema_ready(
             .await?)
 }
 
-/// Run SQLite schema migrations with foreign keys disabled before Forge opens
-/// its outer migration transaction.
-///
-/// SQLite ignores `PRAGMA foreign_keys = OFF` after a transaction has begun.
-/// Parent-table rebuilds therefore need the connection-local pragma configured
-/// before `with_database_migration_lock` starts its transaction. AsterDrive's
-/// SQLite writer is deliberately single-connection, so the pragma setup, Forge
-/// transaction, integrity check, and state restoration all use the same
-/// physical connection.
-async fn apply_sqlite_database_migrations(database: &DatabaseConnection) -> Result<(), DbErr> {
-    let pool = database.get_sqlite_connection_pool();
-    let max_connections = pool.options().get_max_connections();
-    if max_connections != 1 {
-        return Err(migration_state_error(format!(
-            "SQLite migrations require a single-connection writer pool; configured maximum is {max_connections}"
-        )));
-    }
-
-    let foreign_keys_enabled = sqlite_foreign_keys_enabled(database).await?;
-    if let Err(configuration_error) = set_sqlite_foreign_keys(database, false).await {
-        let restore_result = set_sqlite_foreign_keys(database, foreign_keys_enabled).await;
-        return match restore_result {
-            Ok(()) => Err(configuration_error),
-            Err(restore_error) => Err(migration_state_error(format!(
-                "{configuration_error}; additionally failed to restore SQLite foreign-key state: {restore_error}"
-            ))),
-        };
-    }
-
-    let operation_result = with_database_migration_lock(database, |connection| {
-        Box::pin(apply_database_migrations_unlocked(connection))
-    })
-    .await;
-
-    let restore_result = set_sqlite_foreign_keys(database, foreign_keys_enabled).await;
-    match (operation_result, restore_result) {
-        (Ok(()), Ok(())) => Ok(()),
-        (Err(operation_error), Ok(())) => Err(operation_error),
-        (Ok(()), Err(restore_error)) => Err(restore_error),
-        (Err(operation_error), Err(restore_error)) => Err(migration_state_error(format!(
-            "SQLite migration failed: {operation_error}; additionally failed to restore foreign-key state: {restore_error}"
-        ))),
-    }
-}
-
-async fn set_sqlite_foreign_keys(
-    database: &DatabaseConnection,
-    enabled: bool,
-) -> Result<(), DbErr> {
-    let pragma = if enabled {
-        "PRAGMA foreign_keys = ON"
-    } else {
-        "PRAGMA foreign_keys = OFF"
-    };
-    database.execute_unprepared(pragma).await.map_err(|error| {
-        migration_state_error(format!(
-            "failed to set SQLite foreign-key state to {enabled}: {error}"
-        ))
-    })?;
-    let actual = sqlite_foreign_keys_enabled(database).await?;
-    if actual != enabled {
-        return Err(migration_state_error(format!(
-            "SQLite foreign-key state remained {actual} after requesting {enabled}"
-        )));
-    }
-    Ok(())
-}
-
-async fn sqlite_foreign_keys_enabled(database: &DatabaseConnection) -> Result<bool, DbErr> {
-    let row = database
-        .query_one_raw(Statement::from_string(
-            DbBackend::Sqlite,
-            "PRAGMA foreign_keys",
-        ))
-        .await?
-        .ok_or_else(|| {
-            migration_state_error("SQLite foreign-key status returned no row".to_string())
-        })?;
-    Ok(row.try_get_by_index::<i64>(0)? != 0)
-}
-
-/// Run schema-sensitive startup work under AsterDrive's database migration lock.
-///
-/// The 0.5.0 storage-policy credential importer uses this after ordinary SeaORM
-/// migrations have completed. Keeping connector-owned credential conversion
-/// under the same lock prevents concurrent instances from importing the same
-/// legacy rows. Physical legacy-policy cleanup is implemented by
-/// m20260820_000001_remove_storage_policy_legacy.
-pub async fn with_database_migration_lock<T, F>(
-    database: &DatabaseConnection,
-    operation: F,
-) -> Result<T, DbErr>
-where
-    F: for<'a> FnOnce(DatabaseExecutor<'a>) -> aster_forge_db_migration::MigrationFuture<'a, T>,
-{
-    aster_forge_db_migration::with_migration_lock(
-        database,
-        &database_migration_lock_options(),
-        operation,
-    )
-    .await
-}
-
-fn database_migration_lock_options() -> aster_forge_db_migration::MigrationLockOptions {
-    aster_forge_db_migration::MigrationLockOptions::new(MYSQL_MIGRATION_LOCK_NAME)
+/// The cross-process migration lock every AsterDrive migration run takes (a persistent deployment
+/// contract: instances of different versions serialize on it).
+pub fn database_migration_lock_options() -> aster_forge_db_migration::MigrationLockOptions {
+    aster_forge_db_migration::MigrationLockOptions::new(MIGRATION_LOCK_NAMESPACE)
         .with_postgres_advisory_key(POSTGRES_MIGRATION_LOCK_KEY)
+        .with_postgres_transaction(false)
         .with_mysql_timeout_seconds(MYSQL_MIGRATION_LOCK_TIMEOUT_SECONDS)
-}
-
-async fn apply_database_migrations_unlocked(database: DatabaseExecutor<'_>) -> Result<(), DbErr> {
-    let history = inspect_migration_history(&database).await?;
-    if history.track == MigrationTrack::Unknown {
-        return Err(migration_state_error(format!(
-            "database contains unknown migration versions: {}",
-            unsupported_migration_versions_label(&history)
-        )));
-    }
-    let validate_foreign_keys = !history.pending_current.is_empty();
-
-    match history.track {
-        MigrationTrack::Empty => {
-            if migration_table_exists(&database).await?
-                || application_schema_exists(&database).await?
-            {
-                return Err(migration_state_error(
-                    "database contains migration metadata or application tables but migration \
-                     history is empty; restore a backup or run a supported intermediate release \
-                     before upgrading to this version"
-                        .to_string(),
-                ));
-            }
-            apply_current_migrations(database, validate_foreign_keys).await
-        }
-        MigrationTrack::Current => apply_current_migrations(database, validate_foreign_keys).await,
-        MigrationTrack::Unknown => Err(migration_state_error(format!(
-            "database contains unsupported migration versions: {}. Upgrade from a supported \
-             release line or restore a backup before continuing",
-            unsupported_migration_versions_label(&history)
-        ))),
-    }
-}
-
-async fn apply_current_migrations(
-    database: DatabaseExecutor<'_>,
-    validate_foreign_keys: bool,
-) -> Result<(), DbErr> {
-    match database {
-        DatabaseExecutor::Connection(connection) => {
-            <CurrentMigrator as MigratorTrait>::up(connection, None).await?;
-            validate_sqlite_foreign_keys(connection, validate_foreign_keys).await
-        }
-        DatabaseExecutor::Transaction(transaction) => {
-            <CurrentMigrator as MigratorTrait>::up(transaction, None).await?;
-            validate_sqlite_foreign_keys(transaction, validate_foreign_keys).await
-        }
-        DatabaseExecutor::OwnedTransaction(transaction) => {
-            <CurrentMigrator as MigratorTrait>::up(&transaction, None).await?;
-            validate_sqlite_foreign_keys(&transaction, validate_foreign_keys).await
-        }
-    }
-}
-
-async fn validate_sqlite_foreign_keys<C>(database: &C, enabled: bool) -> Result<(), DbErr>
-where
-    C: SeaConnectionTrait,
-{
-    if !enabled || database.get_database_backend() != DbBackend::Sqlite {
-        return Ok(());
-    }
-    let violations = database
-        .query_all_raw(Statement::from_string(
-            DbBackend::Sqlite,
-            "PRAGMA foreign_key_check",
-        ))
-        .await?;
-    if violations.is_empty() {
-        Ok(())
-    } else {
-        Err(migration_state_error(format!(
-            "SQLite schema migrations introduced {} foreign-key violation(s)",
-            violations.len()
-        )))
-    }
-}
-
-fn unsupported_migration_versions_label(history: &MigrationHistory) -> String {
-    if !history.unknown_applied.is_empty() {
-        history.unknown_applied.join(", ")
-    } else if history.applied.is_empty() {
-        "<empty migration history with existing schema objects>".to_string()
-    } else {
-        "<non-prefix migration history>".to_string()
-    }
-}
-
-async fn application_schema_exists<C>(db: &C) -> Result<bool, DbErr>
-where
-    C: SeaConnectionTrait,
-{
-    for table_name in APPLICATION_SCHEMA_SENTINELS {
-        if table_exists(db, db.get_database_backend(), table_name).await? {
-            return Ok(true);
-        }
-    }
-
-    Ok(false)
-}
-
-async fn migration_table_exists<C>(db: &C) -> Result<bool, DbErr>
-where
-    C: SeaConnectionTrait,
-{
-    table_exists(db, db.get_database_backend(), MIGRATION_TABLE).await
-}
-
-async fn applied_migrations<C>(db: &C, backend: DbBackend) -> Result<Vec<String>, DbErr>
-where
-    C: SeaConnectionTrait,
-{
-    if !table_exists(db, backend, MIGRATION_TABLE).await? {
-        return Ok(Vec::new());
-    }
-
-    let sql = format!(
-        "SELECT {} FROM {} ORDER BY {}",
-        quote_ident(backend, "version"),
-        quote_ident(backend, MIGRATION_TABLE),
-        quote_ident(backend, "version")
-    );
-    let rows = db
-        .query_all_raw(Statement::from_string(backend, sql))
-        .await?;
-
-    rows.into_iter()
-        .map(|row| row.try_get_by_index::<String>(0))
-        .collect()
-}
-
-async fn table_exists<C>(db: &C, backend: DbBackend, table_name: &str) -> Result<bool, DbErr>
-where
-    C: SeaConnectionTrait,
-{
-    let sql = match backend {
-        DbBackend::Sqlite => format!(
-            "SELECT CASE WHEN EXISTS(SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = {}) THEN 1 ELSE 0 END",
-            quote_literal(table_name)
-        ),
-        DbBackend::Postgres => format!(
-            "SELECT CASE WHEN EXISTS(SELECT 1 FROM information_schema.tables \
-             WHERE table_schema = current_schema() AND table_name = {}) THEN 1 ELSE 0 END",
-            quote_literal(table_name)
-        ),
-        DbBackend::MySql => format!(
-            "SELECT CASE WHEN EXISTS(SELECT 1 FROM information_schema.tables \
-             WHERE table_schema = DATABASE() AND table_name = {}) THEN 1 ELSE 0 END",
-            quote_literal(table_name)
-        ),
-        _ => {
-            return Err(migration_state_error(
-                "unsupported database backend for migration table inspection".to_string(),
-            ));
-        }
-    };
-
-    let row = db
-        .query_one_raw(Statement::from_string(backend, sql))
-        .await?
-        .ok_or_else(|| {
-            migration_state_error("table existence query returned no rows".to_string())
-        })?;
-
-    if let Ok(value) = row.try_get_by_index::<i64>(0) {
-        return Ok(value != 0);
-    }
-    if let Ok(value) = row.try_get_by_index::<i32>(0) {
-        return Ok(value != 0);
-    }
-    if let Ok(value) = row.try_get_by_index::<bool>(0) {
-        return Ok(value);
-    }
-
-    Err(migration_state_error(
-        "failed to decode table existence query result".to_string(),
-    ))
-}
-
-fn quote_ident(backend: DbBackend, ident: &str) -> String {
-    match backend {
-        DbBackend::MySql => format!("`{}`", ident.replace('`', "``")),
-        DbBackend::Postgres | DbBackend::Sqlite => {
-            format!("\"{}\"", ident.replace('"', "\"\""))
-        }
-        _ => format!("\"{}\"", ident.replace('"', "\"\"")),
-    }
-}
-
-fn quote_literal(value: &str) -> String {
-    format!("'{}'", value.replace('\'', "''"))
-}
-
-fn migration_state_error(message: String) -> DbErr {
-    DbErr::Custom(message)
+        .with_upgrade_floor(UPGRADE_FLOOR)
+        .with_existing_install_markers(EXISTING_INSTALL_MARKERS)
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
-    use sea_orm_migration::SchemaManager;
 
     #[test]
     fn mysql_migrations_do_not_install_a_global_version_gate() {
@@ -780,113 +326,18 @@ mod tests {
         assert!(!source.contains("ALGORITHM=INSTANT"));
     }
 
-    async fn record_applied_migration(db: &DatabaseConnection, migration_name: &str) {
-        db.execute_unprepared(&format!(
-            "INSERT INTO seaql_migrations (version, applied_at) VALUES ({}, 1)",
-            quote_literal(migration_name)
-        ))
-        .await
-        .expect("branch migration history row should insert");
-    }
-
-    async fn setup_storage_refactor_branch_history(
-        storage_migration_count: usize,
-    ) -> DatabaseConnection {
-        let db = sea_orm_migration::sea_orm::Database::connect("sqlite::memory:")
-            .await
-            .expect("SQLite migration fixture should connect");
-        let resource_lock_index = current_migration_names()
+    #[test]
+    fn upgrade_floor_is_the_last_v0_7_3_migration_on_the_current_line() {
+        let names = current_migration_names();
+        let floor = names
             .iter()
-            .position(|name| name == RESOURCE_LOCK_REFACTOR_MIGRATION)
-            .expect("resource-lock migration should be registered");
-        <CurrentMigrator as MigratorTrait>::up(
-            &db,
-            Some(
-                <u32 as std::convert::TryFrom<usize>>::try_from(resource_lock_index)
-                    .expect("migration count should fit u32"),
-            ),
-        )
-        .await
-        .expect("common migration prefix should apply");
-
-        let manager = SchemaManager::new(&db);
-        if storage_migration_count >= 1 {
-            m20260803_000002_storage_policy_connector_configs::Migration
-                .up(&manager)
-                .await
-                .expect("storage connector config migration should apply");
-            record_applied_migration(&db, STORAGE_POLICY_CONNECTOR_CONFIGS_MIGRATION).await;
-        }
-        if storage_migration_count >= 2 {
-            m20260803_000003_add_storage_policy_connector_credentials::Migration
-                .up(&manager)
-                .await
-                .expect("storage connector credential migration should apply");
-            record_applied_migration(&db, STORAGE_POLICY_CONNECTOR_CREDENTIALS_MIGRATION).await;
-        }
-        db
-    }
-
-    async fn assert_storage_refactor_branch_history_upgrades(storage_migration_count: usize) {
-        let db = setup_storage_refactor_branch_history(storage_migration_count).await;
-        let history = inspect_migration_history(&db)
-            .await
-            .expect("branch migration history should inspect");
-        assert_eq!(history.track, MigrationTrack::Current);
+            .position(|name| name == UPGRADE_FLOOR.migration())
+            .expect("the floor names a registered migration");
+        assert_eq!(UPGRADE_FLOOR.release(), "v0.7.3");
         assert_eq!(
-            history.pending_current.first().map(String::as_str),
-            Some(RESOURCE_LOCK_REFACTOR_MIGRATION)
-        );
-        assert_eq!(
-            history.pending_current.len(),
-            current_migration_names().len() - history.applied.len(),
-            "resource-lock plus any storage branch tail not yet applied should remain pending"
-        );
-
-        apply_database_migrations(&db)
-            .await
-            .expect("recognized storage refactor branch history should upgrade");
-        let upgraded = inspect_migration_history(&db)
-            .await
-            .expect("upgraded migration history should inspect");
-        assert_eq!(upgraded.track, MigrationTrack::Current);
-        assert!(upgraded.pending_current.is_empty());
-        assert_eq!(upgraded.applied, current_migration_names());
-        assert!(
-            SchemaManager::new(&db)
-                .has_table("resource_lock_namespaces")
-                .await
-                .expect("resource-lock namespace table existence should query")
-        );
-    }
-
-    #[tokio::test]
-    async fn upgrades_branch_history_after_connector_config_migration_only() {
-        assert_storage_refactor_branch_history_upgrades(1).await;
-    }
-
-    #[tokio::test]
-    async fn upgrades_branch_history_after_both_storage_migrations() {
-        assert_storage_refactor_branch_history_upgrades(2).await;
-    }
-
-    #[tokio::test]
-    async fn sqlite_migrations_preserve_disabled_foreign_key_state() {
-        let db = sea_orm_migration::sea_orm::Database::connect("sqlite::memory:")
-            .await
-            .expect("SQLite migration fixture should connect");
-        db.execute_unprepared("PRAGMA foreign_keys = OFF")
-            .await
-            .expect("fixture should disable foreign keys");
-        assert!(!sqlite_foreign_keys_enabled(&db).await.unwrap());
-
-        apply_database_migrations(&db)
-            .await
-            .expect("fresh SQLite schema should migrate");
-
-        assert!(
-            !sqlite_foreign_keys_enabled(&db).await.unwrap(),
-            "migration finalization should preserve an initially disabled state"
+            names[floor + 1],
+            "m20261130_000001_user_email_claims",
+            "the first migration after v0.7.3 follows the floor"
         );
     }
 }

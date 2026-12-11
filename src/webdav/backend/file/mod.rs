@@ -2,8 +2,8 @@
 
 use std::sync::Arc;
 
+use aster_forge_crypto::Sha256Hasher;
 use bytes::Bytes;
-use sha2::{Digest, Sha256};
 use tokio::io::AsyncWriteExt;
 
 use crate::db::repository::file_repo;
@@ -86,7 +86,7 @@ enum WriteMode {
         resolved_policy: Option<aster_drive_model::entities::storage_policy::Model>,
         file: Option<tokio::fs::File>,
         temp_path: String,
-        hasher: Option<Sha256>,
+        hasher: Option<Sha256Hasher>,
         written: u64,
     },
     WriteDirect {
@@ -233,7 +233,7 @@ impl AsterDavWriteHandle {
                 let file = tokio::fs::File::create(&staging_path)
                     .await
                     .map_err(|_| FsError::GeneralFailure)?;
-                let hasher = local.content_dedup.then(Sha256::new);
+                let hasher = local.content_dedup.then(Sha256Hasher::new);
 
                 (
                     file,
@@ -350,7 +350,7 @@ impl AsterDavWriteHandle {
         state: &impl SharedRuntimeState,
     ) -> Result<(tokio::fs::File, String), FsError> {
         let upload_temp_dir = state.config().server.upload_temp_dir.clone();
-        let temp_path = aster_forge_utils::paths::temp_file_path(
+        let temp_path = aster_forge_utils::paths::join_path(
             &upload_temp_dir,
             &format!("webdav-{}.upload", uuid::Uuid::new_v4()),
         );
@@ -579,9 +579,7 @@ impl DavWriteHandle for AsterDavWriteHandle {
                     );
                     return Err(FsError::BadRequest.into());
                 }
-                let precomputed_hash = hasher
-                    .take()
-                    .map(|hasher| aster_forge_crypto::sha256_digest_to_hex(&hasher.finalize()));
+                let precomputed_hash = hasher.take().map(Sha256Hasher::finalize_hex);
                 let resolved_policy_hint = resolved_policy
                     .clone()
                     .filter(|_| declared_size == &Some(written_size));

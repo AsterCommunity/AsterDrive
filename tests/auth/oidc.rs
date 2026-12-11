@@ -6,20 +6,18 @@ use actix_web::test;
 use aster_drive::api::api_error_code::ApiErrorCode;
 use aster_drive::config::auth_runtime;
 use aster_drive::db::repository::{
-    config_repo, external_auth_identity_repo, external_auth_login_flow_repo,
-    external_auth_provider_repo,
+    external_auth_identity_repo, external_auth_login_flow_repo, external_auth_provider_repo,
 };
 use aster_drive::services::auth::{external, mfa::totp};
 use aster_drive_model::entities::{
-    audit_log, external_auth_email_verification_flow, external_auth_identity,
-    external_auth_login_flow, external_auth_provider, user,
+    external_auth_email_verification_flow, external_auth_identity, external_auth_login_flow,
+    external_auth_provider, user,
 };
 use aster_drive_model::types::AuditAction;
 use chrono::{Duration, Utc};
 use external_auth::oidc::*;
 use sea_orm::{
     ActiveModelTrait, ActiveValue::Set, ColumnTrait, EntityTrait, IntoActiveModel, QueryFilter,
-    QueryOrder,
 };
 use serde_json::Value;
 use uuid::Uuid;
@@ -167,7 +165,16 @@ async fn admin_cannot_remove_last_external_provider_when_local_methods_are_disab
         auth_runtime::AUTH_PASSWORD_LOGIN_ENABLED_KEY,
         auth_runtime::AUTH_PASSKEY_LOGIN_ENABLED_KEY,
     ] {
-        config_repo::upsert(state.writer_db(), key, "false", 1)
+        state
+            .forge_stores
+            .system_config
+            .upsert(aster_forge_config::SystemConfigUpsert {
+                key,
+                value: "false",
+                visibility: None,
+                sensitivity: None,
+                updated_by: Some(1),
+            })
             .await
             .expect("login method config should update in the authoritative database");
     }
@@ -849,12 +856,13 @@ async fn admin_tests_external_auth_provider_draft_params_without_persisting() {
     aster_drive::services::ops::audit::flush(&state)
         .await
         .unwrap();
-    let audit_entry = audit_log::Entity::find()
-        .filter(audit_log::Column::Action.eq(AuditAction::AdminTestExternalAuthProvider))
-        .order_by_desc(audit_log::Column::Id)
-        .one(state.writer_db())
+    let audit_entry = common::audit_entries(&state.forge_stores.audit_logs, None)
         .await
-        .expect("audit log should query")
+        .into_iter()
+        .filter(|entry| {
+            entry.action == AsRef::<str>::as_ref(&(AuditAction::AdminTestExternalAuthProvider))
+        })
+        .max_by_key(|entry| entry.id)
         .expect("draft test should write an audit log");
     assert_eq!(audit_entry.user_id, 1);
     assert_eq!(audit_entry.entity_type, "external_auth_provider");
@@ -884,12 +892,13 @@ async fn admin_tests_external_auth_provider_draft_params_without_persisting() {
     aster_drive::services::ops::audit::flush(&state)
         .await
         .unwrap();
-    let audit_entry = audit_log::Entity::find()
-        .filter(audit_log::Column::Action.eq(AuditAction::AdminTestExternalAuthProvider))
-        .order_by_desc(audit_log::Column::Id)
-        .one(state.writer_db())
+    let audit_entry = common::audit_entries(&state.forge_stores.audit_logs, None)
         .await
-        .expect("audit log should query")
+        .into_iter()
+        .filter(|entry| {
+            entry.action == AsRef::<str>::as_ref(&(AuditAction::AdminTestExternalAuthProvider))
+        })
+        .max_by_key(|entry| entry.id)
         .expect("failed draft test should write an audit log");
     let details: Value = serde_json::from_str(
         audit_entry
@@ -964,7 +973,7 @@ async fn admin_external_auth_provider_test_reports_discovery_failures_as_bad_req
         body["msg"]
             .as_str()
             .unwrap()
-            .contains("OIDC discovery failed"),
+            .contains("provider discovery failed"),
         "unexpected error message: {}",
         body["msg"]
     );
@@ -1056,7 +1065,7 @@ async fn start_login_persists_pkce_flow_and_rejects_replayed_state() {
     assert!(binding_set_cookie.http_only().unwrap_or(false));
     assert_eq!(
         binding_set_cookie.same_site(),
-        Some(actix_web::cookie::SameSite::Lax)
+        Some(actix_web::cookie_0_18::SameSite::Lax)
     );
     assert_eq!(
         binding_set_cookie.max_age().map(|age| age.whole_seconds()),
@@ -1648,7 +1657,7 @@ async fn callback_missing_state_does_not_clear_unrelated_binding_cookie() {
     assert_oidc_error_redirect(&resp);
     assert!(
         resp.response()
-            .cookies()
+            .cookies_0_18()
             .all(|cookie| !cookie.name().starts_with("aster_external_auth_"))
     );
 
@@ -3073,9 +3082,12 @@ async fn external_auth_identity_lookup_uses_namespace_subject_not_provider_id() 
         register_and_login!(app)
     };
     let claims = aster_drive::services::auth::local::verify_token(
+        state.writer_db(),
         &admin_token,
         &state.config.auth.jwt_secret,
+        &state.forge_stores.time_source,
     )
+    .await
     .expect("admin token should verify");
 
     external_auth_identity_repo::create_identity(

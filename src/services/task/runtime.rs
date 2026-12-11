@@ -178,8 +178,8 @@ aster_forge_tasks::runtime_task_registry! {
 impl SystemRuntimeTaskKind {
     /// Returns the stable wire value of this task kind, as stored in task
     /// payloads and used by the runtime registry.
-    pub const fn as_str(self) -> &'static str {
-        system_runtime_task_registry::as_str(self)
+    pub fn as_str(self) -> &'static str {
+        system_runtime_task_registry::wire_value(self).as_str()
     }
 
     /// Returns the human-readable display name of this task kind.
@@ -207,8 +207,8 @@ pub fn registered_system_runtime_tasks() -> &'static [SystemRuntimeTaskDefinitio
 }
 
 impl aster_forge_tasks::RegisteredRuntimeTaskKind for SystemRuntimeTaskKind {
-    fn as_str(self) -> &'static str {
-        Self::as_str(self)
+    fn wire_value(self) -> &'static aster_forge_tasks::ScheduledTaskName {
+        system_runtime_task_registry::wire_value(self)
     }
 
     fn display_name(self) -> &'static str {
@@ -375,7 +375,7 @@ pub async fn record_scheduled_runtime_task_run(
     outcome: &RuntimeTaskRunOutcome,
 ) -> Result<Option<background_task::Model>> {
     let dedupe_key = aster_forge_tasks::scheduled_task_dedupe_key(
-        "aster_drive",
+        &crate::config::PRODUCT_NAMESPACE,
         task_name.as_str(),
         scheduled_at,
     )?;
@@ -396,7 +396,7 @@ async fn record_runtime_task_run_with_dedupe_key(
     started_at: DateTime<Utc>,
     finished_at: DateTime<Utc>,
     outcome: &RuntimeTaskRunOutcome,
-    dedupe_key: Option<aster_forge_tasks::TaskDedupeKey>,
+    dedupe_key: Option<aster_forge_utils::idempotency_key::IdempotencyKey>,
 ) -> Result<Option<background_task::Model>> {
     if !outcome.should_record() {
         // Quiet 代表“这轮什么都没发生，不值得留痕”。

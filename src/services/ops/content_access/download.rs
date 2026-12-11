@@ -1,4 +1,4 @@
-use super::{denied, persist, record, require_target, types::*};
+use super::{AccessEvidence, denied, persist, record, require_target, types::*};
 use crate::services::workspace::scope::{
     AdminContentOperation, authorize_admin_actor, authorize_admin_content_access,
 };
@@ -120,16 +120,22 @@ pub async fn init_download(
     .await;
     if result.is_err() {
         file::record_download_failure_metric(state, "admin");
+        let txn = aster_forge_db::transaction::begin(state.writer_db()).await?;
         record(
-            state.writer_db(),
+            &state.forge_stores.audit_logs,
+            &txn,
             ctx,
-            &scope,
-            inspection.as_ref(),
-            action,
-            (Some(file_id), request.revision_id),
-            "failed",
+            AccessEvidence {
+                scope: &scope,
+                inspection: inspection.as_ref(),
+                action,
+                file_id: Some(file_id),
+                revision_id: request.revision_id,
+                result: "failed",
+            },
         )
         .await?;
+        aster_forge_db::transaction::commit(txn).await?;
     }
     result
 }
@@ -181,13 +187,17 @@ async fn prepare(
     let txn = aster_forge_db::transaction::begin(state.writer_db()).await?;
     let grant = persist(&txn, claims, &download_payload, &grant_id).await?;
     record(
+        &state.forge_stores.audit_logs,
         &txn,
         ctx,
-        scope,
-        inspection,
-        action,
-        (Some(file_id), Some(revision.id)),
-        "initialized",
+        AccessEvidence {
+            scope,
+            inspection,
+            action,
+            file_id: Some(file_id),
+            revision_id: Some(revision.id),
+            result: "initialized",
+        },
     )
     .await?;
     aster_forge_db::transaction::commit(txn).await?;

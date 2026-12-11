@@ -1,3 +1,4 @@
+use crate::services::storage_policy::credential::OauthCredentialPersistence;
 use async_trait::async_trait;
 use sea_orm::{DatabaseConnection, DatabaseTransaction};
 use std::collections::HashMap;
@@ -408,7 +409,7 @@ pub(crate) trait StorageConnector: Send + Sync {
 
     async fn load_runtime_credential(
         &self,
-        _db: &DatabaseConnection,
+        _persistence: &OauthCredentialPersistence,
         config: &Config,
         _policy: &storage_policy::Model,
         credential: &storage_policy_connector_credential::Model,
@@ -448,7 +449,7 @@ pub(crate) trait StorageConnector: Send + Sync {
 
     async fn validate_credential(
         &self,
-        _db: &DatabaseConnection,
+        _persistence: &OauthCredentialPersistence,
         _config: &Config,
         _policy: &storage_policy::Model,
         _credential: &storage_policy_connector_credential::Model,

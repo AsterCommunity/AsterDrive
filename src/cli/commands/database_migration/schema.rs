@@ -15,15 +15,17 @@ use super::helpers::count_rows;
 use super::model::{BindingKind, ColumnSchema, TablePlan, TableReport};
 
 pub(super) async fn connect_database(database_url: &str) -> Result<DatabaseConnection> {
-    db::connect_with_metrics(
-        &crate::config::DatabaseConfig {
+    Ok(db::connection::open(
+        &aster_forge_db::DatabaseConfig {
             url: database_url.into(),
             pool_size: 1,
             retry_count: 0,
         },
-        aster_drive_metrics::NoopMetrics::arc(),
+        &aster_drive_metrics::NoopMetrics::arc(),
     )
-    .await
+    .await?
+    .writer()
+    .clone())
 }
 
 pub(super) fn validate_backends(

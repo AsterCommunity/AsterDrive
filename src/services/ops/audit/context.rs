@@ -91,12 +91,13 @@ mod tests {
     use actix_web::test as actix_test;
     use actix_web::web;
 
-    use super::{AuditRequestInfo, MAX_AUDIT_IP_ADDRESS_LEN, MAX_AUDIT_USER_AGENT_LEN};
+    use super::{AuditRequestInfo, MAX_AUDIT_USER_AGENT_LEN};
     use crate::config::{NetworkTrustConfig, TrustedClientNetworks};
 
     fn with_trusted(entries: &[&str]) -> web::Data<TrustedClientNetworks> {
         let config = NetworkTrustConfig {
-            trusted_proxies: entries.iter().map(|s| s.to_string()).collect(),
+            trusted_proxies: aster_forge_utils::net::TrustedProxies::parse(entries)
+                .expect("test trusted proxies should parse"),
         };
         web::Data::new(TrustedClientNetworks::from_config(&config))
     }
@@ -151,8 +152,7 @@ mod tests {
 
     #[test]
     fn peer_ip_is_bounded_like_any_other_audit_value() {
-        let long = "1".repeat(MAX_AUDIT_IP_ADDRESS_LEN + 8);
-        let trusted = with_trusted(&[long.as_str()]);
+        let trusted = with_trusted(&[]);
         let req = actix_test::TestRequest::default()
             .app_data(trusted)
             .peer_addr("127.0.0.1:40000".parse().unwrap())

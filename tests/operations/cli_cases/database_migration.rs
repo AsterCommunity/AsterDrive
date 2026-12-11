@@ -1,5 +1,6 @@
 //! CLI database migration integration contracts.
 use super::*;
+use aster_forge_db_migration::ForgeMigrationsError;
 
 #[tokio::test]
 async fn database_migration_dry_run_does_not_create_or_change_target() {
@@ -60,17 +61,25 @@ async fn database_migration_dry_run_does_not_create_or_change_target() {
 #[tokio::test]
 async fn test_migrations_use_current_baseline_for_fresh_install() {
     let database_url = setup_empty_database_url("asterdrive-cli-fresh-baseline-test").await;
-    let db = db::connect_with_metrics(
+    let db = db::connection::open(
         &DatabaseConfig {
             url: database_url.clone().into(),
             pool_size: 1,
             retry_count: 0,
         },
-        aster_drive_metrics::NoopMetrics::arc(),
+        &aster_drive_metrics::NoopMetrics::arc(),
+    )
+    .await
+    .unwrap()
+    .writer()
+    .clone();
+    aster_drive::db::connection::migrate(
+        &db,
+        aster_forge_utils::id::RuntimeId::generate(),
+        std::sync::Arc::new(aster_forge_utils::time::SystemClock),
     )
     .await
     .unwrap();
-    Migrator::up(&db, None).await.unwrap();
     let versions = applied_migration_versions(&db, DbBackend::Sqlite).await;
     assert_eq!(
         versions,
@@ -106,22 +115,24 @@ async fn test_migrations_use_current_baseline_for_fresh_install() {
 async fn test_remote_node_telemetry_rename_preserves_values_on_sqlite_up_and_down() {
     let database_url =
         setup_empty_database_url("asterdrive-cli-remote-node-telemetry-rename-test").await;
-    let db = db::connect_with_metrics(
+    let db = db::connection::open(
         &DatabaseConfig {
             url: database_url.into(),
             pool_size: 1,
             retry_count: 0,
         },
-        aster_drive_metrics::NoopMetrics::arc(),
+        &aster_drive_metrics::NoopMetrics::arc(),
     )
     .await
-    .unwrap();
-    let migrations = CurrentMigrator::migrations();
+    .unwrap()
+    .writer()
+    .clone();
+    let migrations = Migrator::migrations();
     let rename_index = migrations
         .iter()
         .position(|migration| migration.name() == "m20260821_000001_rename_remote_node_telemetry")
         .expect("remote-node telemetry rename migration should be registered");
-    CurrentMigrator::up(
+    Migrator::up(
         &db,
         Some(u32::try_from(rename_index).expect("migration index should fit u32")),
     )
@@ -140,7 +151,7 @@ async fn test_remote_node_telemetry_rename_preserves_values_on_sqlite_up_and_dow
     .unwrap();
 
     // Test this historical rename in isolation, before later irreversible cleanup.
-    CurrentMigrator::up(&db, Some(1)).await.unwrap();
+    Migrator::up(&db, Some(1)).await.unwrap();
     assert_eq!(
         scalar_string(
             &db,
@@ -187,7 +198,7 @@ async fn test_remote_node_telemetry_rename_preserves_values_on_sqlite_up_and_dow
         0
     );
 
-    CurrentMigrator::down(&db, Some(1)).await.unwrap();
+    Migrator::down(&db, Some(1)).await.unwrap();
     assert_eq!(
         scalar_string(
             &db,
@@ -239,16 +250,18 @@ async fn test_remote_node_telemetry_rename_preserves_values_on_sqlite_up_and_dow
 async fn test_migration_backfills_storage_migration_result_renamed_opaque_count() {
     let database_url =
         setup_empty_database_url("asterdrive-cli-storage-migration-result-backfill-test").await;
-    let db = db::connect_with_metrics(
+    let db = db::connection::open(
         &DatabaseConfig {
             url: database_url.into(),
             pool_size: 1,
             retry_count: 0,
         },
-        aster_drive_metrics::NoopMetrics::arc(),
+        &aster_drive_metrics::NoopMetrics::arc(),
     )
     .await
-    .unwrap();
+    .unwrap()
+    .writer()
+    .clone();
 
     let migration_count_before_opaque_backfill = u32::try_from(
         aster_drive_migration::current_migration_names()
@@ -257,7 +270,7 @@ async fn test_migration_backfills_storage_migration_result_renamed_opaque_count(
             .expect("opaque rename count migration should exist"),
     )
     .expect("migration count should fit u32");
-    CurrentMigrator::up(&db, Some(migration_count_before_opaque_backfill))
+    Migrator::up(&db, Some(migration_count_before_opaque_backfill))
         .await
         .unwrap();
 
@@ -329,19 +342,22 @@ async fn test_migration_backfills_storage_migration_result_renamed_opaque_count(
     .await
     .unwrap();
 
-    CurrentMigrator::up(&db, None).await.unwrap();
+    // Only the backfill: the production path refuses a database this old (the v0.7.3 floor), and
+    // the current entity has columns this schema does not.
+    Migrator::up(&db, Some(1)).await.unwrap();
 
-    let task = aster_drive_model::entities::background_task::Entity::find()
-        .one(&db)
+    let result: String = db
+        .query_one_raw(Statement::from_string(
+            DbBackend::Sqlite,
+            "SELECT result_json FROM background_tasks",
+        ))
         .await
         .unwrap()
-        .expect("legacy task should remain");
-    let result = task
-        .result_json
-        .as_ref()
+        .expect("legacy task should remain")
+        .try_get_by_index(0)
         .expect("legacy task result should remain");
     let parsed: aster_drive::services::task::types::StoragePolicyMigrationTaskResult =
-        serde_json::from_str(result.as_ref())
+        serde_json::from_str(&result)
             .expect("backfilled storage migration result should match current schema");
     assert_eq!(parsed.renamed_opaque_blobs, 0);
 }
@@ -349,17 +365,25 @@ async fn test_migration_backfills_storage_migration_result_renamed_opaque_count(
 #[tokio::test]
 async fn test_migrations_reject_unsupported_historical_migration_history() {
     let database_url = setup_empty_database_url("asterdrive-cli-old-migration-test").await;
-    let db = db::connect_with_metrics(
+    let db = db::connection::open(
         &DatabaseConfig {
             url: database_url.clone().into(),
             pool_size: 1,
             retry_count: 0,
         },
-        aster_drive_metrics::NoopMetrics::arc(),
+        &aster_drive_metrics::NoopMetrics::arc(),
+    )
+    .await
+    .unwrap()
+    .writer()
+    .clone();
+    aster_drive::db::connection::migrate(
+        &db,
+        aster_forge_utils::id::RuntimeId::generate(),
+        std::sync::Arc::new(aster_forge_utils::time::SystemClock),
     )
     .await
     .unwrap();
-    Migrator::up(&db, None).await.unwrap();
     db.execute_raw(Statement::from_sql_and_values(
         DbBackend::Sqlite,
         "INSERT INTO seaql_migrations (version, applied_at) VALUES (?, ?)",
@@ -369,44 +393,82 @@ async fn test_migrations_reject_unsupported_historical_migration_history() {
     .unwrap();
     db.close().await.unwrap();
 
-    let db = db::connect_with_metrics(
+    let db = db::connection::open(
         &DatabaseConfig {
             url: database_url.into(),
             pool_size: 1,
             retry_count: 0,
         },
-        aster_drive_metrics::NoopMetrics::arc(),
+        &aster_drive_metrics::NoopMetrics::arc(),
     )
     .await
-    .unwrap();
-    let error = Migrator::up(&db, None)
+    .unwrap()
+    .writer()
+    .clone();
+    assert_history_refused(&db, "m20260502_000001_baseline_schema", |error| {
+        matches!(
+            error,
+            ForgeMigrationsError::UnknownProductHistory(unknown)
+                if unknown.unknown == ["m20260502_000001_baseline_schema"]
+        )
+    })
+    .await;
+}
+
+/// The CLI preflight (`inspect_product_history`) and the run refuse the history the same way,
+/// and the run's error names it.
+async fn assert_history_refused(
+    db: &sea_orm::DatabaseConnection,
+    named: &str,
+    expected: impl Fn(&ForgeMigrationsError) -> bool,
+) {
+    let inspected =
+        aster_forge_db_migration::inspect_product_history::<aster_drive_migration::Migrator, _>(
+            db,
+            &aster_drive_migration::database_migration_lock_options(),
+        )
         .await
-        .expect_err("unsupported historical migration rows should be rejected");
-    let stderr = error.to_string();
+        .expect_err("the preflight must refuse the history");
     assert!(
-        stderr.contains("m20260502_000001_baseline_schema"),
-        "error should include the unsupported migration name: {stderr}"
+        expected(&inspected),
+        "unexpected preflight error: {inspected}"
     );
+    let error = aster_drive::db::connection::migrate(
+        db,
+        aster_forge_utils::id::RuntimeId::generate(),
+        std::sync::Arc::new(aster_forge_utils::time::SystemClock),
+    )
+    .await
+    .map(|_| ())
+    .expect_err("the run must refuse the history");
     assert!(
-        stderr.contains("unknown migration versions"),
-        "error should explain that historical migration rows are no longer accepted: {stderr}"
+        error.to_string().contains(named),
+        "the run's error should name {named}: {error}"
     );
 }
 
 #[tokio::test]
 async fn test_migrations_reject_non_prefix_current_migration_history() {
     let database_url = setup_empty_database_url("asterdrive-cli-non-prefix-migration-test").await;
-    let db = db::connect_with_metrics(
+    let db = db::connection::open(
         &DatabaseConfig {
             url: database_url.into(),
             pool_size: 1,
             retry_count: 0,
         },
-        aster_drive_metrics::NoopMetrics::arc(),
+        &aster_drive_metrics::NoopMetrics::arc(),
+    )
+    .await
+    .unwrap()
+    .writer()
+    .clone();
+    aster_drive::db::connection::migrate(
+        &db,
+        aster_forge_utils::id::RuntimeId::generate(),
+        std::sync::Arc::new(aster_forge_utils::time::SystemClock),
     )
     .await
     .unwrap();
-    Migrator::up(&db, None).await.unwrap();
     let current_names = aster_drive_migration::current_migration_names();
     db.execute_raw(Statement::from_sql_and_values(
         DbBackend::Sqlite,
@@ -416,37 +478,31 @@ async fn test_migrations_reject_non_prefix_current_migration_history() {
     .await
     .unwrap();
 
-    let history = aster_drive_migration::inspect_migration_history(&db)
-        .await
-        .unwrap();
-    assert_eq!(
-        history.track,
-        aster_drive_migration::MigrationTrack::Unknown
-    );
-
-    let error = Migrator::up(&db, None)
-        .await
-        .expect_err("non-prefix migration history should be rejected");
-    let stderr = error.to_string();
-    assert!(
-        stderr.contains("non-prefix migration history"),
-        "error should identify the non-prefix migration history: {stderr}"
-    );
+    let baseline = current_names[0].clone();
+    assert_history_refused(&db, &baseline, |error| {
+        matches!(
+            error,
+            ForgeMigrationsError::ProductHistoryGap(gap) if gap.missing == [baseline.clone()]
+        )
+    })
+    .await;
 }
 
 #[tokio::test]
 async fn test_migrations_reject_existing_schema_with_empty_history() {
     let database_url = setup_empty_database_url("asterdrive-cli-empty-history-schema-test").await;
-    let db = db::connect_with_metrics(
+    let db = db::connection::open(
         &DatabaseConfig {
             url: database_url.into(),
             pool_size: 1,
             retry_count: 0,
         },
-        aster_drive_metrics::NoopMetrics::arc(),
+        &aster_drive_metrics::NoopMetrics::arc(),
     )
     .await
-    .unwrap();
+    .unwrap()
+    .writer()
+    .clone();
     db.execute_raw(Statement::from_string(
         DbBackend::Sqlite,
         "CREATE TABLE users (id INTEGER PRIMARY KEY)".to_string(),
@@ -454,22 +510,14 @@ async fn test_migrations_reject_existing_schema_with_empty_history() {
     .await
     .unwrap();
 
-    let history = aster_drive_migration::inspect_migration_history(&db)
-        .await
-        .unwrap();
-    assert_eq!(
-        history.track,
-        aster_drive_migration::MigrationTrack::Unknown
-    );
-
-    let error = Migrator::up(&db, None)
-        .await
-        .expect_err("existing schema with empty history should be rejected");
-    let stderr = error.to_string();
-    assert!(
-        stderr.contains("empty migration history with existing schema objects"),
-        "error should identify existing schema objects without migration history: {stderr}"
-    );
+    assert_history_refused(&db, "users", |error| {
+        matches!(
+            error,
+            ForgeMigrationsError::UnanchoredProductHistory(unanchored)
+                if unanchored.markers == ["users"]
+        )
+    })
+    .await;
 }
 
 #[tokio::test]
@@ -477,20 +525,22 @@ async fn test_root_binary_database_migrate_rejects_current_history_with_missing_
  {
     let source_database_url = setup_database_url().await;
     let target_database_url = setup_database_url().await;
-    let target_db = db::connect_with_metrics(
+    let target_db = db::connection::open(
         &DatabaseConfig {
             url: target_database_url.clone().into(),
             pool_size: 1,
             retry_count: 0,
         },
-        aster_drive_metrics::NoopMetrics::arc(),
+        &aster_drive_metrics::NoopMetrics::arc(),
     )
     .await
-    .unwrap();
+    .unwrap()
+    .writer()
+    .clone();
     target_db
         .execute_raw(Statement::from_string(
             DbBackend::Sqlite,
-            "DROP TABLE runtime_leases",
+            "DROP TABLE aster_forge_runtime_leases",
         ))
         .await
         .unwrap();
@@ -514,7 +564,7 @@ async fn test_root_binary_database_migrate_rejects_current_history_with_missing_
     assert!(
         error_json["error"]["message"]
             .as_str()
-            .is_some_and(|message| message.contains(aster_forge_db::RUNTIME_LEASES_TABLE)),
+            .is_some_and(|message| message.contains("aster_forge_runtime_leases")),
         "schema drift error should name the missing runtime lease table: {error_json}"
     );
 }
@@ -557,12 +607,12 @@ async fn test_root_binary_database_migrate_sqlite_to_postgres_happy_path() {
     assert!(
         migrated_tables
             .iter()
-            .any(|table| table["name"] == aster_forge_db::SCHEDULED_TASKS_TABLE)
+            .any(|table| table["name"] == "aster_forge_scheduled_tasks")
     );
     assert!(
         migrated_tables
             .iter()
-            .any(|table| table["name"] == aster_forge_db::RUNTIME_LEASES_TABLE)
+            .any(|table| table["name"] == "aster_forge_runtime_leases")
     );
     assert_eq!(
         output_json["data"]["source"]["database_url"],
@@ -579,16 +629,18 @@ async fn test_root_binary_database_migrate_sqlite_to_postgres_happy_path() {
         redact_database_url(&target_database_url)
     );
 
-    let target_db = db::connect_with_metrics(
+    let target_db = db::connection::open(
         &DatabaseConfig {
             url: target_database_url.clone().into(),
             pool_size: 1,
             retry_count: 0,
         },
-        aster_drive_metrics::NoopMetrics::arc(),
+        &aster_drive_metrics::NoopMetrics::arc(),
     )
     .await
-    .unwrap();
+    .unwrap()
+    .writer()
+    .clone();
     let checkpoint_source_url = scalar_string(
         &target_db,
         DbBackend::Postgres,
@@ -728,16 +780,18 @@ async fn test_root_binary_database_migrate_sqlite_resume_from_checkpoint() {
             .contains("forced failure")
     );
 
-    let target_db = db::connect_with_metrics(
+    let target_db = db::connection::open(
         &DatabaseConfig {
             url: target_database_url.clone().into(),
             pool_size: 1,
             retry_count: 0,
         },
-        aster_drive_metrics::NoopMetrics::arc(),
+        &aster_drive_metrics::NoopMetrics::arc(),
     )
     .await
-    .unwrap();
+    .unwrap()
+    .writer()
+    .clone();
     let checkpoint_rows = scalar_i64(
         &target_db,
         DbBackend::Sqlite,
@@ -886,16 +940,18 @@ async fn test_root_binary_database_migrate_allows_consumed_contact_verification_
         Some(0)
     );
 
-    let target_db = db::connect_with_metrics(
+    let target_db = db::connection::open(
         &DatabaseConfig {
             url: target_database_url.clone().into(),
             pool_size: 1,
             retry_count: 0,
         },
-        aster_drive_metrics::NoopMetrics::arc(),
+        &aster_drive_metrics::NoopMetrics::arc(),
     )
     .await
-    .unwrap();
+    .unwrap()
+    .writer()
+    .clone();
     let active_password_reset_tokens = scalar_i64(
         &target_db,
         DbBackend::Sqlite,
@@ -1008,16 +1064,18 @@ async fn test_root_binary_database_migrate_human_output_supports_forced_color() 
 async fn migration_preflight_checks_legacy_data_before_accepting_only_empty_legacy_tables() {
     let source = setup_database_url().await;
     let target = setup_database_url().await;
-    let db = db::connect_with_metrics(
+    let db = db::connection::open(
         &DatabaseConfig {
             url: source.clone().into(),
             pool_size: 1,
             retry_count: 0,
         },
-        aster_drive_metrics::NoopMetrics::arc(),
+        &aster_drive_metrics::NoopMetrics::arc(),
     )
     .await
-    .unwrap();
+    .unwrap()
+    .writer()
+    .clone();
     let run = || {
         run_aster_drive(&[
             "database-migrate",

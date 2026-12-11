@@ -94,7 +94,6 @@ static GLOBAL: aster_forge_alloc::TrackingAlloc = aster_forge_alloc::TrackingAll
 #[actix_web::main]
 async fn main() -> std::io::Result<()> {
     dotenvy::dotenv().ok();
-    aster_forge_auth::initialize_jwt_crypto_provider().map_err(io_other)?;
     let (serve_role, config_location) = match aster_drive::cli::run(&panic::initialize).await? {
         aster_drive::cli::CommandOutcome::Serve { role, location } => (role, location),
         aster_drive::cli::CommandOutcome::Exit(0) => return Ok(()),
@@ -132,11 +131,9 @@ async fn main() -> std::io::Result<()> {
     }
 
     // 2. 初始化日志（基于配置）
-    let log_result = aster_forge_logging::init_logging(&cfg.logging);
-    let _log_guard = log_result.guard;
-    if let Some(warning) = log_result.warning {
-        tracing::warn!("{}", warning);
-    }
+    let _log_guard = aster_forge_logging::Logging::from_config(&cfg.logging)
+        .init()
+        .map_err(io_other)?;
     tracing::info!(path = %config_load_report.config_path().display(), "configuration loaded");
     tracing::info!(
         version = env!("CARGO_PKG_VERSION"),

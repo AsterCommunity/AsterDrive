@@ -12,7 +12,7 @@ use sea_orm::{
     ActiveModelTrait, ConnectOptions, ConnectionTrait, EntityTrait, Set, SqlxSqliteConnector,
 };
 
-use crate::config::{Config, DatabaseConfig, RuntimeConfig};
+use crate::config::{Config, RuntimeConfig};
 use crate::db::repository::{lock_namespace_repo, lock_repo, team_repo};
 use crate::runtime::{PrimaryAppState, SharedRuntimeState};
 use crate::services::mail::sender;
@@ -28,6 +28,7 @@ use aster_drive_model::types::{
 };
 use aster_forge_cache as cache;
 use aster_forge_cache::{CacheBackend, CacheConfig, CacheExt, MemoryCache};
+use aster_forge_db::DatabaseConfig;
 use aster_forge_webdav::{
     DavLockAcquireRequest, DavLockError, DavLockSystem, DavMutationCredentials, DavPath,
 };
@@ -43,7 +44,7 @@ struct ProjectionCacheSpy {
 impl ProjectionCacheSpy {
     fn new(fail_reads: bool) -> Self {
         Self {
-            inner: MemoryCache::new(300),
+            inner: MemoryCache::new(300, aster_forge_cache::CacheMetrics::disabled()),
             get_calls: AtomicUsize::new(0),
             set_calls: AtomicUsize::new(0),
             fail_reads,
@@ -55,6 +56,32 @@ impl ProjectionCacheSpy {
 impl CacheBackend for ProjectionCacheSpy {
     fn backend_name(&self) -> &'static str {
         "resource-lock-test"
+    }
+
+    fn scope(&self) -> aster_forge_cache::CacheScope {
+        aster_forge_cache::CacheScope::Process
+    }
+
+    async fn increment(&self, _key: &str, _delta: u64, _ttl_secs: Option<u64>) -> Option<u64> {
+        None
+    }
+
+    async fn check_gcra_support(
+        &self,
+        _eviction: aster_forge_cache::RedisEvictionPolicy,
+    ) -> std::result::Result<(), aster_forge_cache::GcraStartupError> {
+        Ok(())
+    }
+
+    async fn gcra_acquire(
+        &self,
+        _ready: &aster_forge_cache::GcraReady,
+        _key: &str,
+        _limit: aster_forge_cache::GcraLimit,
+        _clock: &dyn aster_forge_utils::time::TimeSource,
+        _fallback: aster_forge_cache::GcraFallback,
+    ) -> std::result::Result<aster_forge_cache::GcraOutcome, aster_forge_cache::GcraError> {
+        Err(aster_forge_cache::GcraError::Unsupported)
     }
 
     async fn health_check(&self) -> aster_forge_cache::Result<()> {
@@ -143,29 +170,33 @@ async fn build_lock_test_fixture_with_pool_size(pool_size: u32) -> LockTestFixtu
     };
 
     let db = if pool_size == 1 {
-        let db = crate::db::connect_with_metrics(
+        let db = crate::db::connection::open(
             &DatabaseConfig {
                 url: database_url.into(),
                 pool_size,
                 retry_count: 0,
             },
-            aster_drive_metrics::NoopMetrics::arc(),
+            &aster_drive_metrics::NoopMetrics::arc(),
         )
         .await
-        .expect("lock service test DB should connect");
+        .expect("lock service test DB should connect")
+        .writer()
+        .clone();
         crate::storage::connectors::test_support::migrate_current_storage_test_schema(&db).await;
         db
     } else {
-        let migration_db = crate::db::connect_with_metrics(
+        let migration_db = crate::db::connection::open(
             &DatabaseConfig {
                 url: database_url.clone().into(),
                 pool_size: 1,
                 retry_count: 0,
             },
-            aster_drive_metrics::NoopMetrics::arc(),
+            &aster_drive_metrics::NoopMetrics::arc(),
         )
         .await
-        .expect("lock service migration DB should connect");
+        .expect("lock service migration DB should connect")
+        .writer()
+        .clone();
         crate::storage::connectors::test_support::migrate_current_storage_test_schema(
             &migration_db,
         )
@@ -216,6 +247,8 @@ async fn build_lock_test_fixture_with_pool_size(pool_size: u32) -> LockTestFixtu
         drop((first, second));
         db
     };
+    // Verifies the migrated schema and builds the stores on the test pool.
+    let forge_stores = crate::storage::connectors::test_support::existing_forge_stores(&db).await;
 
     let now = Utc::now();
     let mut policy = crate::storage::connectors::test_support::local_policy(
@@ -332,7 +365,13 @@ async fn build_lock_test_fixture_with_pool_size(pool_size: u32) -> LockTestFixtu
     .expect("lock test file should insert");
 
     let runtime_config = Arc::new(RuntimeConfig::new());
-    let cache = cache::create_cache(&CacheConfig::default()).await;
+    let cache = cache::create_cache(
+        &CacheConfig::default(),
+        aster_forge_cache::CacheBackendFailurePolicy::ReturnError,
+        aster_forge_cache::CacheMetrics::disabled(),
+    )
+    .await
+    .expect("the test cache should build");
     let mut config = Config::default();
     config.server.temp_dir = temp_root.join(".tmp").to_string_lossy().into_owned();
     config.server.upload_temp_dir = temp_root.join(".uploads").to_string_lossy().into_owned();
@@ -341,8 +380,10 @@ async fn build_lock_test_fixture_with_pool_size(pool_size: u32) -> LockTestFixtu
     );
 
     let state = PrimaryAppState {
-        audit_writer: crate::runtime::test_support::audit_writer(&db).await,
+        audit_writer: crate::runtime::test_support::audit_writer(&forge_stores).await,
         db_handles: aster_forge_db::DbHandles::single(db),
+        forge_stores: forge_stores.clone(),
+        rate_limiter: crate::runtime::test_support::memory_rate_limiter().await,
         driver_registry: Arc::new(
             DriverRegistry::noop().expect("built-in storage connector registry"),
         ),
@@ -350,7 +391,9 @@ async fn build_lock_test_fixture_with_pool_size(pool_size: u32) -> LockTestFixtu
         policy_snapshot: Arc::new(PolicySnapshot::new()),
         config: Arc::new(config),
         cache,
-        config_sync: aster_forge_config::ConfigSyncRuntime::disabled_for_test("aster_drive"),
+        config_sync: aster_forge_config::ConfigSyncRuntime::disabled_for_test(
+            crate::config::PRODUCT_NAMESPACE,
+        ),
         metrics: aster_drive_metrics::NoopMetrics::arc(),
         mail_sender: sender::runtime_sender(runtime_config),
         storage_change_bus,
@@ -399,7 +442,7 @@ fn apply_webdav_lock_limit(fixture: &LockTestFixture, value: &str) {
     fixture
         .state
         .runtime_config
-        .apply(aster_forge_db::system_config::Model {
+        .apply(aster_forge_config::SystemConfigEntry {
             id: 1,
             key: crate::config::definitions::WEBDAV_MAX_ACTIVE_LOCKS_PER_USER_KEY.to_string(),
             value: value.to_string(),
@@ -519,13 +562,17 @@ async fn expired_cleanup_is_idempotent_and_empty_database_needs_no_namespace() {
         .unwrap()
         .is_none()
     );
+    let txn = aster_forge_db::transaction::begin(fixture.state.writer_db())
+        .await
+        .unwrap();
     let orphan_namespace = lock_namespace_repo::ensure_and_lock(
-        fixture.state.writer_db(),
+        &txn,
         LockWorkspaceType::Personal,
         fixture.user.id + 500_000,
     )
     .await
     .unwrap();
+    aster_forge_db::transaction::commit(txn).await.unwrap();
     assert_eq!(orphan_namespace.generation, 0);
     assert_eq!(cleanup_expired(&fixture.state).await.unwrap(), 0);
     assert_eq!(
@@ -1032,9 +1079,12 @@ async fn concurrent_webdav_locks_share_one_owner_quota_across_workspaces() {
 #[tokio::test]
 async fn lock_null_quota_failure_cleans_staged_empty_file() {
     let fixture = build_lock_test_fixture().await;
-    crate::services::storage_policy::policy::ensure_policy_groups_seeded(fixture.state.writer_db())
-        .await
-        .expect("policy groups should be seeded for lock-null storage");
+    crate::services::storage_policy::policy::ensure_policy_groups_seeded(
+        fixture.state.writer_db(),
+        &fixture.state.forge_stores.system_config,
+    )
+    .await
+    .expect("policy groups should be seeded for lock-null storage");
     fixture
         .state
         .policy_snapshot

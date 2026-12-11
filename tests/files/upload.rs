@@ -970,7 +970,7 @@ async fn upload_same_content_direct_and_chunked(
     let pattern = b"same content across direct and chunked upload paths\n";
     let content = pattern.repeat((10_485_760 / pattern.len()) + 1);
     let content = &content[..10_485_760];
-    let temp_path = aster_forge_utils::paths::temp_file_path(
+    let temp_path = aster_forge_utils::paths::join_path(
         &state.config.server.temp_dir,
         &uuid::Uuid::new_v4().to_string(),
     );
@@ -1171,8 +1171,10 @@ async fn create_sparse_staging_file(
     size: u64,
     prefix: &[u8],
 ) -> String {
-    let dir =
-        aster_forge_utils::paths::upload_temp_dir(&state.config.server.upload_temp_dir, upload_id);
+    let dir = aster_drive::services::files::upload::temp_layout::session_dir(
+        &state.config.server.upload_temp_dir,
+        upload_id,
+    );
     tokio::fs::create_dir_all(dir).await.unwrap();
     let path = aster_drive::services::files::upload::test_support::offset_staging_file_path(
         &state.config.server.upload_temp_dir,
@@ -1527,7 +1529,8 @@ async fn create_dead_remote_policy(
         .expect("driver registry should reload managed followers after creating dead remote node");
     state
         .driver_registry
-        .reload_storage_policy_credentials(state.writer_db(), state.config())
+        .reload_storage_policy_credentials(
+            &aster_drive::services::storage_policy::credential::OauthCredentialPersistence::of(state), state.config())
         .await
         .expect("driver registry should reload storage policy credentials after creating dead remote policy");
     state
@@ -1810,7 +1813,7 @@ async fn store_temp_file_in_personal_space(
     filename: &str,
     data: &[u8],
 ) -> i64 {
-    let temp_path = aster_forge_utils::paths::temp_file_path(
+    let temp_path = aster_forge_utils::paths::join_path(
         &state.config.server.temp_dir,
         &format!("download-test-{}", uuid::Uuid::new_v4()),
     );
@@ -1904,11 +1907,11 @@ async fn test_concurrent_store_from_temp_same_name_auto_renames() {
     .await
     .unwrap();
 
-    let temp_path_1 = aster_forge_utils::paths::temp_file_path(
+    let temp_path_1 = aster_forge_utils::paths::join_path(
         &state.config.server.temp_dir,
         &format!("concurrent-store-{}", uuid::Uuid::new_v4()),
     );
-    let temp_path_2 = aster_forge_utils::paths::temp_file_path(
+    let temp_path_2 = aster_forge_utils::paths::join_path(
         &state.config.server.temp_dir,
         &format!("concurrent-store-{}", uuid::Uuid::new_v4()),
     );
@@ -2002,7 +2005,7 @@ async fn test_concurrent_store_from_temp_same_owner_serializes_quota_row() {
     let payloads = [b"alpha payload".as_slice(), b"beta payload".as_slice()];
     let mut paths = Vec::new();
     for payload in payloads {
-        let path = aster_forge_utils::paths::temp_file_path(
+        let path = aster_forge_utils::paths::join_path(
             &state.config.server.temp_dir,
             &format!("quota-lock-{}", uuid::Uuid::new_v4()),
         );
@@ -3992,10 +3995,12 @@ async fn test_chunked_upload_offset_staging_preserves_content() {
     }));
     for chunk_number in 0..2 {
         assert!(
-            tokio::fs::metadata(aster_forge_utils::paths::upload_chunk_path(
-                &state.config.server.upload_temp_dir,
-                &upload_id,
-                chunk_number,
+            tokio::fs::metadata(aster_forge_utils::paths::join_path(
+                &aster_drive::services::files::upload::temp_layout::session_dir(
+                    &state.config.server.upload_temp_dir,
+                    &upload_id,
+                ),
+                &format!("chunk_{chunk_number}"),
             ))
             .await
             .is_err(),
@@ -4003,8 +4008,10 @@ async fn test_chunked_upload_offset_staging_preserves_content() {
         );
     }
 
-    let temp_dir =
-        aster_forge_utils::paths::upload_temp_dir(&state.config.server.upload_temp_dir, &upload_id);
+    let temp_dir = aster_drive::services::files::upload::temp_layout::session_dir(
+        &state.config.server.upload_temp_dir,
+        &upload_id,
+    );
     tokio::fs::write(format!("{temp_dir}/chunk_0"), b"legacy payload")
         .await
         .unwrap();
@@ -4361,7 +4368,7 @@ async fn test_offset_staging_rejects_corrupted_receipt_on_retry_and_complete() {
                 .is_empty(),
             "terminal receipt corruption must remove persisted chunk receipts"
         );
-        let staging_dir = aster_forge_utils::paths::upload_temp_dir(
+        let staging_dir = aster_drive::services::files::upload::temp_layout::session_dir(
             &state.config.server.upload_temp_dir,
             upload_id,
         );
@@ -5494,7 +5501,7 @@ async fn resumed_staged_chunk_recovers_physical_reservation_for_active_sparse_se
         .chunks(2, 0),
     )
     .await;
-    let old_dir = aster_forge_utils::paths::upload_temp_dir(
+    let old_dir = aster_drive::services::files::upload::temp_layout::session_dir(
         &state.config.server.upload_temp_dir,
         &old_upload_id,
     );
@@ -5596,7 +5603,7 @@ async fn staged_completion_is_not_blocked_by_another_unrecoverable_reservation()
             .chunks(2, if upload_id == &current_id { 2 } else { 0 }),
         )
         .await;
-        let dir = aster_forge_utils::paths::upload_temp_dir(
+        let dir = aster_drive::services::files::upload::temp_layout::session_dir(
             &state.config.server.upload_temp_dir,
             upload_id,
         );
@@ -6159,10 +6166,16 @@ async fn test_relay_chunk_endpoint_rejects_missing_object_temp_key() {
     )
     .await
     .unwrap();
-    let (access_token, _) =
-        local::issue_tokens_for_session(&state, user.id, user.session_version, None, None)
-            .await
-            .unwrap();
+    let (access_token, _) = local::issue_tokens_for_session(
+        &state,
+        user.id,
+        &common::public_id(&state, user.id).await,
+        user.session_version,
+        None,
+        None,
+    )
+    .await
+    .unwrap();
     let upload_id = new_test_upload_id();
     create_upload_session(
         &state,
@@ -6381,10 +6394,12 @@ async fn test_concurrent_chunk_upload_idempotent() {
         .chunks(2, 0),
     )
     .await;
-    tokio::fs::create_dir_all(aster_forge_utils::paths::upload_temp_dir(
-        &state.config.server.upload_temp_dir,
-        &upload_id,
-    ))
+    tokio::fs::create_dir_all(
+        aster_drive::services::files::upload::temp_layout::session_dir(
+            &state.config.server.upload_temp_dir,
+            &upload_id,
+        ),
+    )
     .await
     .unwrap();
     let staging_path = upload::test_support::offset_staging_file_path(
@@ -7030,8 +7045,10 @@ async fn test_complete_offset_staging_stream_relay_remains_retryable_after_stora
     )
     .await;
 
-    let temp_dir =
-        aster_forge_utils::paths::upload_temp_dir(&state.config.server.upload_temp_dir, &upload_id);
+    let temp_dir = aster_drive::services::files::upload::temp_layout::session_dir(
+        &state.config.server.upload_temp_dir,
+        &upload_id,
+    );
     tokio::fs::create_dir_all(&temp_dir).await.unwrap();
     let staging_path = upload::test_support::offset_staging_file_path(
         &state.config.server.upload_temp_dir,
@@ -7322,10 +7339,16 @@ async fn test_sqlite_reader_queries_stay_independent_but_auth_waits_for_writer_r
         common::create_test_account(&state, "readerroute", "readerroute@test.com", "password123")
             .await
             .unwrap();
-    let (access_token, _) =
-        local::issue_tokens_for_session(&state, user.id, user.session_version, None, None)
-            .await
-            .unwrap();
+    let (access_token, _) = local::issue_tokens_for_session(
+        &state,
+        user.id,
+        &common::public_id(&state, user.id).await,
+        user.session_version,
+        None,
+        None,
+    )
+    .await
+    .unwrap();
     let upload_id = new_test_upload_id();
     create_upload_session(
         &state,
@@ -7694,7 +7717,7 @@ async fn test_file_upload_cleanup_expired_removes_local_sessions_only() {
     stale_assembly.updated_at = Set(chrono::Utc::now() - chrono::Duration::minutes(5));
     stale_assembly.update(state.writer_db()).await.unwrap();
 
-    let expired_dir = aster_forge_utils::paths::upload_temp_dir(
+    let expired_dir = aster_drive::services::files::upload::temp_layout::session_dir(
         &state.config.server.upload_temp_dir,
         &expired_id,
     );
@@ -7702,7 +7725,7 @@ async fn test_file_upload_cleanup_expired_removes_local_sessions_only() {
     tokio::fs::write(format!("{expired_dir}/chunk_0"), b"temp")
         .await
         .unwrap();
-    let assembling_dir = aster_forge_utils::paths::upload_temp_dir(
+    let assembling_dir = aster_drive::services::files::upload::temp_layout::session_dir(
         &state.config.server.upload_temp_dir,
         &assembling_id,
     );
@@ -7815,8 +7838,10 @@ async fn test_file_upload_cleanup_expired_keeps_remote_sessions_when_storage_is_
     )
     .await;
 
-    let expired_dir =
-        aster_forge_utils::paths::upload_temp_dir(&state.config.server.upload_temp_dir, &upload_id);
+    let expired_dir = aster_drive::services::files::upload::temp_layout::session_dir(
+        &state.config.server.upload_temp_dir,
+        &upload_id,
+    );
     tokio::fs::create_dir_all(&expired_dir).await.unwrap();
     tokio::fs::write(format!("{expired_dir}/chunk_0"), b"temp")
         .await
@@ -7938,8 +7963,10 @@ async fn test_cancel_upload_aborts_presigned_multipart_session_on_rustfs() {
     );
     assert_eq!(progress.chunks_on_disk, vec![1]);
 
-    let temp_dir =
-        aster_forge_utils::paths::upload_temp_dir(&state.config.server.upload_temp_dir, &upload_id);
+    let temp_dir = aster_drive::services::files::upload::temp_layout::session_dir(
+        &state.config.server.upload_temp_dir,
+        &upload_id,
+    );
     tokio::fs::create_dir_all(&temp_dir).await.unwrap();
     tokio::fs::write(format!("{temp_dir}/chunk_0"), b"temp")
         .await
@@ -8009,8 +8036,10 @@ async fn test_cancel_upload_keeps_remote_session_when_object_cleanup_is_unavaila
     )
     .await;
 
-    let temp_dir =
-        aster_forge_utils::paths::upload_temp_dir(&state.config.server.upload_temp_dir, &upload_id);
+    let temp_dir = aster_drive::services::files::upload::temp_layout::session_dir(
+        &state.config.server.upload_temp_dir,
+        &upload_id,
+    );
     tokio::fs::create_dir_all(&temp_dir).await.unwrap();
     tokio::fs::write(format!("{temp_dir}/chunk_0"), b"temp")
         .await
@@ -8959,7 +8988,7 @@ async fn test_relay_stream_chunked_upload_s3_e2e() {
             .all(|session| session.upload_id != oversized_upload_id),
         "oversized relay chunk must not remain recoverable"
     );
-    let oversized_relay_temp_dir = aster_forge_utils::paths::upload_temp_dir(
+    let oversized_relay_temp_dir = aster_drive::services::files::upload::temp_layout::session_dir(
         &state.config.server.upload_temp_dir,
         &oversized_upload_id,
     );
@@ -8968,8 +8997,10 @@ async fn test_relay_stream_chunked_upload_s3_e2e() {
         "oversized relay_stream chunks should not create local upload temp dirs"
     );
 
-    let relay_temp_dir =
-        aster_forge_utils::paths::upload_temp_dir(&state.config.server.upload_temp_dir, &upload_id);
+    let relay_temp_dir = aster_drive::services::files::upload::temp_layout::session_dir(
+        &state.config.server.upload_temp_dir,
+        &upload_id,
+    );
     assert!(
         !std::path::Path::new(&relay_temp_dir).exists(),
         "relay_stream should not create local upload temp dir"
@@ -9420,14 +9451,18 @@ async fn test_admin_download_init_preserves_s3_presigned_current_and_historical_
         );
     }
     // A direct URL already issued by init remains content access, even if the switch changes.
-    aster_drive::db::repository::config_repo::upsert(
-        state.writer_db(),
-        "admin_workspace_content_access_enabled",
-        "false",
-        user.id,
-    )
-    .await
-    .unwrap();
+    state
+        .forge_stores
+        .system_config
+        .upsert(aster_forge_config::SystemConfigUpsert {
+            key: "admin_workspace_content_access_enabled",
+            value: "false",
+            visibility: None,
+            sensitivity: None,
+            updated_by: Some(user.id),
+        })
+        .await
+        .unwrap();
     assert_eq!(
         aster_forge_http::HttpClient::builder()
             .no_proxy()
@@ -9443,24 +9478,15 @@ async fn test_admin_download_init_preserves_s3_presigned_current_and_historical_
             .as_ref(),
         b"old content"
     );
-    let audits = aster_drive::db::repository::audit_log_repo::find_with_filters(
-        state.writer_db(),
-        aster_drive::db::repository::audit_log_repo::AuditLogQuery {
-            user_id: Some(user.id),
-            action: Some("admin_file_download"),
-            entity_type: None,
-            entity_id: None,
-            after: None,
-            before: None,
-            limit: 20,
-            offset: 0,
-            sort_by: aster_drive::api::pagination::AdminAuditLogSortBy::CreatedAt,
-            sort_order: aster_forge_api::SortOrder::Desc,
-        },
+    let audits: Vec<_> = common::audit_entries(
+        &state.forge_stores.audit_logs,
+        Some(aster_drive_model::types::AuditAction::AdminFileDownload),
     )
     .await
-    .unwrap()
-    .0;
+    .into_iter()
+    .filter(|entry| entry.user_id == user.id)
+    .take(20)
+    .collect();
     assert!(!audits.is_empty());
     assert!(audits.iter().all(|audit| {
         !audit

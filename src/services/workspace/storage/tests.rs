@@ -1,7 +1,7 @@
 //! 工作空间存储服务测试。
 
 use crate::api::api_error_code::ApiErrorCode;
-use crate::config::{Config, DatabaseConfig, RuntimeConfig};
+use crate::config::{Config, RuntimeConfig};
 use crate::db::repository::{file_create_idempotency_repo, file_repo, folder_repo};
 use crate::runtime::PrimaryAppState;
 use crate::services::mail::sender;
@@ -20,6 +20,7 @@ use aster_drive_storage::{
 };
 use aster_forge_cache as cache;
 use aster_forge_cache::CacheConfig;
+use aster_forge_db::DatabaseConfig;
 use async_trait::async_trait;
 use chrono::Utc;
 use sea_orm::{
@@ -919,17 +920,20 @@ pub(crate) async fn build_test_state() -> (
     let uploads_root = temp_root.join("uploads");
     std::fs::create_dir_all(&uploads_root).expect("uploads root should be created");
 
-    let db = crate::db::connect_with_metrics(
+    let db = crate::db::connection::open(
         &DatabaseConfig {
             url: "sqlite::memory:".into(),
             pool_size: 1,
             retry_count: 0,
         },
-        aster_drive_metrics::NoopMetrics::arc(),
+        &aster_drive_metrics::NoopMetrics::arc(),
     )
     .await
-    .unwrap();
-    crate::storage::connectors::test_support::migrate_current_storage_test_schema(&db).await;
+    .unwrap()
+    .writer()
+    .clone();
+    let forge_stores =
+        crate::storage::connectors::test_support::migrate_current_storage_test_schema(&db).await;
 
     let now = Utc::now();
     let mut policy = crate::storage::connectors::test_support::local_policy(
@@ -965,10 +969,15 @@ pub(crate) async fn build_test_state() -> (
     .unwrap();
 
     let runtime_config = Arc::new(RuntimeConfig::new());
-    let cache = cache::create_cache(&CacheConfig {
-        ..Default::default()
-    })
-    .await;
+    let cache = cache::create_cache(
+        &CacheConfig {
+            ..Default::default()
+        },
+        aster_forge_cache::CacheBackendFailurePolicy::ReturnError,
+        aster_forge_cache::CacheMetrics::disabled(),
+    )
+    .await
+    .expect("the test cache should build");
     let mut config = Config::default();
     config.server.temp_dir = temp_root.join(".tmp").to_string_lossy().into_owned();
     config.server.upload_temp_dir = temp_root.join(".uploads").to_string_lossy().into_owned();
@@ -978,8 +987,10 @@ pub(crate) async fn build_test_state() -> (
     );
 
     let state = PrimaryAppState {
-        audit_writer: crate::runtime::test_support::audit_writer(&db).await,
+        audit_writer: crate::runtime::test_support::audit_writer(&forge_stores).await,
         db_handles: aster_forge_db::DbHandles::single(db),
+        forge_stores: forge_stores.clone(),
+        rate_limiter: crate::runtime::test_support::memory_rate_limiter().await,
         driver_registry: Arc::new(
             DriverRegistry::noop().expect("built-in storage connector registry"),
         ),
@@ -987,7 +998,9 @@ pub(crate) async fn build_test_state() -> (
         policy_snapshot: Arc::new(PolicySnapshot::new()),
         config: Arc::new(config),
         cache,
-        config_sync: aster_forge_config::ConfigSyncRuntime::disabled_for_test("aster_drive"),
+        config_sync: aster_forge_config::ConfigSyncRuntime::disabled_for_test(
+            crate::config::PRODUCT_NAMESPACE,
+        ),
         metrics: aster_drive_metrics::NoopMetrics::arc(),
         mail_sender: sender::runtime_sender(runtime_config),
         storage_change_bus,
@@ -1012,9 +1025,12 @@ pub(super) async fn replace_test_policy(
     current: &storage_policy::Model,
     replacement: storage_policy::Model,
 ) -> storage_policy::Model {
-    crate::services::storage_policy::policy::ensure_policy_groups_seeded(state.writer_db())
-        .await
-        .unwrap();
+    crate::services::storage_policy::policy::ensure_policy_groups_seeded(
+        state.writer_db(),
+        &state.forge_stores.system_config,
+    )
+    .await
+    .unwrap();
     let mut active: storage_policy::ActiveModel = current.clone().into();
     active.name = Set(replacement.name);
     active.connector_id = Set(replacement.connector_id);
@@ -1497,9 +1513,12 @@ async fn relative_empty_create_rolls_back_parent_blob_and_claim_on_file_insert_f
 #[tokio::test]
 async fn relative_empty_create_uses_the_final_parent_policy_override() {
     let (state, temp_root, default_policy, user) = build_test_state().await;
-    crate::services::storage_policy::policy::ensure_policy_groups_seeded(state.writer_db())
-        .await
-        .expect("policy groups should seed");
+    crate::services::storage_policy::policy::ensure_policy_groups_seeded(
+        state.writer_db(),
+        &state.forge_stores.system_config,
+    )
+    .await
+    .expect("policy groups should seed");
     let mut override_policy = crate::storage::connectors::test_support::local_policy(
         temp_root.join("override-policy").to_string_lossy(),
     );
@@ -1561,9 +1580,12 @@ async fn relative_empty_create_uses_the_final_parent_policy_override() {
 #[tokio::test]
 async fn direct_empty_create_resolves_folder_policy_inside_the_writer_transaction() {
     let (state, temp_root, default_policy, user) = build_test_state().await;
-    crate::services::storage_policy::policy::ensure_policy_groups_seeded(state.writer_db())
-        .await
-        .expect("policy groups should seed");
+    crate::services::storage_policy::policy::ensure_policy_groups_seeded(
+        state.writer_db(),
+        &state.forge_stores.system_config,
+    )
+    .await
+    .expect("policy groups should seed");
     let mut override_policy = crate::storage::connectors::test_support::local_policy(
         temp_root.join("direct-override-policy").to_string_lossy(),
     );

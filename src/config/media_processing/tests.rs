@@ -5,8 +5,8 @@ use crate::config::operations::{
     MEDIA_METADATA_MAX_SOURCE_BYTES_KEY,
 };
 use aster_drive_model::types::MediaProcessorKind;
+use aster_forge_config::SystemConfigEntry;
 use aster_forge_config::{ConfigSource, ConfigValueType};
-use aster_forge_db::system_config;
 use chrono::Utc;
 
 use super::{
@@ -30,8 +30,8 @@ use super::{
     public_thumbnail_support, vips_command_from_registry_value,
 };
 
-fn config_model(key: &str, value: &str) -> system_config::Model {
-    system_config::Model {
+fn config_model(key: &str, value: &str) -> SystemConfigEntry {
+    SystemConfigEntry {
         id: 0,
         key: key.to_string(),
         value: value.to_string(),

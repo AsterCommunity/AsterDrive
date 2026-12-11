@@ -26,7 +26,7 @@ use aster_drive::runtime::PrimaryAppState;
 use aster_drive::services::{
     files::file as file_service, storage_policy::policy, task, user::account,
 };
-use aster_drive_model::entities::{audit_log, file, file_blob, file_revision, storage_policy};
+use aster_drive_model::entities::{file, file_blob, file_revision, storage_policy};
 use aster_drive_model::types::{AuditAction, BackgroundTaskStatus, file_blob::FileBlobBacking};
 use aster_drive_storage::{
     BlobMetadata, MultipartStorageCapabilities, MultipartStorageDriver, MultipartUploadMode,
@@ -944,24 +944,34 @@ async fn create_version_for_blob(
     file_id: i64,
     blob_id: i64,
 ) -> file_revision::Model {
-    revision_repo::append(
-        state.writer_db(),
-        file_id,
-        None,
-        revision_repo::NewRevision {
-            blob_id,
-            logical_size: 1,
-            mime_type: "text/plain",
-            content_sha256: None,
-            creator_user_id: None,
-            creator_display_name: "tester",
-            comment: None,
-            reason: revision_repo::RevisionReason::Overwrite,
-            created_at: Utc::now(),
-            etag: None,
-        },
-    )
-    .await
+    {
+        let txn = aster_forge_db::transaction::begin(state.writer_db())
+            .await
+            .unwrap();
+        let result = revision_repo::append(
+            &txn,
+            file_id,
+            None,
+            revision_repo::NewRevision {
+                blob_id,
+                logical_size: 1,
+                mime_type: "text/plain",
+                content_sha256: None,
+                creator_user_id: None,
+                creator_display_name: "tester",
+                comment: None,
+                reason: revision_repo::RevisionReason::Overwrite,
+                created_at: Utc::now(),
+                etag: None,
+            },
+        )
+        .await;
+        match &result {
+            Ok(_) => aster_forge_db::transaction::commit(txn).await.unwrap(),
+            Err(_) => aster_forge_db::transaction::rollback(txn).await.unwrap(),
+        }
+        result
+    }
     .expect("file version row should insert")
 }
 
@@ -1412,7 +1422,7 @@ async fn confirmed_forced_purge_removes_file_quota_blob_and_policy_through_backg
     .await
     .unwrap();
     let bytes = b"permanently lost data";
-    let temp_path = aster_forge_utils::paths::temp_file_path(
+    let temp_path = aster_forge_utils::paths::join_path(
         &state.config.server.temp_dir,
         &uuid::Uuid::new_v4().to_string(),
     );
@@ -1488,15 +1498,14 @@ async fn confirmed_forced_purge_removes_file_quota_blob_and_policy_through_backg
     assert_eq!(create_response.status(), actix_web::http::StatusCode::OK);
     let create_body: Value = test::read_body_json(create_response).await;
     assert_eq!(create_body["data"]["kind"], "storage_policy_forced_purge");
-    let audit = audit_log::Entity::find()
-        .filter(
-            audit_log::Column::Action
-                .eq(AuditAction::AdminCreateStoragePolicyForcedPurgeTask.as_str()),
-        )
-        .filter(audit_log::Column::EntityId.eq(source.id))
-        .one(state.writer_db())
+    let audit = common::audit_entries(&state.forge_stores.audit_logs, None)
         .await
-        .unwrap()
+        .into_iter()
+        .filter(|entry| {
+            entry.action == AuditAction::AdminCreateStoragePolicyForcedPurgeTask.as_str()
+                && entry.entity_id == Some(source.id)
+        })
+        .max_by_key(|entry| entry.id)
         .expect("forced purge task creation should atomically write an audit row");
     let audit_details: Value = serde_json::from_str(audit.details.as_deref().unwrap()).unwrap();
     assert_eq!(audit_details["task_id"], create_body["data"]["id"]);

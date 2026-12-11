@@ -67,7 +67,7 @@ impl SubmittedLockCredentials<'_> {
 ///
 /// Returns the re-read file row so callers operate on locked state.
 /// Fails with `resource_locked` when the workspace changes under the lock.
-pub async fn enforce_file_mutation_on<C: ConnectionTrait>(
+pub async fn enforce_file_mutation_on<C: aster_forge_db::transaction::InTransaction>(
     txn: &C,
     file: &file::Model,
     credentials: &SubmittedLockCredentials<'_>,
@@ -101,7 +101,7 @@ pub async fn enforce_file_mutation_on<C: ConnectionTrait>(
 /// satisfy.
 ///
 /// Returns the re-read folder row for follow-up checks.
-pub async fn enforce_folder_mutation_on<C: ConnectionTrait>(
+pub async fn enforce_folder_mutation_on<C: aster_forge_db::transaction::InTransaction>(
     txn: &C,
     folder: &folder::Model,
     depth: LockDepth,
@@ -138,7 +138,9 @@ pub async fn enforce_folder_mutation_on<C: ConnectionTrait>(
 ///
 /// `None` targets the workspace root, which additionally row-locks the
 /// owning user or team before evaluation.
-pub async fn enforce_collection_membership_mutation_on<C: ConnectionTrait>(
+pub async fn enforce_collection_membership_mutation_on<
+    C: aster_forge_db::transaction::InTransaction,
+>(
     txn: &C,
     workspace: LockWorkspace,
     parent_folder_id: Option<i64>,
@@ -211,7 +213,7 @@ pub async fn enforce_folder_mutation(
 /// Loads the workspace's lock namespace row and holds its advisory lock
 /// inside the caller's transaction, serializing all lock checks for that
 /// workspace.
-pub async fn lock_workspace_for_mutation_on<C: ConnectionTrait>(
+pub async fn lock_workspace_for_mutation_on<C: aster_forge_db::transaction::InTransaction>(
     txn: &C,
     workspace: LockWorkspace,
 ) -> Result<aster_drive_model::entities::resource_lock_namespace::Model> {
@@ -219,7 +221,7 @@ pub async fn lock_workspace_for_mutation_on<C: ConnectionTrait>(
     lock_namespace_repo::ensure_and_lock(txn, workspace_type, workspace_id).await
 }
 
-async fn enforce_mutation_locks_in_namespace_on<C: ConnectionTrait>(
+async fn enforce_mutation_locks_in_namespace_on<C: aster_forge_db::transaction::InTransaction>(
     txn: &C,
     namespace_id: i64,
     target: LockTarget,

@@ -3,14 +3,14 @@ use std::sync::{Arc, Mutex};
 use actix_web::{App, HttpRequest, HttpResponse, HttpServer, test, web};
 use aster_drive::config::site_url;
 use aster_drive::runtime::SharedRuntimeState;
-use aster_forge_db::system_config;
+use aster_forge_config::SystemConfigEntry;
 use chrono::Utc;
 use serde_json::{Value, json};
 
 use crate::common;
 
 fn configure_origins(state: &impl SharedRuntimeState, value: &str) {
-    state.runtime_config().apply(system_config::Model {
+    state.runtime_config().apply(SystemConfigEntry {
         id: 1,
         key: site_url::PUBLIC_SITE_URL_KEY.into(),
         value: value.into(),
@@ -337,7 +337,7 @@ async fn obs_cors_rejects_missing_and_invalid_origins_before_network() {
         Some(r#"["https://valid.example.test","invalid"]"#),
     ] {
         if let Some(value) = value {
-            runtime.apply(system_config::Model {
+            runtime.apply(SystemConfigEntry {
                 id: 1,
                 key: site_url::PUBLIC_SITE_URL_KEY.into(),
                 value: value.into(),

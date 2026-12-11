@@ -13,7 +13,6 @@ title: "配置同步"
 [config_sync]
 backend = "disabled"
 endpoint = ""
-topic = "aster_drive.config_reload"
 ```
 
 ## 它解决什么问题
@@ -44,7 +43,6 @@ Redis **不保存配置值**，也不替代数据库。通知中的 key 只用�
 [config_sync]
 backend = "disabled"
 endpoint = ""
-topic = "aster_drive.config_reload"
 ```
 
 关闭时，后台系统设置和 CLI 写入仍然正常，只是不发送跨进程通知。
@@ -55,14 +53,13 @@ topic = "aster_drive.config_reload"
 
 - 连接同一份 PostgreSQL、MySQL 或其他共享权威数据库
 - 连接同一个 Redis 服务
-- 使用相同的 `topic`
+- 使用相同的 Redis 数据库（endpoint URL 中的编号）
 - 每个实例都启用 `[config_sync]`
 
 ```toml
 [config_sync]
 backend = "redis"
 endpoint = "redis://127.0.0.1:6379/"
-topic = "aster_drive.config_reload"
 ```
 
 如果 Redis 需要认证，完整 URL 字符串仍然兼容；用户名或密码含保留字符时，推荐使用原始结构化凭据：
@@ -91,17 +88,15 @@ ASTER__CONFIG_SYNC__ENDPOINT__PASSWORD=RAW_PASSWORD
 | --- | --- | --- |
 | `backend` | `"disabled"` | `disabled` 或 `redis` |
 | `endpoint` | `""` | Redis URL，仅 `backend = "redis"` 时使用 |
-| `topic` | `"aster_drive.config_reload"` | 产品级 reload topic；同一组实例必须一致 |
 
 对应环境变量：
 
 ```bash
 ASTER__CONFIG_SYNC__BACKEND=redis
 ASTER__CONFIG_SYNC__ENDPOINT=redis://127.0.0.1:6379/
-ASTER__CONFIG_SYNC__TOPIC=aster_drive.config_reload
 ```
 
-启用 Redis 配置同步时，AsterDrive 的跨实例 Storage SSE 会使用同一组实例配置派生出的独立 topic：`aster_drive.config_reload` 对应 `aster_drive.storage_events`。配置 reload 和文件/目录变更事件不会共用 Redis channel，所有实例必须保持相同的 `topic` 才能互相接收事件。
+Redis 通道由产品命名空间和 endpoint 的逻辑数据库推导：配置重载使用 `com:astercosm:drive:config_reload:db<N>`，跨实例 Storage SSE 使用 `com:astercosm:drive:storage_events:db<N>`，`<N>` 是 `endpoint` 中的数据库编号。Redis Pub/Sub 本身不按数据库隔离，所以编号是通道名的一部分：共用一台 Redis 的不同部署通过不同的数据库编号区分。同一部署的所有实例必须使用同一个数据库。不再有 `topic` 配置项：启动时会从 `config.toml` 删除 `[config_sync].topic`（删除前把原文件保存为 `config.toml.bak-<时间戳>`）；有 `ASTER__CONFIG_SYNC__TOPIC` 等环境变量设置该键时拒绝启动。
 
 修改 `[config_sync]` 后需要重启进程。这一组是静态启动配置，不在后台系统设置里动态修改。
 
@@ -122,7 +117,7 @@ ASTER__CONFIG_SYNC__TOPIC=aster_drive.config_reload
 
 `[config_sync]` 和 `[cache]` 的故障语义不同：
 
-- `[cache].backend = "redis"` 在启动构造阶段连接失败时，实例直接启动失败，不回退到进程内 memory cache
+- `[cache].backend = "redis"` 在启动构造阶段连接失败时，`cluster` profile 的实例直接启动失败；`single` profile 改用进程内 memory cache 继续启动（见[缓存配置](/reference/config/cache/)）
 - `[config_sync].backend = "redis"` 的 backend、endpoint URL 等配置无效，导致通知后端无法构造时，实例启动失败
 - Redis URL 合法但服务暂时不可达时，实例可以完成启动；订阅 supervisor 会记录 `disconnected`，使用有界指数退避和抖动自动重连
 - 管理 API 或 CLI 已完成数据库写入，但随后发布通知失败时，命令会返回错误；本地值已经写入，其他实例可能要等重启或下一条成功通知后才重新加载
@@ -152,7 +147,7 @@ Redis pub/sub 不是持久消息队列。某个实例离线期间错过的通知
 4. 用 CLI 修改一个测试用自定义配置，再从另一实例读取。
 5. 暂停 Redis，确认出现 `disconnected` / `reconnecting`，且 SSE 客户端收到 `sync.required`；恢复 Redis 后确认出现 `recovered`，并验证下一次配置修改和文件变更都能继续同步。
 
-上线前也应把 Redis 可用性和所有实例的 topic 一致性加入 [生产上线检查](/ops/launch-checklist/)，并按[负载均衡与多实例](/deploy/multi-instance/#上线验收)完成跨实例验收。
+上线前也应把 Redis 可用性和所有实例使用同一个 Redis 数据库加入 [生产上线检查](/ops/launch-checklist/)，并按[负载均衡与多实例](/deploy/multi-instance/#上线验收)完成跨实例验收。
 
 ## 常见问题
 
@@ -162,7 +157,7 @@ Redis pub/sub 不是持久消息队列。某个实例离线期间错过的通知
 
 - 所有实例是否启用了 `backend = "redis"`
 - `endpoint` 是否都能从容器或主机内部访问
-- `topic` 是否完全一致
+- 所有实例 `endpoint` 中的 Redis 数据库编号是否一致
 - 实例是否连接同一份数据库
 - 日志和指标里是否持续出现 Redis 连接错误或 `disconnected` / `reconnecting`，以及之后是否缺少 `recovered`
 

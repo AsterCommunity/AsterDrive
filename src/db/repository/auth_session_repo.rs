@@ -42,7 +42,7 @@ pub async fn find_by_id_for_user<C: ConnectionTrait>(
 }
 
 /// Lock the current session before a credential-changing transaction can use it.
-pub async fn lock_by_id_for_user<C: ConnectionTrait>(
+pub async fn lock_by_id_for_user<C: aster_forge_db::transaction::InTransaction>(
     db: &C,
     user_id: i64,
     id: &str,
@@ -66,6 +66,11 @@ pub async fn lock_by_id_for_user<C: ConnectionTrait>(
         .filter(auth_session::Column::Id.eq(id))
         .one_for_update(db)
         .await
+        .map(|locked| {
+            locked
+                .into_option()
+                .map(aster_forge_db::lock::Locked::into_row)
+        })
         .map_err(AsterError::from)
 }
 

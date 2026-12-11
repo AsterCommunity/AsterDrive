@@ -854,16 +854,18 @@ fn policy_lookup_rejects_invalid_and_unregistered_persisted_ids() {
 #[tokio::test]
 async fn static_credential_cleanup_snapshot_survives_policy_row_deletion_without_plaintext() {
     const KEY: &str = "storage-cleanup-snapshot-test-key-32bytes";
-    let db = crate::db::connect_with_metrics(
-        &crate::config::DatabaseConfig {
+    let db = crate::db::connection::open(
+        &aster_forge_db::DatabaseConfig {
             url: "sqlite::memory:".into(),
             pool_size: 1,
             retry_count: 0,
         },
-        aster_drive_metrics::NoopMetrics::arc(),
+        &aster_drive_metrics::NoopMetrics::arc(),
     )
     .await
-    .expect("cleanup snapshot test database");
+    .expect("cleanup snapshot test database")
+    .writer()
+    .clone();
     super::test_support::migrate_current_storage_test_schema(&db).await;
     let policy = super::test_support::insertable_policy(super::test_support::s3_policy(
         "https://s3.example.test",

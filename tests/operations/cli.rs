@@ -7,7 +7,6 @@ use crate::common;
 use actix_web::test as actix_test;
 use std::process::Command;
 
-use aster_drive::config::DatabaseConfig;
 use aster_drive::db;
 use aster_drive::db::repository::{
     contact_verification_token_repo, file_create_idempotency_repo, file_repo,
@@ -15,7 +14,7 @@ use aster_drive::db::repository::{
     mfa_login_flow_repo, mfa_recovery_code_repo, mfa_totp_setup_flow_repo, policy_repo,
     property_repo, storage_policy_connector_credential_repo, tag_repo, user_repo,
 };
-use aster_drive_migration::{CurrentMigrator, Migrator, MigratorTrait};
+use aster_drive_migration::{Migrator, MigratorTrait};
 use aster_drive_model::entities::{
     admin_content_access, auth_session, contact_verification_token, follower_enrollment_session,
     managed_follower, master_binding, mfa_factor, mfa_login_flow, mfa_recovery_code,
@@ -26,6 +25,7 @@ use aster_drive_model::types::{
     RemoteUploadStrategy, StoredPasskeyCredential, StoredStoragePolicyAllowedTypes, TagScopeType,
     UserInvitationStatus, VerificationChannel, VerificationPurpose,
 };
+use aster_forge_db::DatabaseConfig;
 use chrono::{Duration, Utc};
 use sea_orm::{
     ActiveModelTrait, ConnectionTrait, DatabaseConnection, DbBackend, EntityTrait, Set, Statement,
@@ -45,8 +45,9 @@ const MIGRATION_TAG_NAME: &str = "Migrated Tag";
 const MIGRATION_TAG_NORMALIZED_NAME: &str = "migrated tag";
 const MIGRATION_TAG_COLOR: &str = "#2563eb";
 const MIGRATION_TAG_PROPERTY_NAMESPACE: &str = "system.tags";
-const MIGRATION_SCHEDULED_TASK_ID: &str = "aster_drive:migration_fixture";
-const MIGRATION_RUNTIME_LEASE_ID: &str = "aster_drive.migration_fixture";
+const MIGRATION_SCHEDULED_TASK_NAME: &str = "migration_fixture";
+const MIGRATION_RUNTIME_LEASE_ID: aster_forge_utils::reverse_dns::ReverseDns =
+    aster_forge_utils::reverse_dns::ReverseDns::new("com.astercosm.drive.migration_fixture");
 const MIGRATION_FILE_CREATE_KEY_HASH: &str =
     "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef";
 const MIGRATION_FILE_CREATE_FINGERPRINT: &str =
@@ -56,20 +57,32 @@ async fn setup_database_url() -> String {
     let db_path =
         std::env::temp_dir().join(format!("asterdrive-cli-test-{}.db", uuid::Uuid::new_v4()));
     let url = format!("sqlite://{}?mode=rwc", db_path.display());
-    let db = db::connect_with_metrics(
+    let db = db::connection::open(
         &DatabaseConfig {
             url: url.clone().into(),
             pool_size: 1,
             retry_count: 0,
         },
-        aster_drive_metrics::NoopMetrics::arc(),
+        &aster_drive_metrics::NoopMetrics::arc(),
+    )
+    .await
+    .unwrap()
+    .writer()
+    .clone();
+    let forge_stores = aster_drive::db::connection::migrate(
+        &db,
+        aster_forge_utils::id::RuntimeId::generate(),
+        std::sync::Arc::new(aster_forge_utils::time::SystemClock),
     )
     .await
     .unwrap();
-    Migrator::up(&db, None).await.unwrap();
-    aster_drive::db::repository::config_repo::ensure_defaults_with_env(&db, &|_| None)
-        .await
-        .unwrap();
+    aster_drive::db::repository::config_repo::ensure_defaults_with_env(
+        &db,
+        &forge_stores.system_config,
+        &|_| None,
+    )
+    .await
+    .unwrap();
     db.close().await.unwrap();
     url
 }
@@ -77,16 +90,18 @@ async fn setup_database_url() -> String {
 async fn setup_empty_database_url(prefix: &str) -> String {
     let db_path = std::env::temp_dir().join(format!("{prefix}-{}.db", uuid::Uuid::new_v4()));
     let url = format!("sqlite://{}?mode=rwc", db_path.display());
-    let db = db::connect_with_metrics(
+    let db = db::connection::open(
         &DatabaseConfig {
             url: url.clone().into(),
             pool_size: 1,
             retry_count: 0,
         },
-        aster_drive_metrics::NoopMetrics::arc(),
+        &aster_drive_metrics::NoopMetrics::arc(),
     )
     .await
-    .unwrap();
+    .unwrap()
+    .writer()
+    .clone();
     db.close().await.unwrap();
     url
 }
@@ -240,6 +255,8 @@ mod completions;
 mod config;
 #[path = "cli_cases/database_migration.rs"]
 mod database_migration;
+#[path = "cli_cases/database_migration_forge.rs"]
+mod database_migration_forge;
 #[path = "cli_cases/doctor.rs"]
 mod doctor;
 #[path = "cli_cases/fast_paths.rs"]

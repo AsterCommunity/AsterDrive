@@ -26,7 +26,7 @@ type IpRateLimiter = DefaultKeyedRateLimiter<IpAddr>;
 pub(crate) struct WebdavAuthProtection {
     enabled: bool,
     ip_limiter: Arc<IpRateLimiter>,
-    trusted_proxies: Arc<Vec<String>>,
+    trusted_proxies: aster_forge_utils::net::TrustedProxies,
     checks: Arc<AtomicU64>,
 }
 
@@ -35,14 +35,18 @@ impl WebdavAuthProtection {
         clippy::expect_used,
         reason = "NonZeroU64 seconds_per_request always creates a non-zero duration"
     )]
-    pub(crate) fn new(enabled: bool, tier: &RateLimitTier, trusted_proxies: &[String]) -> Self {
+    pub(crate) fn new(
+        enabled: bool,
+        tier: &RateLimitTier,
+        trusted_proxies: &aster_forge_utils::net::TrustedProxies,
+    ) -> Self {
         let quota = Quota::with_period(Duration::from_secs(tier.seconds_per_request.get()))
             .expect("non-zero WebDAV auth period should build")
             .allow_burst(tier.burst_size);
         Self {
             enabled,
             ip_limiter: Arc::new(RateLimiter::keyed(quota)),
-            trusted_proxies: Arc::new(trusted_proxies.to_vec()),
+            trusted_proxies: trusted_proxies.clone(),
             checks: Arc::new(AtomicU64::new(0)),
         }
     }

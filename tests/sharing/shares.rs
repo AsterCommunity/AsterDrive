@@ -4,7 +4,7 @@ use crate::common;
 
 use actix_web::test;
 use actix_web::{
-    cookie::SameSite,
+    cookie_0_18::SameSite,
     http::{StatusCode, header},
 };
 use aster_drive::api::api_error_code::ApiErrorCode;
@@ -706,7 +706,7 @@ async fn test_legacy_share_password_rehashes_and_preserves_concurrent_updates() 
     assert_eq!(resp.status(), 200);
     let share_cookie = resp
         .response()
-        .cookies()
+        .cookies_0_18()
         .find(|cookie| cookie.name() == format!("aster_share_{share_token}"))
         .map(|cookie| format!("{}={}", cookie.name(), cookie.value()))
         .expect("rehash verification must issue a share cookie");
@@ -780,7 +780,7 @@ async fn test_share_verify_cookie_scope_and_secure_attribute_follow_runtime_poli
     let expected_path = format!("/api/v1/s/{share_token}");
     let share_cookie = resp
         .response()
-        .cookies()
+        .cookies_0_18()
         .find(|cookie| cookie.name() == format!("aster_share_{share_token}"))
         .expect("share verification cookie should be set");
 
@@ -801,7 +801,7 @@ async fn test_share_verify_cookie_scope_and_secure_attribute_follow_runtime_poli
     assert_eq!(resp.status(), 200);
     let share_cookie = resp
         .response()
-        .cookies()
+        .cookies_0_18()
         .find(|cookie| cookie.name() == format!("aster_share_{share_token}"))
         .expect("share verification cookie should be set");
     assert_eq!(share_cookie.path(), Some(expected_path.as_str()));
@@ -905,8 +905,8 @@ async fn test_share_batch_delete_removes_multiple_shares() {
 #[actix_web::test]
 async fn test_share_batch_delete_preserves_partial_failures_for_foreign_and_missing_ids() {
     let state = common::setup().await;
-    let db = state.writer_db().clone();
     let mail_sender = state.mail_sender.clone();
+    let mail_outbox = state.forge_stores.mail_outbox.clone();
     let app = create_test_app!(state);
     let (owner_token, _) = register_and_login!(app);
 
@@ -935,7 +935,7 @@ async fn test_share_batch_delete_preserves_partial_failures_for_foreign_and_miss
     let resp = test::call_service(&app, req).await;
     assert_eq!(resp.status(), 201);
 
-    let _ = confirm_latest_contact_verification!(app, db, mail_sender);
+    let _ = confirm_latest_contact_verification!(app, mail_outbox, mail_sender);
 
     let req = test::TestRequest::post()
         .uri("/api/v1/auth/login")
@@ -1133,15 +1133,17 @@ async fn test_share_download_limit_counter_is_atomic_under_concurrency() {
 
     let mut dbs = Vec::new();
     for _ in 0..32 {
-        let cfg = aster_drive::config::DatabaseConfig {
+        let cfg = aster_forge_db::DatabaseConfig {
             url: database_url.clone().into(),
             pool_size: 1,
             retry_count: 0,
         };
         dbs.push(
-            aster_drive::db::connect_with_metrics(&cfg, aster_drive_metrics::NoopMetrics::arc())
+            aster_drive::db::connection::open(&cfg, &aster_drive_metrics::NoopMetrics::arc())
                 .await
-                .expect("share race test connection should open"),
+                .expect("share race test connection should open")
+                .writer()
+                .clone(),
         );
     }
 

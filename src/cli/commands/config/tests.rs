@@ -1,7 +1,6 @@
 use crate::cli::common::database::DatabaseAccess;
 use std::sync::Arc;
 
-use aster_drive_migration::Migrator;
 use aster_forge_config::{ConfigChangeNotifier, ConfigNotificationSource};
 
 use super::{
@@ -15,19 +14,25 @@ async fn test_database(label: &str) -> (String, std::path::PathBuf) {
         uuid::Uuid::new_v4()
     ));
     let url = format!("sqlite://{}?mode=rwc", path.display());
-    let db = crate::db::connect_with_metrics(
-        &crate::config::DatabaseConfig {
+    let db = crate::db::connection::open(
+        &aster_forge_db::DatabaseConfig {
             url: url.clone().into(),
             pool_size: 1,
             retry_count: 0,
         },
-        aster_drive_metrics::NoopMetrics::arc(),
+        &aster_drive_metrics::NoopMetrics::arc(),
     )
     .await
-    .expect("config CLI test database should connect");
-    Migrator::up(&db, None)
-        .await
-        .expect("config CLI test migrations should apply");
+    .expect("config CLI test database should connect")
+    .writer()
+    .clone();
+    crate::db::connection::migrate(
+        &db,
+        aster_forge_utils::id::RuntimeId::generate(),
+        std::sync::Arc::new(aster_forge_utils::time::SystemClock),
+    )
+    .await
+    .expect("config CLI test migrations should apply");
     db.close()
         .await
         .expect("config CLI test database should close");
@@ -44,7 +49,7 @@ async fn test_runtime() -> (
         .await
         .expect("config CLI test should subscribe");
     let runtime = aster_forge_config::ConfigSyncRuntime::with_notifier_for_test(
-        crate::services::ops::config::runtime::CONFIG_RELOAD_NAMESPACE,
+        crate::config::PRODUCT_NAMESPACE,
         "cli-test-runtime",
         notifier as aster_forge_config::SharedConfigChangeNotifier,
     );
@@ -65,7 +70,7 @@ async fn next_reload(
 #[tokio::test]
 async fn dry_runs_preserve_config_rows_and_publish_no_reload() {
     let (url, path) = test_database("dry-run").await;
-    let database = crate::config::DatabaseConfig {
+    let database = aster_forge_db::DatabaseConfig {
         url: url.into(),
         pool_size: 1,
         retry_count: 0,
@@ -73,20 +78,20 @@ async fn dry_runs_preserve_config_rows_and_publish_no_reload() {
     let db = super::connect_existing_database(&database, DatabaseAccess::ReadWrite)
         .await
         .unwrap();
+    let store = crate::cli::common::database::existing_system_config_store(&db)
+        .await
+        .unwrap();
     let (runtime, mut subscription) = test_runtime().await;
-    let mut seeded = super::config_repo::upsert_with_options(
-        &db,
-        "custom.secret",
-        "credential-marker",
-        None,
-        None,
-    )
-    .await
-    .unwrap();
-    use sea_orm::{ActiveModelTrait, Set};
-    let mut active: aster_forge_db::system_config::ActiveModel = seeded.clone().into();
-    active.is_sensitive = Set(true);
-    seeded = active.update(&db).await.unwrap();
+    let seeded = store
+        .upsert(aster_forge_config::SystemConfigUpsert {
+            key: "custom.secret",
+            value: "credential-marker",
+            visibility: None,
+            sensitivity: Some(aster_forge_config::ConfigSensitivity::Sensitive),
+            updated_by: None,
+        })
+        .await
+        .unwrap();
     let input = aster_forge_utils::raii::TempFileGuard::new(
         std::env::temp_dir().join(format!("aster-cli-preview-{}.json", uuid::Uuid::new_v4())),
         "CLI dry-run backup",
@@ -137,7 +142,7 @@ async fn dry_runs_preserve_config_rows_and_publish_no_reload() {
                     .contains("credential-marker")
             );
         }
-        let rows = super::config_repo::find_all(&db).await.unwrap();
+        let rows = store.list_all().await.unwrap();
         assert_eq!(rows.len(), 1);
         assert_eq!(rows[0], seeded);
     }
@@ -156,7 +161,7 @@ async fn set_publishes_cli_reload_after_database_write() {
     let (runtime, mut subscription) = test_runtime().await;
 
     execute_config_command_with_runtime(
-        &crate::config::DatabaseConfig {
+        &aster_forge_db::DatabaseConfig {
             url: database_url.clone().into(),
             pool_size: 1,
             retry_count: 0,
@@ -189,7 +194,7 @@ async fn delete_publishes_cli_reload_after_database_delete() {
     let (database_url, database_path) = test_database("delete").await;
     let (runtime, mut subscription) = test_runtime().await;
     execute_config_command_with_runtime(
-        &crate::config::DatabaseConfig {
+        &aster_forge_db::DatabaseConfig {
             url: database_url.clone().into(),
             pool_size: 1,
             retry_count: 0,
@@ -213,7 +218,7 @@ async fn delete_publishes_cli_reload_after_database_delete() {
     let _ = next_reload(&mut subscription).await;
 
     execute_config_command_with_runtime(
-        &crate::config::DatabaseConfig {
+        &aster_forge_db::DatabaseConfig {
             url: database_url.clone().into(),
             pool_size: 1,
             retry_count: 0,
@@ -258,7 +263,7 @@ async fn import_publishes_one_deduplicated_cli_reload_for_all_keys() {
     let (runtime, mut subscription) = test_runtime().await;
 
     execute_config_command_with_runtime(
-        &crate::config::DatabaseConfig {
+        &aster_forge_db::DatabaseConfig {
             url: database_url.clone().into(),
             pool_size: 1,
             retry_count: 0,
@@ -284,7 +289,7 @@ async fn import_publishes_one_deduplicated_cli_reload_for_all_keys() {
 async fn database_failure_rolls_back_prior_import_writes_and_publishes_no_reload() {
     use sea_orm::{ConnectionTrait, DbBackend, Statement};
     let (database_url, database_path) = test_database("rollback").await;
-    let database = crate::config::DatabaseConfig {
+    let database = aster_forge_db::DatabaseConfig {
         url: database_url.into(),
         pool_size: 1,
         retry_count: 0,
@@ -292,8 +297,11 @@ async fn database_failure_rolls_back_prior_import_writes_and_publishes_no_reload
     let db = super::connect_existing_database(&database, DatabaseAccess::ReadWrite)
         .await
         .unwrap();
+    let store = crate::cli::common::database::existing_system_config_store(&db)
+        .await
+        .unwrap();
     db.execute_raw(Statement::from_string(DbBackend::Sqlite,
-            "CREATE TRIGGER reject_cli_import BEFORE INSERT ON system_config WHEN NEW.key = 'custom.reject' BEGIN SELECT RAISE(ABORT, 'database rejects second item'); END"))
+            "CREATE TRIGGER reject_cli_import BEFORE INSERT ON aster_forge_system_config WHEN NEW.key = 'custom.reject' BEGIN SELECT RAISE(ABORT, 'database rejects second item'); END"))
             .await.unwrap();
     let file = aster_forge_utils::raii::TempFileGuard::new(
         std::env::temp_dir().join(format!("aster-cli-rollback-{}.json", uuid::Uuid::new_v4())),
@@ -323,12 +331,7 @@ async fn database_failure_rolls_back_prior_import_writes_and_publishes_no_reload
     .await;
     let error = result.unwrap_err();
     assert!(!format!("{error:?}").contains("credential-marker"));
-    assert!(
-        crate::db::repository::config_repo::find_by_key(&db, "custom.first")
-            .await
-            .unwrap()
-            .is_none()
-    );
+    assert!(store.find("custom.first").await.unwrap().is_none());
     assert!(
         tokio::time::timeout(std::time::Duration::from_millis(30), subscription.recv())
             .await
@@ -341,7 +344,7 @@ async fn database_failure_rolls_back_prior_import_writes_and_publishes_no_reload
 #[tokio::test]
 async fn read_commands_and_validate_do_not_insert_defaults_or_mutate_rows() {
     let (database_url, database_path) = test_database("no-read-side-effects").await;
-    let database = crate::config::DatabaseConfig {
+    let database = aster_forge_db::DatabaseConfig {
         url: database_url.into(),
         pool_size: 1,
         retry_count: 0,
@@ -349,12 +352,10 @@ async fn read_commands_and_validate_do_not_insert_defaults_or_mutate_rows() {
     let db = super::connect_existing_database(&database, DatabaseAccess::ReadWrite)
         .await
         .unwrap();
-    assert!(
-        crate::db::repository::config_repo::find_all(&db)
-            .await
-            .unwrap()
-            .is_empty()
-    );
+    let store = crate::cli::common::database::existing_system_config_store(&db)
+        .await
+        .unwrap();
+    assert!(store.list_all().await.unwrap().is_empty());
     for command in [
         ConfigCommand::List,
         ConfigCommand::Export(super::super::args::ExportArgs {
@@ -375,12 +376,7 @@ async fn read_commands_and_validate_do_not_insert_defaults_or_mutate_rows() {
         execute_config_command_with_runtime(&database, &command, None)
             .await
             .unwrap();
-        assert!(
-            crate::db::repository::config_repo::find_all(&db)
-                .await
-                .unwrap()
-                .is_empty()
-        );
+        assert!(store.list_all().await.unwrap().is_empty());
     }
     let context = crate::cli::common::context::CliContext {
         config: crate::config::Config::default(),
@@ -400,12 +396,7 @@ async fn read_commands_and_validate_do_not_insert_defaults_or_mutate_rows() {
         &context,
     )
     .await;
-    assert!(
-        crate::db::repository::config_repo::find_all(&db)
-            .await
-            .unwrap()
-            .is_empty()
-    );
+    assert!(store.list_all().await.unwrap().is_empty());
     db.close().await.unwrap();
     std::fs::remove_file(database_path).unwrap();
 }

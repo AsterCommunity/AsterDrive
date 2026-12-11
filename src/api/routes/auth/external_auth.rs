@@ -102,7 +102,7 @@ pub async fn start_login(
     .await?;
     let auth_policy = RuntimeAuthPolicy::from_runtime_config(state.runtime_config());
     Ok(HttpResponse::Ok()
-        .cookie(build_external_auth_binding_cookie(
+        .cookie_0_18(build_external_auth_binding_cookie(
             &result.browser_binding.state,
             &result.browser_binding.secret,
             result.browser_binding.max_age_secs,
@@ -132,7 +132,8 @@ pub async fn finish_login(
     finish_login_for_route(state, req, query, None).await
 }
 
-// TODO(v1.0.0): Remove this route after administrators have migrated provider registrations.
+// TODO(1.0): the per-provider legacy OAuth callback route; remove when no provider registration
+// still uses `ExternalAuthCallbackMode::Legacy` (administrators moved to the unified callback).
 /// Legacy per-provider OAuth callback endpoint kept for old provider registrations;
 /// behaves like the unified callback.
 #[aster_forge_api_docs_macros::path(
@@ -171,7 +172,7 @@ async fn finish_login_for_route(
         .map(external_auth_binding_cookie_name);
     let browser_binding_secret = browser_binding_cookie_name
         .as_deref()
-        .and_then(|name| req.cookie(name))
+        .and_then(|name| req.cookie_0_18(name))
         .map(|cookie| cookie.value().to_string());
     let response = finish_login_inner(
         state.clone(),
@@ -188,7 +189,7 @@ async fn finish_login_for_route(
     let secure = RuntimeAuthPolicy::from_runtime_config(state.runtime_config()).cookie_secure;
     let mut response = response;
     response
-        .add_cookie(&clear_external_auth_binding_cookie(&cookie_name, secure))
+        .add_cookie_0_18(&clear_external_auth_binding_cookie(&cookie_name, secure))
         .map_err(|error| {
             AsterError::internal_error(format!(
                 "failed to clear external auth browser binding cookie: {error}"
@@ -244,7 +245,7 @@ async fn finish_login_inner(
                 &pending.return_path,
             );
             response
-                .add_cookie(&super::cookies::build_recovery_binding_cookie(
+                .add_cookie_0_18(&super::cookies::build_recovery_binding_cookie(
                     &pending.flow_token,
                     &pending.browser_pfoxum,
                     RuntimeAuthPolicy::from_runtime_config(state.runtime_config()).cookie_secure,
@@ -290,7 +291,7 @@ pub async fn start_email_verification(
         RequestSourceMode::Required,
     )?;
     let proof = req
-        .cookie(&super::cookies::recovery_binding_cookie_name(
+        .cookie_0_18(&super::cookies::recovery_binding_cookie_name(
             &body.flow_token,
         ))
         .map(|c| c.value().to_string());
@@ -326,7 +327,7 @@ pub async fn link_with_password(
     )?;
     let audit_info = AuditRequestInfo::from_request(&req);
     let proof = req
-        .cookie(&super::cookies::recovery_binding_cookie_name(
+        .cookie_0_18(&super::cookies::recovery_binding_cookie_name(
             &body.flow_token,
         ))
         .map(|c| c.value().to_string());
@@ -374,7 +375,7 @@ pub async fn confirm_email_verification(
     let result = match external::confirm_email_verification(
         state.get_ref(),
         token,
-        &req.cookies()
+        &req.cookies_0_18()
             .map(|cs| {
                 cs.iter()
                     .filter_map(|c| {
@@ -550,17 +551,17 @@ fn external_auth_redirect_completion_response(
 
             Ok(HttpResponse::Found()
                 .append_header((header::LOCATION, redirect_url))
-                .cookie(build_access_cookie(
+                .cookie_0_18(build_access_cookie(
                     &result.access_token,
                     access_ttl,
                     secure,
                 ))
-                .cookie(build_refresh_cookie(
+                .cookie_0_18(build_refresh_cookie(
                     &result.refresh_token,
                     refresh_ttl,
                     secure,
                 ))
-                .cookie(build_csrf_cookie(&csrf_token, refresh_ttl, secure))
+                .cookie_0_18(build_csrf_cookie(&csrf_token, refresh_ttl, secure))
                 .finish())
         }
         PrimaryLoginCompletion::MfaRequired(challenge) => {
@@ -581,7 +582,7 @@ fn external_auth_redirect_completion_response(
             let mut response = HttpResponse::Found();
             response.append_header((header::LOCATION, redirect_url));
             if let Some(binding) = challenge.browser_binding {
-                response.cookie(super::cookies::build_mfa_binding_cookie(
+                response.cookie_0_18(super::cookies::build_mfa_binding_cookie(
                     &challenge.flow_token,
                     &binding.secret,
                     RuntimeAuthPolicy::from_runtime_config(state.runtime_config()).cookie_secure,

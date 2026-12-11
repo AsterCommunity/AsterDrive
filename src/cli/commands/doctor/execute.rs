@@ -250,46 +250,6 @@ async fn inspect_doctor_migrations(
     db: &DatabaseConnection,
     checks: &mut Vec<DoctorCheck>,
 ) -> Option<DoctorMigrationInspection> {
-    let history = match aster_drive_migration::inspect_migration_history(db).await {
-        Ok(history) => history,
-        Err(err) => {
-            checks.push(doctor_check(
-                "database_migrations",
-                "Database migrations",
-                DoctorStatus::Fail,
-                "failed to inspect migration history",
-                vec![err.to_string()],
-                Some(
-                    "Check the seaql_migrations table and database permissions to ensure migration metadata is readable."
-                        .to_string(),
-                ),
-            ));
-            return None;
-        }
-    };
-
-    if history.track == aster_drive_migration::MigrationTrack::Unknown {
-        let details = if !history.unknown_applied.is_empty() {
-            history.unknown_applied.clone()
-        } else if history.applied.is_empty() {
-            vec!["empty migration history with existing schema objects".to_string()]
-        } else {
-            vec!["non-prefix migration history".to_string()]
-        };
-        checks.push(doctor_check(
-            "database_migrations",
-            "Database migrations",
-            DoctorStatus::Fail,
-            "database contains unknown migration versions",
-            details,
-            Some(
-                "Compare the database with the current migration baseline before running maintenance-oriented CLI commands."
-                    .to_string(),
-            ),
-        ));
-        return None;
-    }
-
     match pending_migrations(db).await {
         Ok(pending) => {
             checks.push(if pending.is_empty() {
@@ -298,12 +258,11 @@ async fn inspect_doctor_migrations(
                     "Database migrations",
                     DoctorStatus::Ok,
                     "no pending migrations",
-                    vec![format!("history_mode={}", history.track.label())],
+                    Vec::new(),
                     None,
                 )
             } else {
-                let mut details = vec![format!("history_mode={}", history.track.label())];
-                details.extend(pending.clone());
+                let details = pending.clone();
                 doctor_check(
                     "database_migrations",
                     "Database migrations",
@@ -318,15 +277,18 @@ async fn inspect_doctor_migrations(
             });
             Some(DoctorMigrationInspection { pending })
         }
+        // A history this build refuses to migrate (older than the upgrade floor, unknown
+        // versions, a gap, tables without history) or one that cannot be read; the message says
+        // which and what to do.
         Err(err) => {
             checks.push(doctor_check(
                 "database_migrations",
                 "Database migrations",
                 DoctorStatus::Fail,
-                "failed to inspect migration history",
+                "the migration history cannot be migrated by this build",
                 vec![err.message().to_string()],
                 Some(
-                    "Check the seaql_migrations table and database permissions to ensure migration metadata is readable."
+                    "Follow the message; if it reports a read failure, check that the seaql_migrations and aster_forge_migrations tables are readable."
                         .to_string(),
                 ),
             ));
@@ -360,7 +322,11 @@ async fn load_runtime_config_checks(
     checks: &mut Vec<DoctorCheck>,
 ) -> Option<crate::config::RuntimeConfig> {
     let runtime_config = crate::config::RuntimeConfig::new();
-    match runtime_config.reload(db).await {
+    let loaded = match crate::cli::common::database::existing_system_config_store(db).await {
+        Ok(store) => runtime_config.reload(&store).await,
+        Err(error) => Err(error),
+    };
+    match loaded {
         Ok(()) => {
             checks.push(doctor_check(
                 "runtime_config",
@@ -380,7 +346,7 @@ async fn load_runtime_config_checks(
                 "failed to load runtime config snapshot",
                 vec![err.message().to_string()],
                 Some(
-                    "Check whether the system_config schema and stored values are complete."
+                    "Check whether the aster_forge_system_config schema and stored values are complete."
                         .to_string(),
                 ),
             ));

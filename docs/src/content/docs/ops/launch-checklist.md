@@ -197,12 +197,13 @@ Grafana dashboard 和本地 Prometheus + Grafana 示例见 [监控与 Grafana](/
 如果运行多个实例，确认：
 
 - 所有 primary 实例显式设置 `[deployment].profile = "cluster"`
-- 数据库、cache Redis、config sync Redis/topic、认证与加密静态密钥在所有 Primary 上一致
+- 数据库、cache Redis、config sync Redis 及其数据库编号、认证与加密静态密钥在所有 Primary 上一致
 - 默认策略和所有用户/团队可命中的存储策略由每个 Primary 访问；使用 `local`/filesystem 时，policy 路径和 staging 路径均已共享并验证跨节点语义
 - 上传头像时，`avatar_dir` 是所有 Primary 可读写的共享目录
 - 负载均衡器只转发到 `/health/ready` 成功的实例，并支持流式请求、SSE、WebSocket Upgrade 和优雅摘流量
 - reverse tunnel、migration、Redis 故障恢复、调度 owner 接管、后台任务 fencing 和跨实例上传已经按权威验收清单测试
-- 严格全局限流配置在 Ingress/LB 层，而不是把每个进程的应用内计数误当成全局配额
+- cache Redis 版本不低于 5.0，`maxmemory-policy` 为 `noeviction`（或明确设置了 `[rate_limit].redis_eviction = "accept_eviction_risk"`）
+- 需要 Redis 故障时也不放宽的严格全局限流时，配置在 Ingress/LB 层；应用内限流在 Redis 不可用期间会按实例计数（`auth` 组除外，它直接拒绝）
 
 完整限制和验收步骤见[负载均衡与多实例](/deploy/multi-instance/)，配置通知的具体故障语义见[配置同步](/reference/config/config-sync/)。
 

@@ -1,5 +1,6 @@
 //! 存储策略删除后的临时对象兜底清理任务。
 
+use aster_forge_db::clock::WaitBound;
 use aster_forge_tasks::TaskExecutionContext;
 use chrono::{Duration, Utc};
 
@@ -96,6 +97,7 @@ pub(super) async fn process_storage_policy_temp_cleanup_task(
     task: &background_task::Model,
     context: TaskExecutionContext,
 ) -> Result<()> {
+    let clock = &state.forge_stores.clock;
     let lease_guard = context.lease_guard().clone();
     let payload = decode_payload_as::<StoragePolicyTempCleanupTask>(task)?;
     let mut steps = parse_task_steps_json(task.steps_json.as_ref().map(|raw| raw.as_ref()))?;
@@ -106,6 +108,7 @@ pub(super) async fn process_storage_policy_temp_cleanup_task(
         TASK_STEP_PREPARE_SOURCES,
         Some("Preparing deleted policy driver snapshot"),
         None,
+        clock.now_unlocked(WaitBound::NoLock)?,
     )?;
     mark_task_progress(
         state,
@@ -132,6 +135,7 @@ pub(super) async fn process_storage_policy_temp_cleanup_task(
         TASK_STEP_PREPARE_SOURCES,
         Some("Policy driver snapshot is ready"),
         None,
+        clock.now_unlocked(WaitBound::NoLock)?,
     )?;
     context.ensure_active()?;
     set_task_step_active(
@@ -139,6 +143,7 @@ pub(super) async fn process_storage_policy_temp_cleanup_task(
         TASK_STEP_CLEANUP_OBJECTS,
         Some("Deleting temporary upload objects"),
         Some((0, total_targets)),
+        clock.now_unlocked(WaitBound::NoLock)?,
     )?;
     mark_task_progress(
         state,
@@ -233,6 +238,7 @@ pub(super) async fn process_storage_policy_temp_cleanup_task(
         TASK_STEP_CLEANUP_OBJECTS,
         Some("Temporary upload cleanup finished"),
         Some((total_targets, total_targets)),
+        clock.now_unlocked(WaitBound::NoLock)?,
     )?;
     let result = spec::serialize_result::<StoragePolicyTempCleanupTask>(
         &StoragePolicyTempCleanupTaskResult {

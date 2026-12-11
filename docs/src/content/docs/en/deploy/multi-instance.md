@@ -31,7 +31,7 @@ An established long-lived connection still remains on one Primary. When that Pri
 | --- | --- |
 | Authoritative database | Use the same PostgreSQL or MySQL database; cluster rejects SQLite |
 | Cache | Set `[cache].backend = "redis"` and use the same shared cache |
-| Configuration and event notifications | Set `[config_sync].backend = "redis"` and use the same endpoint and topic on every instance |
+| Configuration and event notifications | Set `[config_sync].backend = "redis"` and use the same endpoint, Redis database included, on every instance |
 | Storage data plane | The default policy and every policy reachable by users or teams must be accessible from every Primary |
 | Static secrets | Keep `jwt_secret`, `share_cookie_secret`, `direct_link_secret`, `mfa_secret_key`, and `storage_credential_secret_key` identical on every Primary |
 | Internal proxy secret | When reverse tunnels are used, every Primary must use the same `internal_proxy_secret` |
@@ -89,11 +89,16 @@ Every Primary may run migrations during startup. PostgreSQL uses a transaction-s
 
 Scheduled work uses a shared database lease to elect one owner, and a standby takes over after the owner exits or its lease expires. Normal background tasks use database claims, leases, and fencing tokens to prevent two Primaries from committing the same result. After an instance failure, work that used local temporary files may restart from a retry point instead of continuing from the interrupted byte position.
 
-## Rate Limits Are Not Global Counters
+## Rate-Limit Scope Across Instances
 
-AsterDrive's HTTP Governor and WebDAV IP token buckets count independently inside each process. The same client distributed across two Primaries may consume two burst allowances, so the application configuration is not a cluster-wide global limit.
+The cluster profile requires `[cache].backend = "redis"`, so the HTTP `auth`, `public`, `api`, and `write` tiers share one count across all Primaries. There are two exceptions:
 
-Enforce strict global entry quotas at the Ingress, API gateway, or load-balancer layer. AsterDrive's internal limits can remain as per-instance protection. At either layer, configure `network_trust.trusted_proxies` correctly and trust only the last proxy hop that actually connects to AsterDrive. See [Rate Limiting](/en/reference/config/rate-limit/#multi-instance-counting-boundary).
+- While Redis is unavailable at run time, `auth` refuses requests; `public`, `api`, and `write` temporarily count per instance, so one client may get up to "instances × `burst_size`" at once.
+- WebDAV Basic Auth source-IP limiting always counts inside each process.
+
+Primary startup also checks that Redis is 5.0 or later and, by default, that it does not evict keys (`maxmemory-policy noeviction`); see [Rate Limiting](/en/reference/config/rate-limit/#redis-requirements).
+
+If you need a strict global entry quota that does not loosen during a Redis outage, enforce it at the Ingress, API gateway, or load-balancer layer. AsterDrive's internal limits can remain as a second layer of protection. At either layer, configure `network_trust.trusted_proxies` correctly and trust only the last proxy hop that actually connects to AsterDrive. See [Rate Limiting](/en/reference/config/rate-limit/#multi-instance-counting-boundary).
 
 ## Load-Balancer Requirements
 

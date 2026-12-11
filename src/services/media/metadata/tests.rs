@@ -668,17 +668,20 @@ async fn test_state_with_driver_and_options(
     driver: Arc<dyn StorageDriver>,
     behavior: aster_drive_storage::StoragePolicyBehaviorConfig,
 ) -> PrimaryAppState {
-    let db = crate::db::connect_with_metrics(
-        &crate::config::DatabaseConfig {
+    let db = crate::db::connection::open(
+        &aster_forge_db::DatabaseConfig {
             url: "sqlite::memory:".into(),
             pool_size: 1,
             retry_count: 0,
         },
-        aster_drive_metrics::NoopMetrics::arc(),
+        &aster_drive_metrics::NoopMetrics::arc(),
     )
     .await
-    .expect("test database should connect");
-    crate::storage::connectors::test_support::migrate_current_storage_test_schema(&db).await;
+    .expect("test database should connect")
+    .writer()
+    .clone();
+    let forge_stores =
+        crate::storage::connectors::test_support::migrate_current_storage_test_schema(&db).await;
 
     let mut policy =
         crate::storage::connectors::test_support::local_policy_with_behavior("", behavior);
@@ -700,23 +703,32 @@ async fn test_state_with_driver_and_options(
         .await
         .expect("policy snapshot should reload");
     let runtime_config = Arc::new(crate::config::RuntimeConfig::new());
-    let cache = aster_forge_cache::create_cache(&aster_forge_cache::CacheConfig {
-        ..Default::default()
-    })
-    .await;
+    let cache = aster_forge_cache::create_cache(
+        &aster_forge_cache::CacheConfig {
+            ..Default::default()
+        },
+        aster_forge_cache::CacheBackendFailurePolicy::ReturnError,
+        aster_forge_cache::CacheMetrics::disabled(),
+    )
+    .await
+    .expect("the test cache should build");
     let storage_change_bus = crate::services::events::storage_change::StorageChangeBus::new(
         crate::services::events::storage_change::STORAGE_CHANGE_CHANNEL_CAPACITY,
     );
 
     PrimaryAppState {
-        audit_writer: crate::runtime::test_support::audit_writer(&db).await,
+        audit_writer: crate::runtime::test_support::audit_writer(&forge_stores).await,
         db_handles: aster_forge_db::DbHandles::single(db),
+        forge_stores: forge_stores.clone(),
+        rate_limiter: crate::runtime::test_support::memory_rate_limiter().await,
         driver_registry,
         runtime_config,
         policy_snapshot,
         config: Arc::new(crate::config::Config::default()),
         cache,
-        config_sync: aster_forge_config::ConfigSyncRuntime::disabled_for_test("aster_drive"),
+        config_sync: aster_forge_config::ConfigSyncRuntime::disabled_for_test(
+            crate::config::PRODUCT_NAMESPACE,
+        ),
         metrics: aster_drive_metrics::NoopMetrics::arc(),
         mail_sender: aster_forge_mail::memory_sender(),
         storage_change_bus,

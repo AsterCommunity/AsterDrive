@@ -7,9 +7,37 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Breaking Changes
+
+- **升级检查清单** — 本版本中所有会拒绝启动的配置变化及处理方式，见 [升级检查清单](https://drive.docs.astercosm.com/ops/upgrade-checklist/)。
+
+- **需先升级到 v0.7.3** — 升级到本版本前必须先升级到 v0.7.3。更早的版本先升级到 v0.7.3 并启动一次以完成迁移，再升级到本版本。
+
+- **所有用户都会被登出一次** — 每个账号获得一个公开 ID（随机 UUID v4，迁移 `m20261208_000006_add_user_public_ids`），访问令牌和刷新令牌的主体（`sub`）改为这个公开 ID。升级前签发的令牌携带数字账号 ID，会被拒绝；迁移同时删除所有已保存的会话，所以升级后每个用户都需要重新登录一次。公开 ID 不会改变，也不出现在任何 API 响应中。(#749，部分)
+
+- **基础设施表归 Forge 所有** — `system_config`、`audit_logs`、`mail_outbox`、`scheduled_tasks` 和 `runtime_leases` 迁入 AsterForge 0.1.0-beta.1 自己维护和迁移的 `aster_forge_*` 表（迁移历史在 `aster_forge_migrations`）。迁移 `m20261208_000001` 到 `m20261208_000005` 复制旧表的行并删除旧表。这是硬切换：新实例迁移前必须停掉所有旧实例。(#822)
+
+- **审计日志列表改为游标分页（API 破坏性变更）** — `GET /api/v1/admin/audit-logs`、`GET /api/v1/teams/{id}/audit-logs` 和 `GET /api/v1/admin/teams/{id}/audit-logs` 用 `limit` 和 `cursor` 代替 `offset`（管理员列表保留 `sort_by` 和 `sort_order`），返回 `next_cursor`，最后一页为 `null`。用另一种排序取得的游标会被拒绝，返回 `400 validation.audit_cursor_invalid`。面板对这些列表改用上一页/下一页翻页。
+
+- **`[logging]` 段的新结构** — `level`、按 target 设置级别的 `targets`，以及 `outputs` 列表（`{ kind = "console", format }`、`{ kind = "file", path, format, rotation, retention }`）。`config.toml` 中的旧键 `format`、`file`、`enable_rotation` 和 `max_backups` 会在启动时改写为一个 `[[logging.outputs]]` 条目，改写前原文件保存为 `config.toml.bak-<时间戳>`；有环境变量设置这些键，或值无法对应时，拒绝启动并指出键名。日志文件无法打开或 `RUST_LOG` 无效时，启动直接失败，不再只是警告。文件输出的相对 `path` 仍按配置目录解析。例如 `format = "json"` 加 `file = "logs/asterdrive.log"`，改写为一个 `[[logging.outputs]]` 条目：`kind = "file"`、`path = "logs/asterdrive.log"`、`format = "json"`；完整的键对照表见配置参考。(#827, #834)
+
+- **配置同步和存储事件通道改为推导** — 移除 `[config_sync] topic`。Redis 通道为 `com:astercosm:drive:config_reload:db<N>` 和 `com:astercosm:drive:storage_events:db<N>`，`<N>` 是 endpoint 的数据库编号，共用一台 Redis 的不同部署通过数据库编号区分。启动时会从 `config.toml` 删除 `topic`（先写备份）；有 `ASTER__CONFIG_SYNC__TOPIC` 等环境变量设置该键时拒绝启动。新旧实例互相收不到通知：升级前停掉所有旧实例。Helm chart 移除 `configSyncTopic`。
+
+- **启动时检查 Redis** — `[cache] backend = "redis"` 时，Redis 版本低于 5.0，或 `maxmemory-policy` 可能淘汰键而未设置 `[rate_limit] redis_eviction = "accept_eviction_risk"`，主实例拒绝启动。这些检查保护共享的限流器，`[rate_limit] enabled = false` 时同样执行。(#839)
+
+- **可信代理会被校验** — `[network_trust] trusted_proxies` 中为空、带前后空白，或既不是 IP 地址也不是 CIDR 网段的条目会让配置加载失败，不再被跳过；错误会指出该条目的位置。(#824)
+
 ### Security
 
 - **先校验密码再判断账号状态** — 网页登录和 WebDAV Basic Auth 先校验密码（未知标识符和 WebDAV 用户名校验 dummy hash），再看账号状态，未知、密码错误、禁用、待激活四种拒绝都做一次 Argon2 校验，不再按账号状态提前返回。响应不变：网页登录四种情况仍返回 `401 auth.credentials_failed`，WebDAV 返回 `401`。透明的密码哈希升级只在登录成功时执行。(#792)
+
+### Changed
+
+- **AsterForge 0.1.0-beta.1** — 所有 `aster_forge_*` crate 升级到 `0.1.0-beta.1`。数据库后端只在迁移 crate 上选择一次（#825）；TLS 统一使用 rustls 的 aws-lc-rs provider，配置需要的 TLS 本构建不支持时启动失败（#820）。`[database]` 的 `url` 可省略（默认 SQLite），`pool_size`（10）和 `retry_count`（3）默认值不变（#821）。
+
+- **共享缓存上的限流** — auth、public、api、write 四档改为配置缓存上的 GCRA 桶，使用 Redis 时一个限额在所有实例间共享；Redis 配置在启动时回退到内存缓存后，与内存缓存一样按实例限流。Redis 不可用期间，auth 档拒绝请求（它保护凭据），public、api、write 档回退到实例本地的桶。Redis 版本低于 5.0，或可能淘汰键而未设置 `[rate_limit] redis_eviction = "accept_eviction_risk"` 时，启动被拒绝。限流决策和缓存操作导出为指标。(#839)
+
+- **来自 Forge 的类型化错误** — 配置、邮件、任务、外部认证和数据库错误改由 Forge 的类型化错误映射，错误信息不再回显被拒绝的值。迁移失败时驱动的详细信息只打印到 stderr。(#833)
 
 ### Fixed
 
@@ -22,6 +50,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **原子化的用户强制删除** — 强制删除用户时，分享、文件、文件夹、属性、WebDAV 账号、上传会话、锁和账号本身在同一个事务中提交；导致事务回滚的失败会保留账号及其数据，不再留下删了一半的账号（提交结果未知时账号可能已被删除）。blob、上传临时对象和头像对象在提交后删除；被删除上传会话的临时对象现在会被清理，不再成为孤儿。（#782）
 
 - **blob 生命周期加固** — 释放引用时绝不会重新开放已被清理认领的 blob 代次，这类释放会作为引用计数一致性错误记录。清理只在加锁重新统计实际引用后才认领 blob，漂移的计数不再能删除仍被引用的对象。已认领的代次退出去重键：清理缓慢或卡住时上传相同内容会发布自己的新代次，而不是失败。blob 维护和过期上传会话清扫遇到单项失败时记录并计数，然后继续。migration 新增 `file_blobs.adoptable` 并重建 blob 去重索引；升级时需执行数据库迁移。（#787）
+
+- **策略读取失败后凭据重载仍继续** — 重载存储凭据时，此前每个凭据单独查询一次所属策略，查询因任何原因失败都会跳过该凭据，一次短暂的数据库错误就会把可用的凭据从内存中移除，直到下次重载或重启，而重载仍报告成功。现在重载先读取全部凭据，再用一次查询读取全部策略，任一读取失败都会在发布前返回错误：之前的凭据、其代次和已缓存的 driver 保持不变，启动时则拒绝启动。所属策略已删除的凭据会被丢弃；无法解码或与策略 connector 不匹配的凭据仍会记录警告并跳过。(#858)
 
 - **存储迁移校验失败被偶然重试** — 迁移后对象的大小或 hash 与源不符时，错误类型此前从错误文本推断，而文本里含有随机对象 key。key 中出现 `429`、`500`、`504` 等数字时会被当成限流或服务端错误，任务因此被重试而不是失败。校验错误现在带显式的不可重试类型。
 

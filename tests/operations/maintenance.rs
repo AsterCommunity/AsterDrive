@@ -153,7 +153,7 @@ async fn store_test_file(
     filename: &str,
     bytes: &[u8],
 ) -> aster_drive::services::workspace::models::FileInfo {
-    let temp_path = aster_forge_utils::paths::temp_file_path(
+    let temp_path = aster_forge_utils::paths::join_path(
         &state.config.server.temp_dir,
         &uuid::Uuid::new_v4().to_string(),
     );
@@ -770,24 +770,34 @@ async fn test_reconcile_blob_state_deletes_orphans_and_fixes_ref_counts() {
     let history = revision_repo::find_history_by_file_id(state.writer_db(), live_file.id)
         .await
         .unwrap();
-    revision_repo::append(
-        state.writer_db(),
-        live_file.id,
-        history.current_revision_id,
-        revision_repo::NewRevision {
-            blob_id: version_blob.id,
-            logical_size: version_blob.size,
-            mime_type: "application/octet-stream",
-            content_sha256: Some(&version_hash),
-            creator_user_id: Some(user.id),
-            creator_display_name: &user.username,
-            comment: None,
-            reason: revision_repo::RevisionReason::Overwrite,
-            created_at: Utc::now(),
-            etag: None,
-        },
-    )
-    .await
+    {
+        let txn = aster_forge_db::transaction::begin(state.writer_db())
+            .await
+            .unwrap();
+        let result = revision_repo::append(
+            &txn,
+            live_file.id,
+            history.current_revision_id,
+            revision_repo::NewRevision {
+                blob_id: version_blob.id,
+                logical_size: version_blob.size,
+                mime_type: "application/octet-stream",
+                content_sha256: Some(&version_hash),
+                creator_user_id: Some(user.id),
+                creator_display_name: &user.username,
+                comment: None,
+                reason: revision_repo::RevisionReason::Overwrite,
+                created_at: Utc::now(),
+                etag: None,
+            },
+        )
+        .await;
+        match &result {
+            Ok(_) => aster_forge_db::transaction::commit(txn).await.unwrap(),
+            Err(_) => aster_forge_db::transaction::rollback(txn).await.unwrap(),
+        }
+        result
+    }
     .unwrap();
     let mut history_after = revision_repo::find_history_by_file_id(state.writer_db(), live_file.id)
         .await

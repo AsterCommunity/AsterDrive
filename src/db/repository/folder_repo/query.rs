@@ -17,10 +17,18 @@ use super::common::{FolderScope, active_scope_condition, apply_parent_condition,
 
 /// 以排他行锁按 id 读取文件夹：PostgreSQL/MySQL 走 `SELECT ... FOR UPDATE`；SQLite 无
 /// 行级锁，依赖单写连接的连接池配置，直接普通读。不存在时报 folder-not-found。
-pub async fn lock_by_id<C: ConnectionTrait>(db: &C, id: i64) -> Result<folder::Model> {
+pub async fn lock_by_id<C: aster_forge_db::transaction::InTransaction>(
+    db: &C,
+    id: i64,
+) -> Result<folder::Model> {
     Folder::find_by_id(id)
         .one_for_update(db)
         .await
+        .map(|locked| {
+            locked
+                .into_option()
+                .map(aster_forge_db::lock::Locked::into_row)
+        })
         .map_err(AsterError::from)?
         .ok_or_else(|| AsterError::folder_not_found(format!("folder #{id}")))
 }
@@ -434,7 +442,7 @@ async fn find_by_name_in_parent_in_scope<C: ConnectionTrait>(
         }))
 }
 
-async fn lock_by_name_in_parent_in_scope<C: ConnectionTrait>(
+async fn lock_by_name_in_parent_in_scope<C: aster_forge_db::transaction::InTransaction>(
     db: &C,
     scope: FolderScope,
     parent_id: Option<i64>,
@@ -448,6 +456,11 @@ async fn lock_by_name_in_parent_in_scope<C: ConnectionTrait>(
         .filter(folder::Column::Name.eq(name))
         .one_for_update(db)
         .await
+        .map(|locked| {
+            locked
+                .into_option()
+                .map(aster_forge_db::lock::Locked::into_row)
+        })
         .map_err(AsterError::from)
 }
 
@@ -548,7 +561,7 @@ pub async fn find_by_name_in_parent<C: ConnectionTrait>(
 
 /// 个人空间：按名称加排他锁读取父文件夹下的未删除子文件夹，未命中返回 `None`；
 /// get-or-create 冲突恢复用它锁定唯一索引的胜者。
-pub async fn lock_by_name_in_parent<C: ConnectionTrait>(
+pub async fn lock_by_name_in_parent<C: aster_forge_db::transaction::InTransaction>(
     db: &C,
     user_id: i64,
     parent_id: Option<i64>,
@@ -579,7 +592,7 @@ pub async fn find_by_name_in_team_parent<C: ConnectionTrait>(
 }
 
 /// 团队空间版本的 [`lock_by_name_in_parent`]。
-pub async fn lock_by_name_in_team_parent<C: ConnectionTrait>(
+pub async fn lock_by_name_in_team_parent<C: aster_forge_db::transaction::InTransaction>(
     db: &C,
     team_id: i64,
     parent_id: Option<i64>,

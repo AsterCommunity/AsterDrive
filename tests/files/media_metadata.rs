@@ -3,9 +3,7 @@
 use crate::common;
 
 use actix_web::test;
-use aster_drive::db::repository::{
-    background_task_repo, config_repo, file_repo, media_metadata_repo,
-};
+use aster_drive::db::repository::{background_task_repo, file_repo, media_metadata_repo};
 use aster_drive_model::entities::{file, file_blob};
 use aster_drive_model::types::{BackgroundTaskKind, BackgroundTaskStatus};
 use aster_forge_config::{ConfigSource, ConfigValueType};
@@ -382,10 +380,22 @@ async fn duplicate_file_for_same_blob(
 }
 
 async fn set_system_config(state: &aster_drive::runtime::PrimaryAppState, key: &str, value: &str) {
-    config_repo::upsert(state.writer_db(), key, value, 1)
+    state
+        .forge_stores
+        .system_config
+        .upsert(aster_forge_config::SystemConfigUpsert {
+            key,
+            value,
+            visibility: None,
+            sensitivity: None,
+            updated_by: Some(1),
+        })
         .await
         .unwrap();
-    let mut model = config_repo::find_by_key(state.writer_db(), key)
+    let mut model = state
+        .forge_stores
+        .system_config
+        .find(key)
         .await
         .unwrap()
         .unwrap();

@@ -133,7 +133,7 @@ pub fn primary_health_component<S>(
 where
     S: RemoteProtocolRuntimeState + Clone + Send + Sync + 'static,
 {
-    let database = aster_forge_db::database_health_component(state.writer_db().clone());
+    let database = aster_forge_runtime::database_health_component(state.writer_db().clone());
     let cache = aster_forge_cache::cache_health_component(
         state.config().cache.clone(),
         state.cache().clone(),

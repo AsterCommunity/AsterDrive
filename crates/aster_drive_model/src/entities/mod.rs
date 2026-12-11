@@ -1,6 +1,5 @@
 //! SeaORM 实体模块导出。
 
-pub mod audit_log;
 pub mod auth_session;
 pub mod background_task;
 pub mod blob_media_metadata;

@@ -70,9 +70,7 @@ impl Fixture {
             provider: start.provider,
             policy_id: Some(self.policy.id),
             created_by_user_id: 1,
-            state_hash: crate::services::storage_policy::credential::crypto::token_hash(
-                &start.state,
-            ),
+            state_hash: aster_forge_crypto::TokenHash::of(&start.state).into(),
             pkce_verifier: start.pkce_verifier,
             redirect_uri: "https://drive.test/callback".into(),
             scopes: serde_json::to_string(&start.scopes).unwrap(),

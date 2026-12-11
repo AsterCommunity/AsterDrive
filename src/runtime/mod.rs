@@ -12,6 +12,7 @@ pub mod tasks;
 pub(crate) mod test_logs;
 
 use crate::config::{Config, RuntimeConfig};
+use crate::db::forge_stores::ForgeStores;
 use crate::services::events::storage_change::StorageChangeBus;
 use crate::storage::{DriverRegistry, PolicySnapshot, remote_protocol::RemoteProtocolRuntime};
 use aster_drive_metrics::SharedMetricsRecorder;
@@ -26,6 +27,8 @@ use std::sync::Arc;
 pub struct PrimaryAppState {
     /// Writer/reader database handles; writes go through the writer handle.
     pub db_handles: DbHandles,
+    /// The AsterForge stores over Forge-owned tables, on the writer pool.
+    pub forge_stores: ForgeStores,
     /// Buffered audit writer that persists audit events outside request paths.
     pub audit_writer: Arc<aster_forge_audit::AuditWriter>,
     /// Registered storage connectors used to resolve and build storage drivers.
@@ -38,6 +41,8 @@ pub struct PrimaryAppState {
     pub config: Arc<Config>,
     /// Rebuildable cache projection; never authoritative for permissions or quotas.
     pub cache: Arc<dyn aster_forge_cache::CacheBackend>,
+    /// GCRA limiter on the cache, behind every HTTP rate-limit tier.
+    pub rate_limiter: aster_forge_cache::GcraLimiter,
     /// Cross-instance config synchronization runtime.
     pub config_sync: aster_forge_config::ConfigSyncRuntime,
     /// Shared metrics recorder for request and service instrumentation.
@@ -63,6 +68,8 @@ pub struct FollowerAppState {
     pub binding_health: Arc<follower_health::FollowerBindingHealth>,
     /// Writer/reader database handles; writes go through the writer handle.
     pub db_handles: DbHandles,
+    /// The AsterForge stores over Forge-owned tables, on the writer pool.
+    pub forge_stores: ForgeStores,
     /// Buffered audit writer that persists audit events outside request paths.
     pub audit_writer: Arc<aster_forge_audit::AuditWriter>,
     /// Registered storage connectors used to resolve and build storage drivers.
@@ -90,6 +97,10 @@ pub struct FollowerAppState {
 pub trait StorageConnectorRuntimeState {
     /// Database connection used for transactional writes and read-after-write reads.
     fn writer_db(&self) -> &DatabaseConnection;
+
+    /// The AsterForge stores (system config, audit log, mail outbox, scheduled tasks, runtime
+    /// leases) over the writer pool.
+    fn forge_stores(&self) -> &ForgeStores;
 
     /// Registry for looking up and building storage connectors.
     fn driver_registry(&self) -> &Arc<DriverRegistry>;
@@ -208,6 +219,7 @@ impl From<&PrimaryAppState> for FollowerAppState {
         Self {
             binding_health: Arc::default(),
             db_handles: state.db_handles.clone(),
+            forge_stores: state.forge_stores.clone(),
             audit_writer: state.audit_writer.clone(),
             driver_registry: state.driver_registry.clone(),
             runtime_config: state.runtime_config.clone(),
@@ -255,6 +267,10 @@ impl FollowerAppState {
 impl StorageConnectorRuntimeState for PrimaryAppState {
     fn writer_db(&self) -> &DatabaseConnection {
         self.db_handles.writer()
+    }
+
+    fn forge_stores(&self) -> &ForgeStores {
+        &self.forge_stores
     }
 
     fn driver_registry(&self) -> &Arc<DriverRegistry> {
@@ -325,6 +341,10 @@ impl StorageConnectorRuntimeState for FollowerAppState {
         self.db_handles.writer()
     }
 
+    fn forge_stores(&self) -> &ForgeStores {
+        &self.forge_stores
+    }
+
     fn driver_registry(&self) -> &Arc<DriverRegistry> {
         &self.driver_registry
     }
@@ -380,23 +400,79 @@ pub(crate) mod test_support {
     use sea_orm::DatabaseConnection;
     use std::sync::Arc;
 
-    pub(crate) fn initialize_jwt_crypto_provider() {
-        static INIT: std::sync::Once = std::sync::Once::new();
-        INIT.call_once(|| {
-            aster_forge_auth::initialize_jwt_crypto_provider()
-                .expect("test JWT crypto provider should initialize");
-        });
-    }
-
     pub(crate) async fn audit_writer(
-        db: &DatabaseConnection,
+        stores: &crate::db::forge_stores::ForgeStores,
     ) -> Arc<aster_forge_audit::AuditWriter> {
-        let writer = Arc::new(aster_forge_audit::AuditWriter::new(db.clone()));
+        let writer = Arc::new(aster_forge_audit::AuditWriter::new(
+            stores.audit_logs.clone(),
+        ));
         writer
             .start()
             .await
             .expect("test audit writer should start");
         writer
+    }
+
+    /// Every audit entry with `action` (`None`: every entry), newest first.
+    pub(crate) async fn audit_entries(
+        store: &aster_forge_audit::AuditLogStore,
+        action: Option<aster_drive_model::types::AuditAction>,
+    ) -> Vec<aster_forge_audit::AuditLogEntry> {
+        let filter = aster_forge_audit::AuditLogFilter {
+            action: action.map(|action| action.as_str()),
+            ..Default::default()
+        };
+        let mut entries = Vec::new();
+        let mut cursor = None;
+        loop {
+            let page = store
+                .find_with_filters_cursor(aster_forge_audit::AuditLogQuery {
+                    filter,
+                    order: aster_forge_audit::AuditLogOrder::default(),
+                    limit: 1000,
+                    cursor: cursor.as_ref(),
+                })
+                .await
+                .expect("audit log query should succeed");
+            entries.extend(page.items);
+            match page.next_cursor {
+                Some(next) => cursor = Some(next),
+                None => return entries,
+            }
+        }
+    }
+
+    /// Route rate-limit tiers that never limit, on their own memory limiter.
+    pub(crate) async fn disabled_route_limiters()
+    -> crate::api::middleware::rate_limit::RouteLimiters {
+        crate::api::middleware::rate_limit::RouteLimiters::new(
+            &memory_rate_limiter().await,
+            &crate::config::RateLimitConfig {
+                enabled: false,
+                ..Default::default()
+            },
+            &crate::config::NetworkTrustConfig::default(),
+            &aster_forge_middleware::shared::rate_limit::RateLimitMetrics::disabled(),
+        )
+        .expect("disabled route limiters")
+    }
+
+    /// A rate limiter on its own memory cache.
+    pub(crate) async fn memory_rate_limiter() -> aster_forge_cache::GcraLimiter {
+        let cache = aster_forge_cache::create_cache(
+            &CacheConfig::default(),
+            aster_forge_cache::CacheBackendFailurePolicy::ReturnError,
+            aster_forge_cache::CacheMetrics::disabled(),
+        )
+        .await
+        .expect("the test cache should build");
+        aster_forge_cache::GcraLimiter::new(
+            cache,
+            aster_forge_cache::RedisEvictionPolicy::default(),
+            std::sync::Arc::new(aster_forge_utils::time::SystemClock),
+        )
+        .await
+        .expect("memory rate limiter")
     }
 
     pub(crate) struct CacheOnlyState {
@@ -408,14 +484,19 @@ pub(crate) mod test_support {
     impl CacheOnlyState {
         pub(crate) async fn new() -> Self {
             Self {
-                cache: aster_forge_cache::create_cache(&CacheConfig {
-                    backend: "memory".to_string(),
-                    ..Default::default()
-                })
-                .await,
+                cache: aster_forge_cache::create_cache(
+                    &CacheConfig {
+                        backend: "memory".to_string(),
+                        ..Default::default()
+                    },
+                    aster_forge_cache::CacheBackendFailurePolicy::ReturnError,
+                    aster_forge_cache::CacheMetrics::disabled(),
+                )
+                .await
+                .expect("the test cache should build"),
                 config: Arc::new(Config::default()),
                 config_sync: aster_forge_config::ConfigSyncRuntime::disabled_for_test(
-                    "aster_drive",
+                    crate::config::PRODUCT_NAMESPACE,
                 ),
             }
         }
@@ -424,6 +505,10 @@ pub(crate) mod test_support {
     impl StorageConnectorRuntimeState for CacheOnlyState {
         fn writer_db(&self) -> &DatabaseConnection {
             panic!("cache-only test state must not access writer_db")
+        }
+
+        fn forge_stores(&self) -> &crate::db::forge_stores::ForgeStores {
+            panic!("cache-only test state must not access forge_stores")
         }
 
         fn driver_registry(&self) -> &Arc<DriverRegistry> {
@@ -471,35 +556,49 @@ mod tests {
     use super::{PrimaryAppState, SharedRuntimeState, StorageConnectorRuntimeState};
     use crate::config::{Config, RuntimeConfig};
     use crate::storage::{DriverRegistry, PolicySnapshot};
-    use aster_drive_migration::Migrator;
     use aster_forge_cache::CacheConfig;
     use std::sync::Arc;
 
     async fn setup_state() -> PrimaryAppState {
-        let db = crate::db::connect_with_metrics(
-            &crate::config::DatabaseConfig {
+        let db = crate::db::connection::open(
+            &aster_forge_db::DatabaseConfig {
                 url: "sqlite::memory:".into(),
                 pool_size: 1,
                 retry_count: 0,
             },
-            aster_drive_metrics::NoopMetrics::arc(),
+            &aster_drive_metrics::NoopMetrics::arc(),
+        )
+        .await
+        .unwrap()
+        .writer()
+        .clone();
+        let forge_stores = crate::db::connection::migrate(
+            &db,
+            aster_forge_utils::id::RuntimeId::generate(),
+            std::sync::Arc::new(aster_forge_utils::time::SystemClock),
         )
         .await
         .unwrap();
-        Migrator::up(&db, None).await.unwrap();
 
-        let cache = aster_forge_cache::create_cache(&CacheConfig {
-            ..Default::default()
-        })
-        .await;
+        let cache = aster_forge_cache::create_cache(
+            &CacheConfig {
+                ..Default::default()
+            },
+            aster_forge_cache::CacheBackendFailurePolicy::ReturnError,
+            aster_forge_cache::CacheMetrics::disabled(),
+        )
+        .await
+        .expect("the test cache should build");
         let runtime_config = Arc::new(RuntimeConfig::new());
         let storage_change_bus = crate::services::events::storage_change::StorageChangeBus::new(
             crate::services::events::storage_change::STORAGE_CHANGE_CHANNEL_CAPACITY,
         );
 
         let state = PrimaryAppState {
-            audit_writer: crate::runtime::test_support::audit_writer(&db).await,
+            audit_writer: crate::runtime::test_support::audit_writer(&forge_stores).await,
             db_handles: aster_forge_db::DbHandles::single(db),
+            forge_stores: forge_stores.clone(),
+            rate_limiter: crate::runtime::test_support::memory_rate_limiter().await,
             driver_registry: Arc::new(
                 DriverRegistry::noop().expect("built-in storage connector registry"),
             ),
@@ -507,7 +606,9 @@ mod tests {
             policy_snapshot: Arc::new(PolicySnapshot::new()),
             config: Arc::new(Config::default()),
             cache,
-            config_sync: aster_forge_config::ConfigSyncRuntime::disabled_for_test("aster_drive"),
+            config_sync: aster_forge_config::ConfigSyncRuntime::disabled_for_test(
+                crate::config::PRODUCT_NAMESPACE,
+            ),
             metrics: aster_drive_metrics::NoopMetrics::arc(),
             mail_sender: aster_forge_mail::memory_sender(),
             storage_change_bus,

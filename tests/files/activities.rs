@@ -789,13 +789,13 @@ async fn properties_record_only_real_changes_and_activity_failure_rolls_back() {
 /// Verify migration preserves existing resources and does not invent modifiers.
 #[actix_web::test]
 async fn migration_preserves_existing_resources_and_does_not_invent_modifiers() {
-    use aster_drive_migration::{CurrentMigrator, MigratorTrait};
+    use aster_drive_migration::{Migrator, MigratorTrait};
     let state = common::setup().await;
     let app = create_test_app!(state.clone());
     let (token, _) = register_and_login!(app);
     let id = common::create_empty_file_via_api(&app, &token, "historical-657.txt", None).await;
     let before = file_repo::find_by_id(state.writer_db(), id).await.unwrap();
-    let migrations = CurrentMigrator::migrations();
+    let migrations = Migrator::migrations();
     let migration = migrations
         .iter()
         .find(|migration| migration.name() == "m20261030_000001_workspace_activities")
@@ -1193,14 +1193,18 @@ async fn audit_configuration_schema_and_legacy_values_exclude_workspace_mutation
         json!({"value":["file_upload"]})
     );
     assert_eq!(status, 400);
-    aster_drive::db::repository::config_repo::upsert_with_actor(
-        state.writer_db(),
-        "audit_log_recorded_actions",
-        r#"["file_upload","user_login"]"#,
-        None,
-    )
-    .await
-    .unwrap();
+    state
+        .forge_stores
+        .system_config
+        .upsert(aster_forge_config::SystemConfigUpsert {
+            key: "audit_log_recorded_actions",
+            value: r#"["file_upload","user_login"]"#,
+            visibility: None,
+            sensitivity: None,
+            updated_by: None,
+        })
+        .await
+        .unwrap();
     let (_, config) = request!(
         app,
         token,

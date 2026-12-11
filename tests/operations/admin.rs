@@ -12,8 +12,7 @@ use std::io::Cursor;
 use std::os::unix::fs::PermissionsExt;
 
 use aster_drive::db::repository::{
-    audit_log_repo, background_task_repo, lock_namespace_repo, lock_repo, policy_repo, team_repo,
-    user_repo,
+    background_task_repo, lock_namespace_repo, lock_repo, policy_repo, team_repo, user_repo,
 };
 use aster_drive_model::entities::{background_task, file, file_blob, file_revision, resource_lock};
 use aster_drive_model::types::{
@@ -1121,24 +1120,18 @@ async fn test_admin_create_blob_maintenance_task_audits_and_deduplicates_targets
     aster_drive::services::ops::audit::flush(&state)
         .await
         .unwrap();
-    let audit_entries = audit_log_repo::find_with_filters(
-        state.reader_db(),
-        audit_log_repo::AuditLogQuery {
-            user_id: None,
-            action: Some(AuditAction::AdminCreateBlobMaintenanceTask.as_str()),
-            entity_type: Some(aster_drive_model::types::AuditEntityType::Task.as_str()),
-            entity_id: body["data"]["id"].as_i64(),
-            after: None,
-            before: None,
-            limit: 10,
-            offset: 0,
-            sort_by: aster_drive::api::pagination::AdminAuditLogSortBy::CreatedAt,
-            sort_order: aster_forge_api::SortOrder::Desc,
-        },
+    let task_id = body["data"]["id"].as_i64();
+    let audit_entries: Vec<_> = common::audit_entries(
+        &state.forge_stores.audit_logs,
+        Some(AuditAction::AdminCreateBlobMaintenanceTask),
     )
     .await
-    .expect("audit query should succeed")
-    .0;
+    .into_iter()
+    .filter(|entry| {
+        entry.entity_type == aster_drive_model::types::AuditEntityType::Task.as_str()
+            && entry.entity_id == task_id
+    })
+    .collect();
     assert_eq!(audit_entries.len(), 1);
     assert!(
         audit_entries[0]
@@ -2019,13 +2012,13 @@ async fn test_admin_team_quota_uses_default_when_omitted_and_allows_zero() {
         .system_default_policy_group()
         .expect("default policy group should exist")
         .id;
-    let mut default_quota = aster_drive::db::repository::config_repo::find_by_key(
-        state.writer_db(),
-        "default_storage_quota",
-    )
-    .await
-    .unwrap()
-    .expect("default_storage_quota should exist");
+    let mut default_quota = state
+        .forge_stores
+        .system_config
+        .find("default_storage_quota")
+        .await
+        .unwrap()
+        .expect("default_storage_quota should exist");
     default_quota.value = "1048576".to_string();
     state.runtime_config.apply(default_quota);
 
@@ -2630,10 +2623,13 @@ async fn test_admin_locks_support_explicit_sorting() {
     let app = create_test_app!(state.clone());
     let (token, _) = register_and_login!(app);
     let now = Utc::now();
-    let namespace =
-        lock_namespace_repo::ensure_and_lock(state.writer_db(), LockWorkspaceType::Personal, 1)
-            .await
-            .expect("personal lock namespace should exist");
+    let txn = aster_forge_db::transaction::begin(state.writer_db())
+        .await
+        .unwrap();
+    let namespace = lock_namespace_repo::ensure_and_lock(&txn, LockWorkspaceType::Personal, 1)
+        .await
+        .expect("personal lock namespace should exist");
+    aster_forge_db::transaction::commit(txn).await.unwrap();
 
     for (path, mode, depth) in [
         ("/sort/zeta.txt", LockMode::Exclusive, LockDepth::Resource),
@@ -2769,9 +2765,11 @@ async fn test_admin_audit_logs_support_explicit_sorting() {
         (format!("Audit Sort {marker} Alpha"), "10.0.0.1"),
         (format!("Audit Sort {marker} Beta"), "10.0.0.2"),
     ] {
-        aster_forge_db::create_audit_log_row(
+        common::audit::seed_audit_at(
             state.writer_db(),
-            aster_forge_db::AuditLogCreate {
+            now,
+            vec![aster_forge_audit::AuditLogCreate {
+                idempotency_key: common::audit_key(),
                 user_id: 1,
                 action: AuditAction::AdminUpdateUser.as_str().to_string(),
                 entity_type: "user".to_string(),
@@ -2780,8 +2778,7 @@ async fn test_admin_audit_logs_support_explicit_sorting() {
                 details: None,
                 ip_address: Some(ip_address.to_string()),
                 user_agent: None,
-                created_at: now,
-            },
+            }],
         )
         .await
         .expect("audit log should be inserted");
@@ -2844,9 +2841,11 @@ async fn test_admin_audit_logs_skip_invalid_entity_type_rows() {
         ("not_a_real_entity", format!("Audit Invalid {marker}")),
         ("file", format!("Audit Valid {marker}")),
     ] {
-        aster_forge_db::create_audit_log_row(
+        common::audit::seed_audit_at(
             state.writer_db(),
-            aster_forge_db::AuditLogCreate {
+            now,
+            vec![aster_forge_audit::AuditLogCreate {
+                idempotency_key: common::audit_key(),
                 user_id: 1,
                 action: AuditAction::FileUpload.as_str().to_string(),
                 entity_type: entity_type.to_string(),
@@ -2855,8 +2854,7 @@ async fn test_admin_audit_logs_skip_invalid_entity_type_rows() {
                 details: None,
                 ip_address: None,
                 user_agent: None,
-                created_at: now,
-            },
+            }],
         )
         .await
         .expect("audit log should be inserted");
@@ -3127,7 +3125,8 @@ async fn test_admin_overview_batches_large_audit_daily_reports() {
     let inserted_events = 1_005_u64;
     let mut models = Vec::new();
     for index in 0..inserted_events {
-        models.push(aster_forge_db::AuditLogCreate {
+        models.push(aster_forge_audit::AuditLogCreate {
+            idempotency_key: common::audit_key(),
             user_id: 1,
             action: AuditAction::FileUpload.as_str().to_string(),
             entity_type: "file".to_string(),
@@ -3136,11 +3135,10 @@ async fn test_admin_overview_batches_large_audit_daily_reports() {
             details: None,
             ip_address: None,
             user_agent: None,
-            created_at: target_at,
         });
     }
     for chunk in models.chunks(100) {
-        aster_forge_db::create_audit_log_requests(state.writer_db(), chunk.to_vec())
+        common::audit::seed_audit_at(state.writer_db(), target_at, chunk.to_vec())
             .await
             .expect("audit log batch should be inserted");
     }

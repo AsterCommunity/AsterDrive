@@ -380,7 +380,9 @@ pub(crate) struct LockedFolderTreeDeletion {
     pub(crate) folder_ids: Vec<i64>,
 }
 
-pub(crate) async fn lock_tree_for_deletion_on<C: ConnectionTrait>(
+pub(crate) async fn lock_tree_for_deletion_on<
+    C: aster_forge_db::transaction::InTransaction + crate::db::authority::AuthorityConnection,
+>(
     db: &C,
     scope: WorkspaceStorageScope,
     folder_id: i64,
@@ -478,7 +480,7 @@ pub(crate) async fn delete_tree_on<C>(
     access_constraints: &crate::services::workspace::scope::WorkspaceAccessConstraints,
 ) -> Result<FolderTreeDeletion>
 where
-    C: ConnectionTrait,
+    C: aster_forge_db::transaction::InTransaction + crate::db::authority::AuthorityConnection,
 {
     let locked = lock_tree_for_deletion_on(
         txn,
@@ -646,7 +648,7 @@ pub(crate) async fn update_in_scope_on<C>(
     source: crate::services::workspace::activity::ActivitySource,
 ) -> Result<folder::Model>
 where
-    C: ConnectionTrait,
+    C: aster_forge_db::transaction::InTransaction + crate::db::authority::AuthorityConnection,
 {
     let renames_or_moves = name.is_some() || parent_id.is_present();
     let (updated, previous_parent_id) =
@@ -666,7 +668,9 @@ where
     Ok(updated)
 }
 
-async fn update_folder_row_on<C: ConnectionTrait>(
+async fn update_folder_row_on<
+    C: aster_forge_db::transaction::InTransaction + crate::db::authority::AuthorityConnection,
+>(
     txn: &C,
     scope: WorkspaceStorageScope,
     id: i64,
@@ -952,7 +956,7 @@ async fn find_folder_by_name_in_scope<C: ConnectionTrait>(
     }
 }
 
-async fn collect_locked_folder_tree_in_scope<C: ConnectionTrait>(
+async fn collect_locked_folder_tree_in_scope<C: aster_forge_db::transaction::InTransaction>(
     db: &C,
     scope: WorkspaceStorageScope,
     folder_id: i64,
@@ -981,7 +985,10 @@ async fn collect_locked_folder_tree_in_scope<C: ConnectionTrait>(
     ))
 }
 
-async fn lock_folder_ids_in_order<C: ConnectionTrait>(db: &C, ids: &[i64]) -> Result<()> {
+async fn lock_folder_ids_in_order<C: aster_forge_db::transaction::InTransaction>(
+    db: &C,
+    ids: &[i64],
+) -> Result<()> {
     let mut ids: Vec<i64> = ids.to_vec();
     ids.sort_unstable();
     ids.dedup();

@@ -12,12 +12,12 @@ use crate::errors::{
     validation_error_with_code,
 };
 use crate::runtime::SharedRuntimeState;
+use crate::services::files::upload::temp_layout;
 use aster_drive_model::entities::{file, upload_session};
 use aster_drive_model::types::UploadSessionStatus;
 use aster_drive_storage::MultipartStorageDriver;
 use aster_drive_storage::StorageErrorKind;
 use aster_forge_utils::id;
-use aster_forge_utils::paths;
 
 const INIT_MULTIPART_ABORT_MAX_ATTEMPTS: u32 = 3;
 const INIT_MULTIPART_ABORT_INITIAL_BACKOFF_MS: u64 = 50;
@@ -266,7 +266,7 @@ where
 }
 
 pub(crate) async fn cleanup_upload_temp_dir(state: &impl SharedRuntimeState, upload_id: &str) {
-    let temp_dir = paths::upload_temp_dir(&state.config().server.upload_temp_dir, upload_id);
+    let temp_dir = temp_layout::session_dir(&state.config().server.upload_temp_dir, upload_id);
     aster_forge_utils::fs::cleanup_temp_dir(&temp_dir).await;
 }
 
@@ -421,7 +421,6 @@ pub(crate) async fn handle_completion_error<C: ConnectionTrait>(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use aster_drive_migration::Migrator;
     use aster_drive_model::types::UploadSessionStatus;
     use std::sync::{
         Arc, Mutex,
@@ -455,19 +454,25 @@ mod tests {
 
     #[tokio::test]
     async fn missing_session_during_assembly_transition_returns_status_conflict() {
-        let db = crate::db::connect_with_metrics(
-            &crate::config::DatabaseConfig {
+        let db = crate::db::connection::open(
+            &aster_forge_db::DatabaseConfig {
                 url: "sqlite::memory:".into(),
                 pool_size: 1,
                 retry_count: 0,
             },
-            aster_drive_metrics::NoopMetrics::arc(),
+            &aster_drive_metrics::NoopMetrics::arc(),
         )
         .await
-        .expect("assembly transition test database should connect");
-        Migrator::up(&db, None)
-            .await
-            .expect("assembly transition test migrations should run");
+        .expect("assembly transition test database should connect")
+        .writer()
+        .clone();
+        crate::db::connection::migrate(
+            &db,
+            aster_forge_utils::id::RuntimeId::generate(),
+            std::sync::Arc::new(aster_forge_utils::time::SystemClock),
+        )
+        .await
+        .expect("assembly transition test migrations should run");
 
         let error = transition_upload_session_to_assembling(
             &db,

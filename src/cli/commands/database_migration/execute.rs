@@ -47,7 +47,7 @@ pub async fn execute_database_migration(
     let started_at = Instant::now();
     let progress = ProgressReporter::new();
     let source_db = crate::cli::common::database::connect_existing_database(
-        &crate::config::DatabaseConfig {
+        &aster_forge_db::DatabaseConfig {
             url: args.source_database_url.clone().into(),
             pool_size: 1,
             retry_count: 0,
@@ -57,7 +57,7 @@ pub async fn execute_database_migration(
     .await?;
     let target_db = if args.dry_run || args.verify_only {
         crate::cli::common::database::connect_existing_database(
-            &crate::config::DatabaseConfig {
+            &aster_forge_db::DatabaseConfig {
                 url: args.target_database_url.clone().into(),
                 pool_size: 1,
                 retry_count: 0,

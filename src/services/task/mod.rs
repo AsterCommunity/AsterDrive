@@ -86,8 +86,10 @@ use steps::{parse_task_steps_json, serialize_task_steps};
 use types::{TaskInfo, TaskPresentation, TaskResult};
 
 pub(super) const DEFAULT_TASK_RETENTION_HOURS: i64 = 24;
-pub(super) const TASK_HEARTBEAT_INTERVAL_SECS: u64 = 10;
-pub(super) const TASK_PROCESSING_STALE_SECS: i64 = 60;
+pub(super) const TASK_HEARTBEAT_INTERVAL: std::time::Duration = std::time::Duration::from_secs(10);
+/// A processing task's lease: a worker whose heartbeats stop for this long is reclaimable.
+pub(super) const TASK_LEASE_TTL: aster_forge_tasks::LeaseTtl =
+    aster_forge_tasks::LeaseTtl::secs::<60>();
 pub(super) const TASK_DISPLAY_NAME_MAX_LEN: usize = 512;
 pub(super) const TASK_LAST_ERROR_MAX_LEN: usize = 1024;
 pub(super) const TASK_STATUS_TEXT_MAX_LEN: usize = 255;
@@ -260,7 +262,14 @@ async fn retry_task_record(
     cleanup_task_temp_dir_for_task_kind(state, task.kind, task.id).await?;
     // 手动重试会复用同一条任务记录，而不是新建“子任务”。
     // 这样前端和审计侧只需要跟踪一个稳定 task_id。
-    let steps_json = serialize_task_steps(&registry::initial_task_steps(task.kind))?;
+    // Step times are display progress: no lock precedes them (see `steps`).
+    let steps_json = serialize_task_steps(&registry::initial_task_steps(
+        task.kind,
+        state
+            .forge_stores()
+            .clock
+            .now_unlocked(aster_forge_db::clock::WaitBound::NoLock)?,
+    ))?;
     let max_attempts = registry::max_attempts(state.runtime_config().as_ref(), task.kind);
 
     let now = Utc::now();
@@ -574,7 +583,7 @@ impl<S: BackgroundTaskSpec> TypedTaskCreate<S> {
 
     pub(in crate::services::task) fn dedupe_key(
         mut self,
-        dedupe_key: aster_forge_tasks::TaskDedupeKey,
+        dedupe_key: aster_forge_utils::idempotency_key::IdempotencyKey,
     ) -> Self {
         self.dedupe_key = Some(dedupe_key.into_string());
         self
@@ -648,9 +657,10 @@ impl<S: BackgroundTaskSpec> TypedTaskCreate<S> {
         self
     }
 
-    fn steps_json(&self) -> Result<Option<StoredTaskSteps>> {
+    fn steps_json(&self, clock: &aster_forge_db::clock::Clock) -> Result<Option<StoredTaskSteps>> {
         if self.include_steps {
-            serialize_task_steps(&registry::initial_task_steps(S::KIND)).map(Some)
+            let at = clock.now_unlocked(aster_forge_db::clock::WaitBound::NoLock)?;
+            serialize_task_steps(&registry::initial_task_steps(S::KIND, at)).map(Some)
         } else {
             Ok(None)
         }
@@ -669,7 +679,7 @@ impl<S: BackgroundTaskSpec> TypedTaskCreate<S> {
         state: &impl SharedRuntimeState,
     ) -> Result<background_task::ActiveModel> {
         let payload_json = spec::serialize_payload::<S>(&self.payload)?;
-        let steps_json = self.steps_json()?;
+        let steps_json = self.steps_json(&state.forge_stores().clock)?;
         let status_text = self.status_text_for_insert();
         let last_error = self.last_error_for_insert();
 
@@ -820,10 +830,7 @@ pub(super) async fn update_task_progress_db(
             id: lease.task_id,
             processing_token: lease.processing_token,
             now,
-            lease_expires_at: aster_forge_tasks::task_lease_expires_at(
-                now,
-                TASK_PROCESSING_STALE_SECS,
-            ),
+            lease_expires_at: TASK_LEASE_TTL.expires_at(now),
             current,
             total,
             status_text: status_text.as_deref(),
@@ -931,7 +938,7 @@ pub(super) async fn cleanup_task_temp_dir_for_lease(
 ) -> Result<()> {
     for root in roots {
         aster_forge_tasks::cleanup_task_temp_dir_for_lease_in_root(root, lease).await?;
-        let parent = aster_forge_utils::paths::task_temp_dir(root, lease.task_id);
+        let parent = aster_forge_tasks::task_temp_dir(root, lease.task_id);
         if let Err(error) = tokio::fs::remove_dir(parent).await
             && !matches!(
                 error.kind(),
@@ -1807,9 +1814,12 @@ mod tests {
         let error = spec::decode_result_as::<SystemRuntimeTask>(&task)
             .expect_err("kind mismatch should be reported even without result json");
 
-        assert!(error.message().contains("task #50 kind mismatch"));
-        assert!(error.message().contains("expected system_runtime"));
-        assert!(error.message().contains("got thumbnail_generate"));
+        assert!(
+            error
+                .message()
+                .contains("task #50 is not a system_runtime task"),
+            "{error}"
+        );
     }
 
     #[test]

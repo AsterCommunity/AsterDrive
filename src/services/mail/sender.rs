@@ -17,7 +17,10 @@ use aster_forge_utils::id;
 /// from `runtime_config` on every send, so configuration changes take effect
 /// without rebuilding the sender.
 pub fn runtime_sender(runtime_config: Arc<RuntimeConfig>) -> Arc<dyn MailSender> {
-    aster_forge_mail::smtp_sender(move || mail::runtime_mail_settings(&runtime_config))
+    aster_forge_mail::smtp_sender(
+        move || mail::runtime_mail_settings(&runtime_config),
+        aster_forge_mail::MailSendTimeout::DEFAULT,
+    )
 }
 
 /// Sends an already rendered mail immediately, bypassing the outbox queue.

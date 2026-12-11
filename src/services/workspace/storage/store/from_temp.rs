@@ -1,7 +1,5 @@
 use super::*;
 
-use sea_orm::ConnectionTrait;
-
 #[path = "contract.rs"]
 mod contract;
 #[path = "persist.rs"]
@@ -102,7 +100,7 @@ pub(crate) async fn store_from_temp_internal(
     Ok(result)
 }
 
-pub(super) async fn revalidate_overwrite_target<C: ConnectionTrait>(
+pub(super) async fn revalidate_overwrite_target<C: aster_forge_db::transaction::InTransaction>(
     txn: &C,
     scope: WorkspaceStorageScope,
     old_file: &file::Model,

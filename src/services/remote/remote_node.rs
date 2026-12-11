@@ -921,12 +921,12 @@ mod tests {
         legacy_binding_sync_transport, normalize_create_input, normalize_update_input,
         remote_capabilities_changed, update,
     };
-    use crate::config::{Config, DatabaseConfig, RuntimeConfig};
+    use crate::config::{Config, RuntimeConfig};
     use crate::db;
     use crate::storage::{DriverRegistry, PolicySnapshot};
-    use aster_drive_migration::Migrator;
     use aster_drive_model::types::RemoteNodeTransportMode;
     use aster_forge_cache::CacheConfig;
+    use aster_forge_db::DatabaseConfig;
     use async_trait::async_trait;
     use std::sync::Arc;
     use std::sync::atomic::{AtomicUsize, Ordering};
@@ -942,16 +942,20 @@ mod tests {
             _message: aster_forge_config::ConfigReloadMessage,
         ) -> aster_forge_config::Result<()> {
             self.publish_attempts.fetch_add(1, Ordering::SeqCst);
-            Err(aster_forge_config::ConfigCoreError::notification(
-                "injected config notification failure",
+            Err(aster_forge_config::ConfigCoreError::Notification(
+                aster_forge_config::ConfigNotificationError::Channel(
+                    tokio::sync::broadcast::error::RecvError::Closed,
+                ),
             ))
         }
 
         async fn subscribe(
             &self,
         ) -> aster_forge_config::Result<aster_forge_config::ConfigNotification> {
-            Err(aster_forge_config::ConfigCoreError::notification(
-                "injected config subscription failure",
+            Err(aster_forge_config::ConfigCoreError::Notification(
+                aster_forge_config::ConfigNotificationError::Channel(
+                    tokio::sync::broadcast::error::RecvError::Closed,
+                ),
             ))
         }
     }
@@ -959,32 +963,45 @@ mod tests {
     async fn setup_state(
         config_sync: aster_forge_config::ConfigSyncRuntime,
     ) -> crate::runtime::PrimaryAppState {
-        let database = db::connect_with_metrics(
+        let database = db::connection::open(
             &DatabaseConfig {
                 url: "sqlite::memory:".into(),
                 pool_size: 1,
                 retry_count: 0,
             },
-            aster_drive_metrics::NoopMetrics::arc(),
+            &aster_drive_metrics::NoopMetrics::arc(),
         )
         .await
-        .expect("remote node service test database should connect");
-        Migrator::up(&database, None)
-            .await
-            .expect("remote node service migrations should succeed");
+        .expect("remote node service test database should connect")
+        .writer()
+        .clone();
+        let forge_stores = crate::db::connection::migrate(
+            &database,
+            aster_forge_utils::id::RuntimeId::generate(),
+            std::sync::Arc::new(aster_forge_utils::time::SystemClock),
+        )
+        .await
+        .expect("remote node service migrations should succeed");
         let runtime_config = Arc::new(RuntimeConfig::new());
-        let cache = aster_forge_cache::create_cache(&CacheConfig {
-            backend: "memory".to_string(),
-            ..Default::default()
-        })
-        .await;
+        let cache = aster_forge_cache::create_cache(
+            &CacheConfig {
+                backend: "memory".to_string(),
+                ..Default::default()
+            },
+            aster_forge_cache::CacheBackendFailurePolicy::ReturnError,
+            aster_forge_cache::CacheMetrics::disabled(),
+        )
+        .await
+        .expect("the test cache should build");
         let storage_change_bus = crate::services::events::storage_change::StorageChangeBus::new(
             crate::services::events::storage_change::STORAGE_CHANGE_CHANNEL_CAPACITY,
         );
 
         crate::runtime::PrimaryAppState {
-            audit_writer: crate::runtime::test_support::audit_writer(&database).await,
+            audit_writer: crate::runtime::test_support::audit_writer(&forge_stores).await,
             db_handles: aster_forge_db::DbHandles::single(database),
+            forge_stores: forge_stores.clone(),
+            rate_limiter: crate::runtime::test_support::memory_rate_limiter().await,
             driver_registry: Arc::new(
                 DriverRegistry::noop().expect("built-in storage connector registry"),
             ),
@@ -1076,7 +1093,7 @@ mod tests {
         let shared_notifier: aster_forge_config::SharedConfigChangeNotifier = notifier.clone();
         let state = setup_state(
             aster_forge_config::ConfigSyncRuntime::with_notifier_for_test(
-                "aster_drive",
+                crate::config::PRODUCT_NAMESPACE,
                 "remote-node-notification-failure",
                 shared_notifier,
             ),
@@ -1127,7 +1144,7 @@ mod tests {
     #[tokio::test]
     async fn legacy_transport_falls_back_to_new_reverse_path_when_old_direct_path_is_unavailable() {
         let state = setup_state(aster_forge_config::ConfigSyncRuntime::disabled_for_test(
-            "aster_drive",
+            crate::config::PRODUCT_NAMESPACE,
         ))
         .await;
         let created = create(

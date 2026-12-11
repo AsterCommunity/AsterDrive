@@ -3,6 +3,7 @@ import { api, downloadFile } from "@/services/http";
 import type {
 	AddTeamMemberRequest,
 	CreateTeamRequest,
+	TeamAuditLogExportQuery,
 	TeamAuditLogListQuery,
 	TeamAuditPage,
 	TeamInfo,
@@ -30,20 +31,17 @@ export const teamService = {
 	delete: (id: number) => api.delete<void>(`/teams/${id}`),
 	restore: (id: number) => api.post<TeamInfo>(`/teams/${id}/restore`),
 	listAuditLogs: (id: number, params: TeamAuditLogListQuery = {}) => {
-		const { limit, offset, ...filters } = params;
+		const { limit, cursor, ...filters } = params;
 
 		return api.get<TeamAuditPage>(
 			withQuery(`/teams/${id}/audit-logs`, {
 				limit,
-				offset,
+				cursor,
 				...filters,
 			}),
 		);
 	},
-	exportAuditLogs: (
-		id: number,
-		params: Omit<TeamAuditLogListQuery, "limit" | "offset"> = {},
-	) =>
+	exportAuditLogs: (id: number, params: TeamAuditLogExportQuery = {}) =>
 		downloadFile(
 			withQuery(`/teams/${id}/audit-logs/export`, params),
 			undefined,

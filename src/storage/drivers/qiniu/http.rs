@@ -124,8 +124,19 @@ impl QiniuDriver {
     }
 }
 
+/// The HTTP client configuration was refused before any request was sent: a configuration
+/// problem, never worth a retry.
+pub(super) fn client_build_error(_error: aster_forge_http::HttpClientBuildError) -> StorageError {
+    storage_driver_error(
+        StorageErrorKind::Misconfigured,
+        "Kodo HTTP client configuration was refused",
+    )
+}
+
 pub(super) fn transport_error(error: reqwest::Error) -> StorageError {
-    // Never retain reqwest's complete request URL, which may be a bearer credential.
+    // Never retain reqwest's complete request URL, which may be a bearer credential; Forge's
+    // transport error drops it and classifies the failure.
+    let error = aster_forge_http::HttpTransportError::from(error);
     let mut source = std::error::Error::source(&error);
     while let Some(cause) = source {
         if let Some(io) = cause.downcast_ref::<std::io::Error>()
@@ -140,7 +151,7 @@ pub(super) fn transport_error(error: reqwest::Error) -> StorageError {
     }
     storage_driver_error(
         StorageErrorKind::Transient,
-        if error.is_timeout() {
+        if error.kind() == aster_forge_http::HttpTransportKind::Timeout {
             "Kodo request timed out"
         } else {
             "Kodo HTTP transport failed"

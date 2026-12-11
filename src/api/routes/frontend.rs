@@ -3,6 +3,7 @@
 use crate::config::branding;
 use crate::runtime::PrimaryAppState;
 use actix_web::{HttpRequest, HttpResponse, web};
+use aster_forge_utils::html::escape_html;
 use rust_embed::Embed;
 use std::path::PathBuf;
 
@@ -228,16 +229,6 @@ impl FrontendService {
     }
 }
 
-fn escape_html(value: impl AsRef<str>) -> String {
-    value
-        .as_ref()
-        .replace('&', "&amp;")
-        .replace('"', "&quot;")
-        .replace('\'', "&#39;")
-        .replace('<', "&lt;")
-        .replace('>', "&gt;")
-}
-
 /// 前端路由，挂在 `/` 下，必须最后注册
 pub fn routes() -> actix_web::Scope {
     web::scope("")
@@ -282,32 +273,42 @@ mod tests {
     use crate::runtime::PrimaryAppState;
     use crate::storage::{DriverRegistry, PolicySnapshot};
     use actix_web::{App, http::StatusCode, http::header, test};
-    use aster_drive_migration::Migrator;
     use aster_forge_cache::CacheConfig;
     use std::sync::Arc;
 
     async fn frontend_test_state() -> PrimaryAppState {
-        let db = crate::db::connect_with_metrics(
-            &crate::config::DatabaseConfig {
+        let db = crate::db::connection::open(
+            &aster_forge_db::DatabaseConfig {
                 url: "sqlite::memory:".into(),
                 pool_size: 1,
                 retry_count: 0,
             },
-            aster_drive_metrics::NoopMetrics::arc(),
+            &aster_drive_metrics::NoopMetrics::arc(),
         )
         .await
-        .expect("frontend test DB should connect");
-        Migrator::up(&db, None)
-            .await
-            .expect("frontend test DB should migrate");
+        .expect("frontend test DB should connect")
+        .writer()
+        .clone();
+        let forge_stores = crate::db::connection::migrate(
+            &db,
+            aster_forge_utils::id::RuntimeId::generate(),
+            std::sync::Arc::new(aster_forge_utils::time::SystemClock),
+        )
+        .await
+        .expect("frontend test DB should migrate");
 
-        let cache = aster_forge_cache::create_cache(&CacheConfig {
-            ..Default::default()
-        })
-        .await;
+        let cache = aster_forge_cache::create_cache(
+            &CacheConfig {
+                ..Default::default()
+            },
+            aster_forge_cache::CacheBackendFailurePolicy::ReturnError,
+            aster_forge_cache::CacheMetrics::disabled(),
+        )
+        .await
+        .expect("the test cache should build");
         let runtime_config = Arc::new(RuntimeConfig::new());
         runtime_config
-            .reload(&db)
+            .reload(&forge_stores.system_config)
             .await
             .expect("frontend test runtime config should load");
         let storage_change_bus = crate::services::events::storage_change::StorageChangeBus::new(
@@ -315,8 +316,10 @@ mod tests {
         );
 
         PrimaryAppState {
-            audit_writer: crate::runtime::test_support::audit_writer(&db).await,
+            audit_writer: crate::runtime::test_support::audit_writer(&forge_stores).await,
             db_handles: aster_forge_db::DbHandles::single(db),
+            forge_stores: forge_stores.clone(),
+            rate_limiter: crate::runtime::test_support::memory_rate_limiter().await,
             driver_registry: Arc::new(
                 DriverRegistry::noop().expect("built-in storage connector registry"),
             ),
@@ -324,7 +327,9 @@ mod tests {
             policy_snapshot: Arc::new(PolicySnapshot::new()),
             config: Arc::new(Config::default()),
             cache,
-            config_sync: aster_forge_config::ConfigSyncRuntime::disabled_for_test("aster_drive"),
+            config_sync: aster_forge_config::ConfigSyncRuntime::disabled_for_test(
+                crate::config::PRODUCT_NAMESPACE,
+            ),
             metrics: aster_drive_metrics::NoopMetrics::arc(),
             mail_sender: aster_forge_mail::memory_sender(),
             storage_change_bus,

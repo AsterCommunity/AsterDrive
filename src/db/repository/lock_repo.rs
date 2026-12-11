@@ -125,7 +125,7 @@ pub async fn find_by_token<C: ConnectionTrait>(
 }
 
 /// Finds a lock by token with an exclusive row lock for read-modify-write flows.
-pub async fn find_by_token_for_update<C: ConnectionTrait>(
+pub async fn find_by_token_for_update<C: aster_forge_db::transaction::InTransaction>(
     db: &C,
     token: &str,
 ) -> Result<Option<resource_lock::Model>> {
@@ -133,17 +133,27 @@ pub async fn find_by_token_for_update<C: ConnectionTrait>(
         .filter(resource_lock::Column::Token.eq(token))
         .one_for_update(db)
         .await
+        .map(|locked| {
+            locked
+                .into_option()
+                .map(aster_forge_db::lock::Locked::into_row)
+        })
         .map_err(AsterError::from)
 }
 
 /// Finds a lock by id with an exclusive row lock for read-modify-write flows.
-pub async fn find_by_id_for_update<C: ConnectionTrait>(
+pub async fn find_by_id_for_update<C: aster_forge_db::transaction::InTransaction>(
     db: &C,
     id: i64,
 ) -> Result<Option<resource_lock::Model>> {
     ResourceLock::find_by_id(id)
         .one_for_update(db)
         .await
+        .map(|locked| {
+            locked
+                .into_option()
+                .map(aster_forge_db::lock::Locked::into_row)
+        })
         .map_err(AsterError::from)
 }
 
@@ -178,7 +188,7 @@ pub async fn find_all_by_entity<C: ConnectionTrait>(
 
 /// Lists every lock on a resource root with an exclusive row lock for consistent
 /// multi-lock updates.
-pub async fn find_all_by_entity_for_update<C: ConnectionTrait>(
+pub async fn find_all_by_entity_for_update<C: aster_forge_db::transaction::InTransaction>(
     db: &C,
     entity_type: EntityType,
     entity_id: i64,
@@ -187,6 +197,11 @@ pub async fn find_all_by_entity_for_update<C: ConnectionTrait>(
         .order_by_asc(resource_lock::Column::Id)
         .all_for_update(db)
         .await
+        .map(|rows| {
+            rows.into_iter()
+                .map(aster_forge_db::lock::Locked::into_row)
+                .collect()
+        })
         .map_err(AsterError::from)
 }
 
@@ -466,7 +481,7 @@ pub async fn delete_expired_by_namespace_before<C: ConnectionTrait>(
 }
 
 /// Lists every lock in a namespace with an exclusive row lock, ordered by id ascending.
-pub async fn find_all_by_namespace_for_update<C: ConnectionTrait>(
+pub async fn find_all_by_namespace_for_update<C: aster_forge_db::transaction::InTransaction>(
     db: &C,
     namespace_id: i64,
 ) -> Result<Vec<resource_lock::Model>> {
@@ -475,6 +490,11 @@ pub async fn find_all_by_namespace_for_update<C: ConnectionTrait>(
         .order_by_asc(resource_lock::Column::Id)
         .all_for_update(db)
         .await
+        .map(|rows| {
+            rows.into_iter()
+                .map(aster_forge_db::lock::Locked::into_row)
+                .collect()
+        })
         .map_err(AsterError::from)
 }
 

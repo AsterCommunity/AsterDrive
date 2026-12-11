@@ -1,11 +1,9 @@
 //! API 路由：`search`。
 
 use crate::api::middleware::auth::JwtAuth;
-use crate::api::middleware::rate_limit;
 #[cfg(all(debug_assertions, feature = "openapi"))]
 use crate::api::response::ApiResponse;
 use crate::api::routes::team_scope;
-use crate::config::{NetworkTrustConfig, RateLimitConfig};
 use crate::errors::Result;
 use crate::runtime::PrimaryAppState;
 #[cfg(all(debug_assertions, feature = "openapi"))]
@@ -22,14 +20,13 @@ use aster_forge_middleware::actix::rate_limit::RateLimit;
 /// Builds the personal `/api/v1/search` route scope behind JWT auth and the API
 /// rate limiter.
 pub fn routes(
-    rl: &RateLimitConfig,
-    network_trust: &NetworkTrustConfig,
+    limiters: &crate::api::middleware::rate_limit::RouteLimiters,
 ) -> impl actix_web::dev::HttpServiceFactory + use<> {
-    let limiter = rate_limit::build_rate_limit(&rl.api, &network_trust.trusted_proxies);
+    let limiter = limiters.api.clone();
 
     web::scope("/search")
         .wrap(JwtAuth)
-        .wrap(Condition::new(rl.enabled, RateLimit::new(&limiter)))
+        .wrap(Condition::new(limiters.enabled, RateLimit::new(&limiter)))
         .route("", web::get().to(search))
 }
 

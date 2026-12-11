@@ -787,7 +787,7 @@ pub(crate) async fn store_preuploaded_nondedup(
     Ok(result)
 }
 
-async fn revalidate_preuploaded_overwrite_target<C: sea_orm::ConnectionTrait>(
+async fn revalidate_preuploaded_overwrite_target<C: aster_forge_db::transaction::InTransaction>(
     txn: &C,
     scope: WorkspaceStorageScope,
     old_file: &file::Model,

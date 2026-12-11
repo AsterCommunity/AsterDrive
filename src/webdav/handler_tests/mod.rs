@@ -1,4 +1,4 @@
-use crate::config::{Config, DatabaseConfig, RuntimeConfig};
+use crate::config::{Config, RuntimeConfig};
 use crate::db::repository::{file_repo, folder_repo};
 use crate::runtime::PrimaryAppState;
 use crate::services::{mail::sender, storage_policy::policy};
@@ -16,6 +16,7 @@ use aster_drive_model::types::{
 use aster_drive_storage::{BlobMetadata, StorageDriver, StreamUploadDriver};
 use aster_forge_cache as cache;
 use aster_forge_cache::CacheConfig;
+use aster_forge_db::DatabaseConfig;
 use aster_forge_webdav::{
     DavBackendError, DavEvent, DavEventSink, DavLock, DavLockAcquireRequest, DavLockError,
     DavLockSystem, DavMethod, DavMutationCredentials, DavMutationOperation, DavMutationTargetRole,
@@ -75,17 +76,20 @@ async fn build_webdav_test_state(
     ));
     std::fs::create_dir_all(&temp_root).expect("webdav handler temp root should exist");
 
-    let db = crate::db::connect_with_metrics(
+    let db = crate::db::connection::open(
         &DatabaseConfig {
             url: "sqlite::memory:".into(),
             pool_size: 1,
             retry_count: 0,
         },
-        aster_drive_metrics::NoopMetrics::arc(),
+        &aster_drive_metrics::NoopMetrics::arc(),
     )
     .await
-    .expect("webdav handler database should connect");
-    crate::storage::connectors::test_support::migrate_current_storage_test_schema(&db).await;
+    .expect("webdav handler database should connect")
+    .writer()
+    .clone();
+    let forge_stores =
+        crate::storage::connectors::test_support::migrate_current_storage_test_schema(&db).await;
 
     let now = Utc::now();
     let mut policy = policy.unwrap_or_else(|| {
@@ -122,7 +126,7 @@ async fn build_webdav_test_state(
     .await
     .expect("webdav handler user should be inserted");
 
-    policy::ensure_policy_groups_seeded(&db)
+    policy::ensure_policy_groups_seeded(&db, &forge_stores.system_config)
         .await
         .expect("webdav handler policy groups should be seeded");
 
@@ -136,10 +140,15 @@ async fn build_webdav_test_state(
         .expect("webdav handler policy snapshot should reload");
 
     let runtime_config = Arc::new(RuntimeConfig::new());
-    let cache = cache::create_cache(&CacheConfig {
-        ..Default::default()
-    })
-    .await;
+    let cache = cache::create_cache(
+        &CacheConfig {
+            ..Default::default()
+        },
+        aster_forge_cache::CacheBackendFailurePolicy::ReturnError,
+        aster_forge_cache::CacheMetrics::disabled(),
+    )
+    .await
+    .expect("the test cache should build");
 
     let mut config = Config::default();
     config.server.temp_dir = temp_root.join(".tmp").to_string_lossy().into_owned();
@@ -150,14 +159,18 @@ async fn build_webdav_test_state(
     );
 
     let state = PrimaryAppState {
-        audit_writer: crate::runtime::test_support::audit_writer(&db).await,
+        audit_writer: crate::runtime::test_support::audit_writer(&forge_stores).await,
         db_handles: aster_forge_db::DbHandles::single(db.clone()),
+        forge_stores: forge_stores.clone(),
+        rate_limiter: crate::runtime::test_support::memory_rate_limiter().await,
         driver_registry,
         runtime_config: runtime_config.clone(),
         policy_snapshot,
         config: Arc::new(config),
         cache,
-        config_sync: aster_forge_config::ConfigSyncRuntime::disabled_for_test("aster_drive"),
+        config_sync: aster_forge_config::ConfigSyncRuntime::disabled_for_test(
+            crate::config::PRODUCT_NAMESPACE,
+        ),
         metrics: aster_drive_metrics::NoopMetrics::arc(),
         mail_sender: sender::runtime_sender(runtime_config),
         storage_change_bus,
@@ -2311,7 +2324,7 @@ async fn read_only_webdav_account_rejects_write_methods_without_side_effects() {
         .app_data(web::Data::new(WebdavAuthProtection::new(
             true,
             &crate::config::RateLimitTier::default(),
-            &[],
+            &aster_forge_utils::net::TrustedProxies::default(),
         )))
         .to_http_request();
     let auth = authenticate_webdav(&auth_request, &state)
@@ -2668,7 +2681,7 @@ async fn read_only_webdav_account_cannot_unlock_a_lock_it_holds() {
         .app_data(web::Data::new(WebdavAuthProtection::new(
             true,
             &crate::config::RateLimitTier::default(),
-            &[],
+            &aster_forge_utils::net::TrustedProxies::default(),
         )))
         .to_http_request();
     let auth = authenticate_webdav(&auth_request, &state)

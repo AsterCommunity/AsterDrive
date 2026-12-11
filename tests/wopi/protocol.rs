@@ -269,18 +269,26 @@ async fn insert_test_resource_lock(
     let file = file_repo::find_by_id(db, file_id)
         .await
         .expect("test lock file should query");
-    let namespace = lock_namespace_repo::ensure_and_lock(
-        db,
-        if file.team_id.is_some() {
-            LockWorkspaceType::Team
-        } else {
-            LockWorkspaceType::Personal
-        },
-        file.team_id
-            .or(file.owner_user_id)
-            .expect("file workspace should exist"),
-    )
-    .await
+    let namespace = {
+        let txn = aster_forge_db::transaction::begin(db).await.unwrap();
+        let result = lock_namespace_repo::ensure_and_lock(
+            &txn,
+            if file.team_id.is_some() {
+                LockWorkspaceType::Team
+            } else {
+                LockWorkspaceType::Personal
+            },
+            file.team_id
+                .or(file.owner_user_id)
+                .expect("file workspace should exist"),
+        )
+        .await;
+        match &result {
+            Ok(_) => aster_forge_db::transaction::commit(txn).await.unwrap(),
+            Err(_) => aster_forge_db::transaction::rollback(txn).await.unwrap(),
+        }
+        result
+    }
     .expect("test lock namespace should exist");
     lock_repo::create(
         db,

@@ -159,12 +159,13 @@ async fn password_policy_closes_effective_public_registration() {
 #[actix_web::test]
 async fn test_admin_rejects_invalid_frontend_preview_preference() {
     let state = common::setup().await;
-    let db = state.writer_db().clone();
+    let config_store = state.forge_stores.system_config.clone();
     let app = create_test_app!(state);
     let (token, _) = register_and_login!(app);
 
     let key = "frontend_image_preview_preference";
-    let before = aster_drive::db::repository::config_repo::find_by_key(&db, key)
+    let before = config_store
+        .find(key)
         .await
         .expect("config lookup should succeed")
         .expect("frontend preview preference config should exist");
@@ -180,7 +181,8 @@ async fn test_admin_rejects_invalid_frontend_preview_preference() {
     let body: Value = test::read_body_json(resp).await;
     assert!(status.is_client_error(), "{body:#?}");
 
-    let after = aster_drive::db::repository::config_repo::find_by_key(&db, key)
+    let after = config_store
+        .find(key)
         .await
         .expect("config lookup should succeed")
         .expect("frontend preview preference config should exist");
@@ -192,7 +194,7 @@ async fn test_public_frontend_config_falls_back_for_invalid_preview_preference()
     let state = common::setup().await;
     state
         .runtime_config
-        .apply(aster_forge_db::system_config::Model {
+        .apply(aster_forge_config::SystemConfigEntry {
             id: 9_999,
             key: "frontend_image_preview_preference".to_string(),
             value: "sideways".to_string(),

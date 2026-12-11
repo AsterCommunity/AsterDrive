@@ -53,13 +53,18 @@ pub async fn find_active_by_kind_in_workspace<C: ConnectionTrait>(
 
 /// Loads a task by id under an exclusive row lock, inside the caller's transaction.
 /// Returns `None` when no row matches.
-pub async fn find_by_id_for_update<C: ConnectionTrait>(
+pub async fn find_by_id_for_update<C: aster_forge_db::transaction::InTransaction>(
     db: &C,
     id: i64,
 ) -> Result<Option<background_task::Model>> {
     BackgroundTask::find_by_id(id)
         .one_for_update(db)
         .await
+        .map(|locked| {
+            locked
+                .into_option()
+                .map(aster_forge_db::lock::Locked::into_row)
+        })
         .map_err(AsterError::from)
 }
 

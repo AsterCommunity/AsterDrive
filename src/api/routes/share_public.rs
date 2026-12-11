@@ -6,14 +6,12 @@ use crate::api::dto::files::{ArchivePreviewQuery, DownloadQuery};
 use crate::api::dto::share_public::DirectLinkQuery;
 pub use crate::api::dto::share_public::VerifyPasswordReq;
 use crate::api::dto::validate_request;
-use crate::api::middleware::rate_limit;
 use crate::api::pagination::FolderListQuery;
 #[cfg(all(debug_assertions, feature = "openapi"))]
 use crate::api::response::ApiResponse;
 use crate::api::routes::files;
 use crate::config::auth_runtime::RuntimeAuthPolicy;
 use crate::config::operations;
-use crate::config::{NetworkTrustConfig, RateLimitConfig};
 use crate::errors::{AsterError, Result, auth_forbidden_with_code};
 use crate::runtime::PrimaryAppState;
 use crate::services::ops::audit::AuditRequestInfo;
@@ -71,21 +69,21 @@ fn build_share_cookie(
     token: &str,
     value: String,
     secure: bool,
-) -> actix_web::cookie::Cookie<'static> {
-    actix_web::cookie::Cookie::build(share_cookie_name(token), value)
+) -> actix_web::cookie_0_18::Cookie<'static> {
+    actix_web::cookie_0_18::Cookie::build((share_cookie_name(token), value))
         .path(share_cookie_path(token))
         .http_only(true)
-        .same_site(actix_web::cookie::SameSite::Lax)
+        .same_site(actix_web::cookie_0_18::SameSite::Lax)
         .secure(secure)
         // 服务端 verify_share_cookie 按同一时长校验时效，两处必须一致
-        .max_age(actix_web::cookie::time::Duration::seconds(
+        .max_age(actix_web::cookie_0_18::time::Duration::seconds(
             share::SHARE_COOKIE_MAX_AGE_SECS,
         ))
-        .finish()
+        .build()
 }
 
 fn share_cookie_value(req: &actix_web::HttpRequest, token: &str) -> Option<String> {
-    req.cookie(&share_cookie_name(token))
+    req.cookie_0_18(&share_cookie_name(token))
         .map(|cookie| cookie.value().to_string())
 }
 
@@ -185,18 +183,20 @@ impl DirectLinkQuery {
 /// Builds the unauthenticated public share scope `/api/v1/s/{token}/...` with
 /// public-tier rate limiting and a stricter limit on password verification.
 pub fn routes(
-    rl: &RateLimitConfig,
-    network_trust: &NetworkTrustConfig,
+    limiters: &crate::api::middleware::rate_limit::RouteLimiters,
 ) -> impl actix_web::dev::HttpServiceFactory + use<> {
-    let limiter = rate_limit::build_rate_limit(&rl.public, &network_trust.trusted_proxies);
-    let verify_limiter = rate_limit::build_rate_limit(&rl.auth, &network_trust.trusted_proxies);
+    let limiter = limiters.public.clone();
+    let verify_limiter = limiters.auth.clone();
 
     web::scope("/s")
-        .wrap(Condition::new(rl.enabled, RateLimit::new(&limiter)))
+        .wrap(Condition::new(limiters.enabled, RateLimit::new(&limiter)))
         .route("/{token}", web::get().to(get_share_info))
         .service(
             web::resource("/{token}/verify")
-                .wrap(Condition::new(rl.enabled, RateLimit::new(&verify_limiter)))
+                .wrap(Condition::new(
+                    limiters.enabled,
+                    RateLimit::new(&verify_limiter),
+                ))
                 .route(web::post().to(verify_password)),
         )
         .route("/{token}/preview-link", web::post().to(create_preview_link))
@@ -270,17 +270,16 @@ pub fn routes(
 /// Builds the short-link download routes `/d/{token}/{filename}` (direct link) and
 /// `/pv/{token}/{filename}` (preview link) with public-tier rate limiting.
 pub fn direct_routes(
-    rl: &RateLimitConfig,
-    network_trust: &NetworkTrustConfig,
+    limiters: &crate::api::middleware::rate_limit::RouteLimiters,
 ) -> impl actix_web::dev::HttpServiceFactory + use<> {
-    let limiter = rate_limit::build_rate_limit(&rl.public, &network_trust.trusted_proxies);
+    let limiter = limiters.public.clone();
 
     (
         web::resource("/d/{token}/{filename}")
-            .wrap(Condition::new(rl.enabled, RateLimit::new(&limiter)))
+            .wrap(Condition::new(limiters.enabled, RateLimit::new(&limiter)))
             .route(web::get().to(download_direct)),
         web::resource("/pv/{token}/{filename}")
-            .wrap(Condition::new(rl.enabled, RateLimit::new(&limiter)))
+            .wrap(Condition::new(limiters.enabled, RateLimit::new(&limiter)))
             .route(web::get().to(download_preview)),
     )
 }
@@ -338,7 +337,7 @@ pub async fn verify_password(
     );
 
     Ok(HttpResponse::Ok()
-        .cookie(cookie)
+        .cookie_0_18(cookie)
         .json(crate::api::response::empty_success()))
 }
 
@@ -1203,7 +1202,7 @@ pub async fn shared_folder_file_image_preview(
 #[cfg(test)]
 mod tests {
     use super::{direct_routes, routes};
-    use crate::config::{Config, DatabaseConfig, NetworkTrustConfig, RateLimitConfig};
+    use crate::config::Config;
     use crate::db::repository::{background_task_repo, file_repo, folder_repo};
     use crate::runtime::PrimaryAppState;
     use crate::services::{mail::sender, media::processing, share};
@@ -1219,6 +1218,7 @@ mod tests {
     use aster_drive_storage::StorageDriver;
     use aster_forge_cache as cache;
     use aster_forge_cache::CacheConfig;
+    use aster_forge_db::DatabaseConfig;
     use chrono::Utc;
     use image::codecs::png::PngEncoder;
     use image::{ColorType, ImageEncoder};
@@ -1249,17 +1249,21 @@ mod tests {
             .await
             .expect("share image preview route temp root should exist");
 
-        let db = crate::db::connect_with_metrics(
+        let db = crate::db::connection::open(
             &DatabaseConfig {
                 url: "sqlite::memory:".into(),
                 pool_size: 1,
                 retry_count: 0,
             },
-            aster_drive_metrics::NoopMetrics::arc(),
+            &aster_drive_metrics::NoopMetrics::arc(),
         )
         .await
-        .expect("share image preview route database should connect");
-        crate::storage::connectors::test_support::migrate_current_storage_test_schema(&db).await;
+        .expect("share image preview route database should connect")
+        .writer()
+        .clone();
+        let forge_stores =
+            crate::storage::connectors::test_support::migrate_current_storage_test_schema(&db)
+                .await;
 
         let now = Utc::now();
         let storage_root = temp_root.join("storage");
@@ -1379,10 +1383,15 @@ mod tests {
             .expect("share image preview route policy snapshot should reload");
 
         let runtime_config = Arc::new(crate::config::RuntimeConfig::new());
-        let cache = cache::create_cache(&CacheConfig {
-            ..Default::default()
-        })
-        .await;
+        let cache = cache::create_cache(
+            &CacheConfig {
+                ..Default::default()
+            },
+            aster_forge_cache::CacheBackendFailurePolicy::ReturnError,
+            aster_forge_cache::CacheMetrics::disabled(),
+        )
+        .await
+        .expect("the test cache should build");
         let mut config = Config::default();
         config.server.temp_dir = temp_root.join(".tmp").to_string_lossy().into_owned();
         config.server.upload_temp_dir = temp_root.join(".uploads").to_string_lossy().into_owned();
@@ -1392,14 +1401,18 @@ mod tests {
         );
 
         let state = PrimaryAppState {
-            audit_writer: crate::runtime::test_support::audit_writer(&db).await,
+            audit_writer: crate::runtime::test_support::audit_writer(&forge_stores).await,
             db_handles: aster_forge_db::DbHandles::single(db),
+            forge_stores: forge_stores.clone(),
+            rate_limiter: crate::runtime::test_support::memory_rate_limiter().await,
             driver_registry,
             runtime_config: runtime_config.clone(),
             policy_snapshot,
             config: Arc::new(config),
             cache,
-            config_sync: aster_forge_config::ConfigSyncRuntime::disabled_for_test("aster_drive"),
+            config_sync: aster_forge_config::ConfigSyncRuntime::disabled_for_test(
+                crate::config::PRODUCT_NAMESPACE,
+            ),
             metrics: aster_drive_metrics::NoopMetrics::arc(),
             mail_sender: sender::runtime_sender(runtime_config),
             storage_change_bus,
@@ -1420,11 +1433,7 @@ mod tests {
     > {
         test::init_service(App::new().app_data(web::Data::new(state)).service(
             web::scope("/api/v1").service(routes(
-                &RateLimitConfig {
-                    enabled: false,
-                    ..Default::default()
-                },
-                &NetworkTrustConfig::default(),
+                &crate::runtime::test_support::disabled_route_limiters().await,
             )),
         ))
         .await
@@ -1435,8 +1444,7 @@ mod tests {
         let app = test::init_service(
             App::new()
                 .service(direct_routes(
-                    &RateLimitConfig::default(),
-                    &NetworkTrustConfig::default(),
+                    &crate::runtime::test_support::disabled_route_limiters().await,
                 ))
                 .route(
                     "/",

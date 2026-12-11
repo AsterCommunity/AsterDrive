@@ -1,11 +1,9 @@
 //! API 路由：`public`。
 
 use crate::api::dto::validate_request;
-use crate::api::middleware::rate_limit;
 use crate::api::request_auth::{access_cookie_token, bearer_token};
 #[cfg(all(debug_assertions, feature = "openapi"))]
 use crate::api::response::ApiResponse;
-use crate::config::{NetworkTrustConfig, RateLimitConfig};
 use crate::errors::Result;
 use crate::runtime::PrimaryAppState;
 use crate::services::{auth::local, ops::audit, ops::config, remote::enrollment};
@@ -38,14 +36,12 @@ pub struct AckRemoteEnrollmentReq {
 /// Builds the unauthenticated `/api/v1/public` route scope; the enrollment exchange
 /// routes get an extra public-tier rate limit.
 pub fn routes(
-    rl: &RateLimitConfig,
-    network_trust: &NetworkTrustConfig,
+    limiters: &crate::api::middleware::rate_limit::RouteLimiters,
 ) -> impl actix_web::dev::HttpServiceFactory + use<> {
     // Enrollment exchange returns long-lived node credentials, so unlike the
     // read-only config endpoints it shares the public rate-limit tier even
     // though the enrollment token itself is single-use and high-entropy.
-    let enrollment_limiter =
-        rate_limit::build_rate_limit(&rl.public, &network_trust.trusted_proxies);
+    let enrollment_limiter = limiters.public.clone();
 
     web::scope("/public")
         .route("/frontend-config", web::get().to(get_frontend_config))
@@ -56,7 +52,7 @@ pub fn routes(
         .service(
             web::scope("")
                 .wrap(Condition::new(
-                    rl.enabled,
+                    limiters.enabled,
                     RateLimit::new(&enrollment_limiter),
                 ))
                 .route(

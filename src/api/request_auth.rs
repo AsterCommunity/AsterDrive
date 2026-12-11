@@ -5,7 +5,7 @@ use actix_web::{HttpRequest, http::header};
 pub(crate) const ACCESS_COOKIE: &str = "aster_access";
 
 pub(crate) fn access_cookie_token(req: &HttpRequest) -> Option<String> {
-    req.cookie(ACCESS_COOKIE)
+    req.cookie_0_18(ACCESS_COOKIE)
         .map(|cookie| cookie.value().to_string())
 }
 
@@ -24,13 +24,13 @@ pub(crate) fn access_token(req: &HttpRequest) -> Option<String> {
 #[cfg(test)]
 mod tests {
     use super::{ACCESS_COOKIE, access_cookie_token, access_token, bearer_token};
-    use actix_web::{cookie::Cookie, http::header, test::TestRequest};
+    use actix_web::{cookie_0_18::Cookie, http::header, test::TestRequest};
 
     #[test]
     fn access_token_prefers_cookie_over_bearer_header() {
         let req = TestRequest::get()
             .insert_header((header::AUTHORIZATION, "Bearer bearer-token"))
-            .cookie(Cookie::new(ACCESS_COOKIE, "cookie-token"))
+            .cookie_0_18(Cookie::new(ACCESS_COOKIE, "cookie-token"))
             .to_http_request();
 
         assert_eq!(access_cookie_token(&req).as_deref(), Some("cookie-token"));

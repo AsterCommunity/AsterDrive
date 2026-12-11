@@ -199,15 +199,11 @@ struct CorsMetricsProbe {
     statuses: std::sync::Mutex<Vec<u16>>,
 }
 
-impl aster_forge_metrics::DbMetricsRecorder for CorsMetricsProbe {
+impl aster_forge_metrics::MetricsRecorder for CorsMetricsProbe {
     fn enabled(&self) -> bool {
         true
     }
 
-    fn record_db_query(&self, _: &aster_forge_metrics::DbQueryMetric) {}
-}
-
-impl aster_forge_metrics::MetricsRecorder for CorsMetricsProbe {
     fn record_http_request(&self, _: &str, _: &str, _: &str, status: u16, _: f64) {
         self.statuses.lock().unwrap().push(status);
     }
@@ -220,13 +216,22 @@ async fn test_runtime_cors_rejection_and_rate_limit_keep_outer_response_middlewa
     let state = configured_cors_state().await;
     let metrics = Arc::new(CorsMetricsProbe::default());
     let recorder: aster_forge_metrics::SharedMetricsRecorder = metrics.clone();
-    let limiter = aster_drive::api::middleware::rate_limit::build_rate_limit(
-        &aster_drive::config::RateLimitTier {
-            seconds_per_request: NonZeroU64::new(3600).unwrap(),
-            burst_size: NonZeroU32::new(1).unwrap(),
+    let tier = aster_drive::config::RateLimitTier {
+        seconds_per_request: NonZeroU64::new(3600).unwrap(),
+        burst_size: NonZeroU32::new(1).unwrap(),
+    };
+    let limiter = aster_drive::api::middleware::rate_limit::RouteLimiters::new(
+        &state.rate_limiter,
+        &aster_drive::config::RateLimitConfig {
+            enabled: true,
+            api: tier,
+            ..Default::default()
         },
-        &[],
-    );
+        &aster_drive::config::NetworkTrustConfig::default(),
+        &aster_forge_middleware::shared::rate_limit::RateLimitMetrics::disabled(),
+    )
+    .unwrap()
+    .api;
     let calls = Arc::new(AtomicUsize::new(0));
     let handler_calls = calls.clone();
     let app = test::init_service(
@@ -307,6 +312,7 @@ macro_rules! create_test_app_with_cors {
     ($state:expr) => {{
         let state = $state;
         let db = state.writer_db().clone();
+        let limiters = common::route_limiters(&state);
         test::init_service(
             App::new()
                 .wrap(aster_drive::api::middleware::cors::runtime_cors())
@@ -315,12 +321,7 @@ macro_rules! create_test_app_with_cors {
                 .app_data(web::JsonConfig::default().limit(1024 * 1024))
                 .app_data(web::Data::new(state))
                 .configure(move |cfg| {
-                    aster_drive::api::configure_primary(
-                        cfg,
-                        &db,
-                        &Default::default(),
-                        &Default::default(),
-                    )
+                    aster_drive::api::configure_primary(cfg, &db, &Default::default(), &limiters)
                 }),
         )
         .await
@@ -724,6 +725,27 @@ async fn test_runtime_cors_admin_rejects_origin_with_path() {
             .unwrap()
             .contains("must not include a path")
     );
+}
+
+#[actix_web::test]
+async fn test_runtime_cors_admin_refusal_carries_no_operator_detail() {
+    // The admin API maps config errors by their `Display`; the operator detail (the cause
+    // chain, which can quote the refused value) is for the startup console only.
+    let state = common::setup().await;
+    let app = create_test_app_with_cors!(state);
+    let (token, _) = register_and_login!(app);
+
+    // Malformed JSON: the parser's own message would quote the input.
+    let resp = set_config!(
+        app,
+        token,
+        "cors_allowed_origins",
+        serde_json::json!("[\"https://SECRET-config-canary.example")
+    );
+    assert_eq!(resp.status(), 400);
+    let body = test::read_body(resp).await;
+    let body = String::from_utf8_lossy(&body);
+    assert!(!body.contains("SECRET-config-canary"), "{body}");
 }
 
 #[actix_web::test]

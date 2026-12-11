@@ -6,9 +6,7 @@
 
 use super::{WorkspaceResourceScope, ensure_file_resource_scope, ensure_folder_resource_scope};
 use crate::api::api_error_code::ApiErrorCode;
-use crate::db::repository::{
-    admin_content_access_repo, auth_session_repo, config_repo, team_repo, user_repo,
-};
+use crate::db::repository::{admin_content_access_repo, auth_session_repo, team_repo, user_repo};
 use crate::errors::{AsterError, Result, auth_forbidden_with_code};
 use crate::runtime::SharedRuntimeState;
 use crate::services::auth::local::Claims;
@@ -82,7 +80,7 @@ impl AuthorizedResourceRead {
         }
     }
 
-    pub(crate) async fn file_on<C: ConnectionTrait>(
+    pub(crate) async fn file_on<C: crate::db::authority::AuthorityConnection>(
         &self,
         db: &C,
         file: &file::Model,
@@ -147,7 +145,7 @@ impl AuthorizedResourceRead {
         self.parent_on(db, file.folder_id).await
     }
 
-    pub(crate) async fn folder_on<C: ConnectionTrait>(
+    pub(crate) async fn folder_on<C: crate::db::authority::AuthorityConnection>(
         &self,
         db: &C,
         folder: &folder::Model,
@@ -246,13 +244,13 @@ pub(crate) async fn authorize_admin_actor(
     claims: &Claims,
     operation: AdminContentOperation,
 ) -> Result<()> {
-    let enabled = config_repo::find_by_key(
-        state.writer_db(),
-        crate::config::definitions::ADMIN_WORKSPACE_CONTENT_ACCESS_ENABLED_KEY,
-    )
-    .await?
-    .and_then(|entry| crate::config::bool_like::parse_bool_like(&entry.value))
-    .unwrap_or(false);
+    let enabled = state
+        .forge_stores()
+        .system_config
+        .find(crate::config::definitions::ADMIN_WORKSPACE_CONTENT_ACCESS_ENABLED_KEY)
+        .await?
+        .and_then(|entry| crate::config::bool_like::parse_bool_like(&entry.value))
+        .unwrap_or(false);
     match enabled {
         true => {}
         false => return Err(admin_denied(ApiErrorCode::AdminContentDisabled)),

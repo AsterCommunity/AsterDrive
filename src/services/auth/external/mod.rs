@@ -167,7 +167,8 @@ pub struct ExternalAuthStartLoginResult {
 pub enum ExternalAuthCallbackRoute {
     /// Unified callback shared by all providers; the provider is taken from the flow.
     Unified,
-    // TODO(v1.0.0): Remove the legacy callback route after the documented migration window.
+    // TODO(1.0): the per-provider legacy callback; remove when no provider registration still uses
+    // `ExternalAuthCallbackMode::Legacy`.
     /// Per-provider legacy callback; its path segments must match the flow's provider.
     Legacy {
         /// Provider kind encoded in the legacy callback path.

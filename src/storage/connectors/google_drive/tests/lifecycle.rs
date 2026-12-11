@@ -20,7 +20,7 @@ async fn runtime_factory_requires_authorization_and_reloads_revocation() {
     );
     context
         .registry
-        .reload_storage_policy_credentials(&context.db, &context.config)
+        .reload_storage_policy_credentials(&context.persistence, &context.config)
         .await
         .unwrap();
     let driver = context.registry.get_driver(&context.policy).unwrap();
@@ -108,7 +108,7 @@ async fn runtime_factory_requires_authorization_and_reloads_revocation() {
         .unwrap();
     context
         .registry
-        .reload_storage_policy_credentials(&context.db, &context.config)
+        .reload_storage_policy_credentials(&context.persistence, &context.config)
         .await
         .unwrap();
     context.registry.invalidate(context.policy.id);

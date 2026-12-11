@@ -448,7 +448,7 @@ async fn email_change_confirmation_losing_the_email_reports_the_email() {
         .await
         .unwrap();
     let token = common::extract_verification_token_from_mail_sender_or_outbox(
-        state.writer_db(),
+        &state.forge_stores.mail_outbox,
         &state.mail_sender,
     )
     .await
@@ -501,7 +501,7 @@ async fn find_user(
 async fn registration_racing_an_email_change_for_the_same_address_loses_to_the_claim() {
     use aster_drive_model::entities::contact_verification_token;
     use aster_drive_model::types::{VerificationChannel, VerificationPurpose};
-    use aster_forge_db::lock::LockingSelect;
+    use aster_forge_db::lock::{LockedOne, LockingSelect};
 
     let state = claimed_fixture(5).await;
     let alice = find_user(&state, "alice").await.unwrap();
@@ -525,11 +525,13 @@ async fn registration_racing_an_email_change_for_the_same_address_loses_to_the_c
         .await
         .unwrap();
     use sea_orm::EntityTrait;
-    contact_verification_token::Entity::find_by_id(seeded.id)
+    let LockedOne::Found(_) = contact_verification_token::Entity::find_by_id(seeded.id)
         .one_for_update(&blocker)
         .await
         .unwrap()
-        .unwrap();
+    else {
+        panic!("seeded token should be locked");
+    };
 
     let (change, (registration, ())) = tokio::join!(
         local::request_email_change(&state, alice.id, "contested@example.com"),
@@ -635,10 +637,7 @@ async fn email_change_racing_a_registration_for_the_same_address_loses_to_the_cl
     );
     // The failed request queued no confirmation mail.
     assert_eq!(
-        aster_forge_db::MailOutboxDbStore::new(state.writer_db().clone())
-            .count_active()
-            .await
-            .unwrap(),
+        state.forge_stores.mail_outbox.count_active().await.unwrap(),
         0
     );
 }
@@ -662,7 +661,7 @@ async fn email_claims_follow_requests_confirmations_and_account_deletion() {
         .await
         .unwrap();
     let token = common::extract_verification_token_from_mail_sender_or_outbox(
-        state.writer_db(),
+        &state.forge_stores.mail_outbox,
         &state.mail_sender,
     )
     .await
@@ -714,7 +713,7 @@ async fn email_change_confirmation_without_the_pending_claim_reports_the_conflic
         .await
         .unwrap();
     let token = common::extract_verification_token_from_mail_sender_or_outbox(
-        state.writer_db(),
+        &state.forge_stores.mail_outbox,
         &state.mail_sender,
     )
     .await

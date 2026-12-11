@@ -1,6 +1,7 @@
 //! 审计日志记录、查询和展示服务。
 
 mod context;
+mod cursor;
 mod details;
 mod export;
 mod filters;
@@ -13,6 +14,7 @@ mod tests;
 
 pub use aster_drive_model::types::{AuditAction, AuditEntityType};
 pub use context::{AuditContext, AuditRequestInfo};
+pub use cursor::AuditLogPageQuery;
 pub use details::{
     AdminBlobMaintenanceAuditDetails, AdminCreateUserDetails, AdminForceDeleteUserDetails,
     AdminTaskCleanupAuditDetails, AdminUpdateUserDetails, ArchiveSelectionAuditDetails,
@@ -37,13 +39,13 @@ pub use details::{
     WorkspaceTransferScopeDetails, details,
 };
 pub use export::{
-    AUDIT_CSV_EXPORT_BATCH_SIZE, AUDIT_CSV_EXPORT_MAX_ROWS, AuditExportKind,
-    PreparedAuditCsvExport, prepare_csv_export,
+    AUDIT_CSV_EXPORT_MAX_ROWS, AuditExportKind, PreparedAuditCsvExport, prepare_csv_export,
 };
 pub use filters::{AuditLogFilterQuery, AuditLogFilters};
+pub(crate) use manager::record_prechecked;
 pub use manager::{
-    AuditLogInput, flush, log, log_required, log_with_db_and_config, log_with_details,
-    log_with_transaction, should_record, should_record_with_config,
+    AuditLogInput, flush, log, log_required, log_with_details, log_with_transaction,
+    log_with_writer_and_config, record_in, should_record, should_record_with_config,
 };
 pub use models::{AuditLogEntry, AuditPresentation, AuditPresentationMessage, TeamAuditEntryInfo};
 pub use presentation::{sanitize_details, sanitize_entity_name};

@@ -527,8 +527,13 @@ async fn fresh_instance_reads_persisted_trash_task_state() {
     let mut restarted = state.clone();
     restarted.db_handles =
         aster_forge_db::DbHandles::single(sea_orm::Database::connect(&url).await.unwrap());
-    restarted.cache =
-        aster_forge_cache::create_cache(&aster_forge_cache::CacheConfig::default()).await;
+    restarted.cache = aster_forge_cache::create_cache(
+        &aster_forge_cache::CacheConfig::default(),
+        aster_forge_cache::CacheBackendFailurePolicy::ReturnError,
+        aster_forge_cache::CacheMetrics::disabled(),
+    )
+    .await
+    .expect("the test cache should build");
     for status in [
         BackgroundTaskStatus::Pending,
         BackgroundTaskStatus::Processing,

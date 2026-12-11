@@ -4,10 +4,8 @@ use crate::common;
 
 use actix_web::test;
 use aster_drive::config::{auth_runtime, local_email_policy, site_url};
-use aster_drive_model::entities::{audit_log, user_invitation};
+use aster_drive_model::entities::user_invitation;
 use aster_drive_model::types::{AuditAction, UserInvitationStatus};
-use aster_forge_db::mail_outbox;
-use aster_forge_mail::MailTemplateCode;
 use chrono::{DateTime, Duration, Utc};
 use sea_orm::{
     ActiveModelTrait, ColumnTrait, EntityTrait, IntoActiveModel, QueryFilter, QueryOrder, Set,
@@ -115,11 +113,11 @@ async fn count_invitations_by_status(
         .expect("invitation count should succeed")
 }
 
-async fn latest_invitation_outbox(db: &sea_orm::DatabaseConnection) -> mail_outbox::Model {
-    mail_outbox::Entity::find()
-        .filter(mail_outbox::Column::TemplateCode.eq(MailTemplateCode::UserInvitation))
-        .order_by_desc(mail_outbox::Column::Id)
-        .one(db)
+async fn latest_invitation_outbox(
+    mail_outbox: &aster_forge_mail::MailOutboxStore,
+) -> aster_forge_mail::MailOutboxEntry {
+    mail_outbox
+        .find_latest(&[aster_drive::config::mail::MailTemplate::UserInvitation.code()])
         .await
         .expect("mail outbox lookup should succeed")
         .expect("user invitation outbox row should exist")
@@ -144,7 +142,10 @@ async fn test_invitation_lifecycle_accepts_and_marks_user_email_verified() {
     let state = common::setup().await;
     let db = state.writer_db().clone();
     let runtime_config = state.runtime_config.clone();
+    let forge_stores = state.forge_stores.clone();
+    let audit_writer = state.audit_writer.clone();
     let mail_sender = state.mail_sender.clone();
+    let mail_outbox = state.forge_stores.mail_outbox.clone();
     state.runtime_config.apply(common::system_config_model(
         site_url::PUBLIC_SITE_URL_KEY,
         r#"["https://drive.example.test"]"#,
@@ -169,9 +170,12 @@ async fn test_invitation_lifecycle_accepts_and_marks_user_email_verified() {
         .expect("new pending invitation should be listed");
     assert!(listed.get("invitation_url").is_none());
 
-    let outbox = latest_invitation_outbox(&db).await;
+    let outbox = latest_invitation_outbox(&mail_outbox).await;
     assert_eq!(outbox.to_address, "invited@example.com");
-    assert_eq!(outbox.template_code, MailTemplateCode::UserInvitation);
+    assert_eq!(
+        outbox.template_code,
+        aster_drive::config::mail::MailTemplate::UserInvitation.code()
+    );
     assert!(
         outbox.payload_json.as_ref().contains(&token),
         "stored payload should contain the plaintext token only for mail delivery"
@@ -179,7 +183,8 @@ async fn test_invitation_lifecycle_accepts_and_marks_user_email_verified() {
     let pending_row = latest_invitation_row(&db, "invited@example.com").await;
     assert_ne!(pending_row.token_hash, token);
 
-    common::flush_mail_outbox_with(&db, &runtime_config, &mail_sender).await;
+    common::flush_mail_outbox_with(&forge_stores, &audit_writer, &runtime_config, &mail_sender)
+        .await;
     let memory_sender = aster_forge_mail::memory_sender_ref(&mail_sender)
         .expect("memory mail sender should be available in tests");
     let message = memory_sender
@@ -223,7 +228,7 @@ async fn test_invitation_lifecycle_accepts_and_marks_user_email_verified() {
 #[actix_web::test]
 async fn test_invitation_uses_configured_ttl_for_expiry_and_mail_text() {
     let state = common::setup().await;
-    let db = state.writer_db().clone();
+    let mail_outbox = state.forge_stores.mail_outbox.clone();
     state.runtime_config.apply(common::system_config_model(
         auth_runtime::AUTH_USER_INVITATION_TTL_SECS_KEY,
         "3600",
@@ -240,7 +245,7 @@ async fn test_invitation_uses_configured_ttl_for_expiry_and_mail_text() {
         .with_timezone(&Utc);
     assert_eq!(expires_at - created_at, Duration::seconds(3600));
 
-    let outbox = latest_invitation_outbox(&db).await;
+    let outbox = latest_invitation_outbox(&mail_outbox).await;
     let payload: Value =
         serde_json::from_str(outbox.payload_json.as_ref()).expect("payload should be JSON");
     assert_eq!(payload["expires_in"], "1 hour");
@@ -336,7 +341,6 @@ async fn test_invitation_revoke_blocks_accept_and_rejects_non_pending_revoke() {
 #[actix_web::test]
 async fn test_invitation_create_and_revoke_audit_invitation_entity() {
     let state = common::setup().await;
-    let db = state.writer_db().clone();
     let app = create_test_app!(state.clone());
     let (admin_token, _) = register_and_login!(app);
 
@@ -356,19 +360,26 @@ async fn test_invitation_create_and_revoke_audit_invitation_entity() {
     aster_drive::services::ops::audit::flush(&state)
         .await
         .unwrap();
-    let entries = audit_log::Entity::find()
-        .filter(audit_log::Column::Action.is_in([
-            AuditAction::AdminCreateInvitation,
-            AuditAction::AdminRevokeInvitation,
-        ]))
-        .order_by_asc(audit_log::Column::Id)
-        .all(&db)
-        .await
-        .expect("audit log query should succeed");
+    let entries = {
+        let mut entries: Vec<_> = common::audit_entries(&state.forge_stores.audit_logs, None)
+            .await
+            .into_iter()
+            .filter(|entry| {
+                [
+                    AuditAction::AdminCreateInvitation,
+                    AuditAction::AdminRevokeInvitation,
+                ]
+                .iter()
+                .any(|action| entry.action == AsRef::<str>::as_ref(action))
+            })
+            .collect();
+        entries.sort_by_key(|entry| entry.id);
+        entries
+    };
 
     let create = entries
         .iter()
-        .find(|entry| entry.action == AuditAction::AdminCreateInvitation)
+        .find(|entry| entry.action == AuditAction::AdminCreateInvitation.as_str())
         .expect("create invitation audit should be recorded");
     assert_eq!(create.entity_type, "invitation");
     assert_eq!(create.entity_id, Some(invitation_id));
@@ -379,7 +390,7 @@ async fn test_invitation_create_and_revoke_audit_invitation_entity() {
 
     let revoke = entries
         .iter()
-        .find(|entry| entry.action == AuditAction::AdminRevokeInvitation)
+        .find(|entry| entry.action == AuditAction::AdminRevokeInvitation.as_str())
         .expect("revoke invitation audit should be recorded");
     assert_eq!(revoke.entity_type, "invitation");
     assert_eq!(revoke.entity_id, Some(invitation_id));

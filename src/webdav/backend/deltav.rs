@@ -2,7 +2,6 @@ use aster_drive_model::entities::{file, file_blob, file_revision, file_revision_
 use aster_forge_webdav::{
     DavBackendError, DavBackendErrorKind, DavResourceState, DavVersioningState, FsError,
 };
-use sea_orm::ConnectionTrait;
 
 use crate::db::repository::{file_repo, revision_repo};
 
@@ -62,7 +61,7 @@ fn backend_error(error: impl std::fmt::Display) -> DavBackendError {
 }
 
 impl AsterDavFs {
-    async fn ensure_deltav_file_visible_on<C: ConnectionTrait>(
+    async fn ensure_deltav_file_visible_on<C: crate::db::authority::AuthorityConnection>(
         &self,
         db: &C,
         file: &file::Model,
@@ -158,7 +157,7 @@ impl AsterDavFs {
             .await
     }
 
-    pub(crate) async fn load_deltav_revision_on<C: ConnectionTrait>(
+    pub(crate) async fn load_deltav_revision_on<C: crate::db::authority::AuthorityConnection>(
         &self,
         db: &C,
         public_id: &str,

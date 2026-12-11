@@ -134,42 +134,105 @@ async fn seed_file_create_idempotency_fixture(db: &DatabaseConnection, file_id: 
         .expect("file-create idempotency claim should complete");
 }
 
+/// The runtime id that owns the fixture lease; the migrated copy must keep it.
+pub(super) fn migration_runtime_owner() -> aster_forge_utils::id::RuntimeId {
+    static OWNER: std::sync::LazyLock<aster_forge_utils::id::RuntimeId> =
+        std::sync::LazyLock::new(aster_forge_utils::id::RuntimeId::generate);
+    OWNER.clone()
+}
+
+/// Seeds one scheduled task firing and one runtime lease through Forge's stores, on a clock set
+/// to fixed past times, so the migrated copy can be compared value by value.
 async fn seed_runtime_coordination_fixture(db: &DatabaseConnection) {
-    let created_at = chrono::DateTime::parse_from_rfc3339("2026-07-13T01:00:00Z")
+    use aster_forge_runtime::RuntimeLeaseStore as _;
+    use aster_forge_tasks::ScheduledTaskStore as _;
+
+    let at = |value: &str| {
+        chrono::DateTime::parse_from_rfc3339(value)
+            .unwrap()
+            .with_timezone(&Utc)
+    };
+    let clock = aster_forge_utils::time::ManualClock::new(at("2026-07-13T01:00:00Z"));
+    let ready = aster_forge_db::schema::SchemaPreflight::new(
+        db,
+        aster_forge_db::clock::Clock::new(std::sync::Arc::new(clock.clone())),
+    )
+    .require::<aster_forge_tasks::ScheduledTaskDbStore>()
+    .require::<aster_forge_runtime::RuntimeLeaseDbStore>()
+    .run()
+    .await
+    .expect("the runtime coordination schema should be migrated");
+    let (tasks, leases) = {
+        use aster_forge_db::schema::ForgeStore as _;
+        (
+            aster_forge_tasks::ScheduledTaskDbStore::connect(&ready).unwrap(),
+            aster_forge_runtime::RuntimeLeaseDbStore::connect(&ready).unwrap(),
+        )
+    };
+    let owner = migration_runtime_owner();
+    let key = aster_forge_tasks::ScheduledTaskKey::new(
+        aster_forge_utils::reverse_dns::ReverseDns::new("com.astercosm.drive"),
+        aster_forge_tasks::ScheduledTaskName::new(MIGRATION_SCHEDULED_TASK_NAME),
+    );
+
+    // Catalogued at 01:00, claimed at 01:15, finished at 01:20, due again at 02:00.
+    tasks
+        .ensure_scheduled_task(aster_forge_tasks::ScheduledTaskCatalogEntry {
+            key: &key,
+            display_name: "Migration fixture",
+        })
+        .await
+        .unwrap();
+    clock.set(at("2026-07-13T01:15:00Z"));
+    let claim = tasks
+        .claim_scheduled_task(aster_forge_tasks::ScheduledTaskClaimRequest {
+            key: &key,
+            owner_id: &owner,
+            claim_ttl: std::time::Duration::from_secs(300),
+        })
+        .await
         .unwrap()
-        .with_timezone(&Utc);
-    let last_claimed_at = created_at + Duration::minutes(15);
-    let last_finished_at = created_at + Duration::minutes(20);
-    let next_run_at = created_at + Duration::hours(1);
+        .expect("the new task is due");
+    clock.set(at("2026-07-13T01:20:00Z"));
+    assert!(
+        tasks
+            .complete_scheduled_task(aster_forge_tasks::ScheduledTaskCompletion {
+                claim,
+                finished_at: at("2026-07-13T01:20:00Z"),
+                // The store's reading (01:20) plus the interval.
+                interval: std::time::Duration::from_secs(40 * 60),
+            })
+            .await
+            .unwrap()
+    );
 
-    aster_forge_db::scheduled_task::ActiveModel {
-        task_id: Set(MIGRATION_SCHEDULED_TASK_ID.to_string()),
-        namespace: Set("aster_drive".to_string()),
-        task_name: Set("migration_fixture".to_string()),
-        display_name: Set("Migration fixture".to_string()),
-        next_run_at: Set(next_run_at),
-        claim_owner_id: Set(None),
-        claim_expires_at: Set(None),
-        last_claimed_at: Set(Some(last_claimed_at)),
-        last_finished_at: Set(Some(last_finished_at)),
-        created_at: Set(created_at),
-        updated_at: Set(last_finished_at),
-    }
-    .insert(db)
-    .await
-    .unwrap();
-
-    aster_forge_db::runtime_lease::ActiveModel {
-        lease_id: Set(MIGRATION_RUNTIME_LEASE_ID.to_string()),
-        owner_id: Set("old-runtime".to_string()),
-        expires_at: Set(created_at + Duration::hours(2)),
-        last_renewed_at: Set(created_at + Duration::minutes(30)),
-        created_at: Set(created_at),
-        updated_at: Set(created_at + Duration::minutes(30)),
-    }
-    .insert(db)
-    .await
-    .unwrap();
+    // Acquired at 01:00, renewed at 01:30 until 03:00.
+    clock.set(at("2026-07-13T01:00:00Z"));
+    let acquired = leases
+        .try_acquire(aster_forge_runtime::RuntimeLeaseClaim {
+            lease_id: &MIGRATION_RUNTIME_LEASE_ID,
+            owner_id: &owner,
+            ttl: std::time::Duration::from_secs(2 * 3600),
+        })
+        .await
+        .unwrap();
+    let aster_forge_runtime::RuntimeLeaseAcquire::Acquired { generation } = acquired else {
+        panic!("the fixture lease should be free");
+    };
+    clock.set(at("2026-07-13T01:30:00Z"));
+    assert!(
+        leases
+            .renew(
+                &aster_forge_runtime::RuntimeLeaseFence {
+                    lease_id: MIGRATION_RUNTIME_LEASE_ID,
+                    owner_id: owner.clone(),
+                    generation,
+                },
+                std::time::Duration::from_secs(90 * 60),
+            )
+            .await
+            .unwrap()
+    );
 }
 
 async fn seed_passkey_fixture(db: &DatabaseConnection) {
@@ -473,16 +536,18 @@ async fn seed_tag_fixture(db: &DatabaseConnection, file_id: i64) {
 }
 
 pub(super) async fn seed_contact_verification_history(database_url: &str) {
-    let db = db::connect_with_metrics(
+    let db = db::connection::open(
         &DatabaseConfig {
             url: database_url.into(),
             pool_size: 1,
             retry_count: 0,
         },
-        aster_drive_metrics::NoopMetrics::arc(),
+        &aster_drive_metrics::NoopMetrics::arc(),
     )
     .await
-    .unwrap();
+    .unwrap()
+    .writer()
+    .clone();
     let user = user_repo::find_by_email(&db, "test@example.com")
         .await
         .unwrap()
@@ -540,16 +605,18 @@ pub(super) async fn assert_migrated_fixture(
     target_backend: DbBackend,
     file_id: i64,
 ) {
-    let target_db = db::connect_with_metrics(
+    let target_db = db::connection::open(
         &DatabaseConfig {
             url: target_database_url.into(),
             pool_size: 1,
             retry_count: 0,
         },
-        aster_drive_metrics::NoopMetrics::arc(),
+        &aster_drive_metrics::NoopMetrics::arc(),
     )
     .await
-    .unwrap();
+    .unwrap()
+    .writer()
+    .clone();
     let publication = aster_drive_model::entities::task_resource_publication::Entity::find()
         .one(&target_db)
         .await
@@ -764,18 +831,21 @@ pub(super) async fn assert_migrated_fixture(
         &format!("SELECT color FROM tags WHERE name = '{MIGRATION_TAG_NAME}'"),
     )
     .await;
-    let scheduled_task =
-        aster_forge_db::scheduled_task::Entity::find_by_id(MIGRATION_SCHEDULED_TASK_ID.to_string())
-            .one(&target_db)
-            .await
-            .unwrap()
-            .expect("scheduled task catalog row should migrate");
-    let runtime_lease =
-        aster_forge_db::runtime_lease::Entity::find_by_id(MIGRATION_RUNTIME_LEASE_ID.to_string())
-            .one(&target_db)
-            .await
-            .unwrap()
-            .expect("runtime lease row should migrate");
+    let scheduled_task = common::existing_scheduled_task_store(&target_db)
+        .await
+        .find(&aster_forge_tasks::ScheduledTaskKey::new(
+            aster_forge_utils::reverse_dns::ReverseDns::new("com.astercosm.drive"),
+            aster_forge_tasks::ScheduledTaskName::new(MIGRATION_SCHEDULED_TASK_NAME),
+        ))
+        .await
+        .expect("read the copied scheduled task")
+        .expect("the scheduled task should be copied");
+    let runtime_lease = common::existing_runtime_lease_store(&target_db)
+        .await
+        .find(&MIGRATION_RUNTIME_LEASE_ID)
+        .await
+        .expect("read the copied runtime lease")
+        .expect("the runtime lease should be copied");
 
     assert_eq!(users, 1);
     assert_eq!(folders, 1);
@@ -825,33 +895,25 @@ pub(super) async fn assert_migrated_fixture(
         MIGRATION_MASTER_STORAGE_NAMESPACE
     );
     assert_eq!(migrated_tag_color, MIGRATION_TAG_COLOR);
-    assert_eq!(scheduled_task.namespace, "aster_drive");
-    assert_eq!(scheduled_task.task_name, "migration_fixture");
-    assert_eq!(
-        scheduled_task.next_run_at,
-        chrono::DateTime::parse_from_rfc3339("2026-07-13T02:00:00Z")
+    let at = |value: &str| {
+        chrono::DateTime::parse_from_rfc3339(value)
             .unwrap()
             .with_timezone(&Utc)
-    );
+    };
+    assert_eq!(scheduled_task.display_name, "Migration fixture");
+    assert_eq!(scheduled_task.next_run_at, at("2026-07-13T02:00:00Z"));
     assert_eq!(
         scheduled_task.last_finished_at,
-        Some(
-            chrono::DateTime::parse_from_rfc3339("2026-07-13T01:20:00Z")
-                .unwrap()
-                .with_timezone(&Utc)
-        )
-    );
-    assert_eq!(runtime_lease.owner_id, "old-runtime");
-    assert_eq!(
-        runtime_lease.expires_at,
-        chrono::DateTime::parse_from_rfc3339("2026-07-13T03:00:00Z")
-            .unwrap()
-            .with_timezone(&Utc)
+        Some(at("2026-07-13T01:20:00Z"))
     );
     assert_eq!(
-        runtime_lease.last_renewed_at,
-        chrono::DateTime::parse_from_rfc3339("2026-07-13T01:30:00Z")
-            .unwrap()
-            .with_timezone(&Utc)
+        scheduled_task.last_claimed_at,
+        Some(at("2026-07-13T01:15:00Z"))
     );
+    assert_eq!(
+        runtime_lease.owner.owner_id,
+        migration_runtime_owner().to_string()
+    );
+    assert_eq!(runtime_lease.owner.expires_at, at("2026-07-13T03:00:00Z"));
+    assert_eq!(runtime_lease.last_renewed_at, at("2026-07-13T01:30:00Z"));
 }

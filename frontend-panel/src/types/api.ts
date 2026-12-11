@@ -222,11 +222,13 @@ export type AuditPresentation = components["schemas"]["AuditPresentation"];
 export type AuditPresentationMessage =
 	components["schemas"]["AuditPresentationMessage"];
 export type AuditLogEntry = components["schemas"]["AuditLogEntry"];
-export type AuditLogPage = components["schemas"]["OffsetPage_AuditLogEntry"];
+export type AuditLogPage =
+	components["schemas"]["CursorPage_AuditLogEntry_String"];
 export type AdminAuditLogSortBy = components["schemas"]["AdminAuditLogSortBy"];
 export type AdminLockSortBy = components["schemas"]["AdminLockSortBy"];
 export type AdminOverview = components["schemas"]["AdminOverview"];
 export type AuditLogListQuery = OperationQuery<"list_audit_logs">;
+export type AuditLogExportQuery = OperationQuery<"export_audit_logs">;
 export type AdminOverviewQuery = OperationQuery<"get_admin_overview">;
 export type AdminOverviewDailyReport =
 	components["schemas"]["AdminOverviewDailyReport"];
@@ -264,13 +266,15 @@ export type AdminUpdateTeamRequest = components["schemas"]["AdminPatchTeamReq"];
 export type AdminTeamListQuery = OperationQuery<"admin_list_teams">;
 export type AdminTeamAuditLogListQuery =
 	OperationQuery<"admin_list_team_audit_logs">;
+export type AdminTeamAuditLogExportQuery =
+	OperationQuery<"admin_export_team_audit_logs">;
 export type AdminTeamMemberListQuery =
 	OperationQuery<"admin_list_team_members">;
 export type AdminTeamMemberSortBy =
 	components["schemas"]["AdminTeamMemberSortBy"];
 export type TeamAuditEntryInfo = components["schemas"]["TeamAuditEntryInfo"];
 export type TeamAuditPage =
-	components["schemas"]["OffsetPage_TeamAuditEntryInfo"];
+	components["schemas"]["CursorPage_TeamAuditEntryInfo_String"];
 export type TeamMemberPage = components["schemas"]["TeamMemberPage"];
 export type BackgroundTaskKind = components["schemas"]["BackgroundTaskKind"];
 export type BackgroundTaskStatus =
@@ -559,6 +563,7 @@ export type CreateTeamRequest = components["schemas"]["CreateTeamReq"];
 export type TeamInfo = components["schemas"]["TeamInfo"];
 export type TeamListQuery = OperationQuery<"list_teams">;
 export type TeamAuditLogListQuery = OperationQuery<"list_team_audit_logs">;
+export type TeamAuditLogExportQuery = OperationQuery<"export_team_audit_logs">;
 export type TeamMemberInfo = components["schemas"]["TeamMemberInfo"];
 export type TeamMemberListQuery = OperationQuery<"list_team_members">;
 export type TeamMemberRole = components["schemas"]["TeamMemberRole"];

@@ -74,8 +74,10 @@ pub(super) async fn create_pending_email_verification_flow(
             display_name_snapshot: Set(claims.display_name.clone()),
             preferred_username_snapshot: Set(claims.preferred_username.clone()),
             return_path: Set(return_path.clone()),
-            browser_binding_hash: Set(Some(external_auth_normalize::token_hash(browser_pfoxum))),
-            flow_token_hash: Set(external_auth_normalize::token_hash(&flow_token)),
+            browser_binding_hash: Set(Some(
+                aster_forge_crypto::TokenHash::of(browser_pfoxum).into(),
+            )),
+            flow_token_hash: Set(aster_forge_crypto::TokenHash::of(&flow_token).into()),
             verification_token_hash: Set(None),
             email_requested_at: Set(None),
             created_at: Set(now),
@@ -109,7 +111,7 @@ pub async fn start_email_verification(
     let now = Utc::now();
     let flow = external_auth_email_verification_flow_repo::find_active_by_flow_token_hash(
         state.writer_db(),
-        &external_auth_normalize::token_hash(&flow_token),
+        aster_forge_crypto::TokenHash::of(&flow_token).as_str(),
         now,
     )
     .await?
@@ -161,7 +163,7 @@ pub async fn start_email_verification(
     }
 
     let verification_token = sender::build_verification_token();
-    let verification_token_hash = external_auth_normalize::token_hash(&verification_token);
+    let verification_token_hash = aster_forge_crypto::TokenHash::of(&verification_token);
     let provider_name = provider.display_name.clone();
     let site_name = branding::title_or_default(state.runtime_config());
     let expires_in = format_mail_duration_seconds((flow.expires_at - now).num_seconds());
@@ -171,7 +173,7 @@ pub async fn start_email_verification(
             &txn,
             flow,
             &email,
-            &verification_token_hash,
+            verification_token_hash.as_str(),
             now,
         )
         .await?
@@ -182,6 +184,7 @@ pub async fn start_email_verification(
             )
         })?;
         outbox::enqueue(
+            &state.forge_stores().mail_outbox,
             &txn,
             &email,
             None,
@@ -232,7 +235,7 @@ pub async fn confirm_email_verification(
     let now = Utc::now();
     let flow = external_auth_email_verification_flow_repo::find_active_by_verification_token_hash(
         state.writer_db(),
-        &external_auth_normalize::token_hash(token),
+        aster_forge_crypto::TokenHash::of(token).as_str(),
         now,
     )
     .await?
@@ -368,7 +371,7 @@ pub(super) fn ensure_recovery_browser(
     proof: Option<&str>,
 ) -> Result<()> {
     match (flow.browser_binding_hash.as_deref(), proof) {
-        (Some(expected), Some(proof)) if expected == external_auth_normalize::token_hash(proof) => {
+        (Some(expected), Some(proof)) if aster_forge_crypto::TokenHash::of(proof) == expected => {
             Ok(())
         }
         _ => Err(AsterError::contact_verification_invalid(
@@ -380,8 +383,9 @@ pub(super) fn ensure_recovery_browser(
 /// The final full-authentication transaction owns the identity change. It holds the account and
 /// flow guards, rechecks provider/domain/identity ownership and consumes the flow exactly once.
 /// Errors roll back factor consumption and session creation in the caller's transaction too.
-pub(crate) async fn complete_pending_link<C: sea_orm::ConnectionTrait>(
-    db: &C,
+pub(crate) async fn complete_pending_link(
+    audit_logs: &aster_forge_audit::AuditLogStore,
+    db: &impl aster_forge_db::transaction::InTransaction,
     pending: &super::PendingExternalLink,
     user: &aster_drive_model::entities::user::Model,
     audit_info: &crate::services::ops::audit::AuditRequestInfo,
@@ -435,13 +439,30 @@ pub(crate) async fn complete_pending_link<C: sea_orm::ConnectionTrait>(
     if resolved.linked {
         // A pending first-factor flow is not a completed link. Persist the security event only
         // with the identity/session transaction, so cancellation and rollback leave no false audit.
-        aster_forge_db::create_audit_log_row(db, aster_forge_db::AuditLogCreate {
+        let ctx = crate::services::ops::audit::AuditContext {
             user_id: user.id,
-            action: aster_drive_model::types::AuditAction::UserExternalAuthLink.as_str().to_string(),
-            entity_type: crate::services::ops::audit::AuditEntityType::ExternalAuthIdentity.as_str().to_string(), entity_id: None, entity_name: Some(provider.key.clone()),
-            details: Some(serde_json::json!({"provider_key":provider.key,"issuer":flow.identity_namespace,"subject":flow.subject,"linked":true,"auto_provisioned":false}).to_string()),
-            ip_address: audit_info.ip_address.clone(), user_agent: audit_info.user_agent.clone(), created_at: Utc::now(),
-        }).await?;
+            ip_address: audit_info.ip_address.clone(),
+            user_agent: audit_info.user_agent.clone(),
+        };
+        crate::services::ops::audit::record_in(
+            audit_logs,
+            db,
+            crate::services::ops::audit::AuditLogInput {
+                ctx: &ctx,
+                action: aster_drive_model::types::AuditAction::UserExternalAuthLink,
+                entity_type: crate::services::ops::audit::AuditEntityType::ExternalAuthIdentity,
+                entity_id: None,
+                entity_name: Some(&provider.key),
+            },
+            Some(serde_json::json!({
+                "provider_key": provider.key,
+                "issuer": flow.identity_namespace,
+                "subject": flow.subject,
+                "linked": true,
+                "auto_provisioned": false,
+            })),
+        )
+        .await?;
     }
     match external_auth_email_verification_flow_repo::mark_consumed_if_unused(db, flow.id).await? {
         true => Ok(()),

@@ -852,8 +852,7 @@ async fn run_failing_personal_archive_extract_with_filename(
         assert_eq!(body["code"], ApiErrorCode::TaskRetryNotAllowed.as_str());
     }
 
-    let task_temp_dir =
-        aster_forge_utils::paths::task_temp_dir(&state.config.server.temp_dir, task_id);
+    let task_temp_dir = aster_forge_tasks::task_temp_dir(&state.config.server.temp_dir, task_id);
     assert!(
         !std::path::Path::new(&task_temp_dir).exists(),
         "failed extract task should cleanup temp dir"
@@ -1209,21 +1208,29 @@ async fn test_offline_download_cleans_selected_scratch_roots_across_config_chang
         let created: Value = test::read_body_json(response).await;
         let id = created["data"]["id"].as_i64().unwrap();
         for scratch_root in [main_root, root] {
-            let attempt = aster_forge_utils::paths::task_token_temp_dir(scratch_root, id, 1);
+            let attempt = aster_forge_tasks::task_token_temp_dir(
+                scratch_root,
+                aster_forge_tasks::TaskLease::new(id, 1),
+            );
             tokio::fs::create_dir_all(&attempt).await.unwrap();
             tokio::fs::write(Path::new(&attempt).join("metadata"), b"current")
                 .await
                 .unwrap();
             if preserve_newer {
-                let newer = aster_forge_utils::paths::task_token_temp_dir(scratch_root, id, 2);
+                let newer = aster_forge_tasks::task_token_temp_dir(
+                    scratch_root,
+                    aster_forge_tasks::TaskLease::new(id, 2),
+                );
                 tokio::fs::create_dir_all(&newer).await.unwrap();
                 tokio::fs::write(Path::new(&newer).join("metadata"), b"newer")
                     .await
                     .unwrap();
             }
         }
-        let unrelated =
-            aster_forge_utils::paths::task_token_temp_dir(changed_root.to_str().unwrap(), id, 1);
+        let unrelated = aster_forge_tasks::task_token_temp_dir(
+            changed_root.to_str().unwrap(),
+            aster_forge_tasks::TaskLease::new(id, 1),
+        );
         if change_config {
             tokio::fs::create_dir_all(&unrelated).await.unwrap();
             tokio::fs::write(Path::new(&unrelated).join("metadata"), b"unrelated")
@@ -1274,19 +1281,25 @@ async fn test_offline_download_cleans_selected_scratch_roots_across_config_chang
         }
         assert_eq!(completed.processing_token, 1);
         for scratch_root in [main_root, root] {
-            let attempt = aster_forge_utils::paths::task_token_temp_dir(scratch_root, id, 1);
+            let attempt = aster_forge_tasks::task_token_temp_dir(
+                scratch_root,
+                aster_forge_tasks::TaskLease::new(id, 1),
+            );
             assert!(
                 !Path::new(&attempt).exists(),
                 "own attempt must be removed from {scratch_root}"
             );
-            let parent = aster_forge_utils::paths::task_temp_dir(scratch_root, id);
+            let parent = aster_forge_tasks::task_temp_dir(scratch_root, id);
             assert_eq!(
                 Path::new(&parent).exists(),
                 preserve_newer,
                 "only empty task parents may be removed"
             );
             if preserve_newer {
-                let newer = aster_forge_utils::paths::task_token_temp_dir(scratch_root, id, 2);
+                let newer = aster_forge_tasks::task_token_temp_dir(
+                    scratch_root,
+                    aster_forge_tasks::TaskLease::new(id, 2),
+                );
                 assert_eq!(
                     tokio::fs::read(Path::new(&newer).join("metadata"))
                         .await
@@ -2626,8 +2639,7 @@ async fn test_cleanup_expired_keeps_terminal_task_records() {
     .await
     .expect("expired task should be inserted");
 
-    let task_temp_dir =
-        aster_forge_utils::paths::task_temp_dir(&state.config.server.temp_dir, task.id);
+    let task_temp_dir = aster_forge_tasks::task_temp_dir(&state.config.server.temp_dir, task.id);
     std::fs::create_dir_all(&task_temp_dir).expect("task temp dir should be created");
     std::fs::write(format!("{task_temp_dir}/artifact.tmp"), b"expired")
         .expect("task temp artifact should be written");
@@ -2698,7 +2710,7 @@ async fn test_cleanup_expired_scans_offline_download_temp_dir() {
     .await
     .expect("expired offline download task should be inserted");
 
-    let task_temp_dir = aster_forge_utils::paths::task_temp_dir(&custom_temp_root, task.id);
+    let task_temp_dir = aster_forge_tasks::task_temp_dir(&custom_temp_root, task.id);
     std::fs::create_dir_all(&task_temp_dir).expect("offline download temp dir should be created");
     std::fs::write(format!("{task_temp_dir}/source"), b"expired")
         .expect("offline download temp artifact should be written");
@@ -2984,6 +2996,7 @@ async fn test_dispatch_due_marks_task_failed_after_max_attempts() {
 async fn test_personal_archive_stream_preserves_empty_folders() {
     let state = common::setup().await;
     let db = state.writer_db().clone();
+    let limiters = common::route_limiters(&state);
     let mail_sender = state.mail_sender.clone();
     let state = web::Data::new(state);
     let app = test::init_service(
@@ -2992,12 +3005,7 @@ async fn test_personal_archive_stream_preserves_empty_folders() {
             .app_data(web::JsonConfig::default().limit(1024 * 1024))
             .app_data(web::Data::clone(&state))
             .configure(move |cfg| {
-                aster_drive::api::configure_primary(
-                    cfg,
-                    &db,
-                    &Default::default(),
-                    &Default::default(),
-                )
+                aster_drive::api::configure_primary(cfg, &db, &Default::default(), &limiters)
             }),
     )
     .await;
@@ -3110,6 +3118,7 @@ async fn test_personal_archive_stream_preserves_empty_folders() {
 async fn test_personal_archive_stream_marks_chinese_names_as_utf8() {
     let state = common::setup().await;
     let db = state.writer_db().clone();
+    let limiters = common::route_limiters(&state);
     let mail_sender = state.mail_sender.clone();
     let state = web::Data::new(state);
     let app = test::init_service(
@@ -3118,12 +3127,7 @@ async fn test_personal_archive_stream_marks_chinese_names_as_utf8() {
             .app_data(web::JsonConfig::default().limit(1024 * 1024))
             .app_data(web::Data::clone(&state))
             .configure(move |cfg| {
-                aster_drive::api::configure_primary(
-                    cfg,
-                    &db,
-                    &Default::default(),
-                    &Default::default(),
-                )
+                aster_drive::api::configure_primary(cfg, &db, &Default::default(), &limiters)
             }),
     )
     .await;
@@ -3212,6 +3216,7 @@ async fn test_personal_archive_stream_marks_chinese_names_as_utf8() {
 async fn test_team_archive_stream_is_scoped_to_team_routes() {
     let state = common::setup().await;
     let db = state.writer_db().clone();
+    let limiters = common::route_limiters(&state);
     let mail_sender = state.mail_sender.clone();
     let state = web::Data::new(state);
     let app = test::init_service(
@@ -3220,12 +3225,7 @@ async fn test_team_archive_stream_is_scoped_to_team_routes() {
             .app_data(web::JsonConfig::default().limit(1024 * 1024))
             .app_data(web::Data::clone(&state))
             .configure(move |cfg| {
-                aster_drive::api::configure_primary(
-                    cfg,
-                    &db,
-                    &Default::default(),
-                    &Default::default(),
-                )
+                aster_drive::api::configure_primary(cfg, &db, &Default::default(), &limiters)
             }),
     )
     .await;
@@ -3311,6 +3311,7 @@ async fn test_team_archive_stream_is_scoped_to_team_routes() {
 async fn test_personal_archive_compress_task_creates_workspace_file() {
     let state = common::setup().await;
     let db = state.writer_db().clone();
+    let limiters = common::route_limiters(&state);
     let mail_sender = state.mail_sender.clone();
     let state = web::Data::new(state);
     let app = test::init_service(
@@ -3319,12 +3320,7 @@ async fn test_personal_archive_compress_task_creates_workspace_file() {
             .app_data(web::JsonConfig::default().limit(1024 * 1024))
             .app_data(web::Data::clone(&state))
             .configure(move |cfg| {
-                aster_drive::api::configure_primary(
-                    cfg,
-                    &db,
-                    &Default::default(),
-                    &Default::default(),
-                )
+                aster_drive::api::configure_primary(cfg, &db, &Default::default(), &limiters)
             }),
     )
     .await;
@@ -3554,6 +3550,7 @@ async fn test_archive_compress_disabled_rejects_personal_task_without_creating_r
 async fn test_archive_compress_disabled_rejects_team_task_without_creating_record() {
     let state = common::setup().await;
     let db = state.writer_db().clone();
+    let limiters = common::route_limiters(&state);
     let mail_sender = state.mail_sender.clone();
     let state = web::Data::new(state);
     let app = test::init_service(
@@ -3562,12 +3559,7 @@ async fn test_archive_compress_disabled_rejects_team_task_without_creating_recor
             .app_data(web::JsonConfig::default().limit(1024 * 1024))
             .app_data(web::Data::clone(&state))
             .configure(move |cfg| {
-                aster_drive::api::configure_primary(
-                    cfg,
-                    &db,
-                    &Default::default(),
-                    &Default::default(),
-                )
+                aster_drive::api::configure_primary(cfg, &db, &Default::default(), &limiters)
             }),
     )
     .await;
@@ -3851,8 +3843,7 @@ async fn test_archive_compress_task_rejects_quota_before_building_archive() {
         "quota fast-fail should be surfaced"
     );
 
-    let task_temp_dir =
-        aster_forge_utils::paths::task_temp_dir(&state.config.server.temp_dir, task_id);
+    let task_temp_dir = aster_forge_tasks::task_temp_dir(&state.config.server.temp_dir, task_id);
     assert!(
         !std::path::Path::new(&task_temp_dir).exists(),
         "failed archive compress task should not leave temp dir"
@@ -4270,6 +4261,7 @@ async fn test_retry_task_rejects_non_retryable_failure_with_stable_code() {
 async fn test_team_archive_extract_task_creates_team_folder_tree() {
     let state = common::setup().await;
     let db = state.writer_db().clone();
+    let limiters = common::route_limiters(&state);
     let mail_sender = state.mail_sender.clone();
     let state = web::Data::new(state);
     let app = test::init_service(
@@ -4278,12 +4270,7 @@ async fn test_team_archive_extract_task_creates_team_folder_tree() {
             .app_data(web::JsonConfig::default().limit(1024 * 1024))
             .app_data(web::Data::clone(&state))
             .configure(move |cfg| {
-                aster_drive::api::configure_primary(
-                    cfg,
-                    &db,
-                    &Default::default(),
-                    &Default::default(),
-                )
+                aster_drive::api::configure_primary(cfg, &db, &Default::default(), &limiters)
             }),
     )
     .await;
@@ -4937,8 +4924,7 @@ async fn test_archive_extract_task_fails_before_staging_when_quota_is_insufficie
         "quota preflight error should be surfaced"
     );
 
-    let task_temp_dir =
-        aster_forge_utils::paths::task_temp_dir(&state.config.server.temp_dir, task_id);
+    let task_temp_dir = aster_forge_tasks::task_temp_dir(&state.config.server.temp_dir, task_id);
     assert!(
         !std::path::Path::new(&task_temp_dir).exists(),
         "failed extract task should cleanup temp dir"
@@ -5034,8 +5020,7 @@ async fn test_archive_extract_task_fails_when_staging_limit_is_exceeded() {
         "staging cap error should be surfaced"
     );
 
-    let task_temp_dir =
-        aster_forge_utils::paths::task_temp_dir(&state.config.server.temp_dir, task_id);
+    let task_temp_dir = aster_forge_tasks::task_temp_dir(&state.config.server.temp_dir, task_id);
     assert!(
         !std::path::Path::new(&task_temp_dir).exists(),
         "failed extract task should cleanup temp dir"
@@ -5121,8 +5106,7 @@ async fn test_archive_extract_task_rejects_entry_size_tampering() {
     assert_eq!(body["data"]["attempt_count"], 1);
     assert_eq!(body["data"]["can_retry"], false);
 
-    let task_temp_dir =
-        aster_forge_utils::paths::task_temp_dir(&state.config.server.temp_dir, task_id);
+    let task_temp_dir = aster_forge_tasks::task_temp_dir(&state.config.server.temp_dir, task_id);
     assert!(
         !std::path::Path::new(&task_temp_dir).exists(),
         "failed extract task should cleanup temp dir"
@@ -5295,7 +5279,7 @@ async fn test_archive_extract_task_rejects_display_only_entry_names() {
         body["data"]["last_error"]
             .as_str()
             .expect("failed task should record last error")
-            .contains("forbidden character ':'"),
+            .contains("a forbidden character"),
         "extract must still reject archive entries that cannot become AsterDrive names"
     );
 }

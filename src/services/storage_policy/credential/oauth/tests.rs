@@ -19,10 +19,10 @@ use super::{
     OneDriveAccountMode, OneDriveApplicationCredentialV1, OneDriveAuthorizationCredentialV1,
     OneDriveAuthorizationMetadataV1, OneDriveCredentialV1,
 };
-use crate::config::DatabaseConfig;
 use crate::db;
 use crate::db::repository::storage_policy_connector_credential_repo;
 use crate::errors::{Result, storage_driver_error};
+use aster_forge_db::DatabaseConfig;
 
 const KEY: &str = "oauth-connector-payload-test-key-32bytes";
 
@@ -125,16 +125,18 @@ async fn setup_credential(
     storage_policy::Model,
     aster_drive_model::entities::storage_policy_connector_credential::Model,
 ) {
-    let db = db::connect_with_metrics(
+    let db = db::connection::open(
         &DatabaseConfig {
             url: "sqlite::memory:".into(),
             pool_size: 1,
             retry_count: 0,
         },
-        aster_drive_metrics::NoopMetrics::arc(),
+        &aster_drive_metrics::NoopMetrics::arc(),
     )
     .await
-    .unwrap();
+    .unwrap()
+    .writer()
+    .clone();
     crate::storage::connectors::test_support::migrate_current_storage_test_schema(&db).await;
     let mut policy = crate::storage::connectors::test_support::onedrive_policy(
         OneDriveAccountMode::Personal,
@@ -264,7 +266,7 @@ async fn cached_access_token_does_not_refresh_before_expiry() {
     let (db, policy, credential) = setup_credential(&payload).await;
     let refresher = Arc::new(TestTokenRefresher::new(Vec::new()));
     let provider = build_microsoft_graph_credential_token_provider_with_refresher(
-        db,
+        crate::storage::connectors::test_support::credential_persistence(&db).await,
         KEY.to_string(),
         &policy,
         &credential,
@@ -290,7 +292,7 @@ async fn refresh_success_rotates_tokens_and_revision() {
         3600,
     ))]));
     let provider = build_microsoft_graph_credential_token_provider_with_refresher(
-        db.clone(),
+        crate::storage::connectors::test_support::credential_persistence(&db).await,
         KEY.to_string(),
         &policy,
         &credential,
@@ -323,7 +325,7 @@ async fn missing_refresh_token_marks_reauthorization_required() {
     let payload = credential_payload("expired", None, Some(Utc::now() - Duration::minutes(1)));
     let (db, policy, credential) = setup_credential(&payload).await;
     let provider = build_microsoft_graph_credential_token_provider_with_refresher(
-        db.clone(),
+        crate::storage::connectors::test_support::credential_persistence(&db).await,
         KEY.to_string(),
         &policy,
         &credential,
@@ -359,7 +361,7 @@ async fn transient_refresh_failure_preserves_authorized_status() {
     );
     let (db, policy, credential) = setup_credential(&payload).await;
     let provider = build_microsoft_graph_credential_token_provider_with_refresher(
-        db.clone(),
+        crate::storage::connectors::test_support::credential_persistence(&db).await,
         KEY.to_string(),
         &policy,
         &credential,

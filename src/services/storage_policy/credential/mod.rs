@@ -11,6 +11,7 @@ mod oauth;
 pub use management::{
     StoragePolicyCredentialValidationResult, list_policy_credentials, validate_policy_credential,
 };
+pub use oauth::audit::OauthCredentialPersistence;
 pub(crate) use oauth::audit::{
     OAUTH_AUDIT_EVENT_AUTHORIZATION_FAILED, OAUTH_AUDIT_EVENT_CREDENTIAL_REFRESHED,
     OAUTH_AUDIT_EVENT_REAUTH_REQUIRED, OAUTH_AUDIT_RESULT_FAILED, OAUTH_AUDIT_RESULT_RECOVERED,

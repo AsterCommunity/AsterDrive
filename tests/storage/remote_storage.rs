@@ -62,7 +62,7 @@ use bytes::Bytes;
 use chrono::{Duration as ChronoDuration, Utc};
 use futures::TryStreamExt;
 use futures::future::join_all;
-use sea_orm::{ActiveModelTrait, ColumnTrait, EntityTrait, QueryFilter, QueryOrder, Set};
+use sea_orm::{ActiveModelTrait, Set};
 use sha2::{Digest, Sha256};
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::net::TcpStream;
@@ -184,6 +184,7 @@ fn follower_view_with_server_port(
     aster_drive::runtime::FollowerAppState {
         binding_health: Default::default(),
         db_handles: state.db_handles.clone(),
+        forge_stores: state.forge_stores.clone(),
         audit_writer: state.audit_writer.clone(),
         driver_registry: state.driver_registry.clone(),
         runtime_config: state.runtime_config.clone(),
@@ -1667,20 +1668,19 @@ fn managed_ingress_object_path(
 async fn latest_audit_log(
     state: &impl aster_drive::runtime::SharedRuntimeState,
     action: aster_drive_model::types::AuditAction,
-) -> aster_drive_model::entities::audit_log::Model {
+) -> aster_forge_audit::AuditLogEntry {
     aster_drive::services::ops::audit::flush(state)
         .await
         .unwrap();
-    aster_drive_model::entities::audit_log::Entity::find()
-        .filter(aster_drive_model::entities::audit_log::Column::Action.eq(action))
-        .order_by_desc(aster_drive_model::entities::audit_log::Column::Id)
-        .one(state.writer_db())
+    common::audit_entries(&state.forge_stores().audit_logs, None)
         .await
-        .expect("audit log query should succeed")
+        .into_iter()
+        .filter(|entry| entry.action == AsRef::<str>::as_ref(&(action)))
+        .max_by_key(|entry| entry.id)
         .expect("audit log entry should exist")
 }
 
-fn audit_details(entry: &aster_drive_model::entities::audit_log::Model) -> serde_json::Value {
+fn audit_details(entry: &aster_forge_audit::AuditLogEntry) -> serde_json::Value {
     serde_json::from_str(
         entry
             .details
@@ -4133,12 +4133,17 @@ async fn setup_internal_hmac_binding_state(
     label: &str,
 ) -> (aster_drive::runtime::PrimaryAppState, String, String) {
     let mut provider_state = common::setup().await;
-    provider_state.cache = aster_forge_cache::create_cache(&aster_forge_cache::CacheConfig {
-        backend: "memory".to_string(),
-        endpoint: Default::default(),
-        default_ttl: 60,
-    })
-    .await;
+    provider_state.cache = aster_forge_cache::create_cache(
+        &aster_forge_cache::CacheConfig {
+            backend: "memory".to_string(),
+            endpoint: Default::default(),
+            default_ttl: 60,
+        },
+        aster_forge_cache::CacheBackendFailurePolicy::ReturnError,
+        aster_forge_cache::CacheMetrics::disabled(),
+    )
+    .await
+    .expect("the test cache should build");
     let (access_key, secret_key) = create_internal_hmac_binding(&provider_state, label).await;
     provider_state
         .driver_registry
@@ -7849,7 +7854,7 @@ async fn test_remote_presigned_upload_writes_directly_to_provider() {
         u64::try_from(body.len()).expect("body length should fit u64")
     );
 
-    let temp_dir = aster_forge_utils::paths::upload_temp_dir(
+    let temp_dir = aster_drive::services::files::upload::temp_layout::session_dir(
         &consumer_state.config.server.upload_temp_dir,
         &upload_id,
     );
@@ -8897,13 +8902,16 @@ async fn test_remote_relay_stream_chunked_upload_e2e() {
     )
     .expect("total chunks should fit usize");
 
-    let temp_dir = aster_forge_utils::paths::upload_temp_dir(
+    let temp_dir = aster_drive::services::files::upload::temp_layout::session_dir(
         &consumer_state.config.server.upload_temp_dir,
         &upload_id,
     );
-    let assembled_path = aster_forge_utils::paths::upload_assembled_path(
-        &consumer_state.config.server.upload_temp_dir,
-        &upload_id,
+    let assembled_path = aster_forge_utils::paths::join_path(
+        &aster_drive::services::files::upload::temp_layout::session_dir(
+            &consumer_state.config.server.upload_temp_dir,
+            &upload_id,
+        ),
+        "_assembled",
     );
     assert!(
         !tokio::fs::try_exists(&temp_dir)
@@ -9817,13 +9825,16 @@ async fn test_remote_presigned_multipart_upload_composes_on_provider_without_ass
         (1..=i32::try_from(total_chunks).expect("chunk count should fit i32")).collect::<Vec<_>>()
     );
 
-    let temp_dir = aster_forge_utils::paths::upload_temp_dir(
+    let temp_dir = aster_drive::services::files::upload::temp_layout::session_dir(
         &consumer_state.config.server.upload_temp_dir,
         &upload_id,
     );
-    let assembled_path = aster_forge_utils::paths::upload_assembled_path(
-        &consumer_state.config.server.upload_temp_dir,
-        &upload_id,
+    let assembled_path = aster_forge_utils::paths::join_path(
+        &aster_drive::services::files::upload::temp_layout::session_dir(
+            &consumer_state.config.server.upload_temp_dir,
+            &upload_id,
+        ),
+        "_assembled",
     );
     assert!(
         !tokio::fs::try_exists(&temp_dir)
@@ -9938,12 +9949,16 @@ async fn admin_remote_target_routes_record_create_update_delete_audit_snapshots(
         aster_drive_model::types::AuditAction::AdminUpdateRemoteStorageTarget,
         aster_drive_model::types::AuditAction::AdminDeleteRemoteStorageTarget,
     ] {
-        use aster_drive_model::entities::audit_log;
-        let rows = audit_log::Entity::find()
-            .filter(audit_log::Column::Action.eq(action))
-            .all(consumer_state.writer_db())
-            .await
-            .unwrap();
+        let rows = {
+            let mut entries: Vec<_> =
+                common::audit_entries(&consumer_state.forge_stores.audit_logs, None)
+                    .await
+                    .into_iter()
+                    .filter(|entry| entry.action == AsRef::<str>::as_ref(&(action)))
+                    .collect();
+            entries.sort_by_key(|entry| entry.id);
+            entries
+        };
         assert_eq!(rows.len(), 1);
         let entry = &rows[0];
         assert_eq!(entry.entity_type, "remote_storage_target");

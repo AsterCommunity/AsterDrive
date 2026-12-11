@@ -1,8 +1,8 @@
 //! 认证 API 路由：`cookies`。
 
 use crate::api::request_auth::ACCESS_COOKIE;
-use actix_web::cookie::time::Duration as CookieDuration;
-use actix_web::cookie::{Cookie, SameSite};
+use actix_web::cookie_0_18::time::Duration as CookieDuration;
+use actix_web::cookie_0_18::{Cookie, SameSite};
 use aster_forge_crypto as hash;
 use aster_forge_middleware::actix::csrf::CSRF_COOKIE;
 
@@ -20,23 +20,23 @@ fn build_cookie(
     max_age_secs: i64,
     secure: bool,
 ) -> Cookie<'static> {
-    Cookie::build(name.to_string(), value.to_string())
+    Cookie::build((name.to_string(), value.to_string()))
         .path(path.to_string())
         .http_only(true)
         .same_site(SameSite::Lax)
         .secure(secure)
         .max_age(CookieDuration::seconds(max_age_secs))
-        .finish()
+        .build()
 }
 
 fn clear_cookie(name: &str, path: &str, secure: bool) -> Cookie<'static> {
-    Cookie::build(name.to_string(), "")
+    Cookie::build((name.to_string(), ""))
         .path(path.to_string())
         .http_only(true)
         .same_site(SameSite::Lax)
         .secure(secure)
         .max_age(CookieDuration::ZERO)
-        .finish()
+        .build()
 }
 
 pub(super) fn build_access_cookie(value: &str, max_age_secs: i64, secure: bool) -> Cookie<'static> {
@@ -98,23 +98,23 @@ pub(super) fn clear_external_auth_binding_cookie(name: &str, secure: bool) -> Co
 }
 
 pub(super) fn build_csrf_cookie(value: &str, max_age_secs: i64, secure: bool) -> Cookie<'static> {
-    Cookie::build(CSRF_COOKIE.to_string(), value.to_string())
+    Cookie::build((CSRF_COOKIE.to_string(), value.to_string()))
         .path("/".to_string())
         .http_only(false)
         .same_site(SameSite::Lax)
         .secure(secure)
         .max_age(CookieDuration::seconds(max_age_secs))
-        .finish()
+        .build()
 }
 
 pub(super) fn clear_csrf_cookie(secure: bool) -> Cookie<'static> {
-    Cookie::build(CSRF_COOKIE.to_string(), "")
+    Cookie::build((CSRF_COOKIE.to_string(), ""))
         .path("/".to_string())
         .http_only(false)
         .same_site(SameSite::Lax)
         .secure(secure)
         .max_age(CookieDuration::ZERO)
-        .finish()
+        .build()
 }
 
 pub(super) fn recovery_binding_cookie_name(flow_token: &str) -> String {

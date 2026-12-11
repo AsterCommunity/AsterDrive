@@ -2,8 +2,8 @@
 use std::collections::BTreeSet;
 use std::path::Path;
 
+use aster_forge_config::SystemConfigEntry;
 use aster_forge_config::{ConfigSource, ConfigValue, ConfigVisibility};
-use aster_forge_db::system_config;
 use serde::{Deserialize, Serialize};
 
 use crate::config::definitions::CONFIG_REGISTRY;
@@ -41,7 +41,7 @@ pub struct ConfigBackup {
 }
 
 impl ConfigBackup {
-    pub fn from_models(models: Vec<system_config::Model>, include_sensitive: bool) -> Result<Self> {
+    pub fn from_models(models: Vec<SystemConfigEntry>, include_sensitive: bool) -> Result<Self> {
         let mut backup = Self {
             format: BACKUP_FORMAT.into(),
             version: BACKUP_VERSION,
@@ -49,7 +49,7 @@ impl ConfigBackup {
             omitted_sensitive_keys: Vec::new(),
         };
         for model in models {
-            let model = crate::config::system_config::apply_definition(model);
+            let model = crate::config::definitions::CONFIG_REGISTRY.apply_definition(model);
             if model.is_sensitive && !include_sensitive {
                 backup.omitted_sensitive_keys.push(model.key);
                 continue;
@@ -281,7 +281,7 @@ mod tests {
 
     #[test]
     fn export_refuses_oversized_encoded_values_instead_of_producing_an_unreadable_backup() {
-        let model = system_config::Model {
+        let model = SystemConfigEntry {
             id: 1,
             key: "custom.large".into(),
             value: "\n".repeat(usize::try_from(MAX_BACKUP_BYTES / 2).unwrap()),

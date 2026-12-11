@@ -1,7 +1,6 @@
-//! Storage policy credential token encryption and flow token hashing.
+//! Storage policy credential token encryption.
 
 use crate::errors::{AsterError, MapAsterErr, Result};
-use aster_forge_crypto as hash;
 use serde::{Deserialize, Serialize};
 
 const STORAGE_CREDENTIAL_INFO: &[u8] = b"asterdrive:storage-credential-token:v1";
@@ -16,10 +15,6 @@ pub struct ConnectorCredentialCiphertextEnvelope {
     pub connector_id: String,
     pub schema_version: u32,
     pub ciphertext: String,
-}
-
-pub fn token_hash(token: &str) -> String {
-    hash::sha256_hex(token.as_bytes())
 }
 
 fn validate_master_key(master_key: &str) -> Result<&str> {

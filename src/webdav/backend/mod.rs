@@ -1920,7 +1920,7 @@ struct AtomicTargetRevalidation<'a> {
     deep: bool,
 }
 
-async fn revalidate_atomic_target<C: ConnectionTrait>(
+async fn revalidate_atomic_target<C: aster_forge_db::transaction::InTransaction>(
     db: &C,
     namespace_id: i64,
     scope: WorkspaceStorageScope,
@@ -2001,19 +2001,21 @@ fn map_ancestor_lock_error(error: lock::LockMutationAncestorError) -> AsterDavMu
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::config::DatabaseConfig;
+    use aster_forge_db::DatabaseConfig;
 
     async fn test_db() -> sea_orm::DatabaseConnection {
-        crate::db::connect_with_metrics(
+        crate::db::connection::open(
             &DatabaseConfig {
                 url: "sqlite::memory:".into(),
                 pool_size: 1,
                 retry_count: 0,
             },
-            aster_drive_metrics::NoopMetrics::arc(),
+            &aster_drive_metrics::NoopMetrics::arc(),
         )
         .await
         .expect("WebDAV backend test database should connect")
+        .writer()
+        .clone()
     }
 
     async fn revalidate_root_with_if_match(
@@ -2036,8 +2038,9 @@ mod tests {
             http_target: &path,
         };
 
-        revalidate_atomic_target(
-            &db,
+        let txn = aster_forge_db::transaction::begin(&db).await.unwrap();
+        let result = revalidate_atomic_target(
+            &txn,
             0,
             WorkspaceStorageScope::Personal { user_id: 1 },
             None,
@@ -2048,7 +2051,9 @@ mod tests {
             },
             &conditions,
         )
-        .await
+        .await;
+        aster_forge_db::transaction::rollback(txn).await.unwrap();
+        result
     }
 
     #[tokio::test]

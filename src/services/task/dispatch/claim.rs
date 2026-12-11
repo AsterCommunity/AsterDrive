@@ -1,6 +1,6 @@
 //! Atomic queue selection, shared quota authority, and token-fenced claims.
 use super::{
-    TASK_PROCESSING_STALE_SECS,
+    TASK_LEASE_TTL,
     lane::{TaskLane, TaskLaneConfig, lane_lock_key, task_lane},
 };
 use crate::{
@@ -40,22 +40,27 @@ impl<S: SharedRuntimeState + Sync>
                 let key = lane_lock_key(request.lane.lane);
                 let started = std::time::Instant::now();
                 tracing::trace!(phase = "quota_lock", "task claim phase started");
-                config_repo::lock_by_key(txn, key).await?;
+                let setting =
+                    config_repo::find_locked_in(&self.state.forge_stores().system_config, txn, key)
+                        .await?
+                        .ok_or_else(|| {
+                            AsterError::config_error(format!("missing shared task quota {key}"))
+                        })?;
                 tracing::trace!(
                     phase = "quota_lock",
                     elapsed_seconds = started.elapsed().as_secs_f64(),
                     "task claim phase finished"
                 );
-                let request = request.at(Utc::now());
-                let setting = config_repo::find_by_key(txn, key).await?.ok_or_else(|| {
-                    AsterError::config_error(format!("missing shared task quota {key}"))
-                })?;
+                // The lane's quota lock is held: the claim times are read after it (D1).
+                let now = self.state.forge_stores().clock.now(&setting)?;
+                let stale_before = request.lease_ttl.stale_before(now);
+                let lease_expires_at = request.lease_ttl.expires_at(now);
                 let limit =
                     crate::config::operations::parse_cluster_concurrency(key, &setting.value)?;
                 let available = if let Some(limit) = limit {
                     let active = background_task_repo::count_active_processing_by_kinds(
                         txn,
-                        request.now,
+                        now,
                         request.lane.kinds,
                     )
                     .await?;
@@ -75,8 +80,8 @@ impl<S: SharedRuntimeState + Sync>
                 let selection_started = std::time::Instant::now();
                 let due = background_task_repo::list_claimable_by_kinds_for_update(
                     txn,
-                    request.now,
-                    request.stale_before,
+                    now,
+                    stale_before,
                     request.lane.kinds,
                     aster_forge_tasks::claim_limit_to_u64(available),
                 )
@@ -100,9 +105,9 @@ impl<S: SharedRuntimeState + Sync>
                     txn,
                     available,
                     &candidates,
-                    request.stale_before,
-                    request.now,
-                    request.lease_expires_at,
+                    stale_before,
+                    now,
+                    lease_expires_at,
                 )
                 .await?;
                 Ok(claimed
@@ -131,7 +136,7 @@ pub(super) async fn claim_due_for_lane(
         &BackgroundTaskClaimStore { state },
         lane_config,
         available,
-        TASK_PROCESSING_STALE_SECS,
+        TASK_LEASE_TTL,
         task_lane,
     )
     .await
@@ -180,17 +185,20 @@ async fn claim_candidates_on<C: ConnectionTrait>(
 }
 
 #[cfg(test)]
-pub(super) async fn claim_candidates_for_lane<C: sea_orm::TransactionTrait>(
-    db: &C,
+/// The claim's CAS under the lane's quota lock, at `claimed_at` instead of the clock's reading,
+/// with the stale and expiry times derived from [`TASK_LEASE_TTL`] as the production claim does.
+pub(super) async fn claim_candidates_for_lane(
+    db: &sea_orm::DatabaseConnection,
+    store: &aster_forge_config::SystemConfigStore,
     lane: TaskLaneConfig,
     max_claim: usize,
     candidates: &[TaskClaimCandidate],
-    stale_before: DateTime<Utc>,
     claimed_at: DateTime<Utc>,
-    expires_at: DateTime<Utc>,
 ) -> Result<Vec<ClaimedTask>> {
+    let stale_before = TASK_LEASE_TTL.stale_before(claimed_at);
+    let expires_at = TASK_LEASE_TTL.expires_at(claimed_at);
     transaction::with_transaction(db, async |txn| {
-        config_repo::lock_by_key(txn, lane_lock_key(lane.lane)).await?;
+        config_repo::find_locked_in(store, txn, lane_lock_key(lane.lane)).await?;
         let available = if let Some(limit) = lane.cluster_limit {
             let active =
                 background_task_repo::count_active_processing_by_kinds(txn, claimed_at, lane.kinds)

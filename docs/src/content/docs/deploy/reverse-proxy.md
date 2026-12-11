@@ -191,6 +191,7 @@ server {
 - `X-Forwarded-For` 只有在请求来源命中 `trusted_proxies` 时才会被应用读取
 - 如果反向代理前面还有 CDN、L4 负载均衡或云厂商网关，要明确哪一跳是 AsterDrive 信任的“最后一层代理”，然后只把那一跳的 IP / CIDR 放进 `trusted_proxies`
 - 没有配置 `trusted_proxies` 时，AsterDrive 会直接按实际连接来源处理，不会相信转发头里的客户端 IP
+- `trusted_proxies` 每一项必须是单个 IP 或 CIDR；写错的条目（主机名、空字符串、带空格等）会让配置加载失败，而不是被跳过
 
 ### ModSecurity-nginx 与大体积流式下载
 

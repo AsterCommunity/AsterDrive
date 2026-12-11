@@ -3,11 +3,9 @@
 pub use crate::api::dto::teams::*;
 use crate::api::dto::validate_request;
 use crate::api::middleware::auth::JwtAuth;
-use crate::api::middleware::rate_limit;
 #[cfg(all(debug_assertions, feature = "openapi"))]
 use crate::api::response::ApiResponse;
 use crate::api::routes::{batch, folders, search, shares, tags, tasks, trash, webdav_accounts};
-use crate::config::{NetworkTrustConfig, RateLimitConfig};
 use crate::errors::Result;
 use crate::runtime::PrimaryAppState;
 use crate::services::{auth::local::Claims, ops::audit, workspace::team};
@@ -21,14 +19,13 @@ use aster_forge_middleware::actix::rate_limit::RateLimit;
 /// aggregating the team-scoped subroutes (batch, search, shares, tags, trash,
 /// tasks, folders).
 pub fn routes(
-    rl: &RateLimitConfig,
-    network_trust: &NetworkTrustConfig,
+    limiters: &crate::api::middleware::rate_limit::RouteLimiters,
 ) -> impl actix_web::dev::HttpServiceFactory + use<> {
-    let limiter = rate_limit::build_rate_limit(&rl.api, &network_trust.trusted_proxies);
+    let limiter = limiters.api.clone();
 
     web::scope("/teams")
         .wrap(JwtAuth)
-        .wrap(Condition::new(rl.enabled, RateLimit::new(&limiter)))
+        .wrap(Condition::new(limiters.enabled, RateLimit::new(&limiter)))
         .route("", web::get().to(list_teams))
         .route("", web::post().to(create_team))
         .route("/{id}", web::get().to(get_team))
@@ -277,11 +274,11 @@ pub async fn restore_team(
     operation_id = "list_team_audit_logs",
     params(
         ("id" = i64, Path, description = "Team ID"),
-        LimitOffsetQuery,
+        audit::AuditLogPageQuery,
         audit::AuditLogFilterQuery
     ),
     responses(
-        (status = 200, description = "Team audit log entries", body = inline(ApiResponse<aster_forge_api::OffsetPage<audit::TeamAuditEntryInfo>>)),
+        (status = 200, description = "Team audit log entries", body = inline(ApiResponse<aster_forge_api::CursorPage<audit::TeamAuditEntryInfo, String>>)),
         (status = 401, description = crate::api::constants::OPENAPI_UNAUTHORIZED),
         (status = 403, description = "Forbidden"),
         (status = 404, description = crate::api::constants::OPENAPI_NOT_FOUND),
@@ -292,7 +289,7 @@ pub async fn list_audit_logs(
     state: web::Data<PrimaryAppState>,
     claims: web::ReqData<Claims>,
     path: web::Path<i64>,
-    page: web::Query<LimitOffsetQuery>,
+    page: web::Query<audit::AuditLogPageQuery>,
     query: web::Query<audit::AuditLogFilterQuery>,
 ) -> Result<HttpResponse> {
     let page = team::list_team_audit_entries(
@@ -300,8 +297,8 @@ pub async fn list_audit_logs(
         *path,
         claims.user_id,
         audit::AuditLogFilters::from_query(&query),
-        page.limit_or(20, 200),
-        page.offset(),
+        page.limit_or(20),
+        page.cursor.as_deref(),
     )
     .await?;
 

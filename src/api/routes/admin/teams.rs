@@ -210,11 +210,11 @@ pub async fn restore_team(
     operation_id = "admin_list_team_audit_logs",
     params(
         ("id" = i64, Path, description = "Team ID"),
-        LimitOffsetQuery,
+        audit::AuditLogPageQuery,
         audit::AuditLogFilterQuery
     ),
     responses(
-        (status = 200, description = "Team audit log entries", body = inline(ApiResponse<OffsetPage<audit::TeamAuditEntryInfo>>)),
+        (status = 200, description = "Team audit log entries", body = inline(ApiResponse<aster_forge_api::CursorPage<audit::TeamAuditEntryInfo, String>>)),
         (status = 401, description = crate::api::constants::OPENAPI_UNAUTHORIZED),
         (status = 403, description = "Forbidden"),
         (status = 404, description = crate::api::constants::OPENAPI_NOT_FOUND),
@@ -224,15 +224,15 @@ pub async fn restore_team(
 pub async fn list_team_audit_logs(
     state: web::Data<PrimaryAppState>,
     path: web::Path<i64>,
-    page: web::Query<LimitOffsetQuery>,
+    page: web::Query<audit::AuditLogPageQuery>,
     query: web::Query<audit::AuditLogFilterQuery>,
 ) -> Result<HttpResponse> {
     let page = team::list_admin_team_audit_entries(
         state.get_ref(),
         *path,
         audit::AuditLogFilters::from_query(&query),
-        page.limit_or(20, 200),
-        page.offset(),
+        page.limit_or(20),
+        page.cursor.as_deref(),
     )
     .await?;
 

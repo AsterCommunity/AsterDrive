@@ -7,7 +7,7 @@ use std::{
 };
 
 use chrono::Utc;
-use sea_orm::{ActiveModelTrait, ConnectionTrait, Set};
+use sea_orm::{ActiveModelTrait, Set};
 
 use crate::db::repository::{file_repo, property_repo};
 use crate::errors::{AsterError, Result};
@@ -298,7 +298,9 @@ pub(crate) async fn duplicate_file_record_in_scope(
     Ok(new_file)
 }
 
-pub(crate) async fn duplicate_file_record_in_scope_on<C: ConnectionTrait>(
+pub(crate) async fn duplicate_file_record_in_scope_on<
+    C: aster_forge_db::transaction::InTransaction + crate::db::authority::AuthorityConnection,
+>(
     db: &C,
     scope: WorkspaceStorageScope,
     src: &file::Model,
@@ -339,7 +341,7 @@ pub(crate) async fn duplicate_file_record_in_scope_on<C: ConnectionTrait>(
 /// WebDAV uses this inside one transaction to copy dead properties first; the caller must then
 /// create the initial revision so its property snapshot observes those copied values.
 pub(crate) async fn duplicate_file_record_without_initial_revision_in_scope_on<
-    C: ConnectionTrait,
+    C: aster_forge_db::transaction::InTransaction,
 >(
     creation: &crate::services::workspace::scope::AuthorizedFileCreation<'_, C>,
     src: &file::Model,

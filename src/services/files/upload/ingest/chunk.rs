@@ -34,6 +34,7 @@ use crate::services::files::upload::session::scope::{
 use crate::services::files::upload::session::shared::{
     expected_chunk_size_for_upload, upload_session_chunk_unavailable_error,
 };
+use crate::services::files::upload::temp_layout;
 use aster_drive_model::entities::upload_session;
 use aster_drive_model::types::UploadSessionStatus;
 use aster_forge_utils::numbers::usize_to_i64;
@@ -81,7 +82,7 @@ async fn acquire_local_chunk_write_lock(
     upload_id: &str,
     chunk_number: i32,
 ) -> Result<LocalChunkWriteLock> {
-    let lock_path = paths::temp_file_path(chunk_dir, &format!(".chunk_{chunk_number}.lock"));
+    let lock_path = paths::join_path(chunk_dir, &format!(".chunk_{chunk_number}.lock"));
     let upload_id = upload_id.to_string();
     tokio::task::spawn_blocking(move || {
         let file = std::fs::OpenOptions::new()
@@ -616,7 +617,7 @@ async fn upload_chunk_impl(
         });
     }
 
-    let chunk_dir = paths::upload_temp_dir(&state.config().server.upload_temp_dir, upload_id);
+    let chunk_dir = temp_layout::session_dir(&state.config().server.upload_temp_dir, upload_id);
 
     if matches!(
         session_kind,
@@ -857,7 +858,7 @@ async fn upload_chunk_payload_impl(
             });
         }
 
-        let chunk_dir = paths::upload_temp_dir(&state.config().server.upload_temp_dir, &upload_id);
+        let chunk_dir = temp_layout::session_dir(&state.config().server.upload_temp_dir, &upload_id);
 
         if matches!(
             session_kind,

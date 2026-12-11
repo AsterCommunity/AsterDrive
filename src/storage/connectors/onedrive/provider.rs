@@ -20,13 +20,14 @@ use crate::services::storage_policy::credential::crypto;
 use crate::services::storage_policy::credential::{
     OAUTH_AUDIT_EVENT_CREDENTIAL_REFRESHED, OAUTH_AUDIT_EVENT_REAUTH_REQUIRED,
     OAUTH_AUDIT_RESULT_FAILED, OAUTH_AUDIT_RESULT_RECOVERED, OAUTH_AUDIT_RESULT_SUCCESS,
-    StorageCredentialOauthAuditDetails, write_storage_credential_oauth_audit,
+    OauthCredentialPersistence, StorageCredentialOauthAuditDetails,
+    write_storage_credential_oauth_audit,
 };
 
 const REDACTED_SECRET: &str = "***REDACTED***";
 
 pub(crate) struct MicrosoftGraphCredentialTokenProvider {
-    db: sea_orm::DatabaseConnection,
+    persistence: OauthCredentialPersistence,
     encryption_key: String,
     policy_id: i64,
     cache: Mutex<MicrosoftGraphConnectorCredentialCache>,
@@ -147,14 +148,14 @@ impl MicrosoftGraphTokenRefresher for DefaultMicrosoftGraphTokenRefresher {
 }
 
 pub(crate) fn build_microsoft_graph_credential_token_provider(
-    db: sea_orm::DatabaseConnection,
+    persistence: OauthCredentialPersistence,
     encryption_key: String,
     policy: &storage_policy::Model,
     credential: &storage_policy_connector_credential::Model,
     payload: super::OneDriveCredentialV1,
 ) -> Result<Arc<dyn MicrosoftGraphAccessTokenProvider>> {
     build_microsoft_graph_credential_token_provider_with_refresher(
-        db,
+        persistence,
         encryption_key,
         policy,
         credential,
@@ -248,7 +249,7 @@ fn decrypt_oauth_token(
 }
 
 pub(super) fn build_microsoft_graph_credential_token_provider_with_refresher(
-    db: sea_orm::DatabaseConnection,
+    persistence: OauthCredentialPersistence,
     encryption_key: String,
     policy: &storage_policy::Model,
     credential: &storage_policy_connector_credential::Model,
@@ -291,7 +292,7 @@ pub(super) fn build_microsoft_graph_credential_token_provider_with_refresher(
         ));
     }
     Ok(Arc::new(MicrosoftGraphCredentialTokenProvider {
-        db,
+        persistence,
         encryption_key,
         policy_id: credential.policy_id,
         cache: Mutex::new(MicrosoftGraphConnectorCredentialCache {
@@ -365,7 +366,7 @@ impl MicrosoftGraphAccessTokenProvider for MicrosoftGraphCredentialTokenProvider
                         Some(true),
                     );
                     write_storage_credential_oauth_audit(
-                        &self.db,
+                        &self.persistence,
                         0,
                         StorageCredentialOauthAuditDetails {
                             event: OAUTH_AUDIT_EVENT_CREDENTIAL_REFRESHED,
@@ -441,7 +442,7 @@ impl MicrosoftGraphAccessTokenProvider for MicrosoftGraphCredentialTokenProvider
                     Some(true),
                 );
                 write_storage_credential_oauth_audit(
-                    &self.db,
+                    &self.persistence,
                     0,
                     StorageCredentialOauthAuditDetails {
                         event: OAUTH_AUDIT_EVENT_CREDENTIAL_REFRESHED,
@@ -473,7 +474,7 @@ impl MicrosoftGraphAccessTokenProvider for MicrosoftGraphCredentialTokenProvider
             None,
         );
         write_storage_credential_oauth_audit(
-            &self.db,
+            &self.persistence,
             0,
             StorageCredentialOauthAuditDetails {
                 event: OAUTH_AUDIT_EVENT_CREDENTIAL_REFRESHED,
@@ -598,7 +599,7 @@ impl MicrosoftGraphCredentialTokenProvider {
             &plaintext,
         )?;
         storage_policy_connector_credential_repo::update_if_revision(
-            &self.db,
+            &self.persistence.db,
             self.policy_id,
             super::OneDriveConnector::ID,
             1,
@@ -613,9 +614,11 @@ impl MicrosoftGraphCredentialTokenProvider {
         cache: &mut MicrosoftGraphConnectorCredentialCache,
         used_revision: i64,
     ) -> Result<Option<String>> {
-        let Some(credential) =
-            storage_policy_connector_credential_repo::find_by_policy(&self.db, self.policy_id)
-                .await?
+        let Some(credential) = storage_policy_connector_credential_repo::find_by_policy(
+            &self.persistence.db,
+            self.policy_id,
+        )
+        .await?
         else {
             return Ok(None);
         };
@@ -672,7 +675,7 @@ impl MicrosoftGraphCredentialTokenProvider {
         let fields =
             microsoft_graph_audit_fields(application.cloud, &application.tenant, None, None);
         write_storage_credential_oauth_audit(
-            &self.db,
+            &self.persistence,
             0,
             StorageCredentialOauthAuditDetails {
                 event: OAUTH_AUDIT_EVENT_REAUTH_REQUIRED,

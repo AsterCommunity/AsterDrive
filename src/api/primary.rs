@@ -10,12 +10,11 @@ pub fn configure_primary(
     cfg: &mut web::ServiceConfig,
     db: &sea_orm::DatabaseConnection,
     observability: &ObservabilityConfig,
-    auth_limiters: &super::middleware::rate_limit::AuthRouteLimiters,
+    limiters: &super::middleware::rate_limit::RouteLimiters,
 ) {
     let route_config = crate::config::try_get_config()
         .map(|c| (*c).clone())
         .unwrap_or_default();
-    let rl = &route_config.rate_limit;
     let network_trust = &route_config.network_trust;
     // 审计等模块从 app data 解析真实客户端 IP；解析一次，随 App 复用。
     cfg.app_data(web::Data::new(
@@ -24,30 +23,30 @@ pub fn configure_primary(
 
     cfg.service(
         web::scope("/api/v1")
-            .service(routes::auth::routes(rl, auth_limiters))
-            .service(routes::files::routes(rl, network_trust))
-            .service(routes::folders::routes(rl, network_trust))
-            .service(routes::admin::routes(rl, network_trust))
-            .service(routes::shares::routes(rl, network_trust))
+            .service(routes::auth::routes(limiters))
+            .service(routes::files::routes(limiters))
+            .service(routes::folders::routes(limiters))
+            .service(routes::admin::routes(limiters))
+            .service(routes::shares::routes(limiters))
             .service(routes::storage_connectors::routes())
-            .service(routes::share_public::routes(rl, network_trust))
-            .service(routes::webdav_accounts::routes(rl, network_trust))
-            .service(routes::trash::routes(rl, network_trust))
-            .service(routes::properties::routes(rl, network_trust))
-            .service(routes::batch::routes(rl, network_trust))
-            .service(routes::workspace_transfer::routes(rl, network_trust))
-            .service(routes::search::routes(rl, network_trust))
-            .service(routes::tags::routes(rl, network_trust))
-            .service(routes::tasks::routes(rl, network_trust))
-            .service(routes::teams::routes(rl, network_trust))
-            .service(routes::public::routes(rl, network_trust))
+            .service(routes::share_public::routes(limiters))
+            .service(routes::webdav_accounts::routes(limiters))
+            .service(routes::trash::routes(limiters))
+            .service(routes::properties::routes(limiters))
+            .service(routes::batch::routes(limiters))
+            .service(routes::workspace_transfer::routes(limiters))
+            .service(routes::search::routes(limiters))
+            .service(routes::tags::routes(limiters))
+            .service(routes::tasks::routes(limiters))
+            .service(routes::teams::routes(limiters))
+            .service(routes::public::routes(limiters))
             .service(routes::remote_node_control::routes())
             .service(routes::remote_tunnel::routes())
             .service(routes::wopi::routes())
             .default_service(web::to(api_not_found)),
     )
     .service(routes::health::primary_routes(observability))
-    .service(routes::share_public::direct_routes(rl, network_trust));
+    .service(routes::share_public::direct_routes(limiters));
 
     #[cfg(all(debug_assertions, feature = "openapi"))]
     configure_openapi(cfg);

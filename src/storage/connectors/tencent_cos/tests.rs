@@ -60,7 +60,7 @@ fn saved_cos_browser_upload_mode_moves_to_relay_without_accepting_invalid_modes(
 
 fn runtime(value: &str) -> crate::config::RuntimeConfig {
     let runtime = crate::config::RuntimeConfig::new();
-    runtime.apply(aster_forge_db::system_config::Model {
+    runtime.apply(aster_forge_config::SystemConfigEntry {
         id: 1,
         key: site_url::PUBLIC_SITE_URL_KEY.into(),
         value: value.into(),

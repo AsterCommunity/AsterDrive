@@ -1167,7 +1167,7 @@ impl StorageConnector for OneDriveConnector {
             default_microsoft_graph_scopes(&connector_config),
         );
         let state = format!("storage_oauth_{}", id::new_short_token());
-        let state_hash = crate::services::storage_policy::credential::crypto::token_hash(&state);
+        let state_hash: String = aster_forge_crypto::TokenHash::of(&state).into();
         let pkce_verifier = oauth::build_pkce_verifier();
         let pkce_challenge = oauth::build_pkce_challenge(&pkce_verifier);
         let authorization_url = oauth::microsoft_authorization_url(
@@ -1531,7 +1531,7 @@ impl StorageConnector for OneDriveConnector {
 
     async fn load_runtime_credential(
         &self,
-        db: &sea_orm::DatabaseConnection,
+        persistence: &crate::services::storage_policy::credential::OauthCredentialPersistence,
         config: &crate::config::Config,
         policy: &storage_policy::Model,
         credential: &aster_drive_model::entities::storage_policy_connector_credential::Model,
@@ -1559,7 +1559,7 @@ impl StorageConnector for OneDriveConnector {
         let drive_id = Some(authorization.metadata.drive_id.clone());
         let root_item_id = Some(authorization.metadata.root_item_id.clone());
         let token_provider = match provider::build_microsoft_graph_credential_token_provider(
-            db.clone(),
+            persistence.clone(),
             config.auth.storage_credential_secret_key.clone(),
             policy,
             credential,
@@ -1648,7 +1648,7 @@ impl StorageConnector for OneDriveConnector {
 
     async fn validate_credential(
         &self,
-        db: &sea_orm::DatabaseConnection,
+        persistence: &crate::services::storage_policy::credential::OauthCredentialPersistence,
         config: &crate::config::Config,
         policy: &storage_policy::Model,
         credential: &aster_drive_model::entities::storage_policy_connector_credential::Model,
@@ -1661,7 +1661,7 @@ impl StorageConnector for OneDriveConnector {
             1,
         )?;
         let token_provider = provider::build_microsoft_graph_credential_token_provider(
-            db.clone(),
+            persistence.clone(),
             config.auth.storage_credential_secret_key.clone(),
             policy,
             credential,
@@ -1679,7 +1679,7 @@ impl StorageConnector for OneDriveConnector {
         // this request never writes the pre-rotation payload back over the
         // provider's newer credential state.
         let current_credential =
-            storage_policy_connector_credential_repo::find_by_policy(db, policy.id)
+            storage_policy_connector_credential_repo::find_by_policy(&persistence.db, policy.id)
                 .await?
                 .ok_or_else(|| {
                     AsterError::record_not_found("storage policy connector credential")
@@ -2485,16 +2485,18 @@ mod tests {
 
     #[tokio::test]
     async fn application_update_preserves_authorization_only_for_the_same_identity() {
-        let db = crate::db::connect_with_metrics(
-            &crate::config::DatabaseConfig {
+        let db = crate::db::connection::open(
+            &aster_forge_db::DatabaseConfig {
                 url: "sqlite::memory:".into(),
                 pool_size: 1,
                 retry_count: 0,
             },
-            aster_drive_metrics::NoopMetrics::arc(),
+            &aster_drive_metrics::NoopMetrics::arc(),
         )
         .await
-        .unwrap();
+        .unwrap()
+        .writer()
+        .clone();
         crate::storage::connectors::test_support::migrate_current_storage_test_schema(&db).await;
         let config = connector_config(
             OneDriveAccountMode::Personal,

@@ -25,8 +25,8 @@ pub(in crate::services::task) use lane::TaskLane;
 use lane::{TASK_LANES, TaskLaneConfig, task_lane_configs};
 
 use super::{
-    TASK_DRAIN_MAX_ROUNDS, TASK_HEARTBEAT_INTERVAL_SECS, TASK_PROCESSING_STALE_SECS,
-    task_expiration_from, truncate_error,
+    TASK_DRAIN_MAX_ROUNDS, TASK_HEARTBEAT_INTERVAL, TASK_LEASE_TTL, task_expiration_from,
+    truncate_error,
 };
 
 pub use maintenance::{cleanup_expired, drain};

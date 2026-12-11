@@ -159,6 +159,8 @@ pub(super) struct ArchiveRawEntry {
     pub(super) index: usize,
     pub(super) raw_name: String,
     pub(super) display_name: String,
+    // TODO(1.0): `zip_utf8`, the field's name in archive preview entries written before v0.2.3;
+    // remove when stored entries of that shape are rewritten or no longer kept.
     #[serde(default, alias = "zip_utf8")]
     pub(super) raw_name_utf8: bool,
     pub(super) kind: ArchivePreviewEntryKind,

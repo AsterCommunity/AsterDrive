@@ -76,9 +76,8 @@ impl QiniuDriver {
     async fn get_bucket_cors(&self) -> Result<(Vec<CorsRule>, Option<String>)> {
         let response = self.cors_request(Method::GET, None).await?;
         let request_id = http::request_id(&response);
-        let body = read_reqwest_body_limited(response, "Kodo CORS configuration", MAX_JSON_BYTES,
-            |_| invalid("Kodo CORS response exceeds AsterDrive's 64 KiB limit or could not be read; configuration was not truncated"),
-        ).await?;
+        let body = read_reqwest_body_limited(response, MAX_JSON_BYTES).await
+        .map_err(|_| invalid("Kodo CORS response exceeds AsterDrive's 64 KiB limit or could not be read; configuration was not truncated"))?;
         Ok((parse_rules(&body)?, request_id))
     }
 

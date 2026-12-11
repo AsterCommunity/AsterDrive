@@ -96,6 +96,7 @@ pub async fn request_email_change(
     )
     .await?;
     outbox::enqueue(
+        &state.forge_stores().mail_outbox,
         &txn,
         &normalized_email,
         Some(&updated.username),
@@ -174,6 +175,7 @@ pub async fn resend_email_change(
         Err(err) => return Err(err),
     };
     outbox::enqueue(
+        &state.forge_stores().mail_outbox,
         &txn,
         &pending_email,
         Some(&user.username),
@@ -251,6 +253,7 @@ pub async fn request_password_reset(
         Err(err) => return Err(err),
     };
     outbox::enqueue(
+        &state.forge_stores().mail_outbox,
         &txn,
         &user.email,
         Some(&user.username),
@@ -325,6 +328,7 @@ pub async fn confirm_password_reset(
     let updated = update_password_in_connection(&txn, existing_user, new_password_hash).await?;
     let site_name = branding::title_or_default(state.runtime_config());
     outbox::enqueue(
+        &state.forge_stores().mail_outbox,
         &txn,
         &updated.email,
         Some(&updated.username),
@@ -444,6 +448,7 @@ pub async fn confirm_contact_verification(
                 active.update(&txn).await.map_err(map_user_email_db_err)?;
                 if let Some(previous_email) = previous_email.as_deref() {
                     outbox::enqueue(
+                        &state.forge_stores().mail_outbox,
                         &txn,
                         previous_email,
                         Some(&username),

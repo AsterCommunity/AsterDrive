@@ -1,9 +1,9 @@
+use aster_forge_db::clock::WaitBound;
 use aster_forge_tasks::TaskExecutionContext;
 use std::time::{Duration as StdDuration, Instant};
 
 use async_trait::async_trait;
 use futures::StreamExt;
-use sha2::Digest;
 use tokio::io::AsyncWriteExt;
 
 use crate::errors::{AsterError, MapAsterErr, Result};
@@ -43,6 +43,7 @@ impl OfflineDownloadEngine for BuiltinHttpOfflineDownloadEngine {
         request: OfflineDownloadStartRequest,
         steps: &mut [TaskStepInfo],
     ) -> Result<OfflineDownloadComplete> {
+        let clock = &state.forge_stores.clock;
         let lease_guard = context.lease_guard();
         let resolved = resolve_source_host(&request.url).await?;
         let client =
@@ -90,7 +91,7 @@ impl OfflineDownloadEngine for BuiltinHttpOfflineDownloadEngine {
                 "create offline download temp file",
                 AsterError::storage_driver_error,
             )?;
-        let mut hasher = aster_forge_crypto::new_sha256();
+        let mut hasher = aster_forge_crypto::Sha256Hasher::new();
         let mut written = 0_i64;
         let progress_total = declared_content_length.unwrap_or(0).max(0);
         let mut last_progress = Instant::now()
@@ -135,6 +136,7 @@ impl OfflineDownloadEngine for BuiltinHttpOfflineDownloadEngine {
                     TASK_STEP_DOWNLOAD_SOURCE,
                     Some(&status_text),
                     Some((written, progress_total.max(written))),
+                    clock.now_unlocked(WaitBound::NoLock)?,
                 )?;
                 mark_task_progress(
                     state,
@@ -169,7 +171,7 @@ impl OfflineDownloadEngine for BuiltinHttpOfflineDownloadEngine {
                 "offline download source returned an empty file",
             ));
         }
-        let sha256 = aster_forge_crypto::sha256_digest_to_hex(&hasher.finalize());
+        let sha256 = hasher.finalize_hex();
         verify_expected_sha256(request.expected_sha256.as_deref(), &sha256)?;
 
         Ok(OfflineDownloadComplete::new(

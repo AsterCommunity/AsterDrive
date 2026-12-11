@@ -1,12 +1,13 @@
 //! Bounded, resumable folder-tree delete/restore tasks.
 
+use aster_forge_db::clock::WaitBound;
 use aster_forge_db::transaction;
 use aster_forge_tasks::{
-    TaskDedupeKey, TaskExecutionContext, TaskLeaseGuard, TaskStepInfo, set_task_step_active,
+    TaskExecutionContext, TaskLeaseGuard, TaskStepInfo, set_task_step_active,
     set_task_step_succeeded,
 };
 use chrono::Utc;
-use sea_orm::{ActiveModelTrait, ConnectionTrait, Set};
+use sea_orm::{ActiveModelTrait, Set};
 
 use crate::db::repository::{
     background_task_repo, file_repo, folder_repo, folder_tree_operation_repo, lock_namespace_repo,
@@ -191,7 +192,7 @@ fn folder_tree_dedupe_key(
     scope: WorkspaceStorageScope,
     root: &folder_entity::Model,
     operation: FolderTreeMutationOperation,
-) -> Result<TaskDedupeKey> {
+) -> Result<aster_forge_utils::idempotency_key::IdempotencyKey> {
     let scope_key = match scope {
         WorkspaceStorageScope::Personal { user_id } => format!("personal:{user_id}"),
         WorkspaceStorageScope::Team { team_id, .. } => format!("team:{team_id}"),
@@ -200,11 +201,13 @@ fn folder_tree_dedupe_key(
         FolderTreeMutationOperation::Delete => "delete",
         FolderTreeMutationOperation::Restore => "restore",
     };
-    Ok(TaskDedupeKey::new(format!(
-        "folder-tree:{scope_key}:{}:{operation_key}:{}",
-        root.id,
-        root.updated_at.timestamp_micros()
-    ))?)
+    Ok(aster_forge_utils::idempotency_key::IdempotencyKey::parse(
+        &format!(
+            "folder-tree:{scope_key}:{}:{operation_key}:{}",
+            root.id,
+            root.updated_at.timestamp_micros()
+        ),
+    )?)
 }
 
 pub(crate) async fn process_folder_tree_mutation_task(
@@ -212,6 +215,7 @@ pub(crate) async fn process_folder_tree_mutation_task(
     task: &background_task::Model,
     context: TaskExecutionContext,
 ) -> Result<()> {
+    let clock = &state.forge_stores.clock;
     let lease_guard = context.lease_guard().clone();
     let payload = decode_payload_as::<FolderTreeMutationTask>(task)?;
     let scope = task_scope(task)?;
@@ -226,12 +230,14 @@ pub(crate) async fn process_folder_tree_mutation_task(
             TASK_STEP_WAITING,
             Some("Worker claimed task"),
             None,
+            clock.now_unlocked(WaitBound::NoLock)?,
         )?;
         set_task_step_active(
             &mut steps,
             TASK_STEP_FOLDER_TREE,
             Some("Scanning folder tree"),
             None,
+            clock.now_unlocked(WaitBound::NoLock)?,
         )?;
         mark_task_progress(
             state,
@@ -533,6 +539,7 @@ async fn finalize_operation(
     token: &str,
     steps: &mut [TaskStepInfo],
 ) -> Result<()> {
+    let clock = &state.forge_stores.clock;
     let lock_tokens = [token.to_string()];
     context.ensure_active()?;
     let now = Utc::now();
@@ -693,6 +700,7 @@ async fn finalize_operation(
                     TASK_STEP_FOLDER_TREE,
                     Some("Folder tree mutation finished"),
                     Some((progress, progress)),
+                    clock.now_unlocked(WaitBound::NoLock)?,
                 )?;
                 let task_result = FolderTreeMutationTaskResult {
                     file_count,
@@ -883,7 +891,7 @@ async fn cleanup_operation(state: &PrimaryAppState, task_id: i64, token: &str) {
 ///
 /// Callers must provide a transaction-backed connection because lock deletion and namespace
 /// generation changes form one atomic cleanup operation.
-pub(super) async fn cleanup_terminal_operation_on<C: ConnectionTrait>(
+pub(super) async fn cleanup_terminal_operation_on<C: aster_forge_db::transaction::InTransaction>(
     db: &C,
     task: &background_task::Model,
 ) -> Result<()> {
@@ -917,7 +925,7 @@ pub(super) async fn cleanup_terminal_operation_on<C: ConnectionTrait>(
     Ok(())
 }
 
-async fn enforce_task_root_lock<C: ConnectionTrait>(
+async fn enforce_task_root_lock<C: aster_forge_db::transaction::InTransaction>(
     db: &C,
     root: &folder_entity::Model,
     tokens: &[String],
@@ -994,15 +1002,13 @@ mod tests {
         Frame, MAX_BACKGROUND_DEPTH, TASK_STEP_FOLDER_TREE, TASK_STEP_WAITING,
         ensure_background_depth, should_preserve_resumable_state, take_next_child_frame,
     };
-    use crate::config::DatabaseConfig;
-    use crate::db::repository::{background_task_repo, config_repo, folder_repo, lock_repo};
+    use crate::db::repository::{background_task_repo, folder_repo, lock_repo};
     use crate::services::task::spec::{self, FolderTreeMutationTask};
     use crate::services::task::types::{
         FolderTreeMutationOperation, FolderTreeMutationTaskPayload, FolderTreeMutationTaskResult,
         TaskPayload, TaskResult,
     };
     use crate::services::workspace::storage::WorkspaceStorageScope;
-    use aster_drive_migration::Migrator;
     use aster_drive_model::entities::{
         background_task, file, file_blob, folder, resource_lock, user,
     };
@@ -1011,41 +1017,59 @@ mod tests {
         LockRootKind, StoredLockOwnerInfo, StoredTaskPayload, StoredTaskSteps, UserRole,
         UserStatus,
     };
+    use aster_forge_db::DatabaseConfig;
     use aster_forge_file_classification::FileCategory;
 
     async fn build_test_state() -> crate::runtime::PrimaryAppState {
-        let db = crate::db::connect_with_metrics(
+        let db = crate::db::connection::open(
             &DatabaseConfig {
                 url: "sqlite::memory:".into(),
                 pool_size: 1,
                 retry_count: 0,
             },
-            aster_drive_metrics::NoopMetrics::arc(),
+            &aster_drive_metrics::NoopMetrics::arc(),
         )
         .await
-        .expect("folder-tree memory test DB should connect");
-        Migrator::up(&db, None)
-            .await
-            .expect("folder-tree memory test migrations should apply");
-        config_repo::ensure_defaults_with_env(&db, &|_| None)
-            .await
-            .expect("folder-tree memory test config defaults should exist");
+        .expect("folder-tree memory test DB should connect")
+        .writer()
+        .clone();
+        let forge_stores = crate::db::connection::migrate(
+            &db,
+            aster_forge_utils::id::RuntimeId::generate(),
+            std::sync::Arc::new(aster_forge_utils::time::SystemClock),
+        )
+        .await
+        .expect("folder-tree memory test migrations should apply");
+        crate::db::repository::config_repo::ensure_defaults_with_env(
+            &db,
+            &forge_stores.system_config,
+            &|_| None,
+        )
+        .await
+        .expect("folder-tree memory test config defaults should exist");
         let runtime_config = Arc::new(crate::config::RuntimeConfig::new());
         runtime_config
-            .reload(&db)
+            .reload(&forge_stores.system_config)
             .await
             .expect("folder-tree memory test runtime config should reload");
-        let cache = aster_forge_cache::create_cache(&aster_forge_cache::CacheConfig {
-            ..Default::default()
-        })
-        .await;
+        let cache = aster_forge_cache::create_cache(
+            &aster_forge_cache::CacheConfig {
+                ..Default::default()
+            },
+            aster_forge_cache::CacheBackendFailurePolicy::ReturnError,
+            aster_forge_cache::CacheMetrics::disabled(),
+        )
+        .await
+        .expect("the test cache should build");
         let storage_change_bus = crate::services::events::storage_change::StorageChangeBus::new(
             crate::services::events::storage_change::STORAGE_CHANGE_CHANNEL_CAPACITY,
         );
 
         crate::runtime::PrimaryAppState {
-            audit_writer: crate::runtime::test_support::audit_writer(&db).await,
+            audit_writer: crate::runtime::test_support::audit_writer(&forge_stores).await,
             db_handles: aster_forge_db::DbHandles::single(db),
+            forge_stores: forge_stores.clone(),
+            rate_limiter: crate::runtime::test_support::memory_rate_limiter().await,
             driver_registry: Arc::new(
                 crate::storage::DriverRegistry::noop()
                     .expect("built-in storage connector registry"),
@@ -1054,7 +1078,9 @@ mod tests {
             policy_snapshot: Arc::new(crate::storage::PolicySnapshot::new()),
             config: Arc::new(crate::config::Config::default()),
             cache,
-            config_sync: aster_forge_config::ConfigSyncRuntime::disabled_for_test("aster_drive"),
+            config_sync: aster_forge_config::ConfigSyncRuntime::disabled_for_test(
+                crate::config::PRODUCT_NAMESPACE,
+            ),
             metrics: aster_drive_metrics::NoopMetrics::arc(),
             mail_sender: aster_forge_mail::memory_sender(),
             storage_change_bus,
@@ -2169,9 +2195,13 @@ mod tests {
         let task = background_task_repo::find_by_id(state.writer_db(), created.id)
             .await
             .expect("folder-tree task should reload for terminal cleanup");
-        super::cleanup_terminal_operation_on(state.writer_db(), &task)
+        let txn = aster_forge_db::transaction::begin(state.writer_db())
+            .await
+            .unwrap();
+        super::cleanup_terminal_operation_on(&txn, &task)
             .await
             .expect("terminal cleanup should ignore unrelated locks");
+        aster_forge_db::transaction::commit(txn).await.unwrap();
         assert!(
             lock_repo::find_by_token(state.writer_db(), &unrelated_lock.token)
                 .await

@@ -400,7 +400,7 @@ pub fn oidc_email_required_flow<B>(resp: &ServiceResponse<B>) -> String {
         .expect("email required redirect should include flow token");
     if let Some(cookie) = resp
         .response()
-        .cookies()
+        .cookies_0_18()
         .find(|c| c.name().starts_with("aster_external_recovery_"))
     {
         super::remember_recovery_cookie(

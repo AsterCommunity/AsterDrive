@@ -513,42 +513,98 @@ impl AsterError {
 
 impl From<sea_orm::DbErr> for AsterError {
     fn from(e: sea_orm::DbErr) -> Self {
-        let database_error_kind = aster_forge_db::database_error_kind(&e);
-        let error = match e {
+        match e {
             sea_orm::DbErr::RecordNotFound(msg) => Self::record_not_found(msg),
-            other => Self::database_operation(other.to_string()),
+            other => aster_forge_db::DbError::from(other).into(),
+        }
+    }
+}
+
+impl From<aster_forge_db::DbError> for AsterError {
+    /// The message is the redacted `Display` (stage, class and codes, never driver text); a 5xx
+    /// response shows only the error type.
+    fn from(value: aster_forge_db::DbError) -> Self {
+        use aster_forge_db::{DbError, DriverStage};
+
+        let kind = value.database_error_kind();
+        let error = match &value {
+            DbError::Driver(driver) if driver.stage() == DriverStage::Connect => {
+                Self::database_connection(value.to_string())
+            }
+            DbError::CommitOutcomeUnknown(_) => {
+                Self::database_operation(value.to_string()).with_database_commit_outcome_uncertain()
+            }
+            DbError::Config(_)
+            | DbError::Tls(_)
+            | DbError::UnsupportedUrlScheme { .. }
+            | DbError::BackendNotCompiled { .. } => Self::config_error(value.to_string()),
+            DbError::Driver(_)
+            | DbError::Timeout { .. }
+            | DbError::Inferred { .. }
+            | DbError::ReaderAlreadyAttached => Self::database_operation(value.to_string()),
         };
-        match database_error_kind {
+        match kind {
             Some(kind) => error.with_database_error_kind(kind),
             None => error,
         }
     }
 }
 
-impl From<aster_forge_db::DbError> for AsterError {
-    fn from(value: aster_forge_db::DbError) -> Self {
+impl From<aster_forge_audit::AuditLogStoreError> for AsterError {
+    fn from(value: aster_forge_audit::AuditLogStoreError) -> Self {
         match value {
-            aster_forge_db::DbError::DatabaseConnection(message) => {
-                Self::database_connection(message)
+            aster_forge_audit::AuditLogStoreError::Database(error) => error.into(),
+            other => Self::internal_error(other.to_string()),
+        }
+    }
+}
+
+impl From<aster_forge_audit::AuditLogQueryError> for AsterError {
+    fn from(value: aster_forge_audit::AuditLogQueryError) -> Self {
+        match value {
+            aster_forge_audit::AuditLogQueryError::CursorOrderMismatch { .. } => {
+                validation_error_with_code(
+                    ApiErrorCode::ValidationAuditCursorInvalid,
+                    "the audit log cursor belongs to another sort order",
+                )
             }
-            aster_forge_db::DbError::DatabaseOperation(message) => {
-                Self::database_operation(message)
+            aster_forge_audit::AuditLogQueryError::Database(error) => error.into(),
+        }
+    }
+}
+
+impl From<aster_forge_mail::MailOutboxStoreError> for AsterError {
+    fn from(value: aster_forge_mail::MailOutboxStoreError) -> Self {
+        match value {
+            aster_forge_mail::MailOutboxStoreError::Database(error) => error.into(),
+            aster_forge_mail::MailOutboxStoreError::InvalidEntry { .. } => {
+                Self::validation_error(value.to_string())
             }
-            aster_forge_db::DbError::DatabaseOperationClassified { message, kind } => {
-                Self::database_operation(message).with_database_error_kind(kind)
+            other => Self::internal_error(other.to_string()),
+        }
+    }
+}
+
+impl From<aster_forge_config::SystemConfigStoreError> for AsterError {
+    fn from(value: aster_forge_config::SystemConfigStoreError) -> Self {
+        use aster_forge_config::SystemConfigStoreError;
+
+        match value {
+            SystemConfigStoreError::KeyNotFound { key } => {
+                Self::record_not_found(format!("config key '{key}'"))
             }
-            aster_forge_db::DbError::CommitOutcomeUnknown { message, kind } => {
-                let error = Self::database_operation(message);
-                let error = match kind {
-                    Some(kind) => error.with_database_error_kind(kind),
-                    None => error,
-                };
-                error.with_database_commit_outcome_uncertain()
+            SystemConfigStoreError::SystemKeyDeletionForbidden { .. } => {
+                Self::auth_forbidden("cannot delete system configuration")
             }
-            aster_forge_db::DbError::RetryExhausted => {
-                Self::database_operation("database retry exhausted")
+            SystemConfigStoreError::SensitivityOnSystemKey { .. }
+            | SystemConfigStoreError::SensitivityRemoval { .. } => {
+                Self::validation_error(value.to_string())
             }
-            aster_forge_db::DbError::NonRetryable(message) => Self::database_operation(message),
+            SystemConfigStoreError::InvalidRegistry(error) => error.into(),
+            SystemConfigStoreError::Database(error) => error.into(),
+            SystemConfigStoreError::UnregisteredSystemKey { .. }
+            | SystemConfigStoreError::Clock(_)
+            | SystemConfigStoreError::AfterInsert(_) => Self::internal_error(value.to_string()),
         }
     }
 }
@@ -587,18 +643,20 @@ impl From<aster_forge_mail::MailConfigError> for AsterError {
 
 impl From<aster_forge_mail::MailDeliveryError> for AsterError {
     fn from(value: aster_forge_mail::MailDeliveryError) -> Self {
+        use aster_forge_mail::MailDeliveryError;
+        let message = value.to_string();
         match value {
-            aster_forge_mail::MailDeliveryError::NotConfigured(message) => {
-                Self::mail_not_configured(message)
-            }
-            aster_forge_mail::MailDeliveryError::InvalidMessage(message) => {
+            MailDeliveryError::NotConfigured(_) => Self::mail_not_configured(message),
+            MailDeliveryError::InvalidAddress { .. } | MailDeliveryError::Message(_) => {
                 Self::validation_error(message)
             }
-            aster_forge_mail::MailDeliveryError::Config(message) => Self::config_error(message),
-            aster_forge_mail::MailDeliveryError::Delivery(message) => {
+            MailDeliveryError::Tls(_) => Self::config_error(message),
+            MailDeliveryError::Smtp(_) | MailDeliveryError::TimedOut { .. } => {
                 Self::mail_delivery_failed(message)
             }
-            aster_forge_mail::MailDeliveryError::Internal(message) => Self::internal_error(message),
+            MailDeliveryError::ClaimEnded | MailDeliveryError::NotSent => {
+                Self::internal_error(message)
+            }
         }
     }
 }
@@ -611,20 +669,29 @@ impl From<aster_forge_api::ApiError> for AsterError {
 
 impl From<aster_forge_config::ConfigCoreError> for AsterError {
     fn from(value: aster_forge_config::ConfigCoreError) -> Self {
+        use aster_forge_config::ConfigCoreError;
         match value {
-            aster_forge_config::ConfigCoreError::InvalidValue(message) => {
-                Self::validation_error(message)
-            }
-            aster_forge_config::ConfigCoreError::UnknownKey(key) => {
+            ConfigCoreError::UnknownKey { key } => {
                 Self::record_not_found(format!("config key '{key}'"))
             }
-            aster_forge_config::ConfigCoreError::Json(error) => {
-                Self::validation_error(error.to_string())
+            // Drive's own normalizers and validators reject with an `AsterError`: keep its kind.
+            ConfigCoreError::RejectedValue { source, .. } => {
+                match source.downcast::<AsterError>() {
+                    Ok(error) => *error,
+                    Err(source) => Self::validation_error(source.to_string()),
+                }
             }
-            aster_forge_config::ConfigCoreError::Store(message)
-            | aster_forge_config::ConfigCoreError::Notification(message) => {
-                Self::internal_error(message)
-            }
+            ConfigCoreError::InvalidValue { .. }
+            | ConfigCoreError::InvalidStorageValue { .. }
+            | ConfigCoreError::InvalidSetting { .. }
+            | ConfigCoreError::Json(_) => Self::validation_error(value.to_string()),
+            ConfigCoreError::InvalidDefinition { .. }
+            | ConfigCoreError::InvalidSection { .. }
+            | ConfigCoreError::Load(_) => Self::config_error(value.to_string()),
+            // A product constant (the namespace), not a setting.
+            ConfigCoreError::Store(_)
+            | ConfigCoreError::Notification(_)
+            | ConfigCoreError::ReloadTopic(_) => Self::internal_error(value.to_string()),
         }
     }
 }
@@ -651,16 +718,39 @@ impl From<aster_forge_tasks::TaskCoreError> for AsterError {
             aster_forge_tasks::TaskCoreError::WorkerShutdownRequested { .. } => {
                 precondition_failed_with_code(ApiErrorCode::TaskWorkerShutdownRequested, message)
             }
-            aster_forge_tasks::TaskCoreError::Codec(_)
-            | aster_forge_tasks::TaskCoreError::InvalidValue(_)
-            | aster_forge_tasks::TaskCoreError::Io(_) => Self::internal_error(message),
+            aster_forge_tasks::TaskCoreError::Codec { .. }
+            | aster_forge_tasks::TaskCoreError::KindMismatch { .. }
+            | aster_forge_tasks::TaskCoreError::ProcessingTokenOverflow { .. }
+            | aster_forge_tasks::TaskCoreError::ClaimOverCapacity { .. }
+            | aster_forge_tasks::TaskCoreError::InvalidClaim { .. }
+            | aster_forge_tasks::TaskCoreError::UnknownStep { .. }
+            | aster_forge_tasks::TaskCoreError::ShutdownBudgetTooLong { .. }
+            // A heartbeat slower than half the lease: Drive's constants, pinned by a test.
+            | aster_forge_tasks::TaskCoreError::HeartbeatTooSlow { .. }
+            | aster_forge_tasks::TaskCoreError::Io { .. } => Self::internal_error(message),
         }
+    }
+}
+
+impl From<aster_forge_utils::idempotency_key::IdempotencyKeyError> for AsterError {
+    /// Every idempotency key is built by AsterDrive itself, so a refused one is an internal bug.
+    fn from(value: aster_forge_utils::idempotency_key::IdempotencyKeyError) -> Self {
+        Self::internal_error(value.to_string())
     }
 }
 
 impl From<aster_forge_utils::UtilsError> for AsterError {
     fn from(value: aster_forge_utils::UtilsError) -> Self {
         Self::internal_error(value.to_string())
+    }
+}
+
+impl From<aster_forge_utils::time::TimestampProblem> for AsterError {
+    /// The process clock read a time no backend stores: a host clock before 1970 or past 9999, or
+    /// a time source that breaks its contract. A server fault, never a client's. The problem's
+    /// text names the bound, never the reading.
+    fn from(value: aster_forge_utils::time::TimestampProblem) -> Self {
+        Self::internal_error(format!("the server clock reading is not storable: {value}"))
     }
 }
 
@@ -720,28 +810,30 @@ fn csrf_error(
 
 impl From<aster_forge_file_classification::FileClassificationError> for AsterError {
     fn from(error: aster_forge_file_classification::FileClassificationError) -> Self {
-        Self::validation_error(error.message())
+        Self::validation_error(error.to_string())
     }
 }
 
 impl From<aster_forge_external_auth::ExternalAuthError> for AsterError {
     fn from(error: aster_forge_external_auth::ExternalAuthError) -> Self {
+        use aster_forge_external_auth::ExternalAuthError;
+        let message = error.to_string();
         match error {
-            aster_forge_external_auth::ExternalAuthError::Validation(message) => {
+            ExternalAuthError::InvalidInput { .. } => Self::validation_error(message),
+            ExternalAuthError::DriverNotRegistered { .. }
+            | ExternalAuthError::DriverAlreadyRegistered { .. }
+            | ExternalAuthError::DriverDescriptorMismatch { .. }
+            | ExternalAuthError::ProtocolMismatch { .. }
+            | ExternalAuthError::HttpClient(_)
+            | ExternalAuthError::Tls(_) => Self::config_error(message),
+            // Discovery fails on the provider settings (issuer URL, network): a bad request to
+            // the administrator testing them. Every later step rejects the sign-in attempt,
+            // whatever went wrong in it.
+            ExternalAuthError::Provider(failure) if failure.step().is_discovery() => {
                 Self::validation_error(message)
             }
-            aster_forge_external_auth::ExternalAuthError::Config(message) => {
-                Self::config_error(message)
-            }
-            aster_forge_external_auth::ExternalAuthError::InvalidCredentials(message) => {
-                Self::auth_invalid_credentials(message)
-            }
-            aster_forge_external_auth::ExternalAuthError::State(message) => {
-                Self::database_operation(message)
-            }
-            aster_forge_external_auth::ExternalAuthError::Internal(message) => {
-                Self::internal_error(message)
-            }
+            ExternalAuthError::Provider(_) => Self::auth_invalid_credentials(message),
+            ExternalAuthError::InvalidStored { .. } => Self::internal_error(message),
         }
     }
 }
@@ -1402,27 +1494,61 @@ mod tests {
 
     #[test]
     fn forge_external_auth_errors_preserve_product_error_categories() {
+        use aster_forge_external_auth::{
+            ExternalAuthError, ExternalAuthFieldProblem, ExternalAuthProviderKind, ProviderFailure,
+            ProviderProblem, ProviderStep,
+        };
+        let provider =
+            |step, problem| ExternalAuthError::Provider(ProviderFailure::new(step, problem));
         let cases = [
             (
-                aster_forge_external_auth::ExternalAuthError::validation_error("validation"),
+                ExternalAuthError::InvalidInput {
+                    field: "client_id",
+                    problem: ExternalAuthFieldProblem::Empty,
+                },
                 "E005",
             ),
             (
-                aster_forge_external_auth::ExternalAuthError::config_error("config"),
+                ExternalAuthError::DriverNotRegistered {
+                    kind: ExternalAuthProviderKind::Oidc,
+                },
                 "E003",
             ),
             (
-                aster_forge_external_auth::ExternalAuthError::auth_invalid_credentials(
-                    "credentials",
+                provider(ProviderStep::Discovery, ProviderProblem::Request),
+                "E005",
+            ),
+            (
+                provider(ProviderStep::Jwks, ProviderProblem::InvalidResponse),
+                "E005",
+            ),
+            (
+                provider(
+                    ProviderStep::TokenExchange,
+                    ProviderProblem::Refused { error_code: None },
                 ),
                 "E010",
             ),
             (
-                aster_forge_external_auth::ExternalAuthError::state_error("state"),
-                "E002",
+                provider(ProviderStep::TokenExchange, ProviderProblem::Request),
+                "E010",
             ),
             (
-                aster_forge_external_auth::ExternalAuthError::internal_error("internal"),
+                provider(ProviderStep::IdToken, ProviderProblem::IdTokenRejected),
+                "E010",
+            ),
+            (
+                provider(
+                    ProviderStep::Userinfo,
+                    ProviderProblem::InvalidClaim { claim: "email" },
+                ),
+                "E010",
+            ),
+            (
+                ExternalAuthError::InvalidStored {
+                    field: "client_secret",
+                    problem: ExternalAuthFieldProblem::Missing,
+                },
                 "E004",
             ),
         ];
@@ -1435,19 +1561,21 @@ mod tests {
 
     #[test]
     fn forge_database_errors_preserve_classification_and_commit_uncertainty() {
-        let classified = AsterError::from(aster_forge_db::DbError::database_operation_classified(
-            "deadlock",
-            aster_forge_db::DatabaseErrorKind::Deadlock,
-        ));
+        let classified = AsterError::from(aster_forge_db::DbError::Inferred {
+            kind: aster_forge_db::DatabaseErrorKind::Deadlock,
+            what: "deadlock",
+        });
         assert_eq!(
             classified.database_error_kind(),
             Some(aster_forge_db::DatabaseErrorKind::Deadlock)
         );
         assert!(!classified.database_commit_outcome_uncertain());
 
-        let uncertain = AsterError::from(aster_forge_db::DbError::commit_outcome_unknown(
-            "connection lost after commit",
-            None,
+        let uncertain = AsterError::from(aster_forge_db::DbError::CommitOutcomeUnknown(
+            aster_forge_db::DriverError::new(
+                aster_forge_db::DriverStage::Commit,
+                sea_orm::DbErr::Custom("connection lost after commit".to_string()),
+            ),
         ));
         assert!(uncertain.database_commit_outcome_uncertain());
         assert_eq!(uncertain.database_error_kind(), None);
@@ -2153,5 +2281,25 @@ mod tests {
         assert!(payload["error"].get("internal_code").is_none());
         assert!(payload["error"].get("subcode").is_none());
         assert!(payload["error"].get("api_code").is_none());
+    }
+
+    #[test]
+    fn unstorable_clock_readings_are_one_internal_error() {
+        use aster_forge_utils::time::TimestampProblem;
+        for problem in [
+            TimestampProblem::LeapSecond,
+            TimestampProblem::BeforeYear1000,
+            TimestampProblem::AfterYear9999,
+            TimestampProblem::BeforeUnixEpoch,
+        ] {
+            let error = AsterError::from(problem);
+            assert!(matches!(error, AsterError::InternalError(_)), "{problem:?}");
+            assert_eq!(error.code(), "E004");
+            assert_eq!(error.http_status(), StatusCode::INTERNAL_SERVER_ERROR);
+            assert!(
+                error.message().contains(&problem.to_string()),
+                "{problem:?}: {error}"
+            );
+        }
     }
 }

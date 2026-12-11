@@ -35,7 +35,7 @@ pub async fn find_by_flow_token_hash<C: ConnectionTrait>(
 /// a writer transaction and held through factor consumption, session insertion and commit.
 /// SQLite has no SELECT FOR UPDATE: an initial no-op UPDATE acquires its writer reservation
 /// before any transactional snapshot read, avoiding a deferred read-to-write upgrade race.
-pub async fn lock_for_verification<C: ConnectionTrait>(
+pub async fn lock_for_verification<C: aster_forge_db::transaction::InTransaction>(
     db: &C,
     flow_token_hash: &str,
 ) -> Result<Option<mfa_login_flow::Model>> {
@@ -52,7 +52,15 @@ pub async fn lock_for_verification<C: ConnectionTrait>(
             .await
             .map_err(AsterError::from)?;
     }
-    query.one_for_update(db).await.map_err(AsterError::from)
+    query
+        .one_for_update(db)
+        .await
+        .map(|locked| {
+            locked
+                .into_option()
+                .map(aster_forge_db::lock::Locked::into_row)
+        })
+        .map_err(AsterError::from)
 }
 
 /// Increments a flow's attempt count only from the expected value, below the

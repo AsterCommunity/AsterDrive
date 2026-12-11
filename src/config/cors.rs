@@ -335,7 +335,7 @@ mod tests {
 
     use crate::config::RuntimeConfig;
     use crate::config::definitions::CONFIG_CATEGORY_NETWORK;
-    use aster_forge_db::system_config;
+    use aster_forge_config::SystemConfigEntry;
     use aster_forge_middleware::actix::cors::CorsAllowedOrigins;
 
     use super::{
@@ -348,8 +348,8 @@ mod tests {
         validate_runtime_cors_combination,
     };
 
-    fn config_model(key: &str, value: &str) -> system_config::Model {
-        system_config::Model {
+    fn config_model(key: &str, value: &str) -> SystemConfigEntry {
+        SystemConfigEntry {
             id: 0,
             key: key.to_string(),
             value: value.to_string(),

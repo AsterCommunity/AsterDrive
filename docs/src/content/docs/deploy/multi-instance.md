@@ -31,7 +31,7 @@ description: AsterDrive 多 Primary 负载均衡部署契约，覆盖共享依�
 | --- | --- |
 | 权威数据库 | 使用同一份 PostgreSQL 或 MySQL；cluster 不接受 SQLite |
 | Cache | `[cache].backend = "redis"`，并连接同一份共享缓存 |
-| 配置与事件通知 | `[config_sync].backend = "redis"`，所有实例使用相同 endpoint 和 topic |
+| 配置与事件通知 | `[config_sync].backend = "redis"`，所有实例使用相同 endpoint（包括 Redis 数据库编号） |
 | 存储数据面 | 默认策略以及用户、团队可能命中的策略必须从每个 Primary 可访问 |
 | 静态密钥 | `jwt_secret`、`share_cookie_secret`、`direct_link_secret`、`mfa_secret_key`、`storage_credential_secret_key` 在所有 Primary 上保持一致 |
 | 内部代理密钥 | 使用 reverse tunnel 时，所有 Primary 使用相同的 `internal_proxy_secret` |
@@ -89,11 +89,16 @@ Kubernetes、Ingress controller 和其他负载均衡器应只把 `/health/ready
 
 周期任务由共享数据库 lease 选出一个 owner，standby 在 owner 退出或 lease 过期后接管。普通后台任务通过数据库 claim、lease 和 fencing token 防止两个 Primary 同时提交同一任务结果。实例故障时，正在使用本地临时文件的任务可能从重试点重新执行，而不是从中断的字节位置继续。
 
-## 限流不是全局计数
+## 限流的跨实例边界
 
-AsterDrive 的 HTTP Governor 和 WebDAV IP token bucket 在每个进程内独立计数。两个 Primary 后面的同一客户端可能分别消耗两份 burst 配额，所以应用内配置不等于 cluster-wide 全局限流。
+cluster 要求 `[cache].backend = "redis"`，因此 HTTP 的 `auth`、`public`、`api`、`write` 四组限流在所有 Primary 之间共享同一份计数。例外有两个：
 
-如果需要严格的全局入口配额，在 Ingress、API gateway 或负载均衡层执行；AsterDrive 内部限流仍可作为单实例保护。无论在哪一层限流，都要正确配置 `network_trust.trusted_proxies`，只信任实际连接到 AsterDrive 的最后一跳代理。详见[访问限流](/reference/config/rate-limit/#多实例计数边界)。
+- Redis 运行期间不可用时，`auth` 直接拒绝请求；`public`、`api`、`write` 暂时按实例计数，同一客户端最多可获得"实例数 × `burst_size`"的突发配额
+- WebDAV Basic Auth 的来源 IP 限流始终在每个进程内独立计数
+
+Primary 启动时还会检查 Redis 版本不低于 5.0，并默认要求 Redis 不淘汰 key（`maxmemory-policy noeviction`），见[访问限流](/reference/config/rate-limit/#redis-的要求)。
+
+如果需要 Redis 故障时也不放宽的严格全局入口配额，在 Ingress、API gateway 或负载均衡层执行；AsterDrive 内部限流仍可作为第二层保护。无论在哪一层限流，都要正确配置 `network_trust.trusted_proxies`，只信任实际连接到 AsterDrive 的最后一跳代理。详见[访问限流](/reference/config/rate-limit/#多实例计数边界)。
 
 ## 负载均衡器要求
 

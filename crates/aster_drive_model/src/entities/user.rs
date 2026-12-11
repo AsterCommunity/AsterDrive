@@ -24,6 +24,14 @@ pub struct Model {
     /// verification and notifications.
     #[sea_orm(unique)]
     pub email: String,
+    /// Public account identity: a canonical lowercase UUID v4 (`AccountPublicId`), unique and
+    /// never changed; the subject of every session JWT. `ActiveModel::insert` generates it
+    /// ([`ActiveModelBehavior::before_save`]); an `Entity::insert` caller must set it, because
+    /// that path skips `before_save` (the schema refuses a row without one). Not part of API
+    /// responses.
+    #[sea_orm(unique)]
+    #[serde(skip_serializing)]
+    pub public_id: String,
     /// Local password hash (algorithm-tagged string); never serialized to
     /// API responses.
     #[serde(skip_serializing)]
@@ -111,4 +119,18 @@ impl Related<super::storage_policy_group::Entity> for Entity {
     }
 }
 
-impl ActiveModelBehavior for ActiveModel {}
+#[async_trait::async_trait]
+impl ActiveModelBehavior for ActiveModel {
+    /// Every new account gets a fresh public id unless the caller supplied one.
+    async fn before_save<C>(mut self, _db: &C, insert: bool) -> Result<Self, DbErr>
+    where
+        C: ConnectionTrait,
+    {
+        if insert && self.public_id.is_not_set() {
+            self.public_id = sea_orm::ActiveValue::Set(
+                aster_forge_auth::AccountPublicId::generate().to_string(),
+            );
+        }
+        Ok(self)
+    }
+}

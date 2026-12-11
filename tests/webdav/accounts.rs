@@ -5,12 +5,10 @@ use crate::common;
 use actix_web::{App, test, web};
 use aster_drive::config::{RateLimitConfig, RateLimitTier};
 use aster_drive::db::repository::webdav_account_repo;
-use aster_drive_model::entities::{audit_log, team, team_member, user, webdav_account};
+use aster_drive_model::entities::{team, team_member, user, webdav_account};
 use aster_drive_model::types::{AuditAction, TeamMemberRole, UserRole, UserStatus};
 use chrono::Utc;
-use sea_orm::{
-    ActiveModelTrait, ColumnTrait, EntityTrait, IntoActiveModel, PaginatorTrait, QueryFilter, Set,
-};
+use sea_orm::{ActiveModelTrait, IntoActiveModel, Set};
 use serde_json::Value;
 use std::num::{NonZeroU32, NonZeroU64};
 
@@ -112,11 +110,11 @@ async fn webdav_audit_action_count(
     aster_drive::services::ops::audit::flush(state)
         .await
         .unwrap();
-    audit_log::Entity::find()
-        .filter(audit_log::Column::Action.eq(action))
-        .count(state.writer_db())
+    common::audit_entries(&state.forge_stores.audit_logs, None)
         .await
-        .expect("audit log query should succeed")
+        .into_iter()
+        .filter(|entry| entry.action == AsRef::<str>::as_ref(&(action)))
+        .count() as u64
 }
 
 #[actix_web::test]
@@ -786,8 +784,8 @@ async fn test_webdav_account_list_resolves_nested_paths() {
 #[actix_web::test]
 async fn test_webdav_account_rejects_duplicate_username_and_foreign_root_folder() {
     let state = common::setup().await;
-    let db = state.writer_db().clone();
     let mail_sender = state.mail_sender.clone();
+    let mail_outbox = state.forge_stores.mail_outbox.clone();
     let app = create_test_app!(state);
     let (token, _) = register_and_login!(app);
 
@@ -827,7 +825,7 @@ async fn test_webdav_account_rejects_duplicate_username_and_foreign_root_folder(
     let resp = test::call_service(&app, req).await;
     assert_eq!(resp.status(), 201);
 
-    let _ = confirm_latest_contact_verification!(app, db, mail_sender);
+    let _ = confirm_latest_contact_verification!(app, mail_outbox, mail_sender);
 
     let req = test::TestRequest::post()
         .uri("/api/v1/auth/login")
@@ -1195,12 +1193,9 @@ async fn test_webdav_account_test_connection_uses_auth_rate_limit_tier() {
         },
         ..RateLimitConfig::default()
     };
-    let network_trust = state.config.network_trust.clone();
+    let limiters = common::route_limiters_with(&state, &rate_limit);
     let app = test::init_service(App::new().app_data(web::Data::new(state)).service(
-        web::scope("/api/v1").service(aster_drive::api::routes::webdav_accounts::routes(
-            &rate_limit,
-            &network_trust,
-        )),
+        web::scope("/api/v1").service(aster_drive::api::routes::webdav_accounts::routes(&limiters)),
     ))
     .await;
 

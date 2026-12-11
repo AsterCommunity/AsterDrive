@@ -158,25 +158,30 @@ mod tests {
         validate_remote_node_transport, validate_storage_policy_driver,
     };
     use crate::config::{Config, DeploymentProfile};
-    use aster_drive_migration::Migrator;
     use aster_drive_model::entities::managed_follower;
     use aster_drive_model::types::RemoteNodeTransportMode;
     use sea_orm::{ActiveModelTrait, Set};
 
     async fn setup_db() -> sea_orm::DatabaseConnection {
-        let db = crate::db::connect_with_metrics(
-            &crate::config::DatabaseConfig {
+        let db = crate::db::connection::open(
+            &aster_forge_db::DatabaseConfig {
                 url: "sqlite::memory:".into(),
                 pool_size: 1,
                 retry_count: 0,
             },
-            aster_drive_metrics::NoopMetrics::arc(),
+            &aster_drive_metrics::NoopMetrics::arc(),
         )
         .await
-        .expect("deployment topology test database should connect");
-        Migrator::up(&db, None)
-            .await
-            .expect("deployment topology test migrations should run");
+        .expect("deployment topology test database should connect")
+        .writer()
+        .clone();
+        crate::db::connection::migrate(
+            &db,
+            aster_forge_utils::id::RuntimeId::generate(),
+            std::sync::Arc::new(aster_forge_utils::time::SystemClock),
+        )
+        .await
+        .expect("deployment topology test migrations should run");
         db
     }
 

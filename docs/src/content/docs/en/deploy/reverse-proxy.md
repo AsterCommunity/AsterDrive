@@ -191,6 +191,7 @@ The easiest things to miss in this config are:
 - `X-Forwarded-For` is only read by the application when the request source matches `trusted_proxies`
 - if another CDN, L4 load balancer, or cloud gateway sits in front of the reverse proxy, decide which hop is the "last proxy layer" trusted by AsterDrive, then put only that hop's IP / CIDR into `trusted_proxies`
 - without `trusted_proxies`, AsterDrive uses the actual connection source directly and does not trust client IPs from forwarded headers
+- each `trusted_proxies` entry must be a single IP or a CIDR; an invalid entry (a hostname, an empty string, surrounding spaces) fails configuration load instead of being skipped
 
 ### ModSecurity-nginx and large streaming downloads
 

@@ -1,3 +1,4 @@
+use aster_forge_db::clock::WaitBound;
 use aster_forge_tasks::TaskExecutionContext;
 use std::path::PathBuf;
 use std::time::Duration as StdDuration;
@@ -9,7 +10,6 @@ use crate::config::operations;
 use crate::errors::{AsterError, MapAsterErr, Result};
 use crate::runtime::PrimaryAppState;
 use aster_forge_tasks::{TaskStepInfo, set_task_step_active};
-use sha2::Digest;
 use tokio::io::AsyncReadExt;
 
 use super::super::steps::TASK_STEP_DOWNLOAD_SOURCE;
@@ -104,6 +104,7 @@ pub(super) async fn download_with_enabled_engines(
     selection: OfflineDownloadEngineSelection<'_>,
     request: OfflineDownloadStartRequest,
 ) -> Result<OfflineDownloadComplete> {
+    let clock = &state.forge_stores.clock;
     let mut last_error = None;
     let mut request = request;
     let task_dir = request
@@ -171,7 +172,7 @@ pub(super) async fn download_with_enabled_engines(
                 // Builtin hashes during its exclusive stream write; aria2 is
                 // hashed once from this protected handle after completion.
                 if downloaded.sha256.is_empty() {
-                    let mut hasher = aster_forge_crypto::new_sha256();
+                    let mut hasher = aster_forge_crypto::Sha256Hasher::new();
                     let mut buffer = vec![0u8; 64 * 1024];
                     loop {
                         context.ensure_active()?;
@@ -188,8 +189,7 @@ pub(super) async fn download_with_enabled_engines(
                         }
                         hasher.update(&buffer[..read]);
                     }
-                    downloaded.sha256 =
-                        aster_forge_crypto::sha256_digest_to_hex(&hasher.finalize());
+                    downloaded.sha256 = hasher.finalize_hex();
                 }
                 super::verify_expected_sha256(
                     request.expected_sha256.as_deref(),
@@ -219,7 +219,13 @@ pub(super) async fn download_with_enabled_engines(
                 }
                 let next_engine = selection.engine_kinds[index + 1].as_str();
                 let status_text = format!("{} failed; trying {next_engine}", engine_kind.as_str());
-                set_task_step_active(steps, TASK_STEP_DOWNLOAD_SOURCE, Some(&status_text), None)?;
+                set_task_step_active(
+                    steps,
+                    TASK_STEP_DOWNLOAD_SOURCE,
+                    Some(&status_text),
+                    None,
+                    clock.now_unlocked(WaitBound::NoLock)?,
+                )?;
                 mark_task_progress(state, lease_guard, 0, 0, Some(&status_text), steps).await?;
                 last_error = Some(error);
             }

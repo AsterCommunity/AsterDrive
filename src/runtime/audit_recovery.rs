@@ -18,15 +18,49 @@ pub(super) async fn finish_audit(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use aster_forge_db::AuditLogCreate;
+    use aster_forge_audit::AuditLogCreate;
     use aster_forge_runtime::{BufferedWriterState, WriteFailureClass};
+    use sea_orm::ConnectionTrait;
+
+    /// An audit store over a migrated in-memory database. With `drop_table`, its table is gone
+    /// afterwards, so every write fails.
+    async fn audit_store(drop_table: bool) -> aster_forge_audit::AuditLogStore {
+        let db = crate::db::connection::open(
+            &aster_forge_db::DatabaseConfig {
+                url: "sqlite::memory:".into(),
+                pool_size: 1,
+                retry_count: 0,
+            },
+            &aster_drive_metrics::NoopMetrics::arc(),
+        )
+        .await
+        .unwrap()
+        .writer()
+        .clone();
+        let stores = crate::db::connection::migrate(
+            &db,
+            aster_forge_utils::id::RuntimeId::generate(),
+            std::sync::Arc::new(aster_forge_utils::time::SystemClock),
+        )
+        .await
+        .unwrap();
+        if drop_table {
+            db.execute_unprepared("DROP TABLE aster_forge_audit_logs")
+                .await
+                .unwrap();
+        }
+        stores.audit_logs
+    }
 
     async fn failed_writer() -> AuditWriter {
-        let db = sea_orm::Database::connect("sqlite::memory:").await.unwrap();
-        let writer = AuditWriter::new(db);
+        let writer = AuditWriter::new(audit_store(true).await);
         writer.start().await.unwrap();
         writer
             .record(AuditLogCreate {
+                idempotency_key: aster_forge_utils::idempotency_key::IdempotencyKey::parse(
+                    "drive:audit-recovery-test",
+                )
+                .unwrap(),
                 user_id: 0,
                 action: "server_shutdown".into(),
                 entity_type: "system_config".into(),
@@ -35,7 +69,6 @@ mod tests {
                 details: Some(r#"{"safe":true}"#.into()),
                 ip_address: None,
                 user_agent: None,
-                created_at: chrono::Utc::now(),
             })
             .await
             .unwrap();
@@ -101,7 +134,7 @@ mod tests {
             assert_eq!(saved["records"][0]["details"], r#"{"safe":true}"#);
             assert_eq!(
                 saved["records"][0]["action"],
-                writer.unconfirmed()[0].action
+                writer.unconfirmed()[0].request().action
             );
             #[cfg(unix)]
             {
@@ -141,7 +174,7 @@ mod tests {
     async fn clean_or_unstarted_writer_preserves_result_without_creating_recovery_directory() {
         let directory = aster_forge_test::temp::TestTempDir::new("audit-recovery");
         let path = directory.path().join("unused");
-        let writer = AuditWriter::new(sea_orm::Database::connect("sqlite::memory:").await.unwrap());
+        let writer = AuditWriter::new(audit_store(false).await);
         assert!(finish_audit(Ok(()), &writer, &path).await.is_ok());
         assert_eq!(
             finish_audit(Err(io::Error::other("product error")), &writer, &path)
