@@ -25,7 +25,7 @@ use webauthn_rs::prelude::{CreationChallengeResponse, RequestChallengeResponse};
 use webauthn_rs_proto::{AllowCredentials, Mediation, ResidentKeyRequirement};
 
 const TEST_BROWSER_ORIGIN: &str = "http://localhost:8080";
-const TEST_PUBLIC_SITE_ORIGIN: &str = "https://pan.esaps.net";
+const TEST_PUBLIC_SITE_ORIGIN: &str = "https://pan.example.com";
 const TEST_HTTP_SETUP_ORIGIN: &str = "http://192.0.2.10:3000";
 const ONE_SECOND_WINDOW_ELAPSED: Duration = Duration::from_millis(1100);
 
@@ -2040,7 +2040,7 @@ async fn test_setup_does_not_overwrite_existing_public_site_url() {
     aster_drive::services::ops::config::set(
         &state,
         aster_drive::config::site_url::PUBLIC_SITE_URL_KEY,
-        vec!["https://pan-cloudreve.esaps.net".to_string()],
+        vec!["https://pan-cloudreve.example.com".to_string()],
         1,
     )
     .await
@@ -2067,7 +2067,7 @@ async fn test_setup_does_not_overwrite_existing_public_site_url() {
     .await
     .unwrap()
     .expect("public_site_url should exist");
-    assert_eq!(stored.value, r#"["https://pan-cloudreve.esaps.net"]"#);
+    assert_eq!(stored.value, r#"["https://pan-cloudreve.example.com"]"#);
 
     let cookie_config = aster_drive::db::repository::config_repo::find_by_key(
         state.writer_db(),

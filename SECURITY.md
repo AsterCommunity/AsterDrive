@@ -21,7 +21,7 @@ Please do not report security vulnerabilities through public GitHub issues, pull
 Use one of these private channels instead:
 
 - GitHub Private Vulnerability Reporting, if it is available for this repository
-- Email: `report@esaps.net` with a subject starting with `[AsterDrive Security]`
+- Email: `report@astercosm.com` with a subject starting with `[AsterDrive Security]`
 
 Include as much of the following as you reasonably can:
 

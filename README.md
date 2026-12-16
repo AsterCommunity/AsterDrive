@@ -197,7 +197,7 @@ The user and deployment documentation is published with Astro Starlight at [driv
 
 ## Security
 
-- Report vulnerabilities privately through [GitHub Security Advisories](https://github.com/AsterCommunity/AsterDrive/security/advisories/new) or `report@esaps.net` — see [SECURITY.md](SECURITY.md) for the full policy
+- Report vulnerabilities privately through [GitHub Security Advisories](https://github.com/AsterCommunity/AsterDrive/security/advisories/new) or `report@astercosm.com` — see [SECURITY.md](SECURITY.md) for the full policy
 - Published advisories: [github.com/AsterCommunity/AsterDrive/security/advisories](https://github.com/AsterCommunity/AsterDrive/security/advisories)
 - `security.txt` (RFC 9116): [drive.docs.astercosm.com/.well-known/security.txt](https://drive.docs.astercosm.com/.well-known/security.txt)
 
