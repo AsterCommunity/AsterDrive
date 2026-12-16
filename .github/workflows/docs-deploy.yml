@@ -74,9 +74,22 @@ jobs:
       - name: Merge developer documentation
         run: mkdir -p docs/dist/developer && cp -R docs/dist-developer/. docs/dist/developer/
 
-      - uses: actions/upload-pages-artifact@v4
+      # actions/upload-pages-artifact leaves out every dot entry (`--exclude=".[^/]*"`), which drops
+      # `.well-known/security.txt`. Package the site the same way, keeping dot entries, and check
+      # that the file is in the archive.
+      - name: Package Pages artifact
+        run: |
+          tar --dereference --hard-dereference --directory docs/dist \
+            --exclude=.git --exclude=.github \
+            -cf "$RUNNER_TEMP/artifact.tar" .
+          tar -tf "$RUNNER_TEMP/artifact.tar" | grep -qx './.well-known/security.txt'
+
+      - uses: actions/upload-artifact@v7
         with:
-          path: docs/dist
+          name: github-pages
+          path: ${{ runner.temp }}/artifact.tar
+          retention-days: 1
+          if-no-files-found: error
 
   deploy:
     environment:
