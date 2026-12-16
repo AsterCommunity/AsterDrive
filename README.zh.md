@@ -196,7 +196,7 @@ AsterDrive 首次启动时会自动：
 
 ## 安全
 
-- 请通过 [GitHub Security Advisories](https://github.com/AsterCommunity/AsterDrive/security/advisories/new) 或 `report@esaps.net` 私下报告漏洞——完整政策见 [SECURITY.md](SECURITY.md)
+- 请通过 [GitHub Security Advisories](https://github.com/AsterCommunity/AsterDrive/security/advisories/new) 或 `report@astercosm.com` 私下报告漏洞——完整政策见 [SECURITY.md](SECURITY.md)
 - 已发布的安全公告：[github.com/AsterCommunity/AsterDrive/security/advisories](https://github.com/AsterCommunity/AsterDrive/security/advisories)
 - `security.txt`（RFC 9116）：[drive.docs.astercosm.com/.well-known/security.txt](https://drive.docs.astercosm.com/.well-known/security.txt)
 

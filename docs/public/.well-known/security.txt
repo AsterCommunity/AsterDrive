@@ -1,5 +1,5 @@
 Contact: https://github.com/AsterCommunity/AsterDrive/security/advisories/new
-Contact: mailto:report@esaps.net
+Contact: mailto:report@astercosm.com
 Expires: 2027-07-01T00:00:00.000Z
 Preferred-Languages: en, zh
 Policy: https://github.com/AsterCommunity/AsterDrive/blob/master/SECURITY.md

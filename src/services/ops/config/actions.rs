@@ -695,9 +695,9 @@ mod tests {
     #[test]
     fn generated_preview_app_key_prefix_uses_reserved_segment() {
         assert_eq!(
-            generated_preview_app_key_prefix("https://office.esaps.net/hosting/discovery"),
+            generated_preview_app_key_prefix("https://office.example.com/hosting/discovery"),
             format!(
-                "custom.wopi.office.esaps.net.hosting.discovery{PREVIEW_APP_DISCOVERY_GENERATED_SEGMENT}"
+                "custom.wopi.office.example.com.hosting.discovery{PREVIEW_APP_DISCOVERY_GENERATED_SEGMENT}"
             )
         );
     }
@@ -774,7 +774,7 @@ mod tests {
     #[test]
     fn generated_preview_app_suffix_extracts_suffix() {
         assert_eq!(
-            generated_preview_app_suffix("custom.wopi.office.esaps.net__wopi_discovery__word"),
+            generated_preview_app_suffix("custom.wopi.office.example.com__wopi_discovery__word"),
             Some("word")
         );
     }

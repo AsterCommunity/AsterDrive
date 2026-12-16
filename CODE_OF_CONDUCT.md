@@ -39,7 +39,7 @@ This Code of Conduct applies to:
 
 If you experience or witness behavior that violates this Code of Conduct, report it to:
 
-- `report@esaps.net`
+- `report@astercosm.com`
 
 Please include relevant context when possible, such as links, screenshots, timestamps, and a short description of what happened.
 
