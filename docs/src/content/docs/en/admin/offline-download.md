@@ -20,7 +20,7 @@ AsterDrive applies basic protections before dispatching a task:
 
 - Only HTTP/HTTPS URLs are accepted
 - The built-in engine does not follow HTTP redirects; if the source responds with a redirect, use the final real download URL instead
-- Hosts resolving to loopback, private networks, link-local, multicast, documentation-reserved ranges, or cloud metadata addresses are rejected
+- Only ordinary public unicast addresses are allowed. Hosts resolving to loopback, private networks, link-local, multicast, documentation-reserved, cloud metadata or other special-purpose ranges are rejected, including IPv6 tunnel and translation prefixes such as 6to4 and Teredo. Addresses synthesized by DNS64 under the NAT64 prefixes `64:ff9b::/96` and `64:ff9b:1::/48` are checked by the IPv4 address they carry
 - The built-in downloader streams to a temp file and never reads the whole file into memory first
 - SHA-256 verification and workspace import happen only after the download completes
 

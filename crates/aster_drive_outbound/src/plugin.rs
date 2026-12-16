@@ -1,7 +1,6 @@
 //! Host-granted network access. The plugin never receives a pool or a builder.
-use crate::{ClientConfig, Profile};
+use crate::{ClientConfig, Profile, is_public_destination};
 use futures::StreamExt;
-use std::net::IpAddr;
 use std::time::Duration;
 use tokio_util::sync::CancellationToken;
 use url::Url;
@@ -315,38 +314,6 @@ impl PluginTransport {
     }
 }
 
-fn is_public_destination(ip: IpAddr) -> bool {
-    match ip {
-        IpAddr::V4(ip) => {
-            let [a, b, _, _] = ip.octets();
-            !(ip.is_unspecified()
-                || ip.is_loopback()
-                || ip.is_private()
-                || ip.is_link_local()
-                || ip.is_multicast()
-                || ip.is_broadcast()
-                || ip.is_documentation()
-                || a == 0
-                || a >= 240
-                || (a == 100 && b & 0xc0 == 0x40)
-                || (a == 198 && (b == 18 || b == 19))
-                || (a == 192 && b == 0)
-                || (a == 192 && b == 88))
-        }
-        IpAddr::V6(ip) => {
-            if let Some(mapped) = ip.to_ipv4_mapped() {
-                return is_public_destination(IpAddr::V4(mapped));
-            }
-            let segments = ip.segments();
-            // Restrict to ordinary global unicast; reject translation/tunnel/special-purpose ranges.
-            segments[0] & 0xe000 == 0x2000
-                && segments[0] != 0x2002
-                && !(segments[0] == 0x2001 && (segments[1] < 0x0200 || segments[1] == 0x0db8))
-                && !(segments[0] == 0x3fff && segments[1] < 0x1000)
-        }
-    }
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -471,35 +438,6 @@ mod tests {
                 .await
                 .is_err()
         );
-    }
-
-    #[test]
-    fn special_address_families_cannot_bypass_public_egress_policy() {
-        use std::net::{Ipv4Addr, Ipv6Addr};
-        let blocked_v4 = [
-            [127, 0, 0, 1],
-            [10, 2, 1, 4],
-            [169, 254, 169, 254],
-            [100, 67, 6, 8],
-            [192, 0, 0, 1],
-            [198, 18, 0, 1],
-            [240, 0, 0, 1],
-        ];
-        for octets in blocked_v4 {
-            assert!(!is_public_destination(Ipv4Addr::from(octets).into()));
-        }
-        for ip in ["::1", "::ffff:127.0.0.1", "fc00::1", "fe80::1"] {
-            assert!(!is_public_destination(ip.parse().unwrap()));
-        }
-        assert!(!is_public_destination(
-            Ipv6Addr::new(0x2001, 0xdb8, 0, 0, 0, 0, 0, 1).into()
-        ));
-        for octets in [[8, 8, 8, 8], [1, 1, 1, 1]] {
-            assert!(is_public_destination(Ipv4Addr::from(octets).into()));
-        }
-        assert!(is_public_destination(
-            Ipv6Addr::new(0x2001, 0x4860, 0x4860, 0, 0, 0, 0, 0x8888).into()
-        ));
     }
 
     async fn response(bytes: &'static [u8]) -> reqwest::Response {

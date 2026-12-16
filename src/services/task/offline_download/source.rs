@@ -149,35 +149,7 @@ pub(in crate::services::task) async fn resolve_source_host(
 }
 
 pub(super) fn validate_public_download_ip(ip: IpAddr) -> Result<()> {
-    let blocked = match ip {
-        IpAddr::V4(ip) => {
-            let octets = ip.octets();
-            ip.is_unspecified()
-                || ip.is_loopback()
-                || ip.is_private()
-                || ip.is_link_local()
-                || ip.is_multicast()
-                || ip.is_broadcast()
-                || ip.is_documentation()
-                || octets[0] == 0
-                || octets[0] >= 240
-                || octets == [169, 254, 169, 254]
-                || (octets[0] == 100 && (octets[1] & 0xc0 == 0x40))
-                || (octets[0] == 198 && (octets[1] == 18 || octets[1] == 19))
-        }
-        IpAddr::V6(ip) => {
-            if let Some(mapped) = ip.to_ipv4_mapped() {
-                return validate_public_download_ip(IpAddr::V4(mapped));
-            }
-            ip.is_unspecified()
-                || ip.is_loopback()
-                || ip.is_multicast()
-                || ip.segments()[0] & 0xfe00 == 0xfc00
-                || ip.segments()[0] & 0xffc0 == 0xfe80
-                || ip.segments()[0] == 0x2001 && ip.segments()[1] == 0x0db8
-        }
-    };
-    if blocked {
+    if !aster_drive_outbound::is_public_destination(ip) {
         return Err(AsterError::validation_error(
             "offline download host resolves to a blocked address",
         ));

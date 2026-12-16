@@ -1,6 +1,8 @@
 //! Drive-owned transport policy. Provider protocols and credentials stay with callers.
+mod destination;
 mod plugin;
 mod upload;
+pub use destination::is_public_destination;
 pub use plugin::{
     NetworkGrant, PluginHttpRequest, PluginHttpResponse, PluginLimits, PluginTransport,
     PluginTransportError,
