@@ -125,19 +125,33 @@ fn validate_public_download_ip_rejects_sensitive_ipv6_ranges() {
         "::ffff:127.0.0.1".parse().unwrap(),
         "::ffff:10.0.0.1".parse().unwrap(),
         "::ffff:169.254.169.254".parse().unwrap(),
+        "64:ff9b::a00:1".parse().unwrap(),
+        "64:ff9b:1::a00:1".parse().unwrap(),
+        "2002:a00:1::1".parse().unwrap(),
+        "2001:0:4136:e378:8000:63bf:3fff:fdd2".parse().unwrap(),
+        "100::1".parse().unwrap(),
+        "::a00:1".parse().unwrap(),
+        "fec0::1".parse().unwrap(),
     ] {
+        let Err(error) = validate_public_download_ip(IpAddr::V6(ip)) else {
+            panic!("{ip} should be blocked");
+        };
         assert!(
-            validate_public_download_ip(IpAddr::V6(ip)).is_err(),
-            "{ip} should be blocked"
+            matches!(error, crate::errors::AsterError::ValidationError(_)),
+            "{ip}: {error}"
+        );
+        assert_eq!(
+            error.message(),
+            "offline download host resolves to a blocked address"
         );
     }
 
-    assert!(
-        validate_public_download_ip(IpAddr::V6(
-            "2606:2800:220:1:248:1893:25c8:1946".parse().unwrap()
-        ))
-        .is_ok()
-    );
+    for ip in ["2606:2800:220:1:248:1893:25c8:1946", "64:ff9b::808:808"] {
+        assert!(
+            validate_public_download_ip(IpAddr::V6(ip.parse().unwrap())).is_ok(),
+            "{ip} should be allowed"
+        );
+    }
 }
 
 #[test]

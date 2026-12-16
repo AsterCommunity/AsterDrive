@@ -63,7 +63,7 @@ host 检查 `network:<origin>` capability 并记录审计后，创建 `NetworkGr
 授权是精确 HTTPS origin（含端口），拒绝 wildcard、userinfo、fragment 和跨 origin 请求。
 仅允许 GET、HEAD、POST、PUT、PATCH、DELETE，拒绝其余方法（包括 OPTIONS、CONNECT、TRACE）
 以及控制连接/目标/UA 的 header。每次执行验证全部 DNS 答案并固定地址，
-拒绝私网、loopback、link-local、metadata、特殊 IPv4/IPv6 地址；强制直接连接，禁止重定向；条件请求的 `304 Not Modified` 保留原始状态与缓存 header。
+只允许普通公网单播地址（`is_public_destination`，离线下载共用同一检查），拒绝私网、loopback、link-local、metadata 和其他特殊用途 IPv4/IPv6 地址；强制直接连接，禁止重定向；条件请求的 `304 Not Modified` 保留原始状态与缓存 header。
 请求体/响应体默认各 1 MiB，host 上限 16 MiB，默认总期限 15 秒、上限 60 秒。
 响应真实累计字节也受限；host 取消覆盖 DNS、响应头和读体。
 
