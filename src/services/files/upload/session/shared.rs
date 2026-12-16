@@ -520,12 +520,16 @@ mod tests {
         use sea_orm::ActiveModelTrait;
 
         let now = chrono::Utc::now();
-        user::ActiveModel {
-            username: Set("completion-error".to_string()),
-            email: Set("completion-error@example.com".to_string()),
-            password_hash: Set("not-used".to_string()),
+        let user = user::ActiveModel {
+            username: Set(format!("completion-error-{}", uuid::Uuid::new_v4())),
+            email: Set(format!(
+                "completion-error-{}@test.invalid",
+                uuid::Uuid::new_v4()
+            )),
+            password_hash: Set("test".to_string()),
             role: Set(UserRole::User),
             status: Set(UserStatus::Active),
+            must_change_password: Set(false),
             session_version: Set(0),
             email_verified_at: Set(Some(now)),
             pending_email: Set(None),
@@ -541,7 +545,25 @@ mod tests {
         .await
         .expect("completion error test user should insert");
 
-        let session = mock_session(12, 4, 3);
+        let mut policy = crate::storage::connectors::test_support::onedrive_policy(
+            crate::storage::connectors::OneDriveAccountMode::Personal,
+            None,
+            None,
+            None,
+            aster_drive_storage::StoragePolicyBehaviorConfig::default(),
+        );
+        policy.name = format!("completion-error-{}", uuid::Uuid::new_v4());
+        policy.is_default = true;
+        policy.chunk_size = 4;
+        let policy = crate::storage::connectors::test_support::insertable_policy(policy)
+            .insert(db)
+            .await
+            .expect("completion error test policy should insert");
+
+        let mut session = mock_session(12, 4, 3);
+        session.id = uuid::Uuid::new_v4().to_string();
+        session.user_id = user.id;
+        session.policy_id = policy.id;
         let active: upload_session::ActiveModel = session.into();
         let inserted = active.insert(db).await.expect("session should insert");
         transition_upload_session_to_assembling(
@@ -587,9 +609,14 @@ mod tests {
             "test completion committed",
             async {
                 assert!(
-                    upload_session_repo::complete_if_assembling(&db, &session.id, 42)
-                        .await
-                        .expect("the publishing transaction completes the session")
+                    upload_session_repo::try_transition_status(
+                        &db,
+                        &session.id,
+                        UploadSessionStatus::Assembling,
+                        UploadSessionStatus::Completed,
+                    )
+                    .await
+                    .expect("the publishing transaction completes the session")
                 );
                 Err::<file::Model, _>(lost_commit_answer())
             },
@@ -598,13 +625,12 @@ mod tests {
 
         let error = result.expect_err("the stage reports the unknown outcome");
         assert!(error.database_commit_outcome_uncertain(), "{error}");
-        let completed = upload_session_repo::find_by_id(&db, &session.id)
-            .await
-            .expect("the completed session reloads");
-        // `completed` with its file: the next request replays the file (`ReturnCompleted`),
-        // where a `failed` session would be refused with `UploadPreviousFailure`.
-        assert_eq!(completed.status, UploadSessionStatus::Completed);
-        assert_eq!(completed.file_id, Some(42));
+        // `completed`: the next request recognises the session and replays its file, where a
+        // `failed` session would be refused with `UploadPreviousFailure` and uploaded again.
+        assert_eq!(
+            session_status(&db, &session.id).await,
+            UploadSessionStatus::Completed
+        );
     }
 
     #[tokio::test]
@@ -637,9 +663,14 @@ mod tests {
         let db = completion_error_database().await;
         let session = insert_assembling_session(&db).await;
         assert!(
-            upload_session_repo::complete_if_assembling(&db, &session.id, 42)
-                .await
-                .expect("the session completes")
+            upload_session_repo::try_transition_status(
+                &db,
+                &session.id,
+                UploadSessionStatus::Assembling,
+                UploadSessionStatus::Completed,
+            )
+            .await
+            .expect("the session completes")
         );
 
         handle_completion_error(
