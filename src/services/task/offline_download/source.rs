@@ -2,7 +2,7 @@ use std::collections::BTreeSet;
 use std::net::{IpAddr, SocketAddr};
 use std::time::Duration as StdDuration;
 
-use url::Url;
+use url::{Host, Url};
 
 use crate::errors::{AsterError, MapAsterErr, Result};
 use crate::services::task::types::CreateOfflineDownloadTaskParams;
@@ -113,18 +113,25 @@ pub(in crate::services::task) async fn resolve_source_host(
     url: &Url,
 ) -> Result<ResolvedSourceHost> {
     let host = url
-        .host_str()
+        .host()
         .ok_or_else(|| AsterError::validation_error("offline download url must include a host"))?;
     let port = url
         .port_or_known_default()
         .ok_or_else(|| AsterError::validation_error("offline download url has no port"))?;
-    let socket_addrs = tokio::net::lookup_host((host, port))
-        .await
-        .map_aster_err_ctx(
-            "resolve offline download host",
-            AsterError::validation_error,
-        )?
-        .collect::<Vec<_>>();
+    let domain = host.to_string().to_ascii_lowercase();
+    let socket_addrs = match host {
+        // An IP literal never reaches a resolver: the HTTP connector dials it directly, so the
+        // pin built from it below is inert and the connection goes to the address checked here.
+        Host::Ipv4(ip) => vec![SocketAddr::new(ip.into(), port)],
+        Host::Ipv6(ip) => vec![SocketAddr::new(ip.into(), port)],
+        Host::Domain(name) => tokio::net::lookup_host((name, port))
+            .await
+            .map_aster_err_ctx(
+                "resolve offline download host",
+                AsterError::validation_error,
+            )?
+            .collect::<Vec<_>>(),
+    };
     if socket_addrs.is_empty() {
         return Err(AsterError::validation_error(
             "offline download host did not resolve to any address",
@@ -143,7 +150,7 @@ pub(in crate::services::task) async fn resolve_source_host(
     }
 
     Ok(ResolvedSourceHost {
-        domain: host.to_ascii_lowercase(),
+        domain,
         socket_addrs: safe_addrs,
     })
 }

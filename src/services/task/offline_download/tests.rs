@@ -154,6 +154,59 @@ fn validate_public_download_ip_rejects_sensitive_ipv6_ranges() {
     }
 }
 
+#[tokio::test]
+async fn resolve_source_host_uses_ip_literals_without_dns() {
+    for (url, addr) in [
+        (
+            "https://[2606:4700::1111]/file.iso",
+            "[2606:4700::1111]:443",
+        ),
+        (
+            "http://[2606:4700::1111]:8080/file.iso",
+            "[2606:4700::1111]:8080",
+        ),
+        ("https://1.1.1.1/file.iso", "1.1.1.1:443"),
+        ("http://1.1.1.1:8080/file.iso", "1.1.1.1:8080"),
+    ] {
+        let resolved = resolve_source_host(&Url::parse(url).unwrap())
+            .await
+            .unwrap_or_else(|error| panic!("{url} should be allowed: {error}"));
+        assert_eq!(
+            resolved.socket_addrs,
+            vec![addr.parse::<std::net::SocketAddr>().unwrap()],
+            "{url}"
+        );
+    }
+}
+
+#[tokio::test]
+async fn resolve_source_host_refuses_special_ip_literals_and_names() {
+    for url in [
+        "https://[::1]/file.iso",
+        "http://[fd00::1]:8443/file.iso",
+        "https://[64:ff9b::a00:1]/file.iso",
+        "https://[::ffff:10.0.0.1]/file.iso",
+        "http://[2002:a00:1::1]:8080/file.iso",
+        "https://10.0.0.1/file.iso",
+        "http://127.0.0.1:8080/file.iso",
+        // A name still goes through the resolver and the same check.
+        "http://localhost:8080/file.iso",
+    ] {
+        let Err(error) = resolve_source_host(&Url::parse(url).unwrap()).await else {
+            panic!("{url} should be refused");
+        };
+        assert!(
+            matches!(error, crate::errors::AsterError::ValidationError(_)),
+            "{url}: {error}"
+        );
+        assert_eq!(
+            error.message(),
+            "offline download host resolves to a blocked address",
+            "{url}"
+        );
+    }
+}
+
 #[test]
 fn offline_download_rate_limiter_uses_one_second_batch_cap() {
     assert!(OfflineDownloadRateLimiter::new(None).is_none());
