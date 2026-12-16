@@ -1,7 +1,7 @@
 //! 上传服务子模块：`shared`。
 
 use chrono::Utc;
-use sea_orm::{ConnectionTrait, Set};
+use sea_orm::ConnectionTrait;
 use std::future::Future;
 use std::time::Instant;
 
@@ -284,14 +284,36 @@ pub(crate) async fn find_file_by_session<C: ConnectionTrait>(
     file_repo::find_by_id(db, file_id).await
 }
 
-/// 将 session 标记为 Failed（best-effort，失败只记录日志）
-pub(crate) async fn mark_session_failed<C: ConnectionTrait>(db: &C, upload_id: &str) {
-    if let Ok(session) = upload_session_repo::find_by_id(db, upload_id).await {
-        let mut active: upload_session::ActiveModel = session.into();
-        active.status = Set(UploadSessionStatus::Failed);
-        active.updated_at = Set(Utc::now());
-        if let Err(error) = upload_session_repo::update(db, active).await {
-            tracing::warn!("failed to mark session {upload_id} as failed: {error}");
+/// 从 `Assembling`（完成阶段把 session 置入的状态）条件地改为 Failed；已经是其他状态的 session 原样保留。
+///
+/// 发布事务已经提交、只是应答丢失时 session 已经是 `completed`，文件和配额都已就位；此时再写成
+/// `failed` 会让客户端收到 UploadPreviousFailure 并把同一份内容再传一次、再扣一次配额。
+async fn fail_assembling_session<C: ConnectionTrait>(db: &C, upload_id: &str) {
+    match upload_session_repo::try_transition_status(
+        db,
+        upload_id,
+        UploadSessionStatus::Assembling,
+        UploadSessionStatus::Failed,
+    )
+    .await
+    {
+        Ok(true) => {}
+        Ok(false) => match upload_session_repo::find_by_id(db, upload_id).await {
+            Ok(session) => tracing::warn!(
+                upload_id,
+                status = ?session.status,
+                "upload session left assembling before a completion error could fail it; status left unchanged"
+            ),
+            Err(error) => tracing::warn!(
+                upload_id,
+                "upload session was not in assembling when a completion error tried to fail it, and could not be reloaded: {error}"
+            ),
+        },
+        Err(error) => {
+            tracing::warn!(
+                upload_id,
+                "failed to mark upload session failed after a completion error: {error}"
+            );
         }
     }
 }
@@ -415,7 +437,7 @@ pub(crate) async fn handle_completion_error<C: ConnectionTrait>(
         return;
     }
 
-    mark_session_failed(db, upload_id).await;
+    fail_assembling_session(db, upload_id).await;
 }
 
 #[cfg(test)]
@@ -423,6 +445,7 @@ mod tests {
     use super::*;
     use aster_drive_migration::Migrator;
     use aster_drive_model::types::UploadSessionStatus;
+    use sea_orm::Set;
     use std::sync::{
         Arc, Mutex,
         atomic::{AtomicUsize, Ordering},
@@ -455,19 +478,7 @@ mod tests {
 
     #[tokio::test]
     async fn missing_session_during_assembly_transition_returns_status_conflict() {
-        let db = crate::db::connect_with_metrics(
-            &crate::config::DatabaseConfig {
-                url: "sqlite::memory:".into(),
-                pool_size: 1,
-                retry_count: 0,
-            },
-            aster_drive_metrics::NoopMetrics::arc(),
-        )
-        .await
-        .expect("assembly transition test database should connect");
-        Migrator::up(&db, None)
-            .await
-            .expect("assembly transition test migrations should run");
+        let db = completion_error_database().await;
 
         let error = transition_upload_session_to_assembling(
             &db,
@@ -481,6 +492,187 @@ mod tests {
         assert_eq!(error.http_status(), actix_web::http::StatusCode::CONFLICT);
         assert_eq!(error.api_error_code(), ApiErrorCode::UploadStatusConflict);
         assert!(error.message().contains("expected 'uploading'"));
+    }
+
+    /// An in-memory database with the product schema, as the completion stage sees it.
+    async fn completion_error_database() -> sea_orm::DatabaseConnection {
+        let db = crate::db::connect_with_metrics(
+            &crate::config::DatabaseConfig {
+                url: "sqlite::memory:".into(),
+                pool_size: 1,
+                retry_count: 0,
+            },
+            aster_drive_metrics::NoopMetrics::arc(),
+        )
+        .await
+        .expect("completion error test database should connect");
+        Migrator::up(&db, None)
+            .await
+            .expect("completion error test migrations should run");
+        db
+    }
+
+    /// A session that the completion stage has claimed: `assembling`, as `run_upload_completion_stage`
+    /// leaves it while the publishing transaction runs.
+    async fn insert_assembling_session(db: &sea_orm::DatabaseConnection) -> upload_session::Model {
+        use aster_drive_model::entities::user;
+        use aster_drive_model::types::{UserRole, UserStatus};
+        use sea_orm::ActiveModelTrait;
+
+        let now = chrono::Utc::now();
+        user::ActiveModel {
+            username: Set("completion-error".to_string()),
+            email: Set("completion-error@example.com".to_string()),
+            password_hash: Set("not-used".to_string()),
+            role: Set(UserRole::User),
+            status: Set(UserStatus::Active),
+            session_version: Set(0),
+            email_verified_at: Set(Some(now)),
+            pending_email: Set(None),
+            storage_used: Set(0),
+            storage_quota: Set(0),
+            policy_group_id: Set(None),
+            created_at: Set(now),
+            updated_at: Set(now),
+            config: Set(None),
+            ..Default::default()
+        }
+        .insert(db)
+        .await
+        .expect("completion error test user should insert");
+
+        let session = mock_session(12, 4, 3);
+        let active: upload_session::ActiveModel = session.into();
+        let inserted = active.insert(db).await.expect("session should insert");
+        transition_upload_session_to_assembling(
+            db,
+            &inserted.id,
+            UploadSessionStatus::Uploading,
+            UploadSessionStatus::Uploading,
+        )
+        .await
+        .expect("the completion stage claims the session");
+        upload_session_repo::find_by_id(db, &inserted.id)
+            .await
+            .expect("the claimed session reloads")
+    }
+
+    /// The error a publishing transaction reports when the answer to its `COMMIT` was lost: the
+    /// outcome is unknown, and the error is not retryable.
+    fn lost_commit_answer() -> AsterError {
+        AsterError::from(aster_forge_db::DbError::CommitOutcomeUnknown {
+            message: "the connection closed while COMMIT ran".to_string(),
+            kind: None,
+        })
+    }
+
+    async fn session_status(db: &sea_orm::DatabaseConnection, id: &str) -> UploadSessionStatus {
+        upload_session_repo::find_by_id(db, id)
+            .await
+            .expect("the session reloads")
+            .status
+    }
+
+    #[tokio::test]
+    async fn a_lost_commit_answer_after_the_completion_committed_leaves_the_session_completed() {
+        let db = completion_error_database().await;
+        let session = insert_assembling_session(&db).await;
+
+        // The publishing transaction committed (the session is `completed` inside it) and its
+        // answer was lost: the stage reports the unknown outcome.
+        let result = run_upload_completion_stage(
+            &db,
+            &session,
+            UploadSessionStatus::Uploading,
+            "test completion committed",
+            async {
+                assert!(
+                    upload_session_repo::complete_if_assembling(&db, &session.id, 42)
+                        .await
+                        .expect("the publishing transaction completes the session")
+                );
+                Err::<file::Model, _>(lost_commit_answer())
+            },
+        )
+        .await;
+
+        let error = result.expect_err("the stage reports the unknown outcome");
+        assert!(error.database_commit_outcome_uncertain(), "{error}");
+        let completed = upload_session_repo::find_by_id(&db, &session.id)
+            .await
+            .expect("the completed session reloads");
+        // `completed` with its file: the next request replays the file (`ReturnCompleted`),
+        // where a `failed` session would be refused with `UploadPreviousFailure`.
+        assert_eq!(completed.status, UploadSessionStatus::Completed);
+        assert_eq!(completed.file_id, Some(42));
+    }
+
+    #[tokio::test]
+    async fn a_lost_commit_answer_after_the_completion_rolled_back_fails_the_session() {
+        let db = completion_error_database().await;
+        let session = insert_assembling_session(&db).await;
+
+        let result = run_upload_completion_stage(
+            &db,
+            &session,
+            UploadSessionStatus::Uploading,
+            "test completion rolled back",
+            async { Err::<file::Model, _>(lost_commit_answer()) },
+        )
+        .await;
+
+        assert!(
+            result
+                .expect_err("the stage reports the unknown outcome")
+                .database_commit_outcome_uncertain()
+        );
+        assert_eq!(
+            session_status(&db, &session.id).await,
+            UploadSessionStatus::Failed
+        );
+    }
+
+    #[tokio::test]
+    async fn a_completion_error_keeps_a_session_that_left_assembling() {
+        let db = completion_error_database().await;
+        let session = insert_assembling_session(&db).await;
+        assert!(
+            upload_session_repo::complete_if_assembling(&db, &session.id, 42)
+                .await
+                .expect("the session completes")
+        );
+
+        handle_completion_error(
+            &db,
+            &session.id,
+            UploadSessionStatus::Uploading,
+            &AsterError::internal_error("storage failed after the session completed"),
+        )
+        .await;
+
+        assert_eq!(
+            session_status(&db, &session.id).await,
+            UploadSessionStatus::Completed
+        );
+    }
+
+    #[tokio::test]
+    async fn a_terminal_completion_error_fails_an_assembling_session() {
+        let db = completion_error_database().await;
+        let session = insert_assembling_session(&db).await;
+
+        handle_completion_error(
+            &db,
+            &session.id,
+            UploadSessionStatus::Uploading,
+            &AsterError::internal_error("storage failed"),
+        )
+        .await;
+
+        assert_eq!(
+            session_status(&db, &session.id).await,
+            UploadSessionStatus::Failed
+        );
     }
 
     #[tokio::test]

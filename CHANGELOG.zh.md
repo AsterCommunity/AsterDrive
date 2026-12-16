@@ -13,6 +13,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- **提交应答丢失时，已完成的上传不再被标成失败** — 完成事务发布文件、扣除配额并把 session 置为 `completed`。如果数据库随后报告这次提交的结果未知（`database_commit_outcome_uncertain`，例如连接在 `COMMIT` 期间断开），而事务其实已经提交，完成阶段会用一次无条件更新把已经 `completed` 的 session 改写成 `failed`；下一个请求返回 `upload.previous_failure`，客户端把同一份内容再传一次：多出一个文件，多扣一次配额。现在完成出错后的失败标记是从 `assembling`（完成阶段置入的状态）出发的条件更新，与其他状态转换一致；已经离开 `assembling` 的 session 保留原状态，并以 `warn` 记录 upload id 和实际状态。事务回滚的完成仍会让 session 变为 `failed`。（#897）
+
 - **IPv6 字面量主机的离线下载** — `https://[2606:4700::1111]/file.iso` 这类 URL 总是以 "resolve offline download host" 失败，因为带方括号的主机被交给了解析器。现在 IP 字面量跳过解析，直接进入公网目标检查；域名照旧解析。（#892）
 
 - **离线下载与插件共用一个公网目标检查** — 离线下载改用插件传输的白名单（`aster_drive_outbound::is_public_destination`），不再维护自己的禁止网段列表，普通全球单播以外的 IPv6 地址都会被拒绝：IPv4 兼容地址、本地用途 NAT64（`64:ff9b:1::/48`）、6to4、Teredo、仅丢弃前缀、站点本地、分段路由及其他特殊用途网段。DNS64 在 NAT64 知名前缀 `64:ff9b::/96` 下合成的地址按其携带的 IPv4 地址检查，纯 IPv6 主机仍可从公网 IPv4 服务器下载。IPv4 新增 `192.0.0.0/24` 和 `192.88.99.0/24`；插件对这两段的规则从 `/16` 收窄到 `/24`。（#891）
