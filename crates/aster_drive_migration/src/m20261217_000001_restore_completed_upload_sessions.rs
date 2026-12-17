@@ -31,13 +31,15 @@ pub struct Migration;
 impl MigrationTrait for Migration {
     async fn up(&self, manager: &SchemaManager) -> Result<(), DbErr> {
         manager
-            .get_connection()
-            .execute_unprepared(
-                "UPDATE upload_sessions SET status = 'completed' \
-                 WHERE status = 'failed' AND file_id IS NOT NULL",
+            .execute(
+                Query::update()
+                    .table(UploadSessions::Table)
+                    .value(UploadSessions::Status, "completed")
+                    .and_where(Expr::col(UploadSessions::Status).eq("failed"))
+                    .and_where(Expr::col(UploadSessions::FileId).is_not_null())
+                    .to_owned(),
             )
-            .await?;
-        Ok(())
+            .await
     }
 
     /// The repaired rows are indistinguishable from other completed sessions,
@@ -45,4 +47,11 @@ impl MigrationTrait for Migration {
     async fn down(&self, _manager: &SchemaManager) -> Result<(), DbErr> {
         Ok(())
     }
+}
+
+#[derive(DeriveIden)]
+enum UploadSessions {
+    Table,
+    Status,
+    FileId,
 }
