@@ -102,6 +102,7 @@ pub async fn execute_doctor_command(
         &scopes,
         effective_policy_id,
         policy_filter_valid,
+        static_config.as_deref(),
         runtime_config.as_ref(),
         &mut checks,
     )
@@ -426,12 +427,17 @@ async fn resolve_policy_filter(
     (effective_policy_id, policy_filter_valid)
 }
 
+#[expect(
+    clippy::too_many_arguments,
+    reason = "the deep checks read the whole doctor context"
+)]
 async fn push_deep_checks(
     db: &DatabaseConnection,
     args: &DoctorArgs,
     scopes: &[DoctorDeepScope],
     effective_policy_id: Option<i64>,
     policy_filter_valid: bool,
+    config: Option<&crate::config::Config>,
     runtime_config: Option<&crate::config::RuntimeConfig>,
     checks: &mut Vec<DoctorCheck>,
 ) {
@@ -475,11 +481,12 @@ async fn push_deep_checks(
 
     if scopes.contains(&DoctorDeepScope::StorageObjects)
         && policy_filter_valid
+        && let Some(config) = config
         && let Some(runtime_config) = runtime_config
     {
         // storage object 扫描会真实触达底层驱动，和前面的纯数据库检查分开汇总，
         // 这样运维侧能一眼区分“库里坏了”还是“对象存储不可达/有漂移”。
-        match doctor_storage_scan_checks(db, runtime_config, effective_policy_id).await {
+        match doctor_storage_scan_checks(db, config, runtime_config, effective_policy_id).await {
             Ok(storage_checks) => checks.extend(storage_checks),
             Err(err) => checks.extend([
                 doctor_check(

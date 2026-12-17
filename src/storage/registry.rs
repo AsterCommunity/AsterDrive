@@ -69,6 +69,9 @@ pub struct DriverRegistry {
     master_bindings_by_access_key:
         RwLock<HashMap<String, aster_drive_model::entities::master_binding::Model>>,
     runtime_credentials_by_policy_id: RwLock<HashMap<i64, StorageConnectorRuntimeCredential>>,
+    // Policies whose stored credential exists but could not be loaded in the
+    // last reload, so diagnostics can tell that apart from a missing credential.
+    credential_load_failures_by_policy_id: RwLock<HashMap<i64, AsterError>>,
     // Configuration descriptors and runtime factories must come from one
     // registry; otherwise the admin surface can advertise a connector that the
     // runtime cache cannot construct (or construct one the UI cannot describe).
@@ -101,6 +104,7 @@ impl DriverRegistry {
             managed_followers_by_id: RwLock::new(HashMap::new()),
             master_bindings_by_access_key: RwLock::new(HashMap::new()),
             runtime_credentials_by_policy_id: RwLock::new(HashMap::new()),
+            credential_load_failures_by_policy_id: RwLock::new(HashMap::new()),
             connectors,
             metrics,
             remote_protocol: RwLock::new(None),
@@ -289,7 +293,8 @@ impl DriverRegistry {
     /// Publishes the new credential map under a bumped generation, which
     /// retires every cached driver entry built against older credentials.
     /// Policies whose credential cannot be loaded are skipped with a warning
-    /// and keep no runtime credential for this cycle.
+    /// and keep no runtime credential for this cycle; the load error is kept
+    /// for [`Self::credential_load_failure`].
     pub async fn reload_storage_policy_credentials(
         &self,
         db: &sea_orm::DatabaseConnection,
@@ -299,6 +304,7 @@ impl DriverRegistry {
         // a newer one and publish a retired credential map as the next epoch.
         let _reload = self.credential_reload_lock.lock().await;
         let mut by_policy_id = HashMap::new();
+        let mut failures_by_policy_id = HashMap::new();
 
         let connector_credentials =
             crate::db::repository::storage_policy_connector_credential_repo::find_all(db).await?;
@@ -321,12 +327,19 @@ impl DriverRegistry {
                     credential_connector_id = %credential.connector_id,
                     "skipping connector credential with mismatched connector id"
                 );
+                failures_by_policy_id.insert(
+                    policy.id,
+                    AsterError::database_operation(
+                        "stored credential connector id does not match storage policy",
+                    ),
+                );
                 continue;
             }
             let connector = match self.connectors().require_policy(&policy) {
                 Ok(connector) => connector,
                 Err(error) => {
                     tracing::warn!(policy_id = policy.id, error = %error, "skipping connector credential reload because connector lookup failed");
+                    failures_by_policy_id.insert(policy.id, error);
                     continue;
                 }
             };
@@ -343,6 +356,7 @@ impl DriverRegistry {
                         error = %error,
                         "skipping storage credential reload because connector runtime credential loading failed"
                     );
+                    failures_by_policy_id.insert(policy.id, error);
                     continue;
                 }
             };
@@ -352,6 +366,7 @@ impl DriverRegistry {
         // no factory can install an entry from a retired credential generation.
         let _guard = self.driver_init_lock.lock();
         *self.runtime_credentials_by_policy_id.write() = by_policy_id;
+        *self.credential_load_failures_by_policy_id.write() = failures_by_policy_id;
         self.credential_generation.fetch_add(1, Ordering::AcqRel);
         self.drivers.clear();
         self.capacity_probes.invalidate_all();
@@ -385,6 +400,16 @@ impl DriverRegistry {
         policy_id: i64,
     ) -> Option<StorageConnectorRuntimeCredential> {
         self.runtime_credentials_by_policy_id
+            .read()
+            .get(&policy_id)
+            .cloned()
+    }
+
+    /// The error that kept `policy_id`'s stored credential from loading in the
+    /// last reload (for example a master key that does not decrypt it), or
+    /// `None` when it loaded or no credential is stored.
+    pub(crate) fn credential_load_failure(&self, policy_id: i64) -> Option<AsterError> {
+        self.credential_load_failures_by_policy_id
             .read()
             .get(&policy_id)
             .cloned()

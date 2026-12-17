@@ -439,6 +439,143 @@ pub fn s3_policy_base_path(policy: &aster_drive_model::entities::storage_policy:
     .base_path
 }
 
+/// Data repair migration for upload sessions marked failed after they
+/// completed (#897, #922).
+pub const UPLOAD_SESSION_REPAIR_MIGRATION: &str =
+    "m20261217_000001_restore_completed_upload_sessions";
+
+/// Runs `migration` again on a fully migrated database: rolls back it and
+/// every later migration, then applies them through the production upgrade.
+pub async fn rerun_migration(db: &sea_orm::DatabaseConnection, migration: &str) {
+    use aster_drive_migration::MigratorTrait;
+
+    let migrations = aster_drive_migration::CurrentMigrator::migrations();
+    let position = migrations
+        .iter()
+        .position(|candidate| candidate.name() == migration)
+        .unwrap_or_else(|| panic!("{migration} should be registered"));
+    let steps = u32::try_from(migrations.len() - position).unwrap();
+    aster_drive_migration::CurrentMigrator::down(db, Some(steps))
+        .await
+        .unwrap_or_else(|error| panic!("{migration} should roll back: {error}"));
+    aster_drive_migration::Migrator::up(db, None)
+        .await
+        .unwrap_or_else(|error| panic!("{migration} should apply again: {error}"));
+}
+
+/// rustfs credentials used by [`start_rustfs_bucket`] and S3 test policies.
+pub const RUSTFS_ACCESS_KEY: &str = "rustfsadmin";
+/// Secret paired with [`RUSTFS_ACCESS_KEY`].
+pub const RUSTFS_SECRET_KEY: &str = "rustfsadmin123";
+
+/// A rustfs S3 server in its own container, with one bucket created.
+pub struct RustfsBucket {
+    _container: testcontainers::ContainerAsync<testcontainers::GenericImage>,
+    /// Endpoint URL of the server.
+    pub endpoint: String,
+    /// Name of the created bucket.
+    pub bucket: String,
+}
+
+/// Starts rustfs and waits until `bucket` exists.
+pub async fn start_rustfs_bucket(bucket: &str) -> RustfsBucket {
+    use aws_sdk_s3::error::ProvideErrorMetadata;
+    use testcontainers::{GenericImage, ImageExt, runners::AsyncRunner};
+
+    let container = GenericImage::new("rustfs/rustfs", "1.0.0-alpha.90")
+        .with_exposed_port(testcontainers::core::IntoContainerPort::tcp(9000))
+        .with_env_var("RUSTFS_ACCESS_KEY", RUSTFS_ACCESS_KEY)
+        .with_env_var("RUSTFS_SECRET_KEY", RUSTFS_SECRET_KEY)
+        .start()
+        .await
+        .expect("failed to start rustfs container");
+    let port = container.get_host_port_ipv4(9000).await.unwrap();
+    let endpoint = format!("http://127.0.0.1:{port}");
+    let client = aws_sdk_s3::Client::from_conf(
+        aws_sdk_s3::Config::builder()
+            .behavior_version(aws_sdk_s3::config::BehaviorVersion::latest())
+            .region(aws_sdk_s3::config::Region::new("us-east-1"))
+            .credentials_provider(aws_credential_types::Credentials::new(
+                RUSTFS_ACCESS_KEY,
+                RUSTFS_SECRET_KEY,
+                None,
+                None,
+                "test",
+            ))
+            .endpoint_url(&endpoint)
+            .force_path_style(true)
+            .build(),
+    );
+    let mut last_error = String::new();
+    let ready = tokio::time::timeout(std::time::Duration::from_secs(45), async {
+        loop {
+            match client.create_bucket().bucket(bucket).send().await {
+                Ok(_) => break,
+                Err(error)
+                    if matches!(
+                        error.as_service_error().and_then(|error| error.code()),
+                        Some("BucketAlreadyOwnedByYou" | "BucketAlreadyExists")
+                    ) =>
+                {
+                    break;
+                }
+                Err(error) => last_error = error.to_string(),
+            }
+            // Readiness probe backoff; the condition is the bucket creation above.
+            tokio::time::sleep(std::time::Duration::from_millis(250)).await;
+        }
+    })
+    .await;
+    assert!(
+        ready.is_ok(),
+        "timed out waiting for bucket {bucket} at {endpoint}: {last_error}"
+    );
+    RustfsBucket {
+        _container: container,
+        endpoint,
+        bucket: bucket.to_string(),
+    }
+}
+
+/// Creates a relay S3 policy for `endpoint` with the rustfs credentials
+/// through the admin service, which stores the credential encrypted with the
+/// state's master key. Nothing needs to listen at `endpoint`.
+pub async fn create_s3_policy_at(
+    state: &PrimaryAppState,
+    name: &str,
+    endpoint: &str,
+    bucket: &str,
+    chunk_size: i64,
+) -> aster_drive_model::entities::storage_policy::Model {
+    let created = aster_drive::services::storage_policy::policy::create(
+        state,
+        aster_drive::services::storage_policy::policy::CreateStoragePolicyInput {
+            name: name.to_string(),
+            connection: s3_connection(
+                endpoint,
+                bucket,
+                "uploads",
+                RUSTFS_ACCESS_KEY,
+                RUSTFS_SECRET_KEY,
+            ),
+            max_file_size: 0,
+            chunk_size: Some(chunk_size),
+            is_default: false,
+            allowed_types: None,
+        },
+    )
+    .await
+    .expect("S3 test policy should be created");
+    state
+        .driver_registry
+        .reload_storage_policy_credentials(state.writer_db(), state.config())
+        .await
+        .expect("credentials should reload after creating the S3 test policy");
+    aster_drive::db::repository::policy_repo::find_by_id(state.writer_db(), created.id)
+        .await
+        .expect("created S3 test policy should be readable")
+}
+
 pub fn remote_policy_config(
     policy: &aster_drive_model::entities::storage_policy::Model,
 ) -> TestRemoteConnectorConfigV1 {

@@ -23,6 +23,7 @@ mod thumbnail;
 mod trash;
 mod trash_coordination;
 mod upload;
+mod upload_session_repair;
 mod write_admission;
 
 mod activities;

@@ -137,10 +137,13 @@ pub struct FolderTreeIssue {
 /// samples bounded by the configured finding limit.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Default)]
 pub struct StorageObjectAudit {
-    /// Storage policies the audit covered.
-    pub scanned_policies: usize,
+    /// IDs of the storage policies the audit covered, in scan order.
+    pub scanned_policy_ids: Vec<i64>,
     /// Policies audited to completion (list-capable driver and all passes done).
     pub completed_policies: usize,
+    /// Policies whose scan could not run or stopped early; every other policy
+    /// is still scanned.
+    pub failed_policies: Vec<StoragePolicyScanFailure>,
     /// Blob rows checked for the existence of their stored objects.
     pub scanned_blob_records: usize,
     /// Physical objects visited by the path scan across all policies.
@@ -166,6 +169,42 @@ pub struct StorageObjectAudit {
     pub orphan_thumbnails: Vec<ThumbnailIssue>,
 }
 
+/// Why one storage policy could not be scanned.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum StoragePolicyScanFailureKind {
+    /// A connector credential is stored for the policy, but it could not be
+    /// loaded or decrypted (for example the master key does not match).
+    CredentialUnavailable,
+    /// The storage driver could not be built, e.g. the policy needs a
+    /// credential and none is stored, or its configuration is invalid.
+    DriverUnavailable,
+    /// The driver was built, but checking or listing objects failed.
+    ScanFailed,
+}
+
+/// One storage policy that the audit could not scan to completion. Findings
+/// recorded for it before the failure stay in the report.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct StoragePolicyScanFailure {
+    /// Storage policy that failed.
+    pub policy_id: i64,
+    /// Stage that failed.
+    pub kind: StoragePolicyScanFailureKind,
+    /// The error, as displayed (error type and message).
+    pub message: String,
+}
+
+impl StoragePolicyScanFailure {
+    fn new(policy_id: i64, kind: StoragePolicyScanFailureKind, error: &AsterError) -> Self {
+        Self {
+            policy_id,
+            kind,
+            message: error.to_string(),
+        }
+    }
+}
+
 /// A single storage audit finding, fanned out to the sink before sampling.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum StorageObjectFinding {
@@ -182,6 +221,21 @@ pub enum StorageObjectFinding {
 pub trait StorageObjectFindingSink: Send {
     /// Records one finding; failing aborts the audit.
     fn record(&mut self, finding: StorageObjectFinding) -> Result<()>;
+}
+
+/// Remembers a sink failure, so the audit can abort on it instead of
+/// reporting it as a failure of the policy being scanned.
+struct AbortingFindingSink<'sink> {
+    inner: &'sink mut dyn StorageObjectFindingSink,
+    error: Option<AsterError>,
+}
+
+impl StorageObjectFindingSink for AbortingFindingSink<'_> {
+    fn record(&mut self, finding: StorageObjectFinding) -> Result<()> {
+        self.inner
+            .record(finding)
+            .inspect_err(|error| self.error = Some(error.clone()))
+    }
 }
 
 struct NoopStorageObjectFindingSink;
@@ -1768,38 +1822,37 @@ async fn audit_storage_objects_impl<C: ConnectionTrait>(
     }
 
     let mut report = StorageObjectAudit {
-        scanned_policies: policies.len(),
+        scanned_policy_ids: policies.iter().map(|policy| policy.id).collect(),
         ..Default::default()
     };
+    let mut sink = AbortingFindingSink {
+        inner: sink,
+        error: None,
+    };
 
+    // Each policy is scanned on its own: one that fails is reported and the
+    // rest are still scanned. Only a failing sink aborts the audit.
     for policy in policies {
-        let driver = driver_registry.get_driver(&policy)?;
-        audit_missing_blob_objects(
+        match audit_policy_storage_objects(
             db,
-            driver.as_ref(),
-            policy.id,
-            &mut report,
+            driver_registry,
+            &policy,
+            thumbnail_max_dimension,
+            image_preview_max_dimension,
             finding_limit,
-            sink,
+            &mut report,
+            &mut sink,
         )
-        .await?;
+        .await
         {
-            let mut visitor = StorageAuditVisitor {
-                db,
-                policy_id: policy.id,
-                thumbnail_max_dimension,
-                image_preview_max_dimension,
-                finding_limit,
-                report: &mut report,
-                pending_paths: Vec::with_capacity(STORAGE_AUDIT_PATH_BATCH_SIZE),
-                sink,
-            };
-            if let Some(list_driver) = driver.extensions().list {
-                list_driver.scan_paths(None, &mut visitor).await?;
+            Ok(()) => report.completed_policies += 1,
+            Err(failure) => {
+                if let Some(error) = sink.error.take() {
+                    return Err(error);
+                }
+                report.failed_policies.push(failure);
             }
-            visitor.flush().await.map_err(AsterError::from)?;
         }
-        report.completed_policies += 1;
     }
 
     report.findings_truncated = report.missing_blob_objects.len()
@@ -1808,6 +1861,56 @@ async fn audit_storage_objects_impl<C: ConnectionTrait>(
         || report.orphan_thumbnails.len() < report.orphan_thumbnails_total;
 
     Ok(report)
+}
+
+#[expect(
+    clippy::too_many_arguments,
+    reason = "one policy's scan needs the audit's whole context"
+)]
+async fn audit_policy_storage_objects<C: ConnectionTrait>(
+    db: &C,
+    driver_registry: &DriverRegistry,
+    policy: &aster_drive_model::entities::storage_policy::Model,
+    thumbnail_max_dimension: u32,
+    image_preview_max_dimension: u32,
+    finding_limit: Option<usize>,
+    report: &mut StorageObjectAudit,
+    sink: &mut dyn StorageObjectFindingSink,
+) -> std::result::Result<(), StoragePolicyScanFailure> {
+    use StoragePolicyScanFailureKind::{CredentialUnavailable, DriverUnavailable, ScanFailed};
+
+    let fail = |kind, error: AsterError| StoragePolicyScanFailure::new(policy.id, kind, &error);
+    // Checked before building the driver: without its credential the driver
+    // would report the credential as missing, not as unreadable.
+    if let Some(error) = driver_registry.credential_load_failure(policy.id) {
+        return Err(fail(CredentialUnavailable, error));
+    }
+    let driver = driver_registry
+        .get_driver(policy)
+        .map_err(|error| fail(DriverUnavailable, error))?;
+    audit_missing_blob_objects(db, driver.as_ref(), policy.id, report, finding_limit, sink)
+        .await
+        .map_err(|error| fail(ScanFailed, error))?;
+    let mut visitor = StorageAuditVisitor {
+        db,
+        policy_id: policy.id,
+        thumbnail_max_dimension,
+        image_preview_max_dimension,
+        finding_limit,
+        report,
+        pending_paths: Vec::with_capacity(STORAGE_AUDIT_PATH_BATCH_SIZE),
+        sink,
+    };
+    if let Some(list_driver) = driver.extensions().list {
+        list_driver
+            .scan_paths(None, &mut visitor)
+            .await
+            .map_err(|error| fail(ScanFailed, error.into()))?;
+    }
+    visitor
+        .flush()
+        .await
+        .map_err(|error| fail(ScanFailed, error.into()))
 }
 
 #[cfg(test)]

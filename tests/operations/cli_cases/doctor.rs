@@ -432,3 +432,209 @@ async fn test_root_binary_doctor_exits_nonzero_when_storage_policy_setup_is_miss
             .any(|check| { check["name"] == "storage_policies" && check["status"] == "fail" })
     );
 }
+
+fn doctor_storage_object_check<'a>(report: &'a Value, name: &str) -> &'a Value {
+    report["data"]["checks"]
+        .as_array()
+        .expect("doctor checks should be an array")
+        .iter()
+        .find(|check| check["name"] == name)
+        .unwrap_or_else(|| panic!("doctor should report the {name} check: {report}"))
+}
+
+/// Runs `doctor` with the state's auth secrets, except for the storage
+/// credential key, which the caller picks. Without a config file, the auth
+/// keys that have no default must all come from the environment.
+fn run_doctor_with_storage_key(
+    state: &aster_drive::runtime::PrimaryAppState,
+    storage_credential_secret_key: &str,
+    args: &[&str],
+) -> std::process::Output {
+    let auth = &state.config().auth;
+    run_aster_drive_with_env(
+        args,
+        &[
+            ("ASTER__AUTH__MFA_SECRET_KEY", &auth.mfa_secret_key),
+            (
+                "ASTER__AUTH__WEBDAV_AUTH_CACHE_SECRET",
+                &auth.webdav_auth_cache_secret,
+            ),
+            (
+                "ASTER__AUTH__STORAGE_CREDENTIAL_SECRET_KEY",
+                storage_credential_secret_key,
+            ),
+        ],
+    )
+}
+
+fn check_details(check: &Value) -> Vec<&str> {
+    check["details"]
+        .as_array()
+        .map(|details| details.iter().filter_map(Value::as_str).collect())
+        .unwrap_or_default()
+}
+
+/// #917: a policy whose credential lives in the connector credential store is
+/// scanned with the same driver the server builds, and finds the same objects.
+#[tokio::test]
+async fn test_root_binary_doctor_deep_scans_policy_with_stored_credentials() {
+    use aster_drive::services::ops::integrity;
+
+    let rustfs = common::start_rustfs_bucket("doctor-stored-credentials").await;
+    let database_url = setup_database_url().await;
+    let state = common::setup_with_database_url(&database_url).await;
+    let policy =
+        common::create_s3_policy_at(&state, "Doctor S3", &rustfs.endpoint, &rustfs.bucket, 0).await;
+    state
+        .driver_registry
+        .get_driver(&policy)
+        .unwrap()
+        .put("stray/doctor-stray.bin", b"stray")
+        .await
+        .unwrap();
+    let server_view = integrity::audit_storage_objects(
+        state.writer_db(),
+        state.driver_registry.as_ref(),
+        Some(policy.id),
+        aster_drive::config::operations::thumbnail_max_dimension(state.runtime_config()),
+        aster_drive::config::operations::image_preview_max_dimension(state.runtime_config()),
+    )
+    .await
+    .unwrap();
+    assert!(server_view.failed_policies.is_empty());
+    assert_eq!(server_view.untracked_objects.len(), 1);
+
+    let output = run_doctor_with_storage_key(
+        &state,
+        &state.config().auth.storage_credential_secret_key,
+        &[
+            "doctor",
+            "--database-url",
+            &database_url,
+            "--scope",
+            "storage-objects",
+            "--policy-id",
+            &policy.id.to_string(),
+        ],
+    );
+    let report: Value = serde_json::from_slice(&output.stdout).unwrap_or_else(|error| {
+        panic!(
+            "doctor output should be json ({error}); stderr: {}",
+            String::from_utf8_lossy(&output.stderr)
+        )
+    });
+
+    let untracked = doctor_storage_object_check(&report, "untracked_storage_objects");
+    assert_eq!(untracked["status"], "warn", "{untracked}");
+    let details = check_details(untracked);
+    assert!(details.contains(&"completed_policies=1"), "{details:?}");
+    assert!(details.contains(&"failed_policies=0"), "{details:?}");
+    let expected = format!(
+        "policy_id={} untracked path={}",
+        policy.id, server_view.untracked_objects[0].path
+    );
+    assert!(details.contains(&expected.as_str()), "{details:?}");
+    let tracked = doctor_storage_object_check(&report, "tracked_blob_objects");
+    assert_eq!(tracked["status"], "ok", "{tracked}");
+    assert!(
+        output.status.success(),
+        "a scan with only warnings exits successfully; stderr: {}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+}
+
+/// #917: one policy whose stored credential cannot be decrypted and one whose
+/// credential is missing are reported per policy, each by its own kind, and
+/// the healthy policy is still scanned.
+#[tokio::test]
+async fn test_root_binary_doctor_deep_reports_failed_policies_and_scans_the_rest() {
+    let database_url = setup_database_url().await;
+    let state = common::setup_with_database_url(&database_url).await;
+    let healthy = policy_repo::find_default(state.writer_db())
+        .await
+        .unwrap()
+        .expect("default policy should exist");
+    state
+        .driver_registry
+        .get_driver(&healthy)
+        .unwrap()
+        .put("stray/healthy-stray.bin", b"stray")
+        .await
+        .unwrap();
+    // Nothing listens on the discard port: the scan must fail before any request.
+    let undecryptable =
+        common::create_s3_policy_at(&state, "Undecryptable", "http://127.0.0.1:9", "b", 0).await;
+    let missing =
+        common::create_s3_policy_at(&state, "Missing credential", "http://127.0.0.1:9", "b", 0)
+            .await;
+    storage_policy_connector_credential_repo::delete_by_policy(state.writer_db(), missing.id)
+        .await
+        .unwrap();
+
+    let output = run_doctor_with_storage_key(
+        &state,
+        "a-different-master-key-than-the-one-the-server-used",
+        &[
+            "doctor",
+            "--database-url",
+            &database_url,
+            "--scope",
+            "storage-objects",
+        ],
+    );
+    let report: Value = serde_json::from_slice(&output.stdout).unwrap_or_else(|error| {
+        panic!(
+            "doctor output should be json ({error}); stderr: {}",
+            String::from_utf8_lossy(&output.stderr)
+        )
+    });
+    assert!(
+        !output.status.success(),
+        "a failed policy scan must fail doctor"
+    );
+
+    let healthy_finding = format!(
+        "policy_id={} untracked path=stray/healthy-stray.bin",
+        healthy.id
+    );
+    let undecryptable_prefix = format!(
+        "policy_id={} scan_failed kind=credential_unavailable ",
+        undecryptable.id
+    );
+    let missing_prefix = format!(
+        "policy_id={} scan_failed kind=driver_unavailable ",
+        missing.id
+    );
+    for name in [
+        "tracked_blob_objects",
+        "untracked_storage_objects",
+        "thumbnail_objects",
+    ] {
+        let check = doctor_storage_object_check(&report, name);
+        assert_eq!(check["status"], "fail", "{check}");
+        let details = check_details(check);
+        assert!(details.contains(&"completed_policies=1"), "{details:?}");
+        assert!(details.contains(&"failed_policies=2"), "{details:?}");
+        let undecryptable_detail = details
+            .iter()
+            .find(|detail| detail.starts_with(&undecryptable_prefix))
+            .unwrap_or_else(|| {
+                panic!("{name} should report the undecryptable policy: {details:?}")
+            });
+        assert!(
+            !undecryptable_detail.contains("missing"),
+            "an undecryptable credential is not a missing one: {undecryptable_detail}"
+        );
+        assert!(
+            details
+                .iter()
+                .any(|detail| detail.starts_with(&missing_prefix)),
+            "{name} should report the policy without a credential: {details:?}"
+        );
+    }
+    let untracked = doctor_storage_object_check(&report, "untracked_storage_objects");
+    assert!(
+        check_details(untracked).contains(&healthy_finding.as_str()),
+        "the healthy policy must still be scanned: {untracked}"
+    );
+}
