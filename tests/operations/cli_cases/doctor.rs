@@ -536,6 +536,11 @@ async fn test_root_binary_doctor_deep_scans_policy_with_stored_credentials() {
     assert!(details.contains(&expected.as_str()), "{details:?}");
     let tracked = doctor_storage_object_check(&report, "tracked_blob_objects");
     assert_eq!(tracked["status"], "ok", "{tracked}");
+    assert!(
+        output.status.success(),
+        "a scan with only warnings exits successfully; stderr: {}",
+        String::from_utf8_lossy(&output.stderr)
+    );
 }
 
 /// #917: one policy whose stored credential cannot be decrypted and one whose
