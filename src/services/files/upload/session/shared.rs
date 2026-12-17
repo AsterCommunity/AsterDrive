@@ -284,10 +284,12 @@ pub(crate) async fn find_file_by_session<C: ConnectionTrait>(
     file_repo::find_by_id(db, file_id).await
 }
 
-/// 从 `Assembling`（完成阶段把 session 置入的状态）条件地改为 Failed；已经是其他状态的 session 原样保留。
+/// Fails a session only while it is still `Assembling`, the state the completion stage put it in;
+/// a session in any other status keeps it.
 ///
-/// 发布事务已经提交、只是应答丢失时 session 已经是 `completed`，文件和配额都已就位；此时再写成
-/// `failed` 会让客户端收到 UploadPreviousFailure 并把同一份内容再传一次、再扣一次配额。
+/// When the publishing transaction committed and only its answer was lost, the session is already
+/// `completed` with its file and its quota charge in place. Writing `failed` over it makes the next
+/// request answer `UploadPreviousFailure`, and the client uploads the same content a second time.
 async fn fail_assembling_session<C: ConnectionTrait>(db: &C, upload_id: &str) {
     match upload_session_repo::try_transition_status(
         db,
