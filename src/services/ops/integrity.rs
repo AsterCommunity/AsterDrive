@@ -1888,16 +1888,9 @@ async fn audit_policy_storage_objects<C: ConnectionTrait>(
     let driver = driver_registry
         .get_driver(policy)
         .map_err(|error| fail(DriverUnavailable, error))?;
-    audit_missing_blob_objects(
-        db,
-        driver.as_ref(),
-        policy.id,
-        report,
-        finding_limit,
-        sink,
-    )
-    .await
-    .map_err(|error| fail(ScanFailed, error))?;
+    audit_missing_blob_objects(db, driver.as_ref(), policy.id, report, finding_limit, sink)
+        .await
+        .map_err(|error| fail(ScanFailed, error))?;
     let mut visitor = StorageAuditVisitor {
         db,
         policy_id: policy.id,
