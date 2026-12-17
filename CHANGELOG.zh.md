@@ -13,6 +13,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- **提交应答丢失时，已完成的上传不再被标成失败** — 完成事务发布文件、扣除配额并把 session 置为 `completed`。如果数据库随后报告这次提交的结果未知（`database_commit_outcome_uncertain`，例如连接在 `COMMIT` 期间断开），而事务其实已经提交，完成阶段会用一次无条件更新把已经 `completed` 的 session 改写成 `failed`；下一个请求返回 `upload.previous_failure`，客户端把同一份内容再传一次：多出一个文件，多扣一次配额。现在完成出错后的失败标记是从 `assembling`（完成阶段置入的状态）出发的条件更新，与其他状态转换一致；已经离开 `assembling` 的 session 保留原状态，并以 `warn` 记录 upload id 和实际状态。事务回滚的完成仍会让 session 变为 `failed`。（#897）
+
 - **完成后又被标成失败的上传** — #914 之前，完成上传时如果提交已经成功、但提交结果丢失，已完成的上传会话会被改写成 `failed`（#897）。再次完成会返回 `upload.previous_failure`；分片上传还可能被过期会话清理、取消或删除账号删掉已发布文件的对象（#916）。迁移 `m20261217_000001_restore_completed_upload_sessions` 把所有状态为 `failed`、但记录了已发布文件（`file_id`）的会话改回 `completed`，其他列都不变。之后再次完成会直接返回该文件，任何清理都不会删它的对象。本版本与 #897 的修复（#914）一起发布。**升级前必须停掉所有节点**：仍在运行旧代码的节点可能把修复后的会话再次标成失败。升级后请运行 `aster_drive doctor --deep` 并查看 `tracked_blob_objects`，其中列出的是升级前内容就已丢失的文件。（#922）
 
 - **`doctor --deep` 能扫描凭证存储里的策略** — 存储对象扫描构建驱动时没有加载连接器凭证，凭证存放在凭证存储里的策略都会报 "missing static credentials"，而且第一个失败的策略会让其他策略的结果都看不到。现在扫描加载与主节点启动时相同的路由信息和凭证，并逐个策略独立扫描。`tracked_blob_objects`、`untracked_storage_objects`、`thumbnail_objects` 会列出扫描过的策略；有策略扫描失败时检查项失败，并为每个失败的策略给出一行（`credential_unavailable`、`driver_unavailable` 或 `scan_failed`，附错误信息）。凭证存在但无法解密时（例如 doctor 使用的 `auth.storage_credential_secret_key` 与服务端不同），报告为 `credential_unavailable`，不再报告为凭证缺失。（#917）
