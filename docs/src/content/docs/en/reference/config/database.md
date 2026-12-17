@@ -30,7 +30,10 @@ SQLite is enough for most scenarios. When the deployment grows, you can switch w
 | --- | --- | --- |
 | PostgreSQL | 14 | PostgreSQL 14.24 passes a complete fresh migration, revision-ledger upgrade/rollback/reapply coverage, the production-database smoke suite, and real server startup. Continuous integration runs the complete integration suite on PostgreSQL 16. PostgreSQL 13.23 also completes a fresh migration, but upstream support ended on November 13, 2025, so the project support baseline starts at 14. |
 | MySQL | 8.0.13 | A complete fresh migration passes on MySQL 8.0.13; 8.0.12 stops at the functional key parts used by the baseline. Continuous integration runs the complete migration and integration suites on MySQL 8.4. |
-| MariaDB | Not yet in the support matrix | Complete fresh migrations on MariaDB 11.4.12 and 11.8.8 both stop at the same point: MariaDB does not accept the MySQL functional-key-part index syntax used by the baseline, so there is no minimum version to declare yet. |
+| MariaDB | Not supported | A complete fresh migration on MariaDB 11.4.12 and 11.8.8 stops at the same place: the baseline's unique indexes use MySQL functional key parts, which MariaDB does not accept in that syntax, and MySQL search creates its full-text index `WITH PARSER ngram`, which MariaDB does not provide. The remaining dialect differences would each need their own code path and a CI backend. |
+| TiDB | Not supported | The same functional key parts need `allow-expression-index` on TiDB, which TiDB Cloud Serverless does not offer, and MySQL search runs `MATCH … AGAINST` against an InnoDB `FULLTEXT` index, which TiDB does not implement. |
+
+MariaDB and TiDB are revisited when there is real demand from users outside the project, or when the missing features land upstream.
 
 AsterDrive does not block startup based on the version string returned by the database. The table describes the boundary that the project actually supports and has validated, rather than a hard-coded runtime version allowlist. Even when a release meets the minimum version, rehearse production upgrades on a database copy, especially for large deployments.
 
