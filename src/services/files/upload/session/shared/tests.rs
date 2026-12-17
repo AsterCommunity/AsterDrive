@@ -68,9 +68,9 @@ async fn completion_error_database() -> sea_orm::DatabaseConnection {
     db
 }
 
-/// A session that the completion stage has claimed: `assembling`, as `run_upload_completion_stage`
-/// leaves it while the publishing transaction runs.
-async fn insert_assembling_session(db: &sea_orm::DatabaseConnection) -> upload_session::Model {
+/// A session with every chunk received, owned by a real user and bound to a real policy:
+/// `uploading`, the state `run_upload_completion_stage` claims.
+async fn insert_uploading_session(db: &sea_orm::DatabaseConnection) -> upload_session::Model {
     use aster_drive_model::entities::user;
     use aster_drive_model::types::{UserRole, UserStatus};
     use sea_orm::ActiveModelTrait;
@@ -120,17 +120,24 @@ async fn insert_assembling_session(db: &sea_orm::DatabaseConnection) -> upload_s
     session.id = uuid::Uuid::new_v4().to_string();
     session.user_id = user.id;
     session.policy_id = policy.id;
+    session.received_count = session.total_chunks;
     let active: upload_session::ActiveModel = session.into();
-    let inserted = active.insert(db).await.expect("session should insert");
+    active.insert(db).await.expect("session should insert")
+}
+
+/// A session that the completion stage has claimed: `assembling`, as `run_upload_completion_stage`
+/// leaves it while the publishing transaction runs.
+async fn insert_assembling_session(db: &sea_orm::DatabaseConnection) -> upload_session::Model {
+    let session = insert_uploading_session(db).await;
     transition_upload_session_to_assembling(
         db,
-        &inserted.id,
+        &session.id,
         UploadSessionStatus::Uploading,
         UploadSessionStatus::Uploading,
     )
     .await
     .expect("the completion stage claims the session");
-    upload_session_repo::find_by_id(db, &inserted.id)
+    upload_session_repo::find_by_id(db, &session.id)
         .await
         .expect("the claimed session reloads")
 }
@@ -152,39 +159,75 @@ async fn session_status(db: &sea_orm::DatabaseConnection, id: &str) -> UploadSes
 }
 
 #[tokio::test]
-async fn a_lost_commit_answer_after_the_completion_committed_leaves_the_session_completed() {
-    let db = completion_error_database().await;
-    let session = insert_assembling_session(&db).await;
+async fn a_second_completion_after_a_lost_commit_answer_returns_the_published_file() {
+    use sea_orm::{EntityTrait, PaginatorTrait};
 
-    // The publishing transaction committed (the session is `completed` inside it) and its
-    // answer was lost: the stage reports the unknown outcome.
-    let result = run_upload_completion_stage(
-        &db,
+    let state = crate::runtime::tasks::test_support::setup_primary_state().await;
+    let db = state.writer_db();
+    let session = insert_uploading_session(db).await;
+
+    // The publishing transaction commits the file, its quota charge and the `completed` session,
+    // and only the answer to its `COMMIT` is lost: the stage sees the unknown outcome.
+    let error = run_upload_completion_stage(
+        db,
         &session,
         UploadSessionStatus::Uploading,
         "test completion committed",
         async {
-            assert!(
-                upload_session_repo::try_transition_status(
-                    &db,
-                    &session.id,
-                    UploadSessionStatus::Assembling,
-                    UploadSessionStatus::Completed,
-                )
-                .await
-                .expect("the publishing transaction completes the session")
-            );
+            crate::services::workspace::storage::finalize_upload_session_file(
+                &state,
+                crate::services::workspace::storage::FinalizeUploadSessionFileParams {
+                    session: &session,
+                    file_hash: "completion-error-blob",
+                    size: session.total_size,
+                    policy_id: session.policy_id,
+                    storage_path: "completion-error/blob",
+                    now: chrono::Utc::now(),
+                    actor_username: None,
+                },
+            )
+            .await
+            .expect("the publishing transaction commits");
             Err::<file::Model, _>(lost_commit_answer())
         },
     )
-    .await;
-
-    let error = result.expect_err("the stage reports the unknown outcome");
+    .await
+    .expect_err("the stage reports the unknown outcome");
     assert!(error.database_commit_outcome_uncertain(), "{error}");
-    // `completed`: the next request recognises the session and replays its file, where a
-    // `failed` session would be refused with `UploadPreviousFailure` and uploaded again.
+    let file_id = upload_session_repo::find_by_id(db, &session.id)
+        .await
+        .expect("the session reloads")
+        .file_id
+        .expect("the committed completion recorded its file");
+    let files_before = file::Entity::find().count(db).await.expect("files count");
+    let used_before = crate::db::repository::user_repo::find_by_id(db, session.user_id)
+        .await
+        .expect("the user reloads")
+        .storage_used;
+    assert_eq!(used_before, session.total_size);
+
+    // The client did not see the answer and asks to complete the same upload again. A `failed`
+    // session would be refused here with `UploadPreviousFailure`, and the client would upload the
+    // same content a second time.
+    let replayed =
+        crate::services::files::upload::complete_upload(&state, &session.id, session.user_id, None)
+            .await
+            .expect("the second request replays the published file");
+
+    assert_eq!(replayed.id, file_id);
     assert_eq!(
-        session_status(&db, &session.id).await,
+        file::Entity::find().count(db).await.expect("files count"),
+        files_before
+    );
+    assert_eq!(
+        crate::db::repository::user_repo::find_by_id(db, session.user_id)
+            .await
+            .expect("the user reloads")
+            .storage_used,
+        used_before
+    );
+    assert_eq!(
+        session_status(db, &session.id).await,
         UploadSessionStatus::Completed
     );
 }
@@ -192,7 +235,7 @@ async fn a_lost_commit_answer_after_the_completion_committed_leaves_the_session_
 #[tokio::test]
 async fn a_lost_commit_answer_after_the_completion_rolled_back_fails_the_session() {
     let db = completion_error_database().await;
-    let session = insert_assembling_session(&db).await;
+    let session = insert_uploading_session(&db).await;
 
     let result = run_upload_completion_stage(
         &db,
