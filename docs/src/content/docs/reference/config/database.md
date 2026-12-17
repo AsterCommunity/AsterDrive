@@ -30,7 +30,10 @@ retry_count = 3
 | --- | --- | --- |
 | PostgreSQL | 14 | PostgreSQL 14.24 已通过完整全新 migration、revision ledger 升级/回滚/重跑、生产数据库 smoke 和真实服务启动；持续集成使用 PostgreSQL 16 运行完整集成测试。PostgreSQL 13.23 也能完成全新 migration，但其上游维护已于 2025-11-13 结束，因此项目支持基线从 14 开始。 |
 | MySQL | 8.0.13 | MySQL 8.0.13 的完整全新 migration 已通过；8.0.12 会在 baseline 使用的 functional key parts 处停止。持续集成使用 MySQL 8.4 运行完整 migration 和集成测试。 |
-| MariaDB | 尚未进入支持矩阵 | MariaDB 11.4.12 和 11.8.8 的完整全新 migration 都会在同一处停止：MariaDB 不接受 baseline 使用的 MySQL functional-key-part 索引语法，因此目前没有可声明的最低版本。 |
+| MariaDB | 不支持 | MariaDB 11.4.12 和 11.8.8 的完整全新 migration 都会在同一处停止：baseline 的唯一索引使用 MySQL functional key parts，MariaDB 不接受这种语法；MySQL 搜索使用 `WITH PARSER ngram` 创建全文索引，MariaDB 不提供该 parser。其余方言差异都需要各自独立的代码路径和 CI 后端。 |
+| TiDB | 不支持 | 同样的 functional key parts 在 TiDB 上需要 `allow-expression-index`，TiDB Cloud Serverless 不提供该选项；MySQL 搜索对 InnoDB `FULLTEXT` 索引执行 `MATCH … AGAINST`，TiDB 没有实现。 |
+
+当项目之外出现真实需求，或缺失的能力在上游落地时，再重新评估 MariaDB 和 TiDB。
 
 AsterDrive 不根据数据库返回的版本字符串阻止启动；上表表达的是项目实际支持并验证过的边界，而不是运行时硬编码的版本白名单。即使版本满足最低要求，生产升级前仍应使用数据库副本演练 migration，特别是数据量较大的部署。
 
