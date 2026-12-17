@@ -13,6 +13,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- **完成后又被标成失败的上传** — #914 之前，完成上传时如果提交已经成功、但提交结果丢失，已完成的上传会话会被改写成 `failed`（#897）。再次完成会返回 `upload.previous_failure`；分片上传还可能被过期会话清理、取消或删除账号删掉已发布文件的对象（#916）。迁移 `m20261217_000001_restore_completed_upload_sessions` 把所有状态为 `failed`、但记录了已发布文件（`file_id`）的会话改回 `completed`，其他列都不变。之后再次完成会直接返回该文件，任何清理都不会删它的对象。本版本与 #897 的修复（#914）一起发布。**升级前必须停掉所有节点**：仍在运行旧代码的节点可能把修复后的会话再次标成失败。升级后请运行 `aster_drive doctor --deep` 并查看 `tracked_blob_objects`，其中列出的是升级前内容就已丢失的文件。（#922）
+
+- **`doctor --deep` 能扫描凭证存储里的策略** — 存储对象扫描构建驱动时没有加载连接器凭证，凭证存放在凭证存储里的策略都会报 "missing static credentials"，而且第一个失败的策略会让其他策略的结果都看不到。现在扫描加载与主节点启动时相同的路由信息和凭证，并逐个策略独立扫描。`tracked_blob_objects`、`untracked_storage_objects`、`thumbnail_objects` 会列出扫描过的策略；有策略扫描失败时检查项失败，并为每个失败的策略给出一行（`credential_unavailable`、`driver_unavailable` 或 `scan_failed`，附错误信息）。凭证存在但无法解密时（例如 doctor 使用的 `auth.storage_credential_secret_key` 与服务端不同），报告为 `credential_unavailable`，不再报告为凭证缺失。（#917）
+
 - **IPv6 字面量主机的离线下载** — `https://[2606:4700::1111]/file.iso` 这类 URL 总是以 "resolve offline download host" 失败，因为带方括号的主机被交给了解析器。现在 IP 字面量跳过解析，直接进入公网目标检查；域名照旧解析。（#892）
 
 - **离线下载与插件共用一个公网目标检查** — 离线下载改用插件传输的白名单（`aster_drive_outbound::is_public_destination`），不再维护自己的禁止网段列表，普通全球单播以外的 IPv6 地址都会被拒绝：IPv4 兼容地址、本地用途 NAT64（`64:ff9b:1::/48`）、6to4、Teredo、仅丢弃前缀、站点本地、分段路由及其他特殊用途网段。DNS64 在 NAT64 知名前缀 `64:ff9b::/96` 下合成的地址按其携带的 IPv4 地址检查，纯 IPv6 主机仍可从公网 IPv4 服务器下载。IPv4 新增 `192.0.0.0/24` 和 `192.88.99.0/24`；插件对这两段的规则从 `/16` 收窄到 `/24`。（#891）

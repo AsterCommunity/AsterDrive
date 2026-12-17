@@ -19,3 +19,4 @@ mod refactor_contracts;
 mod remote_target_audit_migration;
 mod schema_drift;
 mod security_fixes;
+mod upload_session_repair_migration;
