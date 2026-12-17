@@ -209,7 +209,7 @@ Provider-resumable 的 Completed/file_id 与 `object_temp_key` 清理权转移�
 - `provider_relay_resumable` -> 先按 provider 进度补齐服务端 receipt；全部 range 完成后进入 `CompleteProviderResumable`。
 - `offset_staging` / `stream_staging` -> `CompleteChunked`，要求 `received_count == total_chunks`。
 
-`run_upload_completion_stage` 会先把 expected status 切到 `assembling`。非 retryable 失败会把 session 标为 `failed`；retryable storage error 会尝试恢复到原状态，允许客户端重试。
+`run_upload_completion_stage` 会先把 expected status 切到 `assembling`。非 retryable 失败会把 session 从 `assembling` 条件地标为 `failed`：已经离开 `assembling` 的 session（例如发布事务已提交、只是应答丢失而已是 `completed`）保留原状态并以 `warn` 记录实际状态，不会被改写成 `failed`；retryable storage error 会尝试恢复到原状态，允许客户端重试。
 
 ## 后续迁移的验收边界
 
