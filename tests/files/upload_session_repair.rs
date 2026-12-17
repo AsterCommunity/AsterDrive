@@ -230,7 +230,9 @@ async fn repaired_sessions_replay_their_file_and_keep_their_objects() {
 
     common::rerun_migration(state.writer_db(), common::UPLOAD_SESSION_REPAIR_MIGRATION).await;
 
-    for (upload_id, file_id) in [(&expired_id, expired_file), (&live_id, live_file)] {
+    // The unexpired session first: without the repair it answers
+    // `upload.previous_failure`, the error #897 left clients with.
+    for (upload_id, file_id) in [(&live_id, live_file), (&expired_id, expired_file)] {
         let replayed = Box::pin(upload::complete_upload_for_team(
             &state, team.id, upload_id, member.id, None,
         ))
