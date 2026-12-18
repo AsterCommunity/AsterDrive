@@ -168,9 +168,10 @@ jobs:
           # alongside stable, while prereleases continue to move it alone.
           tags: |
             type=ref,event=tag,suffix=${{ matrix.suffix }}
-            type=raw,value=latest${{ matrix.suffix }},enable=${{ !contains(github.ref_name, 'alpha') && !contains(github.ref_name, 'beta') && !contains(github.ref_name, 'rc') }}
-            type=raw,value=stable${{ matrix.suffix }},enable=${{ !contains(github.ref_name, 'alpha') && !contains(github.ref_name, 'beta') && !contains(github.ref_name, 'rc') }}
-            type=raw,value=edge${{ matrix.suffix }},enable=true
+            type=sha,prefix=sha-,format=short,suffix=${{ matrix.suffix }},enable=${{ github.event_name == 'workflow_dispatch' }}
+            type=raw,value=latest${{ matrix.suffix }},enable=${{ github.ref_type == 'tag' && !contains(github.ref_name, 'alpha') && !contains(github.ref_name, 'beta') && !contains(github.ref_name, 'rc') }}
+            type=raw,value=stable${{ matrix.suffix }},enable=${{ github.ref_type == 'tag' && !contains(github.ref_name, 'alpha') && !contains(github.ref_name, 'beta') && !contains(github.ref_name, 'rc') }}
+            type=raw,value=edge${{ matrix.suffix }},enable=${{ github.ref_type == 'tag' }}
 
       - name: Extract Docker Hub metadata
         id: meta-dockerhub
@@ -179,9 +180,10 @@ jobs:
           images: ${{ env.REGISTRY_IMAGE_DOCKERHUB }}
           tags: |
             type=ref,event=tag,suffix=${{ matrix.suffix }}
-            type=raw,value=latest${{ matrix.suffix }},enable=${{ !contains(github.ref_name, 'alpha') && !contains(github.ref_name, 'beta') && !contains(github.ref_name, 'rc') }}
-            type=raw,value=stable${{ matrix.suffix }},enable=${{ !contains(github.ref_name, 'alpha') && !contains(github.ref_name, 'beta') && !contains(github.ref_name, 'rc') }}
-            type=raw,value=edge${{ matrix.suffix }},enable=true
+            type=sha,prefix=sha-,format=short,suffix=${{ matrix.suffix }},enable=${{ github.event_name == 'workflow_dispatch' }}
+            type=raw,value=latest${{ matrix.suffix }},enable=${{ github.ref_type == 'tag' && !contains(github.ref_name, 'alpha') && !contains(github.ref_name, 'beta') && !contains(github.ref_name, 'rc') }}
+            type=raw,value=stable${{ matrix.suffix }},enable=${{ github.ref_type == 'tag' && !contains(github.ref_name, 'alpha') && !contains(github.ref_name, 'beta') && !contains(github.ref_name, 'rc') }}
+            type=raw,value=edge${{ matrix.suffix }},enable=${{ github.ref_type == 'tag' }}
 
       - name: Create multi-arch manifests
         id: manifests
@@ -288,9 +290,10 @@ jobs:
           images: ${{ env.REGISTRY_IMAGE_GHCR }}
           tags: |
             type=ref,event=tag,suffix=${{ matrix.suffix }}
-            type=raw,value=latest${{ matrix.suffix }},enable=${{ !contains(github.ref_name, 'alpha') && !contains(github.ref_name, 'beta') && !contains(github.ref_name, 'rc') }}
-            type=raw,value=stable${{ matrix.suffix }},enable=${{ !contains(github.ref_name, 'alpha') && !contains(github.ref_name, 'beta') && !contains(github.ref_name, 'rc') }}
-            type=raw,value=edge${{ matrix.suffix }},enable=true
+            type=sha,prefix=sha-,format=short,suffix=${{ matrix.suffix }},enable=${{ github.event_name == 'workflow_dispatch' }}
+            type=raw,value=latest${{ matrix.suffix }},enable=${{ github.ref_type == 'tag' && !contains(github.ref_name, 'alpha') && !contains(github.ref_name, 'beta') && !contains(github.ref_name, 'rc') }}
+            type=raw,value=stable${{ matrix.suffix }},enable=${{ github.ref_type == 'tag' && !contains(github.ref_name, 'alpha') && !contains(github.ref_name, 'beta') && !contains(github.ref_name, 'rc') }}
+            type=raw,value=edge${{ matrix.suffix }},enable=${{ github.ref_type == 'tag' }}
 
       - name: Extract Docker Hub metadata
         id: meta-dockerhub
@@ -299,9 +302,10 @@ jobs:
           images: ${{ env.REGISTRY_IMAGE_DOCKERHUB }}
           tags: |
             type=ref,event=tag,suffix=${{ matrix.suffix }}
-            type=raw,value=latest${{ matrix.suffix }},enable=${{ !contains(github.ref_name, 'alpha') && !contains(github.ref_name, 'beta') && !contains(github.ref_name, 'rc') }}
-            type=raw,value=stable${{ matrix.suffix }},enable=${{ !contains(github.ref_name, 'alpha') && !contains(github.ref_name, 'beta') && !contains(github.ref_name, 'rc') }}
-            type=raw,value=edge${{ matrix.suffix }},enable=true
+            type=sha,prefix=sha-,format=short,suffix=${{ matrix.suffix }},enable=${{ github.event_name == 'workflow_dispatch' }}
+            type=raw,value=latest${{ matrix.suffix }},enable=${{ github.ref_type == 'tag' && !contains(github.ref_name, 'alpha') && !contains(github.ref_name, 'beta') && !contains(github.ref_name, 'rc') }}
+            type=raw,value=stable${{ matrix.suffix }},enable=${{ github.ref_type == 'tag' && !contains(github.ref_name, 'alpha') && !contains(github.ref_name, 'beta') && !contains(github.ref_name, 'rc') }}
+            type=raw,value=edge${{ matrix.suffix }},enable=${{ github.ref_type == 'tag' }}
 
       - name: Create multi-arch manifests
         id: manifests
