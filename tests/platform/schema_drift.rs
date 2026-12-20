@@ -88,6 +88,8 @@ fn all_entity_schemas() -> Vec<EntitySchema> {
         entity_schema!(aster_forge_db::mail_outbox::Entity),
         entity_schema!(managed_follower::Entity),
         entity_schema!(remote_storage_target::Entity),
+        entity_schema!(remote_storage_target_credential::Entity),
+        entity_schema!(remote_tunnel_owner::Entity),
         entity_schema!(master_binding::Entity),
         entity_schema!(mfa_attempt_budget::Entity),
         entity_schema!(mfa_email_code::Entity),
@@ -277,7 +279,7 @@ async fn test_entity_columns_match_migrated_database_schema() {
         .into_iter()
         .map(|entity| entity.table_name.to_string())
         .collect();
-    expected_tables.extend(known_migration_artifact_tables());
+    expected_tables.extend(known_migration_artifact_tables(db.get_database_backend()));
 
     let actual_tables = database_tables(db)
         .await
@@ -298,18 +300,20 @@ async fn test_entity_columns_match_migrated_database_schema() {
 }
 
 /// Tables a released migration legitimately leaves behind: the SeaORM migrator history
-/// the run itself writes, and on SQLite the FTS5 virtual tables of the entity name
-/// search indexes plus their shadow tables (derived from the search table constants,
-/// never hardcoded). A genuinely orphaned table still fails the assertion.
-fn known_migration_artifact_tables() -> BTreeSet<String> {
+/// the run itself writes on every backend, and on SQLite the FTS5 virtual tables of the
+/// entity name search indexes plus their shadow tables (derived from the search table
+/// constants, never hardcoded). A genuinely orphaned table still fails the assertion.
+fn known_migration_artifact_tables(backend: DbBackend) -> BTreeSet<String> {
     let mut known: BTreeSet<String> = ["seaql_migrations".to_owned()].into_iter().collect();
 
     // FTS5 lists the virtual table itself plus one shadow table per suffix in
-    // sqlite_master as type='table'; SQLite only.
-    for base in aster_drive::db::sqlite_search::SQLITE_SEARCH_VIRTUAL_TABLES {
-        known.insert((*base).to_owned());
-        for suffix in ["_config", "_content", "_data", "_docsize", "_idx"] {
-            known.insert(format!("{base}{suffix}"));
+    // sqlite_master as type='table'; the objects exist on SQLite only.
+    if backend == DbBackend::Sqlite {
+        for base in aster_drive::db::sqlite_search::SQLITE_SEARCH_VIRTUAL_TABLES {
+            known.insert((*base).to_owned());
+            for suffix in ["_config", "_content", "_data", "_docsize", "_idx"] {
+                known.insert(format!("{base}{suffix}"));
+            }
         }
     }
     known

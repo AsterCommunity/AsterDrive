@@ -18,9 +18,9 @@ fn the_copy_table_plan_covers_the_entity_surface_exactly() {
         remote_tunnel_owner, resource_lock, resource_lock_namespace, share,
         storage_migration_checkpoint, storage_policy, storage_policy_authorization_flow,
         storage_policy_connector_credential, storage_policy_group, storage_policy_group_rule,
-        storage_policy_group_rule_target, tag, team, team_member, upload_session,
-        upload_session_part, user, user_email_claim, user_invitation, user_profile, webdav_account,
-        wopi_session, workspace_activity,
+        storage_policy_group_rule_target, tag, task_resource_publication, team, team_member,
+        upload_session, upload_session_part, user, user_email_claim, user_invitation, user_profile,
+        webdav_account, wopi_session, workspace_activity,
     };
     use sea_orm::EntityName;
 
