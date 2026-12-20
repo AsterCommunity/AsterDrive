@@ -220,3 +220,6 @@ async fn validate_legacy_storage_source(
     }
     Ok(())
 }
+
+#[cfg(test)]
+mod tests;

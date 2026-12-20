@@ -1,19 +1,37 @@
 //! 集成测试：检查 migration 建出的表列与 SeaORM entity 映射没有漂移。
+//!
+//! The table set itself is compared in both directions: for every product entity the
+//! columns of the table the migrations create equal the columns the entity maps, and the
+//! set of tables the migrations create equals the known table surface — every entity plus
+//! the migration artifacts. A migration that drifted from its entity, an entity without
+//! its migration, and a migration table no entity maps fail here with both sides named,
+//! instead of at the first CLI database migration run or runtime query.
+//!
+//! Scope: every entity listed here, including the Forge-owned ones
+//! (`aster_forge_db::*`), whose schema is covered by Forge's own tests. The companion
+//! unit test (`src/cli/commands/database_migration/plan/tests.rs`) pins `COPY_TABLE_ORDER`
+//! to this same entity surface, so a new entity added here but not to the plan — or the
+//! reverse — fails on its own assertion.
 
 use crate::common;
 
 use std::collections::BTreeSet;
 
 use aster_drive_model::entities::{
-    audit_log, auth_session, background_task, blob_media_metadata, contact_verification_token,
-    entity_property, external_auth_email_verification_flow, external_auth_identity,
-    external_auth_login_flow, external_auth_provider, file, file_blob, file_revision,
-    file_revision_history, file_revision_property, folder, follower_enrollment_session,
-    managed_follower, master_binding, mfa_email_code, mfa_factor, mfa_login_flow,
-    mfa_recovery_code, mfa_totp_setup_flow, passkey, remote_storage_target, resource_lock,
-    resource_lock_namespace, share, storage_migration_checkpoint, storage_policy,
-    storage_policy_group, tag, team, team_member, upload_session, upload_session_part, user,
-    user_invitation, user_profile, webdav_account, wopi_session,
+    admin_content_access, audit_log, auth_once_state, auth_session, background_task,
+    blob_media_metadata, contact_verification_token, entity_property,
+    external_auth_email_verification_flow, external_auth_identity, external_auth_login_flow,
+    external_auth_provider, file, file_blob, file_create_idempotency, file_revision,
+    file_revision_history, file_revision_property, folder, folder_tree_operation_member,
+    follower_enrollment_session, managed_follower, master_binding, mfa_attempt_budget,
+    mfa_email_code, mfa_factor, mfa_login_flow, mfa_recovery_code, mfa_totp_setup_flow,
+    mfa_totp_used_step, passkey, remote_storage_target, remote_storage_target_credential,
+    remote_tunnel_owner, resource_lock, resource_lock_namespace, share,
+    storage_migration_checkpoint, storage_policy, storage_policy_authorization_flow,
+    storage_policy_connector_credential, storage_policy_group, storage_policy_group_rule,
+    storage_policy_group_rule_target, tag, task_resource_publication, team, team_member,
+    upload_session, upload_session_part, user, user_email_claim, user_invitation, user_profile,
+    webdav_account, wopi_session, workspace_activity,
 };
 use sea_orm::{
     ConnectionTrait, DatabaseConnection, DbBackend, EntityName, EntityTrait, IdenStatic, Iterable,
@@ -38,14 +56,17 @@ macro_rules! entity_schema {
     }};
 }
 
-// FIXME: ⚠️ 添加新 entity 时必须同步更新此列表。
+// FIXME: ⚠️ 添加新 entity 时必须同步更新此列表和 `COPY_TABLE_ORDER`
+// (`src/cli/commands/database_migration/plan.rs`,由 `plan/tests.rs` 断言)。
 // Keep every SeaORM Entity here via entity_schema!(module::Entity), such as
 // user::Entity, file::Entity, folder::Entity, and any newly added entity module,
 // so the schema drift test continues to cover the full migration/entity surface.
 /// Enumerate current entities so drift checks cover the complete migrated schema.
 fn all_entity_schemas() -> Vec<EntitySchema> {
     vec![
+        entity_schema!(admin_content_access::Entity),
         entity_schema!(audit_log::Entity),
+        entity_schema!(auth_once_state::Entity),
         entity_schema!(auth_session::Entity),
         entity_schema!(background_task::Entity),
         entity_schema!(blob_media_metadata::Entity),
@@ -57,40 +78,53 @@ fn all_entity_schemas() -> Vec<EntitySchema> {
         entity_schema!(external_auth_provider::Entity),
         entity_schema!(file::Entity),
         entity_schema!(file_blob::Entity),
+        entity_schema!(file_create_idempotency::Entity),
         entity_schema!(file_revision::Entity),
         entity_schema!(file_revision_history::Entity),
         entity_schema!(file_revision_property::Entity),
         entity_schema!(folder::Entity),
+        entity_schema!(folder_tree_operation_member::Entity),
         entity_schema!(follower_enrollment_session::Entity),
         entity_schema!(aster_forge_db::mail_outbox::Entity),
         entity_schema!(managed_follower::Entity),
         entity_schema!(remote_storage_target::Entity),
+        entity_schema!(remote_storage_target_credential::Entity),
+        entity_schema!(remote_tunnel_owner::Entity),
         entity_schema!(master_binding::Entity),
+        entity_schema!(mfa_attempt_budget::Entity),
         entity_schema!(mfa_email_code::Entity),
         entity_schema!(mfa_factor::Entity),
         entity_schema!(mfa_login_flow::Entity),
         entity_schema!(mfa_recovery_code::Entity),
         entity_schema!(mfa_totp_setup_flow::Entity),
+        entity_schema!(mfa_totp_used_step::Entity),
         entity_schema!(passkey::Entity),
         entity_schema!(resource_lock::Entity),
         entity_schema!(resource_lock_namespace::Entity),
         entity_schema!(share::Entity),
         entity_schema!(storage_migration_checkpoint::Entity),
         entity_schema!(storage_policy::Entity),
+        entity_schema!(storage_policy_authorization_flow::Entity),
+        entity_schema!(storage_policy_connector_credential::Entity),
         entity_schema!(storage_policy_group::Entity),
+        entity_schema!(storage_policy_group_rule::Entity),
+        entity_schema!(storage_policy_group_rule_target::Entity),
         entity_schema!(aster_forge_db::system_config::Entity),
         entity_schema!(aster_forge_db::runtime_lease::Entity),
         entity_schema!(aster_forge_db::scheduled_task::Entity),
         entity_schema!(tag::Entity),
+        entity_schema!(task_resource_publication::Entity),
         entity_schema!(team::Entity),
         entity_schema!(team_member::Entity),
         entity_schema!(upload_session::Entity),
         entity_schema!(upload_session_part::Entity),
         entity_schema!(user::Entity),
+        entity_schema!(user_email_claim::Entity),
         entity_schema!(user_invitation::Entity),
         entity_schema!(user_profile::Entity),
         entity_schema!(webdav_account::Entity),
         entity_schema!(wopi_session::Entity),
+        entity_schema!(workspace_activity::Entity),
     ]
 }
 
@@ -140,6 +174,30 @@ async fn database_columns(
     let column_index = if backend == DbBackend::Sqlite { 1 } else { 0 };
     rows.into_iter()
         .map(|row| row.try_get_by_index::<String>(column_index))
+        .collect()
+}
+
+async fn database_tables(db: &DatabaseConnection) -> Result<BTreeSet<String>, sea_orm::DbErr> {
+    let backend = db.get_database_backend();
+    let sql = match backend {
+        DbBackend::Sqlite => {
+            "SELECT name FROM sqlite_master WHERE type = 'table' AND name NOT LIKE 'sqlite_%'"
+                .to_owned()
+        }
+        DbBackend::Postgres => {
+            "SELECT table_name FROM information_schema.tables WHERE table_schema = 'public'"
+                .to_owned()
+        }
+        DbBackend::MySql => "SELECT table_name FROM information_schema.tables \
+                             WHERE table_schema = DATABASE()"
+            .to_owned(),
+        other => panic!("unsupported test database backend for schema drift check: {other:?}"),
+    };
+    let rows = db
+        .query_all_raw(Statement::from_string(backend, sql))
+        .await?;
+    rows.into_iter()
+        .map(|row| row.try_get_by_index::<String>(0))
         .collect()
 }
 
@@ -213,4 +271,50 @@ async fn test_entity_columns_match_migrated_database_schema() {
         "migration/entity schema drift detected:\n{}",
         mismatches.join("\n")
     );
+
+    // The table set itself is compared in both directions: a migration that creates a
+    // table no entity maps, or an entity whose table the migrations never create, fails
+    // here instead of at the first CLI database migration run.
+    let mut expected_tables: BTreeSet<String> = all_entity_schemas()
+        .into_iter()
+        .map(|entity| entity.table_name.to_string())
+        .collect();
+    expected_tables.extend(known_migration_artifact_tables(db.get_database_backend()));
+
+    let actual_tables = database_tables(db)
+        .await
+        .unwrap_or_else(|err| panic!("failed to list the migrated tables: {err}"));
+    let missing = expected_tables
+        .difference(&actual_tables)
+        .collect::<Vec<_>>();
+    let unexpected = actual_tables
+        .difference(&expected_tables)
+        .collect::<Vec<_>>();
+    assert!(
+        missing.is_empty() && unexpected.is_empty(),
+        "the migrated table set and the known table surface diverged: \
+         missing=[{}], unexpected=[{}]",
+        format_set(missing),
+        format_set(unexpected)
+    );
+}
+
+/// Tables a released migration legitimately leaves behind: the SeaORM migrator history
+/// the run itself writes on every backend, and on SQLite the FTS5 virtual tables of the
+/// entity name search indexes plus their shadow tables (derived from the search table
+/// constants, never hardcoded). A genuinely orphaned table still fails the assertion.
+fn known_migration_artifact_tables(backend: DbBackend) -> BTreeSet<String> {
+    let mut known: BTreeSet<String> = ["seaql_migrations".to_owned()].into_iter().collect();
+
+    // FTS5 lists the virtual table itself plus one shadow table per suffix in
+    // sqlite_master as type='table'; the objects exist on SQLite only.
+    if backend == DbBackend::Sqlite {
+        for base in aster_drive::db::sqlite_search::SQLITE_SEARCH_VIRTUAL_TABLES {
+            known.insert((*base).to_owned());
+            for suffix in ["_config", "_content", "_data", "_docsize", "_idx"] {
+                known.insert(format!("{base}{suffix}"));
+            }
+        }
+    }
+    known
 }
