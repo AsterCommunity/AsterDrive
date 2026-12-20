@@ -2541,19 +2541,20 @@ impl StorageConnectorDescriptor {
                 );
             for condition in conditions {
                 let dependency_scope = condition.scope.unwrap_or(field.scope);
-                if dependency_scope != field.scope
-                    && !(field.scope == StorageConnectorFieldScope::StaticCredential
-                        && dependency_scope == StorageConnectorFieldScope::ConnectorConfig
-                        && !field
-                            .default_rules
-                            .iter()
-                            .any(|rule| rule.conditions.contains(condition))
-                        && !field
-                            .select
-                            .iter()
-                            .flat_map(|select| &select.options)
-                            .any(|option| option.available_when.contains(condition)))
-                {
+                let already_listed = field
+                    .default_rules
+                    .iter()
+                    .any(|rule| rule.conditions.contains(condition))
+                    || field
+                        .select
+                        .iter()
+                        .flat_map(|select| &select.options)
+                        .any(|option| option.available_when.contains(condition));
+                let static_credential_config_exception = field.scope
+                    == StorageConnectorFieldScope::StaticCredential
+                    && dependency_scope == StorageConnectorFieldScope::ConnectorConfig
+                    && !already_listed;
+                if dependency_scope != field.scope && !static_credential_config_exception {
                     return Err(StorageConnectorDescriptorError(format!(
                         "field '{}' declares an unsupported cross-scope condition",
                         field.name
