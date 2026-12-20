@@ -13,7 +13,11 @@ pub const SQLITE_SEARCH_MIGRATION_NAMES: &[&str] = &[
     "m20260415_000003_add_team_search_acceleration",
 ];
 
-const SQLITE_SEARCH_VIRTUAL_TABLES: &[&str] = &[
+/// FTS5 virtual tables backing entity name search, created by the migrations; the
+/// shadow tables the FTS5 engine spawns and the sync triggers all derive from these
+/// names. Public so the schema drift test can enumerate the SQLite artifacts
+/// migrations legitimately leave behind.
+pub const SQLITE_SEARCH_VIRTUAL_TABLES: &[&str] = &[
     "files_name_fts",
     "folders_name_fts",
     "users_search_fts",
