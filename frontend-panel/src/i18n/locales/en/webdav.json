@@ -33,5 +33,9 @@
 	"access_mode_read_only": "Read-only",
 	"access_mode_set_read_only": "Switch to read-only",
 	"access_mode_set_read_write": "Switch to read & write",
-	"access_mode_updated": "Access mode updated"
+	"access_mode_updated": "Access mode updated",
+	"edit_webdav_account": "Edit WebDAV Account",
+	"edit_webdav_account_desc": "Adjust the folder scope or access mode. Changes take effect immediately.",
+	"webdav_account_updated": "WebDAV account updated",
+	"username_immutable_hint": "Username is fixed as the WebDAV login identifier and cannot be changed."
 }

@@ -14,6 +14,7 @@ const mockState = vi.hoisted(() => ({
 	toastError: vi.fn(),
 	toastSuccess: vi.fn(),
 	toggle: vi.fn(),
+	update: vi.fn(),
 	useApiList: vi.fn(),
 	writeText: vi.fn(),
 }));
@@ -134,6 +135,7 @@ vi.mock("@/components/ui/icon", () => ({
 vi.mock("@/components/ui/input", () => ({
 	Input: ({
 		className,
+		disabled,
 		id,
 		onChange,
 		placeholder,
@@ -142,6 +144,7 @@ vi.mock("@/components/ui/input", () => ({
 		value,
 	}: {
 		className?: string;
+		disabled?: boolean;
 		id?: string;
 		onChange?: (event: { target: { value: string } }) => void;
 		placeholder?: string;
@@ -151,6 +154,7 @@ vi.mock("@/components/ui/input", () => ({
 	}) => (
 		<input
 			className={className}
+			disabled={disabled}
 			id={id}
 			onChange={(event) =>
 				onChange?.({ target: { value: event.target.value } })
@@ -191,6 +195,12 @@ vi.mock("@/components/ui/select", () => ({
 				onClick={() => onValueChange?.(items?.[1]?.value ?? "")}
 			>
 				{`select-change:${value ?? "none"}`}
+			</button>
+			<button
+				type="button"
+				onClick={() => onValueChange?.(items?.[0]?.value ?? "")}
+			>
+				{`select-first:${value ?? "none"}`}
 			</button>
 			{children}
 		</div>
@@ -264,6 +274,7 @@ vi.mock("@/services/webdavAccountService", () => ({
 		settings: (...args: unknown[]) => mockState.getSettings(...args),
 		test: (...args: unknown[]) => mockState.testConnection(...args),
 		toggle: (...args: unknown[]) => mockState.toggle(...args),
+		update: (...args: unknown[]) => mockState.update(...args),
 	},
 }));
 
@@ -292,6 +303,7 @@ describe("WebdavAccountsPage", () => {
 		mockState.toastSuccess.mockReset();
 		mockState.setAccessMode.mockReset();
 		mockState.toggle.mockReset();
+		mockState.update.mockReset();
 		mockState.useApiList.mockReset();
 		mockState.writeText.mockReset();
 
@@ -313,6 +325,7 @@ describe("WebdavAccountsPage", () => {
 		mockState.setAccessMode.mockResolvedValue(undefined);
 		mockState.testConnection.mockResolvedValue(undefined);
 		mockState.toggle.mockResolvedValue(undefined);
+		mockState.update.mockResolvedValue(createAccount());
 		mockState.writeText.mockResolvedValue(undefined);
 		setPublicSiteUrls(null);
 
@@ -508,6 +521,73 @@ describe("WebdavAccountsPage", () => {
 		expect(mockState.toastSuccess).not.toHaveBeenCalledWith(
 			"webdav:access_mode_updated",
 		);
+	});
+
+	it("edits an account root folder and access mode with a read-only username", async () => {
+		mockState.useApiList.mockReturnValue({
+			items: [
+				createAccount({
+					id: 11,
+					username: "dav-user",
+					root_folder_id: 5,
+					root_folder_path: "/Docs",
+					access_mode: "read_only",
+				}),
+			],
+			loading: false,
+			reload: mockState.reload,
+		});
+
+		render(<WebdavAccountsPage />);
+		await screen.findByText("dav-user");
+
+		fireEvent.click(screen.getByTitle("edit"));
+
+		const usernameInput = screen.getByLabelText("username");
+		expect(usernameInput).toHaveValue("dav-user");
+		expect(usernameInput).toBeDisabled();
+		expect(usernameInput).toHaveAttribute("readonly");
+		expect(document.querySelector('input[type="password"]')).toBeNull();
+		expect(screen.getByRole("button", { name: "save" })).toBeDisabled();
+
+		// Clear root folder back to all files (__all__ -> null) and switch access mode to read_write.
+		fireEvent.click(screen.getByText("select-first:5"));
+		fireEvent.click(screen.getByText("select-first:read_only"));
+
+		const saveButton = screen.getByRole("button", { name: "save" });
+		expect(saveButton).toBeEnabled();
+		fireEvent.click(saveButton);
+
+		await waitFor(() => {
+			expect(mockState.update).toHaveBeenCalledWith(11, {
+				access_mode: "read_write",
+				root_folder_id: null,
+			});
+		});
+		expect(mockState.toastSuccess).toHaveBeenCalledWith(
+			"webdav:webdav_account_updated",
+		);
+		expect(mockState.reload).toHaveBeenCalledTimes(1);
+		expect(mockState.handleApiError).not.toHaveBeenCalled();
+	});
+
+	it("reports edit failures through handleApiError without reloading", async () => {
+		mockState.update.mockRejectedValueOnce(new Error("update denied"));
+
+		render(<WebdavAccountsPage />);
+		await screen.findByText("dav-user");
+
+		fireEvent.click(screen.getByTitle("edit"));
+		fireEvent.click(screen.getByText("select-first:read_only"));
+		fireEvent.click(screen.getByRole("button", { name: "save" }));
+
+		await waitFor(() => {
+			expect(mockState.handleApiError).toHaveBeenCalledTimes(1);
+		});
+		expect(mockState.toastSuccess).not.toHaveBeenCalledWith(
+			"webdav:webdav_account_updated",
+		);
+		expect(mockState.reload).not.toHaveBeenCalled();
 	});
 
 	it("reports folder loading failures through handleApiError", async () => {

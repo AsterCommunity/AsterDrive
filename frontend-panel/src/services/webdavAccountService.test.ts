@@ -4,6 +4,7 @@ import { webdavAccountService } from "@/services/webdavAccountService";
 const mockState = vi.hoisted(() => ({
 	delete: vi.fn(),
 	get: vi.fn(),
+	patch: vi.fn(),
 	post: vi.fn(),
 }));
 
@@ -11,6 +12,7 @@ vi.mock("@/services/http", () => ({
 	api: {
 		delete: mockState.delete,
 		get: mockState.get,
+		patch: mockState.patch,
 		post: mockState.post,
 	},
 }));
@@ -19,6 +21,7 @@ describe("webdavAccountService", () => {
 	beforeEach(() => {
 		mockState.delete.mockReset();
 		mockState.get.mockReset();
+		mockState.patch.mockReset();
 		mockState.post.mockReset();
 	});
 
@@ -41,6 +44,14 @@ describe("webdavAccountService", () => {
 		webdavAccountService.toggleForTeam(3, 8);
 		webdavAccountService.setAccessMode(7, "read_only");
 		webdavAccountService.setAccessModeForTeam(3, 8, "read_write");
+		webdavAccountService.update(7, {
+			root_folder_id: 12,
+			access_mode: "read_only",
+		});
+		webdavAccountService.updateForTeam(3, 8, {
+			root_folder_id: null,
+			access_mode: "read_write",
+		});
 		webdavAccountService.test({ username: "alice", password: "secret" });
 
 		expect(mockState.get).toHaveBeenCalledWith(
@@ -82,6 +93,18 @@ describe("webdavAccountService", () => {
 			6,
 			"/teams/3/webdav-accounts/8/access-mode",
 			{ access_mode: "read_write" },
+		);
+		expect(mockState.patch).toHaveBeenNthCalledWith(1, "/webdav-accounts/7", {
+			root_folder_id: 12,
+			access_mode: "read_only",
+		});
+		expect(mockState.patch).toHaveBeenNthCalledWith(
+			2,
+			"/teams/3/webdav-accounts/8",
+			{
+				root_folder_id: null,
+				access_mode: "read_write",
+			},
 		);
 		expect(mockState.post).toHaveBeenNthCalledWith(7, "/webdav-accounts/test", {
 			username: "alice",

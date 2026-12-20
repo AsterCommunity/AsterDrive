@@ -9,6 +9,7 @@ import { WebdavAccountTable } from "@/components/webdav/WebdavAccountTable";
 import { WebdavCopyField } from "@/components/webdav/WebdavCopyField";
 import { WebdavCreateAccountDialog } from "@/components/webdav/WebdavCreateAccountDialog";
 import { WebdavCredentialsDialog } from "@/components/webdav/WebdavCredentialsDialog";
+import { WebdavEditAccountDialog } from "@/components/webdav/WebdavEditAccountDialog";
 import { handleApiError } from "@/hooks/useApiError";
 import { useApiList } from "@/hooks/useApiList";
 import { usePendingId } from "@/hooks/usePendingId";
@@ -18,7 +19,11 @@ import { absoluteAppUrl } from "@/lib/publicSiteUrl";
 import { webdavEndpointPath } from "@/lib/webdav";
 import { createFileService } from "@/services/fileService";
 import { webdavAccountService } from "@/services/webdavAccountService";
-import type { FolderListItem, WebdavAccessMode } from "@/types/api";
+import type {
+	FolderListItem,
+	UpdateWebdavAccountRequest,
+	WebdavAccessMode,
+} from "@/types/api";
 
 interface TeamManageWebdavSectionProps {
 	canManageTeam: boolean;
@@ -131,6 +136,12 @@ export function TeamManageWebdavSection({
 		undefined,
 		dialogState.createDialogOpen,
 	);
+	const isEditCurrent = useDialogActivity(
+		dialogState.editingAccount
+			? `${teamId}:${dialogState.editingAccount.id}`
+			: undefined,
+		dialogState.editDialogOpen,
+	);
 	const isTestCurrent = useDialogActivity(
 		recentCredentials.at(-1),
 		dialogState.credentialsDialogOpen,
@@ -165,6 +176,26 @@ export function TeamManageWebdavSection({
 			if (isCreateCurrent()) handleApiError(err);
 		} finally {
 			if (isCreateCurrent()) dialogState.setCreating(false);
+		}
+	};
+
+	const handleSaveEdit = async (changes: UpdateWebdavAccountRequest) => {
+		const account = dialogState.editingAccount;
+		if (!account) return;
+		dialogState.setSavingEdit(true);
+		try {
+			await webdavAccountService.updateForTeam(teamId, account.id, changes);
+			if (isEditCurrent()) {
+				dialogState.finishEdit(true);
+			}
+			toast.success(t("webdav:webdav_account_updated"));
+			if (isOwnerCurrent()) {
+				void reload();
+			}
+		} catch (err) {
+			if (isEditCurrent()) handleApiError(err);
+		} finally {
+			if (isEditCurrent()) dialogState.setSavingEdit(false);
 		}
 	};
 
@@ -275,6 +306,7 @@ export function TeamManageWebdavSection({
 				togglingAccountId={togglingAccountId}
 				setAccessModeAccountId={settingAccessModeAccountId}
 				onDelete={(accountId) => void handleDelete(accountId)}
+				onEdit={dialogState.openEditDialog}
 				onToggle={(accountId) => void handleToggle(accountId)}
 				onSetAccessMode={(accountId, accessMode) =>
 					void handleSetAccessMode(accountId, accessMode)
@@ -290,6 +322,7 @@ export function TeamManageWebdavSection({
 					delete: t("core:delete"),
 					deleting: t("admin:webdav_account_deleting"),
 					disabled: t("core:disabled_status"),
+					edit: t("core:edit"),
 					emptyDescription: t("settings:settings_team_webdav_empty_desc"),
 					emptyTitle: t("webdav:no_webdav_accounts"),
 					owner: t("settings:settings_team_webdav_owner"),
@@ -331,6 +364,30 @@ export function TeamManageWebdavSection({
 				onPasswordChange={dialogState.setNewPassword}
 				onRootFolderChange={dialogState.setSelectedFolderId}
 				onCreate={() => void handleCreate()}
+			/>
+
+			<WebdavEditAccountDialog
+				open={dialogState.editDialogOpen && !dialogState.credentialsDialogOpen}
+				account={dialogState.editingAccount}
+				onOpenChange={dialogState.setEditDialogOpen}
+				title={t("webdav:edit_webdav_account")}
+				description={t("webdav:edit_webdav_account_desc")}
+				usernameLabel={t("core:username")}
+				usernameHint={t("webdav:username_immutable_hint")}
+				accessMode={dialogState.editAccessMode}
+				accessModeLabel={t("webdav:access_mode")}
+				accessModeOptions={accessModeOptions}
+				onAccessModeChange={dialogState.setEditAccessMode}
+				rootFolderLabel={t("webdav:access_scope")}
+				rootFolderOptions={rootFolderOptions}
+				rootFolderId={dialogState.editRootFolderId}
+				noFoldersLabel={t("webdav:webdav_no_root_folders")}
+				onRootFolderChange={dialogState.setEditRootFolderId}
+				saving={dialogState.savingEdit}
+				loadingLabel={t("core:loading")}
+				saveLabel={t("core:save")}
+				cancelLabel={t("core:cancel")}
+				onSave={(changes) => void handleSaveEdit(changes)}
 			/>
 
 			<WebdavCredentialsDialog

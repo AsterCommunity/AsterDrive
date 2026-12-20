@@ -21,6 +21,7 @@ use std::time::{Duration, Instant};
 use tokio::task::JoinHandle;
 
 const CLIENT_COMMAND_TIMEOUT: Duration = Duration::from_secs(45);
+const CURL_NULL_DEVICE: &str = if cfg!(windows) { "NUL" } else { "/dev/null" };
 
 pub(crate) struct RunningWebdavServer {
     pub(crate) base_url: String,
@@ -384,7 +385,7 @@ async fn run_curl_http_status(netrc_path: &Path, args: Vec<String>) -> u16 {
         "--netrc-file".to_string(),
         path_arg(netrc_path),
         "--output".to_string(),
-        "/dev/null".to_string(),
+        CURL_NULL_DEVICE.to_string(),
         "--write-out".to_string(),
         "%{http_code}".to_string(),
     ];
@@ -1195,7 +1196,7 @@ async fn test_webdav_curl_client_methods_ranges_and_locks() {
             "-D".to_string(),
             path_arg(&etag_headers_path),
             "-o".to_string(),
-            "/dev/null".to_string(),
+            CURL_NULL_DEVICE.to_string(),
             source_url.clone(),
         ],
     )

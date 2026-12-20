@@ -55,6 +55,10 @@ pub fn routes(
         )
         .route(
             "/{team_id}/webdav-accounts/{account_id}",
+            web::patch().to(webdav_accounts::update_team_account),
+        )
+        .route(
+            "/{team_id}/webdav-accounts/{account_id}",
             web::delete().to(webdav_accounts::delete_team_account),
         )
         .route(

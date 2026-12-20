@@ -1,4 +1,5 @@
-import { authenticate } from "./support/auth";
+import { createFolderViaApi, createTeamViaApi } from "./support/api";
+import { authenticate, gotoAdminPage } from "./support/auth";
 import { dialogByTitle, tableRowByCellText } from "./support/files";
 import { uniqueAccountName, uniqueName } from "./support/fixtures";
 import {
@@ -58,6 +59,116 @@ test("retains generated credentials after closing creation and restores a newer 
 		createDialog.getByLabel("Username", { exact: true }),
 	).toHaveValue("another-draft");
 });
+
+for (const scope of ["personal", "team"] as const) {
+	test(`edits a ${scope} WebDAV account without undoing concurrent changes`, async ({
+		page,
+		request,
+	}) => {
+		await authenticate(page, request);
+		const team =
+			scope === "team" ? await createTeamViaApi(page, uniqueName("dav")) : null;
+		const workspace = team ? `/api/v1/teams/${team.id}` : "/api/v1";
+		const folder = await createFolderViaApi(page, workspace, uniqueName("dav"));
+		const username = uniqueAccountName("edit-dav");
+		const accounts = `${workspace}/webdav-accounts`;
+		const account = await apiJsonInPage<{ id: number }>(page, accounts, {
+			body: { username, access_mode: "read_write", root_folder_id: null },
+			method: "POST",
+			withCsrf: true,
+		});
+		const url = `${accounts}/${account.id}`;
+		await page.goto(
+			team ? `/settings/teams/${team.id}/webdav` : "/settings/webdav",
+		);
+		const row = tableRowByCellText(page, username);
+		const edit = row.getByRole("button", { name: "Edit", exact: true });
+		const dialog = dialogByTitle(page, "Edit WebDAV Account");
+		const save = dialog.getByRole("button", { name: "Save", exact: true });
+		async function saveEdit() {
+			const pending = page.waitForResponse(
+				(response) =>
+					response.request().method() === "PATCH" &&
+					new URL(response.url()).pathname === url,
+			);
+			await save.click();
+			const response = await pending;
+			expect(response.status()).toBe(200);
+			await expect(dialog).toBeHidden();
+			return response.request().postDataJSON();
+		}
+
+		await edit.click();
+		await expect(dialog.locator("#webdav-edit-username")).toBeDisabled();
+		await expect(dialog.locator('input[type="password"]')).toHaveCount(0);
+		await expect(save).toBeDisabled();
+		await apiJsonInPage(page, `${url}/access-mode`, {
+			body: { access_mode: "read_only" },
+			method: "POST",
+			withCsrf: true,
+		});
+		await dialog.locator("#webdav-edit-root-folder").click();
+		await page
+			.getByRole("option", { name: `/${folder.name}`, exact: true })
+			.click();
+		expect(await saveEdit()).toEqual({ root_folder_id: folder.id });
+		await expect(row).toContainText("Read-only");
+		await expect(row).toContainText(`/${folder.name}`);
+
+		await edit.click();
+		await dialog.locator("#webdav-edit-root-folder").click();
+		await page.getByRole("option", { name: "All files (full access)" }).click();
+		expect(await saveEdit()).toEqual({ root_folder_id: null });
+		await expect(row).toContainText("All files");
+
+		await edit.click();
+		await expect(dialog).toBeVisible();
+		await apiJsonInPage(page, url, {
+			body: { root_folder_id: folder.id },
+			method: "PATCH",
+			withCsrf: true,
+		});
+		await dialog.locator("#webdav-edit-access-mode").click();
+		await page.getByRole("option", { name: "Read & write" }).click();
+		expect(await saveEdit()).toEqual({ access_mode: "read_write" });
+		await page.reload();
+		await expect(row).toContainText("Read & write");
+		await expect(row).toContainText(`/${folder.name}`);
+
+		// A missing root remains restricted until the user explicitly clears it.
+		for (const path of ["folders", "trash/folder"]) {
+			await apiJsonInPage(page, `${workspace}/${path}/${folder.id}`, {
+				method: "DELETE",
+				withCsrf: true,
+			});
+		}
+		await page.reload();
+		await expect(row).toContainText(`#${folder.id}`);
+		await edit.click();
+		const root = dialog.locator("#webdav-edit-root-folder");
+		await expect(root).toContainText(`#${folder.id}`);
+		await root.click();
+		await page.getByRole("option", { name: "All files (full access)" }).click();
+		expect(await saveEdit()).toEqual({ root_folder_id: null });
+		await expect(row).toContainText("All files");
+
+		const action = team
+			? "team_webdav_account_update"
+			: "webdav_account_update";
+		await gotoAdminPage(page, `/admin/audit?action=${action}`, "Audit Log");
+		const updates = page.getByRole("row").filter({ hasText: username });
+		await expect(
+			updates.filter({ hasText: `/${folder.name} → All files` }),
+		).toHaveCount(1);
+		await expect(
+			updates.filter({ hasText: `All files → /${folder.name}` }),
+		).toHaveCount(2);
+		await expect(
+			updates.filter({ hasText: `#${folder.id} → All files` }),
+		).toHaveCount(1);
+		await expect(updates.filter({ hasText: "{{" })).toHaveCount(0);
+	});
+}
 
 test.describe
 	.serial("WebDAV E2E", () => {

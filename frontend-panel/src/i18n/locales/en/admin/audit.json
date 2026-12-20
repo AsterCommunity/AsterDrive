@@ -282,5 +282,9 @@
 	"audit_action_task_cancel_requested": "Requested task cancellation",
 	"audit_presentation_task_cancel_requested": "Requested cancellation; committed changes are retained",
 	"audit_presentation_webdav_account_access_mode_changed": "Access mode {{access_mode}}",
-	"audit_presentation_team_webdav_account_access_mode_changed": "Access mode {{access_mode}}, team {{team_id}}"
+	"audit_presentation_team_webdav_account_access_mode_changed": "Access mode {{access_mode}}, team {{team_id}}",
+	"audit_action_webdav_account_update": "Updated WebDAV account",
+	"audit_action_team_webdav_account_update": "Updated team WebDAV account",
+	"audit_presentation_webdav_account_updated": "Scope {{old_root_folder_path}} → {{new_root_folder_path}}, mode {{new_access_mode}}",
+	"audit_presentation_team_webdav_account_updated": "Team {{team_id}}, scope {{old_root_folder_path}} → {{new_root_folder_path}}, mode {{new_access_mode}}"
 }

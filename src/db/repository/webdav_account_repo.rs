@@ -172,8 +172,8 @@ pub async fn create(
 }
 
 /// Persists the given account model's changed fields.
-pub async fn update(
-    db: &DatabaseConnection,
+pub async fn update<C: ConnectionTrait>(
+    db: &C,
     model: webdav_account::ActiveModel,
 ) -> Result<webdav_account::Model> {
     model.update(db).await.map_err(AsterError::from)

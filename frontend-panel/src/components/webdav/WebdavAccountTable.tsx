@@ -16,6 +16,7 @@ interface WebdavAccountTableLabels {
 	delete: string;
 	deleting: string;
 	disabled: string;
+	edit: string;
 	emptyDescription: string;
 	emptyTitle: string;
 	owner?: string;
@@ -38,6 +39,7 @@ interface WebdavAccountTableProps {
 	labels: WebdavAccountTableLabels;
 	loading: boolean;
 	onDelete: (id: number) => void;
+	onEdit: (account: WebdavAccountInfo) => void;
 	onSetAccessMode: (id: number, accessMode: WebdavAccessMode) => void;
 	onToggle: (id: number) => void;
 	setAccessModeAccountId: number | null;
@@ -53,6 +55,7 @@ export function WebdavAccountTable({
 	labels,
 	loading,
 	onDelete,
+	onEdit,
 	onSetAccessMode,
 	onToggle,
 	setAccessModeAccountId,
@@ -123,6 +126,7 @@ export function WebdavAccountTable({
 						deleteLabel={deleteLabel}
 						disabledLabel={labels.disabled}
 						deleting={deleting}
+						editLabel={labels.edit}
 						confirmingDelete={confirmingDelete}
 						toggling={toggling}
 						readOnlyLabel={labels.readOnly}
@@ -136,6 +140,7 @@ export function WebdavAccountTable({
 							setPendingDeleteId(null);
 							onDelete(account.id);
 						}}
+						onEdit={onEdit}
 						onRequestDelete={() => setPendingDeleteId(account.id)}
 						onSetAccessMode={onSetAccessMode}
 						onToggle={onToggle}

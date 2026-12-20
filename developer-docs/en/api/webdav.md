@@ -14,6 +14,7 @@ The following paths are relative to `/api/v1` and require authentication.
 | --- | --- | --- |
 | `GET` | `/webdav-accounts` | List the current user's WebDAV accounts |
 | `POST` | `/webdav-accounts` | Create a WebDAV account |
+| `PATCH` | `/webdav-accounts/{id}` | Update an account's access scope (`root_folder_id`) and/or `access_mode` |
 | `DELETE` | `/webdav-accounts/{id}` | Delete a WebDAV account |
 | `POST` | `/webdav-accounts/{id}/toggle` | Enable or disable an account |
 | `POST` | `/webdav-accounts/{id}/access-mode` | Set the read-only / read-write access mode |
@@ -26,6 +27,7 @@ The following paths are relative to `/api/v1` and require authentication.
 | --- | --- | --- |
 | `GET` | `/teams/{team_id}/webdav-accounts` | List team WebDAV accounts |
 | `POST` | `/teams/{team_id}/webdav-accounts` | Create a team WebDAV account |
+| `PATCH` | `/teams/{team_id}/webdav-accounts/{account_id}` | Update a team WebDAV account's access scope and/or `access_mode` |
 | `DELETE` | `/teams/{team_id}/webdav-accounts/{account_id}` | Delete a team WebDAV account |
 | `POST` | `/teams/{team_id}/webdav-accounts/{account_id}/toggle` | Enable or disable a team WebDAV account |
 | `POST` | `/teams/{team_id}/webdav-accounts/{account_id}/access-mode` | Set the read-only / read-write access mode for a team account |
@@ -35,7 +37,10 @@ Common details:
 - if `password` is empty when creating an account, the server generates a random password
 - plaintext password is returned only once at creation time
 - for personal accounts, `root_folder_id = null` means the account can access the whole user space; for team accounts, it means the account can access the whole team space
-- when `root_folder_id` is provided, the server verifies that the folder belongs to the personal or team workspace for that account
+- when `root_folder_id` is provided on creation or `PATCH`, the server verifies that the folder is not trashed and belongs to the personal or team workspace for that account (cross-workspace folders are rejected)
+- `PATCH` updates only the fields supplied. Omit `root_folder_id` to keep the current scope, send `null` for the whole workspace, or send a folder ID to restrict access to that folder. Omit `access_mode` to keep the current mode. The response includes the read-only `username` and never includes a password or password hash. Neither credential can be changed through this endpoint.
+- If the root folder is permanently deleted, the account retains its `root_folder_id` and the list returns `null` for `root_folder_path`. Access stays restricted until you use `PATCH` to select another folder or explicitly clear the restriction.
+- changes to `root_folder_id` or `access_mode` invalidate the account's auth cache, take effect immediately on the WebDAV protocol surface, and emit `webdav_account_update` / `team_webdav_account_update` audit events recording old and new folder IDs, resolved paths, and access modes
 - `/toggle` has no request body; each call switches enabled / disabled state
 - `access_mode` at creation accepts `read_write` (default) or `read_only`; `/access-mode` with body `{"access_mode": "read_only"}` switches it at any time
 - for `read_only` accounts, `PUT` / `MKCOL` / `DELETE` / `COPY` / `MOVE` / `PROPPATCH` / `LOCK` / `UNLOCK` always return `403` with no side effects; `PROPFIND` / `GET` / `HEAD` / `OPTIONS` keep working; the read-only policy does not additionally forbid `REPORT`, but its response depends on the report type and resource capabilities (supported reports execute their query, unknown reports answer `422`, and known but unavailable reports answer `409`). Effective permission is always the intersection of the owner's live product permissions and the account access mode; mode changes take effect immediately and stale auth caches never preserve old permissions
@@ -45,7 +50,7 @@ Common details:
 - `/test` validates credentials without requiring a real client mount
 - `GET /webdav-accounts` is paginated with `limit` and `offset`
 - `GET /teams/{team_id}/webdav-accounts` is also paginated with `limit` and `offset`
-- team members can create team WebDAV accounts; ordinary members can list, delete, and toggle only accounts they created, while team `owner` / `admin` users can list and manage all WebDAV accounts in the team
+- team members can create team WebDAV accounts; ordinary members can list, edit, delete, and toggle only accounts they created, while team `owner` / `admin` users can list and manage all WebDAV accounts in the team
 - team WebDAV accounts must be managed through `/teams/{team_id}/webdav-accounts/*`; the personal `/webdav-accounts/{id}` endpoints reject team accounts
 
 Create request:
@@ -56,6 +61,15 @@ Create request:
   "password": null,
   "root_folder_id": 12,
   "access_mode": "read_write"
+}
+```
+
+Update request (`PATCH /webdav-accounts/{id}` or `PATCH /teams/{team_id}/webdav-accounts/{account_id}`; set `root_folder_id` to `null` for whole-workspace access or omit it to keep the current scope):
+
+```json
+{
+  "root_folder_id": null,
+  "access_mode": "read_only"
 }
 ```
 

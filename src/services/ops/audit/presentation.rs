@@ -624,6 +624,21 @@ fn detail_message(
             copy_string_param(Some(details), &mut params, "access_mode");
             Some(message("webdav_account_access_mode_changed", params))
         }
+        AuditAction::WebdavAccountUpdate => {
+            copy_params(
+                details,
+                &mut params,
+                &[
+                    "old_root_folder_id",
+                    "old_root_folder_path",
+                    "new_root_folder_id",
+                    "new_root_folder_path",
+                    "old_access_mode",
+                    "new_access_mode",
+                ],
+            );
+            Some(message("webdav_account_updated", params))
+        }
         AuditAction::WebdavAccountCreate | AuditAction::WebdavAccountDelete => {
             copy_params(
                 details,
@@ -640,6 +655,22 @@ fn detail_message(
             copy_params(details, &mut params, &["team_id"]);
             copy_string_param(Some(details), &mut params, "access_mode");
             Some(message("team_webdav_account_access_mode_changed", params))
+        }
+        AuditAction::TeamWebdavAccountUpdate => {
+            copy_params(
+                details,
+                &mut params,
+                &[
+                    "team_id",
+                    "old_root_folder_id",
+                    "old_root_folder_path",
+                    "new_root_folder_id",
+                    "new_root_folder_path",
+                    "old_access_mode",
+                    "new_access_mode",
+                ],
+            );
+            Some(message("team_webdav_account_updated", params))
         }
         AuditAction::TeamWebdavAccountCreate | AuditAction::TeamWebdavAccountDelete => {
             copy_params(

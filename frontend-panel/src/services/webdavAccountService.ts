@@ -3,7 +3,9 @@ import type {
 	CreateWebdavAccountRequest,
 	TeamWebdavAccountListQuery,
 	TestWebdavConnectionRequest,
+	UpdateWebdavAccountRequest,
 	WebdavAccessMode,
+	WebdavAccount,
 	WebdavAccountCreated,
 	WebdavAccountInfo,
 	WebdavAccountListQuery,
@@ -28,6 +30,15 @@ export const webdavAccountService = {
 
 	createForTeam: (teamId: number, data: CreateWebdavAccountRequest) =>
 		api.post<WebdavAccountCreated>(`/teams/${teamId}/webdav-accounts`, data),
+
+	update: (id: number, data: UpdateWebdavAccountRequest) =>
+		api.patch<WebdavAccount>(`/webdav-accounts/${id}`, data),
+
+	updateForTeam: (
+		teamId: number,
+		id: number,
+		data: UpdateWebdavAccountRequest,
+	) => api.patch<WebdavAccount>(`/teams/${teamId}/webdav-accounts/${id}`, data),
 
 	delete: (id: number) => api.delete<void>(`/webdav-accounts/${id}`),
 
