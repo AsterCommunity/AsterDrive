@@ -15,15 +15,18 @@ assert.equal(
   "full/slim GHCR and Docker Hub metadata must all define the release channels",
 );
 
-const releaseEnable = "enable=${{ !contains(github.ref_name, 'alpha') && !contains(github.ref_name, 'beta') && !contains(github.ref_name, 'rc') }}";
+// Channel tags gate on tag refs (616749625): a manual dispatch tags only sha-<short>,
+// a tag ref moves edge always and latest/stable unless the name is a prerelease.
+const releaseEnable = "enable=${{ github.ref_type == 'tag' && !contains(github.ref_name, 'alpha') && !contains(github.ref_name, 'beta') && !contains(github.ref_name, 'rc') }}";
+const shaEnable = "enable=${{ github.event_name == 'workflow_dispatch' }}";
 const escaped = (value) => value.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
 for (const [index, step] of metadataSteps.entries()) {
   assert.match(step, /type=ref,event=tag,suffix=\$\{\{ matrix\.suffix \}\}/, `metadata step ${index + 1} must retain immutable version tags`);
-  assert.equal((step.match(/type=raw,value=latest/g) || []).length, 1, `metadata step ${index + 1} must define latest`);
-  assert.equal((step.match(/type=raw,value=stable/g) || []).length, 1, `metadata step ${index + 1} must define stable`);
-  assert.equal((step.match(/type=raw,value=edge/g) || []).length, 1, `metadata step ${index + 1} must define edge`);
-  assert.equal((step.match(new RegExp(escaped(releaseEnable), "g")) || []).length, 2, `metadata step ${index + 1} must gate latest and stable on prerelease refs`);
-  assert.match(step, /type=raw,value=edge\$\{\{ matrix\.suffix \}\},enable=true/, `metadata step ${index + 1} must move edge for every release tag`);
+  assert.equal((step.match(new RegExp(escaped(shaEnable), "g")) || []).length, 1, `metadata step ${index + 1} must tag manual runs with sha-<short> only`);
+  assert.equal((step.match(/type=raw,value=latest\$\{\{ matrix\.suffix \}\}/g) || []).length, 1, `metadata step ${index + 1} must define latest`);
+  assert.equal((step.match(/type=raw,value=stable\$\{\{ matrix\.suffix \}\}/g) || []).length, 1, `metadata step ${index + 1} must define stable`);
+  assert.equal((step.match(/type=raw,value=edge\$\{\{ matrix\.suffix \}\},enable=\$\{\{ github\.ref_type == 'tag' \}\}/g) || []).length, 1, `metadata step ${index + 1} must move edge on every tag ref`);
+  assert.equal((step.match(new RegExp(escaped(releaseEnable), "g")) || []).length, 2, `metadata step ${index + 1} must gate latest and stable on non-prerelease tag refs`);
 }
 
 const releaseCases = [
