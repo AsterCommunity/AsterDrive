@@ -11,6 +11,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 - **Mail and P-521 signing dependency fixes** — Update `lettre` to 0.11.26, clearing RUSTSEC-2026-0665 through RUSTSEC-2026-0669 (file-transport path traversal, quadratic line-ending conversion, predictable WASM MIME boundaries, CR/LF header-name injection and SMTP command injection), and `p521` to 0.14.1 for RUSTSEC-2026-0662 (private-key leakage through digest/prehash signing). None of these is confirmed reachable from Drive's mail sending or P-521 key handling; the upgrades remove the affected code paths outright instead of relying on that reasoning. The `rsa` timing-side-channel exception in `deny.toml` now covers only `rsa 0.9.10` via `openidconnect`, since russh 0.66 and ssh-key 0.7 stable use the fixed `rsa 0.10.0`.
 
+- **Frontend dependencies** — Update `papaparse` to 5.7.2 for the quadratic-time quoted CSV parsing denial of service (GHSA-2m3w-6mh6-8j3w), `vite` to 8.4.5 for the network-exposed development server RCE (GHSA-p4f5-76q4-ffq7, development tooling only), and `parse5` to 8.1.1 via `jsdom` for the low-surrogate pairing denial of service (GHSA-wp8c-jm64-5g84, test environment only).
+
 - **Password verified before account state** — Web login and WebDAV Basic Auth verify the password (a dummy hash for unknown identifiers and WebDAV usernames) before looking at account state, so unknown, wrong-password, disabled and unactivated rejections all run one Argon2 verification instead of returning early on account state. Responses are unchanged: web login still answers all four with `401 auth.credentials_failed`, WebDAV with `401`. The transparent password-hash upgrade now runs only for a login that succeeds. (#792)
 
 ### Changed
