@@ -121,6 +121,43 @@ describe("audit i18n formatting", () => {
 		expect(formatAuditDetail(t, entry)).toBe("Value changed to enabled");
 	});
 
+	it.each([
+		[
+			"webdav_account_updated",
+			{ new_root_folder_path: "/Docs" },
+			"All files → /Docs",
+		],
+		[
+			"team_webdav_account_updated",
+			{ old_root_folder_path: "/Work" },
+			"/Work → All files",
+		],
+		["webdav_account_updated", {}, "All files → All files"],
+		[
+			"team_webdav_account_updated",
+			{ old_root_folder_id: 42 },
+			"#42 → All files",
+		],
+	] as const)(
+		"formats %s scope with missing paths (%j)",
+		(code, params, expected) => {
+			const t = createMockTWithInterpolation({
+				"core:all_files": "All files",
+				[`admin:audit_presentation_${code}`]:
+					"{{old_root_folder_path}} → {{new_root_folder_path}}",
+			});
+			expect(
+				formatAuditDetail(t, {
+					action:
+						code === "webdav_account_updated"
+							? "webdav_account_update"
+							: "team_webdav_account_update",
+					presentation: { detail: { code, params } },
+				}),
+			).toBe(expected);
+		},
+	);
+
 	it("formats presentation summary codes as actions before matching detail templates", () => {
 		const t = createMockTWithInterpolation({
 			"admin:audit_action_mail_delivery_failed": "Email delivery failed",

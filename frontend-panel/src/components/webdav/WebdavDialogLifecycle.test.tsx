@@ -16,6 +16,7 @@ import { deferred } from "@/test/deferred";
 
 const mock = vi.hoisted(() => ({
 	create: vi.fn(),
+	update: vi.fn(),
 	test: vi.fn(),
 	reload: vi.fn(),
 	root: vi.fn(),
@@ -23,6 +24,7 @@ const mock = vi.hoisted(() => ({
 	success: vi.fn(),
 	toastError: vi.fn(),
 	copy: vi.fn(),
+	items: [] as Array<Record<string, unknown>>,
 }));
 vi.mock("react-i18next", async (original) => ({
 	...(await original<typeof import("react-i18next")>()),
@@ -33,7 +35,11 @@ vi.mock("sonner", () => ({
 }));
 vi.mock("@/hooks/useApiError", () => ({ handleApiError: mock.error }));
 vi.mock("@/hooks/useApiList", () => ({
-	useApiList: () => ({ items: [], loading: false, reload: mock.reload }),
+	useApiList: () => ({
+		items: mock.items,
+		loading: false,
+		reload: mock.reload,
+	}),
 }));
 vi.mock("@/hooks/usePageTitle", () => ({ usePageTitle: vi.fn() }));
 vi.mock("@/components/layout/AppLayout", () => ({
@@ -59,6 +65,42 @@ vi.mock("@/components/ui/dialog", () => ({
 		<p>{children}</p>
 	),
 }));
+vi.mock("@/components/ui/select", () => ({
+	Select: ({
+		children,
+		items,
+		onValueChange,
+		value,
+	}: {
+		children: React.ReactNode;
+		items: ReadonlyArray<{ label: string; value: string }>;
+		onValueChange: (value: string) => void;
+		value: string;
+	}) => (
+		<div>
+			<select
+				data-testid="lifecycle-select"
+				value={value}
+				onChange={(event) => onValueChange(event.target.value)}
+			>
+				{items.map((item) => (
+					<option key={item.value} value={item.value}>
+						{item.label}
+					</option>
+				))}
+			</select>
+			{children}
+		</div>
+	),
+	SelectContent: () => null,
+	SelectItem: () => null,
+	SelectTrigger: () => null,
+	SelectValue: () => null,
+}));
+vi.mock("@/stores/authStore", () => ({
+	useAuthStore: <T,>(selector: (state: { user: { id: number } }) => T) =>
+		selector({ user: { id: 1 } }),
+}));
 vi.mock("@/lib/clipboard", () => ({ writeTextToClipboard: mock.copy }));
 vi.mock("@/services/fileService", () => ({
 	createFileService: () => ({ listRoot: mock.root }),
@@ -68,6 +110,9 @@ vi.mock("@/services/webdavAccountService", () => ({
 	webdavAccountService: {
 		create: mock.create,
 		createForTeam: (_id: number, payload: unknown) => mock.create(payload),
+		update: mock.update,
+		updateForTeam: (_teamId: number, id: number, payload: unknown) =>
+			mock.update(id, payload),
 		test: mock.test,
 		settings: async () => ({ prefix: "/webdav" }),
 	},
@@ -183,11 +228,13 @@ describe("WebDAV creation draft ownership", () => {
 describe.each(["personal", "team"])("%s WebDAV dialog lifecycle", (scope) => {
 	beforeEach(() => {
 		vi.clearAllMocks();
+		mock.items = [];
 		mock.root.mockResolvedValue({ folders: [] });
 		mock.create.mockResolvedValue({
 			username: "created-user",
 			password: "created-secret",
 		});
+		mock.update.mockResolvedValue(undefined);
 		mock.test.mockResolvedValue(undefined);
 		mock.reload.mockResolvedValue(undefined);
 		mock.copy.mockResolvedValue(undefined);
@@ -381,4 +428,105 @@ describe.each(["personal", "team"])("%s WebDAV dialog lifecycle", (scope) => {
 		if (row) fireEvent.click(within(row).getByRole("button"));
 		expect(mock.copy).not.toHaveBeenCalled();
 	});
+
+	it("clears only the folder when the mode was changed and reverted", async () => {
+		mock.items = [
+			{
+				id: 101,
+				user_id: 1,
+				team_id: scope === "team" ? 4 : null,
+				username: "scoped",
+				root_folder_id: 5,
+				root_folder_path: "/Docs",
+				access_mode: "read_only",
+				is_active: true,
+				created_at: "2026-03-29T00:00:00Z",
+			},
+		];
+		mount();
+		fireEvent.click(screen.getByRole("button", { name: "edit" }));
+		const [mode, folder] = activeDialog().getAllByTestId("lifecycle-select");
+		fireEvent.change(mode, { target: { value: "read_write" } });
+		fireEvent.change(mode, { target: { value: "read_only" } });
+		const save = activeDialog().getByRole("button", { name: "save" });
+		expect(save).toBeDisabled();
+		fireEvent.change(folder, { target: { value: "__all__" } });
+		fireEvent.click(save);
+		await waitFor(() => expect(mock.reload).toHaveBeenCalledTimes(1));
+		expect(mock.update.mock.calls).toStrictEqual([
+			[101, { root_folder_id: null }],
+		]);
+	});
+
+	it.each(["success", "failure"])(
+		"ignores stale edit %s after switching to another account",
+		async (outcome) => {
+			mock.items = [
+				{
+					id: 101,
+					user_id: 1,
+					team_id: scope === "team" ? 4 : null,
+					username: "account-one",
+					root_folder_id: null,
+					root_folder_path: null,
+					access_mode: "read_write",
+					is_active: true,
+					created_at: "2026-03-29T00:00:00Z",
+					updated_at: "2026-03-29T00:00:00Z",
+					user: null,
+				},
+				{
+					id: 102,
+					user_id: 1,
+					team_id: scope === "team" ? 4 : null,
+					username: "account-two",
+					root_folder_id: null,
+					root_folder_path: null,
+					access_mode: "read_write",
+					is_active: true,
+					created_at: "2026-03-28T00:00:00Z",
+					updated_at: "2026-03-28T00:00:00Z",
+					user: null,
+				},
+			];
+			const pending = deferred<void>();
+			mock.update.mockReturnValueOnce(pending.promise);
+			mount();
+
+			// Open edit for account-one, change access mode, submit.
+			const editButtons = screen.getAllByRole("button", { name: "edit" });
+			fireEvent.click(editButtons[0]);
+			expect(activeDialog().getByLabelText("username")).toHaveValue(
+				"account-one",
+			);
+			const selects = activeDialog().getAllByTestId("lifecycle-select");
+			fireEvent.change(selects[0], { target: { value: "read_only" } });
+			fireEvent.click(activeDialog().getByRole("button", { name: "save" }));
+			expect(mock.update.mock.calls).toStrictEqual([
+				[101, { access_mode: "read_only" }],
+			]);
+
+			// Close and switch to editing account-two while the first PATCH is in flight.
+			closeAndDispose();
+			fireEvent.click(screen.getAllByRole("button", { name: "edit" })[1]);
+			expect(activeDialog().getByLabelText("username")).toHaveValue(
+				"account-two",
+			);
+
+			await act(async () => {
+				if (outcome === "success") pending.resolve();
+				else pending.reject(new Error("stale edit failure"));
+				await pending.promise.catch(() => {});
+			});
+
+			// The newly opened edit dialog for account-two must stay open and untouched.
+			expect(activeDialog().getByLabelText("username")).toHaveValue(
+				"account-two",
+			);
+			expect(mock.error).not.toHaveBeenCalled();
+			if (outcome === "success") {
+				expect(mock.reload).toHaveBeenCalledTimes(1);
+			}
+		},
+	);
 });

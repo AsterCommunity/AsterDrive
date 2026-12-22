@@ -1,5 +1,5 @@
 import { useReducer } from "react";
-import type { WebdavAccessMode } from "@/types/api";
+import type { WebdavAccessMode, WebdavAccountInfo } from "@/types/api";
 
 export interface WebdavCredentials {
 	password: string;
@@ -11,8 +11,13 @@ interface WebdavAccountDialogState {
 	createDialogOpen: boolean;
 	credentialsDialogOpen: boolean;
 	creating: boolean;
+	editAccessMode: WebdavAccessMode;
+	editDialogOpen: boolean;
+	editRootFolderId: number | undefined;
+	editingAccount: WebdavAccountInfo | null;
 	newPassword: string;
 	newUsername: string;
+	savingEdit: boolean;
 	selectedFolderId: number | undefined;
 	showPassword: WebdavCredentials[];
 	testing: boolean;
@@ -29,6 +34,12 @@ type WebdavAccountDialogAction =
 	| { type: "accessModeChanged"; accessMode: WebdavAccessMode }
 	| { type: "created"; credentials: WebdavCredentials; finishCreate: boolean }
 	| { type: "credentialsCleared" }
+	| { type: "editOpened"; account: WebdavAccountInfo }
+	| { type: "editOpenChanged"; open: boolean }
+	| { type: "editFolderChanged"; folderId: number | undefined }
+	| { type: "editAccessModeChanged"; accessMode: WebdavAccessMode }
+	| { type: "savingEditChanged"; saving: boolean }
+	| { type: "editCompleted"; closeDialog: boolean }
 	| { type: "testingChanged"; testing: boolean }
 	| { type: "testResultChanged"; result: boolean | null };
 
@@ -37,8 +48,13 @@ const initialWebdavAccountDialogState: WebdavAccountDialogState = {
 	createDialogOpen: false,
 	credentialsDialogOpen: false,
 	creating: false,
+	editAccessMode: "read_write",
+	editDialogOpen: false,
+	editRootFolderId: undefined,
+	editingAccount: null,
 	newPassword: "",
 	newUsername: "",
+	savingEdit: false,
 	selectedFolderId: undefined,
 	showPassword: [],
 	testing: false,
@@ -91,6 +107,35 @@ function webdavAccountDialogReducer(
 			};
 		case "credentialsCleared":
 			return { ...state, showPassword: [] };
+		case "editOpened":
+			return {
+				...state,
+				editDialogOpen: true,
+				editingAccount: action.account,
+				editRootFolderId: action.account.root_folder_id ?? undefined,
+				editAccessMode: action.account.access_mode,
+				savingEdit: false,
+			};
+		case "editOpenChanged":
+			return {
+				...state,
+				editDialogOpen: action.open,
+				savingEdit: action.open ? false : state.savingEdit,
+			};
+		case "editFolderChanged":
+			return { ...state, editRootFolderId: action.folderId };
+		case "editAccessModeChanged":
+			return { ...state, editAccessMode: action.accessMode };
+		case "savingEditChanged":
+			return { ...state, savingEdit: action.saving };
+		case "editCompleted":
+			return action.closeDialog
+				? {
+						...state,
+						editDialogOpen: false,
+						savingEdit: false,
+					}
+				: state;
 		case "testingChanged":
 			return { ...state, testing: action.testing };
 		case "testResultChanged":
@@ -107,16 +152,28 @@ export function useWebdavAccountDialogState() {
 	return {
 		...state,
 		clearCredentials: () => dispatch({ type: "credentialsCleared" }),
+		finishEdit: (closeDialog = true) =>
+			dispatch({ type: "editCompleted", closeDialog }),
+		openEditDialog: (account: WebdavAccountInfo) =>
+			dispatch({ type: "editOpened", account }),
 		setCreateDialogOpen: (open: boolean) =>
 			dispatch({ type: "createOpenChanged", open }),
 		setCredentialsDialogOpen: (open: boolean) =>
 			dispatch({ type: "credentialsOpenChanged", open }),
 		setCreating: (creating: boolean) =>
 			dispatch({ type: "creatingChanged", creating }),
+		setEditAccessMode: (accessMode: WebdavAccessMode) =>
+			dispatch({ type: "editAccessModeChanged", accessMode }),
+		setEditDialogOpen: (open: boolean) =>
+			dispatch({ type: "editOpenChanged", open }),
+		setEditRootFolderId: (folderId: number | undefined) =>
+			dispatch({ type: "editFolderChanged", folderId }),
 		setNewPassword: (password: string) =>
 			dispatch({ type: "passwordChanged", password }),
 		setNewUsername: (username: string) =>
 			dispatch({ type: "usernameChanged", username }),
+		setSavingEdit: (saving: boolean) =>
+			dispatch({ type: "savingEditChanged", saving }),
 		setSelectedFolderId: (folderId: number | undefined) =>
 			dispatch({ type: "folderChanged", folderId }),
 		setAccessMode: (accessMode: WebdavAccessMode) =>

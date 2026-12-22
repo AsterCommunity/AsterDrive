@@ -197,6 +197,24 @@ function formatAuditPresentationMessage(
 	}
 
 	const params = presentationParams(message);
+	if (
+		prefer === "presentation" &&
+		(message.code === "webdav_account_updated" ||
+			message.code === "team_webdav_account_updated")
+	) {
+		const scopeLabel = (side: "old" | "new") => {
+			const path = stringParam(params, `${side}_root_folder_path`);
+			if (path) return path;
+			const id = stringParam(params, `${side}_root_folder_id`);
+			return id ? `#${id}` : t("all_files", { ns: "core" });
+		};
+		return t(`audit_presentation_${message.code}`, {
+			ns: "admin",
+			...params,
+			old_root_folder_path: scopeLabel("old"),
+			new_root_folder_path: scopeLabel("new"),
+		});
+	}
 	if (prefer === "presentation" && message.code === "admin_content_access") {
 		const reason = stringParam(params, "reason");
 		const result = stringParam(params, "result");
