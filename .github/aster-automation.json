@@ -16,6 +16,10 @@
     "requireApproval": false,
     "highRiskLabel": "Risk: High"
   },
+  "aiAttribution": {
+    "policyPath": ".github/ai-policy.md",
+    "optOutLabel": "Review: Ignore"
+  },
   "labels": {
     "definitions": {
       "Risk: High": {

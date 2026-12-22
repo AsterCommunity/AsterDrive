@@ -7,6 +7,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [v0.7.4] - 2026-12-22
+
 ### Security
 
 - **Mail and P-521 signing dependency fixes** — Update `lettre` to 0.11.26, clearing RUSTSEC-2026-0665 through RUSTSEC-2026-0669 (file-transport path traversal, quadratic line-ending conversion, predictable WASM MIME boundaries, CR/LF header-name injection and SMTP command injection), and `p521` to 0.14.1 for RUSTSEC-2026-0662 (private-key leakage through digest/prehash signing). None of these is confirmed reachable from Drive's mail sending or P-521 key handling; the upgrades remove the affected code paths outright instead of relying on that reasoning. The `rsa` timing-side-channel exception in `deny.toml` now covers only `rsa 0.9.10` via `openidconnect`, since russh 0.66 and ssh-key 0.7 stable use the fixed `rsa 0.10.0`.

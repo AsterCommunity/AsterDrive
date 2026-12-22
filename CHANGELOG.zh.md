@@ -7,6 +7,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [v0.7.4] - 2026-12-22
+
 ### Security
 
 - **邮件与 P-521 签名依赖修复** — `lettre` 升级到 0.11.26，清掉 RUSTSEC-2026-0665 至 RUSTSEC-2026-0669（file transport 路径穿越、行尾转换二次方开销、WASM 可预测 MIME boundary、header 名 CR/LF 注入、SMTP 命令注入）；`p521` 升级到 0.14.1，处理 RUSTSEC-2026-0662（digest/prehash 签名私钥泄漏）。这些 advisory 在 Drive 的邮件发送和 P-521 密钥处理路径上均未确认可达；升级直接移除受影响代码路径，不依赖可达性论证。`deny.toml` 中 `rsa` 时序侧信道例外现在只覆盖经 `openidconnect` 引入的 `rsa 0.9.10`，russh 0.66 与 ssh-key 0.7 stable 已使用修复版 `rsa 0.10.0`。
