@@ -14,7 +14,22 @@ env:
   ASTER_BUILD_REVISION: ${{ github.sha }}
 
 jobs:
+  version-check:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v6
+
+      - name: Install manifest assertion dependency
+        run: python -m pip install PyYAML==6.0.3
+
+      - name: Check release version references
+        # The tag must equal the workspace version and every release-version
+        # reference must match it, so a tag cut before the version bump fails
+        # here instead of shipping a binary that reports the old version.
+        run: python scripts/ci/check-release-versions.py --expect "${GITHUB_REF_NAME#v}"
+
   build-frontend:
+    needs: version-check
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v6

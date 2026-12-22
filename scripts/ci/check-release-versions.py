@@ -3,8 +3,14 @@
 
 Requires Python 3.11+ and the manifest workflow's existing PyYAML dependency.
 Floating stable tags, image digests and the Helm chart's own version are independent.
+
+With `--expect X.Y.Z` (the release workflow passes the tag without its `v`
+prefix), the workspace version itself must equal the expected version, so a
+tag cut before the version bump fails the release instead of shipping a
+binary that reports the previous version.
 """
 
+import argparse
 import json
 import sys
 import tomllib
@@ -16,8 +22,24 @@ ROOT = Path(__file__).resolve().parents[2]
 
 
 def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument(
+        "--expect",
+        metavar="X.Y.Z",
+        help="require the Cargo.toml workspace version to equal this release version",
+    )
+    args = parser.parse_args()
+
     workspace = tomllib.loads((ROOT / "Cargo.toml").read_text())
     expected = workspace["workspace"]["package"]["version"]
+    if args.expect and expected != args.expect:
+        print(
+            f"Cargo.toml workspace version is {expected!r}, but the release tag says {args.expect!r}; "
+            "bump the version before tagging (scripts: Cargo.toml, Cargo.lock, CHANGELOG links, "
+            "frontend-panel/package.json, deploy/helm, deploy/kubernetes).",
+            file=sys.stderr,
+        )
+        return 1
     frontend = json.loads((ROOT / "frontend-panel/package.json").read_text())
     chart = yaml.safe_load((ROOT / "deploy/helm/asterdrive/Chart.yaml").read_text())
     values = yaml.safe_load((ROOT / "deploy/helm/asterdrive/values.yaml").read_text())
