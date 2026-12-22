@@ -4,7 +4,7 @@
 	"engines": {
 		"node": ">=26.13.0 <27"
 	},
-	"version": "0.7.3",
+	"version": "0.7.4",
 	"author": "AsterCommunity Contributors <contributors@astercosm.com>",
 	"description": "The web-based control panel for AsterDrive",
 	"license": "MIT OR Apache-2.0",
