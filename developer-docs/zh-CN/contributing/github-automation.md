@@ -31,6 +31,14 @@ PR 使用 GitHub 原生 closing keyword（例如 `Fixes #123`）关联 Issue 后
 
 独立的 `PR Readiness` Check 汇总 Gate 以外的合并事实：`codecov/patch`、draft、merge conflict、当前 HEAD 的人工 approval、仍有效且未解决的 review thread，以及 `Risk: High` 的人工批准要求。它不会 dismiss review、resolve thread 或执行合并。`CI: Failure`、`CI: Infrastructure`、`CI: Flaky` 只适用于故障 Issue；错误出现在 PR 上时 Readiness 只报告 applicability warning，不删除人工标签。
 
+## AI 归属门
+
+`.github/workflows/ai-attribution.yml` 监听 `pull_request_target`，按 aster-automation `v0.1.10` 起提供的 `ai-attribution` 模式扫描 PR 每个 commit message：命中 AI 工具的 `Co-Authored-By` trailer（共享词表，从 Claude、Copilot 到 DeepSeek、Qwen；新增工具改 aster-automation 的 `src/ai-attribution.ts` 一处列表），以及 `Generated with`、`Assisted-By`、机器人 emoji 任意一行时，提交一条 `CHANGES_REQUESTED` review，逐 commit 列出违规 trailer 并逐字引用 `.github/ai-policy.md`（唯一事实源；`CONTRIBUTING.md` 的 AI-Assisted Contributions 一节指向它）。该 review 给出修复方式：改写 commit 去掉署名后 force-push。
+
+review 按 HEAD 幂等：同样的违规 commit 重跑不重复提交；违规集合变化时撤销旧 review 重新提交；head 干净或 PR 带 `Review: Ignore` 标签时自动撤销自己的 review。它只撤销 App 自己的 review，不碰人工或其它 bot 的 review；永不 approve、永不 merge。
+
+`validate-repository` 要求 `aiAttribution.policyPath` 指向 tracked 文件；`Review: Ignore` 标签必须已存在于仓库。
+
 `.github/workflows/repository-reconciliation.yml` 每小时运行一次，同时保留手动入口。它枚举 open PR 重新计算 Gate、Readiness、tracking Issue 和当前 incident 状态，作为漏事件、fork PR association 缺失或 App 身份切换后的最终一致性修复路径。事件 workflow 负责低延迟，scheduled sweep 负责自愈。
 
 `clippy.toml` 中 `disallowed-methods` 的 managed block 以 `AsterCommunity/aster-automation` 的 `contracts/clippy-disallowed-methods.json` 为唯一事实源，按 `Cargo.lock` 中锁定的 `aster_forge_db` 版本决定需要哪些条目。`Repository Automation` 的 `validate-repository` 会在 block 漏同步或被手改时失败；`Repository Reconciliation` 的 `clippy-contract` job 每小时检查默认分支，不一致时打开或刷新 `aster-automation/clippy-contract` PR，一致后自动关闭它。不要手改 managed block；确需调用被禁止的入口时，在调用点使用 `#[expect(clippy::disallowed_methods, reason = "...")]`。
