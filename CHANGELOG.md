@@ -9,7 +9,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Security
 
+- **Mail and P-521 signing dependency fixes** — Update `lettre` to 0.11.26, clearing RUSTSEC-2026-0665 through RUSTSEC-2026-0669 (file-transport path traversal, quadratic line-ending conversion, predictable WASM MIME boundaries, CR/LF header-name injection and SMTP command injection), and `p521` to 0.14.1 for RUSTSEC-2026-0662 (private-key leakage through digest/prehash signing). None of these is confirmed reachable from Drive's mail sending or P-521 key handling; the upgrades remove the affected code paths outright instead of relying on that reasoning. The `rsa` timing-side-channel exception in `deny.toml` now covers only `rsa 0.9.10` via `openidconnect`, since russh 0.66 and ssh-key 0.7 stable use the fixed `rsa 0.10.0`.
+
 - **Password verified before account state** — Web login and WebDAV Basic Auth verify the password (a dummy hash for unknown identifiers and WebDAV usernames) before looking at account state, so unknown, wrong-password, disabled and unactivated rejections all run one Argon2 verification instead of returning early on account state. Responses are unchanged: web login still answers all four with `401 auth.credentials_failed`, WebDAV with `401`. The transparent password-hash upgrade now runs only for a login that succeeds. (#792)
+
+### Changed
+
+- **Dependency refresh** — Refresh compatible Rust dependencies and follow the current incompatible lines where Forge's pinned crates allow: Actix Web 4.24.2 with actix-ws 0.5, russh 0.66.2 with ssh-key 0.7 stable, lofty 0.26, zip 9.10, webauthn-rs 0.6.3, serde 1.0.230 with unyanked ecdsa 0.17.1, and a direct `rsa` requirement on 0.10.0 stable now that crypto-glue 0.2.3 dropped the rc pin. The refresh also removes dozens of duplicate lockfile entries. `tikv-jemallocator` stays on 0.7 and `testcontainers` on 0.28 until Forge publishes `aster_forge_alloc` / `aster_forge_test` versions that use matching lines.
 
 ### Fixed
 

@@ -9,7 +9,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Security
 
+- **邮件与 P-521 签名依赖修复** — `lettre` 升级到 0.11.26，清掉 RUSTSEC-2026-0665 至 RUSTSEC-2026-0669（file transport 路径穿越、行尾转换二次方开销、WASM 可预测 MIME boundary、header 名 CR/LF 注入、SMTP 命令注入）；`p521` 升级到 0.14.1，处理 RUSTSEC-2026-0662（digest/prehash 签名私钥泄漏）。这些 advisory 在 Drive 的邮件发送和 P-521 密钥处理路径上均未确认可达；升级直接移除受影响代码路径，不依赖可达性论证。`deny.toml` 中 `rsa` 时序侧信道例外现在只覆盖经 `openidconnect` 引入的 `rsa 0.9.10`，russh 0.66 与 ssh-key 0.7 stable 已使用修复版 `rsa 0.10.0`。
+
 - **先校验密码再判断账号状态** — 网页登录和 WebDAV Basic Auth 先校验密码（未知标识符和 WebDAV 用户名校验 dummy hash），再看账号状态，未知、密码错误、禁用、待激活四种拒绝都做一次 Argon2 校验，不再按账号状态提前返回。响应不变：网页登录四种情况仍返回 `401 auth.credentials_failed`，WebDAV 返回 `401`。透明的密码哈希升级只在登录成功时执行。(#792)
+
+### Changed
+
+- **依赖刷新** — 刷新兼容 Rust 依赖，并在 Forge 锁定 crate 允许的范围内跟进当前不兼容版本线：Actix Web 4.24.2 / actix-ws 0.5、russh 0.66.2（ssh-key 0.7 stable）、lofty 0.26、zip 9.10、webauthn-rs 0.6.3、serde 1.0.230（ecdsa 0.17.1 解除 yanked），并在 crypto-glue 0.2.3 弃用 rc pin 后将直接依赖 `rsa` 转到 0.10.0 stable。刷新同时消除大量重复 lockfile 条目。`tikv-jemallocator` 维持 0.7、`testcontainers` 维持 0.28，等 Forge 发布使用匹配版本线的 `aster_forge_alloc` / `aster_forge_test` 后再跟进。
 
 ### Fixed
 

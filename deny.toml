@@ -73,16 +73,17 @@ ignore = [
     # cookie 0.16.2 PrivateJar nonce reuse after fork (RUSTSEC-2026-0594)
     # Drive 从不调用 PrivateJar；受影响的加密代码不参与编译（默认/all-features
     # 只启用 percent-encode，不含 private/secure）。
-    # actix-web 4.20.0 requires cookie ^0.16，0.18.3 不是兼容升级。
+    # actix-web 4.24.2 仍要求 cookie ^0.16，0.18.3 不是兼容升级。
     # Actix 升级 cookie 后移除本项；启用 private/secure 前重新评估。
     "RUSTSEC-2026-0594",
 
-    # rsa 0.9.10 / 0.10.0-rc.* Marvin Attack（时序侧信道）
-    # 0.9.10 经 openidconnect / webauthn 引入，只用于远端签名的公钥验证；
-    # 0.10.0-rc.* 经 russh / ssh-key 引入，当前 SFTP 仅使用密码认证，
+    # rsa 0.9.10 Marvin Attack（时序侧信道）
+    # 0.9.10 经 openidconnect 引入，只用于远端签名的公钥验证；
     # 根项目对 rsa 的直接依赖也仅用于测试生成临时密钥。
+    # russh 0.66 / ssh-key 0.7.1 已改用 rsa 0.10.0 stable（修复版），
+    # 经 crypto-glue / webauthn 进入，不在受影响范围。
     # 服务路径不调用 rsa crate 的私钥解密或签名，不暴露可观测的私钥时序 oracle。
-    # 上游状态：rsa crate 尚无修复版本
+    # 上游状态：openidconnect 迁移到 rsa >= 0.10 后移除本项。
     "RUSTSEC-2023-0071",
 
     # h2 0.3.x unbounded empty DATA frames (RUSTSEC-2026-0258)
