@@ -6551,7 +6551,8 @@ No new migrations.
 - 66 commits
 - Rust Edition 2024, MSRV 1.91.1
 
-[Unreleased]: https://github.com/AsterCommunity/AsterDrive/compare/v0.7.3...HEAD
+[Unreleased]: https://github.com/AsterCommunity/AsterDrive/compare/v0.7.4...HEAD
+[v0.7.4]: https://github.com/AsterCommunity/AsterDrive/compare/v0.7.3...v0.7.4
 [v0.7.3]: https://github.com/AsterCommunity/AsterDrive/compare/v0.7.2...v0.7.3
 [v0.7.2]: https://github.com/AsterCommunity/AsterDrive/compare/v0.7.1...v0.7.2
 [v0.7.1]: https://github.com/AsterCommunity/AsterDrive/compare/v0.7.0...v0.7.1
