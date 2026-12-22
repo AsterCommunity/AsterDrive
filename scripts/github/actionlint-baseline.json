@@ -1,8 +1,8 @@
 [
   { "filepath": ".github/workflows/performance.yml", "line": 55, "code": "SC2034" },
-  { "filepath": ".github/workflows/rust-release.yml", "line": 81, "code": "SC2086", "count": 2 },
-  { "filepath": ".github/workflows/rust-release.yml", "line": 95, "code": "SC2193" },
-  { "filepath": ".github/workflows/rust-release.yml", "line": 156, "code": "SC2086", "count": 2 },
-  { "filepath": ".github/workflows/rust-release.yml", "line": 288, "code": "SC2035" },
-  { "filepath": ".github/workflows/rust-release.yml", "line": 317, "code": "SC1003", "count": 4 }
+  { "filepath": ".github/workflows/rust-release.yml", "line": 96, "code": "SC2086", "count": 2 },
+  { "filepath": ".github/workflows/rust-release.yml", "line": 110, "code": "SC2193" },
+  { "filepath": ".github/workflows/rust-release.yml", "line": 171, "code": "SC2086", "count": 2 },
+  { "filepath": ".github/workflows/rust-release.yml", "line": 303, "code": "SC2035" },
+  { "filepath": ".github/workflows/rust-release.yml", "line": 332, "code": "SC1003", "count": 4 }
 ]
