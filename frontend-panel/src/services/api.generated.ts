@@ -3704,7 +3704,8 @@ export interface paths {
         };
         /**
          * Streams a shared media file for a streaming session, supporting Range-based
-         *     playback; each Range request counts against the share's download limit.
+         *     playback; the download is counted once when the stream session is created, not for
+         *     each Range request.
          */
         get: operations["stream_shared_video"];
         put?: never;

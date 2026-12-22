@@ -138,7 +138,7 @@ AsterDrive 首次启动时会自动：
 - 文件上传、文件夹上传、下载、重命名、移动、复制、删除、恢复和永久删除
 - 打包下载、在线压缩、在线解压和后台任务进度
 - 缩略图、浏览器原生预览、ZIP/7z 压缩包只读清单预览和可配置外部预览应用
-- 基于 Monaco 的文本编辑、锁感知、版本历史、版本恢复和版本删除
+- 带语法高亮的文本编辑、锁感知、版本历史、版本恢复和版本删除
 
 ### 工作空间与分享
 
@@ -169,7 +169,7 @@ AsterDrive 首次启动时会自动：
 
 - 管理总览、用户、团队、存储策略、策略组、远程节点、分享、任务、锁、运行时设置和审计日志
 - 存储在 `system_config` 中的 schema 驱动运行时配置
-- 健康检查接口：`/health`、`/health/ready`，以及可选 `/health/memory` 和 `/health/metrics`
+- 健康检查接口：`/health`、`/health/ready`，以及可选的 `/health/metrics`；`/health/memory` 是诊断接口，只存在于带 `openapi` feature 的 debug 构建
 - 存储策略和远程节点连通性测试
 - 后台任务记录覆盖压缩包任务、缩略图生成、邮件派发、清理任务和系统运行任务
 - 定期清理上传会话、回收站、锁、审计日志、团队归档、WOPI 会话和孤儿 Blob
@@ -240,6 +240,7 @@ src/                             Rust 应用、服务、API 与运行时
 crates/aster_drive_metrics/      产品指标契约与 AsterForge 适配
 crates/aster_drive_migration/    SeaORM 迁移
 crates/aster_drive_model/        共享产品模型与 SeaORM Entity
+crates/aster_drive_outbound/     出站 HTTP 策略与能力边界
 crates/aster_drive_storage/      存储契约、描述符与结构化错误
 frontend-panel/                  React 管理 / 文件前端
 docs/                            部署与面向最终用户的文档

@@ -16,6 +16,8 @@ GET /health/metrics
 
 输出是 Prometheus text exposition，覆盖 HTTP、数据库、上传下载、后台任务、存储驱动、认证事件和进程资源。
 
+`GET /health/memory` 不属于监控接口。它是返回堆内存统计的开发诊断接口，只在带 `openapi` feature 的 debug 构建中注册；release 构建无论怎么配置都没有这个接口。
+
 ## 启用 metrics feature
 
 从源码构建时使用：

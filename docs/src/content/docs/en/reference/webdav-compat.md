@@ -54,7 +54,21 @@ AsterDrive supports persistent exclusive/shared write locks and checks relevant 
 
 A collection lock created with `Depth: infinity` covers descendant resources. When a client operates on a descendant and submits the same lock token in the `If` header according to WebDAV rules, AsterDrive validates it against the locked collection's own href instead of treating the valid parent lock token as unauthorized.
 
-AsterDrive file-version history is a product capability, not an RFC 3253 core versioning resource model. The current WebDAV capability snapshot does not advertise `version-control`; `REPORT` and `VERSION-CONTROL` return resource-aware `405 Method Not Allowed` responses with the applicable `Allow` header after authentication.
+AsterDrive implements a subset of RFC 3253 (DeltaV) on top of its own file-version history. Only files and version resources advertise `version-control`; the mount root, folders, and nonexistent paths do not. Each resource allows these DeltaV methods:
+
+| Resource | `OPTIONS` advertises `version-control` | `VERSION-CONTROL` | `REPORT` |
+| --- | --- | --- | --- |
+| File not yet under version control | Yes | Supported | `405` |
+| File under version control | Yes | Supported; repeating it still succeeds | Supported |
+| Version resource (one historical version) | Yes | `405` | Supported |
+| Mount root, folder, or nonexistent path | No | `405` | `405` |
+
+- A file must receive `VERSION-CONTROL` once before `REPORT` can query it. After that, content writes and actual changes to custom properties append new versions automatically; `CHECKOUT` / `CHECKIN` are not needed.
+- `REPORT` supports `version-tree` and `expand-property`. Known reports that are not available, such as `locate-by-history`, return `409`; unknown reports return `422`.
+- Take version resource URLs from the `version-tree` result instead of constructing them. Version resources are read-only: they allow `GET`, `HEAD`, `PROPFIND`, and `REPORT`, and `COPY` can copy one to a new file; `PUT`, `PROPPATCH`, `MOVE`, and `DELETE` return `403`.
+- `CHECKOUT`, `CHECKIN`, `UNCHECKOUT`, `UPDATE`, `LABEL`, `MERGE`, `MKWORKSPACE`, `BASELINE-CONTROL`, and `MKACTIVITY` are outside the current scope and return `405`.
+
+All of these `405` responses carry the `Allow` header that applies to the resource.
 
 ## How to Read Client Compatibility Claims
 
@@ -84,5 +98,5 @@ To reduce this log noise, unmount WebDAV volumes you are not using or close the 
 | Mount-root `PROPPATCH` | `403` | Store custom properties only on concrete files/folders |
 | Cross-server `COPY` / `MOVE` | Destination is rejected | Download/upload or use client-side synchronization |
 | Recursive collection locks | A `Depth: infinity` lock covers descendants, and descendant operations may submit the parent collection lock token | Confirm that the client keeps sending the lock token in the `If` header |
-| RFC 3253 DeltaV | `version-control` is not advertised; standard `REPORT` / `VERSION-CONTROL` are not exposed | Manage version history in the AsterDrive web UI/API |
+| RFC 3253 DeltaV | Subset only: files accept `VERSION-CONTROL`, and `REPORT` once under version control; checkout / checkin, labels, merges, workspaces, baselines, and activities are not supported | Check the `Allow` header from `OPTIONS`; restore or delete historical versions in the AsterDrive web UI/API |
 | macOS `._*` AppleDouble probes (e.g. `PROPFIND /webdav/._.`) | `404` (resource does not exist; expected) | Client behavior; safe to ignore; never create these system files |

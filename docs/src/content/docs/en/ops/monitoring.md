@@ -16,6 +16,8 @@ GET /health/metrics
 
 under the health check path. The output is Prometheus text exposition and covers HTTP, database, uploads and downloads, background tasks, storage drivers, authentication events, and process resources.
 
+`GET /health/memory` is not a monitoring endpoint. It is a development diagnostic that returns heap statistics and is registered only in debug builds with the `openapi` feature; release builds never have it, whatever the configuration.
+
 ## Enable the Metrics Feature
 
 When building from source, use:

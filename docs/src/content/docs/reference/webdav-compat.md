@@ -54,7 +54,21 @@ AsterDrive 支持持久化的 exclusive/shared write lock，也会在移动、�
 
 对文件夹创建 `Depth: infinity` 锁后，这个锁会覆盖它的后代资源。客户端操作后代文件或文件夹时，只要按 WebDAV 规则在 `If` 头里提交同一个锁 token，AsterDrive 会用父文件夹锁自己的 href 校验 token，不会把有效 token 当成无权限操作。
 
-AsterDrive 的文件版本历史是产品能力，不构成 RFC 3253 core versioning resource model。当前 WebDAV capability snapshot 不声明 `version-control`，`REPORT` 和 `VERSION-CONTROL` 对已认证资源返回带资源级 `Allow` 的 `405 Method Not Allowed`。
+AsterDrive 在自己的文件版本历史之上实现了 RFC 3253（DeltaV）的一个子集。只有文件和版本资源声明 `version-control`；挂载根、文件夹和不存在的路径都不声明。各资源开放的 DeltaV 方法如下：
+
+| 资源 | `OPTIONS` 声明 `version-control` | `VERSION-CONTROL` | `REPORT` |
+| --- | --- | --- | --- |
+| 尚未纳入版本控制的文件 | 是 | 支持 | `405` |
+| 已纳入版本控制的文件 | 是 | 支持，重复执行仍返回成功 | 支持 |
+| 版本资源（某个历史版本） | 是 | `405` | 支持 |
+| 挂载根、文件夹、不存在的路径 | 否 | `405` | `405` |
+
+- 文件要先执行一次 `VERSION-CONTROL`，才能用 `REPORT` 查询。之后内容写入和自定义属性的实际变化会自动追加新版本，不需要 `CHECKOUT` / `CHECKIN`。
+- `REPORT` 支持 `version-tree` 和 `expand-property`。已知但未开放的报告（例如 `locate-by-history`）返回 `409`，未知报告返回 `422`。
+- 版本资源的地址从 `version-tree` 结果中获取，不要自行拼接。它是只读的：可以 `GET`、`HEAD`、`PROPFIND`、`REPORT`，也可以用 `COPY` 复制成新文件；`PUT`、`PROPPATCH`、`MOVE`、`DELETE` 返回 `403`。
+- `CHECKOUT`、`CHECKIN`、`UNCHECKOUT`、`UPDATE`、`LABEL`、`MERGE`、`MKWORKSPACE`、`BASELINE-CONTROL` 和 `MKACTIVITY` 不在当前范围，返回 `405`。
+
+上述 `405` 响应都带有该资源适用的 `Allow` 头。
 
 ## 客户端兼容性怎么理解
 
@@ -84,5 +98,5 @@ macOS 的 Finder / WebDAVFS 在挂载后会探测 `._` 前缀的 AppleDouble 元
 | 挂载根 `PROPPATCH` | `403` | 只对具体文件/文件夹写自定义属性 |
 | 跨服务器 `COPY` / `MOVE` | 目标被拒绝 | 先下载再上传，或用客户端同步 |
 | 目录级递归锁 | `Depth: infinity` 锁覆盖后代，后代操作可提交父文件夹锁 token | 确认客户端会在 `If` 头里继续携带锁 token |
-| RFC 3253 DeltaV | 当前不声明 `version-control`，不开放标准 `REPORT` / `VERSION-CONTROL` | 使用 AsterDrive 网页/API 管理版本历史 |
+| RFC 3253 DeltaV | 只支持子集：文件可用 `VERSION-CONTROL`，纳入版本控制后可用 `REPORT`；不支持签出 / 签入、标签、合并、工作区、基线和活动 | 先看 `OPTIONS` 返回的 `Allow`；恢复或删除历史版本使用 AsterDrive 网页/API |
 | macOS `._*` AppleDouble 探测（如 `PROPFIND /webdav/._.`） | `404`（资源不存在，属正常响应） | 客户端行为，可忽略；不要创建这类系统文件 |
