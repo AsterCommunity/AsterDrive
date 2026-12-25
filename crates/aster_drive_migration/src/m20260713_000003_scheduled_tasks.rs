@@ -14,7 +14,9 @@ impl MigrationTrait for Migration {
             ))
             .await?;
         manager
-            .create_index(aster_forge_tasks::legacy::create_scheduled_tasks_namespace_name_unique_index())
+            .create_index(
+                aster_forge_tasks::legacy::create_scheduled_tasks_namespace_name_unique_index(),
+            )
             .await?;
         manager
             .create_index(aster_forge_tasks::legacy::create_scheduled_tasks_next_run_index())

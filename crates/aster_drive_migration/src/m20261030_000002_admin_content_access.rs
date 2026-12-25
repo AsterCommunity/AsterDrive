@@ -1,4 +1,10 @@
 //! Persist administrator access contexts independently of cache availability.
+
+#![expect(
+    clippy::disallowed_methods,
+    reason = "shipped migration: its DDL is released"
+)]
+
 use sea_orm_migration::prelude::*;
 
 #[derive(DeriveMigrationName)]
@@ -73,16 +79,17 @@ enum AdminContentAccesses {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use aster_forge_db::ExecuteSql;
     use sea_orm_migration::sea_orm::{ConnectionTrait, Database};
 
     #[tokio::test]
     async fn access_migration_roundtrip_preserves_existing_product_data() {
         let db = Database::connect("sqlite::memory:").await.unwrap();
-        db.execute_unprepared("CREATE TABLE retained_audit (id INTEGER PRIMARY KEY, evidence TEXT NOT NULL); INSERT INTO retained_audit VALUES (1, 'retained')").await.unwrap();
+        db.execute_unprepared_sql("CREATE TABLE retained_audit (id INTEGER PRIMARY KEY, evidence TEXT NOT NULL); INSERT INTO retained_audit VALUES (1, 'retained')", None).await.unwrap();
         let manager = SchemaManager::new(&db);
         Migration.up(&manager).await.unwrap();
         assert!(manager.has_table("admin_content_accesses").await.unwrap());
-        db.execute_unprepared("INSERT INTO admin_content_accesses (id, actor_user_id, session_id, payload, expires_at) VALUES ('temporary', 1, 'session', '{}', '2026-10-30 00:00:00')").await.unwrap();
+        db.execute_sql("INSERT INTO admin_content_accesses (id, actor_user_id, session_id, payload, expires_at) VALUES ('temporary', 1, 'session', '{}', '2026-10-30 00:00:00')").await.unwrap();
         Migration.down(&manager).await.unwrap();
         assert!(!manager.has_table("admin_content_accesses").await.unwrap());
         let evidence = db

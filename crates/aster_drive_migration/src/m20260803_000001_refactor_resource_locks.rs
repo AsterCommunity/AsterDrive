@@ -1,5 +1,11 @@
 //! Replace path/boolean-oriented resource locks with workspace-owned lock roots.
 
+#![expect(
+    clippy::disallowed_methods,
+    reason = "shipped migration: its DDL is released"
+)]
+
+use aster_forge_db::ExecuteSql;
 use sea_orm_migration::prelude::*;
 use sea_orm_migration::sea_orm::{ConnectionTrait, DbBackend, Statement};
 
@@ -73,9 +79,7 @@ async fn validate_downgrade_locks(manager: &SchemaManager<'_>) -> Result<(), DbE
 async fn replace_resource_locks_with_legacy(manager: &SchemaManager<'_>) -> Result<(), DbErr> {
     let connection = manager.get_connection();
     if manager.get_database_backend() == DbBackend::Sqlite {
-        connection
-            .execute_unprepared("PRAGMA foreign_keys = OFF")
-            .await?;
+        connection.execute_sql("PRAGMA foreign_keys = OFF").await?;
     }
 
     let result = async {
@@ -140,9 +144,7 @@ async fn replace_resource_locks_with_legacy(manager: &SchemaManager<'_>) -> Resu
     .await;
 
     if manager.get_database_backend() == DbBackend::Sqlite {
-        let restore_result = connection
-            .execute_unprepared("PRAGMA foreign_keys = ON")
-            .await;
+        let restore_result = connection.execute_sql("PRAGMA foreign_keys = ON").await;
         if let Err(error) = result {
             restore_result.map_err(|restore_error| {
                 DbErr::Migration(format!(
@@ -337,9 +339,7 @@ async fn backfill_namespaces(manager: &SchemaManager<'_>) -> Result<(), DbErr> {
 async fn replace_resource_locks(manager: &SchemaManager<'_>) -> Result<(), DbErr> {
     let connection = manager.get_connection();
     if manager.get_database_backend() == DbBackend::Sqlite {
-        connection
-            .execute_unprepared("PRAGMA foreign_keys = OFF")
-            .await?;
+        connection.execute_sql("PRAGMA foreign_keys = OFF").await?;
     }
 
     let result = async {
@@ -409,9 +409,7 @@ async fn replace_resource_locks(manager: &SchemaManager<'_>) -> Result<(), DbErr
     .await;
 
     if manager.get_database_backend() == DbBackend::Sqlite {
-        let restore = connection
-            .execute_unprepared("PRAGMA foreign_keys = ON")
-            .await;
+        let restore = connection.execute_sql("PRAGMA foreign_keys = ON").await;
         result?;
         restore?;
         let violations = connection
@@ -640,7 +638,7 @@ async fn reset_resource_lock_sequence(manager: &SchemaManager<'_>) -> Result<(),
     if manager.get_database_backend() == DbBackend::Postgres {
         manager
             .get_connection()
-            .execute_unprepared(
+            .execute_sql(
                 "SELECT setval(pg_get_serial_sequence('resource_locks', 'id'), \
                  COALESCE((SELECT MAX(id) FROM resource_locks), 0) + 1, false)",
             )

@@ -1,5 +1,10 @@
 //! 数据库迁移：新增外部认证 provider、身份绑定和登录 flow 表。
 
+#![expect(
+    clippy::disallowed_methods,
+    reason = "shipped migration: its DDL is released"
+)]
+
 use sea_orm_migration::prelude::*;
 
 #[derive(DeriveMigrationName)]

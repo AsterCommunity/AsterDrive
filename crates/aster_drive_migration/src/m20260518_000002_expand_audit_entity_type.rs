@@ -1,5 +1,10 @@
 //! 数据库迁移：收紧审计日志 entity_type，并放宽长度以兼容外部认证等较长实体名。
 
+#![expect(
+    clippy::disallowed_methods,
+    reason = "shipped migration: its DDL is released"
+)]
+
 use sea_orm_migration::prelude::*;
 use sea_orm_migration::sea_orm::DbBackend;
 

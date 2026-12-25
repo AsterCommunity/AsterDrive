@@ -1,5 +1,11 @@
 //! 数据库迁移：新增登录邮件验证码表。
 
+#![expect(
+    clippy::disallowed_methods,
+    reason = "shipped migration: its DDL is released"
+)]
+
+use aster_forge_db::ExecuteSql;
 use sea_orm_migration::prelude::*;
 use sea_orm_migration::sea_orm::DbBackend;
 
@@ -137,7 +143,7 @@ async fn create_mfa_email_codes_single_active_index(
 
     manager
         .get_connection()
-        .execute_unprepared(statement)
+        .execute_sql(statement)
         .await
         .map(|_| ())
 }

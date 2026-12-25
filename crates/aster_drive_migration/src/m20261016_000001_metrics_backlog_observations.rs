@@ -1,4 +1,5 @@
 //! Persist the cleanup interval independently of retry timestamps and index periodic backlog reads.
+use aster_forge_db::ExecuteSql;
 use sea_orm_migration::prelude::*;
 use sea_orm_migration::sea_orm::{ConnectionTrait, DbBackend, Statement};
 
@@ -116,7 +117,7 @@ async fn ensure_observation_index(
                 return Ok(());
             }
             let schema = row.try_get::<String>("", "nspname")?;
-            db.execute_unprepared(&format!(
+            db.execute_sql(&format!(
                 "DROP INDEX CONCURRENTLY \"{}\".\"{}\"",
                 schema.replace('"', "\"\""),
                 name.replace('"', "\"\""),
@@ -199,8 +200,8 @@ mod tests {
         assert_eq!(Migration.use_transaction(), Some(false));
         let db = Database::connect("sqlite::memory:").await.unwrap();
         // Simulate a restart after the additive column DDL committed.
-        db.execute_unprepared("CREATE TABLE file_blobs (id BIGINT PRIMARY KEY, ref_count INTEGER, backing TEXT, updated_at TEXT, cleanup_pending_since TEXT)").await.unwrap();
-        db.execute_unprepared("CREATE TABLE upload_sessions (status TEXT, session_kind TEXT, expires_at TEXT, created_at TEXT, total_size BIGINT)").await.unwrap();
+        db.execute_sql("CREATE TABLE file_blobs (id BIGINT PRIMARY KEY, ref_count INTEGER, backing TEXT, updated_at TEXT, cleanup_pending_since TEXT)").await.unwrap();
+        db.execute_sql("CREATE TABLE upload_sessions (status TEXT, session_kind TEXT, expires_at TEXT, created_at TEXT, total_size BIGINT)").await.unwrap();
         let mut insert = Query::insert();
         insert.into_table(FileBlobs::Table).columns([
             FileBlobs::Id,
@@ -249,11 +250,11 @@ mod tests {
         assert_eq!(count("SELECT COUNT(*) AS count FROM file_blobs WHERE ref_count <= 0 AND cleanup_pending_since IS NOT NULL").await, pending);
         assert_eq!(count("SELECT COUNT(*) AS count FROM file_blobs WHERE ref_count > 0 AND cleanup_pending_since IS NOT NULL").await, 0);
         assert_eq!(count("SELECT COUNT(*) AS count FROM file_blobs WHERE id = -1 AND cleanup_pending_since = '1999-01-01 00:00:00+00:00'").await, 1);
-        db.execute_unprepared("UPDATE file_blobs SET updated_at = '2050-01-01 00:00:00+00:00'")
+        db.execute_sql("UPDATE file_blobs SET updated_at = '2050-01-01 00:00:00+00:00'")
             .await
             .unwrap();
         // Simulate a partially populated last page before retrying the migration.
-        db.execute_unprepared("UPDATE file_blobs SET cleanup_pending_since = NULL WHERE id = 2002")
+        db.execute_sql("UPDATE file_blobs SET cleanup_pending_since = NULL WHERE id = 2002")
             .await
             .unwrap();
         Migration.up(&manager).await.unwrap();

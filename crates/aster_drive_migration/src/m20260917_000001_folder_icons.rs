@@ -1,5 +1,11 @@
 //! Persist the structured folder icon discriminator and value.
 
+#![expect(
+    clippy::disallowed_methods,
+    reason = "shipped migration: its DDL is released"
+)]
+
+use aster_forge_db::ExecuteSql;
 use sea_orm_migration::prelude::*;
 use sea_orm_migration::sea_orm::DbBackend;
 
@@ -66,18 +72,18 @@ async fn create_icon_check(manager: &SchemaManager<'_>) -> Result<(), DbErr> {
             let predicate = ICON_CHECK_PREDICATE
                 .replace("icon_kind", "NEW.icon_kind")
                 .replace("icon_value", "NEW.icon_value");
-            db.execute_unprepared(&format!(
+            db.execute_unprepared_sql(&format!(
                 "CREATE TRIGGER {SQLITE_ICON_INSERT_TRIGGER} \
                  BEFORE INSERT ON folders FOR EACH ROW WHEN NOT {predicate} \
                  BEGIN SELECT RAISE(ABORT, 'invalid folder icon kind/value'); END; \
                  CREATE TRIGGER {SQLITE_ICON_UPDATE_TRIGGER} \
                  BEFORE UPDATE OF icon_kind, icon_value ON folders FOR EACH ROW WHEN NOT {predicate} \
                  BEGIN SELECT RAISE(ABORT, 'invalid folder icon kind/value'); END;"
-            ))
+            ), None)
             .await?;
         }
         DbBackend::Postgres | DbBackend::MySql => {
-            db.execute_unprepared(&format!(
+            db.execute_sql(&format!(
                 "ALTER TABLE folders ADD CONSTRAINT {ICON_CHECK_NAME} CHECK ({ICON_CHECK_PREDICATE})"
             ))
             .await?;
@@ -95,20 +101,23 @@ async fn drop_icon_check(manager: &SchemaManager<'_>) -> Result<(), DbErr> {
     let db = manager.get_connection();
     match db.get_database_backend() {
         DbBackend::Sqlite => {
-            db.execute_unprepared(&format!(
-                "DROP TRIGGER {SQLITE_ICON_UPDATE_TRIGGER}; \
+            db.execute_unprepared_sql(
+                &format!(
+                    "DROP TRIGGER {SQLITE_ICON_UPDATE_TRIGGER}; \
                  DROP TRIGGER {SQLITE_ICON_INSERT_TRIGGER};"
-            ))
+                ),
+                None,
+            )
             .await?;
         }
         DbBackend::Postgres => {
-            db.execute_unprepared(&format!(
+            db.execute_sql(&format!(
                 "ALTER TABLE folders DROP CONSTRAINT {ICON_CHECK_NAME}"
             ))
             .await?;
         }
         DbBackend::MySql => {
-            db.execute_unprepared(&format!("ALTER TABLE folders DROP CHECK {ICON_CHECK_NAME}"))
+            db.execute_sql(&format!("ALTER TABLE folders DROP CHECK {ICON_CHECK_NAME}"))
                 .await?;
         }
         backend => {
@@ -135,9 +144,10 @@ mod tests {
     #[tokio::test]
     async fn migration_backfills_existing_folders_and_is_reversible() {
         let db = Database::connect("sqlite::memory:").await.unwrap();
-        db.execute_unprepared(
+        db.execute_unprepared_sql(
             "CREATE TABLE folders (id INTEGER PRIMARY KEY, name TEXT NOT NULL); \
              INSERT INTO folders (id, name) VALUES (1, 'Existing');",
+            None,
         )
         .await
         .unwrap();
@@ -155,11 +165,11 @@ mod tests {
         assert_eq!(row.try_get_by_index::<String>(0).unwrap(), "default");
         assert_eq!(row.try_get_by_index::<Option<String>>(1).unwrap(), None);
         assert!(
-            db.execute_unprepared("UPDATE folders SET icon_kind = 'builtin', icon_value = NULL")
+            db.execute_sql("UPDATE folders SET icon_kind = 'builtin', icon_value = NULL")
                 .await
                 .is_err()
         );
-        db.execute_unprepared("UPDATE folders SET icon_kind = 'builtin', icon_value = 'documents'")
+        db.execute_sql("UPDATE folders SET icon_kind = 'builtin', icon_value = 'documents'")
             .await
             .unwrap();
         Migration.down(&manager).await.unwrap();

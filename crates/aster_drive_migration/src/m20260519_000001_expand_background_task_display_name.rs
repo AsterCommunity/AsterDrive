@@ -1,5 +1,11 @@
 //! 数据库迁移：放宽后台任务显示名长度，避免合法文件名加任务前缀后超出列限制。
 
+#![expect(
+    clippy::disallowed_methods,
+    reason = "shipped migration: its DDL is released"
+)]
+
+use aster_forge_db::ExecuteSql;
 use sea_orm_migration::prelude::*;
 use sea_orm_migration::sea_orm::DbBackend;
 
@@ -47,7 +53,7 @@ async fn truncate_existing_display_names(manager: &SchemaManager<'_>) -> Result<
 
     manager
         .get_connection()
-        .execute_unprepared(&statement)
+        .execute_sql(&statement)
         .await
         .map_err(|error| {
             DbErr::Migration(format!(
