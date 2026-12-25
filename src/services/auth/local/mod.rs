@@ -132,18 +132,6 @@ fn password_login_enabled(state: &impl SharedRuntimeState) -> bool {
     RuntimeAuthPolicy::from_runtime_config(state.runtime_config()).password_login_enabled
 }
 
-#[cfg(test)]
-mod policy_tests {
-    use super::effective_password_change_required;
-
-    #[test]
-    fn forced_password_change_is_ignored_when_password_login_is_disabled() {
-        assert!(!effective_password_change_required(false, true));
-        assert!(effective_password_change_required(true, true));
-        assert!(!effective_password_change_required(true, false));
-    }
-}
-
 /// Outcome of confirming a contact-verification token.
 #[derive(Debug)]
 pub struct ContactVerificationConfirmResult {
@@ -691,4 +679,16 @@ pub async fn set_password_with_audit(
     )
     .await;
     Ok(user)
+}
+
+#[cfg(test)]
+mod policy_tests {
+    use super::effective_password_change_required;
+
+    #[test]
+    fn forced_password_change_is_ignored_when_password_login_is_disabled() {
+        assert!(!effective_password_change_required(false, true));
+        assert!(effective_password_change_required(true, true));
+        assert!(!effective_password_change_required(true, false));
+    }
 }
