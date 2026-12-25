@@ -8,10 +8,8 @@ const mockState = vi.hoisted(() => ({
 	handleApiError: vi.fn(),
 	listForTeam: vi.fn(),
 	reload: vi.fn(),
-	setAccessModeForTeam: vi.fn(),
 	toastError: vi.fn(),
 	toastSuccess: vi.fn(),
-	toggleForTeam: vi.fn(),
 	updateForTeam: vi.fn(),
 	useApiList: vi.fn(),
 	writeText: vi.fn(),
@@ -216,10 +214,7 @@ vi.mock("@/services/webdavAccountService", () => ({
 		createForTeam: (...args: unknown[]) => mockState.createForTeam(...args),
 		deleteForTeam: vi.fn(),
 		listForTeam: (...args: unknown[]) => mockState.listForTeam(...args),
-		setAccessModeForTeam: (...args: unknown[]) =>
-			mockState.setAccessModeForTeam(...args),
 		test: vi.fn(),
-		toggleForTeam: (...args: unknown[]) => mockState.toggleForTeam(...args),
 		updateForTeam: (...args: unknown[]) => mockState.updateForTeam(...args),
 	},
 }));
@@ -254,8 +249,6 @@ describe("TeamManageWebdavSection", () => {
 			password: "generated-pass",
 			username: "team-dav-user",
 		});
-		mockState.setAccessModeForTeam.mockResolvedValue(undefined);
-		mockState.toggleForTeam.mockResolvedValue(undefined);
 		mockState.updateForTeam.mockResolvedValue(teamAccount());
 		mockState.writeText.mockResolvedValue(undefined);
 	});
@@ -274,11 +267,9 @@ describe("TeamManageWebdavSection", () => {
 		fireEvent.click(screen.getByText("mode:21"));
 
 		await waitFor(() => {
-			expect(mockState.setAccessModeForTeam).toHaveBeenCalledWith(
-				3,
-				21,
-				"read_only",
-			);
+			expect(mockState.updateForTeam).toHaveBeenCalledWith(3, 21, {
+				access_mode: "read_only",
+			});
 		});
 		expect(mockState.toastSuccess).toHaveBeenCalledWith(
 			"webdav:access_mode_updated",
@@ -288,7 +279,7 @@ describe("TeamManageWebdavSection", () => {
 	});
 
 	it("reports team access mode failures through handleApiError without reloading", async () => {
-		mockState.setAccessModeForTeam.mockRejectedValue(new Error("denied"));
+		mockState.updateForTeam.mockRejectedValueOnce(new Error("denied"));
 
 		render(
 			<TeamManageWebdavSection

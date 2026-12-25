@@ -5217,50 +5217,10 @@ export interface paths {
         options?: never;
         head?: never;
         /**
-         * Updates a team WebDAV account's access scope and/or access mode and records
-         *     the change in the audit log.
+         * Updates a team WebDAV account's mutable settings (access scope, access
+         *     mode and/or enabled state) and records the change in the audit log.
          */
         patch: operations["update_team_webdav_account"];
-        trace?: never;
-    };
-    "/api/v1/teams/{team_id}/webdav-accounts/{account_id}/access-mode": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        get?: never;
-        put?: never;
-        /**
-         * Updates a team WebDAV account's access mode and records the change in the
-         *     audit log.
-         */
-        post: operations["set_team_webdav_account_access_mode"];
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/api/v1/teams/{team_id}/webdav-accounts/{account_id}/toggle": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        get?: never;
-        put?: never;
-        /**
-         * Toggles a team WebDAV account's active state and records the change in the
-         *     audit log.
-         */
-        post: operations["toggle_team_webdav_account"];
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
         trace?: never;
     };
     "/api/v1/trash": {
@@ -5403,50 +5363,11 @@ export interface paths {
         options?: never;
         head?: never;
         /**
-         * Updates one of the current user's WebDAV accounts' access scope and/or
-         *     access mode and records the change in the audit log.
+         * Updates one of the current user's WebDAV accounts' mutable settings (access
+         *     scope, access mode and/or enabled state) and records the change in the
+         *     audit log.
          */
         patch: operations["update_webdav_account"];
-        trace?: never;
-    };
-    "/api/v1/webdav-accounts/{id}/access-mode": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        get?: never;
-        put?: never;
-        /**
-         * Updates one of the current user's WebDAV accounts' access mode and records
-         *     the change in the audit log.
-         */
-        post: operations["set_webdav_account_access_mode"];
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/api/v1/webdav-accounts/{id}/toggle": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        get?: never;
-        put?: never;
-        /**
-         * Toggles one of the current user's WebDAV accounts between active and inactive,
-         *     and records the change in the audit log.
-         */
-        post: operations["toggle_webdav_account"];
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
         trace?: never;
     };
     "/api/v1/wopi/files/{id}": {
@@ -11118,6 +11039,8 @@ export interface components {
          */
         PatchWebdavAccountReq: {
             access_mode?: components["schemas"]["WebdavAccessMode"] | null;
+            /** @description Optional new enabled state; absent leaves the current state unchanged. */
+            is_active?: boolean | null;
             /**
              * Format: int64
              * @description Root folder scope: absent keeps the current folder, `null` clears the
@@ -12108,11 +12031,6 @@ export interface components {
              *     property requires the DELETE route).
              */
             value?: string | null;
-        };
-        /** @description Update a WebDAV sub-account's access mode. */
-        SetWebdavAccessModeReq: {
-            /** @description New access mode for the account. */
-            access_mode: components["schemas"]["WebdavAccessMode"];
         };
         /** @description Initial system setup (first admin account). */
         SetupReq: {
@@ -39671,162 +39589,6 @@ export interface operations {
             };
         };
     };
-    set_team_webdav_account_access_mode: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path: {
-                /** @description Team ID */
-                team_id: number;
-                /** @description Account ID */
-                account_id: number;
-            };
-            cookie?: never;
-        };
-        requestBody: {
-            content: {
-                "application/json": components["schemas"]["SetWebdavAccessModeReq"];
-            };
-        };
-        responses: {
-            /** @description Access mode updated */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": {
-                        code: components["schemas"]["ApiErrorCode"];
-                        /** @description WebDAV 账号实体（不含密码散列）。 */
-                        data?: {
-                            /** @description Access mode assigned to the account. */
-                            access_mode: components["schemas"]["WebdavAccessMode"];
-                            /** @description 创建时间（UTC）。 */
-                            created_at: string;
-                            /**
-                             * Format: int64
-                             * @description 账号 ID。
-                             */
-                            id: number;
-                            /** @description 是否启用；禁用后该账号认证直接失败。 */
-                            is_active: boolean;
-                            /**
-                             * Format: int64
-                             * @description 访问根目录的文件夹 ID；`None` 表示全部访问。
-                             */
-                            root_folder_id?: number | null;
-                            /**
-                             * Format: int64
-                             * @description 所属团队；个人账号为 `None`。
-                             */
-                            team_id?: number | null;
-                            /** @description 最近更新时间（UTC）。 */
-                            updated_at: string;
-                            /**
-                             * Format: int64
-                             * @description 所属用户的 ID。
-                             */
-                            user_id: number;
-                            /** @description WebDAV 登录用户名，全局唯一。 */
-                            username: string;
-                        };
-                        error?: components["schemas"]["ApiErrorInfo_ApiErrorDiagnostic"];
-                        msg: string;
-                    };
-                };
-            };
-            /** @description Unauthorized */
-            401: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content?: never;
-            };
-            /** @description Not found */
-            404: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content?: never;
-            };
-        };
-    };
-    toggle_team_webdav_account: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path: {
-                /** @description Team ID */
-                team_id: number;
-                /** @description Account ID */
-                account_id: number;
-            };
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            /** @description Team WebDAV account toggled */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": {
-                        code: components["schemas"]["ApiErrorCode"];
-                        /** @description WebDAV 账号实体（不含密码散列）。 */
-                        data?: {
-                            /** @description Access mode assigned to the account. */
-                            access_mode: components["schemas"]["WebdavAccessMode"];
-                            /** @description 创建时间（UTC）。 */
-                            created_at: string;
-                            /**
-                             * Format: int64
-                             * @description 账号 ID。
-                             */
-                            id: number;
-                            /** @description 是否启用；禁用后该账号认证直接失败。 */
-                            is_active: boolean;
-                            /**
-                             * Format: int64
-                             * @description 访问根目录的文件夹 ID；`None` 表示全部访问。
-                             */
-                            root_folder_id?: number | null;
-                            /**
-                             * Format: int64
-                             * @description 所属团队；个人账号为 `None`。
-                             */
-                            team_id?: number | null;
-                            /** @description 最近更新时间（UTC）。 */
-                            updated_at: string;
-                            /**
-                             * Format: int64
-                             * @description 所属用户的 ID。
-                             */
-                            user_id: number;
-                            /** @description WebDAV 登录用户名，全局唯一。 */
-                            username: string;
-                        };
-                        error?: components["schemas"]["ApiErrorInfo_ApiErrorDiagnostic"];
-                        msg: string;
-                    };
-                };
-            };
-            /** @description Unauthorized */
-            401: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content?: never;
-            };
-            /** @description Not found */
-            404: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content?: never;
-            };
-        };
-    };
     list_trash: {
         parameters: {
             query?: {
@@ -40473,158 +40235,6 @@ export interface operations {
             };
             /** @description Forbidden */
             403: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content?: never;
-            };
-            /** @description Not found */
-            404: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content?: never;
-            };
-        };
-    };
-    set_webdav_account_access_mode: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path: {
-                /** @description Account ID */
-                id: number;
-            };
-            cookie?: never;
-        };
-        requestBody: {
-            content: {
-                "application/json": components["schemas"]["SetWebdavAccessModeReq"];
-            };
-        };
-        responses: {
-            /** @description Access mode updated */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": {
-                        code: components["schemas"]["ApiErrorCode"];
-                        /** @description WebDAV 账号实体（不含密码散列）。 */
-                        data?: {
-                            /** @description Access mode assigned to the account. */
-                            access_mode: components["schemas"]["WebdavAccessMode"];
-                            /** @description 创建时间（UTC）。 */
-                            created_at: string;
-                            /**
-                             * Format: int64
-                             * @description 账号 ID。
-                             */
-                            id: number;
-                            /** @description 是否启用；禁用后该账号认证直接失败。 */
-                            is_active: boolean;
-                            /**
-                             * Format: int64
-                             * @description 访问根目录的文件夹 ID；`None` 表示全部访问。
-                             */
-                            root_folder_id?: number | null;
-                            /**
-                             * Format: int64
-                             * @description 所属团队；个人账号为 `None`。
-                             */
-                            team_id?: number | null;
-                            /** @description 最近更新时间（UTC）。 */
-                            updated_at: string;
-                            /**
-                             * Format: int64
-                             * @description 所属用户的 ID。
-                             */
-                            user_id: number;
-                            /** @description WebDAV 登录用户名，全局唯一。 */
-                            username: string;
-                        };
-                        error?: components["schemas"]["ApiErrorInfo_ApiErrorDiagnostic"];
-                        msg: string;
-                    };
-                };
-            };
-            /** @description Unauthorized */
-            401: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content?: never;
-            };
-            /** @description Not found */
-            404: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content?: never;
-            };
-        };
-    };
-    toggle_webdav_account: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path: {
-                /** @description Account ID */
-                id: number;
-            };
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            /** @description Account toggled */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": {
-                        code: components["schemas"]["ApiErrorCode"];
-                        /** @description WebDAV 账号实体（不含密码散列）。 */
-                        data?: {
-                            /** @description Access mode assigned to the account. */
-                            access_mode: components["schemas"]["WebdavAccessMode"];
-                            /** @description 创建时间（UTC）。 */
-                            created_at: string;
-                            /**
-                             * Format: int64
-                             * @description 账号 ID。
-                             */
-                            id: number;
-                            /** @description 是否启用；禁用后该账号认证直接失败。 */
-                            is_active: boolean;
-                            /**
-                             * Format: int64
-                             * @description 访问根目录的文件夹 ID；`None` 表示全部访问。
-                             */
-                            root_folder_id?: number | null;
-                            /**
-                             * Format: int64
-                             * @description 所属团队；个人账号为 `None`。
-                             */
-                            team_id?: number | null;
-                            /** @description 最近更新时间（UTC）。 */
-                            updated_at: string;
-                            /**
-                             * Format: int64
-                             * @description 所属用户的 ID。
-                             */
-                            user_id: number;
-                            /** @description WebDAV 登录用户名，全局唯一。 */
-                            username: string;
-                        };
-                        error?: components["schemas"]["ApiErrorInfo_ApiErrorDiagnostic"];
-                        msg: string;
-                    };
-                };
-            };
-            /** @description Unauthorized */
-            401: {
                 headers: {
                     [name: string]: unknown;
                 };

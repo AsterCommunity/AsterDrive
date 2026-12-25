@@ -158,6 +158,29 @@ describe("audit i18n formatting", () => {
 		},
 	);
 
+	it("formats the enabled-state transition of a unified WebDAV account update", () => {
+		const t = createMockTWithInterpolation({
+			"core:all_files": "All files",
+			"admin:audit_presentation_webdav_account_updated":
+				"{{old_root_folder_path}} → {{new_root_folder_path}}, active {{old_is_active}} → {{new_is_active}}",
+		});
+		expect(
+			formatAuditDetail(t, {
+				action: "webdav_account_update",
+				presentation: {
+					detail: {
+						code: "webdav_account_updated",
+						params: {
+							new_root_folder_path: "/Work",
+							old_is_active: true,
+							new_is_active: false,
+						},
+					},
+				},
+			}),
+		).toBe("All files → /Work, active true → false");
+	});
+
 	it("formats presentation summary codes as actions before matching detail templates", () => {
 		const t = createMockTWithInterpolation({
 			"admin:audit_action_mail_delivery_failed": "Email delivery failed",

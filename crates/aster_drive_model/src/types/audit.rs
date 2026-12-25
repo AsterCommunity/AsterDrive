@@ -670,13 +670,16 @@ pub enum AuditAction {
     /// A personal WebDAV account was deleted.
     #[sea_orm(string_value = "webdav_account_delete")]
     WebdavAccountDelete,
-    /// A personal WebDAV account was enabled or disabled.
+    /// A personal WebDAV account was enabled or disabled (historical: kept to
+    /// read stored rows; updates now emit `WebdavAccountUpdate`).
     #[sea_orm(string_value = "webdav_account_toggle")]
     WebdavAccountToggle,
-    /// A personal WebDAV account's access mode was changed.
+    /// A personal WebDAV account's access mode was changed (historical: kept
+    /// to read stored rows; updates now emit `WebdavAccountUpdate`).
     #[sea_orm(string_value = "webdav_account_access_mode_update")]
     WebdavAccountAccessModeUpdate,
-    /// A personal WebDAV account's mutable settings (access scope and/or access mode) were updated.
+    /// A personal WebDAV account's mutable settings (access scope, access mode
+    /// and/or enabled state) were updated.
     #[sea_orm(string_value = "webdav_account_update")]
     WebdavAccountUpdate,
 
@@ -686,13 +689,16 @@ pub enum AuditAction {
     /// A team-scoped WebDAV account was deleted.
     #[sea_orm(string_value = "team_webdav_account_delete")]
     TeamWebdavAccountDelete,
-    /// A team-scoped WebDAV account was enabled or disabled.
+    /// A team-scoped WebDAV account was enabled or disabled (historical: kept
+    /// to read stored rows; updates now emit `TeamWebdavAccountUpdate`).
     #[sea_orm(string_value = "team_webdav_account_toggle")]
     TeamWebdavAccountToggle,
-    /// A team-scoped WebDAV account's access mode was changed.
+    /// A team-scoped WebDAV account's access mode was changed (historical: kept
+    /// to read stored rows; updates now emit `TeamWebdavAccountUpdate`).
     #[sea_orm(string_value = "team_webdav_account_access_mode_update")]
     TeamWebdavAccountAccessModeUpdate,
-    /// A team-scoped WebDAV account's mutable settings (access scope and/or access mode) were updated.
+    /// A team-scoped WebDAV account's mutable settings (access scope, access
+    /// mode and/or enabled state) were updated.
     #[sea_orm(string_value = "team_webdav_account_update")]
     TeamWebdavAccountUpdate,
     /// A user changed their own password.

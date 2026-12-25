@@ -204,9 +204,13 @@ export default function WebdavAccountsPage() {
 	};
 
 	const handleToggle = async (id: number) => {
+		const account = accounts.find((item) => item.id === id);
+		if (!account) return;
 		await runWithTogglingAccount(id, async () => {
 			try {
-				await webdavAccountService.toggle(id);
+				await webdavAccountService.update(id, {
+					is_active: !account.is_active,
+				});
 				void reload();
 			} catch (err) {
 				handleApiError(err);
@@ -220,7 +224,7 @@ export default function WebdavAccountsPage() {
 	) => {
 		await runWithSettingAccessMode(id, async () => {
 			try {
-				await webdavAccountService.setAccessMode(id, accessMode);
+				await webdavAccountService.update(id, { access_mode: accessMode });
 				toast.success(t("webdav:access_mode_updated"));
 				void reload();
 			} catch (err) {

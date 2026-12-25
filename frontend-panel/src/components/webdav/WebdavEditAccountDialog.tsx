@@ -160,6 +160,7 @@ function WebdavEditAccountDialogContent({
 						<Select
 							items={accessModeOptions}
 							value={accessMode}
+							disabled={saving}
 							onValueChange={(value) =>
 								onAccessModeChange(value as WebdavAccessMode)
 							}
@@ -181,6 +182,7 @@ function WebdavEditAccountDialogContent({
 						<Select
 							items={mergedRootFolderOptions}
 							value={rootFolderId != null ? String(rootFolderId) : "__all__"}
+							disabled={saving}
 							onValueChange={(value) =>
 								onRootFolderChange(
 									value === "__all__" ? undefined : Number(value),

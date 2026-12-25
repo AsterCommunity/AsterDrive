@@ -278,6 +278,9 @@ async fn authenticate_basic(
 }
 
 #[cfg(test)]
+mod update_tests;
+
+#[cfg(test)]
 mod tests {
     use super::{
         WebdavAuthError, WebdavAuthProtection, authenticate_webdav,
@@ -312,7 +315,7 @@ mod tests {
         .unwrap()
     }
 
-    async fn build_auth_test_state() -> PrimaryAppState {
+    pub(super) async fn build_auth_test_state() -> PrimaryAppState {
         let db = crate::db::connect_with_metrics(
             &DatabaseConfig {
                 url: "sqlite::memory:".into(),
@@ -356,7 +359,7 @@ mod tests {
         }
     }
 
-    async fn seed_webdav_account(
+    pub(super) async fn seed_webdav_account(
         state: &PrimaryAppState,
     ) -> (String, String, i64, i64, Option<i64>) {
         let now = Utc::now();
@@ -450,7 +453,7 @@ mod tests {
         )
     }
 
-    fn basic_request(username: &str, password: &str) -> HttpRequest {
+    pub(super) fn basic_request(username: &str, password: &str) -> HttpRequest {
         basic_request_with(username, password, default_protection(), "127.0.0.1:12345")
     }
 

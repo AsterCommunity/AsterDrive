@@ -46,14 +46,6 @@ pub struct CreateWebdavAccountReq {
     pub access_mode: Option<aster_drive_model::types::WebdavAccessMode>,
 }
 
-/// Update a WebDAV sub-account's access mode.
-#[derive(Deserialize, Validate)]
-#[cfg_attr(all(debug_assertions, feature = "openapi"), derive(ToSchema))]
-pub struct SetWebdavAccessModeReq {
-    /// New access mode for the account.
-    pub access_mode: aster_drive_model::types::WebdavAccessMode,
-}
-
 /// Patch (partial update) a WebDAV sub-account's mutable settings.
 ///
 /// Username and password are intentionally omitted and cannot be modified here.
@@ -71,4 +63,6 @@ pub struct PatchWebdavAccountReq {
     pub root_folder_id: NullablePatch<i64>,
     /// Optional new access mode; absent leaves the current access mode unchanged.
     pub access_mode: Option<aster_drive_model::types::WebdavAccessMode>,
+    /// Optional new enabled state; absent leaves the current state unchanged.
+    pub is_active: Option<bool>,
 }

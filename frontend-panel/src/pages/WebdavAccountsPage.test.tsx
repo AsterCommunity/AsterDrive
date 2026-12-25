@@ -9,11 +9,9 @@ const mockState = vi.hoisted(() => ({
 	handleApiError: vi.fn(),
 	getSettings: vi.fn(),
 	reload: vi.fn(),
-	setAccessMode: vi.fn(),
 	testConnection: vi.fn(),
 	toastError: vi.fn(),
 	toastSuccess: vi.fn(),
-	toggle: vi.fn(),
 	update: vi.fn(),
 	useApiList: vi.fn(),
 	writeText: vi.fn(),
@@ -270,10 +268,8 @@ vi.mock("@/services/webdavAccountService", () => ({
 		create: (...args: unknown[]) => mockState.create(...args),
 		delete: vi.fn(),
 		list: vi.fn(),
-		setAccessMode: (...args: unknown[]) => mockState.setAccessMode(...args),
 		settings: (...args: unknown[]) => mockState.getSettings(...args),
 		test: (...args: unknown[]) => mockState.testConnection(...args),
-		toggle: (...args: unknown[]) => mockState.toggle(...args),
 		update: (...args: unknown[]) => mockState.update(...args),
 	},
 }));
@@ -301,8 +297,6 @@ describe("WebdavAccountsPage", () => {
 		mockState.testConnection.mockReset();
 		mockState.toastError.mockReset();
 		mockState.toastSuccess.mockReset();
-		mockState.setAccessMode.mockReset();
-		mockState.toggle.mockReset();
 		mockState.update.mockReset();
 		mockState.useApiList.mockReset();
 		mockState.writeText.mockReset();
@@ -322,9 +316,7 @@ describe("WebdavAccountsPage", () => {
 			password: "generated-pass",
 			username: "dav-user",
 		});
-		mockState.setAccessMode.mockResolvedValue(undefined);
 		mockState.testConnection.mockResolvedValue(undefined);
-		mockState.toggle.mockResolvedValue(undefined);
 		mockState.update.mockResolvedValue(createAccount());
 		mockState.writeText.mockResolvedValue(undefined);
 		setPublicSiteUrls(null);
@@ -362,7 +354,7 @@ describe("WebdavAccountsPage", () => {
 		fireEvent.click(screen.getByTitle("disabled_status"));
 
 		await waitFor(() => {
-			expect(mockState.toggle).toHaveBeenCalledWith(11);
+			expect(mockState.update).toHaveBeenCalledWith(11, { is_active: false });
 		});
 		expect(mockState.reload).toHaveBeenCalledTimes(1);
 	});
@@ -464,7 +456,9 @@ describe("WebdavAccountsPage", () => {
 		fireEvent.click(screen.getByTitle("webdav:access_mode_set_read_write"));
 
 		await waitFor(() => {
-			expect(mockState.setAccessMode).toHaveBeenCalledWith(11, "read_write");
+			expect(mockState.update).toHaveBeenCalledWith(11, {
+				access_mode: "read_write",
+			});
 		});
 		expect(mockState.toastSuccess).toHaveBeenCalledWith(
 			"webdav:access_mode_updated",
@@ -500,7 +494,9 @@ describe("WebdavAccountsPage", () => {
 		fireEvent.click(screen.getByTitle("webdav:access_mode_set_read_only"));
 
 		await waitFor(() => {
-			expect(mockState.setAccessMode).toHaveBeenCalledWith(12, "read_only");
+			expect(mockState.update).toHaveBeenCalledWith(12, {
+				access_mode: "read_only",
+			});
 		});
 		expect(mockState.toastSuccess).toHaveBeenCalledWith(
 			"webdav:access_mode_updated",
@@ -508,7 +504,7 @@ describe("WebdavAccountsPage", () => {
 	});
 
 	it("reports access mode switch failures through the api error handler", async () => {
-		mockState.setAccessMode.mockRejectedValue(new Error("denied"));
+		mockState.update.mockRejectedValueOnce(new Error("denied"));
 
 		render(<WebdavAccountsPage />);
 		await screen.findByText("dav-user");

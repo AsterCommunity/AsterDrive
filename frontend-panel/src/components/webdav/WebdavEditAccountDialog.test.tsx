@@ -31,11 +31,13 @@ vi.mock("@/components/ui/dialog", () => ({
 vi.mock("@/components/ui/select", () => ({
 	Select: ({
 		children,
+		disabled,
 		items,
 		onValueChange,
 		value,
 	}: {
 		children: React.ReactNode;
+		disabled?: boolean;
 		items: ReadonlyArray<{ label: string; value: string }>;
 		onValueChange: (value: string) => void;
 		value: string;
@@ -43,6 +45,7 @@ vi.mock("@/components/ui/select", () => ({
 		<div>
 			<select
 				data-testid="mock-select"
+				disabled={disabled}
 				value={value}
 				onChange={(event) => onValueChange(event.target.value)}
 			>
@@ -197,5 +200,39 @@ describe("WebdavEditAccountDialog", () => {
 		expect(saveButton).toBeEnabled();
 		fireEvent.click(saveButton);
 		expect(onSave.mock.calls).toStrictEqual([[{ root_folder_id: 20 }]]);
+	});
+
+	it("disables both selects while a save is in flight", () => {
+		render(
+			<WebdavEditAccountDialog
+				open
+				account={baseAccount}
+				accessMode="read_write"
+				accessModeLabel="Access mode"
+				accessModeOptions={accessModeOptions}
+				cancelLabel="Cancel"
+				description="Edit scope"
+				loadingLabel="Saving"
+				noFoldersLabel="No folders"
+				onAccessModeChange={vi.fn()}
+				onOpenChange={vi.fn()}
+				onRootFolderChange={vi.fn()}
+				onSave={vi.fn()}
+				rootFolderId={20}
+				rootFolderLabel="Access Scope"
+				rootFolderOptions={topLevelOptions}
+				saveLabel="Save"
+				saving
+				title="Edit WebDAV Account"
+				usernameHint="Immutable"
+				usernameLabel="Username"
+			/>,
+		);
+
+		for (const select of screen.getAllByTestId("mock-select")) {
+			expect(select).toBeDisabled();
+		}
+		expect(screen.getByRole("button", { name: "Cancel" })).toBeDisabled();
+		expect(screen.getByRole("button", { name: "Saving" })).toBeDisabled();
 	});
 });

@@ -12,6 +12,7 @@ use crate::db::repository::{folder_repo, team_member_repo, webdav_account_repo};
 use crate::errors::{AsterError, Result, validation_error_with_code};
 use crate::runtime::SharedRuntimeState;
 use crate::services::{
+    commit_effects::CommitEffects,
     user::{
         account::{self, UserSummary},
         profile,
@@ -163,7 +164,7 @@ impl From<webdav_account::Model> for WebdavAccount {
 }
 
 /// Result of updating a WebDAV account's mutable settings, carrying before/after
-/// scope and mode snapshots for audit logging.
+/// snapshots for audit logging.
 pub(crate) struct WebdavAccountUpdateResult {
     /// Updated account entity (without password hash).
     pub account: WebdavAccount,
@@ -175,6 +176,8 @@ pub(crate) struct WebdavAccountUpdateResult {
     pub new_root_folder_path: Option<String>,
     /// Access mode before the update.
     pub old_access_mode: WebdavAccessMode,
+    /// Enabled state before the update.
+    pub old_is_active: bool,
 }
 
 /// 创建 WebDAV 账号
@@ -513,125 +516,6 @@ pub async fn delete_for_team(
     Ok(WebdavAccount::from(account))
 }
 
-/// 切换启用/禁用
-pub async fn toggle_active(
-    state: &impl SharedRuntimeState,
-    id: i64,
-    user_id: i64,
-) -> Result<WebdavAccount> {
-    let account = webdav_account_repo::find_by_id(state.writer_db(), id).await?;
-    if account.team_id.is_some() {
-        return Err(AsterError::auth_forbidden(
-            "team WebDAV account must be managed from the team workspace",
-        ));
-    }
-    crate::ownership::verify_owner(account.user_id, user_id, "account")?;
-    let new_is_active = !account.is_active;
-    let username = account.username.clone();
-    let mut active: webdav_account::ActiveModel = account.into();
-    active.is_active = Set(new_is_active);
-    active.updated_at = Set(Utc::now());
-    let updated = webdav_account_repo::update(state.writer_db(), active)
-        .await
-        .map(Into::into)?;
-    crate::webdav::auth::invalidate_webdav_auth_for_username(state, &username).await;
-    Ok(updated)
-}
-
-/// 切换团队账号的启用/禁用；仅账号属主或团队管理者可操作。
-pub async fn toggle_team_active(
-    state: &impl SharedRuntimeState,
-    id: i64,
-    actor_user_id: i64,
-    team_id: i64,
-) -> Result<WebdavAccount> {
-    let role =
-        crate::services::workspace::storage::load_team_member_role(state, team_id, actor_user_id)
-            .await?;
-    let account = webdav_account_repo::find_by_id(state.writer_db(), id).await?;
-    if account.team_id != Some(team_id) {
-        return Err(AsterError::record_not_found(format!(
-            "webdav_account #{id}"
-        )));
-    }
-    if account.user_id != actor_user_id && !role.can_manage_team() {
-        return Err(AsterError::auth_forbidden(
-            "team WebDAV account can only be managed by its owner or a team manager",
-        ));
-    }
-    let new_is_active = !account.is_active;
-    let username = account.username.clone();
-    let mut active: webdav_account::ActiveModel = account.into();
-    active.is_active = Set(new_is_active);
-    active.updated_at = Set(Utc::now());
-    let updated = webdav_account_repo::update(state.writer_db(), active)
-        .await
-        .map(Into::into)?;
-    crate::webdav::auth::invalidate_webdav_auth_for_username(state, &username).await;
-    Ok(updated)
-}
-
-/// Updates an account's access mode. The change takes effect immediately
-/// (authorization rechecks the writer database on every request) and the
-/// account's auth cache is invalidated following the established convention.
-pub async fn set_access_mode(
-    state: &impl SharedRuntimeState,
-    id: i64,
-    user_id: i64,
-    access_mode: WebdavAccessMode,
-) -> Result<WebdavAccount> {
-    let account = webdav_account_repo::find_by_id(state.writer_db(), id).await?;
-    if account.team_id.is_some() {
-        return Err(AsterError::auth_forbidden(
-            "team WebDAV account must be managed from the team workspace",
-        ));
-    }
-    crate::ownership::verify_owner(account.user_id, user_id, "account")?;
-    apply_access_mode_update(state, account, access_mode).await
-}
-
-/// Updates a team account's access mode; only the owner or a team manager
-/// may do so.
-pub async fn set_team_access_mode(
-    state: &impl SharedRuntimeState,
-    id: i64,
-    actor_user_id: i64,
-    team_id: i64,
-    access_mode: WebdavAccessMode,
-) -> Result<WebdavAccount> {
-    let role =
-        crate::services::workspace::storage::load_team_member_role(state, team_id, actor_user_id)
-            .await?;
-    let account = webdav_account_repo::find_by_id(state.writer_db(), id).await?;
-    if account.team_id != Some(team_id) {
-        return Err(AsterError::record_not_found(format!(
-            "webdav_account #{id}"
-        )));
-    }
-    if account.user_id != actor_user_id && !role.can_manage_team() {
-        return Err(AsterError::auth_forbidden(
-            "team WebDAV account can only be managed by its owner or a team manager",
-        ));
-    }
-    apply_access_mode_update(state, account, access_mode).await
-}
-
-async fn apply_access_mode_update(
-    state: &impl SharedRuntimeState,
-    account: webdav_account::Model,
-    access_mode: WebdavAccessMode,
-) -> Result<WebdavAccount> {
-    let username = account.username.clone();
-    let mut active: webdav_account::ActiveModel = account.into();
-    active.access_mode = Set(access_mode);
-    active.updated_at = Set(Utc::now());
-    let updated = webdav_account_repo::update(state.writer_db(), active)
-        .await
-        .map(Into::into)?;
-    crate::webdav::auth::invalidate_webdav_auth_for_username(state, &username).await;
-    Ok(updated)
-}
-
 /// Apply an account edit using the writer's current permissions and folder scope.
 pub(crate) async fn update(
     state: &impl SharedRuntimeState,
@@ -639,96 +523,114 @@ pub(crate) async fn update(
     scope: WorkspaceStorageScope,
     root_folder_id: NullablePatch<i64>,
     access_mode: Option<WebdavAccessMode>,
+    is_active: Option<bool>,
 ) -> Result<WebdavAccountUpdateResult> {
-    let result = transaction::with_transaction(state.writer_db(), async |txn| {
-        // Match the workspace → actor → credential lock order used by WebDAV writes.
-        let access = authorize_workspace_on(
-            txn,
-            scope,
-            WorkspaceOperation::UpdateMetadata,
-            &WorkspaceAccessConstraints::default(),
-        )
-        .await?;
-        let account = webdav_account_repo::find_for_authorization(txn, id, true)
-            .await?
-            .ok_or_else(|| AsterError::record_not_found(format!("webdav_account #{id}")))?;
-        match scope {
-            WorkspaceStorageScope::Personal { user_id } => {
-                if account.team_id.is_some() {
-                    return Err(AsterError::auth_forbidden(
-                        "team WebDAV account must be managed from the team workspace",
-                    ));
+    if matches!(root_folder_id, NullablePatch::Absent)
+        && access_mode.is_none()
+        && is_active.is_none()
+    {
+        return Err(AsterError::validation_error(
+            "at least one of root_folder_id, access_mode, is_active must be provided",
+        ));
+    }
+    transaction::with_effects(
+        state.writer_db(),
+        CommitEffects::new(state),
+        async |txn, effects| {
+            // Match the workspace → actor → credential lock order used by WebDAV writes.
+            let access = authorize_workspace_on(
+                txn,
+                scope,
+                WorkspaceOperation::UpdateMetadata,
+                &WorkspaceAccessConstraints::default(),
+            )
+            .await?;
+            let account = webdav_account_repo::find_for_authorization(txn, id, true)
+                .await?
+                .ok_or_else(|| AsterError::record_not_found(format!("webdav_account #{id}")))?;
+            match scope {
+                WorkspaceStorageScope::Personal { user_id } => {
+                    if account.team_id.is_some() {
+                        return Err(AsterError::auth_forbidden(
+                            "team WebDAV account must be managed from the team workspace",
+                        ));
+                    }
+                    crate::ownership::verify_owner(account.user_id, user_id, "account")?;
                 }
-                crate::ownership::verify_owner(account.user_id, user_id, "account")?;
+                WorkspaceStorageScope::Team {
+                    team_id,
+                    actor_user_id,
+                } => {
+                    if account.team_id != Some(team_id) {
+                        return Err(AsterError::record_not_found(format!(
+                            "webdav_account #{id}"
+                        )));
+                    }
+                    if account.user_id != actor_user_id
+                        && !team_member_repo::find_by_team_and_user_for_authorization(
+                            txn,
+                            team_id,
+                            actor_user_id,
+                            true,
+                        )
+                        .await?
+                        .is_some_and(|member| member.role.can_manage_team())
+                    {
+                        return Err(AsterError::auth_forbidden(
+                            "team WebDAV account can only be managed by its owner or a team manager",
+                        ));
+                    }
+                }
             }
-            WorkspaceStorageScope::Team {
-                team_id,
-                actor_user_id,
-            } => {
-                if account.team_id != Some(team_id) {
-                    return Err(AsterError::record_not_found(format!(
-                        "webdav_account #{id}"
-                    )));
-                }
-                if account.user_id != actor_user_id
-                    && !team_member_repo::find_by_team_and_user_for_authorization(
-                        txn,
-                        team_id,
-                        actor_user_id,
-                        true,
-                    )
-                    .await?
-                    .is_some_and(|member| member.role.can_manage_team())
-                {
-                    return Err(AsterError::auth_forbidden(
-                        "team WebDAV account can only be managed by its owner or a team manager",
-                    ));
-                }
-            }
-        }
 
-        let old_root_folder_id = account.root_folder_id;
-        let old_access_mode = account.access_mode;
-        let mut active: webdav_account::ActiveModel = account.into();
-        // Leave omitted fields Unchanged so they never appear in the SQL SET list.
-        match root_folder_id {
-            NullablePatch::Absent => {}
-            NullablePatch::Null => active.root_folder_id = Set(None),
-            NullablePatch::Value(fid) => {
-                if fid <= 0 {
-                    return Err(AsterError::validation_error(
-                        "root_folder_id must be greater than 0",
-                    ));
+            let old_root_folder_id = account.root_folder_id;
+            let old_access_mode = account.access_mode;
+            let old_is_active = account.is_active;
+            let username = account.username.clone();
+            let mut active: webdav_account::ActiveModel = account.into();
+            // Leave omitted fields Unchanged so they never appear in the SQL SET list.
+            match root_folder_id {
+                NullablePatch::Absent => {}
+                NullablePatch::Null => active.root_folder_id = Set(None),
+                NullablePatch::Value(fid) => {
+                    if fid <= 0 {
+                        return Err(AsterError::validation_error(
+                            "root_folder_id must be greater than 0",
+                        ));
+                    }
+                    access.parent(Some(fid)).await?;
+                    active.root_folder_id = Set(Some(fid));
                 }
-                access.parent(Some(fid)).await?;
-                active.root_folder_id = Set(Some(fid));
             }
-        }
-        if let Some(mode) = access_mode {
-            active.access_mode = Set(mode);
-        }
-        active.updated_at = Set(Utc::now());
-        let account: WebdavAccount = webdav_account_repo::update(txn, active).await?.into();
-        let folder_ids: Vec<_> = [old_root_folder_id, account.root_folder_id]
-            .into_iter()
-            .flatten()
-            .collect();
-        let folder_ids = existing_root_folder_ids(txn, scope.into(), &folder_ids).await?;
-        let paths = crate::services::files::folder::build_folder_paths(txn, &folder_ids).await?;
-        Ok(WebdavAccountUpdateResult {
-            old_root_folder_id,
-            old_root_folder_path: old_root_folder_id.and_then(|fid| paths.get(&fid).cloned()),
-            new_root_folder_path: account
-                .root_folder_id
-                .and_then(|fid| paths.get(&fid).cloned()),
-            old_access_mode,
-            account,
-        })
-    })
-    .await?;
-
-    crate::webdav::auth::invalidate_webdav_auth_for_username(state, &result.account.username).await;
-    Ok(result)
+            if let Some(mode) = access_mode {
+                active.access_mode = Set(mode);
+            }
+            if let Some(enabled) = is_active {
+                active.is_active = Set(enabled);
+            }
+            active.updated_at = Set(Utc::now());
+            let account: WebdavAccount = webdav_account_repo::update(txn, active).await?.into();
+            let folder_ids: Vec<_> = [old_root_folder_id, account.root_folder_id]
+                .into_iter()
+                .flatten()
+                .collect();
+            let folder_ids = existing_root_folder_ids(txn, scope.into(), &folder_ids).await?;
+            let paths =
+                crate::services::files::folder::build_folder_paths(txn, &folder_ids).await?;
+            effects.invalidate_webdav_auth_for_usernames(vec![username]);
+            Ok(WebdavAccountUpdateResult {
+                old_root_folder_id,
+                old_root_folder_path: old_root_folder_id.and_then(|fid| paths.get(&fid).cloned()),
+                new_root_folder_path: account
+                    .root_folder_id
+                    .and_then(|fid| paths.get(&fid).cloned()),
+                old_access_mode,
+                old_is_active,
+                account,
+            })
+        },
+    )
+    .await
 }
 
 /// 测试 WebDAV 凭据是否正确

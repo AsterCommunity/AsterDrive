@@ -7,6 +7,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- **WebDAV 账号访问范围、访问模式与启用状态可编辑** — 个人和团队 WebDAV 账号创建后可通过 `PATCH /api/v1/webdav-accounts/{id}` 与 `PATCH /api/v1/teams/{team_id}/webdav-accounts/{account_id}` 编辑，请求体可传 `root_folder_id`（省略保留当前范围，`null` 放开到整个工作空间，或同一工作空间内未进入回收站的目录 ID）、`access_mode`、`is_active` 的任意子集。变更在 WebDAV 协议入口立即生效，提交结果未知时仍会使账号认证缓存失效，并记录 `webdav_account_update` / `team_webdav_account_update` 审计事件（含变更前后的目录 ID、解析路径、访问模式与启用状态）。原根目录被彻底删除后绑定关系保留，列表 `root_folder_path` 为 `null`，不会静默放开整个工作空间；面板编辑弹窗提供相同字段，用户名只读且不提供密码输入。OpenAPI、生成的 TypeScript SDK 与中英文 API 文档同步更新。（#777）
+
+### Changed
+
+- **移除 WebDAV 账号窄端点 toggle 与 access-mode** — `POST /api/v1/webdav-accounts/{id}/toggle`、`POST /api/v1/webdav-accounts/{id}/access-mode` 及团队对应端点已移除，改用 `PATCH` 的 `is_active` 或 `access_mode` 字段；面板行内与弹窗操作统一走更新接口。历史 `webdav_account_toggle`、`webdav_account_access_mode_update`、`team_webdav_account_toggle`、`team_webdav_account_access_mode_update` 审计记录仍可读取。（#777）
+
 ## [v0.7.4] - 2026-12-22
 
 ### Security

@@ -212,9 +212,13 @@ export function TeamManageWebdavSection({
 	};
 
 	const handleToggle = async (id: number) => {
+		const account = accounts.find((item) => item.id === id);
+		if (!account) return;
 		await runWithTogglingAccount(id, async () => {
 			try {
-				await webdavAccountService.toggleForTeam(teamId, id);
+				await webdavAccountService.updateForTeam(teamId, id, {
+					is_active: !account.is_active,
+				});
 				void reload();
 			} catch (err) {
 				handleApiError(err);
@@ -228,7 +232,9 @@ export function TeamManageWebdavSection({
 	) => {
 		await runWithSettingAccessMode(id, async () => {
 			try {
-				await webdavAccountService.setAccessModeForTeam(teamId, id, accessMode);
+				await webdavAccountService.updateForTeam(teamId, id, {
+					access_mode: accessMode,
+				});
 				toast.success(t("webdav:access_mode_updated"));
 				void reload();
 			} catch (err) {

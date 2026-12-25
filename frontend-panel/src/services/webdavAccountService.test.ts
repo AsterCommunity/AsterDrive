@@ -40,10 +40,6 @@ describe("webdavAccountService", () => {
 		});
 		webdavAccountService.delete(7);
 		webdavAccountService.deleteForTeam(3, 8);
-		webdavAccountService.toggle(7);
-		webdavAccountService.toggleForTeam(3, 8);
-		webdavAccountService.setAccessMode(7, "read_only");
-		webdavAccountService.setAccessModeForTeam(3, 8, "read_write");
 		webdavAccountService.update(7, {
 			root_folder_id: 12,
 			access_mode: "read_only",
@@ -52,6 +48,8 @@ describe("webdavAccountService", () => {
 			root_folder_id: null,
 			access_mode: "read_write",
 		});
+		webdavAccountService.update(7, { is_active: false });
+		webdavAccountService.updateForTeam(3, 8, { access_mode: "read_only" });
 		webdavAccountService.test({ username: "alice", password: "secret" });
 
 		expect(mockState.get).toHaveBeenCalledWith(
@@ -76,24 +74,6 @@ describe("webdavAccountService", () => {
 		);
 		expect(mockState.delete).toHaveBeenCalledWith("/webdav-accounts/7");
 		expect(mockState.delete).toHaveBeenCalledWith("/teams/3/webdav-accounts/8");
-		expect(mockState.post).toHaveBeenNthCalledWith(
-			3,
-			"/webdav-accounts/7/toggle",
-		);
-		expect(mockState.post).toHaveBeenNthCalledWith(
-			4,
-			"/teams/3/webdav-accounts/8/toggle",
-		);
-		expect(mockState.post).toHaveBeenNthCalledWith(
-			5,
-			"/webdav-accounts/7/access-mode",
-			{ access_mode: "read_only" },
-		);
-		expect(mockState.post).toHaveBeenNthCalledWith(
-			6,
-			"/teams/3/webdav-accounts/8/access-mode",
-			{ access_mode: "read_write" },
-		);
 		expect(mockState.patch).toHaveBeenNthCalledWith(1, "/webdav-accounts/7", {
 			root_folder_id: 12,
 			access_mode: "read_only",
@@ -106,7 +86,15 @@ describe("webdavAccountService", () => {
 				access_mode: "read_write",
 			},
 		);
-		expect(mockState.post).toHaveBeenNthCalledWith(7, "/webdav-accounts/test", {
+		expect(mockState.patch).toHaveBeenNthCalledWith(3, "/webdav-accounts/7", {
+			is_active: false,
+		});
+		expect(mockState.patch).toHaveBeenNthCalledWith(
+			4,
+			"/teams/3/webdav-accounts/8",
+			{ access_mode: "read_only" },
+		);
+		expect(mockState.post).toHaveBeenNthCalledWith(3, "/webdav-accounts/test", {
 			username: "alice",
 			password: "secret",
 		});

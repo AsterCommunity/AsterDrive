@@ -635,6 +635,8 @@ fn detail_message(
                     "new_root_folder_path",
                     "old_access_mode",
                     "new_access_mode",
+                    "old_is_active",
+                    "new_is_active",
                 ],
             );
             Some(message("webdav_account_updated", params))
@@ -668,6 +670,8 @@ fn detail_message(
                     "new_root_folder_path",
                     "old_access_mode",
                     "new_access_mode",
+                    "old_is_active",
+                    "new_is_active",
                 ],
             );
             Some(message("team_webdav_account_updated", params))

@@ -7,6 +7,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- **Editable WebDAV account scope, access mode, and enabled state** — Each personal and team WebDAV account can be edited after creation through `PATCH /api/v1/webdav-accounts/{id}` and `PATCH /api/v1/teams/{team_id}/webdav-accounts/{account_id}`. The body accepts any subset of `root_folder_id` (omit to keep the current scope, `null` for the whole workspace, or a non-trashed folder ID in the same workspace), `access_mode`, and `is_active`. Changes take effect immediately on the WebDAV protocol surface, invalidate the account's auth cache even when the commit outcome is unknown, and emit `webdav_account_update` / `team_webdav_account_update` audit events with before/after folder IDs, resolved paths, access modes, and enabled states. A permanently deleted root folder stays bound and lists `root_folder_path` as `null` instead of silently granting whole-workspace access; the panel edit dialog exposes the same fields with a read-only username and no password field. OpenAPI, the generated TypeScript SDK, and the bilingual API docs are updated. (#777)
+
+### Changed
+
+- **Removed the narrow WebDAV account toggle and access-mode endpoints** — `POST /api/v1/webdav-accounts/{id}/toggle`, `POST /api/v1/webdav-accounts/{id}/access-mode`, and their team counterparts are removed; use `PATCH` with `is_active` or `access_mode` instead. The panel uses the unified update endpoint for row and dialog changes. Historical `webdav_account_toggle`, `webdav_account_access_mode_update`, `team_webdav_account_toggle`, and `team_webdav_account_access_mode_update` audit rows remain readable. (#777)
+
 ## [v0.7.4] - 2026-12-22
 
 ### Security

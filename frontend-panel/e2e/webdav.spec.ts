@@ -102,9 +102,9 @@ for (const scope of ["personal", "team"] as const) {
 		await expect(dialog.locator("#webdav-edit-username")).toBeDisabled();
 		await expect(dialog.locator('input[type="password"]')).toHaveCount(0);
 		await expect(save).toBeDisabled();
-		await apiJsonInPage(page, `${url}/access-mode`, {
+		await apiJsonInPage(page, url, {
 			body: { access_mode: "read_only" },
-			method: "POST",
+			method: "PATCH",
 			withCsrf: true,
 		});
 		await dialog.locator("#webdav-edit-root-folder").click();
