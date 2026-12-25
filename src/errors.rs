@@ -19,6 +19,7 @@ pub struct AsterErrorPayload {
     database_error_kind: Option<aster_forge_db::DatabaseErrorKind>,
     database_commit_outcome_uncertain: bool,
     task_stop: Option<aster_forge_tasks::TaskStop>,
+    retry_after_seconds: Option<u64>,
 }
 
 impl std::fmt::Debug for AsterErrorPayload {
@@ -35,6 +36,7 @@ impl std::fmt::Debug for AsterErrorPayload {
                 &self.database_commit_outcome_uncertain,
             )
             .field("task_stop", &self.task_stop)
+            .field("retry_after_seconds", &self.retry_after_seconds)
             .finish()
     }
 }
@@ -49,12 +51,22 @@ impl AsterErrorPayload {
             database_error_kind: None,
             database_commit_outcome_uncertain: false,
             task_stop: None,
+            retry_after_seconds: None,
         }
     }
 
     fn with_task_stop(mut self, stop: aster_forge_tasks::TaskStop) -> Self {
         self.task_stop = Some(stop);
         self
+    }
+
+    fn with_retry_after(mut self, seconds: u64) -> Self {
+        self.retry_after_seconds = Some(seconds.max(1));
+        self
+    }
+
+    fn retry_after_seconds(&self) -> Option<u64> {
+        self.retry_after_seconds
     }
 
     fn with_api_code(mut self, api_code: ApiErrorCode) -> Self {
@@ -186,6 +198,21 @@ macro_rules! define_errors {
             pub(crate) fn database_commit_outcome_uncertain(&self) -> bool {
                 match self {
                     $(AsterError::$variant(payload) => payload.database_commit_outcome_uncertain(),)*
+                }
+            }
+
+            pub(crate) fn retry_after_seconds(&self) -> Option<u64> {
+                match self {
+                    $(AsterError::$variant(payload) => payload.retry_after_seconds(),)*
+                }
+            }
+
+            /// Attaches the whole-second retry delay rendered as `Retry-After` on a `429`.
+            pub fn with_retry_after(self, seconds: u64) -> Self {
+                match self {
+                    $(AsterError::$variant(payload) => {
+                        AsterError::$variant(payload.with_retry_after(seconds))
+                    })*
                 }
             }
 
@@ -658,6 +685,50 @@ impl From<aster_forge_api::ApiError> for AsterError {
     }
 }
 
+/// System config store errors by variant: a missing key is a missing record, a system key
+/// cannot be deleted, a refused value is the caller's mistake, a database failure keeps
+/// Forge's classification, and the rest are internal.
+impl From<aster_forge_config::system::SystemConfigStoreError> for AsterError {
+    fn from(value: aster_forge_config::system::SystemConfigStoreError) -> Self {
+        use aster_forge_config::system::SystemConfigStoreError as E;
+        match value {
+            E::KeyNotFound { key } => Self::record_not_found(format!("config key '{key}'")),
+            E::SystemKeyDeletionForbidden { .. } => {
+                Self::auth_forbidden("cannot delete system configuration")
+            }
+            E::UnregisteredSystemKey { key } => Self::internal_error(format!(
+                "config key '{key}' is not registered in the system configuration registry"
+            )),
+            E::ForeignCheckedValue { key } => Self::internal_error(format!(
+                "config key '{key}' was checked by another configuration registry"
+            )),
+            E::RegisteredKeyAsCustom { key } => Self::validation_error(format!(
+                "config key '{key}' is registered and cannot be written as a custom key"
+            )),
+            E::SensitivityOnSystemKey { key } => Self::validation_error(format!(
+                "the sensitivity of system config '{key}' comes from the registry"
+            )),
+            E::SensitivityRemoval { .. } => {
+                Self::validation_error("cannot remove sensitivity from an existing configuration")
+            }
+            E::ValueTooLarge { key, max_bytes } => Self::validation_error(format!(
+                "config key '{key}' exceeds the maximum value size of {max_bytes} bytes"
+            )),
+            E::InvalidRegistry(source) => Self::internal_error(format!(
+                "the system configuration registry defaults are invalid: {source}"
+            )),
+            E::RefusedValue(source) => Self::from(source),
+            E::Clock(problem) => Self::internal_error(format!(
+                "the system clock is outside the range configuration rows can store: {problem}"
+            )),
+            E::AfterInsert(problem) => Self::internal_error(format!(
+                "setting the configuration row timestamp failed: {problem}"
+            )),
+            E::Database(error) => Self::from(error),
+        }
+    }
+}
+
 impl From<aster_forge_config::ConfigCoreError> for AsterError {
     /// A refused value is the caller's mistake, an unknown key a missing record, a section or
     /// setting refusal a configuration error, and a store, definition or notification failure
@@ -725,9 +796,20 @@ impl From<aster_forge_utils::UtilsError> for AsterError {
 impl From<aster_forge_tasks::TaskStop> for AsterError {
     /// A handler's stop, so `ctx.ensure_active()?` stops a task handler: the Forge consumer
     /// decides what the stop means from its own lease guard, whatever the handler returns.
+    /// The stop also sets the product API error code that callers branch on.
     fn from(stop: aster_forge_tasks::TaskStop) -> Self {
+        use aster_forge_tasks::TaskStop;
+        let api_code = match stop {
+            TaskStop::LeaseLost | TaskStop::Unconfirmed => ApiErrorCode::TaskLeaseLost,
+            TaskStop::RenewalTimedOut => ApiErrorCode::TaskLeaseRenewalTimedOut,
+            TaskStop::CancellationRequested => ApiErrorCode::TaskCancellationRequested,
+            TaskStop::Shutdown => ApiErrorCode::TaskWorkerShutdownRequested,
+            TaskStop::InvalidState => ApiErrorCode::InternalServerError,
+        };
         Self::TaskInterrupted(
-            AsterErrorPayload::new("the background task was told to stop").with_task_stop(stop),
+            AsterErrorPayload::new("the background task was told to stop")
+                .with_task_stop(stop)
+                .with_api_code(api_code),
         )
     }
 }
@@ -1084,6 +1166,13 @@ impl actix_web::ResponseError for AsterError {
         let mut response = actix_web::HttpResponse::build(status);
         if self.share_error_should_disable_cache() {
             response.insert_header(("Cache-Control", "no-store, max-age=0"));
+        }
+        if status == StatusCode::TOO_MANY_REQUESTS {
+            // Every 429 tells the client when to retry: the known delay, or a
+            // one-second floor when the limit did not report one.
+            let retry_after = self.retry_after_seconds().unwrap_or(1);
+            response.insert_header(("Retry-After", retry_after.to_string()));
+            response.insert_header(("X-RateLimit-After", retry_after.to_string()));
         }
         response.json(crate::api::response::failure_with_details(
             error_code,
@@ -1539,6 +1628,52 @@ mod tests {
             ApiErrorCode::ExternalAuthProviderInvalid
         );
         assert!(!invalid.api_error_info().retryable);
+    }
+
+    #[test]
+    fn forge_task_stops_map_to_product_error_codes() {
+        use aster_forge_tasks::TaskStop;
+        let cases = [
+            (TaskStop::LeaseLost, ApiErrorCode::TaskLeaseLost),
+            (TaskStop::Unconfirmed, ApiErrorCode::TaskLeaseLost),
+            (
+                TaskStop::RenewalTimedOut,
+                ApiErrorCode::TaskLeaseRenewalTimedOut,
+            ),
+            (
+                TaskStop::CancellationRequested,
+                ApiErrorCode::TaskCancellationRequested,
+            ),
+            (
+                TaskStop::Shutdown,
+                ApiErrorCode::TaskWorkerShutdownRequested,
+            ),
+            (TaskStop::InvalidState, ApiErrorCode::InternalServerError),
+        ];
+        for (stop, expected) in cases {
+            let error = AsterError::from(stop);
+            assert_eq!(error.code(), "E069");
+            assert_eq!(error.api_error_code_override(), Some(expected), "{stop:?}");
+            assert_eq!(error.http_status(), StatusCode::INTERNAL_SERVER_ERROR);
+        }
+    }
+
+    #[test]
+    fn forge_system_config_store_errors_keep_product_kinds() {
+        use aster_forge_config::system::SystemConfigStoreError as E;
+        let not_found = AsterError::from(E::KeyNotFound {
+            key: "site_title".to_string(),
+        });
+        assert_eq!(not_found.code(), "E006");
+        let forbidden = AsterError::from(E::SystemKeyDeletionForbidden {
+            key: "webdav_enabled".to_string(),
+        });
+        assert_eq!(forbidden.code(), "E013");
+        let too_large = AsterError::from(E::ValueTooLarge {
+            key: "site_title".to_string(),
+            max_bytes: 65_535,
+        });
+        assert_eq!(too_large.code(), "E005");
     }
 
     #[test]
@@ -2212,5 +2347,40 @@ mod tests {
         assert!(payload["error"].get("internal_code").is_none());
         assert!(payload["error"].get("subcode").is_none());
         assert!(payload["error"].get("api_code").is_none());
+    }
+
+    #[actix_web::test]
+    async fn rate_limited_errors_carry_retry_after_headers() {
+        for (error, expected_delay) in [
+            (AsterError::rate_limited("slow down"), "1"),
+            (
+                AsterError::rate_limited("please wait").with_retry_after(9),
+                "9",
+            ),
+        ] {
+            let response = actix_web::ResponseError::error_response(&error);
+            assert_eq!(response.status(), StatusCode::TOO_MANY_REQUESTS);
+            assert_eq!(
+                response
+                    .headers()
+                    .get("Retry-After")
+                    .expect("429 carries Retry-After"),
+                expected_delay
+            );
+            assert_eq!(
+                response
+                    .headers()
+                    .get("X-RateLimit-After")
+                    .expect("429 carries X-RateLimit-After"),
+                expected_delay
+            );
+            let body = body::to_bytes(response.into_body())
+                .await
+                .expect("response body should read");
+            let payload: serde_json::Value =
+                serde_json::from_slice(&body).expect("response body should be valid json");
+            assert_eq!(payload["code"], "rate_limited");
+            assert_eq!(payload["msg"], error.message());
+        }
     }
 }
