@@ -1,28 +1,22 @@
 use std::collections::{HashMap, HashSet};
 
-use aster_forge_api::{PageLimit, SortOrder};
+use serde::{Deserialize, Serialize};
+
+use aster_forge_api::{CursorPage, PageLimit, SortOrder, StringIdCursor};
 use aster_forge_audit::{
     AuditLogCursor, AuditLogEntry as ForgeAuditLogEntry, AuditLogOrder, AuditLogQuery,
-    AuditLogSortKey, PAGE_LIMIT_MAX,
+    AuditLogSortKey, AuditLogSortValue,
 };
 
-use crate::api::pagination::{AdminAuditLogSortBy, OffsetPage};
+use crate::api::pagination::AdminAuditLogSortBy;
 use crate::errors::{AsterError, Result};
 use crate::runtime::SharedRuntimeState;
 use crate::services::{user::account, user::profile};
 use aster_drive_model::types::TeamMemberRole;
 
-use super::filters::AuditLogFilters;
+use super::AuditLogFilters;
 use super::models::{AuditLogEntry, TeamAuditEntryInfo};
 use super::presentation::{build_audit_presentation, sanitize_details, sanitize_entity_name};
-
-/// One page of audit rows as stored in Forge's audit store, plus the page's total.
-struct RawPage {
-    items: Vec<ForgeAuditLogEntry>,
-    total: u64,
-    limit: u64,
-    offset: u64,
-}
 
 fn audit_log_order(sort_by: AdminAuditLogSortBy, sort_order: SortOrder) -> AuditLogOrder {
     let key = match sort_by {
@@ -40,70 +34,153 @@ fn audit_log_order(sort_by: AdminAuditLogSortBy, sort_order: SortOrder) -> Audit
     }
 }
 
-/// Reads one offset page from Forge's keyset store.
+fn admin_sort_by(key: AuditLogSortKey) -> AdminAuditLogSortBy {
+    match key {
+        AuditLogSortKey::Id => AdminAuditLogSortBy::Id,
+        AuditLogSortKey::CreatedAt => AdminAuditLogSortBy::CreatedAt,
+        AuditLogSortKey::UserId => AdminAuditLogSortBy::UserId,
+        AuditLogSortKey::Action => AdminAuditLogSortBy::Action,
+        AuditLogSortKey::EntityType => AdminAuditLogSortBy::EntityType,
+        AuditLogSortKey::EntityName => AdminAuditLogSortBy::EntityName,
+        AuditLogSortKey::IpAddress => AdminAuditLogSortBy::IpAddress,
+    }
+}
+
+/// The JSON payload stored in a `StringIdCursorQuery`'s `after_value`.
 ///
-/// The admin listing and export routes still accept offset pagination (tracked by #936 for the
-/// cursor migration); the store only reads keyset pages, so the offset is skipped page by page
-/// with the same total order.
-async fn query_models(
+/// It carries the sort key and direction with the sort value, so a client that changes either
+/// while keeping a cursor is refused instead of reading a page from the wrong order.
+#[derive(Debug, Serialize, Deserialize)]
+struct AuditCursorPayload {
+    sort_by: AdminAuditLogSortBy,
+    direction: SortOrder,
+    value: serde_json::Value,
+}
+
+fn cursor_value_json(value: &AuditLogSortValue) -> Result<serde_json::Value> {
+    match value {
+        AuditLogSortValue::Id => Ok(serde_json::Value::Null),
+        AuditLogSortValue::CreatedAt(created_at) => serde_json::to_value(created_at),
+        AuditLogSortValue::UserId(user_id) => serde_json::to_value(user_id),
+        AuditLogSortValue::Action(action) => serde_json::to_value(action),
+        AuditLogSortValue::EntityType(entity_type) => serde_json::to_value(entity_type),
+        AuditLogSortValue::EntityName(name) => serde_json::to_value(name),
+        AuditLogSortValue::IpAddress(ip) => serde_json::to_value(ip),
+    }
+    .map_err(|_| AsterError::internal_error("encode audit log cursor value"))
+}
+
+fn encode_cursor(cursor: &AuditLogCursor) -> Result<StringIdCursor> {
+    let payload = AuditCursorPayload {
+        sort_by: admin_sort_by(cursor.value.key()),
+        direction: cursor.direction,
+        value: cursor_value_json(&cursor.value)?,
+    };
+    let value = serde_json::to_string(&payload)
+        .map_err(|_| AsterError::internal_error("encode audit log cursor value"))?;
+    Ok(StringIdCursor {
+        value,
+        id: cursor.id,
+    })
+}
+
+fn decode_cursor(
+    cursor: (String, i64),
+    sort_by: AdminAuditLogSortBy,
+    sort_order: SortOrder,
+) -> Result<AuditLogCursor> {
+    let (value, id) = cursor;
+    let payload: AuditCursorPayload = serde_json::from_str(&value).map_err(|_| {
+        AsterError::validation_error("invalid audit log cursor value")
+    })?;
+    if payload.sort_by != sort_by || payload.direction != sort_order {
+        return Err(AsterError::validation_error(
+            "audit log cursor belongs to a different order than the query",
+        ));
+    }
+    let invalid = || AsterError::validation_error("invalid audit log cursor value");
+    let sort_value = match sort_by {
+        AdminAuditLogSortBy::Id => AuditLogSortValue::Id,
+        AdminAuditLogSortBy::CreatedAt => {
+            AuditLogSortValue::CreatedAt(serde_json::from_value(payload.value).map_err(|_| invalid())?)
+        }
+        AdminAuditLogSortBy::UserId => {
+            AuditLogSortValue::UserId(serde_json::from_value(payload.value).map_err(|_| invalid())?)
+        }
+        AdminAuditLogSortBy::Action => {
+            AuditLogSortValue::Action(serde_json::from_value(payload.value).map_err(|_| invalid())?)
+        }
+        AdminAuditLogSortBy::EntityType => {
+            AuditLogSortValue::EntityType(serde_json::from_value(payload.value).map_err(|_| invalid())?)
+        }
+        AdminAuditLogSortBy::EntityName => AuditLogSortValue::EntityName(
+            serde_json::from_value::<Option<String>>(payload.value).map_err(|_| invalid())?,
+        ),
+        AdminAuditLogSortBy::IpAddress => AuditLogSortValue::IpAddress(
+            serde_json::from_value::<Option<String>>(payload.value).map_err(|_| invalid())?,
+        ),
+    };
+    Ok(AuditLogCursor {
+        direction: sort_order,
+        value: sort_value,
+        id,
+    })
+}
+
+fn store_query_error(error: aster_forge_audit::AuditLogQueryError) -> AsterError {
+    match error {
+        aster_forge_audit::AuditLogQueryError::CursorOrderMismatch { .. } => {
+            AsterError::validation_error(
+                "audit log cursor belongs to a different order than the query",
+            )
+        }
+        aster_forge_audit::AuditLogQueryError::Database(error) => {
+            AsterError::database_operation(format!("audit log query failed: {error}"))
+        }
+    }
+}
+
+struct RawPage {
+    items: Vec<ForgeAuditLogEntry>,
+    total: u64,
+    limit: u64,
+    next_cursor: Option<StringIdCursor>,
+}
+
+async fn fetch_page(
     state: &impl SharedRuntimeState,
     filters: AuditLogFilters,
-    limit: u64,
-    offset: u64,
+    limit: PageLimit,
+    cursor: Option<(String, i64)>,
     sort_by: AdminAuditLogSortBy,
     sort_order: SortOrder,
 ) -> Result<RawPage> {
     super::flush(state).await?;
-    let limit = limit.clamp(1, PAGE_LIMIT_MAX);
     let order = audit_log_order(sort_by, sort_order);
+    let cursor = cursor
+        .map(|cursor| decode_cursor(cursor, sort_by, sort_order))
+        .transpose()?;
     let store_filter = filters.store_filter();
-    let mut cursor: Option<AuditLogCursor> = None;
-    let mut total = None;
-    let mut items = Vec::new();
-    let mut skip = offset;
-    loop {
-        let collected = u64::try_from(items.len()).unwrap_or(u64::MAX);
-        if collected >= limit {
-            break;
-        }
-        let to_read = limit
-            .saturating_sub(collected)
-            .saturating_add(skip)
-            .min(PAGE_LIMIT_MAX);
-        let page = state
-            .audit_store()
-            .find_with_filters_cursor(AuditLogQuery {
-                filter: store_filter,
-                order,
-                limit: PageLimit::new(to_read, PAGE_LIMIT_MAX),
-                cursor: cursor.as_ref(),
-            })
-            .await?;
-        if total.is_none() {
-            total = Some(page.total);
-        }
-        if skip > 0 {
-            let available = u64::try_from(page.items.len()).unwrap_or(0);
-            if skip >= available {
-                skip -= available;
-            } else {
-                let skip_count = usize::try_from(skip).unwrap_or(page.items.len());
-                items.extend(page.items.into_iter().skip(skip_count));
-                skip = 0;
-            }
-        } else {
-            items.extend(page.items);
-        }
-        cursor = page.next_cursor;
-        if cursor.is_none() {
-            break;
-        }
-    }
+    let page = state
+        .audit_store()
+        .find_with_filters_cursor(AuditLogQuery {
+            filter: store_filter,
+            order,
+            limit,
+            cursor: cursor.as_ref(),
+        })
+        .await
+        .map_err(store_query_error)?;
+    let next_cursor = page
+        .next_cursor
+        .as_ref()
+        .map(encode_cursor)
+        .transpose()?;
     Ok(RawPage {
-        items,
-        total: total.unwrap_or(0),
-        limit,
-        offset,
+        items: page.items,
+        total: page.total,
+        limit: page.limit,
+        next_cursor,
     })
 }
 
@@ -180,14 +257,19 @@ async fn build_audit_entries(
 pub async fn query(
     state: &impl SharedRuntimeState,
     filters: AuditLogFilters,
-    limit: u64,
-    offset: u64,
+    limit: PageLimit,
+    cursor: Option<(String, i64)>,
     sort_by: AdminAuditLogSortBy,
     sort_order: SortOrder,
-) -> Result<OffsetPage<AuditLogEntry>> {
-    let page = query_models(state, filters, limit, offset, sort_by, sort_order).await?;
+) -> Result<CursorPage<AuditLogEntry, StringIdCursor>> {
+    let page = fetch_page(state, filters, limit, cursor, sort_by, sort_order).await?;
     let items = build_audit_entries(state, page.items).await?;
-    Ok(OffsetPage::new(items, page.total, page.limit, page.offset))
+    Ok(CursorPage::new(
+        items,
+        page.total,
+        page.limit,
+        page.next_cursor,
+    ))
 }
 
 fn parse_team_member_role(value: Option<&serde_json::Value>) -> Option<TeamMemberRole> {
@@ -266,14 +348,14 @@ fn build_team_audit_entry(
 pub async fn query_team_entries(
     state: &impl SharedRuntimeState,
     filters: AuditLogFilters,
-    limit: u64,
-    offset: u64,
-) -> Result<OffsetPage<TeamAuditEntryInfo>> {
-    let page = query_models(
+    limit: PageLimit,
+    cursor: Option<(String, i64)>,
+) -> Result<CursorPage<TeamAuditEntryInfo, StringIdCursor>> {
+    let page = fetch_page(
         state,
         filters,
         limit,
-        offset,
+        cursor,
         AdminAuditLogSortBy::CreatedAt,
         SortOrder::Desc,
     )
@@ -301,5 +383,101 @@ pub async fn query_team_entries(
         .map(|entry| build_team_audit_entry(entry, &users))
         .collect::<Result<Vec<_>>>()?;
 
-    Ok(OffsetPage::new(items, page.total, page.limit, page.offset))
+    Ok(CursorPage::new(
+        items,
+        page.total,
+        page.limit,
+        page.next_cursor,
+    ))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use chrono::{DateTime, Utc};
+
+    #[test]
+    fn cursor_round_trips_every_sort_key_and_direction() {
+        for (sort_by, value) in [
+            (
+                AdminAuditLogSortBy::CreatedAt,
+                AuditLogSortValue::CreatedAt(DateTime::<Utc>::UNIX_EPOCH),
+            ),
+            (
+                AdminAuditLogSortBy::UserId,
+                AuditLogSortValue::UserId(42),
+            ),
+            (
+                AdminAuditLogSortBy::Action,
+                AuditLogSortValue::Action("file_download".to_string()),
+            ),
+            (
+                AdminAuditLogSortBy::EntityType,
+                AuditLogSortValue::EntityType("file".to_string()),
+            ),
+            (
+                AdminAuditLogSortBy::EntityName,
+                AuditLogSortValue::EntityName(Some("report.txt".to_string())),
+            ),
+            (
+                AdminAuditLogSortBy::EntityName,
+                AuditLogSortValue::EntityName(None),
+            ),
+            (
+                AdminAuditLogSortBy::IpAddress,
+                AuditLogSortValue::IpAddress(None),
+            ),
+            (AdminAuditLogSortBy::Id, AuditLogSortValue::Id),
+        ] {
+            for direction in [SortOrder::Asc, SortOrder::Desc] {
+                let cursor = AuditLogCursor {
+                    direction,
+                    value: value.clone(),
+                    id: 7,
+                };
+                let encoded = encode_cursor(&cursor).expect("cursor should encode");
+                let decoded = decode_cursor((encoded.value, encoded.id), sort_by, direction)
+                    .expect("cursor should decode");
+                assert_eq!(decoded, cursor);
+            }
+        }
+    }
+
+    #[test]
+    fn cursor_for_another_order_is_refused() {
+        let cursor = AuditLogCursor {
+            direction: SortOrder::Desc,
+            value: AuditLogSortValue::CreatedAt(DateTime::<Utc>::UNIX_EPOCH),
+            id: 7,
+        };
+        let encoded = encode_cursor(&cursor).expect("cursor should encode");
+        assert!(
+            decode_cursor(
+                (encoded.value.clone(), encoded.id),
+                AdminAuditLogSortBy::CreatedAt,
+                SortOrder::Asc
+            )
+            .is_err()
+        );
+        assert!(
+            decode_cursor(
+                (encoded.value, encoded.id),
+                AdminAuditLogSortBy::Action,
+                SortOrder::Desc
+            )
+            .is_err()
+        );
+    }
+
+    #[test]
+    fn malformed_cursor_payload_is_refused() {
+        assert!(
+            decode_cursor(
+                ("not-json".to_string(), 1),
+                AdminAuditLogSortBy::CreatedAt,
+                SortOrder::Desc
+            )
+            .is_err()
+        );
+    }
 }
