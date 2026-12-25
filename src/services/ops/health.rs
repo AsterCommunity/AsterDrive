@@ -4,8 +4,8 @@ use crate::errors::{AsterError, Result};
 use crate::runtime::{FollowerRuntimeState, RemoteProtocolRuntimeState, SharedRuntimeState};
 use crate::services::{remote::remote_node, task};
 use aster_forge_runtime::{
-    HealthCheckOptions, HealthCheckScope, HealthCheckScopes, HealthComponentReport, HealthStatus,
-    RuntimeComponentBundle, RuntimeComponentBundleRegistration, RuntimeComponentKind,
+    DatabaseHealthComponent, HealthCheckOptions, HealthCheckScope, HealthCheckScopes,
+    HealthComponentReport, HealthStatus, RuntimeComponentBundle, RuntimeComponentKind,
     RuntimeComponentRegistry, SystemHealthReport,
 };
 
@@ -127,31 +127,27 @@ where
 
 /// Builds the primary instance's health component bundle: the Forge database
 /// and cache probes plus the product-level remote node diagnostics component.
-pub fn primary_health_component<S>(
-    state: S,
-) -> RuntimeComponentBundleRegistration<impl RuntimeComponentBundle + use<S>>
+pub fn primary_health_component<S>(state: S) -> impl RuntimeComponentBundle + use<S>
 where
     S: RemoteProtocolRuntimeState + Clone + Send + Sync + 'static,
 {
-    let database = aster_forge_db::database_health_component(state.writer_db().clone());
-    let cache = aster_forge_cache::cache_health_component(
-        state.config().cache.clone(),
-        state.cache().clone(),
-    );
+    let database = DatabaseHealthComponent::new(state.writer_db().clone());
+    let cache = aster_forge_cache::CacheHealthComponent::new(state.cache().clone());
 
-    aster_forge_runtime::runtime_component(move |registry: &mut RuntimeComponentRegistry| {
+    move |registry: &mut RuntimeComponentRegistry| {
         registry.register_bundle(database).register_bundle(cache);
-        registry.component_health_with_options(
-            REMOTE_NODES_HEALTH_COMPONENT,
-            RuntimeComponentKind::Product,
-            REMOTE_NODES_HEALTH_COMPONENT,
-            HealthCheckOptions::required(None).with_scopes(HealthCheckScopes::diagnostics()),
-            move || {
-                let state = state.clone();
-                async move { check_remote_nodes_component(&state).await }
-            },
-        );
-    })
+        registry
+            .component(REMOTE_NODES_HEALTH_COMPONENT)
+            .kind(RuntimeComponentKind::Product)
+            .health(
+                REMOTE_NODES_HEALTH_COMPONENT,
+                HealthCheckOptions::required(None).with_scopes(HealthCheckScopes::diagnostics()),
+                move || {
+                    let state = state.clone();
+                    async move { check_remote_nodes_component(&state).await }
+                },
+            );
+    }
 }
 
 async fn check_remote_nodes_component<S: RemoteProtocolRuntimeState>(
@@ -195,9 +191,7 @@ mod tests {
         HealthComponentReport, HealthStatus, SystemHealthReport, primary_health_component,
     };
     use crate::services::task::{RuntimeTaskRunOutcome, types::RuntimeSystemHealthStatus};
-    use aster_forge_runtime::{
-        HealthCheckScope, HealthComponentDetailValue, RuntimeComponentBundle,
-    };
+    use aster_forge_runtime::{HealthCheckScope, HealthComponentDetailValue};
 
     #[test]
     fn runtime_outcome_uses_compact_summary_when_system_is_healthy() {
@@ -268,7 +262,7 @@ mod tests {
     async fn primary_health_component_registers_complete_drive_diagnostics() {
         let state = crate::runtime::tasks::test_support::setup_primary_state().await;
         let mut registry = aster_forge_runtime::RuntimeComponentRegistry::new();
-        primary_health_component(state.get_ref().clone()).register(&mut registry);
+        registry.register_bundle(primary_health_component(state.get_ref().clone()));
 
         let component_names = registry
             .descriptors()
@@ -299,7 +293,7 @@ mod tests {
     async fn primary_health_component_readiness_scope_only_runs_database() {
         let state = crate::runtime::tasks::test_support::setup_primary_state().await;
         let mut registry = aster_forge_runtime::RuntimeComponentRegistry::new();
-        primary_health_component(state.get_ref().clone()).register(&mut registry);
+        registry.register_bundle(primary_health_component(state.get_ref().clone()));
 
         let report = registry.run_health(HealthCheckScope::Readiness).await;
         assert_eq!(report.status(), HealthStatus::Healthy);

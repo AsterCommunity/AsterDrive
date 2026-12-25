@@ -108,7 +108,7 @@ pub async fn create(
     .await?;
     let payload = validate_request(request)?;
     require_target(state, &payload.scope).await?;
-    let txn = aster_forge_db::transaction::begin(state.writer_db()).await?;
+    let txn = aster_forge_db::transaction::begin_write(state.writer_db()).await?;
     let id = uuid::Uuid::new_v4().simple().to_string();
     let info = persist(
         &txn,
@@ -118,6 +118,7 @@ pub async fn create(
     )
     .await?;
     record(
+        state,
         &txn,
         ctx,
         &payload.scope,
@@ -155,8 +156,9 @@ async fn persist<C: sea_orm::ConnectionTrait>(
     Ok(AdminContentAccessInfo { id, expires_at })
 }
 
-async fn record<C: sea_orm::ConnectionTrait>(
-    db: &C,
+pub(super) async fn record<S: SharedRuntimeState>(
+    state: &S,
+    txn: &impl aster_forge_db::transaction::InTransaction,
     ctx: &audit::AuditContext,
     scope: &AccessScope,
     inspection: Option<&WorkspaceAccess>,
@@ -170,8 +172,8 @@ async fn record<C: sea_orm::ConnectionTrait>(
     };
     // Snapshot target identity with the evidence; later account renames must not rewrite history.
     let entity_name = match scope.scope_kind {
-        AdminScopeKind::Personal => user_repo::find_by_id(db, scope.target_id).await?.username,
-        AdminScopeKind::Team => team_repo::find_by_id(db, scope.target_id).await?.name,
+        AdminScopeKind::Personal => user_repo::find_by_id(txn, scope.target_id).await?.username,
+        AdminScopeKind::Team => team_repo::find_by_id(txn, scope.target_id).await?.name,
     };
     let mut details = serde_json::json!({
         "scope_kind": scope.scope_kind, "target_id": scope.target_id,
@@ -185,7 +187,8 @@ async fn record<C: sea_orm::ConnectionTrait>(
         }
     }
     audit::log_required(
-        db,
+        txn,
+        state,
         audit::AuditLogInput {
             ctx,
             action,

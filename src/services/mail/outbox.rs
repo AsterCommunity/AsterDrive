@@ -1,181 +1,238 @@
-//! 服务模块：`mail::outbox`。
+//! The mail outbox: the product's side of Forge's outbox dispatcher.
+//!
+//! Business code queues a mail in its own transaction with
+//! [`MailTemplatePayload::outbox_create`] and `MailOutboxStore::create_in`, then notifies
+//! `state.mail_outbox_wakeup()` after the commit. Forge's [`MailOutboxConsumer`] claims due
+//! rows and hands each to [`OutboxMailHandler`], which renders the template, sends it, and
+//! records the sent and failed audits.
 
 use std::sync::Arc;
+use std::time::Duration;
 
-use chrono::Utc;
-use sea_orm::{ConnectionTrait, DatabaseConnection};
-
-use crate::config::RuntimeConfig;
-use crate::errors::Result;
-use crate::runtime::MailRuntimeState;
-use crate::services::{
-    mail::audit,
-    mail::sender,
-    mail::template::{self, MailTemplatePayload},
-};
+use aster_forge_audit::AuditWriter;
+use aster_forge_db::transaction::InTransaction;
 use aster_forge_mail::{
-    DispatchStats, MailOutboxDispatchConfig, MailOutboxRetryPolicy, MailSender,
+    MailOutboxConsumer, MailOutboxCreate, MailOutboxCreateOutcome, MailOutboxDelivery,
+    MailOutboxDispatchConfig, MailOutboxDispatchConfigError, MailOutboxDispatchContext,
+    MailOutboxEntry, MailOutboxHandler, MailOutboxRetryPolicy, MailOutboxRetryPolicyError,
+    MailOutboxStore, MailOutboxStoreError, MailSender,
 };
+
+use super::audit as mail_audit;
+use super::{audit, sender, template};
+use crate::config::RuntimeConfig;
+use crate::config::mail;
+use crate::errors::{AsterError, Result};
+use crate::runtime::MailRuntimeState;
 
 const MAIL_OUTBOX_BATCH_SIZE: u64 = 20;
-const MAIL_OUTBOX_PROCESSING_STALE_SECS: i64 = 60;
 const MAIL_OUTBOX_MAX_ATTEMPTS: i32 = 6;
 const MAIL_OUTBOX_DRAIN_MAX_ROUNDS: usize = 32;
-const MAIL_OUTBOX_DISPATCH_CONFIG: MailOutboxDispatchConfig = MailOutboxDispatchConfig::new(
-    MAIL_OUTBOX_BATCH_SIZE,
-    MAIL_OUTBOX_PROCESSING_STALE_SECS,
-    MAIL_OUTBOX_DRAIN_MAX_ROUNDS,
-    MailOutboxRetryPolicy::new(
+
+/// The outbox's dispatch rules: 20 rows a pass, 32 passes at most when draining at shutdown,
+/// and 6 attempts before a mail fails for good.
+pub const MAIL_OUTBOX_DISPATCH_CONFIG: MailOutboxDispatchConfig = {
+    let retry = match MailOutboxRetryPolicy::new(
         MAIL_OUTBOX_MAX_ATTEMPTS,
         aster_forge_mail::DEFAULT_ERROR_MAX_LEN,
-    ),
-);
+    ) {
+        Ok(policy) => policy,
+        Err(MailOutboxRetryPolicyError::NoAttempts) => {
+            panic!("MAIL_OUTBOX_MAX_ATTEMPTS must allow at least one delivery attempt")
+        }
+        Err(MailOutboxRetryPolicyError::NoErrorLength) => {
+            panic!("DEFAULT_ERROR_MAX_LEN must retain delivery errors")
+        }
+    };
+    match MailOutboxDispatchConfig::new(
+        MAIL_OUTBOX_BATCH_SIZE,
+        MAIL_OUTBOX_DRAIN_MAX_ROUNDS,
+        retry,
+    ) {
+        Ok(config) => config,
+        Err(MailOutboxDispatchConfigError::ZeroBatchSize) => {
+            panic!("MAIL_OUTBOX_BATCH_SIZE must be positive")
+        }
+        Err(MailOutboxDispatchConfigError::ZeroDrainRounds) => {
+            panic!("MAIL_OUTBOX_DRAIN_MAX_ROUNDS must be positive")
+        }
+        Err(MailOutboxDispatchConfigError::MarkSentRetriesTooLong { .. }) => {
+            panic!("mail outbox retry delays exceed the takeover budget")
+        }
+    }
+};
 
-/// Persists one mail into the outbox queue for later dispatch.
-///
-/// The payload is stored as serialized JSON with the template code and a
-/// `next_attempt_at` of now, so the regular dispatch pass picks it up on its
-/// next run. Validates the recipient address first; runs inside the caller's
-/// transaction without sending anything itself.
-pub(crate) async fn enqueue<C: ConnectionTrait>(
-    db: &C,
-    to_address: &str,
-    to_name: Option<&str>,
-    payload: MailTemplatePayload,
-) -> Result<aster_forge_db::mail_outbox::Model> {
-    crate::services::auth::local::validate_email(to_address)?;
-    let now = Utc::now();
-    aster_forge_db::create_mail_outbox_row(
-        db,
-        aster_forge_db::MailOutboxCreate {
-            template_code: payload.template_code(),
-            to_address: to_address.to_string(),
-            to_name: to_name.map(str::to_string),
-            payload_json: payload.to_stored()?,
-            next_attempt_at: now,
-            now,
-        },
-    )
-    .await
-    .map_err(Into::into)
+/// The product's mail outbox dispatcher.
+pub type MailOutbox = MailOutboxConsumer<OutboxMailHandler>;
+
+/// The product's mail outbox dispatcher over `store`, delivering through `handler`.
+pub fn mail_outbox(store: MailOutboxStore, handler: OutboxMailHandler) -> MailOutbox {
+    MailOutboxConsumer::new(store, MAIL_OUTBOX_DISPATCH_CONFIG, handler)
 }
 
-/// Dispatches one batch of due outbox mail through the runtime state.
+/// Persists one mail into the outbox queue for later dispatch, once per idempotency key.
 ///
-/// Claims up to the configured batch size of `queued` rows whose
-/// `next_attempt_at` has passed (plus stale `processing` rows), delivers each
-/// via the configured sender, and audits success and failure per row.
-pub async fn dispatch_due(state: &impl MailRuntimeState) -> Result<DispatchStats> {
-    dispatch_due_with(
-        state.writer_db(),
-        state.runtime_config(),
-        state.mail_sender(),
-    )
-    .await
-}
-
-/// Dispatches one batch of due outbox mail on explicit dependencies.
-///
-/// Same semantics as [`dispatch_due`], with the database connection, runtime
-/// config and mail sender passed in directly so callers can drive dispatch
-/// against a chosen writer database and sender implementation.
-pub async fn dispatch_due_with(
-    db: &DatabaseConnection,
-    runtime_config: &Arc<RuntimeConfig>,
-    mail_sender: &Arc<dyn MailSender>,
-) -> Result<DispatchStats> {
-    let store = aster_forge_db::MailOutboxDbStore::new(db.clone());
-    store
-        .dispatch_due(
-            &MAIL_OUTBOX_DISPATCH_CONFIG,
-            |row| async move { deliver_one(runtime_config, mail_sender, &row).await },
-            |context, attempt_count, subject| async move {
-                audit::log_send_with_db(
-                    db,
-                    runtime_config,
-                    audit::MailAuditInput {
-                        actor_user_id: 0,
-                        ip_address: None,
-                        user_agent: None,
-                        to_address: &context.to_address,
-                        to_name: context.to_name.as_deref(),
-                        template_code: &context.template_code,
-                        subject: Some(&subject),
-                        outbox_id: Some(context.id),
-                        attempt_count: Some(attempt_count),
-                        error: None,
-                    },
-                )
-                .await;
-            },
-            |context, attempt_count, error_message| async move {
-                audit::log_delivery_failed_with_db(
-                    db,
-                    runtime_config,
-                    audit::MailAuditInput {
-                        actor_user_id: 0,
-                        ip_address: None,
-                        user_agent: None,
-                        to_address: &context.to_address,
-                        to_name: context.to_name.as_deref(),
-                        template_code: &context.template_code,
-                        subject: None,
-                        outbox_id: Some(context.id),
-                        attempt_count: Some(attempt_count),
-                        error: Some(&error_message),
-                    },
-                )
-                .await;
-            },
-        )
+/// Validates the recipient address first and runs inside the caller's transaction without
+/// sending anything itself. Notify the outbox wakeup after the transaction commits.
+pub async fn enqueue<S: MailRuntimeState>(
+    state: &S,
+    txn: &impl InTransaction,
+    request: MailOutboxCreate,
+) -> Result<MailOutboxCreateOutcome> {
+    crate::services::auth::local::validate_email(&request.to_address)?;
+    state
+        .mail_outbox_store()
+        .create_in(txn, request)
         .await
+        .map_err(map_outbox_store_error)
 }
 
-/// Dispatches due outbox mail until the queue is empty.
-///
-/// Repeats [`dispatch_due`] up to the configured drain round limit, merging
-/// the per-round stats; intended for shutdown or maintenance paths that must
-/// not leave queued mail behind.
-pub async fn drain(state: &impl MailRuntimeState) -> Result<DispatchStats> {
-    drain_with(
-        state.writer_db(),
-        state.runtime_config(),
-        state.mail_sender(),
-    )
-    .await
+fn map_outbox_store_error(error: MailOutboxStoreError) -> AsterError {
+    match error {
+        MailOutboxStoreError::InvalidEntry { field, problem } => {
+            AsterError::validation_error(format!("{field} {problem}"))
+        }
+        MailOutboxStoreError::IdempotencyConflict => {
+            AsterError::internal_error("mail outbox idempotency key belongs to another request")
+        }
+        MailOutboxStoreError::Clock(_)
+        | MailOutboxStoreError::AfterInsert(_)
+        | MailOutboxStoreError::Database(_) => {
+            AsterError::database_operation(format!("mail outbox store failed: {error}"))
+        }
+    }
 }
 
-/// Drains the outbox queue on explicit dependencies.
-///
-/// Same semantics as [`drain`], with the database connection, runtime config
-/// and mail sender passed in directly.
-pub async fn drain_with(
-    db: &DatabaseConnection,
-    runtime_config: &Arc<RuntimeConfig>,
-    mail_sender: &Arc<dyn MailSender>,
-) -> Result<DispatchStats> {
-    aster_forge_mail::drain_mail_outbox(&MAIL_OUTBOX_DISPATCH_CONFIG, || async move {
-        dispatch_due_with(db, runtime_config, mail_sender).await
-    })
-    .await
+/// What the dispatcher needs from the runtime: the SMTP settings and templates, the sender,
+/// and the audit writer for the sent and failed records. It holds these parts, not the whole
+/// state, because the state holds the dispatcher.
+#[derive(Clone)]
+pub struct OutboxMailHandler {
+    runtime_config: Arc<RuntimeConfig>,
+    mail_sender: Arc<dyn MailSender>,
+    audit_writer: Arc<AuditWriter>,
 }
 
-async fn deliver_one(
-    runtime_config: &RuntimeConfig,
-    mail_sender: &Arc<dyn MailSender>,
-    row: &aster_forge_db::mail_outbox::Model,
-) -> Result<String> {
-    let rendered = template::render(runtime_config, row.template_code, &row.payload_json)?;
-    let subject = rendered.subject.clone();
-    sender::send_rendered_with(
-        runtime_config,
-        mail_sender,
-        aster_forge_mail::MailRecipient {
-            address: row.to_address.clone(),
-            display_name: row.to_name.clone(),
-        },
-        rendered,
-    )
-    .await?;
-    Ok(subject)
+/// The runtime parts an [`OutboxMailHandler`] is built from.
+pub struct OutboxMailHandlerParts {
+    /// Runtime settings: mail templates and SMTP settings are read per delivery.
+    pub runtime_config: Arc<RuntimeConfig>,
+    /// Sender every delivery goes through.
+    pub mail_sender: Arc<dyn MailSender>,
+    /// Audit writer recording sent and failed mails.
+    pub audit_writer: Arc<AuditWriter>,
+}
+
+impl OutboxMailHandler {
+    /// The handler over `parts`.
+    #[must_use]
+    pub fn new(parts: OutboxMailHandlerParts) -> Self {
+        Self {
+            runtime_config: parts.runtime_config,
+            mail_sender: parts.mail_sender,
+            audit_writer: parts.audit_writer,
+        }
+    }
+
+    fn audit_input<'a>(
+        context: &'a MailOutboxDispatchContext,
+        attempt_count: i32,
+        subject: Option<&'a str>,
+        error: Option<&'a str>,
+    ) -> mail_audit::MailAuditInput<'a> {
+        mail_audit::MailAuditInput {
+            actor_user_id: 0,
+            ip_address: None,
+            user_agent: None,
+            to_address: &context.to_address,
+            to_name: context.to_name.as_deref(),
+            template_code: &context.template_code,
+            subject,
+            outbox_id: Some(context.id),
+            attempt_count: Some(attempt_count),
+            error,
+            correlation_id: Some(context.idempotency_key.as_str()),
+        }
+    }
+}
+
+impl MailOutboxHandler for OutboxMailHandler {
+    type Error = AsterError;
+
+    fn sender(&self) -> Arc<dyn MailSender> {
+        Arc::clone(&self.mail_sender)
+    }
+
+    async fn deliver(
+        &self,
+        delivery: MailOutboxDelivery<MailOutboxEntry>,
+    ) -> std::result::Result<(), AsterError> {
+        let row = delivery.row();
+        let rendered =
+            template::render(&self.runtime_config, row.template_code.clone(), &row.payload_json)?;
+        tracing::debug!(
+            mail_outbox_id = row.id,
+            template_code = %row.template_code,
+            "delivering one mail outbox row"
+        );
+        let settings = mail::runtime_mail_settings(&self.runtime_config);
+        delivery
+            .send(&settings, rendered)
+            .await
+            .map_err(sender::map_mail_delivery_error)
+    }
+
+    /// Paused while the SMTP settings cannot deliver, so queued mail waits for them instead of
+    /// spending its attempts; the dispatcher asks again on every claim and idle wait.
+    fn concurrency(&self) -> usize {
+        if mail::runtime_mail_settings(&self.runtime_config).is_ready_for_delivery() {
+            aster_forge_mail::DEFAULT_MAIL_OUTBOX_CONCURRENCY
+        } else {
+            0
+        }
+    }
+
+    /// The operator's `mail_outbox_dispatch_interval_secs`: how long the dispatcher waits
+    /// before looking for due mail when nothing woke it.
+    fn poll_interval(&self) -> Duration {
+        Duration::from_secs(crate::config::operations::mail_outbox_dispatch_interval_secs(
+            &self.runtime_config,
+        ))
+    }
+
+    /// No idle backoff beyond the operator's interval: mail queued by another process waits at
+    /// most that interval.
+    fn idle_max_interval(&self) -> Duration {
+        self.poll_interval()
+    }
+
+    async fn on_sent(
+        &self,
+        context: MailOutboxDispatchContext,
+        attempt_count: i32,
+        subject: String,
+    ) {
+        mail_audit::log_mail(
+            &self.audit_writer,
+            &self.runtime_config,
+            audit::AuditAction::MailSend,
+            Self::audit_input(&context, attempt_count, Some(&subject), None),
+        )
+        .await;
+    }
+
+    async fn on_failed(
+        &self,
+        context: MailOutboxDispatchContext,
+        attempt_count: i32,
+        error_message: String,
+    ) {
+        mail_audit::log_mail(
+            &self.audit_writer,
+            &self.runtime_config,
+            audit::AuditAction::MailDeliveryFailed,
+            Self::audit_input(&context, attempt_count, None, Some(&error_message)),
+        )
+        .await;
+    }
 }

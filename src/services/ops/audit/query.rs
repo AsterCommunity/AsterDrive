@@ -1,21 +1,50 @@
-use chrono::{Duration, Utc};
 use std::collections::{HashMap, HashSet};
 
-use crate::api::pagination::{AdminAuditLogSortBy, load_offset_page};
-use crate::db::repository::audit_log_repo;
-use crate::errors::Result;
+use aster_forge_api::{PageLimit, SortOrder};
+use aster_forge_audit::{
+    AuditLogCursor, AuditLogEntry as ForgeAuditLogEntry, AuditLogOrder, AuditLogQuery,
+    AuditLogSortKey, PAGE_LIMIT_MAX,
+};
+
+use crate::api::pagination::{AdminAuditLogSortBy, OffsetPage};
+use crate::errors::{AsterError, Result};
 use crate::runtime::SharedRuntimeState;
 use crate::services::{user::account, user::profile};
-use aster_drive_model::entities::audit_log;
 use aster_drive_model::types::TeamMemberRole;
-use aster_forge_api::{OffsetPage, SortOrder};
 
 use super::filters::AuditLogFilters;
 use super::models::{AuditLogEntry, TeamAuditEntryInfo};
 use super::presentation::{build_audit_presentation, sanitize_details, sanitize_entity_name};
 
-const DEFAULT_RETENTION_DAYS: i64 = 90;
+/// One page of audit rows as stored in Forge's audit store, plus the page's total.
+struct RawPage {
+    items: Vec<ForgeAuditLogEntry>,
+    total: u64,
+    limit: u64,
+    offset: u64,
+}
 
+fn audit_log_order(sort_by: AdminAuditLogSortBy, sort_order: SortOrder) -> AuditLogOrder {
+    let key = match sort_by {
+        AdminAuditLogSortBy::Id => AuditLogSortKey::Id,
+        AdminAuditLogSortBy::CreatedAt => AuditLogSortKey::CreatedAt,
+        AdminAuditLogSortBy::UserId => AuditLogSortKey::UserId,
+        AdminAuditLogSortBy::Action => AuditLogSortKey::Action,
+        AdminAuditLogSortBy::EntityType => AuditLogSortKey::EntityType,
+        AdminAuditLogSortBy::EntityName => AuditLogSortKey::EntityName,
+        AdminAuditLogSortBy::IpAddress => AuditLogSortKey::IpAddress,
+    };
+    AuditLogOrder {
+        key,
+        direction: sort_order,
+    }
+}
+
+/// Reads one offset page from Forge's keyset store.
+///
+/// The admin listing and export routes still accept offset pagination (tracked by #936 for the
+/// cursor migration); the store only reads keyset pages, so the offset is skipped page by page
+/// with the same total order.
 async fn query_models(
     state: &impl SharedRuntimeState,
     filters: AuditLogFilters,
@@ -23,32 +52,64 @@ async fn query_models(
     offset: u64,
     sort_by: AdminAuditLogSortBy,
     sort_order: SortOrder,
-) -> Result<OffsetPage<audit_log::Model>> {
+) -> Result<RawPage> {
     super::flush(state).await?;
-    load_offset_page(limit, offset, 200, |limit, offset| async move {
-        audit_log_repo::find_with_filters(
-            state.writer_db(),
-            audit_log_repo::AuditLogQuery {
-                user_id: filters.user_id,
-                action: filters.action.as_deref(),
-                entity_type: filters.entity_type.map(|entity_type| entity_type.as_str()),
-                entity_id: filters.entity_id,
-                after: filters.after,
-                before: filters.before,
-                limit,
-                offset,
-                sort_by,
-                sort_order,
-            },
-        )
-        .await
+    let limit = limit.clamp(1, PAGE_LIMIT_MAX);
+    let order = audit_log_order(sort_by, sort_order);
+    let store_filter = filters.store_filter();
+    let mut cursor: Option<AuditLogCursor> = None;
+    let mut total = None;
+    let mut items = Vec::new();
+    let mut skip = offset;
+    loop {
+        let collected = u64::try_from(items.len()).unwrap_or(u64::MAX);
+        if collected >= limit {
+            break;
+        }
+        let to_read = limit
+            .saturating_sub(collected)
+            .saturating_add(skip)
+            .min(PAGE_LIMIT_MAX);
+        let page = state
+            .audit_store()
+            .find_with_filters_cursor(AuditLogQuery {
+                filter: store_filter,
+                order,
+                limit: PageLimit::new(to_read, PAGE_LIMIT_MAX),
+                cursor: cursor.as_ref(),
+            })
+            .await?;
+        if total.is_none() {
+            total = Some(page.total);
+        }
+        if skip > 0 {
+            let available = u64::try_from(page.items.len()).unwrap_or(0);
+            if skip >= available {
+                skip -= available;
+            } else {
+                let skip_count = usize::try_from(skip).unwrap_or(page.items.len());
+                items.extend(page.items.into_iter().skip(skip_count));
+                skip = 0;
+            }
+        } else {
+            items.extend(page.items);
+        }
+        cursor = page.next_cursor;
+        if cursor.is_none() {
+            break;
+        }
+    }
+    Ok(RawPage {
+        items,
+        total: total.unwrap_or(0),
+        limit,
+        offset,
     })
-    .await
 }
 
 async fn build_audit_entries(
     state: &impl SharedRuntimeState,
-    entries: Vec<audit_log::Model>,
+    entries: Vec<ForgeAuditLogEntry>,
 ) -> Result<Vec<AuditLogEntry>> {
     let user_ids: Vec<i64> = entries
         .iter()
@@ -62,13 +123,20 @@ async fn build_audit_entries(
 
     let mut items = Vec::with_capacity(entries.len());
 
-    for model in entries {
+    for entry in entries {
+        let action = aster_drive_model::types::AuditAction::from_str_name(&entry.action)
+            .ok_or_else(|| {
+                AsterError::database_operation(format!(
+                    "unsupported audit action in audit log row {}: {}",
+                    entry.id, entry.action
+                ))
+            })?;
         let Some(entity_type) =
-            aster_drive_model::types::AuditEntityType::from_str_name(&model.entity_type)
+            aster_drive_model::types::AuditEntityType::from_str_name(&entry.entity_type)
         else {
             tracing::warn!(
-                audit_log_id = model.id,
-                entity_type = %model.entity_type,
+                audit_log_id = entry.id,
+                entity_type = %entry.entity_type,
                 "skipping audit log with unsupported entity_type"
             );
             continue;
@@ -76,28 +144,28 @@ async fn build_audit_entries(
 
         // Build presentation at read time so historical audit rows keep using
         // the current presentation rules without duplicating display snapshots.
-        let safe_entity_name = sanitize_entity_name(&model.entity_type, model.entity_name.clone());
-        let safe_details = sanitize_details(model.details.as_deref());
+        let safe_entity_name = sanitize_entity_name(&entry.entity_type, entry.entity_name.clone());
+        let safe_details = sanitize_details(entry.details.as_deref());
         let presentation = build_audit_presentation(
-            model.action,
+            action,
             entity_type,
-            model.entity_id,
+            entry.entity_id,
             safe_entity_name.as_deref(),
             safe_details.as_deref(),
         );
 
         items.push(AuditLogEntry {
-            id: model.id,
-            user: users.get(&model.user_id).cloned(),
-            action: model.action,
+            id: entry.id,
+            user: users.get(&entry.user_id).cloned(),
+            action,
             entity_type,
-            entity_id: model.entity_id,
+            entity_id: entry.entity_id,
             entity_name: safe_entity_name,
             details: safe_details,
             presentation,
-            ip_address: model.ip_address,
-            user_agent: model.user_agent,
-            created_at: model.created_at,
+            ip_address: entry.ip_address,
+            user_agent: entry.user_agent,
+            created_at: entry.created_at,
         });
     }
 
@@ -131,9 +199,17 @@ fn parse_i64_field(details: &serde_json::Value, key: &str) -> Option<i64> {
 }
 
 fn build_team_audit_entry(
-    entry: audit_log::Model,
+    entry: ForgeAuditLogEntry,
     users: &HashMap<i64, account::UserSummary>,
-) -> TeamAuditEntryInfo {
+) -> Result<TeamAuditEntryInfo> {
+    let action = aster_drive_model::types::AuditAction::from_str_name(&entry.action).ok_or_else(
+        || {
+            AsterError::database_operation(format!(
+                "unsupported audit action in audit log row {}: {}",
+                entry.id, entry.action
+            ))
+        },
+    )?;
     let entity_type = aster_drive_model::types::AuditEntityType::from_str_name(&entry.entity_type);
     let parsed_details = entry
         .details
@@ -160,14 +236,14 @@ fn build_team_audit_entry(
         .as_ref()
         .and_then(|details| parse_team_member_role(details.get("next_role")));
 
-    TeamAuditEntryInfo {
+    Ok(TeamAuditEntryInfo {
         id: entry.id,
-        action: entry.action,
+        action,
         // Build presentation at read time so historical audit rows keep using
         // the current presentation rules without duplicating display snapshots.
         presentation: entity_type.and_then(|entity_type| {
             build_audit_presentation(
-                entry.action,
+                action,
                 entity_type,
                 entry.entity_id,
                 safe_entity_name.as_deref(),
@@ -180,7 +256,7 @@ fn build_team_audit_entry(
         role,
         previous_role,
         next_role,
-    }
+    })
 }
 
 /// 分页查询团队维度的审计条目，固定按创建时间倒序，供团队审计历史视图使用。
@@ -223,35 +299,7 @@ pub async fn query_team_entries(
         .items
         .into_iter()
         .map(|entry| build_team_audit_entry(entry, &users))
-        .collect();
+        .collect::<Result<Vec<_>>>()?;
 
     Ok(OffsetPage::new(items, page.total, page.limit, page.offset))
-}
-
-/// 清理过期审计日志
-pub async fn cleanup_expired(state: &impl SharedRuntimeState) -> Result<u64> {
-    super::flush(state).await?;
-    let retention_days = state
-        .runtime_config()
-        .get_i64("audit_log_retention_days")
-        .unwrap_or_else(|| {
-            if let Some(raw) = state.runtime_config().get("audit_log_retention_days") {
-                tracing::warn!(
-                    "invalid audit_log_retention_days value '{}', using default",
-                    raw
-                );
-            }
-            DEFAULT_RETENTION_DAYS
-        });
-    if retention_days <= 0 {
-        tracing::debug!("audit log cleanup skipped because retention is disabled");
-        return Ok(0);
-    }
-
-    let cutoff = Utc::now() - Duration::days(retention_days);
-    let deleted = aster_forge_db::delete_audit_logs_before(state.writer_db(), cutoff).await?;
-    if deleted > 0 {
-        tracing::info!("cleaned up {deleted} expired audit log entries");
-    }
-    Ok(deleted)
 }

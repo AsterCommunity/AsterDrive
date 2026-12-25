@@ -7,9 +7,9 @@ use crate::errors::Result;
 use crate::runtime::PrimaryAppState;
 use crate::services::ops::audit;
 use actix_web::{HttpResponse, web};
-use aster_forge_api::LimitOffsetQuery;
+use crate::api::pagination::LimitOffsetQuery;
 #[cfg(all(debug_assertions, feature = "openapi"))]
-use aster_forge_api::OffsetPage;
+use crate::api::pagination::OffsetPage;
 
 /// Lists system audit log entries with pagination, filtering, and sorting.
 #[aster_forge_api_docs_macros::path(

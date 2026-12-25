@@ -6,7 +6,7 @@ use std::collections::{HashMap, HashSet};
 #[cfg(all(debug_assertions, feature = "openapi"))]
 use utoipa::ToSchema;
 
-use crate::api::pagination::load_offset_page;
+use crate::api::pagination::{OffsetPage, load_offset_page};
 use crate::db::repository::{file_repo, folder_repo, property_repo, tag_repo};
 use crate::errors::{AsterError, Result};
 use crate::runtime::{SharedRuntimeState, StorageChangeRuntimeState};
@@ -20,8 +20,7 @@ use crate::services::{
 };
 use aster_drive_model::entities::tag;
 use aster_drive_model::types::{EntityType, TagScopeType};
-use aster_forge_api::{MAX_PAGE_SIZE, OffsetPage};
-use aster_forge_validation::filename::char_count;
+use aster_forge_api::MAX_PAGE_SIZE;
 
 /// System property namespace under which tag associations are stored.
 pub const TAG_PROPERTY_NAMESPACE: &str = "system.tags";
@@ -166,7 +165,7 @@ fn validate_tag_name(name: &str) -> Result<String> {
     if name.is_empty() {
         return Err(AsterError::validation_error("tag name cannot be empty"));
     }
-    if char_count(&name) > TAG_NAME_MAX_CHARS {
+    if name.chars().count() > TAG_NAME_MAX_CHARS {
         return Err(AsterError::validation_error(format!(
             "tag name too long (max {TAG_NAME_MAX_CHARS})"
         )));
@@ -440,7 +439,7 @@ pub(crate) async fn delete_in_scope(
     let (file_ids, folder_ids) = entity_ids_bound_to_tag(state, tag_id).await?;
     let affected_parent_ids =
         affected_parent_ids_for_entities(state, scope, &file_ids, &folder_ids).await?;
-    transaction::with_effects(
+    transaction::with_transaction_effects(
         state.writer_db(),
         StorageCommitEffects::new(state),
         async |txn, effects| {

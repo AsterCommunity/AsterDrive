@@ -9,9 +9,7 @@ use std::collections::HashMap;
 #[cfg(all(debug_assertions, feature = "openapi"))]
 use utoipa::{IntoParams, ToSchema};
 
-use crate::db::repository::{
-    audit_log_repo, background_task_repo, file_repo, share_repo, user_repo,
-};
+use crate::db::repository::{background_task_repo, file_repo, share_repo, user_repo};
 use crate::errors::{AsterError, MapAsterErr, Result};
 use crate::runtime::SharedRuntimeState;
 use crate::services::{
@@ -558,31 +556,31 @@ async fn build_daily_reports(
     let end = start_of_local_day(today + Duration::days(1), timezone)?;
 
     crate::services::ops::audit::flush(state).await?;
-    let mut cursor = None;
+    let audit_store = state.audit_store();
+    let mut after = None;
     loop {
-        let events = audit_log_repo::find_action_page_in_range(
-            state.writer_db(),
-            start,
-            end,
-            cursor,
-            ADMIN_OVERVIEW_AUDIT_ACTION_BATCH_SIZE,
-        )
-        .await?;
+        let events = audit_store
+            .find_created_between(start, end, after.as_ref(), ADMIN_OVERVIEW_AUDIT_ACTION_BATCH_SIZE)
+            .await
+            .map_err(|error| {
+                AsterError::database_operation(format!("audit overview scan failed: {error}"))
+            })?;
         if events.is_empty() {
             break;
         }
 
-        for (_id, action, created_at, details) in &events {
-            let date = created_at.with_timezone(&timezone).date_naive();
+        for event in &events {
+            let date = event.created_at.with_timezone(&timezone).date_naive();
             let Some(report_index) = report_indexes.get(&date).copied() else {
                 continue;
             };
             let report = &mut reports[report_index];
-            let action = audit::AuditAction::from_str_name(action);
+            let action = audit::AuditAction::from_str_name(&event.action);
             // New batch summaries describe a request whose successful resource changes are
             // counted once from the durable activity operation. Keep legacy audit counts.
             let activity_backed_batch = action == Some(audit::AuditAction::BatchDelete)
-                && details
+                && event
+                    .details
                     .as_deref()
                     .and_then(|raw| serde_json::from_str::<ActivityBackedBatch>(raw).ok())
                     .is_some_and(|details| !details.workspace_activity_operation_id.is_empty());
@@ -592,9 +590,7 @@ async fn build_daily_reports(
                 record_audit_actions(report, action, 1);
             }
         }
-        cursor = events
-            .last()
-            .map(|(id, _, created_at, _)| (*created_at, *id));
+        after = events.last().cloned();
     }
 
     let windows = (0..days)
