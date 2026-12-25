@@ -7,7 +7,6 @@ use serde::Serialize;
 use utoipa::ToSchema;
 
 use crate::api::api_error_code::ApiErrorCode;
-use crate::api::pagination::load_offset_page;
 use crate::db::repository::{folder_repo, team_member_repo, webdav_account_repo};
 use crate::errors::{AsterError, Result, validation_error_with_code};
 use crate::runtime::SharedRuntimeState;
@@ -24,7 +23,7 @@ use crate::services::{
 };
 use aster_drive_model::entities::webdav_account;
 use aster_drive_model::types::WebdavAccessMode;
-use aster_forge_api::{NullablePatch, OffsetPage};
+use aster_forge_api::{CursorPage, IdCursor, NullablePatch, PageLimit};
 use aster_forge_db::transaction;
 
 /// WebDAV Basic auth 把 user-id 与 password 用冒号分隔（RFC 7617），
@@ -323,54 +322,67 @@ async fn create_in_scope(
     })
 }
 
-/// 分页列出用户的 WebDAV 账号（带文件夹路径）。
-pub async fn list_paginated(
+/// 以 keyset 游标列出用户的 WebDAV 账号（带文件夹路径）。
+pub async fn list_cursor(
     state: &impl SharedRuntimeState,
     user_id: i64,
-    limit: u64,
-    offset: u64,
-) -> Result<OffsetPage<WebdavAccountInfo>> {
-    load_offset_page(limit, offset, 100, |limit, offset| async move {
-        let (items, total) =
-            webdav_account_repo::find_by_user_paginated(state.writer_db(), user_id, limit, offset)
-                .await?;
-        let items =
-            build_account_infos(state, WorkspaceResourceScope::Personal { user_id }, items).await?;
-        Ok((items, total))
-    })
-    .await
+    after_account_id: Option<i64>,
+    limit: PageLimit,
+) -> Result<CursorPage<WebdavAccountInfo, IdCursor>> {
+    let (items, total) = webdav_account_repo::find_by_user_cursor(
+        state.writer_db(),
+        user_id,
+        after_account_id,
+        limit.overfetch(),
+    )
+    .await?;
+    let items =
+        build_account_infos(state, WorkspaceResourceScope::Personal { user_id }, items).await?;
+    Ok(CursorPage::from_overfetch(
+        items,
+        total,
+        limit,
+        |account| IdCursor { id: account.id },
+    ))
 }
 
-/// 分页列出团队的 WebDAV 账号；团队管理者可见全部，普通成员只见自己名下的。
-pub async fn list_team_paginated(
+/// 以 keyset 游标列出团队的 WebDAV 账号；团队管理者可见全部，普通成员只见自己名下的。
+pub async fn list_team_cursor(
     state: &impl SharedRuntimeState,
     actor_user_id: i64,
     team_id: i64,
-    limit: u64,
-    offset: u64,
-) -> Result<OffsetPage<WebdavAccountInfo>> {
+    after_account_id: Option<i64>,
+    limit: PageLimit,
+) -> Result<CursorPage<WebdavAccountInfo, IdCursor>> {
     let role =
         crate::services::workspace::storage::load_team_member_role(state, team_id, actor_user_id)
             .await?;
-    load_offset_page(limit, offset, 100, |limit, offset| async move {
-        let (items, total) = if role.can_manage_team() {
-            webdav_account_repo::find_by_team_paginated(state.writer_db(), team_id, limit, offset)
-                .await?
-        } else {
-            webdav_account_repo::find_by_team_and_user_paginated(
-                state.writer_db(),
-                team_id,
-                actor_user_id,
-                limit,
-                offset,
-            )
-            .await?
-        };
-        let items =
-            build_account_infos(state, WorkspaceResourceScope::Team { team_id }, items).await?;
-        Ok((items, total))
-    })
-    .await
+    let (items, total) = if role.can_manage_team() {
+        webdav_account_repo::find_by_team_cursor(
+            state.writer_db(),
+            team_id,
+            after_account_id,
+            limit.overfetch(),
+        )
+        .await?
+    } else {
+        webdav_account_repo::find_by_team_and_user_cursor(
+            state.writer_db(),
+            team_id,
+            actor_user_id,
+            after_account_id,
+            limit.overfetch(),
+        )
+        .await?
+    };
+    let items =
+        build_account_infos(state, WorkspaceResourceScope::Team { team_id }, items).await?;
+    Ok(CursorPage::from_overfetch(
+        items,
+        total,
+        limit,
+        |account| IdCursor { id: account.id },
+    ))
 }
 
 async fn build_account_infos(
