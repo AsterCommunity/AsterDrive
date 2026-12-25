@@ -81,6 +81,21 @@ pub(crate) use contract::{
     StorageConnectorRegistry,
 };
 
+/// Every built-in connector id must be a valid reverse-DNS identifier at compile time.
+const _: [aster_drive_storage::ConnectorId; 11] = [
+    aster_drive_storage::ConnectorId::new(LocalConnector::ID),
+    aster_drive_storage::ConnectorId::new(S3Connector::ID),
+    aster_drive_storage::ConnectorId::new(AlibabaOssConnector::ID),
+    aster_drive_storage::ConnectorId::new(SftpConnector::ID),
+    aster_drive_storage::ConnectorId::new(AzureBlobConnector::ID),
+    aster_drive_storage::ConnectorId::new(HuaweiObsConnector::ID),
+    aster_drive_storage::ConnectorId::new(TencentCosConnector::ID),
+    aster_drive_storage::ConnectorId::new(RemoteConnector::ID),
+    aster_drive_storage::ConnectorId::new(OneDriveConnector::ID),
+    aster_drive_storage::ConnectorId::new(GoogleDriveConnector::ID),
+    aster_drive_storage::ConnectorId::new(QiniuConnector::ID),
+];
+
 pub(crate) fn builtin_storage_connector_registry() -> Result<StorageConnectorRegistry> {
     StorageConnectorRegistry::new(vec![
         Arc::new(LocalConnector),

@@ -189,7 +189,10 @@ fn admin_provider_options(
     raw_options: &str,
     legacy_issuer_url: Option<&str>,
 ) -> Result<ExternalAuthProviderOptions> {
-    let mut options = parse_external_auth_provider_options(raw_options);
+    // Admin input, not a stored row: a malformed document is the request's fault.
+    let mut options = parse_external_auth_provider_options(raw_options).map_err(|_| {
+        AsterError::validation_error("external auth provider options must be a JSON object")
+    })?;
     if provider_kind == ExternalAuthProviderKind::Microsoft && options.microsoft.is_none() {
         let Some(legacy_issuer_url) = legacy_issuer_url else {
             return normalize_provider_options(provider_kind, options);
@@ -243,7 +246,7 @@ pub(super) fn external_auth_provider_config(
         key: provider.key.clone(),
         provider_kind: provider.provider_kind,
         protocol: provider.protocol,
-        options: parse_external_auth_provider_options(provider.options.as_ref()),
+        options: parse_external_auth_provider_options(provider.options.as_ref())?,
         issuer_url: provider.issuer_url.clone(),
         authorization_url: provider.authorization_url.clone(),
         token_url: provider.token_url.clone(),

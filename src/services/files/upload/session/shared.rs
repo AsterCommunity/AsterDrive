@@ -12,12 +12,12 @@ use crate::errors::{
     validation_error_with_code,
 };
 use crate::runtime::SharedRuntimeState;
+use crate::services::files::upload::temp_layout;
 use aster_drive_model::entities::{file, upload_session};
 use aster_drive_model::types::UploadSessionStatus;
 use aster_drive_storage::MultipartStorageDriver;
 use aster_drive_storage::StorageErrorKind;
 use aster_forge_utils::id;
-use aster_forge_utils::paths;
 
 const INIT_MULTIPART_ABORT_MAX_ATTEMPTS: u32 = 3;
 const INIT_MULTIPART_ABORT_INITIAL_BACKOFF_MS: u64 = 50;
@@ -266,7 +266,7 @@ where
 }
 
 pub(crate) async fn cleanup_upload_temp_dir(state: &impl SharedRuntimeState, upload_id: &str) {
-    let temp_dir = paths::upload_temp_dir(&state.config().server.upload_temp_dir, upload_id);
+    let temp_dir = temp_layout::session_dir(&state.config().server.upload_temp_dir, upload_id);
     aster_forge_utils::fs::cleanup_temp_dir(&temp_dir).await;
 }
 

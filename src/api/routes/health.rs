@@ -320,7 +320,7 @@ mod tests {
             if self.healthy {
                 Ok(())
             } else {
-                Err(CacheError::RedisHealthCheck("probe failed".to_string()))
+                Err(CacheError::RedisHealthCheckTimeout { timeout_ms: 50 })
             }
         }
 

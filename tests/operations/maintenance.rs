@@ -153,7 +153,7 @@ async fn store_test_file(
     filename: &str,
     bytes: &[u8],
 ) -> aster_drive::services::workspace::models::FileInfo {
-    let temp_path = aster_forge_utils::paths::temp_file_path(
+    let temp_path = aster_forge_utils::paths::join_path(
         &state.config.server.temp_dir,
         &uuid::Uuid::new_v4().to_string(),
     );

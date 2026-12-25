@@ -7849,7 +7849,7 @@ async fn test_remote_presigned_upload_writes_directly_to_provider() {
         u64::try_from(body.len()).expect("body length should fit u64")
     );
 
-    let temp_dir = aster_forge_utils::paths::upload_temp_dir(
+    let temp_dir = aster_drive::services::files::upload::temp_layout::session_dir(
         &consumer_state.config.server.upload_temp_dir,
         &upload_id,
     );
@@ -8897,13 +8897,16 @@ async fn test_remote_relay_stream_chunked_upload_e2e() {
     )
     .expect("total chunks should fit usize");
 
-    let temp_dir = aster_forge_utils::paths::upload_temp_dir(
+    let temp_dir = aster_drive::services::files::upload::temp_layout::session_dir(
         &consumer_state.config.server.upload_temp_dir,
         &upload_id,
     );
-    let assembled_path = aster_forge_utils::paths::upload_assembled_path(
-        &consumer_state.config.server.upload_temp_dir,
-        &upload_id,
+    let assembled_path = aster_forge_utils::paths::join_path(
+        &aster_drive::services::files::upload::temp_layout::session_dir(
+            &consumer_state.config.server.upload_temp_dir,
+            &upload_id,
+        ),
+        "_assembled",
     );
     assert!(
         !tokio::fs::try_exists(&temp_dir)
@@ -9817,13 +9820,16 @@ async fn test_remote_presigned_multipart_upload_composes_on_provider_without_ass
         (1..=i32::try_from(total_chunks).expect("chunk count should fit i32")).collect::<Vec<_>>()
     );
 
-    let temp_dir = aster_forge_utils::paths::upload_temp_dir(
+    let temp_dir = aster_drive::services::files::upload::temp_layout::session_dir(
         &consumer_state.config.server.upload_temp_dir,
         &upload_id,
     );
-    let assembled_path = aster_forge_utils::paths::upload_assembled_path(
-        &consumer_state.config.server.upload_temp_dir,
-        &upload_id,
+    let assembled_path = aster_forge_utils::paths::join_path(
+        &aster_drive::services::files::upload::temp_layout::session_dir(
+            &consumer_state.config.server.upload_temp_dir,
+            &upload_id,
+        ),
+        "_assembled",
     );
     assert!(
         !tokio::fs::try_exists(&temp_dir)

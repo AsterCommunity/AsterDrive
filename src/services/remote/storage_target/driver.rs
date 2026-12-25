@@ -181,7 +181,14 @@ pub(in crate::services::remote::storage_target) async fn load_connection_from_ta
     let connector_id = target
         .connector_id
         .as_deref()
-        .map(ConnectorId::declared)
+        .map(ConnectorId::parse)
+        .transpose()
+        .map_err(|error| {
+            AsterError::database_operation(format!(
+                "remote storage target #{} has an invalid connector id: {error}",
+                target.id
+            ))
+        })?
         .ok_or_else(|| {
             AsterError::database_operation(format!(
                 "remote storage target #{} has no connector id",

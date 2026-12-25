@@ -28,6 +28,7 @@ pub mod wopi;
 pub mod worker;
 
 pub use deployment::{DeploymentConfig, DeploymentProfile};
+pub(crate) use loader::map_forge_config_error;
 pub use loader::{ConfigLoadReport, ConfigLocation};
 pub use runtime_config::RuntimeConfig;
 pub use schema::{

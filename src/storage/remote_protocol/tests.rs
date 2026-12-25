@@ -30,7 +30,7 @@ fn remote_local_target(
         name: name.into(),
         connection: crate::storage::StorageConnectionInput {
             connector_config: aster_drive_storage::ConnectorConfigEnvelope::new(
-                aster_drive_storage::ConnectorId::declared("asterdrive.storage.local"),
+                aster_drive_storage::ConnectorId::new("asterdrive.storage.local"),
                 1,
                 [("base_path".to_string(), serde_json::json!(base_path.into()))]
                     .into_iter()
@@ -532,7 +532,7 @@ fn remote_target_create_debug_redacts_credentials() {
         name: "s3".to_string(),
         connection: crate::storage::StorageConnectionInput {
             connector_config: aster_drive_storage::ConnectorConfigEnvelope::new(
-                aster_drive_storage::ConnectorId::declared("asterdrive.storage.s3"),
+                aster_drive_storage::ConnectorId::new("asterdrive.storage.s3"),
                 1,
                 [
                     (
@@ -564,7 +564,7 @@ fn ingress_profile_update_debug_redacts_optional_credentials() {
     let request = RemoteUpdateStorageTargetRequest {
         connection: Some(crate::storage::StorageConnectionInput {
             connector_config: aster_drive_storage::ConnectorConfigEnvelope::new(
-                aster_drive_storage::ConnectorId::declared("asterdrive.storage.s3"),
+                aster_drive_storage::ConnectorId::new("asterdrive.storage.s3"),
                 1,
                 std::collections::BTreeMap::new(),
             ),
@@ -1459,7 +1459,7 @@ fn v6_target_info_contains_only_connector_owned_configuration() {
         name: "V6 target".into(),
         connector_id: "asterdrive.storage.s3".into(),
         connector_config: aster_drive_storage::ConnectorConfigEnvelope::new(
-            aster_drive_storage::ConnectorId::declared("asterdrive.storage.s3"),
+            aster_drive_storage::ConnectorId::new("asterdrive.storage.s3"),
             1,
             [
                 (

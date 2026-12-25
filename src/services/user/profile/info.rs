@@ -2,7 +2,6 @@
 
 use std::collections::HashMap;
 
-use md5::{Digest, Md5};
 use serde::Serialize;
 #[cfg(all(debug_assertions, feature = "openapi"))]
 use utoipa::ToSchema;
@@ -10,10 +9,9 @@ use utoipa::ToSchema;
 use crate::runtime::SharedRuntimeState;
 use aster_drive_model::entities::{user, user_profile};
 use aster_drive_model::types::AvatarSource;
+use aster_forge_utils::avatar::{DEFAULT_GRAVATAR_BASE_URL, gravatar_url};
 
 use super::shared::{AVATAR_SIZE_LG, AVATAR_SIZE_SM, stored_avatar_prefix};
-
-const DEFAULT_GRAVATAR_BASE_URL: &str = "https://www.gravatar.com/avatar";
 
 #[derive(Debug, Clone, Copy)]
 /// Selects which API base paths generated avatar URLs point at.
@@ -71,19 +69,6 @@ pub fn resolve_gravatar_base_url(state: &impl SharedRuntimeState) -> String {
     } else {
         base_url
     }
-}
-
-fn gravatar_hash(email: &str) -> String {
-    let normalized = email.trim().to_lowercase();
-    let mut hasher = Md5::new();
-    hasher.update(normalized.as_bytes());
-    aster_forge_crypto::bytes_to_hex(&hasher.finalize())
-}
-
-fn gravatar_url(email: &str, size: u32, base_url: &str) -> String {
-    let hash = gravatar_hash(email);
-    let base = base_url.trim_end_matches('/');
-    format!("{base}/{hash}?d=identicon&s={size}&r=g")
 }
 
 fn avatar_api_path(user_id: i64, version: i32, size: u32, audience: AvatarAudience) -> String {

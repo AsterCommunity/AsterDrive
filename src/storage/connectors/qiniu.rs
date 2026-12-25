@@ -195,7 +195,7 @@ impl QiniuConnector {
     pub(super) fn descriptor_definition() -> StorageConnectorDescriptor {
         let mut descriptor =
             object_storage_connector_descriptor(ObjectStorageConnectorDescriptorInput {
-                connector_id: aster_drive_storage::ConnectorId::declared(Self::ID),
+                connector_id: aster_drive_storage::ConnectorId::new(Self::ID),
                 label: "Qiniu Kodo",
                 description: "Qiniu Cloud Kodo native object storage policy",
                 ui: StorageConnectorUiDescriptorInput {
@@ -545,7 +545,7 @@ mod tests {
             &db,
             &config.auth.storage_credential_secret_key,
             policy.id,
-            &ConnectorId::declared(QiniuConnector::ID),
+            &ConnectorId::new(QiniuConnector::ID),
             1,
             &serde_json::json!({"qiniu_access_key":"AK","qiniu_secret_key":"SK"}),
         )

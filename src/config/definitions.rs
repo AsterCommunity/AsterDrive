@@ -459,24 +459,21 @@ fn default_webdav_system_file_patterns() -> String {
     }
 }
 
-fn map_normalizer_result(result: crate::errors::Result<String>) -> ConfigCoreResult<String> {
-    result.map_err(|error| ConfigCoreError::invalid_value(error.message().to_string()))
-}
-
-fn map_mail_normalizer_result(
-    result: Result<String, aster_forge_mail::MailConfigError>,
+fn map_normalizer_result(
+    key: &str,
+    result: crate::errors::Result<String>,
 ) -> ConfigCoreResult<String> {
-    result.map_err(|error| ConfigCoreError::invalid_value(error.to_string()))
+    result.map_err(|error| ConfigCoreError::rejected_value(key, error))
 }
 
 macro_rules! value_normalizer {
     ($name:ident, $normalize:path) => {
         fn $name(
             _lookup: &dyn ConfigValueLookup,
-            _key: &str,
+            key: &str,
             value: &str,
         ) -> ConfigCoreResult<String> {
-            map_normalizer_result($normalize(value))
+            map_normalizer_result(key, $normalize(value))
         }
     };
 }
@@ -488,7 +485,7 @@ macro_rules! keyed_normalizer {
             key: &str,
             value: &str,
         ) -> ConfigCoreResult<String> {
-            map_normalizer_result($normalize(key, value))
+            map_normalizer_result(key, $normalize(key, value))
         }
     };
 }
@@ -640,77 +637,126 @@ fn normalize_trimmed(
 
 fn normalize_cors_allowed_origins(
     lookup: &dyn ConfigValueLookup,
-    _key: &str,
+    key: &str,
     value: &str,
 ) -> ConfigCoreResult<String> {
-    let normalized = map_normalizer_result(cors::normalize_allowed_origins_config_value(value))?;
+    let normalized =
+        map_normalizer_result(key, cors::normalize_allowed_origins_config_value(value))?;
     let parsed = cors::parse_allowed_origins_value(&normalized)
-        .map_err(|error| ConfigCoreError::invalid_value(error.message().to_string()))?;
+        .map_err(|error| ConfigCoreError::rejected_value(key, error))?;
     let allow_credentials = lookup
         .get_config_value(CORS_ALLOW_CREDENTIALS_KEY)
         .and_then(|raw| crate::config::bool_like::parse_bool_like(&raw))
         .unwrap_or(cors::DEFAULT_CORS_ALLOW_CREDENTIALS);
     cors::validate_runtime_cors_combination(&parsed, allow_credentials)
-        .map_err(|error| ConfigCoreError::invalid_value(error.message().to_string()))?;
+        .map_err(|error| ConfigCoreError::rejected_value(key, error))?;
     Ok(normalized)
 }
 
 fn normalize_cors_allow_credentials(
     lookup: &dyn ConfigValueLookup,
-    _key: &str,
+    key: &str,
     value: &str,
 ) -> ConfigCoreResult<String> {
-    let normalized = map_normalizer_result(cors::normalize_allow_credentials_config_value(value))?;
+    let normalized =
+        map_normalizer_result(key, cors::normalize_allow_credentials_config_value(value))?;
     let current_origins = lookup
         .get_config_value(CORS_ALLOWED_ORIGINS_KEY)
         .unwrap_or_default();
     let parsed = cors::parse_allowed_origins_value(&current_origins)
-        .map_err(|error| ConfigCoreError::invalid_value(error.message().to_string()))?;
+        .map_err(|error| ConfigCoreError::rejected_value(key, error))?;
     cors::validate_runtime_cors_combination(&parsed, normalized == "true")
-        .map_err(|error| ConfigCoreError::invalid_value(error.message().to_string()))?;
+        .map_err(|error| ConfigCoreError::rejected_value(key, error))?;
     Ok(normalized)
 }
 
-macro_rules! mail_value_normalizer {
-    ($name:ident, $normalize:path) => {
-        fn $name(
-            _lookup: &dyn ConfigValueLookup,
-            _key: &str,
-            value: &str,
-        ) -> ConfigCoreResult<String> {
-            map_mail_normalizer_result($normalize(value))
-        }
-    };
+fn normalize_mail_setting<T>(
+    key: &str,
+    value: &str,
+    parse: impl FnOnce(&str) -> std::result::Result<T, aster_forge_mail::MailConfigError>,
+    render: impl FnOnce(T) -> String,
+) -> ConfigCoreResult<String> {
+    let parsed = parse(value).map_err(|error| ConfigCoreError::rejected_value(key, error))?;
+    Ok(render(parsed))
 }
 
-mail_value_normalizer!(
-    normalize_smtp_host,
-    aster_forge_mail::normalize_smtp_host_config_value
-);
-mail_value_normalizer!(
-    normalize_smtp_port,
-    aster_forge_mail::normalize_smtp_port_config_value
-);
-mail_value_normalizer!(
-    normalize_mail_address,
-    aster_forge_mail::normalize_mail_address_config_value
-);
-mail_value_normalizer!(
-    normalize_mail_name,
-    aster_forge_mail::normalize_mail_name_config_value
-);
-mail_value_normalizer!(
-    normalize_mail_security,
-    aster_forge_mail::normalize_mail_security_config_value
-);
+fn normalize_smtp_host(
+    _lookup: &dyn ConfigValueLookup,
+    key: &str,
+    value: &str,
+) -> ConfigCoreResult<String> {
+    normalize_mail_setting(
+        key,
+        value,
+        |value| value.parse::<aster_forge_mail::SmtpHost>(),
+        aster_forge_mail::SmtpHost::into_string,
+    )
+}
+
+fn normalize_smtp_port(
+    _lookup: &dyn ConfigValueLookup,
+    key: &str,
+    value: &str,
+) -> ConfigCoreResult<String> {
+    let port = value
+        .parse::<aster_forge_mail::SmtpPort>()
+        .map_err(|error| ConfigCoreError::rejected_value(key, error))?;
+    Ok(port.get::<u16>().to_string())
+}
+
+fn normalize_mail_address(
+    _lookup: &dyn ConfigValueLookup,
+    key: &str,
+    value: &str,
+) -> ConfigCoreResult<String> {
+    normalize_mail_setting(
+        key,
+        value,
+        |value| value.parse::<aster_forge_mail::MailFromAddress>(),
+        aster_forge_mail::MailFromAddress::into_string,
+    )
+}
+
+fn normalize_mail_name(
+    _lookup: &dyn ConfigValueLookup,
+    key: &str,
+    value: &str,
+) -> ConfigCoreResult<String> {
+    normalize_mail_setting(
+        key,
+        value,
+        |value| value.parse::<aster_forge_mail::MailFromName>(),
+        aster_forge_mail::MailFromName::into_string,
+    )
+}
+
+fn normalize_mail_security(
+    _lookup: &dyn ConfigValueLookup,
+    key: &str,
+    value: &str,
+) -> ConfigCoreResult<String> {
+    crate::config::bool_like::parse_bool_like(value)
+        .map(|enabled| enabled.to_string())
+        .ok_or_else(|| {
+            ConfigCoreError::rejected_value(
+                key,
+                crate::errors::AsterError::validation_error(
+                    "mail_security must be a boolean value",
+                ),
+            )
+        })
+}
 
 fn normalize_mail_template_subject(
     _lookup: &dyn ConfigValueLookup,
     key: &str,
     value: &str,
 ) -> ConfigCoreResult<String> {
-    map_mail_normalizer_result(
-        aster_forge_mail::normalize_mail_template_subject_config_value(key, value),
+    normalize_mail_setting(
+        key,
+        value,
+        |value| value.parse::<aster_forge_mail::MailTemplateSubject>(),
+        aster_forge_mail::MailTemplateSubject::into_string,
     )
 }
 
@@ -719,14 +765,17 @@ fn normalize_mail_template_body(
     key: &str,
     value: &str,
 ) -> ConfigCoreResult<String> {
-    map_mail_normalizer_result(aster_forge_mail::normalize_mail_template_body_config_value(
-        key, value,
-    ))
+    normalize_mail_setting(
+        key,
+        value,
+        |value| value.parse::<aster_forge_mail::MailTemplateBody>(),
+        aster_forge_mail::MailTemplateBody::into_string,
+    )
 }
 
 fn validate_email_code_mail_settings(
     lookup: &dyn ConfigValueLookup,
-    _key: &str,
+    key: &str,
     normalized_value: &str,
 ) -> ConfigCoreResult<()> {
     if normalized_value != "true" {
@@ -761,8 +810,11 @@ fn validate_email_code_mail_settings(
     if settings.is_ready_for_delivery() {
         Ok(())
     } else {
-        Err(ConfigCoreError::invalid_value(
-            "email code MFA requires complete SMTP mail configuration",
+        Err(ConfigCoreError::rejected_value(
+            key,
+            crate::errors::AsterError::validation_error(
+                "email code MFA requires complete SMTP mail configuration",
+            ),
         ))
     }
 }

@@ -11,6 +11,8 @@ use serde::{Deserialize, Serialize};
 #[cfg(all(debug_assertions, feature = "openapi"))]
 use utoipa::ToSchema;
 
+use aster_forge_utils::reverse_dns::{ReverseDns, ReverseDnsError};
+
 /// Envelope layout version for persisted connector configuration payloads.
 ///
 /// Decoders reject any envelope whose `format_version` differs from this
@@ -336,38 +338,54 @@ macro_rules! storage_connector_schema_impl {
 
 /// Stable connector/plugin identifier.
 ///
-/// Built-in connectors use reverse-DNS-style identifiers such as
-/// `asterdrive.storage.local`. Dynamically loaded plugins use the same type and
-/// registry path, so core code never needs a built-in connector enum.
-#[derive(Debug, Clone, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize, Deserialize)]
+/// Built-in connectors use reverse-DNS identifiers such as
+/// `asterdrive.storage.local`; dynamically loaded plugins use their own reverse-DNS
+/// namespace. The value is validated by Forge's [`ReverseDns`]: a literal is checked at
+/// compile time and a runtime value is parsed once at the boundary, so an unvalidated id
+/// cannot exist.
+#[derive(Debug, Clone, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize)]
 #[serde(transparent)]
-#[cfg_attr(all(debug_assertions, feature = "openapi"), derive(ToSchema))]
-pub struct ConnectorId(String);
+#[cfg_attr(
+    all(debug_assertions, feature = "openapi"),
+    derive(ToSchema),
+    schema(value_type = String)
+)]
+pub struct ConnectorId(ReverseDns);
 
 impl ConnectorId {
-    /// Wraps a raw identifier string without validating it.
+    /// A literal connector id, validated at compile time in a `const` item.
     ///
-    /// Callers must run [`ConnectorId::validate`] before persisting or
-    /// registering the value; the constructor stays infallible so descriptors
-    /// and constants can be built inline.
-    pub fn declared(value: impl Into<String>) -> Self {
-        Self(value.into())
+    /// # Panics
+    ///
+    /// When `value` is not a reverse-DNS identifier; in a `const` item that is a compile error.
+    #[must_use]
+    pub const fn new(value: &'static str) -> Self {
+        Self(ReverseDns::new(value))
     }
 
-    /// Returns the identifier text, including content that has not passed
-    /// [`ConnectorId::validate`].
+    /// Validates a runtime connector id (a plugin registration or a stored value).
+    ///
+    /// # Errors
+    ///
+    /// [`ReverseDnsError`] naming the rule the value broke; it never repeats the value.
+    pub fn parse(value: &str) -> Result<Self, ReverseDnsError> {
+        ReverseDns::parse(value).map(Self)
+    }
+
+    /// Returns the identifier text.
     pub fn as_str(&self) -> &str {
-        &self.0
+        self.0.as_str()
     }
+}
 
-    /// Checks the identifier against the portable registry format.
-    ///
-    /// A valid identifier is 3-128 bytes of lowercase ASCII letters, digits,
-    /// `.`, `-` or `_`, with no leading, trailing, or repeated dots. Returns
-    /// [`ConnectorIdError`] when the value does not fit; the built-in and
-    /// plugin registries share this rule.
-    pub fn validate(&self) -> Result<(), ConnectorIdError> {
-        validate_connector_id(self.as_str())
+impl<'de> Deserialize<'de> for ConnectorId {
+    fn deserialize<D>(deserializer: D) -> Result<Self, D::Error>
+    where
+        D: serde::Deserializer<'de>,
+    {
+        let value = String::deserialize(deserializer)?;
+        Self::parse(&value)
+            .map_err(|error| serde::de::Error::custom(format!("invalid connector id: {error}")))
     }
 }
 
@@ -375,39 +393,6 @@ impl fmt::Display for ConnectorId {
     fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
         formatter.write_str(self.as_str())
     }
-}
-
-/// The connector identifier does not satisfy the portable registry format.
-///
-/// Carries no payload; the [`fmt::Display`] implementation states the accepted
-/// format so callers can surface it directly.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct ConnectorIdError;
-
-impl fmt::Display for ConnectorIdError {
-    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
-        formatter.write_str(
-            "connector id must be 3-128 lowercase ASCII letters, digits, '.', '-' or '_' and contain no empty segments",
-        )
-    }
-}
-
-impl std::error::Error for ConnectorIdError {}
-
-fn validate_connector_id(value: &str) -> Result<(), ConnectorIdError> {
-    if !(3..=128).contains(&value.len())
-        || value.starts_with('.')
-        || value.ends_with('.')
-        || value.contains("..")
-        || value.bytes().any(|byte| {
-            !byte.is_ascii_lowercase()
-                && !byte.is_ascii_digit()
-                && !matches!(byte, b'.' | b'-' | b'_')
-        })
-    {
-        return Err(ConnectorIdError);
-    }
-    Ok(())
 }
 
 /// Persisted configuration for exactly one connector.
@@ -572,7 +557,8 @@ mod tests {
             "com.example.archive_storage",
             "io.example.storage-v2",
         ] {
-            ConnectorId::declared(value).validate().unwrap();
+            let parsed = ConnectorId::parse(value).unwrap();
+            assert_eq!(parsed.as_str(), value);
         }
     }
 
@@ -585,15 +571,25 @@ mod tests {
             "example..storage",
             "example/storage",
             "存储.plugin",
+            "single",
         ] {
-            assert!(ConnectorId::declared(value).validate().is_err(), "{value}");
+            assert!(ConnectorId::parse(value).is_err(), "{value}");
         }
+    }
+
+    #[test]
+    fn connector_id_deserialization_rejects_malformed_stored_values() {
+        let error = serde_json::from_str::<ConnectorId>(r#""INVALID ID""#).unwrap_err();
+        assert!(
+            error.to_string().contains("invalid connector id"),
+            "{error}"
+        );
     }
 
     #[test]
     fn connector_config_envelope_round_trips_unknown_values() {
         let envelope = ConnectorConfigEnvelope::new(
-            ConnectorId::declared("com.example.storage"),
+            ConnectorId::new("com.example.storage"),
             17,
             BTreeMap::from([(
                 "opaque".to_string(),
@@ -614,7 +610,7 @@ mod tests {
 
     #[test]
     fn typed_codec_round_trips_and_rejects_contract_mismatches() {
-        let connector_id = ConnectorId::declared("com.example.storage");
+        let connector_id = ConnectorId::new("com.example.storage");
         let raw = encode_connector_config(
             connector_id.clone(),
             4,
@@ -630,11 +626,7 @@ mod tests {
             }
         );
         assert!(matches!(
-            decode_connector_config::<TypedConfig>(
-                &raw,
-                &ConnectorId::declared("com.example.other"),
-                4
-            ),
+            decode_connector_config::<TypedConfig>(&raw, &ConnectorId::new("com.example.other"), 4),
             Err(ConnectorConfigCodecError::ConnectorIdMismatch { .. })
         ));
         assert!(matches!(
