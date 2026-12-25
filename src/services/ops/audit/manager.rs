@@ -56,7 +56,7 @@ pub struct AuditLogInput<'a> {
 ///
 /// The key is random per call: callers never retry a best-effort event themselves, and the
 /// writer reuses the key for every retry of the same queued batch.
-fn audit_log_request(
+pub(crate) fn audit_log_request(
     ctx: &AuditContext,
     action: AuditAction,
     entity_type: AuditEntityType,
