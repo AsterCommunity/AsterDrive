@@ -17,9 +17,17 @@ use aster_drive_model::types::user::UserEmailClaimKind;
 use aster_drive_model::types::{UserRole, UserStatus, VerificationChannel, VerificationPurpose};
 use aster_forge_crypto as hash;
 use aster_forge_db::transaction;
+use aster_forge_utils::idempotency_key::IdempotencyKey;
 use aster_forge_utils::numbers::u64_to_i64;
 
 use super::validation::{normalize_email, normalize_username, validate_password};
+
+/// Deterministic outbox idempotency key for a flow's mail, derived from a non-secret
+/// unique value (a token hash, row id, or version) so a transaction retry reuses one row.
+pub(crate) fn mail_idempotency_key(purpose: &str, unique: &str) -> Result<IdempotencyKey> {
+    IdempotencyKey::parse(&format!("{purpose}:{unique}"))
+        .map_err(|_| AsterError::internal_error("invalid mail idempotency key"))
+}
 
 /// Real-looking Argon2id hash verified against failed logins for unknown
 /// identifiers, keeping the response cost of "user not found" and "wrong

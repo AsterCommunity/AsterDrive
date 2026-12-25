@@ -14,12 +14,14 @@ use crate::errors::{AsterError, Result, auth_forbidden_with_code, validation_err
 use crate::runtime::SharedRuntimeState;
 use crate::services::commit_effects::CommitEffects;
 use crate::services::{mail::outbox, mail::template::MailTemplatePayload};
+use aster_forge_crypto as hash;
+use aster_forge_mail::MailSupersede;
 use aster_drive_model::types::{UserRole, UserStatus, VerificationPurpose};
 
 use super::shared::{
     CreateUserWithRoleInput, create_first_admin, create_user_with_role, find_user_by_identifier,
     hash_new_password, is_active_verification_request_error, issue_contact_verification_token,
-    resend_allowed,
+    mail_idempotency_key, resend_allowed,
 };
 use super::{
     AuthUserInfo, UserAuditInfo, ensure_password_login_enabled, is_email_verified, user_audit_info,
@@ -177,13 +179,19 @@ pub async fn register(
                     policy.register_activation_ttl_secs,
                 )
                 .await?;
-                outbox::enqueue(
-                    txn,
+                let key = mail_idempotency_key(
+                    "register-activation",
+                    &hash::sha256_hex(token.as_bytes()),
+                )?;
+                let payload =
+                    MailTemplatePayload::register_activation(&user.username, &token, &site_name);
+                let request = payload.outbox_create(
+                    key,
                     &user.email,
                     Some(&user.username),
-                    MailTemplatePayload::register_activation(&user.username, &token, &site_name),
-                )
-                .await?;
+                    MailSupersede::Unsent,
+                )?;
+                outbox::enqueue(state, txn, request).await?;
             }
             if user.policy_group_id.is_some() {
                 effects.publish_user_policy_group(user.id, user.policy_group_id, "register");
@@ -192,6 +200,9 @@ pub async fn register(
         },
     )
     .await?;
+    if auth_policy.register_activation_enabled {
+        state.mail_outbox_wakeup().notify();
+    }
 
     tracing::debug!(
         user_id = user.id,
@@ -278,14 +289,12 @@ pub async fn resend_register_activation(
         }
         Err(err) => return Err(err),
     };
-    outbox::enqueue(
-        &txn,
-        &user.email,
-        Some(&user.username),
-        MailTemplatePayload::register_activation(&user.username, &token, &site_name),
-    )
-    .await?;
+    let key = mail_idempotency_key("register-activation", &hash::sha256_hex(token.as_bytes()))?;
+    let payload = MailTemplatePayload::register_activation(&user.username, &token, &site_name);
+    let request = payload.outbox_create(key, &user.email, Some(&user.username), MailSupersede::Unsent)?;
+    outbox::enqueue(state, &txn, request).await?;
     transaction::commit(txn).await?;
+    state.mail_outbox_wakeup().notify();
 
     Ok(RegisterActivationResendOutcome::Sent(user_audit_info(
         &user,

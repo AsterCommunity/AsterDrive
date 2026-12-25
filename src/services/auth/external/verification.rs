@@ -18,6 +18,7 @@ use crate::services::commit_effects::CommitEffects;
 use crate::services::{mail::outbox, mail::sender, mail::template::MailTemplatePayload};
 use aster_drive_model::entities::{external_auth_email_verification_flow, external_auth_provider};
 use aster_forge_external_auth::provider::normalize as external_auth_normalize;
+use aster_forge_mail::MailSupersede;
 use aster_forge_utils::numbers::u64_to_i64;
 
 use super::normalize::normalize_email_for_external_auth;
@@ -182,19 +183,19 @@ pub async fn start_email_verification(
                 "external auth email verification request has already been started",
             )
         })?;
-        outbox::enqueue(
-            &txn,
+        let key = crate::services::auth::local::shared::mail_idempotency_key(
+            "external-auth-verification",
+            &verification_token_hash,
+        )?;
+        let payload = MailTemplatePayload::external_auth_email_verification(
             &email,
-            None,
-            MailTemplatePayload::external_auth_email_verification(
-                &email,
-                &verification_token,
-                &provider_name,
-                &site_name,
-                &expires_in,
-            ),
-        )
-        .await?;
+            &verification_token,
+            &provider_name,
+            &site_name,
+            &expires_in,
+        );
+        let request = payload.outbox_create(key, &email, None, MailSupersede::Unsent)?;
+        outbox::enqueue(state, &txn, request).await?;
         Ok(())
     }
     .await;
@@ -202,6 +203,7 @@ pub async fn start_email_verification(
     match result {
         Ok(()) => {
             transaction::commit(txn).await?;
+            state.mail_outbox_wakeup().notify();
             Ok(ExternalAuthEmailVerificationStartResponse {
                 message: "external auth email verification email sent".to_string(),
             })
@@ -381,20 +383,21 @@ pub(super) fn ensure_recovery_browser(
 /// The final full-authentication transaction owns the identity change. It holds the account and
 /// flow guards, rechecks provider/domain/identity ownership and consumes the flow exactly once.
 /// Errors roll back factor consumption and session creation in the caller's transaction too.
-pub(crate) async fn complete_pending_link<C: sea_orm::ConnectionTrait>(
-    db: &C,
+pub(crate) async fn complete_pending_link(
+    state: &impl SharedRuntimeState,
+    txn: &impl aster_forge_db::transaction::InTransaction,
     pending: &super::PendingExternalLink,
     user: &aster_drive_model::entities::user::Model,
     audit_info: &crate::services::ops::audit::AuditRequestInfo,
 ) -> Result<()> {
-    let flow = external_auth_email_verification_flow_repo::lock_by_id(db, pending.flow_id)
+    let flow = external_auth_email_verification_flow_repo::lock_by_id(txn, pending.flow_id)
         .await?
         .ok_or_else(|| {
             AsterError::contact_verification_invalid("external recovery flow unavailable")
         })?;
     ensure_recovery_browser(&flow, Some(&pending.browser_pfoxum))?;
     ensure_external_recovery_can_process(&flow, Utc::now())?;
-    let provider = external_auth_provider_repo::lock_by_id(db, flow.provider_id).await?;
+    let provider = external_auth_provider_repo::lock_by_id(txn, flow.provider_id).await?;
     if !provider.enabled {
         return Err(AsterError::auth_forbidden(
             "external auth provider is disabled",
@@ -426,7 +429,7 @@ pub(crate) async fn complete_pending_link<C: sea_orm::ConnectionTrait>(
         None => super::resolution::claims_without_provider_email(&flow),
     };
     let resolved = super::resolution::link_external_auth_identity_to_authenticated_user(
-        db,
+        txn,
         &provider,
         &claims,
         user.clone(),
@@ -436,15 +439,32 @@ pub(crate) async fn complete_pending_link<C: sea_orm::ConnectionTrait>(
     if resolved.linked {
         // A pending first-factor flow is not a completed link. Persist the security event only
         // with the identity/session transaction, so cancellation and rollback leave no false audit.
-        aster_forge_db::create_audit_log_row(db, aster_forge_db::AuditLogCreate {
+        let request = aster_forge_audit::AuditLogCreate {
+            idempotency_key: aster_forge_utils::idempotency_key::IdempotencyKey::parse(&format!(
+                "external-auth-link:{}:{}",
+                flow.id, user.id
+            ))
+            .map_err(|_| AsterError::internal_error("invalid audit idempotency key"))?,
             user_id: user.id,
-            action: aster_drive_model::types::AuditAction::UserExternalAuthLink.as_str().to_string(),
-            entity_type: crate::services::ops::audit::AuditEntityType::ExternalAuthIdentity.as_str().to_string(), entity_id: None, entity_name: Some(provider.key.clone()),
+            action: aster_drive_model::types::AuditAction::UserExternalAuthLink
+                .as_str()
+                .to_string(),
+            entity_type: crate::services::ops::audit::AuditEntityType::ExternalAuthIdentity
+                .as_str()
+                .to_string(),
+            entity_id: None,
+            entity_name: Some(provider.key.clone()),
             details: Some(serde_json::json!({"provider_key":provider.key,"issuer":flow.identity_namespace,"subject":flow.subject,"linked":true,"auto_provisioned":false}).to_string()),
-            ip_address: audit_info.ip_address.clone(), user_agent: audit_info.user_agent.clone(), created_at: Utc::now(),
-        }).await?;
+            ip_address: audit_info.ip_address.clone(),
+            user_agent: audit_info.user_agent.clone(),
+        };
+        state
+            .audit_store()
+            .create_in(txn, request)
+            .await
+            .map_err(|error| AsterError::database_operation(error.to_string()))?;
     }
-    match external_auth_email_verification_flow_repo::mark_consumed_if_unused(db, flow.id).await? {
+    match external_auth_email_verification_flow_repo::mark_consumed_if_unused(txn, flow.id).await? {
         true => Ok(()),
         false => Err(AsterError::contact_verification_invalid(
             "external recovery already consumed",

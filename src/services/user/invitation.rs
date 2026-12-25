@@ -17,15 +17,19 @@ use crate::services::commit_effects::CommitEffects;
 use crate::services::{
     auth::local::{
         ensure_password_login_enabled,
-        shared::{CreateUserWithRoleInput, create_user_with_role, hash_new_password},
+        shared::{
+            CreateUserWithRoleInput, create_user_with_role, hash_new_password,
+            mail_idempotency_key,
+        },
     },
     mail::outbox,
     mail::template::MailTemplatePayload,
 };
 use aster_drive_model::entities::{user, user_invitation};
 use aster_drive_model::types::{UserInvitationStatus, UserRole, UserStatus};
-use aster_forge_api::{CursorPage, DateTimeIdCursor, PageLimit};
+use aster_forge_api::{CursorPage, PageLimit, StringIdCursor};
 use aster_forge_crypto as hash;
+use aster_forge_mail::MailSupersede;
 use aster_forge_utils::{id, numbers::u64_to_i64};
 
 /// Admin-facing view of one user invitation.
@@ -129,13 +133,15 @@ pub async fn create_invitation(
         )
         .await?;
 
-        outbox::enqueue(
-            &txn,
+        let key = mail_idempotency_key("user-invitation", &invitation.id.to_string())?;
+        let payload = MailTemplatePayload::user_invitation(
             &email,
-            None,
-            MailTemplatePayload::user_invitation(&email, &invitation_url, &site_name, &expires_in),
-        )
-        .await?;
+            &invitation_url,
+            &site_name,
+            &expires_in,
+        );
+        let request = payload.outbox_create(key, &email, None, MailSupersede::Unsent)?;
+        outbox::enqueue(state, &txn, request).await?;
 
         Ok::<_, AsterError>(invitation)
     }
@@ -143,6 +149,7 @@ pub async fn create_invitation(
     let invitation = match result {
         Ok(invitation) => {
             transaction::commit(txn).await?;
+            state.mail_outbox_wakeup().notify();
             invitation
         }
         Err(error) => {
@@ -160,8 +167,8 @@ pub async fn create_invitation(
 pub async fn list_invitations(
     state: &impl SharedRuntimeState,
     limit: PageLimit,
-    cursor: Option<(DateTime<Utc>, i64)>,
-) -> Result<CursorPage<AdminUserInvitationInfo, DateTimeIdCursor>> {
+    cursor: Option<(String, i64)>,
+) -> Result<CursorPage<AdminUserInvitationInfo, StringIdCursor>> {
     let page = user_invitation_repo::find_cursor(state.writer_db(), limit, cursor).await?;
     let items = page
         .items
