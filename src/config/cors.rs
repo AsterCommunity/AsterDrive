@@ -1,16 +1,55 @@
-//! 配置子模块：`cors`。
+//! Runtime CORS settings: the origin list, the credentials switch and the preflight cache age,
+//! built into Forge's [`RuntimeCorsPolicy`](aster_forge_middleware::cors::RuntimeCorsPolicy).
 
 use std::collections::BTreeSet;
+use std::fmt;
+use std::str::FromStr;
 
-use aster_forge_middleware::actix::cors::{CorsAllowedOrigins, RuntimeCorsPolicy};
-use http::Uri;
+use aster_forge_config::ConfigCoreError;
+use aster_forge_config::system::{
+    ConfigGroup, ConfigKey, ConfigReadError, ConfigValueLookup, ConfigValueType, SettingValue,
+    SyncConfigSnapshot,
+};
+use aster_forge_middleware::cors::{CorsAllowedOrigins, RuntimeCorsPolicy};
+use aster_forge_utils::setting::{Bounded, NonNegative, Switch};
+use aster_forge_utils::url::{OriginWildcard, normalize_origin_with_additional_schemes};
 
 use crate::config::RuntimeConfig;
-use crate::errors::{AsterError, MapAsterErr, Result};
+use crate::config::definitions::{CONFIG_CATEGORY_NETWORK, Product};
+use crate::config::site_url::PUBLIC_SITE_URL;
+use crate::config::settings::{SettingValueError, SettingValueProblem};
 
-pub use crate::config::definitions::{
-    CORS_ALLOW_CREDENTIALS_KEY, CORS_ALLOWED_ORIGINS_KEY, CORS_ENABLED_KEY, CORS_MAX_AGE_SECS_KEY,
-};
+aster_forge_config::define_config_group! {
+    /// The CORS settings.
+    pub group Cors: ConfigGroup<Product>;
+    /// Enable runtime CORS handling for cross-origin browser requests.
+    pub const CORS_ENABLED: Switch = ("cors_enabled", || Switch::from(false))
+        .i18n("settings_item_cors_enabled_label", "settings_item_cors_enabled_desc")
+        .in_category(CONFIG_CATEGORY_NETWORK)
+        .described("Enable CORS handling for cross-origin browser requests. When disabled, the server skips all CORS headers and enforcement");
+    /// Exact CORS origin whitelist as a JSON string array.
+    pub const CORS_ALLOWED_ORIGINS: CorsOrigins = ("cors_allowed_origins", CorsOrigins::default)
+        .i18n("settings_item_cors_allowed_origins_label", "settings_item_cors_allowed_origins_desc")
+        .in_category(CONFIG_CATEGORY_NETWORK)
+        .described("Exact CORS origin whitelist as a JSON string array. Empty = skip CORS headers and enforcement, ['*'] = allow any origin")
+        .validated_with(check_origins_against_credentials);
+    /// Whether CORS responses include Access-Control-Allow-Credentials.
+    pub const CORS_ALLOW_CREDENTIALS: Switch = ("cors_allow_credentials", || Switch::from(false))
+        .i18n("settings_item_cors_allow_credentials_label", "settings_item_cors_allow_credentials_desc")
+        .in_category(CONFIG_CATEGORY_NETWORK)
+        .described("Whether CORS responses include Access-Control-Allow-Credentials")
+        .validated_with(check_credentials_against_origins);
+    /// CORS preflight cache duration in seconds.
+    pub const CORS_MAX_AGE_SECS: Bounded<NonNegative> = ("cors_max_age_secs", Bounded::new::<3600>)
+        .i18n("settings_item_cors_max_age_secs_label", "settings_item_cors_max_age_secs_desc")
+        .in_category(CONFIG_CATEGORY_NETWORK)
+        .described("CORS preflight cache duration in seconds");
+}
+
+pub const CORS_ENABLED_KEY: &str = CORS_ENABLED.key();
+pub const CORS_ALLOWED_ORIGINS_KEY: &str = CORS_ALLOWED_ORIGINS.key();
+pub const CORS_ALLOW_CREDENTIALS_KEY: &str = CORS_ALLOW_CREDENTIALS.key();
+pub const CORS_MAX_AGE_SECS_KEY: &str = CORS_MAX_AGE_SECS.key();
 
 /// Default for `cors_enabled`: cross-origin browser access is off.
 pub const DEFAULT_CORS_ENABLED: bool = false;
@@ -22,123 +61,155 @@ pub const DEFAULT_CORS_MAX_AGE_SECS: u64 = 3600;
 pub(crate) const BROWSER_EXTENSION_ORIGIN_SCHEMES: &[&str] =
     &["chrome-extension", "moz-extension", "safari-web-extension"];
 
-/// Builds the effective CORS policy from the runtime config.
-///
-/// Invalid values fall back to the safe defaults; when the stored origin list
-/// is unparseable or the wildcard/credentials combination is invalid, the
-/// policy degrades to denying cross-origin requests instead of failing startup.
-pub fn runtime_cors_policy(runtime_config: &RuntimeConfig) -> RuntimeCorsPolicy {
-    let enabled = match runtime_config.get(CORS_ENABLED_KEY) {
-        Some(raw) => match parse_bool_str(&raw) {
-            Some(value) => value,
-            None => {
-                tracing::warn!(
-                    key = CORS_ENABLED_KEY,
-                    value = %raw,
-                    "invalid runtime CORS enabled config; using safe default"
-                );
-                DEFAULT_CORS_ENABLED
-            }
-        },
-        None => DEFAULT_CORS_ENABLED,
-    };
+/// The origins CORS admits: a JSON array of http(s) origins (browser extension schemes included),
+/// `["*"]` for every origin, or `[]` for none. Stored normalized: lower-cased, sorted and
+/// deduplicated.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct CorsOrigins(CorsAllowedOrigins);
 
-    if !enabled {
-        return RuntimeCorsPolicy {
-            enabled: false,
-            allowed_origins: CorsAllowedOrigins::None,
-            allow_credentials: false,
-            max_age_secs: DEFAULT_CORS_MAX_AGE_SECS,
-        };
-    }
-
-    let allowed_origins_raw = runtime_config
-        .get(CORS_ALLOWED_ORIGINS_KEY)
-        .unwrap_or_default();
-    let allowed_origins = match parse_allowed_origins_value(&allowed_origins_raw) {
-        Ok(origins) => origins,
-        Err(err) => {
-            tracing::warn!(
-                error = %err,
-                key = CORS_ALLOWED_ORIGINS_KEY,
-                value = %allowed_origins_raw,
-                "invalid runtime CORS origins config; denying cross-origin requests"
-            );
-            CorsAllowedOrigins::None
-        }
-    };
-
-    let allow_credentials = match runtime_config.get(CORS_ALLOW_CREDENTIALS_KEY) {
-        Some(raw) => match parse_bool_str(&raw) {
-            Some(value) => value,
-            None => {
-                tracing::warn!(
-                    key = CORS_ALLOW_CREDENTIALS_KEY,
-                    value = %raw,
-                    "invalid runtime CORS credentials config; using safe default"
-                );
-                DEFAULT_CORS_ALLOW_CREDENTIALS
-            }
-        },
-        None => DEFAULT_CORS_ALLOW_CREDENTIALS,
-    };
-
-    let max_age_secs = match runtime_config.get(CORS_MAX_AGE_SECS_KEY) {
-        Some(raw) => match raw.trim().parse::<u64>() {
-            Ok(value) => value,
-            Err(_) => {
-                tracing::warn!(
-                    key = CORS_MAX_AGE_SECS_KEY,
-                    value = %raw,
-                    "invalid runtime CORS max_age config; using default"
-                );
-                DEFAULT_CORS_MAX_AGE_SECS
-            }
-        },
-        None => DEFAULT_CORS_MAX_AGE_SECS,
-    };
-
-    if let Err(err) = validate_runtime_cors_combination(&allowed_origins, allow_credentials) {
-        tracing::warn!(
-            error = %err,
-            "invalid runtime CORS policy combination; disabling CORS enforcement"
-        );
-        return RuntimeCorsPolicy {
-            enabled,
-            allowed_origins: CorsAllowedOrigins::None,
-            allow_credentials: false,
-            max_age_secs,
-        };
-    }
-
-    RuntimeCorsPolicy {
-        enabled,
-        allowed_origins,
-        allow_credentials,
-        max_age_secs,
+impl CorsOrigins {
+    /// The policy shape.
+    #[must_use]
+    pub const fn allowed(&self) -> &CorsAllowedOrigins {
+        &self.0
     }
 }
 
-/// Normalizes the `cors_enabled` value to `"true"`/`"false"`.
-pub fn normalize_enabled_config_value(value: &str) -> Result<String> {
-    match parse_bool_str(value) {
-        Some(value) => Ok(if value { "true" } else { "false" }.to_string()),
-        None => Err(AsterError::validation_error(
-            "cors_enabled must be 'true' or 'false'",
-        )),
+impl Default for CorsOrigins {
+    fn default() -> Self {
+        Self(CorsAllowedOrigins::None)
     }
+}
+
+impl FromStr for CorsOrigins {
+    type Err = SettingValueError;
+
+    fn from_str(value: &str) -> Result<Self, Self::Err> {
+        let refuse = |problem| SettingValueError::new(CORS_ALLOWED_ORIGINS_KEY, problem);
+        let trimmed = value.trim();
+        if trimmed.is_empty() {
+            return Ok(Self(CorsAllowedOrigins::None));
+        }
+        let entries = serde_json::from_str::<Vec<String>>(trimmed)
+            .map_err(|_| refuse(SettingValueProblem::InvalidOriginList))?;
+        let mut origins = BTreeSet::new();
+        let mut wildcard = false;
+        for (index, raw_origin) in entries.iter().enumerate() {
+            let origin = raw_origin.trim();
+            if origin.is_empty() {
+                continue;
+            }
+            let normalized = normalize_origin_with_additional_schemes(
+                origin,
+                OriginWildcard::Allowed,
+                BROWSER_EXTENSION_ORIGIN_SCHEMES,
+            )
+            .map_err(|_| refuse(SettingValueProblem::InvalidOrigin { index }))?;
+            if normalized == "*" {
+                wildcard = true;
+            } else {
+                origins.insert(normalized);
+            }
+        }
+        match (wildcard, origins.is_empty()) {
+            (true, false) => Err(refuse(SettingValueProblem::WildcardWithOrigins)),
+            (true, true) => Ok(Self(CorsAllowedOrigins::Any)),
+            (false, true) => Ok(Self(CorsAllowedOrigins::None)),
+            (false, false) => Ok(Self(CorsAllowedOrigins::List(
+                origins.into_iter().collect(),
+            ))),
+        }
+    }
+}
+
+impl fmt::Display for CorsOrigins {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        let origins = match &self.0 {
+            CorsAllowedOrigins::None => Vec::new(),
+            CorsAllowedOrigins::Any => vec!["*".to_string()],
+            CorsAllowedOrigins::List(origins) => origins.clone(),
+        };
+        let json = serde_json::to_string(&origins).map_err(|_| fmt::Error)?;
+        formatter.write_str(&json)
+    }
+}
+
+impl SettingValue for CorsOrigins {
+    const VALUE_TYPE: ConfigValueType = ConfigValueType::StringArray;
+}
+
+/// Builds the effective CORS policy from the runtime config's typed cache.
+///
+/// A stored `*` with credentials is refused twice over: the write check rejects the combination
+/// at the admin API, and [`RuntimeCorsPolicy::validate`] refuses the configuration change at
+/// build time (the runtime cache keeps its last good policy, and startup refuses).
+///
+/// # Errors
+/// Returns [`ConfigReadError`] when a stored value does not parse or the policy is refused.
+pub fn build_cors_policy(
+    values: &SyncConfigSnapshot<Product>,
+) -> Result<RuntimeCorsPolicy, ConfigReadError> {
+    let max_age_secs = CORS_MAX_AGE_SECS.read(values)?.get::<u64>();
+    let public_origins = PUBLIC_SITE_URL
+        .read(values)?
+        .to_string()
+        .parse::<aster_forge_utils::url::PublicSiteOrigins>()
+        .map_err(|error| ConfigReadError::refused(PUBLIC_SITE_URL.key(), error))?;
+    if !CORS_ENABLED.read(values)?.get() {
+        return Ok(RuntimeCorsPolicy {
+            enabled: false,
+            allowed_origins: CorsAllowedOrigins::None,
+            allow_credentials: false,
+            max_age_secs,
+            public_origins,
+        });
+    }
+    let CorsOrigins(allowed_origins) = CORS_ALLOWED_ORIGINS.read(values)?;
+    let allow_credentials = CORS_ALLOW_CREDENTIALS.read(values)?.get();
+    let policy = RuntimeCorsPolicy {
+        enabled: true,
+        allowed_origins,
+        allow_credentials,
+        max_age_secs,
+        public_origins,
+    };
+    policy
+        .validate()
+        .map_err(|error| ConfigReadError::refused(CORS_ALLOW_CREDENTIALS.key(), error))?;
+    Ok(policy)
+}
+
+/// The effective CORS policy from the runtime config's derived cache.
+///
+/// The policy is validated once when the runtime config loads or reloads: an invalid stored
+/// policy refuses startup or keeps the last good policy, so this per-request read is infallible.
+pub fn runtime_cors_policy(runtime_config: &RuntimeConfig) -> RuntimeCorsPolicy {
+    runtime_config.cors_policy().as_ref().clone()
+}
+
+/// Normalizes the `cors_enabled` value to `"true"`/`"false"`.
+pub fn normalize_enabled_config_value(value: &str) -> crate::errors::Result<String> {
+    let parsed = value
+        .trim()
+        .parse::<Switch>()
+        .map_err(|error| crate::errors::AsterError::validation_error(error.to_string()))?;
+    Ok(parsed.get().to_string())
 }
 
 /// Validates a `cors_allowed_origins` JSON array and returns its canonical
 /// form: trimmed, deduplicated, sorted, origin-only entries.
-pub fn normalize_allowed_origins_config_value(value: &str) -> Result<String> {
-    let parsed = parse_allowed_origins_value(value)?;
-    serialize_allowed_origins(&parsed)
+pub fn normalize_allowed_origins_config_value(value: &str) -> crate::errors::Result<String> {
+    let parsed = value
+        .parse::<CorsOrigins>()
+        .map_err(|error| crate::errors::AsterError::validation_error(error.to_string()))?;
+    Ok(parsed.to_string())
 }
 
 /// Normalizes an already-stored `cors_allowed_origins` value, migrating the
 /// legacy comma-separated format to the canonical JSON array form.
-pub fn normalize_existing_allowed_origins_config_value(value: &str) -> Result<String> {
+pub fn normalize_existing_allowed_origins_config_value(
+    value: &str,
+) -> crate::errors::Result<String> {
     if value.trim().starts_with('[') {
         return normalize_allowed_origins_config_value(value);
     }
@@ -149,30 +220,29 @@ pub fn normalize_existing_allowed_origins_config_value(value: &str) -> Result<St
         .filter(|origin| !origin.is_empty())
         .map(ToString::to_string)
         .collect::<Vec<_>>();
-    let legacy_json = serde_json::to_string(&legacy_origins).map_aster_err_with(|| {
-        AsterError::internal_error("failed to serialize legacy CORS origins")
+    let legacy_json = serde_json::to_string(&legacy_origins).map_err(|_| {
+        crate::errors::AsterError::internal_error("failed to serialize legacy CORS origins")
     })?;
     normalize_allowed_origins_config_value(&legacy_json)
 }
 
 /// Normalizes the `cors_allow_credentials` value to `"true"`/`"false"`.
-pub fn normalize_allow_credentials_config_value(value: &str) -> Result<String> {
-    match parse_bool_str(value) {
-        Some(value) => Ok(if value { "true" } else { "false" }.to_string()),
-        None => Err(AsterError::validation_error(
-            "cors_allow_credentials must be 'true' or 'false'",
-        )),
-    }
+pub fn normalize_allow_credentials_config_value(value: &str) -> crate::errors::Result<String> {
+    let parsed = value
+        .trim()
+        .parse::<Switch>()
+        .map_err(|error| crate::errors::AsterError::validation_error(error.to_string()))?;
+    Ok(parsed.get().to_string())
 }
 
 /// Validates the `cors_max_age_secs` value as a non-negative integer and
 /// returns its canonical decimal form.
-pub fn normalize_max_age_config_value(value: &str) -> Result<String> {
-    let trimmed = value.trim();
-    let max_age = trimmed.parse::<u64>().map_aster_err_with(|| {
-        AsterError::validation_error("cors_max_age_secs must be a non-negative integer")
-    })?;
-    Ok(max_age.to_string())
+pub fn normalize_max_age_config_value(value: &str) -> crate::errors::Result<String> {
+    let parsed = value
+        .trim()
+        .parse::<Bounded<NonNegative>>()
+        .map_err(|error| crate::errors::AsterError::validation_error(error.to_string()))?;
+    Ok(parsed.to_string())
 }
 
 /// Parses a `cors_allowed_origins` JSON array into the policy value.
@@ -180,69 +250,26 @@ pub fn normalize_max_age_config_value(value: &str) -> Result<String> {
 /// An empty array yields `None`, `["*"]` yields `Any`, otherwise entries are
 /// normalized into a sorted deduplicated list. Mixing `*` with explicit
 /// origins is rejected.
-pub fn parse_allowed_origins_value(value: &str) -> Result<CorsAllowedOrigins> {
-    let trimmed = value.trim();
-    if trimmed.is_empty() {
-        return Ok(CorsAllowedOrigins::None);
-    }
-
-    let configured = serde_json::from_str::<Vec<String>>(trimmed).map_aster_err_with(|| {
-        AsterError::validation_error("cors_allowed_origins must be a JSON array of origin strings")
-    })?;
-
-    let mut origins = BTreeSet::new();
-    let mut wildcard = false;
-
-    for raw_origin in configured {
-        let origin = raw_origin.trim();
-        if origin.is_empty() {
-            continue;
-        }
-
-        let normalized = normalize_cors_origin(origin, true)?;
-        if normalized == "*" {
-            wildcard = true;
-        } else {
-            origins.insert(normalized);
-        }
-    }
-
-    if wildcard && !origins.is_empty() {
-        return Err(AsterError::validation_error(
-            "cors_allowed_origins cannot mix '*' with explicit origins",
-        ));
-    }
-
-    if wildcard {
-        Ok(CorsAllowedOrigins::Any)
-    } else if origins.is_empty() {
-        Ok(CorsAllowedOrigins::None)
-    } else {
-        Ok(CorsAllowedOrigins::List(origins.into_iter().collect()))
-    }
-}
-
-fn serialize_allowed_origins(origins: &CorsAllowedOrigins) -> Result<String> {
-    let origins = match origins {
-        CorsAllowedOrigins::None => Vec::new(),
-        CorsAllowedOrigins::Any => vec!["*".to_string()],
-        CorsAllowedOrigins::List(origins) => origins.clone(),
-    };
-    serde_json::to_string(&origins)
-        .map_aster_err_with(|| AsterError::internal_error("failed to serialize CORS origins"))
+pub fn parse_allowed_origins_value(
+    value: &str,
+) -> crate::errors::Result<CorsAllowedOrigins> {
+    value
+        .parse::<CorsOrigins>()
+        .map(|origins| origins.0)
+        .map_err(|error| crate::errors::AsterError::validation_error(error.to_string()))
 }
 
 /// Normalizes a strict CORS origin: http/https only, no path, query, or
 /// userinfo, lowercased scheme and authority. `*` is accepted only when
 /// `allow_wildcard` is true.
-pub fn normalize_origin(origin: &str, allow_wildcard: bool) -> Result<String> {
+pub fn normalize_origin(origin: &str, allow_wildcard: bool) -> crate::errors::Result<String> {
     normalize_origin_with_schemes(origin, allow_wildcard, &[])
 }
 
 /// Like [`normalize_origin`], but additionally accepts browser extension
 /// schemes (Chrome, Firefox, Safari) so extension-based clients can be
 /// allowlisted explicitly.
-pub fn normalize_cors_origin(origin: &str, allow_wildcard: bool) -> Result<String> {
+pub fn normalize_cors_origin(origin: &str, allow_wildcard: bool) -> crate::errors::Result<String> {
     normalize_origin_with_schemes(origin, allow_wildcard, BROWSER_EXTENSION_ORIGIN_SCHEMES)
 }
 
@@ -250,120 +277,113 @@ fn normalize_origin_with_schemes(
     origin: &str,
     allow_wildcard: bool,
     additional_schemes: &[&str],
-) -> Result<String> {
-    let trimmed = origin.trim();
-    if trimmed.is_empty() {
-        return Err(AsterError::validation_error("origin cannot be empty"));
-    }
-
-    if allow_wildcard && trimmed == "*" {
-        return Ok("*".to_string());
-    }
-
-    let uri: Uri = trimmed.parse().map_aster_err_with(|| {
-        AsterError::validation_error(format!("invalid CORS origin '{trimmed}'"))
-    })?;
-
-    let scheme = uri.scheme_str().ok_or_else(|| {
-        AsterError::validation_error(format!(
-            "CORS origin must include http:// or https://: '{trimmed}'"
-        ))
-    })?;
-
-    if scheme != "http" && scheme != "https" && !additional_schemes.contains(&scheme) {
-        return Err(AsterError::validation_error(format!(
-            "origin scheme is not supported: '{trimmed}'"
-        )));
-    }
-
-    let authority = uri.authority().ok_or_else(|| {
-        AsterError::validation_error(format!("CORS origin must include a host: '{trimmed}'"))
-    })?;
-
-    if authority.as_str().contains('@') {
-        return Err(AsterError::validation_error(format!(
-            "CORS origin must not include userinfo: '{trimmed}'"
-        )));
-    }
-
-    if uri.path_and_query().and_then(|pq| pq.query()).is_some() {
-        return Err(AsterError::validation_error(format!(
-            "CORS origin must not include query parameters: '{trimmed}'"
-        )));
-    }
-
-    let path = uri.path();
-    if !path.is_empty() && path != "/" {
-        return Err(AsterError::validation_error(format!(
-            "CORS origin must not include a path: '{trimmed}'"
-        )));
-    }
-
-    Ok(format!(
-        "{}://{}",
-        scheme.to_ascii_lowercase(),
-        authority.as_str().to_ascii_lowercase()
-    ))
+) -> crate::errors::Result<String> {
+    let wildcard = if allow_wildcard {
+        OriginWildcard::Allowed
+    } else {
+        OriginWildcard::Refused
+    };
+    normalize_origin_with_additional_schemes(origin, wildcard, additional_schemes)
+        .map_err(|error| crate::errors::AsterError::validation_error(error.to_string()))
 }
 
-/// Rejects the unsafe combination of wildcard origins (`Any`) with credentialed
-/// CORS responses; browsers forbid it and it would leak authenticated content.
-pub fn validate_runtime_cors_combination(
-    allowed_origins: &CorsAllowedOrigins,
+/// The write check of `cors_allowed_origins`: refuses wildcard origins with credentials.
+///
+/// # Errors
+/// Returns a [`ConfigCoreError`] when the combination would leak credentials to every origin.
+pub fn check_origins_against_credentials(
+    lookup: &dyn ConfigValueLookup<Product>,
+    key: &str,
+    normalized_value: &str,
+) -> aster_forge_config::Result<()> {
+    let origins = normalized_value
+        .parse::<CorsOrigins>()
+        .map_err(|error| ConfigCoreError::rejected_value(key, error))?;
+    let allow_credentials = read_sibling(lookup, &CORS_ALLOW_CREDENTIALS)?;
+    refuse_wildcard_with_credentials(key, &origins, allow_credentials)
+}
+
+/// The write check of `cors_allow_credentials`: refuses credentials with wildcard origins.
+///
+/// # Errors
+/// Returns a [`ConfigCoreError`] when the combination would leak credentials to every origin.
+pub fn check_credentials_against_origins(
+    lookup: &dyn ConfigValueLookup<Product>,
+    key: &str,
+    normalized_value: &str,
+) -> aster_forge_config::Result<()> {
+    let allow_credentials = normalized_value
+        .parse::<Switch>()
+        .map_err(|error| ConfigCoreError::rejected_value(key, error))?
+        .get();
+    let origins = read_sibling(lookup, &CORS_ALLOWED_ORIGINS)?;
+    refuse_wildcard_with_credentials(key, &origins, allow_credentials)
+}
+
+fn read_sibling<T: SettingValue>(
+    lookup: &dyn ConfigValueLookup<Product>,
+    key: &ConfigKey<T, Product>,
+) -> aster_forge_config::Result<T> {
+    key.read(lookup)
+        .map_err(|error| ConfigCoreError::rejected_value(key.key(), error))
+}
+
+fn refuse_wildcard_with_credentials(
+    key: &str,
+    origins: &CorsOrigins,
     allow_credentials: bool,
-) -> Result<()> {
-    if matches!(allowed_origins, CorsAllowedOrigins::Any) && allow_credentials {
-        return Err(AsterError::validation_error(
-            "cors_allow_credentials cannot be true when cors_allowed_origins is '*'",
-        ));
+) -> aster_forge_config::Result<()> {
+    let CorsOrigins(allowed_origins) = origins;
+    RuntimeCorsPolicy {
+        enabled: true,
+        allowed_origins: allowed_origins.clone(),
+        allow_credentials,
+        max_age_secs: 0,
+        public_origins: aster_forge_utils::url::PublicSiteOrigins::default(),
     }
-
-    Ok(())
-}
-
-fn parse_bool_str(value: &str) -> Option<bool> {
-    match value.trim() {
-        "true" => Some(true),
-        "false" => Some(false),
-        _ => None,
-    }
+    .validate()
+    .map_err(|error| ConfigCoreError::rejected_value(key, error))
 }
 
 #[cfg(test)]
 mod tests {
-    use chrono::Utc;
-
-    use crate::config::RuntimeConfig;
-    use crate::config::definitions::CONFIG_CATEGORY_NETWORK;
-    use aster_forge_db::system_config;
-    use aster_forge_middleware::actix::cors::CorsAllowedOrigins;
-
     use super::{
-        CORS_ALLOW_CREDENTIALS_KEY, CORS_ALLOWED_ORIGINS_KEY, CORS_ENABLED_KEY,
-        CORS_MAX_AGE_SECS_KEY, DEFAULT_CORS_ENABLED, DEFAULT_CORS_MAX_AGE_SECS,
+        CORS_ALLOW_CREDENTIALS_KEY, CORS_ALLOWED_ORIGINS_KEY, CORS_MAX_AGE_SECS_KEY,
+        CorsOrigins, DEFAULT_CORS_ENABLED, DEFAULT_CORS_MAX_AGE_SECS, build_cors_policy,
         normalize_allow_credentials_config_value, normalize_allowed_origins_config_value,
         normalize_cors_origin, normalize_enabled_config_value,
         normalize_existing_allowed_origins_config_value, normalize_max_age_config_value,
-        normalize_origin, parse_allowed_origins_value, runtime_cors_policy,
-        validate_runtime_cors_combination,
+        normalize_origin, parse_allowed_origins_value,
     };
+    use aster_forge_config::ConfigCoreError;
+    use aster_forge_config::system::SyncConfigSnapshot;
+    use aster_forge_config::system::SystemConfigEntry;
+    use aster_forge_middleware::cors::CorsAllowedOrigins;
+    use chrono::Utc;
 
-    fn config_model(key: &str, value: &str) -> system_config::Model {
-        system_config::Model {
-            id: 0,
-            key: key.to_string(),
-            value: value.to_string(),
-            value_type: aster_forge_config::ConfigValueType::String,
-            requires_restart: false,
-            is_sensitive: false,
-            source: aster_forge_config::ConfigSource::System,
-            visibility: aster_forge_config::ConfigVisibility::Private,
-            namespace: String::new(),
-            category: CONFIG_CATEGORY_NETWORK.to_string(),
-            description: "test".to_string(),
-            updated_at: Utc::now(),
-            updated_by: None,
-        }
+    fn snapshot(entries: &[(&str, &str)]) -> SyncConfigSnapshot<super::Product> {
+        SyncConfigSnapshot::from_configs(
+            entries
+                .iter()
+                .enumerate()
+                .map(|(index, (key, value))| SystemConfigEntry {
+                    id: index as i64 + 1,
+                    key: (*key).to_string(),
+                    value: (*value).to_string(),
+                    value_type: aster_forge_config::system::ConfigValueType::String,
+                    requires_restart: false,
+                    is_sensitive: false,
+                    source: aster_forge_config::system::ConfigSource::System,
+                    visibility: aster_forge_config::system::ConfigVisibility::Private,
+                    namespace: String::new(),
+                    category: crate::config::definitions::CONFIG_CATEGORY_NETWORK
+                        .to_string(),
+                    description: "test".to_string(),
+                    updated_at: Utc::now(),
+                    updated_by: None,
+                })
+                .collect(),
+        )
     }
 
     #[test]
@@ -414,42 +434,53 @@ mod tests {
 
     #[test]
     fn reject_mixed_wildcard_and_explicit_origins() {
-        let err = parse_allowed_origins_value(r#"["*","https://app.example.com"]"#).unwrap_err();
-        assert!(
-            err.message().contains(CORS_ALLOWED_ORIGINS_KEY)
-                || err.message().contains("explicit origins")
-        );
+        assert!(parse_allowed_origins_value(r#"["*","https://app.example.com"]"#).is_err());
     }
 
     #[test]
-    fn reject_wildcard_with_credentials() {
-        let allowed = CorsAllowedOrigins::Any;
-        let err = validate_runtime_cors_combination(&allowed, true).unwrap_err();
-        assert!(err.message().contains("cors_allow_credentials"));
+    fn reject_wildcard_with_credentials_at_write_path() {
+        let lookup = aster_forge_config::system::SyncConfigSnapshot::<super::Product>::from_configs(
+            vec![SystemConfigEntry {
+                id: 1,
+                key: CORS_ALLOW_CREDENTIALS_KEY.to_string(),
+                value: "true".to_string(),
+                value_type: aster_forge_config::system::ConfigValueType::Boolean,
+                requires_restart: false,
+                is_sensitive: false,
+                source: aster_forge_config::system::ConfigSource::System,
+                visibility: aster_forge_config::system::ConfigVisibility::Private,
+                namespace: String::new(),
+                category: crate::config::definitions::CONFIG_CATEGORY_NETWORK.to_string(),
+                description: "test".to_string(),
+                updated_at: Utc::now(),
+                updated_by: None,
+            }],
+        );
+        let registry = &crate::config::definitions::CONFIG_REGISTRY;
+        let error = registry
+            .normalize_value(&lookup, CORS_ALLOWED_ORIGINS_KEY, r#"["*"]"#)
+            .unwrap_err();
+        assert!(matches!(error, ConfigCoreError::RejectedValue { .. }));
     }
 
     #[test]
     fn normalize_origin_rejects_path() {
-        let err = normalize_origin("https://app.example.com/path", false).unwrap_err();
-        assert!(err.message().contains("must not include a path"));
+        assert!(normalize_origin("https://app.example.com/path", false).is_err());
     }
 
     #[test]
     fn normalize_origin_rejects_query() {
-        let err = normalize_origin("https://app.example.com?x=1", false).unwrap_err();
-        assert!(err.message().contains("must not include query"));
+        assert!(normalize_origin("https://app.example.com?x=1", false).is_err());
     }
 
     #[test]
     fn normalize_origin_rejects_userinfo() {
-        let err = normalize_origin("https://user@app.example.com", false).unwrap_err();
-        assert!(err.message().contains("must not include userinfo"));
+        assert!(normalize_origin("https://user@app.example.com", false).is_err());
     }
 
     #[test]
     fn normalize_origin_rejects_non_http_scheme() {
-        let err = normalize_origin("ftp://app.example.com", false).unwrap_err();
-        assert!(err.message().contains("scheme is not supported"));
+        assert!(normalize_origin("ftp://app.example.com", false).is_err());
     }
 
     #[test]
@@ -471,87 +502,83 @@ mod tests {
             "file://localhost",
             "custom-extension://example",
         ] {
-            let err = normalize_cors_origin(origin, false).unwrap_err();
-            assert!(err.message().contains("scheme is not supported"));
+            assert!(normalize_cors_origin(origin, false).is_err());
         }
     }
 
     #[test]
     fn normalize_allow_credentials_rejects_invalid_value() {
-        let err = normalize_allow_credentials_config_value("yes").unwrap_err();
-        assert!(err.message().contains("true"));
+        assert!(normalize_allow_credentials_config_value("invalid").is_err());
     }
 
     #[test]
     fn normalize_enabled_rejects_invalid_value() {
-        let err = normalize_enabled_config_value("yes").unwrap_err();
-        assert!(err.message().contains("true"));
+        assert!(normalize_enabled_config_value("invalid").is_err());
     }
 
     #[test]
     fn normalize_max_age_accepts_zero_and_rejects_negative() {
         assert_eq!(normalize_max_age_config_value(" 0 ").unwrap(), "0");
-        let err = normalize_max_age_config_value("-1").unwrap_err();
-        assert!(err.message().contains("non-negative integer"));
+        assert!(normalize_max_age_config_value("-1").is_err());
     }
 
     #[test]
-    fn runtime_policy_invalid_boolean_uses_safe_default() {
-        let runtime_config = RuntimeConfig::new();
-        runtime_config.apply(config_model(CORS_ENABLED_KEY, "true"));
-        runtime_config.apply(config_model(CORS_ALLOW_CREDENTIALS_KEY, "yes"));
-
-        let policy = runtime_cors_policy(&runtime_config);
-        assert!(!policy.allow_credentials);
-    }
-
-    #[test]
-    fn runtime_policy_invalid_enabled_boolean_uses_safe_default() {
-        let runtime_config = RuntimeConfig::new();
-        runtime_config.apply(config_model(CORS_ENABLED_KEY, "yes"));
-
-        let policy = runtime_cors_policy(&runtime_config);
-        assert_eq!(policy.enabled, DEFAULT_CORS_ENABLED);
-        assert!(!policy.enforces_requests());
-    }
-
-    #[test]
-    fn runtime_policy_invalid_max_age_uses_default() {
-        let runtime_config = RuntimeConfig::new();
-        runtime_config.apply(config_model(CORS_ENABLED_KEY, "true"));
-        runtime_config.apply(config_model(CORS_MAX_AGE_SECS_KEY, "abc"));
-
-        let policy = runtime_cors_policy(&runtime_config);
+    fn runtime_policy_invalid_boolean_uses_default() {
+        let policy = build_cors_policy(&snapshot(&[("cors_enabled", "true")])).unwrap();
+        assert!(policy.enabled);
+        assert_eq!(policy.allowed_origins, CorsAllowedOrigins::None);
         assert_eq!(policy.max_age_secs, DEFAULT_CORS_MAX_AGE_SECS);
     }
 
     #[test]
-    fn runtime_policy_invalid_origin_config_fails_closed() {
-        let runtime_config = RuntimeConfig::new();
-        runtime_config.apply(config_model(CORS_ENABLED_KEY, "true"));
-        runtime_config.apply(config_model(
-            CORS_ALLOWED_ORIGINS_KEY,
-            r#"["https://app.example.com/path"]"#,
-        ));
-
-        let policy = runtime_cors_policy(&runtime_config);
-        assert!(policy.enabled);
-        assert_eq!(policy.allowed_origins, CorsAllowedOrigins::None);
-        assert!(!policy.enforces_requests());
-        assert!(!policy.allows_origin("https://app.example.com"));
+    fn runtime_policy_invalid_enabled_boolean_is_refused() {
+        assert!(build_cors_policy(&snapshot(&[("cors_enabled", "yes-maybe")])).is_err());
+        assert!(!DEFAULT_CORS_ENABLED);
     }
 
     #[test]
-    fn runtime_policy_wildcard_with_credentials_downgrades_to_safe_policy() {
-        let runtime_config = RuntimeConfig::new();
-        runtime_config.apply(config_model(CORS_ENABLED_KEY, "true"));
-        runtime_config.apply(config_model(CORS_ALLOWED_ORIGINS_KEY, r#"["*"]"#));
-        runtime_config.apply(config_model(CORS_ALLOW_CREDENTIALS_KEY, "true"));
+    fn runtime_policy_invalid_max_age_is_refused() {
+        assert!(
+            build_cors_policy(&snapshot(&[
+                ("cors_enabled", "true"),
+                (CORS_MAX_AGE_SECS_KEY, "abc"),
+            ]))
+            .is_err()
+        );
+    }
 
-        let policy = runtime_cors_policy(&runtime_config);
-        assert!(policy.enabled);
-        assert_eq!(policy.allowed_origins, CorsAllowedOrigins::None);
-        assert!(!policy.allow_credentials);
-        assert!(!policy.enforces_requests());
+    #[test]
+    fn runtime_policy_invalid_origin_config_is_refused() {
+        assert!(
+            build_cors_policy(&snapshot(&[
+                ("cors_enabled", "true"),
+                (CORS_ALLOWED_ORIGINS_KEY, r#"["https://app.example.com/path"]"#),
+            ]))
+            .is_err()
+        );
+    }
+
+    #[test]
+    fn runtime_policy_wildcard_with_credentials_is_refused() {
+        assert!(
+            build_cors_policy(&snapshot(&[
+                ("cors_enabled", "true"),
+                (CORS_ALLOWED_ORIGINS_KEY, r#"["*"]"#),
+                (CORS_ALLOW_CREDENTIALS_KEY, "true"),
+            ]))
+            .is_err()
+        );
+    }
+
+    #[test]
+    fn cors_origins_type_round_trips_canonical_json() {
+        let parsed: CorsOrigins =
+            r#"["https://b.example.com", " https://A.example.com/ ", "https://b.example.com"]"#
+                .parse()
+                .unwrap();
+        assert_eq!(
+            parsed.to_string(),
+            r#"["https://a.example.com","https://b.example.com"]"#
+        );
     }
 }

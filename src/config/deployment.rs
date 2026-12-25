@@ -95,6 +95,29 @@ impl aster_forge_config::ValidatableConfig for DeploymentConfig {
     }
 }
 
+/// The problems of a deployment profile's coherence check: fixed texts that name settings,
+/// never their values.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct DeploymentIssues {
+    /// The configured profile.
+    pub profile: &'static str,
+    /// What the profile requires and the configuration lacks.
+    pub issues: Vec<String>,
+}
+
+impl std::fmt::Display for DeploymentIssues {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(
+            formatter,
+            "invalid deployment profile '{}': {}",
+            self.profile,
+            self.issues.join("; ")
+        )
+    }
+}
+
+impl std::error::Error for DeploymentIssues {}
+
 /// Lists the static configuration problems for the configured deployment
 /// profile, or an empty vector when the topology is valid.
 ///
@@ -107,16 +130,19 @@ pub fn static_issues(config: &Config, database_url_override: Option<&str>) -> Ve
         return Vec::new();
     }
 
-    let database_url = database_url_override.unwrap_or_else(|| match &config.database.url {
-        aster_forge_db::DatabaseUrl::Url(url) => url,
-        aster_forge_db::DatabaseUrl::Credentials { base_url, .. } => base_url,
+    let database_url = database_url_override.or_else(|| match &config.database.url {
+        Some(aster_forge_utils::url::CredentialedUrl::Url(url)) => Some(url.as_str()),
+        Some(aster_forge_utils::url::CredentialedUrl::Credentials { base_url, .. }) => {
+            Some(base_url.as_str())
+        }
+        None => None,
     });
     let mut issues = Vec::new();
-    if database_url
-        .trim_start()
-        .to_ascii_lowercase()
-        .starts_with("sqlite:")
-    {
+    if database_url.is_none_or(|url| {
+        url.trim_start()
+            .to_ascii_lowercase()
+            .starts_with("sqlite:")
+    }) {
         issues.push("cluster profile requires a shared PostgreSQL or MySQL database".to_string());
     }
 
@@ -128,14 +154,9 @@ pub fn static_issues(config: &Config, database_url_override: Option<&str>) -> Ve
         );
     }
 
-    if !config
-        .config_sync
-        .backend
-        .trim()
-        .eq_ignore_ascii_case("redis")
-    {
+    if !config.config_sync.enabled() {
         issues.push("cluster profile requires config_sync.backend = \"redis\"".to_string());
-    } else if config_sync_endpoint_is_blank(&config.config_sync.endpoint) {
+    } else if config.config_sync.endpoint.is_blank() {
         issues.push(
             "cluster profile requires config_sync.endpoint when config_sync.backend is redis"
                 .to_string(),
@@ -179,29 +200,15 @@ pub fn static_issues(config: &Config, database_url_override: Option<&str>) -> Ve
     issues
 }
 
-fn cache_endpoint_is_blank(endpoint: &aster_forge_cache::CacheEndpoint) -> bool {
-    match endpoint {
-        aster_forge_cache::CacheEndpoint::Url(url) => url.trim().is_empty(),
-        aster_forge_cache::CacheEndpoint::Credentials { base_url, .. } => {
-            base_url.trim().is_empty()
-        }
-    }
-}
-
-fn config_sync_endpoint_is_blank(endpoint: &aster_forge_config::ConfigSyncEndpoint) -> bool {
-    match endpoint {
-        aster_forge_config::ConfigSyncEndpoint::Url(url) => url.trim().is_empty(),
-        aster_forge_config::ConfigSyncEndpoint::Credentials { base_url, .. } => {
-            base_url.trim().is_empty()
-        }
-    }
+fn cache_endpoint_is_blank(endpoint: &aster_forge_utils::url::CredentialedUrl) -> bool {
+    endpoint.is_blank()
 }
 
 #[cfg(test)]
 mod tests {
     use super::{DeploymentProfile, static_issues};
     use crate::config::Config;
-    use aster_forge_config::{ConfigSections, ValidatableConfig};
+    use aster_forge_config::ValidatableConfig;
 
     #[test]
     fn profile_capabilities_are_mapped_in_one_place() {
@@ -217,7 +224,6 @@ mod tests {
 
         assert!(static_issues(&config, None).is_empty());
         assert!(config.validate().is_ok());
-        assert!(config.validate_sections().is_ok());
     }
 
     #[test]
@@ -247,10 +253,10 @@ mod tests {
     fn cluster_profile_accepts_shared_dependencies() {
         let mut config = Config::default();
         config.deployment.profile = DeploymentProfile::Cluster;
-        config.database.url = "postgres://aster:secret@db/asterdrive".into();
+        config.database.url = Some("postgres://aster:secret@db/asterdrive".into());
         config.cache.backend = "redis".to_string();
         config.cache.endpoint = "redis://redis:6379/0".into();
-        config.config_sync.backend = "redis".to_string();
+        config.config_sync.backend = aster_forge_config::system::ConfigSyncBackend::Redis;
         config.config_sync.endpoint = "redis://redis:6379/0".into();
 
         config
@@ -262,10 +268,10 @@ mod tests {
     fn cluster_internal_proxy_requires_a_complete_valid_pair() {
         let mut config = Config::default();
         config.deployment.profile = DeploymentProfile::Cluster;
-        config.database.url = "postgres://aster:secret@db/asterdrive".into();
+        config.database.url = Some("postgres://aster:secret@db/asterdrive".into());
         config.cache.backend = "redis".to_string();
         config.cache.endpoint = "redis://redis:6379/0".into();
-        config.config_sync.backend = "redis".to_string();
+        config.config_sync.backend = aster_forge_config::system::ConfigSyncBackend::Redis;
         config.config_sync.endpoint = "redis://redis:6379/0".into();
 
         config.deployment.internal_endpoint = "http://primary-a:3000".to_string();
@@ -291,10 +297,10 @@ mod tests {
     fn cluster_internal_proxy_rejects_short_shared_secret() {
         let mut config = Config::default();
         config.deployment.profile = DeploymentProfile::Cluster;
-        config.database.url = "postgres://aster:secret@db/asterdrive".into();
+        config.database.url = Some("postgres://aster:secret@db/asterdrive".into());
         config.cache.backend = "redis".to_string();
         config.cache.endpoint = "redis://redis:6379/0".into();
-        config.config_sync.backend = "redis".to_string();
+        config.config_sync.backend = aster_forge_config::system::ConfigSyncBackend::Redis;
         config.config_sync.endpoint = "redis://redis:6379/0".into();
         config.deployment.internal_endpoint = "http://primary-a:3000".to_string();
         config.deployment.internal_proxy_secret = "short".to_string();
@@ -313,7 +319,7 @@ mod tests {
         config.deployment.profile = DeploymentProfile::Cluster;
         config.cache.backend = "redis".to_string();
         config.cache.endpoint = "redis://redis:6379/0".into();
-        config.config_sync.backend = "redis".to_string();
+        config.config_sync.backend = aster_forge_config::system::ConfigSyncBackend::Redis;
         config.config_sync.endpoint = "redis://redis:6379/0".into();
 
         let issues = static_issues(&config, Some("postgres://aster:secret@db/asterdrive"));
@@ -328,30 +334,13 @@ mod tests {
     }
 
     #[test]
-    fn cluster_profile_matches_sqlite_and_redis_case_insensitively() {
-        let mut config = Config::default();
-        config.deployment.profile = DeploymentProfile::Cluster;
-        config.database.url = " \nSQLITE://data/aster.db".into();
-        config.cache.backend = " ReDiS ".to_string();
-        config.cache.endpoint = "redis://cache:6379/0".into();
-        config.config_sync.backend = " REDIS ".to_string();
-        config.config_sync.endpoint = "redis://config-sync:6379/0".into();
-
-        let issues = static_issues(&config, None);
-        assert_eq!(
-            issues,
-            vec!["cluster profile requires a shared PostgreSQL or MySQL database"]
-        );
-    }
-
-    #[test]
     fn cluster_profile_requires_non_blank_redis_endpoints() {
         let mut config = Config::default();
         config.deployment.profile = DeploymentProfile::Cluster;
-        config.database.url = "mysql://aster:secret@db/asterdrive".into();
+        config.database.url = Some("mysql://aster:secret@db/asterdrive".into());
         config.cache.backend = "redis".to_string();
         config.cache.endpoint = " \n\t".into();
-        config.config_sync.backend = "redis".to_string();
+        config.config_sync.backend = aster_forge_config::system::ConfigSyncBackend::Redis;
         config.config_sync.endpoint = " ".into();
 
         assert_eq!(
@@ -367,15 +356,15 @@ mod tests {
     fn explicit_database_url_override_is_authoritative() {
         let mut config = Config::default();
         config.deployment.profile = DeploymentProfile::Cluster;
-        config.database.url = "sqlite::memory:".into();
+        config.database.url = Some("sqlite::memory:".into());
         config.cache.backend = "redis".to_string();
         config.cache.endpoint = "redis://cache:6379/0".into();
-        config.config_sync.backend = "redis".to_string();
+        config.config_sync.backend = aster_forge_config::system::ConfigSyncBackend::Redis;
         config.config_sync.endpoint = "redis://config-sync:6379/0".into();
 
         assert!(static_issues(&config, Some("postgres://aster:secret@db/asterdrive")).is_empty());
 
-        config.database.url = "postgres://aster:secret@db/asterdrive".into();
+        config.database.url = Some("postgres://aster:secret@db/asterdrive".into());
         assert_eq!(
             static_issues(&config, Some(" sqlite::memory:")),
             vec!["cluster profile requires a shared PostgreSQL or MySQL database"]

@@ -296,8 +296,8 @@ aster_forge_observability = { workspace = true, optional = true }
 aster_forge_alloc = { workspace = true }
 aster_forge_cache = { workspace = true, features = ["memory", "redis", "redis-rustls", "runtime-component"] }
 aster_forge_config = { workspace = true, features = ["config-migrations", "db", "generated-secrets", "redis-pubsub", "store"] }
-aster_forge_crypto = { workspace = true, features = ["secret-envelope", "hmac"] }
-aster_forge_db = { workspace = true }
+aster_forge_crypto = { workspace = true, features = ["secret-envelope", "hmac", "password"] }
+aster_forge_db = { workspace = true, features = ["rustls-aws-lc-rs"] }
 aster_forge_external_auth = { workspace = true, features = ["github", "google", "microsoft", "qq", "sea-orm"] }
 aster_forge_events = { workspace = true, features = ["redis"] }
 aster_forge_file_classification = { workspace = true, features = ["sea-orm"] }
@@ -307,11 +307,12 @@ aster_forge_metrics = { workspace = true, features = ["cache", "db", "tasks"] }
 aster_forge_tasks = { workspace = true, features = ["runtime-component", "store"] }
 aster_forge_panic = { workspace = true }
 aster_forge_runtime = { workspace = true, features = ["db", "store"] }
-aster_forge_utils = { workspace = true }
+aster_forge_utils = { workspace = true, features = ["serde"] }
 aster_forge_validation = { workspace = true }
 aster_forge_webdav = { workspace = true, features = ["actix"] }
 aster_forge_xml = { workspace = true }
 aster_forge_http = { workspace = true, features = ["json", "form", "query", "multipart", "stream"] }
+aster_forge_tls = { workspace = true, features = ["aws-lc-rs"] }
 ipnet = { workspace = true }
 aster_drive_metrics = { workspace = true }
 aster_drive_outbound = { workspace = true }
@@ -365,6 +366,7 @@ rust-embed = { workspace = true, features = ["interpolate-folder-path"] }
 sea-orm = { workspace = true }
 serde = { workspace = true }
 serde_json = { workspace = true }
+thiserror = { workspace = true }
 secrecy = { workspace = true }
 sha1 = { workspace = true }
 sha2 = { workspace = true }

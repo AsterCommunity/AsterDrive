@@ -23,7 +23,7 @@ use super::types::{
     PublicMediaDataKindsSupport, PublicMediaDataSupport, PublicMediaDataSupportMatch,
     PublicThumbnailSupport,
 };
-use crate::config::definitions::MEDIA_PROCESSING_REGISTRY_JSON_KEY;
+use super::MEDIA_PROCESSING_REGISTRY_JSON_KEY;
 
 const MEDIA_PROCESSOR_PRIORITY: [MediaProcessorKind; 5] = [
     MediaProcessorKind::VipsCli,

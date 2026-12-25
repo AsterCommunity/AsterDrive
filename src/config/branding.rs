@@ -1,12 +1,48 @@
-//! 配置子模块：`branding`。
+//! Runtime branding settings: public title, description, favicon and wordmark URLs.
+
+use aster_forge_config::system::{ConfigGroup, ConfigValueType, SettingValue};
+use aster_forge_validation::display::{DisplayText, PublicAssetUrl, TextBounds};
 
 use crate::config::RuntimeConfig;
+use crate::config::definitions::{CONFIG_CATEGORY_SITE, Product};
+use crate::config::settings::read_or_default;
 use crate::errors::{AsterError, Result};
 
-pub use crate::config::definitions::{
-    BRANDING_DESCRIPTION_KEY, BRANDING_FAVICON_URL_KEY, BRANDING_TITLE_KEY,
-    BRANDING_WORDMARK_DARK_URL_KEY, BRANDING_WORDMARK_LIGHT_URL_KEY,
-};
+aster_forge_config::define_config_group! {
+    /// The public branding settings.
+    pub group Branding: ConfigGroup<Product>;
+    /// Public browser title used by anonymous and authenticated pages.
+    pub const BRANDING_TITLE: DisplayText<BrandingTitle> = ("branding_title", || DisplayText::from_static("AsterDrive"))
+        .i18n("settings_item_branding_title_label", "settings_item_branding_title_desc")
+        .in_category(CONFIG_CATEGORY_SITE)
+        .described("Public browser title used by anonymous and authenticated pages");
+    /// Public HTML description metadata exposed to anonymous pages.
+    pub const BRANDING_DESCRIPTION: DisplayText<BrandingDescription> = ("branding_description", || DisplayText::from_static("Self-hosted cloud storage"))
+        .i18n("settings_item_branding_description_label", "settings_item_branding_description_desc")
+        .in_category(CONFIG_CATEGORY_SITE)
+        .described("Public HTML description metadata exposed to anonymous pages");
+    /// Public favicon URL applied at runtime for anonymous and authenticated pages.
+    pub const BRANDING_FAVICON_URL: PublicAssetUrl<BrandingFavicon> = ("branding_favicon_url", || PublicAssetUrl::from_static("/favicon.svg"))
+        .i18n("settings_item_branding_favicon_url_label", "settings_item_branding_favicon_url_desc")
+        .in_category(CONFIG_CATEGORY_SITE)
+        .described("Public favicon URL applied at runtime for anonymous and authenticated pages");
+    /// Public site logo URL used on light surfaces such as headers and forms.
+    pub const BRANDING_WORDMARK_DARK_URL: PublicAssetUrl<BrandingWordmarkDark> = ("branding_wordmark_dark_url", || PublicAssetUrl::from_static("/static/asterdrive/asterdrive-dark.svg"))
+        .i18n("settings_item_branding_wordmark_dark_url_label", "settings_item_branding_wordmark_dark_url_desc")
+        .in_category(CONFIG_CATEGORY_SITE)
+        .described("Public site logo URL used on light surfaces such as headers and forms");
+    /// Public site logo URL used on dark surfaces such as the login hero panel.
+    pub const BRANDING_WORDMARK_LIGHT_URL: PublicAssetUrl<BrandingWordmarkLight> = ("branding_wordmark_light_url", || PublicAssetUrl::from_static("/static/asterdrive/asterdrive-light.svg"))
+        .i18n("settings_item_branding_wordmark_light_url_label", "settings_item_branding_wordmark_light_url_desc")
+        .in_category(CONFIG_CATEGORY_SITE)
+        .described("Public site logo URL used on dark surfaces such as the login hero panel");
+}
+
+pub const BRANDING_TITLE_KEY: &str = BRANDING_TITLE.key();
+pub const BRANDING_DESCRIPTION_KEY: &str = BRANDING_DESCRIPTION.key();
+pub const BRANDING_FAVICON_URL_KEY: &str = BRANDING_FAVICON_URL.key();
+pub const BRANDING_WORDMARK_DARK_URL_KEY: &str = BRANDING_WORDMARK_DARK_URL.key();
+pub const BRANDING_WORDMARK_LIGHT_URL_KEY: &str = BRANDING_WORDMARK_LIGHT_URL.key();
 
 /// Default site title shown in the UI and page metadata.
 pub const DEFAULT_BRANDING_TITLE: &str = "AsterDrive";
@@ -23,113 +59,147 @@ const MAX_BRANDING_TITLE_LEN: usize = 120;
 const MAX_BRANDING_DESCRIPTION_LEN: usize = 300;
 const MAX_BRANDING_ASSET_URL_LEN: usize = 2048;
 
+/// Bounds of the branding title: trimmed display text up to 120 bytes.
+pub enum BrandingTitle {}
+impl TextBounds for BrandingTitle {
+    const MAX_BYTES: usize = MAX_BRANDING_TITLE_LEN;
+    const NAME: &'static str = BRANDING_TITLE_KEY;
+}
+
+/// Bounds of the branding description: trimmed display text up to 300 bytes.
+pub enum BrandingDescription {}
+impl TextBounds for BrandingDescription {
+    const MAX_BYTES: usize = MAX_BRANDING_DESCRIPTION_LEN;
+    const NAME: &'static str = BRANDING_DESCRIPTION_KEY;
+}
+
+/// Bounds of the public favicon URL.
+pub enum BrandingFavicon {}
+impl TextBounds for BrandingFavicon {
+    const MAX_BYTES: usize = MAX_BRANDING_ASSET_URL_LEN;
+    const NAME: &'static str = BRANDING_FAVICON_URL_KEY;
+}
+
+/// Bounds of the dark-surface wordmark URL.
+pub enum BrandingWordmarkDark {}
+impl TextBounds for BrandingWordmarkDark {
+    const MAX_BYTES: usize = MAX_BRANDING_ASSET_URL_LEN;
+    const NAME: &'static str = BRANDING_WORDMARK_DARK_URL_KEY;
+}
+
+/// Bounds of the dark-surface wordmark URL.
+pub enum BrandingWordmarkLight {}
+impl TextBounds for BrandingWordmarkLight {
+    const MAX_BYTES: usize = MAX_BRANDING_ASSET_URL_LEN;
+    const NAME: &'static str = BRANDING_WORDMARK_LIGHT_URL_KEY;
+}
+
 /// Normalizes a stored branding title: trims, strips control characters, and
 /// enforces the 120-character display bound. Empty resets to the default.
 pub fn normalize_title_config_value(value: &str) -> Result<String> {
-    aster_forge_validation::display::normalize_bounded_display_text(
-        "branding_title",
-        value,
-        MAX_BRANDING_TITLE_LEN,
-    )
-    .map_err(AsterError::from)
+    normalize_display_text::<BrandingTitle>(value)
 }
 
 /// Normalizes a stored branding description: trims, strips control characters,
 /// and enforces the 300-character display bound.
 pub fn normalize_description_config_value(value: &str) -> Result<String> {
-    aster_forge_validation::display::normalize_bounded_display_text(
-        "branding_description",
-        value,
-        MAX_BRANDING_DESCRIPTION_LEN,
-    )
-    .map_err(AsterError::from)
+    normalize_display_text::<BrandingDescription>(value)
 }
 
 /// Normalizes a stored favicon URL as a public asset URL (absolute path or
 /// http/https origin-only URL, no scripts or relative references).
 pub fn normalize_favicon_url_config_value(value: &str) -> Result<String> {
-    normalize_asset_url_config_value(BRANDING_FAVICON_URL_KEY, value)
+    normalize_asset_url::<BrandingFavicon>(value)
 }
 
 /// Normalizes a stored dark-theme wordmark URL as a public asset URL.
 pub fn normalize_wordmark_dark_url_config_value(value: &str) -> Result<String> {
-    normalize_asset_url_config_value(BRANDING_WORDMARK_DARK_URL_KEY, value)
+    normalize_asset_url::<BrandingWordmarkDark>(value)
 }
 
 /// Normalizes a stored light-theme wordmark URL as a public asset URL.
 pub fn normalize_wordmark_light_url_config_value(value: &str) -> Result<String> {
-    normalize_asset_url_config_value(BRANDING_WORDMARK_LIGHT_URL_KEY, value)
+    normalize_asset_url::<BrandingWordmarkLight>(value)
+}
+
+fn normalize_display_text<B: TextBounds>(value: &str) -> Result<String> {
+    value
+        .parse::<DisplayText<B>>()
+        .map(|text| text.as_str().to_string())
+        .map_err(AsterError::from)
+}
+
+fn normalize_asset_url<B: TextBounds>(value: &str) -> Result<String> {
+    value
+        .parse::<PublicAssetUrl<B>>()
+        .map(|url| url.as_str().to_string())
+        .map_err(AsterError::from)
 }
 
 /// Effective branding title: the normalized runtime value, or
 /// [`DEFAULT_BRANDING_TITLE`] when it is missing, blank, or invalid.
 pub fn title_or_default(runtime_config: &RuntimeConfig) -> String {
-    aster_forge_validation::display::display_text_or_default(
-        runtime_config.get(BRANDING_TITLE_KEY),
-        DEFAULT_BRANDING_TITLE,
-        "branding_title",
-        MAX_BRANDING_TITLE_LEN,
-    )
+    let value = read_or_default(runtime_config, &BRANDING_TITLE);
+    let text = value.as_str();
+    if text.is_empty() {
+        DEFAULT_BRANDING_TITLE.to_string()
+    } else {
+        text.to_string()
+    }
 }
 
 /// Effective branding description: the normalized runtime value, or
 /// [`DEFAULT_BRANDING_DESCRIPTION`] when it is missing, blank, or invalid.
 pub fn description_or_default(runtime_config: &RuntimeConfig) -> String {
-    aster_forge_validation::display::display_text_or_default(
-        runtime_config.get(BRANDING_DESCRIPTION_KEY),
-        DEFAULT_BRANDING_DESCRIPTION,
-        "branding_description",
-        MAX_BRANDING_DESCRIPTION_LEN,
-    )
+    let value = read_or_default(runtime_config, &BRANDING_DESCRIPTION);
+    let text = value.as_str();
+    if text.is_empty() {
+        DEFAULT_BRANDING_DESCRIPTION.to_string()
+    } else {
+        text.to_string()
+    }
 }
 
 /// Effective favicon URL, or [`DEFAULT_BRANDING_FAVICON_URL`] when the runtime
 /// value is missing, blank, or invalid.
 pub fn favicon_url_or_default(runtime_config: &RuntimeConfig) -> String {
-    asset_url_or_default(
-        runtime_config,
-        BRANDING_FAVICON_URL_KEY,
-        DEFAULT_BRANDING_FAVICON_URL,
-    )
+    let value = read_or_default(runtime_config, &BRANDING_FAVICON_URL);
+    let text = value.as_str();
+    if text.is_empty() {
+        DEFAULT_BRANDING_FAVICON_URL.to_string()
+    } else {
+        text.to_string()
+    }
 }
 
-/// Effective dark-theme wordmark URL, or
-/// [`DEFAULT_BRANDING_WORDMARK_DARK_URL`] when the runtime value is missing,
-/// blank, or invalid.
+/// Effective dark-theme wordmark URL, or [`DEFAULT_BRANDING_WORDMARK_DARK_URL`]
+/// when the runtime value is missing, blank, or invalid.
 pub fn wordmark_dark_url_or_default(runtime_config: &RuntimeConfig) -> String {
-    asset_url_or_default(
-        runtime_config,
-        BRANDING_WORDMARK_DARK_URL_KEY,
-        DEFAULT_BRANDING_WORDMARK_DARK_URL,
-    )
+    let value = read_or_default(runtime_config, &BRANDING_WORDMARK_DARK_URL);
+    let text = value.as_str();
+    if text.is_empty() {
+        DEFAULT_BRANDING_WORDMARK_DARK_URL.to_string()
+    } else {
+        text.to_string()
+    }
 }
 
-/// Effective light-theme wordmark URL, or
-/// [`DEFAULT_BRANDING_WORDMARK_LIGHT_URL`] when the runtime value is missing,
-/// blank, or invalid.
+/// Effective light-theme wordmark URL, or [`DEFAULT_BRANDING_WORDMARK_LIGHT_URL`]
+/// when the runtime value is missing, blank, or invalid.
 pub fn wordmark_light_url_or_default(runtime_config: &RuntimeConfig) -> String {
-    asset_url_or_default(
-        runtime_config,
-        BRANDING_WORDMARK_LIGHT_URL_KEY,
-        DEFAULT_BRANDING_WORDMARK_LIGHT_URL,
-    )
-}
-
-fn normalize_asset_url_config_value(field_name: &str, value: &str) -> Result<String> {
-    aster_forge_validation::display::normalize_public_asset_url(
-        field_name,
-        value,
-        MAX_BRANDING_ASSET_URL_LEN,
-    )
-    .map_err(AsterError::from)
-}
-
-fn asset_url_or_default(runtime_config: &RuntimeConfig, key: &str, default: &str) -> String {
-    aster_forge_validation::display::public_asset_url_or_default(runtime_config.get(key), default)
+    let value = read_or_default(runtime_config, &BRANDING_WORDMARK_LIGHT_URL);
+    let text = value.as_str();
+    if text.is_empty() {
+        DEFAULT_BRANDING_WORDMARK_LIGHT_URL.to_string()
+    } else {
+        text.to_string()
+    }
 }
 
 #[cfg(test)]
 mod tests {
+    use chrono::Utc;
+
     use super::{
         BRANDING_DESCRIPTION_KEY, BRANDING_FAVICON_URL_KEY, BRANDING_TITLE_KEY,
         BRANDING_WORDMARK_DARK_URL_KEY, BRANDING_WORDMARK_LIGHT_URL_KEY,
@@ -141,19 +211,18 @@ mod tests {
         wordmark_light_url_or_default,
     };
     use crate::config::RuntimeConfig;
-    use aster_forge_db::system_config;
-    use chrono::Utc;
+    use aster_forge_config::system::{ConfigSource, ConfigValueType, ConfigVisibility, SystemConfigEntry};
 
-    fn config_model(key: &str, value: &str) -> system_config::Model {
-        system_config::Model {
+    fn config_model(key: &str, value: &str) -> SystemConfigEntry {
+        SystemConfigEntry {
             id: 1,
             key: key.to_string(),
             value: value.to_string(),
-            value_type: aster_forge_config::ConfigValueType::String,
+            value_type: ConfigValueType::String,
             requires_restart: false,
             is_sensitive: false,
-            source: aster_forge_config::ConfigSource::System,
-            visibility: aster_forge_config::ConfigVisibility::Private,
+            source: ConfigSource::System,
+            visibility: ConfigVisibility::Private,
             namespace: String::new(),
             category: crate::config::definitions::CONFIG_CATEGORY_SITE.to_string(),
             description: "test".to_string(),
@@ -268,10 +337,10 @@ mod tests {
     }
 
     #[test]
-    fn effective_branding_title_strips_control_chars_from_runtime_value() {
+    fn invalid_branding_title_is_refused_and_keeps_the_default() {
         let runtime_config = RuntimeConfig::new();
         runtime_config.apply(config_model(BRANDING_TITLE_KEY, "  My\r\n\tDrive\u{7}  "));
 
-        assert_eq!(title_or_default(&runtime_config), "MyDrive");
+        assert_eq!(title_or_default(&runtime_config), DEFAULT_BRANDING_TITLE);
     }
 }

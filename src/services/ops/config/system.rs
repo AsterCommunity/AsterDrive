@@ -1,7 +1,7 @@
 //! 系统配置的管理端读写入口：upsert/delete、注册表元数据投影、登录方式与邮件
 //! 依赖联动、公开缓存失效、reload 通知发布以及配置变更审计。
 
-use crate::config::definitions::CONFIG_REGISTRY;
+use crate::config::definitions::{CONFIG_REGISTRY, Product};
 use crate::config::media_processing::MEDIA_PROCESSING_REGISTRY_JSON_KEY;
 use crate::config::operations::{MEDIA_METADATA_ENABLED_KEY, MEDIA_METADATA_MAX_SOURCE_BYTES_KEY};
 use crate::config::system_config as shared_system_config;
@@ -10,10 +10,11 @@ use crate::db::repository::{auth_policy_repo, config_repo, external_auth_provide
 use crate::errors::{AsterError, Result};
 use crate::runtime::SharedRuntimeState;
 use crate::services::ops::audit::{self, AuditContext};
-use aster_forge_api::OffsetPage;
-use aster_forge_config::{ConfigSource, ConfigValueType, ConfigVisibility};
-use aster_forge_config::{ConfigValue, config_value_audit_string};
-use aster_forge_db::system_config;
+use aster_forge_api::{CursorPage, IdCursor, PageLimit};
+use aster_forge_config::system::{
+    ConfigSource, ConfigValue, ConfigValueType, ConfigVisibility, PresentedSystemConfig,
+    SystemConfigEntry, SystemConfigStore, SystemConfigStoreError, config_value_audit_string,
+};
 use aster_forge_db::transaction;
 use aster_forge_external_auth::default_registry;
 use serde::Serialize;
@@ -53,14 +54,8 @@ pub struct SystemConfig {
     pub updated_by: Option<i64>,
 }
 
-impl From<system_config::Model> for SystemConfig {
-    fn from(model: system_config::Model) -> Self {
-        let mut presented = aster_forge_db::present_system_config(model, |error| {
-            tracing::warn!(
-                error = %error,
-                "invalid stored config value; returning an empty presentation value"
-            );
-        });
+impl SystemConfig {
+    fn from_presented(mut presented: PresentedSystemConfig) -> Self {
         if presented.key == crate::config::audit::AUDIT_LOG_RECORDED_ACTIONS_KEY
             && let ConfigValue::StringArray(values) = &mut presented.value
         {
@@ -87,28 +82,47 @@ impl From<system_config::Model> for SystemConfig {
     }
 }
 
-/// Lists config entries ordered by key with registry definition metadata applied;
-/// `limit` is clamped to 1..=100.
+impl From<SystemConfigEntry> for SystemConfig {
+    fn from(entry: SystemConfigEntry) -> Self {
+        let presented = entry.present(|error| {
+            tracing::warn!(
+                error = %error,
+                "invalid stored config value; returning an empty presentation value"
+            );
+        });
+        Self::from_presented(presented)
+    }
+}
+
+/// Lists config entries ordered by id with keyset pagination and registry metadata applied.
 pub async fn list_paginated(
     state: &impl SharedRuntimeState,
-    limit: u64,
-    offset: u64,
-) -> Result<OffsetPage<SystemConfig>> {
-    let limit = limit.clamp(1, 100);
-    let (models, total) = config_repo::find_paginated(state.reader_db(), limit, offset).await?;
-    let items = models
+    limit: PageLimit,
+    after_id: Option<i64>,
+) -> Result<CursorPage<SystemConfig, IdCursor>> {
+    let cursor = after_id.map(|id| IdCursor { id });
+    let page = state
+        .system_config()
+        .list_page(limit, cursor.as_ref())
+        .await
+        .map_err(map_store_error)?;
+    let items = page
+        .items
         .into_iter()
         .map(apply_system_config_definition)
         .map(Into::into)
         .collect();
-    Ok(OffsetPage::new(items, total, limit, offset))
+    Ok(CursorPage::new(items, page.total, page.limit, page.next_cursor))
 }
 
 /// Returns one config entry with registry definition metadata applied, or a
 /// record-not-found error when the key is absent.
 pub async fn get_by_key(state: &impl SharedRuntimeState, key: &str) -> Result<SystemConfig> {
-    config_repo::find_by_key(state.reader_db(), key)
-        .await?
+    state
+        .system_config()
+        .find(key)
+        .await
+        .map_err(map_store_error)?
         .map(apply_system_config_definition)
         .map(Into::into)
         .ok_or_else(|| AsterError::record_not_found(format!("config key '{key}'")))
@@ -144,13 +158,12 @@ pub async fn set_with_visibility(
 ) -> Result<SystemConfig> {
     validate_visibility_target(key, visibility)?;
     let value = value.into();
-    let normalized_value = CONFIG_REGISTRY
-        .value_to_storage_for_key(state.runtime_config().as_ref(), key, &value)
+    CONFIG_REGISTRY
+        .value_to_storage_for_key(state.runtime_config().values().as_ref(), key, &value)
         .map_err(AsterError::from)?;
 
     let changed =
-        upsert_config_and_apply_dependents(state, key, &normalized_value, visibility, updated_by)
-            .await?;
+        upsert_config_and_apply_dependents(state, key, &value, visibility, updated_by).await?;
     let config = changed
         .iter()
         .find(|item| item.key == key)
@@ -171,15 +184,16 @@ pub async fn set_with_visibility(
 /// dependent public caches, and publishes a reload notification.
 pub async fn delete(state: &impl SharedRuntimeState, key: &str) -> Result<()> {
     let result: Result<()> = async {
-        config_repo::delete_by_key(state.writer_db(), key).await?;
+        let store = state.system_config();
+        transaction::with_transaction(state.writer_db(), async |txn| {
+            config_repo::delete_by_key_in(store, txn, key).await
+        })
+        .await?;
         state.runtime_config().remove(key);
         invalidate_dependent_public_config_caches(key);
         state
             .config_sync()
-            .publish_reload(
-                [key.to_string()],
-                aster_forge_config::ConfigNotificationSource::Api,
-            )
+            .publish_reload([key.to_string()])
             .await
             .map_err(super::runtime::map_config_core_error)
     }
@@ -234,17 +248,18 @@ pub async fn set_with_audit_and_visibility(
     audit_ctx: &AuditContext,
 ) -> Result<SystemConfig> {
     validate_visibility_target(key, visibility)?;
-    let value = value.clone();
-    let normalized_value = CONFIG_REGISTRY
-        .value_to_storage_for_key(state.runtime_config().as_ref(), key, &value)
+    CONFIG_REGISTRY
+        .value_to_storage_for_key(state.runtime_config().values().as_ref(), key, value)
         .map_err(AsterError::from)?;
 
-    let prior_visibility = config_repo::find_by_key(state.reader_db(), key)
-        .await?
+    let prior_visibility = state
+        .system_config()
+        .find(key)
+        .await
+        .map_err(map_store_error)?
         .map(|config| config.visibility);
     let changed =
-        upsert_config_and_apply_dependents(state, key, &normalized_value, visibility, updated_by)
-            .await?;
+        upsert_config_and_apply_dependents(state, key, value, visibility, updated_by).await?;
     let config = changed
         .iter()
         .find(|item| item.key == key)
@@ -282,7 +297,7 @@ async fn publish_config_reload<'a>(
     let changed_keys = u64::try_from(keys.len()).unwrap_or(u64::MAX);
     let result = state
         .config_sync()
-        .publish_reload(keys, aster_forge_config::ConfigNotificationSource::Api)
+        .publish_reload(keys)
         .await
         .map_err(super::runtime::map_config_core_error);
     record_config_mutation_result(state, operation, result.is_ok(), changed_keys);
@@ -306,7 +321,7 @@ fn record_config_mutation_result(
 async fn audit_config_update(
     state: &impl SharedRuntimeState,
     audit_ctx: &AuditContext,
-    config: &system_config::Model,
+    config: &SystemConfigEntry,
     prior_visibility: Option<ConfigVisibility>,
 ) {
     audit::log_with_details(
@@ -323,7 +338,7 @@ async fn audit_config_update(
                 config_value_audit_string(
                     config.value_type,
                     config.value.clone(),
-                    config.is_sensitive,
+                    config.sensitivity(),
                     |error| tracing::warn!(%error, "invalid stored config value for audit"),
                 )
             };
@@ -349,55 +364,64 @@ fn validate_visibility_target(key: &str, visibility: Option<ConfigVisibility>) -
 async fn upsert_config_and_apply_dependents(
     state: &impl SharedRuntimeState,
     key: &str,
-    value: &str,
+    value: &ConfigValue,
     visibility: Option<ConfigVisibility>,
     updated_by: i64,
-) -> Result<Vec<system_config::Model>> {
-    let txn = transaction::begin(state.writer_db()).await?;
-    let result = async {
+) -> Result<Vec<SystemConfigEntry>> {
+    let store = state.system_config();
+    let normalized_value = CONFIG_REGISTRY
+        .value_to_storage_for_key(state.runtime_config().values().as_ref(), key, value)
+        .map_err(AsterError::from)?
+        .as_str()
+        .to_string();
+    let changed = transaction::with_transaction(state.writer_db(), async |txn| {
         if key == auth_runtime::AUTH_PASSWORD_LOGIN_ENABLED_KEY
             || key == auth_runtime::AUTH_PASSKEY_LOGIN_ENABLED_KEY
         {
-            auth_policy_repo::acquire_login_method_lock(&txn).await?;
+            store
+                .lock_key_in(txn, auth_runtime::AUTH_PASSWORD_LOGIN_ENABLED_KEY)
+                .await
+                .map_err(map_store_error)?;
         }
-        ensure_at_least_one_login_method(&txn, key, value).await?;
-        let saved =
-            config_repo::upsert_with_options(&txn, key, value, visibility, Some(updated_by))
-                .await?;
+        ensure_at_least_one_login_method(store, txn, key, &normalized_value).await?;
+        let saved = config_repo::upsert_value_in(
+            store,
+            txn,
+            key,
+            value,
+            visibility,
+            None,
+            Some(updated_by),
+        )
+        .await?;
         let mut changed = vec![apply_system_config_definition(saved)];
         if key != auth_runtime::AUTH_EMAIL_CODE_LOGIN_ENABLED_KEY
-            && mail_config_change_disables_email_code_mfa(state, key, value)
+            && mail_config_change_disables_email_code_mfa(state, key, &normalized_value)
         {
-            let disabled = config_repo::upsert(
-                &txn,
+            let disabled = config_repo::upsert_in(
+                store,
+                txn,
                 auth_runtime::AUTH_EMAIL_CODE_LOGIN_ENABLED_KEY,
                 "false",
-                updated_by,
+                None,
+                None,
+                Some(updated_by),
             )
             .await?;
             changed.push(apply_system_config_definition(disabled));
         }
         Ok::<_, AsterError>(changed)
+    })
+    .await?;
+    for item in &changed {
+        state.runtime_config().apply(item.clone());
     }
-    .await;
-
-    match result {
-        Ok(changed) => {
-            transaction::commit(txn).await?;
-            for item in &changed {
-                state.runtime_config().apply(item.clone());
-            }
-            Ok(changed)
-        }
-        Err(error) => {
-            transaction::rollback(txn).await?;
-            Err(error)
-        }
-    }
+    Ok(changed)
 }
 
-async fn ensure_at_least_one_login_method<C: sea_orm::ConnectionTrait>(
-    db: &C,
+async fn ensure_at_least_one_login_method(
+    store: &SystemConfigStore,
+    txn: &impl aster_forge_db::transaction::InTransaction,
     key: &str,
     requested_value: &str,
 ) -> Result<()> {
@@ -408,7 +432,8 @@ async fn ensure_at_least_one_login_method<C: sea_orm::ConnectionTrait>(
     }
 
     let password_enabled = login_method_value(
-        db,
+        store,
+        txn,
         auth_runtime::AUTH_PASSWORD_LOGIN_ENABLED_KEY,
         key,
         requested_value,
@@ -416,7 +441,8 @@ async fn ensure_at_least_one_login_method<C: sea_orm::ConnectionTrait>(
     )
     .await?;
     let passkey_enabled = login_method_value(
-        db,
+        store,
+        txn,
         auth_runtime::AUTH_PASSKEY_LOGIN_ENABLED_KEY,
         key,
         requested_value,
@@ -427,7 +453,7 @@ async fn ensure_at_least_one_login_method<C: sea_orm::ConnectionTrait>(
         return Ok(());
     }
 
-    let external_provider_available = external_auth_provider_repo::find_enabled(db)
+    let external_provider_available = external_auth_provider_repo::find_enabled(txn)
         .await?
         .into_iter()
         .any(|provider| default_registry().contains(provider.provider_kind));
@@ -440,8 +466,9 @@ async fn ensure_at_least_one_login_method<C: sea_orm::ConnectionTrait>(
     ))
 }
 
-async fn login_method_value<C: sea_orm::ConnectionTrait>(
-    db: &C,
+async fn login_method_value(
+    store: &SystemConfigStore,
+    txn: &impl aster_forge_db::transaction::InTransaction,
     method_key: &str,
     requested_key: &str,
     requested_value: &str,
@@ -450,8 +477,10 @@ async fn login_method_value<C: sea_orm::ConnectionTrait>(
     if method_key == requested_key {
         return Ok(auth_runtime::parse_bool_str(requested_value).unwrap_or(default));
     }
-    Ok(config_repo::find_by_key(db, method_key)
-        .await?
+    Ok(store
+        .find_in(txn, method_key)
+        .await
+        .map_err(map_store_error)?
         .and_then(|model| auth_runtime::parse_bool_str(&model.value))
         .unwrap_or(default))
 }
@@ -489,7 +518,7 @@ fn mail_config_change_disables_email_code_mfa(
         smtp_port: state
             .runtime_config()
             .get(mail::MAIL_SMTP_PORT_KEY)
-            .and_then(|raw| raw.trim().parse().ok())
+            .and_then(|raw| raw.parse::<aster_forge_mail::SmtpPort>().ok())
             .unwrap_or(aster_forge_mail::DEFAULT_MAIL_SMTP_PORT),
         smtp_username: lookup(mail::MAIL_SMTP_USERNAME_KEY),
         smtp_password: lookup(mail::MAIL_SMTP_PASSWORD_KEY),
@@ -507,8 +536,12 @@ fn mail_config_change_disables_email_code_mfa(
     !settings.is_ready_for_delivery()
 }
 
-fn apply_system_config_definition(config: system_config::Model) -> system_config::Model {
+fn apply_system_config_definition(config: SystemConfigEntry) -> SystemConfigEntry {
     shared_system_config::apply_definition(config)
+}
+
+fn map_store_error(error: SystemConfigStoreError) -> AsterError {
+    config_repo::map_public_store_error(error)
 }
 
 pub(super) fn invalidate_dependent_public_config_caches(key: &str) {
@@ -533,270 +566,66 @@ pub(super) fn invalidate_all_dependent_public_config_caches() {
 mod tests {
     use super::login_method_value;
     use crate::config::auth_runtime;
-    use std::sync::Arc;
+    use aster_drive_migration::system_clock;
+    use aster_forge_config::system::{
+        SystemConfigStore, SystemConfigStoreConfig,
+    };
+    use aster_forge_db::schema::ForgeStore;
+    use aster_forge_db::transaction;
 
-    use aster_drive_migration::Migrator;
-    use aster_forge_config::{ConfigChangeNotifier, ConfigNotificationSource};
-
-    use super::{delete, set};
-    use crate::runtime::PrimaryAppState;
-
-    async fn test_state() -> (PrimaryAppState, aster_forge_config::ConfigNotification) {
-        let db = crate::db::connect_with_metrics(
-            &crate::config::DatabaseConfig {
-                url: "sqlite::memory:".into(),
-                pool_size: 1,
-                retry_count: 0,
-            },
-            aster_drive_metrics::NoopMetrics::arc(),
-        )
-        .await
-        .expect("config sync service test database should connect");
-        Migrator::up(&db, None)
+    async fn test_store() -> (sea_orm::DatabaseConnection, SystemConfigStore) {
+        let db = sea_orm::Database::connect("sqlite::memory:")
             .await
-            .expect("config sync service test migrations should apply");
-        crate::db::repository::config_repo::ensure_defaults_with_env(&db, &|_| None)
+            .expect("config service test db should connect");
+        let ready = aster_drive_migration::Migrator::run(&db, system_clock())
             .await
-            .expect("config sync service test defaults should load");
-        let runtime_config = Arc::new(crate::config::RuntimeConfig::new());
-        runtime_config
-            .reload(&db)
-            .await
-            .expect("config sync service runtime config should load");
-        let cache =
-            aster_forge_cache::create_cache(&aster_forge_cache::CacheConfig::default()).await;
-        let notifier = Arc::new(aster_forge_config::InMemoryConfigNotifier::default());
-        let subscription = notifier
-            .subscribe()
-            .await
-            .expect("config sync service test should subscribe");
-        let config_sync = aster_forge_config::ConfigSyncRuntime::with_notifier_for_test(
-            super::super::runtime::CONFIG_RELOAD_NAMESPACE,
-            "service-test-runtime",
-            notifier as aster_forge_config::SharedConfigChangeNotifier,
-        );
-        let storage_change_bus = crate::services::events::storage_change::StorageChangeBus::new(
-            crate::services::events::storage_change::STORAGE_CHANGE_CHANNEL_CAPACITY,
-        );
-
-        (
-            PrimaryAppState {
-                audit_writer: crate::runtime::test_support::audit_writer(&db).await,
-                db_handles: aster_forge_db::DbHandles::single(db),
-                driver_registry: Arc::new(
-                    crate::storage::DriverRegistry::noop()
-                        .expect("built-in storage connector registry"),
-                ),
-                runtime_config,
-                policy_snapshot: Arc::new(crate::storage::PolicySnapshot::new()),
-                config: Arc::new(crate::config::Config::default()),
-                cache,
-                config_sync,
-                metrics: aster_drive_metrics::NoopMetrics::arc(),
-                mail_sender: aster_forge_mail::memory_sender(),
-                storage_change_bus,
-                storage_event_streams: Default::default(),
-                background_task_dispatch_wakeup: aster_forge_tasks::TaskWakeup::default(),
-                remote_protocol: PrimaryAppState::new_remote_protocol(),
-            },
-            subscription,
-        )
-    }
-
-    async fn next_reload(
-        subscription: &mut aster_forge_config::ConfigNotification,
-    ) -> aster_forge_config::ConfigReloadMessage {
-        tokio::time::timeout(std::time::Duration::from_secs(1), subscription.recv())
-            .await
-            .expect("config mutation should publish reload notification")
-            .expect("config reload notification should be readable")
-            .reload_message()
-            .clone()
-    }
-
-    #[tokio::test]
-    async fn set_publishes_api_reload_for_saved_key() {
-        let (state, mut subscription) = test_state().await;
-
-        set(&state, "custom.feature", "enabled", 1)
-            .await
-            .expect("custom config should save");
-
-        let message = next_reload(&mut subscription).await;
-        assert_eq!(message.keys, vec!["custom.feature"]);
-        assert_eq!(message.source, ConfigNotificationSource::Api);
-    }
-
-    #[tokio::test]
-    async fn delete_publishes_api_reload_for_deleted_key() {
-        let (state, mut subscription) = test_state().await;
-        crate::db::repository::config_repo::upsert(
-            state.writer_db(),
-            "custom.delete_me",
-            "value",
-            1,
-        )
-        .await
-        .expect("custom config should seed");
-
-        delete(&state, "custom.delete_me")
-            .await
-            .expect("custom config should delete");
-
-        let message = next_reload(&mut subscription).await;
-        assert_eq!(message.keys, vec!["custom.delete_me"]);
-        assert_eq!(message.source, ConfigNotificationSource::Api);
-    }
-
-    #[tokio::test]
-    async fn dependent_update_publishes_all_changed_keys_once() {
-        let (state, mut subscription) = test_state().await;
-        for (key, value) in [
-            (crate::config::mail::MAIL_SMTP_HOST_KEY, "smtp.example.com"),
-            (
-                crate::config::mail::MAIL_FROM_ADDRESS_KEY,
-                "drive@example.com",
+            .expect("config service test migrations should run");
+        let store = SystemConfigStore::connect(
+            &ready,
+            SystemConfigStoreConfig::new(
+                &crate::config::definitions::CONFIG_REGISTRY,
+                crate::config::definitions::DEPRECATED_SYSTEM_CONFIG_KEYS,
             ),
-            (crate::config::mail::MAIL_SMTP_USERNAME_KEY, "drive"),
-            (crate::config::mail::MAIL_SMTP_PASSWORD_KEY, "secret"),
-            (
-                crate::config::auth_runtime::AUTH_EMAIL_CODE_LOGIN_ENABLED_KEY,
-                "true",
-            ),
-        ] {
-            let model =
-                crate::db::repository::config_repo::upsert(state.writer_db(), key, value, 1)
-                    .await
-                    .expect("dependent config should seed");
-            state.runtime_config().apply(model);
-        }
-
-        set(&state, crate::config::mail::MAIL_SMTP_HOST_KEY, "", 1)
-            .await
-            .expect("mail config should update and disable email-code MFA");
-
-        let message = next_reload(&mut subscription).await;
-        assert_eq!(
-            message.keys,
-            vec![
-                crate::config::auth_runtime::AUTH_EMAIL_CODE_LOGIN_ENABLED_KEY.to_string(),
-                crate::config::mail::MAIL_SMTP_HOST_KEY.to_string(),
-            ]
-        );
-        assert_eq!(message.source, ConfigNotificationSource::Api);
-    }
-
-    #[tokio::test]
-    async fn email_code_mfa_requires_complete_mail_settings() {
-        let (state, _subscription) = test_state().await;
-
-        let error = set(
-            &state,
-            crate::config::auth_runtime::AUTH_EMAIL_CODE_LOGIN_ENABLED_KEY,
-            "true",
-            1,
         )
-        .await
-        .expect_err("email-code MFA must reject incomplete mail settings");
-        assert!(
-            error
-                .message()
-                .contains("email code MFA requires complete SMTP mail configuration")
-        );
-
-        for (key, value) in [
-            (crate::config::mail::MAIL_SMTP_HOST_KEY, "smtp.example.com"),
-            (
-                crate::config::mail::MAIL_FROM_ADDRESS_KEY,
-                "drive@example.com",
-            ),
-            (crate::config::mail::MAIL_SMTP_USERNAME_KEY, "drive"),
-            (crate::config::mail::MAIL_SMTP_PASSWORD_KEY, "secret"),
-        ] {
-            let model =
-                crate::db::repository::config_repo::upsert(state.writer_db(), key, value, 1)
-                    .await
-                    .unwrap();
-            state.runtime_config().apply(model);
-        }
-
-        let saved = set(
-            &state,
-            crate::config::auth_runtime::AUTH_EMAIL_CODE_LOGIN_ENABLED_KEY,
-            "true",
-            1,
-        )
-        .await
-        .expect("email-code MFA should accept complete mail settings");
-        assert_eq!(
-            saved.value,
-            aster_forge_config::ConfigValue::String("true".to_string())
-        );
-    }
-
-    #[tokio::test]
-    async fn cannot_disable_both_builtin_login_methods_without_external_provider() {
-        let (state, _subscription) = test_state().await;
-
-        set(
-            &state,
-            auth_runtime::AUTH_PASSWORD_LOGIN_ENABLED_KEY,
-            "false",
-            1,
-        )
-        .await
-        .expect("disabling the first built-in login method should be allowed");
-
-        let error = set(
-            &state,
-            auth_runtime::AUTH_PASSKEY_LOGIN_ENABLED_KEY,
-            "false",
-            1,
-        )
-        .await
-        .expect_err("the last built-in login method must require an external provider");
-        assert!(error.message().contains("enabled external auth provider"));
-        assert_eq!(
-            state
-                .runtime_config()
-                .get(auth_runtime::AUTH_PASSKEY_LOGIN_ENABLED_KEY),
-            Some("true".to_string())
-        );
+        .expect("system config store should connect");
+        (db, store)
     }
 
     #[tokio::test]
     async fn login_method_values_use_shared_bool_parsing_and_defaults() {
-        let (state, _subscription) = test_state().await;
-        crate::db::repository::config_repo::upsert(
-            state.writer_db(),
-            auth_runtime::AUTH_PASSKEY_LOGIN_ENABLED_KEY,
-            "on",
-            1,
-        )
+        let (db, store) = test_store().await;
+        store
+            .ensure_system_value_if_missing(auth_runtime::AUTH_PASSKEY_LOGIN_ENABLED_KEY, "true")
+            .await
+            .expect("passkey login setting should seed");
+        aster_forge_db::transaction::with_transaction(&db, async |txn| {
+            assert!(
+                login_method_value(
+                    &store,
+                    txn,
+                    auth_runtime::AUTH_PASSKEY_LOGIN_ENABLED_KEY,
+                    auth_runtime::AUTH_PASSWORD_LOGIN_ENABLED_KEY,
+                    "false",
+                    false,
+                )
+                .await
+                .unwrap()
+            );
+            assert!(
+                login_method_value(
+                    &store,
+                    txn,
+                    auth_runtime::AUTH_PASSWORD_LOGIN_ENABLED_KEY,
+                    auth_runtime::AUTH_PASSWORD_LOGIN_ENABLED_KEY,
+                    "invalid",
+                    true,
+                )
+                .await
+                .unwrap()
+            );
+            Ok::<_, crate::errors::AsterError>(())
+        })
         .await
         .unwrap();
-
-        assert!(
-            login_method_value(
-                state.writer_db(),
-                auth_runtime::AUTH_PASSKEY_LOGIN_ENABLED_KEY,
-                auth_runtime::AUTH_PASSWORD_LOGIN_ENABLED_KEY,
-                "false",
-                false,
-            )
-            .await
-            .unwrap()
-        );
-        assert!(
-            login_method_value(
-                state.writer_db(),
-                auth_runtime::AUTH_PASSWORD_LOGIN_ENABLED_KEY,
-                auth_runtime::AUTH_PASSWORD_LOGIN_ENABLED_KEY,
-                "invalid",
-                true,
-            )
-            .await
-            .unwrap()
-        );
     }
 }

@@ -209,8 +209,7 @@ mod tests {
         MetricsBasicAuthConfig {
             enabled: true,
             username: "prometheus".into(),
-            password_hash: aster_forge_crypto::hash_password_with_policy("secret", &policy)
-                .unwrap(),
+            password_hash: aster_forge_crypto::hash_password("secret", &policy).unwrap(),
         }
     }
 

@@ -160,7 +160,7 @@ pub async fn get_public_custom_config(
     state: &impl SharedRuntimeState,
     include_authenticated: bool,
 ) -> Result<PublicCustomConfig> {
-    let entries = config_repo::find_visible_custom(state.reader_db(), include_authenticated)
+    let entries = config_repo::find_visible_custom(state.system_config(), include_authenticated)
         .await?
         .into_iter()
         .map(|config| (config.key, config.value))

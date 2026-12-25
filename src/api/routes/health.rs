@@ -7,12 +7,35 @@ use crate::api::response::{HealthResponse, MemoryStatsResponse, SystemInfoRespon
 use crate::runtime::{FollowerAppState, PrimaryAppState, SharedRuntimeState};
 use crate::services::ops::health;
 use actix_web::{HttpResponse, web};
+use aster_forge_logging::SinkHealth;
 use aster_forge_metrics::ObservabilityConfig;
 use aster_forge_runtime::HealthStatus;
+use std::sync::Arc;
 
 const READY_DB_UNAVAILABLE_MESSAGE: &str = "Database unavailable";
 const READY_CACHE_UNAVAILABLE_MESSAGE: &str = "Cache unavailable";
 const READY_STORAGE_UNAVAILABLE_MESSAGE: &str = "Storage unavailable";
+const READY_LOGGING_UNAVAILABLE_MESSAGE: &str = "Log output sink degraded";
+
+/// Reads the cumulative log-sink counters from the process logging guard. It is a boxed
+/// closure because the guard exists only after logging is initialized in the process entrypoint:
+/// the closure owns the `Arc<LoggingGuard>` it reads from, which a bare function pointer cannot
+/// capture.
+pub type LoggingHealth = Arc<dyn Fn() -> SinkHealth + Send + Sync>;
+
+/// Checks the process log outputs' health: zero dropped lines and zero refused writes is
+/// healthy; any non-zero counter is degraded and readiness fails.
+fn check_logging_health(logging: Option<&LoggingHealth>) -> Result<(), SinkHealth> {
+    let Some(logging) = logging else {
+        return Ok(());
+    };
+    let health = logging();
+    if health.dropped_lines == 0 && health.write_errors == 0 {
+        Ok(())
+    } else {
+        Err(health)
+    }
+}
 
 /// Builds the primary-node `/health` scope: liveness, readiness, and optional
 /// memory/metrics routes depending on feature flags and configuration.
@@ -52,7 +75,7 @@ fn attach_optional_routes(
         }
         scope.service(
             aster_forge_observability::actix::prometheus_resource("/metrics").wrap(
-                actix_web::middleware::from_fn(crate::api::middleware::metrics_auth::middleware),
+                aster_forge_middleware::metrics_auth::actix::MetricsBasicAuthMiddleware,
             ),
         )
     }
@@ -98,6 +121,7 @@ pub async fn health(role: Option<web::Data<crate::runtime::role::RoleHealth>>) -
 pub async fn primary_ready(
     state: web::Data<PrimaryAppState>,
     role: Option<web::Data<crate::runtime::role::RoleHealth>>,
+    logging: Option<web::Data<LoggingHealth>>,
 ) -> HttpResponse {
     if let Err(error) = aster_forge_db::ping_database(state.get_ref().writer_db()).await {
         state.metrics.forge_recorder().role_readiness(false);
@@ -106,6 +130,10 @@ pub async fn primary_ready(
     if let Err(error) = check_cache_ready(state.get_ref()).await {
         state.metrics.forge_recorder().role_readiness(false);
         return ready_cache_error(error);
+    }
+    if let Err(health) = check_logging_health(logging.as_deref().map(|data| data.as_ref())) {
+        state.metrics.forge_recorder().role_readiness(false);
+        return ready_logging_error(health);
     }
 
     if role.as_ref().is_some_and(|health| !health.ready()) {
@@ -130,7 +158,10 @@ pub async fn primary_ready(
 
 /// Follower readiness probe: checks database, cache, and the follower storage
 /// binding before reporting ready.
-pub async fn follower_ready(state: web::Data<FollowerAppState>) -> HttpResponse {
+pub async fn follower_ready(
+    state: web::Data<FollowerAppState>,
+    logging: Option<web::Data<LoggingHealth>>,
+) -> HttpResponse {
     if let Err(error) = aster_forge_db::ping_database(state.get_ref().writer_db()).await {
         state.metrics.forge_recorder().role_readiness(false);
         return ready_database_error(error);
@@ -138,6 +169,10 @@ pub async fn follower_ready(state: web::Data<FollowerAppState>) -> HttpResponse 
     if let Err(error) = check_cache_ready(state.get_ref()).await {
         state.metrics.forge_recorder().role_readiness(false);
         return ready_cache_error(error);
+    }
+    if let Err(health) = check_logging_health(logging.as_deref().map(|data| data.as_ref())) {
+        state.metrics.forge_recorder().role_readiness(false);
+        return ready_logging_error(health);
     }
 
     let result = health::check_follower_ready(state.get_ref()).await;
@@ -195,6 +230,18 @@ fn ready_cache_error(error: impl std::fmt::Display) -> HttpResponse {
     ))
 }
 
+fn ready_logging_error(health: SinkHealth) -> HttpResponse {
+    tracing::error!(
+        dropped_lines = health.dropped_lines,
+        write_errors = health.write_errors,
+        "health readiness logging sink check failed"
+    );
+    HttpResponse::ServiceUnavailable().json(crate::api::response::failure(
+        ApiErrorCode::ConfigError,
+        READY_LOGGING_UNAVAILABLE_MESSAGE,
+    ))
+}
+
 fn ready_storage_error(error: crate::errors::AsterError) -> HttpResponse {
     tracing::error!(error = %error, "health readiness storage probe failed");
     HttpResponse::ServiceUnavailable().json(crate::api::response::failure_with_details(
@@ -207,7 +254,7 @@ fn ready_storage_error(error: crate::errors::AsterError) -> HttpResponse {
 /// Convenience wrapper around `primary_ready` without a role-health handle, used by
 /// tests and in-process checks.
 pub async fn ready(state: web::Data<PrimaryAppState>) -> HttpResponse {
-    primary_ready(state, None).await
+    primary_ready(state, None, None).await
 }
 
 /// Returns heap allocation statistics (allocated and peak, in MB) for diagnostics.
@@ -257,6 +304,35 @@ mod tests {
         atomic::{AtomicUsize, Ordering},
     };
     use tokio::io::AsyncRead;
+
+    #[test]
+    fn logging_health_degrades_on_non_zero_sink_counters() {
+        let healthy: super::LoggingHealth = Arc::new(aster_forge_logging::SinkHealth::default);
+        assert!(super::check_logging_health(None).is_ok());
+        assert!(super::check_logging_health(Some(&healthy)).is_ok());
+
+        let dropped: super::LoggingHealth = Arc::new(|| aster_forge_logging::SinkHealth {
+            dropped_lines: 1,
+            write_errors: 0,
+        });
+        assert_eq!(
+            super::check_logging_health(Some(&dropped))
+                .expect_err("dropped log lines must degrade readiness")
+                .dropped_lines,
+            1
+        );
+
+        let write_errors: super::LoggingHealth = Arc::new(|| aster_forge_logging::SinkHealth {
+            dropped_lines: 0,
+            write_errors: 2,
+        });
+        assert_eq!(
+            super::check_logging_health(Some(&write_errors))
+                .expect_err("refused log writes must degrade readiness")
+                .write_errors,
+            2
+        );
+    }
 
     #[actix_web::test]
     async fn metrics_endpoint_requires_both_compiled_capability_and_explicit_enable() {

@@ -1,55 +1,154 @@
-//! 配置子模块：`site_url`。
+//! Trusted public site origins (`public_site_url`) and derived public URL helpers.
+
+use std::fmt;
+use std::str::FromStr;
+
+use aster_forge_config::system::{ConfigGroup, ConfigValueType, SettingValue};
+use aster_forge_utils::url::{OriginWildcard, PublicSiteOrigins, RequestOrigin};
 
 use crate::config::RuntimeConfig;
-use crate::config::cors;
-use crate::errors::{AsterError, MapAsterErr, Result};
+use crate::config::definitions::{CONFIG_CATEGORY_SITE, Product};
+use crate::config::settings::{SettingValueError, SettingValueProblem, read_or_default};
+use crate::errors::{AsterError, Result};
 
-pub use crate::config::definitions::PUBLIC_SITE_URL_KEY;
+aster_forge_config::define_config_group! {
+    /// The site origin settings.
+    pub group Site: ConfigGroup<Product>;
+    /// Trusted public HTTP(S) frontend origins as a JSON string array.
+    pub const PUBLIC_SITE_URL: PublicSiteUrls = ("public_site_url", PublicSiteUrls::default)
+        .i18n("settings_item_public_site_url_label", "settings_item_public_site_url_desc")
+        .in_category(CONFIG_CATEGORY_SITE)
+        .described("Trusted public HTTP(S) frontend origins as a JSON string array. They are used to generate share, preview, WebDAV, WOPI, and callback URLs, and they also extend exact-match trusted frontend origins for cookie-authenticated same-site CSRF checks. This is separate from CORS and mainly affects same-site subdomain deployments; do not add domains you do not control. The first origin is the fallback");
+}
+
+pub const PUBLIC_SITE_URL_KEY: &str = PUBLIC_SITE_URL.key();
+
+/// The request's origin as the client-address middleware resolved it from the
+/// connection and trusted proxies, never from a client-supplied forwarding header.
+///
+/// # Errors
+/// An internal error when `ClientAddressMiddleware` is not installed.
+pub fn request_origin(req: &actix_web::HttpRequest) -> Result<RequestOrigin> {
+    use actix_web::HttpMessage as _;
+    req.extensions()
+        .get::<RequestOrigin>()
+        .cloned()
+        .ok_or_else(|| AsterError::internal_error("ClientAddressMiddleware is not installed"))
+}
+
+/// The configured public origins as Forge's typed [`PublicSiteOrigins`].
+pub fn public_site_origins(runtime_config: &RuntimeConfig) -> PublicSiteOrigins {
+    let origins = public_site_urls(runtime_config);
+    serde_json::to_string(&origins)
+        .ok()
+        .and_then(|json| json.parse::<PublicSiteOrigins>().ok())
+        .unwrap_or_default()
+}
+
+/// The configured public origin matching `request_origin`, else the first configured
+/// origin; `None` when none is configured.
+pub fn public_origin_for_request(
+    runtime_config: &RuntimeConfig,
+    request_origin: &RequestOrigin,
+) -> Option<String> {
+    public_site_origins(runtime_config)
+        .for_request(request_origin)
+        .map(|origin| origin.as_str().to_string())
+}
+
+/// Absolute URL for `path` on the public origin configured for `request_origin`.
+pub fn public_app_url_for_origin(
+    runtime_config: &RuntimeConfig,
+    path: &str,
+    request_origin: &RequestOrigin,
+) -> Option<String> {
+    let base = public_origin_for_request(runtime_config, request_origin)?;
+    Some(join_origin_and_path(&base, path))
+}
+
+/// [`public_app_url_for_origin`] degrading to the bare `path` when no origin is configured.
+pub fn public_app_url_or_path_for_origin(
+    runtime_config: &RuntimeConfig,
+    path: &str,
+    request_origin: &RequestOrigin,
+) -> String {
+    public_app_url_for_origin(runtime_config, path, request_origin)
+        .unwrap_or_else(|| path.to_string())
+}
+
+/// Trusted public site origins in configured order, stored as a JSON string array of origins.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct PublicSiteUrls(Vec<String>);
+
+impl PublicSiteUrls {
+    /// The origins in configured order.
+    #[must_use]
+    pub fn as_slice(&self) -> &[String] {
+        &self.0
+    }
+}
+
+impl FromStr for PublicSiteUrls {
+    type Err = SettingValueError;
+
+    fn from_str(value: &str) -> Result<Self, Self::Err> {
+        parse_origins(value)
+            .map(Self)
+            .map_err(|problem| SettingValueError::new(PUBLIC_SITE_URL_KEY, problem))
+    }
+}
+
+impl fmt::Display for PublicSiteUrls {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        serde_json::to_string(&self.0)
+            .map_err(|_| fmt::Error)
+            .and_then(|json| formatter.write_str(&json))
+    }
+}
+
+impl SettingValue for PublicSiteUrls {
+    const VALUE_TYPE: ConfigValueType = ConfigValueType::StringArray;
+}
 
 /// Validates a stored `public_site_url` JSON array and returns its canonical
 /// serialized form: trimmed, deduplicated, browser-style origin strings.
 pub fn normalize_public_site_url_config_value(value: &str) -> Result<String> {
     let origins = parse_public_site_url_value(value)?;
-    serde_json::to_string(&origins).map_aster_err_ctx(
-        "failed to serialize public_site_url origins",
-        AsterError::internal_error,
-    )
+    serde_json::to_string(&origins).map_err(|_| {
+        AsterError::internal_error("failed to serialize public_site_url origins")
+    })
 }
 
-fn parse_public_site_url_entries(value: &str) -> Result<Vec<String>> {
+fn parse_origins(value: &str) -> std::result::Result<Vec<String>, SettingValueProblem> {
     let trimmed = value.trim();
     if trimmed.is_empty() {
-        return Err(AsterError::validation_error(
-            "public_site_url must be a JSON array of origins",
-        ));
+        return Err(SettingValueProblem::InvalidOriginList);
     }
-
-    let entries = serde_json::from_str::<Vec<String>>(trimmed).map_err(|err| {
-        AsterError::validation_error(format!(
-            "public_site_url must be a JSON array of origins: {err}"
-        ))
-    })?;
-
-    Ok(entries
-        .into_iter()
-        .map(|origin| origin.trim().to_string())
-        .filter(|origin| !origin.is_empty())
-        .collect())
+    let entries = serde_json::from_str::<Vec<String>>(trimmed)
+        .map_err(|_| SettingValueProblem::InvalidOriginList)?;
+    let mut origins = Vec::new();
+    for (index, origin) in entries.iter().enumerate() {
+        let trimmed = origin.trim();
+        if trimmed.is_empty() {
+            continue;
+        }
+        let normalized = normalize_public_site_origin(trimmed)
+            .map_err(|_| SettingValueProblem::InvalidOrigin { index })?;
+        if !origins.contains(&normalized) {
+            origins.push(normalized);
+        }
+    }
+    Ok(origins)
 }
 
-fn parse_public_site_url_origin(origin: &str) -> Result<String> {
+fn normalize_public_site_origin(origin: &str) -> Result<String> {
     if origin.contains('*') {
         return Err(AsterError::validation_error(
             "public_site_url does not support wildcard origins",
         ));
     }
-
-    let validated = cors::normalize_origin(origin, false).map_err(|err| {
-        AsterError::validation_error(format!(
-            "invalid public_site_url origin '{origin}': {}",
-            err.message()
-        ))
-    })?;
+    let validated = aster_forge_utils::url::normalize_origin(origin, OriginWildcard::Refused)
+        .map_err(|error| AsterError::validation_error(format!("invalid public_site_url origin: {error}")))?;
     // Preserve the strict origin-only validation above; URL origin serialization
     // additionally removes default ports and normalizes IPv6 as browsers do.
     url::Url::parse(&validated)
@@ -62,67 +161,34 @@ fn parse_public_site_url_origin(origin: &str) -> Result<String> {
 /// Unlike the runtime reader, any invalid entry fails instead of being
 /// skipped; entries keep their configured order and are deduplicated.
 pub fn parse_public_site_url_value(value: &str) -> Result<Vec<String>> {
-    let trimmed = value.trim();
-    let mut origins = Vec::new();
-    for origin in parse_public_site_url_entries(trimmed)? {
-        let normalized = parse_public_site_url_origin(&origin)?;
-        if !origins.contains(&normalized) {
-            origins.push(normalized);
-        }
-    }
-
-    Ok(origins)
+    parse_origins(value)
+        .map_err(|problem| AsterError::validation_error(format!("public_site_url must be a valid origin list: {problem}")))
 }
 
-/// Raw stored `public_site_url` value, or `None` when missing or blank.
+/// Raw stored `public_site_url` value, or `None` when missing, blank, or empty.
 pub fn public_site_url_config_value(runtime_config: &RuntimeConfig) -> Option<String> {
-    runtime_config
-        .get(PUBLIC_SITE_URL_KEY)
-        .map(|value| value.trim().to_string())
-        .filter(|value| !value.is_empty())
+    match PUBLIC_SITE_URL.read(runtime_config.values()) {
+        Ok(origins) if !origins.as_slice().is_empty() => Some(origins.to_string()),
+        Ok(_) => None,
+        Err(error) => {
+            tracing::warn!(
+                key = PUBLIC_SITE_URL_KEY,
+                error = %error,
+                "invalid runtime public_site_url config; ignoring configured public origins"
+            );
+            None
+        }
+    }
 }
 
 /// All configured public origins, in stored order.
 ///
-/// Invalid entries and unparseable stored values are skipped with a warning
-/// instead of failing requests.
+/// Invalid stored values fall back to no origins with a warning instead of failing requests;
+/// startup validation refuses them separately.
 pub fn public_site_urls(runtime_config: &RuntimeConfig) -> Vec<String> {
-    let Some(value) = public_site_url_config_value(runtime_config) else {
-        return Vec::new();
-    };
-
-    let entries = match parse_public_site_url_entries(&value) {
-        Ok(entries) => entries,
-        Err(err) => {
-            tracing::warn!(
-                error = %err,
-                key = PUBLIC_SITE_URL_KEY,
-                "invalid runtime public_site_url config; ignoring configured public origins"
-            );
-            return Vec::new();
-        }
-    };
-
-    let mut origins = Vec::new();
-    for origin in entries {
-        match parse_public_site_url_origin(&origin) {
-            Ok(normalized) => {
-                if !origins.contains(&normalized) {
-                    origins.push(normalized);
-                }
-            }
-            Err(err) => {
-                tracing::warn!(
-                    error = %err,
-                    key = PUBLIC_SITE_URL_KEY,
-                    entry = %origin,
-                    "invalid runtime public_site_url origin; ignoring entry"
-                );
-            }
-        }
-    }
-
-    origins
+    read_or_default(runtime_config, &PUBLIC_SITE_URL)
+        .as_slice()
+        .to_vec()
 }
 
 /// The first configured public origin, or `None` when none is configured.
@@ -143,7 +209,7 @@ pub fn public_site_url_for_request(
         return None;
     }
 
-    let request_origin = parse_public_site_url_origin(&format!("{scheme}://{host}")).ok();
+    let request_origin = normalize_public_site_origin(&format!("{scheme}://{host}")).ok();
     if let Some(request_origin) = request_origin
         && origins.iter().any(|origin| origin == &request_origin)
     {
@@ -204,25 +270,26 @@ pub fn join_origin_and_path(base: &str, path: &str) -> String {
 
 #[cfg(test)]
 mod tests {
-    use super::{
-        PUBLIC_SITE_URL_KEY, normalize_public_site_url_config_value, parse_public_site_url_value,
-        public_app_url, public_app_url_for_request, public_site_url, public_site_url_for_request,
-        public_site_urls,
-    };
-    use crate::config::RuntimeConfig;
-    use aster_forge_db::system_config;
     use chrono::Utc;
 
-    fn config_model(key: &str, value: &str) -> system_config::Model {
-        system_config::Model {
+    use super::{
+        PUBLIC_SITE_URL, PUBLIC_SITE_URL_KEY, normalize_public_site_url_config_value,
+        parse_public_site_url_value, public_app_url, public_app_url_for_request, public_site_url,
+        public_site_url_for_request, public_site_urls,
+    };
+    use crate::config::RuntimeConfig;
+    use aster_forge_config::system::{ConfigSource, ConfigValueType, ConfigVisibility, SystemConfigEntry};
+
+    fn config_model(key: &str, value: &str) -> SystemConfigEntry {
+        SystemConfigEntry {
             id: 1,
             key: key.to_string(),
             value: value.to_string(),
-            value_type: aster_forge_config::ConfigValueType::String,
+            value_type: ConfigValueType::String,
             requires_restart: false,
             is_sensitive: false,
-            source: aster_forge_config::ConfigSource::System,
-            visibility: aster_forge_config::ConfigVisibility::Private,
+            source: ConfigSource::System,
+            visibility: ConfigVisibility::Private,
             namespace: String::new(),
             category: crate::config::definitions::CONFIG_CATEGORY_SITE.to_string(),
             description: "test".to_string(),
@@ -362,5 +429,15 @@ mod tests {
                 "https://api.example.com".to_string(),
             ]
         );
+    }
+
+    #[test]
+    fn key_type_declares_string_array_shape() {
+        use aster_forge_config::system::SettingValue;
+        assert_eq!(
+            <super::PublicSiteUrls as SettingValue>::VALUE_TYPE,
+            ConfigValueType::StringArray
+        );
+        assert_eq!(PUBLIC_SITE_URL.key(), PUBLIC_SITE_URL_KEY);
     }
 }

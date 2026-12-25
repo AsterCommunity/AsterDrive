@@ -1,11 +1,44 @@
-//! 配置子模块：`avatar`。
+//! Avatar settings: the local avatar directory, the upload size cap and the Gravatar base URL.
 
+use std::fmt;
 use std::path::{Path, PathBuf};
+use std::str::FromStr;
+
+use aster_forge_config::system::{ConfigGroup, ConfigValueType, SettingValue};
+use aster_forge_utils::avatar::GravatarBaseUrl;
+use aster_forge_utils::setting::Bounded;
 
 use crate::config::RuntimeConfig;
+use crate::config::definitions::{CONFIG_CATEGORY_USER_AVATAR, Product};
+use crate::config::settings::{
+    AvatarUploadSizeBounds, SettingValueError, SettingValueProblem, read_or_default,
+};
 use crate::errors::{AsterError, MapAsterErr, Result};
 
-pub use crate::config::definitions::AVATAR_DIR_KEY;
+aster_forge_config::define_config_group! {
+    /// The avatar settings.
+    pub group Avatar: ConfigGroup<Product>;
+    /// Local avatar directory; relative paths resolve under `./data`.
+    pub const AVATAR_DIR: AvatarDir = ("avatar_dir", AvatarDir::default)
+        .i18n("settings_item_avatar_dir_label", "settings_item_avatar_dir_desc")
+        .in_category(CONFIG_CATEGORY_USER_AVATAR)
+        .described("Local directory used to store uploaded avatars. Relative paths resolve under the data directory (default: avatar)");
+    /// Avatar upload size limit in bytes.
+    pub const AVATAR_MAX_UPLOAD_SIZE_BYTES: Bounded<AvatarUploadSizeBounds> = ("avatar_max_upload_size_bytes", Bounded::new::<10485760>)
+        .i18n("settings_item_avatar_max_upload_size_bytes_label", "settings_item_avatar_max_upload_size_bytes_desc")
+        .in_category(CONFIG_CATEGORY_USER_AVATAR)
+        .described("Maximum avatar upload size in bytes; uploads above this limit are rejected");
+    /// Gravatar base URL.
+    pub const GRAVATAR_BASE_URL: GravatarBaseUrl = ("gravatar_base_url", GravatarBaseUrl::default)
+        .i18n("settings_item_gravatar_base_url_label", "settings_item_gravatar_base_url_desc")
+        .in_category(CONFIG_CATEGORY_USER_AVATAR)
+        .described("Gravatar base URL used to build avatar URLs for users without a custom avatar; empty restores the default");
+}
+
+pub const AVATAR_DIR_KEY: &str = AVATAR_DIR.key();
+pub const AVATAR_MAX_UPLOAD_SIZE_BYTES_KEY: &str = AVATAR_MAX_UPLOAD_SIZE_BYTES.key();
+pub const GRAVATAR_BASE_URL_KEY: &str = GRAVATAR_BASE_URL.key();
+
 /// Default `avatar_dir` value: the directory (under the data dir unless
 /// absolute) that stores local avatar files.
 pub const DEFAULT_AVATAR_DIR: &str = "avatar";
@@ -13,36 +46,79 @@ const DEFAULT_DATA_DIR: &str = "data";
 
 const MAX_AVATAR_DIR_LEN: usize = 4096;
 
+/// The local avatar directory path, trimmed; empty resets to [`DEFAULT_AVATAR_DIR`].
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct AvatarDir(String);
+
+impl Default for AvatarDir {
+    fn default() -> Self {
+        Self(DEFAULT_AVATAR_DIR.to_string())
+    }
+}
+
+impl AvatarDir {
+    /// The stored path.
+    #[must_use]
+    pub fn as_str(&self) -> &str {
+        &self.0
+    }
+}
+
+impl FromStr for AvatarDir {
+    type Err = SettingValueError;
+
+    fn from_str(value: &str) -> std::result::Result<Self, Self::Err> {
+        let normalized = value.trim();
+        if normalized.is_empty() {
+            return Ok(Self::default());
+        }
+        if normalized.len() > MAX_AVATAR_DIR_LEN {
+            return Err(SettingValueError::new(
+                AVATAR_DIR_KEY,
+                SettingValueProblem::InvalidPath("must not exceed 4096 characters"),
+            ));
+        }
+        if normalized.chars().any(char::is_control) {
+            return Err(SettingValueError::new(
+                AVATAR_DIR_KEY,
+                SettingValueProblem::InvalidPath("cannot contain control characters"),
+            ));
+        }
+        Ok(Self(normalized.to_string()))
+    }
+}
+
+impl fmt::Display for AvatarDir {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        formatter.write_str(&self.0)
+    }
+}
+
+impl SettingValue for AvatarDir {
+    const VALUE_TYPE: ConfigValueType = ConfigValueType::String;
+}
+
 /// Normalizes a stored `avatar_dir` value.
 ///
 /// Trims surrounding whitespace; an empty value resets to [`DEFAULT_AVATAR_DIR`].
 /// Rejects values longer than 4096 bytes or containing control characters.
 pub fn normalize_avatar_dir_config_value(value: &str) -> Result<String> {
-    let normalized = value.trim();
-    if normalized.is_empty() {
-        return Ok(DEFAULT_AVATAR_DIR.to_string());
-    }
-    if normalized.len() > MAX_AVATAR_DIR_LEN {
-        return Err(AsterError::validation_error(format!(
-            "avatar_dir exceeds {MAX_AVATAR_DIR_LEN} characters",
-        )));
-    }
-    if normalized.chars().any(char::is_control) {
-        return Err(AsterError::validation_error(
-            "avatar_dir cannot contain control characters",
-        ));
-    }
-    Ok(normalized.to_string())
+    value
+        .parse::<AvatarDir>()
+        .map(|dir| dir.to_string())
+        .map_err(|error| AsterError::validation_error(error.to_string()))
 }
 
 /// Effective `avatar_dir` value: the trimmed runtime value, or
 /// [`DEFAULT_AVATAR_DIR`] when it is missing or blank.
 pub fn avatar_dir_or_default(runtime_config: &RuntimeConfig) -> String {
-    runtime_config
-        .get(AVATAR_DIR_KEY)
-        .map(|value| value.trim().to_string())
-        .filter(|value| !value.is_empty())
-        .unwrap_or_else(|| DEFAULT_AVATAR_DIR.to_string())
+    let dir = read_or_default(runtime_config, &AVATAR_DIR);
+    let value = dir.as_str();
+    if value.is_empty() {
+        DEFAULT_AVATAR_DIR.to_string()
+    } else {
+        value.to_string()
+    }
 }
 
 /// Resolves the local avatar root directory to an absolute path.
@@ -72,22 +148,21 @@ mod tests {
         normalize_avatar_dir_config_value, resolve_local_avatar_root_dir,
     };
     use crate::config::RuntimeConfig;
-    use crate::config::definitions::CONFIG_CATEGORY_USER_AVATAR;
-    use aster_forge_db::system_config;
+    use aster_forge_config::system::{ConfigSource, ConfigValueType, ConfigVisibility, SystemConfigEntry};
     use chrono::Utc;
 
-    fn config_model(key: &str, value: &str) -> system_config::Model {
-        system_config::Model {
+    fn config_model(key: &str, value: &str) -> SystemConfigEntry {
+        SystemConfigEntry {
             id: 1,
             key: key.to_string(),
             value: value.to_string(),
-            value_type: aster_forge_config::ConfigValueType::String,
+            value_type: ConfigValueType::String,
             requires_restart: false,
             is_sensitive: false,
-            source: aster_forge_config::ConfigSource::System,
-            visibility: aster_forge_config::ConfigVisibility::Private,
+            source: ConfigSource::System,
+            visibility: ConfigVisibility::Private,
             namespace: String::new(),
-            category: CONFIG_CATEGORY_USER_AVATAR.to_string(),
+            category: crate::config::definitions::CONFIG_CATEGORY_USER_AVATAR.to_string(),
             description: "test".to_string(),
             updated_at: Utc::now(),
             updated_by: None,
