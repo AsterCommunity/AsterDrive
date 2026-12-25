@@ -244,14 +244,23 @@ impl DbLockSystem {
             &self.access_constraints,
         )
         .await
-        .map_err(|error| match error {
-            crate::errors::AsterError::AuthForbidden(_)
-            | crate::errors::AsterError::RecordNotFound(_)
-            | crate::errors::AsterError::FileNotFound(_)
-            | crate::errors::AsterError::FolderNotFound(_) => DavLockError::TokenMismatch,
-            error => {
-                tracing::warn!(error = %error, "lock authorization backend failed");
-                DavLockError::Backend(DavBackendError::new(DavBackendErrorKind::Internal))
+        .map_err(|error| {
+            // The read-only ceiling refuses every lock mutation: 403, not the 412/409 a token
+            // mismatch carries (RFC 4918 §9.11.1).
+            if error.api_error_code()
+                == crate::api::api_error_code::ApiErrorCode::WebdavAccessReadOnly
+            {
+                return DavLockError::Forbidden;
+            }
+            match error {
+                crate::errors::AsterError::AuthForbidden(_)
+                | crate::errors::AsterError::RecordNotFound(_)
+                | crate::errors::AsterError::FileNotFound(_)
+                | crate::errors::AsterError::FolderNotFound(_) => DavLockError::TokenMismatch,
+                error => {
+                    tracing::warn!(error = %error, "lock authorization backend failed");
+                    DavLockError::Backend(DavBackendError::new(DavBackendErrorKind::Internal))
+                }
             }
         })?;
         let current = lock_repo::find_by_token(&txn, token)
@@ -768,14 +777,21 @@ impl DavLockSystem for DbLockSystem {
             &self.access_constraints,
         )
         .await
-        .map_err(|error| match error {
-            crate::errors::AsterError::AuthForbidden(_)
-            | crate::errors::AsterError::RecordNotFound(_)
-            | crate::errors::AsterError::FileNotFound(_)
-            | crate::errors::AsterError::FolderNotFound(_) => DavLockError::TokenMismatch,
-            error => {
-                tracing::warn!(error = %error, "lock authorization backend failed");
-                backend()
+        .map_err(|error| {
+            if error.api_error_code()
+                == crate::api::api_error_code::ApiErrorCode::WebdavAccessReadOnly
+            {
+                return DavLockError::Forbidden;
+            }
+            match error {
+                crate::errors::AsterError::AuthForbidden(_)
+                | crate::errors::AsterError::RecordNotFound(_)
+                | crate::errors::AsterError::FileNotFound(_)
+                | crate::errors::AsterError::FolderNotFound(_) => DavLockError::TokenMismatch,
+                error => {
+                    tracing::warn!(error = %error, "lock authorization backend failed");
+                    backend()
+                }
             }
         })?;
         let current = lock_repo::find_by_token(&txn, &token)
