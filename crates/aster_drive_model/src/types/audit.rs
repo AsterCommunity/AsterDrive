@@ -177,6 +177,8 @@ macro_rules! define_audit_action_list {
             TaskCancelRequested,
             WebdavAccountAccessModeUpdate,
             TeamWebdavAccountAccessModeUpdate,
+            WebdavAccountUpdate,
+            TeamWebdavAccountUpdate,
         }
     };
 }
@@ -668,12 +670,18 @@ pub enum AuditAction {
     /// A personal WebDAV account was deleted.
     #[sea_orm(string_value = "webdav_account_delete")]
     WebdavAccountDelete,
-    /// A personal WebDAV account was enabled or disabled.
+    /// A personal WebDAV account was enabled or disabled (historical: kept to
+    /// read stored rows; updates now emit `WebdavAccountUpdate`).
     #[sea_orm(string_value = "webdav_account_toggle")]
     WebdavAccountToggle,
-    /// A personal WebDAV account's access mode was changed.
+    /// A personal WebDAV account's access mode was changed (historical: kept
+    /// to read stored rows; updates now emit `WebdavAccountUpdate`).
     #[sea_orm(string_value = "webdav_account_access_mode_update")]
     WebdavAccountAccessModeUpdate,
+    /// A personal WebDAV account's mutable settings (access scope, access mode
+    /// and/or enabled state) were updated.
+    #[sea_orm(string_value = "webdav_account_update")]
+    WebdavAccountUpdate,
 
     /// A team-scoped WebDAV account credential was created.
     #[sea_orm(string_value = "team_webdav_account_create")]
@@ -681,12 +689,18 @@ pub enum AuditAction {
     /// A team-scoped WebDAV account was deleted.
     #[sea_orm(string_value = "team_webdav_account_delete")]
     TeamWebdavAccountDelete,
-    /// A team-scoped WebDAV account was enabled or disabled.
+    /// A team-scoped WebDAV account was enabled or disabled (historical: kept
+    /// to read stored rows; updates now emit `TeamWebdavAccountUpdate`).
     #[sea_orm(string_value = "team_webdav_account_toggle")]
     TeamWebdavAccountToggle,
-    /// A team-scoped WebDAV account's access mode was changed.
+    /// A team-scoped WebDAV account's access mode was changed (historical: kept
+    /// to read stored rows; updates now emit `TeamWebdavAccountUpdate`).
     #[sea_orm(string_value = "team_webdav_account_access_mode_update")]
     TeamWebdavAccountAccessModeUpdate,
+    /// A team-scoped WebDAV account's mutable settings (access scope, access
+    /// mode and/or enabled state) were updated.
+    #[sea_orm(string_value = "team_webdav_account_update")]
+    TeamWebdavAccountUpdate,
     /// A user changed their own password.
     #[sea_orm(string_value = "user_change_password")]
     UserChangePassword,
@@ -1039,6 +1053,8 @@ impl AuditAction {
             Self::AdminRevisionDownload => 157,
             Self::WebdavAccountAccessModeUpdate => 159,
             Self::TeamWebdavAccountAccessModeUpdate => 160,
+            Self::WebdavAccountUpdate => 161,
+            Self::TeamWebdavAccountUpdate => 162,
         }
     }
 
@@ -1157,6 +1173,8 @@ impl AuditAction {
             Self::TeamWebdavAccountToggle => "team_webdav_account_toggle",
             Self::WebdavAccountAccessModeUpdate => "webdav_account_access_mode_update",
             Self::TeamWebdavAccountAccessModeUpdate => "team_webdav_account_access_mode_update",
+            Self::WebdavAccountUpdate => "webdav_account_update",
+            Self::TeamWebdavAccountUpdate => "team_webdav_account_update",
             Self::UserChangePassword => "user_change_password",
             Self::UserConfirmPasswordReset => "user_confirm_password_reset",
             Self::UserConfirmEmailChange => "user_confirm_email_change",
@@ -1330,6 +1348,8 @@ impl AuditAction {
             "team_webdav_account_access_mode_update" => {
                 Some(Self::TeamWebdavAccountAccessModeUpdate)
             }
+            "webdav_account_update" => Some(Self::WebdavAccountUpdate),
+            "team_webdav_account_update" => Some(Self::TeamWebdavAccountUpdate),
             "user_change_password" => Some(Self::UserChangePassword),
             "user_confirm_password_reset" => Some(Self::UserConfirmPasswordReset),
             "user_confirm_email_change" => Some(Self::UserConfirmEmailChange),
@@ -1500,7 +1520,9 @@ impl AuditAction {
             | Self::TeamWebdavAccountDelete
             | Self::TeamWebdavAccountToggle
             | Self::WebdavAccountAccessModeUpdate
-            | Self::TeamWebdavAccountAccessModeUpdate => "webdav",
+            | Self::TeamWebdavAccountAccessModeUpdate
+            | Self::WebdavAccountUpdate
+            | Self::TeamWebdavAccountUpdate => "webdav",
             Self::UserChangePassword
             | Self::UserConfirmPasswordReset
             | Self::UserConfirmEmailChange

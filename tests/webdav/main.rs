@@ -4,6 +4,7 @@
 #[path = "../common/mod.rs"]
 mod common;
 
+mod account_scope_update;
 mod accounts;
 mod client_e2e;
 mod deltav;

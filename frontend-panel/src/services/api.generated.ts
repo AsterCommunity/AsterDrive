@@ -5216,47 +5216,11 @@ export interface paths {
         delete: operations["delete_team_webdav_account"];
         options?: never;
         head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/api/v1/teams/{team_id}/webdav-accounts/{account_id}/access-mode": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        get?: never;
-        put?: never;
         /**
-         * Updates a team WebDAV account's access mode and records the change in the
-         *     audit log.
+         * Updates a team WebDAV account's mutable settings (access scope, access
+         *     mode and/or enabled state) and records the change in the audit log.
          */
-        post: operations["set_team_webdav_account_access_mode"];
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/api/v1/teams/{team_id}/webdav-accounts/{account_id}/toggle": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        get?: never;
-        put?: never;
-        /**
-         * Toggles a team WebDAV account's active state and records the change in the
-         *     audit log.
-         */
-        post: operations["toggle_team_webdav_account"];
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
+        patch: operations["update_team_webdav_account"];
         trace?: never;
     };
     "/api/v1/trash": {
@@ -5398,47 +5362,12 @@ export interface paths {
         delete: operations["delete_webdav_account"];
         options?: never;
         head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/api/v1/webdav-accounts/{id}/access-mode": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        get?: never;
-        put?: never;
         /**
-         * Updates one of the current user's WebDAV accounts' access mode and records
-         *     the change in the audit log.
+         * Updates one of the current user's WebDAV accounts' mutable settings (access
+         *     scope, access mode and/or enabled state) and records the change in the
+         *     audit log.
          */
-        post: operations["set_webdav_account_access_mode"];
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/api/v1/webdav-accounts/{id}/toggle": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        get?: never;
-        put?: never;
-        /**
-         * Toggles one of the current user's WebDAV accounts between active and inactive,
-         *     and records the change in the audit log.
-         */
-        post: operations["toggle_webdav_account"];
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
+        patch: operations["update_webdav_account"];
         trace?: never;
     };
     "/api/v1/wopi/files/{id}": {
@@ -7098,7 +7027,7 @@ export interface components {
          * @description 审计日志动作
          * @enum {string}
          */
-        AuditAction: "admin_create_user" | "admin_force_delete_user" | "admin_create_team" | "admin_create_policy_group" | "admin_archive_team" | "admin_restore_team" | "admin_revoke_user_sessions" | "admin_reset_user_password" | "admin_reset_user_mfa" | "admin_update_team" | "admin_update_user" | "admin_delete_policy_group" | "admin_migrate_policy_group_users" | "admin_update_policy_group" | "admin_create_policy" | "admin_update_policy" | "admin_delete_policy" | "admin_trigger_storage_action" | "admin_delete_config" | "admin_delete_share" | "admin_force_unlock" | "admin_cleanup_expired_locks" | "admin_cleanup_tasks" | "admin_create_blob_maintenance_task" | "admin_create_remote_node" | "admin_update_remote_node" | "admin_delete_remote_node" | "admin_test_remote_node" | "admin_create_remote_node_enrollment_token" | "admin_create_remote_storage_target" | "admin_update_remote_storage_target" | "admin_delete_remote_storage_target" | "admin_create_external_auth_provider" | "admin_update_external_auth_provider" | "admin_delete_external_auth_provider" | "admin_test_external_auth_provider" | "batch_copy" | "batch_delete" | "batch_move" | "config_action_execute" | "config_update" | "file_copy" | "file_create" | "file_delete" | "file_download" | "file_direct_link_create" | "file_edit" | "file_move" | "file_rename" | "file_upload" | "file_preview_link_create" | "file_wopi_open" | "file_upload_cancel" | "file_restore" | "file_purge" | "file_lock" | "file_unlock" | "file_version_restore" | "file_version_delete" | "folder_copy" | "folder_create" | "folder_delete" | "folder_move" | "folder_policy_change" | "folder_rename" | "folder_restore" | "folder_purge" | "folder_lock" | "folder_unlock" | "property_set" | "property_delete" | "share_batch_delete" | "share_create" | "share_delete" | "share_update" | "system_setup" | "server_start" | "server_shutdown" | "team_archive" | "team_cleanup_expired" | "team_create" | "team_member_add" | "team_member_remove" | "team_member_update" | "team_restore" | "team_update" | "task_retry" | "task_cancel_requested" | "archive_compress" | "archive_extract" | "archive_download" | "offline_download" | "trash_purge_all" | "remote_enrollment_redeem" | "remote_enrollment_ack" | "user_revoke_other_sessions" | "user_revoke_session" | "user_update_preferences" | "user_update_profile" | "user_upload_avatar" | "user_set_avatar_source" | "user_update_wopi_info" | "webdav_account_create" | "webdav_account_delete" | "webdav_account_toggle" | "webdav_account_access_mode_update" | "team_webdav_account_create" | "team_webdav_account_delete" | "team_webdav_account_toggle" | "team_webdav_account_access_mode_update" | "user_change_password" | "user_confirm_password_reset" | "user_confirm_email_change" | "user_confirm_registration" | "user_login" | "user_logout" | "user_mfa_enable" | "user_mfa_disable" | "user_mfa_recovery_codes_regenerate" | "user_mfa_email_code_send" | "user_mfa_challenge_success" | "user_mfa_challenge_failed" | "user_passkey_delete" | "user_passkey_login" | "user_passkey_register" | "user_passkey_rename" | "user_external_auth_login" | "user_external_auth_link" | "user_external_auth_unlink" | "user_refresh_token_reuse_detected" | "user_request_email_change" | "user_request_password_reset" | "user_register" | "user_resend_email_change" | "user_resend_registration" | "follower_binding_sync" | "follower_object_read" | "follower_object_write" | "follower_object_delete" | "follower_object_compose" | "follower_storage_target_create" | "follower_storage_target_update" | "follower_storage_target_delete" | "mail_send" | "mail_delivery_failed" | "admin_create_invitation" | "admin_revoke_invitation" | "tag_create" | "tag_update" | "tag_delete" | "tag_attach" | "tag_detach" | "remote_node_connected" | "remote_node_graceful_disconnect" | "remote_node_unexpected_disconnect" | "remote_node_heartbeat_timeout" | "admin_create_storage_policy_forced_purge_task" | "folder_icon_change" | "admin_workspace_inspect" | "admin_file_download" | "admin_revision_download";
+        AuditAction: "admin_create_user" | "admin_force_delete_user" | "admin_create_team" | "admin_create_policy_group" | "admin_archive_team" | "admin_restore_team" | "admin_revoke_user_sessions" | "admin_reset_user_password" | "admin_reset_user_mfa" | "admin_update_team" | "admin_update_user" | "admin_delete_policy_group" | "admin_migrate_policy_group_users" | "admin_update_policy_group" | "admin_create_policy" | "admin_update_policy" | "admin_delete_policy" | "admin_trigger_storage_action" | "admin_delete_config" | "admin_delete_share" | "admin_force_unlock" | "admin_cleanup_expired_locks" | "admin_cleanup_tasks" | "admin_create_blob_maintenance_task" | "admin_create_remote_node" | "admin_update_remote_node" | "admin_delete_remote_node" | "admin_test_remote_node" | "admin_create_remote_node_enrollment_token" | "admin_create_remote_storage_target" | "admin_update_remote_storage_target" | "admin_delete_remote_storage_target" | "admin_create_external_auth_provider" | "admin_update_external_auth_provider" | "admin_delete_external_auth_provider" | "admin_test_external_auth_provider" | "batch_copy" | "batch_delete" | "batch_move" | "config_action_execute" | "config_update" | "file_copy" | "file_create" | "file_delete" | "file_download" | "file_direct_link_create" | "file_edit" | "file_move" | "file_rename" | "file_upload" | "file_preview_link_create" | "file_wopi_open" | "file_upload_cancel" | "file_restore" | "file_purge" | "file_lock" | "file_unlock" | "file_version_restore" | "file_version_delete" | "folder_copy" | "folder_create" | "folder_delete" | "folder_move" | "folder_policy_change" | "folder_rename" | "folder_restore" | "folder_purge" | "folder_lock" | "folder_unlock" | "property_set" | "property_delete" | "share_batch_delete" | "share_create" | "share_delete" | "share_update" | "system_setup" | "server_start" | "server_shutdown" | "team_archive" | "team_cleanup_expired" | "team_create" | "team_member_add" | "team_member_remove" | "team_member_update" | "team_restore" | "team_update" | "task_retry" | "task_cancel_requested" | "archive_compress" | "archive_extract" | "archive_download" | "offline_download" | "trash_purge_all" | "remote_enrollment_redeem" | "remote_enrollment_ack" | "user_revoke_other_sessions" | "user_revoke_session" | "user_update_preferences" | "user_update_profile" | "user_upload_avatar" | "user_set_avatar_source" | "user_update_wopi_info" | "webdav_account_create" | "webdav_account_delete" | "webdav_account_toggle" | "webdav_account_access_mode_update" | "webdav_account_update" | "team_webdav_account_create" | "team_webdav_account_delete" | "team_webdav_account_toggle" | "team_webdav_account_access_mode_update" | "team_webdav_account_update" | "user_change_password" | "user_confirm_password_reset" | "user_confirm_email_change" | "user_confirm_registration" | "user_login" | "user_logout" | "user_mfa_enable" | "user_mfa_disable" | "user_mfa_recovery_codes_regenerate" | "user_mfa_email_code_send" | "user_mfa_challenge_success" | "user_mfa_challenge_failed" | "user_passkey_delete" | "user_passkey_login" | "user_passkey_register" | "user_passkey_rename" | "user_external_auth_login" | "user_external_auth_link" | "user_external_auth_unlink" | "user_refresh_token_reuse_detected" | "user_request_email_change" | "user_request_password_reset" | "user_register" | "user_resend_email_change" | "user_resend_registration" | "follower_binding_sync" | "follower_object_read" | "follower_object_write" | "follower_object_delete" | "follower_object_compose" | "follower_storage_target_create" | "follower_storage_target_update" | "follower_storage_target_delete" | "mail_send" | "mail_delivery_failed" | "admin_create_invitation" | "admin_revoke_invitation" | "tag_create" | "tag_update" | "tag_delete" | "tag_attach" | "tag_detach" | "remote_node_connected" | "remote_node_graceful_disconnect" | "remote_node_unexpected_disconnect" | "remote_node_heartbeat_timeout" | "admin_create_storage_policy_forced_purge_task" | "folder_icon_change" | "admin_workspace_inspect" | "admin_file_download" | "admin_revision_download";
         /**
          * @description 审计日志实体类型
          * @enum {string}
@@ -11104,6 +11033,23 @@ export interface components {
             storage_quota?: number | null;
         };
         /**
+         * @description Patch (partial update) a WebDAV sub-account's mutable settings.
+         *
+         *     Username and password are intentionally omitted and cannot be modified here.
+         */
+        PatchWebdavAccountReq: {
+            access_mode?: components["schemas"]["WebdavAccessMode"] | null;
+            /** @description Optional new enabled state; absent leaves the current state unchanged. */
+            is_active?: boolean | null;
+            /**
+             * Format: int64
+             * @description Root folder scope: absent keeps the current folder, `null` clears the
+             *     scope to the whole workspace, a positive folder ID confines access to
+             *     that folder within the same workspace.
+             */
+            root_folder_id?: number | null;
+        };
+        /**
          * @description Rule-level file predicate deciding whether a rule applies to an upload.
          *
          *     An empty matcher is a catch-all. Extension filters accept either the
@@ -12085,11 +12031,6 @@ export interface components {
              *     property requires the DELETE route).
              */
             value?: string | null;
-        };
-        /** @description Update a WebDAV sub-account's access mode. */
-        SetWebdavAccessModeReq: {
-            /** @description New access mode for the account. */
-            access_mode: components["schemas"]["WebdavAccessMode"];
         };
         /** @description Initial system setup (first admin account). */
         SetupReq: {
@@ -39561,7 +39502,7 @@ export interface operations {
             };
         };
     };
-    set_team_webdav_account_access_mode: {
+    update_team_webdav_account: {
         parameters: {
             query?: never;
             header?: never;
@@ -39575,11 +39516,11 @@ export interface operations {
         };
         requestBody: {
             content: {
-                "application/json": components["schemas"]["SetWebdavAccessModeReq"];
+                "application/json": components["schemas"]["PatchWebdavAccountReq"];
             };
         };
         responses: {
-            /** @description Access mode updated */
+            /** @description Team WebDAV account updated */
             200: {
                 headers: {
                     [name: string]: unknown;
@@ -39632,77 +39573,8 @@ export interface operations {
                 };
                 content?: never;
             };
-            /** @description Not found */
-            404: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content?: never;
-            };
-        };
-    };
-    toggle_team_webdav_account: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path: {
-                /** @description Team ID */
-                team_id: number;
-                /** @description Account ID */
-                account_id: number;
-            };
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            /** @description Team WebDAV account toggled */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": {
-                        code: components["schemas"]["ApiErrorCode"];
-                        /** @description WebDAV 账号实体（不含密码散列）。 */
-                        data?: {
-                            /** @description Access mode assigned to the account. */
-                            access_mode: components["schemas"]["WebdavAccessMode"];
-                            /** @description 创建时间（UTC）。 */
-                            created_at: string;
-                            /**
-                             * Format: int64
-                             * @description 账号 ID。
-                             */
-                            id: number;
-                            /** @description 是否启用；禁用后该账号认证直接失败。 */
-                            is_active: boolean;
-                            /**
-                             * Format: int64
-                             * @description 访问根目录的文件夹 ID；`None` 表示全部访问。
-                             */
-                            root_folder_id?: number | null;
-                            /**
-                             * Format: int64
-                             * @description 所属团队；个人账号为 `None`。
-                             */
-                            team_id?: number | null;
-                            /** @description 最近更新时间（UTC）。 */
-                            updated_at: string;
-                            /**
-                             * Format: int64
-                             * @description 所属用户的 ID。
-                             */
-                            user_id: number;
-                            /** @description WebDAV 登录用户名，全局唯一。 */
-                            username: string;
-                        };
-                        error?: components["schemas"]["ApiErrorInfo_ApiErrorDiagnostic"];
-                        msg: string;
-                    };
-                };
-            };
-            /** @description Unauthorized */
-            401: {
+            /** @description Forbidden */
+            403: {
                 headers: {
                     [name: string]: unknown;
                 };
@@ -40292,7 +40164,7 @@ export interface operations {
             };
         };
     };
-    set_webdav_account_access_mode: {
+    update_webdav_account: {
         parameters: {
             query?: never;
             header?: never;
@@ -40304,11 +40176,11 @@ export interface operations {
         };
         requestBody: {
             content: {
-                "application/json": components["schemas"]["SetWebdavAccessModeReq"];
+                "application/json": components["schemas"]["PatchWebdavAccountReq"];
             };
         };
         responses: {
-            /** @description Access mode updated */
+            /** @description Account updated */
             200: {
                 headers: {
                     [name: string]: unknown;
@@ -40361,75 +40233,8 @@ export interface operations {
                 };
                 content?: never;
             };
-            /** @description Not found */
-            404: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content?: never;
-            };
-        };
-    };
-    toggle_webdav_account: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path: {
-                /** @description Account ID */
-                id: number;
-            };
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            /** @description Account toggled */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": {
-                        code: components["schemas"]["ApiErrorCode"];
-                        /** @description WebDAV 账号实体（不含密码散列）。 */
-                        data?: {
-                            /** @description Access mode assigned to the account. */
-                            access_mode: components["schemas"]["WebdavAccessMode"];
-                            /** @description 创建时间（UTC）。 */
-                            created_at: string;
-                            /**
-                             * Format: int64
-                             * @description 账号 ID。
-                             */
-                            id: number;
-                            /** @description 是否启用；禁用后该账号认证直接失败。 */
-                            is_active: boolean;
-                            /**
-                             * Format: int64
-                             * @description 访问根目录的文件夹 ID；`None` 表示全部访问。
-                             */
-                            root_folder_id?: number | null;
-                            /**
-                             * Format: int64
-                             * @description 所属团队；个人账号为 `None`。
-                             */
-                            team_id?: number | null;
-                            /** @description 最近更新时间（UTC）。 */
-                            updated_at: string;
-                            /**
-                             * Format: int64
-                             * @description 所属用户的 ID。
-                             */
-                            user_id: number;
-                            /** @description WebDAV 登录用户名，全局唯一。 */
-                            username: string;
-                        };
-                        error?: components["schemas"]["ApiErrorInfo_ApiErrorDiagnostic"];
-                        msg: string;
-                    };
-                };
-            };
-            /** @description Unauthorized */
-            401: {
+            /** @description Forbidden */
+            403: {
                 headers: {
                     [name: string]: unknown;
                 };

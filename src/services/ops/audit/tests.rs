@@ -237,6 +237,7 @@ fn audit_action_strings_match_existing_contract() {
             AuditAction::WebdavAccountAccessModeUpdate,
             "webdav_account_access_mode_update",
         ),
+        (AuditAction::WebdavAccountUpdate, "webdav_account_update"),
         (
             AuditAction::TeamWebdavAccountCreate,
             "team_webdav_account_create",
@@ -252,6 +253,10 @@ fn audit_action_strings_match_existing_contract() {
         (
             AuditAction::TeamWebdavAccountAccessModeUpdate,
             "team_webdav_account_access_mode_update",
+        ),
+        (
+            AuditAction::TeamWebdavAccountUpdate,
+            "team_webdav_account_update",
         ),
         (AuditAction::UserChangePassword, "user_change_password"),
         (

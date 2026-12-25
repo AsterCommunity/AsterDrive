@@ -14,9 +14,8 @@ WebDAV 相关内容可以分成三块：账号、挂载入口、协议能力。
 | --- | --- | --- |
 | `GET` | `/webdav-accounts` | 列出当前用户的 WebDAV 账号 |
 | `POST` | `/webdav-accounts` | 创建 WebDAV 账号 |
+| `PATCH` | `/webdav-accounts/{id}` | 更新账号的访问范围（`root_folder_id`）、访问模式（`access_mode`）和/或启用状态（`is_active`） |
 | `DELETE` | `/webdav-accounts/{id}` | 删除 WebDAV 账号 |
-| `POST` | `/webdav-accounts/{id}/toggle` | 启用或停用账号 |
-| `POST` | `/webdav-accounts/{id}/access-mode` | 设置账号的只读 / 读写访问模式 |
 | `GET` | `/webdav-accounts/settings` | 读取当前挂载前缀和客户端可直接使用的挂载地址 |
 | `POST` | `/webdav-accounts/test` | 测试一组 WebDAV 凭据 |
 
@@ -26,18 +25,19 @@ WebDAV 相关内容可以分成三块：账号、挂载入口、协议能力。
 | --- | --- | --- |
 | `GET` | `/teams/{team_id}/webdav-accounts` | 列出团队 WebDAV 账号 |
 | `POST` | `/teams/{team_id}/webdav-accounts` | 创建团队 WebDAV 账号 |
+| `PATCH` | `/teams/{team_id}/webdav-accounts/{account_id}` | 更新团队 WebDAV 账号的访问范围、访问模式和/或启用状态 |
 | `DELETE` | `/teams/{team_id}/webdav-accounts/{account_id}` | 删除团队 WebDAV 账号 |
-| `POST` | `/teams/{team_id}/webdav-accounts/{account_id}/toggle` | 启用或停用团队 WebDAV 账号 |
-| `POST` | `/teams/{team_id}/webdav-accounts/{account_id}/access-mode` | 设置团队账号的只读 / 读写访问模式 |
 
 常用点：
 
 - 创建账号时，`password` 为空会自动生成随机密码
 - 明文密码只在创建时返回一次
 - 个人账号的 `root_folder_id` 为空表示可访问整个用户空间；团队账号的 `root_folder_id` 为空表示可访问整个团队空间
-- 创建账号时如果传了 `root_folder_id`，服务端会校验该文件夹确实属于账号所在的个人或团队工作空间
-- `/toggle` 没有请求体，每调用一次就在启用 / 停用之间切换
-- 创建账号时的 `access_mode` 可选 `read_write`（默认）或 `read_only`；`/access-mode` 请求体 `{"access_mode": "read_only"}` 随时切换
+- 创建或通过 `PATCH` 更新账号时如果传了 `root_folder_id`，服务端会校验该文件夹未进入回收站且确实属于账号所在的个人或团队工作空间（跨空间目录会被拒绝）
+- `PATCH` 只更新传入的字段，且至少需要提供 `root_folder_id`、`access_mode`、`is_active` 之一。省略 `root_folder_id` 保留现有范围，传 `null` 放开到整个工作空间，传文件夹 ID 限制到该目录。省略 `access_mode` 保留当前访问模式；省略 `is_active` 保留当前启用状态（传 `false` 立即停用账号）。响应包含只读的 `username`，不返回密码或密码哈希。用户名和密码均不能通过此接口修改。
+- 原目录被彻底删除后，账号仍保留 `root_folder_id`，列表中的 `root_folder_path` 为 `null`。此时不会自动放开访问范围，仍可通过 `PATCH` 指定新目录或明确清空限制。
+- 访问范围（`root_folder_id`）、访问模式或启用状态变更后立即清除该账号的认证缓存并在 WebDAV 协议入口即时生效，同时记录 `webdav_account_update` / `team_webdav_account_update` 审计事件（含变更前后的目录 ID、解析路径、访问模式与启用状态）
+- 创建账号时的 `access_mode` 可选 `read_write`（默认）或 `read_only`；随时可用 `PATCH` 传 `{"access_mode": "read_only"}` 切换
 - `read_only` 账户的 `PUT` / `MKCOL` / `DELETE` / `COPY` / `MOVE` / `PROPPATCH` / `LOCK` / `UNLOCK` 一律返回 `403` 且不产生任何副作用；`PROPFIND` / `GET` / `HEAD` / `OPTIONS` 正常；只读策略不会额外禁止 `REPORT`，但 `REPORT` 的响应取决于报告类型与资源能力（已支持的报告执行查询，未知报告返回 `422`，已知但不可用的报告返回 `409`）。有效权限始终是所有者当前产品权限与账户访问模式的交集，模式变更立即生效，不因认证缓存保留旧权限
 - `/settings` 会返回两个字段：
   - `prefix`：服务端当前实际启用的挂载前缀
@@ -45,7 +45,7 @@ WebDAV 相关内容可以分成三块：账号、挂载入口、协议能力。
 - `/test` 用来先验账号密码，不必真的挂载客户端
 - `GET /webdav-accounts` 是分页接口，支持 `limit` 和 `offset`
 - `GET /teams/{team_id}/webdav-accounts` 也是分页接口，支持 `limit` 和 `offset`
-- 团队成员可以创建团队 WebDAV 账号；普通成员只能列出、删除、切换自己创建的账号，团队 `owner` / `admin` 可以列出和管理该团队的全部 WebDAV 账号
+- 团队成员可以创建团队 WebDAV 账号；普通成员只能列出、编辑、删除自己创建的账号，团队 `owner` / `admin` 可以列出和管理该团队的全部 WebDAV 账号
 - 团队 WebDAV 账号必须通过 `/teams/{team_id}/webdav-accounts/*` 管理；个人 `/webdav-accounts/{id}` 接口遇到团队账号会返回无权操作
 
 创建请求示例：
@@ -56,6 +56,16 @@ WebDAV 相关内容可以分成三块：账号、挂载入口、协议能力。
   "password": null,
   "root_folder_id": 12,
   "access_mode": "read_write"
+}
+```
+
+更新请求示例（`PATCH /webdav-accounts/{id}` 或 `PATCH /teams/{team_id}/webdav-accounts/{account_id}`，`root_folder_id` 传 `null` 表示整个工作空间，省略任意字段则保持不变，传 `is_active: false` 停用账号）：
+
+```json
+{
+  "root_folder_id": null,
+  "access_mode": "read_only",
+  "is_active": true
 }
 ```
 

@@ -546,6 +546,8 @@ export type TeamWebdavAccountListQuery =
 	OperationQuery<"list_team_webdav_accounts">;
 export type CreateWebdavAccountRequest =
 	components["schemas"]["CreateWebdavAccountReq"];
+export type UpdateWebdavAccountRequest =
+	components["schemas"]["PatchWebdavAccountReq"];
 export type TestWebdavConnectionRequest =
 	components["schemas"]["TestConnectionReq"];
 export type WebdavSettingsInfo = components["schemas"]["WebdavSettingsInfo"];

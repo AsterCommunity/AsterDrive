@@ -282,5 +282,9 @@
 	"audit_action_task_cancel_requested": "请求取消任务",
 	"audit_presentation_task_cancel_requested": "已请求停止后续工作，已完成的变更保留",
 	"audit_presentation_webdav_account_access_mode_changed": "访问模式 {{access_mode}}",
-	"audit_presentation_team_webdav_account_access_mode_changed": "访问模式 {{access_mode}}，团队 {{team_id}}"
+	"audit_presentation_team_webdav_account_access_mode_changed": "访问模式 {{access_mode}}，团队 {{team_id}}",
+	"audit_action_webdav_account_update": "编辑 WebDAV 账号",
+	"audit_action_team_webdav_account_update": "编辑团队 WebDAV 账号",
+	"audit_presentation_webdav_account_updated": "范围 {{old_root_folder_path}} → {{new_root_folder_path}}，模式 {{new_access_mode}}，启用 {{old_is_active}} → {{new_is_active}}",
+	"audit_presentation_team_webdav_account_updated": "团队 {{team_id}}，范围 {{old_root_folder_path}} → {{new_root_folder_path}}，模式 {{new_access_mode}}，启用 {{old_is_active}} → {{new_is_active}}"
 }

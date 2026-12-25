@@ -624,6 +624,23 @@ fn detail_message(
             copy_string_param(Some(details), &mut params, "access_mode");
             Some(message("webdav_account_access_mode_changed", params))
         }
+        AuditAction::WebdavAccountUpdate => {
+            copy_params(
+                details,
+                &mut params,
+                &[
+                    "old_root_folder_id",
+                    "old_root_folder_path",
+                    "new_root_folder_id",
+                    "new_root_folder_path",
+                    "old_access_mode",
+                    "new_access_mode",
+                    "old_is_active",
+                    "new_is_active",
+                ],
+            );
+            Some(message("webdav_account_updated", params))
+        }
         AuditAction::WebdavAccountCreate | AuditAction::WebdavAccountDelete => {
             copy_params(
                 details,
@@ -640,6 +657,24 @@ fn detail_message(
             copy_params(details, &mut params, &["team_id"]);
             copy_string_param(Some(details), &mut params, "access_mode");
             Some(message("team_webdav_account_access_mode_changed", params))
+        }
+        AuditAction::TeamWebdavAccountUpdate => {
+            copy_params(
+                details,
+                &mut params,
+                &[
+                    "team_id",
+                    "old_root_folder_id",
+                    "old_root_folder_path",
+                    "new_root_folder_id",
+                    "new_root_folder_path",
+                    "old_access_mode",
+                    "new_access_mode",
+                    "old_is_active",
+                    "new_is_active",
+                ],
+            );
+            Some(message("team_webdav_account_updated", params))
         }
         AuditAction::TeamWebdavAccountCreate | AuditAction::TeamWebdavAccountDelete => {
             copy_params(
@@ -1383,6 +1418,77 @@ mod tests {
         );
         assert_eq!(detail.params.get("team_id"), Some(&4.into()));
         assert_eq!(detail.params.get("root_folder_id"), Some(&8.into()));
+    }
+
+    #[test]
+    fn presentation_includes_webdav_account_update_detail() {
+        let presentation = build_audit_presentation(
+            AuditAction::WebdavAccountUpdate,
+            AuditEntityType::WebdavAccount,
+            Some(9),
+            Some("dav-edit"),
+            Some(
+                r#"{"old_root_folder_id":8,"old_root_folder_path":"/Photos","new_root_folder_id":12,"new_root_folder_path":"/Work","old_access_mode":"read_only","new_access_mode":"read_write","old_is_active":true,"new_is_active":false}"#,
+            ),
+        )
+        .expect("presentation should be built");
+
+        let detail = presentation.detail.as_ref().unwrap();
+        assert_eq!(detail.code, "webdav_account_updated");
+        assert_eq!(detail.params.get("old_root_folder_id"), Some(&8.into()));
+        assert_eq!(
+            detail.params.get("old_root_folder_path"),
+            Some(&Value::String("/Photos".to_string()))
+        );
+        assert_eq!(detail.params.get("new_root_folder_id"), Some(&12.into()));
+        assert_eq!(
+            detail.params.get("new_root_folder_path"),
+            Some(&Value::String("/Work".to_string()))
+        );
+        assert_eq!(
+            detail.params.get("old_access_mode"),
+            Some(&Value::String("read_only".to_string()))
+        );
+        assert_eq!(
+            detail.params.get("new_access_mode"),
+            Some(&Value::String("read_write".to_string()))
+        );
+        assert_eq!(detail.params.get("old_is_active"), Some(&true.into()));
+        assert_eq!(detail.params.get("new_is_active"), Some(&false.into()));
+        assert!(!detail.params.contains_key("team_id"));
+    }
+
+    #[test]
+    fn presentation_includes_team_webdav_account_update_detail() {
+        let presentation = build_audit_presentation(
+            AuditAction::TeamWebdavAccountUpdate,
+            AuditEntityType::WebdavAccount,
+            Some(9),
+            Some("dav-team-edit"),
+            Some(
+                r#"{"team_id":4,"old_root_folder_id":8,"old_root_folder_path":"/TeamA","new_root_folder_id":null,"new_root_folder_path":null,"old_access_mode":"read_write","new_access_mode":"read_only","old_is_active":true,"new_is_active":false}"#,
+            ),
+        )
+        .expect("presentation should be built");
+
+        let detail = presentation.detail.as_ref().unwrap();
+        assert_eq!(detail.code, "team_webdav_account_updated");
+        assert_eq!(detail.params.get("team_id"), Some(&4.into()));
+        assert_eq!(
+            detail.params.get("old_root_folder_path"),
+            Some(&Value::String("/TeamA".to_string()))
+        );
+        assert!(!detail.params.contains_key("new_root_folder_path"));
+        assert_eq!(
+            detail.params.get("old_access_mode"),
+            Some(&Value::String("read_write".to_string()))
+        );
+        assert_eq!(
+            detail.params.get("new_access_mode"),
+            Some(&Value::String("read_only".to_string()))
+        );
+        assert_eq!(detail.params.get("old_is_active"), Some(&true.into()));
+        assert_eq!(detail.params.get("new_is_active"), Some(&false.into()));
     }
 
     #[test]

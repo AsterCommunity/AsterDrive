@@ -130,8 +130,8 @@
 | `POST` | `/teams/{team_id}/tasks/{id}/retry` | 重试失败的团队任务 |
 | `GET` | `/teams/{team_id}/webdav-accounts` | 列出团队 WebDAV 账号 |
 | `POST` | `/teams/{team_id}/webdav-accounts` | 创建团队 WebDAV 账号 |
+| `PATCH` | `/teams/{team_id}/webdav-accounts/{account_id}` | 更新团队 WebDAV 账号的访问范围、访问模式和启用状态 |
 | `DELETE` | `/teams/{team_id}/webdav-accounts/{account_id}` | 删除团队 WebDAV 账号 |
-| `POST` | `/teams/{team_id}/webdav-accounts/{account_id}/toggle` | 启用或停用团队 WebDAV 账号 |
 
 这几组能力同样复用个人空间契约：
 

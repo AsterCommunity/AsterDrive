@@ -2,7 +2,7 @@
 
 use crate::api::dto::validate_request;
 use crate::api::dto::webdav::{
-    CreateWebdavAccountReq, SetWebdavAccessModeReq, TestConnectionReq, WebdavSettingsInfo,
+    CreateWebdavAccountReq, PatchWebdavAccountReq, TestConnectionReq, WebdavSettingsInfo,
 };
 use crate::api::middleware::auth::JwtAuth;
 use crate::api::middleware::rate_limit;
@@ -12,7 +12,9 @@ use crate::config::site_url;
 use crate::config::{NetworkTrustConfig, RateLimitConfig};
 use crate::errors::Result;
 use crate::runtime::PrimaryAppState;
-use crate::services::{auth::local::Claims, ops::audit, webdav::account};
+use crate::services::{
+    auth::local::Claims, ops::audit, webdav::account, workspace::scope::WorkspaceStorageScope,
+};
 use actix_web::middleware::Condition;
 use actix_web::{HttpRequest, HttpResponse, web};
 use aster_forge_api::LimitOffsetQuery;
@@ -51,17 +53,8 @@ pub fn routes(
         .service(
             web::resource("/{id}")
                 .wrap(Condition::new(rl.enabled, RateLimit::new(&api_limiter)))
+                .route(web::patch().to(update_account))
                 .route(web::delete().to(delete_account)),
-        )
-        .service(
-            web::resource("/{id}/toggle")
-                .wrap(Condition::new(rl.enabled, RateLimit::new(&api_limiter)))
-                .route(web::post().to(toggle_account)),
-        )
-        .service(
-            web::resource("/{id}/access-mode")
-                .wrap(Condition::new(rl.enabled, RateLimit::new(&api_limiter)))
-                .route(web::post().to(set_account_access_mode)),
         )
 }
 
@@ -315,108 +308,59 @@ pub async fn delete_team_account(
     Ok(HttpResponse::Ok().json(crate::api::response::empty_success()))
 }
 
-/// Toggles a team WebDAV account's active state and records the change in the
-/// audit log.
+/// Updates a team WebDAV account's mutable settings (access scope, access
+/// mode and/or enabled state) and records the change in the audit log.
 #[aster_forge_api_docs_macros::path(
-    post,
-    path = "/api/v1/teams/{team_id}/webdav-accounts/{account_id}/toggle",
+    patch,
+    path = "/api/v1/teams/{team_id}/webdav-accounts/{account_id}",
     tag = "webdav",
-    operation_id = "toggle_team_webdav_account",
+    operation_id = "update_team_webdav_account",
     params(
         ("team_id" = i64, Path, description = "Team ID"),
         ("account_id" = i64, Path, description = "Account ID"),
     ),
+    request_body = PatchWebdavAccountReq,
     responses(
-        (status = 200, description = "Team WebDAV account toggled", body = inline(ApiResponse<account::WebdavAccount>)),
+        (status = 200, description = "Team WebDAV account updated", body = inline(ApiResponse<account::WebdavAccount>)),
         (status = 401, description = crate::api::constants::OPENAPI_UNAUTHORIZED),
+        (status = 403, description = "Forbidden"),
         (status = 404, description = crate::api::constants::OPENAPI_NOT_FOUND),
     ),
     security(("bearer" = [])),
 )]
-pub async fn toggle_team_account(
+pub async fn update_team_account(
     state: web::Data<PrimaryAppState>,
     claims: web::ReqData<Claims>,
     req: HttpRequest,
     path: web::Path<TeamWebdavAccountIdPath>,
-) -> Result<HttpResponse> {
-    let account = account::toggle_team_active(
-        state.get_ref(),
-        path.account_id,
-        claims.user_id,
-        path.team_id,
-    )
-    .await?;
-    let ctx = audit::AuditContext::from_request(&req, &claims);
-    audit::log_with_details(
-        state.get_ref(),
-        &ctx,
-        audit::AuditAction::TeamWebdavAccountToggle,
-        crate::services::ops::audit::AuditEntityType::WebdavAccount,
-        Some(account.id),
-        Some(&account.username),
-        || {
-            audit::details(serde_json::json!({
-                "team_id": path.team_id,
-                "is_active": account.is_active,
-            }))
-        },
-    )
-    .await;
-    Ok(HttpResponse::Ok().json(crate::api::response::success(account)))
-}
-
-/// Updates a team WebDAV account's access mode and records the change in the
-/// audit log.
-#[aster_forge_api_docs_macros::path(
-    post,
-    path = "/api/v1/teams/{team_id}/webdav-accounts/{account_id}/access-mode",
-    tag = "webdav",
-    operation_id = "set_team_webdav_account_access_mode",
-    params(
-        ("team_id" = i64, Path, description = "Team ID"),
-        ("account_id" = i64, Path, description = "Account ID"),
-    ),
-    request_body = SetWebdavAccessModeReq,
-    responses(
-        (status = 200, description = "Access mode updated", body = inline(ApiResponse<account::WebdavAccount>)),
-        (status = 401, description = crate::api::constants::OPENAPI_UNAUTHORIZED),
-        (status = 404, description = crate::api::constants::OPENAPI_NOT_FOUND),
-    ),
-    security(("bearer" = [])),
-)]
-pub async fn set_team_account_access_mode(
-    state: web::Data<PrimaryAppState>,
-    claims: web::ReqData<Claims>,
-    req: HttpRequest,
-    path: web::Path<TeamWebdavAccountIdPath>,
-    body: web::Json<SetWebdavAccessModeReq>,
+    body: web::Json<PatchWebdavAccountReq>,
 ) -> Result<HttpResponse> {
     validate_request(&*body)?;
-    let account = account::set_team_access_mode(
+    let req_body = body.into_inner();
+    let result = account::update(
         state.get_ref(),
         path.account_id,
-        claims.user_id,
-        path.team_id,
-        body.access_mode,
+        WorkspaceStorageScope::Team {
+            team_id: path.team_id,
+            actor_user_id: claims.user_id,
+        },
+        req_body.root_folder_id,
+        req_body.access_mode,
+        req_body.is_active,
     )
     .await?;
     let ctx = audit::AuditContext::from_request(&req, &claims);
     audit::log_with_details(
         state.get_ref(),
         &ctx,
-        audit::AuditAction::TeamWebdavAccountAccessModeUpdate,
+        audit::AuditAction::TeamWebdavAccountUpdate,
         crate::services::ops::audit::AuditEntityType::WebdavAccount,
-        Some(account.id),
-        Some(&account.username),
-        || {
-            audit::details(serde_json::json!({
-                "team_id": path.team_id,
-                "access_mode": account.access_mode,
-            }))
-        },
+        Some(result.account.id),
+        Some(&result.account.username),
+        || Some(webdav_updated_audit_details(&result)),
     )
     .await;
-    Ok(HttpResponse::Ok().json(crate::api::response::success(account)))
+    Ok(HttpResponse::Ok().json(crate::api::response::success(result.account)))
 }
 
 /// Deletes one of the current user's WebDAV accounts and records the action in the
@@ -456,88 +400,56 @@ pub async fn delete_account(
     Ok(HttpResponse::Ok().json(crate::api::response::empty_success()))
 }
 
-/// Toggles one of the current user's WebDAV accounts between active and inactive,
-/// and records the change in the audit log.
+/// Updates one of the current user's WebDAV accounts' mutable settings (access
+/// scope, access mode and/or enabled state) and records the change in the
+/// audit log.
 #[aster_forge_api_docs_macros::path(
-    post,
-    path = "/api/v1/webdav-accounts/{id}/toggle",
+    patch,
+    path = "/api/v1/webdav-accounts/{id}",
     tag = "webdav",
-    operation_id = "toggle_webdav_account",
+    operation_id = "update_webdav_account",
     params(("id" = i64, Path, description = "Account ID")),
+    request_body = PatchWebdavAccountReq,
     responses(
-        (status = 200, description = "Account toggled", body = inline(ApiResponse<account::WebdavAccount>)),
+        (status = 200, description = "Account updated", body = inline(ApiResponse<account::WebdavAccount>)),
         (status = 401, description = crate::api::constants::OPENAPI_UNAUTHORIZED),
+        (status = 403, description = "Forbidden"),
         (status = 404, description = crate::api::constants::OPENAPI_NOT_FOUND),
     ),
     security(("bearer" = [])),
 )]
-pub async fn toggle_account(
+pub async fn update_account(
     state: web::Data<PrimaryAppState>,
     claims: web::ReqData<Claims>,
     req: HttpRequest,
     path: web::Path<i64>,
-) -> Result<HttpResponse> {
-    let account = account::toggle_active(state.get_ref(), *path, claims.user_id).await?;
-    let ctx = audit::AuditContext::from_request(&req, &claims);
-    audit::log_with_details(
-        state.get_ref(),
-        &ctx,
-        audit::AuditAction::WebdavAccountToggle,
-        crate::services::ops::audit::AuditEntityType::WebdavAccount,
-        Some(account.id),
-        Some(&account.username),
-        || {
-            audit::details(serde_json::json!({
-                "is_active": account.is_active,
-            }))
-        },
-    )
-    .await;
-    Ok(HttpResponse::Ok().json(crate::api::response::success(account)))
-}
-
-/// Updates one of the current user's WebDAV accounts' access mode and records
-/// the change in the audit log.
-#[aster_forge_api_docs_macros::path(
-    post,
-    path = "/api/v1/webdav-accounts/{id}/access-mode",
-    tag = "webdav",
-    operation_id = "set_webdav_account_access_mode",
-    params(("id" = i64, Path, description = "Account ID")),
-    request_body = SetWebdavAccessModeReq,
-    responses(
-        (status = 200, description = "Access mode updated", body = inline(ApiResponse<account::WebdavAccount>)),
-        (status = 401, description = crate::api::constants::OPENAPI_UNAUTHORIZED),
-        (status = 404, description = crate::api::constants::OPENAPI_NOT_FOUND),
-    ),
-    security(("bearer" = [])),
-)]
-pub async fn set_account_access_mode(
-    state: web::Data<PrimaryAppState>,
-    claims: web::ReqData<Claims>,
-    req: HttpRequest,
-    path: web::Path<i64>,
-    body: web::Json<SetWebdavAccessModeReq>,
+    body: web::Json<PatchWebdavAccountReq>,
 ) -> Result<HttpResponse> {
     validate_request(&*body)?;
-    let account =
-        account::set_access_mode(state.get_ref(), *path, claims.user_id, body.access_mode).await?;
+    let req_body = body.into_inner();
+    let result = account::update(
+        state.get_ref(),
+        *path,
+        WorkspaceStorageScope::Personal {
+            user_id: claims.user_id,
+        },
+        req_body.root_folder_id,
+        req_body.access_mode,
+        req_body.is_active,
+    )
+    .await?;
     let ctx = audit::AuditContext::from_request(&req, &claims);
     audit::log_with_details(
         state.get_ref(),
         &ctx,
-        audit::AuditAction::WebdavAccountAccessModeUpdate,
+        audit::AuditAction::WebdavAccountUpdate,
         crate::services::ops::audit::AuditEntityType::WebdavAccount,
-        Some(account.id),
-        Some(&account.username),
-        || {
-            audit::details(serde_json::json!({
-                "access_mode": account.access_mode,
-            }))
-        },
+        Some(result.account.id),
+        Some(&result.account.username),
+        || Some(webdav_updated_audit_details(&result)),
     )
     .await;
-    Ok(HttpResponse::Ok().json(crate::api::response::success(account)))
+    Ok(HttpResponse::Ok().json(crate::api::response::success(result.account)))
 }
 
 /// Tests WebDAV credentials without creating an account.
@@ -591,4 +503,21 @@ fn webdav_account_audit_details(account: &account::WebdavAccount) -> serde_json:
         "access_mode": account.access_mode,
         "is_active": account.is_active,
     })
+}
+
+fn webdav_updated_audit_details(result: &account::WebdavAccountUpdateResult) -> serde_json::Value {
+    let mut details = json!({
+        "old_root_folder_id": result.old_root_folder_id,
+        "old_root_folder_path": result.old_root_folder_path.as_deref(),
+        "new_root_folder_id": result.account.root_folder_id,
+        "new_root_folder_path": result.new_root_folder_path.as_deref(),
+        "old_access_mode": result.old_access_mode,
+        "new_access_mode": result.account.access_mode,
+        "old_is_active": result.old_is_active,
+        "new_is_active": result.account.is_active,
+    });
+    if let Some(team_id) = result.account.team_id {
+        details["team_id"] = json!(team_id);
+    }
+    details
 }

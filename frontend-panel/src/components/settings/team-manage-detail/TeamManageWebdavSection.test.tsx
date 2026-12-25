@@ -8,10 +8,9 @@ const mockState = vi.hoisted(() => ({
 	handleApiError: vi.fn(),
 	listForTeam: vi.fn(),
 	reload: vi.fn(),
-	setAccessModeForTeam: vi.fn(),
 	toastError: vi.fn(),
 	toastSuccess: vi.fn(),
-	toggleForTeam: vi.fn(),
+	updateForTeam: vi.fn(),
 	useApiList: vi.fn(),
 	writeText: vi.fn(),
 }));
@@ -74,11 +73,13 @@ vi.mock("@/components/webdav/WebdavAccountTable", () => ({
 	WebdavAccountTable: ({
 		accounts,
 		onDelete,
+		onEdit,
 		onSetAccessMode,
 		onToggle,
 	}: {
 		accounts: Array<{ id: number; username: string }>;
 		onDelete: (id: number) => void;
+		onEdit: (account: { id: number; username: string }) => void;
 		onSetAccessMode: (id: number, accessMode: string) => void;
 		onToggle: (id: number) => void;
 	}) => (
@@ -86,6 +87,10 @@ vi.mock("@/components/webdav/WebdavAccountTable", () => ({
 			{accounts.map((account) => (
 				<div key={account.id}>
 					<span>{account.username}</span>
+					<button
+						type="button"
+						onClick={() => onEdit(account)}
+					>{`edit:${account.id}`}</button>
 					<button
 						type="button"
 						onClick={() => onToggle(account.id)}
@@ -127,20 +132,55 @@ vi.mock("@/components/webdav/WebdavCredentialsDialog", () => ({
 	WebdavCredentialsDialog: () => null,
 }));
 
+vi.mock("@/components/webdav/WebdavEditAccountDialog", () => ({
+	WebdavEditAccountDialog: ({
+		onSave,
+		open,
+	}: {
+		onSave: (changes: { root_folder_id: number }) => void;
+		open: boolean;
+	}) =>
+		open ? (
+			<button type="button" onClick={() => onSave({ root_folder_id: 5 })}>
+				save-edit
+			</button>
+		) : null,
+}));
+
 vi.mock("@/components/webdav/useWebdavAccountDialogState", () => ({
 	useWebdavAccountDialogState: () => ({
 		accessMode: "read_only",
 		createDialogOpen: true,
 		clearCredentials: vi.fn(),
+		editAccessMode: "read_only",
+		editDialogOpen: true,
+		editRootFolderId: 5,
+		editingAccount: {
+			access_mode: "read_write",
+			created_at: "2026-03-28T00:00:00Z",
+			id: 21,
+			is_active: true,
+			root_folder_id: null,
+			root_folder_path: null,
+			user_id: 7,
+			username: "team-dav-user",
+		},
+		finishEdit: vi.fn(),
 		newPassword: "",
 		newUsername: "team-dav-user",
+		openEditDialog: vi.fn(),
+		savingEdit: false,
 		selectedFolderId: undefined,
 		setAccessMode: vi.fn(),
 		setCreateDialogOpen: vi.fn(),
 		setCredentialsDialogOpen: vi.fn(),
 		setCreating: vi.fn(),
+		setEditAccessMode: vi.fn(),
+		setEditDialogOpen: vi.fn(),
+		setEditRootFolderId: vi.fn(),
 		setNewPassword: vi.fn(),
 		setNewUsername: vi.fn(),
+		setSavingEdit: vi.fn(),
 		setSelectedFolderId: vi.fn(),
 		setTestResult: vi.fn(),
 		setTesting: vi.fn(),
@@ -174,10 +214,8 @@ vi.mock("@/services/webdavAccountService", () => ({
 		createForTeam: (...args: unknown[]) => mockState.createForTeam(...args),
 		deleteForTeam: vi.fn(),
 		listForTeam: (...args: unknown[]) => mockState.listForTeam(...args),
-		setAccessModeForTeam: (...args: unknown[]) =>
-			mockState.setAccessModeForTeam(...args),
 		test: vi.fn(),
-		toggleForTeam: (...args: unknown[]) => mockState.toggleForTeam(...args),
+		updateForTeam: (...args: unknown[]) => mockState.updateForTeam(...args),
 	},
 }));
 
@@ -211,8 +249,7 @@ describe("TeamManageWebdavSection", () => {
 			password: "generated-pass",
 			username: "team-dav-user",
 		});
-		mockState.setAccessModeForTeam.mockResolvedValue(undefined);
-		mockState.toggleForTeam.mockResolvedValue(undefined);
+		mockState.updateForTeam.mockResolvedValue(teamAccount());
 		mockState.writeText.mockResolvedValue(undefined);
 	});
 
@@ -230,11 +267,9 @@ describe("TeamManageWebdavSection", () => {
 		fireEvent.click(screen.getByText("mode:21"));
 
 		await waitFor(() => {
-			expect(mockState.setAccessModeForTeam).toHaveBeenCalledWith(
-				3,
-				21,
-				"read_only",
-			);
+			expect(mockState.updateForTeam).toHaveBeenCalledWith(3, 21, {
+				access_mode: "read_only",
+			});
 		});
 		expect(mockState.toastSuccess).toHaveBeenCalledWith(
 			"webdav:access_mode_updated",
@@ -243,8 +278,30 @@ describe("TeamManageWebdavSection", () => {
 		expect(mockState.handleApiError).not.toHaveBeenCalled();
 	});
 
+	it("toggles a team account through PATCH with the target state", async () => {
+		render(
+			<TeamManageWebdavSection
+				canManageTeam
+				currentUserId={7}
+				teamId={3}
+				webdavPrefix="/webdav"
+			/>,
+		);
+		await screen.findByText("team-dav-user");
+
+		fireEvent.click(screen.getByText("toggle:21"));
+
+		await waitFor(() => {
+			expect(mockState.updateForTeam).toHaveBeenCalledWith(3, 21, {
+				is_active: false,
+			});
+		});
+		expect(mockState.reload).toHaveBeenCalledTimes(1);
+		expect(mockState.handleApiError).not.toHaveBeenCalled();
+	});
+
 	it("reports team access mode failures through handleApiError without reloading", async () => {
-		mockState.setAccessModeForTeam.mockRejectedValue(new Error("denied"));
+		mockState.updateForTeam.mockRejectedValueOnce(new Error("denied"));
 
 		render(
 			<TeamManageWebdavSection
@@ -288,5 +345,54 @@ describe("TeamManageWebdavSection", () => {
 		expect(mockState.toastSuccess).toHaveBeenCalledWith(
 			"admin:webdav_account_created",
 		);
+	});
+
+	it("passes only the changed scope to the team endpoint", async () => {
+		render(
+			<TeamManageWebdavSection
+				canManageTeam
+				currentUserId={7}
+				teamId={3}
+				webdavPrefix="/webdav"
+			/>,
+		);
+		await screen.findByText("team-dav-user");
+
+		fireEvent.click(screen.getByRole("button", { name: "save-edit" }));
+
+		await waitFor(() => {
+			expect(mockState.updateForTeam).toHaveBeenCalledWith(3, 21, {
+				root_folder_id: 5,
+			});
+		});
+		expect(mockState.toastSuccess).toHaveBeenCalledWith(
+			"webdav:webdav_account_updated",
+		);
+		expect(mockState.reload).toHaveBeenCalledTimes(1);
+		expect(mockState.handleApiError).not.toHaveBeenCalled();
+	});
+
+	it("reports team edit failures through handleApiError without reloading", async () => {
+		mockState.updateForTeam.mockRejectedValueOnce(new Error("forbidden"));
+
+		render(
+			<TeamManageWebdavSection
+				canManageTeam
+				currentUserId={7}
+				teamId={3}
+				webdavPrefix="/webdav"
+			/>,
+		);
+		await screen.findByText("team-dav-user");
+
+		fireEvent.click(screen.getByRole("button", { name: "save-edit" }));
+
+		await waitFor(() => {
+			expect(mockState.handleApiError).toHaveBeenCalledTimes(1);
+		});
+		expect(mockState.toastSuccess).not.toHaveBeenCalledWith(
+			"webdav:webdav_account_updated",
+		);
+		expect(mockState.reload).not.toHaveBeenCalled();
 	});
 });

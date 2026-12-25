@@ -14,11 +14,11 @@ use sea_orm::{
 use serde_json::Value;
 use std::num::{NonZeroU32, NonZeroU64};
 
-fn webdav_test_password(label: &str) -> String {
+pub(super) fn webdav_test_password(label: &str) -> String {
     format!("TEST_PASSWORD_{label}")
 }
 
-async fn seed_team_for_webdav_account_test(
+pub(super) async fn seed_team_for_webdav_account_test(
     state: &aster_drive::runtime::PrimaryAppState,
     user_id: i64,
 ) -> i64 {
@@ -57,7 +57,7 @@ async fn seed_team_for_webdav_account_test(
     team.id
 }
 
-async fn add_team_member_for_webdav_account_test(
+pub(super) async fn add_team_member_for_webdav_account_test(
     state: &aster_drive::runtime::PrimaryAppState,
     team_id: i64,
     user_id: i64,
@@ -77,7 +77,7 @@ async fn add_team_member_for_webdav_account_test(
     .expect("team membership should be inserted");
 }
 
-async fn seed_active_user_for_webdav_account_test(
+pub(super) async fn seed_active_user_for_webdav_account_test(
     state: &aster_drive::runtime::PrimaryAppState,
     username: &str,
 ) -> user::Model {
@@ -255,21 +255,23 @@ async fn test_webdav_account_crud() {
     assert_eq!(body["data"]["items"].as_array().unwrap().len(), 1);
 
     // 禁用账号
-    let req = test::TestRequest::post()
-        .uri(&format!("/api/v1/webdav-accounts/{account_id}/toggle"))
+    let req = test::TestRequest::patch()
+        .uri(&format!("/api/v1/webdav-accounts/{account_id}"))
         .insert_header(("Cookie", common::access_cookie_header(&token)))
         .insert_header(common::csrf_header_for(&token))
+        .set_json(serde_json::json!({ "is_active": false }))
         .to_request();
     let resp = test::call_service(&app, req).await;
     assert_eq!(resp.status(), 200);
     let body: Value = test::read_body_json(resp).await;
     assert_eq!(body["data"]["is_active"], false);
 
-    // 再次 toggle 启用
-    let req = test::TestRequest::post()
-        .uri(&format!("/api/v1/webdav-accounts/{account_id}/toggle"))
+    // 再次启用
+    let req = test::TestRequest::patch()
+        .uri(&format!("/api/v1/webdav-accounts/{account_id}"))
         .insert_header(("Cookie", common::access_cookie_header(&token)))
         .insert_header(common::csrf_header_for(&token))
+        .set_json(serde_json::json!({ "is_active": true }))
         .to_request();
     let resp = test::call_service(&app, req).await;
     assert_eq!(resp.status(), 200);
@@ -363,12 +365,13 @@ async fn test_team_webdav_account_crud_is_separate_from_personal_accounts() {
     assert_eq!(body["data"]["total"], 1);
     assert_eq!(body["data"]["items"][0]["team_id"], team_id);
 
-    let req = test::TestRequest::post()
+    let req = test::TestRequest::patch()
         .uri(&format!(
-            "/api/v1/teams/{team_id}/webdav-accounts/{account_id}/toggle"
+            "/api/v1/teams/{team_id}/webdav-accounts/{account_id}"
         ))
         .insert_header(("Cookie", common::access_cookie_header(&token)))
         .insert_header(common::csrf_header_for(&token))
+        .set_json(serde_json::json!({ "is_active": false }))
         .to_request();
     let resp = test::call_service(&app, req).await;
     assert_eq!(resp.status(), 200);
@@ -376,7 +379,7 @@ async fn test_team_webdav_account_crud_is_separate_from_personal_accounts() {
     assert_eq!(body["data"]["is_active"], false);
     assert_eq!(body["data"]["team_id"], team_id);
     assert_eq!(
-        webdav_audit_action_count(&team_state, AuditAction::TeamWebdavAccountToggle).await,
+        webdav_audit_action_count(&team_state, AuditAction::TeamWebdavAccountUpdate).await,
         1
     );
 
@@ -491,26 +494,28 @@ async fn test_team_webdav_account_visibility_and_management_boundaries() {
         "team owners/admins should see all team WebDAV accounts"
     );
 
-    let req = test::TestRequest::post()
+    let req = test::TestRequest::patch()
         .uri(&format!(
-            "/api/v1/teams/{team_id}/webdav-accounts/{owner_account_id}/toggle"
+            "/api/v1/teams/{team_id}/webdav-accounts/{owner_account_id}"
         ))
         .insert_header(("Cookie", common::access_cookie_header(&member_token)))
         .insert_header(common::csrf_header_for(&member_token))
+        .set_json(serde_json::json!({ "is_active": false }))
         .to_request();
     let resp = test::call_service(&app, req).await;
     assert_eq!(
         resp.status(),
         403,
-        "plain team members must not toggle another member's team WebDAV account"
+        "plain team members must not edit another member's team WebDAV account"
     );
 
-    let req = test::TestRequest::post()
+    let req = test::TestRequest::patch()
         .uri(&format!(
-            "/api/v1/teams/{team_id}/webdav-accounts/{member_account_id}/toggle"
+            "/api/v1/teams/{team_id}/webdav-accounts/{member_account_id}"
         ))
         .insert_header(("Cookie", common::access_cookie_header(&member_token)))
         .insert_header(common::csrf_header_for(&member_token))
+        .set_json(serde_json::json!({ "is_active": false }))
         .to_request();
     let resp = test::call_service(&app, req).await;
     assert_eq!(resp.status(), 200);
@@ -897,10 +902,11 @@ async fn test_webdav_account_auto_generated_password_and_disabled_test_rejected(
     let resp = test::call_service(&app, req).await;
     assert_eq!(resp.status(), 200);
 
-    let req = test::TestRequest::post()
-        .uri(&format!("/api/v1/webdav-accounts/{account_id}/toggle"))
+    let req = test::TestRequest::patch()
+        .uri(&format!("/api/v1/webdav-accounts/{account_id}"))
         .insert_header(("Cookie", common::access_cookie_header(&token)))
         .insert_header(common::csrf_header_for(&token))
+        .set_json(serde_json::json!({ "is_active": false }))
         .to_request();
     let resp = test::call_service(&app, req).await;
     assert_eq!(resp.status(), 200);
@@ -1361,8 +1367,8 @@ async fn test_webdav_account_access_mode_lifecycle_and_boundaries() {
     assert_eq!(body["data"]["access_mode"], "read_only");
 
     // Flipping to read_only succeeds and is audited.
-    let req = test::TestRequest::post()
-        .uri(&format!("/api/v1/webdav-accounts/{account_id}/access-mode"))
+    let req = test::TestRequest::patch()
+        .uri(&format!("/api/v1/webdav-accounts/{account_id}"))
         .insert_header(("Cookie", common::access_cookie_header(&token)))
         .insert_header(common::csrf_header_for(&token))
         .set_json(serde_json::json!({ "access_mode": "read_only" }))
@@ -1372,13 +1378,13 @@ async fn test_webdav_account_access_mode_lifecycle_and_boundaries() {
     let body: Value = test::read_body_json(resp).await;
     assert_eq!(body["data"]["access_mode"], "read_only");
     assert_eq!(
-        webdav_audit_action_count(&account_state, AuditAction::WebdavAccountAccessModeUpdate).await,
+        webdav_audit_action_count(&account_state, AuditAction::WebdavAccountUpdate).await,
         1
     );
 
     // An unknown mode is a stable validation error, not a silent default.
-    let req = test::TestRequest::post()
-        .uri(&format!("/api/v1/webdav-accounts/{account_id}/access-mode"))
+    let req = test::TestRequest::patch()
+        .uri(&format!("/api/v1/webdav-accounts/{account_id}"))
         .insert_header(("Cookie", common::access_cookie_header(&token)))
         .insert_header(common::csrf_header_for(&token))
         .set_json(serde_json::json!({ "access_mode": "admin" }))
@@ -1391,8 +1397,8 @@ async fn test_webdav_account_access_mode_lifecycle_and_boundaries() {
     );
 
     // Flipping back to read_write works and re-arms the account.
-    let req = test::TestRequest::post()
-        .uri(&format!("/api/v1/webdav-accounts/{account_id}/access-mode"))
+    let req = test::TestRequest::patch()
+        .uri(&format!("/api/v1/webdav-accounts/{account_id}"))
         .insert_header(("Cookie", common::access_cookie_header(&token)))
         .insert_header(common::csrf_header_for(&token))
         .set_json(serde_json::json!({ "access_mode": "read_write" }))
@@ -1401,10 +1407,14 @@ async fn test_webdav_account_access_mode_lifecycle_and_boundaries() {
     assert_eq!(resp.status(), 200);
     let body: Value = test::read_body_json(resp).await;
     assert_eq!(body["data"]["access_mode"], "read_write");
+    assert_eq!(
+        webdav_audit_action_count(&account_state, AuditAction::WebdavAccountUpdate).await,
+        2
+    );
 
     // A missing account 404s.
-    let req = test::TestRequest::post()
-        .uri("/api/v1/webdav-accounts/999999/access-mode")
+    let req = test::TestRequest::patch()
+        .uri("/api/v1/webdav-accounts/999999")
         .insert_header(("Cookie", common::access_cookie_header(&token)))
         .insert_header(common::csrf_header_for(&token))
         .set_json(serde_json::json!({ "access_mode": "read_only" }))
@@ -1450,11 +1460,8 @@ async fn test_webdav_account_access_mode_rejects_foreign_and_team_mismatches() {
             .unwrap();
 
     // A foreign user must not flip someone else's personal account.
-    let req = test::TestRequest::post()
-        .uri(&format!(
-            "/api/v1/webdav-accounts/{}/access-mode",
-            personal.id
-        ))
+    let req = test::TestRequest::patch()
+        .uri(&format!("/api/v1/webdav-accounts/{}", personal.id))
         .insert_header(("Cookie", common::access_cookie_header(&foreign_token)))
         .insert_header(common::csrf_header_for(&foreign_token))
         .set_json(serde_json::json!({ "access_mode": "read_only" }))
@@ -1466,9 +1473,9 @@ async fn test_webdav_account_access_mode_rejects_foreign_and_team_mismatches() {
     );
 
     // A personal account must not be managed through the team endpoint.
-    let req = test::TestRequest::post()
+    let req = test::TestRequest::patch()
         .uri(&format!(
-            "/api/v1/teams/{team_id}/webdav-accounts/{}/access-mode",
+            "/api/v1/teams/{team_id}/webdav-accounts/{}",
             personal.id
         ))
         .insert_header(("Cookie", common::access_cookie_header(&owner_token)))
@@ -1496,9 +1503,9 @@ async fn test_webdav_account_access_mode_rejects_foreign_and_team_mismatches() {
     .await
     .expect("team mode account should be inserted");
 
-    let req = test::TestRequest::post()
+    let req = test::TestRequest::patch()
         .uri(&format!(
-            "/api/v1/teams/{team_id}/webdav-accounts/{}/access-mode",
+            "/api/v1/teams/{team_id}/webdav-accounts/{}",
             team_account.id
         ))
         .insert_header(("Cookie", common::access_cookie_header(&owner_token)))
@@ -1510,20 +1517,13 @@ async fn test_webdav_account_access_mode_rejects_foreign_and_team_mismatches() {
     let body: Value = test::read_body_json(resp).await;
     assert_eq!(body["data"]["access_mode"], "read_only");
     assert_eq!(
-        webdav_audit_action_count(
-            &account_state,
-            AuditAction::TeamWebdavAccountAccessModeUpdate
-        )
-        .await,
+        webdav_audit_action_count(&account_state, AuditAction::TeamWebdavAccountUpdate).await,
         1
     );
 
     // The team account must not be reachable through the personal endpoint.
-    let req = test::TestRequest::post()
-        .uri(&format!(
-            "/api/v1/webdav-accounts/{}/access-mode",
-            team_account.id
-        ))
+    let req = test::TestRequest::patch()
+        .uri(&format!("/api/v1/webdav-accounts/{}", team_account.id))
         .insert_header(("Cookie", common::access_cookie_header(&owner_token)))
         .insert_header(common::csrf_header_for(&owner_token))
         .set_json(serde_json::json!({ "access_mode": "read_write" }))
@@ -1555,8 +1555,8 @@ async fn test_webdav_account_access_mode_read_only_protocol_enforcement() {
     let body: Value = test::read_body_json(resp).await;
     let account_id = body["data"]["id"].as_i64().unwrap();
 
-    let req = test::TestRequest::post()
-        .uri(&format!("/api/v1/webdav-accounts/{account_id}/access-mode"))
+    let req = test::TestRequest::patch()
+        .uri(&format!("/api/v1/webdav-accounts/{account_id}"))
         .insert_header(("Cookie", common::access_cookie_header(&token)))
         .insert_header(common::csrf_header_for(&token))
         .set_json(serde_json::json!({ "access_mode": "read_only" }))

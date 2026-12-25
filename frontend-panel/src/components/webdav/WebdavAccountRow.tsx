@@ -17,6 +17,7 @@ interface WebdavAccountRowProps {
 	deleteLabel: string;
 	disabledLabel: string;
 	deleting: boolean;
+	editLabel: string;
 	readOnlyLabel: string;
 	readWriteLabel: string;
 	setAccessModePending: boolean;
@@ -26,6 +27,7 @@ interface WebdavAccountRowProps {
 	toggling: boolean;
 	onCancelDelete: () => void;
 	onConfirmDelete: () => void;
+	onEdit: (account: WebdavAccountInfo) => void;
 	onRequestDelete: () => void;
 	onSetAccessMode: (id: number, accessMode: WebdavAccessMode) => void;
 	onToggle: (id: number) => void;
@@ -43,6 +45,7 @@ export function WebdavAccountRow({
 	deleteLabel,
 	disabledLabel,
 	deleting,
+	editLabel,
 	readOnlyLabel,
 	readWriteLabel,
 	setAccessModePending,
@@ -52,6 +55,7 @@ export function WebdavAccountRow({
 	toggling,
 	onCancelDelete,
 	onConfirmDelete,
+	onEdit,
 	onRequestDelete,
 	onSetAccessMode,
 	onToggle,
@@ -80,11 +84,13 @@ export function WebdavAccountRow({
 			<TableCell>
 				<div className="flex min-w-[180px] items-center gap-2 text-sm text-foreground">
 					<Icon
-						name={account.root_folder_path ? "FolderOpen" : "Globe"}
+						name={account.root_folder_id != null ? "FolderOpen" : "Globe"}
 						className="size-3.5 shrink-0 text-muted-foreground"
 					/>
 					<span className="truncate">
-						{account.root_folder_path ?? allFilesLabel}
+						{account.root_folder_id == null
+							? allFilesLabel
+							: (account.root_folder_path ?? `#${account.root_folder_id}`)}
 					</span>
 				</div>
 			</TableCell>
@@ -121,6 +127,19 @@ export function WebdavAccountRow({
 			</TableCell>
 			<TableCell>
 				<div className="flex justify-end gap-2">
+					<Button
+						type="button"
+						variant="outline"
+						size="icon-sm"
+						onClick={() => onEdit(account)}
+						title={editLabel}
+						aria-label={editLabel}
+						disabled={
+							!canMutate || deleting || toggling || setAccessModePending
+						}
+					>
+						<Icon name="PencilSimple" className="size-3.5" />
+					</Button>
 					<Button
 						type="button"
 						variant="outline"

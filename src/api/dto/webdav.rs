@@ -1,5 +1,6 @@
 //! `webdav` API DTO 定义。
 
+use aster_forge_api::NullablePatch;
 use serde::{Deserialize, Serialize};
 #[cfg(all(debug_assertions, feature = "openapi"))]
 use utoipa::ToSchema;
@@ -45,10 +46,23 @@ pub struct CreateWebdavAccountReq {
     pub access_mode: Option<aster_drive_model::types::WebdavAccessMode>,
 }
 
-/// Update a WebDAV sub-account's access mode.
+/// Patch (partial update) a WebDAV sub-account's mutable settings.
+///
+/// Username and password are intentionally omitted and cannot be modified here.
 #[derive(Deserialize, Validate)]
 #[cfg_attr(all(debug_assertions, feature = "openapi"), derive(ToSchema))]
-pub struct SetWebdavAccessModeReq {
-    /// New access mode for the account.
-    pub access_mode: aster_drive_model::types::WebdavAccessMode,
+pub struct PatchWebdavAccountReq {
+    /// Root folder scope: absent keeps the current folder, `null` clears the
+    /// scope to the whole workspace, a positive folder ID confines access to
+    /// that folder within the same workspace.
+    #[serde(default)]
+    #[cfg_attr(
+        all(debug_assertions, feature = "openapi"),
+        schema(value_type = Option<i64>)
+    )]
+    pub root_folder_id: NullablePatch<i64>,
+    /// Optional new access mode; absent leaves the current access mode unchanged.
+    pub access_mode: Option<aster_drive_model::types::WebdavAccessMode>,
+    /// Optional new enabled state; absent leaves the current state unchanged.
+    pub is_active: Option<bool>,
 }

@@ -127,8 +127,8 @@ Request bodies, paging parameters, upload modes, locks, and versions match perso
 | `POST` | `/teams/{team_id}/tasks/{id}/retry` | Retry failed team task |
 | `GET` | `/teams/{team_id}/webdav-accounts` | List team WebDAV accounts |
 | `POST` | `/teams/{team_id}/webdav-accounts` | Create a team WebDAV account |
+| `PATCH` | `/teams/{team_id}/webdav-accounts/{account_id}` | Update a team WebDAV account's access scope, access mode, and/or enabled state |
 | `DELETE` | `/teams/{team_id}/webdav-accounts/{account_id}` | Delete a team WebDAV account |
-| `POST` | `/teams/{team_id}/webdav-accounts/{account_id}/toggle` | Enable or disable a team WebDAV account |
 
 These reuse personal-space contracts. See [Batch](./batch.md), [Search](./search.md), [Tags](./tags.md), [Sharing](./shares.md), [Trash](./trash.md), [Tasks](./tasks.md), [WebDAV](./webdav.md), and [WOPI](./wopi.md).
 

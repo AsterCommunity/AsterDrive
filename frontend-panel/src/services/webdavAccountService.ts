@@ -3,9 +3,9 @@ import type {
 	CreateWebdavAccountRequest,
 	TeamWebdavAccountListQuery,
 	TestWebdavConnectionRequest,
-	WebdavAccessMode,
+	UpdateWebdavAccountRequest,
+	WebdavAccount,
 	WebdavAccountCreated,
-	WebdavAccountInfo,
 	WebdavAccountListQuery,
 	WebdavAccountPage,
 	WebdavSettingsInfo,
@@ -29,33 +29,19 @@ export const webdavAccountService = {
 	createForTeam: (teamId: number, data: CreateWebdavAccountRequest) =>
 		api.post<WebdavAccountCreated>(`/teams/${teamId}/webdav-accounts`, data),
 
+	update: (id: number, data: UpdateWebdavAccountRequest) =>
+		api.patch<WebdavAccount>(`/webdav-accounts/${id}`, data),
+
+	updateForTeam: (
+		teamId: number,
+		id: number,
+		data: UpdateWebdavAccountRequest,
+	) => api.patch<WebdavAccount>(`/teams/${teamId}/webdav-accounts/${id}`, data),
+
 	delete: (id: number) => api.delete<void>(`/webdav-accounts/${id}`),
 
 	deleteForTeam: (teamId: number, id: number) =>
 		api.delete<void>(`/teams/${teamId}/webdav-accounts/${id}`),
-
-	toggle: (id: number) =>
-		api.post<WebdavAccountInfo>(`/webdav-accounts/${id}/toggle`),
-
-	toggleForTeam: (teamId: number, id: number) =>
-		api.post<WebdavAccountInfo>(
-			`/teams/${teamId}/webdav-accounts/${id}/toggle`,
-		),
-
-	setAccessMode: (id: number, accessMode: WebdavAccessMode) =>
-		api.post<WebdavAccountInfo>(`/webdav-accounts/${id}/access-mode`, {
-			access_mode: accessMode,
-		}),
-
-	setAccessModeForTeam: (
-		teamId: number,
-		id: number,
-		accessMode: WebdavAccessMode,
-	) =>
-		api.post<WebdavAccountInfo>(
-			`/teams/${teamId}/webdav-accounts/${id}/access-mode`,
-			{ access_mode: accessMode },
-		),
 
 	test: (data: TestWebdavConnectionRequest) =>
 		api.post<void>("/webdav-accounts/test", data),

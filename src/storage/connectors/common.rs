@@ -143,39 +143,6 @@ pub(super) fn normalize_download_base_url(value: &str) -> Result<String> {
     Ok(String::from(url).trim_end_matches('/').to_string())
 }
 
-#[cfg(test)]
-mod download_base_url_tests {
-    use super::normalize_download_base_url;
-
-    #[test]
-    fn normalizes_https_download_base_url_with_path_prefix() {
-        assert_eq!(
-            normalize_download_base_url("  https://CDN.example.com/assets/  ").unwrap(),
-            "https://cdn.example.com/assets"
-        );
-    }
-
-    #[test]
-    fn rejects_unsafe_download_base_url_shapes() {
-        for value in [
-            "http://cdn.example.com",
-            "https://user@cdn.example.com",
-            "https://cdn.example.com:8443",
-            "https://cdn.example.com/assets?token=x",
-            "https://cdn.example.com/assets#fragment",
-            "https://127.0.0.1/assets",
-            "https://localhost/assets",
-            "https://cdn.example.com/%2e%2e/private",
-            "https://cdn.example.com/assets\\private",
-        ] {
-            assert!(
-                normalize_download_base_url(value).is_err(),
-                "unsafe URL should be rejected: {value}"
-            );
-        }
-    }
-}
-
 #[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 #[serde(deny_unknown_fields)]
 struct StaticCredentialCleanupSnapshotV1 {
@@ -712,4 +679,37 @@ pub fn unsupported_multipart_error(policy: &storage_policy::Model) -> AsterError
             policy.id, policy.connector_id
         ),
     )
+}
+
+#[cfg(test)]
+mod download_base_url_tests {
+    use super::normalize_download_base_url;
+
+    #[test]
+    fn normalizes_https_download_base_url_with_path_prefix() {
+        assert_eq!(
+            normalize_download_base_url("  https://CDN.example.com/assets/  ").unwrap(),
+            "https://cdn.example.com/assets"
+        );
+    }
+
+    #[test]
+    fn rejects_unsafe_download_base_url_shapes() {
+        for value in [
+            "http://cdn.example.com",
+            "https://user@cdn.example.com",
+            "https://cdn.example.com:8443",
+            "https://cdn.example.com/assets?token=x",
+            "https://cdn.example.com/assets#fragment",
+            "https://127.0.0.1/assets",
+            "https://localhost/assets",
+            "https://cdn.example.com/%2e%2e/private",
+            "https://cdn.example.com/assets\\private",
+        ] {
+            assert!(
+                normalize_download_base_url(value).is_err(),
+                "unsafe URL should be rejected: {value}"
+            );
+        }
+    }
 }
