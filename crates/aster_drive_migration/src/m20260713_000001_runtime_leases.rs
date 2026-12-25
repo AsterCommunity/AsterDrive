@@ -9,7 +9,7 @@ pub struct Migration;
 impl MigrationTrait for Migration {
     async fn up(&self, manager: &SchemaManager) -> Result<(), DbErr> {
         manager
-            .create_table(aster_forge_db::create_runtime_leases_table(
+            .create_table(aster_forge_runtime::legacy::create_runtime_leases_table(
                 manager.get_database_backend(),
             ))
             .await
@@ -17,7 +17,7 @@ impl MigrationTrait for Migration {
 
     async fn down(&self, manager: &SchemaManager) -> Result<(), DbErr> {
         manager
-            .drop_table(aster_forge_db::drop_runtime_leases_table())
+            .drop_table(aster_forge_runtime::legacy::drop_runtime_leases_table())
             .await
     }
 }

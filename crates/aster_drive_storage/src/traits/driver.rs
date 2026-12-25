@@ -360,7 +360,7 @@ pub async fn copy_object_via_temp_file<D: StorageDriver + ?Sized>(
         let temp_root = options
             .temp_root
             .unwrap_or_else(|| std::env::temp_dir().to_string_lossy().into_owned());
-        let scratch = aster_forge_runtime::startup::create_runtime_temp_dir_guard(
+        let scratch = aster_forge_runtime::create_runtime_temp_dir_guard(
             &temp_root,
             "object-copy",
             "object copy scratch directory",

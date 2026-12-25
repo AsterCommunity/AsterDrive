@@ -4,9 +4,8 @@ use sea_orm_migration::prelude::*;
 use sea_orm_migration::sea_orm::{ConnectionTrait, DbBackend};
 
 use aster_forge_db_migration::{
-    SqliteFtsConfig, ensure_postgres_extension, execute_sqlite_statements,
+    SqliteFtsConfig, create_sqlite_fts, drop_sqlite_fts, ensure_postgres_extension,
     mysql_fulltext_index_sql, postgres_drop_index, postgres_trigram_index,
-    sqlite_fts_down_statements, sqlite_fts_up_statements,
 };
 
 const SHARE_TARGET_CHECK_NAME: &str = "chk_shares_exactly_one_target";
@@ -2585,15 +2584,14 @@ async fn create_contact_verification_single_active_index(
 async fn create_search_acceleration(manager: &SchemaManager<'_>) -> Result<(), DbErr> {
     match manager.get_database_backend() {
         DbBackend::Sqlite => {
-            let statements = sqlite_fts_up_statements(&files_name_fts_config())?
-                .into_iter()
-                .chain(sqlite_fts_up_statements(&folders_name_fts_config())?)
-                .chain(sqlite_fts_up_statements(&users_search_fts_config())?)
-                .chain(sqlite_fts_up_statements(&teams_search_fts_config())?);
-            execute_sqlite_statements(
+            create_sqlite_fts(
                 manager,
-                statements,
-                "SQLite search acceleration baseline requires FTS5 with trigram tokenizer support",
+                &[
+                    files_name_fts_config(),
+                    folders_name_fts_config(),
+                    users_search_fts_config(),
+                    teams_search_fts_config(),
+                ],
             )
             .await
         }
@@ -2675,15 +2673,14 @@ async fn create_search_acceleration(manager: &SchemaManager<'_>) -> Result<(), D
 async fn drop_search_acceleration(manager: &SchemaManager<'_>) -> Result<(), DbErr> {
     match manager.get_database_backend() {
         DbBackend::Sqlite => {
-            let statements = sqlite_fts_down_statements(&teams_search_fts_config())?
-                .into_iter()
-                .chain(sqlite_fts_down_statements(&users_search_fts_config())?)
-                .chain(sqlite_fts_down_statements(&folders_name_fts_config())?)
-                .chain(sqlite_fts_down_statements(&files_name_fts_config())?);
-            execute_sqlite_statements(
+            drop_sqlite_fts(
                 manager,
-                statements,
-                "drop SQLite search acceleration baseline objects",
+                &[
+                    teams_search_fts_config(),
+                    users_search_fts_config(),
+                    folders_name_fts_config(),
+                    files_name_fts_config(),
+                ],
             )
             .await
         }

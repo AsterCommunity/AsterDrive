@@ -9,7 +9,7 @@ use utoipa::ToSchema;
 use crate::types::external_auth_provider::{
     ExternalAuthCallbackMode, StoredExternalAuthProviderOptions,
 };
-use aster_forge_external_auth::{ExternalAuthProtocol, ExternalAuthProviderKind};
+use aster_forge_external_auth::provider::{ExternalAuthProtocol, ExternalAuthProviderKind};
 
 /// Configured external authentication provider (OIDC/OAuth2/...) and its claim mapping.
 #[derive(Clone, PartialEq, DeriveEntityModel, Serialize, Deserialize)]

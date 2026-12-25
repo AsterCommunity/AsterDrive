@@ -26,18 +26,17 @@ path = "src/main.rs"
 required-features = ["cli"]
 
 [dependencies]
-aster_forge_db = { workspace = true, features = ["audit-log", "mail-outbox", "runtime-lease", "scheduled-task", "system-config"] }
+aster_forge_audit = { workspace = true, features = ["migrations"] }
+aster_forge_config = { workspace = true, features = ["migrations"] }
+aster_forge_db = { workspace = true }
 aster_forge_db_migration = { workspace = true }
 aster_forge_file_classification = { workspace = true }
-sea-orm-migration = { workspace = true, features = [
-  # Enable at least one `ASYNC_RUNTIME` and `DATABASE_DRIVER` feature if you want to run migration via CLI.
-  # View the list of supported features at https://www.sea-ql.org/SeaORM/docs/install-and-config/database-and-async-runtime.
-  # e.g.
-  "runtime-tokio-rustls",  # `ASYNC_RUNTIME` feature
-  "sqlx-postgres",         # `DATABASE_DRIVER` feature
-  "sqlx-mysql",
-  "sqlx-sqlite",
-] }
+aster_forge_mail = { workspace = true, features = ["migrations"] }
+aster_forge_runtime = { workspace = true, features = ["migrations"] }
+aster_forge_tasks = { workspace = true, features = ["migrations"] }
+# The runtime only: database backends come from `aster_forge_db_migration`, TLS from
+# `aster_forge_db` (RFC 0003).
+sea-orm-migration = { workspace = true, features = ["runtime-tokio"] }
 serde = { workspace = true }
 serde_json = { workspace = true }
 tokio = { workspace = true, features = ["macros", "rt", "rt-multi-thread"] }
