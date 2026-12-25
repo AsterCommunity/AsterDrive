@@ -7,12 +7,13 @@ use sea_orm::{
 };
 
 use crate::api::pagination::AdminAuditLogSortBy;
+use crate::db::repository::cursor;
 use crate::errors::{AsterError, Result};
 use aster_drive_model::entities::audit_log as product_audit_log;
 use aster_drive_model::types::AuditAction;
-use aster_forge_api::SortOrder;
+use aster_forge_api::{CursorPage, PageLimit, SortOrder, StringIdCursor};
 use aster_forge_db::audit_log::{self, Entity as AuditLog};
-use aster_forge_db::sort::{order_by_column_with_id, order_by_id};
+use aster_forge_db::sort::{order_by_column, order_by_column_with_id};
 
 /// Filters, ordering, and paging for admin audit log queries.
 pub struct AuditLogQuery<'a> {
@@ -29,9 +30,9 @@ pub struct AuditLogQuery<'a> {
     /// Inclusive upper bound on the event creation time.
     pub before: Option<DateTime<Utc>>,
     /// Maximum number of rows returned.
-    pub limit: u64,
-    /// Number of rows skipped before the first returned row.
-    pub offset: u64,
+    pub limit: PageLimit,
+    /// Keyset cursor `(sort value, id)` of the previous page's last row.
+    pub cursor: Option<(String, i64)>,
     /// Result ordering key.
     pub sort_by: AdminAuditLogSortBy,
     /// Result ordering direction.
@@ -68,46 +69,128 @@ pub struct AuditLogExportSnapshot {
     pub total: u64,
 }
 
-/// 带过滤条件的分页查询
+/// 带过滤条件的 keyset 分页查询
 pub async fn find_with_filters(
     db: &DatabaseConnection,
     query: AuditLogQuery<'_>,
-) -> Result<(Vec<product_audit_log::Model>, u64)> {
-    let mut q = apply_admin_audit_log_sort(AuditLog::find(), query.sort_by, query.sort_order);
+) -> Result<CursorPage<product_audit_log::Model, StringIdCursor>> {
+    let mut base = AuditLog::find();
 
     if let Some(uid) = query.user_id {
-        q = q.filter(audit_log::Column::UserId.eq(uid));
+        base = base.filter(audit_log::Column::UserId.eq(uid));
     }
     if let Some(act) = query.action {
-        q = q.filter(audit_log::Column::Action.eq(act));
+        base = base.filter(audit_log::Column::Action.eq(act));
     }
     if let Some(et) = query.entity_type {
-        q = q.filter(audit_log::Column::EntityType.eq(et));
+        base = base.filter(audit_log::Column::EntityType.eq(et));
     }
     if let Some(eid) = query.entity_id {
-        q = q.filter(audit_log::Column::EntityId.eq(eid));
+        base = base.filter(audit_log::Column::EntityId.eq(eid));
     }
     if let Some(after) = query.after {
-        q = q.filter(audit_log::Column::CreatedAt.gte(after));
+        base = base.filter(audit_log::Column::CreatedAt.gte(after));
     }
     if let Some(before) = query.before {
-        q = q.filter(audit_log::Column::CreatedAt.lte(before));
+        base = base.filter(audit_log::Column::CreatedAt.lte(before));
     }
 
-    let total = q.clone().count(db).await.map_err(AsterError::from)?;
-    let items = q
-        .limit(query.limit)
-        .offset(query.offset)
+    let total = base.clone().count(db).await.map_err(AsterError::from)?;
+    if total == 0 {
+        return Ok(CursorPage::new(Vec::new(), 0, query.limit.get(), None));
+    }
+    let mut q = base;
+    if let Some((value, id)) = query.cursor {
+        q = q.filter(audit_cursor_condition(
+            &value,
+            id,
+            query.sort_by,
+            query.sort_order,
+        )?);
+    }
+    let rows = apply_admin_audit_log_sort(q, query.sort_by, query.sort_order)
+        .limit(query.limit.overfetch())
         .all(db)
         .await
         .map_err(AsterError::from)?;
-
-    let items = items
+    let items = rows
         .into_iter()
         .map(product_audit_log_from_forge)
         .collect::<Result<Vec<_>>>()?;
+    Ok(CursorPage::from_overfetch(items, total, query.limit, |last| {
+        StringIdCursor {
+            value: audit_cursor_value(last, query.sort_by),
+            id: last.id,
+        }
+    }))
+}
 
-    Ok((items, total))
+fn audit_cursor_value(entry: &product_audit_log::Model, sort_by: AdminAuditLogSortBy) -> String {
+    match sort_by {
+        AdminAuditLogSortBy::Id => cursor::encode_cursor_value(&entry.id),
+        AdminAuditLogSortBy::CreatedAt => cursor::encode_cursor_value(&entry.created_at),
+        AdminAuditLogSortBy::UserId => cursor::encode_cursor_value(&entry.user_id),
+        AdminAuditLogSortBy::Action => cursor::encode_cursor_value(&entry.action),
+        AdminAuditLogSortBy::EntityType => cursor::encode_cursor_value(&entry.entity_type),
+        AdminAuditLogSortBy::EntityName => cursor::encode_cursor_value(&entry.entity_name),
+        AdminAuditLogSortBy::IpAddress => cursor::encode_cursor_value(&entry.ip_address),
+    }
+}
+
+fn audit_cursor_condition(
+    value: &str,
+    id: i64,
+    sort_by: AdminAuditLogSortBy,
+    sort_order: SortOrder,
+) -> Result<Condition> {
+    Ok(match sort_by {
+        AdminAuditLogSortBy::Id => {
+            let _: i64 = cursor::decode_cursor_value(value, "audit log")?;
+            cursor::after_id(audit_log::Column::Id, id, sort_order)
+        }
+        AdminAuditLogSortBy::CreatedAt => cursor::after_value(
+            audit_log::Column::CreatedAt,
+            audit_log::Column::Id,
+            cursor::decode_cursor_value::<DateTime<Utc>>(value, "audit log")?,
+            id,
+            sort_order,
+        ),
+        AdminAuditLogSortBy::UserId => cursor::after_value(
+            audit_log::Column::UserId,
+            audit_log::Column::Id,
+            cursor::decode_cursor_value::<i64>(value, "audit log")?,
+            id,
+            sort_order,
+        ),
+        AdminAuditLogSortBy::Action => cursor::after_value(
+            audit_log::Column::Action,
+            audit_log::Column::Id,
+            cursor::decode_cursor_value::<String>(value, "audit log")?,
+            id,
+            sort_order,
+        ),
+        AdminAuditLogSortBy::EntityType => cursor::after_value(
+            audit_log::Column::EntityType,
+            audit_log::Column::Id,
+            cursor::decode_cursor_value::<String>(value, "audit log")?,
+            id,
+            sort_order,
+        ),
+        AdminAuditLogSortBy::EntityName => cursor::after_optional_value(
+            audit_log::Column::EntityName,
+            audit_log::Column::Id,
+            cursor::decode_cursor_value::<Option<String>>(value, "audit log")?,
+            id,
+            sort_order,
+        ),
+        AdminAuditLogSortBy::IpAddress => cursor::after_optional_value(
+            audit_log::Column::IpAddress,
+            audit_log::Column::Id,
+            cursor::decode_cursor_value::<Option<String>>(value, "audit log")?,
+            id,
+            sort_order,
+        ),
+    })
 }
 
 fn product_audit_log_from_forge(
@@ -140,7 +223,7 @@ fn apply_admin_audit_log_sort(
     sort_order: SortOrder,
 ) -> Select<AuditLog> {
     match sort_by {
-        AdminAuditLogSortBy::Id => order_by_id(query, audit_log::Column::Id, sort_order),
+        AdminAuditLogSortBy::Id => order_by_column(query, audit_log::Column::Id, sort_order),
         AdminAuditLogSortBy::CreatedAt => order_by_column_with_id(
             query,
             audit_log::Column::CreatedAt,
@@ -165,13 +248,13 @@ fn apply_admin_audit_log_sort(
             sort_order,
             audit_log::Column::Id,
         ),
-        AdminAuditLogSortBy::EntityName => order_by_column_with_id(
+        AdminAuditLogSortBy::EntityName => cursor::order_by_optional_value(
             query,
             audit_log::Column::EntityName,
             sort_order,
             audit_log::Column::Id,
         ),
-        AdminAuditLogSortBy::IpAddress => order_by_column_with_id(
+        AdminAuditLogSortBy::IpAddress => cursor::order_by_optional_value(
             query,
             audit_log::Column::IpAddress,
             sort_order,

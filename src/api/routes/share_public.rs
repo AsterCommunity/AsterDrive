@@ -54,11 +54,6 @@ fn media_metadata_response(lookup: metadata::MediaMetadataLookup) -> HttpRespons
     }
 }
 
-fn request_origin_parts(req: &HttpRequest) -> (String, String) {
-    let conn = req.connection_info();
-    (conn.scheme().to_string(), conn.host().to_string())
-}
-
 fn share_cookie_name(token: &str) -> String {
     format!("{SHARE_COOKIE_PREFIX}{token}")
 }
@@ -363,14 +358,11 @@ pub async fn create_preview_link(
 ) -> Result<HttpResponse> {
     let token = path.into_inner();
 
-    let (scheme, host) = request_origin_parts(&req);
+    let request_origin = crate::config::site_url::request_origin(&req)?;
     let link = preview_link::create_token_for_shared_file_for_origin(
         state.get_ref(),
         &token,
-        preview_link::RequestOrigin {
-            scheme: &scheme,
-            host: &host,
-        },
+        &request_origin,
     )
     .await?;
     Ok(HttpResponse::Ok().json(crate::api::response::success(link)))
@@ -508,14 +500,11 @@ pub async fn create_stream_session(
 ) -> Result<HttpResponse> {
     let token = path.into_inner();
 
-    let (scheme, host) = request_origin_parts(&req);
+    let request_origin = crate::config::site_url::request_origin(&req)?;
     let session = stream::create_session_for_shared_file_for_origin(
         state.get_ref(),
         &token,
-        preview_link::RequestOrigin {
-            scheme: &scheme,
-            host: &host,
-        },
+        &request_origin,
     )
     .await?;
     Ok(HttpResponse::Ok().json(crate::api::response::success(session)))
@@ -751,15 +740,12 @@ pub async fn create_folder_file_preview_link(
 ) -> Result<HttpResponse> {
     let (token, file_id) = path.into_inner();
 
-    let (scheme, host) = request_origin_parts(&req);
+    let request_origin = crate::config::site_url::request_origin(&req)?;
     let link = preview_link::create_token_for_shared_folder_file_for_origin(
         state.get_ref(),
         &token,
         file_id,
-        preview_link::RequestOrigin {
-            scheme: &scheme,
-            host: &host,
-        },
+        &request_origin,
     )
     .await?;
     Ok(HttpResponse::Ok().json(crate::api::response::success(link)))
@@ -843,15 +829,12 @@ pub async fn create_folder_file_stream_session(
 ) -> Result<HttpResponse> {
     let (token, file_id) = path.into_inner();
 
-    let (scheme, host) = request_origin_parts(&req);
+    let request_origin = crate::config::site_url::request_origin(&req)?;
     let session = stream::create_session_for_shared_folder_file_for_origin(
         state.get_ref(),
         &token,
         file_id,
-        preview_link::RequestOrigin {
-            scheme: &scheme,
-            host: &host,
-        },
+        &request_origin,
     )
     .await?;
     Ok(HttpResponse::Ok().json(crate::api::response::success(session)))
@@ -876,7 +859,7 @@ pub async fn list_shared_content(
     query: web::Query<FolderListQuery>,
     _access: VerifiedShareAccess,
 ) -> Result<HttpResponse> {
-    let params = crate::services::files::folder::FolderListParams::from(&query.0);
+    let params = crate::services::files::folder::FolderListParams::from_query(&query.0)?;
     let contents = share::list_shared_folder(state.get_ref(), &path, &params).await?;
     Ok(HttpResponse::Ok().json(crate::api::response::success(contents)))
 }
@@ -906,7 +889,7 @@ pub async fn list_shared_subfolder_content(
 ) -> Result<HttpResponse> {
     let (token, folder_id) = path.into_inner();
 
-    let params = crate::services::files::folder::FolderListParams::from(&query.0);
+    let params = crate::services::files::folder::FolderListParams::from_query(&query.0)?;
     let contents =
         share::list_shared_subfolder(state.get_ref(), &token, folder_id, &params).await?;
     Ok(HttpResponse::Ok().json(crate::api::response::success(contents)))

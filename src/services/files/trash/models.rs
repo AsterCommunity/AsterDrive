@@ -72,16 +72,19 @@ pub struct TrashContents {
     pub folders_total: u64,
     /// Total number of trashed files.
     pub files_total: u64,
-    /// 下一页 cursor，None 表示已到最后一页
-    pub next_file_cursor: Option<TrashFileCursor>,
+    /// 下一页文件夹 cursor，None 表示已到最后一页
+    pub next_folder_cursor: Option<TrashCursor>,
+    /// 下一页文件 cursor，None 表示已到最后一页
+    pub next_file_cursor: Option<TrashCursor>,
 }
 
-/// Opaque cursor for trash file pagination.
+/// Opaque cursor for trash pagination: the client-facing sort key (expiry
+/// time) plus the entry id tie-breaker.
 #[derive(Serialize)]
 #[cfg_attr(all(debug_assertions, feature = "openapi"), derive(ToSchema))]
-pub struct TrashFileCursor {
+pub struct TrashCursor {
     /// Client-facing sort key: when the entry expires from trash.
     pub expires_at: chrono::DateTime<chrono::Utc>,
-    /// File id used to break ties between entries with equal expiry.
+    /// Entry id used to break ties between entries with equal expiry.
     pub id: i64,
 }

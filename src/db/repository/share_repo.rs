@@ -4,11 +4,11 @@ use chrono::Utc;
 use std::collections::HashSet;
 
 use crate::api::pagination::AdminShareSortBy;
+use crate::db::repository::cursor;
 use crate::errors::{AsterError, Result};
 use aster_drive_model::entities::share::{self, Entity as Share};
-use aster_forge_api::SortOrder;
-use aster_forge_db::pagination::fetch_offset_page;
-use aster_forge_db::sort::{order_by_column_with_id, order_by_id};
+use aster_forge_api::{CursorPage, DateTimeIdCursor, PageLimit, SortOrder, StringIdCursor};
+use aster_forge_db::sort::{order_by_column, order_by_column_with_id};
 use sea_orm::{
     ActiveModelTrait, ColumnTrait, Condition, ConnectionTrait, DatabaseConnection, EntityTrait,
     ExprTrait, PaginatorTrait, QueryFilter, QueryOrder, QuerySelect, Select, sea_query::Expr,
@@ -125,75 +125,187 @@ pub async fn find_by_team<C: ConnectionTrait>(db: &C, team_id: i64) -> Result<Ve
         .map_err(AsterError::from)
 }
 
-/// Returns one page of the user's personal shares and the total count, newest first.
-pub async fn find_by_user_paginated(
+/// Returns one keyset page of the user's personal shares, newest first, with the
+/// total count and the next `(created_at, id)` cursor.
+pub async fn find_by_user_cursor(
     db: &DatabaseConnection,
     user_id: i64,
-    limit: u64,
-    offset: u64,
-) -> Result<(Vec<share::Model>, u64)> {
-    fetch_offset_page(
-        db,
-        Share::find()
-            .filter(scope_condition(ShareScope::Personal { user_id }))
-            .order_by_desc(share::Column::CreatedAt),
-        limit,
-        offset,
-    )
-    .await
+    limit: PageLimit,
+    after: Option<(chrono::DateTime<Utc>, i64)>,
+) -> Result<CursorPage<share::Model, DateTimeIdCursor>> {
+    let base = Share::find().filter(scope_condition(ShareScope::Personal { user_id }));
+    share_created_cursor_page(db, base, limit, after).await
 }
 
-/// Returns one page of the team's shares and the total count, newest first.
-pub async fn find_by_team_paginated(
+/// Returns one keyset page of the team's shares, newest first.
+pub async fn find_by_team_cursor(
     db: &DatabaseConnection,
     team_id: i64,
-    limit: u64,
-    offset: u64,
-) -> Result<(Vec<share::Model>, u64)> {
-    fetch_offset_page(
-        db,
-        Share::find()
-            .filter(scope_condition(ShareScope::Team { team_id }))
-            .order_by_desc(share::Column::CreatedAt),
-        limit,
-        offset,
-    )
-    .await
+    limit: PageLimit,
+    after: Option<(chrono::DateTime<Utc>, i64)>,
+) -> Result<CursorPage<share::Model, DateTimeIdCursor>> {
+    let base = Share::find().filter(scope_condition(ShareScope::Team { team_id }));
+    share_created_cursor_page(db, base, limit, after).await
 }
 
-/// Returns one admin page of shares and the total count.
+async fn share_created_cursor_page(
+    db: &DatabaseConnection,
+    base: Select<Share>,
+    limit: PageLimit,
+    after: Option<(chrono::DateTime<Utc>, i64)>,
+) -> Result<CursorPage<share::Model, DateTimeIdCursor>> {
+    let total = base.clone().count(db).await.map_err(AsterError::from)?;
+    if total == 0 {
+        return Ok(CursorPage::new(Vec::new(), 0, limit.get(), None));
+    }
+    let mut query = base.order_by_desc(share::Column::CreatedAt).order_by_desc(share::Column::Id);
+    if let Some((created_at, id)) = after {
+        query = query.filter(
+            Condition::any()
+                .add(share::Column::CreatedAt.lt(created_at))
+                .add(
+                    Condition::all()
+                        .add(share::Column::CreatedAt.eq(created_at))
+                        .add(share::Column::Id.lt(id)),
+                ),
+        );
+    }
+    let items = query
+        .limit(limit.overfetch())
+        .all(db)
+        .await
+        .map_err(AsterError::from)?;
+    Ok(CursorPage::from_overfetch(items, total, limit, |last| {
+        DateTimeIdCursor {
+            value: last.created_at,
+            id: last.id,
+        }
+    }))
+}
+
+/// Returns one admin keyset page of shares, with the total count and the next
+/// `(sort value, id)` cursor.
 ///
 /// `target_type` restricts to file or folder shares; `user_id` restricts to one owner.
-pub async fn find_paginated(
+pub async fn find_paginated_cursor(
     db: &DatabaseConnection,
-    limit: u64,
-    offset: u64,
+    limit: PageLimit,
+    after: Option<(String, i64)>,
     sort_by: AdminShareSortBy,
     sort_order: SortOrder,
     target_type: Option<aster_drive_model::types::EntityType>,
     user_id: Option<i64>,
-) -> Result<(Vec<share::Model>, u64)> {
+) -> Result<CursorPage<share::Model, StringIdCursor>> {
     let mut query = Share::find();
     if let Some(user_id) = user_id {
         query = query.filter(share::Column::UserId.eq(user_id));
     }
     if let Some(target_type) = target_type {
-        query = match target_type {
+        query = query.filter(match target_type {
             aster_drive_model::types::EntityType::File => {
-                query.filter(share::Column::FileId.is_not_null())
+                share::Column::FileId.is_not_null()
             }
             aster_drive_model::types::EntityType::Folder => {
-                query.filter(share::Column::FolderId.is_not_null())
+                share::Column::FolderId.is_not_null()
             }
-        };
+        });
     }
-    fetch_offset_page(
-        db,
-        apply_admin_share_sort(query, sort_by, sort_order),
-        limit,
-        offset,
-    )
-    .await
+    let total = query.clone().count(db).await.map_err(AsterError::from)?;
+    if total == 0 {
+        return Ok(CursorPage::new(Vec::new(), 0, limit.get(), None));
+    }
+    if let Some((value, id)) = after {
+        query = query.filter(admin_share_cursor_condition(
+            &value, id, sort_by, sort_order,
+        )?);
+    }
+    let items = apply_admin_share_sort(query, sort_by, sort_order)
+        .limit(limit.overfetch())
+        .all(db)
+        .await
+        .map_err(AsterError::from)?;
+    Ok(CursorPage::from_overfetch(items, total, limit, |last| {
+        StringIdCursor {
+            value: admin_share_cursor_value(last, sort_by),
+            id: last.id,
+        }
+    }))
+}
+
+fn admin_share_cursor_value(share: &share::Model, sort_by: AdminShareSortBy) -> String {
+    match sort_by {
+        AdminShareSortBy::Id => cursor::encode_cursor_value(&share.id),
+        AdminShareSortBy::Token => cursor::encode_cursor_value(&share.token),
+        AdminShareSortBy::UserId => cursor::encode_cursor_value(&share.user_id),
+        AdminShareSortBy::DownloadCount => cursor::encode_cursor_value(&share.download_count),
+        AdminShareSortBy::MaxDownloads => cursor::encode_cursor_value(&share.max_downloads),
+        AdminShareSortBy::ExpiresAt => cursor::encode_cursor_value(&share.expires_at),
+        AdminShareSortBy::CreatedAt => cursor::encode_cursor_value(&share.created_at),
+        AdminShareSortBy::UpdatedAt => cursor::encode_cursor_value(&share.updated_at),
+    }
+}
+
+fn admin_share_cursor_condition(
+    value: &str,
+    id: i64,
+    sort_by: AdminShareSortBy,
+    sort_order: SortOrder,
+) -> Result<Condition> {
+    Ok(match sort_by {
+        AdminShareSortBy::Id => {
+            let _: i64 = cursor::decode_cursor_value(value, "share")?;
+            cursor::after_id(share::Column::Id, id, sort_order)
+        }
+        AdminShareSortBy::Token => cursor::after_value(
+            share::Column::Token,
+            share::Column::Id,
+            cursor::decode_cursor_value::<String>(value, "share")?,
+            id,
+            sort_order,
+        ),
+        AdminShareSortBy::UserId => cursor::after_value(
+            share::Column::UserId,
+            share::Column::Id,
+            cursor::decode_cursor_value::<i64>(value, "share")?,
+            id,
+            sort_order,
+        ),
+        AdminShareSortBy::DownloadCount => cursor::after_value(
+            share::Column::DownloadCount,
+            share::Column::Id,
+            cursor::decode_cursor_value::<i64>(value, "share")?,
+            id,
+            sort_order,
+        ),
+        AdminShareSortBy::MaxDownloads => cursor::after_value(
+            share::Column::MaxDownloads,
+            share::Column::Id,
+            cursor::decode_cursor_value::<i64>(value, "share")?,
+            id,
+            sort_order,
+        ),
+        AdminShareSortBy::ExpiresAt => cursor::after_optional_value(
+            share::Column::ExpiresAt,
+            share::Column::Id,
+            cursor::decode_cursor_value::<Option<chrono::DateTime<Utc>>>(value, "share")?,
+            id,
+            sort_order,
+        ),
+        AdminShareSortBy::CreatedAt => cursor::after_value(
+            share::Column::CreatedAt,
+            share::Column::Id,
+            cursor::decode_cursor_value::<chrono::DateTime<Utc>>(value, "share")?,
+            id,
+            sort_order,
+        ),
+        AdminShareSortBy::UpdatedAt => cursor::after_value(
+            share::Column::UpdatedAt,
+            share::Column::Id,
+            cursor::decode_cursor_value::<chrono::DateTime<Utc>>(value, "share")?,
+            id,
+            sort_order,
+        ),
+    })
 }
 
 fn apply_admin_share_sort(
@@ -202,7 +314,7 @@ fn apply_admin_share_sort(
     sort_order: SortOrder,
 ) -> Select<Share> {
     match sort_by {
-        AdminShareSortBy::Id => order_by_id(query, share::Column::Id, sort_order),
+        AdminShareSortBy::Id => order_by_column(query, share::Column::Id, sort_order),
         AdminShareSortBy::Token => {
             order_by_column_with_id(query, share::Column::Token, sort_order, share::Column::Id)
         }
@@ -221,7 +333,7 @@ fn apply_admin_share_sort(
             sort_order,
             share::Column::Id,
         ),
-        AdminShareSortBy::ExpiresAt => order_by_column_with_id(
+        AdminShareSortBy::ExpiresAt => cursor::order_by_optional_value(
             query,
             share::Column::ExpiresAt,
             sort_order,

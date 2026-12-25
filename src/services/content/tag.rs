@@ -6,7 +6,6 @@ use std::collections::{HashMap, HashSet};
 #[cfg(all(debug_assertions, feature = "openapi"))]
 use utoipa::ToSchema;
 
-use crate::api::pagination::load_offset_page;
 use crate::db::repository::{file_repo, folder_repo, property_repo, tag_repo};
 use crate::errors::{AsterError, Result};
 use crate::runtime::{SharedRuntimeState, StorageChangeRuntimeState};
@@ -20,7 +19,7 @@ use crate::services::{
 };
 use aster_drive_model::entities::tag;
 use aster_drive_model::types::{EntityType, TagScopeType};
-use aster_forge_api::{MAX_PAGE_SIZE, OffsetPage};
+use aster_forge_api::{CursorPage, PageLimit, SortOrderNameIdCursor};
 use aster_forge_validation::filename::char_count;
 
 /// System property namespace under which tag associations are stored.
@@ -288,10 +287,10 @@ async fn load_tag_for_write_scope(
 pub(crate) async fn list_page_in_scope(
     state: &impl SharedRuntimeState,
     scope: WorkspaceStorageScope,
-    limit: u64,
-    offset: u64,
+    limit: PageLimit,
+    after: Option<(i32, String, i64)>,
     search: Option<&str>,
-) -> Result<OffsetPage<TagInfo>> {
+) -> Result<CursorPage<TagInfo, SortOrderNameIdCursor>> {
     crate::services::workspace::scope::authorize_workspace_on(
         state.writer_db(),
         scope,
@@ -301,34 +300,35 @@ pub(crate) async fn list_page_in_scope(
     .await?;
     let workspace_scope = WorkspaceResourceScope::from(scope);
 
-    load_offset_page(limit, offset, MAX_PAGE_SIZE, |limit, offset| async move {
-        let (tags, total) = match workspace_scope {
-            WorkspaceResourceScope::Personal { user_id } => {
-                tag_repo::list_personal_page(state.reader_db(), user_id, limit, offset, search)
-                    .await?
-            }
-            WorkspaceResourceScope::Team { team_id } => {
-                tag_repo::list_team_page(state.reader_db(), team_id, limit, offset, search).await?
-            }
-        };
-        let tag_ids = tags.iter().map(|tag| tag.id).collect::<Vec<_>>();
-        let counts = property_repo::count_entities_by_tag_ids(
-            state.reader_db(),
-            TAG_PROPERTY_NAMESPACE,
-            &tag_ids,
-        )
-        .await?;
-        Ok((
-            tags.into_iter()
-                .map(|tag| {
-                    let count = counts.get(&tag.id).copied().unwrap_or_default();
-                    TagInfo::from_model(tag, count)
-                })
-                .collect(),
-            total,
-        ))
-    })
-    .await
+    let page = match workspace_scope {
+        WorkspaceResourceScope::Personal { user_id } => {
+            tag_repo::list_personal_cursor(state.reader_db(), user_id, limit, after, search).await?
+        }
+        WorkspaceResourceScope::Team { team_id } => {
+            tag_repo::list_team_cursor(state.reader_db(), team_id, limit, after, search).await?
+        }
+    };
+    let tag_ids = page.items.iter().map(|tag| tag.id).collect::<Vec<_>>();
+    let counts = property_repo::count_entities_by_tag_ids(
+        state.reader_db(),
+        TAG_PROPERTY_NAMESPACE,
+        &tag_ids,
+    )
+    .await?;
+    let items = page
+        .items
+        .into_iter()
+        .map(|tag| {
+            let count = counts.get(&tag.id).copied().unwrap_or_default();
+            TagInfo::from_model(tag, count)
+        })
+        .collect();
+    Ok(CursorPage::new(
+        items,
+        page.total,
+        page.limit,
+        page.next_cursor,
+    ))
 }
 
 pub(crate) async fn get_basic_in_scope(
