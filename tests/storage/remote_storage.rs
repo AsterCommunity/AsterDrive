@@ -8901,12 +8901,9 @@ async fn test_remote_relay_stream_chunked_upload_e2e() {
         &consumer_state.config.server.upload_temp_dir,
         &upload_id,
     );
-    let assembled_path = aster_forge_utils::paths::join_path(
-        &aster_drive::services::files::upload::temp_layout::session_dir(
-            &consumer_state.config.server.upload_temp_dir,
-            &upload_id,
-        ),
-        "_assembled",
+    let assembled_path = aster_drive::services::files::upload::temp_layout::assembled_path(
+        &consumer_state.config.server.upload_temp_dir,
+        &upload_id,
     );
     assert!(
         !tokio::fs::try_exists(&temp_dir)
@@ -9824,12 +9821,9 @@ async fn test_remote_presigned_multipart_upload_composes_on_provider_without_ass
         &consumer_state.config.server.upload_temp_dir,
         &upload_id,
     );
-    let assembled_path = aster_forge_utils::paths::join_path(
-        &aster_drive::services::files::upload::temp_layout::session_dir(
-            &consumer_state.config.server.upload_temp_dir,
-            &upload_id,
-        ),
-        "_assembled",
+    let assembled_path = aster_drive::services::files::upload::temp_layout::assembled_path(
+        &consumer_state.config.server.upload_temp_dir,
+        &upload_id,
     );
     assert!(
         !tokio::fs::try_exists(&temp_dir)

@@ -3994,13 +3994,13 @@ async fn test_chunked_upload_offset_staging_preserves_content() {
     }));
     for chunk_number in 0..2 {
         assert!(
-            tokio::fs::metadata(aster_forge_utils::paths::join_path(
-                &aster_drive::services::files::upload::temp_layout::session_dir(
+            tokio::fs::metadata(
+                aster_drive::services::files::upload::temp_layout::chunk_path(
                     &state.config.server.upload_temp_dir,
                     &upload_id,
+                    chunk_number,
                 ),
-                &format!("chunk_{chunk_number}"),
-            ))
+            )
             .await
             .is_err(),
             "offset staging should not create legacy chunk marker files"
