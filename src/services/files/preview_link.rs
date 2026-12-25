@@ -468,20 +468,22 @@ mod tests {
     };
     use crate::config::RuntimeConfig;
     use crate::config::definitions::CONFIG_CATEGORY_SITE;
-    use aster_forge_db::system_config;
+    use aster_forge_config::system::{
+        ConfigSource, ConfigValueType, ConfigVisibility, SystemConfigEntry,
+    };
     use base64::Engine;
     use chrono::Utc;
 
-    fn config_model(key: &str, value: &str) -> system_config::Model {
-        system_config::Model {
+    fn config_model(key: &str, value: &str) -> SystemConfigEntry {
+        SystemConfigEntry {
             id: 1,
             key: key.to_string(),
             value: value.to_string(),
-            value_type: aster_forge_config::ConfigValueType::String,
+            value_type: ConfigValueType::String,
             requires_restart: false,
             is_sensitive: false,
-            source: aster_forge_config::ConfigSource::System,
-            visibility: aster_forge_config::ConfigVisibility::Private,
+            source: ConfigSource::System,
+            visibility: ConfigVisibility::Private,
             namespace: String::new(),
             category: CONFIG_CATEGORY_SITE.to_string(),
             description: "test".to_string(),
@@ -490,7 +492,6 @@ mod tests {
         }
     }
 
-    #[test]
     fn req_origin(host: &str) -> aster_forge_utils::url::RequestOrigin {
         aster_forge_utils::net::TrustedProxies::default().request_origin(
             "192.0.2.10".parse().unwrap(),
@@ -503,6 +504,7 @@ mod tests {
         )
     }
 
+    #[test]
     fn preview_path_encodes_file_name() {
         let runtime_config = RuntimeConfig::new();
         assert_eq!(

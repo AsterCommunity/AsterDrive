@@ -499,11 +499,15 @@ mod tests {
         .expect("test database should connect");
         crate::storage::connectors::test_support::migrate_current_storage_test_schema(&db).await;
 
-        let cache = cache::create_cache(&CacheConfig {
-            backend: "memory".to_string(),
-            ..Default::default()
-        })
-        .await;
+        let cache = cache::create_cache(
+            &CacheConfig {
+                backend: "memory".to_string(), ..Default::default()
+            },
+            aster_forge_cache::CacheBackendFailurePolicy::FallbackToMemory,
+            aster_forge_cache::CacheMetrics::disabled(),
+        )
+        .await
+        .expect("test memory cache should build");
         let runtime_config = Arc::new(RuntimeConfig::new());
         let storage_change_bus = crate::services::events::storage_change::StorageChangeBus::new(
             crate::services::events::storage_change::STORAGE_CHANGE_CHANNEL_CAPACITY,
@@ -519,7 +523,7 @@ mod tests {
             policy_snapshot: Arc::new(PolicySnapshot::new()),
             config: Arc::new(Config::default()),
             cache,
-            config_sync: aster_forge_config::ConfigSyncRuntime::disabled_for_test("aster_drive"),
+            config_sync: crate::test_support::disabled_config_sync(),
             metrics: aster_drive_metrics::NoopMetrics::arc(),
             mail_sender: sender::runtime_sender(runtime_config),
             storage_change_bus,

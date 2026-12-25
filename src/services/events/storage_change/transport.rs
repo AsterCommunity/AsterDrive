@@ -55,7 +55,7 @@ pub(super) fn publish_cross_instance<S: StorageChangeRuntimeState>(
     let Some(bus) = state.storage_change_bus().transport() else {
         return;
     };
-    let payload = match encode_transport_message(state.config_sync().runtime_id(), event) {
+    let payload = match encode_transport_message(state.config_sync().runtime_id().as_str(), event) {
         Ok(payload) => payload,
         Err(error) => {
             tracing::warn!(%error, "failed to encode cross-instance storage event");
@@ -86,14 +86,8 @@ pub async fn run_cross_instance_subscription(
     let runtime_id = state.config_sync().runtime_id().to_string();
     let observer_state = state.clone();
     let observer = move |observation: aster_forge_events::EventConnectionObservation| {
-        let state_label = match observation.state {
-            aster_forge_events::EventConnectionState::Connected => "connected",
-            aster_forge_events::EventConnectionState::Disconnected => "disconnected",
-            aster_forge_events::EventConnectionState::Reconnecting => "reconnecting",
-            aster_forge_events::EventConnectionState::Recovered => "recovered",
-        };
         tracing::info!(
-            state = state_label,
+            state = observation.state.as_label(),
             reconnect_attempt = observation.reconnect_attempt,
             backoff_ms = observation.backoff.as_millis(),
             "cross-instance storage event subscription state changed"
@@ -103,19 +97,24 @@ pub async fn run_cross_instance_subscription(
         }
     };
 
-    bus.run_subscription(shutdown, Some(&observer), move |payload| {
-        let state = state.clone();
-        let runtime_id = runtime_id.clone();
-        async move {
-            match decode_remote_event(&runtime_id, &payload) {
-                Ok(Some(event)) => super::publish_local(state.as_ref(), event),
-                Ok(None) => {}
-                Err(error) => {
-                    tracing::warn!(%error, "failed to parse cross-instance storage event");
+    bus.run_subscription(
+        "storage_change_events",
+        shutdown,
+        Some(&observer),
+        move |payload| {
+            let state = state.clone();
+            let runtime_id = runtime_id.clone();
+            async move {
+                match decode_remote_event(&runtime_id, &payload) {
+                    Ok(Some(event)) => super::publish_local(state.as_ref(), event),
+                    Ok(None) => {}
+                    Err(error) => {
+                        tracing::warn!(%error, "failed to parse cross-instance storage event");
+                    }
                 }
             }
-        }
-    })
+        },
+    )
     .await;
 }
 

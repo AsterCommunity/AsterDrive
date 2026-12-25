@@ -453,13 +453,14 @@ async fn schedule_cache_prefix_invalidation(
     prefix: String,
 ) {
     let reservation_key = cache_invalidation_reservation_key(&prefix);
-    if !cache
+    if cache
         .set_bytes_if_absent(
             &reservation_key,
             Vec::new(),
             Some(CACHE_INVALIDATION_RESERVATION_TTL_SECS),
         )
         .await
+        != aster_forge_cache::SetIfAbsent::Claimed
     {
         return;
     }

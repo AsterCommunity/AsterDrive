@@ -122,10 +122,15 @@ async fn setup_state() -> TestFollowerState {
         },
         ..Default::default()
     });
-    let cache = aster_forge_cache::create_cache(&aster_forge_cache::CacheConfig {
-        ..Default::default()
-    })
-    .await;
+    let cache = aster_forge_cache::create_cache(
+            &aster_forge_cache::CacheConfig {
+                ..Default::default()
+            },
+            aster_forge_cache::CacheBackendFailurePolicy::FallbackToMemory,
+            aster_forge_cache::CacheMetrics::disabled(),
+        )
+        .await
+        .expect("test memory cache should build");
 
     TestFollowerState {
         binding_health: Default::default(),
@@ -138,7 +143,7 @@ async fn setup_state() -> TestFollowerState {
         policy_snapshot: Arc::new(crate::storage::PolicySnapshot::new()),
         config,
         cache,
-        config_sync: aster_forge_config::ConfigSyncRuntime::disabled_for_test("aster_drive"),
+        config_sync: crate::test_support::disabled_config_sync(),
         metrics: aster_drive_metrics::NoopMetrics::arc(),
     }
 }

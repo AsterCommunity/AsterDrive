@@ -411,10 +411,10 @@ impl RecordingNotifier {
 }
 
 #[async_trait::async_trait]
-impl aster_forge_config::ConfigChangeNotifier for RecordingNotifier {
+impl aster_forge_config::system::ConfigChangeNotifier for RecordingNotifier {
     async fn publish_reload(
         &self,
-        message: aster_forge_config::ConfigReloadMessage,
+        message: aster_forge_config::system::ConfigReloadMessage,
     ) -> aster_forge_config::Result<()> {
         self.keys.lock().extend(message.keys);
         Ok(())
@@ -422,10 +422,8 @@ impl aster_forge_config::ConfigChangeNotifier for RecordingNotifier {
 
     async fn subscribe(
         &self,
-    ) -> aster_forge_config::Result<aster_forge_config::ConfigNotification> {
-        Err(aster_forge_config::ConfigCoreError::notification(
-            "subscription is not used",
-        ))
+    ) -> aster_forge_config::Result<aster_forge_config::system::ConfigNotification> {
+        Err(aster_forge_config::ConfigNotificationError::ChannelClosed.into())
     }
 }
 
@@ -435,13 +433,9 @@ fn with_recording_notifier(
     state: &PrimaryAppState,
 ) -> (PrimaryAppState, std::sync::Arc<RecordingNotifier>) {
     let notifier = std::sync::Arc::new(RecordingNotifier::default());
-    let shared: aster_forge_config::SharedConfigChangeNotifier = notifier.clone();
+    let shared: aster_forge_config::system::SharedConfigChangeNotifier = notifier.clone();
     let mut observed = state.clone();
-    observed.config_sync = aster_forge_config::ConfigSyncRuntime::with_notifier_for_test(
-        "aster_drive",
-        "commit-effects-test",
-        shared,
-    );
+    observed.config_sync = crate::test_support::config_sync_with_notifier(shared);
     (observed, notifier)
 }
 

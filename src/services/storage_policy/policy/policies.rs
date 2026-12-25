@@ -871,11 +871,15 @@ mod tests {
         .expect("policy service test DB should connect");
         crate::storage::connectors::test_support::migrate_current_storage_test_schema(&db).await;
         let runtime_config = Arc::new(RuntimeConfig::new());
-        let cache = aster_forge_cache::create_cache(&CacheConfig {
-            backend: "memory".to_string(),
-            ..Default::default()
-        })
-        .await;
+        let cache = aster_forge_cache::create_cache(
+            &CacheConfig {
+                backend: "memory".to_string(), ..Default::default()
+            },
+            aster_forge_cache::CacheBackendFailurePolicy::FallbackToMemory,
+            aster_forge_cache::CacheMetrics::disabled(),
+        )
+        .await
+        .expect("test memory cache should build");
         let mut config = Config::default();
         config.auth.storage_credential_secret_key =
             "storage-token-test-master-key-32bytes".to_string();
@@ -904,10 +908,7 @@ mod tests {
     }
 
     async fn setup_state() -> crate::runtime::PrimaryAppState {
-        setup_state_with_config_sync(aster_forge_config::ConfigSyncRuntime::disabled_for_test(
-            "aster_drive",
-        ))
-        .await
+        setup_state_with_config_sync(crate::test_support::disabled_config_sync()).await
     }
 
     fn local_policy_input(name: &str) -> CreateStoragePolicyInput {
@@ -1009,10 +1010,10 @@ mod tests {
     }
 
     #[async_trait]
-    impl aster_forge_config::ConfigChangeNotifier for FlakyNotifier {
+    impl aster_forge_config::system::ConfigChangeNotifier for FlakyNotifier {
         async fn publish_reload(
             &self,
-            _message: aster_forge_config::ConfigReloadMessage,
+            _message: aster_forge_config::system::ConfigReloadMessage,
         ) -> aster_forge_config::Result<()> {
             self.attempts.fetch_add(1, Ordering::SeqCst);
             let mut remaining = self.failures_remaining.load(Ordering::SeqCst);
@@ -1031,9 +1032,7 @@ mod tests {
                 }
             };
             if failed {
-                Err(aster_forge_config::ConfigCoreError::notification(
-                    "injected notification failure",
-                ))
+                Err(aster_forge_config::ConfigNotificationError::ChannelClosed.into())
             } else {
                 Ok(())
             }
@@ -1041,10 +1040,8 @@ mod tests {
 
         async fn subscribe(
             &self,
-        ) -> aster_forge_config::Result<aster_forge_config::ConfigNotification> {
-            Err(aster_forge_config::ConfigCoreError::notification(
-                "subscription is not used",
-            ))
+        ) -> aster_forge_config::Result<aster_forge_config::system::ConfigNotification> {
+            Err(aster_forge_config::ConfigNotificationError::ChannelClosed.into())
         }
     }
 
@@ -1054,13 +1051,10 @@ mod tests {
             attempts: AtomicUsize::new(0),
             failures_remaining: AtomicUsize::new(3),
         });
-        let shared_notifier: aster_forge_config::SharedConfigChangeNotifier = notifier.clone();
+        let shared_notifier: aster_forge_config::system::SharedConfigChangeNotifier =
+            notifier.clone();
         let state = setup_state_with_config_sync(
-            aster_forge_config::ConfigSyncRuntime::with_notifier_for_test(
-                "aster_drive",
-                "policy-notification-test",
-                shared_notifier,
-            ),
+            crate::test_support::config_sync_with_notifier(shared_notifier),
         )
         .await;
 

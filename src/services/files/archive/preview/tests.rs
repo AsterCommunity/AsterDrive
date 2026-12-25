@@ -14,8 +14,7 @@ use crate::config::definitions::CONFIG_CATEGORY_FILE_PROCESSING_ARCHIVE_PREVIEW;
 use crate::services::files::archive::core::test_utils::create_single_file_zip_with_raw_name;
 use aster_drive_storage::BlobMetadata;
 use aster_drive_storage::StorageDriver;
-use aster_forge_config::{ConfigSource, ConfigValueType};
-use aster_forge_db::system_config;
+use aster_forge_config::system::{ConfigSource, ConfigValueType, ConfigVisibility, SystemConfigEntry};
 use aster_forge_tasks::TaskStop;
 
 static COPY_ALLOCATION_MEASUREMENT_INPUT: [u8; 128 * 1024] = [0; 128 * 1024];
@@ -201,7 +200,7 @@ fn apply_runtime_config_value(
     key: &str,
     value: &str,
 ) {
-    runtime_config.apply(system_config::Model {
+    runtime_config.apply(SystemConfigEntry {
         id: 1,
         key: key.to_string(),
         value: value.to_string(),
@@ -209,7 +208,7 @@ fn apply_runtime_config_value(
         requires_restart: false,
         is_sensitive: false,
         source: ConfigSource::System,
-        visibility: aster_forge_config::ConfigVisibility::Private,
+        visibility: ConfigVisibility::Private,
         namespace: String::new(),
         category: CONFIG_CATEGORY_FILE_PROCESSING_ARCHIVE_PREVIEW.to_string(),
         description: "test".to_string(),
