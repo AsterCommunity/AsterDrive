@@ -52,7 +52,7 @@ pub(crate) struct ArchivePreviewHandler {
 }
 
 impl ArchivePreviewHandler {
-    pub(super) fn new(state: PrimaryAppState) -> Self {
+    pub(in crate::services::task) fn new(state: PrimaryAppState) -> Self {
         Self { state }
     }
 }

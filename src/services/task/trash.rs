@@ -1,18 +1,124 @@
 //! 回收站后台任务。
 
-use crate::errors::Result;
-use crate::runtime::{PrimaryAppState, TaskRuntimeState};
-use crate::services::workspace::storage::WorkspaceStorageScope;
-use aster_drive_model::entities::background_task;
-use aster_forge_tasks::TaskExecutionContext;
-use aster_forge_tasks::{set_task_step_active, set_task_step_succeeded};
+use std::num::NonZeroU32;
 
-use super::spec::{self, TrashPurgeAllTask, decode_payload_as};
-use super::steps::{TASK_STEP_PURGE_TRASH, TASK_STEP_WAITING, parse_task_steps_json};
-use super::types::{TaskInfo, TrashPurgeAllTaskPayload, TrashPurgeAllTaskResult};
-use super::{
-    TypedTaskCreate, insert_typed_task_record, mark_task_progress, mark_task_succeeded, task_scope,
+use aster_forge_tasks::{
+    TaskContext, TaskFailure, TaskHandler, TaskKind, TaskKindName, TaskLaneName, TaskProgress,
+    TaskRetryClass, TaskRun, TaskStepSpec, set_task_step_active, set_task_step_succeeded,
 };
+use chrono::Utc;
+
+use crate::errors::{AsterError, Result};
+use crate::runtime::PrimaryAppState;
+use crate::services::workspace::storage::WorkspaceStorageScope;
+
+use super::enqueue::create_drive_task;
+use super::retry::TaskRetryPolicy;
+use super::steps::{TASK_STEP_PURGE_TRASH, TASK_STEP_WAITING};
+use super::types::{TaskInfo, TrashPurgeAllTaskPayload, TrashPurgeAllTaskResult};
+use super::{get_task_in_scope, task_scope};
+
+pub(super) const TRASH_PURGE_STEPS: &[TaskStepSpec] = &[
+    TaskStepSpec {
+        key: TASK_STEP_WAITING,
+        title: "Waiting",
+    },
+    TaskStepSpec {
+        key: TASK_STEP_PURGE_TRASH,
+        title: "Purge trash",
+    },
+];
+
+pub(crate) struct TrashPurgeAllHandler {
+    state: PrimaryAppState,
+}
+
+impl TrashPurgeAllHandler {
+    pub(in crate::services::task) fn new(state: PrimaryAppState) -> Self {
+        Self { state }
+    }
+}
+
+impl TaskKind for TrashPurgeAllHandler {
+    const KIND: TaskKindName = TaskKindName::new("trash_purge_all");
+    const STEPS: &'static [TaskStepSpec] = TRASH_PURGE_STEPS;
+    type Payload = TrashPurgeAllTaskPayload;
+    type Output = TrashPurgeAllTaskResult;
+}
+
+impl TaskHandler for TrashPurgeAllHandler {
+    const LANE: TaskLaneName = super::LANE_FALLBACK;
+    const MAX_ATTEMPTS: NonZeroU32 = super::THREE_ATTEMPTS;
+    type Error = AsterError;
+
+    async fn run(
+        &self,
+        task: TaskRun<'_, Self::Payload>,
+        ctx: &TaskContext,
+    ) -> Result<Self::Output> {
+        let state = &self.state;
+        let view = task.task();
+        let scope = task_scope(state, view).await?;
+        let mut steps = view.steps()?;
+        let at = Utc::now();
+        set_task_step_succeeded(
+            &mut steps,
+            TASK_STEP_WAITING,
+            Some("Worker claimed task"),
+            None,
+            at,
+        )?;
+        ctx.ensure_active()?;
+        set_task_step_active(
+            &mut steps,
+            TASK_STEP_PURGE_TRASH,
+            Some("Purging trash contents"),
+            None,
+            at,
+        )?;
+        ctx.progress(TaskProgress {
+            current: 0,
+            total: 0,
+            text: Some("Purging trash"),
+            steps: Some(&steps),
+        })
+        .await?;
+
+        let purge_summary = crate::services::files::trash::purge_all_in_scope_silent(
+            state,
+            scope,
+            Some(ctx.clone()),
+        )
+        .await?;
+        let purged = purge_summary.purged;
+        let progress = i64::from(purged);
+        set_task_step_succeeded(
+            &mut steps,
+            TASK_STEP_PURGE_TRASH,
+            Some("Trash purged"),
+            Some((progress, progress)),
+            Utc::now(),
+        )?;
+        let result = TrashPurgeAllTaskResult { purged };
+        ctx.progress(TaskProgress {
+            current: progress,
+            total: progress,
+            text: Some("Trash purged"),
+            steps: Some(&steps),
+        })
+        .await?;
+        crate::services::files::trash::publish_purge_all_storage_change(state, scope, &purge_summary);
+        Ok(result)
+    }
+
+    fn failure(&self, error: &AsterError) -> TaskFailure {
+        TaskFailure::new(
+            <super::retry::DefaultRetryPolicy as TaskRetryPolicy>::retry_class(error),
+            error.code(),
+            error,
+        )
+    }
+}
 
 pub(crate) async fn create_trash_purge_all_task_in_scope(
     state: &PrimaryAppState,
@@ -28,74 +134,21 @@ pub(crate) async fn create_trash_purge_all_task_in_scope(
     let payload = TrashPurgeAllTaskPayload {};
     let task = aster_forge_db::transaction::with_transaction(state.writer_db(), async |txn| {
         crate::services::files::trash::coordination::lock_scope_on(txn, scope.into()).await?;
-        insert_typed_task_record(
+        super::enqueue::enqueue_drive_task_in_txn(
             state,
             txn,
-            TypedTaskCreate::<TrashPurgeAllTask>::new("Empty trash", payload).in_scope(scope),
+            super::owner::TaskOwner::from_scope(scope),
+            aster_forge_tasks::NewTask::<TrashPurgeAllHandler>::new("Empty trash", payload),
         )
         .await
     })
     .await?;
+    state.task_queue().wake();
     tracing::debug!(
-        task_id = task.id,
-        kind = task.kind.as_str(),
+        task_id = task.0.id(),
+        kind = task.0.kind(),
         event = "enqueue_committed",
         "background task enqueue committed"
     );
-    state.task_wakeup().notify();
-    super::get_task_in_scope(state, scope, task.id).await
-}
-
-pub(super) async fn process_trash_purge_all_task(
-    state: &PrimaryAppState,
-    task: &background_task::Model,
-    context: TaskExecutionContext,
-) -> Result<()> {
-    let lease_guard = context.lease_guard().clone();
-    let scope = task_scope(task)?;
-    let _payload = decode_payload_as::<TrashPurgeAllTask>(task)?;
-    let mut steps = parse_task_steps_json(task.steps_json.as_ref().map(|raw| raw.as_ref()))?;
-    set_task_step_succeeded(
-        &mut steps,
-        TASK_STEP_WAITING,
-        Some("Worker claimed task"),
-        None,
-    )?;
-    context.ensure_active()?;
-    set_task_step_active(
-        &mut steps,
-        TASK_STEP_PURGE_TRASH,
-        Some("Purging trash contents"),
-        None,
-    )?;
-    mark_task_progress(state, &lease_guard, 0, 0, Some("Purging trash"), &steps).await?;
-
-    let purge_summary = crate::services::files::trash::purge_all_in_scope_silent(
-        state,
-        scope,
-        Some(lease_guard.lease()),
-    )
-    .await?;
-    let purged = purge_summary.purged;
-    let progress = i64::from(purged);
-    set_task_step_succeeded(
-        &mut steps,
-        TASK_STEP_PURGE_TRASH,
-        Some("Trash purged"),
-        Some((progress, progress)),
-    )?;
-    let result_json =
-        spec::serialize_result::<TrashPurgeAllTask>(&TrashPurgeAllTaskResult { purged })?;
-    mark_task_succeeded(
-        state,
-        &lease_guard,
-        Some(&result_json),
-        progress,
-        progress,
-        Some("Trash purged"),
-        &steps,
-    )
-    .await?;
-    crate::services::files::trash::publish_purge_all_storage_change(state, scope, &purge_summary);
-    Ok(())
+    get_task_in_scope(state, scope, task.0.id()).await
 }

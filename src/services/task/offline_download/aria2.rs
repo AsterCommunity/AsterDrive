@@ -1,4 +1,3 @@
-use aster_forge_tasks::TaskExecutionContext;
 use std::time::{Duration as StdDuration, Instant};
 
 use async_trait::async_trait;
@@ -9,14 +8,12 @@ use crate::config::operations;
 use crate::errors::{AsterError, MapAsterErr, Result, storage_driver_error_with_code};
 use crate::runtime::PrimaryAppState;
 use aster_drive_storage::StorageErrorKind;
-use aster_forge_tasks::{TaskStepInfo, set_task_step_active};
+use aster_forge_tasks::{TaskContext, TaskProgress, TaskStepInfo, set_task_step_active};
+use chrono::Utc;
 use aster_forge_utils::numbers::u64_to_i64;
 
-use super::super::mark_task_progress;
 use super::super::steps::TASK_STEP_DOWNLOAD_SOURCE;
-use super::runtime::{
-    Aria2TaskRuntime, decode_offline_download_runtime_state, persist_offline_download_runtime_state,
-};
+use super::runtime::{Aria2TaskRuntime, persist_offline_download_runtime_state};
 use super::{
     OFFLINE_DOWNLOAD_TEMP_FILE_NAME, OfflineDownloadComplete, OfflineDownloadEngine,
     OfflineDownloadStartRequest, ensure_download_size_allowed, resolve_source_host,
@@ -105,20 +102,18 @@ impl OfflineDownloadEngine for Aria2OfflineDownloadEngine {
     async fn download(
         &mut self,
         state: &PrimaryAppState,
-        context: &TaskExecutionContext,
+        context: &TaskContext,
         request: OfflineDownloadStartRequest,
         steps: &mut [TaskStepInfo],
     ) -> Result<OfflineDownloadComplete> {
-        let lease_guard = context.lease_guard();
         resolve_source_host(&request.url).await?;
-        let mut runtime_state =
-            decode_offline_download_runtime_state(request.runtime_json.as_deref());
+        let mut runtime_state = request.runtime_state.clone();
         if let Some(previous) = runtime_state.aria2.as_ref()
-            && previous.processing_token != lease_guard.lease().processing_token
+            && previous.processing_token != request.processing_token
             && let Err(error) = self.client.force_remove(&previous.gid).await
         {
             tracing::warn!(
-                task_id = lease_guard.lease().task_id,
+                task_id = context.task_id(),
                 gid = previous.gid,
                 "failed to cleanup stale aria2 offline download before retry: {error}"
             );
@@ -131,15 +126,15 @@ impl OfflineDownloadEngine for Aria2OfflineDownloadEngine {
         runtime_state.engine = Some(operations::OfflineDownloadEngine::Aria2);
         runtime_state.aria2 = Some(Aria2TaskRuntime {
             gid: gid.clone(),
-            processing_token: lease_guard.lease().processing_token,
+            processing_token: request.processing_token,
         });
-        persist_offline_download_runtime_state(state, context, &runtime_state).await?;
+        persist_offline_download_runtime_state(context, &runtime_state).await?;
 
         let result = self
             .poll_until_complete(state, context, &request, steps, &gid)
             .await;
         if result.is_err() {
-            self.cleanup_download_after_error(lease_guard.lease().task_id, &gid)
+            self.cleanup_download_after_error(context.task_id(), &gid)
                 .await;
         }
         result
@@ -169,12 +164,11 @@ impl Aria2OfflineDownloadEngine {
     async fn poll_until_complete(
         &self,
         state: &PrimaryAppState,
-        context: &TaskExecutionContext,
+        context: &TaskContext,
         request: &OfflineDownloadStartRequest,
         steps: &mut [TaskStepInfo],
         gid: &str,
     ) -> Result<OfflineDownloadComplete> {
-        let lease_guard = context.lease_guard();
         let started_at = Instant::now();
         let mut last_progress = Instant::now()
             .checked_sub(ARIA2_STATUS_POLL_INTERVAL)
@@ -209,15 +203,13 @@ impl Aria2OfflineDownloadEngine {
                         return Err(error);
                     }
                     tracing::warn!(
-                        task_id = lease_guard.lease().task_id,
+                        task_id = context.task_id(),
                         gid,
                         consecutive_rpc_errors,
                         max_consecutive_rpc_errors = ARIA2_STATUS_MAX_CONSECUTIVE_RPC_ERRORS,
                         "transient aria2 tellStatus poll failed: {error}"
                     );
-                    context
-                        .sleep_or_shutdown(ARIA2_STATUS_POLL_INTERVAL)
-                        .await?;
+                    context.sleep_or_stop(ARIA2_STATUS_POLL_INTERVAL).await?;
                     continue;
                 }
             };
@@ -239,21 +231,15 @@ impl Aria2OfflineDownloadEngine {
                     if last_progress.elapsed() >= ARIA2_STATUS_POLL_INTERVAL {
                         let progress_total = total.max(completed);
                         let status_text = format!("Downloaded {completed} bytes");
-                        set_task_step_active(
-                            steps,
-                            TASK_STEP_DOWNLOAD_SOURCE,
-                            Some(&status_text),
-                            Some((completed, progress_total)),
-                        )?;
-                        mark_task_progress(
-                            state,
-                            lease_guard,
-                            completed,
-                            progress_total,
-                            Some(&status_text),
-                            steps,
-                        )
-                        .await?;
+                        set_task_step_active(steps, TASK_STEP_DOWNLOAD_SOURCE, Some(&status_text), Some((completed, progress_total)), Utc::now())?;
+                        context
+                            .progress(TaskProgress {
+                                current: completed,
+                                total: progress_total,
+                                text: Some(&status_text),
+                                steps: Some(steps),
+                            })
+                            .await?;
                         last_progress = Instant::now();
                     }
                 }
@@ -279,9 +265,7 @@ impl Aria2OfflineDownloadEngine {
                 }
             }
 
-            context
-                .sleep_or_shutdown(ARIA2_STATUS_POLL_INTERVAL)
-                .await?;
+            context.sleep_or_stop(ARIA2_STATUS_POLL_INTERVAL).await?;
         };
 
         let bytes_written = completed_size;

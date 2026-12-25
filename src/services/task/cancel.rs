@@ -1,132 +1,67 @@
 //! Durable, scoped cooperative cancellation. Committed product mutations are retained.
-use super::types::TaskInfo;
-use crate::{
-    api::api_error_code::ApiErrorCode,
-    errors::{AsterError, Result},
-    runtime::TaskRuntimeState,
-    services::{
-        ops::audit::{self, AuditContext},
-        workspace::storage::WorkspaceStorageScope,
-    },
-};
-use aster_drive_model::{
-    entities::background_task,
-    types::{BackgroundTaskKind, BackgroundTaskStatus},
-};
-use aster_forge_db::lock::LockingSelect;
+
 use aster_forge_db::transaction;
-use aster_forge_tasks::TaskLease;
-use chrono::Utc;
-use sea_orm::{
-    ActiveModelTrait, ColumnTrait, DatabaseConnection, EntityTrait, IntoActiveModel, QueryFilter,
-    QuerySelect, Set, sea_query::Expr,
+use aster_forge_tasks::CancelOutcome;
+
+use super::types::TaskInfo;
+use crate::api::api_error_code::ApiErrorCode;
+use crate::errors::{AsterError, Result};
+use crate::runtime::TaskRuntimeState;
+use crate::services::{
+    ops::audit::{self, AuditContext},
+    workspace::storage::WorkspaceStorageScope,
 };
 
+/// Requests cancellation of a task in `scope`, or returns it unchanged when a
+/// cancellation was already requested. Committed product mutations are retained.
 pub(crate) async fn request(
     state: &impl TaskRuntimeState,
     scope: WorkspaceStorageScope,
     id: i64,
     ctx: &AuditContext,
 ) -> Result<TaskInfo> {
-    let changed = loop {
-        let changed = transaction::with_transaction(state.writer_db(), async |txn| {
-            let cleanup_namespace = background_task::Entity::find_by_id(id)
-                .select_only()
-                .columns([
-                    background_task::Column::Kind,
-                    background_task::Column::Status,
-                ])
-                .into_tuple::<(BackgroundTaskKind, BackgroundTaskStatus)>()
-                .one(txn)
-                .await?
-                .is_some_and(|(kind, status)| {
-                    kind == BackgroundTaskKind::FolderTreeMutation
-                        && matches!(
-                            status,
-                            BackgroundTaskStatus::Pending | BackgroundTaskStatus::Retry
-                        )
-                });
-            if cleanup_namespace {
-                crate::services::files::trash::coordination::lock_scope_on(txn, scope.into())
-                    .await?;
-            }
-            crate::services::workspace::scope::authorize_workspace_on(
-                txn,
-                scope,
-                crate::services::workspace::scope::WorkspaceOperation::CancelTask,
-                &crate::services::workspace::scope::WorkspaceAccessConstraints::default(),
-            )
-            .await?;
-            let task = background_task::Entity::find_by_id(id)
-                .one_for_update(txn)
-                .await?
-                .ok_or_else(|| AsterError::record_not_found("task not found"))?;
-            super::ensure_task_in_scope(&task, scope)?;
-            if task.kind == BackgroundTaskKind::SystemRuntime {
-                return Err(crate::errors::precondition_failed_with_code(
-                    ApiErrorCode::TaskCancelNotAllowed,
-                    "system maintenance cannot be canceled through a workspace",
-                ));
-            }
-            crate::services::workspace::scope::require_task_control_on(
-                txn,
-                scope.actor_user_id(),
-                task.kind,
-            )
-            .await?;
-            let queued = matches!(
-                task.status,
-                BackgroundTaskStatus::Pending | BackgroundTaskStatus::Retry
-            );
-            if queued && task.kind == BackgroundTaskKind::FolderTreeMutation && !cleanup_namespace {
-                // The worker requeued after the snapshot. Release authority/task rows,
-                // then retry with namespace -> authority -> task lock ordering.
-                return Ok(None);
-            }
-            match task.status {
-                BackgroundTaskStatus::Canceled | BackgroundTaskStatus::Canceling => {
-                    return Ok(Some(false));
-                }
-                BackgroundTaskStatus::Succeeded | BackgroundTaskStatus::Failed => {
-                    return Err(AsterError::conflict("task has already finished")
-                        .with_api_error_code(ApiErrorCode::TaskCancelNotAllowed));
-                }
-                _ => {}
-            }
-            let mut update = task.clone().into_active_model();
-            update.updated_at = Set(Utc::now());
-            update.status = Set(if queued {
-                BackgroundTaskStatus::Canceled
-            } else {
-                BackgroundTaskStatus::Canceling
-            });
-            update.status_text = Set(Some(
-                if queued {
-                    "Canceled"
-                } else {
-                    "Cancellation requested"
-                }
-                .to_string(),
-            ));
-            if queued {
-                update.finished_at = Set(Some(Utc::now()));
-                update.expires_at = Set(super::task_expiration_from(state, Utc::now()));
-                update.processing_started_at = Set(None);
-                update.last_heartbeat_at = Set(None);
-                update.lease_expires_at = Set(None);
-                update.failure_can_retry = Set(Some(true));
-                super::folder_tree::cleanup_terminal_operation_on(txn, &task).await?;
-            }
-            update.update(txn).await?;
-            Ok(Some(true))
-        })
+    let view = state
+        .task_queue()
+        .find(id)
+        .await?
+        .ok_or_else(|| AsterError::record_not_found("task not found"))?;
+    super::ensure_task_in_scope(state, &view, scope).await?;
+    let kind = aster_drive_model::types::BackgroundTaskKind::from_wire(view.kind())
+        .ok_or_else(|| AsterError::internal_error(format!("task #{id} has an unknown kind")))?;
+    let scope_value = scope;
+    let outcome = transaction::with_transaction(state.writer_db(), async |txn| {
+        crate::services::workspace::scope::authorize_workspace_on(
+            txn,
+            scope_value,
+            crate::services::workspace::scope::WorkspaceOperation::CancelTask,
+            &crate::services::workspace::scope::WorkspaceAccessConstraints::default(),
+        )
         .await?;
-        if let Some(changed) = changed {
-            break changed;
+        crate::services::workspace::scope::require_task_control_on(
+            txn,
+            scope_value.actor_user_id(),
+            kind,
+        )
+        .await?;
+        Ok::<_, AsterError>(state.task_queue().cancel_in(txn, id).await?)
+    })
+    .await?;
+    let (task, notify) = match outcome {
+        CancelOutcome::Requested(task) => (task, true),
+        CancelOutcome::AlreadyRequested(task) => (task, false),
+        CancelOutcome::Finished(_) => {
+            return Err(AsterError::conflict("task has already finished")
+                .with_api_error_code(ApiErrorCode::TaskCancelNotAllowed));
+        }
+        CancelOutcome::NotFound => {
+            return Err(AsterError::record_not_found("task not found"));
         }
     };
+    if notify {
+        state.task_queue().wake();
+    }
     let result = super::get_task_in_scope(state, scope, id).await?;
-    if changed {
+    if notify {
         audit::log_with_details(
             state,
             ctx,
@@ -142,61 +77,7 @@ pub(crate) async fn request(
             },
         )
         .await;
-        state.task_wakeup().notify();
     }
+    let _ = task;
     Ok(result)
-}
-
-/// Only the owner may acknowledge cancellation; cleanup commits with the terminal state.
-pub(crate) async fn acknowledge(
-    db: &DatabaseConnection,
-    task: &background_task::Model,
-    lease: TaskLease,
-    expires_at: chrono::DateTime<Utc>,
-) -> Result<bool> {
-    transaction::with_transaction(db, async |txn| {
-        let updated = background_task::Entity::update_many()
-            .col_expr(
-                background_task::Column::Status,
-                Expr::value(BackgroundTaskStatus::Canceled),
-            )
-            .col_expr(
-                background_task::Column::FinishedAt,
-                Expr::value(Some(Utc::now())),
-            )
-            .col_expr(background_task::Column::UpdatedAt, Expr::value(Utc::now()))
-            .col_expr(background_task::Column::ExpiresAt, Expr::value(expires_at))
-            .col_expr(
-                background_task::Column::StatusText,
-                Expr::value(Some("Canceled; completed changes retained".to_string())),
-            )
-            .col_expr(
-                background_task::Column::ProcessingStartedAt,
-                Expr::value(Option::<chrono::DateTime<Utc>>::None),
-            )
-            .col_expr(
-                background_task::Column::LastHeartbeatAt,
-                Expr::value(Option::<chrono::DateTime<Utc>>::None),
-            )
-            .col_expr(
-                background_task::Column::LeaseExpiresAt,
-                Expr::value(Option::<chrono::DateTime<Utc>>::None),
-            )
-            .col_expr(
-                background_task::Column::FailureCanRetry,
-                Expr::value(Some(true)),
-            )
-            .filter(background_task::Column::Id.eq(lease.task_id))
-            .filter(background_task::Column::ProcessingToken.eq(lease.processing_token))
-            .filter(background_task::Column::Status.eq(BackgroundTaskStatus::Canceling))
-            .exec(txn)
-            .await?
-            .rows_affected
-            == 1;
-        if updated {
-            super::folder_tree::cleanup_terminal_operation_on(txn, task).await?;
-        }
-        Ok(updated)
-    })
-    .await
 }

@@ -70,7 +70,7 @@ pub(crate) struct ThumbnailGenerateHandler {
 }
 
 impl ThumbnailGenerateHandler {
-    pub(super) fn new(state: PrimaryAppState) -> Self {
+    pub(in crate::services::task) fn new(state: PrimaryAppState) -> Self {
         Self { state }
     }
 }
@@ -244,7 +244,7 @@ pub(crate) struct ImagePreviewGenerateHandler {
 }
 
 impl ImagePreviewGenerateHandler {
-    pub(super) fn new(state: PrimaryAppState) -> Self {
+    pub(in crate::services::task) fn new(state: PrimaryAppState) -> Self {
         Self { state }
     }
 }

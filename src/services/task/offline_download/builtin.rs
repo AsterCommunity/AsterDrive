@@ -1,4 +1,3 @@
-use aster_forge_tasks::TaskExecutionContext;
 use std::time::{Duration as StdDuration, Instant};
 
 use async_trait::async_trait;
@@ -8,10 +7,10 @@ use tokio::io::AsyncWriteExt;
 
 use crate::errors::{AsterError, MapAsterErr, Result};
 use crate::runtime::PrimaryAppState;
-use aster_forge_tasks::{TaskStepInfo, set_task_step_active};
+use aster_forge_tasks::{TaskContext, TaskProgress, TaskStepInfo, set_task_step_active};
+use chrono::Utc;
 use aster_forge_utils::numbers::usize_to_i64;
 
-use super::super::mark_task_progress;
 use super::super::steps::TASK_STEP_DOWNLOAD_SOURCE;
 use super::{
     OfflineDownloadComplete, OfflineDownloadEngine, OfflineDownloadRateLimiter,
@@ -39,11 +38,10 @@ impl OfflineDownloadEngine for BuiltinHttpOfflineDownloadEngine {
     async fn download(
         &mut self,
         state: &PrimaryAppState,
-        context: &TaskExecutionContext,
+        context: &TaskContext,
         request: OfflineDownloadStartRequest,
         steps: &mut [TaskStepInfo],
     ) -> Result<OfflineDownloadComplete> {
-        let lease_guard = context.lease_guard();
         let resolved = resolve_source_host(&request.url).await?;
         let client =
             aster_drive_outbound::ClientConfig::new(aster_drive_outbound::Profile::OfflineDownload)
@@ -130,21 +128,15 @@ impl OfflineDownloadEngine for BuiltinHttpOfflineDownloadEngine {
 
             if last_progress.elapsed() >= PROGRESS_UPDATE_INTERVAL {
                 let status_text = format!("Downloaded {written} bytes");
-                set_task_step_active(
-                    steps,
-                    TASK_STEP_DOWNLOAD_SOURCE,
-                    Some(&status_text),
-                    Some((written, progress_total.max(written))),
-                )?;
-                mark_task_progress(
-                    state,
-                    lease_guard,
-                    written,
-                    progress_total.max(written),
-                    Some(&status_text),
-                    steps,
-                )
-                .await?;
+                set_task_step_active(steps, TASK_STEP_DOWNLOAD_SOURCE, Some(&status_text), Some((written, progress_total.max(written))), Utc::now())?;
+                context
+                    .progress(TaskProgress {
+                        current: written,
+                        total: progress_total.max(written),
+                        text: Some(&status_text),
+                        steps: Some(steps),
+                    })
+                    .await?;
                 last_progress = Instant::now();
             }
         }

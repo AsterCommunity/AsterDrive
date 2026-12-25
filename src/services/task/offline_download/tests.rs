@@ -1,4 +1,3 @@
-use aster_forge_tasks::TaskExecutionContext;
 use std::net::{IpAddr, Ipv4Addr, Ipv6Addr};
 use std::path::PathBuf;
 
@@ -6,7 +5,6 @@ use reqwest::header::{CONTENT_LENGTH, HeaderValue};
 use serde::Deserialize;
 use serde_json::Value;
 use serde_json::json;
-use tokio_util::sync::CancellationToken;
 use url::Url;
 
 use super::aria2::{
@@ -18,13 +16,12 @@ use super::aria2::{
 use super::naming::{
     filename_from_content_disposition, offline_download_task_display_name_with_engine,
 };
-use super::runtime::{
-    Aria2TaskRuntime, OfflineDownloadRuntimeState, decode_offline_download_runtime_state,
-};
+use super::runtime::{Aria2TaskRuntime, OfflineDownloadRuntimeState};
 use super::source::validate_public_download_ip;
 use super::*;
+use crate::services::task::execution::TestTaskExecution;
 use crate::services::task::is_task_worker_shutdown_requested;
-use aster_forge_tasks::TaskLease;
+use aster_forge_tasks::TaskStop;
 
 fn request(url: &str) -> CreateOfflineDownloadTaskParams {
     CreateOfflineDownloadTaskParams {
@@ -277,11 +274,7 @@ fn transient_storage_error_marks_error_as_retryable_text() {
 
 #[tokio::test]
 async fn offline_download_throttle_returns_immediately_when_unconfigured() {
-    let context = TaskExecutionContext::new(
-        TaskLease::new(42, 7),
-        std::time::Duration::from_secs(60),
-        CancellationToken::new(),
-    );
+    let context = TestTaskExecution::new(42);
 
     OfflineDownloadRateLimiter::throttle(None, 1024, &context)
         .await
@@ -290,19 +283,12 @@ async fn offline_download_throttle_returns_immediately_when_unconfigured() {
 
 #[tokio::test]
 async fn offline_download_throttle_stops_on_shutdown_before_reserving_capacity() {
-    let shutdown_token = CancellationToken::new();
-    let context = TaskExecutionContext::new(
-        TaskLease::new(42, 7),
-        std::time::Duration::from_secs(60),
-        shutdown_token.clone(),
-    );
+    let context = TestTaskExecution::stopping(42, TaskStop::Shutdown);
     let limiter = OfflineDownloadRateLimiter::new(Some(1)).unwrap();
-
-    shutdown_token.cancel();
 
     let error = OfflineDownloadRateLimiter::throttle(Some(&limiter), 1, &context)
         .await
-        .expect_err("cancelled task should not wait for throttle capacity");
+        .expect_err("stopping task should not wait for throttle capacity");
     assert!(is_task_worker_shutdown_requested(&error));
 }
 
@@ -420,7 +406,8 @@ fn aria2_options_use_safe_whitelist_and_per_download_limit() {
         temp_path: PathBuf::from("/tmp/asterdrive-task/source"),
         expected_sha256: None,
         max_bytes_per_sec: Some(1024),
-        runtime_json: None,
+        runtime_state: OfflineDownloadRuntimeState::default(),
+        processing_token: 7,
     };
 
     let options = serde_json::to_value(engine.options(&request)).unwrap();
@@ -607,7 +594,8 @@ fn aria2_options_omit_optional_limits_when_unset() {
         temp_path: PathBuf::from("/tmp/asterdrive-task/source"),
         expected_sha256: None,
         max_bytes_per_sec: None,
-        runtime_json: None,
+        runtime_state: OfflineDownloadRuntimeState::default(),
+        processing_token: 7,
     };
 
     let options = engine.options(&request);
@@ -803,7 +791,7 @@ fn offline_download_runtime_state_round_trips_aria2_gid() {
         }),
     };
     let raw = serde_json::to_string(&runtime).unwrap();
-    let decoded = decode_offline_download_runtime_state(Some(&raw));
+    let decoded: OfflineDownloadRuntimeState = serde_json::from_str(&raw).unwrap();
 
     assert_eq!(
         decoded.engine,
@@ -815,16 +803,8 @@ fn offline_download_runtime_state_round_trips_aria2_gid() {
 }
 
 #[test]
-fn offline_download_runtime_state_ignores_missing_blank_and_invalid_json() {
-    assert!(decode_offline_download_runtime_state(None).aria2.is_none());
-    assert!(
-        decode_offline_download_runtime_state(Some("  "))
-            .aria2
-            .is_none()
-    );
-    assert!(
-        decode_offline_download_runtime_state(Some("{not-json"))
-            .aria2
-            .is_none()
-    );
+fn offline_download_runtime_state_defaults_missing_fields_and_rejects_invalid_json() {
+    let empty: OfflineDownloadRuntimeState = serde_json::from_str("{}").unwrap();
+    assert!(empty.aria2.is_none());
+    assert!(serde_json::from_str::<OfflineDownloadRuntimeState>("{not-json").is_err());
 }

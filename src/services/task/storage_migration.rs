@@ -1,6 +1,6 @@
 //! 存储策略间 blob 迁移任务。
 
-use aster_forge_tasks::TaskExecutionContext;
+use std::num::NonZeroU32;
 use std::pin::Pin;
 use std::task::{Context, Poll};
 
@@ -8,11 +8,11 @@ use serde::Serialize;
 use tokio::io::{AsyncRead, AsyncReadExt, ReadBuf};
 
 use crate::db::repository::{
-    background_task_repo, file_repo, policy_repo, revision_repo, storage_migration_checkpoint_repo,
+    file_repo, policy_repo, revision_repo, storage_migration_checkpoint_repo,
 };
 use crate::errors::{AsterError, MapAsterErr, Result};
 use crate::runtime::{PrimaryAppState, TaskRuntimeState};
-use aster_drive_model::entities::{background_task, file_blob, storage_policy};
+use aster_drive_model::entities::{file_blob, storage_policy};
 use aster_drive_model::types::BackgroundTaskKind;
 use aster_drive_storage::{
     MultipartStorageCapabilities, MultipartStorageDriver, MultipartUploadMode, StorageDriver,
@@ -20,13 +20,18 @@ use aster_drive_storage::{
 };
 use aster_forge_crypto::{new_sha256, sha256_digest_to_hex, sha256_hex};
 use aster_forge_db::transaction;
-use aster_forge_tasks::{set_task_step_active, set_task_step_succeeded};
+use aster_forge_tasks::{
+    NewTask, TaskContext, TaskFailure, TaskHandler, TaskKind, TaskKindName, TaskLaneName,
+    TaskProgress, TaskRun, TaskStepSpec, set_task_step_active, set_task_step_succeeded,
+};
 use aster_forge_utils::numbers::u64_to_i64;
 
-use super::spec::{self, StoragePolicyMigrationTask, decode_payload_as};
+use super::enqueue::enqueue_drive_task_in_txn;
+use super::execution::TaskExecution;
+use super::owner::TaskOwner;
 use super::steps::{
     TASK_STEP_FINISH, TASK_STEP_MIGRATE_BLOBS, TASK_STEP_PREPARE_SOURCES, TASK_STEP_SCAN_BLOBS,
-    TASK_STEP_WAITING, parse_task_steps_json,
+    TASK_STEP_WAITING,
 };
 use super::types::{
     StoragePolicyMigrationCapacityCheck, StoragePolicyMigrationDryRun,
@@ -35,9 +40,7 @@ use super::types::{
     StoragePolicyMigrationMultipartUploadMode, StoragePolicyMigrationTaskPayload,
     StoragePolicyMigrationTaskResult, TaskInfo,
 };
-use super::{
-    TypedTaskCreate, insert_typed_task_record, mark_task_progress, mark_task_succeeded, task_scope,
-};
+
 
 const MIGRATION_BATCH_SIZE: u64 = 100;
 const MIGRATION_MULTIPART_MIN_PART_SIZE: i64 = 5 * 1024 * 1024;
@@ -48,6 +51,343 @@ const CHECKPOINT_STAGE_PREPARE_POLICIES: &str = "prepare_policies";
 const CHECKPOINT_STAGE_MIGRATE_VIRTUAL_EMPTY: &str = "migrate_virtual_empty";
 const CHECKPOINT_STAGE_MIGRATE_BLOBS: &str = "migrate_blobs";
 const CHECKPOINT_STAGE_COMPLETE: &str = "complete";
+
+pub(super) const STORAGE_POLICY_MIGRATION_STEPS: &[TaskStepSpec] = &[
+    TaskStepSpec {
+        key: TASK_STEP_WAITING,
+        title: "Waiting",
+    },
+    TaskStepSpec {
+        key: TASK_STEP_PREPARE_SOURCES,
+        title: "Prepare storage policies",
+    },
+    TaskStepSpec {
+        key: TASK_STEP_SCAN_BLOBS,
+        title: "Scan source blobs",
+    },
+    TaskStepSpec {
+        key: TASK_STEP_MIGRATE_BLOBS,
+        title: "Migrate blobs",
+    },
+    TaskStepSpec {
+        key: TASK_STEP_FINISH,
+        title: "Finish migration",
+    },
+];
+
+pub(crate) struct StoragePolicyMigrationHandler {
+    state: PrimaryAppState,
+}
+
+impl StoragePolicyMigrationHandler {
+    pub(in crate::services::task) fn new(state: PrimaryAppState) -> Self {
+        Self { state }
+    }
+}
+
+impl TaskKind for StoragePolicyMigrationHandler {
+    const KIND: TaskKindName = TaskKindName::new("storage_policy_migration");
+    const STEPS: &'static [TaskStepSpec] = STORAGE_POLICY_MIGRATION_STEPS;
+    type Payload = StoragePolicyMigrationTaskPayload;
+    type Output = StoragePolicyMigrationTaskResult;
+}
+
+impl TaskHandler for StoragePolicyMigrationHandler {
+    const LANE: TaskLaneName = super::LANE_STORAGE_MIGRATION;
+    const MAX_ATTEMPTS: NonZeroU32 = super::THREE_ATTEMPTS;
+    type Error = AsterError;
+
+    async fn run(
+        &self,
+        task: TaskRun<'_, Self::Payload>,
+        context: &TaskContext,
+    ) -> Result<Self::Output> {
+        let state = &self.state;
+        let payload = task.payload().clone();
+        let view = task.task();
+        let mut steps = view.steps()?;
+        let at = Utc::now();
+        set_task_step_succeeded(
+            &mut steps,
+            TASK_STEP_WAITING,
+            Some("Worker claimed task"),
+            None,
+            at,
+        )?;
+        set_task_step_active(
+            &mut steps,
+            TASK_STEP_PREPARE_SOURCES,
+            Some("Loading storage policies"),
+            None,
+            at,
+        )?;
+        context
+            .progress(TaskProgress {
+                current: view.progress().0,
+                total: view.progress().1,
+                text: Some("Preparing storage migration"),
+                steps: Some(&steps[..]),
+            })
+            .await?;
+
+        let source_policy =
+            policy_repo::find_by_id(state.writer_db(), payload.source_policy_id).await?;
+        let target_policy =
+            policy_repo::find_by_id(state.writer_db(), payload.target_policy_id).await?;
+        validate_migration_plan(&payload, &source_policy, &target_policy)?;
+        let target_driver = state.driver_registry().get_driver(&target_policy)?;
+        if target_driver.extensions().stream_upload.is_none() {
+            return Err(AsterError::storage_driver_error(
+                "target storage policy does not support stream upload",
+            ));
+        }
+        let source_has_stored_blobs = match payload.mode {
+            StoragePolicyMigrationMode::Normal => true,
+            StoragePolicyMigrationMode::RecoverAvailable => {
+                file_repo::summarize_blobs_by_policy_and_backing(
+                    state.writer_db(),
+                    payload.source_policy_id,
+                    aster_drive_model::types::file_blob::FileBlobBacking::Stored,
+                )
+                .await?
+                .count
+                    > 0
+            }
+        };
+        let source_driver = source_has_stored_blobs
+            .then(|| state.driver_registry().get_driver(&source_policy))
+            .transpose()?;
+
+        context.ensure_active()?;
+        storage_migration_checkpoint_repo::set_stage(
+            state.writer_db(),
+            view.id(),
+            CHECKPOINT_STAGE_MIGRATE_BLOBS,
+            None,
+        )
+        .await?;
+        let mut checkpoint =
+            storage_migration_checkpoint_repo::get_by_task_id(state.writer_db(), view.id()).await?;
+
+        let at = Utc::now();
+        set_task_step_succeeded(
+            &mut steps,
+            TASK_STEP_PREPARE_SOURCES,
+            Some("Storage policies are ready"),
+            None,
+            at,
+        )?;
+        set_task_step_active(
+            &mut steps,
+            TASK_STEP_SCAN_BLOBS,
+            Some("Scanning source blobs"),
+            None,
+            at,
+        )?;
+        context
+            .progress(TaskProgress {
+                current: checkpoint.scanned_blobs,
+                total: checkpoint.scanned_blobs,
+                text: Some("Scanning source blobs"),
+                steps: Some(&steps[..]),
+            })
+            .await?;
+
+        let migration_context = BlobMigrationContext {
+            state,
+            execution: context,
+            task_id: view.id(),
+            source_policy_id: payload.source_policy_id,
+            target_policy_id: payload.target_policy_id,
+            target_multipart_part_size: target_policy.chunk_size,
+            source_driver: source_driver.as_deref(),
+            target_driver: target_driver.as_ref(),
+        };
+
+        if payload.mode == StoragePolicyMigrationMode::RecoverAvailable {
+            storage_migration_checkpoint_repo::set_stage(
+                state.writer_db(),
+                view.id(),
+                CHECKPOINT_STAGE_MIGRATE_VIRTUAL_EMPTY,
+                None,
+            )
+            .await?;
+            migrate_recovery_virtual_empty(&migration_context, &mut checkpoint).await?;
+        }
+
+        if source_has_stored_blobs || payload.mode == StoragePolicyMigrationMode::Normal {
+            loop {
+                context.ensure_active()?;
+                let blobs = match payload.mode {
+                    StoragePolicyMigrationMode::Normal => {
+                        file_repo::find_blobs_by_policy_paginated(
+                            state.writer_db(),
+                            payload.source_policy_id,
+                            checkpoint.last_processed_blob_id,
+                            MIGRATION_BATCH_SIZE,
+                        )
+                        .await?
+                    }
+                    StoragePolicyMigrationMode::RecoverAvailable => {
+                        file_repo::find_stored_blobs_by_policy_paginated(
+                            state.writer_db(),
+                            payload.source_policy_id,
+                            checkpoint.last_processed_blob_id,
+                            MIGRATION_BATCH_SIZE,
+                        )
+                        .await?
+                    }
+                };
+                if blobs.is_empty() {
+                    break;
+                }
+
+                let at = Utc::now();
+                set_task_step_succeeded(
+                    &mut steps,
+                    TASK_STEP_SCAN_BLOBS,
+                    Some("Source blob batch loaded"),
+                    None,
+                    at,
+                )?;
+                set_task_step_active(
+                    &mut steps,
+                    TASK_STEP_MIGRATE_BLOBS,
+                    Some("Migrating blobs"),
+                    None,
+                    at,
+                )?;
+
+                for blob in blobs {
+                    context.ensure_active()?;
+                    let blob_id = blob.id;
+                    let outcome = match migrate_one_blob(&migration_context, blob).await {
+                        Ok(outcome) => outcome,
+                        Err(error)
+                            if payload.mode == StoragePolicyMigrationMode::RecoverAvailable
+                                && error.storage_error_kind()
+                                    == Some(aster_drive_storage::StorageErrorKind::NotFound) =>
+                        {
+                            advance_checkpoint(
+                                state,
+                                view.id(),
+                                blob_id,
+                                BlobMigrationOutcome {
+                                    scanned: 1,
+                                    failed: 1,
+                                    ..Default::default()
+                                },
+                                Some(&error.to_string()),
+                            )
+                            .await?
+                        }
+                        Err(error) => return Err(error),
+                    };
+
+                    checkpoint = storage_migration_checkpoint_repo::get_by_task_id(
+                        state.writer_db(),
+                        view.id(),
+                    )
+                    .await?;
+                    let current = checkpoint
+                        .migrated_blobs
+                        .saturating_add(checkpoint.merged_blobs)
+                        .saturating_add(checkpoint.skipped_blobs)
+                        .saturating_add(checkpoint.failed_blobs);
+                    let total = checkpoint.scanned_blobs.max(current);
+                    context
+                        .progress(TaskProgress {
+                            current,
+                            total,
+                            text: Some(&format!(
+                                "Migrated {}, merged {}, skipped {} blob(s)",
+                                checkpoint.migrated_blobs,
+                                checkpoint.merged_blobs,
+                                checkpoint.skipped_blobs
+                            )),
+                            steps: Some(&steps[..]),
+                        })
+                        .await?;
+
+                    if outcome.failed > 0 && payload.mode == StoragePolicyMigrationMode::Normal {
+                        break;
+                    }
+                }
+            }
+        }
+
+        context.ensure_active()?;
+        checkpoint = storage_migration_checkpoint_repo::set_stage(
+            state.writer_db(),
+            view.id(),
+            CHECKPOINT_STAGE_COMPLETE,
+            None,
+        )
+        .await?;
+        let at = Utc::now();
+        set_task_step_succeeded(
+            &mut steps,
+            TASK_STEP_MIGRATE_BLOBS,
+            Some("Blob migration finished"),
+            None,
+            at,
+        )?;
+        set_task_step_active(
+            &mut steps,
+            TASK_STEP_FINISH,
+            Some("Finalizing migration"),
+            None,
+            at,
+        )?;
+        let remaining_blobs = i64::try_from(
+            file_repo::count_blobs_by_policy(state.writer_db(), payload.source_policy_id).await?,
+        )
+        .map_err(|_| {
+            AsterError::internal_error("remaining storage migration blob count overflow")
+        })?;
+        let result = StoragePolicyMigrationTaskResult {
+            source_policy_id: payload.source_policy_id,
+            target_policy_id: payload.target_policy_id,
+            scanned_blobs: checkpoint.scanned_blobs,
+            migrated_blobs: checkpoint.migrated_blobs,
+            merged_blobs: checkpoint.merged_blobs,
+            skipped_blobs: checkpoint.skipped_blobs,
+            failed_blobs: checkpoint.failed_blobs,
+            migrated_bytes: checkpoint.migrated_bytes,
+            renamed_opaque_blobs: checkpoint.renamed_opaque_blobs,
+            remaining_blobs,
+        };
+        set_task_step_succeeded(
+            &mut steps,
+            TASK_STEP_FINISH,
+            Some("Storage migration completed"),
+            None,
+            Utc::now(),
+        )?;
+        let current = checkpoint
+            .migrated_blobs
+            .saturating_add(checkpoint.merged_blobs)
+            .saturating_add(checkpoint.skipped_blobs)
+            .saturating_add(checkpoint.failed_blobs);
+        context
+            .progress(TaskProgress {
+                current,
+                total: checkpoint.scanned_blobs.max(current),
+                text: Some("Storage migration completed"),
+                steps: Some(&steps[..]),
+            })
+            .await?;
+        Ok(result)
+    }
+
+    fn failure(&self, error: &AsterError) -> TaskFailure {
+        TaskFailure::new(
+            super::retry::default_retry_class(error),
+            error.code(),
+            error,
+        )
+    }
+}
 
 #[derive(Debug, Clone)]
 pub(crate) struct CreateStoragePolicyMigrationInput {
@@ -71,7 +411,7 @@ struct BlobMigrationOutcome {
 
 struct BlobMigrationContext<'a> {
     state: &'a PrimaryAppState,
-    execution: &'a TaskExecutionContext,
+    execution: &'a TaskContext,
     task_id: i64,
     source_policy_id: i64,
     target_policy_id: i64,
@@ -107,7 +447,7 @@ struct MultipartPartRetry<'a> {
     part_number: i32,
     offset: i64,
     part_size: i64,
-    context: &'a TaskExecutionContext,
+    context: &'a TaskContext,
 }
 
 fn migration_multipart_part_plan(
@@ -291,23 +631,23 @@ pub(crate) async fn create_storage_policy_migration_task(
             ));
         }
 
-        let task = insert_typed_task_record(
-            state,
-            txn,
-            TypedTaskCreate::<StoragePolicyMigrationTask>::new(
-                format!(
-                    "Migrate storage policy #{} to #{}",
-                    input.source_policy_id, input.target_policy_id
-                ),
-                payload.clone(),
-            )
-            .creator_user_id(Some(input.creator_user_id)),
-        )
-        .await?;
+        let owner = TaskOwner {
+            creator_user_id: Some(input.creator_user_id),
+            team_id: None,
+            share_id: None,
+        };
+        let task = NewTask::<StoragePolicyMigrationHandler>::new(
+            format!(
+                "Migrate storage policy #{} to #{}",
+                input.source_policy_id, input.target_policy_id
+            ),
+            payload.clone(),
+        );
+        let (view, _) = enqueue_drive_task_in_txn(state, txn, owner, task).await?;
         storage_migration_checkpoint_repo::create(
             txn,
             storage_migration_checkpoint_repo::CreateCheckpointInput {
-                task_id: task.id,
+                task_id: view.id(),
                 source_policy_id: input.source_policy_id,
                 target_policy_id: input.target_policy_id,
                 plan_hash: &plan_hash,
@@ -315,18 +655,25 @@ pub(crate) async fn create_storage_policy_migration_task(
             },
         )
         .await?;
-        Ok(task)
+        Ok(view)
     })
     .await?;
 
     tracing::debug!(
-        task_id = task.id,
-        kind = task.kind.as_str(),
+        task_id = task.id(),
+        kind = task.kind(),
         event = "enqueue_committed",
         "background task enqueue committed"
     );
-    state.task_wakeup().notify();
-    super::get_task_in_scope(state, task_scope(&task)?, task.id).await
+    state.task_queue().wake();
+    super::get_task_in_scope(
+        state,
+        crate::services::workspace::storage::WorkspaceStorageScope::Personal {
+            user_id: input.creator_user_id,
+        },
+        task.id(),
+    )
+    .await
 }
 
 pub(crate) async fn dry_run_storage_policy_migration(
@@ -534,13 +881,17 @@ pub(crate) async fn resume_storage_policy_migration_for_admin(
     task_id: i64,
     audit_ctx: &crate::services::ops::audit::AuditContext,
 ) -> Result<TaskInfo> {
-    let task = background_task_repo::find_by_id(state.writer_db(), task_id).await?;
-    if task.kind != BackgroundTaskKind::StoragePolicyMigration {
+    let task = state
+        .task_queue()
+        .find(task_id)
+        .await?
+        .ok_or_else(|| AsterError::record_not_found(format!("task #{task_id}")))?;
+    if task.kind() != BackgroundTaskKind::StoragePolicyMigration.as_str() {
         return Err(AsterError::validation_error(
             "only storage policy migration tasks can be resumed from this endpoint",
         ));
     }
-    let scope = task_scope(&task)?;
+    let scope = super::enqueue::task_scope(state, &task).await?;
     super::retry_task_in_scope_with_audit(state, scope, task_id, audit_ctx).await
 }
 
@@ -561,276 +912,6 @@ async fn probe_storage_migration_target(driver: &dyn StorageDriver) -> Result<()
             AsterError::storage_driver_error,
         )?;
     Ok(())
-}
-
-pub(super) async fn process_storage_policy_migration_task(
-    state: &PrimaryAppState,
-    task: &background_task::Model,
-    context: TaskExecutionContext,
-) -> Result<()> {
-    let lease_guard = context.lease_guard().clone();
-    let payload = decode_payload_as::<StoragePolicyMigrationTask>(task)?;
-    let mut steps = parse_task_steps_json(task.steps_json.as_ref().map(|raw| raw.as_ref()))?;
-    set_task_step_succeeded(
-        &mut steps,
-        TASK_STEP_WAITING,
-        Some("Worker claimed task"),
-        None,
-    )?;
-    set_task_step_active(
-        &mut steps,
-        TASK_STEP_PREPARE_SOURCES,
-        Some("Loading storage policies"),
-        None,
-    )?;
-    mark_task_progress(
-        state,
-        &lease_guard,
-        task.progress_current,
-        task.progress_total,
-        Some("Preparing storage migration"),
-        &steps,
-    )
-    .await?;
-
-    let source_policy =
-        policy_repo::find_by_id(state.writer_db(), payload.source_policy_id).await?;
-    let target_policy =
-        policy_repo::find_by_id(state.writer_db(), payload.target_policy_id).await?;
-    validate_migration_plan(&payload, &source_policy, &target_policy)?;
-    let target_driver = state.driver_registry().get_driver(&target_policy)?;
-    if target_driver.extensions().stream_upload.is_none() {
-        return Err(AsterError::storage_driver_error(
-            "target storage policy does not support stream upload",
-        ));
-    }
-    let source_has_stored_blobs = match payload.mode {
-        StoragePolicyMigrationMode::Normal => true,
-        StoragePolicyMigrationMode::RecoverAvailable => {
-            file_repo::summarize_blobs_by_policy_and_backing(
-                state.writer_db(),
-                payload.source_policy_id,
-                aster_drive_model::types::file_blob::FileBlobBacking::Stored,
-            )
-            .await?
-            .count
-                > 0
-        }
-    };
-    let source_driver = source_has_stored_blobs
-        .then(|| state.driver_registry().get_driver(&source_policy))
-        .transpose()?;
-
-    context.ensure_active()?;
-    storage_migration_checkpoint_repo::set_stage(
-        state.writer_db(),
-        task.id,
-        CHECKPOINT_STAGE_MIGRATE_BLOBS,
-        None,
-    )
-    .await?;
-    let mut checkpoint =
-        storage_migration_checkpoint_repo::get_by_task_id(state.writer_db(), task.id).await?;
-
-    set_task_step_succeeded(
-        &mut steps,
-        TASK_STEP_PREPARE_SOURCES,
-        Some("Storage policies are ready"),
-        None,
-    )?;
-    set_task_step_active(
-        &mut steps,
-        TASK_STEP_SCAN_BLOBS,
-        Some("Scanning source blobs"),
-        None,
-    )?;
-    mark_task_progress(
-        state,
-        &lease_guard,
-        checkpoint.scanned_blobs,
-        checkpoint.scanned_blobs,
-        Some("Scanning source blobs"),
-        &steps,
-    )
-    .await?;
-
-    let migration_context = BlobMigrationContext {
-        state,
-        execution: &context,
-        task_id: task.id,
-        source_policy_id: payload.source_policy_id,
-        target_policy_id: payload.target_policy_id,
-        target_multipart_part_size: target_policy.chunk_size,
-        source_driver: source_driver.as_deref(),
-        target_driver: target_driver.as_ref(),
-    };
-
-    if payload.mode == StoragePolicyMigrationMode::RecoverAvailable {
-        storage_migration_checkpoint_repo::set_stage(
-            state.writer_db(),
-            task.id,
-            CHECKPOINT_STAGE_MIGRATE_VIRTUAL_EMPTY,
-            None,
-        )
-        .await?;
-        migrate_recovery_virtual_empty(&migration_context, &mut checkpoint).await?;
-    }
-
-    if source_has_stored_blobs || payload.mode == StoragePolicyMigrationMode::Normal {
-        loop {
-            context.ensure_active()?;
-            let blobs = match payload.mode {
-                StoragePolicyMigrationMode::Normal => {
-                    file_repo::find_blobs_by_policy_paginated(
-                        state.writer_db(),
-                        payload.source_policy_id,
-                        checkpoint.last_processed_blob_id,
-                        MIGRATION_BATCH_SIZE,
-                    )
-                    .await?
-                }
-                StoragePolicyMigrationMode::RecoverAvailable => {
-                    file_repo::find_stored_blobs_by_policy_paginated(
-                        state.writer_db(),
-                        payload.source_policy_id,
-                        checkpoint.last_processed_blob_id,
-                        MIGRATION_BATCH_SIZE,
-                    )
-                    .await?
-                }
-            };
-            if blobs.is_empty() {
-                break;
-            }
-
-            set_task_step_succeeded(
-                &mut steps,
-                TASK_STEP_SCAN_BLOBS,
-                Some("Source blob batch loaded"),
-                None,
-            )?;
-            set_task_step_active(
-                &mut steps,
-                TASK_STEP_MIGRATE_BLOBS,
-                Some("Migrating blobs"),
-                None,
-            )?;
-
-            for blob in blobs {
-                context.ensure_active()?;
-                let blob_id = blob.id;
-                let outcome = match migrate_one_blob(&migration_context, blob).await {
-                    Ok(outcome) => outcome,
-                    Err(error)
-                        if payload.mode == StoragePolicyMigrationMode::RecoverAvailable
-                            && error.storage_error_kind()
-                                == Some(aster_drive_storage::StorageErrorKind::NotFound) =>
-                    {
-                        advance_checkpoint(
-                            state,
-                            task.id,
-                            blob_id,
-                            BlobMigrationOutcome {
-                                scanned: 1,
-                                failed: 1,
-                                ..Default::default()
-                            },
-                            Some(&error.to_string()),
-                        )
-                        .await?
-                    }
-                    Err(error) => return Err(error),
-                };
-
-                checkpoint =
-                    storage_migration_checkpoint_repo::get_by_task_id(state.writer_db(), task.id)
-                        .await?;
-                let current = checkpoint
-                    .migrated_blobs
-                    .saturating_add(checkpoint.merged_blobs)
-                    .saturating_add(checkpoint.skipped_blobs)
-                    .saturating_add(checkpoint.failed_blobs);
-                let total = checkpoint.scanned_blobs.max(current);
-                mark_task_progress(
-                    state,
-                    &lease_guard,
-                    current,
-                    total,
-                    Some(&format!(
-                        "Migrated {}, merged {}, skipped {} blob(s)",
-                        checkpoint.migrated_blobs,
-                        checkpoint.merged_blobs,
-                        checkpoint.skipped_blobs
-                    )),
-                    &steps,
-                )
-                .await?;
-
-                if outcome.failed > 0 && payload.mode == StoragePolicyMigrationMode::Normal {
-                    break;
-                }
-            }
-        }
-    }
-
-    context.ensure_active()?;
-    checkpoint = storage_migration_checkpoint_repo::set_stage(
-        state.writer_db(),
-        task.id,
-        CHECKPOINT_STAGE_COMPLETE,
-        None,
-    )
-    .await?;
-    set_task_step_succeeded(
-        &mut steps,
-        TASK_STEP_MIGRATE_BLOBS,
-        Some("Blob migration finished"),
-        None,
-    )?;
-    set_task_step_active(
-        &mut steps,
-        TASK_STEP_FINISH,
-        Some("Finalizing migration"),
-        None,
-    )?;
-    let remaining_blobs = i64::try_from(
-        file_repo::count_blobs_by_policy(state.writer_db(), payload.source_policy_id).await?,
-    )
-    .map_err(|_| AsterError::internal_error("remaining storage migration blob count overflow"))?;
-    let result = StoragePolicyMigrationTaskResult {
-        source_policy_id: payload.source_policy_id,
-        target_policy_id: payload.target_policy_id,
-        scanned_blobs: checkpoint.scanned_blobs,
-        migrated_blobs: checkpoint.migrated_blobs,
-        merged_blobs: checkpoint.merged_blobs,
-        skipped_blobs: checkpoint.skipped_blobs,
-        failed_blobs: checkpoint.failed_blobs,
-        migrated_bytes: checkpoint.migrated_bytes,
-        renamed_opaque_blobs: checkpoint.renamed_opaque_blobs,
-        remaining_blobs,
-    };
-    let result_json = spec::serialize_result::<StoragePolicyMigrationTask>(&result)?;
-    set_task_step_succeeded(
-        &mut steps,
-        TASK_STEP_FINISH,
-        Some("Storage migration completed"),
-        None,
-    )?;
-    let current = checkpoint
-        .migrated_blobs
-        .saturating_add(checkpoint.merged_blobs)
-        .saturating_add(checkpoint.skipped_blobs)
-        .saturating_add(checkpoint.failed_blobs);
-    mark_task_succeeded(
-        state,
-        &lease_guard,
-        Some(&result_json),
-        current,
-        checkpoint.scanned_blobs.max(current),
-        Some("Storage migration completed"),
-        &steps,
-    )
-    .await
 }
 
 /// Migrates the source policy's shared virtual-empty blob before any stored-object read.
@@ -1273,7 +1354,7 @@ async fn copy_blob_streaming(
     })?;
     let source_stream = source_driver.get_stream(source_path).await?;
     context.ensure_active()?;
-    let hashing_reader = HashingReader::new(source_stream, context.clone());
+    let hashing_reader = HashingReader::new(source_stream, (*context).clone());
     let digest = hashing_reader.digest_handle();
     let stream_upload = target_driver.extensions().stream_upload.ok_or_else(|| {
         AsterError::storage_driver_error("target storage policy does not support stream upload")
@@ -1480,7 +1561,7 @@ async fn upload_multipart_part_with_retry(
             )
             .await?;
         let hashing_reader =
-            HashingReader::with_digest(source_reader, part.context.clone(), hasher.clone());
+            HashingReader::with_digest(source_reader, (*part.context).clone(), hasher.clone());
         let digest = hashing_reader.digest_handle();
         match part
             .multipart
@@ -1524,7 +1605,7 @@ async fn upload_multipart_part_with_retry(
 }
 
 async fn complete_migration_multipart_upload(
-    context: &TaskExecutionContext,
+    context: &TaskContext,
     target_driver: &dyn StorageDriver,
     multipart: &dyn MultipartStorageDriver,
     target_path: &str,
@@ -1580,7 +1661,7 @@ fn verification_mismatch(message: String) -> AsterError {
 }
 
 async fn verify_existing_target(
-    context: &TaskExecutionContext,
+    context: &TaskContext,
     target_driver: &dyn StorageDriver,
     target_blob: &file_blob::Model,
     source_hash: &str,
@@ -1603,8 +1684,8 @@ async fn verify_existing_target(
     .await
 }
 
-async fn verify_target_object(
-    context: &TaskExecutionContext,
+async fn verify_target_object<C: TaskExecution + ?Sized>(
+    context: &C,
     target_driver: &dyn StorageDriver,
     target_path: &str,
     expected_hash: &str,
@@ -1726,23 +1807,23 @@ fn policy_identity(policy: &storage_policy::Model) -> StorageMigrationPolicyIden
     }
 }
 
-struct HashingReader {
+struct HashingReader<C> {
     inner: Box<dyn AsyncRead + Unpin + Send + Sync>,
     digest: HashDigestHandle,
-    context: TaskExecutionContext,
+    context: C,
 }
 
 #[derive(Clone)]
 struct HashDigestHandle(std::sync::Arc<std::sync::Mutex<Option<sha2::Sha256>>>);
 
-impl HashingReader {
-    fn new(inner: Box<dyn AsyncRead + Unpin + Send>, context: TaskExecutionContext) -> Self {
+impl<C: TaskExecution> HashingReader<C> {
+    fn new(inner: Box<dyn AsyncRead + Unpin + Send>, context: C) -> Self {
         Self::with_digest(inner, context, new_sha256())
     }
 
     fn with_digest(
         inner: Box<dyn AsyncRead + Unpin + Send>,
-        context: TaskExecutionContext,
+        context: C,
         digest: sha2::Sha256,
     ) -> Self {
         Self {
@@ -1765,7 +1846,7 @@ impl HashingReader {
     }
 }
 
-impl AsyncRead for HashingReader {
+impl<C: TaskExecution> AsyncRead for HashingReader<C> {
     fn poll_read(
         mut self: Pin<&mut Self>,
         cx: &mut Context<'_>,
@@ -1816,8 +1897,8 @@ mod tests {
     use super::*;
     use crate::services::task::is_task_worker_shutdown_requested;
     use aster_drive_storage::{StorageCapacityInfo, StorageCapacityStatus};
-    use aster_forge_tasks::TaskLease;
-    use tokio_util::sync::CancellationToken;
+    use crate::services::task::execution::TestTaskExecution;
+    use aster_forge_tasks::TaskStop;
 
     fn capacity(
         status: StorageCapacityStatus,
@@ -1988,11 +2069,7 @@ mod tests {
         std::fs::create_dir_all(&root).unwrap();
         let driver =
             crate::storage::drivers::local::LocalDriver::new(root.to_str().unwrap()).unwrap();
-        let context = TaskExecutionContext::new(
-            TaskLease::new(42, 7),
-            std::time::Duration::from_secs(60),
-            CancellationToken::new(),
-        );
+        let context = TestTaskExecution::new(42);
         let expected = b"expected content";
         let expected_hash = sha256_hex(expected);
         for key in [
@@ -2013,8 +2090,7 @@ mod tests {
             .await
             .expect_err("a corrupt target must fail verification");
             assert_eq!(
-                crate::services::task::registry::task_retry_class(
-                    aster_drive_model::types::BackgroundTaskKind::StoragePolicyMigration,
+                <super::super::retry::DefaultRetryPolicy as super::super::retry::TaskRetryPolicy>::retry_class(
                     &error,
                 ),
                 aster_forge_tasks::TaskRetryClass::Manual,
@@ -2026,8 +2102,7 @@ mod tests {
                 .await
                 .expect_err("a truncated target must fail verification");
             assert_eq!(
-                crate::services::task::registry::task_retry_class(
-                    aster_drive_model::types::BackgroundTaskKind::StoragePolicyMigration,
+                <super::super::retry::DefaultRetryPolicy as super::super::retry::TaskRetryPolicy>::retry_class(
                     &error,
                 ),
                 aster_forge_tasks::TaskRetryClass::Manual,
@@ -2039,13 +2114,7 @@ mod tests {
 
     #[tokio::test]
     async fn hashing_reader_stops_when_shutdown_is_requested() {
-        let shutdown_token = CancellationToken::new();
-        let context = TaskExecutionContext::new(
-            TaskLease::new(42, 7),
-            std::time::Duration::from_secs(60),
-            shutdown_token.clone(),
-        );
-        shutdown_token.cancel();
+        let context = TestTaskExecution::stopping(42, TaskStop::Shutdown);
 
         let mut reader =
             HashingReader::new(Box::new(tokio::io::repeat(1).take(1)), context.clone());

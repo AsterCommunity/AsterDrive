@@ -1,4 +1,3 @@
-use aster_forge_tasks::TaskExecutionContext;
 use std::path::PathBuf;
 use std::time::Duration as StdDuration;
 
@@ -8,15 +7,17 @@ use url::Url;
 use crate::config::operations;
 use crate::errors::{AsterError, MapAsterErr, Result};
 use crate::runtime::PrimaryAppState;
-use aster_forge_tasks::{TaskStepInfo, set_task_step_active};
+use aster_forge_tasks::{
+    TaskContext, TaskProgress, TaskStepInfo, set_task_step_active,
+};
+use chrono::Utc;
 use sha2::Digest;
 use tokio::io::AsyncReadExt;
 
 use super::super::steps::TASK_STEP_DOWNLOAD_SOURCE;
-use super::super::{mark_task_progress, set_task_display_name, set_task_runtime_json};
 use super::naming::offline_download_task_display_name_with_engine;
 use super::runtime::{
-    decode_offline_download_runtime_state, persist_offline_download_runtime_state,
+    OfflineDownloadRuntimeState, persist_offline_download_runtime_state,
 };
 use super::{aria2, builtin};
 
@@ -26,7 +27,8 @@ pub(in crate::services::task) struct OfflineDownloadStartRequest {
     pub(super) temp_path: PathBuf,
     pub(super) expected_sha256: Option<String>,
     pub(super) max_bytes_per_sec: Option<u64>,
-    pub(super) runtime_json: Option<String>,
+    pub(super) runtime_state: OfflineDownloadRuntimeState,
+    pub(super) processing_token: i64,
 }
 
 #[derive(Debug)]
@@ -91,7 +93,7 @@ pub(in crate::services::task) trait OfflineDownloadEngine {
     async fn download(
         &mut self,
         state: &PrimaryAppState,
-        context: &TaskExecutionContext,
+        context: &TaskContext,
         request: OfflineDownloadStartRequest,
         steps: &mut [TaskStepInfo],
     ) -> Result<OfflineDownloadComplete>;
@@ -99,7 +101,7 @@ pub(in crate::services::task) trait OfflineDownloadEngine {
 
 pub(super) async fn download_with_enabled_engines(
     state: &PrimaryAppState,
-    context: &TaskExecutionContext,
+    context: &TaskContext,
     steps: &mut [TaskStepInfo],
     selection: OfflineDownloadEngineSelection<'_>,
     request: OfflineDownloadStartRequest,
@@ -113,24 +115,19 @@ pub(super) async fn download_with_enabled_engines(
         .to_owned();
     for (index, engine_kind) in selection.engine_kinds.iter().copied().enumerate() {
         context.ensure_active()?;
-        let lease_guard = context.lease_guard();
-        set_task_display_name(
-            state,
-            lease_guard,
-            &offline_download_task_display_name_with_engine(
+        context
+            .rename(&offline_download_task_display_name_with_engine(
                 selection.base_display_name,
                 engine_kind,
-            ),
-        )
-        .await?;
-        let mut runtime_state =
-            decode_offline_download_runtime_state(request.runtime_json.as_deref());
+            ))
+            .await?;
+        let mut runtime_state = request.runtime_state.clone();
         runtime_state.engine = Some(engine_kind);
         if !matches!(engine_kind, operations::OfflineDownloadEngine::Aria2) {
             runtime_state.aria2 = None;
         }
-        request.runtime_json =
-            Some(persist_offline_download_runtime_state(state, context, &runtime_state).await?);
+        persist_offline_download_runtime_state(context, &runtime_state).await?;
+        request.runtime_state = runtime_state;
         let mut engine = offline_download_engine_for_kind(
             state,
             engine_kind,
@@ -205,22 +202,39 @@ pub(super) async fn download_with_enabled_engines(
                     return Err(error);
                 }
                 tracing::warn!(
-                    task_id = lease_guard.lease().task_id,
+                    task_id = context.task_id(),
                     engine = engine_kind.as_str(),
                     "offline download engine failed; trying next enabled engine: {error}"
                 );
-                if matches!(engine_kind, operations::OfflineDownloadEngine::Aria2)
-                    && let Err(clear_error) = set_task_runtime_json(state, lease_guard, None).await
-                {
-                    tracing::warn!(
-                        task_id = lease_guard.lease().task_id,
-                        "failed to clear aria2 runtime state before trying next engine: {clear_error}"
-                    );
+                if matches!(engine_kind, operations::OfflineDownloadEngine::Aria2) {
+                    request.runtime_state = OfflineDownloadRuntimeState::default();
+                    if let Err(clear_error) =
+                        persist_offline_download_runtime_state(context, &request.runtime_state)
+                            .await
+                    {
+                        tracing::warn!(
+                            task_id = context.task_id(),
+                            "failed to clear aria2 runtime state before trying next engine: {clear_error}"
+                        );
+                    }
                 }
                 let next_engine = selection.engine_kinds[index + 1].as_str();
                 let status_text = format!("{} failed; trying {next_engine}", engine_kind.as_str());
-                set_task_step_active(steps, TASK_STEP_DOWNLOAD_SOURCE, Some(&status_text), None)?;
-                mark_task_progress(state, lease_guard, 0, 0, Some(&status_text), steps).await?;
+                set_task_step_active(
+                    steps,
+                    TASK_STEP_DOWNLOAD_SOURCE,
+                    Some(&status_text),
+                    None,
+                    Utc::now(),
+                )?;
+                context
+                    .progress(TaskProgress {
+                        current: 0,
+                        total: 0,
+                        text: Some(&status_text),
+                        steps: Some(steps),
+                    })
+                    .await?;
                 last_error = Some(error);
             }
         }
