@@ -1,9 +1,10 @@
 //! 仓储模块：`team_repo`。
 
+use chrono::Utc;
 use crate::api::pagination::AdminTeamSortBy;
-use aster_forge_api::SortOrder;
+use crate::db::repository::cursor;
+use aster_forge_api::{CursorPage, PageLimit, SortOrder, StringIdCursor};
 use aster_forge_db::lock::LockingSelect;
-use aster_forge_db::pagination::fetch_offset_page;
 use aster_forge_db::search_query::{
     escape_like_query, lower_like_condition, mysql_boolean_mode_query, sqlite_fts_match_condition,
     sqlite_match_query,
@@ -158,58 +159,163 @@ pub async fn find_all<C: ConnectionTrait>(db: &C) -> Result<Vec<team::Model>> {
         .map_err(AsterError::from)
 }
 
-/// Returns one admin page of non-archived teams and the total count.
+/// Returns one admin keyset page of non-archived teams and the total count.
 ///
 /// The keyword is matched against team name and description.
 pub async fn find_active_paginated(
     db: &DatabaseConnection,
-    limit: u64,
-    offset: u64,
+    limit: PageLimit,
+    after: Option<(String, i64)>,
     keyword: Option<&str>,
     sort_by: AdminTeamSortBy,
     sort_order: SortOrder,
-) -> Result<(Vec<team::Model>, u64)> {
-    find_paginated_by_archived_state(db, limit, offset, keyword, false, sort_by, sort_order).await
+) -> Result<CursorPage<team::Model, StringIdCursor>> {
+    find_paginated_by_archived_state(db, limit, after, keyword, false, sort_by, sort_order).await
 }
 
-/// Returns one admin page of archived teams and the total count.
+/// Returns one admin keyset page of archived teams and the total count.
 ///
 /// The keyword is matched against team name and description.
 pub async fn find_archived_paginated(
     db: &DatabaseConnection,
-    limit: u64,
-    offset: u64,
+    limit: PageLimit,
+    after: Option<(String, i64)>,
     keyword: Option<&str>,
     sort_by: AdminTeamSortBy,
     sort_order: SortOrder,
-) -> Result<(Vec<team::Model>, u64)> {
-    find_paginated_by_archived_state(db, limit, offset, keyword, true, sort_by, sort_order).await
+) -> Result<CursorPage<team::Model, StringIdCursor>> {
+    find_paginated_by_archived_state(db, limit, after, keyword, true, sort_by, sort_order).await
 }
 
 async fn find_paginated_by_archived_state(
     db: &DatabaseConnection,
-    limit: u64,
-    offset: u64,
+    limit: PageLimit,
+    after: Option<(String, i64)>,
     keyword: Option<&str>,
     archived: bool,
     sort_by: AdminTeamSortBy,
     sort_order: SortOrder,
-) -> Result<(Vec<team::Model>, u64)> {
+) -> Result<CursorPage<team::Model, StringIdCursor>> {
     let backend = db.get_database_backend();
     let keyword = keyword.map(str::trim).filter(|keyword| !keyword.is_empty());
-    let mut q = apply_admin_team_sort(Team::find(), sort_by, sort_order);
-
-    q = if archived {
-        q.filter(team::Column::ArchivedAt.is_not_null())
+    let mut base = Team::find();
+    base = if archived {
+        base.filter(team::Column::ArchivedAt.is_not_null())
     } else {
-        q.filter(team::Column::ArchivedAt.is_null())
+        base.filter(team::Column::ArchivedAt.is_null())
     };
-
     if let Some(keyword) = keyword {
-        q = q.filter(team_keyword_condition(backend, keyword));
+        base = base.filter(team_keyword_condition(backend, keyword));
     }
+    let base = apply_admin_team_sort(base, sort_by, sort_order);
+    let total = base.clone().count(db).await.map_err(AsterError::from)?;
+    let query = apply_admin_team_cursor(base, sort_by, sort_order, after.as_ref())?;
+    let items = query
+        .limit(limit.overfetch())
+        .all(db)
+        .await
+        .map_err(AsterError::from)?;
+    Ok(CursorPage::from_overfetch(
+        items,
+        total,
+        limit,
+        |team| StringIdCursor {
+            value: admin_team_cursor_value(team, sort_by),
+            id: team.id,
+        },
+    ))
+}
 
-    fetch_offset_page(db, q, limit, offset).await
+fn admin_team_cursor_value(team: &team::Model, sort_by: AdminTeamSortBy) -> String {
+    match sort_by {
+        AdminTeamSortBy::Id => cursor::encode_cursor_value(&team.id),
+        AdminTeamSortBy::Name => cursor::encode_cursor_value(&team.name),
+        AdminTeamSortBy::StorageUsed => cursor::encode_cursor_value(&team.storage_used),
+        AdminTeamSortBy::StorageQuota => cursor::encode_cursor_value(&team.storage_quota),
+        AdminTeamSortBy::CreatedAt => cursor::encode_cursor_value(&team.created_at),
+        AdminTeamSortBy::UpdatedAt => cursor::encode_cursor_value(&team.updated_at),
+        AdminTeamSortBy::ArchivedAt => cursor::encode_cursor_value(&team.archived_at),
+    }
+}
+
+fn apply_admin_team_cursor(
+    query: Select<Team>,
+    sort_by: AdminTeamSortBy,
+    sort_order: SortOrder,
+    after: Option<&(String, i64)>,
+) -> Result<Select<Team>> {
+    let Some((raw, id)) = after else {
+        return Ok(query);
+    };
+    let id = *id;
+    let query = match sort_by {
+        AdminTeamSortBy::Id => {
+            let _: i64 = cursor::decode_cursor_value(raw, "admin team")?;
+            query.filter(cursor::after_id(team::Column::Id, id, sort_order))
+        }
+        AdminTeamSortBy::Name => {
+            let value = cursor::decode_cursor_value::<String>(raw, "admin team")?;
+            query.filter(cursor::after_value(
+                team::Column::Name,
+                team::Column::Id,
+                value,
+                id,
+                sort_order,
+            ))
+        }
+        AdminTeamSortBy::StorageUsed => {
+            let value = cursor::decode_cursor_value::<i64>(raw, "admin team")?;
+            query.filter(cursor::after_value(
+                team::Column::StorageUsed,
+                team::Column::Id,
+                value,
+                id,
+                sort_order,
+            ))
+        }
+        AdminTeamSortBy::StorageQuota => {
+            let value = cursor::decode_cursor_value::<i64>(raw, "admin team")?;
+            query.filter(cursor::after_value(
+                team::Column::StorageQuota,
+                team::Column::Id,
+                value,
+                id,
+                sort_order,
+            ))
+        }
+        AdminTeamSortBy::CreatedAt => {
+            let value = cursor::decode_cursor_value::<chrono::DateTime<Utc>>(raw, "admin team")?;
+            query.filter(cursor::after_value(
+                team::Column::CreatedAt,
+                team::Column::Id,
+                value,
+                id,
+                sort_order,
+            ))
+        }
+        AdminTeamSortBy::UpdatedAt => {
+            let value = cursor::decode_cursor_value::<chrono::DateTime<Utc>>(raw, "admin team")?;
+            query.filter(cursor::after_value(
+                team::Column::UpdatedAt,
+                team::Column::Id,
+                value,
+                id,
+                sort_order,
+            ))
+        }
+        AdminTeamSortBy::ArchivedAt => {
+            let value =
+                cursor::decode_cursor_value::<Option<chrono::DateTime<Utc>>>(raw, "admin team")?;
+            query.filter(cursor::after_optional_value(
+                team::Column::ArchivedAt,
+                team::Column::Id,
+                value,
+                id,
+                sort_order,
+            ))
+        }
+    };
+    Ok(query)
 }
 
 fn apply_admin_team_sort(
@@ -240,7 +346,7 @@ fn apply_admin_team_sort(
         AdminTeamSortBy::UpdatedAt => {
             order_by_column_with_id(query, team::Column::UpdatedAt, sort_order, team::Column::Id)
         }
-        AdminTeamSortBy::ArchivedAt => order_by_column_with_id(
+        AdminTeamSortBy::ArchivedAt => cursor::order_by_optional_value(
             query,
             team::Column::ArchivedAt,
             sort_order,

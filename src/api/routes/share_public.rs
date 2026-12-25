@@ -13,7 +13,6 @@ use crate::api::response::ApiResponse;
 use crate::api::routes::files;
 use crate::config::auth_runtime::RuntimeAuthPolicy;
 use crate::config::operations;
-use crate::config::{NetworkTrustConfig, RateLimitConfig};
 use crate::errors::{AsterError, Result, auth_forbidden_with_code};
 use crate::runtime::PrimaryAppState;
 use crate::services::ops::audit::AuditRequestInfo;
@@ -30,9 +29,7 @@ use crate::services::{
 use actix_web::FromRequest;
 use actix_web::dev::Payload;
 use actix_web::http::header;
-use actix_web::middleware::Condition;
 use actix_web::{HttpRequest, HttpResponse, web};
-use aster_forge_middleware::rate_limit::actix::RateLimit;
 use futures::future::LocalBoxFuture;
 
 const SHARE_COOKIE_PREFIX: &str = "aster_share_";
@@ -185,18 +182,17 @@ impl DirectLinkQuery {
 /// Builds the unauthenticated public share scope `/api/v1/s/{token}/...` with
 /// public-tier rate limiting and a stricter limit on password verification.
 pub fn routes(
-    rl: &RateLimitConfig,
-    network_trust: &NetworkTrustConfig,
+    limits: &rate_limit::RateLimits,
 ) -> impl actix_web::dev::HttpServiceFactory + use<> {
-    let limiter = rate_limit::build_rate_limit(&rl.public, &network_trust.trusted_proxies);
-    let verify_limiter = rate_limit::build_rate_limit(&rl.auth, &network_trust.trusted_proxies);
+    let limiter = limits.public();
+    let verify_limiter = limits.auth();
 
     web::scope("/s")
-        .wrap(Condition::new(rl.enabled, RateLimit::new(&limiter)))
+        .wrap(limiter.clone())
         .route("/{token}", web::get().to(get_share_info))
         .service(
             web::resource("/{token}/verify")
-                .wrap(Condition::new(rl.enabled, RateLimit::new(&verify_limiter)))
+                .wrap(verify_limiter.clone())
                 .route(web::post().to(verify_password)),
         )
         .route("/{token}/preview-link", web::post().to(create_preview_link))
@@ -270,17 +266,16 @@ pub fn routes(
 /// Builds the short-link download routes `/d/{token}/{filename}` (direct link) and
 /// `/pv/{token}/{filename}` (preview link) with public-tier rate limiting.
 pub fn direct_routes(
-    rl: &RateLimitConfig,
-    network_trust: &NetworkTrustConfig,
+    limits: &rate_limit::RateLimits,
 ) -> impl actix_web::dev::HttpServiceFactory + use<> {
-    let limiter = rate_limit::build_rate_limit(&rl.public, &network_trust.trusted_proxies);
+    let limiter = limits.public();
 
     (
         web::resource("/d/{token}/{filename}")
-            .wrap(Condition::new(rl.enabled, RateLimit::new(&limiter)))
+            .wrap(limiter.clone())
             .route(web::get().to(download_direct)),
         web::resource("/pv/{token}/{filename}")
-            .wrap(Condition::new(rl.enabled, RateLimit::new(&limiter)))
+            .wrap(limiter.clone())
             .route(web::get().to(download_preview)),
     )
 }

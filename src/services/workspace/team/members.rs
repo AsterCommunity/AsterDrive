@@ -29,11 +29,11 @@ pub async fn list_admin_members(
     state: &impl SharedRuntimeState,
     team_id: i64,
     filters: TeamMemberListFilters,
-    limit: u64,
-    offset: u64,
+    limit: aster_forge_api::PageLimit,
+    after: Option<(String, i64)>,
 ) -> Result<TeamMemberPage> {
     team_repo::find_by_id(state.writer_db(), team_id).await?;
-    load_team_member_page(state, team_id, &filters, limit, offset).await
+    load_team_member_page(state, team_id, &filters, limit, after).await
 }
 
 /// Loads one member's admin view by user ID, regardless of the member's status.
@@ -200,11 +200,11 @@ pub async fn list_members(
     team_id: i64,
     actor_user_id: i64,
     filters: TeamMemberListFilters,
-    limit: u64,
-    offset: u64,
+    limit: aster_forge_api::PageLimit,
+    after: Option<(String, i64)>,
 ) -> Result<TeamMemberPage> {
     require_team_membership(state, team_id, actor_user_id).await?;
-    load_team_member_page(state, team_id, &filters, limit, offset).await
+    load_team_member_page(state, team_id, &filters, limit, after).await
 }
 
 /// Loads one member's view for a team member; the caller must hold a membership.

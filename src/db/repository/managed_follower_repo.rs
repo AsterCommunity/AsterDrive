@@ -1,10 +1,11 @@
 //! 仓储模块：`managed_follower_repo`。
 
+use chrono::Utc;
 use crate::api::pagination::AdminRemoteNodeSortBy;
+use crate::db::repository::cursor;
 use crate::errors::{AsterError, Result};
 use aster_drive_model::entities::managed_follower::{self, Entity as ManagedFollower};
-use aster_forge_api::SortOrder;
-use aster_forge_db::pagination::fetch_offset_page;
+use aster_forge_api::{CursorPage, PageLimit, SortOrder, StringIdCursor};
 use aster_forge_db::sort::{order_by_column, order_by_column_with_id};
 use sea_orm::sea_query::{Condition, Expr};
 use sea_orm::{
@@ -44,22 +45,131 @@ pub async fn find_all(db: &DatabaseConnection) -> Result<Vec<managed_follower::M
         .map_err(AsterError::from)
 }
 
-/// Returns one offset page of follower nodes ordered by the requested admin
+/// Returns one keyset page of follower nodes ordered by the requested admin
 /// sort key (tie-broken by id), together with the total matching count.
 pub async fn find_paginated(
     db: &DatabaseConnection,
-    limit: u64,
-    offset: u64,
+    limit: PageLimit,
+    after: Option<(String, i64)>,
     sort_by: AdminRemoteNodeSortBy,
     sort_order: SortOrder,
-) -> Result<(Vec<managed_follower::Model>, u64)> {
-    fetch_offset_page(
-        db,
-        apply_admin_remote_node_sort(ManagedFollower::find(), sort_by, sort_order),
+) -> Result<CursorPage<managed_follower::Model, StringIdCursor>> {
+    let base = apply_admin_remote_node_sort(ManagedFollower::find(), sort_by, sort_order);
+    let total = base.clone().count(db).await.map_err(AsterError::from)?;
+    let query = apply_admin_remote_node_cursor(base, sort_by, sort_order, after.as_ref())?;
+    let items = query
+        .limit(limit.overfetch())
+        .all(db)
+        .await
+        .map_err(AsterError::from)?;
+    Ok(CursorPage::from_overfetch(
+        items,
+        total,
         limit,
-        offset,
-    )
-    .await
+        |node| StringIdCursor {
+            value: admin_remote_node_cursor_value(node, sort_by),
+            id: node.id,
+        },
+    ))
+}
+
+fn admin_remote_node_cursor_value(
+    node: &managed_follower::Model,
+    sort_by: AdminRemoteNodeSortBy,
+) -> String {
+    match sort_by {
+        AdminRemoteNodeSortBy::Id => cursor::encode_cursor_value(&node.id),
+        AdminRemoteNodeSortBy::Name => cursor::encode_cursor_value(&node.name),
+        AdminRemoteNodeSortBy::BaseUrl => cursor::encode_cursor_value(&node.base_url),
+        AdminRemoteNodeSortBy::IsEnabled => cursor::encode_cursor_value(&node.is_enabled),
+        AdminRemoteNodeSortBy::LastProbeAt => cursor::encode_cursor_value(&node.last_probe_at),
+        AdminRemoteNodeSortBy::CreatedAt => cursor::encode_cursor_value(&node.created_at),
+        AdminRemoteNodeSortBy::UpdatedAt => cursor::encode_cursor_value(&node.updated_at),
+    }
+}
+
+fn apply_admin_remote_node_cursor(
+    query: Select<ManagedFollower>,
+    sort_by: AdminRemoteNodeSortBy,
+    sort_order: SortOrder,
+    after: Option<&(String, i64)>,
+) -> Result<Select<ManagedFollower>> {
+    let Some((raw, id)) = after else {
+        return Ok(query);
+    };
+    let id = *id;
+    let query = match sort_by {
+        AdminRemoteNodeSortBy::Id => {
+            let _: i64 = cursor::decode_cursor_value(raw, "admin remote node")?;
+            query.filter(cursor::after_id(managed_follower::Column::Id, id, sort_order))
+        }
+        AdminRemoteNodeSortBy::Name => {
+            let value = cursor::decode_cursor_value::<String>(raw, "admin remote node")?;
+            query.filter(cursor::after_value(
+                managed_follower::Column::Name,
+                managed_follower::Column::Id,
+                value,
+                id,
+                sort_order,
+            ))
+        }
+        AdminRemoteNodeSortBy::BaseUrl => {
+            let value = cursor::decode_cursor_value::<String>(raw, "admin remote node")?;
+            query.filter(cursor::after_value(
+                managed_follower::Column::BaseUrl,
+                managed_follower::Column::Id,
+                value,
+                id,
+                sort_order,
+            ))
+        }
+        AdminRemoteNodeSortBy::IsEnabled => {
+            let value = cursor::decode_cursor_value::<bool>(raw, "admin remote node")?;
+            query.filter(cursor::after_value(
+                managed_follower::Column::IsEnabled,
+                managed_follower::Column::Id,
+                value,
+                id,
+                sort_order,
+            ))
+        }
+        AdminRemoteNodeSortBy::LastProbeAt => {
+            let value = cursor::decode_cursor_value::<Option<chrono::DateTime<Utc>>>(
+                raw,
+                "admin remote node",
+            )?;
+            query.filter(cursor::after_optional_value(
+                managed_follower::Column::LastProbeAt,
+                managed_follower::Column::Id,
+                value,
+                id,
+                sort_order,
+            ))
+        }
+        AdminRemoteNodeSortBy::CreatedAt => {
+            let value =
+                cursor::decode_cursor_value::<chrono::DateTime<Utc>>(raw, "admin remote node")?;
+            query.filter(cursor::after_value(
+                managed_follower::Column::CreatedAt,
+                managed_follower::Column::Id,
+                value,
+                id,
+                sort_order,
+            ))
+        }
+        AdminRemoteNodeSortBy::UpdatedAt => {
+            let value =
+                cursor::decode_cursor_value::<chrono::DateTime<Utc>>(raw, "admin remote node")?;
+            query.filter(cursor::after_value(
+                managed_follower::Column::UpdatedAt,
+                managed_follower::Column::Id,
+                value,
+                id,
+                sort_order,
+            ))
+        }
+    };
+    Ok(query)
 }
 
 fn apply_admin_remote_node_sort(
@@ -87,7 +197,7 @@ fn apply_admin_remote_node_sort(
             sort_order,
             managed_follower::Column::Id,
         ),
-        AdminRemoteNodeSortBy::LastProbeAt => order_by_column_with_id(
+        AdminRemoteNodeSortBy::LastProbeAt => cursor::order_by_optional_value(
             query,
             managed_follower::Column::LastProbeAt,
             sort_order,

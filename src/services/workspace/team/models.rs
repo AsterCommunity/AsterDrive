@@ -179,7 +179,7 @@ impl TeamMemberListFilters {
 
 #[derive(Debug, Clone, Serialize)]
 #[cfg_attr(all(debug_assertions, feature = "openapi"), derive(ToSchema))]
-/// Offset-paginated member list with role aggregates for ownership guarding in the UI.
+/// Keyset-paginated member list with role aggregates for ownership guarding in the UI.
 pub struct TeamMemberPage {
     /// Members in this page, sorted per the requested filters.
     pub items: Vec<TeamMemberInfo>,
@@ -187,8 +187,8 @@ pub struct TeamMemberPage {
     pub total: u64,
     /// Page size.
     pub limit: u64,
-    /// Offset into the filtered result set.
-    pub offset: u64,
+    /// Cursor for the next page, `None` on the last page.
+    pub next_cursor: Option<aster_forge_api::StringIdCursor>,
     /// Number of owners in the whole team.
     pub owner_count: u64,
     /// Number of members who can manage the team (owners plus admins).

@@ -6,28 +6,24 @@ use crate::api::middleware::rate_limit;
 use crate::api::pagination::TrashListQuery;
 #[cfg(all(debug_assertions, feature = "openapi"))]
 use crate::api::response::ApiResponse;
-use crate::config::{NetworkTrustConfig, RateLimitConfig};
 use crate::errors::Result;
 use crate::runtime::PrimaryAppState;
 use crate::services::{
     auth::local::Claims, files::trash, ops::audit, task, workspace::storage::WorkspaceStorageScope,
 };
-use actix_web::middleware::Condition;
 use actix_web::{HttpRequest, HttpResponse, web};
 use aster_drive_model::types::EntityType;
-use aster_forge_middleware::rate_limit::actix::RateLimit;
 
 /// Builds the personal `/api/v1/trash` route scope behind JWT auth and the API rate
 /// limiter.
 pub fn routes(
-    rl: &RateLimitConfig,
-    network_trust: &NetworkTrustConfig,
+    limits: &rate_limit::RateLimits,
 ) -> impl actix_web::dev::HttpServiceFactory + use<> {
-    let limiter = rate_limit::build_rate_limit(&rl.api, &network_trust.trusted_proxies);
+    let limiter = limits.api();
 
     web::scope("/trash")
         .wrap(JwtAuth)
-        .wrap(Condition::new(rl.enabled, RateLimit::new(&limiter)))
+        .wrap(limiter.clone())
         .route("", web::get().to(list_trash))
         .route("", web::delete().to(purge_all))
         .route("/{entity_type}/{id}/restore", web::post().to(restore))

@@ -7,9 +7,8 @@ use crate::errors::Result;
 use crate::runtime::PrimaryAppState;
 use crate::services::{auth::local::Claims, ops::audit, share};
 use actix_web::{HttpRequest, HttpResponse, web};
-use aster_forge_api::LimitOffsetQuery;
-#[cfg(all(debug_assertions, feature = "openapi"))]
-use aster_forge_api::OffsetPage;
+use crate::api::pagination::StringIdCursorQuery;
+use aster_forge_api::{CursorPage, LimitQuery, StringIdCursor};
 
 /// Lists all shares across users with pagination, filtering, and sorting.
 #[aster_forge_api_docs_macros::path(
@@ -17,9 +16,9 @@ use aster_forge_api::OffsetPage;
     path = "/api/v1/admin/shares",
     tag = "admin",
     operation_id = "list_all_shares",
-    params(LimitOffsetQuery, AdminShareListQuery),
+    params(LimitQuery, StringIdCursorQuery, AdminShareListQuery),
     responses(
-        (status = 200, description = "All shares", body = inline(ApiResponse<OffsetPage<share::ShareInfo>>)),
+        (status = 200, description = "All shares", body = inline(ApiResponse<CursorPage<share::ShareInfo, StringIdCursor>>)),
         (status = 401, description = crate::api::constants::OPENAPI_UNAUTHORIZED),
         (status = 403, description = "Forbidden"),
     ),
@@ -27,13 +26,14 @@ use aster_forge_api::OffsetPage;
 )]
 pub async fn list_all_shares(
     state: web::Data<PrimaryAppState>,
-    page: web::Query<LimitOffsetQuery>,
+    page: web::Query<LimitQuery>,
+    cursor: web::Query<StringIdCursorQuery>,
     query: web::Query<AdminShareListQuery>,
 ) -> Result<HttpResponse> {
     let shares = share::list_paginated(
         state.get_ref(),
         page.limit_or(50, 100),
-        page.offset(),
+        cursor.cursor("admin share")?,
         query.sort_by(),
         query.sort_order(),
         query.target_type,

@@ -17,9 +17,8 @@ use crate::storage::remote_protocol::{
     RemoteCreateStorageTargetRequest, RemoteUpdateStorageTargetRequest,
 };
 use actix_web::{HttpRequest, HttpResponse, web};
-use aster_forge_api::LimitOffsetQuery;
-#[cfg(all(debug_assertions, feature = "openapi"))]
-use aster_forge_api::OffsetPage;
+use crate::api::pagination::StringIdCursorQuery;
+use aster_forge_api::{CursorPage, LimitQuery, StringIdCursor};
 
 fn enrollment_status_audit_name(status: remote_node::RemoteNodeEnrollmentStatus) -> &'static str {
     match status {
@@ -87,9 +86,9 @@ impl From<TestRemoteNodeParamsReq> for remote_node::TestRemoteNodeInput {
     path = "/api/v1/admin/remote-nodes",
     tag = "admin",
     operation_id = "list_remote_nodes",
-    params(LimitOffsetQuery, AdminRemoteNodeListQuery),
+    params(LimitQuery, StringIdCursorQuery, AdminRemoteNodeListQuery),
     responses(
-        (status = 200, description = "List remote nodes", body = inline(ApiResponse<OffsetPage<remote_node::RemoteNodeInfo>>)),
+        (status = 200, description = "List remote nodes", body = inline(ApiResponse<CursorPage<remote_node::RemoteNodeInfo, StringIdCursor>>)),
         (status = 401, description = crate::api::constants::OPENAPI_UNAUTHORIZED),
         (status = 403, description = "Forbidden"),
     ),
@@ -97,13 +96,14 @@ impl From<TestRemoteNodeParamsReq> for remote_node::TestRemoteNodeInput {
 )]
 pub async fn list_remote_nodes(
     state: web::Data<PrimaryAppState>,
-    page: web::Query<LimitOffsetQuery>,
+    page: web::Query<LimitQuery>,
+    cursor: web::Query<StringIdCursorQuery>,
     query: web::Query<AdminRemoteNodeListQuery>,
 ) -> Result<HttpResponse> {
     let nodes = remote_node::list_paginated(
         state.get_ref(),
         page.limit_or(50, 100),
-        page.offset(),
+        cursor.cursor("admin remote node")?,
         query.sort_by(),
         query.sort_order(),
     )

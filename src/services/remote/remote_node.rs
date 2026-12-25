@@ -1,7 +1,7 @@
 //! 服务模块：`remote::remote_node`。
 
 use crate::api::api_error_code::ApiErrorCode;
-use crate::api::pagination::{AdminRemoteNodeSortBy, load_offset_page};
+use crate::api::pagination::AdminRemoteNodeSortBy;
 use crate::db::repository::{follower_enrollment_session_repo, managed_follower_repo, policy_repo};
 use crate::errors::{
     AsterError, Result, precondition_failed_with_code, validation_error_with_code,
@@ -17,7 +17,7 @@ use aster_drive_model::types::{
     RemoteDownloadStrategy, RemoteNodeTransportMode, RemoteUploadStrategy,
 };
 use aster_drive_storage::StorageErrorKind;
-use aster_forge_api::{OffsetPage, SortOrder};
+use aster_forge_api::{CursorPage, PageLimit, SortOrder, StringIdCursor};
 use chrono::Utc;
 use futures::{StreamExt, stream};
 use sea_orm::{ActiveModelTrait, DbErr, Set};
@@ -178,27 +178,18 @@ enum RemoteNodeHealthTestOutcome {
     Failed,
 }
 
-/// Lists remote nodes offset-paginated with enrollment status attached to
+/// Lists remote nodes keyset-paginated with enrollment status attached to
 /// each entry, for the admin remote-node table.
 pub async fn list_paginated<S: RemoteProtocolRuntimeState>(
     state: &S,
-    limit: u64,
-    offset: u64,
+    limit: PageLimit,
+    after: Option<(String, i64)>,
     sort_by: AdminRemoteNodeSortBy,
     sort_order: SortOrder,
-) -> Result<OffsetPage<RemoteNodeInfo>> {
-    let page = load_offset_page(limit, offset, 100, |limit, offset| async move {
-        let (items, total) = managed_follower_repo::find_paginated(
-            state.writer_db(),
-            limit,
-            offset,
-            sort_by,
-            sort_order,
-        )
-        .await?;
-        Ok((items, total))
-    })
-    .await?;
+) -> Result<CursorPage<RemoteNodeInfo, StringIdCursor>> {
+    let page =
+        managed_follower_repo::find_paginated(state.writer_db(), limit, after, sort_by, sort_order)
+            .await?;
     let node_ids: Vec<i64> = page.items.iter().map(|model| model.id).collect();
     let enrollment_statuses = enrollment_statuses_for_nodes(state, &node_ids).await?;
     let items = page
@@ -212,7 +203,12 @@ pub async fn list_paginated<S: RemoteProtocolRuntimeState>(
             RemoteNodeInfo::from_model(state, model, enrollment_status)
         })
         .collect();
-    Ok(OffsetPage::new(items, page.total, page.limit, page.offset))
+    Ok(CursorPage::new(
+        items,
+        page.total,
+        page.limit,
+        page.next_cursor,
+    ))
 }
 
 /// Returns one remote node with its current enrollment status and telemetry.

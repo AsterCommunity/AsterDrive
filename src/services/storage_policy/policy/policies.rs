@@ -1,7 +1,7 @@
 //! 存储策略服务子模块：`policies`。
 
 use crate::api::api_error_code::ApiErrorCode;
-use crate::api::pagination::{AdminPolicySortBy, load_offset_page};
+use crate::api::pagination::AdminPolicySortBy;
 use crate::db::repository::{file_repo, policy_repo, system_initialization_repo};
 use crate::errors::{AsterError, MapAsterErr, Result, validation_error_with_code};
 use crate::runtime::{
@@ -10,7 +10,7 @@ use crate::runtime::{
 use crate::services::commit_effects::{CommitEffects, StorageTopologyReload};
 use aster_drive_model::entities::storage_policy;
 use aster_drive_storage::{ConnectorConfigEnvelope, StoragePolicyConfigEnvelope};
-use aster_forge_api::{OffsetPage, SortOrder};
+use aster_forge_api::{CursorPage, PageLimit, SortOrder, StringIdCursor};
 use aster_forge_db::transaction;
 use chrono::Utc;
 use sea_orm::{ActiveModelTrait, Set};
@@ -133,29 +133,32 @@ fn ensure_remote_policy_location_unchanged(
 /// Lists storage policies with offset pagination, sorting and keyword filtering.
 pub async fn list_paginated(
     state: &impl SharedRuntimeState,
-    limit: u64,
-    offset: u64,
+    limit: PageLimit,
+    after: Option<(String, i64)>,
     sort_by: AdminPolicySortBy,
     sort_order: SortOrder,
     keyword: Option<&str>,
-) -> Result<OffsetPage<StoragePolicy>> {
-    load_offset_page(limit, offset, 100, |limit, offset| async move {
-        let (items, total) = policy_repo::find_paginated(
-            state.reader_db(),
-            limit,
-            offset,
-            sort_by,
-            sort_order,
-            keyword,
-        )
-        .await?;
-        let items = items
-            .into_iter()
-            .map(StoragePolicy::try_from)
-            .collect::<Result<Vec<_>>>()?;
-        Ok((items, total))
-    })
-    .await
+) -> Result<CursorPage<StoragePolicy, StringIdCursor>> {
+    let page = policy_repo::find_paginated(
+        state.reader_db(),
+        limit,
+        after,
+        sort_by,
+        sort_order,
+        keyword,
+    )
+    .await?;
+    let items = page
+        .items
+        .into_iter()
+        .map(StoragePolicy::try_from)
+        .collect::<Result<Vec<_>>>()?;
+    Ok(CursorPage::new(
+        items,
+        page.total,
+        page.limit,
+        page.next_cursor,
+    ))
 }
 
 /// Loads one storage policy by id, decoded from its persisted config envelope.

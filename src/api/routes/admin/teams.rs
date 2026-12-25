@@ -9,9 +9,9 @@ use crate::errors::Result;
 use crate::runtime::PrimaryAppState;
 use crate::services::{auth::local::Claims, ops::audit, workspace::team};
 use actix_web::{HttpRequest, HttpResponse, web};
-use aster_forge_api::LimitOffsetQuery;
+use crate::api::pagination::StringIdCursorQuery;
+use aster_forge_api::{CursorPage, LimitQuery, StringIdCursor};
 #[cfg(all(debug_assertions, feature = "openapi"))]
-use aster_forge_api::OffsetPage;
 
 /// Lists teams with pagination, keyword filtering, sorting, and an archived toggle.
 #[aster_forge_api_docs_macros::path(
@@ -19,9 +19,9 @@ use aster_forge_api::OffsetPage;
     path = "/api/v1/admin/teams",
     tag = "admin",
     operation_id = "admin_list_teams",
-    params(LimitOffsetQuery, AdminTeamListQuery),
+    params(LimitQuery, StringIdCursorQuery, AdminTeamListQuery),
     responses(
-        (status = 200, description = "List active teams", body = inline(ApiResponse<OffsetPage<crate::services::workspace::team::AdminTeamInfo>>)),
+        (status = 200, description = "List active teams", body = inline(ApiResponse<CursorPage<crate::services::workspace::team::AdminTeamInfo, StringIdCursor>>)),
         (status = 401, description = crate::api::constants::OPENAPI_UNAUTHORIZED),
         (status = 403, description = "Forbidden"),
     ),
@@ -29,13 +29,14 @@ use aster_forge_api::OffsetPage;
 )]
 pub async fn list_teams(
     state: web::Data<PrimaryAppState>,
-    page: web::Query<LimitOffsetQuery>,
+    page: web::Query<LimitQuery>,
+    cursor: web::Query<StringIdCursorQuery>,
     query: web::Query<AdminTeamListQuery>,
 ) -> Result<HttpResponse> {
     let teams = team::list_admin_teams(
         state.get_ref(),
         page.limit_or(50, 100),
-        page.offset(),
+        cursor.cursor("admin team")?,
         query.keyword.as_deref(),
         query.archived.unwrap_or(false),
         query.sort_by(),
@@ -210,11 +211,12 @@ pub async fn restore_team(
     operation_id = "admin_list_team_audit_logs",
     params(
         ("id" = i64, Path, description = "Team ID"),
-        LimitOffsetQuery,
+        LimitQuery,
+        StringIdCursorQuery,
         audit::AuditLogFilterQuery
     ),
     responses(
-        (status = 200, description = "Team audit log entries", body = inline(ApiResponse<OffsetPage<audit::TeamAuditEntryInfo>>)),
+        (status = 200, description = "Team audit log entries", body = inline(ApiResponse<CursorPage<audit::TeamAuditEntryInfo, StringIdCursor>>)),
         (status = 401, description = crate::api::constants::OPENAPI_UNAUTHORIZED),
         (status = 403, description = "Forbidden"),
         (status = 404, description = crate::api::constants::OPENAPI_NOT_FOUND),
@@ -224,7 +226,8 @@ pub async fn restore_team(
 pub async fn list_team_audit_logs(
     state: web::Data<PrimaryAppState>,
     path: web::Path<i64>,
-    page: web::Query<LimitOffsetQuery>,
+    page: web::Query<LimitQuery>,
+    cursor: web::Query<StringIdCursorQuery>,
     query: web::Query<audit::AuditLogFilterQuery>,
 ) -> Result<HttpResponse> {
     let page = team::list_admin_team_audit_entries(
@@ -232,7 +235,7 @@ pub async fn list_team_audit_logs(
         *path,
         audit::AuditLogFilters::from_query(&query),
         page.limit_or(20, 200),
-        page.offset(),
+        cursor.cursor("team audit log")?,
     )
     .await?;
 
@@ -280,7 +283,8 @@ pub async fn export_team_audit_logs(
     operation_id = "admin_list_team_members",
     params(
         ("id" = i64, Path, description = "Team ID"),
-        LimitOffsetQuery,
+        LimitQuery,
+        StringIdCursorQuery,
         ListTeamMembersQuery
     ),
     responses(
@@ -294,7 +298,8 @@ pub async fn export_team_audit_logs(
 pub async fn list_team_members(
     state: web::Data<PrimaryAppState>,
     path: web::Path<i64>,
-    page: web::Query<LimitOffsetQuery>,
+    page: web::Query<LimitQuery>,
+    cursor: web::Query<StringIdCursorQuery>,
     query: web::Query<ListTeamMembersQuery>,
 ) -> Result<HttpResponse> {
     let members = team::list_admin_members(
@@ -311,7 +316,7 @@ pub async fn list_team_members(
             filters
         },
         page.limit_or(20, 100),
-        page.offset(),
+        cursor.cursor("team member")?,
     )
     .await?;
     Ok(HttpResponse::Ok().json(crate::api::response::success(members)))

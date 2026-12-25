@@ -1,3 +1,4 @@
+use chrono::Utc;
 use sea_orm::{
     ColumnTrait, Condition, DatabaseConnection, EntityTrait, PaginatorTrait, QueryFilter,
     QueryOrder, QuerySelect,
@@ -5,12 +6,13 @@ use sea_orm::{
 use std::collections::{BTreeMap, HashMap};
 
 use crate::api::pagination::AdminFileSortBy;
+use crate::db::repository::cursor;
 use crate::errors::{AsterError, Result};
 use aster_drive_model::entities::{
     file::{self, Entity as File},
     file_blob,
 };
-use aster_forge_api::SortOrder;
+use aster_forge_api::{CursorPage, PageLimit, SortOrder, StringIdCursor};
 use aster_forge_db::search_query::lower_like_condition;
 use aster_forge_db::sort::{order_by_column, order_by_column_with_id};
 
@@ -49,10 +51,10 @@ pub struct AdminBlobUploaderRef {
 /// and total. A file whose blob row is missing is an internal error, not a skipped row.
 pub async fn find_admin_files_paginated(
     db: &DatabaseConnection,
-    limit: u64,
-    offset: u64,
+    limit: PageLimit,
+    after: Option<(String, i64)>,
     filters: AdminFileFilters<'_>,
-) -> Result<(Vec<(file::Model, file_blob::Model)>, u64)> {
+) -> Result<CursorPage<(file::Model, file_blob::Model), StringIdCursor>> {
     let mut query = File::find().find_also_related(file_blob::Entity);
 
     let mut condition = Condition::all();
@@ -79,12 +81,12 @@ pub async fn find_admin_files_paginated(
         };
     }
     query = query.filter(condition);
-    query = apply_admin_file_order(query, filters.sort_by, filters.sort_order);
+    let query = apply_admin_file_order(query, filters.sort_by, filters.sort_order);
 
     let total = query.clone().count(db).await.map_err(AsterError::from)?;
+    let query = apply_admin_file_cursor(query, filters.sort_by, filters.sort_order, after.as_ref())?;
     let rows = query
-        .limit(limit)
-        .offset(offset)
+        .limit(limit.overfetch())
         .all(db)
         .await
         .map_err(AsterError::from)?;
@@ -99,7 +101,145 @@ pub async fn find_admin_files_paginated(
             ))),
         })
         .collect::<Result<Vec<_>>>()?;
-    Ok((items, total))
+    let sort_by = filters.sort_by;
+    Ok(CursorPage::from_overfetch(
+        items,
+        total,
+        limit,
+        move |(file, blob)| StringIdCursor {
+            value: admin_file_cursor_value(file, blob, sort_by),
+            id: file.id,
+        },
+    ))
+}
+
+fn admin_file_cursor_value(
+    file: &file::Model,
+    blob: &file_blob::Model,
+    sort_by: AdminFileSortBy,
+) -> String {
+    match sort_by {
+        AdminFileSortBy::Id => cursor::encode_cursor_value(&file.id),
+        AdminFileSortBy::Name => cursor::encode_cursor_value(&file.name),
+        AdminFileSortBy::Size => cursor::encode_cursor_value(&file.size),
+        AdminFileSortBy::BlobId => cursor::encode_cursor_value(&file.blob_id),
+        AdminFileSortBy::PolicyId => cursor::encode_cursor_value(&blob.policy_id),
+        AdminFileSortBy::OwnerUserId => cursor::encode_cursor_value(&file.owner_user_id),
+        AdminFileSortBy::TeamId => cursor::encode_cursor_value(&file.team_id),
+        AdminFileSortBy::CreatedAt => cursor::encode_cursor_value(&file.created_at),
+        AdminFileSortBy::UpdatedAt => cursor::encode_cursor_value(&file.updated_at),
+        AdminFileSortBy::DeletedAt => cursor::encode_cursor_value(&file.deleted_at),
+    }
+}
+
+fn apply_admin_file_cursor(
+    query: sea_orm::SelectTwo<file::Entity, file_blob::Entity>,
+    sort_by: AdminFileSortBy,
+    sort_order: SortOrder,
+    after: Option<&(String, i64)>,
+) -> Result<sea_orm::SelectTwo<file::Entity, file_blob::Entity>> {
+    let Some((raw, id)) = after else {
+        return Ok(query);
+    };
+    let id = *id;
+    let query = match sort_by {
+        AdminFileSortBy::Id => {
+            let _: i64 = cursor::decode_cursor_value(raw, "admin file")?;
+            query.filter(cursor::after_id(file::Column::Id, id, sort_order))
+        }
+        AdminFileSortBy::Name => {
+            let value = cursor::decode_cursor_value::<String>(raw, "admin file")?;
+            query.filter(cursor::after_value(
+                file::Column::Name,
+                file::Column::Id,
+                value,
+                id,
+                sort_order,
+            ))
+        }
+        AdminFileSortBy::Size => {
+            let value = cursor::decode_cursor_value::<i64>(raw, "admin file")?;
+            query.filter(cursor::after_value(
+                file::Column::Size,
+                file::Column::Id,
+                value,
+                id,
+                sort_order,
+            ))
+        }
+        AdminFileSortBy::BlobId => {
+            let value = cursor::decode_cursor_value::<i64>(raw, "admin file")?;
+            query.filter(cursor::after_value(
+                file::Column::BlobId,
+                file::Column::Id,
+                value,
+                id,
+                sort_order,
+            ))
+        }
+        AdminFileSortBy::PolicyId => {
+            let value = cursor::decode_cursor_value::<i64>(raw, "admin file")?;
+            query.filter(cursor::after_value(
+                file_blob::Column::PolicyId,
+                file::Column::Id,
+                value,
+                id,
+                sort_order,
+            ))
+        }
+        AdminFileSortBy::OwnerUserId => {
+            let value = cursor::decode_cursor_value::<Option<i64>>(raw, "admin file")?;
+            query.filter(cursor::after_optional_value(
+                file::Column::OwnerUserId,
+                file::Column::Id,
+                value,
+                id,
+                sort_order,
+            ))
+        }
+        AdminFileSortBy::TeamId => {
+            let value = cursor::decode_cursor_value::<Option<i64>>(raw, "admin file")?;
+            query.filter(cursor::after_optional_value(
+                file::Column::TeamId,
+                file::Column::Id,
+                value,
+                id,
+                sort_order,
+            ))
+        }
+        AdminFileSortBy::CreatedAt => {
+            let value = cursor::decode_cursor_value::<chrono::DateTime<Utc>>(raw, "admin file")?;
+            query.filter(cursor::after_value(
+                file::Column::CreatedAt,
+                file::Column::Id,
+                value,
+                id,
+                sort_order,
+            ))
+        }
+        AdminFileSortBy::UpdatedAt => {
+            let value = cursor::decode_cursor_value::<chrono::DateTime<Utc>>(raw, "admin file")?;
+            query.filter(cursor::after_value(
+                file::Column::UpdatedAt,
+                file::Column::Id,
+                value,
+                id,
+                sort_order,
+            ))
+        }
+        AdminFileSortBy::DeletedAt => {
+            let value =
+                cursor::decode_cursor_value::<Option<chrono::DateTime<Utc>>>(raw, "admin file")?;
+            query.filter(cursor::after_optional_value(
+                file::Column::DeletedAt,
+                file::Column::Id,
+                value,
+                id,
+                sort_order,
+            ))
+        }
+    };
+    Ok(query)
 }
 
 /// Loads one admin file view as a (file, blob) pair; missing file is a not-found error,
@@ -193,23 +333,29 @@ fn apply_admin_file_order(
             sort_order,
             file::Column::Id,
         ),
-        AdminFileSortBy::OwnerUserId => order_by_column_with_id(
+        AdminFileSortBy::OwnerUserId => cursor::order_by_optional_value(
             query,
             file::Column::OwnerUserId,
             sort_order,
             file::Column::Id,
         ),
-        AdminFileSortBy::TeamId => {
-            order_by_column_with_id(query, file::Column::TeamId, sort_order, file::Column::Id)
-        }
+        AdminFileSortBy::TeamId => cursor::order_by_optional_value(
+            query,
+            file::Column::TeamId,
+            sort_order,
+            file::Column::Id,
+        ),
         AdminFileSortBy::CreatedAt => {
             order_by_column_with_id(query, file::Column::CreatedAt, sort_order, file::Column::Id)
         }
         AdminFileSortBy::UpdatedAt => {
             order_by_column_with_id(query, file::Column::UpdatedAt, sort_order, file::Column::Id)
         }
-        AdminFileSortBy::DeletedAt => {
-            order_by_column_with_id(query, file::Column::DeletedAt, sort_order, file::Column::Id)
-        }
+        AdminFileSortBy::DeletedAt => cursor::order_by_optional_value(
+            query,
+            file::Column::DeletedAt,
+            sort_order,
+            file::Column::Id,
+        )
     }
 }

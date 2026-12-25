@@ -1,11 +1,11 @@
 //! 团队服务子模块：`admin`。
 
-use crate::api::pagination::{AdminTeamSortBy, load_offset_page};
+use crate::api::pagination::AdminTeamSortBy;
 use crate::db::repository::team_repo;
 use crate::errors::{AsterError, Result};
 use crate::runtime::SharedRuntimeState;
 use aster_drive_model::types::TeamMemberRole;
-use aster_forge_api::{OffsetPage, SortOrder};
+use aster_forge_api::{CursorPage, PageLimit, SortOrder, StringIdCursor};
 
 use super::shared::{
     archive_team_record, build_admin_team_info, build_admin_team_info_with_metadata,
@@ -19,40 +19,37 @@ use super::{
 /// Lists active or archived teams across the deployment with keyword filtering and sorting.
 pub async fn list_admin_teams(
     state: &impl SharedRuntimeState,
-    limit: u64,
-    offset: u64,
+    limit: PageLimit,
+    after: Option<(String, i64)>,
     keyword: Option<&str>,
     archived: bool,
     sort_by: AdminTeamSortBy,
     sort_order: SortOrder,
-) -> Result<OffsetPage<AdminTeamInfo>> {
-    let page = load_offset_page(limit, offset, 100, |limit, offset| async move {
-        if archived {
-            team_repo::find_archived_paginated(
-                state.reader_db(),
-                limit,
-                offset,
-                keyword,
-                sort_by,
-                sort_order,
-            )
-            .await
-        } else {
-            team_repo::find_active_paginated(
-                state.reader_db(),
-                limit,
-                offset,
-                keyword,
-                sort_by,
-                sort_order,
-            )
-            .await
-        }
-    })
-    .await?;
+) -> Result<CursorPage<AdminTeamInfo, StringIdCursor>> {
+    let page = if archived {
+        team_repo::find_archived_paginated(
+            state.reader_db(),
+            limit,
+            after,
+            keyword,
+            sort_by,
+            sort_order,
+        )
+        .await?
+    } else {
+        team_repo::find_active_paginated(
+            state.reader_db(),
+            limit,
+            after,
+            keyword,
+            sort_by,
+            sort_order,
+        )
+        .await?
+    };
     let (creator_usernames, member_counts) = load_team_metadata(state, &page.items).await?;
 
-    Ok(OffsetPage::new(
+    Ok(CursorPage::new(
         page.items
             .into_iter()
             .map(|team| {
@@ -63,7 +60,7 @@ pub async fn list_admin_teams(
             .collect(),
         page.total,
         page.limit,
-        page.offset,
+        page.next_cursor,
     ))
 }
 

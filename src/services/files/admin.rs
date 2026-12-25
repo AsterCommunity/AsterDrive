@@ -8,13 +8,12 @@ use crate::api::dto::admin::{
     AdminFileBlobSummary, AdminFileDetail, AdminFileInfo, AdminFileListQuery,
     AdminFileVersionSummary,
 };
-use crate::api::pagination::load_offset_page;
 use crate::db::repository::{file_repo, revision_repo};
 use crate::errors::{AsterError, Result};
 use crate::runtime::SharedRuntimeState;
 use crate::services::{files::lock, user::account, user::profile};
 use aster_drive_model::entities::{file, file_blob, file_revision, file_revision_history};
-use aster_forge_api::OffsetPage;
+use aster_forge_api::{CursorPage, PageLimit, StringIdCursor};
 
 /// Lists files across all workspaces for the admin console, paginated.
 ///
@@ -23,55 +22,58 @@ use aster_forge_api::OffsetPage;
 /// query asks for them.
 pub async fn list_files(
     state: &impl SharedRuntimeState,
-    limit: u64,
-    offset: u64,
+    limit: PageLimit,
+    after: Option<(String, i64)>,
     query: &AdminFileListQuery,
-) -> Result<OffsetPage<AdminFileInfo>> {
-    load_offset_page(limit, offset, 100, |limit, offset| async move {
-        let (items, total) = file_repo::find_admin_files_paginated(
-            state.reader_db(),
-            limit,
-            offset,
-            file_repo::AdminFileFilters {
-                name: query.name.as_deref(),
-                blob_id: query.blob_id,
-                policy_id: query.policy_id,
-                owner_user_id: query.owner_user_id,
-                team_id: query.team_id,
-                deleted: query.deleted,
-                sort_by: query.sort_by(),
-                sort_order: query.sort_order(),
-            },
-        )
-        .await?;
-        let creator_ids = items
-            .iter()
-            .filter_map(|(file, _)| file.created_by_user_id)
-            .collect::<Vec<_>>();
-        let creators =
-            account::user_summaries_by_ids(state, &creator_ids, profile::AvatarAudience::AdminUser)
-                .await?;
-        let lock_files = items
-            .iter()
-            .map(|(file, _)| file.clone())
-            .collect::<Vec<_>>();
-        let lock_states = lock::load_for_resources(state, &lock_files, &[]).await?;
-        Ok((
-            items
-                .into_iter()
-                .map(|item| {
-                    let lock_state = lock::state_for(
-                        &lock_states,
-                        aster_drive_model::types::EntityType::File,
-                        item.0.id,
-                    );
-                    to_admin_file_info(item, &creators, lock_state)
-                })
-                .collect(),
-            total,
-        ))
-    })
-    .await
+) -> Result<CursorPage<AdminFileInfo, StringIdCursor>> {
+    let page = file_repo::find_admin_files_paginated(
+        state.reader_db(),
+        limit,
+        after,
+        file_repo::AdminFileFilters {
+            name: query.name.as_deref(),
+            blob_id: query.blob_id,
+            policy_id: query.policy_id,
+            owner_user_id: query.owner_user_id,
+            team_id: query.team_id,
+            deleted: query.deleted,
+            sort_by: query.sort_by(),
+            sort_order: query.sort_order(),
+        },
+    )
+    .await?;
+    let creator_ids = page
+        .items
+        .iter()
+        .filter_map(|(file, _)| file.created_by_user_id)
+        .collect::<Vec<_>>();
+    let creators =
+        account::user_summaries_by_ids(state, &creator_ids, profile::AvatarAudience::AdminUser)
+            .await?;
+    let lock_files = page
+        .items
+        .iter()
+        .map(|(file, _)| file.clone())
+        .collect::<Vec<_>>();
+    let lock_states = lock::load_for_resources(state, &lock_files, &[]).await?;
+    let items = page
+        .items
+        .into_iter()
+        .map(|item| {
+            let lock_state = lock::state_for(
+                &lock_states,
+                aster_drive_model::types::EntityType::File,
+                item.0.id,
+            );
+            to_admin_file_info(item, &creators, lock_state)
+        })
+        .collect();
+    Ok(CursorPage::new(
+        items,
+        page.total,
+        page.limit,
+        page.next_cursor,
+    ))
 }
 
 /// Returns the admin detail view of a single file: base info, its blob,
@@ -136,35 +138,37 @@ pub async fn get_file(state: &impl SharedRuntimeState, file_id: i64) -> Result<A
 /// actual file/version references.
 pub async fn list_blobs(
     state: &impl SharedRuntimeState,
-    limit: u64,
-    offset: u64,
+    limit: PageLimit,
+    after: Option<(String, i64)>,
     query: &AdminFileBlobListQuery,
-) -> Result<OffsetPage<AdminFileBlobInfo>> {
-    load_offset_page(limit, offset, 100, |limit, offset| async move {
-        let (items, total) = file_repo::find_admin_blobs_paginated(
-            state.reader_db(),
-            limit,
-            offset,
-            file_repo::AdminFileBlobFilters {
-                uploader_user_id: query.uploader_user_id,
-                health: query.health,
-                hash_kind: query.hash_kind,
-                hash: query.hash.as_deref(),
-                policy_id: query.policy_id,
-                storage_path: query.storage_path.as_deref(),
-                ref_count_min: query.ref_count_min,
-                ref_count_max: query.ref_count_max,
-                size_min: query.size_min,
-                size_max: query.size_max,
-                sort_by: query.sort_by(),
-                sort_order: query.sort_order(),
-            },
-        )
-        .await?;
-        let items = enrich_admin_blob_infos(state, items).await?;
-        Ok((items, total))
-    })
-    .await
+) -> Result<CursorPage<AdminFileBlobInfo, StringIdCursor>> {
+    let page = file_repo::find_admin_blobs_paginated(
+        state.reader_db(),
+        limit,
+        after,
+        file_repo::AdminFileBlobFilters {
+            uploader_user_id: query.uploader_user_id,
+            health: query.health,
+            hash_kind: query.hash_kind,
+            hash: query.hash.as_deref(),
+            policy_id: query.policy_id,
+            storage_path: query.storage_path.as_deref(),
+            ref_count_min: query.ref_count_min,
+            ref_count_max: query.ref_count_max,
+            size_min: query.size_min,
+            size_max: query.size_max,
+            sort_by: query.sort_by(),
+            sort_order: query.sort_order(),
+        },
+    )
+    .await?;
+    let items = enrich_admin_blob_infos(state, page.items).await?;
+    Ok(CursorPage::new(
+        items,
+        page.total,
+        page.limit,
+        page.next_cursor,
+    ))
 }
 
 /// Returns the admin detail view of a single blob: base info plus every

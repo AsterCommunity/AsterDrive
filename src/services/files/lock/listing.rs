@@ -1,10 +1,10 @@
-use crate::api::pagination::{AdminLockSortBy, load_offset_page};
+use crate::api::pagination::AdminLockSortBy;
 use crate::db::repository::lock_repo;
 use crate::errors::Result;
 use crate::runtime::SharedRuntimeState;
 use crate::services::{user::account, user::profile};
 use aster_drive_model::entities::resource_lock;
-use aster_forge_api::{OffsetPage, SortOrder};
+use aster_forge_api::{CursorPage, PageLimit, SortOrder, StringIdCursor};
 
 use super::models::ResourceLock;
 use super::owner_info::deserialize_resource_lock_owner_info;
@@ -13,19 +13,20 @@ use super::owner_info::deserialize_resource_lock_owner_info;
 /// summaries and owner info resolved per entry.
 pub async fn list_paginated(
     state: &impl SharedRuntimeState,
-    limit: u64,
-    offset: u64,
+    limit: PageLimit,
+    after: Option<(String, i64)>,
     sort_by: AdminLockSortBy,
     sort_order: SortOrder,
-) -> Result<OffsetPage<ResourceLock>> {
-    load_offset_page(limit, offset, 100, |limit, offset| async move {
-        let (items, total) =
-            lock_repo::find_paginated(state.writer_db(), limit, offset, sort_by, sort_order)
-                .await?;
-        let items = build_resource_locks(state, items).await?;
-        Ok((items, total))
-    })
-    .await
+) -> Result<CursorPage<ResourceLock, StringIdCursor>> {
+    let page =
+        lock_repo::find_paginated(state.writer_db(), limit, after, sort_by, sort_order).await?;
+    let items = build_resource_locks(state, page.items).await?;
+    Ok(CursorPage::new(
+        items,
+        page.total,
+        page.limit,
+        page.next_cursor,
+    ))
 }
 
 async fn build_resource_locks(

@@ -5,7 +5,7 @@ use chrono::Utc;
 use sea_orm::{Set, TransactionTrait};
 
 use super::placement::{PlacementMatcher, PlacementPayloadEnvelope};
-use crate::api::pagination::{AdminPolicyGroupSortBy, load_offset_page};
+use crate::api::pagination::AdminPolicyGroupSortBy;
 use crate::db::repository::policy_placement_repo;
 use crate::db::repository::{policy_group_repo, policy_repo, team_repo, user_repo};
 use crate::errors::{AsterError, MapAsterErr, Result};
@@ -14,7 +14,7 @@ use crate::services::commit_effects::{CommitEffects, StorageTopologyReload};
 use aster_drive_model::entities::{
     storage_policy_group, storage_policy_group_rule, storage_policy_group_rule_target,
 };
-use aster_forge_api::{OffsetPage, SortOrder};
+use aster_forge_api::{CursorPage, PageLimit, SortOrder, StringIdCursor};
 
 use super::models::{
     CreateStoragePolicyGroupInput, PolicyGroupAssignmentMigrationResult, StoragePolicyGroupInfo,
@@ -112,32 +112,30 @@ where
 /// Lists storage policy groups with placement rules and targets attached.
 pub async fn list_groups_paginated(
     state: &impl SharedRuntimeState,
-    limit: u64,
-    offset: u64,
+    limit: PageLimit,
+    after: Option<(String, i64)>,
     sort_by: AdminPolicyGroupSortBy,
     sort_order: SortOrder,
-) -> Result<OffsetPage<StoragePolicyGroupInfo>> {
-    let page = load_offset_page(limit, offset, 100, |limit, offset| async move {
-        policy_group_repo::find_groups_paginated(
-            state.reader_db(),
-            limit,
-            offset,
-            sort_by,
-            sort_order,
-        )
-        .await
-    })
+) -> Result<CursorPage<StoragePolicyGroupInfo, StringIdCursor>> {
+    let page = policy_group_repo::find_groups_paginated(
+        state.reader_db(),
+        limit,
+        after,
+        sort_by,
+        sort_order,
+    )
     .await?;
-    Ok(OffsetPage {
-        items: page
-            .items
-            .iter()
-            .map(|group| build_group_info(state, group))
-            .collect(),
-        total: page.total,
-        limit: page.limit,
-        offset: page.offset,
-    })
+    let items = page
+        .items
+        .iter()
+        .map(|group| build_group_info(state, group))
+        .collect();
+    Ok(CursorPage::new(
+        items,
+        page.total,
+        page.limit,
+        page.next_cursor,
+    ))
 }
 
 /// Loads one storage policy group with its placement rules and targets.

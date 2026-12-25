@@ -6,10 +6,10 @@ use crate::api::dto::{
 };
 use crate::api::middleware::auth::JwtAuth;
 use crate::api::middleware::rate_limit;
+use crate::api::pagination::SortOrderNameIdCursorQuery;
 #[cfg(all(debug_assertions, feature = "openapi"))]
 use crate::api::response::ApiResponse;
 use crate::api::routes::team_scope;
-use crate::config::{NetworkTrustConfig, RateLimitConfig};
 use crate::errors::Result;
 use crate::runtime::PrimaryAppState;
 #[cfg(all(debug_assertions, feature = "openapi"))]
@@ -20,25 +20,20 @@ use crate::services::{
     ops::audit,
     workspace::storage::WorkspaceStorageScope,
 };
-use actix_web::middleware::Condition;
 use actix_web::{HttpRequest, HttpResponse, web};
 use aster_drive_model::types::EntityType;
-#[cfg(all(debug_assertions, feature = "openapi"))]
-use aster_forge_api::OffsetPage;
-use aster_forge_api::{LimitOffsetQuery, MAX_PAGE_SIZE};
-use aster_forge_middleware::rate_limit::actix::RateLimit;
+use aster_forge_api::{CursorPage, LimitQuery, MAX_PAGE_SIZE, SortOrderNameIdCursor};
 
 /// Builds the personal `/api/v1/tags` route scope behind JWT auth and the API rate
 /// limiter.
 pub fn routes(
-    rl: &RateLimitConfig,
-    network_trust: &NetworkTrustConfig,
+    limits: &rate_limit::RateLimits,
 ) -> impl actix_web::dev::HttpServiceFactory + use<> {
-    let limiter = rate_limit::build_rate_limit(&rl.api, &network_trust.trusted_proxies);
+    let limiter = limits.api();
 
     web::scope("/tags")
         .wrap(JwtAuth)
-        .wrap(Condition::new(rl.enabled, RateLimit::new(&limiter)))
+        .wrap(limiter.clone())
         .route("", web::get().to(list_tags))
         .route("", web::post().to(create_tag))
         .route("/{tag_id}", web::patch().to(patch_tag))
@@ -97,9 +92,9 @@ pub fn team_routes() -> actix_web::Scope {
     path = "/api/v1/tags",
     tag = "tags",
     operation_id = "list_tags",
-    params(LimitOffsetQuery, TagListQuery),
+    params(LimitQuery, SortOrderNameIdCursorQuery, TagListQuery),
     responses(
-        (status = 200, description = "Tags visible in the personal workspace", body = inline(ApiResponse<OffsetPage<TagInfo>>)),
+        (status = 200, description = "Tags visible in the personal workspace", body = inline(ApiResponse<CursorPage<TagInfo, SortOrderNameIdCursor>>)),
         (status = 401, description = crate::api::constants::OPENAPI_UNAUTHORIZED),
     ),
     security(("bearer" = [])),
@@ -107,7 +102,8 @@ pub fn team_routes() -> actix_web::Scope {
 pub async fn list_tags(
     state: web::Data<PrimaryAppState>,
     claims: web::ReqData<Claims>,
-    page: web::Query<LimitOffsetQuery>,
+    page: web::Query<LimitQuery>,
+    cursor: web::Query<SortOrderNameIdCursorQuery>,
     query: web::Query<TagListQuery>,
 ) -> Result<HttpResponse> {
     validate_request(&*query)?;
@@ -117,6 +113,7 @@ pub async fn list_tags(
             user_id: claims.user_id,
         },
         &page,
+        &cursor,
         &query,
     )
     .await
@@ -361,9 +358,9 @@ pub async fn batch_detach_tag(
     path = "/api/v1/teams/{team_id}/tags",
     tag = "teams",
     operation_id = "list_team_tags",
-    params(("team_id" = i64, Path, description = "Team ID"), LimitOffsetQuery, TagListQuery),
+    params(("team_id" = i64, Path, description = "Team ID"), LimitQuery, SortOrderNameIdCursorQuery, TagListQuery),
     responses(
-        (status = 200, description = "Team workspace tags", body = inline(ApiResponse<OffsetPage<TagInfo>>)),
+        (status = 200, description = "Team workspace tags", body = inline(ApiResponse<CursorPage<TagInfo, SortOrderNameIdCursor>>)),
         (status = 401, description = crate::api::constants::OPENAPI_UNAUTHORIZED),
         (status = 403, description = "Forbidden"),
     ),
@@ -373,7 +370,8 @@ pub async fn team_list_tags(
     state: web::Data<PrimaryAppState>,
     claims: web::ReqData<Claims>,
     path: web::Path<i64>,
-    page: web::Query<LimitOffsetQuery>,
+    page: web::Query<LimitQuery>,
+    cursor: web::Query<SortOrderNameIdCursorQuery>,
     query: web::Query<TagListQuery>,
 ) -> Result<HttpResponse> {
     validate_request(&*query)?;
@@ -381,6 +379,7 @@ pub async fn team_list_tags(
         state.get_ref(),
         team_scope(*path, claims.user_id),
         &page,
+        &cursor,
         &query,
     )
     .await
@@ -621,14 +620,22 @@ pub async fn team_batch_detach_tag(
 async fn list_tags_response(
     state: &PrimaryAppState,
     scope: WorkspaceStorageScope,
-    page: &LimitOffsetQuery,
+    page: &LimitQuery,
+    cursor: &SortOrderNameIdCursorQuery,
     query: &TagListQuery,
 ) -> Result<HttpResponse> {
+    let cursor = cursor
+        .cursor("tag")?
+        .map(|(sort_order, name, id)| SortOrderNameIdCursor {
+            sort_order,
+            name,
+            id,
+        });
     let page = tag::list_page_in_scope(
         state,
         scope,
         page.limit_or(DEFAULT_TAG_LIMIT, MAX_PAGE_SIZE),
-        page.offset(),
+        cursor,
         query.q.as_deref(),
     )
     .await?;

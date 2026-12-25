@@ -15,9 +15,8 @@ use crate::runtime::{PrimaryAppState, SharedRuntimeState};
 use crate::services::storage_policy::credential;
 use crate::services::{auth::local::Claims, ops::audit, storage_policy::policy};
 use actix_web::{HttpRequest, HttpResponse, http::header, web};
-use aster_forge_api::LimitOffsetQuery;
-#[cfg(all(debug_assertions, feature = "openapi"))]
-use aster_forge_api::OffsetPage;
+use crate::api::pagination::StringIdCursorQuery;
+use aster_forge_api::{CursorPage, LimitQuery, StringIdCursor};
 
 // ── Conversion helpers (must stay here because they use storage_policy::policy types) ──────────
 
@@ -101,9 +100,9 @@ impl From<PatchPolicyGroupReq> for policy::UpdateStoragePolicyGroupInput {
     path = "/api/v1/admin/policies",
     tag = "admin",
     operation_id = "list_policies",
-    params(LimitOffsetQuery, AdminPolicyListQuery),
+    params(LimitQuery, StringIdCursorQuery, AdminPolicyListQuery),
     responses(
-        (status = 200, description = "List storage policies", body = inline(ApiResponse<OffsetPage<policy::StoragePolicy>>)),
+        (status = 200, description = "List storage policies", body = inline(ApiResponse<CursorPage<policy::StoragePolicy, StringIdCursor>>)),
         (status = 401, description = crate::api::constants::OPENAPI_UNAUTHORIZED),
         (status = 403, description = "Forbidden"),
     ),
@@ -111,13 +110,14 @@ impl From<PatchPolicyGroupReq> for policy::UpdateStoragePolicyGroupInput {
 )]
 pub async fn list_policies(
     state: web::Data<PrimaryAppState>,
-    page: web::Query<LimitOffsetQuery>,
+    page: web::Query<LimitQuery>,
+    cursor: web::Query<StringIdCursorQuery>,
     query: web::Query<AdminPolicyListQuery>,
 ) -> Result<HttpResponse> {
     let policies = policy::list_paginated(
         state.get_ref(),
         page.limit_or(50, 100),
-        page.offset(),
+        cursor.cursor("admin policy")?,
         query.sort_by(),
         query.sort_order(),
         query.keyword.as_deref(),
@@ -741,9 +741,9 @@ fn storage_authorization_redirect_path(
     path = "/api/v1/admin/policy-groups",
     tag = "admin",
     operation_id = "list_policy_groups",
-    params(LimitOffsetQuery, AdminPolicyGroupListQuery),
+    params(LimitQuery, StringIdCursorQuery, AdminPolicyGroupListQuery),
     responses(
-        (status = 200, description = "List storage policy groups", body = inline(ApiResponse<OffsetPage<crate::services::storage_policy::policy::StoragePolicyGroupInfo>>)),
+        (status = 200, description = "List storage policy groups", body = inline(ApiResponse<CursorPage<crate::services::storage_policy::policy::StoragePolicyGroupInfo, StringIdCursor>>)),
         (status = 401, description = crate::api::constants::OPENAPI_UNAUTHORIZED),
         (status = 403, description = "Forbidden"),
     ),
@@ -751,13 +751,14 @@ fn storage_authorization_redirect_path(
 )]
 pub async fn list_policy_groups(
     state: web::Data<PrimaryAppState>,
-    page: web::Query<LimitOffsetQuery>,
+    page: web::Query<LimitQuery>,
+    cursor: web::Query<StringIdCursorQuery>,
     query: web::Query<AdminPolicyGroupListQuery>,
 ) -> Result<HttpResponse> {
     let groups = policy::list_groups_paginated(
         state.get_ref(),
         page.limit_or(50, 100),
-        page.offset(),
+        cursor.cursor("admin policy group")?,
         query.sort_by(),
         query.sort_order(),
     )
