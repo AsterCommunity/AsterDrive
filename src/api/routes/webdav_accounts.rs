@@ -20,7 +20,7 @@ use actix_web::{HttpRequest, HttpResponse, web};
 use aster_forge_api::LimitOffsetQuery;
 #[cfg(all(debug_assertions, feature = "openapi"))]
 use aster_forge_api::OffsetPage;
-use aster_forge_middleware::actix::rate_limit::RateLimit;
+use aster_forge_middleware::rate_limit::actix::RateLimit;
 use serde_json::json;
 
 /// Builds the `/api/v1/webdav-accounts` route scope behind JWT auth; credential

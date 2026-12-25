@@ -2,11 +2,11 @@
 
 use std::net::{IpAddr, Ipv4Addr};
 use std::sync::Arc;
-use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use actix_web::HttpRequest;
 use aster_forge_cache::CacheExt;
+use aster_forge_utils::net::TrustedProxies;
 use governor::{DefaultKeyedRateLimiter, Quota, RateLimiter};
 
 use crate::config::RateLimitTier;
@@ -18,7 +18,6 @@ const FAILURE_WINDOW_SECS: u64 = 15 * 60;
 const FAILURE_THRESHOLD: u32 = 3;
 const FAILURE_SLOT_COUNT: u32 = 8;
 const MAX_BACKOFF_SECS: u64 = 60;
-const CLEANUP_INTERVAL: u64 = 1_024;
 
 type IpRateLimiter = DefaultKeyedRateLimiter<IpAddr>;
 
@@ -26,8 +25,7 @@ type IpRateLimiter = DefaultKeyedRateLimiter<IpAddr>;
 pub(crate) struct WebdavAuthProtection {
     enabled: bool,
     ip_limiter: Arc<IpRateLimiter>,
-    trusted_proxies: Arc<Vec<String>>,
-    checks: Arc<AtomicU64>,
+    trusted_proxies: TrustedProxies,
 }
 
 impl WebdavAuthProtection {
@@ -39,11 +37,17 @@ impl WebdavAuthProtection {
         let quota = Quota::with_period(Duration::from_secs(tier.seconds_per_request.get()))
             .expect("non-zero WebDAV auth period should build")
             .allow_burst(tier.burst_size);
+        let trusted_proxies = match TrustedProxies::parse(trusted_proxies) {
+            Ok(trusted) => trusted,
+            Err(error) => {
+                tracing::warn!(error = %error, "invalid WebDAV trusted proxy list; trusting none");
+                TrustedProxies::default()
+            }
+        };
         Self {
             enabled,
             ip_limiter: Arc::new(RateLimiter::keyed(quota)),
-            trusted_proxies: Arc::new(trusted_proxies.to_vec()),
-            checks: Arc::new(AtomicU64::new(0)),
+            trusted_proxies,
         }
     }
 
@@ -55,26 +59,21 @@ impl WebdavAuthProtection {
             .peer_addr()
             .map(|address| address.ip())
             .unwrap_or(IpAddr::V4(Ipv4Addr::LOCALHOST));
-        let client_ip = aster_forge_middleware::actix::client_ip::real_ip_from_headers(
-            request.headers(),
-            peer,
-            &self.trusted_proxies,
-        );
+        let client_ip = self
+            .trusted_proxies
+            .client_address(
+                peer,
+                request
+                    .headers()
+                    .get_all("x-forwarded-for")
+                    .iter()
+                    .map(|value| value.to_str().ok()),
+            )
+            .ip();
 
-        self.cleanup_if_needed();
         self.ip_limiter.check_key(&client_ip).map_err(|rejection| {
-            aster_forge_middleware::actix::rate_limit::retry_after_seconds(&rejection).max(1)
+            aster_forge_middleware::rate_limit::retry_after_seconds(&rejection).max(1)
         })
-    }
-
-    fn cleanup_if_needed(&self) {
-        if self
-            .checks
-            .fetch_add(1, Ordering::Relaxed)
-            .is_multiple_of(CLEANUP_INTERVAL)
-        {
-            self.ip_limiter.retain_recent();
-        }
     }
 
     pub(super) const fn enabled(&self) -> bool {

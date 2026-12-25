@@ -1,6 +1,7 @@
 use aster_drive_model::types::EntityType;
 use aster_forge_db::transaction;
-use aster_forge_webdav::{DavPath, FsError};
+use aster_forge_webdav::path::DavPath;
+use aster_forge_webdav::ports::backend::{DavBackendError, DavBackendErrorKind};
 
 use crate::db::repository::{file_repo, property_repo, revision_repo};
 use crate::services::{
@@ -13,7 +14,7 @@ use crate::webdav::handlers::resources::MUTATION_FOLDER_TREE_LIMITS;
 
 use super::super::{
     AsterDavFs, AsterDavMutationError, AtomicTargetRevalidation, DavMutationConditions,
-    DeletedResource, ResolvedNode, copy_visible_entity_properties_on, deltav_backend_to_fs_error,
+    DeletedResource, ResolvedNode, copy_visible_entity_properties_on,
     lock, map_ancestor_lock_error, map_atomic_lock_error, path_resolver, revalidate_atomic_target,
 };
 
@@ -25,7 +26,7 @@ impl AsterDavFs {
         destination: &DavPath,
         conditions: DavMutationConditions<'_>,
     ) -> Result<(), AsterDavMutationError> {
-        let (copied, overwritten, source_file) = transaction::with_effects(
+        let (copied, overwritten, source_file) = transaction::with_transaction_effects(
             self.state.writer_db(),
             StorageCommitEffects::new(&self.state),
             async |txn, effects| {
@@ -59,7 +60,6 @@ impl AsterDavFs {
                             let target = self
                                 .load_deltav_revision_on(txn, &public_id)
                                 .await
-                                .map_err(deltav_backend_to_fs_error)
                                 .map_err(AsterDavMutationError::FileSystem)?;
                             let properties = revision_repo::find_properties_by_revision_ids(
                                 txn,
@@ -92,7 +92,7 @@ impl AsterDavFs {
                                     .map_err(super::super::map_product_mutation_error)?,
                                 _ => {
                                     return Err(AsterDavMutationError::FileSystem(
-                                        FsError::Forbidden,
+                                        DavBackendError::new(DavBackendErrorKind::Forbidden),
                                     ));
                                 }
                             };
@@ -112,7 +112,7 @@ impl AsterDavFs {
                             (source_file, None)
                         }
                         crate::webdav::deltav::ReservedDeltavPath::Reserved => {
-                            return Err(AsterDavMutationError::FileSystem(FsError::NotFound));
+                            return Err(AsterDavMutationError::FileSystem(DavBackendError::new(DavBackendErrorKind::NotFound)));
                         }
                     };
                 let destination_node = match path_resolver::resolve_path_in_scope(
@@ -124,7 +124,7 @@ impl AsterDavFs {
                 .await
                 {
                     Ok(node) => Some(node),
-                    Err(FsError::NotFound) => None,
+                    Err(error) if error.kind == DavBackendErrorKind::NotFound => None,
                     Err(error) => return Err(AsterDavMutationError::FileSystem(error)),
                 };
                 let overwritten = destination_node.as_ref().and_then(|node| match node {
@@ -200,7 +200,7 @@ impl AsterDavFs {
                             .await
                             .map_err(super::super::map_product_mutation_error)?;
                         }
-                        _ => return Err(AsterDavMutationError::FileSystem(FsError::Forbidden)),
+                        _ => return Err(AsterDavMutationError::FileSystem(DavBackendError::new(DavBackendErrorKind::Forbidden))),
                     }
                     lock_mutation
                         .delete_descendant_rooted_locks(destination)

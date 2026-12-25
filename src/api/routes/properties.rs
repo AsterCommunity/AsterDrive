@@ -14,7 +14,7 @@ use crate::runtime::PrimaryAppState;
 use crate::services::{auth::local::Claims, content::property, ops::audit};
 use actix_web::middleware::Condition;
 use actix_web::{HttpRequest, HttpResponse, web};
-use aster_forge_middleware::actix::rate_limit::RateLimit;
+use aster_forge_middleware::rate_limit::actix::RateLimit;
 
 /// Builds the `/api/v1/properties` route scope behind JWT auth and the API rate
 /// limiter (WebDAV-style entity properties).

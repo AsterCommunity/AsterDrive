@@ -1,6 +1,8 @@
 use aster_drive_model::entities::file as file_entity;
 use aster_forge_db::transaction;
-use aster_forge_webdav::{DavMutationOperation, DavMutationTargetRole, DavPath, FsError};
+use aster_forge_webdav::methods::mutation::{DavMutationOperation, DavMutationTargetRole};
+use aster_forge_webdav::path::DavPath;
+use aster_forge_webdav::ports::backend::{DavBackendError, DavBackendErrorKind};
 
 use crate::services::{
     commit_effects::StorageCommitEffects,
@@ -30,7 +32,7 @@ impl AsterDavFs {
             Folder(folder::FolderTreeDeletion),
         }
 
-        let deleted = transaction::with_effects(
+        let deleted = transaction::with_transaction_effects(
             self.state.writer_db(),
             StorageCommitEffects::new(&self.state),
             async |txn, effects| {
@@ -82,7 +84,7 @@ impl AsterDavFs {
                         .map_err(super::super::map_product_mutation_error)?,
                     ),
                     (ResolvedNode::File(_), false) => None,
-                    _ => return Err(AsterDavMutationError::FileSystem(FsError::Forbidden)),
+                    _ => return Err(AsterDavMutationError::FileSystem(DavBackendError::new(DavBackendErrorKind::Forbidden))),
                 };
 
                 revalidate_atomic_target(
@@ -137,7 +139,7 @@ impl AsterDavFs {
                         .await
                         .map_err(super::super::map_product_mutation_error)?,
                     ),
-                    _ => return Err(AsterDavMutationError::FileSystem(FsError::Forbidden)),
+                    _ => return Err(AsterDavMutationError::FileSystem(DavBackendError::new(DavBackendErrorKind::Forbidden))),
                 };
                 lock_mutation
                     .delete_rooted_locks(path)

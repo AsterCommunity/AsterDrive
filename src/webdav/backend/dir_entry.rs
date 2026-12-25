@@ -2,7 +2,8 @@
 
 use crate::webdav::backend::metadata::AsterDavMeta;
 use aster_drive_model::entities::{file, file_revision, folder};
-use aster_forge_webdav::{DavDirectoryEntry, DavVersioningState};
+use aster_forge_webdav::discovery::capability::DavVersioningState;
+use aster_forge_webdav::ports::backend::DavDirectoryEntry;
 
 #[derive(Debug)]
 pub struct AsterDavDirEntry {

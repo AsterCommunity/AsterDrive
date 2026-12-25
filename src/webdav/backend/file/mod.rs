@@ -14,7 +14,9 @@ use crate::services::workspace::storage::{self, WorkspaceStorageScope};
 use aster_drive_storage::StorageDriver;
 use aster_forge_utils::numbers::{i64_to_u64, u64_to_i64};
 
-use aster_forge_webdav::{DavBackendError, DavBackendErrorKind, DavWriteHandle, FsError};
+use aster_forge_webdav::ports::backend::{
+    DavBackendError, DavBackendErrorKind, DavLockRefusal, DavWriteError, DavWriteHandle,
+};
 
 mod receive_limits;
 use receive_limits::ReceiveLimits;
@@ -25,7 +27,7 @@ const RELAY_DIRECT_BUFFER_SIZE: usize = 64 * 1024;
 pub struct AsterDavWriteHandle {
     mode: WriteMode,
     limits: ReceiveLimits,
-    failure: Option<FsError>,
+    failure: Option<DavBackendError>,
 }
 
 pub(crate) struct DavWriteOpenContext {
@@ -39,6 +41,8 @@ pub(crate) struct DavWriteOpenContext {
     pub(crate) submitted_lock_tokens: Vec<String>,
     pub(crate) audit_ctx: AuditContext,
     pub(crate) file_precondition: Option<storage::FileWritePrecondition>,
+    pub(crate) create: bool,
+    pub(crate) create_new: bool,
 }
 
 impl std::fmt::Debug for AsterDavWriteHandle {
@@ -117,7 +121,7 @@ impl AsterDavWriteHandle {
         filename: String,
         existing_file_id: Option<i64>,
         declared_size: Option<u64>,
-    ) -> Result<Self, FsError> {
+    ) -> Result<Self, DavBackendError> {
         let payload_limit = state.config.webdav.payload_limit;
         Self::for_write_with_audit(
             state,
@@ -131,6 +135,8 @@ impl AsterDavWriteHandle {
                 payload_limit,
                 submitted_lock_tokens: Vec::new(),
                 file_precondition: None,
+                create: true,
+                create_new: false,
                 audit_ctx: AuditContext {
                     user_id,
                     ip_address: None,
@@ -144,7 +150,7 @@ impl AsterDavWriteHandle {
     pub(crate) async fn for_write_with_audit(
         state: PrimaryAppState,
         context: DavWriteOpenContext,
-    ) -> Result<Self, FsError> {
+    ) -> Result<Self, DavBackendError> {
         let DavWriteOpenContext {
             scope,
             access_constraints,
@@ -156,13 +162,21 @@ impl AsterDavWriteHandle {
             submitted_lock_tokens,
             audit_ctx,
             file_precondition,
+            create,
+            create_new,
         } = context;
+        if create_new && existing_file_id.is_some() {
+            return Err(DavBackendError::new(DavBackendErrorKind::AlreadyExists));
+        }
+        if !create && !create_new && existing_file_id.is_none() {
+            return Err(DavBackendError::new(DavBackendErrorKind::NotFound));
+        }
         let declared_size = declared_size
             .map(i64::try_from)
             .transpose()
-            .map_err(|_| FsError::TooLarge)?;
+            .map_err(|_| DavBackendError::new(DavBackendErrorKind::PayloadTooLarge))?;
         let filename = aster_forge_validation::filename::normalize_validate_name(&filename)
-            .map_err(|_| FsError::BadRequest)?;
+            .map_err(|_| DavBackendError::new(DavBackendErrorKind::InvalidInput))?;
         let mime_type = mime_guess::from_path(&filename)
             .first_or_octet_stream()
             .to_string();
@@ -179,10 +193,10 @@ impl AsterDavWriteHandle {
             },
         )
         .await
-        .map_err(super::to_fs_error)?;
+        .map_err(super::to_backend_error)?;
         let (used, quota) = storage::load_storage_limits(&state, scope)
             .await
-            .map_err(super::to_fs_error)?;
+            .map_err(super::to_backend_error)?;
         let limits = ReceiveLimits::new(payload_limit, policy_limit, used, quota)?;
         if let Some(size) = declared_size {
             limits.validate(declared_size_u64(size)?, None)?;
@@ -202,7 +216,7 @@ impl AsterDavWriteHandle {
                     },
                 )
                 .await
-                .map_err(super::to_fs_error)?,
+                .map_err(super::to_backend_error)?,
             )
         } else {
             None
@@ -211,28 +225,28 @@ impl AsterDavWriteHandle {
             let policy = resolved_policy
                 .as_ref()
                 .map(|resolution| resolution.policy.clone())
-                .ok_or(FsError::GeneralFailure)?;
+                .ok_or(DavBackendError::new(DavBackendErrorKind::Internal))?;
 
             if let Some(local) = crate::storage::connectors::resolve_local_filesystem_projection(
                 state.driver_registry().connectors(),
                 &policy,
             )
-            .map_err(|_| FsError::GeneralFailure)?
+            .map_err(|_| DavBackendError::new(DavBackendErrorKind::Internal))?
             {
                 let staging_token = aster_drive_storage::object_path::new_upload_staging_name();
                 let staging_path = crate::storage::drivers::local::upload_staging_path(
                     &local.base_path,
                     &staging_token,
                 )
-                .map_err(|_| FsError::GeneralFailure)?;
+                .map_err(|_| DavBackendError::new(DavBackendErrorKind::Internal))?;
                 if let Some(parent) = staging_path.parent() {
                     tokio::fs::create_dir_all(parent)
                         .await
-                        .map_err(|_| FsError::GeneralFailure)?;
+                        .map_err(|_| DavBackendError::new(DavBackendErrorKind::Internal))?;
                 }
                 let file = tokio::fs::File::create(&staging_path)
                     .await
-                    .map_err(|_| FsError::GeneralFailure)?;
+                    .map_err(|_| DavBackendError::new(DavBackendErrorKind::Internal))?;
                 let hasher = local.content_dedup.then(Sha256::new);
 
                 (
@@ -252,11 +266,11 @@ impl AsterDavWriteHandle {
                 let driver = state
                     .driver_registry
                     .get_driver(&policy)
-                    .map_err(|_| FsError::GeneralFailure)?;
+                    .map_err(|_| DavBackendError::new(DavBackendErrorKind::Internal))?;
                 let _stream_driver = driver
                     .extensions()
                     .stream_upload
-                    .ok_or(FsError::GeneralFailure)?;
+                    .ok_or(DavBackendError::new(DavBackendErrorKind::Internal))?;
                 let prepared_upload = storage::prepare_non_dedup_blob_upload(
                     state.driver_registry().connectors(),
                     &policy,
@@ -269,7 +283,7 @@ impl AsterDavWriteHandle {
                         connector_id = %policy.connector_id,
                         "failed to prepare WebDAV direct blob upload: {error}"
                     );
-                    FsError::GeneralFailure
+                    DavBackendError::new(DavBackendErrorKind::Internal)
                 })?;
                 let storage_path = prepared_upload.storage_path().to_string();
                 let (writer, reader) = tokio::io::duplex(RELAY_DIRECT_BUFFER_SIZE);
@@ -348,18 +362,18 @@ impl AsterDavWriteHandle {
 
     async fn create_upload_temp_file(
         state: &impl SharedRuntimeState,
-    ) -> Result<(tokio::fs::File, String), FsError> {
+    ) -> Result<(tokio::fs::File, String), DavBackendError> {
         let upload_temp_dir = state.config().server.upload_temp_dir.clone();
-        let temp_path = aster_forge_utils::paths::temp_file_path(
+        let temp_path = aster_forge_utils::paths::runtime_temp_file_path(
             &upload_temp_dir,
             &format!("webdav-{}.upload", uuid::Uuid::new_v4()),
         );
         tokio::fs::create_dir_all(&upload_temp_dir)
             .await
-            .map_err(|_| FsError::GeneralFailure)?;
+            .map_err(|_| DavBackendError::new(DavBackendErrorKind::Internal))?;
         let file = tokio::fs::File::create(&temp_path)
             .await
-            .map_err(|_| FsError::GeneralFailure)?;
+            .map_err(|_| DavBackendError::new(DavBackendErrorKind::Internal))?;
         Ok((file, temp_path))
     }
 
@@ -430,22 +444,22 @@ impl AsterDavWriteHandle {
 fn streaming_direct_eligibility_error(
     policy: &aster_drive_model::entities::storage_policy::Model,
     error: &crate::errors::AsterError,
-) -> FsError {
+) -> DavBackendError {
     tracing::warn!(
         policy_id = policy.id,
         connector_id = %policy.connector_id,
         error = %error,
         "failed to resolve WebDAV streaming direct upload eligibility"
     );
-    FsError::GeneralFailure
+    DavBackendError::new(DavBackendErrorKind::Internal)
 }
 
-fn declared_size_u64(value: i64) -> Result<u64, FsError> {
-    i64_to_u64(value, "webdav declared_size").map_err(|_| FsError::GeneralFailure)
+fn declared_size_u64(value: i64) -> Result<u64, DavBackendError> {
+    i64_to_u64(value, "webdav declared_size").map_err(|_| DavBackendError::new(DavBackendErrorKind::Internal))
 }
 
-fn written_size_i64(value: u64) -> Result<i64, FsError> {
-    u64_to_i64(value, "webdav written bytes").map_err(|_| FsError::GeneralFailure)
+fn written_size_i64(value: u64) -> Result<i64, DavBackendError> {
+    u64_to_i64(value, "webdav written bytes").map_err(|_| DavBackendError::new(DavBackendErrorKind::Internal))
 }
 
 impl Drop for AsterDavWriteHandle {
@@ -480,8 +494,8 @@ impl Drop for AsterDavWriteHandle {
 
 impl DavWriteHandle for AsterDavWriteHandle {
     async fn write_bytes(&mut self, buf: Bytes) -> Result<(), DavBackendError> {
-        if let Some(error) = self.failure {
-            return Err(error.into());
+        if let Some(error) = self.failure.clone() {
+            return Err(error);
         }
         let (written, declared) = match &self.mode {
             WriteMode::Write {
@@ -495,7 +509,7 @@ impl DavWriteHandle for AsterDavWriteHandle {
                 ..
             } => (*written, Some(*declared_size)),
         };
-        let result: Result<(), FsError> = async {
+        let result: Result<(), DavBackendError> = async {
             // Validate before hashing, file I/O or passing bytes to a remote driver.
             let next_written = self.limits.next_size(written, buf.len(), declared)?;
             match &mut self.mode {
@@ -506,10 +520,10 @@ impl DavWriteHandle for AsterDavWriteHandle {
                     ..
                 } => {
                     file.as_mut()
-                        .ok_or(FsError::GeneralFailure)?
+                        .ok_or(DavBackendError::new(DavBackendErrorKind::Internal))?
                         .write_all(&buf)
                         .await
-                        .map_err(|_| FsError::GeneralFailure)?;
+                        .map_err(|_| DavBackendError::new(DavBackendErrorKind::Internal))?;
                     if let Some(hasher) = hasher {
                         hasher.update(&buf);
                     }
@@ -520,28 +534,28 @@ impl DavWriteHandle for AsterDavWriteHandle {
                 } => {
                     writer
                         .as_mut()
-                        .ok_or(FsError::GeneralFailure)?
+                        .ok_or(DavBackendError::new(DavBackendErrorKind::Internal))?
                         .write_all(&buf)
                         .await
-                        .map_err(|_| FsError::GeneralFailure)?;
+                        .map_err(|_| DavBackendError::new(DavBackendErrorKind::Internal))?;
                     *written = next_written;
                 }
             }
             Ok(())
         }
         .await;
-        if let Err(error) = result {
-            self.failure = Some(error);
+        if let Err(error) = &result {
+            self.failure = Some(error.clone());
             self.cleanup().await;
         }
-        result.map_err(Into::into)
+        result
     }
 
-    async fn finish(mut self) -> Result<(), DavBackendError> {
-        if let Some(error) = self.failure {
-            return Err(error.into());
+    async fn finish(mut self) -> Result<(), DavWriteError> {
+        if let Some(error) = self.failure.clone() {
+            return Err(DavWriteError::Backend(error));
         }
-        let result: Result<(), FsError> = match &mut self.mode {
+        let result: Result<(), DavWriteError> = match &mut self.mode {
             WriteMode::Write {
                 state,
                 scope,
@@ -561,10 +575,10 @@ impl DavWriteHandle for AsterDavWriteHandle {
                 ..
             } => {
                 file.as_mut()
-                    .ok_or(FsError::GeneralFailure)?
+                    .ok_or(DavBackendError::new(DavBackendErrorKind::Internal))?
                     .flush()
                     .await
-                    .map_err(|_| FsError::GeneralFailure)?;
+                    .map_err(|_| DavBackendError::new(DavBackendErrorKind::Internal))?;
                 drop(file.take());
 
                 let written_size = written_size_i64(*written)?;
@@ -577,11 +591,11 @@ impl DavWriteHandle for AsterDavWriteHandle {
                         filename,
                         "WebDAV upload size mismatch"
                     );
-                    return Err(FsError::BadRequest.into());
+                    return Err(DavBackendError::new(DavBackendErrorKind::InvalidInput).into());
                 }
                 let precomputed_hash = hasher
                     .take()
-                    .map(|hasher| aster_forge_crypto::sha256_digest_to_hex(&hasher.finalize()));
+                    .map(|hasher| aster_forge_crypto::bytes_to_hex(&hasher.finalize()));
                 let resolved_policy_hint = resolved_policy
                     .clone()
                     .filter(|_| declared_size == &Some(written_size));
@@ -622,7 +636,7 @@ impl DavWriteHandle for AsterDavWriteHandle {
                     },
                 )
                 .await
-                .map_err(map_store_error)?;
+                .map_err(map_store_error_to_write)?;
                 let details = crate::services::files::file::audit_location_details_for_model(
                     state, *scope, &stored,
                 )
@@ -661,14 +675,14 @@ impl DavWriteHandle for AsterDavWriteHandle {
             } => {
                 writer
                     .take()
-                    .ok_or(FsError::GeneralFailure)?
+                    .ok_or(DavBackendError::new(DavBackendErrorKind::Internal))?
                     .shutdown()
                     .await
-                    .map_err(|_| FsError::GeneralFailure)?;
+                    .map_err(|_| DavBackendError::new(DavBackendErrorKind::Internal))?;
 
-                let upload_result = upload_task.as_mut().ok_or(FsError::GeneralFailure)?.await;
+                let upload_result = upload_task.as_mut().ok_or(DavBackendError::new(DavBackendErrorKind::Internal))?.await;
                 upload_task.take();
-                let upload_result = upload_result.map_err(|_| FsError::GeneralFailure)?;
+                let upload_result = upload_result.map_err(|_| DavBackendError::new(DavBackendErrorKind::Internal))?;
                 if let Err(error) = upload_result {
                     if let Some(prepared_upload) = prepared_upload.take() {
                         storage::cleanup_preuploaded_blob_upload(
@@ -678,7 +692,7 @@ impl DavWriteHandle for AsterDavWriteHandle {
                         )
                         .await;
                     }
-                    return Err(map_store_error(error));
+                    return Err(map_store_error_to_write(error));
                 }
 
                 if *written != declared_size_u64(*declared_size)? {
@@ -690,10 +704,10 @@ impl DavWriteHandle for AsterDavWriteHandle {
                         )
                         .await;
                     }
-                    return Err(FsError::BadRequest.into());
+                    return Err(DavBackendError::new(DavBackendErrorKind::InvalidInput).into());
                 }
 
-                let prepared_upload = prepared_upload.take().ok_or(FsError::GeneralFailure)?;
+                let prepared_upload = prepared_upload.take().ok_or(DavBackendError::new(DavBackendErrorKind::Internal))?;
                 let audit_action = if existing_file_id.is_some() {
                     audit::AuditAction::FileEdit
                 } else {
@@ -722,7 +736,7 @@ impl DavWriteHandle for AsterDavWriteHandle {
                     },
                 )
                 .await
-                .map_err(map_store_error)?;
+                .map_err(map_store_error_to_write)?;
                 let details = crate::services::files::file::audit_location_details_for_model(
                     state, *scope, &stored,
                 )
@@ -741,7 +755,7 @@ impl DavWriteHandle for AsterDavWriteHandle {
                 Ok(())
             }
         };
-        result.map_err(Into::into)
+        result
     }
 
     async fn abort(mut self) -> Result<(), DavBackendError> {
@@ -750,19 +764,18 @@ impl DavWriteHandle for AsterDavWriteHandle {
     }
 }
 
-fn map_store_error(error: crate::errors::AsterError) -> DavBackendError {
+fn map_store_error_to_write(error: crate::errors::AsterError) -> DavWriteError {
     tracing::warn!("WebDAV store failed: {error}");
-    let kind = match &error {
-        crate::errors::AsterError::FileTooLarge(_) => DavBackendErrorKind::PayloadTooLarge,
-        crate::errors::AsterError::StorageQuotaExceeded(_) => {
-            DavBackendErrorKind::InsufficientStorage
-        }
-        crate::errors::AsterError::ResourceLocked(_) => DavBackendErrorKind::Locked,
-        crate::errors::AsterError::AuthForbidden(_) => DavBackendErrorKind::Forbidden,
-        _ if file_repo::is_any_duplicate_name_error(&error) => DavBackendErrorKind::AlreadyExists,
-        _ => DavBackendErrorKind::Internal,
-    };
-    DavBackendError::new(kind)
+    match error {
+        crate::errors::AsterError::PreconditionFailed(_) => DavWriteError::PreconditionFailed,
+        crate::errors::AsterError::ResourceLocked(_) => DavWriteError::Locked(
+            DavLockRefusal::NotUsable {
+                lock_root: aster_forge_webdav::path::DavPath::root(),
+                checked: aster_forge_webdav::path::DavPath::root(),
+            },
+        ),
+        error => DavWriteError::Backend(super::to_backend_error(error)),
+    }
 }
 
 #[cfg(test)]

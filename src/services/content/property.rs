@@ -126,7 +126,7 @@ pub async fn set(
         ));
     }
 
-    let txn = aster_forge_db::transaction::begin(state.writer_db()).await?;
+    let txn = aster_forge_db::transaction::begin_write(state.writer_db()).await?;
     let scope = crate::services::workspace::storage::WorkspaceStorageScope::Personal { user_id };
     let before = crate::services::workspace::activity::ResourceSnapshot::lock(
         &txn,
@@ -175,7 +175,7 @@ pub async fn delete(
 
     ensure_user_namespace_mutable(namespace)?;
 
-    let txn = aster_forge_db::transaction::begin(state.writer_db()).await?;
+    let txn = aster_forge_db::transaction::begin_write(state.writer_db()).await?;
     let scope = crate::services::workspace::storage::WorkspaceStorageScope::Personal { user_id };
     let before = crate::services::workspace::activity::ResourceSnapshot::lock(
         &txn,
