@@ -40,10 +40,7 @@ pub use super::storage_policy::{
     serialize_storage_policy_allowed_types,
 };
 pub use super::tag::TagScopeType;
-pub use super::task::{
-    BackgroundTaskKind, BackgroundTaskStatus, StoredLockOwnerInfo, StoredTaskPayload,
-    StoredTaskResult, StoredTaskRuntime, StoredTaskSteps,
-};
+pub use super::task::{BackgroundTaskKind, BackgroundTaskStatus, StoredLockOwnerInfo};
 pub use super::team::TeamMemberRole;
 pub use super::upload_session::{UploadChunkOrdering, UploadScheduling, UploadSessionKind};
 pub use super::user::{AvatarSource, UserRole, UserStatus};

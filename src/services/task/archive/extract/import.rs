@@ -1,16 +1,15 @@
 //! 归档解包任务子模块：`import`。
 
-use aster_forge_tasks::TaskExecutionContext;
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 
-use aster_forge_tasks::{TaskStepInfo, set_task_step_active};
+use aster_forge_tasks::{TaskContext, TaskProgress, TaskStepInfo, set_task_step_active};
 
 use crate::errors::{AsterError, MapAsterErr, Result};
 use crate::runtime::PrimaryAppState;
 use crate::services::{
     task::{
-        archive::common::create_folder_exact_in_scope, mark_task_progress,
+        archive::common::create_folder_exact_in_scope,
         steps::TASK_STEP_IMPORT_RESULT,
     },
     workspace::storage,
@@ -35,14 +34,13 @@ pub(super) struct ArchiveExtractImportSummary {
 
 pub(super) async fn materialize_archive_extract_stage(
     state: &PrimaryAppState,
-    context: &TaskExecutionContext,
+    context: &TaskContext,
     scope: WorkspaceStorageScope,
     stage_root: &Path,
     extracted_bytes: i64,
     root_folder: &folder::Model,
     steps: &mut [TaskStepInfo],
 ) -> Result<ArchiveExtractImportSummary> {
-    let lease_guard = context.lease_guard();
     context.ensure_active()?;
     let tree = collect_staged_archive_tree(stage_root)?;
     let mut folder_ids = HashMap::new();
@@ -78,7 +76,7 @@ pub(super) async fn materialize_archive_extract_stage(
             Some(parent_id),
             name,
             &crate::db::repository::task_resource_publication_repo::TaskResourcePublication::new(
-                context.lease_guard().lease(),
+                context,
                 &format!("directory:{}", relative_dir.to_string_lossy()),
             ),
         )
@@ -111,7 +109,7 @@ pub(super) async fn materialize_archive_extract_stage(
         })?;
         let publication =
             crate::db::repository::task_resource_publication_repo::TaskResourcePublication::new(
-                context.lease_guard().lease(),
+                context,
                 &format!("file:{}", relative_file.to_string_lossy()),
             );
         let already_published = publication.find_file(state.writer_db()).await?.is_some();
@@ -147,18 +145,20 @@ pub(super) async fn materialize_archive_extract_stage(
             TASK_STEP_IMPORT_RESULT,
             Some(&status_text),
             Some((imported_bytes, extracted_bytes)),
+            chrono::Utc::now(),
         )?;
-        mark_task_progress(
-            state,
-            lease_guard,
-            extracted_bytes
-                .checked_add(imported_bytes)
-                .ok_or_else(|| AsterError::internal_error("archive extract progress overflow"))?,
-            total_progress,
-            Some(&status_text),
-            steps,
-        )
-        .await?;
+        context
+            .progress(TaskProgress {
+                current: extracted_bytes
+                    .checked_add(imported_bytes)
+                    .ok_or_else(|| {
+                        AsterError::internal_error("archive extract progress overflow")
+                    })?,
+                total: total_progress,
+                text: Some(&status_text),
+                steps: Some(steps),
+            })
+            .await?;
     }
 
     Ok(summary)

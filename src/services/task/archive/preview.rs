@@ -1,8 +1,15 @@
 //! 归档预览任务子模块。
 
-use aster_forge_tasks::TaskExecutionContext;
-use aster_forge_tasks::{set_task_step_active, set_task_step_succeeded};
+use std::num::NonZeroU32;
 
+use aster_forge_tasks::{
+    EnsuredTask, NewTask, TaskContext, TaskFailure, TaskHandler, TaskKind, TaskKindName,
+    TaskLaneName, TaskProgress, TaskRun, TaskStepSpec, set_task_step_active,
+    set_task_step_succeeded,
+};
+use chrono::Utc;
+
+use super::ArchivePreviewRetryPolicy;
 use crate::api::api_error_code::ApiErrorCode;
 use crate::db::repository::file_repo;
 use crate::errors::{AsterError, Result};
@@ -10,19 +17,243 @@ use crate::runtime::{PrimaryAppState, SharedRuntimeState, TaskRuntimeState};
 use crate::services::{
     files::archive::preview,
     task::{
-        cleanup_task_temp_dir_for_lease, create_typed_task_record, mark_task_progress,
-        mark_task_succeeded,
-        spec::{self, ArchivePreviewGenerateTask, decode_payload_as},
+        owner::{self, TaskOwner},
         steps::{
             TASK_STEP_DOWNLOAD_SOURCE, TASK_STEP_PERSIST_MANIFEST, TASK_STEP_SCAN_ARCHIVE,
-            TASK_STEP_WAITING, parse_task_steps_json,
+            TASK_STEP_WAITING,
         },
         types::{ArchivePreviewTaskPayload, ArchivePreviewTaskResult},
     },
     workspace::storage::WorkspaceStorageScope,
 };
-use aster_drive_model::entities::{background_task, file, file_blob};
-use aster_drive_model::types::{BackgroundTaskKind, BackgroundTaskStatus};
+use aster_drive_model::entities::{file, file_blob};
+
+pub(super) const ARCHIVE_PREVIEW_STEPS: &[TaskStepSpec] = &[
+    TaskStepSpec {
+        key: TASK_STEP_WAITING,
+        title: "Waiting",
+    },
+    TaskStepSpec {
+        key: TASK_STEP_DOWNLOAD_SOURCE,
+        title: "Download source archive",
+    },
+    TaskStepSpec {
+        key: TASK_STEP_SCAN_ARCHIVE,
+        title: "Scan archive manifest",
+    },
+    TaskStepSpec {
+        key: TASK_STEP_PERSIST_MANIFEST,
+        title: "Persist manifest",
+    },
+];
+
+pub(crate) struct ArchivePreviewHandler {
+    state: PrimaryAppState,
+}
+
+impl ArchivePreviewHandler {
+    pub(super) fn new(state: PrimaryAppState) -> Self {
+        Self { state }
+    }
+}
+
+impl TaskKind for ArchivePreviewHandler {
+    const KIND: TaskKindName = TaskKindName::new("archive_preview_generate");
+    const STEPS: &'static [TaskStepSpec] = ARCHIVE_PREVIEW_STEPS;
+    type Payload = ArchivePreviewTaskPayload;
+    type Output = ArchivePreviewTaskResult;
+}
+
+impl TaskHandler for ArchivePreviewHandler {
+    const LANE: TaskLaneName = super::super::LANE_ARCHIVE;
+    const MAX_ATTEMPTS: NonZeroU32 = super::super::THREE_ATTEMPTS;
+    type Error = AsterError;
+
+    async fn run(
+        &self,
+        task: TaskRun<'_, Self::Payload>,
+        ctx: &TaskContext,
+    ) -> Result<Self::Output> {
+        let state = &self.state;
+        let payload = task.payload();
+        let view = task.task();
+        let mut steps = view.steps()?;
+        let at = Utc::now();
+        set_task_step_succeeded(
+            &mut steps,
+            TASK_STEP_WAITING,
+            Some("Worker claimed task"),
+            None,
+            at,
+        )?;
+        let source_file = file_repo::find_by_id(state.writer_db(), payload.file_id).await?;
+        ensure_source_file_matches_payload(&source_file, payload)?;
+        let archive_format = preview::ensure_archive_preview_source_supported(&source_file)?;
+        let limits = preview::ArchivePreviewLimits::from_runtime_config(
+            state.runtime_config(),
+            aster_drive_model::types::ArchiveFilenameEncoding::Auto,
+            archive_format,
+        )?;
+        if limits.task_signature != payload.limit_signature {
+            return Err(preview::archive_preview_validation_error(
+                ApiErrorCode::ArchivePreviewRejected,
+                "archive preview limits changed before generation completed",
+            ));
+        }
+        if source_file.size > limits.max_source_bytes {
+            return Err(preview::archive_preview_validation_error(
+                ApiErrorCode::ArchivePreviewSourceTooLarge,
+                format!(
+                    "source archive size {} exceeds archive preview limit {}",
+                    source_file.size, limits.max_source_bytes
+                ),
+            ));
+        }
+        let blob = file_repo::find_blob_by_id(state.writer_db(), source_file.blob_id).await?;
+        ensure_source_blob_matches_payload(&blob, payload)?;
+
+        let policy = state.policy_snapshot().get_policy_or_err(blob.policy_id)?;
+        let driver = state.driver_registry().get_driver(&policy)?;
+        let use_range_scan = driver.supports_efficient_range();
+        let source_archive_path = if use_range_scan {
+            ctx.ensure_active()?;
+            set_task_step_succeeded(
+                &mut steps,
+                TASK_STEP_DOWNLOAD_SOURCE,
+                Some("Source archive range reader ready"),
+                Some((1, 4)),
+                Utc::now(),
+            )?;
+            None
+        } else {
+            ctx.ensure_active()?;
+            set_task_step_active(
+                &mut steps,
+                TASK_STEP_DOWNLOAD_SOURCE,
+                Some("Downloading source archive"),
+                None,
+                Utc::now(),
+            )?;
+            ctx.progress(TaskProgress {
+                current: 0,
+                total: 4,
+                text: Some("Downloading source archive"),
+                steps: Some(&steps),
+            })
+            .await?;
+            let task_temp_dir = ctx.temp_dir().to_path_buf();
+            std::fs::create_dir_all(&task_temp_dir).map_err(|error| {
+                AsterError::storage_driver_error(format!(
+                    "create archive preview task temp dir: {error}"
+                ))
+            })?;
+            let source_archive_path =
+                task_temp_dir.join(archive_format.temp_file_name());
+            preview::download_blob_to_temp(
+                state,
+                ctx,
+                &source_file,
+                &blob,
+                &source_archive_path,
+            )
+            .await?;
+            set_task_step_succeeded(
+                &mut steps,
+                TASK_STEP_DOWNLOAD_SOURCE,
+                Some("Source archive downloaded"),
+                Some((1, 4)),
+                Utc::now(),
+            )?;
+            Some(source_archive_path)
+        };
+        ctx.ensure_active()?;
+        let at = Utc::now();
+        set_task_step_active(
+            &mut steps,
+            TASK_STEP_SCAN_ARCHIVE,
+            Some("Scanning archive manifest"),
+            Some((1, 4)),
+            at,
+        )?;
+        ctx.progress(TaskProgress {
+            current: 1,
+            total: 4,
+            text: Some("Scanning archive manifest"),
+            steps: Some(&steps),
+        })
+        .await?;
+        let manifest = match source_archive_path {
+            Some(source_archive_path) => {
+                preview::scan_manifest_from_temp(&source_file, &blob, &source_archive_path, &limits)
+                    .await?
+            }
+            None => {
+                preview::scan_manifest_from_storage_range(&source_file, &blob, driver, &limits)
+                    .await?
+            }
+        };
+        ctx.ensure_active()?;
+        let at = Utc::now();
+        set_task_step_succeeded(
+            &mut steps,
+            TASK_STEP_SCAN_ARCHIVE,
+            Some("Archive manifest scanned"),
+            Some((3, 4)),
+            at,
+        )?;
+        set_task_step_active(
+            &mut steps,
+            TASK_STEP_PERSIST_MANIFEST,
+            Some("Saving archive manifest"),
+            Some((3, 4)),
+            at,
+        )?;
+        ctx.progress(TaskProgress {
+            current: 3,
+            total: 4,
+            text: Some("Saving archive manifest"),
+            steps: Some(&steps),
+        })
+        .await?;
+
+        preview::store_cached_manifest(state, &source_file, &blob, &limits, &manifest).await?;
+        set_task_step_succeeded(
+            &mut steps,
+            TASK_STEP_PERSIST_MANIFEST,
+            Some("Archive manifest ready"),
+            Some((4, 4)),
+            Utc::now(),
+        )?;
+
+        let result = ArchivePreviewTaskResult {
+            file_id: source_file.id,
+            source_blob_id: blob.id,
+            source_hash: blob.hash.clone(),
+            entry_count: manifest.entry_count,
+            file_count: manifest.file_count,
+            directory_count: manifest.directory_count,
+            truncated: manifest.entries_truncated(),
+        };
+        ctx.progress(TaskProgress {
+            current: 4,
+            total: 4,
+            text: Some("Archive preview ready"),
+            steps: Some(&steps),
+        })
+        .await?;
+        Ok(result)
+    }
+
+    fn failure(&self, error: &AsterError) -> TaskFailure {
+        TaskFailure::new(
+            <ArchivePreviewRetryPolicy as crate::services::task::retry::TaskRetryPolicy>::retry_class(
+                error,
+            ),
+            error.code(),
+            error,
+        )
+    }
+}
 
 pub(crate) async fn ensure_archive_preview_task(
     state: &impl TaskRuntimeState,
@@ -32,31 +263,6 @@ pub(crate) async fn ensure_archive_preview_task(
 ) -> Result<()> {
     let display_name =
         archive_preview_task_display_name(source_file.id, blob.id, &blob.hash, limit_signature);
-    if let Some(existing) =
-        crate::db::repository::background_task_repo::find_latest_by_kind_and_display_name(
-            state.writer_db(),
-            BackgroundTaskKind::ArchivePreviewGenerate,
-            &display_name,
-        )
-        .await?
-    {
-        match existing.status {
-            BackgroundTaskStatus::Pending
-            | BackgroundTaskStatus::Processing
-            | BackgroundTaskStatus::Canceling
-            | BackgroundTaskStatus::Retry => {
-                state.task_wakeup().notify();
-                return Ok(());
-            }
-            BackgroundTaskStatus::Failed => {
-                return Err(preview::map_failed_task_error(
-                    existing.last_error.as_deref(),
-                ));
-            }
-            BackgroundTaskStatus::Succeeded | BackgroundTaskStatus::Canceled => {}
-        }
-    }
-
     let payload = ArchivePreviewTaskPayload {
         file_id: source_file.id,
         source_file_name: source_file.name.clone(),
@@ -64,10 +270,36 @@ pub(crate) async fn ensure_archive_preview_task(
         source_hash: blob.hash.clone(),
         limit_signature: limit_signature.to_string(),
     };
-    let scope = archive_preview_task_scope(source_file)?;
-    create_typed_task_record::<ArchivePreviewGenerateTask>(state, scope, &display_name, &payload)
-        .await?;
-    Ok(())
+    let owner = TaskOwner::from_scope(archive_preview_task_scope(source_file)?);
+    let target = format!(
+        "archive_preview:{}:{}:{}:{}",
+        source_file.id, blob.id, blob.hash, limit_signature
+    );
+    let task = NewTask::<ArchivePreviewHandler>::new(display_name, payload).target(target);
+    let task = match owner.subject() {
+        Some(subject) => task.subject(subject),
+        None => task,
+    };
+    let ensured = state.task_queue().ensure(task).await?;
+    let view = ensured.task();
+    if owner::find(state.writer_db(), view.id()).await?.is_none() {
+        owner::ensure_on(state.writer_db(), view.id(), owner).await?;
+    }
+    tracing::debug!(
+        task_id = view.id(),
+        outcome = ensured.as_str(),
+        "archive preview task ensured"
+    );
+    match ensured {
+        EnsuredTask::Enqueued(_) | EnsuredTask::AlreadyActive(_) => Ok(()),
+        EnsuredTask::PreviouslyFailed(view) => Err(preview::map_failed_task_error(
+            view.error().map(|(_, message)| message),
+        )),
+        // No dedupe key is set, so Forge cannot answer `DedupeKeyHeld`; if that
+        // ever changes, nothing was queued and nothing is running, so the
+        // preview is reported unavailable instead of pending forever.
+        EnsuredTask::DedupeKeyHeld(_) => Err(preview::map_failed_task_error(None)),
+    }
 }
 
 fn archive_preview_task_scope(source_file: &file::Model) -> Result<WorkspaceStorageScope> {
@@ -103,194 +335,6 @@ fn archive_preview_task_display_name(
     format!(
         "Generate archive preview for file #{file_id} blob #{blob_id} {source_hash_short} {limit_hash_short}"
     )
-}
-
-pub(super) async fn process_archive_preview_task(
-    state: &PrimaryAppState,
-    task: &background_task::Model,
-    context: TaskExecutionContext,
-) -> Result<()> {
-    let lease_guard = context.lease_guard().clone();
-    let result = async {
-        let payload = decode_payload_as::<ArchivePreviewGenerateTask>(task)?;
-        let mut steps = parse_task_steps_json(task.steps_json.as_ref().map(|raw| raw.as_ref()))?;
-        set_task_step_succeeded(
-            &mut steps,
-            TASK_STEP_WAITING,
-            Some("Worker claimed task"),
-            None,
-        )?;
-        let source_file = file_repo::find_by_id(state.writer_db(), payload.file_id).await?;
-        ensure_source_file_matches_payload(&source_file, &payload)?;
-        let archive_format = preview::ensure_archive_preview_source_supported(&source_file)?;
-        let limits = preview::ArchivePreviewLimits::from_runtime_config(
-            state.runtime_config(),
-            aster_drive_model::types::ArchiveFilenameEncoding::Auto,
-            archive_format,
-        )?;
-        if limits.task_signature != payload.limit_signature {
-            return Err(preview::archive_preview_validation_error(
-                ApiErrorCode::ArchivePreviewRejected,
-                "archive preview limits changed before generation completed",
-            ));
-        }
-        if source_file.size > limits.max_source_bytes {
-            return Err(preview::archive_preview_validation_error(
-                ApiErrorCode::ArchivePreviewSourceTooLarge,
-                format!(
-                    "source archive size {} exceeds archive preview limit {}",
-                    source_file.size, limits.max_source_bytes
-                ),
-            ));
-        }
-        let blob = file_repo::find_blob_by_id(state.writer_db(), source_file.blob_id).await?;
-        ensure_source_blob_matches_payload(&blob, &payload)?;
-
-        let policy = state.policy_snapshot().get_policy_or_err(blob.policy_id)?;
-        let driver = state.driver_registry().get_driver(&policy)?;
-        let use_range_scan = driver.supports_efficient_range();
-        let source_archive_path = if use_range_scan {
-            context.ensure_active()?;
-            set_task_step_succeeded(
-                &mut steps,
-                TASK_STEP_DOWNLOAD_SOURCE,
-                Some("Source archive range reader ready"),
-                Some((1, 4)),
-            )?;
-            None
-        } else {
-            context.ensure_active()?;
-            set_task_step_active(
-                &mut steps,
-                TASK_STEP_DOWNLOAD_SOURCE,
-                Some("Downloading source archive"),
-                None,
-            )?;
-            mark_task_progress(
-                state,
-                &lease_guard,
-                0,
-                4,
-                Some("Downloading source archive"),
-                &steps,
-            )
-            .await?;
-            let task_temp_dir = aster_forge_tasks::prepare_task_temp_dir_in_root(
-                &state.config().server.temp_dir,
-                lease_guard.lease(),
-            )
-            .await?;
-            let source_archive_path =
-                std::path::Path::new(&task_temp_dir).join(archive_format.temp_file_name());
-            preview::download_blob_to_temp(
-                state,
-                &context,
-                &source_file,
-                &blob,
-                &source_archive_path,
-            )
-            .await?;
-            set_task_step_succeeded(
-                &mut steps,
-                TASK_STEP_DOWNLOAD_SOURCE,
-                Some("Source archive downloaded"),
-                Some((1, 4)),
-            )?;
-            Some(source_archive_path)
-        };
-        context.ensure_active()?;
-        set_task_step_active(
-            &mut steps,
-            TASK_STEP_SCAN_ARCHIVE,
-            Some("Scanning archive manifest"),
-            Some((1, 4)),
-        )?;
-        mark_task_progress(
-            state,
-            &lease_guard,
-            1,
-            4,
-            Some("Scanning archive manifest"),
-            &steps,
-        )
-        .await?;
-        let manifest = match source_archive_path {
-            Some(source_archive_path) => {
-                preview::scan_manifest_from_temp(&source_file, &blob, &source_archive_path, &limits)
-                    .await?
-            }
-            None => {
-                preview::scan_manifest_from_storage_range(&source_file, &blob, driver, &limits)
-                    .await?
-            }
-        };
-        context.ensure_active()?;
-        set_task_step_succeeded(
-            &mut steps,
-            TASK_STEP_SCAN_ARCHIVE,
-            Some("Archive manifest scanned"),
-            Some((3, 4)),
-        )?;
-        set_task_step_active(
-            &mut steps,
-            TASK_STEP_PERSIST_MANIFEST,
-            Some("Saving archive manifest"),
-            Some((3, 4)),
-        )?;
-        mark_task_progress(
-            state,
-            &lease_guard,
-            3,
-            4,
-            Some("Saving archive manifest"),
-            &steps,
-        )
-        .await?;
-
-        preview::store_cached_manifest(state, &source_file, &blob, &limits, &manifest).await?;
-        cleanup_task_temp_dir_for_lease(&[&state.config().server.temp_dir], lease_guard.lease())
-            .await?;
-        set_task_step_succeeded(
-            &mut steps,
-            TASK_STEP_PERSIST_MANIFEST,
-            Some("Archive manifest ready"),
-            Some((4, 4)),
-        )?;
-
-        let result = ArchivePreviewTaskResult {
-            file_id: source_file.id,
-            source_blob_id: blob.id,
-            source_hash: blob.hash.clone(),
-            entry_count: manifest.entry_count,
-            file_count: manifest.file_count,
-            directory_count: manifest.directory_count,
-            truncated: manifest.entries_truncated(),
-        };
-        let result_json = spec::serialize_result::<ArchivePreviewGenerateTask>(&result)?;
-        mark_task_succeeded(
-            state,
-            &lease_guard,
-            Some(&result_json),
-            4,
-            4,
-            Some("Archive preview ready"),
-            &steps,
-        )
-        .await
-    }
-    .await;
-
-    if result.is_err()
-        && let Err(cleanup_error) =
-            cleanup_task_temp_dir_for_lease(&[&state.config().server.temp_dir], lease_guard.lease())
-                .await
-    {
-        tracing::warn!(
-            task_id = task.id,
-            "failed to cleanup archive preview temp dir after error: {cleanup_error}"
-        );
-    }
-    result
 }
 
 fn ensure_source_file_matches_payload(

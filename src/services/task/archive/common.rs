@@ -1,6 +1,5 @@
 //! 归档任务子模块：`common`。
 
-use aster_forge_tasks::TaskExecutionContext;
 use std::io::{Read, Write};
 use std::time::Instant;
 
@@ -18,6 +17,7 @@ use crate::storage::{DriverRegistry, PolicySnapshot};
 use aster_drive_model::entities::{file, folder};
 
 use super::selection::ArchiveBuildLimits;
+use crate::services::task::execution::TaskExecution;
 
 const MAX_AUTO_FOLDER_NAME_RETRIES: usize = 32;
 
@@ -224,7 +224,7 @@ pub(super) struct ArchiveSinkContext<'a> {
     pub db: &'a DatabaseConnection,
     pub driver_registry: &'a DriverRegistry,
     pub policy_snapshot: &'a PolicySnapshot,
-    pub execution: Option<&'a TaskExecutionContext>,
+    pub execution: Option<&'a dyn TaskExecution>,
 }
 
 pub(super) fn write_archive_to_sink<W, F>(
@@ -278,7 +278,7 @@ pub(super) fn write_archive_entries_to_sink<W, F, O>(
     output: W,
     mut on_progress: F,
     mut open_reader: O,
-    execution: Option<&TaskExecutionContext>,
+    execution: Option<&dyn TaskExecution>,
 ) -> Result<(W, i64)>
 where
     W: Write,
@@ -430,7 +430,7 @@ pub(super) fn is_archive_sink_disconnect_error_text(error_text: &str) -> bool {
 }
 
 pub(super) fn copy_reader_to_writer_with_execution<R: Read, W: Write>(
-    execution: Option<&TaskExecutionContext>,
+    execution: Option<&dyn TaskExecution>,
     reader: &mut R,
     writer: &mut W,
 ) -> Result<u64> {
@@ -438,7 +438,7 @@ pub(super) fn copy_reader_to_writer_with_execution<R: Read, W: Write>(
 }
 
 pub(super) fn copy_reader_to_writer_with_execution_and_expected_size<R: Read, W: Write>(
-    execution: Option<&TaskExecutionContext>,
+    execution: Option<&dyn TaskExecution>,
     reader: &mut R,
     writer: &mut W,
     expected_bytes: u64,
@@ -455,7 +455,7 @@ pub(super) fn copy_reader_to_writer_with_execution_and_expected_size<R: Read, W:
 }
 
 fn copy_reader_to_writer_internal<R: Read, W: Write>(
-    execution: Option<&TaskExecutionContext>,
+    execution: Option<&dyn TaskExecution>,
     reader: &mut R,
     writer: &mut W,
     expected: Option<(u64, &str)>,
@@ -509,7 +509,7 @@ fn copy_reader_to_writer_internal<R: Read, W: Write>(
     Ok(copied)
 }
 
-fn ensure_task_execution_active(execution: Option<&TaskExecutionContext>) -> Result<()> {
+fn ensure_task_execution_active(execution: Option<&dyn TaskExecution>) -> Result<()> {
     if let Some(execution) = execution {
         execution.ensure_active()?;
     }
@@ -533,12 +533,10 @@ mod tests {
     use std::thread;
     use std::time::Duration;
 
-    use tokio_util::sync::CancellationToken;
 
     use crate::services::task::{
         is_task_lease_renewal_timed_out, is_task_worker_shutdown_requested,
     };
-    use aster_forge_tasks::{TaskExecutionContext, TaskLease};
 
     use super::{
         archive_entry_requires_zip64, copy_reader_to_writer_with_execution,
@@ -571,6 +569,51 @@ mod tests {
         ));
     }
 
+    #[derive(Clone, Default)]
+    struct RenewalTimeoutAfterFirstChunk {
+        checks: std::sync::Arc<std::sync::atomic::AtomicUsize>,
+    }
+
+    impl crate::services::task::execution::TaskExecution for RenewalTimeoutAfterFirstChunk {
+        fn task_id(&self) -> i64 {
+            42
+        }
+
+        fn ensure_active(&self) -> Result<(), aster_forge_tasks::TaskStop> {
+            if self
+                .checks
+                .fetch_add(1, std::sync::atomic::Ordering::SeqCst)
+                == 0
+            {
+                Ok(())
+            } else {
+                Err(aster_forge_tasks::TaskStop::RenewalTimedOut)
+            }
+        }
+
+        fn stop_requested(
+            &self,
+        ) -> std::pin::Pin<
+            Box<dyn std::future::Future<Output = aster_forge_tasks::TaskStop> + Send + '_>,
+        > {
+            Box::pin(std::future::pending())
+        }
+
+        fn progress<'a>(
+            &'a self,
+            _progress: aster_forge_tasks::TaskProgress<'a>,
+        ) -> std::pin::Pin<
+            Box<
+                dyn std::future::Future<
+                        Output = Result<(), aster_forge_tasks::TaskStop>,
+                    > + Send
+                    + 'a,
+            >,
+        > {
+            Box::pin(async { Ok(()) })
+        }
+    }
+
     struct SlowSingleChunkReader {
         chunk: Vec<u8>,
         delay: Duration,
@@ -592,11 +635,7 @@ mod tests {
 
     #[test]
     fn copy_reader_to_writer_with_lease_stops_after_renewal_timeout() {
-        let context = TaskExecutionContext::new(
-            TaskLease::new(42, 7),
-            Duration::from_millis(20),
-            CancellationToken::new(),
-        );
+        let context = RenewalTimeoutAfterFirstChunk::default();
         let mut reader = SlowSingleChunkReader {
             chunk: b"chunk".to_vec(),
             delay: Duration::from_millis(30),
@@ -613,16 +652,9 @@ mod tests {
 
     #[test]
     fn copy_reader_to_writer_with_execution_stops_on_shutdown_before_reading() {
-        let shutdown_token = CancellationToken::new();
-        let context = TaskExecutionContext::new(
-            TaskLease::new(42, 7),
-            std::time::Duration::from_secs(60),
-            shutdown_token.clone(),
-        );
+        let context = TestTaskExecution::stopping(42, aster_forge_tasks::TaskStop::Shutdown);
         let mut reader = Cursor::new(b"abcdef".to_vec());
         let mut writer = Vec::new();
-
-        shutdown_token.cancel();
 
         let error = copy_reader_to_writer_with_execution(Some(&context), &mut reader, &mut writer)
             .expect_err("shutdown should stop blocking copy before reading");
