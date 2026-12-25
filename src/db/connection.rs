@@ -1,84 +1,95 @@
 //! Drive database configuration adapter backed by AsterForge.
 
-use crate::config::DatabaseConfig;
-use crate::errors::Result;
+use std::sync::Arc;
+
+use crate::errors::{AsterError, Result};
 use aster_drive_metrics::SharedMetricsRecorder;
-use sea_orm::DatabaseConnection;
+use aster_forge_db::{
+    DatabaseConfig, DatabaseConfigInput, DbOpenError, DbOpenErrorKind, DbWriter,
+};
 
-fn forge_database_config(cfg: &DatabaseConfig) -> aster_forge_db::DatabaseConfig {
-    aster_forge_db::DatabaseConfig {
-        url: cfg.url.clone(),
-        pool_size: cfg.pool_size,
-        retry_count: cfg.retry_count,
+/// Resolves the product's `[database]` section into the validated Forge configuration, with the
+/// instance's default SQLite file when the section names no URL.
+///
+/// # Errors
+///
+/// Returns a configuration error naming the refused rule; the value (URL or credentials) never
+/// enters the message.
+pub fn resolve_database_config(input: &DatabaseConfigInput) -> Result<DatabaseConfig> {
+    input
+        .clone()
+        .resolve(crate::config::paths::DEFAULT_CONFIG_SQLITE_DATABASE_URL)
+        .map_err(|problem| AsterError::config_error(problem.to_string()))
+}
+
+/// Opens the writer for `config`, recording database client metrics when the shared recorder
+/// has a provider. The reader attaches after migrations with
+/// [`DbWriter::attach_reader`](aster_forge_db::DbWriter::attach_reader).
+///
+/// # Errors
+///
+/// Returns a configuration error for a refused configuration or a database connection error for
+/// an unreachable or unsupported server.
+pub async fn open(config: &DatabaseConfig, metrics: &SharedMetricsRecorder) -> Result<DbWriter> {
+    let mut opener = config.opener();
+    let recorder = metrics.forge_recorder();
+    if let Some(provider) = recorder.provider() {
+        let db_metrics = aster_forge_metrics::DbClientMetrics::new(&provider)
+            .map_err(|error| AsterError::config_error(error.to_string()))?;
+        opener = opener.metrics(Arc::new(db_metrics));
     }
+    opener.open().await.map_err(map_open_error)
 }
 
-/// Connects to the configured database and installs the shared Forge metrics callback.
-pub async fn connect_with_metrics(
-    cfg: &DatabaseConfig,
-    metrics: SharedMetricsRecorder,
-) -> Result<DatabaseConnection> {
-    aster_forge_db::connect_with_metrics(&forge_database_config(cfg), metrics.forge_recorder())
-        .await
-        .map_err(Into::into)
-}
-
-/// Creates reader/writer handles for an existing writer connection.
-pub async fn connect_reader_for_writer_with_metrics(
-    cfg: &DatabaseConfig,
-    writer: DatabaseConnection,
-    metrics: SharedMetricsRecorder,
-) -> Result<aster_forge_db::DbHandles> {
-    aster_forge_db::connect_reader_for_writer_with_metrics(
-        &forge_database_config(cfg),
-        writer,
-        metrics.forge_recorder(),
-    )
-    .await
-    .map_err(Into::into)
+/// Maps Forge's typed open failures into product error classes at the open boundary.
+fn map_open_error(error: DbOpenError) -> AsterError {
+    match error.kind() {
+        DbOpenErrorKind::Misconfigured => AsterError::config_error(error.to_string()),
+        DbOpenErrorKind::Unreachable | DbOpenErrorKind::UnsupportedServer => {
+            AsterError::database_connection(error.to_string())
+        }
+    }
 }
 
 #[cfg(test)]
 mod tests {
-    use super::forge_database_config;
-    use crate::config::DatabaseConfig;
-    use sea_orm::ConnectionTrait;
+    use super::{open, resolve_database_config};
+    use aster_forge_db::{DatabaseConfig, DatabaseConfigInput, ExecuteSql as _};
+    use sea_orm::ConnectionTrait as _;
 
     #[test]
-    fn forge_config_preserves_drive_database_settings() {
-        let config = forge_database_config(&DatabaseConfig {
-            url: "sqlite://drive.db".into(),
+    fn resolve_fills_the_product_sqlite_default_and_keeps_the_settings() {
+        let config = resolve_database_config(&DatabaseConfigInput {
+            url: None,
             pool_size: 12,
             retry_count: 4,
-        });
-
-        assert_eq!(config.url.as_url(), Some("sqlite://drive.db"));
+        })
+        .expect("defaulting configuration should resolve");
+        assert_eq!(
+            config.url.as_url(),
+            Some(crate::config::paths::DEFAULT_CONFIG_SQLITE_DATABASE_URL)
+        );
         assert_eq!(config.pool_size, 12);
         assert_eq!(config.retry_count, 4);
     }
 
     #[test]
-    fn forge_config_preserves_structured_database_credentials() {
+    fn resolve_preserves_structured_database_credentials() {
         let raw_username = "drive user";
         let raw_password = "raw#[]{}^+=*@:/?%secret";
-        let config = forge_database_config(&DatabaseConfig {
-            url: aster_forge_db::DatabaseUrl::credentials(
-                "postgres://database.internal:5432/asterdrive",
-                Some(raw_username.to_string()),
-                Some(raw_password.to_string()),
-            ),
+        let url: aster_forge_utils::url::CredentialedUrl =
+            aster_forge_utils::url::CredentialedUrl::Credentials {
+                base_url: "postgres://database.internal:5432/asterdrive".to_string(),
+                username: Some(raw_username.to_string()),
+                password: Some(raw_password.to_string()),
+            };
+        let config = resolve_database_config(&DatabaseConfigInput {
+            url: Some(url.clone()),
             pool_size: 12,
             retry_count: 4,
-        });
-
-        assert_eq!(
-            config.url,
-            aster_forge_db::DatabaseUrl::credentials(
-                "postgres://database.internal:5432/asterdrive",
-                Some(raw_username.to_string()),
-                Some(raw_password.to_string()),
-            )
-        );
+        })
+        .expect("credentialed configuration should resolve");
+        assert_eq!(config.url, url);
         let debug = format!("{config:?}");
         assert!(!debug.contains(raw_username));
         assert!(!debug.contains(raw_password));
@@ -90,18 +101,20 @@ mod tests {
             "sqlite://windows\\sqlite-url-{}?mode=memory&cache=shared",
             uuid::Uuid::new_v4()
         );
-        let db = super::connect_with_metrics(
+        let writer = open(
             &DatabaseConfig {
                 url: url.into(),
                 pool_size: 10,
                 retry_count: 0,
             },
-            aster_drive_metrics::NoopMetrics::arc(),
+            &aster_drive_metrics::NoopMetrics::arc(),
         )
         .await
         .expect("Forge-backed connection should accept Windows-style SQLite URLs");
 
-        db.execute_unprepared("SELECT 1;")
+        writer
+            .writer()
+            .execute_sql("SELECT 1;")
             .await
             .expect("SQLite query should succeed");
     }
@@ -113,18 +126,15 @@ mod tests {
             pool_size: 4,
             retry_count: 0,
         };
-        let writer = super::connect_with_metrics(&cfg, aster_drive_metrics::NoopMetrics::arc())
+        let writer = open(&cfg, &aster_drive_metrics::NoopMetrics::arc())
             .await
             .expect("SQLite memory writer should connect");
-        let handles = super::connect_reader_for_writer_with_metrics(
-            &cfg,
-            writer,
-            aster_drive_metrics::NoopMetrics::arc(),
-        )
-        .await
-        .expect("SQLite memory handles should connect");
+        let handles = writer
+            .attach_reader()
+            .await
+            .expect("SQLite memory handles should connect");
 
-        assert!(!handles.sqlite_read_write_split());
+        assert!(!handles.is_sqlite_read_write_split());
         assert_eq!(
             handles.writer().get_database_backend(),
             handles.reader().get_database_backend()
@@ -142,28 +152,41 @@ mod tests {
             pool_size: 4,
             retry_count: 0,
         };
-        let writer = super::connect_with_metrics(&cfg, aster_drive_metrics::NoopMetrics::arc())
+        let writer = open(&cfg, &aster_drive_metrics::NoopMetrics::arc())
             .await
             .expect("SQLite writer should connect");
-        let handles = super::connect_reader_for_writer_with_metrics(
-            &cfg,
-            writer,
-            aster_drive_metrics::NoopMetrics::arc(),
-        )
-        .await
-        .expect("SQLite handles should connect");
+        let handles = writer
+            .attach_reader()
+            .await
+            .expect("SQLite handles should connect");
 
-        assert!(handles.sqlite_read_write_split());
+        assert!(handles.is_sqlite_read_write_split());
         handles
             .writer()
-            .execute_unprepared("CREATE TABLE reader_guard (id INTEGER PRIMARY KEY);")
+            .execute_sql("CREATE TABLE reader_guard (id INTEGER PRIMARY KEY);")
             .await
             .expect("Writer should create table");
 
         let write_result = handles
             .reader()
-            .execute_unprepared("INSERT INTO reader_guard (id) VALUES (1);")
+            .execute_sql("INSERT INTO reader_guard (id) VALUES (1);")
             .await;
         assert!(write_result.is_err(), "Reader pool must reject writes");
+    }
+
+    #[tokio::test]
+    async fn open_uses_the_compiled_backends_and_reports_refusals() {
+        let error = open(
+            &DatabaseConfig {
+                url: "mariadb://localhost/db".into(),
+                pool_size: 1,
+                retry_count: 0,
+            },
+            &aster_drive_metrics::NoopMetrics::arc(),
+        )
+        .await
+        .err()
+        .expect("unsupported URL scheme should be refused");
+        assert!(error.message().contains("unsupported database URL scheme"));
     }
 }

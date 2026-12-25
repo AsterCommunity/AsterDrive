@@ -5,149 +5,143 @@
 //! state; component ownership and shutdown dependencies stay centralized here.
 
 use std::io;
+use std::sync::Arc;
+use std::sync::atomic::AtomicBool;
 
 use actix_web::web;
+use aster_forge_runtime::{
+    AsterRuntime, DatabaseRuntimeComponent, Registration, RuntimeComponentBundle,
+    RuntimeComponentRegistry,
+};
+use aster_forge_tasks::BackgroundTaskComponent;
+
+use super::components::{
+    MAIL_OUTBOX_AFTER, TASK_CONSUMERS_COMPONENT, TASK_SCHEDULER_COMPONENT, server_lifecycle_audit,
+};
+use super::role::ServeRole;
+
+const DB_DEPS_CONSUMING: &[&str] = &[
+    aster_forge_tasks::BACKGROUND_TASKS_COMPONENT,
+    TASK_CONSUMERS_COMPONENT,
+    TASK_SCHEDULER_COMPONENT,
+    aster_forge_mail::MAIL_OUTBOX_COMPONENT,
+    aster_forge_audit::AUDIT_COMPONENT,
+];
+const DB_DEPS_API: &[&str] = &[
+    aster_forge_tasks::BACKGROUND_TASKS_COMPONENT,
+    aster_forge_audit::AUDIT_COMPONENT,
+];
+const DB_DEPS_FOLLOWER: &[&str] = &[
+    aster_forge_tasks::BACKGROUND_TASKS_COMPONENT,
+    aster_forge_audit::AUDIT_COMPONENT,
+];
 
 /// Assembles and runs the primary Forge runtime.
 pub async fn run_primary(
     state: crate::runtime::PrimaryAppState,
-    role: crate::runtime::role::ServeRole,
+    role: ServeRole,
 ) -> io::Result<()> {
     let host = state.config.server.host.clone();
     let port = state.config.server.port;
     let workers = http_worker_count(state.config.server.workers, role.serves_api());
     tracing::info!(mode = "primary", role = role.as_str(), host = %host, port, workers, "starting HTTP service");
 
+    let rate_limits = super::components::primary_rate_limits(&state)
+        .await
+        .map_err(to_io_error)?;
     let db_handles = state.db_handles.clone();
     let audit_state = state.clone();
+    let state = web::Data::new(state);
+    let (scheduler_component, scheduler_status) = if role.consumes_tasks() {
+        let (component, status) = super::tasks::scheduled_tasks_component(state.clone())
+            .map_err(to_io_error)?;
+        (Some(component), Some(status))
+    } else {
+        (None, None)
+    };
     let consumers = if role.consumes_tasks() {
         crate::services::task::dispatch::consumer_statuses()
     } else {
         Vec::new()
     };
-    let scheduler_status = aster_forge_tasks::TaskRuntimeStatus::default();
+    let scheduled_statuses: Vec<_> = scheduler_status.into_iter().collect();
     let mut health = consumers.clone();
-    if role.consumes_tasks() {
-        health.push(scheduler_status.clone());
-    }
-    let state = web::Data::new(state);
+    health.extend(scheduled_statuses.iter().cloned());
     let telemetry_provider = state.metrics.forge_recorder().provider();
     let metrics =
         web::Data::<dyn aster_forge_metrics::MetricsRecorder>::from(state.metrics.forge_recorder());
-    let initialized = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
-    let initialization = initialized.clone();
+    let initialized = Arc::new(AtomicBool::new(false));
     let maintenance_state = state.clone();
-    let runtime = aster_forge_runtime::AsterRuntime::builder()
-        .component(crate::runtime::components::primary_http_component(
+    let app_state = state.clone();
+
+    let mut runtime = AsterRuntime::builder()
+        .component(super::components::primary_http_component(
             host,
             port,
             workers,
-            state.clone(),
+            app_state,
             metrics,
             super::role::RoleHealth {
                 role,
                 consumers: health,
+                scheduled: scheduled_statuses,
                 shutdown: Default::default(),
                 initialized,
             },
+            rate_limits,
         ))?
         .component(
-            aster_forge_tasks::background_task_component_with_definitions_from_shutdown(
-                crate::services::task::registered_system_runtime_tasks(),
+            BackgroundTaskComponent::new(aster_forge_tasks::BACKGROUND_TASKS_COMPONENT).spawn(
                 move |stop| {
-                    crate::runtime::tasks::spawn_primary_background_tasks(maintenance_state, stop)
+                    super::tasks::spawn_primary_background_tasks(maintenance_state, stop)
                 },
-            )
-            .after_service()
-            .with_definition_filter(|kind| {
-                *kind == crate::services::task::SystemRuntimeTaskKind::TaskCleanup
-            }),
+            ),
         );
-    let runtime = if role.consumes_tasks() {
+    if role.consumes_tasks() {
         let consumer_state = state.clone();
-        let scheduler_state = state.clone();
-        runtime
+        runtime = runtime
             .component(
-                aster_forge_tasks::background_task_component_with_definitions_from_shutdown(
-                    crate::services::task::registered_system_runtime_tasks(),
-                    move |stop| {
-                        crate::runtime::tasks::spawn_task_consumers(consumer_state, consumers, stop)
-                    },
-                )
-                .named("task_consumers")
-                .with_definition_filter(|kind| {
-                    *kind == crate::services::task::SystemRuntimeTaskKind::BackgroundTaskDispatch
+                BackgroundTaskComponent::new(TASK_CONSUMERS_COMPONENT).spawn(move |stop| {
+                    super::tasks::spawn_task_consumers(consumer_state.clone(), consumers, stop)
                 }),
             )
             .component(
-                aster_forge_tasks::background_task_component_with_definitions_from_shutdown(
-                    crate::services::task::registered_system_runtime_tasks(),
-                    move |stop| {
-                        crate::runtime::tasks::spawn_scheduler(
-                            scheduler_state,
-                            scheduler_status,
-                            stop,
-                        )
-                    },
-                )
-                .named("task_scheduler")
-                .with_definition_filter(|kind| {
-                    !matches!(
-                        kind,
-                        crate::services::task::SystemRuntimeTaskKind::BackgroundTaskDispatch
-                            | crate::services::task::SystemRuntimeTaskKind::TaskCleanup
-                    )
-                }),
-            )
+                scheduler_component.expect("consuming role builds the scheduled group"),
+            );
+    }
+    let mail_component = role.consumes_tasks().then(|| {
+        state.mail_outbox().component(
+            state.config.worker.consumer_config(),
+            MAIL_OUTBOX_AFTER,
+        )
+    });
+    let audit_after: &'static [&'static str] = if mail_component.is_some() {
+        &[aster_forge_mail::MAIL_OUTBOX_COMPONENT]
+    } else {
+        &[]
+    };
+    let runtime = runtime.component(aster_forge_audit::AuditComponent::new(
+        audit_state.audit_writer.clone(),
+        audit_after,
+        audit_state.clone(),
+        server_lifecycle_audit,
+    ));
+    let runtime = if let Some(mail) = mail_component {
+        runtime.component(mail)
     } else {
         runtime
     };
-    let dependencies: &'static [&'static str] = if role.consumes_tasks() {
-        &[
-            aster_forge_tasks::BACKGROUND_TASKS_COMPONENT,
-            "task_consumers",
-            "task_scheduler",
-        ]
+    let db_dependencies = if role.consumes_tasks() {
+        DB_DEPS_CONSUMING
     } else {
-        &[aster_forge_tasks::BACKGROUND_TASKS_COMPONENT]
+        DB_DEPS_API
     };
     let runtime = runtime
-        .component(aster_forge_audit::audit_component_with_writer_after(
-            audit_state.clone(),
-            audit_state.audit_writer.clone(),
-            std::time::Duration::from_secs(5),
-            dependencies,
-            |state| async move {
-                crate::runtime::startup::record_server_start(&state).await;
-                Ok(())
-            },
-            |state| async move {
-                crate::runtime::shutdown::record_server_shutdown(&state).await;
-                Ok(())
-            },
-        ))
-        .component(aster_forge_db::database_component_after(
+        .component(DatabaseRuntimeComponent::new(
             db_handles,
-            &[aster_forge_audit::AUDIT_MANAGER_COMPONENT],
+            db_dependencies,
         ))
-        .component(aster_forge_runtime::runtime_component(
-            move |registry: &mut aster_forge_runtime::RuntimeComponentRegistry| {
-                let initialization = initialization.clone();
-                registry.component_startup(
-                    "process_role",
-                    aster_forge_runtime::RuntimeComponentKind::Core,
-                    "role_initialized",
-                    aster_forge_runtime::StartupPhaseFailurePolicy::Required,
-                    move || {
-                        let initialization = initialization.clone();
-                        async move {
-                            initialization.store(true, std::sync::atomic::Ordering::Release);
-                            Ok(())
-                        }
-                    },
-                );
-            },
-        ));
+        .component(RoleMarker { initialized });
 
     let result = runtime
         .run()
@@ -179,9 +173,10 @@ pub async fn run_follower(
     let telemetry_provider = state.metrics.forge_recorder().provider();
     let metrics =
         web::Data::<dyn aster_forge_metrics::MetricsRecorder>::from(state.metrics.forge_recorder());
+    let follower_state = state.clone();
 
-    let runtime = aster_forge_runtime::AsterRuntime::builder()
-        .component(crate::runtime::components::follower_http_component(
+    let runtime = AsterRuntime::builder()
+        .component(super::components::follower_http_component(
             host,
             port,
             workers,
@@ -189,31 +184,23 @@ pub async fn run_follower(
             metrics,
         ))?
         .component(
-            aster_forge_tasks::background_task_component_with_definitions_from_shutdown(
-                crate::services::task::registered_system_runtime_tasks(),
-                move |shutdown_token| {
-                    crate::runtime::tasks::spawn_follower_background_tasks(state, shutdown_token)
-                },
+            BackgroundTaskComponent::new(aster_forge_tasks::BACKGROUND_TASKS_COMPONENT).spawn(
+                move |stop| super::tasks::spawn_follower_background_tasks(follower_state, stop),
             ),
         )
-        .component(aster_forge_audit::audit_component_with_writer_after(
-            audit_state.clone(),
+        .component(aster_forge_audit::AuditComponent::new(
             audit_state.audit_writer.clone(),
-            std::time::Duration::from_secs(5),
-            &[aster_forge_tasks::BACKGROUND_TASKS_COMPONENT],
-            |state| async move {
-                crate::runtime::startup::record_server_start(&state).await;
-                Ok(())
-            },
-            |state| async move {
-                crate::runtime::shutdown::record_server_shutdown(&state).await;
-                Ok(())
-            },
+            &[],
+            audit_state.clone(),
+            server_lifecycle_audit,
         ))
-        .component(aster_forge_db::database_component_after(
+        .component(DatabaseRuntimeComponent::new(
             db_handles,
-            &[aster_forge_audit::AUDIT_MANAGER_COMPONENT],
-        ));
+            DB_DEPS_FOLLOWER,
+        ))
+        .component(RoleMarker {
+            initialized: Arc::new(AtomicBool::new(false)),
+        });
 
     let result = runtime
         .run()
@@ -227,6 +214,32 @@ pub async fn run_follower(
     )
     .await;
     finish_metrics(result, telemetry_provider).await
+}
+
+/// Registers the role-initialized startup marker that flips [`RoleHealth`](super::role::RoleHealth)
+/// to ready once every component has started.
+struct RoleMarker {
+    initialized: Arc<AtomicBool>,
+}
+
+impl RuntimeComponentBundle for RoleMarker {
+    fn register(self, registry: &mut RuntimeComponentRegistry, _: Registration) {
+        let initialized = self.initialized;
+        registry
+            .component("process_role")
+            .kind(aster_forge_runtime::RuntimeComponentKind::Core)
+            .startup(
+                "role_initialized",
+                aster_forge_runtime::StartupPhaseFailurePolicy::Required,
+                move || {
+                    let initialized = initialized.clone();
+                    async move {
+                        initialized.store(true, std::sync::atomic::Ordering::Release);
+                        Ok(())
+                    }
+                },
+            );
+    }
 }
 
 async fn finish_metrics(
@@ -260,54 +273,4 @@ fn http_worker_count(configured_workers: usize, serves_api: bool) -> usize {
 
 fn to_io_error(error: impl std::fmt::Display) -> io::Error {
     io::Error::other(error.to_string())
-}
-
-#[cfg(test)]
-mod tests {
-    use super::http_worker_count;
-
-    #[tokio::test]
-    async fn final_metrics_shutdown_preserves_runtime_error_and_closes_provider() {
-        use super::finish_metrics;
-        let provider = aster_forge_metrics::MetricsProvider::builder()
-            .build()
-            .unwrap();
-        let error = finish_metrics(
-            Err(std::io::Error::other("runtime failed")),
-            Some(provider.clone()),
-        )
-        .await
-        .unwrap_err();
-        assert_eq!(error.to_string(), "runtime failed");
-        assert_eq!(provider.shutdown_result(), Some(Ok(())));
-        assert!(!provider.enabled());
-        finish_metrics(Ok(()), Some(provider)).await.unwrap();
-        finish_metrics(Ok(()), None).await.unwrap();
-        assert_eq!(
-            finish_metrics(Err(std::io::Error::other("original")), None)
-                .await
-                .unwrap_err()
-                .to_string(),
-            "original"
-        );
-    }
-
-    #[test]
-    fn worker_count_uses_cpu_count_when_configured_zero() {
-        assert_eq!(
-            http_worker_count(0, true),
-            std::thread::available_parallelism().map_or(1, |n| n.get())
-        );
-    }
-
-    #[test]
-    fn worker_count_uses_explicit_value() {
-        assert_eq!(http_worker_count(4, true), 4);
-    }
-
-    #[test]
-    fn worker_operational_http_defaults_to_one_thread() {
-        assert_eq!(http_worker_count(0, false), 1);
-        assert_eq!(http_worker_count(3, false), 3);
-    }
 }

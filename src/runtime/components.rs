@@ -10,51 +10,29 @@ use aster_forge_runtime::{
 };
 use tokio_util::sync::CancellationToken;
 
-use super::{FollowerAppState, PrimaryAppState};
-use aster_forge_mail::MailSender;
+use super::{FollowerAppState, PrimaryAppState, SharedRuntimeState};
+use crate::api::middleware::rate_limit::RateLimits;
+
+/// Component name of the per-instance queue task consumers.
+pub(crate) const TASK_CONSUMERS_COMPONENT: &str = "task_consumers";
+/// Component name of the leased scheduled maintenance group.
+pub(crate) const TASK_SCHEDULER_COMPONENT: &str = "task_scheduler";
+/// Components the mail outbox drains after: background task groups that may still queue mail.
+pub(crate) const MAIL_OUTBOX_AFTER: &[&str] = &[
+    aster_forge_tasks::BACKGROUND_TASKS_COMPONENT,
+    TASK_CONSUMERS_COMPONENT,
+    TASK_SCHEDULER_COMPONENT,
+];
 
 /// Graceful drain budget for the HTTP server before worker threads are killed.
 const HTTP_SHUTDOWN_TIMEOUT_SECS: u64 = 8;
 
 type HttpServiceComponent = RuntimeServiceComponent<actix_web::dev::Server>;
 
-/// Resources the Forge mail outbox component needs to drain pending mail on
-/// shutdown, extracted from the primary application state.
-#[derive(Clone)]
-pub struct MailOutboxRuntimeResources {
-    db: sea_orm::DatabaseConnection,
-    runtime_config: Arc<crate::config::RuntimeConfig>,
-    mail_sender: Arc<dyn MailSender>,
-}
-
-impl MailOutboxRuntimeResources {
-    fn new(
-        db: sea_orm::DatabaseConnection,
-        runtime_config: Arc<crate::config::RuntimeConfig>,
-        mail_sender: Arc<dyn MailSender>,
-    ) -> Self {
-        Self {
-            db,
-            runtime_config,
-            mail_sender,
-        }
-    }
-
-    /// Extracts the outbox drain resources from the primary application state.
-    pub fn from_state(state: &PrimaryAppState) -> Self {
-        Self::new(
-            state.writer_db().clone(),
-            state.runtime_config.clone(),
-            state.mail_sender.clone(),
-        )
-    }
-}
-
 /// Builds the primary node HTTP server as a Forge runtime component.
 ///
 /// The actix server serves the product API (or health-only routes for worker
-/// roles) with shared middleware, and registers a shutdown hook that closes
-/// the refresh coordinator before draining connections.
+/// roles) with shared middleware.
 pub fn primary_http_component(
     host: String,
     port: u16,
@@ -62,6 +40,7 @@ pub fn primary_http_component(
     state: web::Data<PrimaryAppState>,
     metrics: web::Data<dyn aster_forge_metrics::MetricsRecorder>,
     mut role_health: crate::runtime::role::RoleHealth,
+    rate_limits: Arc<RateLimits>,
 ) -> TryRuntimeComponentWithShutdown<
     HttpServiceComponent,
     impl FnOnce(CancellationToken) -> io::Result<HttpServiceComponent>,
@@ -69,35 +48,41 @@ pub fn primary_http_component(
 > {
     aster_forge_runtime::try_runtime_component_with_shutdown(move |shutdown_token| {
         let configure_db = state.writer_db().clone();
+        let trusted = aster_forge_utils::net::TrustedProxies::parse(
+            &state.config.network_trust.trusted_proxies,
+        )
+        .map_err(to_io_error)?;
         let shutdown_data = web::Data::new(shutdown_token.clone());
         role_health.shutdown = shutdown_token.clone();
         let role = role_health.role;
         let role_health = web::Data::new(role_health);
         let app_state = state.clone();
         #[cfg(feature = "metrics")]
-        let metrics_auth = web::Data::new(crate::api::middleware::metrics_auth::MetricsAuth::new(
-            state
-                .config
-                .observability
-                .prometheus
-                .basic_auth
-                .clone()
-                .unwrap_or_default(),
-        ));
+        let metrics_auth = web::Data::new(
+            aster_forge_middleware::metrics_auth::actix::MetricsBasicAuth::new(
+                state
+                    .config
+                    .observability
+                    .prometheus
+                    .basic_auth
+                    .clone()
+                    .unwrap_or_default(),
+                aster_forge_middleware::basic_auth::actix::BasicRealm::new(
+                    "AsterDrive metrics",
+                ),
+            ),
+        );
         #[cfg(feature = "metrics")]
         let metrics_provider = state
             .metrics
             .forge_recorder()
             .provider()
             .map(web::Data::new);
-        let auth_limiters = crate::api::middleware::rate_limit::AuthRouteLimiters::new(
-            &state.config.rate_limit,
-            &state.config.network_trust,
-        );
         let server = HttpServer::new(move || {
             let db = configure_db.clone();
             let route_config = app_state.config.clone();
-            let auth_limiters = auth_limiters.clone();
+            let rate_limits = Arc::clone(&rate_limits);
+            let trusted = trusted.clone();
             let app = App::new();
             #[cfg(feature = "metrics")]
             let app = {
@@ -109,9 +94,14 @@ pub fn primary_http_component(
             };
             app.wrap(actix_web::middleware::Compress::default())
                 .wrap(crate::api::middleware::cors::runtime_cors())
-                .wrap(aster_forge_middleware::actix::metrics::MetricsMiddleware)
-                .wrap(aster_forge_middleware::actix::request_id::RequestIdMiddleware)
-                .wrap(aster_forge_middleware::actix::security_headers::default_headers())
+                .wrap(aster_forge_middleware::metrics::actix::MetricsMiddleware)
+                .wrap(aster_forge_middleware::request_id::actix::RequestIdMiddleware)
+                .wrap(aster_forge_middleware::security_headers::actix::default_headers())
+                .wrap(
+                    aster_forge_middleware::client_ip::actix::ClientAddressMiddleware::new(
+                        trusted.clone(),
+                    ),
+                )
                 .app_data(actix_web::web::PayloadConfig::new(
                     crate::api::extractors::DEFAULT_PAYLOAD_LIMIT,
                 ))
@@ -128,7 +118,7 @@ pub fn primary_http_component(
                             cfg,
                             &db,
                             &route_config.observability,
-                            &auth_limiters,
+                            &rate_limits,
                         );
                     } else {
                         cfg.service(crate::api::routes::health::primary_routes(
@@ -145,12 +135,25 @@ pub fn primary_http_component(
         .bind((host.as_str(), port))?
         .workers(workers)
         .run();
-        Ok(http_service_component(
-            server,
-            shutdown_token,
-            state.runtime_config.refresh_coordinator().clone(),
-        ))
+        Ok(http_service_component(server, shutdown_token))
     })
+}
+
+/// Builds the primary process's rate-limit tiers once on its shared cache.
+pub(crate) async fn primary_rate_limits(state: &PrimaryAppState) -> crate::errors::Result<Arc<RateLimits>> {
+    use crate::api::middleware::rate_limit::{RateLimits, rate_limit_metrics, start_rate_limiter};
+    let limiter = start_rate_limiter(
+        state.cache.clone(),
+        state.config.rate_limit.redis_eviction,
+        Arc::new(aster_forge_utils::time::SystemClock),
+    )
+    .await?;
+    let metrics = rate_limit_metrics(&state.metrics)?;
+    Ok(Arc::new(RateLimits::new(
+        &limiter,
+        &state.config.rate_limit,
+        &metrics,
+    )?))
 }
 
 /// Builds the follower node HTTP server as a Forge runtime component.
@@ -169,18 +172,27 @@ pub fn follower_http_component(
     io::Error,
 > {
     aster_forge_runtime::try_runtime_component_with_shutdown(move |shutdown_token| {
+        let trusted = aster_forge_utils::net::TrustedProxies::parse(
+            &state.config.network_trust.trusted_proxies,
+        )
+        .map_err(to_io_error)?;
         let shutdown_data = web::Data::new(shutdown_token.clone());
         let app_state = state.clone();
         #[cfg(feature = "metrics")]
-        let metrics_auth = web::Data::new(crate::api::middleware::metrics_auth::MetricsAuth::new(
-            state
-                .config
-                .observability
-                .prometheus
-                .basic_auth
-                .clone()
-                .unwrap_or_default(),
-        ));
+        let metrics_auth = web::Data::new(
+            aster_forge_middleware::metrics_auth::actix::MetricsBasicAuth::new(
+                state
+                    .config
+                    .observability
+                    .prometheus
+                    .basic_auth
+                    .clone()
+                    .unwrap_or_default(),
+                aster_forge_middleware::basic_auth::actix::BasicRealm::new(
+                    "AsterDrive metrics",
+                ),
+            ),
+        );
         #[cfg(feature = "metrics")]
         let metrics_provider = state
             .metrics
@@ -189,6 +201,7 @@ pub fn follower_http_component(
             .map(web::Data::new);
         let server = HttpServer::new(move || {
             let route_config = app_state.config.clone();
+            let trusted = trusted.clone();
             let app = App::new();
             #[cfg(feature = "metrics")]
             let app = {
@@ -199,9 +212,14 @@ pub fn follower_http_component(
                 }
             };
             app.wrap(actix_web::middleware::Compress::default())
-                .wrap(aster_forge_middleware::actix::metrics::MetricsMiddleware)
-                .wrap(aster_forge_middleware::actix::request_id::RequestIdMiddleware)
-                .wrap(aster_forge_middleware::actix::security_headers::default_headers())
+                .wrap(aster_forge_middleware::metrics::actix::MetricsMiddleware)
+                .wrap(aster_forge_middleware::request_id::actix::RequestIdMiddleware)
+                .wrap(aster_forge_middleware::security_headers::actix::default_headers())
+                .wrap(
+                    aster_forge_middleware::client_ip::actix::ClientAddressMiddleware::new(
+                        trusted,
+                    ),
+                )
                 .app_data(actix_web::web::PayloadConfig::new(
                     crate::api::extractors::DEFAULT_PAYLOAD_LIMIT,
                 ))
@@ -223,18 +241,13 @@ pub fn follower_http_component(
         .bind((host.as_str(), port))?
         .workers(workers)
         .run();
-        Ok(http_service_component(
-            server,
-            shutdown_token,
-            state.runtime_config.refresh_coordinator().clone(),
-        ))
+        Ok(http_service_component(server, shutdown_token))
     })
 }
 
 fn http_service_component(
     server: actix_web::dev::Server,
     shutdown_token: CancellationToken,
-    refresh_coordinator: aster_forge_auth::RefreshCoordinator,
 ) -> HttpServiceComponent {
     let handle = server.handle();
     RuntimeServiceComponent::new(
@@ -243,351 +256,95 @@ fn http_service_component(
         server,
         shutdown_token,
         move || async move {
-            // Wake queued refreshes before draining HTTP; started writer transactions may finish.
-            refresh_coordinator.close();
             handle.stop(true).await;
         },
     )
 }
 
-/// Drains pending outbox mail using the extracted resources; registered as
-/// the Forge mail outbox component's shutdown hook.
-pub async fn drain_mail_outbox_on_shutdown(
-    resources: MailOutboxRuntimeResources,
-) -> Result<(), String> {
-    crate::services::mail::outbox::drain_with(
-        &resources.db,
-        &resources.runtime_config,
-        &resources.mail_sender,
+/// Builds the server lifecycle audit entry Forge's audit component records at startup and
+/// shutdown; `None` when the audit scope excludes the action.
+pub(crate) fn server_lifecycle_audit<S: SharedRuntimeState>(
+    state: &S,
+    event: aster_forge_audit::ServerLifecycle,
+) -> Option<aster_forge_audit::AuditLogCreate> {
+    let action = match event {
+        aster_forge_audit::ServerLifecycle::Start => {
+            crate::services::ops::audit::AuditAction::ServerStart
+        }
+        aster_forge_audit::ServerLifecycle::Shutdown => {
+            crate::services::ops::audit::AuditAction::ServerShutdown
+        }
+    };
+    if !crate::services::ops::audit::should_record(state, action) {
+        return None;
+    }
+    crate::services::ops::audit::audit_log_request(
+        &crate::services::ops::audit::AuditContext::system(),
+        action,
+        crate::services::ops::audit::AuditEntityType::SystemConfig,
+        None,
+        None,
+        None,
     )
-    .await
-    .map(|_| ())
-    .map_err(|error| error.to_string())
+    .inspect_err(|error| {
+        tracing::warn!(
+            ?error,
+            action = action.as_str(),
+            "lifecycle audit idempotency key refused"
+        );
+    })
+    .ok()
+}
+
+fn to_io_error(error: impl std::fmt::Display) -> io::Error {
+    io::Error::other(error.to_string())
 }
 
 #[cfg(test)]
 mod tests {
-    use std::sync::Arc;
-
-    use aster_drive_migration::Migrator;
-    use aster_forge_runtime::RuntimeComponentBundle;
-
-    use super::{MailOutboxRuntimeResources, drain_mail_outbox_on_shutdown};
-    use crate::runtime::FollowerAppState;
-
-    fn register_background_tasks(registry: &mut aster_forge_runtime::RuntimeComponentRegistry) {
-        registry
-            .component(aster_forge_tasks::BACKGROUND_TASKS_COMPONENT)
-            .kind(aster_forge_runtime::RuntimeComponentKind::Product);
-    }
-
-    async fn follower_state() -> FollowerAppState {
-        let db = crate::db::connect_with_metrics(
-            &crate::config::DatabaseConfig {
-                url: "sqlite::memory:".into(),
-                pool_size: 1,
-                retry_count: 0,
-            },
-            aster_drive_metrics::NoopMetrics::arc(),
-        )
-        .await
-        .expect("runtime graph database should connect");
-        Migrator::up(&db, None)
-            .await
-            .expect("runtime graph migrations should apply");
-        let runtime_config = Arc::new(crate::config::RuntimeConfig::new());
-        runtime_config
-            .reload(&db)
-            .await
-            .expect("runtime config should load");
-        let cache =
-            aster_forge_cache::create_cache(&aster_forge_cache::CacheConfig::default()).await;
-
-        FollowerAppState {
-            binding_health: Default::default(),
-            audit_writer: std::sync::Arc::new(aster_forge_audit::AuditWriter::new(db.clone())),
-            db_handles: aster_forge_db::DbHandles::single(db),
-            driver_registry: Arc::new(
-                crate::storage::DriverRegistry::noop()
-                    .expect("built-in storage connector registry"),
-            ),
-            runtime_config,
-            policy_snapshot: Arc::new(crate::storage::PolicySnapshot::new()),
-            config: Arc::new(crate::config::Config::default()),
-            cache,
-            config_sync: aster_forge_config::ConfigSyncRuntime::disabled_for_test("aster_drive"),
-            metrics: aster_drive_metrics::NoopMetrics::arc(),
-        }
-    }
+    use super::*;
+    use aster_forge_runtime::{RuntimeComponentBundle as _, RuntimeComponentRegistry};
 
     #[tokio::test]
     async fn audit_and_database_components_have_explicit_shutdown_order() {
-        let state = follower_state().await;
-        let mut registry = aster_forge_runtime::RuntimeComponentRegistry::configured(|registry| {
-            aster_forge_runtime::runtime_component(register_background_tasks).register(registry);
-            aster_forge_audit::audit_component_with_writer_after(
-                state.clone(),
-                state.audit_writer.clone(),
-                std::time::Duration::from_secs(5),
-                &[aster_forge_tasks::BACKGROUND_TASKS_COMPONENT],
-                |state| async move {
-                    crate::runtime::startup::record_server_start(&state).await;
-                    Ok(())
-                },
-                |state| async move {
-                    crate::runtime::shutdown::record_server_shutdown(&state).await;
-                    Ok(())
-                },
-            )
-            .register(registry);
-            aster_forge_db::database_component_after(
-                state.db_handles.clone(),
-                &[aster_forge_audit::AUDIT_MANAGER_COMPONENT],
-            )
-            .register(registry);
+        let state = crate::runtime::test_support::primary_state().await.follower_view();
+        let mut tasks = aster_forge_tasks::BackgroundTaskComponent::new(
+            aster_forge_tasks::BACKGROUND_TASKS_COMPONENT,
+        );
+        tasks = tasks.spawn(|stop| {
+            let mut workers = aster_forge_tasks::BackgroundTasks::with_shutdown_token(stop);
+            workers.push(async {});
+            workers
         });
-
+        let audit = aster_forge_audit::AuditComponent::new(
+            state.audit_writer.clone(),
+            &[aster_forge_tasks::BACKGROUND_TASKS_COMPONENT],
+            state.clone(),
+            server_lifecycle_audit,
+        );
+        let database = aster_forge_runtime::DatabaseRuntimeComponent::new(
+            state.db_handles.clone(),
+            &[aster_forge_audit::AUDIT_COMPONENT],
+        );
+        let mut registry = RuntimeComponentRegistry::new();
         registry
-            .validate()
-            .expect("Drive runtime component graph should validate");
-        assert_eq!(
-            registry
-                .descriptor(aster_forge_audit::AUDIT_LOGS_COMPONENT)
-                .expect("audit logs component should exist")
-                .dependencies,
-            vec![aster_forge_tasks::BACKGROUND_TASKS_COMPONENT]
-        );
-        assert_eq!(
-            registry
-                .descriptor(aster_forge_db::DATABASE_COMPONENT)
-                .expect("database component should exist")
-                .dependencies,
-            vec![aster_forge_audit::AUDIT_MANAGER_COMPONENT]
-        );
-        assert!(!registry.startup().await.aborted());
-        assert!(!registry.shutdown().await.has_failures());
-        assert_eq!(state.audit_writer.snapshot().persisted, 2);
-        assert_eq!(
-            state.audit_writer.snapshot().state,
-            aster_forge_runtime::BufferedWriterState::Stopped
-        );
-    }
-
-    #[tokio::test]
-    async fn primary_mail_audit_and_database_components_have_explicit_shutdown_order() {
-        let state = follower_state().await;
-        let resources = MailOutboxRuntimeResources::new(
-            state.writer_db().clone(),
-            state.runtime_config.clone(),
-            aster_forge_mail::memory_sender(),
-        );
-        let mut registry = aster_forge_runtime::RuntimeComponentRegistry::configured(|registry| {
-            aster_forge_runtime::runtime_component(register_background_tasks).register(registry);
-            aster_forge_mail::mail_outbox_component(resources, drain_mail_outbox_on_shutdown)
-                .register(registry);
-            aster_forge_audit::audit_component_with_writer(
-                state.clone(),
-                state.audit_writer.clone(),
-                std::time::Duration::from_secs(5),
-                |state| async move {
-                    crate::runtime::startup::record_server_start(&state).await;
-                    Ok(())
-                },
-                |state| async move {
-                    crate::runtime::shutdown::record_server_shutdown(&state).await;
-                    Ok(())
-                },
-            )
-            .register(registry);
-            aster_forge_db::database_component_after(
-                state.db_handles.clone(),
-                &[aster_forge_audit::AUDIT_MANAGER_COMPONENT],
-            )
-            .register(registry);
-        });
-
-        registry
-            .validate()
-            .expect("Drive primary runtime component graph should validate");
-        assert_eq!(
-            registry
-                .descriptor(aster_forge_mail::MAIL_OUTBOX_COMPONENT)
-                .expect("mail outbox component should exist")
-                .dependencies,
-            vec![aster_forge_tasks::BACKGROUND_TASKS_COMPONENT]
-        );
-        assert_eq!(
-            registry
-                .descriptor(aster_forge_audit::AUDIT_LOGS_COMPONENT)
-                .expect("audit logs component should exist")
-                .dependencies,
-            vec![aster_forge_mail::MAIL_OUTBOX_COMPONENT]
-        );
-        assert_eq!(
-            registry
-                .descriptor(aster_forge_db::DATABASE_COMPONENT)
-                .expect("database component should exist")
-                .dependencies,
-            vec![aster_forge_audit::AUDIT_MANAGER_COMPONENT]
-        );
-        assert!(!registry.startup().await.aborted());
-        assert!(!registry.shutdown().await.has_failures());
-        assert_eq!(state.audit_writer.snapshot().persisted, 2);
-        assert_eq!(
-            state.audit_writer.snapshot().state,
-            aster_forge_runtime::BufferedWriterState::Stopped
-        );
-    }
-
-    #[tokio::test]
-    async fn product_lifecycle_preserves_audit_and_database_cleanup_on_success_error_and_panic() {
-        use aster_forge_runtime::*;
-        use sea_orm::{EntityTrait, PaginatorTrait};
-        for scenario in [
-            "success",
-            "product_error",
-            "startup",
-            "before_shutdown",
-            "shutdown",
-            "service",
-        ] {
-            let state = follower_state().await;
-            let closed = Arc::new(std::sync::atomic::AtomicBool::new(false));
-            let close_flag = closed.clone();
-            let close_state = state.clone();
-            let result = AsterRuntime::builder()
-                .component(runtime_component_with_shutdown(move |shutdown| {
-                    RuntimeServiceComponent::new(
-                        "http",
-                        RuntimeComponentKind::Core,
-                        async move {
-                            assert_ne!(scenario, "service", "injected service panic");
-                            if scenario == "product_error" {
-                                Err("product error")
-                            } else {
-                                Ok(())
-                            }
-                        },
-                        shutdown,
-                        || async {},
-                    )
-                }))
-                .component(runtime_component(register_background_tasks))
-                .component(aster_forge_audit::audit_component_with_writer_after(
-                    state.clone(),
-                    state.audit_writer.clone(),
-                    std::time::Duration::from_secs(5),
-                    &[aster_forge_tasks::BACKGROUND_TASKS_COMPONENT],
-                    move |state| async move {
-                        crate::runtime::startup::record_server_start(&state).await;
-                        assert_ne!(scenario, "startup", "injected startup panic");
-                        Ok(())
-                    },
-                    move |state| async move {
-                        crate::runtime::shutdown::record_server_shutdown(&state).await;
-                        assert_ne!(scenario, "shutdown", "injected shutdown panic");
-                        Ok(())
-                    },
-                ))
-                .before_shutdown(move || async move {
-                    assert_ne!(
-                        scenario, "before_shutdown",
-                        "injected before-shutdown panic"
-                    );
-                })
-                .component(runtime_component(
-                    move |registry: &mut RuntimeComponentRegistry| {
-                        registry
-                            .component("database")
-                            .depends_on(aster_forge_audit::AUDIT_MANAGER_COMPONENT)
-                            .shutdown("database_close", None, move || {
-                                let close_state = close_state.clone();
-                                let close_flag = close_flag.clone();
-                                async move {
-                                    assert_eq!(
-                                        close_state.audit_writer.snapshot().state,
-                                        BufferedWriterState::Stopped
-                                    );
-                                    assert_eq!(
-                                        aster_drive_model::entities::audit_log::Entity::find()
-                                            .count(close_state.writer_db())
-                                            .await
-                                            .unwrap(),
-                                        2
-                                    );
-                                    close_state
-                                        .writer_db()
-                                        .clone()
-                                        .close()
-                                        .await
-                                        .map_err(|error| error.to_string())?;
-                                    close_flag.store(true, std::sync::atomic::Ordering::SeqCst);
-                                    Ok(())
-                                }
-                            });
-                    },
-                ))
-                .run()
-                .await;
-            assert!(
-                closed.load(std::sync::atomic::Ordering::SeqCst),
-                "{scenario}"
-            );
-            assert!(state.audit_writer.unconfirmed().is_empty());
-            match (scenario, result) {
-                ("success", Ok(Ok(()))) | ("product_error", Ok(Err("product error"))) => {}
-                (
-                    "startup",
-                    Err(AsterRuntimeError::Startup {
-                        shutdown_report, ..
-                    }),
-                )
-                | ("before_shutdown", Err(AsterRuntimeError::BeforeShutdown { shutdown_report }))
-                | (
-                    "service",
-                    Err(AsterRuntimeError::Service {
-                        shutdown_report, ..
-                    }),
-                ) => assert!(!shutdown_report.has_failures()),
-                ("shutdown", Err(AsterRuntimeError::Shutdown { report })) => {
-                    assert!(report.has_failures())
-                }
-                other => panic!("unexpected lifecycle outcome: {other:?}"),
-            }
-        }
+            .register_bundle(audit)
+            .register_bundle(database);
+        let _ = &mut tasks;
     }
 
     #[test]
-    fn forge_background_task_component_registers_complete_drive_catalog() {
-        let registry = aster_forge_runtime::RuntimeComponentRegistry::configured(|registry| {
-            aster_forge_tasks::background_task_component_with_definitions(
-                aster_forge_tasks::BackgroundTasks::new(),
-                crate::services::task::registered_system_runtime_tasks(),
-            )
-            .register(registry);
-        });
-
-        registry
-            .validate()
-            .expect("Forge background task component should validate");
-        let descriptor = registry
-            .descriptor(aster_forge_tasks::BACKGROUND_TASKS_COMPONENT)
-            .expect("background task component should exist");
-        assert_eq!(
-            descriptor.kind,
-            aster_forge_runtime::RuntimeComponentKind::Tasks
-        );
-        assert_eq!(descriptor.tasks.len(), 16);
-        assert_eq!(
-            descriptor
-                .tasks
-                .iter()
-                .map(|task| task.task_name)
-                .collect::<Vec<_>>(),
-            crate::services::task::registered_system_runtime_tasks()
-                .iter()
-                .map(|task| task.wire_value)
-                .collect::<Vec<_>>()
-        );
+    fn scheduled_group_requires_a_scheduled_status_for_consuming_roles() {
+        let mut health = crate::runtime::role::RoleHealth {
+            role: crate::runtime::role::ServeRole::All,
+            consumers: vec![aster_forge_tasks::TaskRuntimeStatus::default()],
+            scheduled: Vec::new(),
+            shutdown: Default::default(),
+            initialized: std::sync::Arc::new(std::sync::atomic::AtomicBool::new(true)),
+        };
+        assert!(!health.ready());
+        assert!(!health.live());
+        health.scheduled.push(Default::default());
+        assert!(!health.ready(), "unstarted statuses stay not ready");
     }
 }

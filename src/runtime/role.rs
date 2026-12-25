@@ -59,6 +59,9 @@ pub struct RoleHealth {
     /// Status of each registered task consumer; empty when the role does not
     /// consume tasks.
     pub consumers: Vec<aster_forge_tasks::TaskRuntimeStatus>,
+    /// Status of the leased scheduled maintenance group; empty when the role does
+    /// not consume tasks.
+    pub scheduled: Vec<aster_forge_tasks::TaskRuntimeStatus>,
     /// Cancelled during graceful shutdown; readiness turns off while liveness
     /// stays on until draining completes.
     pub shutdown: tokio_util::sync::CancellationToken,
@@ -71,11 +74,13 @@ impl RoleHealth {
     /// consumers are ready, and shutdown has not been requested.
     pub fn ready(&self) -> bool {
         self.initialized.load(std::sync::atomic::Ordering::Acquire)
-            && (!self.role.consumes_tasks() || !self.consumers.is_empty())
+            && (!self.role.consumes_tasks()
+                || (!self.consumers.is_empty() && !self.scheduled.is_empty()))
             && !self.shutdown.is_cancelled()
             && self
                 .consumers
                 .iter()
+                .chain(self.scheduled.iter())
                 .all(aster_forge_tasks::TaskRuntimeStatus::ready)
     }
 
@@ -84,10 +89,12 @@ impl RoleHealth {
     pub fn live(&self) -> bool {
         self.initialized.load(std::sync::atomic::Ordering::Acquire)
             && (self.shutdown.is_cancelled()
-                || ((!self.role.consumes_tasks() || !self.consumers.is_empty())
+                || ((!self.role.consumes_tasks()
+                    || (!self.consumers.is_empty() && !self.scheduled.is_empty()))
                     && self
                         .consumers
                         .iter()
+                        .chain(self.scheduled.iter())
                         .all(aster_forge_tasks::TaskRuntimeStatus::is_running)))
     }
 }
@@ -114,6 +121,7 @@ mod tests {
         let mut health = RoleHealth {
             role: ServeRole::Api,
             consumers: vec![],
+            scheduled: vec![],
             shutdown: Default::default(),
             initialized: std::sync::Arc::new(std::sync::atomic::AtomicBool::new(true)),
         };
@@ -123,5 +131,18 @@ mod tests {
         health.consumers.clear();
         health.shutdown.cancel();
         assert!(!health.ready());
+
+        let consuming = RoleHealth {
+            role: ServeRole::All,
+            consumers: vec![aster_forge_tasks::TaskRuntimeStatus::default()],
+            scheduled: vec![],
+            shutdown: Default::default(),
+            initialized: std::sync::Arc::new(std::sync::atomic::AtomicBool::new(true)),
+        };
+        assert!(
+            !consuming.ready(),
+            "a consuming role without the leased scheduled group must not be ready"
+        );
+        assert!(!consuming.live());
     }
 }
