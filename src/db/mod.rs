@@ -4,4 +4,4 @@ pub mod connection;
 pub mod repository;
 pub mod sqlite_search;
 
-pub use connection::{resolve_database_config, open};
+pub use connection::{connect_with_metrics, open, resolve_database_config};

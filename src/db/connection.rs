@@ -7,6 +7,7 @@ use aster_drive_metrics::SharedMetricsRecorder;
 use aster_forge_db::{
     DatabaseConfig, DatabaseConfigInput, DbOpenError, DbOpenErrorKind, DbWriter,
 };
+use sea_orm::DatabaseConnection;
 
 /// Resolves the product's `[database]` section into the validated Forge configuration, with the
 /// instance's default SQLite file when the section names no URL.
@@ -41,6 +42,19 @@ pub async fn open(config: &DatabaseConfig, metrics: &SharedMetricsRecorder) -> R
     opener.open().await.map_err(map_open_error)
 }
 
+/// Opens a connection for tools and tests that drive repositories without the reader/writer
+/// split (or migrate afterwards). Production startup uses [`open`] and attaches the reader.
+///
+/// # Errors
+///
+/// The same failures as [`open`].
+pub async fn connect_with_metrics(
+    config: &DatabaseConfig,
+    metrics: &SharedMetricsRecorder,
+) -> Result<DatabaseConnection> {
+    Ok(open(config, metrics).await?.writer().clone())
+}
+
 /// Maps Forge's typed open failures into product error classes at the open boundary.
 fn map_open_error(error: DbOpenError) -> AsterError {
     match error.kind() {
@@ -53,7 +67,7 @@ fn map_open_error(error: DbOpenError) -> AsterError {
 
 #[cfg(test)]
 mod tests {
-    use super::{open, resolve_database_config};
+    use super::{connect_with_metrics, open, resolve_database_config};
     use aster_forge_db::{DatabaseConfig, DatabaseConfigInput, ExecuteSql as _};
     use sea_orm::ConnectionTrait as _;
 
@@ -172,6 +186,23 @@ mod tests {
             .execute_sql("INSERT INTO reader_guard (id) VALUES (1);")
             .await;
         assert!(write_result.is_err(), "Reader pool must reject writes");
+    }
+
+    #[tokio::test]
+    async fn connect_helper_returns_a_usable_writer_connection() {
+        let db = connect_with_metrics(
+            &DatabaseConfig {
+                url: "sqlite::memory:".into(),
+                pool_size: 1,
+                retry_count: 0,
+            },
+            &aster_drive_metrics::NoopMetrics::arc(),
+        )
+        .await
+        .expect("SQLite memory connection should open");
+        db.execute_sql("SELECT 1;")
+            .await
+            .expect("SQLite query should succeed");
     }
 
     #[tokio::test]
