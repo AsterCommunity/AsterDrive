@@ -118,6 +118,19 @@ pub async fn set(
             "property name too long (max 256)",
         ));
     }
+    // WebDAV renders dead properties as XML elements; a namespace or local
+    // name XML cannot express would make every PROPFIND listing that element
+    // fail. An empty namespace stays allowed (properties without a namespace).
+    if !namespace.is_empty() && !aster_forge_xml::is_valid_xml_namespace_name(namespace) {
+        return Err(AsterError::validation_error(
+            "property namespace is not a valid XML namespace name",
+        ));
+    }
+    if !aster_forge_xml::is_valid_xml_local_name(name) {
+        return Err(AsterError::validation_error(
+            "property name is not a valid XML local name",
+        ));
+    }
     if let Some(v) = value
         && v.len() > 65536
     {

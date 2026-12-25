@@ -198,7 +198,8 @@ async fn authenticate_basic(
         .app_data::<actix_web::web::Data<WebdavAuthProtection>>()
         .ok_or_else(|| AsterError::internal_error("WebDAV auth protection is not configured"))?;
     protection
-        .check_ip(request)
+        .check_ip(request, state.cache().clone())
+        .await
         .map_err(|retry_after| WebdavAuthError::RateLimited { retry_after })?;
     rate_limit::check_username_backoff(state, protection.enabled(), username)
         .await

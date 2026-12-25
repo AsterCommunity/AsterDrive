@@ -92,11 +92,37 @@ impl AsterDavFs {
                     Err(error) if error.kind == DavBackendErrorKind::NotFound => None,
                     Err(error) => return Err(AsterDavMutationError::FileSystem(error)),
                 };
-                let overwritten = destination_node.as_ref().and_then(|node| match node {
-                    ResolvedNode::File(file) => Some(DeletedResource::File(file.clone())),
-                    ResolvedNode::Folder(folder) => Some(DeletedResource::Folder(folder.clone())),
-                    ResolvedNode::Root => None,
-                });
+                let in_place_rename = match (&source_node, &destination_node) {
+                    (ResolvedNode::File(source_file), Some(ResolvedNode::File(destination_file))) => {
+                        source_file.id == destination_file.id
+                    }
+                    _ => false,
+                };
+                if let Some(ResolvedNode::Folder(folder)) = &destination_node
+                    && !matches!(source_node, ResolvedNode::Folder(_))
+                    && super::tree::resource_is_inside_folder(
+                        txn,
+                        self.scope,
+                        &source_node,
+                        folder.id,
+                        true,
+                    )
+                    .await
+                    .map_err(AsterDavMutationError::FileSystem)?
+                {
+                    return Err(AsterDavMutationError::FileSystem(DavBackendError::new(
+                        DavBackendErrorKind::Forbidden,
+                    )));
+                }
+                let overwritten = if in_place_rename {
+                    None
+                } else {
+                    destination_node.as_ref().and_then(|node| match node {
+                        ResolvedNode::File(file) => Some(DeletedResource::File(file.clone())),
+                        ResolvedNode::Folder(folder) => Some(DeletedResource::Folder(folder.clone())),
+                        ResolvedNode::Root => None,
+                    })
+                };
 
                 let source_is_collection = matches!(source_node, ResolvedNode::Folder(_));
                 let _source_tree_lock = match &source_node {
@@ -192,7 +218,7 @@ impl AsterDavFs {
                     .await?;
                 }
 
-                if let Some(node) = destination_node {
+                if !in_place_rename && let Some(node) = destination_node {
                     match (node, prepared_destination_folder) {
                         (ResolvedNode::File(file), None) => {
                             file_ops::delete_in_scope_on(

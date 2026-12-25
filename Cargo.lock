@@ -1246,7 +1246,6 @@ version = "0.1.0-alpha.6"
 source = "git+https://github.com/AsterCommunity/AsterForge?rev=6d70c5879468f1264ead05f5c4d2f2a7538ad4f8#6d70c5879468f1264ead05f5c4d2f2a7538ad4f8"
 dependencies = [
  "actix-web",
- "aster_forge_auth",
  "aster_forge_cache",
  "aster_forge_crypto",
  "aster_forge_logging",

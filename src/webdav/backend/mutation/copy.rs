@@ -54,9 +54,11 @@ impl AsterDavFs {
                     .lock_ancestor_entities(self.scope, self.root_folder_id, destination)
                     .await
                     .map_err(map_ancestor_lock_error)?;
+                let mut source_is_version = false;
                 let (source_file, version_properties) =
                     match crate::webdav::deltav::classify_reserved_path(source) {
                         crate::webdav::deltav::ReservedDeltavPath::Version(public_id) => {
+                            source_is_version = true;
                             let target = self
                                 .load_deltav_revision_on(txn, &public_id)
                                 .await
@@ -127,6 +129,29 @@ impl AsterDavFs {
                     Err(error) if error.kind == DavBackendErrorKind::NotFound => None,
                     Err(error) => return Err(AsterDavMutationError::FileSystem(error)),
                 };
+                if !source_is_version
+                    && let Some(ResolvedNode::File(file)) = &destination_node
+                    && file.id == source_file.id
+                {
+                    return Err(AsterDavMutationError::FileSystem(DavBackendError::new(
+                        DavBackendErrorKind::Forbidden,
+                    )));
+                }
+                if let Some(ResolvedNode::Folder(folder)) = &destination_node
+                    && super::tree::resource_is_inside_folder(
+                        txn,
+                        self.scope,
+                        &ResolvedNode::File(source_file.clone()),
+                        folder.id,
+                        true,
+                    )
+                    .await
+                    .map_err(AsterDavMutationError::FileSystem)?
+                {
+                    return Err(AsterDavMutationError::FileSystem(DavBackendError::new(
+                        DavBackendErrorKind::Forbidden,
+                    )));
+                }
                 let overwritten = destination_node.as_ref().and_then(|node| match node {
                     ResolvedNode::File(file) => Some(DeletedResource::File(file.clone())),
                     ResolvedNode::Folder(folder) => Some(DeletedResource::Folder(folder.clone())),

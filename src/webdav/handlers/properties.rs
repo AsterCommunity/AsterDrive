@@ -50,9 +50,11 @@ use crate::webdav::capability::DriveDavCapabilityProvider;
 use crate::webdav::{deltav, responses};
 
 const PROPFIND_PAGE_ENTRIES: usize = 256;
-const PROPFIND_MAXIMUM_PAGES: usize = 40;
-const PROPFIND_MAXIMUM_RESOURCES: usize = 10_000;
-const PROPFIND_MAXIMUM_OUTPUT_BYTES: usize = 16 * 1024 * 1024;
+// Depth: 1 must include a response for every member (RFC 4918 §9.1), so the
+// bounds are sized for large collections rather than cutting the response off.
+const PROPFIND_MAXIMUM_PAGES: usize = 4_096;
+const PROPFIND_MAXIMUM_RESOURCES: usize = 1_000_000;
+const PROPFIND_MAXIMUM_OUTPUT_BYTES: usize = 512 * 1024 * 1024;
 const PROPFIND_MAXIMUM_PROPERTIES_PER_RESOURCE: usize = 512;
 const PROPFIND_CHUNK_BYTES: usize = 16 * 1024;
 pub(crate) const PROPFIND_MAXIMUM_DURATION: Duration = Duration::from_secs(30);

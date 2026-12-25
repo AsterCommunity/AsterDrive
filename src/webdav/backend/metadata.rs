@@ -44,7 +44,10 @@ impl AsterDavMeta {
             len: 0,
             modified: to_system_time(folder.updated_at),
             created: to_system_time(folder.created_at),
-            etag: DavEntityTag::new(format!("dir-{}", folder.updated_at.timestamp())).ok(),
+            // A collection's timestamp changes at second precision and cannot be a strong
+            // validator (RFC 9110 §8.8.3). Forge's DavEntityTag models strong tags only, so a
+            // collection advertises no ETag instead of a strong tag that may collide.
+            etag: None,
             content_type: None,
             file: None,
         }

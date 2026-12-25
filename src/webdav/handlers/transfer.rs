@@ -2,16 +2,20 @@
 
 use actix_web::http::StatusCode;
 use actix_web::{HttpRequest, HttpResponse};
-use aster_forge_webdav::ports::backend::{DavDownloadOpenError, DavRepresentation};
-use aster_forge_webdav::ports::backend::DavRequestResource;
-use aster_forge_webdav::wire::headers::enforce_if_header_with_backends;
+use aster_forge_webdav::path::DavPath;
+use aster_forge_webdav::ports::backend::{
+    DavBackendError, DavBackendErrorKind, DavDownloadOpenError, DavIfResourceState,
+    DavIfStateResolver, DavRepresentation, DavRequestResource, DavResolve, DavResolveError,
+    DavTarget,
+};
+use aster_forge_webdav::wire::headers::{DavIfEvaluationError, enforce_if_header};
 use aster_forge_webdav::wire::request::DavRequestHead;
 use aster_forge_webdav::wire::response::{
     DavDownloadMethod, DavMultiRangeLimits, DavMultiRangePolicy, DavRangeLimitBehavior,
     DavResponseBody, if_evaluation_error_response, plan_download_response_with_multi_range,
 };
 
-use crate::webdav::backend::{AsterDavFs, DriveDavTarget};
+use crate::webdav::backend::{AsterDavFs, AsterDavRepresentation, DriveDavTarget};
 use crate::webdav::responses;
 use crate::webdav::backend::lock::DbLockSystem;
 
@@ -54,6 +58,90 @@ pub(crate) fn apply_browser_content_isolation(
     }
 }
 
+/// Evaluates a WebDAV `If` header against the representation GET/HEAD already selected, so the
+/// entity tag and the bytes of the response come from one lookup (RFC 4918 §10.4.3, RFC 9110
+/// §8.8.1).
+pub(crate) struct RepresentationIfResolver<'a> {
+    filesystem: &'a AsterDavFs,
+    lock_system: &'a DbLockSystem,
+    representation: &'a AsterDavRepresentation,
+    target_path: &'a DavPath,
+}
+
+impl<'a> RepresentationIfResolver<'a> {
+    pub(crate) const fn new(
+        filesystem: &'a AsterDavFs,
+        lock_system: &'a DbLockSystem,
+        representation: &'a AsterDavRepresentation,
+        target_path: &'a DavPath,
+    ) -> Self {
+        Self {
+            filesystem,
+            lock_system,
+            representation,
+            target_path,
+        }
+    }
+}
+
+impl DavResolve for RepresentationIfResolver<'_> {
+    type Target = DriveDavTarget;
+
+    async fn resolve(&self, path: &DavPath) -> Result<DriveDavTarget, DavResolveError> {
+        self.filesystem.resolve(path).await
+    }
+}
+
+impl DavIfStateResolver for RepresentationIfResolver<'_> {
+    async fn resolve_if_state(
+        &self,
+        target: &DriveDavTarget,
+    ) -> Result<DavIfResourceState, DavBackendError> {
+        let etag = if target.path() == self.target_path {
+            self.representation.etag()
+        } else {
+            match self.filesystem.metadata(target).await {
+                Ok(metadata) => metadata.etag(),
+                Err(error) if error.kind == DavBackendErrorKind::NotFound => None,
+                Err(error) => return Err(error),
+            }
+        };
+        let now = self.lock_system.now()?;
+        let lock_tokens = self
+            .lock_system
+            .discover(target)
+            .await?
+            .into_iter()
+            .filter(|lock| lock.timeout_at.is_none_or(|timeout_at| timeout_at > now))
+            .map(|lock| lock.token)
+            .collect();
+        Ok(DavIfResourceState { etag, lock_tokens })
+    }
+}
+
+pub(crate) async fn enforce_get_if(
+    request_head: &DavRequestHead,
+    resource: &DavRequestResource<'_, DriveDavTarget>,
+    representation: &AsterDavRepresentation,
+    dav_fs: &AsterDavFs,
+    lock_system: &DbLockSystem,
+    prefix: &str,
+) -> Result<(), DavIfEvaluationError> {
+    let resolver = RepresentationIfResolver::new(
+        dav_fs,
+        lock_system,
+        representation,
+        resource.target().path(),
+    );
+    enforce_if_header(&resolver, resource, prefix).await
+}
+
+enum DownloadAttempt {
+    Response(aster_forge_webdav::wire::response::DavResponse),
+    Retry,
+    Failed(HttpResponse),
+}
+
 pub(crate) async fn handle_get_head(
     req: &HttpRequest,
     request_head: &DavRequestHead,
@@ -63,13 +151,6 @@ pub(crate) async fn handle_get_head(
     prefix: &str,
     head_only: bool,
 ) -> HttpResponse {
-    if let Err(error) =
-        enforce_if_header_with_backends(dav_fs, lock_system, resource, prefix).await
-    {
-        return aster_forge_webdav::transport::actix::into_response(if_evaluation_error_response(
-            &error,
-        ));
-    }
     let headers = match aster_forge_webdav::transport::actix::convert_header_map(req.headers()) {
         Ok(headers) => headers,
         Err(error) => {
@@ -81,12 +162,57 @@ pub(crate) async fn handle_get_head(
     } else {
         DavDownloadMethod::Get
     };
-    let mut response = match open_planned_download(dav_fs, resource, &headers, method, head_only)
-        .await
+    let response = match open_planned_download(
+        dav_fs,
+        lock_system,
+        request_head,
+        resource,
+        prefix,
+        &headers,
+        method,
+        head_only,
+    )
+    .await
     {
-        Ok(response) => response,
-        Err(response) => return response,
+        DownloadAttempt::Response(response) => response,
+        DownloadAttempt::Retry => {
+            // The selected version disappeared before its bytes could be opened;
+            // resolve and plan once more against the resource that is current now.
+            let target = match dav_fs.resolve(request_head.target()).await {
+                Ok(target) => target,
+                Err(error) => {
+                    return aster_forge_webdav::transport::actix::into_response(
+                        aster_forge_webdav::wire::response::backend_error_response(&error.into()),
+                    );
+                }
+            };
+            let resource = match DavRequestResource::bind(request_head, target) {
+                Ok(resource) => resource,
+                Err(_) => {
+                    return responses::empty(StatusCode::INTERNAL_SERVER_ERROR);
+                }
+            };
+            match open_planned_download(
+                dav_fs,
+                lock_system,
+                request_head,
+                &resource,
+                prefix,
+                &headers,
+                method,
+                head_only,
+            )
+            .await
+            {
+                DownloadAttempt::Response(response) => response,
+                DownloadAttempt::Retry | DownloadAttempt::Failed(_) => {
+                    return responses::empty(StatusCode::INTERNAL_SERVER_ERROR);
+                }
+            }
+        }
+        DownloadAttempt::Failed(response) => return response,
     };
+    let mut response = response;
     let content_type = response
         .headers
         .get(http::header::CONTENT_TYPE)
@@ -97,24 +223,39 @@ pub(crate) async fn handle_get_head(
     aster_forge_webdav::transport::actix::into_response(response)
 }
 
+#[expect(
+    clippy::too_many_arguments,
+    reason = "Download planning takes the parsed request, resource, adapters, mount prefix and HTTP headers."
+)]
 async fn open_planned_download(
     dav_fs: &AsterDavFs,
+    lock_system: &DbLockSystem,
+    request_head: &DavRequestHead,
     resource: &DavRequestResource<'_, DriveDavTarget>,
+    prefix: &str,
     headers: &http::HeaderMap,
     method: DavDownloadMethod,
     head_only: bool,
-) -> Result<aster_forge_webdav::wire::response::DavResponse, HttpResponse> {
+) -> DownloadAttempt {
     let target = resource.target();
     let representation = match dav_fs.representation_for_target(target).await {
         Ok(representation) => representation,
         Err(error) => {
-            return Err(aster_forge_webdav::transport::actix::into_response(
+            return DownloadAttempt::Failed(aster_forge_webdav::transport::actix::into_response(
                 aster_forge_webdav::wire::response::backend_error_response(&error),
             ));
         }
     };
     crate::webdav::observation::add_backend_call();
     crate::webdav::observation::add_resource();
+    if let Err(error) =
+        enforce_get_if(request_head, resource, &representation, dav_fs, lock_system, prefix)
+            .await
+    {
+        return DownloadAttempt::Failed(aster_forge_webdav::transport::actix::into_response(
+            if_evaluation_error_response(&error),
+        ));
+    }
     let downloaded = match plan_download_response_with_multi_range(
         headers,
         method,
@@ -123,13 +264,13 @@ async fn open_planned_download(
     ) {
         Ok(plan) => plan,
         Err(aster_forge_webdav::wire::response::DavDownloadPlanError::Protocol(error)) => {
-            return Err(aster_forge_webdav::transport::actix::protocol_error_response(
-                &error,
-            ));
+            return DownloadAttempt::Failed(
+                aster_forge_webdav::transport::actix::protocol_error_response(&error),
+            );
         }
         Err(aster_forge_webdav::wire::response::DavDownloadPlanError::InvalidRepresentation) => {
             tracing::warn!(path = %target.path(), "invalid WebDAV download response metadata");
-            return Err(responses::empty(StatusCode::INTERNAL_SERVER_ERROR));
+            return DownloadAttempt::Failed(responses::empty(StatusCode::INTERNAL_SERVER_ERROR));
         }
     };
     let served_ranges = match downloaded.download.body() {
@@ -147,10 +288,10 @@ async fn open_planned_download(
         Ok(opened) => opened,
         Err(DavDownloadOpenError::RepresentationGone) => {
             tracing::warn!(path = %target.path(), "WebDAV representation disappeared before open");
-            return Err(responses::empty(StatusCode::INTERNAL_SERVER_ERROR));
+            return DownloadAttempt::Retry;
         }
         Err(DavDownloadOpenError::Backend(error)) => {
-            return Err(aster_forge_webdav::transport::actix::into_response(
+            return DownloadAttempt::Failed(aster_forge_webdav::transport::actix::into_response(
                 aster_forge_webdav::wire::response::backend_error_response(&error),
             ));
         }
@@ -161,7 +302,7 @@ async fn open_planned_download(
                 opened,
                 "WebDAV download length contract drift"
             );
-            return Err(responses::empty(StatusCode::INTERNAL_SERVER_ERROR));
+            return DownloadAttempt::Failed(responses::empty(StatusCode::INTERNAL_SERVER_ERROR));
         }
     };
     let mut response = downloaded.response;
@@ -189,7 +330,7 @@ async fn open_planned_download(
     } else if head_only {
         response.body = DavResponseBody::Empty;
     }
-    Ok(response)
+    DownloadAttempt::Response(response)
 }
 
 fn requested_range_count(headers: &http::HeaderMap) -> usize {

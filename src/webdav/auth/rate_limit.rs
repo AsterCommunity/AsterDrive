@@ -5,11 +5,18 @@ use std::sync::Arc;
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use actix_web::HttpRequest;
-use aster_forge_cache::CacheExt;
+use aster_forge_cache::{
+    CacheBackend, CacheExt, GcraFallback, GcraLimitConfig, GcraLimiter, RedisEvictionPolicy,
+};
+use aster_forge_middleware::rate_limit::{
+    NormalizedStringRateLimiter, RateLimitEnforcement, RateLimitMetrics, RateLimitTier,
+};
 use aster_forge_utils::net::TrustedProxies;
-use governor::{DefaultKeyedRateLimiter, Quota, RateLimiter};
+use aster_forge_utils::reverse_dns::ReverseDns;
+use aster_forge_utils::time::{SystemClock, TimeSource};
+use tokio::sync::OnceCell;
 
-use crate::config::RateLimitTier;
+use crate::config::RateLimitTier as DriveRateLimitTier;
 use crate::runtime::SharedRuntimeState;
 
 use super::cache::username_cache_component;
@@ -18,25 +25,27 @@ const FAILURE_WINDOW_SECS: u64 = 15 * 60;
 const FAILURE_THRESHOLD: u32 = 3;
 const FAILURE_SLOT_COUNT: u32 = 8;
 const MAX_BACKOFF_SECS: u64 = 60;
+const IP_TIER_ID: ReverseDns = ReverseDns::new("com.astercosm.drive.rate-limit.webdav-auth");
 
-type IpRateLimiter = DefaultKeyedRateLimiter<IpAddr>;
+type IpLimiter = NormalizedStringRateLimiter;
 
 #[derive(Clone)]
 pub(crate) struct WebdavAuthProtection {
     enabled: bool,
-    ip_limiter: Arc<IpRateLimiter>,
+    tier: Option<GcraLimitConfig>,
     trusted_proxies: TrustedProxies,
+    ip_limiter: Arc<OnceCell<IpLimiter>>,
 }
 
 impl WebdavAuthProtection {
-    #[expect(
-        clippy::expect_used,
-        reason = "NonZeroU64 seconds_per_request always creates a non-zero duration"
-    )]
-    pub(crate) fn new(enabled: bool, tier: &RateLimitTier, trusted_proxies: &[String]) -> Self {
-        let quota = Quota::with_period(Duration::from_secs(tier.seconds_per_request.get()))
-            .expect("non-zero WebDAV auth period should build")
-            .allow_burst(tier.burst_size);
+    pub(crate) fn new(enabled: bool, tier: &DriveRateLimitTier, trusted_proxies: &[String]) -> Self {
+        let tier = match GcraLimitConfig::new(tier.seconds_per_request, tier.burst_size) {
+            Ok(limit) => Some(limit),
+            Err(error) => {
+                tracing::error!(error = %error, "invalid WebDAV auth rate-limit tier");
+                None
+            }
+        };
         let trusted_proxies = match TrustedProxies::parse(trusted_proxies) {
             Ok(trusted) => trusted,
             Err(error) => {
@@ -46,21 +55,18 @@ impl WebdavAuthProtection {
         };
         Self {
             enabled,
-            ip_limiter: Arc::new(RateLimiter::keyed(quota)),
+            tier,
             trusted_proxies,
+            ip_limiter: Arc::new(OnceCell::new()),
         }
     }
 
-    pub(super) fn check_ip(&self, request: &HttpRequest) -> Result<(), u64> {
-        if !self.enabled {
-            return Ok(());
-        }
+    async fn client_ip(&self, request: &HttpRequest) -> IpAddr {
         let peer = request
             .peer_addr()
             .map(|address| address.ip())
             .unwrap_or(IpAddr::V4(Ipv4Addr::LOCALHOST));
-        let client_ip = self
-            .trusted_proxies
+        self.trusted_proxies
             .client_address(
                 peer,
                 request
@@ -69,11 +75,55 @@ impl WebdavAuthProtection {
                     .iter()
                     .map(|value| value.to_str().ok()),
             )
-            .ip();
+            .ip()
+    }
 
-        self.ip_limiter.check_key(&client_ip).map_err(|rejection| {
-            aster_forge_middleware::rate_limit::retry_after_seconds(&rejection).max(1)
-        })
+    pub(super) async fn check_ip(
+        &self,
+        request: &HttpRequest,
+        cache: Arc<dyn CacheBackend>,
+    ) -> Result<(), u64> {
+        if !self.enabled {
+            return Ok(());
+        }
+        let Some(tier) = self.tier else {
+            return Ok(());
+        };
+        let limiter = match self
+            .ip_limiter
+            .get_or_try_init(|| async {
+                let gcra = GcraLimiter::new(
+                    cache,
+                    RedisEvictionPolicy::RequireNoEviction,
+                    Arc::new(SystemClock) as Arc<dyn TimeSource>,
+                )
+                .await
+                .map_err(|error| {
+                    tracing::error!(error = %error, "WebDAV auth limiter could not start");
+                })?;
+                Ok::<_, ()>(NormalizedStringRateLimiter::new(
+                    RateLimitEnforcement::Enforced,
+                    &gcra,
+                    RateLimitTier::new(
+                        IP_TIER_ID,
+                        tier,
+                        GcraFallback::Refuse,
+                        RateLimitMetrics::disabled(),
+                    ),
+                ))
+            })
+            .await
+        {
+            Ok(limiter) => limiter,
+            Err(()) => return Ok(()),
+        };
+        let client_ip = self.client_ip(request).await;
+        limiter
+            .check(&client_ip.to_string())
+            .await
+            .map_or(Ok(()), |rejection| {
+                Err(rejection.retry_after_seconds().max(1))
+            })
     }
 
     pub(super) const fn enabled(&self) -> bool {

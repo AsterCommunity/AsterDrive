@@ -1326,6 +1326,17 @@ impl<'a, C: ConnectionTrait> WebDavLockMutation<'a, C> {
         Ok(())
     }
 
+    pub(crate) async fn has_locks_rooted_below(
+        &self,
+        path: &DavPath,
+    ) -> Result<bool, DavLockError> {
+        let path_str = normalize_path(path);
+        Ok(self.projected_before.iter().any(|lock| {
+            lock.path().trim_end_matches('/') != path_str.trim_end_matches('/')
+                && lock_path_is_under(&path_str, lock.path())
+        }))
+    }
+
     pub(crate) async fn finish(self) -> Result<(), DavLockError> {
         if self.projection_changed {
             lock_namespace_repo::increment_generation(self.db, self.namespace)

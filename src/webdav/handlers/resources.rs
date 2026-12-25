@@ -68,9 +68,12 @@ struct AsterDavMutationPort<'a> {
 impl DavMutationPort for AsterDavMutationPort<'_> {
     async fn transfer_tree(
         &self,
-        _transfer: DavTreeTransfer<'_>,
+        transfer: DavTreeTransfer<'_>,
     ) -> Result<DavTreeTransferOutcome, DavMutationStepError> {
-        Ok(DavTreeTransferOutcome::Declined)
+        self.dav_fs
+            .transfer_tree_with_locks(transfer, self.conditions)
+            .await
+            .map_err(|error| mutation_step_error(DavMutationTargetRole::Destination, error))
     }
 
     async fn execute(&self, command: DavMutationCommand) -> Result<(), DavMutationStepError> {
@@ -404,6 +407,19 @@ pub(crate) async fn handle_copy_move(
             return forge_response(backend_error_response(&error.into()));
         }
     };
+    let same_entity = match (resource.target().state(), destination_target.state()) {
+        (
+            DriveDavTargetState::File { file: source_file, .. },
+            DriveDavTargetState::File {
+                file: destination_file,
+                ..
+            },
+        ) => source_file.id == destination_file.id,
+        (DriveDavTargetState::Folder(source_folder), DriveDavTargetState::Folder(destination_folder)) => {
+            source_folder.id == destination_folder.id
+        }
+        _ => false,
+    };
     let (destination_kind, destination_before) = match destination_target.state() {
         DriveDavTargetState::Root => {
             return forge_response(mutation_plan_error_response(
@@ -416,6 +432,14 @@ pub(crate) async fn handle_copy_move(
             (Some(DavResourceKind::File), Existence::Exists)
         }
         DriveDavTargetState::Unmapped => (None, Existence::Missing),
+    };
+    // A MOVE whose destination resolves to the source itself under another spelling
+    // (case or Unicode form) is an in-place rename: the destination counts as unmapped, so
+    // `Overwrite: F` is accepted and the response is 201 (RFC 4918 §9.9.4, §10.6).
+    let (destination_kind, destination_before) = if is_move && same_entity {
+        (None, Existence::Missing)
+    } else {
+        (destination_kind, destination_before)
     };
     let source_kind = resource_kind(&source_meta);
     let method = if is_move {

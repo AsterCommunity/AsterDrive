@@ -623,18 +623,29 @@ pub(crate) async fn handle_version_get_head(
     let backend::DriveDavTargetState::DeltavRevision(target) = resource.target().state() else {
         return responses::empty(StatusCode::NOT_FOUND);
     };
-    if let Err(error) = enforce_if_header_with_backends(filesystem, lock_system, resource, prefix).await {
-        return forge_response(if_evaluation_error_response(&error));
-    }
     crate::webdav::observation::add_backend_call();
     crate::webdav::observation::add_resource();
     let representation = match filesystem.representation_for_target(resource.target()).await {
         Ok(representation) => representation,
         Err(error) => return forge_response(backend_error_response(&error)),
     };
+    if let Err(error) = crate::webdav::handlers::transfer::enforce_get_if(
+        request_head,
+        resource,
+        &representation,
+        filesystem,
+        lock_system,
+        prefix,
+    )
+    .await
+    {
+        return forge_response(if_evaluation_error_response(&error));
+    }
     let headers = match aster_forge_webdav::transport::actix::convert_header_map(req.headers()) {
         Ok(headers) => headers,
-        Err(error) => return aster_forge_webdav::transport::actix::protocol_error_response(&error),
+        Err(error) => {
+            return aster_forge_webdav::transport::actix::protocol_error_response(&error);
+        }
     };
     let method = if head_only {
         DavDownloadMethod::Head
