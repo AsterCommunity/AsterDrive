@@ -5,7 +5,7 @@ use crate::services::{mail::sender, storage_policy::policy};
 use crate::storage::{DriverRegistry, PolicySnapshot};
 use crate::webdav::backend::AsterDavFs;
 use crate::webdav::handlers::properties::handle_propfind;
-use crate::webdav::handlers::transfer::{handle_get_head, handle_put};
+use crate::webdav::handlers::transfer::handle_get_head;
 use actix_web::body::to_bytes;
 use actix_web::http::{StatusCode, header};
 use actix_web::{FromRequest, HttpRequest, web};
@@ -16,17 +16,25 @@ use aster_drive_model::types::{
 use aster_drive_storage::{BlobMetadata, StorageDriver, StreamUploadDriver};
 use aster_forge_cache as cache;
 use aster_forge_cache::CacheConfig;
-use aster_forge_webdav::{
-    DavBackendError, DavEvent, DavEventSink, DavLock, DavLockAcquireRequest, DavLockError,
-    DavLockSystem, DavMethod, DavMutationCredentials, DavMutationOperation, DavMutationTargetRole,
-    DavPath, FsError, LsFuture,
+use aster_forge_webdav::discovery::capability::{DavCapabilitySnapshot, DavResourceState, DavVersioningState};
+use aster_forge_webdav::methods::mutation::{DavMutationOperation, DavMutationTargetRole};
+use aster_forge_webdav::methods::resource::DavCopyMoveMethod;
+use aster_forge_webdav::observe::DavStreamOutcome;
+use aster_forge_webdav::path::{DavPath, encode_href};
+use aster_forge_webdav::ports::backend::{
+    DavBackendError, DavBackendErrorKind, DavLock, DavLockAcquireRequest, DavLockError, DavLockRefusal,
+    DavLockRemoval, DavLockRenewal, DavLockScope, DavLockSystem, DavRequestResource, DavResolve,
+    DavTarget, DavWriteSystem,
 };
-use aster_forge_webdav::{DavXmlElement as Element, DavXmlNode as XMLNode};
+use aster_forge_webdav::ports::credential::{DavMutationCredentials, DavPrincipal, DavPrincipalId};
+use aster_forge_webdav::wire::headers::{DavOverwrite, DavTreeDepth};
+use aster_forge_webdav::wire::request::{DavMethod, DavRequestHead};
+use aster_forge_xml::BorrowedDocument;
 use async_trait::async_trait;
 use chrono::Utc;
 use sea_orm::{ActiveModelTrait, Set};
 use std::collections::HashMap;
-use std::io::{self, Cursor};
+use std::io;
 use std::path::PathBuf;
 use std::pin::Pin;
 use std::sync::{
@@ -37,32 +45,48 @@ use std::task::{Context, Poll};
 use std::time::{Duration, Instant};
 use tokio::io::{AsyncRead, AsyncReadExt, AsyncWriteExt, ReadBuf};
 
-fn parsed_request_head(req: &HttpRequest) -> aster_forge_webdav::DavRequestHead {
-    aster_forge_webdav::actix::request_head(req, "/webdav")
-        .expect("test request head should parse")
-        .expect("test method should be supported")
+fn parsed_request_head(req: &HttpRequest) -> DavRequestHead {
+    aster_forge_webdav::transport::actix::request_head(
+        req,
+        "/webdav",
+        None,
+        aster_forge_webdav::wire::headers::DavPropfindDepthPolicy::AllowInfinity,
+    )
+    .expect("test request head should parse")
+    .expect("test method should be supported")
 }
 
-fn capability_snapshot(
-    resource: aster_forge_webdav::DavResourceState,
-) -> aster_forge_webdav::DavCapabilitySnapshot {
-    crate::webdav::capability::DriveDavCapabilityProvider::snapshot_for(resource)
-        .expect("test capability declaration should be valid")
+fn capability_snapshot(resource: DavResourceState) -> DavCapabilitySnapshot {
+    crate::webdav::capability::DriveDavCapabilityProvider::snapshot_for(
+        resource,
+        DavVersioningState::Unsupported,
+    )
+    .expect("test capability declaration should be valid")
 }
 
-#[derive(Default)]
-struct CapturingDavEventSink {
-    events: Mutex<Vec<DavEvent>>,
+fn test_principal(user_id: i64) -> DavPrincipal {
+    DavPrincipal::Authenticated(
+        DavPrincipalId::new(user_id.to_string()).expect("user id is a principal id"),
+    )
 }
 
-impl DavEventSink for CapturingDavEventSink {
-    fn publish(&self, event: &DavEvent) -> Result<(), aster_forge_webdav::DavObservationError> {
-        self.events
-            .lock()
-            .expect("event sink should lock")
-            .push(event.clone());
-        Ok(())
-    }
+fn test_credentials(user_id: i64) -> DavMutationCredentials {
+    DavMutationCredentials::without_tokens(test_principal(user_id))
+}
+
+async fn dav_resource<'a>(
+    head: &'a DavRequestHead,
+    dav_fs: &AsterDavFs,
+) -> DavRequestResource<'a, crate::webdav::backend::DriveDavTarget> {
+    let target = dav_fs
+        .resolve(head.target())
+        .await
+        .expect("test target should resolve");
+    DavRequestResource::bind(head, target).expect("request target must match resolved target")
+}
+
+fn parse_xml(xml: &str) -> BorrowedDocument<'_> {
+    BorrowedDocument::parse(xml.as_bytes()).expect("XML should parse")
 }
 
 async fn build_webdav_test_state(
@@ -277,27 +301,20 @@ async fn create_file_in_folder(
 }
 
 fn mutation_conditions<'a>(
-    headers: &'a http::HeaderMap,
-    method: DavMethod,
-    target: &'a DavPath,
+    submitted_tokens: &'a [String],
+    credentials: &'a DavMutationCredentials,
 ) -> crate::webdav::backend::DavMutationConditions<'a> {
     crate::webdav::backend::DavMutationConditions {
-        prefix: "/webdav",
-        if_header: None,
-        request_scheme: "http",
-        request_host: "localhost",
-        http_headers: headers,
-        http_method: method,
-        http_target: target,
+        submitted_tokens,
+        credentials,
     }
 }
 
 fn assert_forbidden_mutation(result: Result<(), crate::webdav::backend::AsterDavMutationError>) {
     let is_forbidden = matches!(
         &result,
-        Err(crate::webdav::backend::AsterDavMutationError::FileSystem(
-            FsError::Forbidden
-        ))
+        Err(crate::webdav::backend::AsterDavMutationError::FileSystem(error))
+            if error.kind == DavBackendErrorKind::Forbidden
     );
     assert!(
         is_forbidden,
@@ -311,8 +328,8 @@ fn assert_locked_mutation(
 ) {
     let is_expected_lock = matches!(
         &result,
-        Err(crate::webdav::backend::AsterDavMutationError::Locked(lock_root))
-            if lock_root == expected_lock_root
+        Err(crate::webdav::backend::AsterDavMutationError::Locked(refusal))
+            if refusal.lock_root() == expected_lock_root
     );
     assert!(
         is_expected_lock,
@@ -322,95 +339,64 @@ fn assert_locked_mutation(
 
 #[derive(Clone, Default)]
 struct NoopLockSystem {
-    discover_many_calls: Arc<AtomicUsize>,
-    delay_from_discover_many_call: Option<(usize, Duration)>,
+    member_lock_calls: Arc<AtomicUsize>,
+    delay_from_member_lock_call: Option<(usize, Duration)>,
 }
 
 impl NoopLockSystem {
     fn delaying_from(call: usize, delay: Duration) -> Self {
         Self {
-            discover_many_calls: Arc::new(AtomicUsize::new(0)),
-            delay_from_discover_many_call: Some((call, delay)),
+            member_lock_calls: Arc::new(AtomicUsize::new(0)),
+            delay_from_member_lock_call: Some((call, delay)),
         }
     }
 }
 
 impl DavLockSystem for NoopLockSystem {
-    fn lock(
-        &self,
-        _request: aster_forge_webdav::DavLockAcquireRequest<'_>,
-    ) -> LsFuture<'_, Result<aster_forge_webdav::DavLockAcquireResult, DavLockError>> {
-        Box::pin(async { panic!("lock should not be called in these WebDAV handler tests") })
+    type Target = crate::webdav::backend::DriveDavTarget;
+
+    fn now(&self) -> Result<std::time::SystemTime, DavBackendError> {
+        Ok(std::time::SystemTime::UNIX_EPOCH)
     }
 
-    fn unlock(
+    async fn lock(
         &self,
-        _path: &aster_forge_webdav::DavPath,
-        _token: &str,
-    ) -> LsFuture<'_, Result<(), DavLockError>> {
-        Box::pin(async { Ok(()) })
+        _request: DavLockAcquireRequest<'_, Self::Target>,
+    ) -> Result<aster_forge_webdav::ports::backend::DavLockAcquireResult, DavLockError> {
+        panic!("lock should not be called in these WebDAV handler tests")
     }
 
-    fn refresh(
-        &self,
-        _path: &aster_forge_webdav::DavPath,
-        _token: &str,
-        _timeout: Option<Duration>,
-    ) -> LsFuture<'_, Result<DavLock, DavLockError>> {
-        Box::pin(async { panic!("refresh should not be called in these WebDAV handler tests") })
+    async fn unlock(&self, _removal: DavLockRemoval<'_, Self::Target>) -> Result<(), DavLockError> {
+        Ok(())
     }
 
-    fn check(
-        &self,
-        _path: &aster_forge_webdav::DavPath,
-        _principal: Option<&str>,
-        _ignore_principal: bool,
-        _deep: bool,
-        _submitted_tokens: &[String],
-    ) -> LsFuture<'_, Result<(), DavLockError>> {
-        Box::pin(async { Ok(()) })
+    async fn refresh(&self, _renewal: DavLockRenewal<'_, Self::Target>) -> Result<DavLock, DavLockError> {
+        panic!("refresh should not be called in these WebDAV handler tests")
     }
 
-    fn discover(
-        &self,
-        _path: &aster_forge_webdav::DavPath,
-    ) -> LsFuture<'_, Result<Vec<DavLock>, DavBackendError>> {
-        Box::pin(async { Ok(Vec::new()) })
+    async fn discover(&self, _target: &Self::Target) -> Result<Vec<DavLock>, DavBackendError> {
+        Ok(Vec::new())
     }
 
-    fn discover_many<'a>(
-        &'a self,
-        paths: &'a [aster_forge_webdav::DavPath],
-    ) -> LsFuture<'a, Result<HashMap<aster_forge_webdav::DavPath, Vec<DavLock>>, DavBackendError>>
-    {
-        Box::pin(async move {
-            let call = self.discover_many_calls.fetch_add(1, Ordering::SeqCst) + 1;
-            if let Some((delay_from, delay)) = self.delay_from_discover_many_call
-                && call >= delay_from
-            {
-                tokio::time::sleep(delay).await;
-            }
-            Ok(paths
-                .iter()
-                .cloned()
-                .map(|path| (path, Vec::new()))
-                .collect())
-        })
+    async fn discover_members(
+        &self,
+        _collection: &Self::Target,
+    ) -> Result<Vec<DavLock>, DavBackendError> {
+        let call = self.member_lock_calls.fetch_add(1, Ordering::SeqCst) + 1;
+        if let Some((delay_from, delay)) = self.delay_from_member_lock_call
+            && call >= delay_from
+        {
+            tokio::time::sleep(delay).await;
+        }
+        Ok(Vec::new())
     }
 
-    fn conflicting_locks(
+    async fn conflicting_locks(
         &self,
-        _path: &aster_forge_webdav::DavPath,
-        _deep: bool,
-    ) -> LsFuture<'_, Result<Vec<DavLock>, DavBackendError>> {
-        Box::pin(async { Ok(Vec::new()) })
-    }
-
-    fn delete(
-        &self,
-        _path: &aster_forge_webdav::DavPath,
-    ) -> LsFuture<'_, Result<(), DavLockError>> {
-        Box::pin(async { Ok(()) })
+        _target: &Self::Target,
+        _depth: DavTreeDepth,
+    ) -> Result<Vec<DavLock>, DavBackendError> {
+        Ok(Vec::new())
     }
 }
 

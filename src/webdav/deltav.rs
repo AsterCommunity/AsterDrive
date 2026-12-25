@@ -20,8 +20,8 @@ use aster_forge_webdav::methods::lock::{enforce_unlocked, write_error_response};
 use aster_forge_webdav::methods::traversal::DavCancellationToken;
 use aster_forge_webdav::path::DavPath;
 use aster_forge_webdav::ports::backend::{
-    DavBackendError, DavBackendErrorKind, DavDownloadOpenError, DavMetaData, DavRequestResource,
-    DavRepresentation,
+    DavBackendError, DavBackendErrorKind, DavDownloadOpenError, DavLockSystem, DavMetaData,
+    DavRequestResource, DavRepresentation,
 };
 use aster_forge_webdav::ports::credential::{DavPrincipal, resolve_mutation_credentials};
 use aster_forge_webdav::wire::headers::{DavTreeDepth, enforce_if_header_with_backends};
@@ -328,11 +328,11 @@ impl DavVersionControlPort for DriveVersionControlPort<'_> {
     }
 }
 
-pub(crate) async fn handle_version_control(
+pub(crate) async fn handle_version_control<L: DavLockSystem<Target = backend::DriveDavTarget>>(
     request_head: &DavRequestHead,
     resource: &DavRequestResource<'_, backend::DriveDavTarget>,
     filesystem: &AsterDavFs,
-    lock_system: &backend::lock::DbLockSystem,
+    lock_system: &L,
     prefix: &str,
     body: &[u8],
     snapshot: &DavCapabilitySnapshot,
@@ -537,11 +537,11 @@ async fn load_history_report(
     Ok((items, root_href, root_values))
 }
 
-pub(crate) async fn handle_report(
+pub(crate) async fn handle_report<L: DavLockSystem<Target = backend::DriveDavTarget>>(
     request_head: &DavRequestHead,
     resource: &DavRequestResource<'_, backend::DriveDavTarget>,
     filesystem: &AsterDavFs,
-    lock_system: &backend::lock::DbLockSystem,
+    lock_system: &L,
     prefix: &str,
     body: &[u8],
     snapshot: &DavCapabilitySnapshot,
@@ -609,12 +609,12 @@ pub(crate) async fn handle_report(
     }
 }
 
-pub(crate) async fn handle_version_get_head(
+pub(crate) async fn handle_version_get_head<L: DavLockSystem<Target = backend::DriveDavTarget>>(
     req: &HttpRequest,
     request_head: &DavRequestHead,
     resource: &DavRequestResource<'_, backend::DriveDavTarget>,
     filesystem: &AsterDavFs,
-    lock_system: &backend::lock::DbLockSystem,
+    lock_system: &L,
     prefix: &str,
     head_only: bool,
 ) -> HttpResponse {

@@ -23,7 +23,8 @@ use aster_forge_webdav::path::{
     DavPath, child_relative_path, display_name, href_for_dav_path, href_for_relative,
 };
 use aster_forge_webdav::ports::backend::{
-    DavBackendError, DavBackendErrorKind, DavLock, DavMetaData, DavProp, DavRequestResource,
+    DavBackendError, DavBackendErrorKind, DavLock, DavLockSystem, DavMetaData, DavProp,
+    DavRequestResource,
 };
 use aster_forge_webdav::ports::credential::{DavPrincipal, resolve_mutation_credentials};
 use aster_forge_webdav::wire::headers::{
@@ -44,7 +45,6 @@ use aster_forge_webdav::wire::xml::{
 use futures::Stream;
 
 use crate::db::repository::property_repo;
-use crate::webdav::backend::lock::DbLockSystem;
 use crate::webdav::backend::{AsterDavFs, AsterDavMeta, DavMutationConditions, DriveDavTarget};
 use crate::webdav::capability::DriveDavCapabilityProvider;
 use crate::webdav::{deltav, responses};
@@ -143,11 +143,11 @@ impl DavLivePropertyValueSnapshot for PropfindValues<'_> {
     clippy::too_many_arguments,
     reason = "The handler receives the parsed protocol request, resolved product target, adapters and configured limits."
 )]
-pub(crate) async fn handle_propfind(
+pub(crate) async fn handle_propfind<L: DavLockSystem<Target = DriveDavTarget>>(
     request_head: &DavRequestHead,
     resource: &DavRequestResource<'_, DriveDavTarget>,
     dav_fs: &AsterDavFs,
-    lock_system: &DbLockSystem,
+    lock_system: &L,
     prefix: &str,
     body: &[u8],
     capability_snapshot: &aster_forge_webdav::discovery::capability::DavCapabilitySnapshot,
@@ -330,11 +330,11 @@ pub(crate) async fn handle_propfind(
     clippy::too_many_arguments,
     reason = "The PROPPATCH handler receives the parsed protocol request, resolved target, adapters and snapshot."
 )]
-pub(crate) async fn handle_proppatch(
+pub(crate) async fn handle_proppatch<L: DavLockSystem<Target = DriveDavTarget>>(
     request_head: &DavRequestHead,
     resource: &DavRequestResource<'_, DriveDavTarget>,
     dav_fs: &AsterDavFs,
-    lock_system: &DbLockSystem,
+    lock_system: &L,
     prefix: &str,
     body: &[u8],
     capability_snapshot: &aster_forge_webdav::discovery::capability::DavCapabilitySnapshot,

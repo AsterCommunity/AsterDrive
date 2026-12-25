@@ -20,7 +20,8 @@ use aster_forge_webdav::methods::conditional::{
     DavConditionalOutcome, DavConditionalResource, plan_http_conditionals,
 };
 use aster_forge_webdav::ports::backend::{
-    DavBackendError, DavBackendErrorKind, DavMetaData, DavRequestResource, DavResourceKind,
+    DavBackendError, DavBackendErrorKind, DavLockSystem, DavMetaData, DavRequestResource,
+    DavResourceKind,
 };
 use aster_forge_webdav::ports::credential::{DavPrincipal, resolve_mutation_credentials};
 use aster_forge_webdav::wire::headers::{DavOverwrite, DavTreeDepth};
@@ -36,7 +37,6 @@ use aster_forge_webdav::wire::multistatus::DavMultiStatusLimits;
 use aster_forge_utils::http_validators::Existence;
 
 use crate::services::files::folder::FolderTreeTraversalLimits;
-use crate::webdav::backend::lock::DbLockSystem;
 use crate::webdav::backend::{
     AsterDavFs, AsterDavMutationError, DavMutationConditions, DriveDavTarget, DriveDavTargetState,
     to_backend_error,
@@ -208,12 +208,12 @@ fn resource_kind(meta: &impl DavMetaData) -> DavResourceKind {
     }
 }
 
-pub(crate) async fn handle_delete(
+pub(crate) async fn handle_delete<L: DavLockSystem<Target = DriveDavTarget>>(
     req: &HttpRequest,
     request_head: &DavRequestHead,
     resource: &DavRequestResource<'_, DriveDavTarget>,
     dav_fs: &AsterDavFs,
-    lock_system: &DbLockSystem,
+    lock_system: &L,
     prefix: &str,
     principal: DavPrincipal,
 ) -> HttpResponse {
@@ -322,12 +322,12 @@ pub(crate) async fn handle_delete(
     }
 }
 
-pub(crate) async fn handle_copy_move(
+pub(crate) async fn handle_copy_move<L: DavLockSystem<Target = DriveDavTarget>>(
     req: &HttpRequest,
     request_head: &DavRequestHead,
     resource: &DavRequestResource<'_, DriveDavTarget>,
     dav_fs: &AsterDavFs,
-    lock_system: &DbLockSystem,
+    lock_system: &L,
     prefix: &str,
     system_file_policy: &system_file::SystemFileBlockPolicy,
     principal: DavPrincipal,

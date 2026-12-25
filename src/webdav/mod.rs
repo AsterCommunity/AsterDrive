@@ -287,18 +287,16 @@ pub async fn webdav_handler(
                 {
                     return error.into_response();
                 }
-                let body = aster_forge_webdav::transport::actix::body_stream(&mut payload);
-                let response = aster_forge_webdav::methods::put::put(
+                handlers::transfer::handle_put(
+                    &resource,
                     &dav_fs,
                     lock_system.as_ref(),
-                    &resource,
                     principal,
                     &capability_snapshot,
-                    body,
+                    &mut payload,
                     &webdav.prefix,
                 )
-                .await;
-                aster_forge_webdav::transport::actix::into_response(response)
+                .await
             }
             DavMethod::Mkcol => {
                 let relative = request_head.target().as_str();
