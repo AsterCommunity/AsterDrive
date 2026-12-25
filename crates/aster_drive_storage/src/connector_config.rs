@@ -634,4 +634,28 @@ mod tests {
             Err(ConnectorConfigCodecError::SchemaVersionMismatch { .. })
         ));
     }
+
+    /// A stored envelope whose connector id breaks the reverse-DNS rules fails decoding with the
+    /// rule that broke, never silently falling back.
+    #[test]
+    fn stored_envelope_with_malformed_connector_id_fails_actionably() {
+        let raw =
+            r#"{"format_version":1,"connector_id":"INVALID ID","schema_version":1,"values":{}}"#;
+        let error = decode_connector_config::<TypedConfig>(
+            raw,
+            &ConnectorId::new("com.example.storage"),
+            1,
+        )
+        .unwrap_err();
+        assert!(
+            error.to_string().contains("invalid connector id"),
+            "{error}"
+        );
+        assert!(
+            error
+                .to_string()
+                .contains("must start with a lowercase ASCII letter"),
+            "{error}"
+        );
+    }
 }
