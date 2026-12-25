@@ -86,7 +86,7 @@ pub async fn create_invitation(
     email: &str,
     invited_by: i64,
 ) -> Result<AdminUserInvitationInfo> {
-    let email = aster_forge_validation::email::normalize_email(email)?;
+    let email = aster_forge_validation::email::NormalizedEmail::parse(email)?.into_string();
     LocalEmailPolicy::from_runtime_config(state.runtime_config()).check(&email)?;
 
     let token = id::new_short_token();
@@ -104,7 +104,7 @@ pub async fn create_invitation(
     let expires_in = format_mail_duration_seconds(invitation_ttl_secs);
     let site_name = branding::title_or_default(state.runtime_config());
 
-    let txn = transaction::begin(state.writer_db()).await?;
+    let txn = transaction::begin_write(state.writer_db()).await?;
     let result = async {
         ensure_email_available(&txn, &email).await?;
         for existing in user_invitation_repo::find_pending_by_email(&txn, &email).await? {
@@ -224,7 +224,7 @@ pub async fn accept_invitation(
     ensure_email_available(state.writer_db(), &invitation.email).await?;
     let password_hash = hash_new_password(state, password).await?;
 
-    let user = transaction::with_effects(
+    let user = transaction::with_transaction_effects(
         state.writer_db(),
         CommitEffects::new(state),
         async |txn, effects| {

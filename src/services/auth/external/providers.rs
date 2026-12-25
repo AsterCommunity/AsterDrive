@@ -12,10 +12,10 @@ use aster_drive_model::types::external_auth_provider::{
 use aster_forge_api::NullablePatch;
 use aster_forge_api::OffsetPage;
 use aster_forge_db::transaction;
-use aster_forge_external_auth::providers::microsoft::{
+use aster_forge_external_auth::provider::microsoft::{
     normalize_microsoft_tenant_input, normalize_microsoft_tenant_or_issuer_url,
 };
-use aster_forge_external_auth::{
+use aster_forge_external_auth::provider::{
     ExternalAuthProviderConfig, ExternalAuthProviderDescriptor, ExternalAuthProviderKind,
     ExternalAuthProviderOptions, ExternalAuthProviderRegistry, ExternalAuthProviderTestResult,
     MicrosoftExternalAuthProviderOptions, default_registry, normalize as external_auth_normalize,
@@ -712,13 +712,13 @@ pub async fn update_provider(
             128,
         )?);
     }
-    if let Some(icon_url) = input.icon_url.and_then(nullable_patch_to_update) {
+    if let Some(icon_url) = nullable_patch_to_update(input.icon_url) {
         active.icon_url = Set(external_auth_normalize::normalize_icon_url_input(
             icon_url,
             super::EXTERNAL_AUTH_URL_MAX_LEN,
         )?);
     }
-    if let Some(issuer_url) = input.issuer_url.and_then(nullable_patch_to_update) {
+    if let Some(issuer_url) = nullable_patch_to_update(input.issuer_url) {
         active.issuer_url = Set(normalize_provider_issuer_url_input(
             existing.provider_kind,
             issuer_url,
@@ -733,7 +733,7 @@ pub async fn update_provider(
             active.issuer_url = Set(None);
         }
     }
-    if let Some(authorization_url) = input.authorization_url.and_then(nullable_patch_to_update) {
+    if let Some(authorization_url) = nullable_patch_to_update(input.authorization_url) {
         active.authorization_url = Set(external_auth_normalize::normalize_manual_endpoint_input(
             authorization_url,
             "authorization_url",
@@ -742,7 +742,7 @@ pub async fn update_provider(
             super::EXTERNAL_AUTH_URL_MAX_LEN,
         )?);
     }
-    if let Some(token_url) = input.token_url.and_then(nullable_patch_to_update) {
+    if let Some(token_url) = nullable_patch_to_update(input.token_url) {
         active.token_url = Set(external_auth_normalize::normalize_manual_endpoint_input(
             token_url,
             "token_url",
@@ -751,7 +751,7 @@ pub async fn update_provider(
             super::EXTERNAL_AUTH_URL_MAX_LEN,
         )?);
     }
-    if let Some(userinfo_url) = input.userinfo_url.and_then(nullable_patch_to_update) {
+    if let Some(userinfo_url) = nullable_patch_to_update(input.userinfo_url) {
         active.userinfo_url = Set(external_auth_normalize::normalize_manual_endpoint_input(
             userinfo_url,
             "userinfo_url",
@@ -767,9 +767,9 @@ pub async fn update_provider(
             512,
         )?);
     }
-    if let Some(client_secret) = input.client_secret {
+    if input.client_secret.is_present() {
         active.client_secret = Set(normalize_secret_update(
-            client_secret,
+            input.client_secret,
             existing.client_secret.clone(),
         ));
     }
@@ -791,25 +791,25 @@ pub async fn update_provider(
     if let Some(value) = input.require_email_verified {
         active.require_email_verified = Set(value);
     }
-    if let Some(value) = input.subject_claim.and_then(nullable_patch_to_update) {
+    if let Some(value) = nullable_patch_to_update(input.subject_claim) {
         active.subject_claim = Set(external_auth_normalize::normalize_optional_claim(
             value,
             "subject_claim",
         )?);
     }
-    if let Some(value) = input.username_claim.and_then(nullable_patch_to_update) {
+    if let Some(value) = nullable_patch_to_update(input.username_claim) {
         active.username_claim = Set(external_auth_normalize::normalize_optional_claim(
             value,
             "username_claim",
         )?);
     }
-    if let Some(value) = input.display_name_claim.and_then(nullable_patch_to_update) {
+    if let Some(value) = nullable_patch_to_update(input.display_name_claim) {
         active.display_name_claim = Set(external_auth_normalize::normalize_optional_claim(
             value,
             "display_name_claim",
         )?);
     }
-    if let Some(value) = input.email_claim.and_then(nullable_patch_to_update) {
+    if let Some(value) = nullable_patch_to_update(input.email_claim) {
         active.email_claim = Set(external_auth_normalize::normalize_optional_claim(
             value,
             "email_claim",
@@ -817,36 +817,36 @@ pub async fn update_provider(
     }
     if let Some(value) = input
         .email_verified_claim
-        .and_then(nullable_patch_to_update)
+        
     {
         active.email_verified_claim = Set(external_auth_normalize::normalize_optional_claim(
             value,
             "email_verified_claim",
         )?);
     }
-    if let Some(value) = input.groups_claim.and_then(nullable_patch_to_update) {
+    if let Some(value) = nullable_patch_to_update(input.groups_claim) {
         active.groups_claim = Set(external_auth_normalize::normalize_optional_claim(
             value,
             "groups_claim",
         )?);
     }
-    if let Some(value) = input.avatar_url_claim.and_then(nullable_patch_to_update) {
+    if let Some(value) = nullable_patch_to_update(input.avatar_url_claim) {
         active.avatar_url_claim = Set(external_auth_normalize::normalize_optional_claim(
             value,
             "avatar_url_claim",
         )?);
     }
-    if let Some(value) = input.allowed_domains.and_then(nullable_patch_to_update) {
+    if let Some(value) = nullable_patch_to_update(input.allowed_domains) {
         active.allowed_domains = Set(external_auth_normalize::normalize_allowed_domains(value)?);
     }
     active.updated_at = Set(Utc::now());
 
     let provider = if input.enabled.is_some() {
-        let txn = transaction::begin(state.writer_db()).await?;
+        let txn = transaction::begin_write(state.writer_db()).await?;
         let result = async {
-            auth_policy_repo::acquire_login_method_lock(&txn).await?;
+            auth_policy_repo::acquire_login_method_lock(state.system_config(), &txn).await?;
             let current = external_auth_provider_repo::find_by_id(&txn, existing.id).await?;
-            if current.enabled && !auth_policy_repo::any_builtin_login_method_enabled(&txn).await? {
+            if current.enabled && !auth_policy_repo::any_builtin_login_method_enabled(state.system_config(), &txn).await? {
                 ensure_external_provider_remains_available(&txn, Some(existing.id)).await?;
             }
             external_auth_provider_repo::update(&txn, active).await
@@ -879,11 +879,11 @@ pub async fn delete_provider(state: &impl SharedRuntimeState, id: i64) -> Result
             "external auth provider #{id}"
         )));
     }
-    let txn = transaction::begin(state.writer_db()).await?;
+    let txn = transaction::begin_write(state.writer_db()).await?;
     let result = async {
-        auth_policy_repo::acquire_login_method_lock(&txn).await?;
+        auth_policy_repo::acquire_login_method_lock(state.system_config(), &txn).await?;
         let current = external_auth_provider_repo::find_by_id(&txn, id).await?;
-        if current.enabled && !auth_policy_repo::any_builtin_login_method_enabled(&txn).await? {
+        if current.enabled && !auth_policy_repo::any_builtin_login_method_enabled(state.system_config(), &txn).await? {
             ensure_external_provider_remains_available(&txn, Some(id)).await?;
         }
         external_auth_provider_repo::delete(&txn, id).await

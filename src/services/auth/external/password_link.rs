@@ -1,3 +1,4 @@
+use aster_forge_crypto as hash;
 use chrono::Utc;
 
 use crate::db::repository::{
@@ -7,7 +8,7 @@ use crate::errors::{AsterError, Result};
 use crate::runtime::SharedRuntimeState;
 use crate::services::auth::flow::{AuthFlowState, external_recovery_snapshot};
 use crate::services::auth::local;
-use aster_forge_external_auth::normalize as external_auth_normalize;
+use aster_forge_external_auth::provider::normalize as external_auth_normalize;
 
 use super::{
     ExternalAuthPasswordLinkRequest, ExternalAuthPasswordLinkResult, ExternalAuthPrimaryLogin,
@@ -39,7 +40,7 @@ pub async fn link_with_password(
     let now = Utc::now();
     let flow = external_auth_email_verification_flow_repo::find_active_by_flow_token_hash(
         state.writer_db(),
-        &external_auth_normalize::token_hash(&flow_token),
+        &hash::sha256_hex(&flow_token.as_bytes()),
         now,
     )
     .await?

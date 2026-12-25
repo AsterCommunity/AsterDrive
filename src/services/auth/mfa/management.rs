@@ -217,7 +217,7 @@ pub async fn verify_totp_setup(
     let generated_recovery_codes = recovery_codes::generate_for_user(state, user_id).await?;
 
     let now = now_utc();
-    let txn = transaction::begin(state.writer_db()).await?;
+    let txn = transaction::begin_write(state.writer_db()).await?;
     let result = async {
         let prepared =
             validate_totp_setup(&txn, state, user_id, &flow_token_hash, &input, now).await?;
@@ -313,7 +313,7 @@ pub async fn delete_factor(
     let prepared_code =
         prepare_sensitive_mfa_code(state.writer_db(), state, user_id, input.code.as_deref())
             .await?;
-    let txn = transaction::begin(state.writer_db()).await?;
+    let txn = transaction::begin_write(state.writer_db()).await?;
     let result = async {
         let user = mfa_attempt_budget_repo::lock_account(&txn, user_id).await?;
         ensure_user_can_manage_mfa(&user)?;
@@ -396,7 +396,7 @@ pub async fn regenerate_recovery_codes(
         PreparedSensitiveMfaCode::Invalid => None,
         _ => Some(recovery_codes::generate_for_user(state, user_id).await?),
     };
-    let txn = transaction::begin(state.writer_db()).await?;
+    let txn = transaction::begin_write(state.writer_db()).await?;
     let result = async {
         let user = mfa_attempt_budget_repo::lock_account(&txn, user_id).await?;
         ensure_user_can_manage_mfa(&user)?;
@@ -459,7 +459,7 @@ pub async fn reset_user_mfa(
     user_id: i64,
     audit_ctx: &audit::AuditContext,
 ) -> Result<()> {
-    let txn = transaction::begin(state.writer_db()).await?;
+    let txn = transaction::begin_write(state.writer_db()).await?;
     let result = async {
         let user = mfa_attempt_budget_repo::lock_account(&txn, user_id).await?;
         user_repo::bump_session_version(&txn, user_id).await?;

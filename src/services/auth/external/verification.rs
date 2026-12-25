@@ -1,4 +1,5 @@
 use aster_forge_db::transaction;
+use aster_forge_crypto as hash;
 use chrono::{Duration, Utc};
 use sea_orm::ActiveValue::Set;
 
@@ -16,7 +17,7 @@ use crate::services::auth::flow::{
 use crate::services::commit_effects::CommitEffects;
 use crate::services::{mail::outbox, mail::sender, mail::template::MailTemplatePayload};
 use aster_drive_model::entities::{external_auth_email_verification_flow, external_auth_provider};
-use aster_forge_external_auth::normalize as external_auth_normalize;
+use aster_forge_external_auth::provider::normalize as external_auth_normalize;
 use aster_forge_utils::numbers::u64_to_i64;
 
 use super::normalize::normalize_email_for_external_auth;
@@ -74,8 +75,8 @@ pub(super) async fn create_pending_email_verification_flow(
             display_name_snapshot: Set(claims.display_name.clone()),
             preferred_username_snapshot: Set(claims.preferred_username.clone()),
             return_path: Set(return_path.clone()),
-            browser_binding_hash: Set(Some(external_auth_normalize::token_hash(browser_pfoxum))),
-            flow_token_hash: Set(external_auth_normalize::token_hash(&flow_token)),
+            browser_binding_hash: Set(Some(hash::sha256_hex(browser_pfoxum.as_bytes()))),
+            flow_token_hash: Set(hash::sha256_hex(&flow_token.as_bytes())),
             verification_token_hash: Set(None),
             email_requested_at: Set(None),
             created_at: Set(now),
@@ -109,7 +110,7 @@ pub async fn start_email_verification(
     let now = Utc::now();
     let flow = external_auth_email_verification_flow_repo::find_active_by_flow_token_hash(
         state.writer_db(),
-        &external_auth_normalize::token_hash(&flow_token),
+        &hash::sha256_hex(&flow_token.as_bytes()),
         now,
     )
     .await?
@@ -161,11 +162,11 @@ pub async fn start_email_verification(
     }
 
     let verification_token = sender::build_verification_token();
-    let verification_token_hash = external_auth_normalize::token_hash(&verification_token);
+    let verification_token_hash = hash::sha256_hex(&verification_token.as_bytes());
     let provider_name = provider.display_name.clone();
     let site_name = branding::title_or_default(state.runtime_config());
     let expires_in = format_mail_duration_seconds((flow.expires_at - now).num_seconds());
-    let txn = transaction::begin(state.writer_db()).await?;
+    let txn = transaction::begin_write(state.writer_db()).await?;
     let result = async {
         external_auth_email_verification_flow_repo::update_email_request(
             &txn,
@@ -232,7 +233,7 @@ pub async fn confirm_email_verification(
     let now = Utc::now();
     let flow = external_auth_email_verification_flow_repo::find_active_by_verification_token_hash(
         state.writer_db(),
-        &external_auth_normalize::token_hash(token),
+        &hash::sha256_hex(token.as_bytes()),
         now,
     )
     .await?
@@ -283,7 +284,7 @@ pub async fn confirm_email_verification(
     }
     let claims = claims_with_verified_local_email(&flow, &email);
     let new_user_password_hash = hash_random_internal_password(state).await?;
-    let resolved = transaction::with_effects(
+    let resolved = transaction::with_transaction_effects(
         state.writer_db(),
         CommitEffects::new(state),
         async |txn, effects| {
@@ -368,7 +369,7 @@ pub(super) fn ensure_recovery_browser(
     proof: Option<&str>,
 ) -> Result<()> {
     match (flow.browser_binding_hash.as_deref(), proof) {
-        (Some(expected), Some(proof)) if expected == external_auth_normalize::token_hash(proof) => {
+        (Some(expected), Some(proof)) if expected == hash::sha256_hex(proof.as_bytes()) => {
             Ok(())
         }
         _ => Err(AsterError::contact_verification_invalid(

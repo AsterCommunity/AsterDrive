@@ -150,7 +150,7 @@ pub async fn register(
     let policy = RuntimeContactVerificationPolicy::from_runtime_config(state.runtime_config());
     let site_name = branding::title_or_default(state.runtime_config());
     let email_verified_at = (!auth_policy.register_activation_enabled).then_some(Utc::now());
-    let user = transaction::with_effects(
+    let user = transaction::with_transaction_effects(
         state.writer_db(),
         CommitEffects::new(state),
         async |txn, effects| {
@@ -240,7 +240,7 @@ pub async fn resend_register_activation(
     let policy = RuntimeContactVerificationPolicy::from_runtime_config(state.runtime_config());
     let site_name = branding::title_or_default(state.runtime_config());
 
-    let txn = transaction::begin(state.writer_db()).await?;
+    let txn = transaction::begin_write(state.writer_db()).await?;
     // The cooldown is decided on the locked row so concurrent resends cannot both pass it.
     let locked = user_repo::lock_by_id(&txn, user.id).await?;
     if !locked.status.is_active() {
@@ -316,7 +316,7 @@ pub async fn setup(
     tracing::debug!("running initial setup");
     ensure_initial_admin_setup_required(state.writer_db()).await?;
     let password_hash = hash_new_password(state, password).await?;
-    let user = transaction::with_effects(
+    let user = transaction::with_transaction_effects(
         state.writer_db(),
         CommitEffects::new(state),
         async |txn, effects| {

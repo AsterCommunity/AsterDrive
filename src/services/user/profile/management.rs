@@ -7,7 +7,6 @@ use crate::db::repository::{user_profile_repo, user_repo};
 use crate::errors::{AsterError, Result};
 use crate::runtime::SharedRuntimeState;
 use aster_drive_model::entities::{user, user_profile};
-use aster_forge_validation::filename::char_count;
 
 use super::info::{AvatarAudience, UserProfileInfo, build_profile_info, resolve_gravatar_base_url};
 use super::shared::default_profile_active_model;
@@ -18,7 +17,7 @@ fn normalize_display_name(value: &str) -> Result<Option<String>> {
         return Ok(None);
     }
 
-    if char_count(trimmed) > 64 {
+    if trimmed.chars().count() > 64 {
         return Err(AsterError::validation_error(
             "display name must be 64 characters or fewer",
         ));

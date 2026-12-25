@@ -63,7 +63,7 @@ pub async fn request_email_change(
         state.runtime_config(),
     );
     let site_name = branding::title_or_default(state.runtime_config());
-    let txn = transaction::begin(state.writer_db()).await?;
+    let txn = transaction::begin_write(state.writer_db()).await?;
     // Re-requesting the same pending address is a resend: its cooldown is decided on the
     // locked row so concurrent requests cannot both pass it.
     let existing = user_repo::lock_by_id(&txn, existing.id).await?;
@@ -146,7 +146,7 @@ pub async fn resend_email_change(
     );
     let site_name = branding::title_or_default(state.runtime_config());
 
-    let txn = transaction::begin(state.writer_db()).await?;
+    let txn = transaction::begin_write(state.writer_db()).await?;
     // The cooldown is decided on the locked row so concurrent resends cannot both pass it; a
     // pending email that changed meanwhile is treated as a raced-away request.
     let locked = user_repo::lock_by_id(&txn, user.id).await?;
@@ -212,7 +212,7 @@ pub async fn request_password_reset(
         state.runtime_config(),
     );
     let site_name = branding::title_or_default(state.runtime_config());
-    let txn = transaction::begin(state.writer_db()).await?;
+    let txn = transaction::begin_write(state.writer_db()).await?;
     // Eligibility and the cooldown are decided on the locked row, so two concurrent requests
     // cannot both pass the cooldown and send two mails, and a concurrent email change cannot
     // redirect the link to an address the account no longer owns.
@@ -303,7 +303,7 @@ pub async fn confirm_password_reset(
         .hash_password(new_password)
         .await?;
 
-    let txn = transaction::begin(state.writer_db()).await?;
+    let txn = transaction::begin_write(state.writer_db()).await?;
     let existing_user = user_repo::lock_by_id(&txn, record.user_id).await?;
     if !existing_user.status.is_active() {
         return Err(AsterError::auth_forbidden("account is disabled"));
@@ -369,7 +369,7 @@ pub async fn confirm_contact_verification(
     let user_id = record.user_id;
     tracing::debug!(user_id, purpose = ?purpose, "loaded contact verification record");
 
-    let txn = transaction::begin(state.writer_db()).await?;
+    let txn = transaction::begin_write(state.writer_db()).await?;
     let existing_user = user_repo::lock_by_id(&txn, user_id).await?;
     if !existing_user.status.is_active() {
         return Err(AsterError::auth_forbidden("account is disabled"));

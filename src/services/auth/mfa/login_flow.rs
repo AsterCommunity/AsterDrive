@@ -134,7 +134,7 @@ pub async fn complete_primary_login_or_start_mfa(
 ) -> Result<PrimaryLoginCompletion> {
     let methods = available_challenge_methods(state.writer_db(), state, user).await?;
     if methods.is_empty() {
-        let txn = transaction::begin(state.writer_db()).await?;
+        let txn = transaction::begin_write(state.writer_db()).await?;
         let current = user_repo::lock_by_id(&txn, user.id).await?;
         // First-factor verification can precede the transaction. Bind completion to exactly
         // that account generation (password rehash alone does not revoke it), and never authorize from its stale snapshot.
@@ -317,7 +317,7 @@ pub async fn send_email_code(
         .hash_password(&code)
         .await?;
 
-    let txn = transaction::begin(state.writer_db()).await?;
+    let txn = transaction::begin_write(state.writer_db()).await?;
     let result = async {
         mfa_attempt_budget_repo::lock_account(&txn, preflight_user.id).await?;
         let now = Utc::now();
@@ -572,7 +572,7 @@ pub async fn verify_challenge(
         PreparedEmailCodeVerification::Missing
     };
 
-    let txn = transaction::begin(state.writer_db()).await?;
+    let txn = transaction::begin_write(state.writer_db()).await?;
     let attempt = async {
         let user = mfa_attempt_budget_repo::lock_account(&txn, preflight_user.id).await?;
         // Preflight can do expensive password-hash preparation without holding a transaction,

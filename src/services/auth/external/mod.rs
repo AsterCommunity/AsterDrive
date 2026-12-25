@@ -17,7 +17,7 @@ use serde::{Deserialize, Serialize};
 use aster_drive_model::entities::user;
 use aster_drive_model::types::external_auth_provider::ExternalAuthCallbackMode;
 use aster_forge_api::NullablePatch;
-use aster_forge_external_auth::{
+use aster_forge_external_auth::provider::{
     ExternalAuthProtocol, ExternalAuthProviderKind, ExternalAuthProviderOptions,
 };
 
@@ -441,7 +441,7 @@ pub struct CreateExternalAuthProviderInput {
 }
 
 /// Administrator input for patching a provider. Fields left absent keep their stored value;
-/// nullable fields distinguish "clear" (`null`) from "absent" via `NullablePatch`, and the
+/// nullable fields distinguish "clear" (`null`) from "absent" via bare `NullablePatch`, and the
 /// redacted secret placeholder is treated as "keep the stored secret".
 #[derive(Debug, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -452,70 +452,52 @@ pub struct UpdateExternalAuthProviderInput {
     /// New label shown on login screens; absent keeps the current one.
     pub display_name: Option<String>,
     /// New icon URL; `null` clears it, absent keeps the current one.
-    #[serde(
-        default,
-        deserialize_with = "aster_forge_api::deserialize_nullable_patch_option"
-    )]
+    #[serde(default)]
     #[cfg_attr(
         all(debug_assertions, feature = "openapi"),
         schema(value_type = Option<String>)
     )]
-    pub icon_url: Option<NullablePatch<String>>,
+    pub icon_url: NullablePatch<String>,
     /// New issuer URL for discovery-based kinds; `null` clears it, absent keeps the current one.
-    #[serde(
-        default,
-        deserialize_with = "aster_forge_api::deserialize_nullable_patch_option"
-    )]
+    #[serde(default)]
     #[cfg_attr(
         all(debug_assertions, feature = "openapi"),
         schema(value_type = Option<String>)
     )]
-    pub issuer_url: Option<NullablePatch<String>>,
+    pub issuer_url: NullablePatch<String>,
     /// New manual authorization endpoint; `null` clears it, absent keeps the current one.
-    #[serde(
-        default,
-        deserialize_with = "aster_forge_api::deserialize_nullable_patch_option"
-    )]
+    #[serde(default)]
     #[cfg_attr(
         all(debug_assertions, feature = "openapi"),
         schema(value_type = Option<String>)
     )]
-    pub authorization_url: Option<NullablePatch<String>>,
+    pub authorization_url: NullablePatch<String>,
     /// New manual token endpoint; `null` clears it, absent keeps the current one.
-    #[serde(
-        default,
-        deserialize_with = "aster_forge_api::deserialize_nullable_patch_option"
-    )]
+    #[serde(default)]
     #[cfg_attr(
         all(debug_assertions, feature = "openapi"),
         schema(value_type = Option<String>)
     )]
-    pub token_url: Option<NullablePatch<String>>,
+    pub token_url: NullablePatch<String>,
     /// New manual userinfo endpoint; `null` clears it, absent keeps the current one.
-    #[serde(
-        default,
-        deserialize_with = "aster_forge_api::deserialize_nullable_patch_option"
-    )]
+    #[serde(default)]
     #[cfg_attr(
         all(debug_assertions, feature = "openapi"),
         schema(value_type = Option<String>)
     )]
-    pub userinfo_url: Option<NullablePatch<String>>,
+    pub userinfo_url: NullablePatch<String>,
     /// Kind-specific options to replace wholesale; absent keeps the current ones.
     pub options: Option<ExternalAuthProviderOptions>,
     /// New OAuth client id; absent keeps the current one.
     pub client_id: Option<String>,
     /// New client secret; `null` clears it, absent keeps the current one, and the
     /// redacted placeholder is treated as "keep the stored secret".
-    #[serde(
-        default,
-        deserialize_with = "aster_forge_api::deserialize_nullable_patch_option"
-    )]
+    #[serde(default)]
     #[cfg_attr(
         all(debug_assertions, feature = "openapi"),
         schema(value_type = Option<String>)
     )]
-    pub client_secret: Option<NullablePatch<String>>,
+    pub client_secret: NullablePatch<String>,
     /// New space-separated scopes; absent keeps the current ones.
     pub scopes: Option<String>,
     /// Toggle whether the provider accepts logins; guarded so local login stays available.
@@ -527,80 +509,56 @@ pub struct UpdateExternalAuthProviderInput {
     /// Toggle rejection of logins without a provider-verified email.
     pub require_email_verified: Option<bool>,
     /// Claim that identifies the account at the provider; `null` resets to the protocol default.
-    #[serde(
-        default,
-        deserialize_with = "aster_forge_api::deserialize_nullable_patch_option"
-    )]
+    #[serde(default)]
     #[cfg_attr(
         all(debug_assertions, feature = "openapi"),
         schema(value_type = Option<String>)
     )]
-    pub subject_claim: Option<NullablePatch<String>>,
+    pub subject_claim: NullablePatch<String>,
     /// Claim mapped to the local preferred username; `null` resets to the protocol default.
-    #[serde(
-        default,
-        deserialize_with = "aster_forge_api::deserialize_nullable_patch_option"
-    )]
+    #[serde(default)]
     #[cfg_attr(
         all(debug_assertions, feature = "openapi"),
         schema(value_type = Option<String>)
     )]
-    pub username_claim: Option<NullablePatch<String>>,
+    pub username_claim: NullablePatch<String>,
     /// Claim mapped to the display name; `null` resets to the protocol default.
-    #[serde(
-        default,
-        deserialize_with = "aster_forge_api::deserialize_nullable_patch_option"
-    )]
+    #[serde(default)]
     #[cfg_attr(
         all(debug_assertions, feature = "openapi"),
         schema(value_type = Option<String>)
     )]
-    pub display_name_claim: Option<NullablePatch<String>>,
+    pub display_name_claim: NullablePatch<String>,
     /// Claim mapped to the email address; `null` resets to the protocol default.
-    #[serde(
-        default,
-        deserialize_with = "aster_forge_api::deserialize_nullable_patch_option"
-    )]
+    #[serde(default)]
     #[cfg_attr(
         all(debug_assertions, feature = "openapi"),
         schema(value_type = Option<String>)
     )]
-    pub email_claim: Option<NullablePatch<String>>,
+    pub email_claim: NullablePatch<String>,
     /// Claim asserting the provider verified the email; `null` resets to the protocol default.
-    #[serde(
-        default,
-        deserialize_with = "aster_forge_api::deserialize_nullable_patch_option"
-    )]
+    #[serde(default)]
     #[cfg_attr(
         all(debug_assertions, feature = "openapi"),
         schema(value_type = Option<String>)
     )]
-    pub email_verified_claim: Option<NullablePatch<String>>,
+    pub email_verified_claim: NullablePatch<String>,
     /// Claim read as the list of group memberships; `null` disables group sync.
-    #[serde(
-        default,
-        deserialize_with = "aster_forge_api::deserialize_nullable_patch_option"
-    )]
+    #[serde(default)]
     #[cfg_attr(
         all(debug_assertions, feature = "openapi"),
         schema(value_type = Option<String>)
     )]
-    pub groups_claim: Option<NullablePatch<String>>,
+    pub groups_claim: NullablePatch<String>,
     /// Claim read as the avatar image URL; `null` disables avatar sync.
-    #[serde(
-        default,
-        deserialize_with = "aster_forge_api::deserialize_nullable_patch_option"
-    )]
+    #[serde(default)]
     #[cfg_attr(
         all(debug_assertions, feature = "openapi"),
         schema(value_type = Option<String>)
     )]
-    pub avatar_url_claim: Option<NullablePatch<String>>,
+    pub avatar_url_claim: NullablePatch<String>,
     /// Email domains allowed to log in or link; `null` resets to allow all.
-    #[serde(
-        default,
-        deserialize_with = "aster_forge_api::deserialize_nullable_patch_option"
-    )]
+    #[serde(default)]
     #[cfg_attr(
         all(debug_assertions, feature = "openapi"),
         schema(value_type = Option<Vec<String>>)

@@ -14,7 +14,8 @@ use aster_drive_model::entities::{
 };
 use aster_drive_model::types::{UserRole, UserStatus};
 use aster_forge_crypto as hash;
-use aster_forge_external_auth::{ExternalAuthProfile, normalize as external_auth_normalize};
+use aster_forge_external_auth::flow::ExternalAuthProfile;
+use aster_forge_external_auth::provider::normalize as external_auth_normalize;
 
 use super::{EXTERNAL_AUTH_USER_PASSWORD_BYTES, USERNAME_MAX_LEN, USERNAME_MIN_LEN};
 
@@ -272,7 +273,7 @@ async fn create_external_auth_user_and_identity(
     for attempt in 0..UNIQUE_USERNAME_MAX_ATTEMPTS {
         let username = external_auth_username_candidate(&username_base, attempt);
 
-        let result = transaction::with_effects(
+        let result = transaction::with_transaction_effects(
             state.writer_db(),
             CommitEffects::new(state),
             async |txn, effects| {

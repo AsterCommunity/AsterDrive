@@ -18,7 +18,7 @@ use crate::services::{auth::local, events::storage_change};
 use actix_web::http::header;
 use actix_web::middleware::Condition;
 use actix_web::{HttpRequest, HttpResponse, web};
-use aster_forge_middleware::actix::rate_limit::RateLimit;
+use aster_forge_middleware::rate_limit::actix::RateLimit;
 use bytes::Bytes;
 use rand::RngExt;
 
