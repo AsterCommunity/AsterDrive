@@ -5,7 +5,7 @@ title: "Rate Limiting"
 
 :::tip[This page covers `[rate_limit]` and `[network_trust]`]
 Disabled by default. After enabling it, AsterDrive rate-limits login, public access, APIs, and write operations by source IP.
-**It can be used behind a reverse proxy, but you must configure `network_trust.trusted_proxies`**. Without it, the application only sees the proxy IP and can easily treat all users as the same source.
+**It can be used behind a reverse proxy, but you must configure `network_trust.trusted_proxies`**. Without it, the application only sees the proxy IP and can easily treat all users as the same source. Behind a CDN, list the whole proxy chain; see [Reverse Proxy - trusted proxies and CDNs](/en/deploy/reverse-proxy/#trusted-proxies-and-cdns).
 :::
 
 ```toml
@@ -73,7 +73,7 @@ The same source IP can **send 5 authentication-related requests in a row first**
 
 ## How to Configure It Behind a Reverse Proxy
 
-The default `[network_trust].trusted_proxies = []` is the safest configuration. AsterDrive ignores `X-Forwarded-For` and rate-limits by the actual connection source IP, which prevents forged XFF from bypassing limits. Behind a reverse proxy, however, the server usually sees only the proxy address. See [reverse proxy](/en/deploy/reverse-proxy/#align-these-values-before-launch) for the full reverse proxy deployment notes.
+The default `[network_trust].trusted_proxies = []` is the safest configuration. AsterDrive ignores `X-Forwarded-For` and rate-limits by the actual connection source IP, which prevents forged XFF from bypassing limits. Behind a reverse proxy, however, the server usually sees only the proxy address. See [reverse proxy](/en/deploy/reverse-proxy/#align-these-values-before-launch) and [trusted proxies and CDNs](/en/deploy/reverse-proxy/#trusted-proxies-and-cdns) for the full reverse proxy deployment notes.
 
 If your deployment uses:
 
@@ -81,7 +81,7 @@ If your deployment uses:
 - Docker bridge networking
 - Any topology where all requests enter through the same proxy address
 
-Then put the proxy IPs / CIDRs **that you control** into `trusted_proxies`:
+Then put **every hop you control** in the proxy chain, as IPs / CIDRs, into `trusted_proxies`:
 
 ```toml
 [network_trust]
@@ -93,11 +93,12 @@ enabled = true
 
 The rules are simple:
 
-- AsterDrive reads the leftmost client IP in `X-Forwarded-For` only when the connection source IP matches `trusted_proxies`
-- When the connection source is not trusted, `X-Forwarded-For` is ignored and the actual connection IP is still used for rate limiting
-- `trusted_proxies` supports single IPs and CIDRs, such as `127.0.0.1`, `10.0.0.0/8`, and `172.16.0.0/12`
-- Do not add public network ranges you do not control. That is equivalent to trusting someone else to report the real IP for you.
-- This `trusted_proxies` list also affects client-IP reuse checks in authentication sessions, so it must match your actual reverse proxy topology. Do not configure it only for rate limiting while ignoring login safety.
+- AsterDrive reads `X-Forwarded-For` only when the connection source IP matches `trusted_proxies`, walking right to left past trusted addresses; the first untrusted address is the client IP
+- When the connection source is not trusted, `X-Forwarded-For` is ignored and the actual connection IP is still used for rate limiting; a request with forwarding headers from that peer logs one `WARN` per process and configuration to flag a possibly missing proxy hop
+- Only `X-Forwarded-For` is read; `Forwarded`, `CF-Connecting-IP`, and `X-Real-IP` are not
+- `trusted_proxies` supports single IPs and CIDRs, such as `127.0.0.1`, `10.0.0.0/8`, and `172.16.0.0/12`; an invalid entry, including one with surrounding whitespace, refuses the startup and names the entry's position
+- Do not add public network ranges you do not control. That is equivalent to trusting someone else to report the real IP for you. For a CDN origin, list both the CDN's published ranges and the reverse proxy address as shown in [Reverse Proxy - trusted proxies and CDNs](/en/deploy/reverse-proxy/#trusted-proxies-and-cdns)
+- This `trusted_proxies` list also affects client-IP reuse checks in authentication sessions and audit entries, so it must match your actual reverse proxy topology. Do not configure it only for rate limiting while ignoring login safety.
 
 If you do not want to handle this at the application layer, you can keep AsterDrive rate limiting disabled and delegate it to the reverse proxy, such as Nginx `limit_req`, Caddy `rate_limit`, or Traefik `RateLimit` middleware. Avoid configuring both sides too tightly, or troubleshooting becomes confusing.
 
