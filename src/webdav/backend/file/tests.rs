@@ -17,7 +17,7 @@ use aster_drive_model::types::{
 use aster_drive_storage::{BlobMetadata, StorageDriver, StreamUploadDriver};
 use aster_forge_cache as cache;
 use aster_forge_cache::CacheConfig;
-use aster_forge_webdav::{DavBackendErrorKind, DavWriteHandle, FsError};
+use aster_forge_webdav::ports::backend::{DavBackendError, DavBackendErrorKind, DavWriteHandle};
 use async_trait::async_trait;
 use bytes::Bytes;
 use chrono::Utc;
@@ -257,7 +257,10 @@ async fn build_s3_direct_test_state() -> (
         policy_snapshot,
         config: Arc::new(config),
         cache,
-        config_sync: aster_forge_config::ConfigSyncRuntime::disabled_for_test("aster_drive"),
+        config_sync: aster_forge_config::system::ConfigSyncRuntime::disabled(
+            aster_forge_utils::reverse_dns::ReverseDns::new("com.astercosm.drive"),
+            aster_forge_utils::id::RuntimeId::generate(),
+        ),
         metrics: aster_drive_metrics::NoopMetrics::arc(),
         mail_sender: sender::runtime_sender(runtime_config),
         storage_change_bus,
@@ -402,10 +405,10 @@ fn streaming_direct_eligibility_failure_maps_to_general_failure() {
     );
     let error = crate::errors::AsterError::internal_error("test connector registry failure");
 
-    assert!(matches!(
+    assert_eq!(
         streaming_direct_eligibility_error(&policy, &error),
-        aster_forge_webdav::FsError::GeneralFailure
-    ));
+        DavBackendError::new(DavBackendErrorKind::Internal)
+    );
 }
 
 #[tokio::test]
@@ -463,10 +466,7 @@ async fn unknown_size_write_rejects_quota_overflow_during_write() {
         result.is_err(),
         "remaining quota must bound temporary writes before finish"
     );
-    assert_eq!(
-        result.unwrap_err().kind,
-        DavBackendErrorKind::InsufficientStorage
-    );
+    assert_eq!(result.unwrap_err().kind, DavBackendErrorKind::QuotaExceeded);
 }
 
 #[tokio::test]
@@ -503,7 +503,7 @@ async fn known_size_write_rejects_unrepresentable_content_length() {
         Some(u64::MAX),
     )
     .await;
-    assert_eq!(result.unwrap_err(), FsError::TooLarge);
+    assert_eq!(result.unwrap_err().kind, DavBackendErrorKind::PayloadTooLarge);
 }
 
 #[tokio::test]
@@ -561,6 +561,6 @@ async fn known_size_write_prechecks_global_limit_without_creating_upload() {
         Some(9),
     )
     .await;
-    assert_eq!(result.unwrap_err(), FsError::TooLarge);
+    assert_eq!(result.unwrap_err().kind, DavBackendErrorKind::PayloadTooLarge);
     assert_eq!(driver.put_reader_calls(), 0);
 }

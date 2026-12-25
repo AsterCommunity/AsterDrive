@@ -11,7 +11,7 @@ pub mod path_resolver;
 
 use aster_forge_db::transaction;
 use chrono::Utc;
-use std::{collections::HashMap, pin::Pin};
+use std::collections::HashMap;
 
 use sea_orm::ConnectionTrait;
 use tokio::io::{AsyncRead, AsyncReadExt};
@@ -31,10 +31,8 @@ use crate::webdav::backend::download_audit::{
 };
 use crate::webdav::backend::file::{AsterDavWriteHandle, DavWriteOpenContext};
 use crate::webdav::backend::path_resolver::ResolvedNode;
-use crate::webdav::handlers::resources::MUTATION_FOLDER_TREE_LIMITS;
-use aster_drive_model::entities::{file as file_entity, file_blob, file_revision};
+use aster_drive_model::entities::{file as file_entity, file_blob};
 use aster_drive_model::types::EntityType;
-use aster_forge_api::NullablePatch;
 use aster_forge_utils::http_range::HttpByteRange;
 use aster_forge_utils::numbers::{i64_to_u64, usize_to_u64};
 use aster_forge_webdav::path::DavPath;
@@ -48,7 +46,6 @@ use aster_forge_webdav::ports::credential::{
     DavMutationCredentials, DavPrincipal, DavPrincipalId,
 };
 use aster_forge_webdav::wire::headers::IfHeader;
-use aster_forge_webdav::wire::response::DavResponse;
 
 pub(crate) use deltav::AuthorizedDeltavRevision;
 pub(crate) use metadata::AsterDavMeta;

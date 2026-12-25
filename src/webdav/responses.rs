@@ -88,7 +88,7 @@ mod tests {
         fs_error_response, request_body_read_error, system_file_name_blocked, unauthorized,
         unauthorized_retry_after, unsupported_root_proppatch,
     };
-    use aster_forge_webdav::ports::backend::DavBackendError;
+    use aster_forge_webdav::ports::backend::{DavBackendError, DavBackendErrorKind};
 
     fn assert_no_store(response: &actix_web::HttpResponse) {
         assert_eq!(

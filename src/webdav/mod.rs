@@ -18,7 +18,6 @@ use crate::runtime::PrimaryAppState;
 use crate::services::ops::audit;
 use aster_forge_utils::numbers::u64_to_usize;
 use aster_forge_webdav::discovery::capability::plan_capabilities;
-use aster_forge_webdav::path::DavPath;
 use aster_forge_webdav::ports::backend::DavRequestResource;
 use aster_forge_webdav::ports::backend::DavResolve;
 use aster_forge_webdav::wire::headers::DavPropfindDepthPolicy;
@@ -27,9 +26,7 @@ use aster_forge_webdav::wire::response::{
     capability_plan_error_response, method_not_allowed_response, options_response,
 };
 
-pub(crate) use aster_forge_webdav::path::{
-    child_relative_path, display_name, href_for_dav_path, href_for_relative,
-};
+pub(crate) use aster_forge_webdav::path::{display_name, href_for_dav_path, href_for_relative};
 
 const MAX_LOCK_DURATION_SECS: u64 = 604_800;
 

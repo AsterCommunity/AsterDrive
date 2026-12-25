@@ -3,7 +3,6 @@
 use actix_web::http::StatusCode;
 use actix_web::{HttpRequest, HttpResponse};
 use aster_drive_model::entities::{file_revision, file_revision_property};
-use aster_forge_utils::http_range::HttpByteRange;
 use aster_forge_utils::http_validators;
 use aster_forge_webdav::discovery::capability::{DavCapabilitySnapshot, DavVersioningState};
 use aster_forge_webdav::discovery::extension::DavLiveProperty;
@@ -19,14 +18,13 @@ use aster_forge_webdav::methods::deltav::{
 };
 use aster_forge_webdav::methods::lock::{enforce_unlocked, write_error_response};
 use aster_forge_webdav::methods::traversal::DavCancellationToken;
-use aster_forge_webdav::methods::resource::mutation_plan_error_response;
 use aster_forge_webdav::path::DavPath;
 use aster_forge_webdav::ports::backend::{
     DavBackendError, DavBackendErrorKind, DavDownloadOpenError, DavMetaData, DavRequestResource,
     DavRepresentation,
 };
 use aster_forge_webdav::ports::credential::{DavPrincipal, resolve_mutation_credentials};
-use aster_forge_webdav::wire::headers::{DavTreeDepth, Depth, enforce_if_header_with_backends};
+use aster_forge_webdav::wire::headers::{DavTreeDepth, enforce_if_header_with_backends};
 use aster_forge_webdav::wire::multistatus::DavMultiStatusLimits;
 use aster_forge_webdav::wire::request::{DavMethod, DavRequestHead};
 use aster_forge_webdav::wire::response::{
@@ -42,7 +40,7 @@ use std::collections::HashMap;
 use std::time::Duration;
 
 use crate::webdav::{
-    backend::{self, AsterDavFs, AsterDavMeta, AuthorizedDeltavRevision},
+    backend::{self, AsterDavFs},
     handlers::transfer::MULTI_RANGE_POLICY,
     responses,
 };
