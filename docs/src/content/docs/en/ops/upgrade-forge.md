@@ -60,7 +60,6 @@ This release moves accounts, sessions, second factors, invitations, external sig
 - **New passwords have character and length rules.** A new or reset password must be 8 to 128 printable ASCII characters; non-ASCII characters and over-long passwords are refused. Stored passwords still sign in.
 - **A password reset signs you in to review your access.** If the address was never confirmed, the reset also removes the account's passkeys, linked sign-ins, and credentials that allow access without a sign-in; the reset page says so before the new password is set. Finishing the review ends every other session of the account while this session continues.
 - **Confirming an email change needs a signed-in session.** The link opens a page that asks you to sign in (if you are not) and to confirm; when an administrator moves the account's address, a pending change and its link are voided.
-- **Adding a passkey needs a recent sign-in** (within the last 10 minutes); otherwise sign in again first.
 - **The devices list shows live sessions only.** Signed-out and expired sessions no longer appear.
 - **Sign-in refusals are one answer.** A wrong password, an unknown account, a disabled account, and one awaiting activation all answer "invalid credentials".
 - **Without mail delivery, mail-only actions are not offered.** While no SMTP host, from address, and public site URL are configured, the sign-in page has no "forgot password" link, the reset page says a reset by mail is unavailable (ask an administrator for a temporary password), and account settings hide the email change.

@@ -96,7 +96,7 @@ Kubernetes、Ingress controller 和其他负载均衡器应只把 `/health/ready
 - `[cache].backend = "redis"`：各档位在所有 Primary 之间共享一个桶，限额对整个部署生效。Redis 短暂不可用时按每档配置回退到进程内计数；Drive 的档位使用本地回退，每个实例各自放行，最坏情况下 N 个实例各允许一份 burst
 - `[cache].backend = "memory"`：每个进程各自计数，同一客户端可能分别消耗每个实例的 burst 配额
 
-使用 Redis 作为 cache 时，限流器会在启动时检查 Redis 版本（5.0 及以上）和驱逐策略：默认要求 `maxmemory 0` 或 `maxmemory-policy noeviction`，否则拒绝启动并指出实际设置；接受桶可能被驱逐的部署需要显式选择 `accept_eviction_risk`。详见[访问限流](/reference/config/rate-limit/#多实例计数边界)。
+使用 Redis 作为 cache 时，限流器会在启动时检查 Redis 版本（5.0 及以上）和驱逐策略：默认要求 `maxmemory 0` 或 `maxmemory-policy noeviction`，否则拒绝启动并指出实际设置；接受桶可能被驱逐的部署需要显式选择 `accept_eviction_risk`。详见[访问限流](/reference/config/rate-limit/#多实例计数边界与-redis-要求)。
 
 无论在哪一层限流，都要正确配置 `network_trust.trusted_proxies`：把代理链上从 AsterDrive 看到的每一跳都列进去，详见[反向代理 — trusted proxies 与 CDN](/deploy/reverse-proxy/#trusted-proxies-与-cdn)。
 

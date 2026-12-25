@@ -96,7 +96,7 @@ Rate-limit tiers are enforced by Forge's GCRA limiter, and where they count foll
 - `[cache].backend = "redis"`: every tier shares one bucket across all Primaries, so the limit holds once for the whole deployment. During a Redis outage each tier falls back as configured; Drive's tiers use the local fallback, so each instance admits its own burst (at worst N instances each allow one burst)
 - `[cache].backend = "memory"`: each process counts on its own, and the same client may consume the burst allowance of each instance
 
-With Redis as the cache, the limiter checks the Redis version (5.0 or later) and its eviction policy at startup: by default it requires `maxmemory 0` or `maxmemory-policy noeviction` and refuses startup naming the actual setting; a deployment that accepts evicted buckets must explicitly choose `accept_eviction_risk`. See [Rate Limiting](/en/reference/config/rate-limit/#multi-instance-counting-boundary).
+With Redis as the cache, the limiter checks the Redis version (5.0 or later) and its eviction policy at startup: by default it requires `maxmemory 0` or `maxmemory-policy noeviction` and refuses startup naming the actual setting; a deployment that accepts evicted buckets must explicitly choose `accept_eviction_risk`. See [Rate Limiting](/en/reference/config/rate-limit/#multi-instance-counting-and-redis-requirements).
 
 At either layer, configure `network_trust.trusted_proxies` correctly: list every hop from AsterDrive's point of view in the proxy chain, see [Reverse Proxy - trusted proxies and CDNs](/en/deploy/reverse-proxy/#trusted-proxies-and-cdns).
 
