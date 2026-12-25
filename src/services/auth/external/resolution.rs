@@ -14,11 +14,17 @@ use aster_drive_model::entities::{
 };
 use aster_drive_model::types::{UserRole, UserStatus};
 use aster_forge_crypto as hash;
-use aster_forge_external_auth::{ExternalAuthProfile, normalize as external_auth_normalize};
+use aster_forge_external_auth::flow::{EmailVerification, ExternalAuthProfile};
+use aster_forge_external_auth::provider::normalize as external_auth_normalize;
 
 use super::{EXTERNAL_AUTH_USER_PASSWORD_BYTES, USERNAME_MAX_LEN, USERNAME_MIN_LEN};
 
 pub(super) type ExternalAuthUserClaims = ExternalAuthProfile;
+
+/// Whether the provider asserted the sign-in email as verified.
+pub(super) fn claims_verified(claims: &ExternalAuthUserClaims) -> bool {
+    claims.email_verification == EmailVerification::Verified
+}
 
 const UNIQUE_USERNAME_MAX_ATTEMPTS: usize = 5;
 const UNIQUE_USERNAME_SUFFIX_LEN: usize = 6;
@@ -43,7 +49,7 @@ pub(super) fn require_email_if_configured(
             "external auth provider requires a verified email but no email claim was returned",
         ));
     }
-    if !claims.email_verified {
+    if !claims_verified(claims) {
         return Err(AsterError::auth_forbidden(
             "external auth provider requires verified email",
         ));
@@ -152,7 +158,7 @@ pub(super) fn claims_with_verified_local_email(
         identity_namespace: flow.identity_namespace.clone(),
         subject: flow.subject.clone(),
         email: Some(email.to_string()),
-        email_verified: true,
+        email_verification: EmailVerification::Verified,
         display_name: flow.display_name_snapshot.clone(),
         preferred_username: flow.preferred_username_snapshot.clone(),
     }
@@ -165,7 +171,7 @@ pub(super) fn claims_without_provider_email(
         identity_namespace: flow.identity_namespace.clone(),
         subject: flow.subject.clone(),
         email: None,
-        email_verified: false,
+        email_verification: EmailVerification::Unverified,
         display_name: flow.display_name_snapshot.clone(),
         preferred_username: flow.preferred_username_snapshot.clone(),
     }
@@ -255,7 +261,7 @@ async fn create_external_auth_user_and_identity(
         AsterError::auth_forbidden("external auth auto provisioning requires an email claim")
     })?;
     if (provider.require_email_verified || provider.auto_link_verified_email_enabled)
-        && !claims.email_verified
+        && !claims_verified(claims)
     {
         return Err(AsterError::auth_forbidden(
             "external auth auto provisioning requires verified email",
@@ -291,7 +297,7 @@ async fn create_external_auth_user_and_identity(
                         role: UserRole::User,
                         status: UserStatus::Active,
                         must_change_password: false,
-                        email_verified_at: claims.email_verified.then_some(now),
+                        email_verified_at: claims_verified(claims).then_some(now),
                     },
                 )
                 .await?;
@@ -499,7 +505,7 @@ pub(super) async fn resolve_external_auth_user(
     }
 
     if provider.auto_link_verified_email_enabled
-        && claims.email_verified
+        && claims_verified(claims)
         && let Some(email) = claims.email.as_deref()
         && let Some(user) = user_repo::find_by_email(state.writer_db(), email).await?
     {
@@ -520,7 +526,7 @@ pub(super) async fn resolve_external_auth_user(
             return Ok(None);
         };
         if (provider.require_email_verified || provider.auto_link_verified_email_enabled)
-            && !claims.email_verified
+            && !claims_verified(claims)
         {
             return Ok(None);
         }

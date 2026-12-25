@@ -8,12 +8,15 @@ use aster_drive_model::{
     entities::{external_auth_identity, external_auth_provider, user},
     types::external_auth_provider::ExternalAuthCallbackMode,
 };
-use aster_forge_external_auth::{
-    ExternalAuthAuthorizationStart, ExternalAuthCallback, ExternalAuthError, ExternalAuthProfile,
+use aster_forge_external_auth::flow::{
+    EmailVerification, ExternalAuthAuthorizationStart, ExternalAuthCallback, ExternalAuthProfile,
+};
+use aster_forge_external_auth::provider::{
     ExternalAuthProviderConfig, ExternalAuthProviderDescriptor, ExternalAuthProviderDriver,
     ExternalAuthProviderKind as Kind, ExternalAuthProviderRegistry, ExternalAuthProviderTestResult,
-    Result, default_registry,
+    default_registry,
 };
+use aster_forge_external_auth::{ExternalAuthError, Result};
 use sea_orm::{ActiveModelTrait, EntityTrait, Set};
 use serde_json::Value;
 use std::sync::{
@@ -37,7 +40,7 @@ impl ProfileDriver {
                 identity_namespace: format!("provider://{}", kind.as_str()),
                 subject: "stable-subject".into(),
                 email: Some("provider-user@example.com".into()),
-                email_verified: true,
+                email_verification: EmailVerification::Verified,
                 display_name: Some("Provider User".into()),
                 preferred_username: Some("provider-user".into()),
             }))),
@@ -265,7 +268,11 @@ async fn new_identity_enforces_missing_and_unverified_email_policy() {
             let driver = ProfileDriver::new(kind);
             driver.profile(|profile| {
                 profile.email = email.map(str::to_owned);
-                profile.email_verified = verified;
+                profile.email_verification = if verified {
+                    EmailVerification::Verified
+                } else {
+                    EmailVerification::Unverified
+                };
             });
             let app = create_test_app!(state.clone(), driver.registry());
             provider(&state, kind, "unverified", true).await;
@@ -295,7 +302,7 @@ async fn existing_identity_survives_missing_provider_email() {
         let driver = ProfileDriver::new(kind);
         driver.profile(|profile| {
             profile.email = None;
-            profile.email_verified = false;
+            profile.email_verification = EmailVerification::Unverified;
         });
         let app = create_test_app!(state.clone(), driver.registry());
         let (admin, _) = register_and_login!(app);
@@ -335,7 +342,7 @@ async fn qq_profile_without_email_requires_local_verification() {
     let driver = ProfileDriver::new(Kind::Qq);
     driver.profile(|profile| {
         profile.email = None;
-        profile.email_verified = false;
+        profile.email_verification = EmailVerification::Unverified;
     });
     let app = create_test_app!(state.clone(), driver.registry());
     provider(&state, Kind::Qq, "qq", false).await;
