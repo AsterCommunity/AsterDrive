@@ -9,9 +9,11 @@ use sea_orm::{
 use unicode_normalization::{UnicodeNormalization, is_nfc, is_nfd};
 
 use crate::api::pagination::SortBy;
+use crate::db::repository::cursor;
 use crate::errors::{AsterError, Result};
 use aster_drive_model::entities::folder::{self, Entity as Folder};
 use aster_forge_api::SortOrder;
+use chrono::{DateTime, Utc};
 
 use super::common::{FolderScope, active_scope_condition, apply_parent_condition, scope_condition};
 
@@ -278,14 +280,21 @@ pub(crate) async fn find_child_ids_in_parents<C: ConnectionTrait>(
         .map_err(AsterError::from)
 }
 
-/// 查询子文件夹（排除已删除，分页）
+/// 查询子文件夹的 keyset 分页参数（默认只查未删除）：按 `sort_by`/`sort_order`
+/// 排序、文件夹 id 作稳定次级排序。
 pub(crate) struct FolderChildrenQuery {
     pub parent_id: Option<i64>,
     pub limit: u64,
-    pub offset: u64,
+    pub after: Option<(String, i64)>,
     pub sort_by: SortBy,
     pub sort_order: SortOrder,
     pub deleted: bool,
+}
+
+fn parse_folder_cursor_time(value: &str) -> Result<DateTime<Utc>> {
+    value.parse::<DateTime<Utc>>().map_err(|_| {
+        AsterError::validation_error("invalid folder cursor value for timestamp order")
+    })
 }
 
 pub(crate) async fn find_children_paginated_in_scope<C: ConnectionTrait>(
@@ -296,7 +305,7 @@ pub(crate) async fn find_children_paginated_in_scope<C: ConnectionTrait>(
     let FolderChildrenQuery {
         parent_id,
         limit,
-        offset,
+        after,
         sort_by,
         sort_order,
         deleted,
@@ -316,36 +325,56 @@ pub(crate) async fn find_children_paginated_in_scope<C: ConnectionTrait>(
     }
 
     let is_asc = sort_order == SortOrder::Asc;
+    let order = |q: sea_orm::Select<Folder>, column: folder::Column| {
+        if is_asc {
+            q.order_by_asc(column).order_by_asc(folder::Column::Id)
+        } else {
+            q.order_by_desc(column).order_by_desc(folder::Column::Id)
+        }
+    };
     let items = match sort_by {
         SortBy::CreatedAt => {
-            if is_asc {
-                base.order_by_asc(folder::Column::CreatedAt)
-                    .order_by_asc(folder::Column::Id)
-            } else {
-                base.order_by_desc(folder::Column::CreatedAt)
-                    .order_by_desc(folder::Column::Id)
+            let mut q = base;
+            if let Some((value, id)) = after {
+                let value = parse_folder_cursor_time(&value)?;
+                q = q.filter(cursor::after_value(
+                    folder::Column::CreatedAt,
+                    folder::Column::Id,
+                    value,
+                    id,
+                    sort_order,
+                ));
             }
+            order(q, folder::Column::CreatedAt)
         }
         SortBy::UpdatedAt => {
-            if is_asc {
-                base.order_by_asc(folder::Column::UpdatedAt)
-                    .order_by_asc(folder::Column::Id)
-            } else {
-                base.order_by_desc(folder::Column::UpdatedAt)
-                    .order_by_desc(folder::Column::Id)
+            let mut q = base;
+            if let Some((value, id)) = after {
+                let value = parse_folder_cursor_time(&value)?;
+                q = q.filter(cursor::after_value(
+                    folder::Column::UpdatedAt,
+                    folder::Column::Id,
+                    value,
+                    id,
+                    sort_order,
+                ));
             }
+            order(q, folder::Column::UpdatedAt)
         }
-        _ => {
-            if is_asc {
-                base.order_by_asc(folder::Column::Name)
-                    .order_by_asc(folder::Column::Id)
-            } else {
-                base.order_by_desc(folder::Column::Name)
-                    .order_by_desc(folder::Column::Id)
+        SortBy::Name | SortBy::Size | SortBy::Type => {
+            let mut q = base;
+            if let Some((value, id)) = after {
+                q = q.filter(cursor::after_value(
+                    folder::Column::Name,
+                    folder::Column::Id,
+                    value,
+                    id,
+                    sort_order,
+                ));
             }
+            order(q, folder::Column::Name)
         }
     }
-    .offset(offset)
     .limit(limit)
     .all(db)
     .await
@@ -354,14 +383,14 @@ pub(crate) async fn find_children_paginated_in_scope<C: ConnectionTrait>(
     Ok((items, total))
 }
 
-/// 个人空间子文件夹分页（offset/limit，默认只查未删除）：按 `sort_by`/`sort_order`
+/// 个人空间子文件夹分页（keyset cursor，默认只查未删除）：按 `sort_by`/`sort_order`
 /// 排序、文件夹 id 作稳定次级排序；返回当前页和匹配总数。
 pub async fn find_children_paginated<C: ConnectionTrait>(
     db: &C,
     user_id: i64,
     parent_id: Option<i64>,
     limit: u64,
-    offset: u64,
+    after: Option<(String, i64)>,
     sort_by: SortBy,
     sort_order: SortOrder,
 ) -> Result<(Vec<folder::Model>, u64)> {
@@ -371,7 +400,7 @@ pub async fn find_children_paginated<C: ConnectionTrait>(
         FolderChildrenQuery {
             parent_id,
             limit,
-            offset,
+            after,
             sort_by,
             sort_order,
             deleted: false,
@@ -386,7 +415,7 @@ pub async fn find_team_children_paginated<C: ConnectionTrait>(
     team_id: i64,
     parent_id: Option<i64>,
     limit: u64,
-    offset: u64,
+    after: Option<(String, i64)>,
     sort_by: SortBy,
     sort_order: SortOrder,
 ) -> Result<(Vec<folder::Model>, u64)> {
@@ -396,7 +425,7 @@ pub async fn find_team_children_paginated<C: ConnectionTrait>(
         FolderChildrenQuery {
             parent_id,
             limit,
-            offset,
+            after,
             sort_by,
             sort_order,
             deleted: false,

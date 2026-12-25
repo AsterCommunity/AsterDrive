@@ -58,14 +58,17 @@ pub async fn list_trash(
     claims: web::ReqData<Claims>,
     query: web::Query<TrashListQuery>,
 ) -> Result<HttpResponse> {
-    let file_cursor = query.file_cursor().map(|(expires_at, id)| {
+    let folder_cursor = query.folder_cursor()?.map(|(expires_at, id)| {
+        trash::expires_cursor_to_deleted_cursor(state.get_ref(), expires_at, id)
+    });
+    let file_cursor = query.file_cursor()?.map(|(expires_at, id)| {
         trash::expires_cursor_to_deleted_cursor(state.get_ref(), expires_at, id)
     });
     let contents = trash::list_trash(
         state.get_ref(),
         claims.user_id,
         query.folder_limit(),
-        query.folder_offset(),
+        folder_cursor,
         query.file_limit(),
         file_cursor,
     )
@@ -253,7 +256,10 @@ pub(crate) async fn team_list_trash(
     query: web::Query<TrashListQuery>,
 ) -> Result<HttpResponse> {
     let team_id = *path;
-    let file_cursor = query.file_cursor().map(|(expires_at, id)| {
+    let folder_cursor = query.folder_cursor()?.map(|(expires_at, id)| {
+        trash::expires_cursor_to_deleted_cursor(state.get_ref(), expires_at, id)
+    });
+    let file_cursor = query.file_cursor()?.map(|(expires_at, id)| {
         trash::expires_cursor_to_deleted_cursor(state.get_ref(), expires_at, id)
     });
     let contents = trash::list_team_trash(
@@ -261,7 +267,7 @@ pub(crate) async fn team_list_trash(
         team_id,
         claims.user_id,
         query.folder_limit(),
-        query.folder_offset(),
+        folder_cursor,
         query.file_limit(),
         file_cursor,
     )

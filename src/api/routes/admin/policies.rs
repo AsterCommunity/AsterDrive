@@ -14,9 +14,11 @@ use crate::errors::Result;
 use crate::runtime::{PrimaryAppState, SharedRuntimeState};
 use crate::services::storage_policy::credential;
 use crate::services::{auth::local::Claims, ops::audit, storage_policy::policy};
-use actix_web::{HttpRequest, HttpResponse, http::header, web};
 use crate::api::pagination::StringIdCursorQuery;
-use aster_forge_api::{CursorPage, LimitQuery, StringIdCursor};
+use actix_web::{HttpRequest, HttpResponse, http::header, web};
+use aster_forge_api::LimitQuery;
+#[cfg(all(debug_assertions, feature = "openapi"))]
+use aster_forge_api::{CursorPage, StringIdCursor};
 
 // ── Conversion helpers (must stay here because they use storage_policy::policy types) ──────────
 
@@ -117,7 +119,7 @@ pub async fn list_policies(
     let policies = policy::list_paginated(
         state.get_ref(),
         page.limit_or(50, 100),
-        cursor.cursor("admin policy")?,
+        cursor.cursor("policy")?,
         query.sort_by(),
         query.sort_order(),
         query.keyword.as_deref(),
@@ -758,7 +760,7 @@ pub async fn list_policy_groups(
     let groups = policy::list_groups_paginated(
         state.get_ref(),
         page.limit_or(50, 100),
-        cursor.cursor("admin policy group")?,
+        cursor.cursor("policy group")?,
         query.sort_by(),
         query.sort_order(),
     )

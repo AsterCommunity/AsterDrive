@@ -27,7 +27,7 @@ pub async fn list_admin_teams(
     sort_order: SortOrder,
 ) -> Result<CursorPage<AdminTeamInfo, StringIdCursor>> {
     let page = if archived {
-        team_repo::find_archived_paginated(
+        team_repo::find_archived_cursor(
             state.reader_db(),
             limit,
             after,
@@ -37,7 +37,7 @@ pub async fn list_admin_teams(
         )
         .await?
     } else {
-        team_repo::find_active_paginated(
+        team_repo::find_active_cursor(
             state.reader_db(),
             limit,
             after,

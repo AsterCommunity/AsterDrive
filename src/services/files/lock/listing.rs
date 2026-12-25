@@ -19,7 +19,8 @@ pub async fn list_paginated(
     sort_order: SortOrder,
 ) -> Result<CursorPage<ResourceLock, StringIdCursor>> {
     let page =
-        lock_repo::find_paginated(state.writer_db(), limit, after, sort_by, sort_order).await?;
+        lock_repo::find_paginated_cursor(state.writer_db(), limit, after, sort_by, sort_order)
+            .await?;
     let items = build_resource_locks(state, page.items).await?;
     Ok(CursorPage::new(
         items,

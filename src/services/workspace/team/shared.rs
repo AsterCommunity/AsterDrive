@@ -22,6 +22,7 @@ use crate::services::commit_effects::{CommitEffects, StorageTopologyReload};
 use crate::services::{user::account, user::profile};
 use aster_drive_model::entities::{team, team_member, user};
 use aster_drive_model::types::TeamMemberRole;
+use aster_forge_validation::filename::char_count;
 
 use super::{
     AdminTeamInfo, CreateTeamInput, TeamInfo, TeamMemberInfo, TeamMemberListFilters,
@@ -50,7 +51,7 @@ pub(crate) fn validate_team_name(name: &str) -> Result<String> {
     if normalized.is_empty() {
         return Err(AsterError::validation_error("team name cannot be empty"));
     }
-    if normalized.chars().count() > 128 {
+    if char_count(normalized) > 128 {
         return Err(AsterError::validation_error(
             "team name must be at most 128 characters",
         ));
@@ -263,7 +264,9 @@ pub(super) async fn load_team_member_page(
 ) -> Result<TeamMemberPage> {
     // 成员列表页除了 items 之外，还顺手带回 owner/admin 计数，
     // 这样前端改角色时可以直接展示“至少保留一个管理员”的上下文信息。
-    let effective_limit = limit.at_most(operations::team_member_list_max_limit(state.runtime_config()));
+    let effective_limit = limit.at_most(operations::team_member_list_max_limit(
+        state.runtime_config(),
+    ));
     let repo_filters = team_member_repo::TeamMemberPageFilters {
         role: filters.role,
         status: filters.status,
@@ -484,7 +487,7 @@ pub(super) async fn create_team_record(
     };
     let now = Utc::now();
 
-    let created_team = transaction::with_transaction_effects(
+    let created_team = transaction::with_effects(
         state.writer_db(),
         CommitEffects::new(state),
         async |txn, effects| {

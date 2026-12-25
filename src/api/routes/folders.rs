@@ -778,7 +778,7 @@ pub(crate) async fn list_folder_response(
     parent_id: Option<i64>,
     query: &FolderListQuery,
 ) -> Result<HttpResponse> {
-    let params = folder::FolderListParams::from(query);
+    let params = folder::FolderListParams::from_query(query)?;
     let contents = folder::list_in_scope(state, scope, parent_id, &params).await?;
     Ok(HttpResponse::Ok().json(crate::api::response::success(contents)))
 }

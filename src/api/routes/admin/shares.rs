@@ -1,14 +1,16 @@
 //! 管理员 API 路由：`shares`。
 
 use crate::api::dto::admin::AdminShareListQuery;
+use crate::api::pagination::StringIdCursorQuery;
 #[cfg(all(debug_assertions, feature = "openapi"))]
 use crate::api::response::ApiResponse;
 use crate::errors::Result;
 use crate::runtime::PrimaryAppState;
 use crate::services::{auth::local::Claims, ops::audit, share};
 use actix_web::{HttpRequest, HttpResponse, web};
-use crate::api::pagination::StringIdCursorQuery;
-use aster_forge_api::{CursorPage, LimitQuery, StringIdCursor};
+use aster_forge_api::LimitQuery;
+#[cfg(all(debug_assertions, feature = "openapi"))]
+use aster_forge_api::{CursorPage, StringIdCursor};
 
 /// Lists all shares across users with pagination, filtering, and sorting.
 #[aster_forge_api_docs_macros::path(
@@ -33,7 +35,7 @@ pub async fn list_all_shares(
     let shares = share::list_paginated(
         state.get_ref(),
         page.limit_or(50, 100),
-        cursor.cursor("admin share")?,
+        cursor.cursor("share")?,
         query.sort_by(),
         query.sort_order(),
         query.target_type,

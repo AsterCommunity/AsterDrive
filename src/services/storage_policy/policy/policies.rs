@@ -130,7 +130,7 @@ fn ensure_remote_policy_location_unchanged(
     }
 }
 
-/// Lists storage policies with offset pagination, sorting and keyword filtering.
+/// Lists storage policies with keyset pagination, sorting and keyword filtering.
 pub async fn list_paginated(
     state: &impl SharedRuntimeState,
     limit: PageLimit,
@@ -139,7 +139,7 @@ pub async fn list_paginated(
     sort_order: SortOrder,
     keyword: Option<&str>,
 ) -> Result<CursorPage<StoragePolicy, StringIdCursor>> {
-    let page = policy_repo::find_paginated(
+    let page = policy_repo::find_paginated_cursor(
         state.reader_db(),
         limit,
         after,
@@ -324,7 +324,7 @@ pub async fn create(
         None
     };
 
-    let result = transaction::with_transaction_effects(
+    let result = transaction::with_effects(
         state.writer_db(),
         CommitEffects::new(state),
         async |txn, effects| {
@@ -449,7 +449,7 @@ pub async fn delete(state: &(impl TaskRuntimeState + Sync), id: i64, force: bool
         );
     }
 
-    let policy = transaction::with_transaction_effects(
+    let policy = transaction::with_effects(
         state.writer_db(),
         CommitEffects::new(state),
         async |txn, effects| {
@@ -629,7 +629,7 @@ pub async fn update(
         None
     };
 
-    let result = transaction::with_transaction_effects(
+    let result = transaction::with_effects(
         state.writer_db(),
         CommitEffects::new(state),
         async |txn, effects| {

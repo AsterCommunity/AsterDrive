@@ -33,33 +33,36 @@ pub async fn find_all(db: &DatabaseConnection) -> Result<Vec<resource_lock::Mode
 }
 
 /// Returns one admin-sorted keyset page of locks together with the total row count.
-pub async fn find_paginated(
+pub async fn find_paginated_cursor(
     db: &DatabaseConnection,
     limit: PageLimit,
     after: Option<(String, i64)>,
     sort_by: AdminLockSortBy,
     sort_order: SortOrder,
 ) -> Result<CursorPage<resource_lock::Model, StringIdCursor>> {
-    let base = apply_admin_lock_sort(ResourceLock::find(), sort_by, sort_order);
+    let base = ResourceLock::find();
     let total = base.clone().count(db).await.map_err(AsterError::from)?;
-    let query = apply_admin_lock_cursor(base, sort_by, sort_order, after.as_ref())?;
-    let items = query
+    if total == 0 {
+        return Ok(CursorPage::new(Vec::new(), 0, limit.get(), None));
+    }
+    let mut query = base;
+    if let Some((value, id)) = after {
+        query = query.filter(lock_cursor_condition(&value, id, sort_by, sort_order)?);
+    }
+    let items = apply_admin_lock_sort(query, sort_by, sort_order)
         .limit(limit.overfetch())
         .all(db)
         .await
         .map_err(AsterError::from)?;
-    Ok(CursorPage::from_overfetch(
-        items,
-        total,
-        limit,
-        |lock| StringIdCursor {
-            value: admin_lock_cursor_value(lock, sort_by),
-            id: lock.id,
-        },
-    ))
+    Ok(CursorPage::from_overfetch(items, total, limit, |last| {
+        StringIdCursor {
+            value: lock_cursor_value(last, sort_by),
+            id: last.id,
+        }
+    }))
 }
 
-fn admin_lock_cursor_value(lock: &resource_lock::Model, sort_by: AdminLockSortBy) -> String {
+fn lock_cursor_value(lock: &resource_lock::Model, sort_by: AdminLockSortBy) -> String {
     match sort_by {
         AdminLockSortBy::Id => cursor::encode_cursor_value(&lock.id),
         AdminLockSortBy::LockrootPath => cursor::encode_cursor_value(&lock.lockroot_path),
@@ -72,94 +75,67 @@ fn admin_lock_cursor_value(lock: &resource_lock::Model, sort_by: AdminLockSortBy
     }
 }
 
-fn apply_admin_lock_cursor(
-    query: Select<ResourceLock>,
+fn lock_cursor_condition(
+    value: &str,
+    id: i64,
     sort_by: AdminLockSortBy,
     sort_order: SortOrder,
-    after: Option<&(String, i64)>,
-) -> Result<Select<ResourceLock>> {
-    let Some((raw, id)) = after else {
-        return Ok(query);
-    };
-    let id = *id;
-    let query = match sort_by {
+) -> Result<Condition> {
+    Ok(match sort_by {
         AdminLockSortBy::Id => {
-            let _: i64 = cursor::decode_cursor_value(raw, "admin lock")?;
-            query.filter(cursor::after_id(resource_lock::Column::Id, id, sort_order))
+            let _: i64 = cursor::decode_cursor_value(value, "lock")?;
+            cursor::after_id(resource_lock::Column::Id, id, sort_order)
         }
-        AdminLockSortBy::LockrootPath => {
-            let value = cursor::decode_cursor_value::<Option<String>>(raw, "admin lock")?;
-            query.filter(cursor::after_optional_value(
-                resource_lock::Column::LockrootPath,
-                resource_lock::Column::Id,
-                value,
-                id,
-                sort_order,
-            ))
-        }
-        AdminLockSortBy::RootKind => {
-            let value = cursor::decode_cursor_value::<LockRootKind>(raw, "admin lock")?;
-            query.filter(cursor::after_value(
-                resource_lock::Column::RootKind,
-                resource_lock::Column::Id,
-                value,
-                id,
-                sort_order,
-            ))
-        }
-        AdminLockSortBy::HolderUserId => {
-            let value = cursor::decode_cursor_value::<Option<i64>>(raw, "admin lock")?;
-            query.filter(cursor::after_optional_value(
-                resource_lock::Column::HolderUserId,
-                resource_lock::Column::Id,
-                value,
-                id,
-                sort_order,
-            ))
-        }
-        AdminLockSortBy::TimeoutAt => {
-            let value =
-                cursor::decode_cursor_value::<Option<chrono::DateTime<Utc>>>(raw, "admin lock")?;
-            query.filter(cursor::after_optional_value(
-                resource_lock::Column::TimeoutAt,
-                resource_lock::Column::Id,
-                value,
-                id,
-                sort_order,
-            ))
-        }
-        AdminLockSortBy::Mode => {
-            let value = cursor::decode_cursor_value::<LockMode>(raw, "admin lock")?;
-            query.filter(cursor::after_value(
-                resource_lock::Column::Mode,
-                resource_lock::Column::Id,
-                value,
-                id,
-                sort_order,
-            ))
-        }
-        AdminLockSortBy::Depth => {
-            let value = cursor::decode_cursor_value::<LockDepth>(raw, "admin lock")?;
-            query.filter(cursor::after_value(
-                resource_lock::Column::Depth,
-                resource_lock::Column::Id,
-                value,
-                id,
-                sort_order,
-            ))
-        }
-        AdminLockSortBy::CreatedAt => {
-            let value = cursor::decode_cursor_value::<chrono::DateTime<Utc>>(raw, "admin lock")?;
-            query.filter(cursor::after_value(
-                resource_lock::Column::CreatedAt,
-                resource_lock::Column::Id,
-                value,
-                id,
-                sort_order,
-            ))
-        }
-    };
-    Ok(query)
+        AdminLockSortBy::LockrootPath => cursor::after_optional_value(
+            resource_lock::Column::LockrootPath,
+            resource_lock::Column::Id,
+            cursor::decode_cursor_value::<Option<String>>(value, "lock")?,
+            id,
+            sort_order,
+        ),
+        AdminLockSortBy::RootKind => cursor::after_value(
+            resource_lock::Column::RootKind,
+            resource_lock::Column::Id,
+            cursor::decode_cursor_value::<LockRootKind>(value, "lock")?,
+            id,
+            sort_order,
+        ),
+        AdminLockSortBy::HolderUserId => cursor::after_optional_value(
+            resource_lock::Column::HolderUserId,
+            resource_lock::Column::Id,
+            cursor::decode_cursor_value::<Option<i64>>(value, "lock")?,
+            id,
+            sort_order,
+        ),
+        AdminLockSortBy::TimeoutAt => cursor::after_optional_value(
+            resource_lock::Column::TimeoutAt,
+            resource_lock::Column::Id,
+            cursor::decode_cursor_value::<Option<chrono::DateTime<chrono::Utc>>>(value, "lock")?,
+            id,
+            sort_order,
+        ),
+        AdminLockSortBy::Mode => cursor::after_value(
+            resource_lock::Column::Mode,
+            resource_lock::Column::Id,
+            cursor::decode_cursor_value::<LockMode>(value, "lock")?,
+            id,
+            sort_order,
+        ),
+        AdminLockSortBy::Depth => cursor::after_value(
+            resource_lock::Column::Depth,
+            resource_lock::Column::Id,
+            cursor::decode_cursor_value::<LockDepth>(value, "lock")?,
+            id,
+            sort_order,
+        ),
+        AdminLockSortBy::CreatedAt => cursor::after_value(
+            resource_lock::Column::CreatedAt,
+            resource_lock::Column::Id,
+            cursor::decode_cursor_value::<chrono::DateTime<chrono::Utc>>(value, "lock")?,
+            id,
+            sort_order,
+        ),
+    })
 }
 
 fn apply_admin_lock_sort(

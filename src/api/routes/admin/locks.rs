@@ -1,6 +1,7 @@
 //! 管理员 API 路由：`locks`。
 
 use crate::api::dto::admin::AdminLockListQuery;
+use crate::api::pagination::StringIdCursorQuery;
 #[cfg(all(debug_assertions, feature = "openapi"))]
 use crate::api::response::ApiResponse;
 use crate::api::response::RemovedCountResponse;
@@ -8,8 +9,9 @@ use crate::errors::Result;
 use crate::runtime::PrimaryAppState;
 use crate::services::{auth::local::Claims, files::lock, ops::audit};
 use actix_web::{HttpRequest, HttpResponse, web};
-use crate::api::pagination::StringIdCursorQuery;
-use aster_forge_api::{CursorPage, LimitQuery, StringIdCursor};
+use aster_forge_api::LimitQuery;
+#[cfg(all(debug_assertions, feature = "openapi"))]
+use aster_forge_api::{CursorPage, StringIdCursor};
 
 /// Lists all WebDAV resource locks with pagination, filtering, and sorting.
 #[aster_forge_api_docs_macros::path(
@@ -33,7 +35,7 @@ pub async fn list_locks(
     let locks = lock::list_paginated(
         state.get_ref(),
         page.limit_or(50, 100),
-        cursor.cursor("admin lock")?,
+        cursor.cursor("lock")?,
         query.sort_by(),
         query.sort_order(),
     )

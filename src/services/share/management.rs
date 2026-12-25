@@ -18,7 +18,7 @@ use crate::services::{
     workspace::storage::WorkspaceStorageScope,
 };
 use aster_drive_model::entities::share;
-use aster_forge_api::{CursorPage, PageLimit, SortOrder, StringIdCursor};
+use aster_forge_api::{CursorPage, DateTimeIdCursor, PageLimit, SortOrder, StringIdCursor};
 use aster_forge_utils::id;
 
 use super::cache::{
@@ -73,7 +73,7 @@ pub(crate) async fn create_share_in_scope(
         _ => None,
     };
 
-    let created = transaction::with_transaction_effects(db, CommitEffects::new(state), async |txn, effects| {
+    let created = transaction::with_effects(db, CommitEffects::new(state), async |txn, effects| {
         let result: Result<share::Model> = async {
             lock_share_resource_in_scope(txn, scope, file_id, folder_id).await?;
 
@@ -161,8 +161,8 @@ pub(crate) async fn list_shares_paginated_in_scope(
     state: &impl SharedRuntimeState,
     scope: WorkspaceStorageScope,
     limit: PageLimit,
-    after: Option<(String, i64)>,
-) -> Result<CursorPage<MyShareInfo, StringIdCursor>> {
+    after: Option<(chrono::DateTime<Utc>, i64)>,
+) -> Result<CursorPage<MyShareInfo, DateTimeIdCursor>> {
     tracing::debug!(
         scope = ?scope,
         limit = limit.get(),
@@ -178,21 +178,23 @@ pub(crate) async fn list_shares_paginated_in_scope(
     .await?;
     let page = match scope {
         WorkspaceStorageScope::Personal { user_id } => {
-            share_repo::find_by_user_paginated(state.reader_db(), user_id, limit, after).await?
+            share_repo::find_by_user_cursor(state.reader_db(), user_id, limit, after).await?
         }
         WorkspaceStorageScope::Team { team_id, .. } => {
-            share_repo::find_by_team_paginated(state.reader_db(), team_id, limit, after).await?
+            share_repo::find_by_team_cursor(state.reader_db(), team_id, limit, after).await?
         }
     };
     let items = build_my_share_infos(state.reader_db(), page.items).await?;
+    let page = CursorPage::new(items, page.total, page.limit, page.next_cursor);
     tracing::debug!(
         scope = ?scope,
         total = page.total,
-        returned = items.len(),
+        returned = page.items.len(),
         limit = page.limit,
+        has_next_cursor = page.next_cursor.is_some(),
         "listed paginated shares"
     );
-    Ok(CursorPage::new(items, page.total, page.limit, page.next_cursor))
+    Ok(page)
 }
 
 pub(crate) async fn delete_share_in_scope(
@@ -330,7 +332,7 @@ pub(crate) async fn batch_delete_shares_in_scope(
             .iter()
             .filter_map(|share_id| share_map.get(share_id).map(|share| share.token.clone()))
             .collect();
-        transaction::with_transaction_effects(
+        transaction::with_effects(
             state.writer_db(),
             CommitEffects::new(state),
             async |txn, effects| {
@@ -352,7 +354,7 @@ pub(crate) async fn batch_delete_shares_in_scope(
     Ok(result)
 }
 
-/// Lists the shares in a user's personal workspace with offset pagination.
+/// Lists the shares in a user's personal workspace with cursor pagination.
 ///
 /// Includes shares in every status (active, expired, exhausted, or with a
 /// deleted target); each item carries the resolved resource summary.
@@ -360,8 +362,8 @@ pub async fn list_my_shares_paginated(
     state: &impl SharedRuntimeState,
     user_id: i64,
     limit: PageLimit,
-    after: Option<(String, i64)>,
-) -> Result<CursorPage<MyShareInfo, StringIdCursor>> {
+    after: Option<(chrono::DateTime<Utc>, i64)>,
+) -> Result<CursorPage<MyShareInfo, DateTimeIdCursor>> {
     list_shares_paginated_in_scope(
         state,
         WorkspaceStorageScope::Personal { user_id },
@@ -371,7 +373,7 @@ pub async fn list_my_shares_paginated(
     .await
 }
 
-/// Lists all shares in a team workspace with offset pagination.
+/// Lists all shares in a team workspace with cursor pagination.
 ///
 /// `user_id` is the acting user for workspace authorization, not an owner
 /// filter: shares of every team member are included.
@@ -380,8 +382,8 @@ pub async fn list_team_shares_paginated(
     team_id: i64,
     user_id: i64,
     limit: PageLimit,
-    after: Option<(String, i64)>,
-) -> Result<CursorPage<MyShareInfo, StringIdCursor>> {
+    after: Option<(chrono::DateTime<Utc>, i64)>,
+) -> Result<CursorPage<MyShareInfo, DateTimeIdCursor>> {
     list_shares_paginated_in_scope(
         state,
         WorkspaceStorageScope::Team {
@@ -541,7 +543,7 @@ pub async fn batch_delete_team_shares(
 
 /// Lists every share in the deployment for the admin console.
 ///
-/// Offset-paginated, with sorting, target-type filtering, and per-user
+/// Cursor-paginated, with sorting, target-type filtering, and per-user
 /// filtering; intended for administration, not for owner-facing listings.
 pub async fn list_paginated(
     state: &impl SharedRuntimeState,
@@ -552,7 +554,7 @@ pub async fn list_paginated(
     target_type: Option<aster_drive_model::types::EntityType>,
     user_id: Option<i64>,
 ) -> Result<CursorPage<ShareInfo, StringIdCursor>> {
-    let page = share_repo::find_paginated(
+    let page = share_repo::find_paginated_cursor(
         state.reader_db(),
         limit,
         after,
@@ -563,7 +565,12 @@ pub async fn list_paginated(
     )
     .await?;
     let items = share_infos_from_models(state, page.items).await?;
-    Ok(CursorPage::new(items, page.total, page.limit, page.next_cursor))
+    Ok(CursorPage::new(
+        items,
+        page.total,
+        page.limit,
+        page.next_cursor,
+    ))
 }
 
 /// Deletes any share regardless of its owning workspace.

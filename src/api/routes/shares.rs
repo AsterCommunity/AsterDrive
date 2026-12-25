@@ -7,6 +7,7 @@ use crate::api::middleware::rate_limit;
 #[cfg(all(debug_assertions, feature = "openapi"))]
 use crate::api::response::ApiResponse;
 use crate::api::routes::team_scope;
+use crate::config::{NetworkTrustConfig, RateLimitConfig};
 use crate::errors::Result;
 use crate::runtime::PrimaryAppState;
 #[cfg(all(debug_assertions, feature = "openapi"))]
@@ -14,22 +15,24 @@ use crate::services::files::batch;
 use crate::services::{
     auth::local::Claims, ops::audit::AuditContext, share, workspace::storage::WorkspaceStorageScope,
 };
+use actix_web::middleware::Condition;
 use actix_web::{HttpRequest, HttpResponse, web};
-use crate::api::pagination::StringIdCursorQuery;
-use aster_forge_api::{CursorPage, LimitQuery, StringIdCursor};
+use aster_forge_api::{CreatedAtCursorQuery, LimitQuery, parse_datetime_id_cursor};
 #[cfg(all(debug_assertions, feature = "openapi"))]
-use aster_forge_api::OffsetPage;
+use aster_forge_api::{CursorPage, DateTimeIdCursor};
+use aster_forge_middleware::actix::rate_limit::RateLimit;
 
 /// Builds the personal `/api/v1/shares` route scope behind JWT auth and the API
 /// rate limiter.
 pub fn routes(
-    limits: &rate_limit::RateLimits,
+    rl: &RateLimitConfig,
+    network_trust: &NetworkTrustConfig,
 ) -> impl actix_web::dev::HttpServiceFactory + use<> {
-    let limiter = limits.api();
+    let limiter = rate_limit::build_rate_limit(&rl.api, &network_trust.trusted_proxies);
 
     web::scope("/shares")
         .wrap(JwtAuth)
-        .wrap(limiter.clone())
+        .wrap(Condition::new(rl.enabled, RateLimit::new(&limiter)))
         .route("", web::post().to(create_share))
         .route("", web::get().to(list_shares))
         .route("/batch-delete", web::post().to(batch_delete_shares))
@@ -86,9 +89,9 @@ pub async fn create_share(
     path = "/api/v1/shares",
     tag = "shares",
     operation_id = "list_my_shares",
-    params(LimitQuery, StringIdCursorQuery),
+    params(LimitQuery, CreatedAtCursorQuery),
     responses(
-        (status = 200, description = "My shares", body = inline(ApiResponse<CursorPage<crate::services::share::MyShareInfo, StringIdCursor>>)),
+        (status = 200, description = "My shares", body = inline(ApiResponse<CursorPage<crate::services::share::MyShareInfo, DateTimeIdCursor>>)),
         (status = 401, description = crate::api::constants::OPENAPI_UNAUTHORIZED),
     ),
     security(("bearer" = [])),
@@ -96,15 +99,15 @@ pub async fn create_share(
 pub async fn list_shares(
     state: web::Data<PrimaryAppState>,
     claims: web::ReqData<Claims>,
-    page: web::Query<LimitQuery>,
-    cursor: web::Query<StringIdCursorQuery>,
+    query: web::Query<LimitQuery>,
+    cursor: web::Query<CreatedAtCursorQuery>,
 ) -> Result<HttpResponse> {
     list_shares_response(
         state.get_ref(),
         WorkspaceStorageScope::Personal {
             user_id: claims.user_id,
         },
-        &page,
+        &query,
         &cursor,
     )
     .await
@@ -256,10 +259,10 @@ pub(crate) async fn team_create_share(
     params(
         ("team_id" = i64, Path, description = "Team ID"),
         LimitQuery,
-        StringIdCursorQuery
+        CreatedAtCursorQuery
     ),
     responses(
-        (status = 200, description = "Team shares", body = inline(ApiResponse<CursorPage<share::MyShareInfo, StringIdCursor>>)),
+        (status = 200, description = "Team shares", body = inline(ApiResponse<CursorPage<share::MyShareInfo, DateTimeIdCursor>>)),
         (status = 401, description = crate::api::constants::OPENAPI_UNAUTHORIZED),
         (status = 403, description = "Forbidden"),
     ),
@@ -269,13 +272,13 @@ pub(crate) async fn team_list_shares(
     state: web::Data<PrimaryAppState>,
     claims: web::ReqData<Claims>,
     path: web::Path<i64>,
-    page: web::Query<LimitQuery>,
-    cursor: web::Query<StringIdCursorQuery>,
+    query: web::Query<LimitQuery>,
+    cursor: web::Query<CreatedAtCursorQuery>,
 ) -> Result<HttpResponse> {
     list_shares_response(
         state.get_ref(),
         team_scope(*path, claims.user_id),
-        &page,
+        &query,
         &cursor,
     )
     .await
@@ -416,14 +419,15 @@ pub(crate) async fn create_share_response(
 pub(crate) async fn list_shares_response(
     state: &PrimaryAppState,
     scope: WorkspaceStorageScope,
-    page: &LimitQuery,
-    cursor: &StringIdCursorQuery,
+    query: &LimitQuery,
+    cursor: &CreatedAtCursorQuery,
 ) -> Result<HttpResponse> {
+    let after = parse_datetime_id_cursor(cursor.after_created_at, cursor.after_id, "share")?;
     let shares = share::list_shares_paginated_in_scope(
         state,
         scope,
-        page.limit_or(50, 100),
-        cursor.cursor("share")?,
+        query.limit_or(50, 100),
+        after,
     )
     .await?;
     Ok(HttpResponse::Ok().json(crate::api::response::success(shares)))

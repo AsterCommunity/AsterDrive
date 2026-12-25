@@ -16,9 +16,11 @@ use crate::services::{
 use crate::storage::remote_protocol::{
     RemoteCreateStorageTargetRequest, RemoteUpdateStorageTargetRequest,
 };
-use actix_web::{HttpRequest, HttpResponse, web};
 use crate::api::pagination::StringIdCursorQuery;
-use aster_forge_api::{CursorPage, LimitQuery, StringIdCursor};
+use actix_web::{HttpRequest, HttpResponse, web};
+use aster_forge_api::LimitQuery;
+#[cfg(all(debug_assertions, feature = "openapi"))]
+use aster_forge_api::{CursorPage, StringIdCursor};
 
 fn enrollment_status_audit_name(status: remote_node::RemoteNodeEnrollmentStatus) -> &'static str {
     match status {
@@ -103,7 +105,7 @@ pub async fn list_remote_nodes(
     let nodes = remote_node::list_paginated(
         state.get_ref(),
         page.limit_or(50, 100),
-        cursor.cursor("admin remote node")?,
+        cursor.cursor("remote node")?,
         query.sort_by(),
         query.sort_order(),
     )

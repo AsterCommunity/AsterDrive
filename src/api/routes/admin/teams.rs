@@ -8,10 +8,11 @@ use crate::api::response::ApiResponse;
 use crate::errors::Result;
 use crate::runtime::PrimaryAppState;
 use crate::services::{auth::local::Claims, ops::audit, workspace::team};
-use actix_web::{HttpRequest, HttpResponse, web};
 use crate::api::pagination::StringIdCursorQuery;
-use aster_forge_api::{CursorPage, LimitQuery, StringIdCursor};
+use actix_web::{HttpRequest, HttpResponse, web};
+use aster_forge_api::LimitQuery;
 #[cfg(all(debug_assertions, feature = "openapi"))]
+use aster_forge_api::{CursorPage, StringIdCursor};
 
 /// Lists teams with pagination, keyword filtering, sorting, and an archived toggle.
 #[aster_forge_api_docs_macros::path(
@@ -36,7 +37,7 @@ pub async fn list_teams(
     let teams = team::list_admin_teams(
         state.get_ref(),
         page.limit_or(50, 100),
-        cursor.cursor("admin team")?,
+        cursor.cursor("team")?,
         query.keyword.as_deref(),
         query.archived.unwrap_or(false),
         query.sort_by(),

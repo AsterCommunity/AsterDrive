@@ -772,7 +772,7 @@ pub async fn find_blob_by_id<C: ConnectionTrait>(db: &C, id: i64) -> Result<file
 
 /// Admin blob listing: applies [`AdminFileBlobFilters`] (including the health classes,
 /// which compare the recorded ref count against live files plus non-retired revisions via
-/// SQL subqueries), returns the matching page and its total count.
+/// SQL subqueries), returns the matching keyset page and its total count.
 pub async fn find_admin_blobs_paginated(
     db: &DatabaseConnection,
     limit: PageLimit,
@@ -903,25 +903,29 @@ pub async fn find_admin_blobs_paginated(
         };
         query = query.filter(condition);
     }
-    let query = apply_admin_blob_order(query, filters.sort_by, filters.sort_order);
-
     let total = query.clone().count(db).await.map_err(AsterError::from)?;
-    let query = apply_admin_blob_cursor(query, filters.sort_by, filters.sort_order, after.as_ref())?;
-    let items = query
+    if total == 0 {
+        return Ok(CursorPage::new(Vec::new(), 0, limit.get(), None));
+    }
+    if let Some((value, id)) = after {
+        query = query.filter(admin_blob_cursor_condition(
+            &value,
+            id,
+            filters.sort_by,
+            filters.sort_order,
+        )?);
+    }
+    let items = apply_admin_blob_order(query, filters.sort_by, filters.sort_order)
         .limit(limit.overfetch())
         .all(db)
         .await
         .map_err(AsterError::from)?;
-    let sort_by = filters.sort_by;
-    Ok(CursorPage::from_overfetch(
-        items,
-        total,
-        limit,
-        move |blob| StringIdCursor {
-            value: admin_blob_cursor_value(blob, sort_by),
-            id: blob.id,
-        },
-    ))
+    Ok(CursorPage::from_overfetch(items, total, limit, |last| {
+        StringIdCursor {
+            value: admin_blob_cursor_value(last, filters.sort_by),
+            id: last.id,
+        }
+    }))
 }
 
 fn admin_blob_cursor_value(blob: &file_blob::Model, sort_by: AdminFileBlobSortBy) -> String {
@@ -937,95 +941,67 @@ fn admin_blob_cursor_value(blob: &file_blob::Model, sort_by: AdminFileBlobSortBy
     }
 }
 
-fn apply_admin_blob_cursor(
-    query: sea_orm::Select<FileBlob>,
+fn admin_blob_cursor_condition(
+    value: &str,
+    id: i64,
     sort_by: AdminFileBlobSortBy,
     sort_order: SortOrder,
-    after: Option<&(String, i64)>,
-) -> Result<sea_orm::Select<FileBlob>> {
-    let Some((raw, id)) = after else {
-        return Ok(query);
-    };
-    let id = *id;
-    let query = match sort_by {
+) -> Result<sea_orm::Condition> {
+    Ok(match sort_by {
         AdminFileBlobSortBy::Id => {
-            let _: i64 = cursor::decode_cursor_value(raw, "admin file blob")?;
-            query.filter(cursor::after_id(file_blob::Column::Id, id, sort_order))
+            let _: i64 = cursor::decode_cursor_value(value, "file blob")?;
+            cursor::after_id(file_blob::Column::Id, id, sort_order)
         }
-        AdminFileBlobSortBy::Hash => {
-            let value = cursor::decode_cursor_value::<String>(raw, "admin file blob")?;
-            query.filter(cursor::after_value(
-                file_blob::Column::Hash,
-                file_blob::Column::Id,
-                value,
-                id,
-                sort_order,
-            ))
-        }
-        AdminFileBlobSortBy::Size => {
-            let value = cursor::decode_cursor_value::<i64>(raw, "admin file blob")?;
-            query.filter(cursor::after_value(
-                file_blob::Column::Size,
-                file_blob::Column::Id,
-                value,
-                id,
-                sort_order,
-            ))
-        }
-        AdminFileBlobSortBy::PolicyId => {
-            let value = cursor::decode_cursor_value::<i64>(raw, "admin file blob")?;
-            query.filter(cursor::after_value(
-                file_blob::Column::PolicyId,
-                file_blob::Column::Id,
-                value,
-                id,
-                sort_order,
-            ))
-        }
-        AdminFileBlobSortBy::StoragePath => {
-            let value = cursor::decode_cursor_value::<Option<String>>(raw, "admin file blob")?;
-            query.filter(cursor::after_optional_value(
-                file_blob::Column::StoragePath,
-                file_blob::Column::Id,
-                value,
-                id,
-                sort_order,
-            ))
-        }
-        AdminFileBlobSortBy::RefCount => {
-            let value = cursor::decode_cursor_value::<i32>(raw, "admin file blob")?;
-            query.filter(cursor::after_value(
-                file_blob::Column::RefCount,
-                file_blob::Column::Id,
-                value,
-                id,
-                sort_order,
-            ))
-        }
-        AdminFileBlobSortBy::CreatedAt => {
-            let value =
-                cursor::decode_cursor_value::<chrono::DateTime<Utc>>(raw, "admin file blob")?;
-            query.filter(cursor::after_value(
-                file_blob::Column::CreatedAt,
-                file_blob::Column::Id,
-                value,
-                id,
-                sort_order,
-            ))
-        }
-        AdminFileBlobSortBy::UpdatedAt => {
-            let value =
-                cursor::decode_cursor_value::<chrono::DateTime<Utc>>(raw, "admin file blob")?;
-            query.filter(cursor::after_value(
-                file_blob::Column::UpdatedAt,
-                file_blob::Column::Id,
-                value,
-                id,
-                sort_order,
-            ))
-        }
-    };
-    Ok(query)
+        AdminFileBlobSortBy::Hash => cursor::after_value(
+            file_blob::Column::Hash,
+            file_blob::Column::Id,
+            cursor::decode_cursor_value::<String>(value, "file blob")?,
+            id,
+            sort_order,
+        ),
+        AdminFileBlobSortBy::Size => cursor::after_value(
+            file_blob::Column::Size,
+            file_blob::Column::Id,
+            cursor::decode_cursor_value::<i64>(value, "file blob")?,
+            id,
+            sort_order,
+        ),
+        AdminFileBlobSortBy::PolicyId => cursor::after_value(
+            file_blob::Column::PolicyId,
+            file_blob::Column::Id,
+            cursor::decode_cursor_value::<i64>(value, "file blob")?,
+            id,
+            sort_order,
+        ),
+        AdminFileBlobSortBy::StoragePath => cursor::after_optional_value(
+            file_blob::Column::StoragePath,
+            file_blob::Column::Id,
+            cursor::decode_cursor_value::<Option<String>>(value, "file blob")?,
+            id,
+            sort_order,
+        ),
+        AdminFileBlobSortBy::RefCount => cursor::after_value(
+            file_blob::Column::RefCount,
+            file_blob::Column::Id,
+            cursor::decode_cursor_value::<i32>(value, "file blob")?,
+            id,
+            sort_order,
+        ),
+        AdminFileBlobSortBy::CreatedAt => cursor::after_value(
+            file_blob::Column::CreatedAt,
+            file_blob::Column::Id,
+            cursor::decode_cursor_value::<chrono::DateTime<chrono::Utc>>(value, "file blob")?,
+            id,
+            sort_order,
+        ),
+        AdminFileBlobSortBy::UpdatedAt => cursor::after_value(
+            file_blob::Column::UpdatedAt,
+            file_blob::Column::Id,
+            cursor::decode_cursor_value::<chrono::DateTime<chrono::Utc>>(value, "file blob")?,
+            id,
+            sort_order,
+        ),
+    })
 }
 
 /// Loads one blob by id under an exclusive row lock so ref-count decisions serialize

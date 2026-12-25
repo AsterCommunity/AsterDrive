@@ -1,7 +1,6 @@
 //! `tags` API DTO 定义。
 
 use crate::services::content::tag::TAG_NAME_MAX_CHARS;
-use aster_forge_validation::filename::char_count;
 use serde::Deserialize;
 #[cfg(all(debug_assertions, feature = "openapi"))]
 use utoipa::{IntoParams, ToSchema};
@@ -105,7 +104,7 @@ fn validate_tag_name(value: &str) -> std::result::Result<(), ValidationError> {
             "tag name cannot be empty",
         ));
     }
-    if char_count(name) > TAG_NAME_MAX_CHARS {
+    if name.chars().count() > TAG_NAME_MAX_CHARS {
         return Err(crate::api::dto::validation::message_validation_error(
             format!("tag name too long (max {TAG_NAME_MAX_CHARS})"),
         ));

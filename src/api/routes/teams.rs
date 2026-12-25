@@ -7,25 +7,31 @@ use crate::api::middleware::rate_limit;
 #[cfg(all(debug_assertions, feature = "openapi"))]
 use crate::api::response::ApiResponse;
 use crate::api::routes::{batch, folders, search, shares, tags, tasks, trash, webdav_accounts};
+use crate::config::{NetworkTrustConfig, RateLimitConfig};
 use crate::errors::Result;
 use crate::runtime::PrimaryAppState;
 use crate::services::{auth::local::Claims, ops::audit, workspace::team};
+use actix_web::middleware::Condition;
 use actix_web::{HttpRequest, HttpResponse, web};
 use aster_drive_model::types::TeamMemberRole;
 use crate::api::pagination::StringIdCursorQuery;
-use aster_forge_api::{CursorPage, LimitQuery, PageLimit, StringIdCursor};
+use aster_forge_api::LimitQuery;
+#[cfg(all(debug_assertions, feature = "openapi"))]
+use aster_forge_api::{CursorPage, StringIdCursor};
+use aster_forge_middleware::actix::rate_limit::RateLimit;
 
 /// Builds the `/api/v1/teams` route scope behind JWT auth and the API rate limiter,
 /// aggregating the team-scoped subroutes (batch, search, shares, tags, trash,
 /// tasks, folders).
 pub fn routes(
-    limits: &rate_limit::RateLimits,
+    rl: &RateLimitConfig,
+    network_trust: &NetworkTrustConfig,
 ) -> impl actix_web::dev::HttpServiceFactory + use<> {
-    let limiter = limits.api();
+    let limiter = rate_limit::build_rate_limit(&rl.api, &network_trust.trusted_proxies);
 
     web::scope("/teams")
         .wrap(JwtAuth)
-        .wrap(limiter.clone())
+        .wrap(Condition::new(rl.enabled, RateLimit::new(&limiter)))
         .route("", web::get().to(list_teams))
         .route("", web::post().to(create_team))
         .route("/{id}", web::get().to(get_team))
@@ -84,9 +90,9 @@ pub fn routes(
     path = "/api/v1/teams",
     tag = "teams",
     operation_id = "list_teams",
-    params(ListTeamsQuery),
+    params(LimitQuery, StringIdCursorQuery, ListTeamsQuery),
     responses(
-        (status = 200, description = "Teams visible to the signed-in user", body = inline(ApiResponse<Vec<team::TeamInfo>>)),
+        (status = 200, description = "Teams visible to the signed-in user", body = inline(ApiResponse<CursorPage<team::TeamInfo, StringIdCursor>>)),
         (status = 401, description = crate::api::constants::OPENAPI_UNAUTHORIZED),
     ),
     security(("bearer" = [])),
@@ -94,6 +100,8 @@ pub fn routes(
 pub async fn list_teams(
     state: web::Data<PrimaryAppState>,
     claims: web::ReqData<Claims>,
+    page: web::Query<LimitQuery>,
+    cursor: web::Query<StringIdCursorQuery>,
     query: web::Query<ListTeamsQuery>,
 ) -> Result<HttpResponse> {
     let teams = team::list_teams_filtered(
@@ -101,8 +109,11 @@ pub async fn list_teams(
         claims.user_id,
         query.archived.unwrap_or(false),
         query.keyword.as_deref(),
-        Some(query.limit()),
-        Some(query.offset()),
+        page.limit_or(
+            crate::api::dto::teams::DEFAULT_TEAM_LIST_LIMIT,
+            crate::api::dto::teams::MAX_TEAM_LIST_LIMIT,
+        ),
+        cursor.cursor("team")?,
     )
     .await?;
     Ok(HttpResponse::Ok().json(crate::api::response::success(teams)))

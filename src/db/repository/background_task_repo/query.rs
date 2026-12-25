@@ -7,12 +7,12 @@ use sea_orm::{
 
 use super::common::{AdminTaskFilters, active_processing_by_kinds_condition, apply_admin_filters};
 use crate::api::pagination::AdminTaskSortBy;
+use crate::db::repository::cursor;
 use crate::errors::{AsterError, Result};
 use aster_drive_model::entities::background_task::{self, Entity as BackgroundTask};
 use aster_drive_model::types::{BackgroundTaskKind, BackgroundTaskStatus, StoredTaskPayload};
-use aster_forge_api::SortOrder;
-use aster_forge_db::pagination::fetch_offset_page;
-use aster_forge_db::sort::{order_by_column_with_id, order_by_id};
+use aster_forge_api::{CursorPage, DateTimeIdCursor, PageLimit, SortOrder, StringIdCursor};
+use aster_forge_db::sort::{order_by_column, order_by_column_with_id};
 
 /// Loads a background task by id, returning `record_not_found` when absent.
 pub async fn find_by_id(db: &DatabaseConnection, id: i64) -> Result<background_task::Model> {
@@ -76,56 +76,80 @@ pub async fn find_by_dedupe_key<C: ConnectionTrait>(
         .map_err(AsterError::from)
 }
 
-/// Returns one offset page of the user's personal tasks (personal scope only,
+/// Returns one keyset page of the user's personal tasks (personal scope only,
 /// `team_id` NULL), newest first, together with the total matching count.
 pub async fn find_paginated_personal(
     db: &DatabaseConnection,
     user_id: i64,
-    limit: u64,
-    offset: u64,
-) -> Result<(Vec<background_task::Model>, u64)> {
-    fetch_offset_page(
-        db,
-        BackgroundTask::find()
-            .filter(background_task::Column::CreatorUserId.eq(user_id))
-            .filter(background_task::Column::TeamId.is_null())
-            .order_by_desc(background_task::Column::CreatedAt),
-        limit,
-        offset,
-    )
-    .await
+    limit: PageLimit,
+    after: Option<(chrono::DateTime<Utc>, i64)>,
+) -> Result<CursorPage<background_task::Model, DateTimeIdCursor>> {
+    let base = BackgroundTask::find()
+        .filter(background_task::Column::CreatorUserId.eq(user_id))
+        .filter(background_task::Column::TeamId.is_null());
+    task_created_cursor_page(db, base, limit, after).await
 }
 
-/// Returns one offset page of a team's tasks, newest first, together with the
+/// Returns one keyset page of a team's tasks, newest first, together with the
 /// total matching count.
 pub async fn find_paginated_team(
     db: &DatabaseConnection,
     team_id: i64,
-    limit: u64,
-    offset: u64,
-) -> Result<(Vec<background_task::Model>, u64)> {
-    fetch_offset_page(
-        db,
-        BackgroundTask::find()
-            .filter(background_task::Column::TeamId.eq(team_id))
-            .order_by_desc(background_task::Column::CreatedAt),
-        limit,
-        offset,
-    )
-    .await
+    limit: PageLimit,
+    after: Option<(chrono::DateTime<Utc>, i64)>,
+) -> Result<CursorPage<background_task::Model, DateTimeIdCursor>> {
+    let base = BackgroundTask::find().filter(background_task::Column::TeamId.eq(team_id));
+    task_created_cursor_page(db, base, limit, after).await
 }
 
-/// Returns one offset page of all tasks with default admin filters and
+async fn task_created_cursor_page(
+    db: &DatabaseConnection,
+    base: Select<BackgroundTask>,
+    limit: PageLimit,
+    after: Option<(chrono::DateTime<Utc>, i64)>,
+) -> Result<CursorPage<background_task::Model, DateTimeIdCursor>> {
+    let total = base.clone().count(db).await.map_err(AsterError::from)?;
+    if total == 0 {
+        return Ok(CursorPage::new(Vec::new(), 0, limit.get(), None));
+    }
+    let mut query = base
+        .order_by_desc(background_task::Column::CreatedAt)
+        .order_by_desc(background_task::Column::Id);
+    if let Some((created_at, id)) = after {
+        query = query.filter(
+            sea_orm::Condition::any()
+                .add(background_task::Column::CreatedAt.lt(created_at))
+                .add(
+                    sea_orm::Condition::all()
+                        .add(background_task::Column::CreatedAt.eq(created_at))
+                        .add(background_task::Column::Id.lt(id)),
+                ),
+        );
+    }
+    let items = query
+        .limit(limit.overfetch())
+        .all(db)
+        .await
+        .map_err(AsterError::from)?;
+    Ok(CursorPage::from_overfetch(items, total, limit, |last| {
+        DateTimeIdCursor {
+            value: last.created_at,
+            id: last.id,
+        }
+    }))
+}
+
+/// Returns one keyset page of all tasks with default admin filters and
 /// `UpdatedAt` descending order, together with the total matching count.
 pub async fn find_paginated_all(
     db: &DatabaseConnection,
-    limit: u64,
-    offset: u64,
-) -> Result<(Vec<background_task::Model>, u64)> {
+    limit: PageLimit,
+    after: Option<(String, i64)>,
+) -> Result<CursorPage<background_task::Model, StringIdCursor>> {
     find_paginated_all_filtered(
         db,
         limit,
-        offset,
+        after,
         &AdminTaskFilters::default(),
         AdminTaskSortBy::UpdatedAt,
         SortOrder::Desc,
@@ -133,28 +157,121 @@ pub async fn find_paginated_all(
     .await
 }
 
-/// Returns one offset page of all tasks after applying admin filters, ordered by
+/// Returns one keyset page of all tasks after applying admin filters, ordered by
 /// the requested sort key (always tie-broken by id) and direction, together with
 /// the total matching count.
 pub async fn find_paginated_all_filtered(
     db: &DatabaseConnection,
-    limit: u64,
-    offset: u64,
+    limit: PageLimit,
+    after: Option<(String, i64)>,
     filters: &AdminTaskFilters,
     sort_by: AdminTaskSortBy,
     sort_order: SortOrder,
-) -> Result<(Vec<background_task::Model>, u64)> {
-    fetch_offset_page(
-        db,
-        apply_admin_task_sort(
-            apply_admin_filters(BackgroundTask::find(), filters),
-            sort_by,
+) -> Result<CursorPage<background_task::Model, StringIdCursor>> {
+    let base = apply_admin_filters(BackgroundTask::find(), filters);
+    let total = base.clone().count(db).await.map_err(AsterError::from)?;
+    if total == 0 {
+        return Ok(CursorPage::new(Vec::new(), 0, limit.get(), None));
+    }
+    let mut query = base;
+    if let Some((value, id)) = after {
+        query = query.filter(task_cursor_condition(&value, id, sort_by, sort_order)?);
+    }
+    let items = apply_admin_task_sort(query, sort_by, sort_order)
+        .limit(limit.overfetch())
+        .all(db)
+        .await
+        .map_err(AsterError::from)?;
+    Ok(CursorPage::from_overfetch(items, total, limit, |last| {
+        StringIdCursor {
+            value: task_cursor_value(last, sort_by),
+            id: last.id,
+        }
+    }))
+}
+
+fn task_cursor_value(task: &background_task::Model, sort_by: AdminTaskSortBy) -> String {
+    match sort_by {
+        AdminTaskSortBy::Id => cursor::encode_cursor_value(&task.id),
+        AdminTaskSortBy::DisplayName => cursor::encode_cursor_value(&task.display_name),
+        AdminTaskSortBy::Kind => cursor::encode_cursor_value(&task.kind),
+        AdminTaskSortBy::Status => cursor::encode_cursor_value(&task.status),
+        AdminTaskSortBy::Progress => cursor::encode_cursor_value(&task.progress_current),
+        AdminTaskSortBy::CreatedAt => cursor::encode_cursor_value(&task.created_at),
+        AdminTaskSortBy::UpdatedAt => cursor::encode_cursor_value(&task.updated_at),
+        AdminTaskSortBy::StartedAt => cursor::encode_cursor_value(&task.started_at),
+        AdminTaskSortBy::FinishedAt => cursor::encode_cursor_value(&task.finished_at),
+    }
+}
+
+fn task_cursor_condition(
+    value: &str,
+    id: i64,
+    sort_by: AdminTaskSortBy,
+    sort_order: SortOrder,
+) -> Result<sea_orm::Condition> {
+    Ok(match sort_by {
+        AdminTaskSortBy::Id => {
+            let _: i64 = cursor::decode_cursor_value(value, "task")?;
+            cursor::after_id(background_task::Column::Id, id, sort_order)
+        }
+        AdminTaskSortBy::DisplayName => cursor::after_value(
+            background_task::Column::DisplayName,
+            background_task::Column::Id,
+            cursor::decode_cursor_value::<String>(value, "task")?,
+            id,
             sort_order,
         ),
-        limit,
-        offset,
-    )
-    .await
+        AdminTaskSortBy::Kind => cursor::after_value(
+            background_task::Column::Kind,
+            background_task::Column::Id,
+            cursor::decode_cursor_value::<BackgroundTaskKind>(value, "task")?,
+            id,
+            sort_order,
+        ),
+        AdminTaskSortBy::Status => cursor::after_value(
+            background_task::Column::Status,
+            background_task::Column::Id,
+            cursor::decode_cursor_value::<BackgroundTaskStatus>(value, "task")?,
+            id,
+            sort_order,
+        ),
+        AdminTaskSortBy::Progress => cursor::after_value(
+            background_task::Column::ProgressCurrent,
+            background_task::Column::Id,
+            cursor::decode_cursor_value::<i64>(value, "task")?,
+            id,
+            sort_order,
+        ),
+        AdminTaskSortBy::CreatedAt => cursor::after_value(
+            background_task::Column::CreatedAt,
+            background_task::Column::Id,
+            cursor::decode_cursor_value::<DateTime<Utc>>(value, "task")?,
+            id,
+            sort_order,
+        ),
+        AdminTaskSortBy::UpdatedAt => cursor::after_value(
+            background_task::Column::UpdatedAt,
+            background_task::Column::Id,
+            cursor::decode_cursor_value::<DateTime<Utc>>(value, "task")?,
+            id,
+            sort_order,
+        ),
+        AdminTaskSortBy::StartedAt => cursor::after_optional_value(
+            background_task::Column::StartedAt,
+            background_task::Column::Id,
+            cursor::decode_cursor_value::<Option<DateTime<Utc>>>(value, "task")?,
+            id,
+            sort_order,
+        ),
+        AdminTaskSortBy::FinishedAt => cursor::after_optional_value(
+            background_task::Column::FinishedAt,
+            background_task::Column::Id,
+            cursor::decode_cursor_value::<Option<DateTime<Utc>>>(value, "task")?,
+            id,
+            sort_order,
+        ),
+    })
 }
 
 fn apply_admin_task_sort(
@@ -163,7 +280,7 @@ fn apply_admin_task_sort(
     sort_order: SortOrder,
 ) -> Select<BackgroundTask> {
     match sort_by {
-        AdminTaskSortBy::Id => order_by_id(query, background_task::Column::Id, sort_order),
+        AdminTaskSortBy::Id => order_by_column(query, background_task::Column::Id, sort_order),
         AdminTaskSortBy::DisplayName => order_by_column_with_id(
             query,
             background_task::Column::DisplayName,
@@ -200,13 +317,13 @@ fn apply_admin_task_sort(
             sort_order,
             background_task::Column::Id,
         ),
-        AdminTaskSortBy::StartedAt => order_by_column_with_id(
+        AdminTaskSortBy::StartedAt => cursor::order_by_optional_value(
             query,
             background_task::Column::StartedAt,
             sort_order,
             background_task::Column::Id,
         ),
-        AdminTaskSortBy::FinishedAt => order_by_column_with_id(
+        AdminTaskSortBy::FinishedAt => cursor::order_by_optional_value(
             query,
             background_task::Column::FinishedAt,
             sort_order,

@@ -55,26 +55,49 @@ pub async fn find_pending_by_email<C: ConnectionTrait>(
         .map_err(AsterError::from)
 }
 
-/// Returns one offset page of all invitations newest-first, together with the
+/// Returns one keyset page of all invitations newest-first, together with the
 /// total invitation count.
-pub async fn list(
+pub async fn list_cursor(
     db: &DatabaseConnection,
-    limit: u64,
-    offset: u64,
-) -> Result<(Vec<user_invitation::Model>, u64)> {
-    let base_query = UserInvitation::find().order_by_desc(user_invitation::Column::CreatedAt);
-    let total = base_query
-        .clone()
-        .count(db)
-        .await
-        .map_err(AsterError::from)?;
-    let items = base_query
-        .limit(limit)
-        .offset(offset)
+    limit: aster_forge_api::PageLimit,
+    after: Option<(chrono::DateTime<Utc>, i64)>,
+) -> Result<aster_forge_api::CursorPage<user_invitation::Model, aster_forge_api::DateTimeIdCursor>> {
+    let base_query = UserInvitation::find();
+    let total = base_query.clone().count(db).await.map_err(AsterError::from)?;
+    if total == 0 {
+        return Ok(aster_forge_api::CursorPage::new(
+            Vec::new(),
+            0,
+            limit.get(),
+            None,
+        ));
+    }
+    let mut query = base_query
+        .order_by_desc(user_invitation::Column::CreatedAt)
+        .order_by_desc(user_invitation::Column::Id);
+    if let Some((created_at, id)) = after {
+        query = query.filter(sea_orm::Condition::any().add(
+            user_invitation::Column::CreatedAt.lt(created_at),
+        ).add(
+            sea_orm::Condition::all()
+                .add(user_invitation::Column::CreatedAt.eq(created_at))
+                .add(user_invitation::Column::Id.lt(id)),
+        ));
+    }
+    let items = query
+        .limit(limit.overfetch())
         .all(db)
         .await
         .map_err(AsterError::from)?;
-    Ok((items, total))
+    Ok(aster_forge_api::CursorPage::from_overfetch(
+        items,
+        total,
+        limit,
+        |last| aster_forge_api::DateTimeIdCursor {
+            value: last.created_at,
+            id: last.id,
+        },
+    ))
 }
 
 /// Counts every invitation regardless of status.

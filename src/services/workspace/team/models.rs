@@ -9,7 +9,7 @@ use utoipa::ToSchema;
 use crate::api::pagination::AdminTeamMemberSortBy;
 use crate::services::user::account;
 use aster_drive_model::types::{TeamMemberRole, UserStatus};
-use aster_forge_api::SortOrder;
+use aster_forge_api::{SortOrder, StringIdCursor};
 
 #[derive(Debug, Clone)]
 /// Payload for creating a team; the caller becomes its owner.
@@ -179,16 +179,16 @@ impl TeamMemberListFilters {
 
 #[derive(Debug, Clone, Serialize)]
 #[cfg_attr(all(debug_assertions, feature = "openapi"), derive(ToSchema))]
-/// Keyset-paginated member list with role aggregates for ownership guarding in the UI.
+/// Cursor-paginated member list with role aggregates for ownership guarding in the UI.
 pub struct TeamMemberPage {
     /// Members in this page, sorted per the requested filters.
     pub items: Vec<TeamMemberInfo>,
     /// Total number of members matching the filters.
     pub total: u64,
-    /// Page size.
+    /// Effective page size.
     pub limit: u64,
-    /// Cursor for the next page, `None` on the last page.
-    pub next_cursor: Option<aster_forge_api::StringIdCursor>,
+    /// Cursor for the next page; `None` on the last page.
+    pub next_cursor: Option<StringIdCursor>,
     /// Number of owners in the whole team.
     pub owner_count: u64,
     /// Number of members who can manage the team (owners plus admins).

@@ -187,9 +187,14 @@ pub async fn list_paginated<S: RemoteProtocolRuntimeState>(
     sort_by: AdminRemoteNodeSortBy,
     sort_order: SortOrder,
 ) -> Result<CursorPage<RemoteNodeInfo, StringIdCursor>> {
-    let page =
-        managed_follower_repo::find_paginated(state.writer_db(), limit, after, sort_by, sort_order)
-            .await?;
+    let page = managed_follower_repo::find_paginated_cursor(
+        state.writer_db(),
+        limit,
+        after,
+        sort_by,
+        sort_order,
+    )
+    .await?;
     let node_ids: Vec<i64> = page.items.iter().map(|model| model.id).collect();
     let enrollment_statuses = enrollment_statuses_for_nodes(state, &node_ids).await?;
     let items = page

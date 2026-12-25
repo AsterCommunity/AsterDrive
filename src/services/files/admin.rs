@@ -42,22 +42,20 @@ pub async fn list_files(
         },
     )
     .await?;
-    let creator_ids = page
-        .items
+    let items = page.items;
+    let creator_ids = items
         .iter()
         .filter_map(|(file, _)| file.created_by_user_id)
         .collect::<Vec<_>>();
     let creators =
         account::user_summaries_by_ids(state, &creator_ids, profile::AvatarAudience::AdminUser)
             .await?;
-    let lock_files = page
-        .items
+    let lock_files = items
         .iter()
         .map(|(file, _)| file.clone())
         .collect::<Vec<_>>();
     let lock_states = lock::load_for_resources(state, &lock_files, &[]).await?;
-    let items = page
-        .items
+    let items = items
         .into_iter()
         .map(|item| {
             let lock_state = lock::state_for(

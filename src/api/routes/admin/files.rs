@@ -4,14 +4,16 @@ use crate::api::dto::admin::{
     AdminFileBlobListQuery, AdminFileListQuery, CreateBlobMaintenanceTaskReq,
 };
 use crate::api::dto::validate_request;
+use crate::api::pagination::StringIdCursorQuery;
 #[cfg(all(debug_assertions, feature = "openapi"))]
 use crate::api::response::ApiResponse;
 use crate::errors::Result;
 use crate::runtime::PrimaryAppState;
 use crate::services::{auth::local::Claims, files::admin, ops::audit, task};
 use actix_web::{HttpRequest, HttpResponse, web};
-use crate::api::pagination::StringIdCursorQuery;
-use aster_forge_api::{CursorPage, LimitQuery, StringIdCursor};
+use aster_forge_api::LimitQuery;
+#[cfg(all(debug_assertions, feature = "openapi"))]
+use aster_forge_api::{CursorPage, StringIdCursor};
 
 /// Lists all files across workspaces with pagination, filtering, and a blob summary.
 #[aster_forge_api_docs_macros::path(
@@ -36,7 +38,7 @@ pub async fn list_files(
     let page = admin::list_files(
         state.get_ref(),
         page.limit_or(50, 100),
-        cursor.cursor("admin file")?,
+        cursor.cursor("file")?,
         &query,
     )
     .await?;
@@ -89,7 +91,7 @@ pub async fn list_file_blobs(
     let page = admin::list_blobs(
         state.get_ref(),
         page.limit_or(50, 100),
-        cursor.cursor("admin file blob")?,
+        cursor.cursor("file blob")?,
         &query,
     )
     .await?;

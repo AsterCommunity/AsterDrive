@@ -16,6 +16,7 @@ use crate::runtime::SharedRuntimeState;
 use crate::services::commit_effects::CommitEffects;
 use aster_drive_model::entities::team_member;
 use aster_drive_model::types::TeamMemberRole;
+use aster_forge_api::PageLimit;
 
 use super::shared::{
     build_team_member_info, ensure_can_manage_team, ensure_not_last_manager, ensure_not_last_owner,
@@ -29,7 +30,7 @@ pub async fn list_admin_members(
     state: &impl SharedRuntimeState,
     team_id: i64,
     filters: TeamMemberListFilters,
-    limit: aster_forge_api::PageLimit,
+    limit: PageLimit,
     after: Option<(String, i64)>,
 ) -> Result<TeamMemberPage> {
     team_repo::find_by_id(state.writer_db(), team_id).await?;
@@ -68,7 +69,7 @@ pub async fn add_admin_member(
     }
 
     let now = Utc::now();
-    let membership = transaction::with_transaction_effects(
+    let membership = transaction::with_effects(
         state.writer_db(),
         CommitEffects::new(state),
         async |txn, effects| {
@@ -109,7 +110,7 @@ pub async fn update_admin_member_role(
     member_user_id: i64,
     role: TeamMemberRole,
 ) -> Result<TeamMemberInfo> {
-    let (updated, target_user) = transaction::with_transaction_effects(
+    let (updated, target_user) = transaction::with_effects(
         state.writer_db(),
         CommitEffects::new(state),
         async |txn, effects| {
@@ -153,7 +154,7 @@ pub async fn remove_admin_member(
     team_id: i64,
     member_user_id: i64,
 ) -> Result<()> {
-    let target_membership = transaction::with_transaction_effects(
+    let target_membership = transaction::with_effects(
         state.writer_db(),
         CommitEffects::new(state),
         async |txn, effects| {
@@ -200,7 +201,7 @@ pub async fn list_members(
     team_id: i64,
     actor_user_id: i64,
     filters: TeamMemberListFilters,
-    limit: aster_forge_api::PageLimit,
+    limit: PageLimit,
     after: Option<(String, i64)>,
 ) -> Result<TeamMemberPage> {
     require_team_membership(state, team_id, actor_user_id).await?;
@@ -241,7 +242,7 @@ pub async fn add_member(
     }
 
     let now = Utc::now();
-    let membership = transaction::with_transaction_effects(
+    let membership = transaction::with_effects(
         state.writer_db(),
         CommitEffects::new(state),
         async |txn, effects| {
@@ -301,7 +302,7 @@ pub async fn update_member_role(
     member_user_id: i64,
     role: TeamMemberRole,
 ) -> Result<TeamMemberInfo> {
-    let (updated, target_user) = transaction::with_transaction_effects(
+    let (updated, target_user) = transaction::with_effects(
         state.writer_db(),
         CommitEffects::new(state),
         async |txn, effects| {
@@ -369,7 +370,7 @@ pub async fn remove_member(
     actor_user_id: i64,
     member_user_id: i64,
 ) -> Result<()> {
-    let target_membership = transaction::with_transaction_effects(
+    let target_membership = transaction::with_effects(
         state.writer_db(),
         CommitEffects::new(state),
         async |txn, effects| {
