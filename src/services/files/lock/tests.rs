@@ -405,15 +405,15 @@ fn apply_webdav_lock_limit(fixture: &LockTestFixture, value: &str) {
     fixture
         .state
         .runtime_config
-        .apply(aster_forge_db::system_config::Model {
+        .apply(aster_forge_config::system::SystemConfigEntry {
             id: 1,
             key: crate::config::definitions::WEBDAV_MAX_ACTIVE_LOCKS_PER_USER_KEY.to_string(),
             value: value.to_string(),
-            value_type: aster_forge_config::ConfigValueType::Number,
+            value_type: aster_forge_config::system::ConfigValueType::Number,
             requires_restart: false,
             is_sensitive: false,
-            source: aster_forge_config::ConfigSource::System,
-            visibility: aster_forge_config::ConfigVisibility::Private,
+            source: aster_forge_config::system::ConfigSource::System,
+            visibility: aster_forge_config::system::ConfigVisibility::Private,
             namespace: String::new(),
             category: crate::config::definitions::CONFIG_CATEGORY_WEBDAV.to_string(),
             description: "test".to_string(),
