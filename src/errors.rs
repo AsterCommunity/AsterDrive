@@ -18,6 +18,7 @@ pub struct AsterErrorPayload {
     storage_context: Option<StorageErrorContext>,
     database_error_kind: Option<aster_forge_db::DatabaseErrorKind>,
     database_commit_outcome_uncertain: bool,
+    retry_after_seconds: Option<u64>,
 }
 
 impl AsterErrorPayload {
@@ -29,6 +30,7 @@ impl AsterErrorPayload {
             storage_context: None,
             database_error_kind: None,
             database_commit_outcome_uncertain: false,
+            retry_after_seconds: None,
         }
     }
 
@@ -75,6 +77,15 @@ impl AsterErrorPayload {
 
     fn database_commit_outcome_uncertain(&self) -> bool {
         self.database_commit_outcome_uncertain
+    }
+
+    fn with_retry_after(mut self, seconds: u64) -> Self {
+        self.retry_after_seconds = Some(seconds.max(1));
+        self
+    }
+
+    fn retry_after_seconds(&self) -> Option<u64> {
+        self.retry_after_seconds
     }
 }
 
@@ -161,6 +172,21 @@ macro_rules! define_errors {
             pub(crate) fn database_commit_outcome_uncertain(&self) -> bool {
                 match self {
                     $(AsterError::$variant(payload) => payload.database_commit_outcome_uncertain(),)*
+                }
+            }
+
+            pub(crate) fn retry_after_seconds(&self) -> Option<u64> {
+                match self {
+                    $(AsterError::$variant(payload) => payload.retry_after_seconds(),)*
+                }
+            }
+
+            /// Attaches the whole-second retry delay rendered as `Retry-After` on a `429`.
+            pub fn with_retry_after(self, seconds: u64) -> Self {
+                match self {
+                    $(AsterError::$variant(payload) => {
+                        AsterError::$variant(payload.with_retry_after(seconds))
+                    })*
                 }
             }
 
@@ -1059,6 +1085,13 @@ impl actix_web::ResponseError for AsterError {
         let mut response = actix_web::HttpResponse::build(status);
         if self.share_error_should_disable_cache() {
             response.insert_header(("Cache-Control", "no-store, max-age=0"));
+        }
+        if status == StatusCode::TOO_MANY_REQUESTS {
+            // Every 429 tells the client when to retry: the known delay, or a
+            // one-second floor when the limit did not report one.
+            let retry_after = self.retry_after_seconds().unwrap_or(1);
+            response.insert_header(("Retry-After", retry_after.to_string()));
+            response.insert_header(("X-RateLimit-After", retry_after.to_string()));
         }
         response.json(crate::api::response::failure_with_details(
             error_code,
@@ -2153,5 +2186,40 @@ mod tests {
         assert!(payload["error"].get("internal_code").is_none());
         assert!(payload["error"].get("subcode").is_none());
         assert!(payload["error"].get("api_code").is_none());
+    }
+
+    #[actix_web::test]
+    async fn rate_limited_errors_carry_retry_after_headers() {
+        for (error, expected_delay) in [
+            (AsterError::rate_limited("slow down"), "1"),
+            (
+                AsterError::rate_limited("please wait").with_retry_after(9),
+                "9",
+            ),
+        ] {
+            let response = actix_web::ResponseError::error_response(&error);
+            assert_eq!(response.status(), StatusCode::TOO_MANY_REQUESTS);
+            assert_eq!(
+                response
+                    .headers()
+                    .get("Retry-After")
+                    .expect("429 carries Retry-After"),
+                expected_delay
+            );
+            assert_eq!(
+                response
+                    .headers()
+                    .get("X-RateLimit-After")
+                    .expect("429 carries X-RateLimit-After"),
+                expected_delay
+            );
+            let body = body::to_bytes(response.into_body())
+                .await
+                .expect("response body should read");
+            let payload: serde_json::Value =
+                serde_json::from_slice(&body).expect("response body should be valid json");
+            assert_eq!(payload["code"], "rate_limited");
+            assert_eq!(payload["msg"], error.message());
+        }
     }
 }

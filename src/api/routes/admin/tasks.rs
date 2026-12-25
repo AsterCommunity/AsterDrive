@@ -2,6 +2,7 @@
 
 use crate::api::dto::admin::{AdminTaskCleanupReq, AdminTaskListQuery};
 use crate::api::dto::validate_request;
+use crate::api::pagination::StringIdCursorQuery;
 #[cfg(all(debug_assertions, feature = "openapi"))]
 use crate::api::response::ApiResponse;
 use crate::api::response::RemovedCountResponse;
@@ -9,9 +10,9 @@ use crate::errors::Result;
 use crate::runtime::PrimaryAppState;
 use crate::services::{auth::local::Claims, ops::audit, task};
 use actix_web::{HttpRequest, HttpResponse, web};
-use aster_forge_api::LimitOffsetQuery;
+use aster_forge_api::LimitQuery;
 #[cfg(all(debug_assertions, feature = "openapi"))]
-use aster_forge_api::OffsetPage;
+use aster_forge_api::{CursorPage, StringIdCursor};
 
 /// Lists all background tasks with pagination, filtering, and sorting.
 #[aster_forge_api_docs_macros::path(
@@ -19,9 +20,9 @@ use aster_forge_api::OffsetPage;
     path = "/api/v1/admin/tasks",
     tag = "admin",
     operation_id = "admin_list_tasks",
-    params(LimitOffsetQuery, AdminTaskListQuery),
+    params(LimitQuery, StringIdCursorQuery, AdminTaskListQuery),
     responses(
-        (status = 200, description = "All background tasks", body = inline(ApiResponse<OffsetPage<task::types::TaskInfo>>)),
+        (status = 200, description = "All background tasks", body = inline(ApiResponse<CursorPage<task::types::TaskInfo, StringIdCursor>>)),
         (status = 401, description = crate::api::constants::OPENAPI_UNAUTHORIZED),
         (status = 403, description = "Forbidden"),
     ),
@@ -29,13 +30,14 @@ use aster_forge_api::OffsetPage;
 )]
 pub async fn list_tasks(
     state: web::Data<PrimaryAppState>,
-    page: web::Query<LimitOffsetQuery>,
+    page: web::Query<LimitQuery>,
+    cursor: web::Query<StringIdCursorQuery>,
     query: web::Query<AdminTaskListQuery>,
 ) -> Result<HttpResponse> {
     let page = task::list_tasks_paginated_for_admin(
         state.get_ref(),
         page.limit_or(20, 100),
-        page.offset(),
+        cursor.cursor("task")?,
         task::AdminTaskListFilters {
             kind: query.kind,
             status: query.status,

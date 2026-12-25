@@ -1,14 +1,14 @@
 //! 仓储模块：`policy_group_repo`。
 
 use crate::api::pagination::AdminPolicyGroupSortBy;
+use crate::db::repository::cursor;
 use crate::errors::{AsterError, Result};
 use aster_drive_model::entities::{
     storage_policy_group::{self, Entity as StoragePolicyGroup},
     user::{self, Entity as User},
 };
-use aster_forge_api::SortOrder;
-use aster_forge_db::pagination::fetch_offset_page;
-use aster_forge_db::sort::{order_by_column_with_id, order_by_id};
+use aster_forge_api::{CursorPage, PageLimit, SortOrder, StringIdCursor};
+use aster_forge_db::sort::{order_by_column, order_by_column_with_id};
 use sea_orm::{
     ActiveModelTrait, ColumnTrait, ConnectionTrait, DatabaseConnection, EntityTrait, ExprTrait,
     PaginatorTrait, QueryFilter, QueryOrder, Select, sea_query::Expr,
@@ -50,22 +50,98 @@ pub async fn find_all_groups<C: ConnectionTrait>(
         .map_err(AsterError::from)
 }
 
-/// Returns one offset page of policy groups ordered by the requested admin sort
+/// Returns one keyset page of policy groups ordered by the requested admin sort
 /// key (tie-broken by id), together with the total matching count.
-pub async fn find_groups_paginated(
+pub async fn find_groups_paginated_cursor(
     db: &DatabaseConnection,
-    limit: u64,
-    offset: u64,
+    limit: PageLimit,
+    after: Option<(String, i64)>,
     sort_by: AdminPolicyGroupSortBy,
     sort_order: SortOrder,
-) -> Result<(Vec<storage_policy_group::Model>, u64)> {
-    fetch_offset_page(
-        db,
-        apply_admin_policy_group_sort(StoragePolicyGroup::find(), sort_by, sort_order),
-        limit,
-        offset,
-    )
-    .await
+) -> Result<CursorPage<storage_policy_group::Model, StringIdCursor>> {
+    let base = StoragePolicyGroup::find();
+    let total = base.clone().count(db).await.map_err(AsterError::from)?;
+    if total == 0 {
+        return Ok(CursorPage::new(Vec::new(), 0, limit.get(), None));
+    }
+    let mut query = base;
+    if let Some((value, id)) = after {
+        query = query.filter(policy_group_cursor_condition(&value, id, sort_by, sort_order)?);
+    }
+    let items = apply_admin_policy_group_sort(query, sort_by, sort_order)
+        .limit(limit.overfetch())
+        .all(db)
+        .await
+        .map_err(AsterError::from)?;
+    Ok(CursorPage::from_overfetch(items, total, limit, |last| {
+        StringIdCursor {
+            value: policy_group_cursor_value(last, sort_by),
+            id: last.id,
+        }
+    }))
+}
+
+fn policy_group_cursor_value(
+    group: &storage_policy_group::Model,
+    sort_by: AdminPolicyGroupSortBy,
+) -> String {
+    match sort_by {
+        AdminPolicyGroupSortBy::Id => cursor::encode_cursor_value(&group.id),
+        AdminPolicyGroupSortBy::Name => cursor::encode_cursor_value(&group.name),
+        AdminPolicyGroupSortBy::IsEnabled => cursor::encode_cursor_value(&group.is_enabled),
+        AdminPolicyGroupSortBy::IsDefault => cursor::encode_cursor_value(&group.is_default),
+        AdminPolicyGroupSortBy::CreatedAt => cursor::encode_cursor_value(&group.created_at),
+        AdminPolicyGroupSortBy::UpdatedAt => cursor::encode_cursor_value(&group.updated_at),
+    }
+}
+
+fn policy_group_cursor_condition(
+    value: &str,
+    id: i64,
+    sort_by: AdminPolicyGroupSortBy,
+    sort_order: SortOrder,
+) -> Result<sea_orm::Condition> {
+    Ok(match sort_by {
+        AdminPolicyGroupSortBy::Id => {
+            let _: i64 = cursor::decode_cursor_value(value, "policy group")?;
+            cursor::after_id(storage_policy_group::Column::Id, id, sort_order)
+        }
+        AdminPolicyGroupSortBy::Name => cursor::after_value(
+            storage_policy_group::Column::Name,
+            storage_policy_group::Column::Id,
+            cursor::decode_cursor_value::<String>(value, "policy group")?,
+            id,
+            sort_order,
+        ),
+        AdminPolicyGroupSortBy::IsEnabled => cursor::after_value(
+            storage_policy_group::Column::IsEnabled,
+            storage_policy_group::Column::Id,
+            cursor::decode_cursor_value::<bool>(value, "policy group")?,
+            id,
+            sort_order,
+        ),
+        AdminPolicyGroupSortBy::IsDefault => cursor::after_value(
+            storage_policy_group::Column::IsDefault,
+            storage_policy_group::Column::Id,
+            cursor::decode_cursor_value::<bool>(value, "policy group")?,
+            id,
+            sort_order,
+        ),
+        AdminPolicyGroupSortBy::CreatedAt => cursor::after_value(
+            storage_policy_group::Column::CreatedAt,
+            storage_policy_group::Column::Id,
+            cursor::decode_cursor_value::<chrono::DateTime<chrono::Utc>>(value, "policy group")?,
+            id,
+            sort_order,
+        ),
+        AdminPolicyGroupSortBy::UpdatedAt => cursor::after_value(
+            storage_policy_group::Column::UpdatedAt,
+            storage_policy_group::Column::Id,
+            cursor::decode_cursor_value::<chrono::DateTime<chrono::Utc>>(value, "policy group")?,
+            id,
+            sort_order,
+        ),
+    })
 }
 
 fn apply_admin_policy_group_sort(
@@ -75,7 +151,7 @@ fn apply_admin_policy_group_sort(
 ) -> Select<StoragePolicyGroup> {
     match sort_by {
         AdminPolicyGroupSortBy::Id => {
-            order_by_id(query, storage_policy_group::Column::Id, sort_order)
+            order_by_column(query, storage_policy_group::Column::Id, sort_order)
         }
         AdminPolicyGroupSortBy::Name => order_by_column_with_id(
             query,

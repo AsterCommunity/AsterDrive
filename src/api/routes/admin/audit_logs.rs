@@ -1,15 +1,16 @@
 //! 管理员 API 路由：`audit_logs`。
 
 use crate::api::dto::admin::AdminAuditLogSortQuery;
+use crate::api::pagination::StringIdCursorQuery;
 #[cfg(all(debug_assertions, feature = "openapi"))]
 use crate::api::response::ApiResponse;
 use crate::errors::Result;
 use crate::runtime::PrimaryAppState;
 use crate::services::ops::audit;
 use actix_web::{HttpResponse, web};
-use aster_forge_api::LimitOffsetQuery;
+use aster_forge_api::LimitQuery;
 #[cfg(all(debug_assertions, feature = "openapi"))]
-use aster_forge_api::OffsetPage;
+use aster_forge_api::{CursorPage, StringIdCursor};
 
 /// Lists system audit log entries with pagination, filtering, and sorting.
 #[aster_forge_api_docs_macros::path(
@@ -17,9 +18,9 @@ use aster_forge_api::OffsetPage;
     path = "/api/v1/admin/audit-logs",
     tag = "admin",
     operation_id = "list_audit_logs",
-    params(LimitOffsetQuery, audit::AuditLogFilterQuery, AdminAuditLogSortQuery),
+    params(LimitQuery, StringIdCursorQuery, audit::AuditLogFilterQuery, AdminAuditLogSortQuery),
     responses(
-        (status = 200, description = "Audit log entries", body = inline(ApiResponse<OffsetPage<audit::AuditLogEntry>>)),
+        (status = 200, description = "Audit log entries", body = inline(ApiResponse<CursorPage<audit::AuditLogEntry, StringIdCursor>>)),
         (status = 401, description = crate::api::constants::OPENAPI_UNAUTHORIZED),
         (status = 403, description = "Forbidden"),
     ),
@@ -27,7 +28,8 @@ use aster_forge_api::OffsetPage;
 )]
 pub async fn list_audit_logs(
     state: web::Data<PrimaryAppState>,
-    page: web::Query<LimitOffsetQuery>,
+    page: web::Query<LimitQuery>,
+    cursor: web::Query<StringIdCursorQuery>,
     query: web::Query<audit::AuditLogFilterQuery>,
     sort: web::Query<AdminAuditLogSortQuery>,
 ) -> Result<HttpResponse> {
@@ -36,7 +38,7 @@ pub async fn list_audit_logs(
         state.get_ref(),
         filters,
         page.limit_or(50, 200),
-        page.offset(),
+        cursor.cursor("audit log")?,
         sort.sort_by(),
         sort.sort_order(),
     )

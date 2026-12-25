@@ -49,7 +49,7 @@ pub struct WorkspaceAccessQuery {
 }
 
 #[aster_forge_api_docs_macros::path(get, path = "/api/v1/admin/content-access/workspace", tag = "admin", operation_id = "admin_workspace_contents",
- params(("access_id" = String, Query), ("folder_id" = Option<i64>, Query), ("deleted" = Option<bool>, Query), ("folder_limit" = Option<u64>, Query), ("folder_offset" = Option<u64>, Query),
+ params(("access_id" = String, Query), ("folder_id" = Option<i64>, Query), ("deleted" = Option<bool>, Query), ("folder_limit" = Option<u64>, Query), ("folder_after_value" = Option<String>, Query), ("folder_after_id" = Option<i64>, Query),
  ("file_limit" = Option<u64>, Query), ("file_after_value" = Option<String>, Query), ("file_after_id" = Option<i64>, Query),
  ("sort_by" = Option<crate::api::pagination::SortBy>, Query), ("sort_order" = Option<aster_forge_api::SortOrder>, Query)),
  responses((status = 200, body = inline(ApiResponse<AdminWorkspaceContents>))), security(("bearer" = [])))]
@@ -158,7 +158,7 @@ pub async fn list_versions(
 }
 
 #[aster_forge_api_docs_macros::path(get, path = "/api/v1/admin/content-access/trash", tag = "admin", operation_id = "admin_workspace_trash",
- params(("access_id" = String, Query), ("folder_limit" = Option<u64>, Query), ("folder_offset" = Option<u64>, Query), ("file_limit" = Option<u64>, Query), ("file_after_expires_at" = Option<String>, Query), ("file_after_id" = Option<i64>, Query)),
+ params(("access_id" = String, Query), ("folder_limit" = Option<u64>, Query), ("folder_after_expires_at" = Option<String>, Query), ("folder_after_id" = Option<i64>, Query), ("file_limit" = Option<u64>, Query), ("file_after_expires_at" = Option<String>, Query), ("file_after_id" = Option<i64>, Query)),
  responses((status = 200, body = inline(ApiResponse<crate::services::files::trash::TrashContents>))), security(("bearer" = [])))]
 pub async fn list_trash(
     state: web::Data<PrimaryAppState>,

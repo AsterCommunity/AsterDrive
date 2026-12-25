@@ -3,8 +3,65 @@
 use crate::config::RuntimeConfig;
 use crate::config::cors;
 use crate::errors::{AsterError, MapAsterErr, Result};
+use aster_forge_utils::url::{PublicSiteOrigins, RequestOrigin};
 
 pub use crate::config::definitions::PUBLIC_SITE_URL_KEY;
+
+/// The request's origin as the client-address middleware resolved it from the
+/// connection and trusted proxies, never from a client-supplied forwarding header.
+///
+/// # Errors
+///
+/// An internal error when `ClientAddressMiddleware` is not installed.
+pub fn request_origin(req: &actix_web::HttpRequest) -> Result<RequestOrigin> {
+    use actix_web::HttpMessage as _;
+    req.extensions()
+        .get::<RequestOrigin>()
+        .cloned()
+        .ok_or_else(|| AsterError::internal_error("ClientAddressMiddleware is not installed"))
+}
+
+/// The configured public origins as Forge's typed [`PublicSiteOrigins`].
+///
+/// Invalid stored entries are skipped with a warning by [`public_site_urls`].
+pub fn public_site_origins(runtime_config: &RuntimeConfig) -> PublicSiteOrigins {
+    let origins = public_site_urls(runtime_config);
+    match serde_json::to_string(&origins) {
+        Ok(json) => json.parse::<PublicSiteOrigins>().unwrap_or_default(),
+        Err(_) => PublicSiteOrigins::default(),
+    }
+}
+
+/// The configured public origin matching `request_origin`, else the first configured
+/// origin; `None` when none is configured.
+pub fn public_origin_for_request(
+    runtime_config: &RuntimeConfig,
+    request_origin: &RequestOrigin,
+) -> Option<String> {
+    public_site_origins(runtime_config)
+        .for_request(request_origin)
+        .map(|origin| origin.as_str().to_string())
+}
+
+/// Absolute URL for `path` on the public origin configured for `request_origin`.
+pub fn public_app_url_for_origin(
+    runtime_config: &RuntimeConfig,
+    path: &str,
+    request_origin: &RequestOrigin,
+) -> Option<String> {
+    let base = public_origin_for_request(runtime_config, request_origin)?;
+    Some(join_origin_and_path(&base, path))
+}
+
+/// [`public_app_url_for_origin`] degrading to the bare `path` when no origin is configured.
+pub fn public_app_url_or_path_for_origin(
+    runtime_config: &RuntimeConfig,
+    path: &str,
+    request_origin: &RequestOrigin,
+) -> String {
+    public_app_url_for_origin(runtime_config, path, request_origin)
+        .unwrap_or_else(|| path.to_string())
+}
 
 /// Validates a stored `public_site_url` JSON array and returns its canonical
 /// serialized form: trimmed, deduplicated, browser-style origin strings.
@@ -206,9 +263,10 @@ pub fn join_origin_and_path(base: &str, path: &str) -> String {
 mod tests {
     use super::{
         PUBLIC_SITE_URL_KEY, normalize_public_site_url_config_value, parse_public_site_url_value,
-        public_app_url, public_app_url_for_request, public_site_url, public_site_url_for_request,
-        public_site_urls,
+        public_app_url, public_app_url_for_origin, public_app_url_for_request, public_site_url,
+        public_site_url_for_request, public_site_urls,
     };
+    use aster_forge_utils::net::{OriginFields, Scheme, TrustedProxies};
     use crate::config::RuntimeConfig;
     use aster_forge_db::system_config;
     use chrono::Utc;
@@ -344,6 +402,56 @@ mod tests {
             public_app_url_for_request(&runtime_config, "pv/token", "https", "panel.example.com")
                 .as_deref(),
             Some("https://panel.example.com/pv/token")
+        );
+    }
+
+    #[test]
+    fn public_urls_come_from_configuration_not_request_host_or_forwarded_headers() {
+        let runtime_config = RuntimeConfig::new();
+        runtime_config.apply(config_model(
+            PUBLIC_SITE_URL_KEY,
+            r#"["https://drive.example.com","https://panel.example.com"]"#,
+        ));
+        let trusted = TrustedProxies::default();
+        let peer = "192.0.2.10".parse().unwrap();
+        let origin = |host: &str, forwarded_host: Option<&str>| {
+            trusted.request_origin(
+                peer,
+                OriginFields {
+                    scheme: Scheme::Http,
+                    host: Some(host),
+                    forwarded_proto: None,
+                    forwarded_host,
+                },
+            )
+        };
+        assert_eq!(
+            public_app_url_for_origin(
+                &runtime_config,
+                "/pv/token",
+                &origin("panel.example.com", None)
+            )
+            .as_deref(),
+            Some("https://panel.example.com/pv/token")
+        );
+        // An untrusted Host or Forwarded value selects no origin and never appears in a URL.
+        assert_eq!(
+            public_app_url_for_origin(
+                &runtime_config,
+                "/pv/token",
+                &origin("evil.example.com", Some("evil.example.com"))
+            )
+            .as_deref(),
+            Some("https://drive.example.com/pv/token")
+        );
+        assert_eq!(
+            public_app_url_for_origin(
+                &runtime_config,
+                "/pv/token",
+                &origin("drive.example.com", None)
+            )
+            .as_deref(),
+            Some("https://drive.example.com/pv/token")
         );
     }
 

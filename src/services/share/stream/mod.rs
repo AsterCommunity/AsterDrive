@@ -47,7 +47,7 @@ struct ShareStreamSessionPayload {
 pub(crate) async fn create_session_for_shared_file_for_origin(
     state: &impl SharedRuntimeState,
     share_token: &str,
-    request_origin: crate::services::files::preview_link::RequestOrigin<'_>,
+    request_origin: &aster_forge_utils::url::RequestOrigin,
 ) -> Result<ShareStreamSessionInfo> {
     let (share, file) = super::load_preview_shared_file(state, share_token).await?;
     let payload = build_payload(
@@ -65,7 +65,7 @@ pub(crate) async fn create_session_for_shared_folder_file_for_origin(
     state: &impl SharedRuntimeState,
     share_token: &str,
     file_id: i64,
-    request_origin: crate::services::files::preview_link::RequestOrigin<'_>,
+    request_origin: &aster_forge_utils::url::RequestOrigin,
 ) -> Result<ShareStreamSessionInfo> {
     let (share, file) = super::load_preview_shared_folder_file(state, share_token, file_id).await?;
     let payload = build_payload(
@@ -136,7 +136,7 @@ fn build_session_for_shared_file(
     share: &share::Model,
     file: &file::Model,
     payload: &ShareStreamSessionPayload,
-    request_origin: Option<crate::services::files::preview_link::RequestOrigin<'_>>,
+    request_origin: Option<&aster_forge_utils::url::RequestOrigin>,
 ) -> Result<ShareStreamSessionInfo> {
     let token = encode_shared_session(
         share,
@@ -161,16 +161,14 @@ fn stream_path(
     share_token: &str,
     session_token: &str,
     file_name: &str,
-    request_origin: Option<crate::services::files::preview_link::RequestOrigin<'_>>,
+    request_origin: Option<&aster_forge_utils::url::RequestOrigin>,
 ) -> String {
     let path = format!(
         "/api/v1/s/{share_token}/stream/{session_token}/{}",
         urlencoding::encode(file_name)
     );
     request_origin
-        .and_then(|origin| {
-            site_url::public_app_url_for_request(runtime_config, &path, origin.scheme, origin.host)
-        })
+        .and_then(|origin| site_url::public_app_url_for_origin(runtime_config, &path, origin))
         .unwrap_or_else(|| site_url::public_app_url_or_path(runtime_config, &path))
 }
 
