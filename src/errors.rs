@@ -10,7 +10,7 @@ use aster_drive_storage::{StorageError, StorageErrorContext, StorageErrorKind};
 
 /// 错误响应载荷：人类可读消息加可选的结构化上下文
 /// （API 错误码覆盖、存储错误种类与上下文、数据库错误分类）。
-#[derive(Debug, Clone)]
+#[derive(Clone)]
 pub struct AsterErrorPayload {
     message: String,
     api_code: Option<ApiErrorCode>,
@@ -19,6 +19,24 @@ pub struct AsterErrorPayload {
     database_error_kind: Option<aster_forge_db::DatabaseErrorKind>,
     database_commit_outcome_uncertain: bool,
     task_stop: Option<aster_forge_tasks::TaskStop>,
+}
+
+impl std::fmt::Debug for AsterErrorPayload {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        formatter
+            .debug_struct("AsterErrorPayload")
+            .field("message", &self.message)
+            .field("api_code", &self.api_code)
+            .field("storage_kind", &self.storage_kind)
+            .field("storage_context", &self.storage_context)
+            .field("database_error_kind", &self.database_error_kind)
+            .field(
+                "database_commit_outcome_uncertain",
+                &self.database_commit_outcome_uncertain,
+            )
+            .field("task_stop", &self.task_stop)
+            .finish()
+    }
 }
 
 impl AsterErrorPayload {
@@ -722,7 +740,7 @@ impl From<aster_forge_file_classification::FileClassificationError> for AsterErr
 
 impl From<aster_forge_external_auth::ExternalAuthError> for AsterError {
     /// The external-auth driver and provider failures, mapped by Forge's
-    /// [`ProviderFailure::class`]: a refused sign-in is invalid credentials, an unavailable
+    /// `ProviderFailure::class`: a refused sign-in is invalid credentials, an unavailable
     /// provider is a retryable 503, and an invalid provider reply or configuration is the
     /// non-retryable 503 that needs an administrator (never "wrong password").
     fn from(error: aster_forge_external_auth::ExternalAuthError) -> Self {
