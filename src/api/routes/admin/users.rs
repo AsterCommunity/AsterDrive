@@ -17,9 +17,10 @@ use crate::services::{
     user::profile,
 };
 use actix_web::{HttpRequest, HttpResponse, web};
-use aster_forge_api::{CreatedAtCursorQuery, LimitQuery, parse_datetime_id_cursor};
+use crate::api::pagination::StringIdCursorQuery;
+use aster_forge_api::LimitQuery;
 #[cfg(all(debug_assertions, feature = "openapi"))]
-use aster_forge_api::{CursorPage, DateTimeIdCursor};
+use aster_forge_api::{CursorPage, StringIdCursor};
 
 /// Creates a user account directly (no invitation) and records the change in the
 /// audit log.
@@ -60,16 +61,15 @@ pub async fn create_user(
     Ok(HttpResponse::Created().json(crate::api::response::success(output)))
 }
 
-/// Lists users with cursor pagination and keyword/role/status filtering,
-/// newest first.
+/// Lists users with cursor pagination, keyword filtering, and sorting.
 #[aster_forge_api_docs_macros::path(
     get,
     path = "/api/v1/admin/users",
     tag = "admin",
     operation_id = "list_users",
-    params(LimitQuery, AdminUserListQuery),
+    params(LimitQuery, StringIdCursorQuery, AdminUserListQuery),
     responses(
-        (status = 200, description = "List users", body = inline(ApiResponse<CursorPage<crate::services::user::account::UserInfo, DateTimeIdCursor>>)),
+        (status = 200, description = "List users", body = inline(ApiResponse<CursorPage<crate::services::user::account::UserInfo, StringIdCursor>>)),
         (status = 401, description = crate::api::constants::OPENAPI_UNAUTHORIZED),
         (status = 403, description = "Forbidden"),
     ),
@@ -78,13 +78,10 @@ pub async fn create_user(
 pub async fn list_users(
     state: web::Data<PrimaryAppState>,
     page: web::Query<LimitQuery>,
+    cursor_query: web::Query<StringIdCursorQuery>,
     query: web::Query<AdminUserListQuery>,
 ) -> Result<HttpResponse> {
-    let cursor = parse_datetime_id_cursor(
-        query.after_created_at,
-        query.after_id,
-        "admin user",
-    )?;
+    let cursor = cursor_query.cursor("admin user")?;
     let users = account::list_paginated(
         state.get_ref(),
         page.limit_or(50, 100),
@@ -93,6 +90,8 @@ pub async fn list_users(
             query.keyword.as_deref(),
             query.role,
             query.status,
+            query.sort_by(),
+            query.sort_order(),
         ),
     )
     .await?;
@@ -143,9 +142,9 @@ pub async fn create_user_invitation(
     path = "/api/v1/admin/users/invitations",
     tag = "admin",
     operation_id = "admin_list_user_invitations",
-    params(LimitQuery, CreatedAtCursorQuery),
+    params(LimitQuery, StringIdCursorQuery),
     responses(
-        (status = 200, description = "List user invitations", body = inline(ApiResponse<CursorPage<crate::services::user::invitation::AdminUserInvitationInfo, DateTimeIdCursor>>)),
+        (status = 200, description = "List user invitations", body = inline(ApiResponse<CursorPage<crate::services::user::invitation::AdminUserInvitationInfo, StringIdCursor>>)),
         (status = 401, description = crate::api::constants::OPENAPI_UNAUTHORIZED),
         (status = 403, description = "Forbidden"),
     ),
@@ -154,13 +153,9 @@ pub async fn create_user_invitation(
 pub async fn list_user_invitations(
     state: web::Data<PrimaryAppState>,
     page: web::Query<LimitQuery>,
-    cursor_query: web::Query<CreatedAtCursorQuery>,
+    cursor_query: web::Query<StringIdCursorQuery>,
 ) -> Result<HttpResponse> {
-    let cursor = parse_datetime_id_cursor(
-        cursor_query.after_created_at,
-        cursor_query.after_id,
-        "user invitation",
-    )?;
+    let cursor = cursor_query.cursor("user invitation")?;
     let invitations =
         invitation::list_invitations(state.get_ref(), page.limit_or(20, 100), cursor).await?;
     Ok(HttpResponse::Ok().json(crate::api::response::success(invitations)))

@@ -3,7 +3,7 @@ use crate::errors::Result;
 use crate::runtime::SharedRuntimeState;
 use crate::services::{auth::local, user::profile};
 use aster_drive_model::entities::user;
-use aster_forge_api::{CursorPage, DateTimeIdCursor, PageLimit};
+use aster_forge_api::{CursorPage, PageLimit, StringIdCursor};
 use std::collections::{HashMap, HashSet};
 
 use super::models::{
@@ -218,18 +218,20 @@ pub async fn get_self_info(state: &impl SharedRuntimeState, user_id: i64) -> Res
     to_user_info(state, &user, profile::AvatarAudience::SelfUser).await
 }
 
-/// Lists users for the admin console with cursor pagination, newest first,
-/// and the given filters, mapped to [`UserInfo`] with admin-audience profiles.
+/// Lists users for the admin console with cursor pagination and the given
+/// filters and ordering, mapped to [`UserInfo`] with admin-audience profiles.
 pub async fn list_paginated(
     state: &impl SharedRuntimeState,
     limit: PageLimit,
-    cursor: Option<(chrono::DateTime<chrono::Utc>, i64)>,
+    cursor: Option<(String, i64)>,
     filters: UserListFilters,
-) -> Result<CursorPage<UserInfo, DateTimeIdCursor>> {
+) -> Result<CursorPage<UserInfo, StringIdCursor>> {
     let repo_filters = user_repo::AdminUserListFilters {
         keyword: filters.keyword.as_deref(),
         role: filters.role,
         status: filters.status,
+        sort_by: filters.sort_by,
+        sort_order: filters.sort_order,
     };
     let page = user_repo::find_cursor(state.reader_db(), limit, cursor, &repo_filters).await?;
     let items = to_user_infos(state, page.items, profile::AvatarAudience::AdminUser).await?;

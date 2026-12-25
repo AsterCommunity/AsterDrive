@@ -3,7 +3,7 @@ use std::collections::BTreeMap;
 #[cfg(all(debug_assertions, feature = "openapi"))]
 use utoipa::ToSchema;
 
-use crate::api::pagination::SortBy;
+use crate::api::pagination::{AdminUserSortBy, SortBy};
 use crate::services::{auth::local, user::profile};
 use aster_drive_model::entities::user;
 use aster_drive_model::types::{
@@ -369,8 +369,8 @@ pub struct UserInfo {
     pub profile: profile::UserProfileInfo,
 }
 
-/// Filters for the admin user list page.
-#[derive(Debug, Clone, Default)]
+/// Filter and sort parameters for the admin user list.
+#[derive(Debug, Clone)]
 pub struct UserListFilters {
     /// Case-insensitive substring matched against username and email.
     pub keyword: Option<String>,
@@ -378,6 +378,22 @@ pub struct UserListFilters {
     pub role: Option<UserRole>,
     /// Only list users with this status.
     pub status: Option<UserStatus>,
+    /// Column to sort the results by.
+    pub sort_by: AdminUserSortBy,
+    /// Direction to sort the results in.
+    pub sort_order: SortOrder,
+}
+
+impl Default for UserListFilters {
+    fn default() -> Self {
+        Self {
+            keyword: None,
+            role: None,
+            status: None,
+            sort_by: AdminUserSortBy::CreatedAt,
+            sort_order: SortOrder::Desc,
+        }
+    }
 }
 
 impl UserListFilters {
@@ -387,6 +403,8 @@ impl UserListFilters {
         keyword: Option<&str>,
         role: Option<UserRole>,
         status: Option<UserStatus>,
+        sort_by: AdminUserSortBy,
+        sort_order: SortOrder,
     ) -> Self {
         Self {
             keyword: keyword
@@ -395,6 +413,8 @@ impl UserListFilters {
                 .map(str::to_owned),
             role,
             status,
+            sort_by,
+            sort_order,
         }
     }
 }

@@ -2,14 +2,15 @@
 
 use chrono::{DateTime, Utc};
 use sea_orm::{
-    ActiveModelTrait, ColumnTrait, Condition, ConnectionTrait, DatabaseConnection, EntityTrait,
+    ActiveModelTrait, ColumnTrait, ConnectionTrait, DatabaseConnection, EntityTrait,
     IntoActiveModel, PaginatorTrait, QueryFilter, QueryOrder, QuerySelect, sea_query::Expr,
 };
 
 use crate::errors::{AsterError, Result};
 use aster_drive_model::entities::user_invitation::{self, Entity as UserInvitation};
 use aster_drive_model::types::UserInvitationStatus;
-use aster_forge_api::{CursorPage, DateTimeIdCursor, PageLimit};
+use crate::db::repository::cursor::{after_value, decode_cursor_value, encode_cursor_value};
+use aster_forge_api::{CursorPage, PageLimit, SortOrder, StringIdCursor};
 
 /// Inserts a new user invitation from the given active model.
 pub async fn create<C: ConnectionTrait>(
@@ -61,8 +62,8 @@ pub async fn find_pending_by_email<C: ConnectionTrait>(
 pub async fn find_cursor(
     db: &DatabaseConnection,
     limit: PageLimit,
-    after: Option<(DateTime<Utc>, i64)>,
-) -> Result<CursorPage<user_invitation::Model, DateTimeIdCursor>> {
+    after: Option<(String, i64)>,
+) -> Result<CursorPage<user_invitation::Model, StringIdCursor>> {
     let base = UserInvitation::find();
     let total = base
         .clone()
@@ -71,16 +72,15 @@ pub async fn find_cursor(
         .map_err(AsterError::from)?;
 
     let mut query = base;
-    if let Some((created_at, id)) = after {
-        query = query.filter(
-            Condition::any()
-                .add(user_invitation::Column::CreatedAt.lt(created_at))
-                .add(
-                    Condition::all()
-                        .add(user_invitation::Column::CreatedAt.eq(created_at))
-                        .add(user_invitation::Column::Id.lt(id)),
-                ),
-        );
+    if let Some((value, id)) = after {
+        let created_at = decode_cursor_value::<DateTime<Utc>>(&value, "user invitation")?;
+        query = query.filter(after_value(
+            user_invitation::Column::CreatedAt,
+            user_invitation::Column::Id,
+            created_at,
+            id,
+            SortOrder::Desc,
+        ));
     }
 
     let items = query
@@ -94,8 +94,8 @@ pub async fn find_cursor(
         items,
         total,
         limit,
-        |invitation| DateTimeIdCursor {
-            value: invitation.created_at,
+        |invitation| StringIdCursor {
+            value: encode_cursor_value(&invitation.created_at),
             id: invitation.id,
         },
     ))
