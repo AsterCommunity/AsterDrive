@@ -770,7 +770,6 @@ dependencies = [
  "csv",
  "dashmap",
  "data-encoding",
- "dotenvy",
  "emojis",
  "encoding_rs",
  "futures",

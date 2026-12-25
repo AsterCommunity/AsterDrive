@@ -123,7 +123,6 @@ criterion = "0.8"
 csv = "1.4"
 dashmap = "6"
 data-encoding = "2.11"
-dotenvy = "0.15"
 encoding_rs = "0.8"
 inquire = { version = "0.9.5", default-features = false }
 oem_cp = "2"
@@ -339,7 +338,6 @@ criterion = { workspace = true, optional = true }
 csv = { workspace = true }
 dashmap = { workspace = true }
 data-encoding = { workspace = true }
-dotenvy = { workspace = true }
 encoding_rs = { workspace = true }
 oem_cp = { workspace = true }
 futures = { workspace = true }
