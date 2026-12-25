@@ -98,7 +98,7 @@ pub async fn cleanup_expired_completed_upload_sessions(
                 }
             }
 
-            let temp_dir = aster_forge_utils::paths::upload_temp_dir(
+            let temp_dir = aster_forge_utils::paths::join_path(
                 &state.config().server.upload_temp_dir,
                 &session.id,
             );

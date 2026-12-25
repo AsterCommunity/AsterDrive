@@ -2,7 +2,7 @@
 
 use std::collections::BTreeMap;
 
-use aster_forge_xml::{Error as ForgeXmlError, XmlSafetyError};
+use aster_forge_xml::{XmlError, XmlSafetyError};
 use base64::{Engine as _, engine::general_purpose::STANDARD};
 use serde_json::json;
 
@@ -701,7 +701,7 @@ fn parse_discovery_xml_enforces_size_depth_element_and_declaration_boundaries() 
     let over_size = format!("{exact_size} ");
     assert!(matches!(
         parse_discovery_document(&over_size),
-        Err(ForgeXmlError::Safety(XmlSafetyError::InputTooLarge))
+        Err(XmlError::Safety(XmlSafetyError::InputTooLarge))
     ));
     let error = parse_discovery_xml(&over_size).expect_err("WOPI XML over size limit should fail");
     assert!(error.message().contains("byte limit"));
@@ -719,7 +719,7 @@ fn parse_discovery_xml_enforces_size_depth_element_and_declaration_boundaries() 
     );
     assert!(matches!(
         parse_discovery_document(&over_depth),
-        Err(ForgeXmlError::Safety(XmlSafetyError::TooDeep))
+        Err(XmlError::Safety(XmlSafetyError::TooDeep))
     ));
     let error =
         parse_discovery_xml(&over_depth).expect_err("WOPI XML over depth limit should fail");
@@ -736,7 +736,7 @@ fn parse_discovery_xml_enforces_size_depth_element_and_declaration_boundaries() 
     );
     assert!(matches!(
         parse_discovery_document(&over_elements),
-        Err(ForgeXmlError::Safety(XmlSafetyError::TooManyElements))
+        Err(XmlError::Safety(XmlSafetyError::TooManyElements))
     ));
     let error =
         parse_discovery_xml(&over_elements).expect_err("WOPI XML over element limit should fail");
@@ -756,7 +756,7 @@ fn parse_discovery_xml_enforces_size_depth_element_and_declaration_boundaries() 
     ] {
         assert!(matches!(
             parse_discovery_document(&xml),
-            Err(ForgeXmlError::Safety(XmlSafetyError::ExternalEntity))
+            Err(XmlError::Safety(XmlSafetyError::ExternalEntity))
         ));
         let error = parse_discovery_xml(&xml).expect_err(name);
         assert!(
@@ -775,8 +775,8 @@ fn parse_discovery_xml_enforces_size_depth_element_and_declaration_boundaries() 
     ] {
         assert!(matches!(
             parse_discovery_document(&xml),
-            Err(ForgeXmlError::Safety(XmlSafetyError::Malformed))
-                | Err(ForgeXmlError::InvalidXml(_))
+            Err(XmlError::Safety(XmlSafetyError::Malformed))
+                | Err(XmlError::InvalidXml(_))
         ));
         let error = parse_discovery_xml(&xml).expect_err(name);
         assert!(
