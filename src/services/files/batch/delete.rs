@@ -118,7 +118,7 @@ pub(crate) async fn batch_delete_in_scope(
         let direct_file_count = direct_file_ids_deleted.len();
         let root_folder_count = root_folder_ids_to_delete.len();
 
-        let (total_file_count, total_folder_count) = transaction::with_effects(
+        let (total_file_count, total_folder_count) = transaction::with_transaction_effects(
             state.writer_db(),
             StorageCommitEffects::new(state),
             async |txn, effects| {

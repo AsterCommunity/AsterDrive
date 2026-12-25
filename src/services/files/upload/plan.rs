@@ -362,7 +362,7 @@ async fn init_chunked_upload_session(
         prepare_chunked_upload_staging_file(state, staging_admission, &upload_id, ctx.total_size)
             .await
     {
-        let temp_dir = paths::upload_temp_dir(&state.config().server.upload_temp_dir, &upload_id);
+        let temp_dir = paths::join_path(&state.config().server.upload_temp_dir, &upload_id);
         aster_forge_utils::fs::cleanup_temp_dir(&temp_dir).await;
         delete_upload_session_record_after_init_error(
             state.writer_db(),
@@ -399,7 +399,7 @@ async fn prepare_chunked_upload_staging_file(
     upload_id: &str,
     total_size: i64,
 ) -> Result<()> {
-    let temp_dir = paths::upload_temp_dir(&state.config().server.upload_temp_dir, upload_id);
+    let temp_dir = paths::join_path(&state.config().server.upload_temp_dir, upload_id);
     tokio::fs::create_dir_all(&temp_dir)
         .await
         .map_aster_err_ctx("create temp dir", |message| {

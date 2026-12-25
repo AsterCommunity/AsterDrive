@@ -10,7 +10,7 @@ use aster_forge_db::search_query::{
     escape_like_query, lower_like_condition, mysql_boolean_mode_query, sqlite_fts_match_condition,
     sqlite_match_query,
 };
-use aster_forge_db::sort::{order_by_column_with_id, order_by_id};
+use aster_forge_db::sort::{order_by_column, order_by_column_with_id};
 use sea_orm::{
     ActiveModelTrait, ColumnTrait, Condition, ConnectionTrait, DatabaseConnection, DbBackend,
     EntityTrait, ExprTrait, FromQueryResult, PaginatorTrait, QueryFilter, QueryOrder, QuerySelect,
@@ -438,14 +438,14 @@ fn apply_admin_team_member_sort(
         ),
         AdminTeamMemberSortBy::Role => {
             let ordered = match sort_order {
-                aster_forge_db::sort::SortOrder::Asc => {
+                aster_forge_api::SortOrder::Asc => {
                     query.order_by(team_member_role_rank_expr(), Order::Asc)
                 }
-                aster_forge_db::sort::SortOrder::Desc => {
+                aster_forge_api::SortOrder::Desc => {
                     query.order_by(team_member_role_rank_expr(), Order::Desc)
                 }
             };
-            order_by_id(ordered, user::Column::Id, sort_order)
+            order_by_column(ordered, user::Column::Id, sort_order)
         }
     }
 }

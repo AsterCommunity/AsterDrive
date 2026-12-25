@@ -15,7 +15,7 @@ use crate::services::{
 };
 use actix_web::middleware::Condition;
 use actix_web::{HttpRequest, HttpResponse, web};
-use aster_forge_middleware::actix::rate_limit::RateLimit;
+use aster_forge_middleware::rate_limit::actix::RateLimit;
 
 /// Builds the `/api/v1/workspace-transfer` route scope (cross-workspace copy and
 /// move) behind JWT auth and the write rate limiter.

@@ -282,7 +282,7 @@ async fn compute_dedup_target(
                 hasher.update(&buf[..n]);
             }
             operation_context.checkpoint()?;
-            aster_forge_crypto::sha256_digest_to_hex(&hasher.finalize())
+            hasher.finalize_hex()
         }
     };
 

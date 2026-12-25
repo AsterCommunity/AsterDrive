@@ -9,7 +9,10 @@ use super::{
 use crate::errors::{AsterError, Result};
 use crate::runtime::{PrimaryAppState, StorageChangeRuntimeState};
 
-const STORAGE_CHANGE_TOPIC_SUFFIX: &str = "storage_events";
+/// Redis topic for cross-instance storage change events. Stable across deployments: changing it
+/// splits a rolling upgrade into two channels that cannot see each other.
+const STORAGE_CHANGE_TOPIC: aster_forge_utils::reverse_dns::ReverseDns =
+    aster_forge_utils::reverse_dns::ReverseDns::new("aster_drive.storage_events");
 
 #[derive(Debug, Serialize, Deserialize)]
 struct StorageChangeTransportMessage {
@@ -21,33 +24,23 @@ struct StorageChangeTransportMessage {
 /// Build the storage-change event bus. Cross-instance transport is only attached when the
 /// config-sync backend is Redis; otherwise the bus operates in local-only mode.
 pub fn build_storage_change_bus(
-    config: &aster_forge_config::ConfigSyncConfig,
+    config: &aster_forge_config::system::ConfigSyncConfig,
 ) -> Result<StorageChangeBus> {
-    let transport = if config.backend.trim().eq_ignore_ascii_case("redis") {
-        let topic = storage_change_topic(&config.topic);
-        let bus = match &config.endpoint {
-            aster_forge_config::ConfigSyncEndpoint::Url(endpoint) => {
-                aster_forge_events::RedisEventBus::from_url(endpoint.trim(), topic)
-            }
-            aster_forge_config::ConfigSyncEndpoint::Credentials {
-                base_url,
-                username,
-                password,
-            } => aster_forge_events::RedisEventBus::from_credentials(
-                base_url.trim(),
-                username.as_deref(),
-                password.as_deref(),
-                topic,
-            ),
+    let transport = match config.backend {
+        aster_forge_config::system::ConfigSyncBackend::Redis => {
+            let bus = aster_forge_events::RedisEventBus::open(
+                &config.endpoint,
+                "config_sync.endpoint",
+                STORAGE_CHANGE_TOPIC,
+            )
+            .map_err(|error| {
+                AsterError::internal_error(format!(
+                    "failed to configure cross-instance storage events: {error}"
+                ))
+            })?;
+            Some(bus)
         }
-        .map_err(|error| {
-            AsterError::internal_error(format!(
-                "failed to configure cross-instance storage events: {error}"
-            ))
-        })?;
-        Some(bus)
-    } else {
-        None
+        aster_forge_config::system::ConfigSyncBackend::Disabled => None,
     };
     Ok(StorageChangeBus::from_optional_transport(
         STORAGE_CHANGE_CHANNEL_CAPACITY,
@@ -134,15 +127,6 @@ fn requires_authoritative_sync(state: aster_forge_events::EventConnectionState) 
     )
 }
 
-fn storage_change_topic(config_topic: &str) -> String {
-    let topic = config_topic.trim();
-    if let Some(prefix) = topic.strip_suffix(".config_reload") {
-        format!("{prefix}.{STORAGE_CHANGE_TOPIC_SUFFIX}")
-    } else {
-        format!("{topic}.{STORAGE_CHANGE_TOPIC_SUFFIX}")
-    }
-}
-
 fn encode_transport_message(
     origin_runtime_id: &str,
     event: &StorageChangeEvent,
@@ -172,23 +156,17 @@ mod tests {
     use std::collections::HashSet;
 
     use super::{
-        build_storage_change_bus, decode_remote_event, encode_transport_message,
-        requires_authoritative_sync, storage_change_topic,
+        STORAGE_CHANGE_TOPIC, build_storage_change_bus, decode_remote_event,
+        encode_transport_message, requires_authoritative_sync,
     };
     use crate::services::events::storage_change::{StorageChangeEvent, StorageChangeKind};
     use crate::services::workspace::storage::WorkspaceStorageScope;
-    use aster_forge_config::ConfigSyncConfig;
+    use aster_forge_config::system::{ConfigSyncBackend, ConfigSyncConfig};
+    use aster_forge_utils::url::CredentialedUrl;
 
     #[test]
-    fn derives_storage_topic_without_reusing_config_channel() {
-        assert_eq!(
-            storage_change_topic("aster_drive.config_reload"),
-            "aster_drive.storage_events"
-        );
-        assert_eq!(
-            storage_change_topic("custom.notifications"),
-            "custom.notifications.storage_events"
-        );
+    fn storage_topic_stays_off_the_config_reload_channel() {
+        assert_eq!(STORAGE_CHANGE_TOPIC.as_str(), "aster_drive.storage_events");
     }
 
     #[test]
@@ -266,12 +244,12 @@ mod tests {
         );
 
         let config = ConfigSyncConfig {
-            backend: " NONE ".to_string(),
+            backend: ConfigSyncBackend::Disabled,
             ..ConfigSyncConfig::default()
         };
         assert!(
             !build_storage_change_bus(&config)
-                .expect("none backend should be accepted")
+                .expect("disabled backend should be accepted")
                 .has_transport()
         );
     }
@@ -279,15 +257,15 @@ mod tests {
     #[test]
     fn cross_instance_bus_builds_for_valid_redis_endpoint() {
         let config = ConfigSyncConfig {
-            backend: "redis".to_string(),
+            backend: ConfigSyncBackend::Redis,
             endpoint: "redis://127.0.0.1:6379/0".into(),
-            topic: "aster_drive.config_reload".to_string(),
         };
         let bus = build_storage_change_bus(&config).expect("valid Redis config should be accepted");
         assert_eq!(
             bus.transport()
                 .expect("Redis backend should create a transport")
-                .topic(),
+                .topic()
+                .as_str(),
             "aster_drive.storage_events"
         );
     }
@@ -296,9 +274,8 @@ mod tests {
     fn cross_instance_bus_rejects_empty_or_invalid_redis_endpoint() {
         for endpoint in ["", "not a redis url"] {
             let config = ConfigSyncConfig {
-                backend: "redis".to_string(),
+                backend: ConfigSyncBackend::Redis,
                 endpoint: endpoint.into(),
-                topic: "aster_drive.config_reload".to_string(),
             };
             let error = match build_storage_change_bus(&config) {
                 Ok(_) => panic!("invalid Redis endpoint should fail configuration"),
@@ -311,13 +288,12 @@ mod tests {
     #[test]
     fn cross_instance_bus_builds_with_structured_redis_credentials() {
         let config = ConfigSyncConfig {
-            backend: "redis".to_string(),
-            endpoint: aster_forge_config::ConfigSyncEndpoint::credentials(
-                "redis://127.0.0.1:6379/0",
-                Some("raw user".to_string()),
-                Some("raw#password".to_string()),
-            ),
-            topic: "aster_drive.config_reload".to_string(),
+            backend: ConfigSyncBackend::Redis,
+            endpoint: CredentialedUrl::Credentials {
+                base_url: "redis://127.0.0.1:6379/0".to_string(),
+                username: Some("raw user".to_string()),
+                password: Some("raw#password".to_string()),
+            },
         };
 
         let bus = build_storage_change_bus(&config)
@@ -325,7 +301,8 @@ mod tests {
         assert_eq!(
             bus.transport()
                 .expect("Redis backend should create a transport")
-                .topic(),
+                .topic()
+                .as_str(),
             "aster_drive.storage_events"
         );
     }

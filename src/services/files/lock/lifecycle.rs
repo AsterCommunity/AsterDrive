@@ -38,7 +38,7 @@ pub async fn lock(
     owner_info: Option<ResourceLockOwnerInfo>,
     timeout: Option<Duration>,
 ) -> Result<resource_lock::Model> {
-    let txn = transaction::begin(state.writer_db()).await?;
+    let txn = transaction::begin_write(state.writer_db()).await?;
     let target = resolve_entity_target(&txn, entity_type, entity_id).await?;
     let namespace = lock_target_namespace(&txn, target.workspace).await?;
     lock_and_revalidate_target(&txn, target).await?;
@@ -110,7 +110,7 @@ pub async fn acquire_on(
     timeout: Option<Duration>,
     presentation_path: Option<String>,
 ) -> Result<resource_lock::Model> {
-    let txn = transaction::begin(db).await?;
+    let txn = transaction::begin_write(db).await?;
     let namespace = lock_target_namespace(&txn, target.workspace).await?;
     let result = acquire_after_namespace_lock_on(
         &txn,

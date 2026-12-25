@@ -296,7 +296,7 @@ pub(super) async fn purge_folder_forest_in_resource_scope(
         root_folder_count = folder_ids.len(),
         "purging folder forest permanently"
     );
-    aster_forge_db::transaction::with_effects(
+    aster_forge_db::transaction::with_transaction_effects(
         state.writer_db(),
         StorageCommitEffects::new(state),
         async |txn, effects| {

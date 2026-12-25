@@ -5,7 +5,7 @@ use crate::api::middleware::rate_limit;
 use crate::config::{NetworkTrustConfig, RateLimitConfig};
 use actix_web::middleware::Condition;
 use actix_web::web;
-use aster_forge_middleware::actix::rate_limit::RateLimit;
+use aster_forge_middleware::rate_limit::actix::RateLimit;
 
 pub mod access;
 pub mod mutations;

@@ -121,7 +121,7 @@ async fn config_only_tenant_change_rebinds_saved_application_and_revokes_authori
     let mut config = OneDriveConnector::decode_config(&changed).unwrap();
     config.tenant = Some("organizations".into());
     changed.storage_config = policy(config).storage_config;
-    let txn = aster_forge_db::transaction::begin(&fixture.db)
+    let txn = aster_forge_db::transaction::begin_write(&fixture.db)
         .await
         .unwrap();
     assert!(
@@ -151,7 +151,7 @@ async fn config_only_tenant_change_rebinds_saved_application_and_revokes_authori
         old.application.client_secret
     );
     assert!(current.authorization.is_none());
-    let txn = aster_forge_db::transaction::begin(&fixture.db)
+    let txn = aster_forge_db::transaction::begin_write(&fixture.db)
         .await
         .unwrap();
     assert!(
@@ -298,7 +298,7 @@ async fn final_one_drive_callback_cannot_overwrite_a_newer_application_or_revive
         } else {
             fixture.replace_application().await;
         }
-        let txn = aster_forge_db::transaction::begin(&fixture.db)
+        let txn = aster_forge_db::transaction::begin_write(&fixture.db)
             .await
             .unwrap();
         assert!(
@@ -356,7 +356,7 @@ async fn current_revision_callback_participates_in_the_callers_transaction() {
             1,
         )
         .unwrap();
-    let txn = aster_forge_db::transaction::begin(&fixture.db)
+    let txn = aster_forge_db::transaction::begin_write(&fixture.db)
         .await
         .unwrap();
     crate::storage::connectors::persist_authorization_callback(

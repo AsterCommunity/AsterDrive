@@ -15,7 +15,7 @@ use actix_web::middleware::Condition;
 use actix_web::{HttpRequest, HttpResponse, web};
 use aster_drive_model::types::TeamMemberRole;
 use aster_forge_api::LimitOffsetQuery;
-use aster_forge_middleware::actix::rate_limit::RateLimit;
+use aster_forge_middleware::rate_limit::actix::RateLimit;
 
 /// Builds the `/api/v1/teams` route scope behind JWT auth and the API rate limiter,
 /// aggregating the team-scoped subroutes (batch, search, shares, tags, trash,

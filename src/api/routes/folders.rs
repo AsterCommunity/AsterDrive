@@ -19,7 +19,7 @@ use crate::services::{
 use actix_web::middleware::Condition;
 use actix_web::{HttpRequest, HttpResponse, web};
 use aster_forge_api::NullablePatch;
-use aster_forge_middleware::actix::rate_limit::RateLimit;
+use aster_forge_middleware::rate_limit::actix::RateLimit;
 
 /// Builds the personal `/api/v1/folders` route scope behind JWT auth and the API
 /// rate limiter.

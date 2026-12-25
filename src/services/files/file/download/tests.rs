@@ -584,7 +584,7 @@ async fn download_reloads_content_and_etag_from_one_current_snapshot() {
         current_bytes.clone(),
     );
 
-    let txn = aster_forge_db::transaction::begin(state.writer_db())
+    let txn = aster_forge_db::transaction::begin_write(state.writer_db())
         .await
         .unwrap();
     let history =

@@ -266,7 +266,7 @@ where
 }
 
 pub(crate) async fn cleanup_upload_temp_dir(state: &impl SharedRuntimeState, upload_id: &str) {
-    let temp_dir = paths::upload_temp_dir(&state.config().server.upload_temp_dir, upload_id);
+    let temp_dir = paths::join_path(&state.config().server.upload_temp_dir, upload_id);
     aster_forge_utils::fs::cleanup_temp_dir(&temp_dir).await;
 }
 

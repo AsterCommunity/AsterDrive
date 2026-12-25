@@ -31,8 +31,8 @@ pub(crate) fn file_path(state: &impl SharedRuntimeState, upload_id: &str) -> Str
 }
 
 pub(crate) fn file_path_in_upload_temp_dir(upload_temp_dir: &str, upload_id: &str) -> String {
-    let session_temp_dir = paths::upload_temp_dir(upload_temp_dir, upload_id);
-    paths::temp_file_path(&session_temp_dir, OFFSET_STAGING_FILE_NAME)
+    let session_temp_dir = paths::join_path(upload_temp_dir, upload_id);
+    paths::join_path(&session_temp_dir, OFFSET_STAGING_FILE_NAME)
 }
 
 pub(crate) async fn prepare(
@@ -302,7 +302,7 @@ async fn recover_active_reservations(
         }
         if !exists {
             let session_temp_dir =
-                paths::upload_temp_dir(&state.config().server.upload_temp_dir, &session.id);
+                paths::join_path(&state.config().server.upload_temp_dir, &session.id);
             tokio::fs::create_dir_all(&session_temp_dir)
                 .await
                 .map_aster_err_ctx("recreate chunk staging directory", |message| {

@@ -206,7 +206,7 @@ async fn commit_connector_promotion(
     policy_id: i64,
     commit: PromotionCommit<'_>,
 ) -> Result<storage_policy::Model> {
-    let txn = transaction::begin(state.writer_db()).await?;
+    let txn = transaction::begin_write(state.writer_db()).await?;
     let locked = policy_repo::lock_by_id(&txn, policy_id).await?;
     ensure_promotion_policy_unchanged(&commit.existing, &locked)?;
     ensure_no_active_uploads(&txn, policy_id).await?;

@@ -97,7 +97,7 @@ pub(crate) async fn ingest_local_stream(
     }
 
     let precomputed_hash =
-        hasher.map(|hasher| aster_forge_crypto::sha256_digest_to_hex(&hasher.finalize()));
+        hasher.map(aster_forge_crypto::Sha256Hasher::finalize_hex);
     let result = store_from_temp_with_hints(
         state,
         StoreFromTempParams::new(

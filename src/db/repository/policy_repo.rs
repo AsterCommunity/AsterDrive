@@ -6,7 +6,7 @@ use aster_drive_model::entities::storage_policy::{self, Entity as StoragePolicy}
 use aster_forge_api::SortOrder;
 use aster_forge_db::lock::LockingSelect;
 use aster_forge_db::pagination::fetch_offset_page;
-use aster_forge_db::sort::{order_by_column_with_id, order_by_id};
+use aster_forge_db::sort::{order_by_column, order_by_column_with_id};
 use sea_orm::{
     ActiveModelTrait, ColumnTrait, ConnectionTrait, DatabaseConnection, EntityTrait, ExprTrait,
     QueryFilter, QueryOrder, Select, Set, sea_query::Expr,
@@ -86,7 +86,7 @@ fn apply_admin_policy_sort(
     sort_order: SortOrder,
 ) -> Select<StoragePolicy> {
     match sort_by {
-        AdminPolicySortBy::Id => order_by_id(query, storage_policy::Column::Id, sort_order),
+        AdminPolicySortBy::Id => order_by_column(query, storage_policy::Column::Id, sort_order),
         AdminPolicySortBy::Name => order_by_column_with_id(
             query,
             storage_policy::Column::Name,

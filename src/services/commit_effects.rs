@@ -1,7 +1,7 @@
 //! Drive's side effects of a write transaction.
 //!
 //! The transaction boundary is Forge's
-//! [`aster_forge_db::transaction::with_effects`]: the mutations run in one
+//! [`aster_forge_db::transaction::with_transaction_effects`]: the mutations run in one
 //! writer transaction, a collector from this module lives outside the
 //! transaction closure, and [`TransactionEffects::finish`] runs with the
 //! [`TransactionOutcome`] the boundary observed. Code that takes part in a
@@ -78,7 +78,7 @@ struct EffectHandles<B = ()> {
     audit_writer: Arc<aster_forge_audit::AuditWriter>,
     policy_snapshot: Arc<PolicySnapshot>,
     cache: Arc<dyn aster_forge_cache::CacheBackend>,
-    config_sync: aster_forge_config::ConfigSyncRuntime,
+    config_sync: aster_forge_config::system::ConfigSyncRuntime,
     metrics: SharedMetricsRecorder,
     storage_change_bus: B,
 }
@@ -153,7 +153,7 @@ impl<B> SharedRuntimeState for EffectHandles<B> {
         &self.cache
     }
 
-    fn config_sync(&self) -> &aster_forge_config::ConfigSyncRuntime {
+    fn config_sync(&self) -> &aster_forge_config::system::ConfigSyncRuntime {
         &self.config_sync
     }
 

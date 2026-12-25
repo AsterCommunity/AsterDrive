@@ -177,7 +177,7 @@ pub(crate) async fn stream_request_body_to_temp_upload(
 
     transfer.finish(aster_drive_metrics::TransferOutcome::Success);
     let precomputed_hash =
-        hasher.map(|hasher| aster_forge_crypto::sha256_digest_to_hex(&hasher.finalize()));
+        hasher.map(aster_forge_crypto::Sha256Hasher::finalize_hex);
 
     Ok(StreamedTempUpload {
         temp_path,
@@ -351,7 +351,7 @@ pub(crate) async fn update_content_in_scope(
         let precomputed_hash = should_dedup.then(|| {
             let mut hasher = Sha256::new();
             hasher.update(&body);
-            aster_forge_crypto::sha256_digest_to_hex(&hasher.finalize())
+            hasher.finalize_hex()
         });
         let staging_path = staging_path.to_string_lossy().into_owned();
         let result = storage::store_from_temp_with_hints(

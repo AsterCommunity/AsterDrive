@@ -81,7 +81,7 @@ async fn acquire_local_chunk_write_lock(
     upload_id: &str,
     chunk_number: i32,
 ) -> Result<LocalChunkWriteLock> {
-    let lock_path = paths::temp_file_path(chunk_dir, &format!(".chunk_{chunk_number}.lock"));
+    let lock_path = paths::join_path(chunk_dir, &format!(".chunk_{chunk_number}.lock"));
     let upload_id = upload_id.to_string();
     tokio::task::spawn_blocking(move || {
         let file = std::fs::OpenOptions::new()
@@ -218,7 +218,7 @@ async fn commit_staged_chunk_receipt(
     expected_size: i64,
 ) -> Result<()> {
     // 文件同步在事务外完成；SQLite writer lock 只覆盖这组短 SQL。
-    let txn = transaction::begin(state.writer_db()).await?;
+    let txn = transaction::begin_write(state.writer_db()).await?;
     record_staged_chunk_receipt(&txn, upload_id, chunk_number, expected_size).await?;
     transaction::commit(txn).await?;
     Ok(())
@@ -566,7 +566,7 @@ async fn upload_chunk_impl(
             }
         };
 
-        let txn = transaction::begin(db).await?;
+        let txn = transaction::begin_write(db).await?;
         let finalize_result = async {
             // 对象存储 part 上传成功以后，必须把 part 元数据和 received_count 放在同一事务里提交；
             // 否则 complete 阶段会看到“不完整的 part 清单”。
@@ -616,7 +616,7 @@ async fn upload_chunk_impl(
         });
     }
 
-    let chunk_dir = paths::upload_temp_dir(&state.config().server.upload_temp_dir, upload_id);
+    let chunk_dir = paths::join_path(&state.config().server.upload_temp_dir, upload_id);
 
     if matches!(
         session_kind,
@@ -809,7 +809,7 @@ async fn upload_chunk_payload_impl(
                 }
             };
 
-            let txn = transaction::begin(db).await?;
+            let txn = transaction::begin_write(db).await?;
             let finalize_result = async {
                 upload_session_part_repo::upsert_part(
                     &txn,
@@ -857,7 +857,7 @@ async fn upload_chunk_payload_impl(
             });
         }
 
-        let chunk_dir = paths::upload_temp_dir(&state.config().server.upload_temp_dir, &upload_id);
+        let chunk_dir = paths::join_path(&state.config().server.upload_temp_dir, &upload_id);
 
         if matches!(
             session_kind,

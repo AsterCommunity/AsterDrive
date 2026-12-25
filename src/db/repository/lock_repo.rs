@@ -13,7 +13,7 @@ use aster_drive_model::entities::resource_lock::{self, Entity as ResourceLock};
 use aster_drive_model::types::{EntityType, LockRootKind};
 use aster_forge_api::SortOrder;
 use aster_forge_db::pagination::fetch_offset_page;
-use aster_forge_db::sort::{order_by_column_with_id, order_by_id};
+use aster_forge_db::sort::{order_by_column, order_by_column_with_id};
 
 /// Inserts a new resource lock row.
 pub async fn create<C: ConnectionTrait>(
@@ -55,7 +55,7 @@ fn apply_admin_lock_sort(
     sort_order: SortOrder,
 ) -> Select<ResourceLock> {
     match sort_by {
-        AdminLockSortBy::Id => order_by_id(query, resource_lock::Column::Id, sort_order),
+        AdminLockSortBy::Id => order_by_column(query, resource_lock::Column::Id, sort_order),
         AdminLockSortBy::LockrootPath => order_by_column_with_id(
             query,
             resource_lock::Column::LockrootPath,

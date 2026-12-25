@@ -5,7 +5,7 @@ use crate::errors::{AsterError, Result};
 use aster_drive_model::entities::managed_follower::{self, Entity as ManagedFollower};
 use aster_forge_api::SortOrder;
 use aster_forge_db::pagination::fetch_offset_page;
-use aster_forge_db::sort::{order_by_column_with_id, order_by_id};
+use aster_forge_db::sort::{order_by_column, order_by_column_with_id};
 use sea_orm::sea_query::{Condition, Expr};
 use sea_orm::{
     ActiveModelTrait, ColumnTrait, ConnectionTrait, DatabaseConnection, EntityTrait, QueryFilter,
@@ -68,7 +68,7 @@ fn apply_admin_remote_node_sort(
     sort_order: SortOrder,
 ) -> Select<ManagedFollower> {
     match sort_by {
-        AdminRemoteNodeSortBy::Id => order_by_id(query, managed_follower::Column::Id, sort_order),
+        AdminRemoteNodeSortBy::Id => order_by_column(query, managed_follower::Column::Id, sort_order),
         AdminRemoteNodeSortBy::Name => order_by_column_with_id(
             query,
             managed_follower::Column::Name,

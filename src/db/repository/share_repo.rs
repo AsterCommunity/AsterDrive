@@ -8,7 +8,7 @@ use crate::errors::{AsterError, Result};
 use aster_drive_model::entities::share::{self, Entity as Share};
 use aster_forge_api::SortOrder;
 use aster_forge_db::pagination::fetch_offset_page;
-use aster_forge_db::sort::{order_by_column_with_id, order_by_id};
+use aster_forge_db::sort::{order_by_column, order_by_column_with_id};
 use sea_orm::{
     ActiveModelTrait, ColumnTrait, Condition, ConnectionTrait, DatabaseConnection, EntityTrait,
     ExprTrait, PaginatorTrait, QueryFilter, QueryOrder, QuerySelect, Select, sea_query::Expr,
@@ -202,7 +202,7 @@ fn apply_admin_share_sort(
     sort_order: SortOrder,
 ) -> Select<Share> {
     match sort_by {
-        AdminShareSortBy::Id => order_by_id(query, share::Column::Id, sort_order),
+        AdminShareSortBy::Id => order_by_column(query, share::Column::Id, sort_order),
         AdminShareSortBy::Token => {
             order_by_column_with_id(query, share::Column::Token, sort_order, share::Column::Id)
         }

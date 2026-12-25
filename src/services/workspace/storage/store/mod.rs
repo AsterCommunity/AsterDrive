@@ -274,10 +274,11 @@ async fn create_empty_transactional(
     let transaction_relative_parent = relative_parent;
     let transaction_state = state.clone();
     let retry_on_mysql_deadlock = state.writer_db().get_database_backend() == DbBackend::MySql;
-    let result = aster_forge_db::transaction::with_transaction_retry(
+    let result = aster_forge_db::transaction::with_transaction_retrying(
         state.writer_db(),
         &aster_forge_db::retry::RetryConfig::deadlock(),
-        move |txn| {
+        move |attempt| {
+            let txn = attempt.txn;
             let transaction_filename = transaction_filename.clone();
             let transaction_idempotency = transaction_idempotency.clone();
             let relative_parent = transaction_relative_parent.clone();
@@ -572,11 +573,13 @@ pub(crate) async fn store_preuploaded_nondedup(
         storage_change::StorageChangeKind::FileCreated
     };
     let fresh_effects = StorageCommitEffects::new(state);
-    let create_result = aster_forge_db::transaction::with_effects_retry(
+    let create_result = aster_forge_db::transaction::with_transaction_effects_retrying(
         state.writer_db(),
         &aster_forge_db::retry::RetryConfig::deadlock(),
         move || fresh_effects.clone(),
-        async move |txn, effects| {
+        |attempt| {
+            let txn = attempt.txn;
+            let effects = attempt.effects;
             let access_constraints = transaction_access_constraints.clone();
             let verified_blob = transaction_verified_blob.clone();
             let overwrite_ctx = transaction_overwrite_ctx.clone();
@@ -586,6 +589,7 @@ pub(crate) async fn store_preuploaded_nondedup(
             let lock_credentials = transaction_lock_credentials.clone();
             let complete_upload_id = transaction_complete_upload_id.clone();
             let now = transaction_now;
+            Box::pin(async move {
             // Boxed: the publication body is a large future, and inlining it into
             // every caller's future overflows test-thread stacks in debug builds.
             let published: Result<file::Model> = Box::pin(async move {
@@ -747,6 +751,7 @@ pub(crate) async fn store_preuploaded_nondedup(
                 .with_storage_delta(storage_delta),
             );
             Ok(result)
+            })
         },
         move |error: &AsterError| {
             retry_on_mysql_deadlock

@@ -8,7 +8,7 @@ use aster_drive_model::entities::{
 };
 use aster_forge_api::SortOrder;
 use aster_forge_db::pagination::fetch_offset_page;
-use aster_forge_db::sort::{order_by_column_with_id, order_by_id};
+use aster_forge_db::sort::{order_by_column, order_by_column_with_id};
 use sea_orm::{
     ActiveModelTrait, ColumnTrait, ConnectionTrait, DatabaseConnection, EntityTrait, ExprTrait,
     PaginatorTrait, QueryFilter, QueryOrder, Select, sea_query::Expr,
@@ -75,7 +75,7 @@ fn apply_admin_policy_group_sort(
 ) -> Select<StoragePolicyGroup> {
     match sort_by {
         AdminPolicyGroupSortBy::Id => {
-            order_by_id(query, storage_policy_group::Column::Id, sort_order)
+            order_by_column(query, storage_policy_group::Column::Id, sort_order)
         }
         AdminPolicyGroupSortBy::Name => order_by_column_with_id(
             query,

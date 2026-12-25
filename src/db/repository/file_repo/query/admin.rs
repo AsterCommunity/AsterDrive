@@ -12,7 +12,7 @@ use aster_drive_model::entities::{
 };
 use aster_forge_api::SortOrder;
 use aster_forge_db::search_query::lower_like_condition;
-use aster_forge_db::sort::{order_by_column_with_id, order_by_id};
+use aster_forge_db::sort::{order_by_column, order_by_column_with_id};
 
 /// Filters for the admin file listing; `None` fields are not applied.
 #[derive(Debug, Clone, Copy)]
@@ -177,7 +177,7 @@ fn apply_admin_file_order(
     sort_order: SortOrder,
 ) -> sea_orm::SelectTwo<file::Entity, file_blob::Entity> {
     match sort_by {
-        AdminFileSortBy::Id => order_by_id(query, file::Column::Id, sort_order),
+        AdminFileSortBy::Id => order_by_column(query, file::Column::Id, sort_order),
         AdminFileSortBy::Name => {
             order_by_column_with_id(query, file::Column::Name, sort_order, file::Column::Id)
         }

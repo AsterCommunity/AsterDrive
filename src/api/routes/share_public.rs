@@ -32,7 +32,7 @@ use actix_web::dev::Payload;
 use actix_web::http::header;
 use actix_web::middleware::Condition;
 use actix_web::{HttpRequest, HttpResponse, web};
-use aster_forge_middleware::actix::rate_limit::RateLimit;
+use aster_forge_middleware::rate_limit::actix::RateLimit;
 use futures::future::LocalBoxFuture;
 
 const SHARE_COOKIE_PREFIX: &str = "aster_share_";
@@ -71,21 +71,21 @@ fn build_share_cookie(
     token: &str,
     value: String,
     secure: bool,
-) -> actix_web::cookie::Cookie<'static> {
-    actix_web::cookie::Cookie::build(share_cookie_name(token), value)
+) -> actix_web::cookie_0_18::Cookie<'static> {
+    actix_web::cookie_0_18::Cookie::build(share_cookie_name(token), value)
         .path(share_cookie_path(token))
         .http_only(true)
-        .same_site(actix_web::cookie::SameSite::Lax)
+        .same_site(actix_web::cookie_0_18::SameSite::Lax)
         .secure(secure)
         // 服务端 verify_share_cookie 按同一时长校验时效，两处必须一致
-        .max_age(actix_web::cookie::time::Duration::seconds(
+        .max_age(actix_web::cookie_0_18::time::Duration::seconds(
             share::SHARE_COOKIE_MAX_AGE_SECS,
         ))
         .finish()
 }
 
 fn share_cookie_value(req: &actix_web::HttpRequest, token: &str) -> Option<String> {
-    req.cookie(&share_cookie_name(token))
+    req.cookie_0_18(&share_cookie_name(token))
         .map(|cookie| cookie.value().to_string())
 }
 
@@ -338,7 +338,7 @@ pub async fn verify_password(
     );
 
     Ok(HttpResponse::Ok()
-        .cookie(cookie)
+        .cookie_0_18(cookie)
         .json(crate::api::response::empty_success()))
 }
 

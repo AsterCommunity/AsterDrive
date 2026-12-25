@@ -695,7 +695,7 @@ async fn holder_cleanup_advances_generation_for_surviving_namespace() {
     .await
     .unwrap();
 
-    let txn = aster_forge_db::transaction::begin(fixture.state.writer_db())
+    let txn = aster_forge_db::transaction::begin_write(fixture.state.writer_db())
         .await
         .unwrap();
     assert_eq!(
@@ -713,7 +713,7 @@ async fn holder_cleanup_advances_generation_for_surviving_namespace() {
         3
     );
 
-    let txn = aster_forge_db::transaction::begin(fixture.state.writer_db())
+    let txn = aster_forge_db::transaction::begin_write(fixture.state.writer_db())
         .await
         .unwrap();
     assert_eq!(
@@ -773,7 +773,7 @@ async fn deleting_team_workspace_namespace_removes_workspace_root_lock() {
     .await
     .unwrap();
 
-    let txn = aster_forge_db::transaction::begin(fixture.state.writer_db())
+    let txn = aster_forge_db::transaction::begin_write(fixture.state.writer_db())
         .await
         .unwrap();
     assert_eq!(
@@ -819,7 +819,7 @@ async fn deleting_team_workspace_namespace_removes_workspace_root_lock() {
         "the personal workspace lock must survive team namespace deletion"
     );
 
-    let txn = aster_forge_db::transaction::begin(fixture.state.writer_db())
+    let txn = aster_forge_db::transaction::begin_write(fixture.state.writer_db())
         .await
         .unwrap();
     assert_eq!(

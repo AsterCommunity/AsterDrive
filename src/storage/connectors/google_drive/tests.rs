@@ -314,7 +314,7 @@ async fn encrypted_credential_info_failure_states_and_runtime_revocation() {
     .await
     .unwrap();
     for (secret, authorized) in [("private-secret", true), ("replacement", false)] {
-        let txn = aster_forge_db::transaction::begin(&db).await.unwrap();
+        let txn = aster_forge_db::transaction::begin_write(&db).await.unwrap();
         GoogleDriveConnector
             .persist_credential(&txn, KEY, policy.id, &config_envelope, input(secret))
             .await

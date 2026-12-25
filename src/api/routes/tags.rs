@@ -26,7 +26,7 @@ use aster_drive_model::types::EntityType;
 #[cfg(all(debug_assertions, feature = "openapi"))]
 use aster_forge_api::OffsetPage;
 use aster_forge_api::{LimitOffsetQuery, MAX_PAGE_SIZE};
-use aster_forge_middleware::actix::rate_limit::RateLimit;
+use aster_forge_middleware::rate_limit::actix::RateLimit;
 
 /// Builds the personal `/api/v1/tags` route scope behind JWT auth and the API rate
 /// limiter.

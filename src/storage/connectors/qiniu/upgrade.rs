@@ -327,7 +327,7 @@ async fn convert_with(
     if changes.is_empty() {
         return Ok(());
     }
-    let tx = aster_forge_db::transaction::begin(db).await?;
+    let tx = aster_forge_db::transaction::begin_write(db).await?;
     for change in changes {
         if change.credential.table != "background_tasks" {
             let current = read_string(

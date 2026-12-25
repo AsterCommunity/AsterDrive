@@ -1300,10 +1300,10 @@ mod tests {
         db: &sea_orm::DatabaseConnection,
         file_id: i64,
     ) -> Result<file_revision_history::Model> {
-        aster_forge_db::transaction::with_transaction_retry(
+        aster_forge_db::transaction::with_transaction_retrying(
             db,
             &aster_forge_db::retry::RetryConfig::deadlock(),
-            move |txn| Box::pin(async move { activate_deltav(txn, file_id).await }),
+            move |attempt| Box::pin(async move { activate_deltav(attempt.txn, file_id).await }),
             |error: &AsterError| {
                 error
                     .database_error_kind()

@@ -41,7 +41,7 @@ where
         return Ok(());
     }
 
-    let txn = transaction::begin(db).await?;
+    let txn = transaction::begin_write(db).await?;
     let result: Result<()> = async {
         // Serialize the complete default-policy/group reconciliation before
         // reading or creating a group. Multiple Primaries run this same startup
@@ -181,7 +181,7 @@ pub async fn create_group(
         .as_str()
         .to_string();
 
-    let group = transaction::with_effects(
+    let group = transaction::with_transaction_effects(
         state.writer_db(),
         CommitEffects::new(state),
         async |txn, effects| {
@@ -240,7 +240,7 @@ pub async fn update_group(
         execution_preference,
         rules,
     } = input;
-    let group = transaction::with_effects(
+    let group = transaction::with_transaction_effects(
         state.writer_db(),
         CommitEffects::new(state),
         async |txn, effects| {
@@ -348,7 +348,7 @@ pub async fn update_group(
 /// or teams are still assigned to the group. Reloads the compiled policy
 /// snapshot and publishes a storage topology reload after the commit.
 pub async fn delete_group(state: &impl SharedRuntimeState, id: i64) -> Result<()> {
-    let group = transaction::with_effects(
+    let group = transaction::with_transaction_effects(
         state.writer_db(),
         CommitEffects::new(state),
         async |txn, effects| {
@@ -424,7 +424,7 @@ pub async fn migrate_group_assignments(
     }
 
     let now = Utc::now();
-    let (affected_users, affected_teams) = transaction::with_effects(
+    let (affected_users, affected_teams) = transaction::with_transaction_effects(
         state.writer_db(),
         CommitEffects::new(state),
         async |txn, effects| {

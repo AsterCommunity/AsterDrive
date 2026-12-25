@@ -47,7 +47,7 @@ async fn cleanup_team_upload_sessions(
         // Older provider-resumable completions kept the permanent object key
         // in this historical field. Completed sessions own no deletion right.
         if session.status == UploadSessionStatus::Completed {
-            let temp_dir = aster_forge_utils::paths::upload_temp_dir(
+            let temp_dir = aster_forge_utils::paths::join_path(
                 &state.config().server.upload_temp_dir,
                 &session.id,
             );
@@ -124,7 +124,7 @@ async fn cleanup_team_upload_sessions(
             }
         }
 
-        let temp_dir = aster_forge_utils::paths::upload_temp_dir(
+        let temp_dir = aster_forge_utils::paths::join_path(
             &state.config().server.upload_temp_dir,
             &session.id,
         );
@@ -266,7 +266,7 @@ async fn force_delete_archived_team(state: &PrimaryAppState, team: team::Model) 
     }
 
     purge_archived_team_files(state, &team).await?;
-    let deleted_shares = transaction::with_effects(
+    let deleted_shares = transaction::with_transaction_effects(
         state.writer_db(),
         CommitEffects::new(state),
         async |txn, effects| {

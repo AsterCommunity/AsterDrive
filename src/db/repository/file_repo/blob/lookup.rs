@@ -12,7 +12,7 @@ use aster_drive_model::entities::file_blob::{self, Entity as FileBlob};
 use aster_drive_model::types::file_blob::FileBlobBacking;
 use aster_forge_api::SortOrder;
 use aster_forge_db::search_query::lower_like_condition;
-use aster_forge_db::sort::{order_by_column_with_id, order_by_id};
+use aster_forge_db::sort::{order_by_column, order_by_column_with_id};
 
 use super::ref_count::increment_blob_ref_count;
 
@@ -980,7 +980,7 @@ fn apply_admin_blob_order(
     sort_order: SortOrder,
 ) -> sea_orm::Select<FileBlob> {
     match sort_by {
-        AdminFileBlobSortBy::Id => order_by_id(query, file_blob::Column::Id, sort_order),
+        AdminFileBlobSortBy::Id => order_by_column(query, file_blob::Column::Id, sort_order),
         AdminFileBlobSortBy::Hash => order_by_column_with_id(
             query,
             file_blob::Column::Hash,

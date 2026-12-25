@@ -535,7 +535,7 @@ pub(super) async fn materialize_upload_target(
     } else {
         Some(storage::load_scope_actor_username_cached(state, ctx.scope).await?)
     };
-    let txn = aster_forge_db::transaction::begin(state.writer_db()).await?;
+    let txn = aster_forge_db::transaction::begin_write(state.writer_db()).await?;
     let (resolved, created) = storage::ensure_upload_parent_path_with_created(
         state,
         &txn,
@@ -553,7 +553,7 @@ pub(super) async fn materialize_upload_target(
 
 pub(super) async fn cleanup_created_folders(state: &PrimaryAppState, ctx: &InitUploadContext) {
     for folder_id in ctx.created_folder_ids.iter().rev().copied() {
-        let txn = match aster_forge_db::transaction::begin(state.writer_db()).await {
+        let txn = match aster_forge_db::transaction::begin_write(state.writer_db()).await {
             Ok(txn) => txn,
             Err(error) => {
                 tracing::warn!(
@@ -626,7 +626,7 @@ pub(super) async fn try_persist_upload_session(
     db: &sea_orm::DatabaseConnection,
     params: UploadSessionRecordParams<'_>,
 ) -> Result<bool> {
-    let txn = aster_forge_db::transaction::begin(db).await?;
+    let txn = aster_forge_db::transaction::begin_write(db).await?;
     // Directory compensation acquires this same folder-row lock before checking for active
     // sessions and deleting an empty folder. Keeping the lock and session insert in one
     // transaction makes the race deterministic: either the session is visible to compensation,
@@ -750,7 +750,7 @@ pub(super) async fn reserve_provider_upload_session(
     expected_policy: &storage_policy::Model,
     params: UploadSessionRecordParams<'_>,
 ) -> Result<bool> {
-    let txn = aster_forge_db::transaction::begin(db).await?;
+    let txn = aster_forge_db::transaction::begin_write(db).await?;
     let current = crate::db::repository::policy_repo::lock_by_id(&txn, expected_policy.id).await?;
     if current.storage_config != expected_policy.storage_config
         || current.connector_id != expected_policy.connector_id
