@@ -16,6 +16,10 @@ PR 使用 GitHub 原生 closing keyword（例如 `Fixes #123`）关联 Issue 后
 
 仅用于验收跟踪、但合并 PR 不应关闭 Issue 时，在 PR 正文使用严格字段 `Tracking-Issue: #123`。scheduled reconciliation 会同步该 Issue 的 `Wait For PR` 和进行中状态，但不会关闭它；正文中的普通 `Related to #123` 不参与自动状态迁移。
 
+## 贡献者须知
+
+`.github/workflows/contributor-notice.yml` 监听 `pull_request_target` 的 `opened`/`reopened`，使用 aster-automation `v0.1.12` 起提供的 `contributor-notice` 模式，在 PR 新建时读取默认分支 tracked 文件 `.github/contributor-notice.md`，并以一条带隐藏标记的评论原样贴出，告诉贡献者项目状态、维护方式和贡献要求（包括必须遵守 `agent-guidelines` 的组织工程规范）。每个 PR 只有一条：内容不变不写入，通知文件更新时原地更新自动化自己的评论；只认 bot 作者且以标记开头的评论。`validate-repository` 要求 `contributorNotice.noticePath` 指向 tracked 文件。
+
 ## CI 聚合与 PR Gate
 
 `.github/workflows/ci-diagnostics.yml` 在各 CI workflow 完成后重新读取 PR 最新 HEAD 的检查状态：

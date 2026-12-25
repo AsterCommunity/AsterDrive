@@ -1,0 +1,39 @@
+name: Contributor Notice
+
+on:
+  pull_request_target:
+    types: [opened, reopened]
+
+concurrency:
+  group: contributor-notice-${{ github.event.pull_request.number }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+  pull-requests: write
+
+jobs:
+  notice:
+    name: Contributor notice
+    runs-on: ubuntu-latest
+    steps:
+      # pull_request_target runs trusted default-branch code. Never change this
+      # checkout to the untrusted pull request head.
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          persist-credentials: false
+
+      - name: Create AsterCommunity Automation token
+        id: app-token
+        uses: actions/create-github-app-token@fee1f7d63c2ff003460e3d139729b119787bc349 # v2.2.2
+        with:
+          app-id: ${{ vars.ASTER_AUTOMATION_APP_ID }}
+          private-key: ${{ secrets.ASTER_AUTOMATION_PRIVATE_KEY }}
+          permission-pull-requests: write
+
+      - name: Post the contributor notice
+        uses: AsterCommunity/aster-automation@v0.1
+        with:
+          mode: contributor-notice
+          token: ${{ steps.app-token.outputs.token }}
+          config-path: .github/aster-automation.json
