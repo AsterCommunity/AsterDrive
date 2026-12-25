@@ -30,7 +30,7 @@ retry_count = 3
 | --- | --- | --- |
 | PostgreSQL | 14 | PostgreSQL 14.24 已通过完整全新 migration、revision ledger 升级/回滚/重跑、生产数据库 smoke 和真实服务启动；持续集成使用 PostgreSQL 16 运行完整集成测试。PostgreSQL 13.23 也能完成全新 migration，但其上游维护已于 2025-11-13 结束，因此项目支持基线从 14 开始。 |
 | MySQL | 8.0.19 | MySQL 8.0.19 的完整全新 migration 已通过；更早的 MySQL 8.0 版本会被 Forge 在打开连接时拒绝：旧版本会忽略 `CHECK` 约束，或在 name-key 填充阶段中途失败。持续集成使用 MySQL 8.4 运行完整 migration 和集成测试。 |
-| MariaDB | 不支持 | MariaDB 11.4.12 和 11.8.8 的完整全新 migration 都会在同一处停止：baseline 的唯一索引使用 MySQL functional key parts，MariaDB 不接受这种语法；MySQL 搜索使用 `WITH PARSER ngram` 创建全文索引，MariaDB 不提供该 parser。其余方言差异都需要各自独立的代码路径和 CI 后端。 |
+| MariaDB | 不支持 | MariaDB 11.4.12 和 11.8.8 的完整全新 migration 都会在同一处停止：baseline 的唯一索引使用 MySQL functional key parts，MariaDB 不接受这种语法；MySQL 搜索使用 `WITH PARSER ngram` 创建全文索引，MariaDB 不提供该 parser；NAS 软件包和 Debian 12 搭载的 MariaDB 10.11 没有 Drive 依赖的 `utf8mb4_0900_bin` 排序规则。其余方言差异都需要各自独立的代码路径和 CI 后端。 |
 | TiDB | 不支持 | 同样的 functional key parts 在 TiDB 上需要 `allow-expression-index`，TiDB Cloud Serverless 不提供该选项；MySQL 搜索对 InnoDB `FULLTEXT` 索引执行 `MATCH … AGAINST`，TiDB 没有实现。 |
 
 当项目之外出现真实需求，或缺失的能力在上游落地时，再重新评估 MariaDB 和 TiDB。
