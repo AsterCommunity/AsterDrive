@@ -1,15 +1,23 @@
 //! 服务模块：`ops::health`。
 
+use std::sync::{Arc, Mutex};
+use std::time::Duration;
+
 use crate::errors::{AsterError, Result};
 use crate::runtime::{FollowerRuntimeState, RemoteProtocolRuntimeState, SharedRuntimeState};
 use crate::services::{remote::remote_node, task};
+use aster_forge_audit::{AuditWriter, AuditWriterCheckpoint};
 use aster_forge_runtime::{
-    HealthCheckOptions, HealthCheckScope, HealthCheckScopes, HealthComponentReport, HealthStatus,
-    RuntimeComponentBundle, RuntimeComponentBundleRegistration, RuntimeComponentKind,
-    RuntimeComponentRegistry, SystemHealthReport,
+    BufferedWriterState, DatabaseHealthComponent, HealthCheckOptions, HealthCheckScope,
+    HealthCheckScopes, HealthComponentReport, HealthStatus, RuntimeComponentBundle,
+    RuntimeComponentKind, RuntimeComponentRegistry, SystemHealthReport,
 };
 
 const REMOTE_NODES_HEALTH_COMPONENT: &str = "remote_nodes";
+/// Health-report name of the audit writer check, matching the runtime assembly's audit
+/// component identity.
+pub const AUDIT_HEALTH_CHECK: &str = aster_forge_audit::AUDIT_COMPONENT;
+const AUDIT_HEALTH_CHECK_TIMEOUT: Duration = Duration::from_secs(5);
 
 impl From<SystemHealthReport> for task::RuntimeTaskRunOutcome {
     fn from(report: SystemHealthReport) -> Self {
@@ -93,7 +101,7 @@ pub async fn check_follower_ready<S: FollowerRuntimeState>(state: &S) -> Result<
     Ok("ready")
 }
 
-/// Runs the primary diagnostics health checks (database, cache, remote nodes)
+/// Runs the primary diagnostics health checks (database, cache, audit writer, remote nodes)
 /// and records the resulting report in metrics.
 pub async fn run_primary_system_health_checks<S>(state: &S) -> SystemHealthReport
 where
@@ -125,33 +133,125 @@ where
     report
 }
 
-/// Builds the primary instance's health component bundle: the Forge database
-/// and cache probes plus the product-level remote node diagnostics component.
-pub fn primary_health_component<S>(
-    state: S,
-) -> RuntimeComponentBundleRegistration<impl RuntimeComponentBundle + use<S>>
+/// Builds the primary instance's health component bundle: the Forge database and cache probes,
+/// the audit writer's refusal/failure health check, and the product-level remote node
+/// diagnostics component.
+pub fn primary_health_component<S>(state: S) -> impl RuntimeComponentBundle + use<S>
 where
     S: RemoteProtocolRuntimeState + Clone + Send + Sync + 'static,
 {
-    let database = aster_forge_db::database_health_component(state.writer_db().clone());
-    let cache = aster_forge_cache::cache_health_component(
-        state.config().cache.clone(),
-        state.cache().clone(),
+    let database = DatabaseHealthComponent::new(state.writer_db().clone());
+    let cache = aster_forge_cache::CacheHealthComponent::new(state.cache().clone());
+    let audit_writer = AuditWriterHealthComponent::new(
+        state.audit_writer().clone(),
+        state.audit_health_checkpoint().clone(),
     );
 
-    aster_forge_runtime::runtime_component(move |registry: &mut RuntimeComponentRegistry| {
-        registry.register_bundle(database).register_bundle(cache);
-        registry.component_health_with_options(
-            REMOTE_NODES_HEALTH_COMPONENT,
-            RuntimeComponentKind::Product,
-            REMOTE_NODES_HEALTH_COMPONENT,
-            HealthCheckOptions::required(None).with_scopes(HealthCheckScopes::diagnostics()),
-            move || {
-                let state = state.clone();
-                async move { check_remote_nodes_component(&state).await }
-            },
-        );
-    })
+    move |registry: &mut RuntimeComponentRegistry| {
+        registry
+            .register_bundle(database)
+            .register_bundle(cache)
+            .register_bundle(audit_writer);
+        registry
+            .component(REMOTE_NODES_HEALTH_COMPONENT)
+            .kind(RuntimeComponentKind::Product)
+            .health(
+                REMOTE_NODES_HEALTH_COMPONENT,
+                HealthCheckOptions::required(None).with_scopes(HealthCheckScopes::diagnostics()),
+                move || {
+                    let state = state.clone();
+                    async move { check_remote_nodes_component(&state).await }
+                },
+            );
+    }
+}
+
+/// The diagnostics bundle for the product's audit writer: one `audit` health check that
+/// reports the writer's cumulative counters and degrades while admission refusals or lane
+/// failures keep happening since the previous run.
+#[must_use = "a component does nothing until it is registered"]
+pub struct AuditWriterHealthComponent {
+    writer: Arc<AuditWriter>,
+    checkpoint: Arc<Mutex<AuditWriterCheckpoint>>,
+}
+
+impl AuditWriterHealthComponent {
+    /// Builds the audit writer health check from the process's writer and the checkpoint the
+    /// runtime state carries across diagnostics runs.
+    pub const fn new(
+        writer: Arc<AuditWriter>,
+        checkpoint: Arc<Mutex<AuditWriterCheckpoint>>,
+    ) -> Self {
+        Self { writer, checkpoint }
+    }
+}
+
+impl RuntimeComponentBundle for AuditWriterHealthComponent {
+    fn register(self, registry: &mut RuntimeComponentRegistry, _: aster_forge_runtime::Registration) {
+        // The checkpoint lives on the runtime state, not in this registration: every
+        // diagnostics run rebuilds the registry and must advance the same baseline.
+        registry
+            .component(AUDIT_HEALTH_CHECK)
+            .kind(RuntimeComponentKind::Product)
+            .health(
+                AUDIT_HEALTH_CHECK,
+                HealthCheckOptions::required(Some(AUDIT_HEALTH_CHECK_TIMEOUT))
+                    .with_scopes(HealthCheckScopes::diagnostics()),
+                move || {
+                    let writer = Arc::clone(&self.writer);
+                    let checkpoint = Arc::clone(&self.checkpoint);
+                    async move { audit_writer_health_report(&writer, &checkpoint) }
+                },
+            );
+    }
+}
+
+/// Builds the `audit` report from the writer's own counters. The component degrades while
+/// admission refusals keep happening (captured through the delta since the held checkpoint),
+/// the writer stopped, or either write lane is failing, and recovers once they stop; the
+/// cumulative counters stay named in the message.
+fn audit_writer_health_report(
+    writer: &AuditWriter,
+    checkpoint: &Mutex<AuditWriterCheckpoint>,
+) -> HealthComponentReport {
+    let snapshot = writer.snapshot();
+    let buffered = &snapshot.writer;
+    let message = format!(
+        "persisted {}, queued {}, refused_full {}, refused_not_running {}{}{}",
+        buffered.persisted,
+        buffered.queued,
+        buffered.refused.full,
+        buffered.refused.not_running,
+        if snapshot.refused_invalid > 0 {
+            format!(", refused_invalid {}", snapshot.refused_invalid)
+        } else {
+            String::new()
+        },
+        if snapshot.refused_clock > 0 {
+            format!(", refused_clock {}", snapshot.refused_clock)
+        } else {
+            String::new()
+        },
+    );
+
+    let delta = {
+        let mut checkpoint = checkpoint
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        writer.snapshot_since(&mut checkpoint)
+    };
+    let refusals_grew = delta.refused_full > 0
+        || delta.refused_not_running > 0
+        || delta.refused_invalid > 0
+        || delta.refused_clock > 0;
+    let degraded = delta.state == BufferedWriterState::Stopped
+        || refusals_grew
+        || delta.batch_failure.is_some()
+        || delta.direct_failure.is_some();
+    if degraded {
+        return HealthComponentReport::degraded(AUDIT_HEALTH_CHECK, message);
+    }
+    HealthComponentReport::healthy(AUDIT_HEALTH_CHECK, message)
 }
 
 async fn check_remote_nodes_component<S: RemoteProtocolRuntimeState>(
@@ -195,9 +295,7 @@ mod tests {
         HealthComponentReport, HealthStatus, SystemHealthReport, primary_health_component,
     };
     use crate::services::task::{RuntimeTaskRunOutcome, types::RuntimeSystemHealthStatus};
-    use aster_forge_runtime::{
-        HealthCheckScope, HealthComponentDetailValue, RuntimeComponentBundle,
-    };
+    use aster_forge_runtime::{HealthCheckScope, HealthComponentDetailValue};
 
     #[test]
     fn runtime_outcome_uses_compact_summary_when_system_is_healthy() {
@@ -268,18 +366,18 @@ mod tests {
     async fn primary_health_component_registers_complete_drive_diagnostics() {
         let state = crate::runtime::tasks::test_support::setup_primary_state().await;
         let mut registry = aster_forge_runtime::RuntimeComponentRegistry::new();
-        primary_health_component(state.get_ref().clone()).register(&mut registry);
+        registry.register_bundle(primary_health_component(state.get_ref().clone()));
 
         let component_names = registry
             .descriptors()
             .iter()
             .map(|component| component.name)
             .collect::<Vec<_>>();
-        assert_eq!(component_names, vec!["database", "cache", "remote_nodes"]);
+        assert_eq!(component_names, vec!["database", "cache", "audit", "remote_nodes"]);
 
         let report = registry.run_health(HealthCheckScope::Diagnostics).await;
         assert_eq!(report.status(), HealthStatus::Healthy);
-        assert_eq!(report.components.len(), 3);
+        assert_eq!(report.components.len(), 4);
         let remote_nodes = report
             .components
             .iter()
@@ -296,10 +394,69 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn audit_health_check_degrades_on_refusal_and_recovers() {
+        use crate::runtime::SharedRuntimeState as _;
+        use aster_forge_audit::AuditLogCreate;
+        use aster_forge_utils::idempotency_key::IdempotencyKey;
+
+        async fn run_health(
+            state: actix_web::web::Data<crate::runtime::PrimaryAppState>,
+        ) -> HealthComponentReport {
+            let mut registry = aster_forge_runtime::RuntimeComponentRegistry::new();
+            registry.register_bundle(primary_health_component(state.get_ref().clone()));
+            let report = registry
+                .run_health(aster_forge_runtime::HealthCheckScope::Diagnostics)
+                .await;
+            report
+                .components
+                .into_iter()
+                .find(|component| component.name == super::AUDIT_HEALTH_CHECK)
+                .expect("audit health component should run")
+        }
+
+        let state = crate::runtime::tasks::test_support::setup_primary_state().await;
+
+        assert_eq!(
+            run_health(state.clone()).await.status,
+            HealthStatus::Healthy
+        );
+
+        state.audit_writer().begin_drain();
+        state
+            .audit_writer()
+            .record(AuditLogCreate {
+                idempotency_key: IdempotencyKey::parse("health-refusal").unwrap(),
+                user_id: 0,
+                action: "server_shutdown".into(),
+                entity_type: "system".into(),
+                entity_id: None,
+                entity_name: None,
+                details: None,
+                ip_address: None,
+                user_agent: None,
+            })
+            .await
+            .expect_err("a record after begin_drain is refused as NotRunning");
+        let degraded = run_health(state.clone()).await;
+        assert_eq!(degraded.status, HealthStatus::Degraded);
+        assert!(
+            degraded.message.contains("refused_not_running 1"),
+            "the refusal counter must be visible: {}",
+            degraded.message
+        );
+
+        // The delta counts only what changed since the previous run, so the component
+        // recovers once no further refusal happens even though the cumulative count stays.
+        let recovered = run_health(state.clone()).await;
+        assert_eq!(recovered.status, HealthStatus::Healthy);
+        assert!(recovered.message.contains("refused_not_running 1"));
+    }
+
+    #[tokio::test]
     async fn primary_health_component_readiness_scope_only_runs_database() {
         let state = crate::runtime::tasks::test_support::setup_primary_state().await;
         let mut registry = aster_forge_runtime::RuntimeComponentRegistry::new();
-        primary_health_component(state.get_ref().clone()).register(&mut registry);
+        registry.register_bundle(primary_health_component(state.get_ref().clone()));
 
         let report = registry.run_health(HealthCheckScope::Readiness).await;
         assert_eq!(report.status(), HealthStatus::Healthy);
