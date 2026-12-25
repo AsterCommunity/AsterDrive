@@ -8,7 +8,7 @@ use sea_orm::DatabaseConnection;
 use crate::api::pagination::AdminAuditLogSortBy;
 use crate::db::repository::user_repo;
 use crate::errors::{AsterError, Result};
-use crate::runtime::PrimaryAppState;
+use crate::runtime::{PrimaryAppState, SharedRuntimeState};
 use aster_drive_model::types::TeamMemberRole;
 use aster_forge_api::SortOrder;
 use aster_forge_audit::{
@@ -402,7 +402,7 @@ pub async fn prepare_csv_export(
         return Err(error);
     }
 
-    let stream = Box::pin(export_stream(kind, total, export));
+    let stream: AuditCsvStream = Box::pin(export_stream(kind, total, export));
     if total == 0 {
         tracing::info!(
             export_kind = kind.log_name(),

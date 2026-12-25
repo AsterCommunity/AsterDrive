@@ -733,7 +733,7 @@ pub fn render(
     };
 
     Ok(render_template(
-        &mail::template_subject(runtime_config, template_code),
+        &mail::template_subject(runtime_config, template_code.clone()),
         &mail::template_html(runtime_config, template_code),
         &placeholders,
     ))

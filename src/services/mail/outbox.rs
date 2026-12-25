@@ -19,11 +19,12 @@ use aster_forge_mail::{
 };
 
 use super::audit as mail_audit;
-use super::{audit, sender, template};
+use super::{sender, template};
 use crate::config::RuntimeConfig;
 use crate::config::mail;
 use crate::errors::{AsterError, Result};
 use crate::runtime::MailRuntimeState;
+use crate::services::ops::audit::AuditAction;
 
 const MAIL_OUTBOX_BATCH_SIZE: u64 = 20;
 const MAIL_OUTBOX_MAX_ATTEMPTS: i32 = 6;
@@ -215,7 +216,7 @@ impl MailOutboxHandler for OutboxMailHandler {
         mail_audit::log_mail(
             &self.audit_writer,
             &self.runtime_config,
-            audit::AuditAction::MailSend,
+            AuditAction::MailSend,
             Self::audit_input(&context, attempt_count, Some(&subject), None),
         )
         .await;
@@ -230,7 +231,7 @@ impl MailOutboxHandler for OutboxMailHandler {
         mail_audit::log_mail(
             &self.audit_writer,
             &self.runtime_config,
-            audit::AuditAction::MailDeliveryFailed,
+            AuditAction::MailDeliveryFailed,
             Self::audit_input(&context, attempt_count, None, Some(&error_message)),
         )
         .await;

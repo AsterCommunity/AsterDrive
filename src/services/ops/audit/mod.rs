@@ -45,6 +45,7 @@ pub use manager::{
     AuditLogInput, flush, log, log_required, log_with_details, log_with_transaction,
     should_record, should_record_with_config,
 };
+pub(crate) use manager::log_with_writer;
 pub use models::{AuditLogEntry, AuditPresentation, AuditPresentationMessage, TeamAuditEntryInfo};
 pub use presentation::{sanitize_details, sanitize_entity_name};
 pub use query::{query, query_team_entries};
