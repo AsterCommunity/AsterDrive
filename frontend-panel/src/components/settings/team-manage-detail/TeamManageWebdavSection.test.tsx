@@ -278,6 +278,28 @@ describe("TeamManageWebdavSection", () => {
 		expect(mockState.handleApiError).not.toHaveBeenCalled();
 	});
 
+	it("toggles a team account through PATCH with the target state", async () => {
+		render(
+			<TeamManageWebdavSection
+				canManageTeam
+				currentUserId={7}
+				teamId={3}
+				webdavPrefix="/webdav"
+			/>,
+		);
+		await screen.findByText("team-dav-user");
+
+		fireEvent.click(screen.getByText("toggle:21"));
+
+		await waitFor(() => {
+			expect(mockState.updateForTeam).toHaveBeenCalledWith(3, 21, {
+				is_active: false,
+			});
+		});
+		expect(mockState.reload).toHaveBeenCalledTimes(1);
+		expect(mockState.handleApiError).not.toHaveBeenCalled();
+	});
+
 	it("reports team access mode failures through handleApiError without reloading", async () => {
 		mockState.updateForTeam.mockRejectedValueOnce(new Error("denied"));
 

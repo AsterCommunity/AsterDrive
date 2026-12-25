@@ -323,35 +323,6 @@ async fn create_in_scope(
     })
 }
 
-/// 列出用户的所有 WebDAV 账号（带文件夹路径）
-pub async fn list(state: &impl SharedRuntimeState, user_id: i64) -> Result<Vec<WebdavAccountInfo>> {
-    let accounts = webdav_account_repo::find_by_user(state.writer_db(), user_id).await?;
-    build_account_infos(
-        state,
-        WorkspaceResourceScope::Personal { user_id },
-        accounts,
-    )
-    .await
-}
-
-/// 列出团队的 WebDAV 账号；团队管理者可见全部，普通成员只见自己名下的。
-pub async fn list_for_team(
-    state: &impl SharedRuntimeState,
-    actor_user_id: i64,
-    team_id: i64,
-) -> Result<Vec<WebdavAccountInfo>> {
-    let role =
-        crate::services::workspace::storage::load_team_member_role(state, team_id, actor_user_id)
-            .await?;
-    let accounts = if role.can_manage_team() {
-        webdav_account_repo::find_by_team(state.writer_db(), team_id).await?
-    } else {
-        webdav_account_repo::find_by_team_and_user(state.writer_db(), team_id, actor_user_id)
-            .await?
-    };
-    build_account_infos(state, WorkspaceResourceScope::Team { team_id }, accounts).await
-}
-
 /// 分页列出用户的 WebDAV 账号（带文件夹路径）。
 pub async fn list_paginated(
     state: &impl SharedRuntimeState,
@@ -370,7 +341,7 @@ pub async fn list_paginated(
     .await
 }
 
-/// 分页列出团队的 WebDAV 账号；可见范围与 [`list_for_team`] 一致。
+/// 分页列出团队的 WebDAV 账号；团队管理者可见全部，普通成员只见自己名下的。
 pub async fn list_team_paginated(
     state: &impl SharedRuntimeState,
     actor_user_id: i64,
