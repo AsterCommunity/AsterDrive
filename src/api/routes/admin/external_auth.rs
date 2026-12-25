@@ -12,12 +12,12 @@ use crate::services::auth::external::{
 use crate::services::auth::local::Claims;
 use crate::services::ops::audit;
 use actix_web::{HttpRequest, HttpResponse, web};
-use aster_forge_api::LimitOffsetQuery;
+use aster_forge_api::{LimitQuery, parse_string_id_cursor};
 #[cfg(all(debug_assertions, feature = "openapi"))]
-use aster_forge_api::OffsetPage;
+use aster_forge_api::{CursorPage, StringIdCursor};
 #[cfg(feature = "openapi")]
 use aster_forge_external_auth::provider::ExternalAuthProviderTestResult;
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 
 fn request_origin(req: &HttpRequest) -> ExternalAuthRequestOrigin {
     let connection = req.connection_info();
@@ -49,15 +49,28 @@ struct ExternalAuthProviderTestParamsAuditDetails<'a> {
     success: bool,
 }
 
-/// Lists configured external auth providers with pagination.
+#[derive(Debug, Clone, Default, Deserialize)]
+#[cfg_attr(
+    all(debug_assertions, feature = "openapi"),
+    derive(utoipa::IntoParams, utoipa::ToSchema)
+)]
+/// Cursor query for paginating external auth providers.
+pub struct AdminExternalAuthProviderCursorQuery {
+    /// Resume listing after providers ordered at or after this display name.
+    pub after_display_name: Option<String>,
+    /// Tiebreaker provider ID for entries sharing the same display name.
+    pub after_id: Option<i64>,
+}
+
+/// Lists configured external auth providers with cursor pagination.
 #[aster_forge_api_docs_macros::path(
     get,
     path = "/api/v1/admin/external-auth/providers",
     tag = "admin",
     operation_id = "admin_list_external_auth_providers",
-    params(LimitOffsetQuery),
+    params(LimitQuery, AdminExternalAuthProviderCursorQuery),
     responses(
-        (status = 200, description = "External auth providers", body = inline(ApiResponse<OffsetPage<external::AdminExternalAuthProviderInfo>>)),
+        (status = 200, description = "External auth providers", body = inline(ApiResponse<CursorPage<external::AdminExternalAuthProviderInfo, StringIdCursor>>)),
         (status = 401, description = crate::api::constants::OPENAPI_UNAUTHORIZED),
         (status = 403, description = "Forbidden"),
     ),
@@ -66,13 +79,19 @@ struct ExternalAuthProviderTestParamsAuditDetails<'a> {
 pub async fn list_external_auth_providers(
     state: web::Data<PrimaryAppState>,
     req: HttpRequest,
-    page: web::Query<LimitOffsetQuery>,
+    page: web::Query<LimitQuery>,
+    cursor: web::Query<AdminExternalAuthProviderCursorQuery>,
 ) -> Result<HttpResponse> {
+    let after = parse_string_id_cursor(
+        cursor.after_display_name.clone(),
+        cursor.after_id,
+        "external auth provider",
+    )?;
     let providers = external::list_admin_providers(
         state.get_ref(),
         request_origin(&req),
         page.limit_or(50, 100),
-        page.offset(),
+        after,
     )
     .await?;
     Ok(HttpResponse::Ok().json(crate::api::response::success(providers)))
