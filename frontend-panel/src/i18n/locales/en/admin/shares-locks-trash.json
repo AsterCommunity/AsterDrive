@@ -26,7 +26,6 @@
 	"webdav_account_created": "WebDAV account created",
 	"webdav_account_deleted": "WebDAV account deleted",
 	"webdav_account_deleting": "Deleting WebDAV account...",
-	"webdav_account_updating": "Updating WebDAV account...",
 	"lock_releasing": "Releasing lock...",
 	"lock_released": "Lock released",
 	"expired_locks_cleaned": "Cleaned up {{count}} expired lock(s)",

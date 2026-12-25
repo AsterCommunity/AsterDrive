@@ -74,14 +74,10 @@ vi.mock("@/components/webdav/WebdavAccountTable", () => ({
 		accounts,
 		onDelete,
 		onEdit,
-		onSetAccessMode,
-		onToggle,
 	}: {
 		accounts: Array<{ id: number; username: string }>;
 		onDelete: (id: number) => void;
 		onEdit: (account: { id: number; username: string }) => void;
-		onSetAccessMode: (id: number, accessMode: string) => void;
-		onToggle: (id: number) => void;
 	}) => (
 		<div>
 			{accounts.map((account) => (
@@ -91,14 +87,6 @@ vi.mock("@/components/webdav/WebdavAccountTable", () => ({
 						type="button"
 						onClick={() => onEdit(account)}
 					>{`edit:${account.id}`}</button>
-					<button
-						type="button"
-						onClick={() => onToggle(account.id)}
-					>{`toggle:${account.id}`}</button>
-					<button
-						type="button"
-						onClick={() => onSetAccessMode(account.id, "read_only")}
-					>{`mode:${account.id}`}</button>
 					<button
 						type="button"
 						onClick={() => onDelete(account.id)}
@@ -154,6 +142,7 @@ vi.mock("@/components/webdav/useWebdavAccountDialogState", () => ({
 		clearCredentials: vi.fn(),
 		editAccessMode: "read_only",
 		editDialogOpen: true,
+		editIsActive: true,
 		editRootFolderId: 5,
 		editingAccount: {
 			access_mode: "read_write",
@@ -177,6 +166,7 @@ vi.mock("@/components/webdav/useWebdavAccountDialogState", () => ({
 		setCreating: vi.fn(),
 		setEditAccessMode: vi.fn(),
 		setEditDialogOpen: vi.fn(),
+		setEditIsActive: vi.fn(),
 		setEditRootFolderId: vi.fn(),
 		setNewPassword: vi.fn(),
 		setNewUsername: vi.fn(),
@@ -251,74 +241,6 @@ describe("TeamManageWebdavSection", () => {
 		});
 		mockState.updateForTeam.mockResolvedValue(teamAccount());
 		mockState.writeText.mockResolvedValue(undefined);
-	});
-
-	it("switches a team account access mode through the team endpoint", async () => {
-		render(
-			<TeamManageWebdavSection
-				canManageTeam
-				currentUserId={7}
-				teamId={3}
-				webdavPrefix="/webdav"
-			/>,
-		);
-		await screen.findByText("team-dav-user");
-
-		fireEvent.click(screen.getByText("mode:21"));
-
-		await waitFor(() => {
-			expect(mockState.updateForTeam).toHaveBeenCalledWith(3, 21, {
-				access_mode: "read_only",
-			});
-		});
-		expect(mockState.toastSuccess).toHaveBeenCalledWith(
-			"webdav:access_mode_updated",
-		);
-		expect(mockState.reload).toHaveBeenCalledTimes(1);
-		expect(mockState.handleApiError).not.toHaveBeenCalled();
-	});
-
-	it("toggles a team account through PATCH with the target state", async () => {
-		render(
-			<TeamManageWebdavSection
-				canManageTeam
-				currentUserId={7}
-				teamId={3}
-				webdavPrefix="/webdav"
-			/>,
-		);
-		await screen.findByText("team-dav-user");
-
-		fireEvent.click(screen.getByText("toggle:21"));
-
-		await waitFor(() => {
-			expect(mockState.updateForTeam).toHaveBeenCalledWith(3, 21, {
-				is_active: false,
-			});
-		});
-		expect(mockState.reload).toHaveBeenCalledTimes(1);
-		expect(mockState.handleApiError).not.toHaveBeenCalled();
-	});
-
-	it("reports team access mode failures through handleApiError without reloading", async () => {
-		mockState.updateForTeam.mockRejectedValueOnce(new Error("denied"));
-
-		render(
-			<TeamManageWebdavSection
-				canManageTeam
-				currentUserId={7}
-				teamId={3}
-				webdavPrefix="/webdav"
-			/>,
-		);
-		await screen.findByText("team-dav-user");
-
-		fireEvent.click(screen.getByText("mode:21"));
-
-		await waitFor(() => {
-			expect(mockState.handleApiError).toHaveBeenCalledTimes(1);
-		});
-		expect(mockState.reload).not.toHaveBeenCalled();
 	});
 
 	it("creates team accounts carrying the selected access mode", async () => {

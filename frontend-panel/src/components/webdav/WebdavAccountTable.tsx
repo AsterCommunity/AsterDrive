@@ -1,7 +1,7 @@
 import { useMemo, useState } from "react";
 import { AdminTableList } from "@/components/common/AdminTableList";
 import { Icon } from "@/components/ui/icon";
-import type { WebdavAccessMode, WebdavAccountInfo } from "@/types/api";
+import type { WebdavAccountInfo } from "@/types/api";
 import { WebdavAccountHeaderRow } from "./WebdavAccountHeaderRow";
 import { WebdavAccountRow } from "./WebdavAccountRow";
 
@@ -22,10 +22,7 @@ interface WebdavAccountTableLabels {
 	owner?: string;
 	readOnly: string;
 	readWrite: string;
-	setReadOnly: string;
-	setReadWrite: string;
 	status: string;
-	toggleUpdating: string;
 	username: string;
 }
 
@@ -40,10 +37,6 @@ interface WebdavAccountTableProps {
 	loading: boolean;
 	onDelete: (id: number) => void;
 	onEdit: (account: WebdavAccountInfo) => void;
-	onSetAccessMode: (id: number, accessMode: WebdavAccessMode) => void;
-	onToggle: (id: number) => void;
-	setAccessModeAccountId: number | null;
-	togglingAccountId: number | null;
 }
 
 export function WebdavAccountTable({
@@ -56,10 +49,6 @@ export function WebdavAccountTable({
 	loading,
 	onDelete,
 	onEdit,
-	onSetAccessMode,
-	onToggle,
-	setAccessModeAccountId,
-	togglingAccountId,
 }: WebdavAccountTableProps) {
 	const [pendingDeleteId, setPendingDeleteId] = useState<number | null>(null);
 	const accountIds = useMemo(
@@ -99,20 +88,9 @@ export function WebdavAccountTable({
 			headerRow={headerRow}
 			renderRow={(account) => {
 				const deleting = deletingAccountId === account.id;
-				const toggling = togglingAccountId === account.id;
-				// A single pending slot gates every mode switch; other rows must
-				// disable while it is in flight, or their clicks would be
-				// silently dropped by the pending-id hook.
-				const settingAccessMode = setAccessModeAccountId != null;
-				const settingAccessModeHere = setAccessModeAccountId === account.id;
 				const canMutate = canManageTeam || account.user_id === currentUserId;
 				const confirmingDelete = activePendingDeleteId === account.id;
 				const deleteLabel = deleting ? labels.deleting : labels.delete;
-				const toggleLabel = toggling
-					? labels.toggleUpdating
-					: account.is_active
-						? labels.disabled
-						: labels.active;
 
 				return (
 					<WebdavAccountRow
@@ -128,13 +106,8 @@ export function WebdavAccountTable({
 						deleting={deleting}
 						editLabel={labels.edit}
 						confirmingDelete={confirmingDelete}
-						toggling={toggling}
 						readOnlyLabel={labels.readOnly}
 						readWriteLabel={labels.readWrite}
-						setAccessModePending={settingAccessMode}
-						setAccessModePendingHere={settingAccessModeHere}
-						setReadOnlyLabel={labels.setReadOnly}
-						setReadWriteLabel={labels.setReadWrite}
 						onCancelDelete={() => setPendingDeleteId(null)}
 						onConfirmDelete={() => {
 							setPendingDeleteId(null);
@@ -142,9 +115,6 @@ export function WebdavAccountTable({
 						}}
 						onEdit={onEdit}
 						onRequestDelete={() => setPendingDeleteId(account.id)}
-						onSetAccessMode={onSetAccessMode}
-						onToggle={onToggle}
-						toggleLabel={toggleLabel}
 					/>
 				);
 			}}

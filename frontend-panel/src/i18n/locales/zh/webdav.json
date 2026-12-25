@@ -31,11 +31,10 @@
 	"access_mode": "访问模式",
 	"access_mode_read_write": "读写",
 	"access_mode_read_only": "只读",
-	"access_mode_set_read_only": "切换为只读",
-	"access_mode_set_read_write": "切换为读写",
-	"access_mode_updated": "访问模式已更新",
+	"account_enabled": "启用账号",
+	"account_enabled_desc": "关闭后该账号将无法通过 WebDAV 登录",
 	"edit_webdav_account": "编辑 WebDAV 账号",
-	"edit_webdav_account_desc": "修改访问范围或访问模式，保存后立即生效",
+	"edit_webdav_account_desc": "修改访问范围、访问模式或启用状态，保存后立即生效",
 	"webdav_account_updated": "WebDAV 账号已更新",
 	"username_immutable_hint": "用户名作为 WebDAV 登录标识不可修改"
 }

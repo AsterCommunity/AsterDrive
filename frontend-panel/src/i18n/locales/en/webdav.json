@@ -31,11 +31,10 @@
 	"access_mode": "Access mode",
 	"access_mode_read_write": "Read & write",
 	"access_mode_read_only": "Read-only",
-	"access_mode_set_read_only": "Switch to read-only",
-	"access_mode_set_read_write": "Switch to read & write",
-	"access_mode_updated": "Access mode updated",
+	"account_enabled": "Enable account",
+	"account_enabled_desc": "When turned off, this account can no longer sign in over WebDAV.",
 	"edit_webdav_account": "Edit WebDAV Account",
-	"edit_webdav_account_desc": "Adjust the folder scope or access mode. Changes take effect immediately.",
+	"edit_webdav_account_desc": "Adjust the folder scope, access mode, or account status. Changes take effect immediately.",
 	"webdav_account_updated": "WebDAV account updated",
 	"username_immutable_hint": "Username is fixed as the WebDAV login identifier and cannot be changed."
 }

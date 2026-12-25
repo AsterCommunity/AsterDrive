@@ -4,7 +4,7 @@ import { Button } from "@/components/ui/button";
 import { Icon } from "@/components/ui/icon";
 import { TableCell, TableRow } from "@/components/ui/table";
 import { formatDateShort } from "@/lib/format";
-import type { WebdavAccessMode, WebdavAccountInfo } from "@/types/api";
+import type { WebdavAccountInfo } from "@/types/api";
 
 interface WebdavAccountRowProps {
 	account: WebdavAccountInfo;
@@ -20,18 +20,10 @@ interface WebdavAccountRowProps {
 	editLabel: string;
 	readOnlyLabel: string;
 	readWriteLabel: string;
-	setAccessModePending: boolean;
-	setAccessModePendingHere: boolean;
-	setReadOnlyLabel: string;
-	setReadWriteLabel: string;
-	toggling: boolean;
 	onCancelDelete: () => void;
 	onConfirmDelete: () => void;
 	onEdit: (account: WebdavAccountInfo) => void;
 	onRequestDelete: () => void;
-	onSetAccessMode: (id: number, accessMode: WebdavAccessMode) => void;
-	onToggle: (id: number) => void;
-	toggleLabel: string;
 }
 
 export function WebdavAccountRow({
@@ -48,21 +40,12 @@ export function WebdavAccountRow({
 	editLabel,
 	readOnlyLabel,
 	readWriteLabel,
-	setAccessModePending,
-	setAccessModePendingHere,
-	setReadOnlyLabel,
-	setReadWriteLabel,
-	toggling,
 	onCancelDelete,
 	onConfirmDelete,
 	onEdit,
 	onRequestDelete,
-	onSetAccessMode,
-	onToggle,
-	toggleLabel,
 }: WebdavAccountRowProps) {
 	const readOnly = account.access_mode === "read_only";
-	const setAccessModeLabel = readOnly ? setReadWriteLabel : setReadOnlyLabel;
 
 	return (
 		<TableRow key={account.id}>
@@ -134,45 +117,9 @@ export function WebdavAccountRow({
 						onClick={() => onEdit(account)}
 						title={editLabel}
 						aria-label={editLabel}
-						disabled={
-							!canMutate || deleting || toggling || setAccessModePending
-						}
+						disabled={!canMutate || deleting}
 					>
 						<Icon name="PencilSimple" className="size-3.5" />
-					</Button>
-					<Button
-						type="button"
-						variant="outline"
-						size="icon-sm"
-						onClick={() =>
-							onSetAccessMode(account.id, readOnly ? "read_write" : "read_only")
-						}
-						title={setAccessModeLabel}
-						aria-label={setAccessModeLabel}
-						disabled={
-							!canMutate || setAccessModePending || deleting || toggling
-						}
-					>
-						<Icon
-							name={setAccessModePendingHere ? "Spinner" : "Eye"}
-							className={`size-3.5 ${setAccessModePendingHere ? "animate-spin" : ""}`}
-						/>
-					</Button>
-					<Button
-						type="button"
-						variant="outline"
-						size="icon-sm"
-						onClick={() => onToggle(account.id)}
-						title={toggleLabel}
-						aria-label={toggleLabel}
-						disabled={
-							!canMutate || toggling || deleting || setAccessModePending
-						}
-					>
-						<Icon
-							name={toggling ? "Spinner" : "Power"}
-							className={`size-3.5 ${toggling ? "animate-spin" : ""}`}
-						/>
 					</Button>
 					{confirmingDelete ? (
 						<div className="flex items-center gap-2 duration-150 animate-in fade-in zoom-in-95 motion-reduce:animate-none">
@@ -181,7 +128,7 @@ export function WebdavAccountRow({
 								variant="destructive"
 								size="sm"
 								onClick={onConfirmDelete}
-								disabled={!canMutate || deleting || toggling}
+								disabled={!canMutate || deleting}
 							>
 								{deleteLabel}
 							</Button>
@@ -190,7 +137,7 @@ export function WebdavAccountRow({
 								variant="ghost"
 								size="sm"
 								onClick={onCancelDelete}
-								disabled={deleting || toggling}
+								disabled={deleting}
 							>
 								{cancelLabel}
 							</Button>
@@ -203,7 +150,7 @@ export function WebdavAccountRow({
 							onClick={onRequestDelete}
 							title={deleteLabel}
 							aria-label={deleteLabel}
-							disabled={!canMutate || deleting || toggling}
+							disabled={!canMutate || deleting}
 						>
 							<Icon
 								name={deleting ? "Spinner" : "Trash"}

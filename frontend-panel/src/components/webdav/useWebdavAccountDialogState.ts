@@ -13,6 +13,7 @@ interface WebdavAccountDialogState {
 	creating: boolean;
 	editAccessMode: WebdavAccessMode;
 	editDialogOpen: boolean;
+	editIsActive: boolean;
 	editRootFolderId: number | undefined;
 	editingAccount: WebdavAccountInfo | null;
 	newPassword: string;
@@ -38,6 +39,7 @@ type WebdavAccountDialogAction =
 	| { type: "editOpenChanged"; open: boolean }
 	| { type: "editFolderChanged"; folderId: number | undefined }
 	| { type: "editAccessModeChanged"; accessMode: WebdavAccessMode }
+	| { type: "editActiveChanged"; isActive: boolean }
 	| { type: "savingEditChanged"; saving: boolean }
 	| { type: "editCompleted"; closeDialog: boolean }
 	| { type: "testingChanged"; testing: boolean }
@@ -50,6 +52,7 @@ const initialWebdavAccountDialogState: WebdavAccountDialogState = {
 	creating: false,
 	editAccessMode: "read_write",
 	editDialogOpen: false,
+	editIsActive: true,
 	editRootFolderId: undefined,
 	editingAccount: null,
 	newPassword: "",
@@ -114,6 +117,7 @@ function webdavAccountDialogReducer(
 				editingAccount: action.account,
 				editRootFolderId: action.account.root_folder_id ?? undefined,
 				editAccessMode: action.account.access_mode,
+				editIsActive: action.account.is_active,
 				savingEdit: false,
 			};
 		case "editOpenChanged":
@@ -126,6 +130,8 @@ function webdavAccountDialogReducer(
 			return { ...state, editRootFolderId: action.folderId };
 		case "editAccessModeChanged":
 			return { ...state, editAccessMode: action.accessMode };
+		case "editActiveChanged":
+			return { ...state, editIsActive: action.isActive };
 		case "savingEditChanged":
 			return { ...state, savingEdit: action.saving };
 		case "editCompleted":
@@ -164,6 +170,8 @@ export function useWebdavAccountDialogState() {
 			dispatch({ type: "creatingChanged", creating }),
 		setEditAccessMode: (accessMode: WebdavAccessMode) =>
 			dispatch({ type: "editAccessModeChanged", accessMode }),
+		setEditIsActive: (isActive: boolean) =>
+			dispatch({ type: "editActiveChanged", isActive }),
 		setEditDialogOpen: (open: boolean) =>
 			dispatch({ type: "editOpenChanged", open }),
 		setEditRootFolderId: (folderId: number | undefined) =>

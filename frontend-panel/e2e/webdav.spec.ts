@@ -167,6 +167,19 @@ for (const scope of ["personal", "team"] as const) {
 			updates.filter({ hasText: `#${folder.id} → All files` }),
 		).toHaveCount(1);
 		await expect(updates.filter({ hasText: "{{" })).toHaveCount(0);
+
+		await page.goto(
+			team ? `/settings/teams/${team.id}/webdav` : "/settings/webdav",
+		);
+		await edit.click();
+		await dialog.locator("#webdav-edit-active").click();
+		expect(await saveEdit()).toEqual({ is_active: false });
+		await expect(row).toContainText("Disabled");
+
+		await edit.click();
+		await dialog.locator("#webdav-edit-active").click();
+		expect(await saveEdit()).toEqual({ is_active: true });
+		await expect(row).toContainText("Active");
 	});
 }
 

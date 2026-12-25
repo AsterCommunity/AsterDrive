@@ -175,6 +175,30 @@ vi.mock("@/components/ui/label", () => ({
 	}) => <label htmlFor={htmlFor}>{children}</label>,
 }));
 
+vi.mock("@/components/ui/switch", () => ({
+	Switch: ({
+		checked,
+		disabled,
+		id,
+		onCheckedChange,
+	}: {
+		checked?: boolean;
+		disabled?: boolean;
+		id?: string;
+		onCheckedChange?: (value: boolean) => void;
+	}) => (
+		<input
+			checked={checked}
+			disabled={disabled}
+			aria-checked={checked}
+			id={id}
+			role="switch"
+			type="checkbox"
+			onChange={(event) => onCheckedChange?.(event.currentTarget.checked)}
+		/>
+	),
+}));
+
 vi.mock("@/components/ui/select", () => ({
 	Select: ({
 		children,
@@ -329,7 +353,7 @@ describe("WebdavAccountsPage", () => {
 		});
 	});
 
-	it("loads folders on mount, copies the endpoint, and toggles accounts", async () => {
+	it("loads folders on mount, copies the endpoint, and edits account status", async () => {
 		render(<WebdavAccountsPage />);
 
 		await waitFor(() => {
@@ -351,7 +375,9 @@ describe("WebdavAccountsPage", () => {
 		});
 		expect(mockState.toastSuccess).toHaveBeenCalledWith("copied_to_clipboard");
 
-		fireEvent.click(screen.getByTitle("disabled_status"));
+		fireEvent.click(screen.getByTitle("edit"));
+		fireEvent.click(screen.getByRole("switch"));
+		fireEvent.click(screen.getByRole("button", { name: "save" }));
 
 		await waitFor(() => {
 			expect(mockState.update).toHaveBeenCalledWith(11, { is_active: false });
@@ -449,25 +475,7 @@ describe("WebdavAccountsPage", () => {
 		expect(screen.getByText("admin:connection_success")).toBeInTheDocument();
 	});
 
-	it("switches the account access mode from the table row", async () => {
-		render(<WebdavAccountsPage />);
-		await screen.findByText("dav-user");
-
-		fireEvent.click(screen.getByTitle("webdav:access_mode_set_read_write"));
-
-		await waitFor(() => {
-			expect(mockState.update).toHaveBeenCalledWith(11, {
-				access_mode: "read_write",
-			});
-		});
-		expect(mockState.toastSuccess).toHaveBeenCalledWith(
-			"webdav:access_mode_updated",
-		);
-		expect(mockState.reload).toHaveBeenCalledTimes(1);
-		expect(mockState.handleApiError).not.toHaveBeenCalled();
-	});
-
-	it("renders both access modes and switches a read_write account to read-only", async () => {
+	it("renders both access modes in the account table", async () => {
 		mockState.useApiList.mockReturnValue({
 			items: [
 				createAccount({ id: 11, username: "dav-readonly" }),
@@ -490,33 +498,6 @@ describe("WebdavAccountsPage", () => {
 		expect(
 			screen.getByText("webdav:access_mode_read_write"),
 		).toBeInTheDocument();
-
-		fireEvent.click(screen.getByTitle("webdav:access_mode_set_read_only"));
-
-		await waitFor(() => {
-			expect(mockState.update).toHaveBeenCalledWith(12, {
-				access_mode: "read_only",
-			});
-		});
-		expect(mockState.toastSuccess).toHaveBeenCalledWith(
-			"webdav:access_mode_updated",
-		);
-	});
-
-	it("reports access mode switch failures through the api error handler", async () => {
-		mockState.update.mockRejectedValueOnce(new Error("denied"));
-
-		render(<WebdavAccountsPage />);
-		await screen.findByText("dav-user");
-
-		fireEvent.click(screen.getByTitle("webdav:access_mode_set_read_write"));
-
-		await waitFor(() => {
-			expect(mockState.handleApiError).toHaveBeenCalledTimes(1);
-		});
-		expect(mockState.toastSuccess).not.toHaveBeenCalledWith(
-			"webdav:access_mode_updated",
-		);
 	});
 
 	it("edits an account root folder and access mode with a read-only username", async () => {

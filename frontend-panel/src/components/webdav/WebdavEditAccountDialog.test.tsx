@@ -64,6 +64,30 @@ vi.mock("@/components/ui/select", () => ({
 	SelectValue: () => null,
 }));
 
+vi.mock("@/components/ui/switch", () => ({
+	Switch: ({
+		checked,
+		disabled,
+		id,
+		onCheckedChange,
+	}: {
+		checked?: boolean;
+		disabled?: boolean;
+		id?: string;
+		onCheckedChange?: (value: boolean) => void;
+	}) => (
+		<input
+			checked={checked}
+			disabled={disabled}
+			aria-checked={checked}
+			id={id}
+			role="switch"
+			type="checkbox"
+			onChange={(event) => onCheckedChange?.(event.currentTarget.checked)}
+		/>
+	),
+}));
+
 const baseAccount: WebdavAccountInfo = {
 	id: 7,
 	user_id: 1,
@@ -124,6 +148,7 @@ describe("WebdavEditAccountDialog", () => {
 		const onSave = vi.fn();
 		const onRootFolderChange = vi.fn();
 		const onAccessModeChange = vi.fn();
+		const onActiveChange = vi.fn();
 
 		const { rerender } = render(
 			<WebdavEditAccountDialog
@@ -132,11 +157,15 @@ describe("WebdavEditAccountDialog", () => {
 				accessMode="read_only"
 				accessModeLabel="Access mode"
 				accessModeOptions={accessModeOptions}
+				activeHint="Disabled accounts cannot sign in"
+				activeLabel="Enable account"
 				cancelLabel="Cancel"
 				description="Edit scope"
+				isActive
 				loadingLabel="Saving"
 				noFoldersLabel="No folders"
 				onAccessModeChange={onAccessModeChange}
+				onActiveChange={onActiveChange}
 				onOpenChange={vi.fn()}
 				onRootFolderChange={onRootFolderChange}
 				onSave={onSave}
@@ -177,11 +206,15 @@ describe("WebdavEditAccountDialog", () => {
 				accessMode="read_only"
 				accessModeLabel="Access mode"
 				accessModeOptions={accessModeOptions}
+				activeHint="Disabled accounts cannot sign in"
+				activeLabel="Enable account"
 				cancelLabel="Cancel"
 				description="Edit scope"
+				isActive
 				loadingLabel="Saving"
 				noFoldersLabel="No folders"
 				onAccessModeChange={onAccessModeChange}
+				onActiveChange={onActiveChange}
 				onOpenChange={vi.fn()}
 				onRootFolderChange={onRootFolderChange}
 				onSave={onSave}
@@ -202,7 +235,56 @@ describe("WebdavEditAccountDialog", () => {
 		expect(onSave.mock.calls).toStrictEqual([[{ root_folder_id: 20 }]]);
 	});
 
-	it("disables both selects while a save is in flight", () => {
+	it("saves the enabled state only when it differs from the account", () => {
+		const onSave = vi.fn();
+		const onActiveChange = vi.fn();
+		const props = {
+			open: true,
+			account: baseAccount,
+			accessMode: "read_only" as const,
+			accessModeLabel: "Access mode",
+			accessModeOptions,
+			activeHint: "Disabled accounts cannot sign in",
+			activeLabel: "Enable account",
+			cancelLabel: "Cancel",
+			description: "Edit scope",
+			loadingLabel: "Saving",
+			noFoldersLabel: "No folders",
+			onAccessModeChange: vi.fn(),
+			onActiveChange,
+			onOpenChange: vi.fn(),
+			onRootFolderChange: vi.fn(),
+			onSave,
+			rootFolderId: 88,
+			rootFolderLabel: "Access Scope",
+			rootFolderOptions: topLevelOptions,
+			saveLabel: "Save",
+			saving: false,
+			title: "Edit WebDAV Account",
+			usernameHint: "Immutable",
+			usernameLabel: "Username",
+		};
+		const { rerender } = render(
+			<WebdavEditAccountDialog {...props} isActive />,
+		);
+
+		const activeSwitch = screen.getByLabelText("Enable account");
+		expect(activeSwitch).toBeChecked();
+		expect(screen.getByRole("button", { name: "Save" })).toBeDisabled();
+		fireEvent.click(activeSwitch);
+		expect(onActiveChange).toHaveBeenCalledWith(false);
+
+		rerender(<WebdavEditAccountDialog {...props} isActive={false} />);
+		const saveButton = screen.getByRole("button", { name: "Save" });
+		expect(saveButton).toBeEnabled();
+		fireEvent.click(saveButton);
+		expect(onSave.mock.calls).toStrictEqual([[{ is_active: false }]]);
+
+		rerender(<WebdavEditAccountDialog {...props} isActive />);
+		expect(screen.getByRole("button", { name: "Save" })).toBeDisabled();
+	});
+
+	it("disables all fields while a save is in flight", () => {
 		render(
 			<WebdavEditAccountDialog
 				open
@@ -210,11 +292,15 @@ describe("WebdavEditAccountDialog", () => {
 				accessMode="read_write"
 				accessModeLabel="Access mode"
 				accessModeOptions={accessModeOptions}
+				activeHint="Disabled accounts cannot sign in"
+				activeLabel="Enable account"
 				cancelLabel="Cancel"
 				description="Edit scope"
+				isActive
 				loadingLabel="Saving"
 				noFoldersLabel="No folders"
 				onAccessModeChange={vi.fn()}
+				onActiveChange={vi.fn()}
 				onOpenChange={vi.fn()}
 				onRootFolderChange={vi.fn()}
 				onSave={vi.fn()}
@@ -232,6 +318,7 @@ describe("WebdavEditAccountDialog", () => {
 		for (const select of screen.getAllByTestId("mock-select")) {
 			expect(select).toBeDisabled();
 		}
+		expect(screen.getByLabelText("Enable account")).toBeDisabled();
 		expect(screen.getByRole("button", { name: "Cancel" })).toBeDisabled();
 		expect(screen.getByRole("button", { name: "Saving" })).toBeDisabled();
 	});

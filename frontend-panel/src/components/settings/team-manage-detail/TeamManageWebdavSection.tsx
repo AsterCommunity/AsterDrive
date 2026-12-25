@@ -19,11 +19,7 @@ import { absoluteAppUrl } from "@/lib/publicSiteUrl";
 import { webdavEndpointPath } from "@/lib/webdav";
 import { createFileService } from "@/services/fileService";
 import { webdavAccountService } from "@/services/webdavAccountService";
-import type {
-	FolderListItem,
-	UpdateWebdavAccountRequest,
-	WebdavAccessMode,
-} from "@/types/api";
+import type { FolderListItem, UpdateWebdavAccountRequest } from "@/types/api";
 
 interface TeamManageWebdavSectionProps {
 	canManageTeam: boolean;
@@ -62,14 +58,6 @@ export function TeamManageWebdavSection({
 	const {
 		pendingId: deletingAccountId,
 		runWithPending: runWithDeletingAccount,
-	} = usePendingId<number>();
-	const {
-		pendingId: togglingAccountId,
-		runWithPending: runWithTogglingAccount,
-	} = usePendingId<number>();
-	const {
-		pendingId: settingAccessModeAccountId,
-		runWithPending: runWithSettingAccessMode,
 	} = usePendingId<number>();
 	const recentCredentials = dialogState.showPassword;
 
@@ -211,38 +199,6 @@ export function TeamManageWebdavSection({
 		});
 	};
 
-	const handleToggle = async (id: number) => {
-		const account = accounts.find((item) => item.id === id);
-		if (!account) return;
-		await runWithTogglingAccount(id, async () => {
-			try {
-				await webdavAccountService.updateForTeam(teamId, id, {
-					is_active: !account.is_active,
-				});
-				void reload();
-			} catch (err) {
-				handleApiError(err);
-			}
-		});
-	};
-
-	const handleSetAccessMode = async (
-		id: number,
-		accessMode: WebdavAccessMode,
-	) => {
-		await runWithSettingAccessMode(id, async () => {
-			try {
-				await webdavAccountService.updateForTeam(teamId, id, {
-					access_mode: accessMode,
-				});
-				toast.success(t("webdav:access_mode_updated"));
-				void reload();
-			} catch (err) {
-				handleApiError(err);
-			}
-		});
-	};
-
 	const handleTest = async () => {
 		const latestCredentials = recentCredentials.at(-1);
 		if (!latestCredentials) return;
@@ -309,14 +265,8 @@ export function TeamManageWebdavSection({
 				canManageTeam={canManageTeam}
 				currentUserId={currentUserId}
 				deletingAccountId={deletingAccountId}
-				togglingAccountId={togglingAccountId}
-				setAccessModeAccountId={settingAccessModeAccountId}
 				onDelete={(accountId) => void handleDelete(accountId)}
 				onEdit={dialogState.openEditDialog}
-				onToggle={(accountId) => void handleToggle(accountId)}
-				onSetAccessMode={(accountId, accessMode) =>
-					void handleSetAccessMode(accountId, accessMode)
-				}
 				labels={{
 					accessMode: t("webdav:access_mode"),
 					accessScope: t("webdav:access_scope"),
@@ -334,10 +284,7 @@ export function TeamManageWebdavSection({
 					owner: t("settings:settings_team_webdav_owner"),
 					readOnly: t("webdav:access_mode_read_only"),
 					readWrite: t("webdav:access_mode_read_write"),
-					setReadOnly: t("webdav:access_mode_set_read_only"),
-					setReadWrite: t("webdav:access_mode_set_read_write"),
 					status: t("core:status"),
-					toggleUpdating: t("admin:webdav_account_updating"),
 					username: t("core:username"),
 				}}
 			/>
@@ -383,7 +330,11 @@ export function TeamManageWebdavSection({
 				accessMode={dialogState.editAccessMode}
 				accessModeLabel={t("webdav:access_mode")}
 				accessModeOptions={accessModeOptions}
+				activeHint={t("webdav:account_enabled_desc")}
+				activeLabel={t("webdav:account_enabled")}
+				isActive={dialogState.editIsActive}
 				onAccessModeChange={dialogState.setEditAccessMode}
+				onActiveChange={dialogState.setEditIsActive}
 				rootFolderLabel={t("webdav:access_scope")}
 				rootFolderOptions={rootFolderOptions}
 				rootFolderId={dialogState.editRootFolderId}

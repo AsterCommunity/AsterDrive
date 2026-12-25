@@ -225,6 +225,30 @@ describe("WebDAV creation draft ownership", () => {
 	);
 });
 
+describe("WebDAV edit draft state", () => {
+	it("initializes the enabled state from the opened account and accepts edits", () => {
+		const { result } = renderHook(() => useWebdavAccountDialogState());
+		act(() =>
+			result.current.openEditDialog({
+				id: 3,
+				user_id: 1,
+				team_id: null,
+				username: "disabled-dav",
+				root_folder_id: null,
+				root_folder_path: null,
+				access_mode: "read_write",
+				is_active: false,
+				created_at: "2026-03-29T00:00:00Z",
+				updated_at: "2026-03-29T00:00:00Z",
+				user: null,
+			}),
+		);
+		expect(result.current.editIsActive).toBe(false);
+		act(() => result.current.setEditIsActive(true));
+		expect(result.current.editIsActive).toBe(true);
+	});
+});
+
 describe.each(["personal", "team"])("%s WebDAV dialog lifecycle", (scope) => {
 	beforeEach(() => {
 		vi.clearAllMocks();

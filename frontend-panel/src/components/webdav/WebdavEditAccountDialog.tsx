@@ -19,6 +19,7 @@ import {
 	SelectTrigger,
 	SelectValue,
 } from "@/components/ui/select";
+import { Switch } from "@/components/ui/switch";
 import type {
 	UpdateWebdavAccountRequest,
 	WebdavAccessMode,
@@ -33,11 +34,15 @@ interface WebdavEditAccountDialogProps {
 		label: string;
 		value: WebdavAccessMode;
 	}>;
+	activeHint: string;
+	activeLabel: string;
 	cancelLabel: string;
 	description: string;
+	isActive: boolean;
 	loadingLabel: string;
 	noFoldersLabel: string;
 	onAccessModeChange: (accessMode: WebdavAccessMode) => void;
+	onActiveChange: (isActive: boolean) => void;
 	onOpenChange: (open: boolean) => void;
 	onRootFolderChange: (folderId: number | undefined) => void;
 	onSave: (changes: UpdateWebdavAccountRequest) => void;
@@ -105,11 +110,15 @@ function WebdavEditAccountDialogContent({
 	accessMode,
 	accessModeLabel,
 	accessModeOptions,
+	activeHint,
+	activeLabel,
 	cancelLabel,
 	description,
+	isActive,
 	loadingLabel,
 	noFoldersLabel,
 	onAccessModeChange,
+	onActiveChange,
 	onOpenChange,
 	onRootFolderChange,
 	onSave,
@@ -134,6 +143,9 @@ function WebdavEditAccountDialogContent({
 	}
 	if (accessMode !== account.access_mode) {
 		changes.access_mode = accessMode;
+	}
+	if (isActive !== account.is_active) {
+		changes.is_active = isActive;
 	}
 
 	return (
@@ -203,6 +215,18 @@ function WebdavEditAccountDialogContent({
 						{mergedRootFolderOptions.length === 1 ? (
 							<p className="text-xs text-muted-foreground">{noFoldersLabel}</p>
 						) : null}
+					</div>
+					<div className="space-y-1.5">
+						<div className="flex items-center gap-2">
+							<Switch
+								id="webdav-edit-active"
+								checked={isActive}
+								disabled={saving}
+								onCheckedChange={onActiveChange}
+							/>
+							<Label htmlFor="webdav-edit-active">{activeLabel}</Label>
+						</div>
+						<p className="text-xs text-muted-foreground">{activeHint}</p>
 					</div>
 				</div>
 				<DialogFooter>

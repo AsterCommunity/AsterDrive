@@ -26,7 +26,6 @@
 	"webdav_account_created": "WebDAV 账号已创建",
 	"webdav_account_deleted": "WebDAV 账号已删除",
 	"webdav_account_deleting": "WebDAV 账号删除中...",
-	"webdav_account_updating": "WebDAV 账号更新中...",
 	"lock_releasing": "锁释放中...",
 	"lock_released": "锁已释放",
 	"expired_locks_cleaned": "已清理 {{count}} 个过期锁",
