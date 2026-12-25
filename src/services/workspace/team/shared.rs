@@ -22,7 +22,6 @@ use crate::services::commit_effects::{CommitEffects, StorageTopologyReload};
 use crate::services::{user::account, user::profile};
 use aster_drive_model::entities::{team, team_member, user};
 use aster_drive_model::types::TeamMemberRole;
-use aster_forge_validation::filename::char_count;
 
 use super::{
     AdminTeamInfo, CreateTeamInput, TeamInfo, TeamMemberInfo, TeamMemberListFilters,
@@ -51,7 +50,7 @@ pub(crate) fn validate_team_name(name: &str) -> Result<String> {
     if normalized.is_empty() {
         return Err(AsterError::validation_error("team name cannot be empty"));
     }
-    if char_count(normalized) > 128 {
+    if normalized.chars().count() > 128 {
         return Err(AsterError::validation_error(
             "team name must be at most 128 characters",
         ));
@@ -487,7 +486,7 @@ pub(super) async fn create_team_record(
     };
     let now = Utc::now();
 
-    let created_team = transaction::with_effects(
+    let created_team = transaction::with_transaction_effects(
         state.writer_db(),
         CommitEffects::new(state),
         async |txn, effects| {

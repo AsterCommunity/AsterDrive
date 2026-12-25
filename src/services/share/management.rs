@@ -73,7 +73,7 @@ pub(crate) async fn create_share_in_scope(
         _ => None,
     };
 
-    let created = transaction::with_effects(db, CommitEffects::new(state), async |txn, effects| {
+    let created = transaction::with_transaction_effects(db, CommitEffects::new(state), async |txn, effects| {
         let result: Result<share::Model> = async {
             lock_share_resource_in_scope(txn, scope, file_id, folder_id).await?;
 
@@ -332,7 +332,7 @@ pub(crate) async fn batch_delete_shares_in_scope(
             .iter()
             .filter_map(|share_id| share_map.get(share_id).map(|share| share.token.clone()))
             .collect();
-        transaction::with_effects(
+        transaction::with_transaction_effects(
             state.writer_db(),
             CommitEffects::new(state),
             async |txn, effects| {
