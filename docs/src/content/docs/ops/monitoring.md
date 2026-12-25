@@ -16,6 +16,15 @@ GET /health/metrics
 
 输出是 Prometheus text exposition，覆盖 HTTP、数据库、上传下载、后台任务、存储驱动、认证事件和进程资源。
 
+## 健康检查接口
+
+- `GET /health`：存活检查
+- `GET /health/ready`：就绪检查
+- `GET /health/metrics`：需要编译 `metrics` feature 并设置 `[observability.prometheus].enabled = true`，见下文
+- `GET /health/memory`：堆内存统计，仅在 debug 构建且启用 `openapi` feature 时注册（源码用 `#[cfg(all(debug_assertions, feature = "openapi"))]` 门控）；release 构建无论配置如何都不会提供这个路由
+
+`/health/memory` 是开发调试和 OpenAPI 导出用的诊断接口，不要把它写进生产监控或就绪探测。
+
 ## 启用 metrics feature
 
 从源码构建时使用：

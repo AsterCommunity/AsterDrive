@@ -16,6 +16,15 @@ GET /health/metrics
 
 under the health check path. The output is Prometheus text exposition and covers HTTP, database, uploads and downloads, background tasks, storage drivers, authentication events, and process resources.
 
+## Health Endpoints
+
+- `GET /health`: liveness check
+- `GET /health/ready`: readiness check
+- `GET /health/metrics`: requires the `metrics` Cargo feature and `[observability.prometheus].enabled = true`, see below
+- `GET /health/memory`: heap statistics, registered only in debug builds with the `openapi` feature (gated by `#[cfg(all(debug_assertions, feature = "openapi"))]` in the source); release builds never serve this route, whatever the configuration
+
+`/health/memory` is a development diagnostic used for debugging and OpenAPI export. Do not put it in production monitoring or readiness probes.
+
 ## Enable the Metrics Feature
 
 When building from source, use:

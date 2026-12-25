@@ -15,9 +15,12 @@ title: "升级与版本迁移"
 不管你用哪种部署方式，升级前都该做：
 
 1. **看 [更新日志](https://github.com/AsterCommunity/AsterDrive/blob/master/CHANGELOG.md) 对应版本段** —— 重点看 `Changed` / `Removed` / `Deprecated` 三节
-2. **完整备份一次** —— 至少包括 `data/config.toml`、数据库、所有本地存储目录；`config.toml` 里的登录签名密钥和 MFA 加密密钥都要保留，详见 [备份与恢复](./backup/)
+2. **完整备份一次** —— 至少包括 `data/config.toml`、数据库、所有本地存储目录；`config.toml` 里的登录签名密钥和加密密钥都要保留，详见 [备份与恢复](./backup/)
 3. **确认数据库账号有 DDL 权限** —— 启动时会自动跑 migration，账号没 `CREATE` / `ALTER` 权限会失败
-4. **预估停机窗口** —— 小型部署几十秒；如果数据库已有大量数据，看下文 MySQL 章节
+4. **确认数据库服务器满足最低版本** —— 运行 `SELECT VERSION()`：MySQL 需要 8.0.19 或更高版本；MariaDB 和 TiDB 不受支持。开启二进制日志时，`binlog_format` 必须是 `ROW` 或 `MIXED`。版本低于 8.0.19 的 MySQL 会在新版本打开连接时被拒绝，请先升级数据库服务器
+5. **预估停机窗口** —— 小型部署几十秒；如果数据库已有大量数据，看下文 MySQL 章节
+
+升级到 AsterForge 运行时版本时，上面的通用清单之外还要按[升级到 AsterForge 运行时](/ops/upgrade-forge/)逐项检查（停止实例、配置文件迁移、主密钥、Redis 和登录变化等）。
 
 如果你管理的是生产环境，建议先在测试环境完整跑一遍升级流程，再正式升级。
 
@@ -85,7 +88,9 @@ sudo -u asterdrive ./aster_drive database-migrate
 ## MySQL 大表 ALTER 注意事项
 
 :::caution[数据量大的部署需要预留维护窗口]
-某些版本的 migration 会对多个表执行 `ALTER TABLE`。数据库会根据自身版本和表结构选择 DDL 算法，部分操作可能触发整表 rebuild 或持有较长时间的 metadata lock。AsterDrive 支持 MySQL 8.0.13 及以上版本，持续集成使用 MySQL 8.4；使用其他受支持的 MySQL 版本时，升级前应按实际数据量演练。完整边界见[数据库配置的版本支持表](/reference/config/database/#%E6%95%B0%E6%8D%AE%E5%BA%93%E7%89%88%E6%9C%AC%E6%94%AF%E6%8C%81)。
+某些版本的 migration 会对多个表执行 `ALTER TABLE`。数据库会根据自身版本和表结构选择 DDL 算法，部分操作可能触发整表 rebuild 或持有较长时间的 metadata lock。AsterDrive 支持 MySQL 8.0.19 及以上版本，持续集成使用 MySQL 8.4；使用其他受支持的 MySQL 版本时，升级前应按实际数据量演练。
+
+升级前先在 MySQL 上执行 `SELECT VERSION()`：低于 8.0.19 的服务器会被新版本拒绝启动，必须先升级 MySQL。开启二进制日志（`log_bin`）时，`binlog_format` 必须是 `ROW` 或 `MIXED`，`STATEMENT` 同样会被拒绝。完整边界见[数据库配置的版本支持表](/reference/config/database/#%E6%95%B0%E6%8D%AE%E5%BA%93%E7%89%88%E6%9C%AC%E6%94%AF%E6%8C%81)。
 :::
 
 如果你的 MySQL 部署数据量较大：

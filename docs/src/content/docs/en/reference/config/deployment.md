@@ -35,7 +35,6 @@ endpoint = "redis://redis:6379/0"
 [config_sync]
 backend = "redis"
 endpoint = "redis://redis:6379/0"
-topic = "aster_drive.config_reload"
 ```
 
 `internal_endpoint` must be an absolute `http`/`https` URL directly reachable from every other Primary and uniquely identify this instance, without a query or fragment. Do not use the shared load-balancer address. `internal_proxy_secret` must contain at least 32 characters and be identical on every Primary. Leaving both empty creates a direct-only cluster; setting only one fails static configuration validation.

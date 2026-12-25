@@ -15,7 +15,7 @@ Deployment answers "how to get it running". This section answers **what comes af
 | Before production launch | [Production Launch Checklist](/en/ops/launch-checklist/) |
 | Day-to-day observation | [Monitoring and Grafana](/en/ops/monitoring/), [Capacity Planning](/en/ops/capacity/) |
 | Data safety | [Backup and Restore](/en/ops/backup/) |
-| Version changes | [Upgrade and Version Migration](/en/ops/upgrade/) |
+| Version changes | [Upgrade and Version Migration](/en/ops/upgrade/) / [Upgrading to the AsterForge Runtime](/en/ops/upgrade-forge/) |
 | Something is broken | [Troubleshooting](/en/ops/troubleshooting/) |
 | Command-line work | [Operations CLI](/en/ops/cli/): doctor, offline configuration, node enroll, cross-database migration |
 
