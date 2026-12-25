@@ -15,6 +15,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 - **移除 WebDAV 账号窄端点 toggle 与 access-mode** — `POST /api/v1/webdav-accounts/{id}/toggle`、`POST /api/v1/webdav-accounts/{id}/access-mode` 及团队对应端点已移除，改用 `PATCH` 的 `is_active` 或 `access_mode` 字段；面板行内与弹窗操作统一走更新接口。历史 `webdav_account_toggle`、`webdav_account_access_mode_update`、`team_webdav_account_toggle`、`team_webdav_account_access_mode_update` 审计记录仍可读取。（#777）
 
+### Fixed
+
+- **REST API 拒绝 WebDAV 无法写成 XML 的属性名** — `PUT /api/v1/properties/{entity_type}/{entity_id}` 此前只校验 `namespace` 与 `name` 的长度，`my prop`、`1abc` 这类名字会让包含该文件或其父目录的 WebDAV `allprop`/`propname` PROPFIND 无法把属性名写成 XML 元素而失败。现在 API 用 `aster_forge_xml::is_valid_xml_local_name` 校验 `name`，用 `is_valid_xml_namespace_name` 校验非空 `namespace`，不合法时返回 `400` 且错误消息指出是哪个字段；空 `namespace` 仍允许。已按旧名存储的属性仍可通过 REST 列出和删除，PROPFIND 会跳过它们并记录警告。（#863）
+
 ## [v0.7.4] - 2026-12-22
 
 ### Security

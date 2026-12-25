@@ -726,6 +726,79 @@ async fn test_db_lock_system_replaces_expired_locks_and_rejects_active_conflicts
     );
 }
 
+/// A lock that expired before the refresh transaction cannot be brought back (RFC 4918 9.10.6, #950).
+#[actix_web::test]
+async fn test_db_lock_system_refresh_refuses_expired_lock() {
+    use aster_drive::db::repository::lock_repo;
+    use aster_drive::services::files::file;
+    use aster_drive::webdav::backend::lock::DbLockSystem;
+
+    let state = common::setup().await;
+    let user = common::create_test_account(
+        &state,
+        "dav-refresh-expired",
+        "dav-refresh-expired@example.com",
+        "pass1234",
+    )
+    .await
+    .unwrap();
+    let temp_path = write_temp_fixture("refresh-expired.txt", "refresh expired lock content");
+    file::store_from_temp(
+        &state,
+        user.id,
+        file::StoreFromTempRequest::new(
+            None,
+            "refresh-expired.txt",
+            &temp_path,
+            "refresh expired lock content".len() as i64,
+        ),
+    )
+    .await
+    .unwrap();
+
+    let lock_system = DbLockSystem::new(state.clone(), user.id, None);
+    let path = DavPath::new("/refresh-expired.txt").unwrap();
+    let target = resolve_target(&state, user.id, &path).await;
+    let credentials = credentials_for(user.id);
+    let lock = acquire(
+        &lock_system,
+        &state,
+        user.id,
+        &path,
+        &credentials,
+        DavLockScope::Exclusive,
+        DavTreeDepth::Zero,
+        Duration::from_secs(60),
+    )
+    .await
+    .lock;
+
+    let expired_at = chrono::Utc::now() - chrono::Duration::seconds(60);
+    lock_repo::refresh(state.writer_db(), &lock.token, Some(expired_at))
+        .await
+        .unwrap()
+        .expect("the acquired lock should exist");
+    let before = lock_repo::find_by_token(state.writer_db(), &lock.token)
+        .await
+        .unwrap()
+        .expect("the expiring lock should still exist");
+
+    aster_forge_webdav::testing::assert_refresh_refuses_expired_lock(
+        &lock_system,
+        &target,
+        &lock.token,
+        Duration::from_secs(300),
+    )
+    .await;
+
+    let after = lock_repo::find_by_token(state.writer_db(), &lock.token)
+        .await
+        .unwrap()
+        .expect("a refused refresh must leave the row in place");
+    assert_eq!(after.timeout_at, Some(expired_at));
+    assert_eq!(after.timeout_at, before.timeout_at);
+}
+
 #[actix_web::test]
 async fn test_db_lock_system_allows_shared_locks_and_keeps_locked_until_last_unlock() {
     use aster_drive::db::repository::lock_repo;

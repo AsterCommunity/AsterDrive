@@ -15,6 +15,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 - **Removed the narrow WebDAV account toggle and access-mode endpoints** — `POST /api/v1/webdav-accounts/{id}/toggle`, `POST /api/v1/webdav-accounts/{id}/access-mode`, and their team counterparts are removed; use `PATCH` with `is_active` or `access_mode` instead. The panel uses the unified update endpoint for row and dialog changes. Historical `webdav_account_toggle`, `webdav_account_access_mode_update`, `team_webdav_account_toggle`, and `team_webdav_account_access_mode_update` audit rows remain readable. (#777)
 
+### Fixed
+
+- **REST API refuses property names WebDAV cannot write as XML** — `PUT /api/v1/properties/{entity_type}/{entity_id}` validated only the length of `namespace` and `name`, so names such as `my prop` or `1abc` made every WebDAV `allprop`/`propname` PROPFIND listing that file or its parent fail to write the name as an XML element. The API now validates `name` with `aster_forge_xml::is_valid_xml_local_name` and a non-empty `namespace` with `is_valid_xml_namespace_name`, answering `400` with a message that names the invalid field; an empty namespace stays allowed. Properties already stored under such a name still list and delete through REST, and PROPFIND leaves them out with a warning. (#863)
+
 ## [v0.7.4] - 2026-12-22
 
 ### Security
