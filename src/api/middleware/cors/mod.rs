@@ -2,10 +2,14 @@
 
 mod constants;
 
+use std::sync::Arc;
+
 use actix_web::{Error, HttpResponse, ResponseError, dev::ServiceRequest, web};
-use aster_forge_middleware::actix::cors::{
-    CorsMiddlewareError, CorsMiddlewareErrorKind, CorsRejection, RuntimeCors as ForgeRuntimeCors,
-    RuntimeCorsConfig, RuntimeCorsPolicy,
+use aster_forge_middleware::cors::actix::{
+    RuntimeCors as ForgeRuntimeCors, RuntimeCorsConfig,
+};
+use aster_forge_middleware::cors::{
+    CorsMiddlewareError, CorsMiddlewareErrorKind, CorsRejection, RuntimeCorsPolicy,
 };
 
 use self::constants::{ALLOWED_HEADERS, ALLOWED_METHODS, EXPOSE_HEADERS};
@@ -38,13 +42,13 @@ fn cors_rejection_response(reason: CorsRejection) -> HttpResponse {
     AsterError::auth_forbidden(message).error_response()
 }
 
-fn resolve_runtime_policy(req: &ServiceRequest) -> Result<RuntimeCorsPolicy, Error> {
+fn resolve_runtime_policy(req: &ServiceRequest) -> Result<Arc<RuntimeCorsPolicy>, Error> {
     let state = req
         .app_data::<web::Data<PrimaryAppState>>()
         .ok_or_else(|| AsterError::internal_error("PrimaryAppState not found"))?;
-    Ok(crate::config::cors::runtime_cors_policy(
+    Ok(Arc::new(crate::config::cors::runtime_cors_policy(
         state.runtime_config(),
-    ))
+    )))
 }
 
 fn is_cors_exempt_path(path: &str) -> bool {
@@ -64,11 +68,13 @@ fn map_cors_error(error: CorsMiddlewareError) -> Error {
             error.message()
         ))
         .into(),
-        CorsMiddlewareErrorKind::InvalidResponse => AsterError::internal_error(format!(
-            "invalid CORS response headers: {}",
-            error.message()
-        ))
-        .into(),
+        CorsMiddlewareErrorKind::InvalidResponse | CorsMiddlewareErrorKind::InvalidPolicy => {
+            AsterError::internal_error(format!(
+                "invalid CORS response headers: {}",
+                error.message()
+            ))
+            .into()
+        }
     }
 }
 
@@ -76,7 +82,7 @@ fn map_cors_error(error: CorsMiddlewareError) -> Error {
 mod tests {
     use super::*;
     use actix_web::{App, body::to_bytes, http::header, test};
-    use aster_forge_middleware::actix::cors::CorsAllowedOrigins;
+    use aster_forge_middleware::cors::{CorsAllowedOrigins, RuntimeCorsPolicy};
 
     #[actix_web::test]
     async fn response_header_failures_remain_internal_errors_and_preserve_diagnostic_boundary() {
@@ -85,12 +91,13 @@ mod tests {
                 App::new().wrap(ForgeRuntimeCors::new(
                     RuntimeCorsConfig::new(
                         |_| {
-                            Ok(RuntimeCorsPolicy {
+                            Ok(Arc::new(RuntimeCorsPolicy {
                                 enabled: true,
                                 allowed_origins: CorsAllowedOrigins::List(vec![]),
                                 allow_credentials: false,
                                 max_age_secs: 0,
-                            })
+                                public_origins: Default::default(),
+                            }))
                         },
                         |_| false,
                         map_cors_error,
