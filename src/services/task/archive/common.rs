@@ -156,32 +156,32 @@ pub(super) async fn create_folder_exact_in_scope(
 
     let now = Utc::now();
     let created_by_username = load_scope_actor_username(state.writer_db(), scope).await?;
-    let txn = aster_forge_db::transaction::begin(state.writer_db()).await?;
-    publication.lock_owner(&txn).await?;
-    if let Some(folder) = publication.find_folder(&txn).await? {
-        aster_forge_db::transaction::commit(txn).await?;
-        return Ok(folder);
-    }
-    let folder = crate::services::workspace::activity::create_folder(
-        &txn,
-        folder::ActiveModel {
-            name: Set(name),
-            parent_id: Set(parent_id),
-            team_id: Set(scope.team_id()),
-            owner_user_id: Set(scope.owner_user_id()),
-            created_by_user_id: Set(Some(scope.actor_user_id())),
-            created_by_username: Set(created_by_username),
-            policy_id: Set(None),
-            created_at: Set(now),
-            updated_at: Set(now),
-            ..Default::default()
-        },
-        crate::services::workspace::activity::ActivitySource::Task,
-    )
-    .await?;
-    publication.insert_folder(&txn, &folder).await?;
-    aster_forge_db::transaction::commit(txn).await?;
-    Ok(folder)
+    aster_forge_db::transaction::with_transaction(state.writer_db(), async |txn| {
+        publication.lock_owner(txn).await?;
+        if let Some(folder) = publication.find_folder(txn).await? {
+            return Ok(folder);
+        }
+        let folder = crate::services::workspace::activity::create_folder(
+            txn,
+            folder::ActiveModel {
+                name: Set(name),
+                parent_id: Set(parent_id),
+                team_id: Set(scope.team_id()),
+                owner_user_id: Set(scope.owner_user_id()),
+                created_by_user_id: Set(Some(scope.actor_user_id())),
+                created_by_username: Set(created_by_username),
+                policy_id: Set(None),
+                created_at: Set(now),
+                updated_at: Set(now),
+                ..Default::default()
+            },
+            crate::services::workspace::activity::ActivitySource::Task,
+        )
+        .await?;
+        publication.insert_folder(txn, &folder).await?;
+        Ok::<_, AsterError>(folder)
+    })
+    .await
 }
 
 async fn resolve_unique_folder_name_in_scope(
@@ -589,14 +589,6 @@ mod tests {
             } else {
                 Err(aster_forge_tasks::TaskStop::RenewalTimedOut)
             }
-        }
-
-        fn stop_requested(
-            &self,
-        ) -> std::pin::Pin<
-            Box<dyn std::future::Future<Output = aster_forge_tasks::TaskStop> + Send + '_>,
-        > {
-            Box::pin(std::future::pending())
         }
 
         fn progress<'a>(

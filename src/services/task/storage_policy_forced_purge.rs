@@ -533,6 +533,66 @@ fn resource_scope_for_file(file: &file::Model) -> Result<((u8, i64), WorkspaceRe
     }
 }
 
+/// Binds destructive confirmation to the current policy, references, and blockers.
+fn build_forced_purge_preview(
+    policy: &storage_policy::Model,
+    blobs: file_repo::StoragePolicyBlobSummary,
+    impact: file_repo::StoragePolicyPurgeImpact,
+    placement_target_count: u64,
+    upload_session_count: u64,
+) -> Result<StoragePolicyForcedPurgePreview> {
+    #[derive(Serialize)]
+    struct ImpactIdentity<'a> {
+        policy_id: i64,
+        policy_name: &'a str,
+        policy_updated_at: chrono::DateTime<chrono::Utc>,
+        blob_count: i64,
+        blob_total_bytes: i64,
+        file_count: i64,
+        trash_file_count: i64,
+        affected_revision_count: i64,
+        affected_logical_bytes: i64,
+        direct_share_count: i64,
+        placement_target_count: u64,
+        upload_session_count: u64,
+    }
+
+    let identity = ImpactIdentity {
+        policy_id: policy.id,
+        policy_name: &policy.name,
+        policy_updated_at: policy.updated_at,
+        blob_count: blobs.count,
+        blob_total_bytes: blobs.total_size,
+        file_count: impact.file_count,
+        trash_file_count: impact.trash_file_count,
+        affected_revision_count: impact.affected_revision_count,
+        affected_logical_bytes: impact.affected_logical_bytes,
+        direct_share_count: impact.direct_share_count,
+        placement_target_count,
+        upload_session_count,
+    };
+    let encoded = serde_json::to_vec(&identity).map_err(|error| {
+        AsterError::internal_error(format!("serialize forced purge impact: {error}"))
+    })?;
+    Ok(StoragePolicyForcedPurgePreview {
+        policy_id: policy.id,
+        policy_name: policy.name.clone(),
+        policy_updated_at: policy.updated_at,
+        blob_count: blobs.count,
+        blob_total_bytes: blobs.total_size,
+        file_count: impact.file_count,
+        trash_file_count: impact.trash_file_count,
+        affected_revision_count: impact.affected_revision_count,
+        affected_logical_bytes: impact.affected_logical_bytes,
+        direct_share_count: impact.direct_share_count,
+        placement_target_count,
+        upload_session_count,
+        can_start: placement_target_count == 0,
+        confirmation_phrase: format!("DELETE {}", policy.name),
+        impact_digest: sha256_hex(&encoded),
+    })
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

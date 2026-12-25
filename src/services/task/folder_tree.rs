@@ -665,7 +665,7 @@ async fn finalize_operation(
     context.ensure_active()?;
     let now = Utc::now();
     let marker = operation_lock_marker(task_id);
-    let (task_result, original_parent_id, restored_parent_id) = transaction::with_effects(
+    let (task_result, _original_parent_id, _restored_parent_id) = transaction::with_effects(
         state.writer_db(),
         StorageCommitEffects::new(state),
         async |txn, effects| {

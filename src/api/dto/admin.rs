@@ -9,7 +9,7 @@ use validator::{Validate, ValidationError};
 use crate::api::pagination::{
     AdminAuditLogSortBy, AdminFileBlobSortBy, AdminFileSortBy, AdminLockSortBy,
     AdminPolicyGroupSortBy, AdminPolicySortBy, AdminRemoteNodeSortBy, AdminShareSortBy,
-    AdminTaskSortBy, AdminTeamSortBy, AdminUserSortBy,
+    AdminTeamSortBy, AdminUserSortBy,
 };
 use aster_forge_api::SortOrder;
 
@@ -472,22 +472,6 @@ pub struct AdminTaskListQuery {
     pub kind: Option<aster_drive_model::types::BackgroundTaskKind>,
     /// Filter by background task lifecycle status.
     pub status: Option<aster_drive_model::types::BackgroundTaskStatus>,
-    /// Sort key; defaults to `updated_at` when omitted.
-    pub sort_by: Option<AdminTaskSortBy>,
-    /// Sort direction; defaults to descending when omitted.
-    pub sort_order: Option<SortOrder>,
-}
-
-impl AdminTaskListQuery {
-    /// Effective sort key, falling back to `updated_at`.
-    pub fn sort_by(&self) -> AdminTaskSortBy {
-        self.sort_by.unwrap_or(AdminTaskSortBy::UpdatedAt)
-    }
-
-    /// Effective sort direction, falling back to descending.
-    pub fn sort_order(&self) -> SortOrder {
-        self.sort_order.unwrap_or(SortOrder::Desc)
-    }
 }
 
 /// Cleanup completed background tasks by admin-specified conditions.

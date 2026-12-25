@@ -1,3 +1,37 @@
+//! Admin-triggered file blob maintenance tasks.
+
+use std::collections::{HashMap, HashSet};
+use std::num::NonZeroU32;
+use std::sync::Arc;
+
+use aster_forge_tasks::{
+    TaskContext, TaskFailure, TaskHandler, TaskKind, TaskKindName, TaskLaneName, TaskProgress,
+    TaskRun, TaskStepSpec, TaskStepInfo, set_task_step_active, set_task_step_skipped,
+    set_task_step_succeeded,
+};
+use chrono::Utc;
+use sea_orm::{ColumnTrait, EntityTrait, PaginatorTrait, QueryFilter, QueryOrder, QuerySelect};
+
+use crate::db::repository::file_repo;
+use crate::errors::{AsterError, Result};
+use crate::runtime::{PrimaryAppState, SharedRuntimeState};
+use crate::services::files::file::deletion::blob_cleanup::BlobCleanupOutcome;
+use crate::services::ops::integrity;
+use crate::services::workspace::storage::WorkspaceStorageScope;
+use aster_drive_model::entities::file_blob;
+use aster_drive_storage::StorageDriver;
+use aster_forge_utils::numbers::usize_to_i64;
+
+use super::create_drive_task;
+use super::steps::{
+    TASK_STEP_CHECK_BLOBS, TASK_STEP_CLEANUP_OBJECTS, TASK_STEP_FINISH, TASK_STEP_RECONCILE_REFS,
+    TASK_STEP_SCAN_BLOBS, TASK_STEP_WAITING,
+};
+use super::task_scope;
+use super::types::{
+    BlobMaintenanceAction, BlobMaintenanceTaskPayload, BlobMaintenanceTaskResult, TaskInfo,
+};
+
 pub(crate) async fn create_blob_maintenance_task_for_admin(
     state: &PrimaryAppState,
     creator_user_id: i64,
