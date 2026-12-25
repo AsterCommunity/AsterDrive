@@ -1547,7 +1547,7 @@ mod tests {
         let unavailable = AsterError::from(aster_forge_db::DbError::Driver(
             aster_forge_db::DriverError::new(
                 aster_forge_db::DriverStage::Connect,
-                sea_orm::DbErr::ConnectionAcquire(sea_orm::ConnAcquireErr::Closed),
+                sea_orm::DbErr::ConnectionAcquire(sea_orm::ConnAcquireErr::ConnectionClosed),
             ),
         ));
         assert_eq!(unavailable.code(), "E001");

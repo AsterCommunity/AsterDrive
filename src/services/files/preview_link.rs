@@ -456,10 +456,12 @@ fn verify_shared_payload(
 mod tests {
     use super::{
         PreviewSubject, RequestOrigin, build_payload, decode_payload, encode_payload, preview_path,
-        split_token,
+        sign_file_payload, sign_shared_payload, split_token, verify_file_payload,
+        verify_shared_payload,
     };
     use crate::config::RuntimeConfig;
     use crate::config::definitions::CONFIG_CATEGORY_SITE;
+    use aster_drive_model::entities::{file, share};
     use aster_forge_db::system_config;
     use base64::Engine;
     use chrono::Utc;

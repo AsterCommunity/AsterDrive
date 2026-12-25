@@ -335,8 +335,12 @@ fn verify_shared_payload(
 
 #[cfg(test)]
 mod tests {
-    use super::{ShareStreamSubject, build_payload, decode_payload, encode_payload, stream_path};
+    use super::{
+        ShareStreamSubject, build_payload, decode_payload, encode_payload, sign_shared_payload,
+        stream_path, verify_shared_payload,
+    };
     use crate::config::RuntimeConfig;
+    use aster_drive_model::entities::{file, share};
     use chrono::Utc;
 
     #[test]
