@@ -54,6 +54,7 @@ pub async fn check_file_info(
     req: HttpRequest,
     path: web::Path<i64>,
     query: web::Query<WopiAccessQuery>,
+    request_origin: web::ReqData<aster_forge_utils::url::RequestOrigin>,
 ) -> HttpResponse {
     if let Err(error) = validate_request(&*query) {
         return wopi_no_store(protocol_error_response(error));
@@ -66,7 +67,7 @@ pub async fn check_file_info(
         state.get_ref(),
         *path,
         access_token,
-        request_source(state.get_ref(), &req),
+        request_source(state.get_ref(), &req, &request_origin),
     )
     .await
     {
@@ -82,6 +83,7 @@ pub async fn get_file_contents(
     req: HttpRequest,
     path: web::Path<i64>,
     query: web::Query<WopiAccessQuery>,
+    request_origin: web::ReqData<aster_forge_utils::url::RequestOrigin>,
 ) -> HttpResponse {
     if let Err(error) = validate_request(&*query) {
         return wopi_no_store(protocol_error_response(error));
@@ -103,7 +105,7 @@ pub async fn get_file_contents(
         if_none_match,
         max_expected_size,
         &audit_info,
-        request_source(state.get_ref(), &req),
+        request_source(state.get_ref(), &req, &request_origin),
     )
     .await
     {
@@ -132,6 +134,7 @@ pub async fn put_file_contents(
     path: web::Path<i64>,
     query: web::Query<WopiAccessQuery>,
     mut payload: web::Payload,
+    request_origin: web::ReqData<aster_forge_utils::url::RequestOrigin>,
 ) -> HttpResponse {
     if let Err(error) = validate_request(&*query) {
         return wopi_no_store(protocol_error_response(error));
@@ -155,7 +158,7 @@ pub async fn put_file_contents(
             content_length: request_content_length(&req),
             requested_lock: optional_header_value(&req, "X-WOPI-Lock"),
             audit_info: &audit_info,
-            request_source: request_source(state.get_ref(), &req),
+            request_source: request_source(state.get_ref(), &req, &request_origin),
         },
     )
     .await
@@ -181,6 +184,7 @@ pub async fn file_operation(
     path: web::Path<i64>,
     query: web::Query<WopiAccessQuery>,
     mut payload: web::Payload,
+    request_origin: web::ReqData<aster_forge_utils::url::RequestOrigin>,
 ) -> HttpResponse {
     if let Err(error) = validate_request(&*query) {
         return wopi_no_store(protocol_error_response(error));
@@ -210,7 +214,7 @@ pub async fn file_operation(
                 size_header: optional_header_value(&req, "X-WOPI-Size"),
                 content_length: request_content_length(&req),
                 audit_info: &audit_info,
-                request_source: request_source(state.get_ref(), &req),
+                request_source: request_source(state.get_ref(), &req, &request_origin),
             },
         )
         .await
@@ -230,7 +234,7 @@ pub async fn file_operation(
             state.get_ref(),
             *path,
             access_token,
-            request_source(state.get_ref(), &req),
+            request_source(state.get_ref(), &req, &request_origin),
         )
         .await
         {
@@ -254,7 +258,7 @@ pub async fn file_operation(
             optional_header_value(&req, "X-WOPI-RequestedName"),
             optional_header_value(&req, "X-WOPI-Lock"),
             &audit_info,
-            request_source(state.get_ref(), &req),
+            request_source(state.get_ref(), &req, &request_origin),
         )
         .await
         {
@@ -278,7 +282,7 @@ pub async fn file_operation(
             access_token,
             &mut payload,
             &audit_info,
-            request_source(state.get_ref(), &req),
+            request_source(state.get_ref(), &req, &request_origin),
         )
         .await
         {
@@ -295,7 +299,7 @@ pub async fn file_operation(
             requested_lock,
             old_lock,
             &audit_info,
-            request_source(state.get_ref(), &req),
+            request_source(state.get_ref(), &req, &request_origin),
         )
         .await
     } else if override_value.eq_ignore_ascii_case("LOCK") {
@@ -305,7 +309,7 @@ pub async fn file_operation(
             access_token,
             requested_lock,
             &audit_info,
-            request_source(state.get_ref(), &req),
+            request_source(state.get_ref(), &req, &request_origin),
         )
         .await
     } else if override_value.eq_ignore_ascii_case("UNLOCK") {
@@ -315,7 +319,7 @@ pub async fn file_operation(
             access_token,
             requested_lock,
             &audit_info,
-            request_source(state.get_ref(), &req),
+            request_source(state.get_ref(), &req, &request_origin),
         )
         .await
     } else if override_value.eq_ignore_ascii_case("REFRESH_LOCK") {
@@ -325,7 +329,7 @@ pub async fn file_operation(
             access_token,
             requested_lock,
             &audit_info,
-            request_source(state.get_ref(), &req),
+            request_source(state.get_ref(), &req, &request_origin),
         )
         .await
     } else {
@@ -435,25 +439,21 @@ fn optional_header_value<'a>(req: &'a HttpRequest, name: &str) -> Option<&'a str
 fn request_source<'a>(
     state: &PrimaryAppState,
     req: &'a HttpRequest,
+    request_origin: &aster_forge_utils::url::RequestOrigin,
 ) -> wopi::WopiRequestSource<'a> {
-    let conn = req.connection_info();
+    let runtime_config = state.runtime_config();
     wopi::WopiRequestSource {
         origin: optional_header_value(req, "Origin"),
         referer: optional_header_value(req, "Referer"),
         proof: optional_header_value(req, "X-WOPI-Proof"),
         proof_old: optional_header_value(req, "X-WOPI-ProofOld"),
         timestamp: optional_header_value(req, "X-WOPI-TimeStamp"),
-        public_url: site_url::public_app_url_for_request(
-            state.runtime_config(),
+        public_url: site_url::public_app_url_for_origin(
+            runtime_config,
             &req.uri().to_string(),
-            conn.scheme(),
-            conn.host(),
+            request_origin,
         ),
-        public_origin: site_url::public_site_url_for_request(
-            state.runtime_config(),
-            conn.scheme(),
-            conn.host(),
-        ),
+        public_origin: site_url::public_origin_for_request(runtime_config, request_origin),
     }
 }
 

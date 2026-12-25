@@ -14,6 +14,9 @@ mod verification;
 use chrono::Utc;
 use serde::{Deserialize, Serialize};
 
+use crate::api::api_error_code::ApiErrorCode;
+use crate::errors::{AsterError, Result, validation_error_with_code};
+
 use aster_drive_model::entities::user;
 use aster_drive_model::types::external_auth_provider::ExternalAuthCallbackMode;
 use aster_forge_api::NullablePatch;
@@ -103,6 +106,35 @@ pub struct ExternalAuthRequestOrigin {
     pub scheme: String,
     /// Request host, including a non-default port.
     pub host: String,
+}
+
+impl ExternalAuthRequestOrigin {
+    /// Builds the origin from the configured public site URL matching the request's
+    /// trusted-proxy-resolved origin. Never uses a client-supplied `Host` or forwarding header.
+    ///
+    /// # Errors
+    ///
+    /// A validation error when `public_site_url` is not configured.
+    pub fn from_request(
+        runtime_config: &crate::config::RuntimeConfig,
+        req: &actix_web::HttpRequest,
+    ) -> Result<Self> {
+        let request_origin = crate::config::site_url::request_origin(req)?;
+        let public = crate::config::site_url::public_origin_for_request(runtime_config, &request_origin)
+            .ok_or_else(|| {
+                validation_error_with_code(
+                    ApiErrorCode::ExternalAuthCallbackRedirectUriRequired,
+                    "cannot build external auth callback redirect URI; configure public_site_url",
+                )
+            })?;
+        let Some((scheme, host)) = public.split_once("://") else {
+            return Err(AsterError::internal_error("configured public origin is malformed"));
+        };
+        Ok(Self {
+            scheme: scheme.to_string(),
+            host: host.to_string(),
+        })
+    }
 }
 
 /// Initial settings suggested in the admin UI when creating a provider of a given kind.

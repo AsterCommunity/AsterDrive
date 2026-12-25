@@ -16,9 +16,9 @@ use crate::services::{
 };
 use actix_web::middleware::Condition;
 use actix_web::{HttpRequest, HttpResponse, web};
-use aster_forge_api::LimitOffsetQuery;
+use aster_forge_api::{CreatedAtCursorQuery, LimitQuery, parse_datetime_id_cursor};
 #[cfg(all(debug_assertions, feature = "openapi"))]
-use aster_forge_api::OffsetPage;
+use aster_forge_api::{CursorPage, DateTimeIdCursor};
 use aster_forge_middleware::actix::rate_limit::RateLimit;
 
 /// Builds the personal `/api/v1/tasks` route scope behind JWT auth and the API rate
@@ -59,9 +59,9 @@ pub fn team_routes() -> actix_web::Scope {
     path = "/api/v1/tasks",
     tag = "tasks",
     operation_id = "list_tasks",
-    params(LimitOffsetQuery),
+    params(LimitQuery, CreatedAtCursorQuery),
     responses(
-        (status = 200, description = "Background tasks", body = inline(ApiResponse<OffsetPage<task::types::TaskInfo>>)),
+        (status = 200, description = "Background tasks", body = inline(ApiResponse<CursorPage<task::types::TaskInfo, DateTimeIdCursor>>)),
         (status = 401, description = crate::api::constants::OPENAPI_UNAUTHORIZED),
     ),
     security(("bearer" = [])),
@@ -69,7 +69,8 @@ pub fn team_routes() -> actix_web::Scope {
 pub async fn list_tasks(
     state: web::Data<PrimaryAppState>,
     claims: web::ReqData<Claims>,
-    query: web::Query<LimitOffsetQuery>,
+    query: web::Query<LimitQuery>,
+    cursor: web::Query<CreatedAtCursorQuery>,
 ) -> Result<HttpResponse> {
     list_tasks_response(
         state.get_ref(),
@@ -77,6 +78,7 @@ pub async fn list_tasks(
             user_id: claims.user_id,
         },
         &query,
+        &cursor,
     )
     .await
 }
@@ -185,10 +187,11 @@ pub async fn create_offline_download(
     operation_id = "list_team_tasks",
     params(
         ("team_id" = i64, Path, description = "Team ID"),
-        LimitOffsetQuery
+        LimitQuery,
+        CreatedAtCursorQuery
     ),
     responses(
-        (status = 200, description = "Team tasks", body = inline(ApiResponse<OffsetPage<task::types::TaskInfo>>)),
+        (status = 200, description = "Team tasks", body = inline(ApiResponse<CursorPage<task::types::TaskInfo, DateTimeIdCursor>>)),
         (status = 401, description = crate::api::constants::OPENAPI_UNAUTHORIZED),
         (status = 403, description = "Forbidden"),
     ),
@@ -198,9 +201,16 @@ pub(crate) async fn team_list_tasks(
     state: web::Data<PrimaryAppState>,
     claims: web::ReqData<Claims>,
     path: web::Path<i64>,
-    query: web::Query<LimitOffsetQuery>,
+    query: web::Query<LimitQuery>,
+    cursor: web::Query<CreatedAtCursorQuery>,
 ) -> Result<HttpResponse> {
-    list_tasks_response(state.get_ref(), team_scope(*path, claims.user_id), &query).await
+    list_tasks_response(
+        state.get_ref(),
+        team_scope(*path, claims.user_id),
+        &query,
+        &cursor,
+    )
+    .await
 }
 
 /// Returns one background task in a team workspace by ID.
@@ -309,11 +319,12 @@ pub(crate) async fn team_create_offline_download(
 pub(crate) async fn list_tasks_response(
     state: &PrimaryAppState,
     scope: WorkspaceStorageScope,
-    query: &LimitOffsetQuery,
+    query: &LimitQuery,
+    cursor: &CreatedAtCursorQuery,
 ) -> Result<HttpResponse> {
+    let after = parse_datetime_id_cursor(cursor.after_created_at, cursor.after_id, "task")?;
     let page =
-        task::list_tasks_paginated_in_scope(state, scope, query.limit_or(20, 100), query.offset())
-            .await?;
+        task::list_tasks_paginated_in_scope(state, scope, query.limit_or(20, 100), after).await?;
     Ok(HttpResponse::Ok().json(crate::api::response::success(page)))
 }
 

@@ -11,8 +11,8 @@ use crate::services::auth::external::{
 };
 use crate::services::auth::local::Claims;
 use crate::services::ops::audit;
-use actix_web::{HttpRequest, HttpResponse, web};
 use crate::api::pagination::StringIdCursorQuery;
+use actix_web::{HttpRequest, HttpResponse, web};
 use aster_forge_api::LimitQuery;
 #[cfg(all(debug_assertions, feature = "openapi"))]
 use aster_forge_api::{CursorPage, StringIdCursor};
@@ -20,12 +20,11 @@ use aster_forge_api::{CursorPage, StringIdCursor};
 use aster_forge_external_auth::provider::ExternalAuthProviderTestResult;
 use serde::Serialize;
 
-fn request_origin(req: &HttpRequest) -> ExternalAuthRequestOrigin {
-    let connection = req.connection_info();
-    ExternalAuthRequestOrigin {
-        scheme: connection.scheme().to_string(),
-        host: connection.host().to_string(),
-    }
+fn request_origin(
+    state: &PrimaryAppState,
+    req: &HttpRequest,
+) -> Result<ExternalAuthRequestOrigin> {
+    ExternalAuthRequestOrigin::from_request(state.runtime_config(), req)
 }
 
 fn external_auth_provider_audit_details(
@@ -50,7 +49,7 @@ struct ExternalAuthProviderTestParamsAuditDetails<'a> {
     success: bool,
 }
 
-/// Lists configured external auth providers with cursor pagination.
+/// Lists configured external auth providers with pagination.
 #[aster_forge_api_docs_macros::path(
     get,
     path = "/api/v1/admin/external-auth/providers",
@@ -70,12 +69,11 @@ pub async fn list_external_auth_providers(
     page: web::Query<LimitQuery>,
     cursor: web::Query<StringIdCursorQuery>,
 ) -> Result<HttpResponse> {
-    let after = cursor.cursor("external auth provider")?;
     let providers = external::list_admin_providers(
         state.get_ref(),
-        request_origin(&req),
+        request_origin(state.get_ref(), &req)?,
         page.limit_or(50, 100),
-        after,
+        cursor.cursor("external auth provider")?,
     )
     .await?;
     Ok(HttpResponse::Ok().json(crate::api::response::success(providers)))
@@ -99,7 +97,7 @@ pub async fn list_external_auth_provider_kinds(
     state: web::Data<PrimaryAppState>,
     req: HttpRequest,
 ) -> Result<HttpResponse> {
-    let kinds = external::list_provider_kinds_with_origin(state.get_ref(), request_origin(&req))?;
+    let kinds = external::list_provider_kinds_with_origin(state.get_ref(), request_origin(state.get_ref(), &req)?)?;
     Ok(HttpResponse::Ok().json(crate::api::response::success(kinds)))
 }
 
@@ -125,7 +123,7 @@ pub async fn create_external_auth_provider(
     body: web::Json<CreateExternalAuthProviderInput>,
 ) -> Result<HttpResponse> {
     let provider =
-        external::create_provider(state.get_ref(), request_origin(&req), body.into_inner()).await?;
+        external::create_provider(state.get_ref(), request_origin(state.get_ref(), &req)?, body.into_inner()).await?;
     let ctx = audit::AuditContext::from_request(&req, &claims);
     audit::log_with_details(
         state.get_ref(),
@@ -161,7 +159,7 @@ pub async fn get_external_auth_provider(
     path: web::Path<i64>,
 ) -> Result<HttpResponse> {
     let provider =
-        external::get_admin_provider(state.get_ref(), request_origin(&req), *path).await?;
+        external::get_admin_provider(state.get_ref(), request_origin(state.get_ref(), &req)?, *path).await?;
     Ok(HttpResponse::Ok().json(crate::api::response::success(provider)))
 }
 
@@ -191,7 +189,7 @@ pub async fn update_external_auth_provider(
 ) -> Result<HttpResponse> {
     let provider = external::update_provider(
         state.get_ref(),
-        request_origin(&req),
+        request_origin(state.get_ref(), &req)?,
         *path,
         body.into_inner(),
     )
@@ -232,7 +230,7 @@ pub async fn delete_external_auth_provider(
     path: web::Path<i64>,
 ) -> Result<HttpResponse> {
     let provider =
-        external::get_admin_provider(state.get_ref(), request_origin(&req), *path).await?;
+        external::get_admin_provider(state.get_ref(), request_origin(state.get_ref(), &req)?, *path).await?;
     external::delete_provider(state.get_ref(), *path).await?;
     let ctx = audit::AuditContext::from_request(&req, &claims);
     audit::log_with_details(
@@ -273,9 +271,9 @@ pub async fn test_external_auth_provider_params(
     let input = body.into_inner();
     let provider_kind = input.provider_kind.as_str();
     let registry = req
-        .app_data::<web::Data<aster_forge_external_auth::provider::ExternalAuthProviderRegistry>>()
+        .app_data::<web::Data<aster_forge_external_auth::ExternalAuthProviderRegistry>>()
         .map(|data| data.get_ref())
-        .unwrap_or_else(|| aster_forge_external_auth::provider::default_registry());
+        .unwrap_or_else(|| aster_forge_external_auth::default_registry());
     let result = external::test_provider_params(state.get_ref(), registry, input).await;
     let success = result.is_ok();
     let ctx = audit::AuditContext::from_request(&req, &claims);
@@ -323,11 +321,11 @@ pub async fn test_external_auth_provider(
     path: web::Path<i64>,
 ) -> Result<HttpResponse> {
     let provider =
-        external::get_admin_provider(state.get_ref(), request_origin(&req), *path).await?;
+        external::get_admin_provider(state.get_ref(), request_origin(state.get_ref(), &req)?, *path).await?;
     let registry = req
-        .app_data::<web::Data<aster_forge_external_auth::provider::ExternalAuthProviderRegistry>>()
+        .app_data::<web::Data<aster_forge_external_auth::ExternalAuthProviderRegistry>>()
         .map(|data| data.get_ref())
-        .unwrap_or_else(|| aster_forge_external_auth::provider::default_registry());
+        .unwrap_or_else(|| aster_forge_external_auth::default_registry());
     let result = external::test_provider(state.get_ref(), registry, *path).await?;
     let ctx = audit::AuditContext::from_request(&req, &claims);
     audit::log_with_details(

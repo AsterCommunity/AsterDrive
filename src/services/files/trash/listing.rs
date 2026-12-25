@@ -12,7 +12,7 @@ use aster_forge_utils::numbers::usize_to_u64;
 use super::common::{
     build_trash_file_item, build_trash_folder_item, build_trash_path_cache, load_retention_days,
 };
-use super::models::{TrashContents, TrashFileCursor};
+use super::models::{TrashContents, TrashCursor};
 
 /// Converts a client-facing expiry cursor back into the internal
 /// `(deleted_at, id)` cursor by subtracting the configured retention days.
@@ -29,14 +29,14 @@ async fn list_trash_in_scope(
     state: &impl SharedRuntimeState,
     scope: WorkspaceStorageScope,
     folder_limit: u64,
-    folder_offset: u64,
+    folder_cursor: Option<(chrono::DateTime<chrono::Utc>, i64)>,
     file_limit: u64,
     file_cursor: Option<(chrono::DateTime<chrono::Utc>, i64)>,
 ) -> Result<TrashContents> {
     tracing::debug!(
         scope = ?scope,
         folder_limit,
-        folder_offset,
+        has_folder_cursor = folder_cursor.is_some(),
         file_limit,
         has_file_cursor = file_cursor.is_some(),
         "listing trash contents"
@@ -52,7 +52,7 @@ async fn list_trash_in_scope(
         state,
         &access.into_resource_read().allow_trash(),
         folder_limit,
-        folder_offset,
+        folder_cursor,
         file_limit,
         file_cursor,
     )
@@ -64,7 +64,7 @@ pub(crate) async fn list_authorized_trash(
     state: &impl SharedRuntimeState,
     access: &crate::services::workspace::scope::AuthorizedResourceRead,
     folder_limit: u64,
-    folder_offset: u64,
+    folder_cursor: Option<(chrono::DateTime<chrono::Utc>, i64)>,
     file_limit: u64,
     file_cursor: Option<(chrono::DateTime<chrono::Utc>, i64)>,
 ) -> Result<TrashContents> {
@@ -73,20 +73,20 @@ pub(crate) async fn list_authorized_trash(
 
     let (raw_folders, folders_total) = match scope {
         WorkspaceResourceScope::Personal { user_id } => {
-            folder_repo::find_top_level_deleted_paginated(
+            folder_repo::find_top_level_deleted_cursor(
                 state.reader_db(),
                 user_id,
                 folder_limit,
-                folder_offset,
+                folder_cursor,
             )
             .await?
         }
         WorkspaceResourceScope::Team { team_id } => {
-            folder_repo::find_top_level_deleted_by_team_paginated(
+            folder_repo::find_top_level_deleted_by_team_cursor(
                 state.reader_db(),
                 team_id,
                 folder_limit,
-                folder_offset,
+                folder_cursor,
             )
             .await?
         }
@@ -116,10 +116,21 @@ pub(crate) async fn list_authorized_trash(
     let folder_paths = build_trash_path_cache(state.reader_db(), &raw_folders, &raw_files).await?;
     let lock_states = lock::load_for_scope(state, scope, &raw_files, &raw_folders).await?;
 
+    let raw_folder_count = usize_to_u64(raw_folders.len(), "trash folder count")?;
+    let next_folder_cursor = if folder_limit > 0 && raw_folder_count == folder_limit {
+        raw_folders.last().and_then(|folder| {
+            folder.deleted_at.map(|deleted_at| TrashCursor {
+                expires_at: deleted_at + chrono::Duration::days(retention_days),
+                id: folder.id,
+            })
+        })
+    } else {
+        None
+    };
     let raw_file_count = usize_to_u64(raw_files.len(), "trash file count")?;
     let next_file_cursor = if file_limit > 0 && raw_file_count == file_limit {
         raw_files.last().and_then(|file| {
-            file.deleted_at.map(|deleted_at| TrashFileCursor {
+            file.deleted_at.map(|deleted_at| TrashCursor {
                 expires_at: deleted_at + chrono::Duration::days(retention_days),
                 id: file.id,
             })
@@ -157,6 +168,7 @@ pub(crate) async fn list_authorized_trash(
         files,
         folders_total,
         files_total,
+        next_folder_cursor,
         next_file_cursor,
     };
     tracing::debug!(
@@ -165,19 +177,19 @@ pub(crate) async fn list_authorized_trash(
         files_total = contents.files_total,
         returned_folders = contents.folders.len(),
         returned_files = contents.files.len(),
+        has_next_folder_cursor = contents.next_folder_cursor.is_some(),
         has_next_file_cursor = contents.next_file_cursor.is_some(),
         "listed trash contents"
     );
     Ok(contents)
 }
 
-/// 列出用户回收站内容（分页）；文件按删除时间 cursor 排序，文件夹按
-/// offset 分页。
+/// 列出用户回收站内容（分页）；文件夹和文件都按各自的删除时间 cursor 排序。
 pub async fn list_trash(
     state: &impl SharedRuntimeState,
     user_id: i64,
     folder_limit: u64,
-    folder_offset: u64,
+    folder_cursor: Option<(chrono::DateTime<chrono::Utc>, i64)>,
     file_limit: u64,
     file_cursor: Option<(chrono::DateTime<chrono::Utc>, i64)>,
 ) -> Result<TrashContents> {
@@ -185,21 +197,20 @@ pub async fn list_trash(
         state,
         WorkspaceStorageScope::Personal { user_id },
         folder_limit,
-        folder_offset,
+        folder_cursor,
         file_limit,
         file_cursor,
     )
     .await
 }
 
-/// List the trash contents of one team with offset pagination for folders and
-/// cursor pagination for files.
+/// List the trash contents of one team; folders and files each page by cursor.
 pub async fn list_team_trash(
     state: &impl SharedRuntimeState,
     team_id: i64,
     user_id: i64,
     folder_limit: u64,
-    folder_offset: u64,
+    folder_cursor: Option<(chrono::DateTime<chrono::Utc>, i64)>,
     file_limit: u64,
     file_cursor: Option<(chrono::DateTime<chrono::Utc>, i64)>,
 ) -> Result<TrashContents> {
@@ -210,7 +221,7 @@ pub async fn list_team_trash(
             actor_user_id: user_id,
         },
         folder_limit,
-        folder_offset,
+        folder_cursor,
         file_limit,
         file_cursor,
     )

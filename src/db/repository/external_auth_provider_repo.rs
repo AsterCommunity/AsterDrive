@@ -2,18 +2,15 @@
 
 use chrono::Utc;
 use sea_orm::{
-    ActiveModelTrait, ColumnTrait, ConnectionTrait, DatabaseConnection, EntityTrait,
-    PaginatorTrait, QueryFilter, QueryOrder, QuerySelect, sea_query::Expr,
+    ActiveModelTrait, ColumnTrait, ConnectionTrait, DatabaseConnection, EntityTrait, QueryFilter,
+    QueryOrder, sea_query::Expr,
 };
 
-use crate::db::repository::cursor::{after_value, decode_cursor_value, encode_cursor_value};
+use crate::db::repository::cursor;
 use crate::errors::{AsterError, Result};
 use aster_drive_model::entities::external_auth_provider::{self, Entity as ExternalAuthProvider};
 use aster_forge_api::{CursorPage, PageLimit, SortOrder, StringIdCursor};
 use aster_forge_external_auth::provider::ExternalAuthProviderKind;
-
-/// A page of providers, ordered by `(display_name, id)`.
-pub type ProviderPage = CursorPage<external_auth_provider::Model, StringIdCursor>;
 
 /// Lists every external auth provider, ordered by display name then id.
 pub async fn find_all(db: &DatabaseConnection) -> Result<Vec<external_auth_provider::Model>> {
@@ -25,34 +22,31 @@ pub async fn find_all(db: &DatabaseConnection) -> Result<Vec<external_auth_provi
         .map_err(AsterError::from)
 }
 
-/// Paginates providers restricted to the given kinds, ordered by display name then id
-/// ascending.
-///
-/// `limit` is the handler's page size (its endpoint's maximum already applied); `after` is the
-/// `(display_name, id)` cursor of the last item of the previous page. The page carries the
-/// filtered total and a next cursor, which is absent on the last page.
+/// Returns one keyset page of providers restricted to the given kinds, ordered
+/// by display name then id, together with the total matching count.
 pub async fn find_cursor(
     db: &DatabaseConnection,
     limit: PageLimit,
     after: Option<(String, i64)>,
     supported_kinds: impl IntoIterator<Item = ExternalAuthProviderKind>,
-) -> Result<ProviderPage> {
+) -> Result<CursorPage<external_auth_provider::Model, StringIdCursor>> {
     let base = ExternalAuthProvider::find()
         .filter(external_auth_provider::Column::ProviderKind.is_in(supported_kinds));
     let total = base.clone().count(db).await.map_err(AsterError::from)?;
-
+    if total == 0 {
+        return Ok(CursorPage::new(Vec::new(), 0, limit.get(), None));
+    }
     let mut query = base;
-    if let Some((value, id)) = after {
-        let display_name = decode_cursor_value::<String>(&value, "external auth provider")?;
-        query = query.filter(after_value(
+    if let Some((name, id)) = after {
+        let name: String = cursor::decode_cursor_value(&name, "external auth provider")?;
+        query = query.filter(cursor::after_value(
             external_auth_provider::Column::DisplayName,
             external_auth_provider::Column::Id,
-            display_name,
+            name,
             id,
             SortOrder::Asc,
         ));
     }
-
     let items = query
         .order_by_asc(external_auth_provider::Column::DisplayName)
         .order_by_asc(external_auth_provider::Column::Id)
@@ -60,15 +54,12 @@ pub async fn find_cursor(
         .all(db)
         .await
         .map_err(AsterError::from)?;
-    Ok(CursorPage::from_overfetch(
-        items,
-        total,
-        limit,
-        |provider| StringIdCursor {
-            value: encode_cursor_value(&provider.display_name),
-            id: provider.id,
-        },
-    ))
+    Ok(CursorPage::from_overfetch(items, total, limit, |last| {
+        StringIdCursor {
+            value: cursor::encode_cursor_value(&last.display_name),
+            id: last.id,
+        }
+    }))
 }
 
 /// Lists all providers of one kind (enabled or not), ordered by display name
