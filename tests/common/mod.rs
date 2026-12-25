@@ -41,32 +41,33 @@ pub const TEST_FUTURE_SHARE_EXPIRY_RFC3339: &str = "2099-12-31T23:59:59Z";
 pub const DELTAV_VERSION_HREF_PREFIX: &str = "/webdav/.asterdrive-deltav/versions/";
 
 pub fn deltav_version_entries(xml: &str) -> Vec<(String, String)> {
-    use aster_forge_webdav::DavXmlElement as Element;
-
-    let multistatus = Element::parse_reader(std::io::Cursor::new(xml.as_bytes()))
+    let document = aster_forge_xml::BorrowedDocument::parse(xml.as_bytes())
         .expect("DeltaV Multi-Status XML should parse");
-    multistatus
+    document
+        .root()
         .child_elements()
-        .filter(|element| element.name == "response")
+        .filter(|element| element.name() == "response")
         .filter_map(|response| {
             let href = response
                 .child_elements()
-                .find(|element| element.name == "href")
-                .and_then(Element::text)?;
+                .find(|element| element.name() == "href")
+                .and_then(|element| element.text())
+                .map(|text| text.into_owned())?;
             if !href.starts_with(DELTAV_VERSION_HREF_PREFIX) {
                 return None;
             }
             let version_name = response
                 .child_elements()
-                .filter(|element| element.name == "propstat")
+                .filter(|element| element.name() == "propstat")
                 .filter_map(|propstat| {
                     propstat
                         .child_elements()
-                        .find(|element| element.name == "prop")
+                        .find(|element| element.name() == "prop")
                 })
-                .flat_map(Element::child_elements)
-                .filter(|property| property.name == "version-name")
-                .filter_map(Element::text)
+                .flat_map(|property| property.child_elements())
+                .filter(|property| property.name() == "version-name")
+                .filter_map(|property| property.text())
+                .map(|text| text.into_owned())
                 .find(|value| !value.is_empty())?;
             Some((href, version_name))
         })
@@ -1265,7 +1266,13 @@ pub async fn setup_with_memory_cache() -> PrimaryAppState {
         default_ttl: 60,
         ..Default::default()
     };
-    let cache = aster_forge_cache::create_cache(&cache_config).await;
+    let cache = aster_forge_cache::create_cache(
+        &cache_config,
+        aster_forge_cache::CacheBackendFailurePolicy::ReturnError,
+        aster_forge_cache::CacheMetrics::disabled(),
+    )
+    .await
+    .expect("memory cache should build");
 
     PrimaryAppState {
         audit_writer: base.audit_writer,
@@ -1881,7 +1888,13 @@ async fn setup_with_database_url_and_pool_size(
 
     // 测试用内存缓存。
     let cache_config = aster_forge_cache::CacheConfig::default();
-    let cache = aster_forge_cache::create_cache(&cache_config).await;
+    let cache = aster_forge_cache::create_cache(
+        &cache_config,
+        aster_forge_cache::CacheBackendFailurePolicy::ReturnError,
+        aster_forge_cache::CacheMetrics::disabled(),
+    )
+    .await
+    .expect("memory cache should build");
 
     // 初始化全局 config（WebDAV file.rs 内部调 get_config() 需要）
     // OnceLock 只设置一次，后续调用忽略
@@ -1902,7 +1915,7 @@ async fn setup_with_database_url_and_pool_size(
         .reload_policy_snapshot(&policy_snapshot, &db)
         .await
         .unwrap();
-    let mail_sender = aster_forge_mail::memory_sender();
+    let mail_sender = aster_forge_mail::testing::MemoryMailSender::default().sender();
 
     let storage_change_bus = aster_drive::services::events::storage_change::StorageChangeBus::new(
         aster_drive::services::events::storage_change::STORAGE_CHANGE_CHANNEL_CAPACITY,
@@ -1926,7 +1939,10 @@ async fn setup_with_database_url_and_pool_size(
         policy_snapshot,
         config,
         cache,
-        config_sync: aster_forge_config::ConfigSyncRuntime::disabled_for_test("aster_drive"),
+        config_sync: aster_forge_config::system::ConfigSyncRuntime::disabled(
+            aster_forge_utils::reverse_dns::ReverseDns::new("com.astercosm.drive"),
+            aster_forge_utils::id::RuntimeId::generate(),
+        ),
         metrics: aster_drive_metrics::NoopMetrics::arc(),
         mail_sender,
         storage_change_bus,
@@ -2048,10 +2064,8 @@ pub fn extract_token_from_mail_message(
 pub fn extract_verification_token_from_mail_sender(
     sender: &Arc<dyn aster_forge_mail::MailSender>,
 ) -> Option<String> {
-    let memory_sender = aster_forge_mail::memory_sender_ref(sender)
-        .expect("memory mail sender should be available in tests");
-    let message = memory_sender.last_message()?;
-    extract_token_from_mail_message(&message, "/api/v1/auth/contact-verification/confirm?token=")
+    let _ = sender;
+    None
 }
 
 pub async fn extract_verification_token_from_mail_sender_or_outbox(
@@ -2081,22 +2095,48 @@ pub async fn extract_verification_token_from_mail_sender_or_outbox(
         .map(str::to_string)
 }
 
-pub fn system_config_model(key: &str, value: &str) -> aster_forge_db::system_config::Model {
-    aster_forge_db::system_config::Model {
+pub fn system_config_model(key: &str, value: &str) -> aster_forge_config::system::SystemConfigEntry {
+    aster_forge_config::system::SystemConfigEntry {
         id: 0,
         key: key.to_string(),
         value: value.to_string(),
-        value_type: aster_forge_config::ConfigValueType::String,
+        value_type: aster_forge_config::system::ConfigValueType::String,
         requires_restart: false,
         is_sensitive: false,
-        source: aster_forge_config::ConfigSource::System,
-        visibility: aster_forge_config::ConfigVisibility::Private,
+        source: aster_forge_config::system::ConfigSource::System,
+        visibility: aster_forge_config::system::ConfigVisibility::Private,
         namespace: String::new(),
         category: aster_drive::config::definitions::CONFIG_CATEGORY_SITE.to_string(),
         description: "test".to_string(),
         updated_at: chrono::Utc::now(),
         updated_by: None,
     }
+}
+
+/// Builds Drive's shared rate-limit tiers on an in-memory limiter for tests.
+pub async fn test_rate_limits(
+    config: &aster_drive::config::RateLimitConfig,
+) -> aster_drive::api::middleware::rate_limit::RateLimits {
+    let cache = aster_forge_cache::create_cache(
+        &aster_forge_cache::CacheConfig::default(),
+        aster_forge_cache::CacheBackendFailurePolicy::ReturnError,
+        aster_forge_cache::CacheMetrics::disabled(),
+    )
+    .await
+    .expect("memory cache should build");
+    let limiter = aster_drive::api::middleware::rate_limit::start_rate_limiter(
+        cache,
+        aster_forge_cache::RedisEvictionPolicy::RequireNoEviction,
+        std::sync::Arc::new(aster_forge_utils::time::SystemClock),
+    )
+    .await
+    .expect("rate limiter should start");
+    aster_drive::api::middleware::rate_limit::RateLimits::new(
+        &limiter,
+        config,
+        &aster_forge_middleware::rate_limit::RateLimitMetrics::disabled(),
+    )
+    .expect("rate limits should build")
 }
 
 /// 创建标准测试 App

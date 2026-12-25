@@ -1662,6 +1662,7 @@ async fn mutation_port_revalidates_canonical_literal_percent_parents() {
         ));
     }
 
+    let dav_fs = AsterDavFs::new(state.clone(), user.id, None);
     let lock_system = DbLockSystem::new(state.clone(), user.id, None);
     for path in [
         &copy_parent_path,
@@ -1670,22 +1671,28 @@ async fn mutation_port_revalidates_canonical_literal_percent_parents() {
         &move_source_parent_path,
         &move_destination_parent_path,
     ] {
+        let target = dav_fs
+            .resolve(path)
+            .await
+            .expect("literal-percent parent should resolve");
+        let credentials = test_credentials(user.id);
         let created = lock_system
-            .lock(DavLockAcquireRequest {
-                path,
-                principal: None,
-                owner: None,
-                timeout: Some(Duration::from_secs(120)),
-                shared: false,
-                deep: false,
-                credentials: DavMutationCredentials::default(),
-            })
+            .lock(
+                aster_forge_webdav::testing::lock_acquire_request(
+                    &target,
+                    None,
+                    Duration::from_secs(120),
+                    DavLockScope::Exclusive,
+                    DavTreeDepth::Zero,
+                    &credentials,
+                )
+                .expect("authenticated lock request"),
+            )
             .await
             .expect("literal-percent parent lock should be created");
-        assert_eq!(created.lock.path.as_ref(), path);
+        assert_eq!(&created.lock.path, path);
     }
 
-    let dav_fs = AsterDavFs::new(state.clone(), user.id, None);
     let headers = http::HeaderMap::new();
 
     let copy_source_path = DavPath::new("/literal-parent-copy-source.txt").unwrap();
@@ -1959,7 +1966,6 @@ async fn handle_head_does_not_open_the_storage_stream() {
         .to_http_request();
     let lock_system = NoopLockSystem::default();
     let request_head = parsed_request_head(&req);
-    let capabilities = capability_snapshot(DavResourceState::File);
     let response = handle_get_head(
         &req,
         &request_head,

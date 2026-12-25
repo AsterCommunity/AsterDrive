@@ -20,7 +20,7 @@ use super::super::{
 impl AsterDavFs {
     /// Prepares one collection destination for recursive COPY/MOVE while preserving the existing
     /// destination lock scope in the same writer commit.
-    pub(crate) async fn prepare_collection_with_locks(
+    pub async fn prepare_collection_with_locks(
         &self,
         source: &DavPath,
         destination: &DavPath,

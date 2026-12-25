@@ -19,7 +19,7 @@ use super::super::{
 
 impl AsterDavFs {
     /// Deletes one resource and all locks rooted in its namespace in one writer commit.
-    pub(crate) async fn delete_with_locks(
+    pub async fn delete_with_locks(
         &self,
         path: &DavPath,
         is_collection: bool,

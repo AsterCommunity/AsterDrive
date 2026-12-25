@@ -48,7 +48,7 @@ use aster_forge_webdav::ports::credential::{
 use aster_forge_webdav::wire::headers::IfHeader;
 
 pub(crate) use deltav::AuthorizedDeltavRevision;
-pub(crate) use metadata::AsterDavMeta;
+pub use metadata::AsterDavMeta;
 
 /// The resolved state of one WebDAV request target.
 #[derive(Debug, Clone)]
@@ -65,7 +65,7 @@ pub(crate) enum DriveDavTargetState {
 
 /// A path resolved once for one request, by the product's resolver.
 #[derive(Debug, Clone)]
-pub(crate) struct DriveDavTarget {
+pub struct DriveDavTarget {
     path: DavPath,
     state: DriveDavTargetState,
     reserved: bool,
@@ -106,7 +106,7 @@ pub(crate) struct AsterDavDownloadFile {
 }
 
 /// One selected representation: its metadata and its bytes belong to the same version.
-pub(crate) struct AsterDavRepresentation {
+pub struct AsterDavRepresentation {
     filesystem: AsterDavFs,
     file: file_entity::Model,
     blob: file_blob::Model,
@@ -163,14 +163,16 @@ impl DavRepresentation for AsterDavRepresentation {
     }
 }
 
+/// The request credentials and lock tokens a WebDAV mutation re-checks in its transaction.
 #[derive(Clone, Copy)]
-pub(crate) struct DavMutationConditions<'a> {
+pub struct DavMutationConditions<'a> {
     pub(crate) submitted_tokens: &'a [String],
     pub(crate) credentials: &'a DavMutationCredentials,
 }
 
+/// Why a WebDAV mutation step a product port runs was refused or failed.
 #[derive(Debug)]
-pub(crate) enum AsterDavMutationError {
+pub enum AsterDavMutationError {
     FileSystem(DavBackendError),
     Locked(DavLockRefusal),
     Conflict,
@@ -476,7 +478,7 @@ impl AsterDavFs {
     }
 
     /// Builds the representation for GET/HEAD from a resolved target.
-    pub(crate) async fn representation_for_target(
+    pub async fn representation_for_target(
         &self,
         target: &DriveDavTarget,
     ) -> Result<AsterDavRepresentation, DavBackendError> {
@@ -637,7 +639,8 @@ impl AsterDavFs {
         })
     }
 
-    pub(crate) async fn get_quota(&self) -> Result<(u64, Option<u64>), DavBackendError> {
+    /// Reads the storage used and quota of the workspace this filesystem is scoped to.
+    pub async fn get_quota(&self) -> Result<(u64, Option<u64>), DavBackendError> {
         let (storage_used, storage_quota) = match self.scope {
             WorkspaceStorageScope::Personal { user_id } => {
                 let user = user_repo::find_by_id(self.state.reader_db(), user_id)
@@ -667,7 +670,8 @@ impl AsterDavFs {
         Ok((used, total))
     }
 
-    pub(crate) async fn get_props_many(
+    /// Reads dead properties for each path, in one query per entity; a missing path has none.
+    pub async fn get_props_many(
         &self,
         paths: &[DavPath],
         do_content: bool,
@@ -717,7 +721,8 @@ impl AsterDavFs {
         Ok(result)
     }
 
-    pub(crate) async fn patch_properties<'a>(
+    /// Applies PROPPATCH-style dead-property patches to one path in a writer transaction.
+    pub async fn patch_properties<'a>(
         &'a self,
         path: &'a DavPath,
         patches: Vec<(bool, aster_forge_webdav::ports::backend::DavProp)>,

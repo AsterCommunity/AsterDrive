@@ -22,7 +22,7 @@ use super::super::{
 impl AsterDavFs {
     /// Moves one resource, destination overwrite state, rooted locks, and derived lock flags in
     /// one writer commit.
-    pub(crate) async fn move_with_locks(
+    pub async fn move_with_locks(
         &self,
         source: &DavPath,
         destination: &DavPath,

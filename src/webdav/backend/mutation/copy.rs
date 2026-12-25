@@ -20,7 +20,7 @@ use super::super::{
 
 impl AsterDavFs {
     /// Copies one file and atomically preserves/rebinds locks rooted at an overwritten destination.
-    pub(crate) async fn copy_file_with_locks(
+    pub async fn copy_file_with_locks(
         &self,
         source: &DavPath,
         destination: &DavPath,
