@@ -378,7 +378,7 @@ fn apply_export_sort(
     sort_order: SortOrder,
 ) -> Select<AuditLog> {
     let column = match sort_by {
-        AdminAuditLogSortBy::Id => return order_by_id(query, audit_log::Column::Id, sort_order),
+        AdminAuditLogSortBy::Id => return order_by_column(query, audit_log::Column::Id, sort_order),
         AdminAuditLogSortBy::CreatedAt => audit_log::Column::CreatedAt,
         AdminAuditLogSortBy::UserId => audit_log::Column::UserId,
         AdminAuditLogSortBy::Action => audit_log::Column::Action,
