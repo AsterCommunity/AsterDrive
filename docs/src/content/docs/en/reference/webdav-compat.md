@@ -18,6 +18,8 @@ For account creation, mounting, filename encoding, and same-name limits from the
 | Properties | `PROPFIND`, `PROPPATCH` | Reads live properties and stores dead properties on concrete files or folders |
 | Locks | `LOCK`, `UNLOCK` | Database-backed exclusive/shared write locks with `If` and `Lock-Token` handling |
 
+A write that exceeds the workspace quota answers `507 Insufficient Storage` with `DAV:quota-not-exceeded` (RFC 4331 §6); other storage space or size limits answer `507` without that precondition.
+
 `GET` streams directly from the storage driver that owns the file. WebDAV does not bypass storage policies: data may still be on local disk, S3-compatible object storage, Azure Blob, OneDrive, or a remote follower node, depending on the workspace's active storage policy.
 
 ## `PROPFIND` and Property Boundaries
@@ -26,7 +28,7 @@ For account creation, mounting, filename encoding, and same-name limits from the
 - `Depth: infinity` on a collection returns `403 Forbidden` with `DAV:propfind-finite-depth`; the server does not perform unbounded recursive enumeration.
 - `Depth: infinity` on a file is handled as a single-resource request.
 - `/webdav/` is a virtual mount root, not a persisted folder row. It supports `PROPFIND`, but `PROPPATCH` on the root returns `403 Forbidden`.
-- Custom dead properties are stored only on concrete files or folders. Properties in the protected `DAV:` namespace are controlled by the server.
+- Custom dead properties are stored only on concrete files or folders. Properties in the protected `DAV:` namespace are controlled by the server; attempting to modify a protected property makes `PROPPATCH` answer `403` with the `DAV:cannot-modify-protected-property` precondition for that property, while other writable properties in the same request still report their results.
 
 Clients should use `Depth: 1` to list a directory. Do not use the WebDAV mount as an unbounded recursive workspace-enumeration API.
 
@@ -88,6 +90,8 @@ To reduce this log noise, unmount WebDAV volumes you are not using or close the 
 | Same-name file/folder siblings | Allowed by the product model; ambiguous in WebDAV, with folder precedence | Avoid these pairs in WebDAV-synchronized directories |
 | Collection `PROPFIND Depth: infinity` | `403` with `DAV:propfind-finite-depth` | Use `Depth: 1` for directory listings |
 | Mount-root `PROPPATCH` | `403` | Store custom properties only on concrete files/folders |
+| Modifying a protected `DAV:` property | `403` + `DAV:cannot-modify-protected-property` | Write only custom dead properties |
+| Exceeding the workspace quota | `507` + `DAV:quota-not-exceeded` | Empty the trash or raise the quota; other storage limits answer `507` without that condition |
 | Cross-server `COPY` / `MOVE` | Destination is rejected | Download/upload or use client-side synchronization |
 | Recursive collection locks | A `Depth: infinity` lock covers descendants, and descendant operations may submit the parent collection lock token | Confirm that the client keeps sending the lock token in the `If` header |
 | RFC 3253 DeltaV | Files advertise `version-control` and support `VERSION-CONTROL` and `REPORT` (`version-tree`, `expand-property`); version resources are immutable and undeletable; checkout/checkin, workspace, and baseline are unsupported | Read version trees from WebDAV clients; keep other version management in the AsterDrive web UI/API |

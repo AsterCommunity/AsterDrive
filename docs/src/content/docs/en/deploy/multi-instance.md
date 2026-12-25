@@ -31,9 +31,9 @@ An established long-lived connection still remains on one Primary. When that Pri
 | --- | --- |
 | Authoritative database | Use the same PostgreSQL or MySQL database; cluster rejects SQLite |
 | Cache | Set `[cache].backend = "redis"` and use the same shared cache |
-| Configuration and event notifications | Set `[config_sync].backend = "redis"` and use the same endpoint and topic on every instance |
+| Configuration and event notifications | Set `[config_sync].backend = "redis"` and use the same endpoint (same Redis and database number) on every instance; reload and Storage SSE channels are derived |
 | Storage data plane | The default policy and every policy reachable by users or teams must be accessible from every Primary |
-| Static secrets | Keep `jwt_secret`, `share_cookie_secret`, `direct_link_secret`, `mfa_secret_key`, and `storage_credential_secret_key` identical on every Primary |
+| Static secrets | Keep `jwt_secret`, `share_cookie_secret`, `direct_link_secret`, `mfa_secret_key`, and `storage_credential_secret_key` (or the renamed master-key fields after upgrading) identical on every Primary |
 | Internal proxy secret | When reverse tunnels are used, every Primary must use the same `internal_proxy_secret` |
 
 `config_sync` only tells other processes to reload runtime settings from the database. It does not synchronize `config.toml`, environment variables, or Secrets. Except for instance-specific values such as listen addresses, instance names, and `deployment.internal_endpoint`, use one static configuration template for all Primaries.
@@ -60,7 +60,7 @@ Do not use sticky sessions or identical path strings to disguise separate Pod-lo
 
 ## Configuration, Events, and Consistency
 
-Runtime settings, storage policies, policy groups, storage credentials, remote-node topology, and user policy-group bindings are authoritative in the database. After the writer commits its database transaction, Redis tells other instances to reload the relevant snapshot. Cross-instance Storage SSE uses a separate Redis topic from configuration reloads.
+Runtime settings, storage policies, policy groups, storage credentials, remote-node topology, and user policy-group bindings are authoritative in the database. After the writer commits its database transaction, Redis tells other instances to reload the relevant snapshot. Cross-instance Storage SSE uses its own Redis channel (`com.astercosm.drive.storage_events`), separate from configuration reloads (`com.astercosm.drive.config_reload`); both channels carry the Redis database number from the endpoint, see [Configuration Synchronization](/en/reference/config/config-sync/#how-the-channels-are-derived) for the derivation.
 
 Redis pub/sub does not retain message history. When a Primary loses the subscription, clients receive `sync.required` and refresh from authoritative APIs. After recovery, the instance reloads the full runtime configuration and storage topology before continuing with new events. See [Configuration Synchronization](/en/reference/config/config-sync/#what-happens-when-redis-fails) for the complete failure behavior.
 
@@ -89,11 +89,16 @@ Every Primary may run migrations during startup. PostgreSQL uses a transaction-s
 
 Scheduled work uses a shared database lease to elect one owner, and a standby takes over after the owner exits or its lease expires. Normal background tasks use database claims, leases, and fencing tokens to prevent two Primaries from committing the same result. After an instance failure, work that used local temporary files may restart from a retry point instead of continuing from the interrupted byte position.
 
-## Rate Limits Are Not Global Counters
+## Rate Limits Are Global With a Redis Cache
 
-AsterDrive's HTTP Governor and WebDAV IP token buckets count independently inside each process. The same client distributed across two Primaries may consume two burst allowances, so the application configuration is not a cluster-wide global limit.
+Rate-limit tiers are enforced by Forge's GCRA limiter, and where they count follows the cache actually constructed:
 
-Enforce strict global entry quotas at the Ingress, API gateway, or load-balancer layer. AsterDrive's internal limits can remain as per-instance protection. At either layer, configure `network_trust.trusted_proxies` correctly and trust only the last proxy hop that actually connects to AsterDrive. See [Rate Limiting](/en/reference/config/rate-limit/#multi-instance-counting-boundary).
+- `[cache].backend = "redis"`: every tier shares one bucket across all Primaries, so the limit holds once for the whole deployment. During a Redis outage each tier falls back as configured; Drive's tiers use the local fallback, so each instance admits its own burst (at worst N instances each allow one burst)
+- `[cache].backend = "memory"`: each process counts on its own, and the same client may consume the burst allowance of each instance
+
+With Redis as the cache, the limiter checks the Redis version (5.0 or later) and its eviction policy at startup: by default it requires `maxmemory 0` or `maxmemory-policy noeviction` and refuses startup naming the actual setting; a deployment that accepts evicted buckets must explicitly choose `accept_eviction_risk`. See [Rate Limiting](/en/reference/config/rate-limit/#multi-instance-counting-boundary).
+
+At either layer, configure `network_trust.trusted_proxies` correctly: list every hop from AsterDrive's point of view in the proxy chain, see [Reverse Proxy - trusted proxies and CDNs](/en/deploy/reverse-proxy/#trusted-proxies-and-cdns).
 
 ## Load-Balancer Requirements
 

@@ -4,7 +4,7 @@ title: "Rate Limiting"
 ---
 
 :::tip[This page covers `[rate_limit]` and `[network_trust]`]
-Disabled by default. After enabling it, AsterDrive rate-limits login, public access, APIs, and write operations by source IP.
+Only the `auth` tier is enabled by default; the other tiers are off. After enabling them, AsterDrive rate-limits login, public access, APIs, and write operations by source IP.
 **It can be used behind a reverse proxy, but you must configure `network_trust.trusted_proxies`**. Without it, the application only sees the proxy IP and can easily treat all users as the same source. Behind a CDN, list the whole proxy chain; see [Reverse Proxy - trusted proxies and CDNs](/en/deploy/reverse-proxy/#trusted-proxies-and-cdns).
 :::
 
@@ -13,31 +13,37 @@ Disabled by default. After enabling it, AsterDrive rate-limits login, public acc
 trusted_proxies = []
 
 [rate_limit]
-enabled = false
+redis_eviction = "require_no_eviction"
 
 [rate_limit.auth]
+enabled = true
 seconds_per_request = 2
 burst_size = 5
 
 [rate_limit.public]
+enabled = false
 seconds_per_request = 1
 burst_size = 30
 
 [rate_limit.api]
+enabled = false
 seconds_per_request = 1
 burst_size = 120
 
 [rate_limit.write]
+enabled = false
 seconds_per_request = 2
 burst_size = 10
 ```
 
+Each tier has its own `enabled` switch. By default only the `auth` tier is on (login, registration, token refresh, share-password verification, and WebDAV account authentication answer 429 past the default `auth` tier rate); the other tiers are off. The old global `[rate_limit] enabled = true/false` from earlier releases is translated once on read into the per-tier switches with one WARN in the startup log; rewrite it to the new form.
+
 ## When to Enable It
 
-- The service is exposed directly to the public internet
-- You want to slow brute-force attempts on login entry points
-- You want to slow frequent probing of public share pages
-- You want to control burst pressure from high-cost write operations
+- The `auth` tier is on by default to slow brute-force attempts on login entry points; generally keep it on
+- Enable `public` when the service is exposed directly to the public internet and anonymous access needs limiting
+- Enable `api` to limit signed-in API request rates
+- Enable `write` to control burst pressure from high-cost write operations
 
 ## What the Four Rule Groups Cover
 
@@ -102,15 +108,26 @@ The rules are simple:
 
 If you do not want to handle this at the application layer, you can keep AsterDrive rate limiting disabled and delegate it to the reverse proxy, such as Nginx `limit_req`, Caddy `rate_limit`, or Traefik `RateLimit` middleware. Avoid configuring both sides too tightly, or troubleshooting becomes confusing.
 
-## Multi-Instance Counting Boundary
+## Multi-Instance Counting and Redis Requirements
 
-AsterDrive's HTTP Governor and WebDAV IP token buckets count independently inside each process. Behind a load balancer, the same client may consume the burst allowance of each Primary, so these values are not a cluster-wide global limit.
+Rate-limit tiers are enforced by Forge's GCRA limiter, and where they count follows the cache actually constructed:
 
-Enforce strict global quotas at the Ingress, API gateway, or load-balancer layer. Application limits can remain as a second layer of per-Primary protection. See [Load Balancing and Multi-Instance Deployments](/en/deploy/multi-instance/#rate-limits-are-not-global-counters) for the complete entry contract.
+- `[cache].backend = "redis"`: every tier shares one bucket across all Primaries, so the limit holds once for the whole deployment. During a Redis outage each tier falls back as configured; Drive's tiers use the local fallback, so each instance admits its own burst (at worst N instances each allow one burst)
+- `[cache].backend = "memory"`: each process counts on its own, and the same client may consume the burst allowance of each Primary
+
+With Redis as the cache, the shared limiter checks Redis at startup and refuses startup on failure:
+
+| Check | Requirement |
+| --- | --- |
+| Redis version | 5.0 or later (reads `INFO server`) |
+| Eviction policy | By default `maxmemory 0` or `maxmemory-policy noeviction` is required; otherwise startup fails naming the actual setting |
+| `[rate_limit].redis_eviction` | `require_no_eviction` (default) refuses startup per the row above; `accept_eviction_risk` starts anyway with one warning, but a bucket lost to eviction may admit up to `burst_size` extra requests |
+
+With the memory cache `redis_eviction` has no effect. See [Load Balancing and Multi-Instance Deployments](/en/deploy/multi-instance/#rate-limits-are-global-with-a-redis-cache) for the complete entry contract.
 
 ## Practical Notes
 
 - Start conservatively when enabling it for the first time. Do not set `burst_size` too low.
 - When exposing public share pages, pay extra attention to `auth` and `public`.
-- Behind a reverse proxy, first confirm that `trusted_proxies` covers the hop that proxies to AsterDrive. It is not necessarily the public ingress IP.
+- Behind a reverse proxy, confirm that `trusted_proxies` covers every hop from AsterDrive's point of view; for a CDN origin see [Reverse Proxy - trusted proxies and CDNs](/en/deploy/reverse-proxy/#trusted-proxies-and-cdns)
 - If unsure, observe it in a test environment for a while before enabling it in production.

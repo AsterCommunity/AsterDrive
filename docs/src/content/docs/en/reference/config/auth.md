@@ -52,6 +52,8 @@ This is the server-side encryption key for MFA/TOTP secrets. When the configurat
 If users have already enabled MFA, do not casually replace it while migrating, restoring, or rebuilding `config.toml`.
 
 Once changed, existing authenticator secrets can no longer be decrypted, and users with MFA enabled cannot complete two-step verification with their old authenticator. An administrator can only reset that user's MFA from `Admin -> Users -> User Details -> Security Actions`, then ask the user to bind an authenticator again and save new recovery codes.
+
+This key follows Forge's master-key rule: **32 to 1024 printable ASCII characters, no surrounding whitespace, at least 8 distinct characters**. A key outside the rule refuses startup naming the problem and is never trimmed automatically. The 64-character hex key generated on first start satisfies it.
 :::
 
 ### `storage_credential_secret_key`
@@ -70,6 +72,8 @@ As long as any storage policy has saved connector credentials, do not replace th
 Once changed or lost, saved static secrets and OAuth credentials can no longer be decrypted. Static-credential backends need their secrets entered again; old OneDrive refresh tokens cannot be recovered, so an administrator must re-run authorization for each affected policy from `Admin -> Storage Policies -> target OneDrive policy -> Authorize`.
 
 Back up the entire `[auth]` section together with this key before upgrading or moving hosts.
+
+Like the MFA key, it follows Forge's master-key rule: **32 to 1024 printable ASCII characters, no surrounding whitespace, at least 8 distinct characters**; a key outside the rule refuses startup. Earlier releases trimmed the key before encrypting: if your configured key had surrounding whitespace, remove the whitespace to keep existing credentials readable; surrounding whitespace itself refuses startup.
 :::
 
 ### `webdav_auth_cache_secret`

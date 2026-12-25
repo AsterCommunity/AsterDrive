@@ -17,16 +17,20 @@ master_readiness_timeout_secs = 90  # must exceed 60 seconds (reconcile interval
 remote_storage_target_local_root = "remote-storage-targets"
 
 [database]
-url = "sqlite://asterdrive.db?mode=rwc"  # 或 postgres://user:pass@localhost/asterdrive
+url = "sqlite://asterdrive.db?mode=rwc"  # 或 postgres://user:pass@localhost/asterdrive；MySQL 需要 8.0.19+，MariaDB/TiDB 不支持
 # PostgreSQL/MySQL 原始凭据可写成 inline table，无需手工 percent-encode：
 # url = { base_url = "postgres://localhost:5432/asterdrive", username = "RAW_USERNAME", password = "RAW_PASSWORD" }
 pool_size = 10
 retry_count = 3
 
 [auth]
+# jwt_secret 至少 32 字节。其余密钥首次启动时若缺失会生成随机值并写回本文件（0600）。
 jwt_secret = "change-me-in-production"
 share_cookie_secret = "change-me-in-production-share-cookie"
 direct_link_secret = "change-me-in-production-direct-link"
+# mfa_secret_key 与 storage_credential_secret_key 按 Forge 主密钥规则校验：
+# 32–1024 个可打印 ASCII 字符，首尾不能有空白，至少 8 个不同字符。
+# 已有 MFA 用户或存储凭据时，备份和迁移必须保留这两个密钥。
 mfa_secret_key = "change-me-in-production-mfa"
 storage_credential_secret_key = "change-me-in-production-storage-credential"
 webdav_auth_cache_secret = "change-me-in-production-webdav-auth-cache"
@@ -44,14 +48,23 @@ default_ttl = 3600
 backend = "disabled" # "disabled" | "redis"
 endpoint = ""
 # endpoint = { base_url = "redis://localhost:6379/0", username = "", password = "RAW_PASSWORD" }
-topic = "aster_drive.config_reload"
+# reload 通道由产品命名空间和 endpoint 中的 Redis 数据库号派生；旧的 topic 键已移除。
 
 [logging]
 level = "info"            # trace | debug | info | warn | error
+# targets = { aster_forge_db = "debug" }  # 按模块路径覆盖级别
+
+[[logging.outputs]]
+kind = "console"
 format = "text"           # "text" | "json"
-file = ""                 # 留空 = stdout only
-enable_rotation = true    # 按天轮转（仅 file 非空时生效）
-max_backups = 5           # 保留的历史日志文件数量
+
+# 写到文件时再添加一个 file 输出（同一 kind 最多一个）：
+# [[logging.outputs]]
+# kind = "file"
+# path = "logs/asterdrive.log"
+# format = "text"
+# rotation = "daily"      # "never" | "hourly" | "daily"
+# retention = 5           # 保留的轮转文件数，仅 rotation 非 never 时可用
 
 [webdav]
 prefix = "/webdav"
@@ -59,25 +72,32 @@ payload_limit = 10737418240  # 10 GiB
 xml_payload_limit = 1048576  # 1 MiB，仅限制 PROPFIND/PROPPATCH/REPORT/LOCK 等 XML 控制请求
 
 [network_trust]
-trusted_proxies = []  # 仅填写实际连接到 AsterDrive、由你控制的代理 IP 或 CIDR
+# 代理链上从 AsterDrive 看到的每一跳代理 IP 或 CIDR 都要列出；CDN 回源场景同时列出 CDN 公布的网段和反向代理地址。
+# 无效条目（含首尾空白）会拒绝启动。详见 docs/deploy/reverse-proxy.md。
+trusted_proxies = []
 
-# Rate limiting 配置（默认不启用，按需开启）
-# [rate_limit]
-# enabled = true
+# Rate limiting 配置：默认只开启 auth 档，其余档位默认关闭。
+# 使用 Redis 作为 cache 时限流器在实例间共享计数，并在启动时检查 Redis 5.0+ 和驱逐策略。
+# redis_eviction = "require_no_eviction"  # 默认拒绝可能驱逐限流桶的 Redis；"accept_eviction_risk" 允许但记录警告
 #
-# [rate_limit.auth]     # 认证接口：登录/注册/refresh（防暴力破解）
+# 每个档位都有自己的 enabled 开关；不写时 auth 为 true，public/api/write 为 false。
+# [rate_limit.auth]     # 认证接口：登录/注册/refresh/分享密码/WebDAV 账号认证（防暴力破解）
+# enabled = true
 # seconds_per_request = 2
 # burst_size = 5
 #
 # [rate_limit.public]   # 公开分享访问（匿名）
+# enabled = false
 # seconds_per_request = 1
 # burst_size = 30
 #
 # [rate_limit.api]      # 已认证一般读写接口
+# enabled = false
 # seconds_per_request = 1
 # burst_size = 120
 #
-# [rate_limit.write]    # 批量操作 / 管理后台（高成本写操作）
+# [rate_limit.write]    # 批量操作 / 高成本写操作
+# enabled = false
 # seconds_per_request = 2
 # burst_size = 10
 

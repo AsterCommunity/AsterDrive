@@ -18,6 +18,8 @@ title: "WebDAV 协议兼容"
 | 属性 | `PROPFIND`, `PROPPATCH` | 读取 live properties，并在具体文件或文件夹上保存 dead properties |
 | 锁 | `LOCK`, `UNLOCK` | 数据库持久化的 exclusive/shared write lock，支持 `If` 和 `Lock-Token` |
 
+写入超出工作空间配额时返回 `507 Insufficient Storage` 并带 `DAV:quota-not-exceeded`（RFC 4331 §6）；存储后端的其他空间或大小限制同样返回 `507`，但不带这个前置条件。
+
 `GET` 直接从文件所属存储驱动流式读取。WebDAV 不绕过存储策略：实际数据仍可以位于本地磁盘、S3-compatible 对象存储、Azure Blob、OneDrive 或远程 follower 节点，具体取决于当前工作空间的存储策略。
 
 ## `PROPFIND` 和属性边界
@@ -26,7 +28,7 @@ title: "WebDAV 协议兼容"
 - 对文件夹发送 `Depth: infinity` 会返回 `403 Forbidden` 和 `DAV:propfind-finite-depth`，服务端不会做无界递归枚举。
 - 文件上的 `Depth: infinity` 按单资源处理。
 - `/webdav/` 是虚拟挂载根，不是数据库中的真实文件夹。它支持 `PROPFIND`，但对根的 `PROPPATCH` 返回 `403 Forbidden`。
-- 自定义 dead properties 只保存在具体文件或文件夹上；`DAV:` 保护命名空间中的属性由服务端控制。
+- 自定义 dead properties 只保存在具体文件或文件夹上；`DAV:` 保护命名空间中的属性由服务端控制，尝试修改受保护属性时 `PROPPATCH` 对该属性返回 `403` 并带 `DAV:cannot-modify-protected-property` 前置条件，其他可写属性的结果照常返回。
 
 客户端要列出目录时应使用 `Depth: 1`。不要把 WebDAV 挂载当作一次请求就能遍历整棵工作空间的无限递归 API。
 
@@ -88,6 +90,8 @@ macOS 的 Finder / WebDAVFS 在挂载后会探测 `._` 前缀的 AppleDouble 元
 | 同层文件/文件夹同名 | 产品层允许，WebDAV 投影有歧义且优先文件夹 | 需要 WebDAV 同步的目录避免这类同名 |
 | collection `PROPFIND Depth: infinity` | `403` + `DAV:propfind-finite-depth` | 列目录使用 `Depth: 1` |
 | 挂载根 `PROPPATCH` | `403` | 只对具体文件/文件夹写自定义属性 |
+| 修改受保护的 `DAV:` 属性 | `403` + `DAV:cannot-modify-protected-property` | 只写自定义 dead properties |
+| 超出工作空间配额 | `507` + `DAV:quota-not-exceeded` | 清理回收站或扩大配额；其他存储限制返回不带该条件的 `507` |
 | 跨服务器 `COPY` / `MOVE` | 目标被拒绝 | 先下载再上传，或用客户端同步 |
 | 目录级递归锁 | `Depth: infinity` 锁覆盖后代，后代操作可提交父文件夹锁 token | 确认客户端会在 `If` 头里继续携带锁 token |
 | RFC 3253 DeltaV | 文件声明 `version-control`，支持 `VERSION-CONTROL` 和 `REPORT`（`version-tree`、`expand-property`）；版本资源不可修改或删除；不支持 checkout/checkin、workspace 和 baseline | 用 WebDAV 客户端读取版本树，其余版本管理仍可用 AsterDrive 网页/API |

@@ -206,12 +206,11 @@ The practical rule of thumb in this repository remains:
 The rough order in `src/main.rs` is currently:
 
 1. Install the panic hook
-2. Load `.env`
-3. Parse root commands in `src/cli/app.rs` and dispatch commands and instance paths in `src/cli/dispatch.rs`; `serve all/api/worker` is always available, while `operations-cli` gates operational subcommands that execute and exit
-4. Initialize static config
-5. Initialize logging
-6. Clean runtime temp directories
-7. Choose `primary` or `follower` according to `config.server.start_mode`
+2. Parse root commands in `src/cli/app.rs` and dispatch commands and instance paths in `src/cli/dispatch.rs`; `serve all/api/worker` is always available, while `operations-cli` gates operational subcommands that execute and exit
+3. Initialize static config (reads only `config.toml` and `ASTER__*` environment variables; it does not load `.env`)
+4. Initialize logging
+5. Clean runtime temp directories
+6. Choose `primary` or `follower` according to `config.server.start_mode`
 
 Prometheus metrics are not initialized directly in `main.rs`. `prepare_common()` creates the product `MetricsRecorder` through `aster_drive_metrics`:
 
