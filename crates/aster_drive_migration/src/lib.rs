@@ -25,6 +25,7 @@ use aster_forge_db_migration::{
 use sea_orm_migration::sea_orm::{ConnectionTrait as SeaConnectionTrait, DatabaseConnection};
 
 mod coordination;
+mod drive_accounts;
 mod m20260512_000001_baseline_schema;
 mod m20260515_000001_add_passkeys;
 mod m20260517_000001_add_external_auth;
@@ -106,6 +107,11 @@ mod m20261226_000002_discard_runtime_leases;
 mod m20261226_000003_import_scheduled_tasks;
 mod m20261226_000004_import_mail_outbox;
 mod m20261226_000005_import_audit_logs;
+mod m20261226_000006_forge_background_tasks;
+mod m20261227_000001_import_accounts;
+mod m20261227_000002_discard_legacy_auth_state;
+mod m20261227_000003_import_external_identities;
+mod m20261227_000004_session_extras;
 
 /// Migration name of the merged baseline schema; the anchor every supported
 /// history starts from.
@@ -308,6 +314,11 @@ impl MigratorTrait for Migrator {
             Box::new(m20261226_000003_import_scheduled_tasks::Migration),
             Box::new(m20261226_000004_import_mail_outbox::Migration),
             Box::new(m20261226_000005_import_audit_logs::Migration),
+            Box::new(m20261226_000006_forge_background_tasks::Migration),
+            Box::new(m20261227_000001_import_accounts::Migration),
+            Box::new(m20261227_000002_discard_legacy_auth_state::Migration),
+            Box::new(m20261227_000003_import_external_identities::Migration),
+            Box::new(m20261227_000004_session_extras::Migration),
         ]
     }
 }
@@ -449,13 +460,26 @@ mod tests {
         for table in [
             "aster_forge_runtime_leases",
             "aster_forge_scheduled_tasks",
+            "aster_forge_tasks",
             "aster_forge_system_config",
             "aster_forge_mail_outbox",
             "aster_forge_audit_logs",
+            "aster_forge_auth_accounts",
+            "aster_forge_auth_sessions",
+            "aster_forge_auth_verification_tokens",
+            "aster_forge_auth_verification_cooldowns",
+            "aster_forge_auth_totp_factors",
+            "aster_forge_auth_recovery_codes",
+            "aster_forge_external_auth_identities",
+            "aster_forge_external_auth_login_flows",
+            "aster_forge_external_auth_pending_flows",
+            "account_profiles",
+            "background_task_owners",
+            "auth_session_extras",
         ] {
             assert!(
                 manager.has_table(table).await.unwrap(),
-                "Forge migration set should create {table}"
+                "Forge migration set and the auth adoption migrations should create {table}"
             );
         }
         for legacy in [
@@ -464,6 +488,11 @@ mod tests {
             "mail_outbox",
             "runtime_leases",
             "scheduled_tasks",
+            "background_tasks",
+            "users",
+            "user_profiles",
+            "auth_sessions",
+            "external_auth_identities",
         ] {
             assert!(
                 !manager.has_table(legacy).await.unwrap(),

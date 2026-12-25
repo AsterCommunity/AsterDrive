@@ -59,6 +59,10 @@ pub fn forge_migrations() -> ForgeMigrations {
         .extend(aster_forge_config::system::migrations())
         .extend(aster_forge_mail::migrations())
         .extend(aster_forge_audit::migrations())
+        .extend(aster_forge_auth::accounts::migrations())
+        .extend(aster_forge_auth::verification::migrations())
+        .extend(aster_forge_auth::external::store::migrations())
+        .extend(aster_forge_auth::mfa::migrations())
 }
 
 /// The process's clock over the system wall clock. Startup builds the one clock handle and
