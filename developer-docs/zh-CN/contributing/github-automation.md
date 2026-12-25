@@ -16,6 +16,10 @@ PR 使用 GitHub 原生 closing keyword（例如 `Fixes #123`）关联 Issue 后
 
 仅用于验收跟踪、但合并 PR 不应关闭 Issue 时，在 PR 正文使用严格字段 `Tracking-Issue: #123`。scheduled reconciliation 会同步该 Issue 的 `Wait For PR` 和进行中状态，但不会关闭它；正文中的普通 `Related to #123` 不参与自动状态迁移。
 
+## 贡献者须知
+
+`.github/workflows/contributor-notice.yml` 监听 `pull_request_target` 的 `opened`/`reopened`，使用 aster-automation `v0.1.12` 起提供的 `contributor-notice` 模式，在 PR 新建时读取默认分支 tracked 文件 `.github/contributor-notice.md`，并以一条带隐藏标记的评论原样贴出，告诉贡献者项目状态、维护方式和贡献要求（包括必须遵守 `agent-guidelines` 的组织工程规范）。每个 PR 只有一条：内容不变不写入，通知文件更新时原地更新自动化自己的评论；只认 bot 作者且以标记开头的评论。`validate-repository` 要求 `contributorNotice.noticePath` 指向 tracked 文件。
+
 ## CI 聚合与 PR Gate
 
 `.github/workflows/ci-diagnostics.yml` 在各 CI workflow 完成后重新读取 PR 最新 HEAD 的检查状态：
@@ -30,6 +34,14 @@ PR 使用 GitHub 原生 closing keyword（例如 `Fixes #123`）关联 Issue 后
 `PR Gate` 只汇总已有 CI，不重新执行测试。添加或修改 path-filtered workflow 时，必须同步更新 `.github/aster-automation.json` 的 `workflows` 路径规则；共享状态机和路径匹配测试由 `AsterCommunity/aster-automation` 持有，AsterDrive 的 `Repository Automation` 验证本仓配置和 workflow 静态契约。每条 `workflows` 规则的 `paths` 必须与对应 workflow 的 `pull_request` paths 完全一致（无 paths 过滤的 workflow 写作 `["**"]`），只在 tag、release、schedule 或手动触发时运行的 workflow 不能写入 `workflows`，否则 Gate 会一直等待永远不会出现的 run。配置中 `labels.rules` 与 `workflows` 的每条路径都必须命中至少一个 tracked 文件，`validate-repository` 会对不命中的规则失败：重命名或删除目录时同步更新路径规则，防止标签和 CI 触发静默失效。
 
 独立的 `PR Readiness` Check 汇总 Gate 以外的合并事实：`codecov/patch`、draft、merge conflict、当前 HEAD 的人工 approval、仍有效且未解决的 review thread，以及 `Risk: High` 的人工批准要求。它不会 dismiss review、resolve thread 或执行合并。`CI: Failure`、`CI: Infrastructure`、`CI: Flaky` 只适用于故障 Issue；错误出现在 PR 上时 Readiness 只报告 applicability warning，不删除人工标签。
+
+## AI 归属门
+
+`.github/workflows/ai-attribution.yml` 监听 `pull_request_target`，按 aster-automation `v0.1.10` 起提供的 `ai-attribution` 模式扫描 PR 每个 commit message：命中 AI 工具的 `Co-Authored-By` trailer（共享词表，从 Claude、Copilot 到 DeepSeek、Qwen；新增工具改 aster-automation 的 `src/ai-attribution.ts` 一处列表），以及 `Generated with`、`Assisted-By`、机器人 emoji 任意一行时，提交一条 `CHANGES_REQUESTED` review，逐 commit 列出违规 trailer 并逐字引用 `.github/ai-policy.md`（唯一事实源；`CONTRIBUTING.md` 的 AI-Assisted Contributions 一节指向它）。该 review 给出修复方式：改写 commit 去掉署名后 force-push。
+
+review 按 HEAD 幂等：同样的违规 commit 重跑不重复提交；违规集合变化时撤销旧 review 重新提交；head 干净或 PR 带 `Review: Ignore` 标签时自动撤销自己的 review。它只撤销 App 自己的 review，不碰人工或其它 bot 的 review；永不 approve、永不 merge。
+
+`validate-repository` 要求 `aiAttribution.policyPath` 指向 tracked 文件；`Review: Ignore` 标签必须已存在于仓库。
 
 `.github/workflows/repository-reconciliation.yml` 每小时运行一次，同时保留手动入口。它枚举 open PR 重新计算 Gate、Readiness、tracking Issue 和当前 incident 状态，作为漏事件、fork PR association 缺失或 App 身份切换后的最终一致性修复路径。事件 workflow 负责低延迟，scheduled sweep 负责自愈。
 

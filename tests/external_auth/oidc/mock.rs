@@ -9,7 +9,7 @@ use jsonwebtoken::{
     },
 };
 use ring::signature::{KeyPair, RsaKeyPair, RsaPublicKeyComponents};
-use rsa::{RsaPrivateKey, pkcs1::EncodeRsaPrivateKey};
+use rsa::{PrivateKey, pkcs1::EncodeRsaPrivateKey};
 use serde::Deserialize;
 use std::sync::{Arc, Mutex};
 
@@ -265,7 +265,7 @@ impl StaticRsaKey {
 
 fn generate_test_rsa_private_der() -> Vec<u8> {
     let mut rng = rand::rng();
-    let key = RsaPrivateKey::new(&mut rng, 2048).expect("RSA test key should generate");
+    let key = PrivateKey::new(&mut rng, 2048).expect("RSA test key should generate");
     key.to_pkcs1_der()
         .expect("RSA test key should encode")
         .as_bytes()

@@ -242,7 +242,7 @@ mod tests {
         rand::SystemRandom,
         signature::{RSA_PKCS1_SHA256, RsaKeyPair, RsaPublicKeyComponents},
     };
-    use rsa::{RsaPrivateKey, pkcs1::EncodeRsaPrivateKey};
+    use rsa::{PrivateKey, pkcs1::EncodeRsaPrivateKey};
 
     use super::{
         WopiProofKeySet, build_expected_proof, dotnet_ticks, parse_wopi_proof_key_set,
@@ -282,7 +282,7 @@ mod tests {
 
     fn generate_test_rsa_private_der() -> Vec<u8> {
         let mut rng = rand::rng();
-        let key = RsaPrivateKey::new(&mut rng, 2048).unwrap();
+        let key = PrivateKey::new(&mut rng, 2048).unwrap();
         key.to_pkcs1_der().unwrap().as_bytes().to_vec()
     }
 

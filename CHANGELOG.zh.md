@@ -7,9 +7,19 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [v0.7.4] - 2026-12-22
+
 ### Security
 
+- **邮件与 P-521 签名依赖修复** — `lettre` 升级到 0.11.26，清掉 RUSTSEC-2026-0665 至 RUSTSEC-2026-0669（file transport 路径穿越、行尾转换二次方开销、WASM 可预测 MIME boundary、header 名 CR/LF 注入、SMTP 命令注入）；`p521` 升级到 0.14.1，处理 RUSTSEC-2026-0662（digest/prehash 签名私钥泄漏）。这些 advisory 在 Drive 的邮件发送和 P-521 密钥处理路径上均未确认可达；升级直接移除受影响代码路径，不依赖可达性论证。`deny.toml` 中 `rsa` 时序侧信道例外现在只覆盖经 `openidconnect` 引入的 `rsa 0.9.10`，russh 0.66 与 ssh-key 0.7 stable 已使用修复版 `rsa 0.10.0`。
+
+- **前端依赖** — `papaparse` 升级到 5.7.2，处理引号 CSV 解析二次方时间复杂度 DoS（GHSA-2m3w-6mh6-8j3w）；`vite` 升级到 8.4.5，处理开发服务器远程代码执行（GHSA-p4f5-76q4-ffq7，仅影响开发工具链）；经 `jsdom` 将 `parse5` 升级到 8.1.1，处理低代理配对 DoS（GHSA-wp8c-jm64-5g84，仅测试环境）。
+
 - **先校验密码再判断账号状态** — 网页登录和 WebDAV Basic Auth 先校验密码（未知标识符和 WebDAV 用户名校验 dummy hash），再看账号状态，未知、密码错误、禁用、待激活四种拒绝都做一次 Argon2 校验，不再按账号状态提前返回。响应不变：网页登录四种情况仍返回 `401 auth.credentials_failed`，WebDAV 返回 `401`。透明的密码哈希升级只在登录成功时执行。(#792)
+
+### Changed
+
+- **依赖刷新** — 刷新兼容 Rust 依赖，并在 Forge 锁定 crate 允许的范围内跟进当前不兼容版本线：Actix Web 4.24.2 / actix-ws 0.5、russh 0.66.2（ssh-key 0.7 stable）、lofty 0.26、zip 9.10、webauthn-rs 0.6.3、serde 1.0.230（ecdsa 0.17.1 解除 yanked），并在 crypto-glue 0.2.3 弃用 rc pin 后将直接依赖 `rsa` 转到 0.10.0 stable。刷新同时消除大量重复 lockfile 条目。`tikv-jemallocator` 维持 0.7、`testcontainers` 维持 0.28，等 Forge 发布使用匹配版本线的 `aster_forge_alloc` / `aster_forge_test` 后再跟进。
 
 ### Fixed
 
@@ -6540,7 +6550,8 @@ OneDrive 存储策略新增浏览器直连能力：上传可选 Microsoft Graph 
 - 66 commits
 - Rust Edition 2024, MSRV 1.91.1
 
-[Unreleased]: https://github.com/AsterCommunity/AsterDrive/compare/v0.7.3...HEAD
+[Unreleased]: https://github.com/AsterCommunity/AsterDrive/compare/v0.7.4...HEAD
+[v0.7.4]: https://github.com/AsterCommunity/AsterDrive/compare/v0.7.3...v0.7.4
 [v0.7.3]: https://github.com/AsterCommunity/AsterDrive/compare/v0.7.2...v0.7.3
 [v0.7.2]: https://github.com/AsterCommunity/AsterDrive/compare/v0.7.1...v0.7.2
 [v0.7.1]: https://github.com/AsterCommunity/AsterDrive/compare/v0.7.0...v0.7.1
