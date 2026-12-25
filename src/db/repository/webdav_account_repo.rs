@@ -5,10 +5,10 @@ use sea_orm::{
     QueryOrder, sea_query::Expr,
 };
 
+use crate::db::repository::cursor;
 use crate::errors::{AsterError, Result};
 use aster_drive_model::entities::webdav_account::{self, Entity as WebdavAccount};
-use crate::db::repository::cursor::after_id;
-use aster_forge_api::SortOrder;
+use aster_forge_api::{CursorPage, IdCursor, PageLimit, SortOrder};
 use aster_forge_db::lock::LockingSelect;
 
 /// Loads a WebDAV account by id, returning `record_not_found` when absent.
@@ -104,77 +104,74 @@ pub async fn find_by_team_and_user(
         .map_err(AsterError::from)
 }
 
-/// Returns one keyset page of the user's personal accounts (team_id NULL),
+/// Returns one keyset page of the user's personal accounts (`team_id` NULL),
 /// ordered by id, together with the total matching count.
 pub async fn find_by_user_cursor(
     db: &DatabaseConnection,
     user_id: i64,
-    after_account_id: Option<i64>,
-    fetch: u64,
-) -> Result<(Vec<webdav_account::Model>, u64)> {
+    limit: PageLimit,
+    after: Option<i64>,
+) -> Result<CursorPage<webdav_account::Model, IdCursor>> {
     let base = WebdavAccount::find()
         .filter(webdav_account::Column::UserId.eq(user_id))
         .filter(webdav_account::Column::TeamId.is_null());
-    let total = base.clone().count(db).await.map_err(AsterError::from)?;
-    let mut query = base.order_by_asc(webdav_account::Column::Id);
-    if let Some(after) = after_account_id {
-        query = query.filter(after_id(webdav_account::Column::Id, after, SortOrder::Asc));
-    }
-    let items = query
-        .limit(fetch)
-        .all(db)
-        .await
-        .map_err(AsterError::from)?;
-    Ok((items, total))
+    webdav_account_id_page(db, base, limit, after).await
 }
 
-/// Returns one keyset page of a team's accounts, ordered by id, together with
-/// the total matching count.
+/// Returns one keyset page of a team's accounts, ordered by id.
 pub async fn find_by_team_cursor(
     db: &DatabaseConnection,
     team_id: i64,
-    after_account_id: Option<i64>,
-    fetch: u64,
-) -> Result<(Vec<webdav_account::Model>, u64)> {
+    limit: PageLimit,
+    after: Option<i64>,
+) -> Result<CursorPage<webdav_account::Model, IdCursor>> {
     let base = WebdavAccount::find().filter(webdav_account::Column::TeamId.eq(team_id));
-    let total = base.clone().count(db).await.map_err(AsterError::from)?;
-    let mut query = base.order_by_asc(webdav_account::Column::Id);
-    if let Some(after) = after_account_id {
-        query = query.filter(after_id(webdav_account::Column::Id, after, SortOrder::Asc));
-    }
-    let items = query
-        .limit(fetch)
-        .all(db)
-        .await
-        .map_err(AsterError::from)?;
-    Ok((items, total))
+    webdav_account_id_page(db, base, limit, after).await
 }
 
-/// Returns one keyset page of the user's accounts linked to one team, ordered
-/// by id, together with the total matching count.
+/// Returns one keyset page of the user's accounts linked to one team, ordered by id.
 pub async fn find_by_team_and_user_cursor(
     db: &DatabaseConnection,
     team_id: i64,
     user_id: i64,
-    after_account_id: Option<i64>,
-    fetch: u64,
-) -> Result<(Vec<webdav_account::Model>, u64)> {
+    limit: PageLimit,
+    after: Option<i64>,
+) -> Result<CursorPage<webdav_account::Model, IdCursor>> {
     let base = WebdavAccount::find()
         .filter(webdav_account::Column::TeamId.eq(team_id))
         .filter(webdav_account::Column::UserId.eq(user_id));
+    webdav_account_id_page(db, base, limit, after).await
+}
+
+async fn webdav_account_id_page(
+    db: &DatabaseConnection,
+    base: sea_orm::Select<WebdavAccount>,
+    limit: PageLimit,
+    after: Option<i64>,
+) -> Result<CursorPage<webdav_account::Model, IdCursor>> {
     let total = base.clone().count(db).await.map_err(AsterError::from)?;
+    if total == 0 {
+        return Ok(CursorPage::new(Vec::new(), 0, limit.get(), None));
+    }
     let mut query = base.order_by_asc(webdav_account::Column::Id);
-    if let Some(after) = after_account_id {
-        query = query.filter(after_id(webdav_account::Column::Id, after, SortOrder::Asc));
+    if let Some(id) = after {
+        query = query.filter(cursor::after_id(
+            webdav_account::Column::Id,
+            id,
+            SortOrder::Asc,
+        ));
     }
     let items = query
-        .limit(fetch)
+        .limit(limit.overfetch())
         .all(db)
         .await
         .map_err(AsterError::from)?;
-    Ok((items, total))
+    Ok(CursorPage::from_overfetch(items, total, limit, |last| {
+        IdCursor { id: last.id }
+    }))
 }
 
+/// Inserts a new WebDAV account from the given active model.
 pub async fn create(
     db: &DatabaseConnection,
     model: webdav_account::ActiveModel,

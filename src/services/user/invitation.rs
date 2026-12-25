@@ -24,7 +24,7 @@ use crate::services::{
 };
 use aster_drive_model::entities::{user, user_invitation};
 use aster_drive_model::types::{UserInvitationStatus, UserRole, UserStatus};
-use aster_forge_api::OffsetPage;
+use aster_forge_api::{CursorPage, DateTimeIdCursor, PageLimit};
 use aster_forge_crypto as hash;
 use aster_forge_utils::{id, numbers::u64_to_i64};
 
@@ -154,20 +154,25 @@ pub async fn create_invitation(
     Ok(to_admin_info(invitation, Some(invitation_url), true))
 }
 
-/// Lists invitations for the admin console with offset pagination; expired
+/// Lists invitations for the admin console with cursor pagination; expired
 /// pending invitations are reported as expired without touching the rows.
 pub async fn list_invitations(
     state: &impl SharedRuntimeState,
-    limit: u64,
-    offset: u64,
-) -> Result<OffsetPage<AdminUserInvitationInfo>> {
-    let (items, total) = user_invitation_repo::list(state.writer_db(), limit, offset).await?;
-    let mut infos = Vec::with_capacity(items.len());
-    for item in items {
+    limit: PageLimit,
+    after: Option<(chrono::DateTime<chrono::Utc>, i64)>,
+) -> Result<CursorPage<AdminUserInvitationInfo, DateTimeIdCursor>> {
+    let page = user_invitation_repo::list_cursor(state.writer_db(), limit, after).await?;
+    let mut infos = Vec::with_capacity(page.items.len());
+    for item in page.items {
         let invitation = invitation_list_view(item);
         infos.push(to_admin_info(invitation, None, false));
     }
-    Ok(OffsetPage::new(infos, total, limit, offset))
+    Ok(CursorPage::new(
+        infos,
+        page.total,
+        page.limit,
+        page.next_cursor,
+    ))
 }
 
 /// Marks a pending invitation as revoked; its token becomes unusable.

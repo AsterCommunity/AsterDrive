@@ -21,11 +21,6 @@ use crate::services::{
 use actix_web::http::header;
 use actix_web::{HttpRequest, HttpResponse, web};
 
-fn request_origin_parts(req: &HttpRequest) -> (String, String) {
-    let conn = req.connection_info();
-    (conn.scheme().to_string(), conn.host().to_string())
-}
-
 pub(crate) fn download_disposition_from_query(
     query: &DownloadQuery,
 ) -> Result<file::DownloadDisposition> {
@@ -882,15 +877,12 @@ pub(crate) async fn preview_link_response(
     let file =
         crate::services::workspace::storage::verify_file_access_for_read(state, scope, file_id)
             .await?;
-    let (scheme, host) = request_origin_parts(req);
+    let request_origin = crate::config::site_url::request_origin(req)?;
     let link = preview_link::create_token_for_file_in_scope_for_origin(
         state,
         scope,
         file_id,
-        preview_link::RequestOrigin {
-            scheme: &scheme,
-            host: &host,
-        },
+        &request_origin,
     )
     .await?;
     let ctx = AuditContext::from_request(req, claims);
@@ -923,16 +915,13 @@ pub(crate) async fn open_wopi_response(
     let file =
         crate::services::workspace::storage::verify_file_access_for_read(state, scope, file_id)
             .await?;
-    let (scheme, host) = request_origin_parts(req);
+    let request_origin = crate::config::site_url::request_origin(req)?;
     let session = wopi::create_launch_session_in_scope(
         state,
         scope,
         file_id,
         app_key,
-        Some(wopi::RequestOrigin {
-            scheme: &scheme,
-            host: &host,
-        }),
+        Some(&request_origin),
     )
     .await?;
     let ctx = AuditContext::from_request(req, claims);

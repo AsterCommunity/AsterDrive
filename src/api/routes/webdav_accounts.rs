@@ -17,9 +17,11 @@ use crate::services::{
 };
 use actix_web::middleware::Condition;
 use actix_web::{HttpRequest, HttpResponse, web};
-use aster_forge_api::{CursorPage, IdCursor, LimitQuery};
 use crate::api::pagination::IdCursorQuery;
-use aster_forge_middleware::rate_limit::actix::RateLimit;
+use aster_forge_api::LimitQuery;
+#[cfg(all(debug_assertions, feature = "openapi"))]
+use aster_forge_api::{CursorPage, IdCursor};
+use aster_forge_middleware::actix::rate_limit::RateLimit;
 use serde_json::json;
 
 /// Builds the `/api/v1/webdav-accounts` route scope behind JWT auth; credential
@@ -79,16 +81,15 @@ pub async fn get_settings(
     } else {
         format!("{}/", state.config().webdav.prefix.trim_end_matches('/'))
     };
-    let conn = req.connection_info();
+    let request_origin = site_url::request_origin(&req)?;
 
     Ok(
         HttpResponse::Ok().json(crate::api::response::success(WebdavSettingsInfo {
             prefix: state.config().webdav.prefix.clone(),
-            endpoint: site_url::public_app_url_or_path_for_request(
+            endpoint: site_url::public_app_url_or_path_for_origin(
                 state.get_ref().runtime_config(),
                 &endpoint_path,
-                conn.scheme(),
-                conn.host(),
+                &request_origin,
             ),
         })),
     )
@@ -100,7 +101,7 @@ pub async fn get_settings(
     path = "/api/v1/webdav-accounts",
     tag = "webdav",
     operation_id = "list_webdav_accounts",
-    params(IdCursorQuery, LimitQuery),
+    params(LimitQuery, IdCursorQuery),
     responses(
         (status = 200, description = "WebDAV accounts", body = inline(ApiResponse<CursorPage<account::WebdavAccountInfo, IdCursor>>)),
         (status = 401, description = crate::api::constants::OPENAPI_UNAUTHORIZED),
@@ -110,15 +111,14 @@ pub async fn get_settings(
 pub async fn list_accounts(
     state: web::Data<PrimaryAppState>,
     claims: web::ReqData<Claims>,
-    query: web::Query<IdCursorQuery>,
-    limit: web::Query<LimitQuery>,
+    query: web::Query<LimitQuery>,
+    cursor: web::Query<IdCursorQuery>,
 ) -> Result<HttpResponse> {
-    let after_account_id = query.cursor("webdav_accounts")?;
-    let accounts = account::list_cursor(
+    let accounts = account::list_paginated(
         state.get_ref(),
         claims.user_id,
-        after_account_id,
-        limit.limit_or(50, 100),
+        query.limit_or(50, 100),
+        cursor.cursor("webdav account")?,
     )
     .await?;
     Ok(HttpResponse::Ok().json(crate::api::response::success(accounts)))
@@ -192,7 +192,7 @@ pub struct TeamWebdavAccountIdPath {
     path = "/api/v1/teams/{team_id}/webdav-accounts",
     tag = "webdav",
     operation_id = "list_team_webdav_accounts",
-    params(("team_id" = i64, Path, description = "Team ID"), IdCursorQuery, LimitQuery),
+    params(("team_id" = i64, Path, description = "Team ID"), LimitQuery, IdCursorQuery),
     responses(
         (status = 200, description = "Team WebDAV accounts", body = inline(ApiResponse<CursorPage<account::WebdavAccountInfo, IdCursor>>)),
         (status = 401, description = crate::api::constants::OPENAPI_UNAUTHORIZED),
@@ -203,16 +203,15 @@ pub async fn list_team_accounts(
     state: web::Data<PrimaryAppState>,
     claims: web::ReqData<Claims>,
     path: web::Path<TeamWebdavAccountPath>,
-    query: web::Query<IdCursorQuery>,
-    limit: web::Query<LimitQuery>,
+    query: web::Query<LimitQuery>,
+    cursor: web::Query<IdCursorQuery>,
 ) -> Result<HttpResponse> {
-    let after_account_id = query.cursor("team_webdav_accounts")?;
-    let accounts = account::list_team_cursor(
+    let accounts = account::list_team_paginated(
         state.get_ref(),
         claims.user_id,
         path.team_id,
-        after_account_id,
-        limit.limit_or(50, 100),
+        query.limit_or(50, 100),
+        cursor.cursor("webdav account")?,
     )
     .await?;
     Ok(HttpResponse::Ok().json(crate::api::response::success(accounts)))

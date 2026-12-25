@@ -16,6 +16,7 @@ use crate::runtime::SharedRuntimeState;
 use crate::services::commit_effects::CommitEffects;
 use aster_drive_model::entities::team_member;
 use aster_drive_model::types::TeamMemberRole;
+use aster_forge_api::PageLimit;
 
 use super::shared::{
     build_team_member_info, ensure_can_manage_team, ensure_not_last_manager, ensure_not_last_owner,
@@ -29,11 +30,11 @@ pub async fn list_admin_members(
     state: &impl SharedRuntimeState,
     team_id: i64,
     filters: TeamMemberListFilters,
-    limit: u64,
-    offset: u64,
+    limit: PageLimit,
+    after: Option<(String, i64)>,
 ) -> Result<TeamMemberPage> {
     team_repo::find_by_id(state.writer_db(), team_id).await?;
-    load_team_member_page(state, team_id, &filters, limit, offset).await
+    load_team_member_page(state, team_id, &filters, limit, after).await
 }
 
 /// Loads one member's admin view by user ID, regardless of the member's status.
@@ -200,11 +201,11 @@ pub async fn list_members(
     team_id: i64,
     actor_user_id: i64,
     filters: TeamMemberListFilters,
-    limit: u64,
-    offset: u64,
+    limit: PageLimit,
+    after: Option<(String, i64)>,
 ) -> Result<TeamMemberPage> {
     require_team_membership(state, team_id, actor_user_id).await?;
-    load_team_member_page(state, team_id, &filters, limit, offset).await
+    load_team_member_page(state, team_id, &filters, limit, after).await
 }
 
 /// Loads one member's view for a team member; the caller must hold a membership.

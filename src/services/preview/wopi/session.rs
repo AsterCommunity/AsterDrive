@@ -98,7 +98,7 @@ pub(crate) async fn create_launch_session_in_scope(
     scope: WorkspaceStorageScope,
     file_id: i64,
     app_key: &str,
-    request_origin: Option<RequestOrigin<'_>>,
+    request_origin: Option<&aster_forge_utils::url::RequestOrigin>,
 ) -> Result<WopiLaunchSession> {
     // launch 阶段做的是“把内部 file 访问权翻译成外部 WOPI app 可用的 action_url +
     // access_token”，并不是立刻打开文档。
@@ -139,12 +139,6 @@ pub(crate) async fn create_launch_session_in_scope(
     })
 }
 
-#[derive(Debug, Clone, Copy)]
-pub(crate) struct RequestOrigin<'a> {
-    pub(crate) scheme: &'a str,
-    pub(crate) host: &'a str,
-}
-
 fn require_public_origin(public_origin: Option<String>) -> Result<String> {
     public_origin.ok_or_else(|| {
         validation_error_with_code(
@@ -156,16 +150,12 @@ fn require_public_origin(public_origin: Option<String>) -> Result<String> {
 
 pub(crate) fn select_public_origin(
     state: &impl SharedRuntimeState,
-    request_origin: Option<RequestOrigin<'_>>,
+    request_origin: Option<&aster_forge_utils::url::RequestOrigin>,
 ) -> Result<String> {
     require_public_origin(
         request_origin
             .and_then(|origin| {
-                site_url::public_site_url_for_request(
-                    state.runtime_config(),
-                    origin.scheme,
-                    origin.host,
-                )
+                site_url::public_origin_for_request(state.runtime_config(), origin)
             })
             .or_else(|| site_url::public_site_url(state.runtime_config())),
     )
@@ -185,7 +175,7 @@ pub(crate) fn select_public_origin_from_preselected(
 pub(crate) fn build_public_wopi_src(
     state: &impl SharedRuntimeState,
     file_id: i64,
-    request_origin: Option<RequestOrigin<'_>>,
+    request_origin: Option<&aster_forge_utils::url::RequestOrigin>,
 ) -> Result<String> {
     // WOPISrc 指向的是 CheckFileInfo 端点，而不是 `/contents`。
     // 官方路径定义见：

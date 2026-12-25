@@ -1,14 +1,14 @@
 use chrono::{Duration, Utc};
 use std::collections::{HashMap, HashSet};
 
-use crate::api::pagination::{AdminAuditLogSortBy, load_offset_page};
+use crate::api::pagination::AdminAuditLogSortBy;
 use crate::db::repository::audit_log_repo;
 use crate::errors::Result;
 use crate::runtime::SharedRuntimeState;
 use crate::services::{user::account, user::profile};
 use aster_drive_model::entities::audit_log;
 use aster_drive_model::types::TeamMemberRole;
-use aster_forge_api::{OffsetPage, SortOrder};
+use aster_forge_api::{CursorPage, PageLimit, SortOrder, StringIdCursor};
 
 use super::filters::AuditLogFilters;
 use super::models::{AuditLogEntry, TeamAuditEntryInfo};
@@ -19,30 +19,27 @@ const DEFAULT_RETENTION_DAYS: i64 = 90;
 async fn query_models(
     state: &impl SharedRuntimeState,
     filters: AuditLogFilters,
-    limit: u64,
-    offset: u64,
+    limit: PageLimit,
+    after: Option<(String, i64)>,
     sort_by: AdminAuditLogSortBy,
     sort_order: SortOrder,
-) -> Result<OffsetPage<audit_log::Model>> {
+) -> Result<CursorPage<audit_log::Model, StringIdCursor>> {
     super::flush(state).await?;
-    load_offset_page(limit, offset, 200, |limit, offset| async move {
-        audit_log_repo::find_with_filters(
-            state.writer_db(),
-            audit_log_repo::AuditLogQuery {
-                user_id: filters.user_id,
-                action: filters.action.as_deref(),
-                entity_type: filters.entity_type.map(|entity_type| entity_type.as_str()),
-                entity_id: filters.entity_id,
-                after: filters.after,
-                before: filters.before,
-                limit,
-                offset,
-                sort_by,
-                sort_order,
-            },
-        )
-        .await
-    })
+    audit_log_repo::find_with_filters(
+        state.writer_db(),
+        audit_log_repo::AuditLogQuery {
+            user_id: filters.user_id,
+            action: filters.action.as_deref(),
+            entity_type: filters.entity_type.map(|entity_type| entity_type.as_str()),
+            entity_id: filters.entity_id,
+            after: filters.after,
+            before: filters.before,
+            limit,
+            cursor: after,
+            sort_by,
+            sort_order,
+        },
+    )
     .await
 }
 
@@ -112,14 +109,19 @@ async fn build_audit_entries(
 pub async fn query(
     state: &impl SharedRuntimeState,
     filters: AuditLogFilters,
-    limit: u64,
-    offset: u64,
+    limit: PageLimit,
+    after: Option<(String, i64)>,
     sort_by: AdminAuditLogSortBy,
     sort_order: SortOrder,
-) -> Result<OffsetPage<AuditLogEntry>> {
-    let page = query_models(state, filters, limit, offset, sort_by, sort_order).await?;
+) -> Result<CursorPage<AuditLogEntry, StringIdCursor>> {
+    let page = query_models(state, filters, limit, after, sort_by, sort_order).await?;
     let items = build_audit_entries(state, page.items).await?;
-    Ok(OffsetPage::new(items, page.total, page.limit, page.offset))
+    Ok(CursorPage::new(
+        items,
+        page.total,
+        page.limit,
+        page.next_cursor,
+    ))
 }
 
 fn parse_team_member_role(value: Option<&serde_json::Value>) -> Option<TeamMemberRole> {
@@ -190,14 +192,14 @@ fn build_team_audit_entry(
 pub async fn query_team_entries(
     state: &impl SharedRuntimeState,
     filters: AuditLogFilters,
-    limit: u64,
-    offset: u64,
-) -> Result<OffsetPage<TeamAuditEntryInfo>> {
+    limit: PageLimit,
+    after: Option<(String, i64)>,
+) -> Result<CursorPage<TeamAuditEntryInfo, StringIdCursor>> {
     let page = query_models(
         state,
         filters,
         limit,
-        offset,
+        after,
         AdminAuditLogSortBy::CreatedAt,
         SortOrder::Desc,
     )
@@ -224,8 +226,12 @@ pub async fn query_team_entries(
         .into_iter()
         .map(|entry| build_team_audit_entry(entry, &users))
         .collect();
-
-    Ok(OffsetPage::new(items, page.total, page.limit, page.offset))
+    Ok(CursorPage::new(
+        items,
+        page.total,
+        page.limit,
+        page.next_cursor,
+    ))
 }
 
 /// 清理过期审计日志

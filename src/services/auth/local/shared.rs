@@ -386,7 +386,8 @@ pub(super) async fn ensure_resend_allowed<C: ConnectionTrait>(
     let remaining = policy.resend_cooldown_secs.max(1);
     Err(AsterError::rate_limited(format!(
         "please wait {remaining} seconds before resending",
-    )))
+    ))
+    .with_retry_after(u64::try_from(remaining).unwrap_or(1).max(1)))
 }
 
 pub(super) async fn resend_allowed<C: ConnectionTrait>(

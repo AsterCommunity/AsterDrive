@@ -322,66 +322,56 @@ async fn create_in_scope(
     })
 }
 
-/// 以 keyset 游标列出用户的 WebDAV 账号（带文件夹路径）。
-pub async fn list_cursor(
+/// keyset 分页列出用户的 WebDAV 账号（带文件夹路径）。
+pub async fn list_paginated(
     state: &impl SharedRuntimeState,
     user_id: i64,
-    after_account_id: Option<i64>,
     limit: PageLimit,
+    after: Option<i64>,
 ) -> Result<CursorPage<WebdavAccountInfo, IdCursor>> {
-    let (items, total) = webdav_account_repo::find_by_user_cursor(
-        state.writer_db(),
-        user_id,
-        after_account_id,
-        limit.overfetch(),
-    )
-    .await?;
+    let page =
+        webdav_account_repo::find_by_user_cursor(state.writer_db(), user_id, limit, after).await?;
     let items =
-        build_account_infos(state, WorkspaceResourceScope::Personal { user_id }, items).await?;
-    Ok(CursorPage::from_overfetch(
+        build_account_infos(state, WorkspaceResourceScope::Personal { user_id }, page.items)
+            .await?;
+    Ok(CursorPage::new(
         items,
-        total,
-        limit,
-        |account| IdCursor { id: account.id },
+        page.total,
+        page.limit,
+        page.next_cursor,
     ))
 }
 
-/// 以 keyset 游标列出团队的 WebDAV 账号；团队管理者可见全部，普通成员只见自己名下的。
-pub async fn list_team_cursor(
+/// keyset 分页列出团队的 WebDAV 账号；团队管理者可见全部，普通成员只见自己名下的。
+pub async fn list_team_paginated(
     state: &impl SharedRuntimeState,
     actor_user_id: i64,
     team_id: i64,
-    after_account_id: Option<i64>,
     limit: PageLimit,
+    after: Option<i64>,
 ) -> Result<CursorPage<WebdavAccountInfo, IdCursor>> {
     let role =
         crate::services::workspace::storage::load_team_member_role(state, team_id, actor_user_id)
             .await?;
-    let (items, total) = if role.can_manage_team() {
-        webdav_account_repo::find_by_team_cursor(
-            state.writer_db(),
-            team_id,
-            after_account_id,
-            limit.overfetch(),
-        )
-        .await?
+    let page = if role.can_manage_team() {
+        webdav_account_repo::find_by_team_cursor(state.writer_db(), team_id, limit, after).await?
     } else {
         webdav_account_repo::find_by_team_and_user_cursor(
             state.writer_db(),
             team_id,
             actor_user_id,
-            after_account_id,
-            limit.overfetch(),
+            limit,
+            after,
         )
         .await?
     };
     let items =
-        build_account_infos(state, WorkspaceResourceScope::Team { team_id }, items).await?;
-    Ok(CursorPage::from_overfetch(
+        build_account_infos(state, WorkspaceResourceScope::Team { team_id }, page.items).await?;
+    Ok(CursorPage::new(
         items,
-        total,
-        limit,
-        |account| IdCursor { id: account.id },
+        page.total,
+        page.limit,
+        page.next_cursor,
     ))
 }
 
@@ -516,7 +506,7 @@ pub(crate) async fn update(
             "at least one of root_folder_id, access_mode, is_active must be provided",
         ));
     }
-    transaction::with_transaction_effects(
+    transaction::with_effects(
         state.writer_db(),
         CommitEffects::new(state),
         async |txn, effects| {
