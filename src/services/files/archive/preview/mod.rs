@@ -1,6 +1,6 @@
 //! 归档文件只读预览服务。
 
-use aster_forge_tasks::TaskExecutionContext;
+use aster_forge_tasks::{TaskContext, TaskStop};
 use std::path::Path;
 
 use tokio::io::{AsyncRead, AsyncReadExt, AsyncWrite, AsyncWriteExt};
@@ -253,7 +253,7 @@ impl ArchivePreviewLimits {
 
 pub(in crate::services) async fn download_blob_to_temp(
     state: &impl SharedRuntimeState,
-    context: &TaskExecutionContext,
+    context: &TaskContext,
     source_file: &file::Model,
     blob: &file_blob::Model,
     temp_path: &Path,
@@ -268,18 +268,21 @@ pub(in crate::services) async fn download_blob_to_temp(
         "create archive preview source temp file",
         AsterError::storage_driver_error,
     )?;
-    copy_async_reader_to_writer_with_execution_and_expected_size(
-        context,
-        &mut stream,
-        &mut output,
-        aster_forge_utils::numbers::i64_to_u64(source_file.size, "source archive size")?,
-        "source archive",
-        |message| {
-            archive_preview_validation_error(
-                ApiErrorCode::ArchivePreviewSourceSizeMismatch,
-                message,
-            )
-        },
+    context.ensure_active()?;
+    run_until_task_stops(
+        context.stop_requested(),
+        copy_async_reader_to_writer_with_expected_size(
+            &mut stream,
+            &mut output,
+            aster_forge_utils::numbers::i64_to_u64(source_file.size, "source archive size")?,
+            "source archive",
+            |message| {
+                archive_preview_validation_error(
+                    ApiErrorCode::ArchivePreviewSourceSizeMismatch,
+                    message,
+                )
+            },
+        ),
     )
     .await?;
     output.flush().await.map_aster_err_ctx(
@@ -289,8 +292,20 @@ pub(in crate::services) async fn download_blob_to_temp(
     Ok(())
 }
 
-async fn copy_async_reader_to_writer_with_execution_and_expected_size<R, W, E>(
-    context: &TaskExecutionContext,
+/// Runs `work` unless the task must stop first; a stop wins the biased select so a cancelled or
+/// shutting-down task never starts another read.
+async fn run_until_task_stops<T>(
+    stop: impl std::future::Future<Output = TaskStop>,
+    work: impl std::future::Future<Output = Result<T>>,
+) -> Result<T> {
+    tokio::select! {
+        biased;
+        stop = stop => Err(stop.into()),
+        result = work => result,
+    }
+}
+
+async fn copy_async_reader_to_writer_with_expected_size<R, W, E>(
     reader: &mut R,
     writer: &mut W,
     expected_bytes: u64,
@@ -306,20 +321,10 @@ where
     let mut buffer = vec![0_u8; 64 * 1024].into_boxed_slice();
 
     loop {
-        context.ensure_active()?;
-        let read = tokio::select! {
-            biased;
-            shutdown = context.stop_requested() => {
-                shutdown?;
-                return Err(AsterError::storage_driver_error(
-                    "archive preview copy interrupted by shutdown",
-                ));
-            }
-            read = reader.read(&mut buffer) => read.map_aster_err_ctx(
-                "read archive preview source stream chunk",
-                AsterError::storage_driver_error,
-            )?,
-        };
+        let read = reader.read(&mut buffer).await.map_aster_err_ctx(
+            "read archive preview source stream chunk",
+            AsterError::storage_driver_error,
+        )?;
         if read == 0 {
             break;
         }

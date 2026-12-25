@@ -243,12 +243,14 @@ impl DriverRegistry {
     /// bindings, and storage credentials.
     pub async fn reload_primary_state(
         &self,
-        db: &sea_orm::DatabaseConnection,
+        persistence: &crate::services::storage_policy::credential::OauthCredentialPersistence,
         config: &Config,
     ) -> Result<()> {
+        let db = &persistence.db;
         self.reload_managed_followers(db).await?;
         self.reload_master_bindings(db).await?;
-        self.reload_storage_policy_credentials(db, config).await
+        self.reload_storage_policy_credentials(persistence, config)
+            .await
     }
 
     /// Install the remote protocol runtime and evict cached drivers so remote
@@ -297,9 +299,10 @@ impl DriverRegistry {
     /// for [`Self::credential_load_failure`].
     pub async fn reload_storage_policy_credentials(
         &self,
-        db: &sea_orm::DatabaseConnection,
+        persistence: &crate::services::storage_policy::credential::OauthCredentialPersistence,
         config: &Config,
     ) -> Result<()> {
+        let db = &persistence.db;
         // Serialize the reads too: an older slow reload must not finish after
         // a newer one and publish a retired credential map as the next epoch.
         let _reload = self.credential_reload_lock.lock().await;
@@ -344,7 +347,7 @@ impl DriverRegistry {
                 }
             };
             let runtime_credential = match connector
-                .load_runtime_credential(db, config, &policy, &credential)
+                .load_runtime_credential(persistence, config, &policy, &credential)
                 .await
             {
                 Ok(Some(runtime_credential)) => runtime_credential,
@@ -1123,7 +1126,10 @@ mod tests {
         let first = registry.get_driver(&policy).unwrap();
         let old_generation = registry.credential_generation.load(Ordering::Acquire);
         registry
-            .reload_storage_policy_credentials(&db, &Config::default())
+            .reload_storage_policy_credentials(
+                &crate::storage::connectors::test_support::credential_persistence(&db).await,
+                &Config::default(),
+            )
             .await
             .unwrap();
         assert!(registry.credential_generation.load(Ordering::Acquire) > old_generation);

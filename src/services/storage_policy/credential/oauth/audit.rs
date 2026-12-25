@@ -1,6 +1,9 @@
-use chrono::Utc;
+use std::sync::Arc;
 
-use crate::runtime::StorageConnectorRuntimeState;
+use aster_forge_audit::{AuditLogCreate, AuditRecordError, AuditWriter};
+use aster_forge_utils::idempotency_key::IdempotencyKey;
+
+use crate::runtime::SharedRuntimeState;
 use crate::services::ops::audit::{self, AuditContext};
 use aster_drive_model::types::{AuditAction, AuditEntityType, StorageCredentialProvider};
 
@@ -56,45 +59,99 @@ pub(crate) fn storage_credential_oauth_audit_details(
 }
 
 pub(crate) async fn log_storage_credential_oauth_audit(
-    state: &impl StorageConnectorRuntimeState,
+    state: &impl SharedRuntimeState,
     ctx: &AuditContext,
     details: StorageCredentialOauthAuditDetails<'_>,
 ) {
     let policy_id = details.policy_id;
-    audit::log_with_db_and_config(
-        state.writer_db(),
-        state.runtime_config(),
-        audit::AuditLogInput {
-            ctx,
-            action: audit::AuditAction::AdminTriggerStorageAction,
-            entity_type: audit::AuditEntityType::StoragePolicy,
-            entity_id: policy_id,
-            entity_name: None,
-        },
+    audit::log_with_details(
+        state,
+        ctx,
+        AuditAction::AdminTriggerStorageAction,
+        AuditEntityType::StoragePolicy,
+        policy_id,
+        None,
         || Some(storage_credential_oauth_audit_details(details)),
     )
     .await;
 }
 
-pub(crate) async fn write_storage_credential_oauth_audit(
-    db: &sea_orm::DatabaseConnection,
+/// What a storage credential token provider persists through: its rotated tokens on `db`, its
+/// OAuth audit through the node's best-effort `audit_writer`.
+#[derive(Clone)]
+pub struct OauthCredentialPersistence {
+    /// The writer connection.
+    pub(crate) db: sea_orm::DatabaseConnection,
+    /// The node's best-effort audit writer, the one [`audit::log`] uses.
+    pub(crate) audit_writer: Arc<AuditWriter>,
+}
+
+impl OauthCredentialPersistence {
+    /// The writer connection and audit writer of a running node.
+    pub fn of(state: &impl SharedRuntimeState) -> Self {
+        Self {
+            db: state.writer_db().clone(),
+            audit_writer: state.audit_writer().clone(),
+        }
+    }
+}
+
+fn oauth_audit_request(
     user_id: i64,
     details: StorageCredentialOauthAuditDetails<'_>,
-) {
-    let now = Utc::now();
-    let policy_id = details.policy_id;
-    let request = aster_forge_db::AuditLogCreate {
+) -> std::result::Result<AuditLogCreate, aster_forge_utils::idempotency_key::IdempotencyKeyError>
+{
+    Ok(AuditLogCreate {
+        idempotency_key: IdempotencyKey::parse(&uuid::Uuid::new_v4().to_string())?,
         user_id,
         action: AuditAction::AdminTriggerStorageAction.as_str().to_string(),
         entity_type: AuditEntityType::StoragePolicy.as_str().to_string(),
-        entity_id: policy_id,
+        entity_id: details.policy_id,
         entity_name: None,
         details: Some(storage_credential_oauth_audit_details(details).to_string()),
         ip_address: None,
         user_agent: None,
-        created_at: now,
+    })
+}
+
+/// Records a storage credential OAuth event from a connector's token provider through the
+/// best-effort audit writer. A rejected record is logged and the provider's operation continues.
+pub(crate) async fn write_storage_credential_oauth_audit(
+    persistence: &OauthCredentialPersistence,
+    user_id: i64,
+    details: StorageCredentialOauthAuditDetails<'_>,
+) {
+    let request = match oauth_audit_request(user_id, details) {
+        Ok(request) => request,
+        Err(error) => {
+            tracing::warn!(?error, "storage credential OAuth audit key refused");
+            return;
+        }
     };
-    if let Err(error) = aster_forge_db::create_audit_log_row(db, request).await {
-        tracing::warn!("failed to write storage credential OAuth audit log: {error}");
+    if let Err(error) = persistence.audit_writer.record(request).await {
+        match error {
+            AuditRecordError::Invalid { field, problem } => tracing::warn!(
+                %field,
+                %problem,
+                "storage credential OAuth audit record rejected: invalid fields"
+            ),
+            AuditRecordError::Clock(problem) => tracing::warn!(
+                %problem,
+                "storage credential OAuth audit record rejected: unstorable clock time"
+            ),
+            AuditRecordError::NotRunning => {
+                tracing::warn!("storage credential OAuth audit record rejected: writer not running")
+            }
+            AuditRecordError::Full => {
+                tracing::warn!("storage credential OAuth audit record rejected: writer full")
+            }
+            AuditRecordError::DirectFailed(failure) => tracing::error!(
+                class = ?failure.class,
+                "storage credential OAuth audit direct write failed; record retained for reconciliation"
+            ),
+            AuditRecordError::DirectPending => tracing::warn!(
+                "storage credential OAuth audit direct write not confirmed yet; record retained for reconciliation"
+            ),
+        }
     }
 }

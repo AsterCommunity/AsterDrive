@@ -91,7 +91,7 @@ impl std::error::Error for StorageAuthorizationCallbackError {}
 /// flow for the policy, and persists the new flow so exactly one callback with
 /// the matching state can consume it. Audits a successful start.
 pub async fn start_authorization(
-    state: &(impl StorageConnectorRuntimeState + Sync),
+    state: &(impl SharedRuntimeState + Sync),
     req: &actix_web::HttpRequest,
     policy_id: i64,
     created_by_user_id: i64,
