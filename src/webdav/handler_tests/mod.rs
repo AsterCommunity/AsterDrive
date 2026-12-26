@@ -16,7 +16,9 @@ use aster_drive_model::types::{
 use aster_drive_storage::{BlobMetadata, StorageDriver, StreamUploadDriver};
 use aster_forge_cache as cache;
 use aster_forge_cache::CacheConfig;
-use aster_forge_webdav::discovery::capability::{DavCapabilitySnapshot, DavResourceState, DavVersioningState};
+use aster_forge_webdav::discovery::capability::{
+    DavCapabilitySnapshot, DavResourceState, DavVersioningState,
+};
 use aster_forge_webdav::methods::mutation::{DavMutationOperation, DavMutationTargetRole};
 use aster_forge_webdav::path::{DavPath, encode_href};
 use aster_forge_webdav::ports::backend::{
@@ -382,7 +384,10 @@ impl DavLockSystem for NoopLockSystem {
         Ok(())
     }
 
-    async fn refresh(&self, _renewal: DavLockRenewal<'_, Self::Target>) -> Result<DavLock, DavLockError> {
+    async fn refresh(
+        &self,
+        _renewal: DavLockRenewal<'_, Self::Target>,
+    ) -> Result<DavLock, DavLockError> {
         panic!("refresh should not be called in these WebDAV handler tests")
     }
 
@@ -726,10 +731,8 @@ async fn handle_get_range_uses_driver_range_without_opening_full_stream() {
     let lock_system = NoopLockSystem::default();
     let request_head = parsed_request_head(&req);
     let logs = crate::runtime::test_logs::TestLogs::default();
-    let observation = crate::webdav::observation::DavObservation::new(
-        request_head.clone(),
-        Instant::now(),
-    );
+    let observation =
+        crate::webdav::observation::DavObservation::new(request_head.clone(), Instant::now());
     let response = crate::webdav::observation::scope(observation.clone(), async {
         handle_get_head(
             &req,
@@ -939,9 +942,8 @@ async fn propfind_href_is_percent_encoded_and_xml_parseable() {
         .expect("PROPFIND response body should be readable");
 
     let mut hrefs = Vec::new();
-    let document = parse_xml(
-        std::str::from_utf8(body.as_ref()).expect("PROPFIND response should be utf-8"),
-    );
+    let document =
+        parse_xml(std::str::from_utf8(body.as_ref()).expect("PROPFIND response should be utf-8"));
     collect_href_text(&document, &mut hrefs);
 
     assert_eq!(hrefs.len(), 1);
@@ -2305,9 +2307,11 @@ async fn read_only_webdav_account_rejects_write_methods_without_side_effects() {
     let auth_request = actix_web::test::TestRequest::default()
         .insert_header((header::AUTHORIZATION, format!("Basic {encoded}")))
         .app_data(web::Data::new(WebdavAuthProtection::new(
-            true,
-            &crate::config::RateLimitTier::default(),
-            &[],
+            &crate::config::RateLimitTier {
+                enabled: true,
+                ..crate::config::RateLimitTier::default()
+            },
+            aster_forge_utils::net::TrustedProxies::default(),
         )))
         .to_http_request();
     let auth = authenticate_webdav(&auth_request, &state)
@@ -2677,9 +2681,11 @@ async fn read_only_webdav_account_cannot_unlock_a_lock_it_holds() {
     let auth_request = actix_web::test::TestRequest::default()
         .insert_header((header::AUTHORIZATION, format!("Basic {encoded}")))
         .app_data(web::Data::new(WebdavAuthProtection::new(
-            true,
-            &crate::config::RateLimitTier::default(),
-            &[],
+            &crate::config::RateLimitTier {
+                enabled: true,
+                ..crate::config::RateLimitTier::default()
+            },
+            aster_forge_utils::net::TrustedProxies::default(),
         )))
         .to_http_request();
     let auth = authenticate_webdav(&auth_request, &state)
@@ -2706,7 +2712,10 @@ async fn read_only_webdav_account_cannot_unlock_a_lock_it_holds() {
             .with_access_constraints(auth.access_constraints);
 
     let path = DavPath::new("/guarded.txt").unwrap();
-    let target = dav_fs.resolve(&path).await.expect("lock target should resolve");
+    let target = dav_fs
+        .resolve(&path)
+        .await
+        .expect("lock target should resolve");
     let credentials = test_credentials(user.id);
     let acquired = lock_system
         .lock(

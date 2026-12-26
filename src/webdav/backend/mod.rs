@@ -40,11 +40,9 @@ use aster_forge_webdav::ports::backend::{
     DavBackendError, DavBackendErrorKind, DavContentStream, DavDirectoryEnumerator,
     DavDirectoryPage, DavDirectoryPageRequest, DavFileSystem, DavLockError, DavLockRefusal,
     DavMetaData, DavOpenedDownload, DavRepresentation, DavResolve, DavResolveError, DavTarget,
-    DavWriteError, DavWriteHandle, DavWriteMode, DavWriteOptions, DavWriteSystem,
+    DavWriteError, DavWriteMode, DavWriteOptions, DavWriteSystem,
 };
-use aster_forge_webdav::ports::credential::{
-    DavMutationCredentials, DavPrincipal, DavPrincipalId,
-};
+use aster_forge_webdav::ports::credential::{DavMutationCredentials, DavPrincipal, DavPrincipalId};
 use aster_forge_webdav::wire::headers::IfHeader;
 
 pub(crate) use deltav::AuthorizedDeltavRevision;
@@ -77,7 +75,10 @@ impl DriveDavTarget {
     }
 
     pub(crate) fn is_collection(&self) -> bool {
-        matches!(self.state, DriveDavTargetState::Root | DriveDavTargetState::Folder(_))
+        matches!(
+            self.state,
+            DriveDavTargetState::Root | DriveDavTargetState::Folder(_)
+        )
     }
 
     pub(crate) fn reserved(&self) -> bool {
@@ -483,7 +484,9 @@ impl AsterDavFs {
         target: &DriveDavTarget,
     ) -> Result<AsterDavRepresentation, DavBackendError> {
         match &target.state {
-            DriveDavTargetState::File { file: authorized, .. } => {
+            DriveDavTargetState::File {
+                file: authorized, ..
+            } => {
                 let (file, blob, revision) =
                     file_ops::load_current_download_snapshot(&self.state, authorized.id)
                         .await
@@ -700,8 +703,10 @@ impl AsterDavFs {
         let props = property_repo::find_by_entities(self.state.reader_db(), &targets)
             .await
             .map_err(to_backend_error)?;
-        let mut props_by_target: HashMap<(EntityType, i64), Vec<aster_forge_webdav::ports::backend::DavProp>> =
-            HashMap::new();
+        let mut props_by_target: HashMap<
+            (EntityType, i64),
+            Vec<aster_forge_webdav::ports::backend::DavProp>,
+        > = HashMap::new();
         for prop in props {
             if property_repo::is_protected_namespace(&prop.namespace) {
                 continue;
@@ -727,8 +732,13 @@ impl AsterDavFs {
         path: &'a DavPath,
         patches: Vec<(bool, aster_forge_webdav::ports::backend::DavProp)>,
         conditions: Option<DavMutationConditions<'a>>,
-    ) -> Result<Vec<(http::StatusCode, aster_forge_webdav::ports::backend::DavProp)>, DavBackendError>
-    {
+    ) -> Result<
+        Vec<(
+            http::StatusCode,
+            aster_forge_webdav::ports::backend::DavProp,
+        )>,
+        DavBackendError,
+    > {
         let (entity_type, entity_id) =
             resolve_entity(&self.state, self.scope, path, self.root_folder_id)
                 .await
@@ -784,14 +794,15 @@ impl AsterDavFs {
             }
         }
 
-        let before_activity = crate::services::workspace::activity::ResourceSnapshot::lock_authorized(
-            &txn,
-            self.scope,
-            entity_type,
-            entity_id,
-        )
-        .await
-        .map_err(to_backend_error)?;
+        let before_activity =
+            crate::services::workspace::activity::ResourceSnapshot::lock_authorized(
+                &txn,
+                self.scope,
+                entity_type,
+                entity_id,
+            )
+            .await
+            .map_err(to_backend_error)?;
         let mut applied = Vec::with_capacity(patches.len());
 
         for (set, prop) in &patches {
@@ -837,9 +848,10 @@ impl AsterDavFs {
             let file = file_repo::find_by_id(&txn, entity_id)
                 .await
                 .map_err(|_| DavBackendError::new(DavBackendErrorKind::Internal))?;
-            let history = crate::db::repository::revision_repo::find_history_by_file_id(&txn, file.id)
-                .await
-                .map_err(|_| DavBackendError::new(DavBackendErrorKind::Internal))?;
+            let history =
+                crate::db::repository::revision_repo::find_history_by_file_id(&txn, file.id)
+                    .await
+                    .map_err(|_| DavBackendError::new(DavBackendErrorKind::Internal))?;
             if history.deltav_controlled_at.is_some() {
                 crate::services::workspace::storage::lock_storage_usage(&txn, self.scope)
                     .await
@@ -850,9 +862,11 @@ impl AsterDavFs {
                         .map_err(to_backend_error)?;
                 }
                 let actor_username =
-                    crate::services::workspace::storage::load_scope_actor_username(&txn, self.scope)
-                        .await
-                        .map_err(|_| DavBackendError::new(DavBackendErrorKind::Internal))?;
+                    crate::services::workspace::storage::load_scope_actor_username(
+                        &txn, self.scope,
+                    )
+                    .await
+                    .map_err(|_| DavBackendError::new(DavBackendErrorKind::Internal))?;
                 file_repo::increment_blob_ref_count(&txn, file.blob_id)
                     .await
                     .map_err(to_backend_error)?;
@@ -868,7 +882,8 @@ impl AsterDavFs {
                         creator_user_id: Some(self.scope.actor_user_id()),
                         creator_display_name: &actor_username,
                         comment: None,
-                        reason: crate::db::repository::revision_repo::RevisionReason::PropertyChange,
+                        reason:
+                            crate::db::repository::revision_repo::RevisionReason::PropertyChange,
                         created_at: Utc::now(),
                         etag: None,
                     },
@@ -1047,7 +1062,9 @@ impl DavFileSystem for AsterDavFs {
         match &target.state {
             DriveDavTargetState::Root => Ok(AsterDavMeta::root()),
             DriveDavTargetState::Folder(folder) => Ok(AsterDavMeta::from_folder(folder)),
-            DriveDavTargetState::File { file: authorized, .. } => {
+            DriveDavTargetState::File {
+                file: authorized, ..
+            } => {
                 let (file, _, revision) =
                     file_ops::load_current_download_snapshot(&self.state, authorized.id)
                         .await
@@ -1086,21 +1103,20 @@ impl DavFileSystem for AsterDavFs {
         .map_err(|error| DavWriteError::Backend(to_backend_error(error)))?;
 
         let path = target.path();
-        let (parent_id, name) =
-            path_resolver::resolve_parent_cached_in_scope(
-                &self.state,
-                self.scope,
-                path,
-                self.root_folder_id,
-            )
-            .await
-            .map_err(|error| {
-                if error.kind == DavBackendErrorKind::NotFound {
-                    DavWriteError::Backend(DavBackendError::new(DavBackendErrorKind::Conflict))
-                } else {
-                    DavWriteError::Backend(error)
-                }
-            })?;
+        let (parent_id, name) = path_resolver::resolve_parent_cached_in_scope(
+            &self.state,
+            self.scope,
+            path,
+            self.root_folder_id,
+        )
+        .await
+        .map_err(|error| {
+            if error.kind == DavBackendErrorKind::NotFound {
+                DavWriteError::Backend(DavBackendError::new(DavBackendErrorKind::Conflict))
+            } else {
+                DavWriteError::Backend(error)
+            }
+        })?;
 
         let state = self.app_state();
         folder::create_in_scope(
@@ -1129,12 +1145,12 @@ fn map_create_dir_error(error: crate::errors::AsterError, path: &DavPath) -> Dav
     match &error {
         // The product's lock check refused after Forge's own revalidation passed; name the
         // resource itself rather than the mount root (RFC 4918 §16).
-        crate::errors::AsterError::ResourceLocked(_) => DavWriteError::Locked(
-            DavLockRefusal::TokenNotSubmitted {
+        crate::errors::AsterError::ResourceLocked(_) => {
+            DavWriteError::Locked(DavLockRefusal::TokenNotSubmitted {
                 lock_root: path.clone(),
                 checked: path.clone(),
-            },
-        ),
+            })
+        }
         _ => DavWriteError::Backend(to_backend_error(error)),
     }
 }
@@ -1159,9 +1175,7 @@ impl DavDirectoryEnumerator for AsterDavFs {
             None => (None, None),
             Some(AsterDavDirectoryCursor::Folders(id)) => (Some(*id), None),
             Some(AsterDavDirectoryCursor::Files(id)) => {
-                let files = self
-                    .file_page(folder_id, Some(*id), fetch_size)
-                    .await?;
+                let files = self.file_page(folder_id, Some(*id), fetch_size).await?;
                 return self.file_only_page(files, request.maximum_entries).await;
             }
         };
@@ -1301,9 +1315,7 @@ impl AsterDavFs {
             DavWriteMode::CreateOrReplace => (
                 true,
                 false,
-                Some(
-                    crate::services::workspace::storage::FileWritePrecondition::ReplaceOrCreate,
-                ),
+                Some(crate::services::workspace::storage::FileWritePrecondition::ReplaceOrCreate),
                 None,
             ),
             DavWriteMode::CreateOnly => {
@@ -1340,9 +1352,11 @@ impl AsterDavFs {
                 (
                     false,
                     false,
-                    Some(crate::services::workspace::storage::FileWritePrecondition::existing(
-                        metadata_file,
-                    )),
+                    Some(
+                        crate::services::workspace::storage::FileWritePrecondition::existing(
+                            metadata_file,
+                        ),
+                    ),
                     Some(existing.id),
                 )
             }
@@ -1598,8 +1612,7 @@ pub(crate) fn to_backend_error(error: crate::errors::AsterError) -> DavBackendEr
             DavBackendErrorKind::StorageLimit
         }
         crate::errors::AsterError::FileTooLarge(_) => DavBackendErrorKind::PayloadTooLarge,
-        crate::errors::AsterError::ValidationError(_)
-        | crate::errors::AsterError::InvalidInput(_) => DavBackendErrorKind::InvalidInput,
+        crate::errors::AsterError::ValidationError(_) => DavBackendErrorKind::InvalidInput,
         crate::errors::AsterError::ResourceLocked(_) => DavBackendErrorKind::Forbidden,
         crate::errors::AsterError::Conflict(_) => DavBackendErrorKind::Conflict,
         _ if file_repo::is_any_duplicate_name_error(&error)
@@ -1622,12 +1635,12 @@ pub(crate) fn map_product_mutation_error(
             // The product layer refused a lock after Forge's own revalidation passed. Without a
             // known target path, answer a body-less 423 rather than naming the mount root as the
             // locked resource; `map_product_mutation_error_at` names the real path where known.
-            crate::errors::AsterError::ResourceLocked(_) => AsterDavMutationError::Locked(
-                DavLockRefusal::NotUsable {
+            crate::errors::AsterError::ResourceLocked(_) => {
+                AsterDavMutationError::Locked(DavLockRefusal::NotUsable {
                     lock_root: DavPath::root(),
                     checked: DavPath::root(),
-                },
-            ),
+                })
+            }
             crate::errors::AsterError::PreconditionFailed(_) => {
                 AsterDavMutationError::PreconditionFailed
             }
@@ -1643,12 +1656,12 @@ pub(crate) fn map_product_mutation_error_at(
     path: &DavPath,
 ) -> AsterDavMutationError {
     match error {
-        crate::errors::AsterError::ResourceLocked(_) => AsterDavMutationError::Locked(
-            DavLockRefusal::TokenNotSubmitted {
+        crate::errors::AsterError::ResourceLocked(_) => {
+            AsterDavMutationError::Locked(DavLockRefusal::TokenNotSubmitted {
                 lock_root: path.clone(),
                 checked: path.clone(),
-            },
-        ),
+            })
+        }
         error => map_product_mutation_error(error),
     }
 }
@@ -1693,12 +1706,12 @@ async fn revalidate_atomic_target<C: ConnectionTrait>(
 
 fn map_atomic_lock_error(error: DavLockError) -> AsterDavMutationError {
     match error {
-        DavLockError::Conflict { lock_root } => AsterDavMutationError::Locked(
-            DavLockRefusal::TokenNotSubmitted {
+        DavLockError::Conflict { lock_root } => {
+            AsterDavMutationError::Locked(DavLockRefusal::TokenNotSubmitted {
                 lock_root,
                 checked: DavPath::root(),
-            },
-        ),
+            })
+        }
         DavLockError::Forbidden => AsterDavMutationError::Locked(DavLockRefusal::NotUsable {
             lock_root: DavPath::root(),
             checked: DavPath::root(),
@@ -1730,9 +1743,9 @@ pub(crate) fn submitted_lock_tokens(if_header: Option<&IfHeader>) -> Vec<String>
                 .flat_map(|group| &group.lists)
                 .flat_map(|list| &list.conditions)
                 .filter_map(|condition| match condition {
-                    aster_forge_webdav::wire::headers::IfStateCondition::Token { value, .. } => {
-                        Some(value.clone())
-                    }
+                    aster_forge_webdav::wire::headers::IfStateCondition::Token {
+                        value, ..
+                    } => Some(value.clone()),
                     aster_forge_webdav::wire::headers::IfStateCondition::Etag { .. } => None,
                 })
                 .filter(|token| {

@@ -9,6 +9,7 @@ use aster_forge_webdav::path::{DavPath, encode_href};
 use aster_forge_webdav::ports::backend::{
     DavBackendError, DavBackendErrorKind, DavLock, DavLockAcquireRequest, DavLockAcquireResult,
     DavLockError, DavLockRefusal, DavLockRemoval, DavLockRenewal, DavLockScope, DavLockSystem,
+    DavTarget,
 };
 use aster_forge_webdav::ports::credential::{DavLockFacts, DavMutationCredentials, DavPrincipalId};
 use aster_forge_webdav::wire::headers::DavTreeDepth;
@@ -137,7 +138,10 @@ impl DbLockSystem {
         self
     }
 
-    pub(crate) fn with_submitted_lock_tokens(mut self: Box<Self>, tokens: Vec<String>) -> Box<Self> {
+    pub(crate) fn with_submitted_lock_tokens(
+        mut self: Box<Self>,
+        tokens: Vec<String>,
+    ) -> Box<Self> {
         self.submitted_lock_tokens = tokens;
         self
     }
@@ -236,7 +240,9 @@ impl DbLockSystem {
     ) -> Result<resource_lock::Model, DavLockError> {
         let txn = transaction::begin_write(self.state.writer_db())
             .await
-            .map_err(|_| DavLockError::Backend(DavBackendError::new(DavBackendErrorKind::Internal)))?;
+            .map_err(|_| {
+                DavLockError::Backend(DavBackendError::new(DavBackendErrorKind::Internal))
+            })?;
         let access = crate::services::workspace::scope::authorize_workspace_on(
             &txn,
             self.scope,
@@ -265,7 +271,9 @@ impl DbLockSystem {
         })?;
         let current = lock_repo::find_by_token(&txn, token)
             .await
-            .map_err(|_| DavLockError::Backend(DavBackendError::new(DavBackendErrorKind::Internal)))?
+            .map_err(|_| {
+                DavLockError::Backend(DavBackendError::new(DavBackendErrorKind::Internal))
+            })?
             .ok_or(DavLockError::TokenMismatch)?;
         let grant =
             access
@@ -283,7 +291,9 @@ impl DbLockSystem {
                 })?;
         let projected = canonical::project_lock_on(&txn, self.scope, self.root_folder_id, &current)
             .await
-            .map_err(|_| DavLockError::Backend(DavBackendError::new(DavBackendErrorKind::Internal)))?
+            .map_err(|_| {
+                DavLockError::Backend(DavBackendError::new(DavBackendErrorKind::Internal))
+            })?
             .ok_or(DavLockError::TokenMismatch)?;
         if !unlock_request_targets_lock_scope(
             projected.path(),
@@ -294,10 +304,12 @@ impl DbLockSystem {
         }
         let lock = crate::services::files::lock::mutate_authorized_lock_on(grant, mutation)
             .await
-            .map_err(|_| DavLockError::Backend(DavBackendError::new(DavBackendErrorKind::Internal)))?;
-        transaction::commit(txn)
-            .await
-            .map_err(|_| DavLockError::Backend(DavBackendError::new(DavBackendErrorKind::Internal)))?;
+            .map_err(|_| {
+                DavLockError::Backend(DavBackendError::new(DavBackendErrorKind::Internal))
+            })?;
+        transaction::commit(txn).await.map_err(|_| {
+            DavLockError::Backend(DavBackendError::new(DavBackendErrorKind::Internal))
+        })?;
         Ok(lock)
     }
 
@@ -623,7 +635,7 @@ impl DavLockSystem for DbLockSystem {
                             origin: LockOrigin::WebDav,
                             holder_user_id: Some(self.scope.actor_user_id()),
                             owner_info: owner_info.clone(),
-                            timeout,
+                            timeout: Some(timeout),
                             presentation_path: Some(path_str.clone()),
                         },
                     )
@@ -737,10 +749,7 @@ impl DavLockSystem for DbLockSystem {
         })
     }
 
-    async fn unlock(
-        &self,
-        removal: DavLockRemoval<'_, Self::Target>,
-    ) -> Result<(), DavLockError> {
+    async fn unlock(&self, removal: DavLockRemoval<'_, Self::Target>) -> Result<(), DavLockError> {
         let path = removal.target().path().clone();
         let token = removal.token().to_owned();
         let lock = self
@@ -798,23 +807,25 @@ impl DavLockSystem for DbLockSystem {
             .await
             .map_err(|_| backend())?
             .ok_or(DavLockError::TokenMismatch)?;
-        let _grant = access
-            .for_resource_lock(current.clone())
-            .await
-            .map_err(|error| match error {
-                crate::errors::AsterError::AuthForbidden(_)
-                | crate::errors::AsterError::RecordNotFound(_)
-                | crate::errors::AsterError::FileNotFound(_)
-                | crate::errors::AsterError::FolderNotFound(_) => DavLockError::TokenMismatch,
-                error => {
-                    tracing::warn!(error = %error, "lock authorization backend failed");
-                    backend()
-                }
-            })?;
-        let _projected = canonical::project_lock_on(&txn, self.scope, self.root_folder_id, &current)
-            .await
-            .map_err(|_| backend())?
-            .ok_or(DavLockError::TokenMismatch)?;
+        let _grant =
+            access
+                .for_resource_lock(current.clone())
+                .await
+                .map_err(|error| match error {
+                    crate::errors::AsterError::AuthForbidden(_)
+                    | crate::errors::AsterError::RecordNotFound(_)
+                    | crate::errors::AsterError::FileNotFound(_)
+                    | crate::errors::AsterError::FolderNotFound(_) => DavLockError::TokenMismatch,
+                    error => {
+                        tracing::warn!(error = %error, "lock authorization backend failed");
+                        backend()
+                    }
+                })?;
+        let _projected =
+            canonical::project_lock_on(&txn, self.scope, self.root_folder_id, &current)
+                .await
+                .map_err(|_| backend())?
+                .ok_or(DavLockError::TokenMismatch)?;
         if !unlock_request_targets_lock_scope(
             _projected.path(),
             _projected.deep(),
@@ -864,11 +875,11 @@ impl DavLockSystem for DbLockSystem {
         Ok(model_to_dav_lock(&updated))
     }
 
-    async fn discover(
-        &self,
-        target: &Self::Target,
-    ) -> Result<Vec<DavLock>, DavBackendError> {
-        if matches!(target.state(), super::DriveDavTargetState::DeltavRevision(_)) {
+    async fn discover(&self, target: &Self::Target) -> Result<Vec<DavLock>, DavBackendError> {
+        if matches!(
+            target.state(),
+            super::DriveDavTargetState::DeltavRevision(_)
+        ) {
             return Ok(Vec::new());
         }
         Ok(self
@@ -883,7 +894,10 @@ impl DavLockSystem for DbLockSystem {
         &self,
         collection: &Self::Target,
     ) -> Result<Vec<DavLock>, DavBackendError> {
-        if matches!(collection.state(), super::DriveDavTargetState::DeltavRevision(_)) {
+        if matches!(
+            collection.state(),
+            super::DriveDavTargetState::DeltavRevision(_)
+        ) {
             return Ok(Vec::new());
         }
         let db = self.state.writer_db();
@@ -934,15 +948,14 @@ impl DavLockSystem for DbLockSystem {
         target: &Self::Target,
         depth: DavTreeDepth,
     ) -> Result<Vec<DavLock>, DavBackendError> {
-        if matches!(target.state(), super::DriveDavTargetState::DeltavRevision(_)) {
+        if matches!(
+            target.state(),
+            super::DriveDavTargetState::DeltavRevision(_)
+        ) {
             return Ok(Vec::new());
         }
         Ok(self
-            .matching_locks(
-                target.path(),
-                depth == DavTreeDepth::Infinity,
-                false,
-            )
+            .matching_locks(target.path(), depth == DavTreeDepth::Infinity, false)
             .await?
             .iter()
             .map(model_to_dav_lock)
@@ -1314,8 +1327,12 @@ impl<'a, C: ConnectionTrait> WebDavLockMutation<'a, C> {
             }
             let current = lock_repo::find_by_id_for_update(self.db, snapshot.id)
                 .await
-                .map_err(|_| DavLockError::Backend(DavBackendError::new(DavBackendErrorKind::Internal)))?
-                .ok_or_else(|| DavLockError::Backend(DavBackendError::new(DavBackendErrorKind::Internal)))?;
+                .map_err(|_| {
+                    DavLockError::Backend(DavBackendError::new(DavBackendErrorKind::Internal))
+                })?
+                .ok_or_else(|| {
+                    DavLockError::Backend(DavBackendError::new(DavBackendErrorKind::Internal))
+                })?;
             let mut active = current.into_active_model();
             let (kind, folder_id, file_id) = match entity_type {
                 EntityType::File => (
@@ -1333,10 +1350,9 @@ impl<'a, C: ConnectionTrait> WebDavLockMutation<'a, C> {
             active.root_folder_id = Set(folder_id);
             active.root_file_id = Set(file_id);
             active.lockroot_path = Set(Some(path_str.clone()));
-            active
-                .update(self.db)
-                .await
-                .map_err(|_| DavLockError::Backend(DavBackendError::new(DavBackendErrorKind::Internal)))?;
+            active.update(self.db).await.map_err(|_| {
+                DavLockError::Backend(DavBackendError::new(DavBackendErrorKind::Internal))
+            })?;
             self.projection_changed = true;
         }
         Ok(())
@@ -1453,11 +1469,7 @@ fn dav_lock_allocation_cost(lock: &DavLock) -> usize {
     std::mem::size_of::<DavLock>()
         .saturating_add(lock.token.capacity())
         .saturating_add(lock.path.as_bytes().len())
-        .saturating_add(
-            lock.owner
-                .as_ref()
-                .map_or(0, |owner| owner.as_str().len()),
-        )
+        .saturating_add(lock.owner.as_ref().map_or(0, |owner| owner.as_str().len()))
         .saturating_add(
             lock.creator
                 .as_ref()
@@ -1473,8 +1485,8 @@ fn model_to_dav_lock(lock: &resource_lock::Model) -> DavLock {
             .and_then(|id| DavPrincipalId::new(id.to_string())),
         _ => None,
     };
-    let owner = lock_owner_xml(lock)
-        .and_then(|xml| DavXmlFragment::from_stored(xml.as_bytes()).ok());
+    let owner =
+        lock_owner_xml(lock).and_then(|xml| DavXmlFragment::from_stored(xml.as_bytes()).ok());
     DavLock {
         token: lock.token.clone(),
         path: dav_path,

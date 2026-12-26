@@ -16,8 +16,8 @@ use crate::webdav::handlers::resources::MUTATION_FOLDER_TREE_LIMITS;
 
 use super::super::{
     AsterDavFs, AsterDavMutationError, AtomicTargetRevalidation, DavMutationConditions,
-    DeletedResource, ResolvedNode, copy_visible_entity_properties_on,
-    lock, map_ancestor_lock_error, map_atomic_lock_error, path_resolver, revalidate_atomic_target,
+    DeletedResource, ResolvedNode, copy_visible_entity_properties_on, lock,
+    map_ancestor_lock_error, map_atomic_lock_error, path_resolver, revalidate_atomic_target,
 };
 
 impl AsterDavFs {
@@ -28,326 +28,332 @@ impl AsterDavFs {
         destination: &DavPath,
         conditions: DavMutationConditions<'_>,
     ) -> Result<(), AsterDavMutationError> {
-        let (copied, overwritten, source_file, replaced_existing) = transaction::with_transaction_effects(
-            self.state.writer_db(),
-            StorageCommitEffects::new(&self.state),
-            async |txn, effects| {
-                let mut lock_mutation = lock::WebDavLockMutation::begin(txn, self.scope)
+        let (copied, overwritten, source_file, replaced_existing) =
+            transaction::with_transaction_effects(
+                self.state.writer_db(),
+                StorageCommitEffects::new(&self.state),
+                async |txn, effects| {
+                    let mut lock_mutation = lock::WebDavLockMutation::begin(txn, self.scope)
+                        .await
+                        .map_err(map_ancestor_lock_error)?;
+                    crate::services::workspace::scope::authorize_workspace_on(
+                        txn,
+                        self.scope,
+                        crate::services::workspace::scope::WorkspaceOperation::Copy,
+                        &self.access_constraints,
+                    )
                     .await
-                    .map_err(map_ancestor_lock_error)?;
-                crate::services::workspace::scope::authorize_workspace_on(
-                    txn,
-                    self.scope,
-                    crate::services::workspace::scope::WorkspaceOperation::Copy,
-                    &self.access_constraints,
-                )
-                .await
-                .map_err(super::super::map_product_mutation_error)?;
-                let lock_credentials = lock::submitted_credentials_on(
-                    txn,
-                    self.scope,
-                    self.root_folder_id,
-                    &conditions,
-                )
-                .await
-                .map_err(super::super::map_product_mutation_error)?;
+                    .map_err(super::super::map_product_mutation_error)?;
+                    let lock_credentials = lock::submitted_credentials_on(
+                        txn,
+                        self.scope,
+                        self.root_folder_id,
+                        &conditions,
+                    )
+                    .await
+                    .map_err(super::super::map_product_mutation_error)?;
 
-                lock_mutation
-                    .lock_ancestor_entities(self.scope, self.root_folder_id, destination)
-                    .await
-                    .map_err(map_ancestor_lock_error)?;
-                let mut source_is_version = false;
-                let (source_file, version_properties) =
-                    match crate::webdav::deltav::classify_reserved_path(source) {
-                        crate::webdav::deltav::ReservedDeltavPath::Version(public_id) => {
-                            source_is_version = true;
-                            let target = self
-                                .load_deltav_revision_on(txn, &public_id)
-                                .await
-                                .map_err(AsterDavMutationError::FileSystem)?;
-                            let properties = revision_repo::find_properties_by_revision_ids(
-                                txn,
-                                &[target.revision.id],
-                            )
-                            .await
-                            .map_err(super::super::map_product_mutation_error)?
-                            .remove(&target.revision.id)
-                            .unwrap_or_default();
-                            let mut source_file = target.file;
-                            source_file.blob_id = target.blob.id;
-                            source_file.size = target.revision.logical_size;
-                            if let Some(mime_type) = target.revision.mime_type {
-                                source_file.mime_type = mime_type;
-                            }
-                            (source_file, Some(properties))
-                        }
-                        crate::webdav::deltav::ReservedDeltavPath::Ordinary => {
-                            let source_file = match path_resolver::resolve_path_in_scope(
-                                txn,
-                                self.scope,
-                                source,
-                                self.root_folder_id,
-                            )
-                            .await
-                            .map_err(AsterDavMutationError::FileSystem)?
-                            {
-                                ResolvedNode::File(file) => file_repo::lock_by_id(txn, file.id)
+                    lock_mutation
+                        .lock_ancestor_entities(self.scope, self.root_folder_id, destination)
+                        .await
+                        .map_err(map_ancestor_lock_error)?;
+                    let mut source_is_version = false;
+                    let (source_file, version_properties) =
+                        match crate::webdav::deltav::classify_reserved_path(source) {
+                            crate::webdav::deltav::ReservedDeltavPath::Version(public_id) => {
+                                source_is_version = true;
+                                let target = self
+                                    .load_deltav_revision_on(txn, &public_id)
                                     .await
-                                    .map_err(super::super::map_product_mutation_error)?,
-                                _ => {
-                                    return Err(AsterDavMutationError::FileSystem(
-                                        DavBackendError::new(DavBackendErrorKind::Forbidden),
-                                    ));
+                                    .map_err(AsterDavMutationError::FileSystem)?;
+                                let properties = revision_repo::find_properties_by_revision_ids(
+                                    txn,
+                                    &[target.revision.id],
+                                )
+                                .await
+                                .map_err(super::super::map_product_mutation_error)?
+                                .remove(&target.revision.id)
+                                .unwrap_or_default();
+                                let mut source_file = target.file;
+                                source_file.blob_id = target.blob.id;
+                                source_file.size = target.revision.logical_size;
+                                if let Some(mime_type) = target.revision.mime_type {
+                                    source_file.mime_type = mime_type;
                                 }
-                            };
-                            revalidate_atomic_target(
-                                txn,
-                                lock_mutation.namespace_id(),
-                                self.scope,
-                                self.root_folder_id,
-                                AtomicTargetRevalidation {
-                                    path: source,
-                                    check_locks: false,
-                                    deep: false,
-                                },
-                                &conditions,
-                            )
-                            .await?;
-                            (source_file, None)
-                        }
-                        crate::webdav::deltav::ReservedDeltavPath::Reserved => {
-                            return Err(AsterDavMutationError::FileSystem(DavBackendError::new(DavBackendErrorKind::NotFound)));
-                        }
-                    };
-                let destination_node = match path_resolver::resolve_path_in_scope(
-                    txn,
-                    self.scope,
-                    destination,
-                    self.root_folder_id,
-                )
-                .await
-                {
-                    Ok(node) => Some(node),
-                    Err(error) if error.kind == DavBackendErrorKind::NotFound => None,
-                    Err(error) => return Err(AsterDavMutationError::FileSystem(error)),
-                };
-                if !source_is_version
-                    && let Some(ResolvedNode::File(file)) = &destination_node
-                    && file.id == source_file.id
-                {
-                    return Err(AsterDavMutationError::FileSystem(DavBackendError::new(
-                        DavBackendErrorKind::Forbidden,
-                    )));
-                }
-                if let Some(ResolvedNode::Folder(folder)) = &destination_node
-                    && super::tree::resource_is_inside_folder(
+                                (source_file, Some(properties))
+                            }
+                            crate::webdav::deltav::ReservedDeltavPath::Ordinary => {
+                                let source_file = match path_resolver::resolve_path_in_scope(
+                                    txn,
+                                    self.scope,
+                                    source,
+                                    self.root_folder_id,
+                                )
+                                .await
+                                .map_err(AsterDavMutationError::FileSystem)?
+                                {
+                                    ResolvedNode::File(file) => file_repo::lock_by_id(txn, file.id)
+                                        .await
+                                        .map_err(super::super::map_product_mutation_error)?,
+                                    _ => {
+                                        return Err(AsterDavMutationError::FileSystem(
+                                            DavBackendError::new(DavBackendErrorKind::Forbidden),
+                                        ));
+                                    }
+                                };
+                                revalidate_atomic_target(
+                                    txn,
+                                    lock_mutation.namespace_id(),
+                                    self.scope,
+                                    self.root_folder_id,
+                                    AtomicTargetRevalidation {
+                                        path: source,
+                                        check_locks: false,
+                                        deep: false,
+                                    },
+                                    &conditions,
+                                )
+                                .await?;
+                                (source_file, None)
+                            }
+                            crate::webdav::deltav::ReservedDeltavPath::Reserved => {
+                                return Err(AsterDavMutationError::FileSystem(
+                                    DavBackendError::new(DavBackendErrorKind::NotFound),
+                                ));
+                            }
+                        };
+                    let destination_node = match path_resolver::resolve_path_in_scope(
                         txn,
                         self.scope,
-                        &ResolvedNode::File(source_file.clone()),
-                        folder.id,
-                        true,
+                        destination,
+                        self.root_folder_id,
                     )
                     .await
-                    .map_err(AsterDavMutationError::FileSystem)?
-                {
-                    return Err(AsterDavMutationError::FileSystem(DavBackendError::new(
-                        DavBackendErrorKind::Forbidden,
-                    )));
-                }
-                // A destination folder (a collection replaced by the copy) is deleted; an existing
-                // destination file is updated in place (RFC 3253 §1.7), so nothing is deleted.
-                let overwritten = destination_node.as_ref().and_then(|node| match node {
-                    ResolvedNode::File(_) => None,
-                    ResolvedNode::Folder(folder) => Some(DeletedResource::Folder(folder.clone())),
-                    ResolvedNode::Root => None,
-                });
-                let in_place_destination_file = match &destination_node {
-                    Some(ResolvedNode::File(file)) => Some(file.clone()),
-                    _ => None,
-                };
-                // Forge's lock revalidation runs before the product lock check so a refusal
-                // carries the lock root in `DAV:lock-token-submitted` (RFC 4918 §16).
-                if let Some(node) = &destination_node {
-                    revalidate_atomic_target(
-                        txn,
-                        lock_mutation.namespace_id(),
-                        self.scope,
-                        self.root_folder_id,
-                        AtomicTargetRevalidation {
-                            path: destination,
-                            check_locks: true,
-                            deep: matches!(node, ResolvedNode::Folder(_)),
-                        },
-                        &conditions,
-                    )
-                    .await?;
-                }
-                if let Some(parent) = destination.parent() {
-                    revalidate_atomic_target(
-                        txn,
-                        lock_mutation.namespace_id(),
-                        self.scope,
-                        self.root_folder_id,
-                        AtomicTargetRevalidation {
-                            path: &parent,
-                            check_locks: true,
-                            deep: false,
-                        },
-                        &conditions,
-                    )
-                    .await?;
-                }
-                let prepared_destination_folder = match &destination_node {
-                    Some(ResolvedNode::Folder(folder)) => Some(
-                        folder::lock_tree_for_deletion_on(
-                            txn,
-                            self.scope,
-                            folder.id,
-                            Some(MUTATION_FOLDER_TREE_LIMITS),
-                            &lock_credentials.submitted(),
-                            &self.access_constraints,
-                        )
-                        .await
-                        .map_err(|error| {
-                            super::super::map_product_mutation_error_at(error, destination)
-                        })?,
-                    ),
-                    _ => None,
-                };
-                if let Some(node) = destination_node {
-                    if let (ResolvedNode::Folder(_), Some(locked)) =
-                        (&node, prepared_destination_folder)
                     {
-                        folder::apply_locked_tree_deletion_on(
-                            txn,
-                            locked,
-                            chrono::Utc::now(),
-                            crate::services::workspace::activity::ActivitySource::Webdav,
-                        )
-                        .await
-                        .map_err(|error| {
-                            super::super::map_product_mutation_error_at(error, destination)
-                        })?;
-                    } else if !matches!(node, ResolvedNode::File(_)) {
+                        Ok(node) => Some(node),
+                        Err(error) if error.kind == DavBackendErrorKind::NotFound => None,
+                        Err(error) => return Err(AsterDavMutationError::FileSystem(error)),
+                    };
+                    if !source_is_version
+                        && let Some(ResolvedNode::File(file)) = &destination_node
+                        && file.id == source_file.id
+                    {
                         return Err(AsterDavMutationError::FileSystem(DavBackendError::new(
                             DavBackendErrorKind::Forbidden,
                         )));
                     }
-                    lock_mutation
-                        .delete_descendant_rooted_locks(destination)
+                    if let Some(ResolvedNode::Folder(folder)) = &destination_node
+                        && super::tree::resource_is_inside_folder(
+                            txn,
+                            self.scope,
+                            &ResolvedNode::File(source_file.clone()),
+                            folder.id,
+                            true,
+                        )
                         .await
-                        .map_err(map_atomic_lock_error)?;
-                }
-                let (destination_parent_id, destination_name) =
-                    path_resolver::resolve_parent_in_scope(
-                        txn,
-                        self.scope,
-                        destination,
-                        self.root_folder_id,
-                    )
-                    .await
-                    .map_err(AsterDavMutationError::FileSystem)?;
-                let access = crate::services::workspace::scope::authorize_workspace_on(
-                    txn,
-                    self.scope,
-                    crate::services::workspace::scope::WorkspaceOperation::Copy,
-                    &self.access_constraints,
-                )
-                .await
-                .map_err(super::super::map_product_mutation_error)?;
-                let copied = if let Some(existing_file) = in_place_destination_file.as_ref() {
-                    // RFC 3253 §1.7: an existing destination of the same type is updated, not
-                    // deleted. The file keeps its id, shares and version history, and the copied
-                    // content becomes its next revision.
-                    copy_over_existing_file_on(
-                        txn,
-                        self.scope,
-                        &access,
-                        existing_file,
-                        &source_file,
-                        &destination_name,
-                        destination,
-                        version_properties.as_deref(),
-                        &lock_credentials.submitted(),
-                    )
-                    .await?
-                } else {
-                    let creation = access
-                        .for_file_creation(destination_parent_id, &lock_credentials.submitted())
-                        .await
-                        .map_err(super::super::map_product_mutation_error)?;
-                    let copied = file_ops::duplicate_file_record_without_initial_revision_in_scope_on(
-                        &creation,
-                        &source_file,
-                        &destination_name,
-                        crate::services::workspace::activity::ActivitySource::Webdav,
-                    )
-                    .await
-                    .map_err(super::super::map_product_mutation_error)?;
-                    if let Some(properties) = version_properties {
-                        for property in properties {
-                            property_repo::upsert(
+                        .map_err(super::super::map_product_mutation_error)?
+                    {
+                        return Err(AsterDavMutationError::FileSystem(DavBackendError::new(
+                            DavBackendErrorKind::Forbidden,
+                        )));
+                    }
+                    // A destination folder (a collection replaced by the copy) is deleted; an existing
+                    // destination file is updated in place (RFC 3253 §1.7), so nothing is deleted.
+                    let overwritten = destination_node.as_ref().and_then(|node| match node {
+                        ResolvedNode::File(_) => None,
+                        ResolvedNode::Folder(folder) => {
+                            Some(DeletedResource::Folder(folder.clone()))
+                        }
+                        ResolvedNode::Root => None,
+                    });
+                    let in_place_destination_file = match &destination_node {
+                        Some(ResolvedNode::File(file)) => Some(file.clone()),
+                        _ => None,
+                    };
+                    // Forge's lock revalidation runs before the product lock check so a refusal
+                    // carries the lock root in `DAV:lock-token-submitted` (RFC 4918 §16).
+                    if let Some(node) = &destination_node {
+                        revalidate_atomic_target(
+                            txn,
+                            lock_mutation.namespace_id(),
+                            self.scope,
+                            self.root_folder_id,
+                            AtomicTargetRevalidation {
+                                path: destination,
+                                check_locks: true,
+                                deep: matches!(node, ResolvedNode::Folder(_)),
+                            },
+                            &conditions,
+                        )
+                        .await?;
+                    }
+                    if let Some(parent) = destination.parent() {
+                        revalidate_atomic_target(
+                            txn,
+                            lock_mutation.namespace_id(),
+                            self.scope,
+                            self.root_folder_id,
+                            AtomicTargetRevalidation {
+                                path: &parent,
+                                check_locks: true,
+                                deep: false,
+                            },
+                            &conditions,
+                        )
+                        .await?;
+                    }
+                    let prepared_destination_folder = match &destination_node {
+                        Some(ResolvedNode::Folder(folder)) => Some(
+                            folder::lock_tree_for_deletion_on(
                                 txn,
-                                EntityType::File,
-                                copied.id,
-                                &property.namespace,
-                                &property.name,
-                                property.xml_value.as_deref(),
+                                self.scope,
+                                folder.id,
+                                Some(MUTATION_FOLDER_TREE_LIMITS),
+                                &lock_credentials.submitted(),
+                                &self.access_constraints,
                             )
                             .await
-                            .map_err(super::super::map_product_mutation_error)?;
+                            .map_err(|error| {
+                                super::super::map_product_mutation_error_at(error, destination)
+                            })?,
+                        ),
+                        _ => None,
+                    };
+                    if let Some(node) = destination_node {
+                        if let (ResolvedNode::Folder(_), Some(locked)) =
+                            (&node, prepared_destination_folder)
+                        {
+                            folder::apply_locked_tree_deletion_on(
+                                txn,
+                                locked,
+                                chrono::Utc::now(),
+                                crate::services::workspace::activity::ActivitySource::Webdav,
+                            )
+                            .await
+                            .map_err(|error| {
+                                super::super::map_product_mutation_error_at(error, destination)
+                            })?;
+                        } else if !matches!(node, ResolvedNode::File(_)) {
+                            return Err(AsterDavMutationError::FileSystem(DavBackendError::new(
+                                DavBackendErrorKind::Forbidden,
+                            )));
                         }
-                    } else {
-                        copy_visible_entity_properties_on(
+                        lock_mutation
+                            .delete_descendant_rooted_locks(destination)
+                            .await
+                            .map_err(map_atomic_lock_error)?;
+                    }
+                    let (destination_parent_id, destination_name) =
+                        path_resolver::resolve_parent_in_scope(
                             txn,
-                            EntityType::File,
-                            source_file.id,
-                            EntityType::File,
-                            copied.id,
+                            self.scope,
+                            destination,
+                            self.root_folder_id,
                         )
                         .await
                         .map_err(AsterDavMutationError::FileSystem)?;
-                    }
-                    crate::db::repository::revision_repo::create_initial(
+                    let access = crate::services::workspace::scope::authorize_workspace_on(
                         txn,
-                        &copied,
-                        crate::db::repository::revision_repo::RevisionReason::Copy,
+                        self.scope,
+                        crate::services::workspace::scope::WorkspaceOperation::Copy,
+                        &self.access_constraints,
                     )
                     .await
                     .map_err(super::super::map_product_mutation_error)?;
-                    copied
-                };
-                lock_mutation
-                    .rebind_destination_root_locks(destination, EntityType::File, copied.id)
-                    .await
-                    .map_err(map_atomic_lock_error)?;
-                lock_mutation
-                    .finish()
-                    .await
-                    .map_err(map_atomic_lock_error)?;
-                effects.publish_storage_change(
-                    storage_change::StorageChangeEvent::new(
-                        if in_place_destination_file.is_some() {
-                            storage_change::StorageChangeKind::FileUpdated
+                    let copied = if let Some(existing_file) = in_place_destination_file.as_ref() {
+                        // RFC 3253 §1.7: an existing destination of the same type is updated, not
+                        // deleted. The file keeps its id, shares and version history, and the copied
+                        // content becomes its next revision.
+                        copy_over_existing_file_on(
+                            txn,
+                            self.scope,
+                            &access,
+                            existing_file,
+                            &source_file,
+                            &destination_name,
+                            destination,
+                            version_properties.as_deref(),
+                            &lock_credentials.submitted(),
+                        )
+                        .await?
+                    } else {
+                        let creation = access
+                            .for_file_creation(destination_parent_id, &lock_credentials.submitted())
+                            .await
+                            .map_err(super::super::map_product_mutation_error)?;
+                        let copied =
+                            file_ops::duplicate_file_record_without_initial_revision_in_scope_on(
+                                &creation,
+                                &source_file,
+                                &destination_name,
+                                crate::services::workspace::activity::ActivitySource::Webdav,
+                            )
+                            .await
+                            .map_err(super::super::map_product_mutation_error)?;
+                        if let Some(properties) = version_properties {
+                            for property in properties {
+                                property_repo::upsert(
+                                    txn,
+                                    EntityType::File,
+                                    copied.id,
+                                    &property.namespace,
+                                    &property.name,
+                                    property.xml_value.as_deref(),
+                                )
+                                .await
+                                .map_err(super::super::map_product_mutation_error)?;
+                            }
                         } else {
-                            storage_change::StorageChangeKind::FileCreated
-                        },
-                        self.scope,
-                        vec![copied.id],
-                        vec![],
-                        vec![copied.folder_id],
-                    )
-                    .with_storage_delta(copied.size),
-                );
-                Ok::<_, AsterDavMutationError>((
-                    copied,
-                    overwritten,
-                    source_file,
-                    in_place_destination_file.is_some(),
-                ))
-            },
-        )
-        .await?;
+                            copy_visible_entity_properties_on(
+                                txn,
+                                EntityType::File,
+                                source_file.id,
+                                EntityType::File,
+                                copied.id,
+                            )
+                            .await
+                            .map_err(AsterDavMutationError::FileSystem)?;
+                        }
+                        crate::db::repository::revision_repo::create_initial(
+                            txn,
+                            &copied,
+                            crate::db::repository::revision_repo::RevisionReason::Copy,
+                        )
+                        .await
+                        .map_err(super::super::map_product_mutation_error)?;
+                        copied
+                    };
+                    lock_mutation
+                        .rebind_destination_root_locks(destination, EntityType::File, copied.id)
+                        .await
+                        .map_err(map_atomic_lock_error)?;
+                    lock_mutation
+                        .finish()
+                        .await
+                        .map_err(map_atomic_lock_error)?;
+                    effects.publish_storage_change(
+                        storage_change::StorageChangeEvent::new(
+                            if in_place_destination_file.is_some() {
+                                storage_change::StorageChangeKind::FileUpdated
+                            } else {
+                                storage_change::StorageChangeKind::FileCreated
+                            },
+                            self.scope,
+                            vec![copied.id],
+                            vec![],
+                            vec![copied.folder_id],
+                        )
+                        .with_storage_delta(copied.size),
+                    );
+                    Ok::<_, AsterDavMutationError>((
+                        copied,
+                        overwritten,
+                        source_file,
+                        in_place_destination_file.is_some(),
+                    ))
+                },
+            )
+            .await?;
         if replaced_existing {
             crate::services::content::version::cleanup_excess(&self.state, copied.id)
                 .await
@@ -368,7 +374,6 @@ impl AsterDavFs {
     }
 }
 
-
 /// Replaces an existing file's content with the copied source, keeping its id and history
 /// (RFC 3253 §1.7): the destination gets the source's blob, size and MIME type, its dead
 /// properties become the source's, and a `Copy` revision is appended.
@@ -387,9 +392,12 @@ async fn copy_over_existing_file_on<C: sea_orm::ConnectionTrait>(
     version_properties: Option<&[aster_drive_model::entities::file_revision_property::Model]>,
     credentials: &crate::services::files::lock::SubmittedLockCredentials<'_>,
 ) -> Result<aster_drive_model::entities::file::Model, AsterDavMutationError> {
-    let current = crate::services::files::lock::enforce_file_mutation_on(txn, existing, credentials)
-        .await
-        .map_err(|error| super::super::map_product_mutation_error_at(error, destination_path))?;
+    let current =
+        crate::services::files::lock::enforce_file_mutation_on(txn, existing, credentials)
+            .await
+            .map_err(|error| {
+                super::super::map_product_mutation_error_at(error, destination_path)
+            })?;
     access
         .file(&current)
         .await
@@ -408,10 +416,9 @@ async fn copy_over_existing_file_on<C: sea_orm::ConnectionTrait>(
         .await
         .map_err(super::super::map_product_mutation_error)?;
 
-    let actor_username =
-        workspace_storage::load_scope_actor_username(txn, scope)
-            .await
-            .map_err(super::super::map_product_mutation_error)?;
+    let actor_username = workspace_storage::load_scope_actor_username(txn, scope)
+        .await
+        .map_err(super::super::map_product_mutation_error)?;
     let history = revision_repo::lock_history_by_file_id(txn, current.id)
         .await
         .map_err(super::super::map_product_mutation_error)?;

@@ -5,21 +5,21 @@ use std::rc::Rc;
 
 use actix_web::http::StatusCode;
 use actix_web::{HttpRequest, HttpResponse, web};
-use futures::StreamExt;
+use aster_forge_webdav::discovery::capability::DavCapabilitySnapshot;
 use aster_forge_webdav::path::DavPath;
 use aster_forge_webdav::ports::backend::{
-    DavBackendError, DavBackendErrorKind, DavDownloadOpenError, DavIfResourceState,
-    DavIfStateResolver, DavLockSystem, DavRepresentation, DavRequestResource, DavResolve,
+    DavBackendError, DavBackendErrorKind, DavDownloadOpenError, DavFileSystem, DavIfResourceState,
+    DavIfStateResolver, DavLockSystem, DavMetaData, DavRequestResource, DavResolve,
     DavResolveError, DavTarget,
 };
+use aster_forge_webdav::ports::credential::DavPrincipal;
 use aster_forge_webdav::wire::headers::{DavIfEvaluationError, enforce_if_header};
 use aster_forge_webdav::wire::request::DavRequestHead;
-use aster_forge_webdav::discovery::capability::DavCapabilitySnapshot;
-use aster_forge_webdav::ports::credential::DavPrincipal;
 use aster_forge_webdav::wire::response::{
     DavDownloadMethod, DavMultiRangeLimits, DavMultiRangePolicy, DavRangeLimitBehavior,
     DavResponseBody, if_evaluation_error_response, plan_download_response_with_multi_range,
 };
+use futures::StreamExt;
 
 use crate::webdav::backend::{AsterDavFs, AsterDavRepresentation, DriveDavTarget};
 use crate::webdav::responses;
@@ -89,7 +89,7 @@ impl<'a, L> RepresentationIfResolver<'a, L> {
     }
 }
 
-impl<L> DavResolve for RepresentationIfResolver<'_, L> {
+impl<L: Sync> DavResolve for RepresentationIfResolver<'_, L> {
     type Target = DriveDavTarget;
 
     async fn resolve(&self, path: &DavPath) -> Result<DriveDavTarget, DavResolveError> {
@@ -97,7 +97,9 @@ impl<L> DavResolve for RepresentationIfResolver<'_, L> {
     }
 }
 
-impl<L: DavLockSystem<Target = DriveDavTarget>> DavIfStateResolver for RepresentationIfResolver<'_, L> {
+impl<L: DavLockSystem<Target = DriveDavTarget>> DavIfStateResolver
+    for RepresentationIfResolver<'_, L>
+{
     async fn resolve_if_state(
         &self,
         target: &DriveDavTarget,
@@ -125,7 +127,6 @@ impl<L: DavLockSystem<Target = DriveDavTarget>> DavIfStateResolver for Represent
 }
 
 pub(crate) async fn enforce_get_if<L: DavLockSystem<Target = DriveDavTarget>>(
-    request_head: &DavRequestHead,
     resource: &DavRequestResource<'_, DriveDavTarget>,
     representation: &AsterDavRepresentation,
     dav_fs: &AsterDavFs,
@@ -170,7 +171,6 @@ pub(crate) async fn handle_get_head<L: DavLockSystem<Target = DriveDavTarget>>(
     let response = match open_planned_download(
         dav_fs,
         lock_system,
-        request_head,
         resource,
         prefix,
         &headers,
@@ -200,7 +200,6 @@ pub(crate) async fn handle_get_head<L: DavLockSystem<Target = DriveDavTarget>>(
             match open_planned_download(
                 dav_fs,
                 lock_system,
-                request_head,
                 &resource,
                 prefix,
                 &headers,
@@ -235,7 +234,6 @@ pub(crate) async fn handle_get_head<L: DavLockSystem<Target = DriveDavTarget>>(
 async fn open_planned_download<L: DavLockSystem<Target = DriveDavTarget>>(
     dav_fs: &AsterDavFs,
     lock_system: &L,
-    request_head: &DavRequestHead,
     resource: &DavRequestResource<'_, DriveDavTarget>,
     prefix: &str,
     headers: &http::HeaderMap,
@@ -253,9 +251,7 @@ async fn open_planned_download<L: DavLockSystem<Target = DriveDavTarget>>(
     };
     crate::webdav::observation::add_backend_call();
     crate::webdav::observation::add_resource();
-    if let Err(error) =
-        enforce_get_if(request_head, resource, &representation, dav_fs, lock_system, prefix)
-            .await
+    if let Err(error) = enforce_get_if(resource, &representation, dav_fs, lock_system, prefix).await
     {
         return DownloadAttempt::Failed(aster_forge_webdav::transport::actix::into_response(
             if_evaluation_error_response(&error),
@@ -274,7 +270,10 @@ async fn open_planned_download<L: DavLockSystem<Target = DriveDavTarget>>(
             );
         }
         Err(aster_forge_webdav::wire::response::DavDownloadPlanError::InvalidRepresentation) => {
-            tracing::warn!(path = %target.path(), "invalid WebDAV download response metadata");
+            tracing::warn!(
+                path = %target.path().as_str(),
+                "invalid WebDAV download response metadata"
+            );
             return DownloadAttempt::Failed(responses::empty(StatusCode::INTERNAL_SERVER_ERROR));
         }
     };
@@ -292,7 +291,10 @@ async fn open_planned_download<L: DavLockSystem<Target = DriveDavTarget>>(
     let opened = match downloaded.download.open().await {
         Ok(opened) => opened,
         Err(DavDownloadOpenError::RepresentationGone) => {
-            tracing::warn!(path = %target.path(), "WebDAV representation disappeared before open");
+            tracing::warn!(
+                path = %target.path().as_str(),
+                "WebDAV representation disappeared before open"
+            );
             return DownloadAttempt::Retry;
         }
         Err(DavDownloadOpenError::Backend(error)) => {
@@ -302,7 +304,7 @@ async fn open_planned_download<L: DavLockSystem<Target = DriveDavTarget>>(
         }
         Err(DavDownloadOpenError::LengthMismatch { planned, opened }) => {
             tracing::warn!(
-                path = %target.path(),
+                path = %target.path().as_str(),
                 planned,
                 opened,
                 "WebDAV download length contract drift"
