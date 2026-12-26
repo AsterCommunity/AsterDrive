@@ -1,0 +1,258 @@
+//! RFC 4918 / 3253 / 9110 deviations of the WebDAV adapter (#853).
+//!
+//! - Item 2 (RFC 3253 §1.7): COPY onto an existing file updates it in place, keeping its id
+//!   and appending a revision instead of deleting and recreating it.
+//! - Item 3 (RFC 4918 §11.3, §16): a 423 with `DAV:lock-token-submitted` names the lock root.
+//! - Item 4 (RFC 4918 §10.6): COPY and MOVE authorize before evaluating `If` and `Overwrite`.
+
+use crate::common;
+use actix_web::test;
+use aster_drive::db::repository::revision_repo;
+
+/// COPY onto an existing file keeps the file's id and history: the copy becomes its next
+/// revision (RFC 3253 §1.7: "an existing resource of the same type MUST NOT be deleted, but
+/// updated").
+#[actix_web::test]
+async fn test_webdav_copy_onto_existing_file_updates_it_in_place() {
+    let (app, state) = setup_with_webdav!(with_state);
+    let (token, _) = register_and_login!(app);
+    let auth = create_webdav_basic_auth!(app, token);
+    let user = aster_drive::db::repository::user_repo::find_by_username(state.writer_db(), "testuser")
+        .await
+        .expect("user lookup")
+        .expect("test user exists");
+
+    for (uri, body) in [
+        ("/webdav/copy-inplace-source.txt", "source content"),
+        ("/webdav/copy-inplace-target.txt", "old target content"),
+    ] {
+        let req = test::TestRequest::put()
+            .uri(uri)
+            .insert_header(("Authorization", auth.clone()))
+            .set_payload(body)
+            .to_request();
+        let resp = test::call_service(&app, req).await;
+        assert!(resp.status() == 201 || resp.status() == 204);
+    }
+
+    let target_before = aster_drive::db::repository::file_repo::find_by_name_in_folder(
+        state.writer_db(),
+        user.id,
+        None,
+        "copy-inplace-target.txt",
+    )
+    .await
+    .expect("lookup")
+    .expect("target file exists");
+    let target_id = target_before.id;
+
+    let req = test::TestRequest::with_uri("/webdav/copy-inplace-source.txt")
+        .method(actix_web::http::Method::from_bytes(b"COPY").unwrap())
+        .insert_header(("Authorization", auth.clone()))
+        .insert_header(("Destination", "/webdav/copy-inplace-target.txt"))
+        .to_request();
+    let resp = test::call_service(&app, req).await;
+    assert!(
+        resp.status() == 204,
+        "COPY onto an existing file should answer 204, got {}",
+        resp.status()
+    );
+
+    let target_after = aster_drive::db::repository::file_repo::find_by_name_in_folder(
+        state.writer_db(),
+        user.id,
+        None,
+        "copy-inplace-target.txt",
+    )
+    .await
+    .expect("lookup")
+    .expect("target file exists");
+    assert_eq!(
+        target_after.id, target_id,
+        "COPY onto an existing file must keep its row and id (RFC 3253 §1.7)"
+    );
+    assert_eq!(target_after.size, "source content".len() as i64);
+
+    let revisions = revision_repo::find_by_file_id(state.writer_db(), target_id)
+        .await
+        .expect("revision history lookup");
+    assert!(
+        revisions.iter().any(|r| r.reason == "copy"),
+        "the copy should append a copy revision to the file's history: {revisions:?}"
+    );
+    assert!(
+        revisions.iter().any(|r| r.reason == "create"),
+        "the original creation revision should remain in the file's history"
+    );
+}
+
+/// COPY onto an existing file still copies the source's dead properties and replaces the
+/// destination's own (RFC 3253 §1.7: the destination gets "the content and dead properties"
+/// of the source).
+#[actix_web::test]
+async fn test_webdav_copy_onto_existing_file_replaces_dead_properties() {
+    let (app, state) = setup_with_webdav!(with_state);
+    let (token, _) = register_and_login!(app);
+    let auth = create_webdav_basic_auth!(app, token);
+
+    for (uri, body) in [
+        ("/webdav/copy-props-source.txt", "source"),
+        ("/webdav/copy-props-target.txt", "old target"),
+    ] {
+        let req = test::TestRequest::put()
+            .uri(uri)
+            .insert_header(("Authorization", auth.clone()))
+            .set_payload(body)
+            .to_request();
+        let resp = test::call_service(&app, req).await;
+        assert!(resp.status() == 201 || resp.status() == 204);
+    }
+    for (uri, value) in [
+        ("/webdav/copy-props-source.txt", "from-source"),
+        ("/webdav/copy-props-target.txt", "on-target"),
+    ] {
+        let body = format!(
+            r#"<?xml version="1.0" encoding="utf-8" ?>
+<D:propertyupdate xmlns:D="DAV:" xmlns:A="urn:aster:">
+  <D:set>
+    <D:prop>
+      <A:color>{value}</A:color>
+    </D:prop>
+  </D:set>
+</D:propertyupdate>"#
+        );
+        let req = test::TestRequest::with_uri(uri)
+            .method(actix_web::http::Method::from_bytes(b"PROPPATCH").unwrap())
+            .insert_header(("Authorization", auth.clone()))
+            .insert_header(("Content-Type", "application/xml"))
+            .set_payload(body)
+            .to_request();
+        assert_eq!(test::call_service(&app, req).await.status(), 207);
+    }
+
+    let req = test::TestRequest::with_uri("/webdav/copy-props-source.txt")
+        .method(actix_web::http::Method::from_bytes(b"COPY").unwrap())
+        .insert_header(("Authorization", auth.clone()))
+        .insert_header(("Destination", "/webdav/copy-props-target.txt"))
+        .to_request();
+    let resp = test::call_service(&app, req).await;
+    assert!(resp.status() == 204, "COPY should answer 204, got {}", resp.status());
+
+    let propfind = r#"<?xml version="1.0" encoding="utf-8" ?>
+<D:propfind xmlns:D="DAV:" xmlns:A="urn:aster:">
+  <D:prop>
+    <A:color />
+  </D:prop>
+</D:propfind>"#;
+    let req = test::TestRequest::with_uri("/webdav/copy-props-target.txt")
+        .method(actix_web::http::Method::from_bytes(b"PROPFIND").unwrap())
+        .insert_header(("Authorization", auth.clone()))
+        .insert_header(("Depth", "0"))
+        .insert_header(("Content-Type", "application/xml"))
+        .set_payload(propfind)
+        .to_request();
+    let resp = test::call_service(&app, req).await;
+    assert_eq!(resp.status(), 207);
+    let xml = String::from_utf8_lossy(&test::read_body(resp).await).into_owned();
+    assert!(
+        xml.contains(">from-source<"),
+        "the destination must get the source's dead properties: {xml}"
+    );
+    assert!(
+        !xml.contains(">on-target<"),
+        "the destination's own dead properties must be replaced: {xml}"
+    );
+}
+
+/// COPY onto an existing file keeps its lock if the token was submitted: the lock root survives
+/// the in-place update.
+#[actix_web::test]
+async fn test_webdav_copy_onto_locked_existing_file_keeps_its_lock() {
+    let (app, state) = setup_with_webdav!(with_state);
+    let (token, _) = register_and_login!(app);
+    let auth = create_webdav_basic_auth!(app, token);
+    let user = aster_drive::db::repository::user_repo::find_by_username(state.writer_db(), "testuser")
+        .await
+        .expect("user lookup")
+        .expect("test user exists");
+
+    for (uri, body) in [
+        ("/webdav/copy-locked-source.txt", "copy content"),
+        ("/webdav/copy-locked-target.txt", "locked target"),
+    ] {
+        let req = test::TestRequest::put()
+            .uri(uri)
+            .insert_header(("Authorization", auth.clone()))
+            .set_payload(body)
+            .to_request();
+        let resp = test::call_service(&app, req).await;
+        assert!(resp.status() == 201 || resp.status() == 204);
+    }
+    let target = aster_drive::db::repository::file_repo::find_by_name_in_folder(
+        state.writer_db(),
+        user.id,
+        None,
+        "copy-locked-target.txt",
+    )
+    .await
+    .expect("lookup")
+    .expect("target exists");
+
+    let lock_body = r#"<?xml version="1.0" encoding="utf-8" ?>
+<D:lockinfo xmlns:D="DAV:">
+  <D:lockscope><D:exclusive/></D:lockscope>
+  <D:locktype><D:write/></D:locktype>
+</D:lockinfo>"#;
+    let req = test::TestRequest::with_uri("/webdav/copy-locked-target.txt")
+        .method(actix_web::http::Method::from_bytes(b"LOCK").unwrap())
+        .insert_header(("Authorization", auth.clone()))
+        .insert_header(("Content-Type", "application/xml"))
+        .insert_header(("Depth", "0"))
+        .set_payload(lock_body)
+        .to_request();
+    let resp = test::call_service(&app, req).await;
+    assert_eq!(resp.status(), 200);
+    let lock_token = resp
+        .headers()
+        .get("Lock-Token")
+        .and_then(|value| value.to_str().ok())
+        .expect("LOCK should return Lock-Token")
+        .trim_matches(|c| c == '<' || c == '>')
+        .to_string();
+
+    let req = test::TestRequest::with_uri("/webdav/copy-locked-source.txt")
+        .method(actix_web::http::Method::from_bytes(b"COPY").unwrap())
+        .insert_header(("Authorization", auth.clone()))
+        .insert_header(("Destination", "/webdav/copy-locked-target.txt"))
+        .insert_header(("If", format!("(<{lock_token}>)")))
+        .to_request();
+    let resp = test::call_service(&app, req).await;
+    assert!(
+        resp.status() == 204,
+        "COPY with the destination lock token should answer 204, got {}",
+        resp.status()
+    );
+
+    let target_after = aster_drive::db::repository::file_repo::find_by_name_in_folder(
+        state.writer_db(),
+        user.id,
+        None,
+        "copy-locked-target.txt",
+    )
+    .await
+    .expect("lookup")
+    .expect("target exists");
+    assert_eq!(target_after.id, target.id);
+
+    // The lock still protects the file: a later PUT without the token answers 423.
+    let req = test::TestRequest::put()
+        .uri("/webdav/copy-locked-target.txt")
+        .insert_header(("Authorization", auth))
+        .set_payload("blocked")
+        .to_request();
+    assert_eq!(
+        test::call_service(&app, req).await.status(),
+        423,
+        "the destination lock must survive the in-place COPY"
+    );
+}
