@@ -14,7 +14,10 @@ use aster_forge_crypto as hash;
 use aster_forge_webdav::ports::backend::{DavBackendError, DavBackendErrorKind};
 use aster_forge_webdav::path::DavPath;
 
-pub(crate) use cache::{WEBDAV_PARENT_CACHE_PREFIX, WEBDAV_PATH_CACHE_PREFIX};
+pub use cache::{
+    parent_cache_all_group, parent_cache_personal_group, parent_cache_team_group,
+    path_cache_all_group, path_cache_personal_group, path_cache_team_group,
+};
 
 /// 路径解析结果
 #[derive(Debug, Clone)]
@@ -56,66 +59,8 @@ fn path_segments(path: &DavPath) -> Vec<String> {
         .collect()
 }
 
-fn root_cache_part(root_folder_id: Option<i64>) -> String {
-    root_folder_id
-        .map(|id| format!("root:{id}"))
-        .unwrap_or_else(|| "root:none".to_string())
-}
-
-fn dav_path_digest(path: &DavPath) -> String {
+fn dav_path_leaf(path: &DavPath) -> String {
     hash::sha256_hex(path.as_bytes())
-}
-
-fn scope_cache_part(scope: WorkspaceStorageScope) -> String {
-    match scope {
-        WorkspaceStorageScope::Personal { user_id } => format!("personal:{user_id}"),
-        WorkspaceStorageScope::Team {
-            team_id,
-            actor_user_id,
-        } => format!("team:{team_id}:actor:{actor_user_id}"),
-    }
-}
-
-pub(super) fn resolve_path_cache_key(
-    scope: WorkspaceStorageScope,
-    path: &DavPath,
-    root_folder_id: Option<i64>,
-) -> String {
-    format!(
-        "{WEBDAV_PATH_CACHE_PREFIX}{}:{}:{}",
-        scope_cache_part(scope),
-        root_cache_part(root_folder_id),
-        dav_path_digest(path)
-    )
-}
-
-pub(super) fn resolve_parent_cache_key(
-    scope: WorkspaceStorageScope,
-    path: &DavPath,
-    root_folder_id: Option<i64>,
-) -> String {
-    format!(
-        "{WEBDAV_PARENT_CACHE_PREFIX}{}:{}:{}",
-        scope_cache_part(scope),
-        root_cache_part(root_folder_id),
-        dav_path_digest(path)
-    )
-}
-
-pub(crate) fn path_cache_personal_prefix(user_id: i64) -> String {
-    format!("{WEBDAV_PATH_CACHE_PREFIX}personal:{user_id}:")
-}
-
-pub(crate) fn parent_cache_personal_prefix(user_id: i64) -> String {
-    format!("{WEBDAV_PARENT_CACHE_PREFIX}personal:{user_id}:")
-}
-
-pub(crate) fn path_cache_team_prefix(team_id: i64) -> String {
-    format!("{WEBDAV_PATH_CACHE_PREFIX}team:{team_id}:")
-}
-
-pub(crate) fn parent_cache_team_prefix(team_id: i64) -> String {
-    format!("{WEBDAV_PARENT_CACHE_PREFIX}team:{team_id}:")
 }
 
 fn cacheable_node(node: &ResolvedNode) -> CachedResolvedNode {
@@ -218,7 +163,8 @@ async fn load_cached_resolved_node(
     scope: WorkspaceStorageScope,
     path: &DavPath,
     root_folder_id: Option<i64>,
-    cache_key: &str,
+    group: &aster_forge_cache::CacheGroup,
+    leaf: &str,
     cached: CachedResolvedNode,
 ) -> Result<Option<ResolvedNode>, DavBackendError> {
     let segments = path_segments(path);
@@ -227,7 +173,7 @@ async fn load_cached_resolved_node(
             if segments.is_empty() {
                 Ok(Some(ResolvedNode::Root))
             } else {
-                cache::delete_by_key(state, cache_key).await;
+                cache::delete_resolved_node(state, group, leaf).await;
                 Ok(None)
             }
         }
@@ -239,7 +185,7 @@ async fn load_cached_resolved_node(
             let folder = match folder_repo::find_by_id(db, id).await {
                 Ok(folder) => folder,
                 Err(error) if is_missing_entity(&error) => {
-                    cache::delete_by_key(state, cache_key).await;
+                    cache::delete_resolved_node(state, group, leaf).await;
                     return Ok(None);
                 }
                 Err(_) => return Err(DavBackendError::new(DavBackendErrorKind::Internal)),
@@ -247,18 +193,18 @@ async fn load_cached_resolved_node(
             if folder.deleted_at.is_some()
                 || crate::services::workspace::storage::ensure_folder_scope(&folder, scope).is_err()
             {
-                cache::delete_by_key(state, cache_key).await;
+                cache::delete_resolved_node(state, group, leaf).await;
                 return Ok(None);
             }
             if segments.last().map(String::as_str) != Some(name.as_str())
                 || folder.name != name
                 || folder.parent_id != parent_id
             {
-                cache::delete_by_key(state, cache_key).await;
+                cache::delete_resolved_node(state, group, leaf).await;
                 return Ok(None);
             }
             if !validate_cached_folder_path(db, scope, root_folder_id, id, &segments).await? {
-                cache::delete_by_key(state, cache_key).await;
+                cache::delete_resolved_node(state, group, leaf).await;
                 return Ok(None);
             }
             Ok(Some(ResolvedNode::Folder(folder)))
@@ -271,7 +217,7 @@ async fn load_cached_resolved_node(
             let file = match file_repo::find_by_id(db, id).await {
                 Ok(file) => file,
                 Err(error) if is_missing_entity(&error) => {
-                    cache::delete_by_key(state, cache_key).await;
+                    cache::delete_resolved_node(state, group, leaf).await;
                     return Ok(None);
                 }
                 Err(_) => return Err(DavBackendError::new(DavBackendErrorKind::Internal)),
@@ -279,24 +225,24 @@ async fn load_cached_resolved_node(
             if file.deleted_at.is_some()
                 || crate::services::workspace::storage::ensure_file_scope(&file, scope).is_err()
             {
-                cache::delete_by_key(state, cache_key).await;
+                cache::delete_resolved_node(state, group, leaf).await;
                 return Ok(None);
             }
             if segments.last().map(String::as_str) != Some(name.as_str())
                 || file.name != name
                 || file.folder_id != folder_id
             {
-                cache::delete_by_key(state, cache_key).await;
+                cache::delete_resolved_node(state, group, leaf).await;
                 return Ok(None);
             }
             let Some(parent_segments) = segments.get(..segments.len().saturating_sub(1)) else {
-                cache::delete_by_key(state, cache_key).await;
+                cache::delete_resolved_node(state, group, leaf).await;
                 return Ok(None);
             };
             if !validate_cached_parent(db, scope, root_folder_id, parent_segments, file.folder_id)
                 .await?
             {
-                cache::delete_by_key(state, cache_key).await;
+                cache::delete_resolved_node(state, group, leaf).await;
                 return Ok(None);
             }
             Ok(Some(ResolvedNode::File(file)))
@@ -453,18 +399,36 @@ async fn resolve_path_cached_in_scope_with_db<C: ConnectionTrait>(
     path: &DavPath,
     root_folder_id: Option<i64>,
 ) -> Result<ResolvedNode, DavBackendError> {
-    let cache_key = resolve_path_cache_key(scope, path, root_folder_id);
-    if let Some(cached) = cache::load_resolved_node_by_key(state, &cache_key).await
-        && let Some(node) =
-            load_cached_resolved_node(state, db, scope, path, root_folder_id, &cache_key, cached)
-                .await?
-    {
-        tracing::debug!(?scope, root_folder_id, "webdav path cache hit");
-        return Ok(node);
-    }
+    let group = cache::path_cache_group(scope, root_folder_id);
+    let leaf = dav_path_leaf(path);
+    let lookup = cache::lookup_resolved_node(state, &group, &leaf).await;
+    let fill = match lookup.value {
+        Some(cached) => {
+            match load_cached_resolved_node(
+                state,
+                db,
+                scope,
+                path,
+                root_folder_id,
+                &group,
+                &leaf,
+                cached,
+            )
+            .await?
+            {
+                Some(node) => {
+                    tracing::debug!(?scope, root_folder_id, "webdav path cache hit");
+                    return Ok(node);
+                }
+                // The invalid entry was deleted, which voids the old fill: take a fresh one.
+                None => cache::lookup_resolved_node(state, &group, &leaf).await.fill,
+            }
+        }
+        None => lookup.fill,
+    };
 
     let node = resolve_path_in_scope(db, scope, path, root_folder_id).await?;
-    cache::store_resolved_node_by_key(state, &cache_key, &cacheable_node(&node)).await;
+    cache::fill_resolved_node(state, fill, &cacheable_node(&node)).await;
     tracing::debug!(?scope, root_folder_id, "webdav path cache miss");
     Ok(node)
 }
@@ -556,26 +520,33 @@ pub(crate) async fn resolve_parent_cached_in_scope(
     }
 
     let parent_segments = &segments[..segments.len() - 1];
-    let cache_key = resolve_parent_cache_key(scope, path, root_folder_id);
-    if let Some(cached) = cache::load_resolved_parent_by_key(state, &cache_key).await {
-        if validate_cached_parent(
-            state.writer_db(),
-            scope,
-            root_folder_id,
-            parent_segments,
-            cached.parent_id,
-        )
-        .await?
-        {
-            tracing::debug!(?scope, root_folder_id, "webdav parent path cache hit");
-            return Ok((cached.parent_id, segments[segments.len() - 1].clone()));
+    let group = cache::parent_cache_group(scope, root_folder_id);
+    let leaf = dav_path_leaf(path);
+    let lookup = cache::load_resolved_parent(state, &group, &leaf).await;
+    let fill = match lookup.value {
+        Some(cached) => {
+            if validate_cached_parent(
+                state.writer_db(),
+                scope,
+                root_folder_id,
+                parent_segments,
+                cached.parent_id,
+            )
+            .await?
+            {
+                tracing::debug!(?scope, root_folder_id, "webdav parent path cache hit");
+                return Ok((cached.parent_id, segments[segments.len() - 1].clone()));
+            }
+            // The invalid entry was deleted, which voids the old fill: take a fresh one.
+            cache::delete_resolved_parent(state, &group, &leaf).await;
+            cache::load_resolved_parent(state, &group, &leaf).await.fill
         }
-        cache::delete_by_key(state, &cache_key).await;
-    }
+        None => lookup.fill,
+    };
 
     let (parent_id, name) =
         resolve_parent_in_scope(state.writer_db(), scope, path, root_folder_id).await?;
-    cache::store_resolved_parent_by_key(state, &cache_key, parent_id).await;
+    cache::fill_resolved_parent(state, fill, parent_id).await;
     tracing::debug!(?scope, root_folder_id, "webdav parent path cache miss");
     Ok((parent_id, name))
 }
