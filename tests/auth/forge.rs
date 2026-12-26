@@ -8,10 +8,10 @@ use aster_drive::{
     services::auth::local,
 };
 use aster_drive_model::entities::auth_session;
-use aster_drive_model::types::{AuditAction, UserStatus};
-use aster_forge_auth::{AuthTokenType, JwtKey, JwtPolicy, JwtVerifier, TokenClaims};
+use aster_drive_model::types::{AuditAction, TokenType, UserStatus};
+use aster_forge_api::{PageLimit, SortOrder};
+use aster_forge_audit::{AuditLogEntry, AuditLogFilter, AuditLogOrder, AuditLogQuery};
 use aster_forge_cache::{CacheBackend, CacheExt};
-use aster_forge_db::audit_log;
 use sea_orm::{
     ActiveModelTrait, ColumnTrait, ConnectionTrait, EntityTrait, IntoActiveModel, PaginatorTrait,
     QueryFilter, Set,
@@ -89,15 +89,11 @@ async fn fixture() -> (PrimaryAppState, String, String, i64) {
     (state, access, refresh, admin.id)
 }
 
-/// Inspects tokens with the real strict verifier, without relying on unchecked JWT JSON.
-fn claims(state: &PrimaryAppState, token: &str, kind: AuthTokenType) -> TokenClaims {
-    JwtVerifier::with_system_clock(
-        JwtKey::hmac(state.config.auth.jwt_secret.as_bytes()).unwrap(),
-        JwtPolicy::new("aster-drive", "aster-drive-web", 900, 604800).unwrap(),
-    )
-    .verify(token, kind)
-    .unwrap()
-    .into_claims()
+/// Inspects tokens with the product verifier and checks the expected credential purpose.
+fn claims(state: &PrimaryAppState, token: &str, kind: TokenType) -> local::Claims {
+    let claims = local::verify_token(token, &state.config.auth.jwt_secret).unwrap();
+    assert_eq!(claims.token_type, kind);
+    claims
 }
 
 /// Reuses the fixture's explicit browser fingerprint for deterministic stale classification.
@@ -108,14 +104,50 @@ async fn refresh(
     local::refresh_tokens(state, token, Some("127.0.0.1"), Some("browser")).await
 }
 
+/// Persisted reuse-audit rows for an account, newest first, read through the Forge audit store.
+async fn reuse_audit_entries(state: &PrimaryAppState, id: i64) -> Vec<AuditLogEntry> {
+    let mut entries = Vec::new();
+    let mut cursor = None;
+    loop {
+        let page = state
+            .audit_store
+            .find_with_filters_cursor(AuditLogQuery {
+                filter: AuditLogFilter {
+                    user_id: Some(id),
+                    action: Some(AuditAction::UserRefreshTokenReuseDetected.as_str()),
+                    ..AuditLogFilter::default()
+                },
+                order: AuditLogOrder {
+                    key: aster_forge_audit::AuditLogSortKey::Id,
+                    direction: SortOrder::Desc,
+                },
+                limit: PageLimit::new(200, 200),
+                cursor: cursor.as_ref(),
+            })
+            .await
+            .unwrap();
+        entries.extend(page.items);
+        cursor = page.next_cursor;
+        if cursor.is_none() {
+            break;
+        }
+    }
+    entries
+}
+
 /// Counts the security facts persisted by the same transaction as reuse revocation.
 async fn audit_count(state: &PrimaryAppState, id: i64) -> u64 {
-    audit_log::Entity::find()
-        .filter(audit_log::Column::UserId.eq(id))
-        .filter(audit_log::Column::Action.eq(AuditAction::UserRefreshTokenReuseDetected.as_str()))
-        .count(state.writer_db())
-        .await
-        .unwrap()
+    u64::try_from(reuse_audit_entries(state, id).await.len()).unwrap()
+}
+
+/// Re-signs modified claims with the state's real auth secret.
+fn sign_claims(state: &PrimaryAppState, claims: &local::Claims) -> String {
+    jsonwebtoken::encode(
+        &jsonwebtoken::Header::default(),
+        claims,
+        &jsonwebtoken::EncodingKey::from_secret(state.config.auth.jwt_secret.as_bytes()).unwrap(),
+    )
+    .unwrap()
 }
 
 /// Verifies the actual refresh route returns only committed, session-bound credentials and
@@ -124,7 +156,7 @@ async fn audit_count(state: &PrimaryAppState, id: i64) -> u64 {
 async fn refresh_router_keeps_runtime_ttls_session_binding_cookie_and_csrf_contract() {
     let (state, _, refresh_token, _) = fixture().await;
     let app = create_test_app!(state.clone());
-    let original = claims(&state, &refresh_token, AuthTokenType::Refresh);
+    let original = claims(&state, &refresh_token, TokenType::Refresh);
     let req = test::TestRequest::post()
         .uri("/api/v1/auth/refresh")
         .insert_header(("Cookie", common::refresh_cookie_header(&refresh_token)))
@@ -136,12 +168,14 @@ async fn refresh_router_keeps_runtime_ttls_session_binding_cookie_and_csrf_contr
     assert_eq!(response.status(), 200);
     let access = common::extract_cookie(&response, "aster_access").unwrap();
     let rotated = common::extract_cookie(&response, "aster_refresh").unwrap();
-    let next_access = claims(&state, &access, AuthTokenType::Access);
-    let next_refresh = claims(&state, &rotated, AuthTokenType::Refresh);
+    let next_access = claims(&state, &access, TokenType::Access);
+    let next_refresh = claims(&state, &rotated, TokenType::Refresh);
     assert_eq!(next_access.exp - next_access.iat, 900);
     assert_eq!(next_refresh.exp - next_refresh.iat, 604800);
     assert_eq!(next_access.sid, original.sid);
     assert_eq!(next_refresh.sid, original.sid);
+    assert!(original.jti.is_some());
+    assert!(next_refresh.jti.is_some());
     assert_ne!(next_refresh.jti, original.jti);
     for cookie in response.response().cookies() {
         if matches!(cookie.name(), "aster_access" | "aster_refresh") {
@@ -154,9 +188,9 @@ async fn refresh_router_keeps_runtime_ttls_session_binding_cookie_and_csrf_contr
     assert!(common::extract_cookie(&response, "aster_csrf").is_some());
 }
 
-/// A TTL reload changes newly issued expiry while keeping the instance admission/lock state.
+/// A TTL reload changes newly issued expiry while keeping the instance signing resources.
 #[actix_web::test]
-async fn runtime_ttl_reload_changes_issuance_without_replacing_the_instance_coordinator() {
+async fn runtime_ttl_reload_changes_issuance_without_replacing_the_instance_resources() {
     let (state, _, token, _) = fixture().await;
     for (key, value) in [
         (
@@ -168,31 +202,15 @@ async fn runtime_ttl_reload_changes_issuance_without_replacing_the_instance_coor
             "4567",
         ),
     ] {
-        let now = chrono::Utc::now();
         state
             .runtime_config
-            .apply(aster_forge_db::system_config::Model {
-                id: 0,
-                key: key.into(),
-                value: value.into(),
-                value_type: aster_forge_config::ConfigValueType::Number,
-                is_sensitive: false,
-                source: aster_forge_config::ConfigSource::System,
-                visibility: aster_forge_config::ConfigVisibility::Private,
-                namespace: String::new(),
-                category: "auth".into(),
-                requires_restart: false,
-                description: String::new(),
-                updated_at: now,
-                updated_by: None,
-            });
+            .apply(common::system_config_model(key, value));
     }
     let (access, rotated) = refresh(&state, &token).await.unwrap();
-    let a = claims(&state, &access, AuthTokenType::Access);
-    let r = claims(&state, &rotated, AuthTokenType::Refresh);
+    let a = claims(&state, &access, TokenType::Access);
+    let r = claims(&state, &rotated, TokenType::Refresh);
     assert_eq!(a.exp - a.iat, 123);
     assert_eq!(r.exp - r.iat, 4567);
-    assert_eq!(state.runtime_config.refresh_coordinator().tracked_ids(), 0);
 }
 
 /// A stale retry is always rejected without side effects; replay after another rotation is
@@ -237,9 +255,9 @@ async fn missing_client_metadata_is_preserved_but_never_substituted_as_replay_ev
         (None, Some("new-browser"), "127.0.0.1", "new-browser"),
     ] {
         let (state, _, token, id) = fixture().await;
-        let sid = claims(&state, &token, AuthTokenType::Refresh).sid;
+        let sid = claims(&state, &token, TokenType::Refresh).sid;
         local::refresh_tokens(&state, &token, ip, ua).await.unwrap();
-        let stored = auth_session_repo::find_by_id_for_user(state.writer_db(), id, sid.as_str())
+        let stored = auth_session_repo::find_by_id_for_user(state.writer_db(), id, &sid)
             .await
             .unwrap()
             .unwrap();
@@ -263,12 +281,11 @@ async fn missing_client_metadata_is_preserved_but_never_substituted_as_replay_ev
 async fn database_cas_checks_every_fence_and_keeps_subsecond_last_seen_monotonic() {
     for case in 0..6 {
         let (state, _, token, id) = fixture().await;
-        let wire = claims(&state, &token, AuthTokenType::Refresh);
-        let mut stored =
-            auth_session_repo::find_by_id_for_user(state.writer_db(), id, wire.sid.as_str())
-                .await
-                .unwrap()
-                .unwrap();
+        let wire = claims(&state, &token, TokenType::Refresh);
+        let mut stored = auth_session_repo::find_by_id_for_user(state.writer_db(), id, &wire.sid)
+            .await
+            .unwrap()
+            .unwrap();
         let now = chrono::Utc::now();
         if case == 3 || case == 4 {
             let mut active = stored.into_active_model();
@@ -289,7 +306,7 @@ async fn database_cas_checks_every_fence_and_keeps_subsecond_last_seen_monotonic
             current_refresh_jti: if case == 2 {
                 "foreign-jti"
             } else {
-                wire.jti.as_ref().unwrap().as_str()
+                wire.jti.as_deref().unwrap()
             },
             next_refresh_jti: "candidate-cas-identity",
             refresh_expires_at: now + chrono::Duration::hours(1),
@@ -308,11 +325,10 @@ async fn database_cas_checks_every_fence_and_keeps_subsecond_last_seen_monotonic
                 .unwrap(),
             case == 5
         );
-        let after =
-            auth_session_repo::find_by_id_for_user(state.writer_db(), id, wire.sid.as_str())
-                .await
-                .unwrap()
-                .unwrap();
+        let after = auth_session_repo::find_by_id_for_user(state.writer_db(), id, &wire.sid)
+            .await
+            .unwrap()
+            .unwrap();
         if case == 5 {
             assert_eq!(after.last_seen_at, stored.last_seen_at);
             assert!(after.last_seen_at >= after.created_at);
@@ -464,14 +480,13 @@ async fn committed_reuse_invalidates_access_even_if_an_old_cache_fill_arrives_la
             .code(),
         "E012"
     );
-    let record = audit_log::Entity::find()
-        .filter(audit_log::Column::Action.eq(AuditAction::UserRefreshTokenReuseDetected.as_str()))
-        .one(state.writer_db())
+    let record = reuse_audit_entries(&state, id)
         .await
-        .unwrap()
-        .unwrap();
-    let old_jti = claims(&state, &token, AuthTokenType::Refresh).jti.unwrap();
-    let details = record.details.unwrap();
+        .into_iter()
+        .next()
+        .expect("reuse audit row should exist");
+    let old_jti = claims(&state, &token, TokenType::Refresh).jti.unwrap();
+    let details = record.details.expect("reuse audit details should exist");
     assert!(!details.contains(old_jti.as_str()));
     assert!(!details.contains(&token));
 }
@@ -644,7 +659,7 @@ async fn password_login_toggle_keeps_the_current_password_change_policy() {
     account.must_change_password = Set(true);
     account.update(state.writer_db()).await.unwrap();
     let mut toggle = aster_drive::db::repository::config_repo::find_by_key(
-        state.writer_db(),
+        state.system_config(),
         aster_drive::config::auth_runtime::AUTH_PASSWORD_LOGIN_ENABLED_KEY,
     )
     .await
@@ -656,20 +671,14 @@ async fn password_login_toggle_keeps_the_current_password_change_policy() {
     let (issued, _) = local::issue_tokens_for_user(state.writer_db(), &state, &account, None, None)
         .await
         .unwrap();
-    assert_eq!(
-        claims(&state, &issued, AuthTokenType::Access).restriction,
-        aster_forge_auth::Restriction::None
-    );
+    assert!(!claims(&state, &issued, TokenType::Access).password_change);
     assert!(
         local::authenticate_access_token(&state, &access)
             .await
             .is_ok()
     );
     let (_, rotated) = refresh(&state, &token).await.unwrap();
-    assert_eq!(
-        claims(&state, &rotated, AuthTokenType::Refresh).restriction,
-        aster_forge_auth::Restriction::None
-    );
+    assert!(!claims(&state, &rotated, TokenType::Refresh).password_change);
     toggle.value = "true".to_string();
     state.runtime_config.apply(toggle);
     assert!(
@@ -689,31 +698,20 @@ async fn password_login_toggle_keeps_the_current_password_change_policy() {
 #[actix_web::test]
 async fn foreign_account_session_and_expired_persistence_do_not_rotate_or_revoke() {
     let (state, _, token, id) = fixture().await;
-    let mut wire = claims(&state, &token, AuthTokenType::Refresh);
-    wire.sid = aster_forge_auth::SessionId::new("another-session").unwrap();
-    let foreign = jsonwebtoken::encode(
-        &jsonwebtoken::Header::default(),
-        &wire,
-        &jsonwebtoken::EncodingKey::from_secret(state.config.auth.jwt_secret.as_bytes()).unwrap(),
-    )
-    .unwrap();
+    let mut wire = claims(&state, &token, TokenType::Refresh);
+    wire.sid = "another-session".to_string();
+    let foreign = sign_claims(&state, &wire);
     assert_eq!(refresh(&state, &foreign).await.unwrap_err().code(), "E012");
-    let mut wire = claims(&state, &token, AuthTokenType::Refresh);
-    wire.sub = aster_forge_auth::Subject::new("9999999").unwrap();
-    let foreign = jsonwebtoken::encode(
-        &jsonwebtoken::Header::default(),
-        &wire,
-        &jsonwebtoken::EncodingKey::from_secret(state.config.auth.jwt_secret.as_bytes()).unwrap(),
-    )
-    .unwrap();
+    let mut wire = claims(&state, &token, TokenType::Refresh);
+    wire.sub = "9999999".to_string();
+    let foreign = sign_claims(&state, &wire);
     assert_eq!(refresh(&state, &foreign).await.unwrap_err().code(), "E012");
-    let wire = claims(&state, &token, AuthTokenType::Refresh);
-    let mut session =
-        auth_session_repo::find_by_id_for_user(state.writer_db(), id, wire.sid.as_str())
-            .await
-            .unwrap()
-            .unwrap()
-            .into_active_model();
+    let wire = claims(&state, &token, TokenType::Refresh);
+    let mut session = auth_session_repo::find_by_id_for_user(state.writer_db(), id, &wire.sid)
+        .await
+        .unwrap()
+        .unwrap()
+        .into_active_model();
     session.refresh_expires_at = Set(chrono::Utc::now() - chrono::Duration::seconds(1));
     session.update(state.writer_db()).await.unwrap();
     assert!(matches!(
@@ -728,15 +726,10 @@ async fn foreign_account_session_and_expired_persistence_do_not_rotate_or_revoke
 #[actix_web::test]
 async fn revoked_session_rejects_access_and_refresh_immediately() {
     let (state, access, token, id) = fixture().await;
-    let wire = claims(&state, &token, AuthTokenType::Refresh);
-    local::revoke_auth_session(
-        &state,
-        id,
-        wire.sid.as_str(),
-        wire.jti.as_ref().map(aster_forge_auth::RefreshJti::as_str),
-    )
-    .await
-    .unwrap();
+    let wire = claims(&state, &token, TokenType::Refresh);
+    local::revoke_auth_session(&state, id, wire.sid.as_str(), wire.jti.as_deref())
+        .await
+        .unwrap();
     assert_eq!(refresh(&state, &token).await.unwrap_err().code(), "E012");
     // The writer session tombstone invalidates this access token without affecting other devices.
     assert!(
@@ -765,13 +758,12 @@ async fn independent_instance_coordinators_have_one_real_database_cas_winner() {
     );
 }
 
-/// Closing one runtime admission gate must not close another product instance's coordinator.
+/// Independent runtime instances keep working after one instance refreshes.
 #[actix_web::test]
-async fn shutdown_rejects_refresh_and_isolated_instances_keep_working() {
+async fn isolated_runtime_instances_keep_working() {
     let (state, _, token, _) = fixture().await;
     let (other, _, other_token, _) = fixture().await;
-    state.runtime_config.refresh_coordinator().close();
-    assert!(refresh(&state, &token).await.is_err());
+    assert!(refresh(&state, &token).await.is_ok());
     assert!(refresh(&other, &other_token).await.is_ok());
 }
 
@@ -785,7 +777,7 @@ async fn sqlite_audit_failure_rolls_back_reuse_version_and_session_purge() {
         return;
     }
     refresh(&state, &token).await.unwrap();
-    state.writer_db().execute_unprepared("CREATE TRIGGER fail_security_audit BEFORE INSERT ON audit_logs BEGIN SELECT RAISE(ABORT, 'injected audit failure'); END;").await.unwrap();
+    state.writer_db().execute_unprepared("CREATE TRIGGER fail_security_audit BEFORE INSERT ON aster_forge_audit_logs BEGIN SELECT RAISE(ABORT, 'injected audit failure'); END;").await.unwrap();
     let error = local::refresh_tokens(&state, &token, None, None)
         .await
         .unwrap_err();
@@ -829,11 +821,11 @@ async fn sqlite_commit_failure_rolls_back_completed_reuse_writes_and_preserves_a
         .await
         .unwrap();
     state.writer_db().execute_unprepared(
-        "CREATE TABLE deferred_auth_failure (user_id INTEGER REFERENCES users(id) DEFERRABLE INITIALLY DEFERRED);"
+        "CREATE TABLE deferred_auth_failure (user_id INTEGER REFERENCES aster_forge_auth_accounts(id) DEFERRABLE INITIALLY DEFERRED);"
     ).await.unwrap();
     // The audit insert succeeds. Only COMMIT checks this deliberately invalid deferred reference.
     state.writer_db().execute_unprepared(
-        "CREATE TRIGGER fail_security_commit AFTER INSERT ON audit_logs BEGIN INSERT INTO deferred_auth_failure VALUES (-1); END;"
+        "CREATE TRIGGER fail_security_commit AFTER INSERT ON aster_forge_audit_logs BEGIN INSERT INTO deferred_auth_failure VALUES (-1); END;"
     ).await.unwrap();
     assert_eq!(
         local::refresh_tokens(&state, &token, None, None)
@@ -870,7 +862,7 @@ async fn sqlite_cas_failure_preserves_old_credential_and_returns_no_replacement_
     if state.writer_db().get_database_backend() != sea_orm::DbBackend::Sqlite {
         return;
     }
-    let original = claims(&state, &token, AuthTokenType::Refresh).jti.unwrap();
+    let original = claims(&state, &token, TokenType::Refresh).jti.unwrap();
     state.writer_db().execute_unprepared("CREATE TRIGGER fail_refresh_cas BEFORE UPDATE OF current_refresh_jti ON auth_sessions BEGIN SELECT RAISE(ABORT, 'injected CAS failure'); END;").await.unwrap();
     let app = create_test_app!(state.clone());
     let req = test::TestRequest::post()
@@ -966,9 +958,7 @@ async fn revoke_other_sessions_rejects_unowned_missing_and_revoked_current_ident
     let (_, foreign) = local::issue_tokens_for_session(&state, other.id, 1, None, None)
         .await
         .unwrap();
-    let foreign_jti = claims(&state, &foreign, AuthTokenType::Refresh)
-        .jti
-        .unwrap();
+    let foreign_jti = claims(&state, &foreign, TokenType::Refresh).jti.unwrap();
     let before = auth_session_repo::list_active_for_user(state.writer_db(), id)
         .await
         .unwrap();
@@ -1001,9 +991,7 @@ async fn revoke_other_sessions_rejects_unowned_missing_and_revoked_current_ident
         foreign_before
     );
 
-    let current_jti = claims(&state, &current, AuthTokenType::Refresh)
-        .jti
-        .unwrap();
+    let current_jti = claims(&state, &current, TokenType::Refresh).jti.unwrap();
     assert!(local::revoke_refresh_token(&state, &current).await.unwrap());
     let revoked = auth_session_repo::find_by_refresh_jti(state.writer_db(), current_jti.as_str())
         .await
@@ -1146,7 +1134,6 @@ async fn invalid_persisted_refresh_identifiers_fail_closed_without_reuse_side_ef
             1
         );
         assert_eq!(audit_count(&state, id).await, 0);
-        assert_eq!(state.runtime_config.refresh_coordinator().tracked_ids(), 0);
         let mut repair = original.clone().into_active_model();
         repair.current_refresh_jti = Set(original.current_refresh_jti.clone());
         repair.previous_refresh_jti = Set(original.previous_refresh_jti.clone());
@@ -1195,7 +1182,6 @@ async fn sqlite_unresolved_cas_conflict_returns_no_tokens_and_allows_retry_after
         before
     );
     assert_eq!(audit_count(&state, id).await, 0);
-    assert_eq!(state.runtime_config.refresh_coordinator().tracked_ids(), 0);
     state
         .writer_db()
         .execute_unprepared("DROP TRIGGER ignore_refresh_cas;")
@@ -1209,8 +1195,8 @@ async fn sqlite_unresolved_cas_conflict_returns_no_tokens_and_allows_retry_after
     assert!(refresh(&state, &token).await.is_ok());
 }
 
-/// Forge's generic subjects/epochs still cross Drive's integer boundary: signed but unknown,
-/// nonnumeric or overflowing identities are authentication failures, without persistence effects.
+/// Signed but unknown, nonnumeric or overflowing identities are authentication failures,
+/// without persistence effects.
 #[actix_web::test]
 async fn signed_claims_outside_drive_account_bounds_are_rejected_without_mutation() {
     let (state, access, token, id) = fixture().await;
@@ -1218,25 +1204,16 @@ async fn signed_claims_outside_drive_account_bounds_are_rejected_without_mutatio
         .await
         .unwrap();
     for (subject, version) in [
-        ("account-uuid", 1),
+        ("account-uuid", 1i64),
         ("9223372036854775808", 1),
         ("9999999", 1),
     ] {
-        for (credential, kind) in [
-            (&access, AuthTokenType::Access),
-            (&token, AuthTokenType::Refresh),
-        ] {
+        for (credential, kind) in [(&access, TokenType::Access), (&token, TokenType::Refresh)] {
             let mut wire = claims(&state, credential, kind);
-            wire.sub = aster_forge_auth::Subject::new(subject).unwrap();
-            wire.session_version = aster_forge_auth::SessionVersion::new(version);
-            let signed = jsonwebtoken::encode(
-                &jsonwebtoken::Header::default(),
-                &wire,
-                &jsonwebtoken::EncodingKey::from_secret(state.config.auth.jwt_secret.as_bytes())
-                    .unwrap(),
-            )
-            .unwrap();
-            let error = if kind == AuthTokenType::Access {
+            wire.sub = subject.to_string();
+            wire.session_version = version;
+            let signed = sign_claims(&state, &wire);
+            let error = if kind == TokenType::Access {
                 local::authenticate_access_token(&state, &signed)
                     .await
                     .unwrap_err()
@@ -1249,18 +1226,36 @@ async fn signed_claims_outside_drive_account_bounds_are_rejected_without_mutatio
             ));
         }
     }
-    let mut wire = claims(&state, &access, AuthTokenType::Access);
-    wire.session_version = aster_forge_auth::SessionVersion::new(u64::MAX);
-    let signed = jsonwebtoken::encode(
-        &jsonwebtoken::Header::default(),
-        &wire,
-        &jsonwebtoken::EncodingKey::from_secret(state.config.auth.jwt_secret.as_bytes()).unwrap(),
-    )
-    .unwrap();
-    assert!(matches!(
-        local::authenticate_access_token(&state, &signed).await,
-        Err(aster_drive::errors::AsterError::AuthTokenInvalid(_))
-    ));
+    for kind in [TokenType::Access, TokenType::Refresh] {
+        let wire = claims(
+            &state,
+            match kind {
+                TokenType::Access => &access,
+                TokenType::Refresh => &token,
+            },
+            kind,
+        );
+        let mut raw = serde_json::to_value(&wire).unwrap();
+        raw["session_version"] = serde_json::Value::from(u64::MAX);
+        let signed = jsonwebtoken::encode(
+            &jsonwebtoken::Header::default(),
+            &raw,
+            &jsonwebtoken::EncodingKey::from_secret(state.config.auth.jwt_secret.as_bytes())
+                .unwrap(),
+        )
+        .unwrap();
+        let error = if kind == TokenType::Access {
+            local::authenticate_access_token(&state, &signed)
+                .await
+                .unwrap_err()
+        } else {
+            refresh(&state, &signed).await.unwrap_err()
+        };
+        assert!(matches!(
+            error,
+            aster_drive::errors::AsterError::AuthTokenInvalid(_)
+        ));
+    }
     assert_eq!(
         auth_session_repo::list_active_for_user(state.writer_db(), id)
             .await
@@ -1292,7 +1287,6 @@ async fn writer_unavailability_is_not_mapped_to_authentication_failure() {
         refresh(&state, &token).await,
         Err(AsterError::DatabaseConnection(_) | AsterError::DatabaseOperation(_))
     ));
-    assert_eq!(state.runtime_config.refresh_coordinator().tracked_ids(), 0);
 }
 
 /// Rotation's CAS and logout's stable-session update share the same row. Each possible database

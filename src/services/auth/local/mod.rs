@@ -47,7 +47,7 @@ const INITIAL_SESSION_VERSION: i64 = 1;
 /// User-facing message reused by all "another verification request is active" rejections.
 const ACTIVE_VERIFICATION_REQUEST_MESSAGE: &str = "a verification request is already active";
 
-/// Drive's request projection of Forge-verified claims, never the JWT wire format.
+/// Drive's session claim projection, signed and verified by the jsonwebtoken adapter.
 #[derive(Serialize, Deserialize, Clone)]
 pub struct Claims {
     /// Stable Forge session identity, checked against the writer on every access authorization.
@@ -66,6 +66,8 @@ pub struct Claims {
     pub token_type: TokenType,
     /// Exclusive verified expiry, retained for transport compatibility.
     pub exp: usize,
+    /// Issuance timestamp; kept so tests can assert the issued lifetime (`exp - iat`).
+    pub iat: usize,
 }
 
 impl std::fmt::Debug for Claims {
