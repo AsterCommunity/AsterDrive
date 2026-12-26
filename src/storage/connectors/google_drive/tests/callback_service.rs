@@ -78,13 +78,13 @@ impl StorageConnector for LocalOAuthEndpoint {
 
     async fn load_runtime_credential(
         &self,
-        db: &sea_orm::DatabaseConnection,
+        persistence: &crate::services::storage_policy::credential::OauthCredentialPersistence,
         config: &crate::config::Config,
         policy: &storage_policy::Model,
         credential: &storage_policy_connector_credential::Model,
     ) -> Result<Option<StorageConnectorRuntimeCredential>> {
         GoogleDriveConnector
-            .load_runtime_credential(db, config, policy, credential)
+            .load_runtime_credential(persistence, config, policy, credential)
             .await
     }
 
@@ -135,17 +135,23 @@ async fn service_callback_commits_credentials_once_and_reloads_the_runtime() {
         .get_ref()
         .clone();
     state.db_handles = aster_forge_db::DbHandles::single(context.db.clone());
-    state.audit_writer = crate::runtime::test_support::audit_writer(&context.db).await;
+    let forge_stores = crate::runtime::test_support::TestForgeStores::connect(&context.db).await;
+    state.audit_writer = forge_stores.audit_writer.clone();
+    state.system_config = forge_stores.system_config.clone();
     state.config = Arc::new(context.config.clone());
     crate::db::repository::config_repo::upsert(
-        &context.db,
+        &forge_stores.system_config,
         crate::config::site_url::PUBLIC_SITE_URL_KEY,
         r#"["https://drive.test"]"#,
         user.id,
     )
     .await
     .unwrap();
-    state.runtime_config.reload(&context.db).await.unwrap();
+    state
+        .runtime_config
+        .reload(&forge_stores.system_config)
+        .await
+        .unwrap();
     state.driver_registry = Arc::new(crate::storage::DriverRegistry::with_connectors(
         aster_drive_metrics::NoopMetrics::arc(),
         Arc::new(

@@ -240,7 +240,9 @@ async fn metadata_deadline_does_not_cap_downloads_that_keep_yielding_bytes() {
     // reqwest's sanitized Display omits the timeout source; verify the typed observation.
     assert_eq!(
         *outcomes.0.lock().unwrap(),
-        vec![aster_forge_http::HttpOutcome::Timeout]
+        vec![aster_forge_http::HttpOutcome::Failed(
+            aster_forge_http::HttpTransportKind::Timeout
+        )]
     );
     gate.release.notify_one();
     peer.stop().await;

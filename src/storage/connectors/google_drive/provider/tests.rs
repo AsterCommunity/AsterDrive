@@ -49,15 +49,15 @@ fn token() -> serde_json::Value {
     json!({"access_token":"rotated-access","refresh_token":"rotated-refresh","expires_in":3600,"token_type":"Bearer"})
 }
 
-fn new_provider(
+async fn new_provider(
     db: &sea_orm::DatabaseConnection,
     id: i64,
     payload: GoogleDriveCredentialV1,
     peer: &HttpFixture,
 ) -> Arc<GoogleTokenProvider> {
     let mut provider = GoogleTokenProvider::new(
-        Some(db.clone()),
-        KEY.into(),
+        Some(test_support::credential_persistence(db).await),
+        KEY.to_string(),
         id,
         payload,
         CredentialUse::Runtime,
@@ -87,7 +87,7 @@ async fn refresh_is_single_flight_and_persists_rotated_tokens_encrypted() {
     let (db, id) = database().await;
     let payload = save(&db, id).await;
     let peer = HttpFixture::new([HttpReply::json(200, token())]).await;
-    let provider = new_provider(&db, id, payload, &peer);
+    let provider = new_provider(&db, id, payload, &peer).await;
     let (a, b) = tokio::join!(provider.access_token(), provider.access_token());
     assert_eq!(a.unwrap(), "rotated-access");
     assert_eq!(b.unwrap(), "rotated-access");
@@ -198,7 +198,7 @@ async fn oauth_error_codes_and_http_failures_have_distinct_durable_effects() {
         };
         let peer =
             HttpFixture::new([reply.header("location", "https://attacker.invalid/token")]).await;
-        let provider = new_provider(&db, id, payload, &peer);
+        let provider = new_provider(&db, id, payload, &peer).await;
         let error = provider.access_token().await.unwrap_err();
         assert_eq!(error.kind(), kind, "HTTP {status} {code:?}");
         assert!(!error.to_string().contains("private-secret"));
@@ -237,7 +237,7 @@ async fn unknown_gateway_errors_remain_retryable_without_reauthorization() {
         HttpReply::json(200, token()),
     ])
     .await;
-    let provider = new_provider(&db, id, payload, &peer);
+    let provider = new_provider(&db, id, payload, &peer).await;
     assert_eq!(
         provider.access_token().await.unwrap_err().kind(),
         StorageErrorKind::Transient
@@ -269,6 +269,7 @@ async fn missing_rotation_fields_preserve_existing_refresh_token_and_scopes() {
         let peer = HttpFixture::new([HttpReply::json(200, response)]).await;
         assert_eq!(
             new_provider(&db, id, payload, &peer)
+                .await
                 .access_token()
                 .await
                 .unwrap(),
@@ -293,6 +294,7 @@ async fn refreshed_scopes_replace_the_old_projection_and_survive_provider_recrea
     response["scope"] = json!("https://www.googleapis.com/auth/drive.appdata openid");
     let peer = HttpFixture::new([HttpReply::json(200, response)]).await;
     new_provider(&db, id, payload, &peer)
+        .await
         .access_token()
         .await
         .unwrap();
@@ -304,6 +306,7 @@ async fn refreshed_scopes_replace_the_old_projection_and_survive_provider_recrea
     );
     assert_eq!(
         new_provider(&db, id, stored, &peer)
+            .await
             .access_token()
             .await
             .unwrap(),
@@ -349,6 +352,7 @@ async fn malformed_success_responses_do_not_replace_or_invalidate_saved_tokens()
         let before = repo::find_by_policy(&db, id).await.unwrap().unwrap();
         let peer = HttpFixture::new([response]).await;
         let error = new_provider(&db, id, payload, &peer)
+            .await
             .access_token()
             .await
             .unwrap_err();
@@ -373,7 +377,7 @@ async fn in_flight_refresh_cannot_overwrite_a_new_application_or_grant() {
         let payload = save(&db, id).await;
         let gate = Arc::new(ResponseGate::default());
         let peer = HttpFixture::new([reply.gated(gate.clone())]).await;
-        let provider = new_provider(&db, id, payload.clone(), &peer);
+        let provider = new_provider(&db, id, payload.clone(), &peer).await;
         let edit = async {
             gate.entered.notified().await;
             let mut changed = super::super::tests::payload();
@@ -411,7 +415,7 @@ async fn deleted_credentials_and_bounded_cas_conflicts_do_not_publish_stale_toke
     let payload = save(&db, id).await;
     let gate = Arc::new(ResponseGate::default());
     let peer = HttpFixture::new([HttpReply::json(200, token()).gated(gate.clone())]).await;
-    let provider = new_provider(&db, id, payload, &peer);
+    let provider = new_provider(&db, id, payload, &peer).await;
     let (result, ()) = tokio::join!(provider.access_token(), async {
         gate.entered.notified().await;
         repo::delete_by_policy(&db, id).await.unwrap();
@@ -430,7 +434,7 @@ async fn deleted_credentials_and_bounded_cas_conflicts_do_not_publish_stale_toke
             .map(|gate| HttpReply::json(200, token()).gated(gate.clone())),
     )
     .await;
-    let provider = new_provider(&db, id, payload.clone(), &peer);
+    let provider = new_provider(&db, id, payload.clone(), &peer).await;
     let (result, ()) = tokio::join!(provider.access_token(), async {
         for gate in &gates {
             gate.entered.notified().await;
@@ -462,8 +466,8 @@ async fn independent_providers_converge_on_the_one_persisted_refresh() {
         HttpReply::json(200, token()).gated(b.clone()),
     ])
     .await;
-    let one = new_provider(&db, id, payload.clone(), &peer);
-    let two = new_provider(&db, id, payload, &peer);
+    let one = new_provider(&db, id, payload.clone(), &peer).await;
+    let two = new_provider(&db, id, payload, &peer).await;
     let (one, two, ()) = tokio::join!(one.access_token(), two.access_token(), async {
         a.entered.notified().await;
         b.entered.notified().await;
@@ -523,6 +527,7 @@ async fn unusable_statuses_and_missing_refresh_tokens_fail_before_network_io() {
         let peer = HttpFixture::new([]).await;
         assert_eq!(
             new_provider(&db, id, payload, &peer)
+                .await
                 .access_token()
                 .await
                 .unwrap_err()
@@ -539,6 +544,7 @@ async fn unusable_statuses_and_missing_refresh_tokens_fail_before_network_io() {
     let peer = HttpFixture::new([]).await;
     assert_eq!(
         new_provider(&db, id, payload, &peer)
+            .await
             .access_token()
             .await
             .unwrap_err()
@@ -553,13 +559,14 @@ async fn unusable_statuses_and_missing_refresh_tokens_fail_before_network_io() {
 async fn transport_disconnects_and_timeouts_preserve_saved_authorization() {
     let (db, id) = database().await;
     let payload = save(&db, id).await;
+    let persistence = test_support::credential_persistence(&db).await;
     let before = repo::find_by_policy(&db, id).await.unwrap().unwrap();
     let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
     let url = format!("http://{}/token", listener.local_addr().unwrap());
     drop(listener);
     let mut provider = GoogleTokenProvider::new(
-        Some(db.clone()),
-        KEY.into(),
+        Some(persistence.clone()),
+        KEY.to_string(),
         id,
         payload.clone(),
         CredentialUse::Runtime,
@@ -573,8 +580,8 @@ async fn transport_disconnects_and_timeouts_preserve_saved_authorization() {
     let gate = Arc::new(ResponseGate::default());
     let peer = HttpFixture::new([HttpReply::json(200, token()).gated(gate.clone())]).await;
     let mut provider = GoogleTokenProvider::new(
-        Some(db.clone()),
-        KEY.into(),
+        Some(persistence.clone()),
+        KEY.to_string(),
         id,
         payload,
         CredentialUse::Runtime,
@@ -632,12 +639,13 @@ async fn explicit_validation_can_probe_repaired_permissions_without_enabling_run
         let mut payload = super::super::tests::payload();
         payload.authorization.as_mut().unwrap().status = status;
         store(&db, id, &payload).await;
+        let persistence = test_support::credential_persistence(&db).await;
         let peer = HttpFixture::new([]).await;
-        let runtime = new_provider(&db, id, payload.clone(), &peer);
+        let runtime = new_provider(&db, id, payload.clone(), &peer).await;
         assert!(runtime.access_token().await.is_err());
         let mut probe = GoogleTokenProvider::new(
-            Some(db.clone()),
-            KEY.into(),
+            Some(persistence.clone()),
+            KEY.to_string(),
             id,
             payload,
             CredentialUse::Validation,
@@ -670,7 +678,7 @@ async fn token_endpoint_redirects_never_forward_refresh_credentials() {
             HttpFixture::new([HttpReply::text(status, "")
                 .header("location", format!("{}/capture", untrusted.base))])
             .await;
-        let provider = new_provider(&db, id, payload, &peer);
+        let provider = new_provider(&db, id, payload, &peer).await;
         assert_eq!(
             provider.access_token().await.unwrap_err().kind(),
             StorageErrorKind::Transient
