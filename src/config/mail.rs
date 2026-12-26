@@ -394,6 +394,7 @@ mod tests {
     };
     use crate::config::RuntimeConfig;
     use aster_forge_config::system::{ConfigSource, ConfigValueType, ConfigVisibility, SystemConfigEntry};
+    use aster_forge_mail::MailTemplateCode;
         use chrono::Utc;
 
     fn config_model(key: &str, value: &str) -> SystemConfigEntry {

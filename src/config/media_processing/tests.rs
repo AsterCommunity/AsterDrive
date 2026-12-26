@@ -5,8 +5,9 @@ use crate::config::operations::{
     MEDIA_METADATA_MAX_SOURCE_BYTES_KEY,
 };
 use aster_drive_model::types::MediaProcessorKind;
-use aster_forge_config::{ConfigSource, ConfigValueType};
-use aster_forge_db::system_config;
+use aster_forge_config::system::{
+    ConfigSource, ConfigValueType, ConfigVisibility, SystemConfigEntry,
+};
 use chrono::Utc;
 
 use super::{
@@ -30,8 +31,8 @@ use super::{
     public_thumbnail_support, vips_command_from_registry_value,
 };
 
-fn config_model(key: &str, value: &str) -> system_config::Model {
-    system_config::Model {
+fn config_model(key: &str, value: &str) -> SystemConfigEntry {
+    SystemConfigEntry {
         id: 0,
         key: key.to_string(),
         value: value.to_string(),
@@ -39,7 +40,7 @@ fn config_model(key: &str, value: &str) -> system_config::Model {
         requires_restart: false,
         is_sensitive: false,
         source: ConfigSource::System,
-        visibility: aster_forge_config::ConfigVisibility::Private,
+        visibility: ConfigVisibility::Private,
         namespace: String::new(),
         category: CONFIG_CATEGORY_FILE_PROCESSING_MEDIA.to_string(),
         description: "test".to_string(),

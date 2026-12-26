@@ -368,28 +368,29 @@ mod tests {
     use super::public_frontend_download_config;
     use crate::config::RuntimeConfig;
     use crate::config::definitions::{
-        ALL_CONFIGS, ARCHIVE_DOWNLOAD_SHARE_ENABLED_KEY, ARCHIVE_DOWNLOAD_USER_ENABLED_KEY,
-        CONFIG_CATEGORY_RUNTIME_MAINTENANCE,
+        ARCHIVE_DOWNLOAD_SHARE_ENABLED_KEY, ARCHIVE_DOWNLOAD_USER_ENABLED_KEY,
+        CONFIG_CATEGORY_RUNTIME_MAINTENANCE, CONFIG_REGISTRY,
     };
-    use aster_forge_db::system_config;
+    use aster_forge_config::system::{
+        ConfigSource, ConfigValueType, ConfigVisibility, SystemConfigEntry,
+    };
     use chrono::Utc;
 
-    fn config_model(key: &str, value: &str) -> system_config::Model {
-        let category = ALL_CONFIGS
-            .iter()
-            .find(|definition| definition.key == key)
-            .map(|definition| definition.category)
+    fn config_model(key: &str, value: &str) -> SystemConfigEntry {
+        let category = CONFIG_REGISTRY
+            .get(key)
+            .map(|definition| definition.category())
             .unwrap_or(CONFIG_CATEGORY_RUNTIME_MAINTENANCE);
 
-        system_config::Model {
+        SystemConfigEntry {
             id: 1,
             key: key.to_string(),
             value: value.to_string(),
-            value_type: aster_forge_config::ConfigValueType::Boolean,
+            value_type: ConfigValueType::Boolean,
             requires_restart: false,
             is_sensitive: false,
-            source: aster_forge_config::ConfigSource::System,
-            visibility: aster_forge_config::ConfigVisibility::Private,
+            source: ConfigSource::System,
+            visibility: ConfigVisibility::Private,
             namespace: String::new(),
             category: category.to_string(),
             description: "test".to_string(),
