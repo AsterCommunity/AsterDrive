@@ -2251,10 +2251,10 @@ async fn test_seed_policy_groups_backfills_missing_users_to_default_group() {
     user_active.policy_group_id = Set(None);
     user_active.update(state.writer_db()).await.unwrap();
 
-    policy::ensure_policy_groups_seeded(state.writer_db())
+    policy::ensure_policy_groups_seeded(state.system_config(), state.writer_db())
         .await
         .unwrap();
-    policy::ensure_policy_groups_seeded(state.writer_db())
+    policy::ensure_policy_groups_seeded(state.system_config(), state.writer_db())
         .await
         .unwrap();
 
@@ -2819,11 +2819,10 @@ async fn forced_purge_preview_ignores_completed_sessions_and_does_not_block_acti
 
 #[actix_web::test]
 async fn test_policy_force_delete_schedules_late_temp_object_cleanup() {
-    use aster_drive::db::repository::{background_task_repo, policy_repo, upload_session_repo};
+    use crate::task_support;
+    use aster_drive::db::repository::{policy_repo, upload_session_repo};
     use aster_drive::services::task;
-    use aster_drive_model::entities::background_task;
-    use aster_drive_model::types::{BackgroundTaskKind, BackgroundTaskStatus};
-    use sea_orm::{ActiveModelTrait, ColumnTrait, EntityTrait, QueryFilter, Set};
+    use aster_drive_model::types::BackgroundTaskStatus;
 
     let state = common::setup().await;
     let db = state.writer_db().clone();
@@ -2890,14 +2889,23 @@ async fn test_policy_force_delete_schedules_late_temp_object_cleanup() {
         "forced delete should remove upload session"
     );
 
-    let cleanup_task = background_task::Entity::find()
-        .filter(background_task::Column::Kind.eq(BackgroundTaskKind::StoragePolicyTempCleanup))
-        .one(&db)
-        .await
-        .unwrap()
-        .expect("force delete should schedule delayed temp cleanup");
-    assert_eq!(cleanup_task.status, BackgroundTaskStatus::Pending);
-    let payload: Value = serde_json::from_str(cleanup_task.payload_json.as_ref()).unwrap();
+    let cleanup_task = task_support::list_kind(
+        &state,
+        aster_drive_model::types::BackgroundTaskKind::StoragePolicyTempCleanup,
+        8,
+    )
+    .await
+    .into_iter()
+    .next()
+    .expect("force delete should schedule delayed temp cleanup");
+    assert_eq!(
+        task_support::drive_status(&cleanup_task),
+        BackgroundTaskStatus::Pending
+    );
+    let payload: Value = cleanup_task
+        .payload::<task_support::StoragePolicyTempCleanup>()
+        .expect("cleanup task payload should decode")
+        .expect("cleanup task should carry a payload");
     assert_eq!(payload["policy"]["id"], policy_id);
     assert_eq!(payload["temp_keys"][0], temp_key);
 
@@ -2913,9 +2921,9 @@ async fn test_policy_force_delete_schedules_late_temp_object_cleanup() {
         "test should create the late orphan object after policy deletion"
     );
 
-    let mut active: background_task::ActiveModel = cleanup_task.clone().into();
-    active.next_run_at = Set(Utc::now() - Duration::seconds(1));
-    active.update(&db).await.unwrap();
+    // The cleanup handler waits its presigned-URL grace from `created_at`; backdate the row
+    // so the cleanup runs immediately in the dispatch below.
+    task_support::backdate_created_at(&state, cleanup_task.id(), Duration::hours(2)).await;
 
     let stats = task::dispatch_due(&state).await.unwrap();
     assert_eq!(stats.claimed, 1);
@@ -2925,12 +2933,15 @@ async fn test_policy_force_delete_schedules_late_temp_object_cleanup() {
         "delayed cleanup should delete late temp object using policy snapshot"
     );
 
-    let stored_task = background_task_repo::find_by_id(&db, cleanup_task.id)
-        .await
-        .unwrap();
-    assert_eq!(stored_task.status, BackgroundTaskStatus::Succeeded);
-    let result: Value =
-        serde_json::from_str(stored_task.result_json.as_ref().unwrap().as_ref()).unwrap();
+    let stored_task = task_support::find(&state, cleanup_task.id()).await;
+    assert_eq!(
+        task_support::drive_status(&stored_task),
+        BackgroundTaskStatus::Succeeded
+    );
+    let result: Value = stored_task
+        .output::<task_support::StoragePolicyTempCleanup>()
+        .expect("cleanup task result should decode")
+        .expect("cleanup task should store result");
     assert_eq!(result["deleted_objects"], 1);
     assert_eq!(result["failed_objects"], 0);
 }

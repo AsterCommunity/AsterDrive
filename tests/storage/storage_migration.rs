@@ -1,6 +1,7 @@
 //! Storage policy blob migration integration tests.
 
 use crate::common;
+use crate::task_support;
 
 use std::collections::{BTreeMap, HashMap};
 use std::io::Cursor;
@@ -18,8 +19,8 @@ use testcontainers::{GenericImage, ImageExt, runners::AsyncRunner};
 use tokio::io::{AsyncRead, AsyncReadExt};
 
 use aster_drive::db::repository::{
-    background_task_repo, file_repo, policy_group_repo, policy_repo, revision_repo,
-    storage_migration_checkpoint_repo, user_repo,
+    file_repo, policy_group_repo, policy_repo, revision_repo, storage_migration_checkpoint_repo,
+    user_repo,
 };
 use aster_drive::errors::{AsterError, MapAsterErr};
 use aster_drive::runtime::PrimaryAppState;
@@ -1084,19 +1085,7 @@ async fn set_background_task_status(
     task_id: i64,
     status: BackgroundTaskStatus,
 ) {
-    let mut task_update: aster_drive_model::entities::background_task::ActiveModel =
-        background_task_repo::find_by_id(state.writer_db(), task_id)
-            .await
-            .expect("task should exist")
-            .into();
-    task_update.status = Set(status);
-    if status.is_terminal() {
-        task_update.finished_at = Set(Some(Utc::now()));
-    }
-    task_update
-        .update(state.writer_db())
-        .await
-        .expect("task status should update");
+    task_support::set_status(state, task_id, status).await;
 }
 
 #[actix_web::test]
@@ -1170,17 +1159,11 @@ async fn recovery_mode_probes_and_moves_content_without_deleting_source_policy()
             .is_ok()
     );
 
-    let stored_task = background_task_repo::find_by_id(state.writer_db(), task_id)
-        .await
-        .expect("recovery task should remain observable");
-    let result: task::types::StoragePolicyMigrationTaskResult = serde_json::from_str(
-        stored_task
-            .result_json
-            .as_ref()
-            .map(AsRef::as_ref)
-            .expect("recovery result"),
-    )
-    .expect("decode recovery result");
+    let stored_task = task_support::find(&state, task_id).await;
+    let result: task::types::StoragePolicyMigrationTaskResult = stored_task
+        .output::<task_support::StoragePolicyMigrationResult>()
+        .expect("recovery result should decode")
+        .expect("recovery task should store result");
     assert_eq!(result.remaining_blobs, 0);
 }
 
@@ -1237,15 +1220,11 @@ async fn recovery_mode_moves_only_virtual_empty_without_resolving_source_driver(
         .await
         .expect("virtual-empty recovery task should drain");
     if stats.succeeded != 1 {
-        let failed_task = background_task_repo::find_by_id(
-            state.writer_db(),
-            create_response_body["data"]["id"].as_i64().unwrap(),
-        )
-        .await
-        .unwrap();
+        let failed_task =
+            task_support::find(&state, create_response_body["data"]["id"].as_i64().unwrap()).await;
         panic!(
             "virtual-empty recovery failed: stats={stats:?}, error={:?}",
-            failed_task.last_error
+            failed_task.error().map(|(_, message)| message)
         );
     }
     assert_eq!(
@@ -1320,12 +1299,10 @@ async fn recovery_mode_preserves_virtual_empty_and_readable_blobs_when_an_object
         .await
         .expect("partial recovery task should drain");
     if stats.succeeded != 1 {
-        let failed = background_task_repo::find_by_id(state.writer_db(), task_id)
-            .await
-            .unwrap();
+        let failed = task_support::find(&state, task_id).await;
         panic!(
             "partial recovery did not succeed: stats={stats:?}, last_error={:?}",
-            failed.last_error
+            failed.error().map(|(_, message)| message)
         );
     }
     assert_eq!(
@@ -1350,11 +1327,11 @@ async fn recovery_mode_preserves_virtual_empty_and_readable_blobs_when_an_object
         target.id,
         "virtual-empty blob must move even when a stored object is missing"
     );
-    let stored_task = background_task_repo::find_by_id(state.writer_db(), task_id)
-        .await
-        .unwrap();
-    let result: task::types::StoragePolicyMigrationTaskResult =
-        serde_json::from_str(stored_task.result_json.as_ref().map(AsRef::as_ref).unwrap()).unwrap();
+    let stored_task = task_support::find(&state, task_id).await;
+    let result: task::types::StoragePolicyMigrationTaskResult = stored_task
+        .output::<task_support::StoragePolicyMigrationResult>()
+        .unwrap()
+        .expect("partial recovery task should store result");
     assert_eq!(result.failed_blobs, 1);
     assert_eq!(result.remaining_blobs, 1);
     assert!(
@@ -1844,10 +1821,11 @@ async fn test_storage_migration_moves_blob_to_empty_target_policy() {
         .expect("migration task should drain");
     assert_eq!(stats.succeeded, 1);
 
-    let task = background_task_repo::find_by_id(state.writer_db(), task_id)
-        .await
-        .expect("task should exist");
-    assert_eq!(task.status, BackgroundTaskStatus::Succeeded);
+    let task = task_support::find(&state, task_id).await;
+    assert_eq!(
+        task_support::drive_status(&task),
+        BackgroundTaskStatus::Succeeded
+    );
     let migrated = file_repo::find_blob_by_id(state.writer_db(), blob.id)
         .await
         .expect("blob should still exist");
@@ -2052,10 +2030,11 @@ async fn test_storage_migration_moves_opaque_local_blob_key_without_content_hash
     assert_eq!(target_object, b"opaque blob bytes");
 
     let task_id = body["data"]["id"].as_i64().expect("task id should exist");
-    let task = background_task_repo::find_by_id(state.writer_db(), task_id)
-        .await
-        .expect("task should exist");
-    assert_eq!(task.status, BackgroundTaskStatus::Succeeded);
+    let task = task_support::find(&state, task_id).await;
+    assert_eq!(
+        task_support::drive_status(&task),
+        BackgroundTaskStatus::Succeeded
+    );
     let checkpoint = storage_migration_checkpoint_repo::get_by_task_id(state.writer_db(), task_id)
         .await
         .expect("checkpoint should exist");
@@ -2118,10 +2097,11 @@ async fn test_storage_migration_local_to_rustfs_s3_e2e() {
     let target_bytes = read_s3_object(&rustfs.endpoint, &rustfs.bucket, &object_key).await;
     assert_eq!(target_bytes, bytes);
 
-    let task = background_task_repo::find_by_id(state.writer_db(), task_id)
-        .await
-        .expect("task should exist");
-    assert_eq!(task.status, BackgroundTaskStatus::Succeeded);
+    let task = task_support::find(&state, task_id).await;
+    assert_eq!(
+        task_support::drive_status(&task),
+        BackgroundTaskStatus::Succeeded
+    );
     let checkpoint = storage_migration_checkpoint_repo::get_by_task_id(state.writer_db(), task_id)
         .await
         .expect("checkpoint should exist");
@@ -2173,14 +2153,15 @@ async fn test_storage_migration_local_to_rustfs_s3_resume_after_partial_failure_
         .expect("first rustfs resume attempt should drain");
     assert_eq!(stats.failed, 1);
 
-    let failed_task = background_task_repo::find_by_id(state.writer_db(), task_id)
-        .await
-        .expect("failed task should exist");
-    assert_eq!(failed_task.status, BackgroundTaskStatus::Failed);
+    let failed_task = task_support::find(&state, task_id).await;
+    assert_eq!(
+        task_support::drive_status(&failed_task),
+        BackgroundTaskStatus::Failed
+    );
     assert!(
         failed_task
-            .last_error
-            .as_deref()
+            .error()
+            .map(|(_, message)| message)
             .expect("failed task should store last_error")
             .contains("copied blob hash mismatch")
     );
@@ -2482,13 +2463,14 @@ async fn test_storage_migration_fails_when_content_hash_matches_but_size_differs
         .expect("migration task should drain");
     assert_eq!(stats.failed, 1);
 
-    let task = background_task_repo::find_by_id(state.writer_db(), task_id)
-        .await
-        .expect("task should exist");
-    assert_eq!(task.status, BackgroundTaskStatus::Failed);
+    let task = task_support::find(&state, task_id).await;
+    assert_eq!(
+        task_support::drive_status(&task),
+        BackgroundTaskStatus::Failed
+    );
     let last_error = task
-        .last_error
-        .as_deref()
+        .error()
+        .map(|(_, message)| message)
         .expect("failed task should store last_error");
     assert!(
         last_error.contains("target blob record does not match source blob"),
@@ -2619,21 +2601,19 @@ async fn test_storage_migration_empty_source_succeeds_with_zero_counts() {
         .expect("empty migration task should drain");
     assert_eq!(stats.succeeded, 1);
 
-    let task = background_task_repo::find_by_id(state.writer_db(), task_id)
-        .await
-        .expect("task should exist");
-    assert_eq!(task.status, BackgroundTaskStatus::Succeeded);
-    assert_eq!(task.progress_current, 0);
-    assert_eq!(task.progress_total, 0);
+    let task = task_support::find(&state, task_id).await;
+    assert_eq!(
+        task_support::drive_status(&task),
+        BackgroundTaskStatus::Succeeded
+    );
+    let (progress_current, progress_total) = task.progress();
+    assert_eq!(progress_current, 0);
+    assert_eq!(progress_total, 0);
 
-    let result: aster_drive::services::task::types::StoragePolicyMigrationTaskResult =
-        serde_json::from_str(
-            task.result_json
-                .as_ref()
-                .map(AsRef::as_ref)
-                .expect("successful migration should store result"),
-        )
-        .expect("result json should parse");
+    let result: aster_drive::services::task::types::StoragePolicyMigrationTaskResult = task
+        .output::<task_support::StoragePolicyMigrationResult>()
+        .expect("migration result should decode")
+        .expect("successful migration should store result");
     assert_eq!(result.scanned_blobs, 0);
     assert_eq!(result.migrated_blobs, 0);
     assert_eq!(result.merged_blobs, 0);
@@ -2676,13 +2656,14 @@ async fn test_storage_migration_cleans_target_object_when_verification_fails() {
         .expect("failed migration task should drain");
     assert_eq!(stats.failed, 1);
 
-    let task = background_task_repo::find_by_id(state.writer_db(), task_id)
-        .await
-        .expect("task should exist");
-    assert_eq!(task.status, BackgroundTaskStatus::Failed);
+    let task = task_support::find(&state, task_id).await;
+    assert_eq!(
+        task_support::drive_status(&task),
+        BackgroundTaskStatus::Failed
+    );
     assert!(
-        task.last_error
-            .as_deref()
+        task.error()
+            .map(|(_, message)| message)
             .expect("failed task should store last_error")
             .contains("copied blob hash mismatch")
     );
@@ -2738,13 +2719,14 @@ async fn test_storage_migration_cleans_target_object_when_stream_upload_returns_
         .expect("failed migration task should drain");
     assert_eq!(stats.failed, 1);
 
-    let task = background_task_repo::find_by_id(state.writer_db(), task_id)
-        .await
-        .expect("task should exist");
-    assert_eq!(task.status, BackgroundTaskStatus::Failed);
+    let task = task_support::find(&state, task_id).await;
+    assert_eq!(
+        task_support::drive_status(&task),
+        BackgroundTaskStatus::Failed
+    );
     assert!(
-        task.last_error
-            .as_deref()
+        task.error()
+            .map(|(_, message)| message)
             .expect("failed task should store last_error")
             .contains("simulated upload failure after remote write")
     );
@@ -2784,13 +2766,14 @@ async fn test_storage_migration_stream_upload_error_without_target_object_stays_
         .expect("failed migration task should drain");
     assert_eq!(stats.failed, 1);
 
-    let task = background_task_repo::find_by_id(state.writer_db(), task_id)
-        .await
-        .expect("task should exist");
-    assert_eq!(task.status, BackgroundTaskStatus::Failed);
+    let task = task_support::find(&state, task_id).await;
+    assert_eq!(
+        task_support::drive_status(&task),
+        BackgroundTaskStatus::Failed
+    );
     assert!(
-        task.last_error
-            .as_deref()
+        task.error()
+            .map(|(_, message)| message)
             .expect("failed task should store last_error")
             .contains("simulated upload failure after remote write")
     );
@@ -2823,13 +2806,14 @@ async fn test_storage_migration_stream_upload_cleanup_error_preserves_upload_err
         .expect("failed migration task should drain");
     assert_eq!(stats.failed, 1);
 
-    let task = background_task_repo::find_by_id(state.writer_db(), task_id)
-        .await
-        .expect("task should exist");
-    assert_eq!(task.status, BackgroundTaskStatus::Failed);
+    let task = task_support::find(&state, task_id).await;
+    assert_eq!(
+        task_support::drive_status(&task),
+        BackgroundTaskStatus::Failed
+    );
     let last_error = task
-        .last_error
-        .as_deref()
+        .error()
+        .map(|(_, message)| message)
         .expect("failed task should store last_error");
     assert!(
         last_error.contains("simulated upload failure after remote write"),
@@ -2884,10 +2868,11 @@ async fn test_storage_migration_stream_upload_error_does_not_delete_referenced_t
         .expect("failed migration task should drain");
     assert_eq!(stats.failed, 1);
 
-    let task = background_task_repo::find_by_id(state.writer_db(), task_id)
-        .await
-        .expect("task should exist");
-    assert_eq!(task.status, BackgroundTaskStatus::Failed);
+    let task = task_support::find(&state, task_id).await;
+    assert_eq!(
+        task_support::drive_status(&task),
+        BackgroundTaskStatus::Failed
+    );
     assert!(
         target_driver.contains(&target_path),
         "cleanup must not delete a target object while a blob row still references its path"
@@ -2950,10 +2935,11 @@ async fn test_storage_migration_large_blob_uses_multipart_upload() {
         Some(bytes.clone())
     );
 
-    let task = background_task_repo::find_by_id(state.writer_db(), task_id)
-        .await
-        .expect("task should exist");
-    assert_eq!(task.status, BackgroundTaskStatus::Succeeded);
+    let task = task_support::find(&state, task_id).await;
+    assert_eq!(
+        task_support::drive_status(&task),
+        BackgroundTaskStatus::Succeeded
+    );
     let checkpoint = storage_migration_checkpoint_repo::get_by_task_id(state.writer_db(), task_id)
         .await
         .expect("checkpoint should exist");
@@ -3022,13 +3008,14 @@ async fn test_storage_migration_multipart_part_failure_aborts_and_keeps_source_b
         .expect("multipart failing task should drain");
     assert_eq!(stats.failed, 1);
 
-    let task = background_task_repo::find_by_id(state.writer_db(), task_id)
-        .await
-        .expect("task should exist");
-    assert_eq!(task.status, BackgroundTaskStatus::Failed);
+    let task = task_support::find(&state, task_id).await;
+    assert_eq!(
+        task_support::drive_status(&task),
+        BackgroundTaskStatus::Failed
+    );
     assert!(
-        task.last_error
-            .as_deref()
+        task.error()
+            .map(|(_, message)| message)
             .expect("failed task should store last_error")
             .contains("simulated permanent multipart part failure")
     );
@@ -3099,14 +3086,15 @@ async fn test_storage_migration_multipart_verification_failure_cleans_object_and
     let stats = task::drain(&state)
         .await
         .expect("multipart verification failure task should drain");
-    let task = background_task_repo::find_by_id(state.writer_db(), task_id)
-        .await
-        .expect("task should exist");
+    let task = task_support::find(&state, task_id).await;
     assert_eq!(stats.failed, 1, "DIAG {stats:?} {task:?}");
-    assert_eq!(task.status, BackgroundTaskStatus::Failed);
+    assert_eq!(
+        task_support::drive_status(&task),
+        BackgroundTaskStatus::Failed
+    );
     assert!(
-        task.last_error
-            .as_deref()
+        task.error()
+            .map(|(_, message)| message)
             .expect("failed task should store last_error")
             .contains("target object hash mismatch")
     );
@@ -3155,13 +3143,14 @@ async fn test_storage_migration_fails_when_policy_changes_after_task_creation() 
         .expect("changed migration task should drain");
     assert_eq!(stats.failed, 1);
 
-    let task = background_task_repo::find_by_id(state.writer_db(), task_id)
-        .await
-        .expect("task should exist");
-    assert_eq!(task.status, BackgroundTaskStatus::Failed);
+    let task = task_support::find(&state, task_id).await;
+    assert_eq!(
+        task_support::drive_status(&task),
+        BackgroundTaskStatus::Failed
+    );
     assert!(
-        task.last_error
-            .as_deref()
+        task.error()
+            .map(|(_, message)| message)
             .expect("failed task should store last_error")
             .contains("storage policy changed after migration task was created")
     );

@@ -4139,12 +4139,17 @@ async fn setup_internal_hmac_binding_state(
     label: &str,
 ) -> (aster_drive::runtime::PrimaryAppState, String, String) {
     let mut provider_state = common::setup().await;
-    provider_state.cache = aster_forge_cache::create_cache(&aster_forge_cache::CacheConfig {
-        backend: "memory".to_string(),
-        endpoint: Default::default(),
-        default_ttl: 60,
-    })
-    .await;
+    provider_state.cache = aster_forge_cache::create_cache(
+        &aster_forge_cache::CacheConfig {
+            backend: "memory".to_string(),
+            endpoint: Default::default(),
+            default_ttl: 60,
+        },
+        aster_forge_cache::CacheBackendFailurePolicy::ReturnError,
+        aster_forge_cache::CacheMetrics::disabled(),
+    )
+    .await
+    .expect("memory cache should build");
     let (access_key, secret_key) = create_internal_hmac_binding(&provider_state, label).await;
     provider_state
         .driver_registry
@@ -7911,11 +7916,9 @@ async fn test_remote_presigned_upload_writes_directly_to_provider() {
 
 #[actix_web::test]
 async fn test_force_delete_policy_cleans_late_remote_presigned_put_e2e() {
-    use aster_drive::db::repository::background_task_repo;
+    use crate::task_support;
     use aster_drive::services::task;
-    use aster_drive_model::entities::background_task;
-    use aster_drive_model::types::{BackgroundTaskKind, BackgroundTaskStatus};
-    use sea_orm::{ActiveModelTrait, ColumnTrait, EntityTrait, QueryFilter, Set};
+    use aster_drive_model::types::BackgroundTaskStatus;
 
     let provider_state = common::setup().await;
     let consumer_state = common::setup().await;
@@ -8062,16 +8065,23 @@ async fn test_force_delete_policy_cleans_late_remote_presigned_put_e2e() {
         .expect("late PUT should create an orphan provider temp object");
     assert_eq!(uploaded, body);
 
-    let cleanup_task = background_task::Entity::find()
-        .filter(background_task::Column::Kind.eq(BackgroundTaskKind::StoragePolicyTempCleanup))
-        .one(consumer_state.writer_db())
-        .await
-        .expect("cleanup task query should succeed")
-        .expect("force delete should schedule delayed cleanup");
-    assert_eq!(cleanup_task.status, BackgroundTaskStatus::Pending);
-    let mut due_task: background_task::ActiveModel = cleanup_task.clone().into();
-    due_task.next_run_at = Set(Utc::now() - ChronoDuration::seconds(1));
-    due_task.update(consumer_state.writer_db()).await.unwrap();
+    let cleanup_task = task_support::list_kind(
+        &consumer_state,
+        aster_drive_model::types::BackgroundTaskKind::StoragePolicyTempCleanup,
+        8,
+    )
+    .await
+    .into_iter()
+    .next()
+    .expect("force delete should schedule delayed cleanup");
+    assert_eq!(
+        task_support::drive_status(&cleanup_task),
+        BackgroundTaskStatus::Pending
+    );
+    // The cleanup handler waits its presigned-URL grace from `created_at`; backdate the row
+    // so the cleanup runs immediately in the dispatch below.
+    task_support::backdate_created_at(&consumer_state, cleanup_task.id(), ChronoDuration::hours(2))
+        .await;
 
     let stats = task::dispatch_due(&consumer_state)
         .await
@@ -8084,10 +8094,11 @@ async fn test_force_delete_policy_cleans_late_remote_presigned_put_e2e() {
             .expect("provider temp path existence should be readable after cleanup"),
         "delayed cleanup should delete the late remote temp object"
     );
-    let stored_task = background_task_repo::find_by_id(consumer_state.writer_db(), cleanup_task.id)
-        .await
-        .expect("cleanup task should remain queryable");
-    assert_eq!(stored_task.status, BackgroundTaskStatus::Succeeded);
+    let stored_task = task_support::find(&consumer_state, cleanup_task.id()).await;
+    assert_eq!(
+        task_support::drive_status(&stored_task),
+        BackgroundTaskStatus::Succeeded
+    );
 
     provider_server.stop().await;
 }
