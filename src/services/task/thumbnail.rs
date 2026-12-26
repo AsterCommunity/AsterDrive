@@ -462,18 +462,7 @@ pub(crate) async fn ensure_thumbnail_task(
         outcome = ensured.as_str(),
         "thumbnail task ensured"
     );
-    match ensured {
-        EnsuredTask::Enqueued(_) | EnsuredTask::AlreadyActive(_) => Ok(()),
-        EnsuredTask::PreviouslyFailed(_) => Err(AsterError::record_not_found(
-            "thumbnail is unavailable for this file",
-        )),
-        // No dedupe key is set, so Forge cannot answer `DedupeKeyHeld`; if that
-        // ever changes, nothing was queued and nothing is running, so report the
-        // thumbnail unavailable instead of leaving the request pending forever.
-        EnsuredTask::DedupeKeyHeld(_) => Err(AsterError::record_not_found(
-            "thumbnail is unavailable for this file",
-        )),
-    }
+    thumbnail_ensured_outcome(&ensured, "thumbnail is unavailable for this file")
 }
 
 pub(crate) async fn ensure_image_preview_task(
@@ -514,15 +503,21 @@ pub(crate) async fn ensure_image_preview_task(
         outcome = ensured.as_str(),
         "image preview task ensured"
     );
+    thumbnail_ensured_outcome(&ensured, "image preview is unavailable for this file")
+}
+
+/// Maps every `TaskQueue::ensure` outcome for `thumbnail_generate` and
+/// `image_preview_generate` (the request either waits for or is done by the task).
+/// A failed task is not rebuilt by request traffic: the answer is a 404 instead of a
+/// 202 clients would poll forever. No dedupe key is set for either kind, so Forge
+/// cannot answer `DedupeKeyHeld`; should that change, nothing was queued and nothing
+/// is running, so it maps as unavailable too.
+fn thumbnail_ensured_outcome<T>(ensured: &EnsuredTask<T>, unavailable: &'static str) -> Result<()> {
     match ensured {
         EnsuredTask::Enqueued(_) | EnsuredTask::AlreadyActive(_) => Ok(()),
-        EnsuredTask::PreviouslyFailed(_) => Err(AsterError::record_not_found(
-            "image preview is unavailable for this file",
-        )),
-        // See `ensure_thumbnail_task`: no dedupe key is set for this kind.
-        EnsuredTask::DedupeKeyHeld(_) => Err(AsterError::record_not_found(
-            "image preview is unavailable for this file",
-        )),
+        EnsuredTask::PreviouslyFailed(_) | EnsuredTask::DedupeKeyHeld(_) => {
+            Err(AsterError::record_not_found(unavailable))
+        }
     }
 }
 
@@ -553,5 +548,26 @@ fn thumbnail_processor_display_name(processor: MediaProcessorKind) -> &'static s
         MediaProcessorKind::Images => "AsterDrive built-in",
         MediaProcessorKind::Lofty => "AsterDrive built-in audio",
         _ => processor.as_str(),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::thumbnail_ensured_outcome;
+    use aster_forge_tasks::EnsuredTask;
+
+    #[test]
+    fn every_ensure_outcome_maps_to_the_request_answer() {
+        // Enqueued / AlreadyActive: a task is queued or running, request waits (202).
+        assert!(thumbnail_ensured_outcome(&EnsuredTask::Enqueued(()), "unavailable").is_ok());
+        assert!(thumbnail_ensured_outcome(&EnsuredTask::AlreadyActive(()), "unavailable").is_ok());
+        // Terminally failed: not rebuilt by request traffic, answer 404 (record_not_found).
+        let failed = thumbnail_ensured_outcome(&EnsuredTask::PreviouslyFailed(()), "unavailable")
+            .expect_err("a failed task is reported unavailable");
+        assert!(failed.message().contains("unavailable"));
+        // DedupeKeyHeld cannot happen today (no key is set); still maps unavailable, not 202.
+        let held = thumbnail_ensured_outcome(&EnsuredTask::DedupeKeyHeld(()), "unavailable")
+            .expect_err("a held dedupe key is reported unavailable");
+        assert!(held.message().contains("unavailable"));
     }
 }
