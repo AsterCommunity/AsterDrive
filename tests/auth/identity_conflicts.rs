@@ -525,11 +525,11 @@ async fn registration_racing_an_email_change_for_the_same_address_loses_to_the_c
         .await
         .unwrap();
     use sea_orm::EntityTrait;
-    contact_verification_token::Entity::find_by_id(seeded.id)
+    let locked = contact_verification_token::Entity::find_by_id(seeded.id)
         .one_for_update(&blocker)
         .await
-        .unwrap()
         .unwrap();
+    assert!(matches!(locked, aster_forge_db::lock::LockedOne::Found(_)));
 
     let (change, (registration, ())) = tokio::join!(
         local::request_email_change(&state, alice.id, "contested@example.com"),
@@ -634,13 +634,7 @@ async fn email_change_racing_a_registration_for_the_same_address_loses_to_the_cl
         None
     );
     // The failed request queued no confirmation mail.
-    assert_eq!(
-        aster_forge_db::MailOutboxDbStore::new(state.writer_db().clone())
-            .count_active()
-            .await
-            .unwrap(),
-        0
-    );
+    assert_eq!(state.mail_outbox_store().count_active().await.unwrap(), 0);
 }
 
 /// A pending change reserves its address until it is replaced or confirmed; confirming moves the
