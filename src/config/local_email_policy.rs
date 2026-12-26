@@ -1,9 +1,7 @@
 //! 本地账号邮箱 allowlist/blocklist 策略：注册、改绑等流程的邮箱准入判定。
 
 use aster_forge_config::system::ConfigValueType;
-use aster_forge_validation::email::policy::{
-    EmailPolicyList, normalized_email_and_domain,
-};
+use aster_forge_validation::email::policy::{EmailPolicyList, normalized_email_and_domain};
 
 use crate::api::api_error_code::ApiErrorCode;
 use crate::config::RuntimeConfig;
@@ -75,20 +73,14 @@ fn email_blocked_error() -> AsterError {
     )
 }
 
-/// Normalizes a stored allowlist/blocklist value: items are lowercased, deduplicated, and
-/// sorted; reject-listed or malformed entries fail validation (fail-hard, never echoes the item).
-pub fn normalize_local_email_policy_config_value(key: &str, value: &str) -> Result<String> {
-    value
-        .parse::<EmailPolicyList>()
-        .map(|list| list.to_string())
-        .map_err(|error| AsterError::validation_error(format!("{key}: {error}")))
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
     use crate::config::RuntimeConfig;
-    use aster_forge_config::system::{ConfigSource, ConfigVisibility, SystemConfigEntry};
+    use crate::config::definitions::CONFIG_REGISTRY;
+    use aster_forge_config::system::{
+        ConfigSource, ConfigValueType, ConfigVisibility, SystemConfigEntry,
+    };
     use chrono::Utc;
 
     fn config_model(key: &str, value: &str) -> SystemConfigEntry {
@@ -109,9 +101,17 @@ mod tests {
         }
     }
 
+    fn normalize(key: &str, value: &str) -> Result<String> {
+        let lookup = CONFIG_REGISTRY.lookup(std::collections::BTreeMap::<String, String>::new());
+        CONFIG_REGISTRY
+            .normalize_value(&lookup, key, value)
+            .map(|checked| checked.as_str().to_owned())
+            .map_err(|error| AsterError::config_error(error.to_string()))
+    }
+
     #[test]
     fn normalizes_policy_items_with_trimming_lowercase_dedupe_and_sort() {
-        let normalized = normalize_local_email_policy_config_value(
+        let normalized = normalize(
             AUTH_LOCAL_EMAIL_ALLOWLIST_KEY,
             r#"[" Example.COM ","alice@Example.com","example.com"," ALICE@example.COM ","@Team.Example"]"#,
         )
@@ -125,33 +125,15 @@ mod tests {
 
     #[test]
     fn rejects_invalid_policy_items() {
-        assert!(
-            normalize_local_email_policy_config_value(
-                AUTH_LOCAL_EMAIL_ALLOWLIST_KEY,
-                r#"["localhost"]"#
-            )
-            .is_err()
-        );
-        assert!(
-            normalize_local_email_policy_config_value(
-                AUTH_LOCAL_EMAIL_ALLOWLIST_KEY,
-                r#"["alice@example"]"#
-            )
-            .is_err()
-        );
+        assert!(normalize(AUTH_LOCAL_EMAIL_ALLOWLIST_KEY, r#"["localhost"]"#).is_err());
+        assert!(normalize(AUTH_LOCAL_EMAIL_ALLOWLIST_KEY, r#"["alice@example"]"#).is_err());
     }
 
     #[test]
     fn rejects_unicode_domains_and_accepts_punycode_domains() {
-        assert!(
-            normalize_local_email_policy_config_value(
-                AUTH_LOCAL_EMAIL_ALLOWLIST_KEY,
-                r#"["用户.中国"]"#
-            )
-            .is_err()
-        );
+        assert!(normalize(AUTH_LOCAL_EMAIL_ALLOWLIST_KEY, r#"["用户.中国"]"#).is_err());
         assert_eq!(
-            normalize_local_email_policy_config_value(
+            normalize(
                 AUTH_LOCAL_EMAIL_ALLOWLIST_KEY,
                 r#"["xn--fiq228c.xn--fiqs8s"]"#,
             )
@@ -217,5 +199,19 @@ mod tests {
         // The whole list is refused (fail-hard), so it degrades to empty at runtime.
         assert!(policy.check("blocked@example.com").is_ok());
         assert!(policy.check("user@tempmail.test").is_ok());
+
+        // Startup validation refuses the list naming the key and never echoing the entry.
+        let error = RuntimeConfig::new()
+            .replace_entries(vec![config_model(
+                AUTH_LOCAL_EMAIL_BLOCKLIST_KEY,
+                r#"["blocked@example.com","not-a-domain!","tempmail.test"]"#,
+            )])
+            .expect_err("an invalid stored policy entry must refuse startup");
+        let message = error.to_string();
+        assert!(
+            message.contains(AUTH_LOCAL_EMAIL_BLOCKLIST_KEY),
+            "{message}"
+        );
+        assert!(!message.contains("not-a-domain!"), "{message}");
     }
 }
