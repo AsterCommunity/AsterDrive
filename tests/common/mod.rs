@@ -796,7 +796,9 @@ pub fn remember_csrf_token(session_token: &str, csrf_token: &str) {
 }
 
 pub fn seed_csrf_token(session_token: &str) -> String {
-    let csrf_token = aster_forge_middleware::actix::csrf::build_csrf_token();
+    // Forge HEAD moved its CSRF middleware into `aster_forge_auth`'s browser session; Drive's
+    // product-side CSRF checks own the token until the browser session transport lands (#878).
+    let csrf_token = aster_drive::api::middleware::csrf::build_csrf_token();
     remember_csrf_token(session_token, &csrf_token);
     csrf_token
 }
@@ -1968,7 +1970,7 @@ pub async fn drain_task_to_terminal(
 }
 
 pub async fn flush_mail_outbox(state: &PrimaryAppState) {
-    flush_mail_outbox_with(state.writer_db(), &state.runtime_config, &state.mail_sender).await;
+    drain_mail_outbox_with(state.mail_outbox(), state.mail_outbox_store()).await;
 }
 
 pub async fn flush_mail_outbox_with(
@@ -1976,14 +1978,25 @@ pub async fn flush_mail_outbox_with(
     runtime_config: &std::sync::Arc<aster_drive::config::RuntimeConfig>,
     mail_sender: &std::sync::Arc<dyn aster_forge_mail::MailSender>,
 ) {
+    let forge = aster_drive::runtime::test_support::TestForgeStores::connect(db).await;
+    let outbox = forge.mail_outbox(runtime_config.clone(), mail_sender.clone());
+    drain_mail_outbox_with(&outbox, &forge.mail_outbox_store).await;
+}
+
+/// Steps the runtime's mail outbox consumer until no active row remains.
+async fn drain_mail_outbox_with(
+    outbox: &aster_drive::services::mail::outbox::MailOutbox,
+    store: &aster_forge_mail::MailOutboxStore,
+) {
     const MAX_ATTEMPTS: usize = 8;
 
     for attempt in 0..MAX_ATTEMPTS {
-        aster_drive::services::mail::outbox::drain_with(db, runtime_config, mail_sender)
+        outbox
+            .dispatch_pass()
             .await
-            .expect("mail outbox drain should succeed");
+            .expect("mail outbox dispatch pass should succeed");
 
-        let active = aster_forge_db::MailOutboxDbStore::new(db.clone())
+        let active = store
             .count_active()
             .await
             .expect("mail outbox active count should succeed");
@@ -1992,7 +2005,7 @@ pub async fn flush_mail_outbox_with(
         }
 
         if attempt + 1 < MAX_ATTEMPTS {
-            // drain 可能刚触发了同进程内的异步发送/落库链路，先让出一次调度，不再硬睡固定时长。
+            // 一次 dispatch 可能刚触发了同进程内的异步发送/落库链路，先让出一次调度，不再硬睡固定时长。
             tokio::task::yield_now().await;
         }
     }
@@ -2121,7 +2134,7 @@ macro_rules! create_test_app {
         $(let app = app.app_data(web::Data::new($registry));)?
         test::init_service(
             app
-                .wrap(aster_forge_middleware::actix::security_headers::default_headers())
+                .wrap(aster_forge_middleware::security_headers::actix::default_headers())
                 .app_data(web::PayloadConfig::new(
                     aster_drive::api::extractors::DEFAULT_PAYLOAD_LIMIT,
                 ))
@@ -2453,7 +2466,7 @@ macro_rules! setup_with_webdav {
         let webdav_config = aster_drive::config::WebDavConfig::default();
         let app = test::init_service(
             App::new()
-                .wrap(aster_forge_middleware::actix::security_headers::default_headers())
+                .wrap(aster_forge_middleware::security_headers::actix::default_headers())
                 .app_data(web::PayloadConfig::new(
                     aster_drive::api::extractors::DEFAULT_PAYLOAD_LIMIT,
                 ))
@@ -2488,7 +2501,7 @@ macro_rules! setup_with_webdav_and_mail {
         let webdav_config = aster_drive::config::WebDavConfig::default();
         let app = test::init_service(
             App::new()
-                .wrap(aster_forge_middleware::actix::security_headers::default_headers())
+                .wrap(aster_forge_middleware::security_headers::actix::default_headers())
                 .app_data(web::PayloadConfig::new(
                     aster_drive::api::extractors::DEFAULT_PAYLOAD_LIMIT,
                 ))
