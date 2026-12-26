@@ -12,11 +12,22 @@ async fn acquire_system_config_lock<C: InTransaction>(
     purpose: &str,
     ensure_missing: bool,
 ) -> Result<()> {
-    if ensure_missing {
-        config_repo::ensure_system_value_if_missing(
+    if ensure_missing
+        && config_repo::find_by_key_in(store, db, AUTH_ALLOW_USER_REGISTRATION_KEY)
+            .await?
+            .is_none()
+    {
+        // `SystemConfigStore::ensure_system_value_if_missing` opens its own transaction and would
+        // wait on the caller's connection; the `_in` form is tracked in AsterForge#1012. Seeding
+        // inside `db` keeps the guard row and the topology lock in one transaction.
+        config_repo::upsert_in(
             store,
+            db,
             AUTH_ALLOW_USER_REGISTRATION_KEY,
             "true",
+            None,
+            None,
+            None,
         )
         .await?;
     }
@@ -26,7 +37,7 @@ async fn acquire_system_config_lock<C: InTransaction>(
 
     // Check after the write-locking statement. Reading first would create a SQLite read snapshot
     // that cannot always be upgraded after another connection commits, yielding SQLITE_BUSY.
-    let guard_exists = config_repo::find_by_key(store, AUTH_ALLOW_USER_REGISTRATION_KEY)
+    let guard_exists = config_repo::find_by_key_in(store, db, AUTH_ALLOW_USER_REGISTRATION_KEY)
         .await?
         .is_some();
     if !guard_exists {
