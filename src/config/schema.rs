@@ -264,6 +264,11 @@ pub struct AuthConfig {
     /// 首次初始化 system_config 时，是否把 auth_cookie_secure 设为 false；默认允许 HTTP 首启。
     #[serde(default = "AuthConfig::default_bootstrap_insecure_cookies")]
     pub bootstrap_insecure_cookies: bool,
+    /// The MFA master key earlier releases used, kept only while legacy MFA envelopes are resealed
+    /// by the startup step.
+    // TODO(v1.0.0): remove the legacy MFA envelope migration and this key.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub legacy_mfa_secret_key: Option<String>,
 }
 
 impl Default for AuthConfig {
@@ -277,6 +282,7 @@ impl Default for AuthConfig {
             webdav_auth_cache_secret: Self::default_webdav_auth_cache_secret(),
             password_hash_max_concurrency: Self::default_password_hash_max_concurrency(),
             bootstrap_insecure_cookies: Self::default_bootstrap_insecure_cookies(),
+            legacy_mfa_secret_key: None,
         }
     }
 }
