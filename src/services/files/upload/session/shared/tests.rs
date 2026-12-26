@@ -58,7 +58,7 @@ async fn completion_error_database() -> sea_orm::DatabaseConnection {
             pool_size: 1,
             retry_count: 0,
         },
-        aster_drive_metrics::NoopMetrics::arc(),
+        &aster_drive_metrics::NoopMetrics::arc(),
     )
     .await
     .expect("completion error test database should connect");

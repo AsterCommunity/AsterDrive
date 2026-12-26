@@ -262,9 +262,10 @@ async fn build_test_state(driver: Option<ProbeDriver>) -> PrimaryAppState {
     let db = crate::db::connect_with_metrics(
         &DatabaseConfig {
             url: "sqlite::memory:".into(),
-            ..Default::default()
+            pool_size: 1,
+            retry_count: 0,
         },
-        aster_drive_metrics::NoopMetrics::arc(),
+        &aster_drive_metrics::NoopMetrics::arc(),
     )
     .await
     .expect("health test db should connect");
@@ -378,9 +379,21 @@ async fn build_test_state(driver: Option<ProbeDriver>) -> PrimaryAppState {
     let storage_change_bus = crate::services::events::storage_change::StorageChangeBus::new(
         crate::services::events::storage_change::STORAGE_CHANGE_CHANNEL_CAPACITY,
     );
+    let forge_stores = crate::runtime::test_support::TestForgeStores::connect(&db).await;
+    let mail_sender = sender::runtime_sender(runtime_config.clone());
+    let outbox_dispatcher = forge_stores.mail_outbox(runtime_config.clone(), mail_sender.clone());
 
     PrimaryAppState {
-        audit_writer: crate::runtime::test_support::audit_writer(&db).await,
+        audit_writer: forge_stores.audit_writer.clone(),
+        clock: forge_stores.clock.clone(),
+        audit_store: forge_stores.audit_store.clone(),
+        audit_health_checkpoint: forge_stores.audit_health_checkpoint.clone(),
+        system_config: forge_stores.system_config.clone(),
+        runtime_lease_store: forge_stores.runtime_lease_store.clone(),
+        scheduled_task_store: forge_stores.scheduled_task_store.clone(),
+        mail_outbox_store: forge_stores.mail_outbox_store.clone(),
+        mail_outbox: outbox_dispatcher,
+        task_queue: forge_stores.task_queue.clone(),
         db_handles: aster_forge_db::DbHandles::single(db),
         driver_registry,
         runtime_config: runtime_config.clone(),
@@ -392,7 +405,7 @@ async fn build_test_state(driver: Option<ProbeDriver>) -> PrimaryAppState {
             aster_forge_utils::id::RuntimeId::generate(),
         ),
         metrics: aster_drive_metrics::NoopMetrics::arc(),
-        mail_sender: sender::runtime_sender(runtime_config),
+        mail_sender,
         storage_change_bus,
         storage_event_streams: Default::default(),
         remote_protocol: crate::runtime::PrimaryAppState::new_remote_protocol(),

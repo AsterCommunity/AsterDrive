@@ -57,8 +57,9 @@ async fn google_drive_real_provider_acceptance() {
         .await
         .unwrap()
         .unwrap();
+    let persistence = context.persistence().await;
     let validated = GoogleDriveConnector
-        .validate_credential(&context.db, &context.config, &context.policy, &row)
+        .validate_credential(&persistence, &context.config, &context.policy, &row)
         .await
         .unwrap();
     let saved = crate::storage::connectors::persist_connector_credential_value(
@@ -70,7 +71,7 @@ async fn google_drive_real_provider_acceptance() {
     .await
     .unwrap();
     let runtime = GoogleDriveConnector
-        .load_runtime_credential(&context.db, &context.config, &context.policy, &saved)
+        .load_runtime_credential(&persistence, &context.config, &context.policy, &saved)
         .await
         .unwrap()
         .unwrap();

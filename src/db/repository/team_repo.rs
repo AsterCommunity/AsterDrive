@@ -626,7 +626,9 @@ mod tests {
                 .map(|statement| statement.sql.clone())
                 .collect();
             assert_eq!(
-                statements.iter().any(|sql| sql.contains("FOR UPDATE")),
+                statements
+                    .iter()
+                    .any(|sql| sql.as_str().contains("FOR UPDATE")),
                 locks,
                 "{backend:?}: {statements:?}"
             );

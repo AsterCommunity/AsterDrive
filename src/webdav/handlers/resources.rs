@@ -551,6 +551,7 @@ fn record_mutation_observations(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use aster_forge_webdav::ports::backend::{DavBackendError, DavBackendErrorKind};
 
     #[test]
     fn recursive_mutation_errors_map_to_protocol_statuses() {

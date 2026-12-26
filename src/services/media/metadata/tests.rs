@@ -674,7 +674,7 @@ async fn test_state_with_driver_and_options(
             pool_size: 1,
             retry_count: 0,
         },
-        aster_drive_metrics::NoopMetrics::arc(),
+        &aster_drive_metrics::NoopMetrics::arc(),
     )
     .await
     .expect("test database should connect");

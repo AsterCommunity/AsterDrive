@@ -284,7 +284,7 @@ mod tests {
                 pool_size: 1,
                 retry_count: 0,
             },
-            aster_drive_metrics::NoopMetrics::arc(),
+            &aster_drive_metrics::NoopMetrics::arc(),
         )
         .await
         .expect("frontend test DB should connect");
@@ -292,19 +292,22 @@ mod tests {
             .await
             .expect("frontend test DB should migrate");
 
-        let cache = aster_forge_cache::create_cache(&CacheConfig {
-            ..Default::default()
-        })
-        .await;
+        let cache = aster_forge_cache::create_cache(
+            &CacheConfig::default(),
+            aster_forge_cache::CacheBackendFailurePolicy::ReturnError,
+            aster_forge_cache::CacheMetrics::disabled(),
+        )
+        .await
+        .expect("frontend test memory cache should build");
+        let forge_stores = crate::runtime::test_support::TestForgeStores::connect(&db).await;
         let runtime_config = Arc::new(RuntimeConfig::new());
         runtime_config
-            .reload(&db)
+            .reload(&forge_stores.system_config)
             .await
             .expect("frontend test runtime config should load");
         let storage_change_bus = crate::services::events::storage_change::StorageChangeBus::new(
             crate::services::events::storage_change::STORAGE_CHANGE_CHANNEL_CAPACITY,
         );
-        let forge_stores = crate::runtime::test_support::TestForgeStores::connect(&db).await;
 
         let outbox_dispatcher = forge_stores.mail_outbox(
             runtime_config.clone(),
@@ -327,7 +330,10 @@ mod tests {
             policy_snapshot: Arc::new(PolicySnapshot::new()),
             config: Arc::new(Config::default()),
             cache,
-            config_sync: aster_forge_config::ConfigSyncRuntime::disabled_for_test("aster_drive"),
+            config_sync: aster_forge_config::system::ConfigSyncRuntime::disabled(
+                crate::services::ops::config::runtime::CONFIG_RELOAD_NAMESPACE,
+                aster_forge_utils::id::RuntimeId::generate(),
+            ),
             metrics: aster_drive_metrics::NoopMetrics::arc(),
             mail_sender: aster_forge_mail::testing::MemoryMailSender::default().sender(),
             storage_change_bus,

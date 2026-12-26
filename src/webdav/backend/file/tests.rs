@@ -17,7 +17,9 @@ use aster_drive_model::types::{
 use aster_drive_storage::{BlobMetadata, StorageDriver, StreamUploadDriver};
 use aster_forge_cache as cache;
 use aster_forge_cache::CacheConfig;
-use aster_forge_webdav::ports::backend::{DavBackendError, DavBackendErrorKind, DavWriteHandle};
+use aster_forge_webdav::ports::backend::{
+    DavBackendError, DavBackendErrorKind, DavWriteError, DavWriteHandle,
+};
 use async_trait::async_trait;
 use bytes::Bytes;
 use chrono::Utc;
@@ -178,7 +180,7 @@ async fn build_s3_direct_test_state() -> (
             pool_size: 1,
             retry_count: 0,
         },
-        aster_drive_metrics::NoopMetrics::arc(),
+        &aster_drive_metrics::NoopMetrics::arc(),
     )
     .await
     .expect("test database connection should succeed");
@@ -230,10 +232,13 @@ async fn build_s3_direct_test_state() -> (
     .expect("policy groups should be seeded for direct S3 test");
 
     let runtime_config = Arc::new(RuntimeConfig::new());
-    let cache = cache::create_cache(&CacheConfig {
-        ..Default::default()
-    })
-    .await;
+    let cache = cache::create_cache(
+        &CacheConfig::default(),
+        cache::CacheBackendFailurePolicy::ReturnError,
+        cache::CacheMetrics::disabled(),
+    )
+    .await
+    .expect("webdav file test memory cache should build");
 
     let mut config = Config::default();
     config.server.temp_dir = temp_root.join(".tmp").to_string_lossy().into_owned();
@@ -256,7 +261,7 @@ async fn build_s3_direct_test_state() -> (
     let forge_stores = crate::runtime::test_support::TestForgeStores::connect(&db).await;
     let outbox_dispatcher = forge_stores.mail_outbox(
         runtime_config.clone(),
-        sender::runtime_sender(runtime_config),
+        sender::runtime_sender(runtime_config.clone()),
     );
     let state = PrimaryAppState {
         audit_writer: forge_stores.audit_writer.clone(),
