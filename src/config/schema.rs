@@ -252,10 +252,10 @@ pub struct AuthConfig {
     pub direct_link_secret: String,
     /// Key protecting MFA secret material; read through [`AuthConfig::envelope_key`] and
     /// validated as a Forge master key.
-    pub(crate) mfa_secret_key: String,
+    mfa_secret_key: String,
     /// Key encrypting storage driver credentials at rest; read through [`AuthConfig::envelope_key`]
     /// and validated as a Forge master key.
-    pub(crate) storage_credential_secret_key: String,
+    storage_credential_secret_key: String,
     /// Cache-authentication secret for WebDAV sessions.
     pub webdav_auth_cache_secret: String,
     /// Upper bound on concurrent Argon2 verifications.
