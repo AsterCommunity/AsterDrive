@@ -6,8 +6,12 @@ use aster_forge_webdav::path::DavPath;
 use aster_forge_webdav::ports::backend::{
     DavLockAcquireResult, DavLockError, DavLockScope, DavLockSystem,
 };
-use aster_forge_webdav::ports::credential::{DavLockFacts, DavMutationCredentials, DavPrincipal, DavPrincipalId};
-use aster_forge_webdav::testing::{lock_acquire_request, lock_renewal, lock_removal, mutation_credentials};
+use aster_forge_webdav::ports::credential::{
+    DavLockFacts, DavMutationCredentials, DavPrincipal, DavPrincipalId,
+};
+use aster_forge_webdav::testing::{
+    lock_acquire_request, lock_removal, lock_renewal, mutation_credentials,
+};
 use aster_forge_webdav::wire::headers::DavTreeDepth;
 
 use std::time::Duration;
@@ -43,7 +47,10 @@ fn credentials_for(user_id: i64) -> DavMutationCredentials {
     DavMutationCredentials::without_tokens(principal_for(user_id))
 }
 
-fn credentials_with_tokens(user_id: i64, tokens: impl IntoIterator<Item = String>) -> DavMutationCredentials {
+fn credentials_with_tokens(
+    user_id: i64,
+    tokens: impl IntoIterator<Item = String>,
+) -> DavMutationCredentials {
     mutation_credentials(principal_for(user_id), tokens)
 }
 
@@ -184,9 +191,14 @@ async fn test_db_lock_system_deep_lock_supports_check_refresh_discover_and_delet
     );
 
     let child_target = resolve_target(&state, user.id, &child_path).await;
-    let blocking = locks_conflict(&lock_system, &child_target, DavTreeDepth::Zero, &credentials)
-        .await
-        .expect("deep lock should cover the child");
+    let blocking = locks_conflict(
+        &lock_system,
+        &child_target,
+        DavTreeDepth::Zero,
+        &credentials,
+    )
+    .await
+    .expect("deep lock should cover the child");
     let conflicts = lock_system
         .conflicting_locks(&child_target, DavTreeDepth::Zero)
         .await
@@ -194,9 +206,14 @@ async fn test_db_lock_system_deep_lock_supports_check_refresh_discover_and_delet
     assert_eq!(conflicts[blocking.index()].path, folder_path);
 
     let child_with_token = credentials_with_tokens(user.id, [lock.token.clone()]);
-    locks_conflict(&lock_system, &child_target, DavTreeDepth::Zero, &child_with_token)
-        .await
-        .expect("submitted deep-lock token should satisfy the child");
+    locks_conflict(
+        &lock_system,
+        &child_target,
+        DavTreeDepth::Zero,
+        &child_with_token,
+    )
+    .await
+    .expect("submitted deep-lock token should satisfy the child");
 
     let discovered = lock_system.discover(&child_target).await.unwrap();
     assert_eq!(discovered.len(), 1);
@@ -253,7 +270,11 @@ async fn test_db_lock_system_deep_lock_supports_check_refresh_discover_and_delet
     );
 
     let refreshed = lock_system
-        .refresh(lock_renewal(&child_target, &lock.token, Duration::from_secs(30)))
+        .refresh(lock_renewal(
+            &child_target,
+            &lock.token,
+            Duration::from_secs(30),
+        ))
         .await
         .unwrap();
     assert_eq!(refreshed.token, lock.token);
@@ -387,9 +408,14 @@ async fn test_db_lock_system_checks_parent_and_member_lock_roots_separately() {
     let parent_target = resolve_target(&state, user.id, &parent_path).await;
     let member_target = resolve_target(&state, user.id, &member_path).await;
     let member_credentials = credentials_with_tokens(user.id, [member_lock.token.clone()]);
-    locks_conflict(&lock_system, &member_target, DavTreeDepth::Zero, &member_credentials)
-        .await
-        .expect("the member's own token satisfies the member root");
+    locks_conflict(
+        &lock_system,
+        &member_target,
+        DavTreeDepth::Zero,
+        &member_credentials,
+    )
+    .await
+    .expect("the member's own token satisfies the member root");
     let blocking = locks_conflict(
         &lock_system,
         &parent_target,
@@ -552,7 +578,11 @@ async fn test_db_lock_system_uses_one_canonical_path_for_encoded_special_names()
         .expect("encoded-path token satisfies the deep lock");
     assert_eq!(lock_system.discover(&file_target).await.unwrap().len(), 1);
     lock_system
-        .refresh(lock_renewal(&file_target, &deep_lock.token, Duration::from_secs(30)))
+        .refresh(lock_renewal(
+            &file_target,
+            &deep_lock.token,
+            Duration::from_secs(30),
+        ))
         .await
         .unwrap();
     let folder_target = resolve_target(&state, user.id, &folder_encoded).await;
@@ -830,8 +860,9 @@ async fn test_db_lock_system_allows_shared_locks_and_keeps_locked_until_last_unl
     let file_path = DavPath::new("/shared.txt").unwrap();
     let target = resolve_target(&state, user.id, &file_path).await;
     let first_credentials = credentials_for(user.id);
-    let second_credentials =
-        DavMutationCredentials::without_tokens(aster_forge_webdav::ports::credential::DavPrincipal::Anonymous);
+    let second_credentials = DavMutationCredentials::without_tokens(
+        aster_forge_webdav::ports::credential::DavPrincipal::Anonymous,
+    );
     let first = lock_system
         .lock(
             lock_acquire_request(
@@ -970,7 +1001,10 @@ async fn test_db_lock_system_exclusive_lock_blocks_shared_lock() {
         panic!("exclusive lock should reject shared lock with a conflict");
     };
     assert_eq!(lock_root, file_path);
-    assert_eq!(exclusive.token, lock_system.discover(&target).await.unwrap()[0].token);
+    assert_eq!(
+        exclusive.token,
+        lock_system.discover(&target).await.unwrap()[0].token
+    );
 }
 
 #[actix_web::test]
@@ -1049,7 +1083,8 @@ async fn test_db_lock_system_distinguishes_mount_root_and_missing_targets() {
         .unwrap()
         .expect("lock-null lock should be persisted with the file");
     assert_eq!(missing_stored.root_file_id, Some(missing_file.id));
-    let missing_target = resolve_target(&state, user.id, &DavPath::new("/missing.txt").unwrap()).await;
+    let missing_target =
+        resolve_target(&state, user.id, &DavPath::new("/missing.txt").unwrap()).await;
     lock_system
         .unlock(lock_removal(&missing_target, &missing.lock.token))
         .await
@@ -1140,10 +1175,21 @@ async fn test_db_lock_system_scopes_same_path_to_workspace_namespace() {
     )
     .await
     .lock;
-    locks_conflict(&second_system, &second_target, DavTreeDepth::Zero, &second_credentials)
-        .await
-        .expect("a lock in another workspace must not conflict");
-    assert!(second_system.discover(&second_target).await.unwrap().is_empty());
+    locks_conflict(
+        &second_system,
+        &second_target,
+        DavTreeDepth::Zero,
+        &second_credentials,
+    )
+    .await
+    .expect("a lock in another workspace must not conflict");
+    assert!(
+        second_system
+            .discover(&second_target)
+            .await
+            .unwrap()
+            .is_empty()
+    );
     let second_lock = acquire(
         &second_system,
         &state,
@@ -1214,14 +1260,16 @@ async fn restricted_roots_do_not_discover_or_mutate_each_others_lock_tokens() {
     let right_system = DbLockSystem::new(state.clone(), user.id, Some(right.id));
     let path = DavPath::new("/same.txt").unwrap();
     let credentials = credentials_for(user.id);
-    let left_target = aster_drive::webdav::backend::AsterDavFs::new(state.clone(), user.id, Some(left.id))
-        .resolve(&path)
-        .await
-        .unwrap();
-    let right_target = aster_drive::webdav::backend::AsterDavFs::new(state.clone(), user.id, Some(right.id))
-        .resolve(&path)
-        .await
-        .unwrap();
+    let left_target =
+        aster_drive::webdav::backend::AsterDavFs::new(state.clone(), user.id, Some(left.id))
+            .resolve(&path)
+            .await
+            .unwrap();
+    let right_target =
+        aster_drive::webdav::backend::AsterDavFs::new(state.clone(), user.id, Some(right.id))
+            .resolve(&path)
+            .await
+            .unwrap();
     let locked = left_system
         .lock(
             lock_acquire_request(
@@ -1237,16 +1285,31 @@ async fn restricted_roots_do_not_discover_or_mutate_each_others_lock_tokens() {
         .await
         .unwrap()
         .lock;
-    assert!(right_system.discover(&right_target).await.unwrap().is_empty());
-    let right_collection = aster_drive::webdav::backend::AsterDavFs::new(state.clone(), user.id, Some(right.id))
-        .resolve(&DavPath::new("/").unwrap())
-        .await
-        .unwrap();
-    assert!(right_system.discover_members(&right_collection).await.unwrap().is_empty());
-    assert!(right_system
-        .unlock(lock_removal(&right_target, &locked.token))
-        .await
-        .is_err());
+    assert!(
+        right_system
+            .discover(&right_target)
+            .await
+            .unwrap()
+            .is_empty()
+    );
+    let right_collection =
+        aster_drive::webdav::backend::AsterDavFs::new(state.clone(), user.id, Some(right.id))
+            .resolve(&DavPath::new("/").unwrap())
+            .await
+            .unwrap();
+    assert!(
+        right_system
+            .discover_members(&right_collection)
+            .await
+            .unwrap()
+            .is_empty()
+    );
+    assert!(
+        right_system
+            .unlock(lock_removal(&right_target, &locked.token))
+            .await
+            .is_err()
+    );
     assert!(
         right_system
             .refresh(lock_renewal(

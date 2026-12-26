@@ -1446,6 +1446,7 @@ async fn test_audit_log_recorded_on_team_archive_cleanup() {
 
     let state = common::setup().await;
     let db = state.writer_db().clone();
+    let limits = common::test_rate_limits(&state.config.rate_limit).await;
     let state = web::Data::new(state);
     let app = test::init_service(
         App::new()
@@ -1453,12 +1454,7 @@ async fn test_audit_log_recorded_on_team_archive_cleanup() {
             .app_data(web::JsonConfig::default().limit(1024 * 1024))
             .app_data(web::Data::clone(&state))
             .configure(move |cfg| {
-                aster_drive::api::configure_primary(
-                    cfg,
-                    &db,
-                    &Default::default(),
-                    &Default::default(),
-                )
+                aster_drive::api::configure_primary(cfg, &db, &Default::default(), &limits)
             }),
     )
     .await;

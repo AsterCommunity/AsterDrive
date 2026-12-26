@@ -119,7 +119,6 @@ pub(super) async fn build_dispatch_test_state() -> crate::runtime::PrimaryAppSta
         mail_sender: aster_forge_mail::testing::MemoryMailSender::default().sender(),
         storage_change_bus,
         storage_event_streams: Default::default(),
-        background_task_dispatch_wakeup: aster_forge_tasks::TaskWakeup::default(),
         remote_protocol: crate::runtime::PrimaryAppState::new_remote_protocol(),
         mail_outbox: outbox_dispatcher,
         task_queue: forge_stores.task_queue.clone(),
@@ -826,7 +825,7 @@ async fn task_heartbeat_can_stop_while_sqlite_writer_pool_is_busy() {
     let lease = TaskLease::new(task.id, task.processing_token);
     let lease_guard = TaskLeaseGuard::new(lease, Duration::from_secs(60));
     let stop_token = CancellationToken::new();
-    let writer_txn = transaction::begin(state.writer_db())
+    let writer_txn = transaction::begin_write(state.writer_db())
         .await
         .expect("test should acquire the only SQLite writer connection");
 
@@ -1437,12 +1436,12 @@ async fn task_publication_is_transactional_and_survives_owner_takeover() {
     .await;
     let publication = TaskResourcePublication::for_task(task.id, "directory:root");
     let snapshot = publication_folder_snapshot();
-    let txn = transaction::begin(&db).await.unwrap();
+    let txn = transaction::begin_write(&db).await.unwrap();
     publication.lock_owner_in(&txn).await.unwrap();
     publication.insert_folder(&txn, &snapshot).await.unwrap();
     txn.rollback().await.unwrap();
     assert!(publication.find_folder(&db).await.unwrap().is_none());
-    let txn = transaction::begin(&db).await.unwrap();
+    let txn = transaction::begin_write(&db).await.unwrap();
     publication.lock_owner_in(&txn).await.unwrap();
     publication.insert_folder(&txn, &snapshot).await.unwrap();
     transaction::commit(txn).await.unwrap();

@@ -972,7 +972,8 @@ mod tests {
         let runtime_config = Arc::new(RuntimeConfig::new());
         let cache = aster_forge_cache::create_cache(
             &CacheConfig {
-                backend: "memory".to_string(), ..Default::default()
+                backend: "memory".to_string(),
+                ..Default::default()
             },
             aster_forge_cache::CacheBackendFailurePolicy::FallbackToMemory,
             aster_forge_cache::CacheMetrics::disabled(),
@@ -1006,7 +1007,6 @@ mod tests {
             mail_sender: crate::services::mail::sender::runtime_sender(runtime_config),
             storage_change_bus,
             storage_event_streams: Default::default(),
-            background_task_dispatch_wakeup: aster_forge_tasks::TaskWakeup::default(),
             remote_protocol: crate::runtime::PrimaryAppState::new_remote_protocol(),
             mail_outbox: outbox_dispatcher,
             task_queue: forge_stores.task_queue.clone(),
@@ -1086,8 +1086,10 @@ mod tests {
         });
         let shared_notifier: aster_forge_config::system::SharedConfigChangeNotifier =
             notifier.clone();
-        let state =
-            setup_state(crate::test_support::config_sync_with_notifier(shared_notifier)).await;
+        let state = setup_state(crate::test_support::config_sync_with_notifier(
+            shared_notifier,
+        ))
+        .await;
 
         let created = create(
             &state,

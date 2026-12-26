@@ -3723,7 +3723,7 @@ async fn expired_storage_compat_sqlite_ddl_failure_rolls_back_rebuild_and_restor
 async fn expired_storage_compat_rejects_outer_transaction_with_foreign_keys_enabled() {
     let db = Database::connect("sqlite::memory:").await.unwrap();
     expired_storage_compat_fixture(&db).await;
-    let transaction = aster_forge_db::transaction::begin(&db).await.unwrap();
+    let transaction = aster_forge_db::transaction::begin_write(&db).await.unwrap();
     let migration = CurrentMigrator::migrations()
         .into_iter()
         .find(|migration| migration.name() == EXPIRED_STORAGE_COMPAT_MIGRATION)
@@ -3789,7 +3789,7 @@ async fn expired_storage_compat_foreign_key_violation_keeps_original_schema_and_
             .find(|migration| migration.name() == EXPIRED_STORAGE_COMPAT_MIGRATION)
             .unwrap();
         let error = if outer_transaction {
-            let transaction = aster_forge_db::transaction::begin(&db).await.unwrap();
+            let transaction = aster_forge_db::transaction::begin_write(&db).await.unwrap();
             let error = migration
                 .up(&aster_drive_migration::SchemaManager::new(&transaction))
                 .await

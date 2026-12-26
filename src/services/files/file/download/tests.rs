@@ -368,14 +368,14 @@ where
 
     let runtime_config = Arc::new(RuntimeConfig::new());
     let cache = cache::create_cache(
-            &CacheConfig {
-                ..Default::default()
-            },
-            aster_forge_cache::CacheBackendFailurePolicy::FallbackToMemory,
-            aster_forge_cache::CacheMetrics::disabled(),
-        )
-        .await
-        .expect("test memory cache should build");
+        &CacheConfig {
+            ..Default::default()
+        },
+        aster_forge_cache::CacheBackendFailurePolicy::FallbackToMemory,
+        aster_forge_cache::CacheMetrics::disabled(),
+    )
+    .await
+    .expect("test memory cache should build");
 
     let mut config = Config::default();
     config.server.temp_dir = temp_root.join(".tmp").to_string_lossy().into_owned();
@@ -406,7 +406,6 @@ where
         mail_sender: sender::runtime_sender(runtime_config),
         storage_change_bus,
         storage_event_streams: Default::default(),
-        background_task_dispatch_wakeup: aster_forge_tasks::TaskWakeup::default(),
         remote_protocol: crate::runtime::PrimaryAppState::new_remote_protocol(),
         mail_outbox: outbox_dispatcher,
         task_queue: forge_stores.task_queue.clone(),

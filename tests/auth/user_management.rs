@@ -589,7 +589,7 @@ async fn concurrent_registration_rejects_the_duplicate_as_an_account_conflict() 
         .await
         .unwrap();
 
-    let winner = aster_forge_db::transaction::begin(state.writer_db())
+    let winner = aster_forge_db::transaction::begin_write(state.writer_db())
         .await
         .unwrap();
     let now = chrono::Utc::now();
@@ -662,7 +662,7 @@ async fn concurrent_password_reset_request_reports_the_active_request() {
             .await
             .unwrap();
 
-    let winner = aster_forge_db::transaction::begin(state.writer_db())
+    let winner = aster_forge_db::transaction::begin_write(state.writer_db())
         .await
         .unwrap();
     // A real request locks the user row before deciding the cooldown and issuing the token.

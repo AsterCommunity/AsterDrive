@@ -93,7 +93,6 @@ static GLOBAL: aster_forge_alloc::TrackingAlloc = aster_forge_alloc::TrackingAll
 
 #[actix_web::main]
 async fn main() -> std::io::Result<()> {
-    dotenvy::dotenv().ok();
     let (serve_role, config_location) = match aster_drive::cli::run(&panic::initialize).await? {
         aster_drive::cli::CommandOutcome::Serve { role, location } => (role, location),
         aster_drive::cli::CommandOutcome::Exit(0) => return Ok(()),

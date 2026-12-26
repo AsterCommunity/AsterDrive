@@ -7,7 +7,7 @@ use aster_drive::{
 };
 use aster_drive_model::entities::{contact_verification_token, user};
 use aster_drive_model::types::{VerificationChannel, VerificationPurpose};
-use aster_forge_config::ConfigVisibility;
+use aster_forge_config::system::ConfigVisibility;
 use chrono::{Duration, Utc};
 use sea_orm::{ActiveModelTrait, Set};
 use std::{future::poll_fn, pin::Pin};

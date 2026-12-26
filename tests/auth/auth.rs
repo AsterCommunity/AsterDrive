@@ -3974,24 +3974,20 @@ async fn test_storage_events_stream_closes_after_session_revocation() {
 async fn test_storage_events_stream_closes_on_server_shutdown() {
     let state = common::setup().await;
     let shutdown_token = CancellationToken::new();
+    let limits = common::test_rate_limits(&state.config.rate_limit).await;
     let app = {
         use actix_web::{App, test, web};
 
         let db = state.writer_db().clone();
         test::init_service(
             App::new()
-                .wrap(aster_forge_middleware::actix::security_headers::default_headers())
+                .wrap(aster_forge_middleware::security_headers::actix::default_headers())
                 .app_data(web::PayloadConfig::new(10 * 1024 * 1024))
                 .app_data(web::JsonConfig::default().limit(1024 * 1024))
                 .app_data(web::Data::new(shutdown_token.clone()))
                 .app_data(web::Data::new(state))
                 .configure(move |cfg| {
-                    aster_drive::api::configure_primary(
-                        cfg,
-                        &db,
-                        &Default::default(),
-                        &Default::default(),
-                    )
+                    aster_drive::api::configure_primary(cfg, &db, &Default::default(), &limits)
                 }),
         )
         .await
@@ -4018,24 +4014,20 @@ async fn test_storage_events_stream_closes_on_server_shutdown() {
 async fn test_storage_events_stream_rejects_new_connections_after_shutdown() {
     let state = common::setup().await;
     let shutdown_token = CancellationToken::new();
+    let limits = common::test_rate_limits(&state.config.rate_limit).await;
     let app = {
         use actix_web::{App, test, web};
 
         let db = state.writer_db().clone();
         test::init_service(
             App::new()
-                .wrap(aster_forge_middleware::actix::security_headers::default_headers())
+                .wrap(aster_forge_middleware::security_headers::actix::default_headers())
                 .app_data(web::PayloadConfig::new(10 * 1024 * 1024))
                 .app_data(web::JsonConfig::default().limit(1024 * 1024))
                 .app_data(web::Data::new(shutdown_token.clone()))
                 .app_data(web::Data::new(state))
                 .configure(move |cfg| {
-                    aster_drive::api::configure_primary(
-                        cfg,
-                        &db,
-                        &Default::default(),
-                        &Default::default(),
-                    )
+                    aster_drive::api::configure_primary(cfg, &db, &Default::default(), &limits)
                 }),
         )
         .await

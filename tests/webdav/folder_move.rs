@@ -36,10 +36,11 @@ async fn test_webdav_folder_move_keeps_folder_share_working() {
     let (app, state) = setup_with_webdav!(with_state);
     let (token, _) = register_and_login!(app);
     let auth = create_webdav_basic_auth!(app, token);
-    let user = aster_drive::db::repository::user_repo::find_by_username(state.writer_db(), "testuser")
-        .await
-        .expect("user lookup")
-        .expect("test user exists");
+    let user =
+        aster_drive::db::repository::user_repo::find_by_username(state.writer_db(), "testuser")
+            .await
+            .expect("user lookup")
+            .expect("test user exists");
 
     let req = test::TestRequest::with_uri("/webdav/shared-before-move/")
         .method(actix_web::http::Method::from_bytes(b"MKCOL").unwrap())
@@ -56,10 +57,11 @@ async fn test_webdav_folder_move_keeps_folder_share_working() {
         201 | 204
     ));
 
-    let folder = folder_repo::find_by_name_in_parent(state.writer_db(), user.id, None, "shared-before-move")
-        .await
-        .expect("folder lookup")
-        .expect("folder exists");
+    let folder =
+        folder_repo::find_by_name_in_parent(state.writer_db(), user.id, None, "shared-before-move")
+            .await
+            .expect("folder lookup")
+            .expect("folder exists");
     let created = share_service::create_share(
         &state,
         user.id,
@@ -78,7 +80,10 @@ async fn test_webdav_folder_move_keeps_folder_share_working() {
         "/webdav/shared-after-move/",
     )
     .await;
-    assert!(status == 201 || status == 204, "folder MOVE should succeed, got {status}");
+    assert!(
+        status == 201 || status == 204,
+        "folder MOVE should succeed, got {status}"
+    );
 
     // The share's row still points at the same folder id.
     let share_row = share_entity::Entity::find_by_id(created.id)
@@ -108,20 +113,26 @@ async fn test_webdav_folder_move_keeps_upload_session_working() {
     let (app, state) = setup_with_webdav!(with_state);
     let (token, _) = register_and_login!(app);
     let auth = create_webdav_basic_auth!(app, token);
-    let user = aster_drive::db::repository::user_repo::find_by_username(state.writer_db(), "testuser")
-        .await
-        .expect("user lookup")
-        .expect("test user exists");
+    let user =
+        aster_drive::db::repository::user_repo::find_by_username(state.writer_db(), "testuser")
+            .await
+            .expect("user lookup")
+            .expect("test user exists");
 
     let req = test::TestRequest::with_uri("/webdav/upload-session-folder/")
         .method(actix_web::http::Method::from_bytes(b"MKCOL").unwrap())
         .insert_header(("Authorization", auth.clone()))
         .to_request();
     assert_eq!(test::call_service(&app, req).await.status(), 201);
-    let folder = folder_repo::find_by_name_in_parent(state.writer_db(), user.id, None, "upload-session-folder")
-        .await
-        .expect("folder lookup")
-        .expect("folder exists");
+    let folder = folder_repo::find_by_name_in_parent(
+        state.writer_db(),
+        user.id,
+        None,
+        "upload-session-folder",
+    )
+    .await
+    .expect("folder lookup")
+    .expect("folder exists");
 
     let content = b"uploaded after folder move";
     let init = upload::init_upload(
@@ -149,18 +160,26 @@ async fn test_webdav_folder_move_keeps_upload_session_working() {
         "/webdav/upload-session-folder-moved/",
     )
     .await;
-    assert!(status == 201 || status == 204, "folder MOVE should succeed, got {status}");
+    assert!(
+        status == 201 || status == 204,
+        "folder MOVE should succeed, got {status}"
+    );
 
     let total_chunks = init.total_chunks.expect("chunked upload has chunks");
-    let chunk_size = i64::try_from(init.chunk_size.expect("chunk size"))
-        .expect("chunk size fits")
-        as usize;
+    let chunk_size =
+        i64::try_from(init.chunk_size.expect("chunk size")).expect("chunk size fits") as usize;
     for chunk_number in 0..total_chunks {
         let start = (chunk_number as usize) * chunk_size;
         let end = ((chunk_number as usize + 1) * chunk_size).min(content.len());
-        upload::upload_chunk(&state, &upload_id, chunk_number, user.id, &content[start..end])
-            .await
-            .expect("chunk upload should succeed");
+        upload::upload_chunk(
+            &state,
+            &upload_id,
+            chunk_number,
+            user.id,
+            &content[start..end],
+        )
+        .await
+        .expect("chunk upload should succeed");
     }
     let file = upload::complete_upload(&state, &upload_id, user.id, None)
         .await
@@ -180,10 +199,15 @@ async fn test_webdav_folder_move_keeps_upload_session_working() {
     .expect("moved folder exists");
     assert_eq!(moved.id, folder.id);
     assert!(
-        file_repo::find_by_name_in_folder(state.writer_db(), user.id, Some(moved.id), "session-file.txt")
-            .await
-            .expect("file lookup")
-            .is_some()
+        file_repo::find_by_name_in_folder(
+            state.writer_db(),
+            user.id,
+            Some(moved.id),
+            "session-file.txt"
+        )
+        .await
+        .expect("file lookup")
+        .is_some()
     );
 }
 
@@ -192,10 +216,11 @@ async fn test_webdav_folder_move_keeps_upload_session_working() {
 async fn test_webdav_folder_move_keeps_webdav_account_root_working() {
     let (app, state) = setup_with_webdav!(with_state);
     let (token, _) = register_and_login!(app);
-    let user = aster_drive::db::repository::user_repo::find_by_username(state.writer_db(), "testuser")
-        .await
-        .expect("user lookup")
-        .expect("test user exists");
+    let user =
+        aster_drive::db::repository::user_repo::find_by_username(state.writer_db(), "testuser")
+            .await
+            .expect("user lookup")
+            .expect("test user exists");
 
     let req = test::TestRequest::post()
         .uri("/api/v1/folders")
@@ -236,9 +261,17 @@ async fn test_webdav_folder_move_keeps_webdav_account_root_working() {
 
     // Rename the folder through another account that sees it by path.
     let admin_auth = create_webdav_basic_auth!(app, token);
-    let status = move_folder_via_webdav(&app, &admin_auth, "/webdav/account-root/", "/webdav/account-root-renamed/")
-        .await;
-    assert!(status == 201 || status == 204, "folder MOVE should succeed, got {status}");
+    let status = move_folder_via_webdav(
+        &app,
+        &admin_auth,
+        "/webdav/account-root/",
+        "/webdav/account-root-renamed/",
+    )
+    .await;
+    assert!(
+        status == 201 || status == 204,
+        "folder MOVE should succeed, got {status}"
+    );
 
     // The rooted account still reads its file, and the folder's id survived the move.
     let req = test::TestRequest::get()
@@ -251,10 +284,7 @@ async fn test_webdav_folder_move_keeps_webdav_account_root_working() {
         200,
         "the WebDAV account rooted at the moved folder should still see its file"
     );
-    assert_eq!(
-        test::read_body(resp).await.as_ref(),
-        b"rooted content"
-    );
+    assert_eq!(test::read_body(resp).await.as_ref(), b"rooted content");
     let moved = folder_repo::find_by_name_in_parent(
         state.writer_db(),
         user.id,
@@ -264,7 +294,10 @@ async fn test_webdav_folder_move_keeps_webdav_account_root_working() {
     .await
     .expect("folder lookup")
     .expect("moved folder exists");
-    assert_eq!(moved.id, root_id, "the folder row (and id) must survive the move");
+    assert_eq!(
+        moved.id, root_id,
+        "the folder row (and id) must survive the move"
+    );
     let _ = user;
 }
 

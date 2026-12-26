@@ -29,7 +29,7 @@ use aster_drive_model::types::{
     EntityType, LockDepth, LockMode, LockOrigin, LockRootKind, LockWorkspaceType,
     StoredLockOwnerInfo,
 };
-use aster_forge_middleware::actix::security_headers::{
+use aster_forge_middleware::security_headers::actix::{
     REFERRER_POLICY_VALUE, X_CONTENT_TYPE_OPTIONS_VALUE, X_FRAME_OPTIONS_VALUE,
 };
 

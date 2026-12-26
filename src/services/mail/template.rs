@@ -373,9 +373,10 @@ impl MailTemplatePayload {
     /// matching `template_code`; fails when the stored shape does not fit.
     pub fn from_stored(template: MailTemplate, payload: &StoredMailPayload) -> Result<Self> {
         match template {
-            MailTemplate::RegisterActivation => Ok(Self::RegisterActivation(
-                deserialize_payload(template.code(), payload.as_ref())?,
-            )),
+            MailTemplate::RegisterActivation => Ok(Self::RegisterActivation(deserialize_payload(
+                template.code(),
+                payload.as_ref(),
+            )?)),
             MailTemplate::ContactChangeConfirmation => Ok(Self::ContactChangeConfirmation(
                 deserialize_payload(template.code(), payload.as_ref())?,
             )),
@@ -389,12 +390,9 @@ impl MailTemplatePayload {
             MailTemplate::ContactChangeNotice => Ok(Self::ContactChangeNotice(
                 deserialize_payload(template.code(), payload.as_ref())?,
             )),
-            MailTemplate::ExternalAuthEmailVerification => {
-                Ok(Self::ExternalAuthEmailVerification(deserialize_payload(
-                    template.code(),
-                    payload.as_ref(),
-                )?))
-            }
+            MailTemplate::ExternalAuthEmailVerification => Ok(Self::ExternalAuthEmailVerification(
+                deserialize_payload(template.code(), payload.as_ref())?,
+            )),
             MailTemplate::LoginEmailCode => Ok(Self::LoginEmailCode(deserialize_payload(
                 template.code(),
                 payload.as_ref(),
@@ -835,11 +833,11 @@ mod tests {
             id: 1,
             key: key.to_string(),
             value: value.to_string(),
-            value_type: aster_forge_config::ConfigValueType::Multiline,
+            value_type: aster_forge_config::system::ConfigValueType::Multiline,
             requires_restart: false,
             is_sensitive: false,
-            source: aster_forge_config::ConfigSource::System,
-            visibility: aster_forge_config::ConfigVisibility::Private,
+            source: aster_forge_config::system::ConfigSource::System,
+            visibility: aster_forge_config::system::ConfigVisibility::Private,
             namespace: String::new(),
             category: CONFIG_CATEGORY_MAIL_TEMPLATE.to_string(),
             description: "test".to_string(),
@@ -953,7 +951,12 @@ mod tests {
             "5 minutes",
         );
         let stored = payload.to_stored().unwrap();
-        let rendered = render(&runtime_config, MailTemplate::LoginEmailCode.code(), &stored).unwrap();
+        let rendered = render(
+            &runtime_config,
+            MailTemplate::LoginEmailCode.code(),
+            &stored,
+        )
+        .unwrap();
 
         assert!(rendered.html_body.contains("<html lang=\"en\">"));
         assert!(rendered.html_body.contains("12345678"));
@@ -1016,7 +1019,8 @@ mod tests {
 
         let payload = MailTemplatePayload::password_reset("Alice", "token-123", "AsterDrive");
         let stored = payload.to_stored().unwrap();
-        let rendered = render(&runtime_config, MailTemplate::PasswordReset.code(), &stored).unwrap();
+        let rendered =
+            render(&runtime_config, MailTemplate::PasswordReset.code(), &stored).unwrap();
 
         assert_eq!(rendered.html_body.matches("<html").count(), 1);
         assert!(rendered.html_body.contains("<p>Hello Alice</p>"));

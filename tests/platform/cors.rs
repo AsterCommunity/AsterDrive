@@ -233,9 +233,9 @@ async fn test_runtime_cors_rejection_and_rate_limit_keep_outer_response_middlewa
     let app = test::init_service(
         App::new()
             .wrap(aster_drive::api::middleware::cors::runtime_cors())
-            .wrap(aster_forge_middleware::actix::request_id::RequestIdMiddleware)
-            .wrap(aster_forge_middleware::actix::metrics::MetricsMiddleware)
-            .wrap(aster_forge_middleware::actix::security_headers::default_headers())
+            .wrap(aster_forge_middleware::request_id::actix::RequestIdMiddleware)
+            .wrap(aster_forge_middleware::metrics::actix::MetricsMiddleware)
+            .wrap(aster_forge_middleware::security_headers::actix::default_headers())
             .app_data(web::Data::new(state))
             .app_data(web::Data::new(recorder))
             .service(web::resource("/probe").wrap(limits.api()).to(move || {
@@ -304,20 +304,16 @@ macro_rules! create_test_app_with_cors {
     ($state:expr) => {{
         let state = $state;
         let db = state.writer_db().clone();
+        let limits = common::test_rate_limits(&state.config.rate_limit).await;
         test::init_service(
             App::new()
                 .wrap(aster_drive::api::middleware::cors::runtime_cors())
-                .wrap(aster_forge_middleware::actix::security_headers::default_headers())
+                .wrap(aster_forge_middleware::security_headers::actix::default_headers())
                 .app_data(web::PayloadConfig::new(10 * 1024 * 1024))
                 .app_data(web::JsonConfig::default().limit(1024 * 1024))
                 .app_data(web::Data::new(state))
                 .configure(move |cfg| {
-                    aster_drive::api::configure_primary(
-                        cfg,
-                        &db,
-                        &Default::default(),
-                        &Default::default(),
-                    )
+                    aster_drive::api::configure_primary(cfg, &db, &Default::default(), &limits)
                 }),
         )
         .await

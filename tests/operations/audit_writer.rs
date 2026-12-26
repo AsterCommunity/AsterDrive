@@ -168,7 +168,7 @@ async fn mandatory_audit_failure_rolls_back_the_product_transaction() {
         .execute_unprepared("CREATE TABLE audit_atomic_probe (id BIGINT PRIMARY KEY)")
         .await
         .unwrap();
-    let transaction = aster_forge_db::transaction::begin(state.writer_db())
+    let transaction = aster_forge_db::transaction::begin_write(state.writer_db())
         .await
         .unwrap();
     transaction
@@ -277,7 +277,7 @@ async fn query_and_export_deadlines_leave_records_owned_and_join_before_database
     if state.writer_db().get_database_backend() != sea_orm::DbBackend::Sqlite {
         return; // This injection specifically holds the sole SQLite pool connection.
     }
-    let transaction = aster_forge_db::transaction::begin(state.writer_db())
+    let transaction = aster_forge_db::transaction::begin_write(state.writer_db())
         .await
         .unwrap();
     record(&state).await;

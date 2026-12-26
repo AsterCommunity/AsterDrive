@@ -1114,7 +1114,7 @@ async fn mysql_prior_snapshot_cannot_hide_a_committed_purge_admission() {
         .await
         .unwrap()
         .unwrap();
-    let txn = aster_forge_db::transaction::begin(state.writer_db())
+    let txn = aster_forge_db::transaction::begin_write(state.writer_db())
         .await
         .unwrap();
     // A protocol adapter can resolve its resource before reaching the shared delete service.

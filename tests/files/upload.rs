@@ -752,7 +752,7 @@ async fn hold_personal_quota_row(
     if state.writer_db().get_database_backend() == sea_orm::DbBackend::Sqlite {
         return None;
     }
-    let txn = aster_forge_db::transaction::begin(state.writer_db())
+    let txn = aster_forge_db::transaction::begin_write(state.writer_db())
         .await
         .unwrap();
     user_repo::lock_by_id(&txn, user_id).await.unwrap();
@@ -767,7 +767,7 @@ async fn hold_team_quota_row(
     if state.writer_db().get_database_backend() == sea_orm::DbBackend::Sqlite {
         return None;
     }
-    let txn = aster_forge_db::transaction::begin(state.writer_db())
+    let txn = aster_forge_db::transaction::begin_write(state.writer_db())
         .await
         .unwrap();
     team_repo::lock_by_id(&txn, team_id).await.unwrap();
@@ -7350,7 +7350,7 @@ async fn test_sqlite_reader_queries_stay_independent_but_auth_waits_for_writer_r
     )
     .await;
 
-    let txn = aster_forge_db::transaction::begin(state.writer_db())
+    let txn = aster_forge_db::transaction::begin_write(state.writer_db())
         .await
         .unwrap();
     txn.execute_unprepared("UPDATE users SET updated_at = updated_at WHERE id = -1")
@@ -9785,7 +9785,7 @@ async fn test_upload_session_try_create_reports_id_conflict_inside_a_transaction
             .unwrap()
     );
 
-    let txn = aster_forge_db::transaction::begin(state.writer_db())
+    let txn = aster_forge_db::transaction::begin_write(state.writer_db())
         .await
         .unwrap();
     assert!(

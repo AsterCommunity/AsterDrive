@@ -469,7 +469,6 @@ async fn build_lock_test_fixture_with_pool_size(pool_size: u32) -> LockTestFixtu
         mail_sender: sender::runtime_sender(runtime_config),
         storage_change_bus,
         storage_event_streams: Default::default(),
-        background_task_dispatch_wakeup: aster_forge_tasks::TaskWakeup::default(),
         remote_protocol: crate::runtime::PrimaryAppState::new_remote_protocol(),
         mail_outbox: outbox_dispatcher,
         task_queue: forge_stores.task_queue.clone(),
@@ -1162,8 +1161,11 @@ async fn concurrent_webdav_locks_share_one_owner_quota_across_workspaces() {
 #[tokio::test]
 async fn lock_null_quota_failure_cleans_staged_empty_file() {
     let fixture = build_lock_test_fixture().await;
-    crate::services::storage_policy::policy::ensure_policy_groups_seeded(fixture.state.system_config(), fixture.state.writer_db())
-        .await
+    crate::services::storage_policy::policy::ensure_policy_groups_seeded(
+        fixture.state.system_config(),
+        fixture.state.writer_db(),
+    )
+    .await
     .expect("policy groups should be seeded for lock-null storage");
     fixture
         .state

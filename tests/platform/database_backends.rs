@@ -147,7 +147,9 @@ async fn assert_revision_expected_head_serializes_concurrent_appends(
         .unwrap();
     let expected_head = history.current_revision_id.unwrap();
 
-    let first_txn = aster_forge_db::transaction::begin(&first_db).await.unwrap();
+    let first_txn = aster_forge_db::transaction::begin_write(&first_db)
+        .await
+        .unwrap();
     file_repo::increment_blob_ref_count(&first_txn, file.blob_id)
         .await
         .unwrap();
@@ -174,7 +176,7 @@ async fn assert_revision_expected_head_serializes_concurrent_appends(
 
     let second_file = file.clone();
     let loser = tokio::spawn(async move {
-        let txn = aster_forge_db::transaction::begin(&second_db)
+        let txn = aster_forge_db::transaction::begin_write(&second_db)
             .await
             .unwrap();
         let result = revision_repo::append(
@@ -262,7 +264,9 @@ async fn assert_revision_expected_etag_serializes_concurrent_appends(
         etag: None,
     };
 
-    let first_txn = aster_forge_db::transaction::begin(&first_db).await.unwrap();
+    let first_txn = aster_forge_db::transaction::begin_write(&first_db)
+        .await
+        .unwrap();
     revision_repo::append_for_expected_etag(
         &first_txn,
         file_id,
@@ -275,7 +279,7 @@ async fn assert_revision_expected_etag_serializes_concurrent_appends(
     let second_file = file.clone();
     let second_etag = expected_etag.clone();
     let loser = tokio::spawn(async move {
-        let txn = aster_forge_db::transaction::begin(&second_db)
+        let txn = aster_forge_db::transaction::begin_write(&second_db)
             .await
             .unwrap();
         let result = revision_repo::append_for_expected_etag(
@@ -444,7 +448,7 @@ async fn assert_revision_property_namespace_case_sensitivity<S, B, E>(
     let history = revision_repo::find_history_by_file_id(state.writer_db(), file.id)
         .await
         .unwrap();
-    let txn = aster_forge_db::transaction::begin(state.writer_db())
+    let txn = aster_forge_db::transaction::begin_write(state.writer_db())
         .await
         .unwrap();
     file_repo::increment_blob_ref_count(&txn, file_model.blob_id)
@@ -513,7 +517,7 @@ async fn assert_revision_property_namespace_case_sensitivity<S, B, E>(
         .unwrap();
     }
 
-    let txn = aster_forge_db::transaction::begin(state.writer_db())
+    let txn = aster_forge_db::transaction::begin_write(state.writer_db())
         .await
         .unwrap();
     revision_repo::restore_user_properties(&txn, file.id, revision.id)
@@ -906,10 +910,10 @@ async fn test_sqlite_transactions_are_serialized_by_single_connection_pool() {
         .await
         .unwrap();
 
-    let txn = aster_forge_db::transaction::begin(&db).await.unwrap();
+    let txn = aster_forge_db::transaction::begin_write(&db).await.unwrap();
     let second_begin = timeout(
         Duration::from_millis(100),
-        aster_forge_db::transaction::begin(&db),
+        aster_forge_db::transaction::begin_write(&db),
     )
     .await;
     assert!(
@@ -921,7 +925,7 @@ async fn test_sqlite_transactions_are_serialized_by_single_connection_pool() {
 
     let second_txn = timeout(
         Duration::from_secs(1),
-        aster_forge_db::transaction::begin(&db),
+        aster_forge_db::transaction::begin_write(&db),
     )
     .await
     .expect("second transaction should start after the first commit")

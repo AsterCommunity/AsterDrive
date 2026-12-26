@@ -59,7 +59,11 @@ pub(super) async fn load_auth(
         username,
         password,
     )?;
-    Ok(state.cache().lookup::<CachedWebdavAuth>(&group, &leaf).await.value)
+    Ok(state
+        .cache()
+        .lookup::<CachedWebdavAuth>(&group, &leaf)
+        .await
+        .value)
 }
 
 pub(super) async fn store_auth(
@@ -74,7 +78,10 @@ pub(super) async fn store_auth(
         username,
         password,
     )?;
-    let lookup = state.cache().lookup::<CachedWebdavAuth>(&group, &leaf).await;
+    let lookup = state
+        .cache()
+        .lookup::<CachedWebdavAuth>(&group, &leaf)
+        .await;
     // A fill that loses a race with an invalidation stays uncached; the next lookup re-verifies.
     let _stored = state
         .cache()

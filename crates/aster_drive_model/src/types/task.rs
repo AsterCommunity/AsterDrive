@@ -105,9 +105,7 @@ impl BackgroundTaskKind {
 
     /// The kind stored under `wire`, if it is one of Drive's wire names.
     pub fn from_wire(wire: &str) -> Option<Self> {
-        Self::ALL
-            .into_iter()
-            .find(|kind| kind.as_str() == wire)
+        Self::ALL.into_iter().find(|kind| kind.as_str() == wire)
     }
 }
 
