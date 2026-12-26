@@ -87,7 +87,7 @@ mod tests {
         config.worker.cancellation_timeout_secs = 1;
 
         assert!(
-            aster_forge_config::ConfigSections::validate_sections(&config).is_err(),
+            aster_forge_config::ValidatableConfig::validate(&config).is_err(),
             "worker shutdown budget above 24h must fail root section validation"
         );
     }

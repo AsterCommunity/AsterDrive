@@ -229,14 +229,10 @@ where
                     .runtime_config()
                     .reload(state.writer_db())
                     .await
-                    .map_err(|error| {
-                        aster_forge_config::ConfigCoreError::store(error.to_string())
-                    })?;
+                    .map_err(|error| aster_forge_config::ConfigCoreError::store(error))?;
                 reconcile_storage_topology(state.as_ref())
                     .await
-                    .map_err(|error| {
-                        aster_forge_config::ConfigCoreError::store(error.to_string())
-                    })?;
+                    .map_err(|error| aster_forge_config::ConfigCoreError::store(error))?;
                 super::system::invalidate_all_dependent_public_config_caches();
                 Ok(())
             }
@@ -253,9 +249,7 @@ where
                     .runtime_config()
                     .reload(state.writer_db())
                     .await
-                    .map_err(|error| {
-                        aster_forge_config::ConfigCoreError::store(error.to_string())
-                    })?;
+                    .map_err(|error| aster_forge_config::ConfigCoreError::store(error))?;
                 if message
                     .keys
                     .iter()
@@ -263,15 +257,11 @@ where
                 {
                     reconcile_storage_topology(state.as_ref())
                         .await
-                        .map_err(|error| {
-                            aster_forge_config::ConfigCoreError::store(error.to_string())
-                        })?;
+                        .map_err(|error| aster_forge_config::ConfigCoreError::store(error))?;
                 }
                 reconcile_user_policy_groups(state.as_ref(), &message.keys)
                     .await
-                    .map_err(|error| {
-                        aster_forge_config::ConfigCoreError::store(error.to_string())
-                    })?;
+                    .map_err(|error| aster_forge_config::ConfigCoreError::store(error))?;
                 if message.keys.is_empty() {
                     super::system::invalidate_all_dependent_public_config_caches();
                 } else {
