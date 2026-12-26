@@ -24,7 +24,7 @@ async fn test_database(label: &str) -> (String, std::path::PathBuf) {
             pool_size: 1,
             retry_count: 0,
         },
-        aster_drive_metrics::NoopMetrics::arc(),
+        &aster_drive_metrics::NoopMetrics::arc(),
     )
     .await
     .expect("config CLI test database should connect");
@@ -63,7 +63,7 @@ async fn test_runtime() -> (
     let runtime = aster_forge_config::system::ConfigSyncRuntime::new(
         crate::services::ops::config::runtime::CONFIG_RELOAD_NAMESPACE,
         aster_forge_utils::id::RuntimeId::generate(),
-        notifier,
+        notifier as aster_forge_config::system::SharedConfigChangeNotifier,
     );
     (runtime, published)
 }
