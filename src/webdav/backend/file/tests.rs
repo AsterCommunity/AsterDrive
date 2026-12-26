@@ -254,6 +254,10 @@ async fn build_s3_direct_test_state() -> (
     );
 
     let forge_stores = crate::runtime::test_support::TestForgeStores::connect(&db).await;
+    let outbox_dispatcher = forge_stores.mail_outbox(
+        runtime_config.clone(),
+        sender::runtime_sender(runtime_config),
+    );
     let state = PrimaryAppState {
         audit_writer: forge_stores.audit_writer.clone(),
         clock: forge_stores.clock.clone(),

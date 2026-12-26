@@ -447,6 +447,10 @@ async fn build_lock_test_fixture_with_pool_size(pool_size: u32) -> LockTestFixtu
     );
 
     let forge_stores = crate::runtime::test_support::TestForgeStores::connect(&db).await;
+    let outbox_dispatcher = forge_stores.mail_outbox(
+        runtime_config.clone(),
+        sender::runtime_sender(runtime_config),
+    );
     let state = PrimaryAppState {
         audit_writer: forge_stores.audit_writer.clone(),
         clock: forge_stores.clock.clone(),
