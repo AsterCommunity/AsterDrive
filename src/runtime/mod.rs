@@ -49,6 +49,8 @@ pub struct PrimaryAppState {
     pub mail_outbox_store: aster_forge_mail::MailOutboxStore,
     /// Forge-owned mail outbox dispatcher.
     pub mail_outbox: crate::services::mail::outbox::MailOutbox,
+    /// Forge's task queue over the product namespace: enqueues, finds, retries and cancels.
+    pub task_queue: aster_forge_tasks::TaskQueue,
     /// Registered storage connectors used to resolve and build storage drivers.
     pub driver_registry: Arc<DriverRegistry>,
     /// Hot-reloadable runtime configuration, distinct from the static file config.
@@ -70,7 +72,8 @@ pub struct PrimaryAppState {
     /// Admission registry enforcing per-account and per-instance limits for
     /// storage event streams.
     pub storage_event_streams: crate::services::events::storage_streams::StorageEventStreams,
-    /// 后台任务 dispatcher 唤醒信号。任务创建/重试后用它打断空闲退避 sleep。
+    /// Wakeup signal of the product's background task dispatch loop. Task creation and retry
+    /// notify it to interrupt idle backoff.
     pub background_task_dispatch_wakeup: aster_forge_tasks::TaskWakeup,
     /// Remote storage protocol runtime, including reverse tunnel state.
     pub remote_protocol: Arc<RemoteProtocolRuntime>,
@@ -200,6 +203,9 @@ pub trait RemoteProtocolRuntimeState: SharedRuntimeState {
 
 /// Runtime contract for background task execution workflows.
 pub trait TaskRuntimeState: SharedRuntimeState {
+    /// Forge's task queue over the product namespace.
+    fn task_queue(&self) -> &aster_forge_tasks::TaskQueue;
+
     /// Wakeup signal that interrupts background task idle backoff.
     fn task_wakeup(&self) -> &aster_forge_tasks::TaskWakeup;
 }
@@ -240,6 +246,16 @@ impl PrimaryAppState {
     /// Forge-owned mail outbox dispatcher.
     pub fn mail_outbox(&self) -> &crate::services::mail::outbox::MailOutbox {
         &self.mail_outbox
+    }
+
+    /// Forge's task queue over the product namespace.
+    pub fn task_queue(&self) -> &aster_forge_tasks::TaskQueue {
+        &self.task_queue
+    }
+
+    /// Wakeup signal of the background task dispatch loop.
+    pub fn task_wakeup(&self) -> &aster_forge_tasks::TaskWakeup {
+        &self.background_task_dispatch_wakeup
     }
 
     /// Registry for looking up and building storage connectors.
@@ -319,7 +335,7 @@ impl FollowerAppState {
     }
 
     /// Cross-instance config synchronization runtime.
-    pub fn config_sync(&self) -> &aster_forge_config::ConfigSyncRuntime {
+    pub fn config_sync(&self) -> &aster_forge_config::system::ConfigSyncRuntime {
         &self.config_sync
     }
 }
@@ -411,6 +427,10 @@ impl RemoteProtocolRuntimeState for PrimaryAppState {
 }
 
 impl TaskRuntimeState for PrimaryAppState {
+    fn task_queue(&self) -> &aster_forge_tasks::TaskQueue {
+        &self.task_queue
+    }
+
     fn task_wakeup(&self) -> &aster_forge_tasks::TaskWakeup {
         &self.background_task_dispatch_wakeup
     }
@@ -483,15 +503,23 @@ impl FollowerRuntimeState for FollowerAppState {
 }
 
 #[cfg(test)]
+fn runtime_test_clock() -> aster_forge_db::clock::Clock {
+    aster_drive_migration::system_clock()
+}
+
+#[cfg(test)]
 pub(crate) mod test_support {
     use super::{AuditHealthCheckpoint, SharedRuntimeState, StorageConnectorRuntimeState};
     use crate::config::{Config, RuntimeConfig};
+    use crate::services::mail::outbox::{OutboxMailHandler, OutboxMailHandlerParts, mail_outbox};
     use crate::storage::{DriverRegistry, PolicySnapshot};
     use aster_drive_metrics::SharedMetricsRecorder;
     use aster_forge_cache::CacheConfig;
     use aster_forge_db::clock::Clock;
     use aster_forge_db::schema::{ForgeStore as _, SchemaPreflight};
-    use aster_forge_db::{DbHandles, DatabaseConfig};
+    use aster_forge_db::{DatabaseConfig, DbHandles};
+    use aster_forge_mail::MailOutboxStore;
+    use aster_forge_mail::testing::MemoryMailSender;
     use aster_forge_utils::id::RuntimeId;
     use sea_orm::DatabaseConnection;
     use std::sync::{Arc, Mutex};
@@ -529,24 +557,28 @@ pub(crate) mod test_support {
     pub(crate) async fn primary_state() -> super::PrimaryAppState {
         let db = open_migrated_database().await;
         let forge = TestForgeStores::connect(&db).await;
-        let cache = aster_forge_cache::create_cache(&CacheConfig {
-            ..Default::default()
-        })
+        let cache = aster_forge_cache::create_cache(
+            &CacheConfig::default(),
+            aster_forge_cache::CacheBackendFailurePolicy::ReturnError,
+            aster_forge_cache::CacheMetrics::disabled(),
+        )
         .await;
         let runtime_config = Arc::new(RuntimeConfig::new());
         let storage_change_bus = crate::services::events::storage_change::StorageChangeBus::new(
             crate::services::events::storage_change::STORAGE_CHANGE_CHANNEL_CAPACITY,
         );
-        let mail_sender = aster_forge_mail::memory_sender();
-        let mail_outbox = crate::services::mail::outbox::mail_outbox(
+        let mail_sender = MemoryMailSender::default().sender();
+        let mail_outbox = mail_outbox(
             forge.mail_outbox_store.clone(),
-            crate::services::mail::outbox::OutboxMailHandler::new(
-                crate::services::mail::outbox::OutboxMailHandlerParts {
-                    runtime_config: runtime_config.clone(),
-                    mail_sender: mail_sender.clone(),
-                    audit_writer: forge.audit_writer.clone(),
-                },
-            ),
+            OutboxMailHandler::new(OutboxMailHandlerParts {
+                runtime_config: runtime_config.clone(),
+                mail_sender: mail_sender.clone(),
+                audit_writer: forge.audit_writer.clone(),
+            }),
+        );
+        let config_sync = aster_forge_config::system::ConfigSyncRuntime::disabled(
+            aster_drive_migration::PRODUCT_NAMESPACE,
+            RuntimeId::generate(),
         );
         let state = super::PrimaryAppState {
             db_handles: DbHandles::single(db),
@@ -559,6 +591,7 @@ pub(crate) mod test_support {
             scheduled_task_store: forge.scheduled_task_store.clone(),
             mail_outbox_store: forge.mail_outbox_store.clone(),
             mail_outbox,
+            task_queue: forge.task_queue.clone(),
             driver_registry: Arc::new(
                 DriverRegistry::noop().expect("built-in storage connector registry"),
             ),
@@ -566,10 +599,7 @@ pub(crate) mod test_support {
             policy_snapshot: Arc::new(PolicySnapshot::new()),
             config: Arc::new(Config::default()),
             cache,
-            config_sync: aster_forge_config::system::ConfigSyncRuntime::disabled(
-                aster_drive_migration::PRODUCT_NAMESPACE,
-                RuntimeId::generate(),
-            ),
+            config_sync,
             metrics: aster_drive_metrics::NoopMetrics::arc(),
             mail_sender,
             storage_change_bus,
@@ -592,7 +622,8 @@ pub(crate) mod test_support {
         pub system_config: aster_forge_config::system::SystemConfigStore,
         pub runtime_lease_store: aster_forge_runtime::RuntimeLeaseDbStore,
         pub scheduled_task_store: aster_forge_tasks::ScheduledTaskDbStore,
-        pub mail_outbox_store: aster_forge_mail::MailOutboxStore,
+        pub mail_outbox_store: MailOutboxStore,
+        pub task_queue: aster_forge_tasks::TaskQueue,
         pub clock: Clock,
     }
 
@@ -604,7 +635,8 @@ pub(crate) mod test_support {
                 .require::<aster_forge_config::system::SystemConfigStore>()
                 .require::<aster_forge_runtime::RuntimeLeaseDbStore>()
                 .require::<aster_forge_tasks::ScheduledTaskDbStore>()
-                .require::<aster_forge_mail::MailOutboxStore>()
+                .require::<aster_forge_tasks::TaskStore>()
+                .require::<MailOutboxStore>()
                 .run()
                 .await
                 .expect("test Forge schema should verify");
@@ -632,8 +664,13 @@ pub(crate) mod test_support {
                 aster_forge_tasks::ScheduledTaskDbStore::connect(&ready, ())
                     .expect("test scheduled task store should connect");
             let mail_outbox_store =
-                aster_forge_mail::MailOutboxStore::connect(&ready, RuntimeId::generate())
+                MailOutboxStore::connect(&ready, RuntimeId::generate())
                     .expect("test mail outbox store should connect");
+            let task_queue = aster_forge_tasks::TaskQueue::new(
+                aster_forge_tasks::TaskStore::connect(&ready, RuntimeId::generate())
+                    .expect("test task store should connect"),
+                aster_drive_migration::PRODUCT_NAMESPACE,
+            );
             Self {
                 audit_store,
                 audit_writer,
@@ -642,6 +679,7 @@ pub(crate) mod test_support {
                 runtime_lease_store,
                 scheduled_task_store,
                 mail_outbox_store,
+                task_queue,
                 clock,
             }
         }
@@ -668,10 +706,14 @@ pub(crate) mod test_support {
             let db = open_migrated_database().await;
             let forge = TestForgeStores::connect(&db).await;
             Self {
-                cache: aster_forge_cache::create_cache(&CacheConfig {
-                    backend: "memory".to_string(),
-                    ..Default::default()
-                })
+                cache: aster_forge_cache::create_cache(
+                    &CacheConfig {
+                        backend: "memory".to_string(),
+                        ..Default::default()
+                    },
+                    aster_forge_cache::CacheBackendFailurePolicy::ReturnError,
+                    aster_forge_cache::CacheMetrics::disabled(),
+                )
                 .await,
                 config: Arc::new(Config::default()),
                 config_sync: aster_forge_config::system::ConfigSyncRuntime::disabled(
@@ -745,11 +787,6 @@ pub(crate) mod test_support {
             panic!("cache-only test state must not access metrics")
         }
     }
-}
-
-#[cfg(test)]
-fn runtime_test_clock() -> aster_forge_db::clock::Clock {
-    aster_drive_migration::system_clock()
 }
 
 #[cfg(test)]

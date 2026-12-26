@@ -1,6 +1,6 @@
 //! Terminal styling and explicit confirmation for operational writes.
 use crate::cli::common::error::{CliError, CliResult};
-use aster_forge_config::ConfigSource;
+use aster_forge_config::system::ConfigSource;
 use std::io::{self, IsTerminal};
 
 /// Escapes controls with JSON-compatible sequences, preserving existing JSON quoting.

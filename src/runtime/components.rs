@@ -48,10 +48,7 @@ pub fn primary_http_component(
 > {
     aster_forge_runtime::try_runtime_component_with_shutdown(move |shutdown_token| {
         let configure_db = state.writer_db().clone();
-        let trusted = aster_forge_utils::net::TrustedProxies::parse(
-            &state.config.network_trust.trusted_proxies,
-        )
-        .map_err(to_io_error)?;
+        let trusted = state.config.network_trust.trusted_proxies.clone();
         let shutdown_data = web::Data::new(shutdown_token.clone());
         role_health.shutdown = shutdown_token.clone();
         let role = role_health.role;
@@ -172,10 +169,7 @@ pub fn follower_http_component(
     io::Error,
 > {
     aster_forge_runtime::try_runtime_component_with_shutdown(move |shutdown_token| {
-        let trusted = aster_forge_utils::net::TrustedProxies::parse(
-            &state.config.network_trust.trusted_proxies,
-        )
-        .map_err(to_io_error)?;
+        let trusted = state.config.network_trust.trusted_proxies.clone();
         let shutdown_data = web::Data::new(shutdown_token.clone());
         let app_state = state.clone();
         #[cfg(feature = "metrics")]
@@ -337,14 +331,14 @@ mod tests {
     fn scheduled_group_requires_a_scheduled_status_for_consuming_roles() {
         let mut health = crate::runtime::role::RoleHealth {
             role: crate::runtime::role::ServeRole::All,
-            consumers: vec![aster_forge_tasks::TaskRuntimeStatus::default()],
+            consumers: vec![aster_forge_tasks::TaskRuntimeStatus::unstarted()],
             scheduled: Vec::new(),
             shutdown: Default::default(),
             initialized: std::sync::Arc::new(std::sync::atomic::AtomicBool::new(true)),
         };
         assert!(!health.ready());
         assert!(!health.live());
-        health.scheduled.push(Default::default());
+        health.scheduled.push(aster_forge_tasks::TaskRuntimeStatus::unstarted());
         assert!(!health.ready(), "unstarted statuses stay not ready");
     }
 }

@@ -1,11 +1,11 @@
 //! 仓储层模块导出。
 
-pub mod audit_log_repo;
 pub mod auth_once_state_repo;
 pub mod auth_policy_repo;
 pub mod auth_session_repo;
 pub mod background_task_repo;
 pub mod config_repo;
+pub mod cursor;
 pub mod contact_verification_token_repo;
 pub mod external_auth_email_verification_flow_repo;
 pub mod external_auth_identity_repo;

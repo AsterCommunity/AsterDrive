@@ -13,10 +13,10 @@ use aster_forge_runtime::{
     AsterRuntime, DatabaseRuntimeComponent, Registration, RuntimeComponentBundle,
     RuntimeComponentRegistry,
 };
-use aster_forge_tasks::BackgroundTaskComponent;
+use aster_forge_tasks::{BackgroundTaskComponent, TaskRuntimeStatus};
 
 use super::components::{
-    MAIL_OUTBOX_AFTER, TASK_CONSUMERS_COMPONENT, TASK_SCHEDULER_COMPONENT, server_lifecycle_audit,
+    MAIL_OUTBOX_AFTER, TASK_SCHEDULER_COMPONENT, TASK_CONSUMERS_COMPONENT, server_lifecycle_audit,
 };
 use super::role::ServeRole;
 
@@ -52,6 +52,11 @@ pub async fn run_primary(
     let db_handles = state.db_handles.clone();
     let audit_state = state.clone();
     let state = web::Data::new(state);
+    let consumers = role
+        .consumes_tasks()
+        .then(|| crate::services::task::task_consumers_component(state.get_ref()))
+        .transpose()
+        .map_err(to_io_error)?;
     let (scheduler_component, scheduler_status) = if role.consumes_tasks() {
         let (component, status) = super::tasks::scheduled_tasks_component(state.clone())
             .map_err(to_io_error)?;
@@ -59,14 +64,17 @@ pub async fn run_primary(
     } else {
         (None, None)
     };
-    let consumers = if role.consumes_tasks() {
-        crate::services::task::dispatch::consumer_statuses()
-    } else {
-        Vec::new()
-    };
-    let scheduled_statuses: Vec<_> = scheduler_status.into_iter().collect();
-    let mut health = consumers.clone();
-    health.extend(scheduled_statuses.iter().cloned());
+    let mail_component = role.consumes_tasks().then(|| {
+        state
+            .mail_outbox()
+            .component(state.config.worker.consumer_config(), MAIL_OUTBOX_AFTER)
+    });
+    let mut consumer_statuses = consumers
+        .as_ref()
+        .map(BackgroundTaskComponent::consumer_statuses)
+        .unwrap_or_default();
+    consumer_statuses.extend(mail_component.as_ref().map(aster_forge_mail::MailOutboxComponent::status));
+    let scheduled_statuses: Vec<TaskRuntimeStatus> = scheduler_status.into_iter().collect();
     let telemetry_provider = state.metrics.forge_recorder().provider();
     let metrics =
         web::Data::<dyn aster_forge_metrics::MetricsRecorder>::from(state.metrics.forge_recorder());
@@ -83,7 +91,7 @@ pub async fn run_primary(
             metrics,
             super::role::RoleHealth {
                 role,
-                consumers: health,
+                consumers: consumer_statuses,
                 scheduled: scheduled_statuses,
                 shutdown: Default::default(),
                 initialized,
@@ -97,24 +105,12 @@ pub async fn run_primary(
                 },
             ),
         );
-    if role.consumes_tasks() {
-        let consumer_state = state.clone();
-        runtime = runtime
-            .component(
-                BackgroundTaskComponent::new(TASK_CONSUMERS_COMPONENT).spawn(move |stop| {
-                    super::tasks::spawn_task_consumers(consumer_state.clone(), consumers, stop)
-                }),
-            )
-            .component(
-                scheduler_component.expect("consuming role builds the scheduled group"),
-            );
+    if let Some(consumers) = consumers {
+        runtime = runtime.component(consumers);
     }
-    let mail_component = role.consumes_tasks().then(|| {
-        state.mail_outbox().component(
-            state.config.worker.consumer_config(),
-            MAIL_OUTBOX_AFTER,
-        )
-    });
+    if let Some(scheduler) = scheduler_component {
+        runtime = runtime.component(scheduler);
+    }
     let audit_after: &'static [&'static str] = if mail_component.is_some() {
         &[aster_forge_mail::MAIL_OUTBOX_COMPONENT]
     } else {

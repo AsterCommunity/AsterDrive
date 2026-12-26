@@ -18,12 +18,12 @@ impl CliContext {
                     "--database-url must not be empty",
                 ));
             }
-            config.database.url = url.into();
+            config.database.url = Some(url.into());
         }
         let database = DatabaseConfig {
             pool_size: 1,
             retry_count: 0,
-            ..config.database.clone()
+            ..config.database_config()?
         };
         Ok(Self { config, database })
     }

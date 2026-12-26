@@ -6,10 +6,15 @@ use super::{
 };
 use crate::cli::common::database::{quote_ident, scalar_i64};
 use crate::db;
-use crate::errors::{AsterError, Result};
+use crate::errors::{AsterError, MapAsterErr, Result};
 use sea_orm::{DatabaseConnection, DbBackend};
 use std::collections::BTreeSet;
-pub(super) const COPY_TABLE_ORDER: &[&str] = &[
+
+/// The product-owned tables in dependency order. Forge-owned tables come first,
+/// in Forge's migration run order (see [`copy_table_order`]): Forge tables reference
+/// only one another, while product tables reference Forge's, so Forge rows are
+/// copied first.
+pub(super) const PRODUCT_TABLE_ORDER: &[&str] = &[
     "managed_followers",
     "remote_tunnel_owners",
     "storage_policies",
@@ -18,13 +23,12 @@ pub(super) const COPY_TABLE_ORDER: &[&str] = &[
     "storage_policy_group_rules",
     "storage_policy_group_rule_targets",
     "follower_enrollment_sessions",
-    "users",
+    "account_profiles",
     "user_email_claims",
     "storage_policy_authorization_flows",
-    "user_profiles",
     "user_invitations",
-    "auth_sessions",
     "auth_once_states",
+    "auth_session_extras",
     "admin_content_accesses",
     "passkeys",
     "mfa_factors",
@@ -51,27 +55,32 @@ pub(super) const COPY_TABLE_ORDER: &[&str] = &[
     "upload_session_parts",
     "contact_verification_tokens",
     "external_auth_providers",
-    "external_auth_identities",
-    "external_auth_login_flows",
     "external_auth_email_verification_flows",
     "master_bindings",
     "remote_storage_targets",
     "remote_storage_target_credentials",
-    "system_config",
-    "audit_logs",
     "workspace_activities",
-    "mail_outbox",
-    "background_tasks",
+    "background_task_owners",
     "task_resource_publications",
     "folder_tree_operation_members",
-    aster_forge_db::RUNTIME_LEASES_TABLE,
-    aster_forge_db::SCHEDULED_TASKS_TABLE,
     "storage_migration_checkpoints",
     "entity_properties",
     "resource_lock_namespaces",
     "resource_locks",
     "wopi_sessions",
 ];
+
+/// Every table the copy moves, in copy order: the Forge-owned tables of the sets the
+/// target migrates with, in Forge's run order, then the product tables.
+pub(super) fn copy_table_order() -> Result<Vec<&'static str>> {
+    let forge_tables = aster_drive_migration::forge_migrations()
+        .tables()
+        .map_aster_err(AsterError::internal_error)?;
+    Ok(forge_tables
+        .into_iter()
+        .chain(PRODUCT_TABLE_ORDER.iter().copied())
+        .collect())
+}
 
 pub(super) const MIGRATION_TABLE: &str = "seaql_migrations";
 pub(super) const CHECKPOINT_TABLE: &str = "aster_cli_database_migrations";
@@ -91,19 +100,20 @@ pub(super) async fn load_source_plans(source: &DatabaseConnection) -> Result<Vec
     let backend = source.get_database_backend();
     let existing_tables = source_table_names(source, backend).await?;
     validate_legacy_storage_source(source, backend, &existing_tables).await?;
-    validate_source_tables(backend, &existing_tables)?;
+    let copy_order = copy_table_order()?;
+    validate_source_tables(&copy_order, backend, &existing_tables)?;
 
     let existing_lookup: BTreeSet<&str> = existing_tables.iter().map(String::as_str).collect();
-    let mut plans = Vec::with_capacity(COPY_TABLE_ORDER.len());
-    for table in COPY_TABLE_ORDER {
-        if !existing_lookup.contains(*table) {
+    let mut plans = Vec::with_capacity(copy_order.len());
+    for table in copy_order {
+        if !existing_lookup.contains(table) {
             return Err(AsterError::validation_error(format!(
                 "source database is missing expected table '{}'",
                 table
             )));
         }
         let mut plan = load_table_plan(source, backend, table).await?;
-        if *table == "storage_policies" {
+        if table == "storage_policies" {
             plan.columns.retain(|column| {
                 !matches!(
                     column.name.as_str(),
@@ -142,8 +152,12 @@ pub(super) fn total_source_rows(plans: &[TablePlan]) -> i64 {
     plans.iter().map(|plan| plan.source_rows).sum()
 }
 
-fn validate_source_tables(backend: DbBackend, existing_tables: &[String]) -> Result<()> {
-    let known: BTreeSet<&str> = COPY_TABLE_ORDER
+fn validate_source_tables(
+    copy_order: &[&'static str],
+    backend: DbBackend,
+    existing_tables: &[String],
+) -> Result<()> {
+    let known: BTreeSet<&str> = copy_order
         .iter()
         .copied()
         .chain([MIGRATION_TABLE, CHECKPOINT_TABLE])
