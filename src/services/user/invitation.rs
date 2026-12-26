@@ -17,15 +17,19 @@ use crate::services::commit_effects::CommitEffects;
 use crate::services::{
     auth::local::{
         ensure_password_login_enabled,
-        shared::{CreateUserWithRoleInput, create_user_with_role, hash_new_password},
+        shared::{
+            CreateUserWithRoleInput, create_user_with_role, hash_new_password,
+            mail_idempotency_key,
+        },
     },
     mail::outbox,
     mail::template::MailTemplatePayload,
 };
 use aster_drive_model::entities::{user, user_invitation};
 use aster_drive_model::types::{UserInvitationStatus, UserRole, UserStatus};
-use aster_forge_api::{CursorPage, DateTimeIdCursor, PageLimit};
+use aster_forge_api::{CursorPage, PageLimit, StringIdCursor};
 use aster_forge_crypto as hash;
+use aster_forge_mail::MailSupersede;
 use aster_forge_utils::{id, numbers::u64_to_i64};
 
 /// Admin-facing view of one user invitation.
@@ -86,7 +90,7 @@ pub async fn create_invitation(
     email: &str,
     invited_by: i64,
 ) -> Result<AdminUserInvitationInfo> {
-    let email = aster_forge_validation::email::normalize_email(email)?;
+    let email = aster_forge_validation::email::NormalizedEmail::parse(email)?.into_string();
     LocalEmailPolicy::from_runtime_config(state.runtime_config()).check(&email)?;
 
     let token = id::new_short_token();
@@ -104,7 +108,7 @@ pub async fn create_invitation(
     let expires_in = format_mail_duration_seconds(invitation_ttl_secs);
     let site_name = branding::title_or_default(state.runtime_config());
 
-    let txn = transaction::begin(state.writer_db()).await?;
+    let txn = transaction::begin_write(state.writer_db()).await?;
     let result = async {
         ensure_email_available(&txn, &email).await?;
         for existing in user_invitation_repo::find_pending_by_email(&txn, &email).await? {
@@ -129,13 +133,15 @@ pub async fn create_invitation(
         )
         .await?;
 
-        outbox::enqueue(
-            &txn,
+        let key = mail_idempotency_key("user-invitation", &invitation.id.to_string())?;
+        let payload = MailTemplatePayload::user_invitation(
             &email,
-            None,
-            MailTemplatePayload::user_invitation(&email, &invitation_url, &site_name, &expires_in),
-        )
-        .await?;
+            &invitation_url,
+            &site_name,
+            &expires_in,
+        );
+        let request = payload.outbox_create(key, &email, None, MailSupersede::Unsent)?;
+        outbox::enqueue(state, &txn, request).await?;
 
         Ok::<_, AsterError>(invitation)
     }
@@ -143,6 +149,7 @@ pub async fn create_invitation(
     let invitation = match result {
         Ok(invitation) => {
             transaction::commit(txn).await?;
+            state.mail_outbox_wakeup().notify();
             invitation
         }
         Err(error) => {
@@ -154,21 +161,22 @@ pub async fn create_invitation(
     Ok(to_admin_info(invitation, Some(invitation_url), true))
 }
 
-/// Lists invitations for the admin console with cursor pagination; expired
-/// pending invitations are reported as expired without touching the rows.
+/// Lists invitations for the admin console with cursor pagination, newest
+/// first; expired pending invitations are reported as expired without touching
+/// the rows.
 pub async fn list_invitations(
     state: &impl SharedRuntimeState,
     limit: PageLimit,
-    after: Option<(chrono::DateTime<chrono::Utc>, i64)>,
-) -> Result<CursorPage<AdminUserInvitationInfo, DateTimeIdCursor>> {
-    let page = user_invitation_repo::list_cursor(state.writer_db(), limit, after).await?;
-    let mut infos = Vec::with_capacity(page.items.len());
-    for item in page.items {
-        let invitation = invitation_list_view(item);
-        infos.push(to_admin_info(invitation, None, false));
-    }
+    cursor: Option<(String, i64)>,
+) -> Result<CursorPage<AdminUserInvitationInfo, StringIdCursor>> {
+    let page = user_invitation_repo::find_cursor(state.writer_db(), limit, cursor).await?;
+    let items = page
+        .items
+        .into_iter()
+        .map(|item| to_admin_info(invitation_list_view(item), None, false))
+        .collect();
     Ok(CursorPage::new(
-        infos,
+        items,
         page.total,
         page.limit,
         page.next_cursor,
@@ -229,7 +237,7 @@ pub async fn accept_invitation(
     ensure_email_available(state.writer_db(), &invitation.email).await?;
     let password_hash = hash_new_password(state, password).await?;
 
-    let user = transaction::with_effects(
+    let user = transaction::with_transaction_effects(
         state.writer_db(),
         CommitEffects::new(state),
         async |txn, effects| {

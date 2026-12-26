@@ -28,7 +28,6 @@ use aster_forge_utils::{
     net::is_loopback_host,
     numbers::{u32_to_i64, u64_to_i64},
 };
-use aster_forge_validation::filename::char_count;
 
 const PASSKEY_NAME_MAX_LEN: usize = 128;
 
@@ -141,7 +140,7 @@ async fn user_handle_for_registration(
 fn normalize_passkey_name(name: Option<&str>) -> Result<String> {
     let trimmed = name.map(str::trim).filter(|value| !value.is_empty());
     let normalized = trimmed.unwrap_or("Passkey");
-    if char_count(normalized) > PASSKEY_NAME_MAX_LEN {
+    if normalized.chars().count() > PASSKEY_NAME_MAX_LEN {
         return Err(validation_error_with_code(
             ApiErrorCode::PasskeyNameTooLong,
             format!("passkey name exceeds {PASSKEY_NAME_MAX_LEN} characters"),

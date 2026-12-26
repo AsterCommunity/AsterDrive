@@ -1,7 +1,9 @@
 //! 仓储模块：`user_repo`。
 
 use crate::api::pagination::AdminUserSortBy;
-use crate::db::repository::cursor;
+use crate::db::repository::cursor::{
+    after_id, after_value, decode_cursor_value, encode_cursor_value,
+};
 use crate::errors::{AsterError, Result};
 use aster_drive_model::entities::user::{self, Entity as User};
 use aster_drive_model::types::{UserRole, UserStatus};
@@ -347,12 +349,12 @@ pub async fn migrate_policy_group_assignments<C: ConnectionTrait>(
     Ok(result.rows_affected)
 }
 
-/// Returns one admin keyset page of users with the applied filters, the
-/// filtered total count and the next `(sort value, id)` cursor.
-pub async fn find_paginated_cursor(
+/// Returns one admin cursor page of users with the applied filters, ordering
+/// and the filtered total count.
+pub async fn find_cursor(
     db: &DatabaseConnection,
     limit: PageLimit,
-    after: Option<(String, i64)>,
+    cursor: Option<(String, i64)>,
     filters: &AdminUserListFilters<'_>,
 ) -> Result<CursorPage<user::Model, StringIdCursor>> {
     let backend = db.get_database_backend();
@@ -371,115 +373,93 @@ pub async fn find_paginated_cursor(
     if let Some(status) = filters.status {
         base = base.filter(user::Column::Status.eq(status));
     }
-    let total = base.clone().count(db).await.map_err(AsterError::from)?;
-    if total == 0 {
-        return Ok(CursorPage::new(Vec::new(), 0, limit.get(), None));
-    }
 
+    let total = base.clone().count(db).await.map_err(AsterError::from)?;
     let mut q = base;
-    if let Some((value, id)) = after {
-        q = q.filter(user_cursor_condition(
-            &value,
-            id,
-            filters.sort_by,
-            filters.sort_order,
-        )?);
+    if let Some((value, id)) = cursor {
+        q = q.filter(admin_user_after(filters.sort_by, filters.sort_order, &value, id)?);
     }
     let items = apply_admin_user_sort(q, filters.sort_by, filters.sort_order)
         .limit(limit.overfetch())
         .all(db)
         .await
         .map_err(AsterError::from)?;
-    Ok(CursorPage::from_overfetch(items, total, limit, |last| {
-        StringIdCursor {
-            value: user_cursor_value(last, filters.sort_by),
-            id: last.id,
-        }
-    }))
+    let sort_by = filters.sort_by;
+    Ok(CursorPage::from_overfetch(
+        items,
+        total,
+        limit,
+        |model| StringIdCursor {
+            value: admin_user_cursor_value(model, sort_by),
+            id: model.id,
+        },
+    ))
 }
 
-fn user_cursor_value(user: &user::Model, sort_by: AdminUserSortBy) -> String {
-    match sort_by {
-        AdminUserSortBy::Id => cursor::encode_cursor_value(&user.id),
-        AdminUserSortBy::Username => cursor::encode_cursor_value(&user.username),
-        AdminUserSortBy::Email => cursor::encode_cursor_value(&user.email),
-        AdminUserSortBy::Role => cursor::encode_cursor_value(&user.role),
-        AdminUserSortBy::Status => cursor::encode_cursor_value(&user.status),
-        AdminUserSortBy::StorageUsed => cursor::encode_cursor_value(&user.storage_used),
-        AdminUserSortBy::StorageQuota => cursor::encode_cursor_value(&user.storage_quota),
-        AdminUserSortBy::CreatedAt => cursor::encode_cursor_value(&user.created_at),
-        AdminUserSortBy::UpdatedAt => cursor::encode_cursor_value(&user.updated_at),
-    }
-}
-
-fn user_cursor_condition(
+fn admin_user_after(
+    sort_by: AdminUserSortBy,
+    order: SortOrder,
     value: &str,
     id: i64,
-    sort_by: AdminUserSortBy,
-    sort_order: SortOrder,
 ) -> Result<Condition> {
     Ok(match sort_by {
         AdminUserSortBy::Id => {
-            let _: i64 = cursor::decode_cursor_value(value, "user")?;
-            cursor::after_id(user::Column::Id, id, sort_order)
+            let _: i64 = decode_cursor_value(value, "admin user")?;
+            after_id(user::Column::Id, id, order)
         }
-        AdminUserSortBy::Username => cursor::after_value(
-            user::Column::Username,
-            user::Column::Id,
-            cursor::decode_cursor_value::<String>(value, "user")?,
-            id,
-            sort_order,
-        ),
-        AdminUserSortBy::Email => cursor::after_value(
-            user::Column::Email,
-            user::Column::Id,
-            cursor::decode_cursor_value::<String>(value, "user")?,
-            id,
-            sort_order,
-        ),
-        AdminUserSortBy::Role => cursor::after_value(
-            user::Column::Role,
-            user::Column::Id,
-            cursor::decode_cursor_value::<UserRole>(value, "user")?,
-            id,
-            sort_order,
-        ),
-        AdminUserSortBy::Status => cursor::after_value(
-            user::Column::Status,
-            user::Column::Id,
-            cursor::decode_cursor_value::<UserStatus>(value, "user")?,
-            id,
-            sort_order,
-        ),
-        AdminUserSortBy::StorageUsed => cursor::after_value(
-            user::Column::StorageUsed,
-            user::Column::Id,
-            cursor::decode_cursor_value::<i64>(value, "user")?,
-            id,
-            sort_order,
-        ),
-        AdminUserSortBy::StorageQuota => cursor::after_value(
-            user::Column::StorageQuota,
-            user::Column::Id,
-            cursor::decode_cursor_value::<i64>(value, "user")?,
-            id,
-            sort_order,
-        ),
-        AdminUserSortBy::CreatedAt => cursor::after_value(
-            user::Column::CreatedAt,
-            user::Column::Id,
-            cursor::decode_cursor_value::<chrono::DateTime<chrono::Utc>>(value, "user")?,
-            id,
-            sort_order,
-        ),
-        AdminUserSortBy::UpdatedAt => cursor::after_value(
-            user::Column::UpdatedAt,
-            user::Column::Id,
-            cursor::decode_cursor_value::<chrono::DateTime<chrono::Utc>>(value, "user")?,
-            id,
-            sort_order,
-        ),
+        AdminUserSortBy::Username => {
+            let value = decode_cursor_value::<String>(value, "admin user")?;
+            after_value(user::Column::Username, user::Column::Id, value, id, order)
+        }
+        AdminUserSortBy::Email => {
+            let value = decode_cursor_value::<String>(value, "admin user")?;
+            after_value(user::Column::Email, user::Column::Id, value, id, order)
+        }
+        AdminUserSortBy::Role => {
+            let value = decode_cursor_value::<UserRole>(value, "admin user")?;
+            after_value(user::Column::Role, user::Column::Id, value, id, order)
+        }
+        AdminUserSortBy::Status => {
+            let value = decode_cursor_value::<UserStatus>(value, "admin user")?;
+            after_value(user::Column::Status, user::Column::Id, value, id, order)
+        }
+        AdminUserSortBy::StorageUsed => {
+            let value = decode_cursor_value::<i64>(value, "admin user")?;
+            after_value(user::Column::StorageUsed, user::Column::Id, value, id, order)
+        }
+        AdminUserSortBy::StorageQuota => {
+            let value = decode_cursor_value::<i64>(value, "admin user")?;
+            after_value(
+                user::Column::StorageQuota,
+                user::Column::Id,
+                value,
+                id,
+                order,
+            )
+        }
+        AdminUserSortBy::CreatedAt => {
+            let value = decode_cursor_value::<chrono::DateTime<chrono::Utc>>(value, "admin user")?;
+            after_value(user::Column::CreatedAt, user::Column::Id, value, id, order)
+        }
+        AdminUserSortBy::UpdatedAt => {
+            let value = decode_cursor_value::<chrono::DateTime<chrono::Utc>>(value, "admin user")?;
+            after_value(user::Column::UpdatedAt, user::Column::Id, value, id, order)
+        }
     })
+}
+
+fn admin_user_cursor_value(model: &user::Model, sort_by: AdminUserSortBy) -> String {
+    match sort_by {
+        AdminUserSortBy::Id => encode_cursor_value(&model.id),
+        AdminUserSortBy::Username => encode_cursor_value(&model.username),
+        AdminUserSortBy::Email => encode_cursor_value(&model.email),
+        AdminUserSortBy::Role => encode_cursor_value(&model.role),
+        AdminUserSortBy::Status => encode_cursor_value(&model.status),
+        AdminUserSortBy::StorageUsed => encode_cursor_value(&model.storage_used),
+        AdminUserSortBy::StorageQuota => encode_cursor_value(&model.storage_quota),
+        AdminUserSortBy::CreatedAt => encode_cursor_value(&model.created_at),
+        AdminUserSortBy::UpdatedAt => encode_cursor_value(&model.updated_at),
+    }
 }
 
 fn apply_admin_user_sort(

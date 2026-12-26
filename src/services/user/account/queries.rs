@@ -218,12 +218,12 @@ pub async fn get_self_info(state: &impl SharedRuntimeState, user_id: i64) -> Res
     to_user_info(state, &user, profile::AvatarAudience::SelfUser).await
 }
 
-/// Lists users for the admin console with keyset cursor pagination and the
-/// given filters, mapped to [`UserInfo`] with admin-audience profiles.
+/// Lists users for the admin console with cursor pagination and the given
+/// filters and ordering, mapped to [`UserInfo`] with admin-audience profiles.
 pub async fn list_paginated(
     state: &impl SharedRuntimeState,
     limit: PageLimit,
-    after: Option<(String, i64)>,
+    cursor: Option<(String, i64)>,
     filters: UserListFilters,
 ) -> Result<CursorPage<UserInfo, StringIdCursor>> {
     let repo_filters = user_repo::AdminUserListFilters {
@@ -233,11 +233,10 @@ pub async fn list_paginated(
         sort_by: filters.sort_by,
         sort_order: filters.sort_order,
     };
-    let page =
-        user_repo::find_paginated_cursor(state.reader_db(), limit, after, &repo_filters).await?;
-
+    let page = user_repo::find_cursor(state.reader_db(), limit, cursor, &repo_filters).await?;
+    let items = to_user_infos(state, page.items, profile::AvatarAudience::AdminUser).await?;
     Ok(CursorPage::new(
-        to_user_infos(state, page.items, profile::AvatarAudience::AdminUser).await?,
+        items,
         page.total,
         page.limit,
         page.next_cursor,

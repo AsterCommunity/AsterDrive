@@ -278,7 +278,7 @@ async fn create_external_auth_user_and_identity(
     for attempt in 0..UNIQUE_USERNAME_MAX_ATTEMPTS {
         let username = external_auth_username_candidate(&username_base, attempt);
 
-        let result = transaction::with_effects(
+        let result = transaction::with_transaction_effects(
             state.writer_db(),
             CommitEffects::new(state),
             async |txn, effects| {

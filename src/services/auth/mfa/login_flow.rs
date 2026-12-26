@@ -134,7 +134,7 @@ pub async fn complete_primary_login_or_start_mfa(
 ) -> Result<PrimaryLoginCompletion> {
     let methods = available_challenge_methods(state.writer_db(), state, user).await?;
     if methods.is_empty() {
-        let txn = transaction::begin(state.writer_db()).await?;
+        let txn = transaction::begin_write(state.writer_db()).await?;
         let current = user_repo::lock_by_id(&txn, user.id).await?;
         // First-factor verification can precede the transaction. Bind completion to exactly
         // that account generation (password rehash alone does not revoke it), and never authorize from its stale snapshot.
@@ -156,6 +156,7 @@ pub async fn complete_primary_login_or_start_mfa(
         let password_change_required = local::password_change_required_for_login(state, &current);
         if let Some(pending) = pending_link {
             crate::services::auth::external::complete_pending_link(
+                state,
                 &txn,
                 pending,
                 &current,
@@ -317,7 +318,7 @@ pub async fn send_email_code(
         .hash_password(&code)
         .await?;
 
-    let txn = transaction::begin(state.writer_db()).await?;
+    let txn = transaction::begin_write(state.writer_db()).await?;
     let result = async {
         mfa_attempt_budget_repo::lock_account(&txn, preflight_user.id).await?;
         let now = Utc::now();
@@ -398,9 +399,8 @@ pub async fn send_email_code(
     {
         let error_message = error.to_string();
         consume_email_code_after_mail_failure(state, record.id).await;
-        mail_audit::log_delivery_failed_with_db(
-            state.writer_db(),
-            state.runtime_config(),
+        mail_audit::log_delivery_failed(
+            state,
             mail_audit::MailAuditInput {
                 actor_user_id: user.id,
                 ip_address: audit_info.ip_address.as_deref(),
@@ -412,6 +412,7 @@ pub async fn send_email_code(
                 outbox_id: None,
                 attempt_count: None,
                 error: Some(&error_message),
+                correlation_id: None,
             },
         )
         .await;
@@ -431,6 +432,7 @@ pub async fn send_email_code(
             outbox_id: None,
             attempt_count: None,
             error: None,
+            correlation_id: None,
         },
     )
     .await;
@@ -573,7 +575,7 @@ pub async fn verify_challenge(
         PreparedEmailCodeVerification::Missing
     };
 
-    let txn = transaction::begin(state.writer_db()).await?;
+    let txn = transaction::begin_write(state.writer_db()).await?;
     let attempt = async {
         let user = mfa_attempt_budget_repo::lock_account(&txn, preflight_user.id).await?;
         // Preflight can do expensive password-hash preparation without holding a transaction,
@@ -689,6 +691,7 @@ pub async fn verify_challenge(
 
         if let Some(flow_id) = flow.external_recovery_flow_id {
             crate::services::auth::external::complete_pending_link(
+                state,
                 &txn,
                 &crate::services::auth::external::PendingExternalLink {
                     flow_id,

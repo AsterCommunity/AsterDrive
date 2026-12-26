@@ -11,14 +11,16 @@ use crate::errors::{AsterError, MapAsterErr, Result};
 use crate::runtime::SharedRuntimeState;
 use crate::services::auth::flow::{AuthFlowState, contact_verification_snapshot};
 use crate::services::{mail::outbox, mail::template::MailTemplatePayload};
+use aster_forge_mail::MailSupersede;
 use aster_drive_model::types::VerificationPurpose;
 use aster_drive_model::types::user::UserEmailClaimKind;
 use aster_forge_crypto as hash;
 
 use super::shared::{
     email_exists_error, ensure_email_available, ensure_resend_allowed,
-    is_active_verification_request_error, issue_contact_verification_token, map_user_email_db_err,
-    password_reset_request_allowed, resend_allowed, update_password_in_connection,
+    is_active_verification_request_error, issue_contact_verification_token, mail_idempotency_key,
+    map_user_email_db_err, password_reset_request_allowed, resend_allowed,
+    update_password_in_connection,
 };
 use super::validation::{normalize_email, validate_password};
 use super::{
@@ -63,7 +65,7 @@ pub async fn request_email_change(
         state.runtime_config(),
     );
     let site_name = branding::title_or_default(state.runtime_config());
-    let txn = transaction::begin(state.writer_db()).await?;
+    let txn = transaction::begin_write(state.writer_db()).await?;
     // Re-requesting the same pending address is a resend: its cooldown is decided on the
     // locked row so concurrent requests cannot both pass it.
     let existing = user_repo::lock_by_id(&txn, existing.id).await?;
@@ -95,14 +97,14 @@ pub async fn request_email_change(
         policy.contact_change_ttl_secs,
     )
     .await?;
-    outbox::enqueue(
-        &txn,
-        &normalized_email,
-        Some(&updated.username),
-        MailTemplatePayload::contact_change_confirmation(&updated.username, &token, &site_name),
-    )
-    .await?;
+    let key = mail_idempotency_key("contact-change", &hash::sha256_hex(token.as_bytes()))?;
+    let payload =
+        MailTemplatePayload::contact_change_confirmation(&updated.username, &token, &site_name);
+    let request =
+        payload.outbox_create(key, &normalized_email, Some(&updated.username), MailSupersede::Unsent)?;
+    outbox::enqueue(state, &txn, request).await?;
     transaction::commit(txn).await?;
+    state.mail_outbox_wakeup().notify();
 
     tracing::debug!(
         user_id = updated.id,
@@ -146,7 +148,7 @@ pub async fn resend_email_change(
     );
     let site_name = branding::title_or_default(state.runtime_config());
 
-    let txn = transaction::begin(state.writer_db()).await?;
+    let txn = transaction::begin_write(state.writer_db()).await?;
     // The cooldown is decided on the locked row so concurrent resends cannot both pass it; a
     // pending email that changed meanwhile is treated as a raced-away request.
     let locked = user_repo::lock_by_id(&txn, user.id).await?;
@@ -173,14 +175,14 @@ pub async fn resend_email_change(
         Err(err) if is_active_verification_request_error(&err) => return Ok(None),
         Err(err) => return Err(err),
     };
-    outbox::enqueue(
-        &txn,
-        &pending_email,
-        Some(&user.username),
-        MailTemplatePayload::contact_change_confirmation(&user.username, &token, &site_name),
-    )
-    .await?;
+    let key = mail_idempotency_key("contact-change", &hash::sha256_hex(token.as_bytes()))?;
+    let payload =
+        MailTemplatePayload::contact_change_confirmation(&user.username, &token, &site_name);
+    let request =
+        payload.outbox_create(key, &pending_email, Some(&user.username), MailSupersede::Unsent)?;
+    outbox::enqueue(state, &txn, request).await?;
     transaction::commit(txn).await?;
+    state.mail_outbox_wakeup().notify();
 
     Ok(Some(user_audit_info(&user)))
 }
@@ -212,7 +214,7 @@ pub async fn request_password_reset(
         state.runtime_config(),
     );
     let site_name = branding::title_or_default(state.runtime_config());
-    let txn = transaction::begin(state.writer_db()).await?;
+    let txn = transaction::begin_write(state.writer_db()).await?;
     // Eligibility and the cooldown are decided on the locked row, so two concurrent requests
     // cannot both pass the cooldown and send two mails, and a concurrent email change cannot
     // redirect the link to an address the account no longer owns.
@@ -250,14 +252,17 @@ pub async fn request_password_reset(
         }
         Err(err) => return Err(err),
     };
-    outbox::enqueue(
-        &txn,
+    let key = mail_idempotency_key("password-reset", &hash::sha256_hex(token.as_bytes()))?;
+    let payload = MailTemplatePayload::password_reset(&user.username, &token, &site_name);
+    let request = payload.outbox_create(
+        key,
         &user.email,
         Some(&user.username),
-        MailTemplatePayload::password_reset(&user.username, &token, &site_name),
-    )
-    .await?;
+        MailSupersede::Unsent,
+    )?;
+    outbox::enqueue(state, &txn, request).await?;
     transaction::commit(txn).await?;
+    state.mail_outbox_wakeup().notify();
 
     tracing::debug!(user_id = user.id, "enqueued password reset");
     Ok(PasswordResetRequestResult {
@@ -303,7 +308,7 @@ pub async fn confirm_password_reset(
         .hash_password(new_password)
         .await?;
 
-    let txn = transaction::begin(state.writer_db()).await?;
+    let txn = transaction::begin_write(state.writer_db()).await?;
     let existing_user = user_repo::lock_by_id(&txn, record.user_id).await?;
     if !existing_user.status.is_active() {
         return Err(AsterError::auth_forbidden("account is disabled"));
@@ -324,14 +329,17 @@ pub async fn confirm_password_reset(
 
     let updated = update_password_in_connection(&txn, existing_user, new_password_hash).await?;
     let site_name = branding::title_or_default(state.runtime_config());
-    outbox::enqueue(
-        &txn,
+    let key = mail_idempotency_key("password-reset-notice", &record.id.to_string())?;
+    let payload = MailTemplatePayload::password_reset_notice(&updated.username, &site_name);
+    let request = payload.outbox_create(
+        key,
         &updated.email,
         Some(&updated.username),
-        MailTemplatePayload::password_reset_notice(&updated.username, &site_name),
-    )
-    .await?;
+        MailSupersede::Never,
+    )?;
+    outbox::enqueue(state, &txn, request).await?;
     transaction::commit(txn).await?;
+    state.mail_outbox_wakeup().notify();
     tracing::debug!(
         user_id = updated.id,
         session_version = updated.session_version,
@@ -369,7 +377,7 @@ pub async fn confirm_contact_verification(
     let user_id = record.user_id;
     tracing::debug!(user_id, purpose = ?purpose, "loaded contact verification record");
 
-    let txn = transaction::begin(state.writer_db()).await?;
+    let txn = transaction::begin_write(state.writer_db()).await?;
     let existing_user = user_repo::lock_by_id(&txn, user_id).await?;
     if !existing_user.status.is_active() {
         return Err(AsterError::auth_forbidden("account is disabled"));
@@ -386,6 +394,7 @@ pub async fn confirm_contact_verification(
     }
 
     let now = Utc::now();
+    let mut enqueued_notice = false;
     let consumed =
         contact_verification_token_repo::mark_consumed_if_unused(&txn, record.id).await?;
     if !consumed {
@@ -443,18 +452,21 @@ pub async fn confirm_contact_verification(
                 active.updated_at = Set(now);
                 active.update(&txn).await.map_err(map_user_email_db_err)?;
                 if let Some(previous_email) = previous_email.as_deref() {
-                    outbox::enqueue(
-                        &txn,
+                    let key = mail_idempotency_key("contact-change-notice", &record.id.to_string())?;
+                    let payload = MailTemplatePayload::contact_change_notice(
+                        &username,
+                        previous_email,
+                        &target,
+                        &site_name,
+                    );
+                    let request = payload.outbox_create(
+                        key,
                         previous_email,
                         Some(&username),
-                        MailTemplatePayload::contact_change_notice(
-                            &username,
-                            previous_email,
-                            &target,
-                            &site_name,
-                        ),
-                    )
-                    .await?;
+                        MailSupersede::Never,
+                    )?;
+                    outbox::enqueue(state, &txn, request).await?;
+                    enqueued_notice = true;
                 }
             }
         }
@@ -465,6 +477,9 @@ pub async fn confirm_contact_verification(
         }
     }
     transaction::commit(txn).await?;
+    if enqueued_notice {
+        state.mail_outbox_wakeup().notify();
+    }
 
     tracing::debug!(user_id, purpose = ?purpose, "confirmed contact verification");
     Ok(ContactVerificationConfirmResult {

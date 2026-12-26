@@ -71,7 +71,7 @@ pub async fn revoke_auth_session(
     session_id: &str,
     current_refresh_jti: Option<&str>,
 ) -> Result<bool> {
-    let txn = transaction::begin(state.writer_db()).await?;
+    let txn = transaction::begin_write(state.writer_db()).await?;
     let result = async {
         let session = auth_session_repo::find_by_id_for_user(&txn, user_id, session_id)
             .await?
@@ -106,7 +106,7 @@ pub async fn revoke_other_auth_sessions(
     user_id: i64,
     current_refresh_jti: &str,
 ) -> Result<u64> {
-    let txn = transaction::begin(state.writer_db()).await?;
+    let txn = transaction::begin_write(state.writer_db()).await?;
     let result = async {
         let current_session = auth_session_repo::find_by_refresh_jti(&txn, current_refresh_jti)
             .await?
@@ -164,7 +164,7 @@ pub async fn revoke_user_sessions(
     user_id: i64,
 ) -> Result<UserAuditInfo> {
     tracing::debug!(user_id, "revoking user sessions");
-    let txn = transaction::begin(state.writer_db()).await?;
+    let txn = transaction::begin_write(state.writer_db()).await?;
     let result = async {
         let user = user_repo::find_by_id(&txn, user_id).await?;
         // Atomic advancement shares the refresh/password/MFA invalidation boundary.
