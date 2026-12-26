@@ -116,7 +116,7 @@ pub(super) async fn build_dispatch_test_state() -> crate::runtime::PrimaryAppSta
         cache,
         config_sync: aster_forge_config::ConfigSyncRuntime::disabled_for_test("aster_drive"),
         metrics: aster_drive_metrics::NoopMetrics::arc(),
-        mail_sender: aster_forge_mail::memory_sender(),
+        mail_sender: aster_forge_mail::testing::MemoryMailSender::default().sender(),
         storage_change_bus,
         storage_event_streams: Default::default(),
         background_task_dispatch_wakeup: aster_forge_tasks::TaskWakeup::default(),

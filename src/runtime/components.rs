@@ -286,10 +286,6 @@ pub(crate) fn server_lifecycle_audit<S: SharedRuntimeState>(
     .ok()
 }
 
-fn to_io_error(error: impl std::fmt::Display) -> io::Error {
-    io::Error::other(error.to_string())
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
