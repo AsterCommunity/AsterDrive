@@ -88,5 +88,7 @@
 	"settings_item_mail_template_user_invitation_html_label": "用户邀请 HTML 正文",
 	"settings_item_mail_template_user_invitation_html_desc": "邀请新用户加入站点时发送邮件的 HTML 模板。建议提供完整 HTML 文档，以获得更好的客户端兼容性",
 	"settings_item_mail_outbox_dispatch_interval_secs_label": "邮件队列扫描间隔",
-	"settings_item_mail_outbox_dispatch_interval_secs_desc": "系统每隔多久扫描一次待发送的事务邮件队列，并尝试派发已经可以发送的邮件。数值越小，排队邮件发得越快，但轮询也会更频繁"
+	"settings_item_mail_outbox_dispatch_interval_secs_desc": "系统每隔多久扫描一次待发送的事务邮件队列，并尝试派发已经可以发送的邮件。数值越小，排队邮件发得越快，但轮询也会更频繁",
+	"settings_item_mail_outbox_retention_days_label": "已结束邮件保留天数",
+	"settings_item_mail_outbox_retention_days_desc": "已发送、失败或已被取代的邮件队列记录在被永久删除前保留的天数；设为 0 表示永久保留"
 }

@@ -8,12 +8,13 @@ use aster_drive_model::types::AuditAction;
 use aster_forge_config::system::{
     ConfigGroup, ConfigReadError, ConfigValueType, SettingValue, SyncConfigSnapshot,
 };
+use aster_forge_tasks::RetentionDays;
 use aster_forge_utils::setting::{Bounded, NonNegative, Switch};
 
 use crate::config::RuntimeConfig;
+use crate::config::bool_like::parse_bool_like;
 use crate::config::definitions::{CONFIG_CATEGORY_AUDIT, Product};
 use crate::config::settings::{SettingValueError, SettingValueProblem, read_or_default};
-use crate::config::bool_like::parse_bool_like;
 use crate::errors::{AsterError, Result};
 
 aster_forge_config::define_config_group! {
@@ -30,7 +31,7 @@ aster_forge_config::define_config_group! {
         .in_category(CONFIG_CATEGORY_AUDIT)
         .described("Enable audit log recording");
     /// Audit log retention in days; 0 keeps the records forever.
-    pub const AUDIT_LOG_RETENTION_DAYS: Bounded<NonNegative> = ("audit_log_retention_days", Bounded::new::<90>)
+    pub const AUDIT_LOG_RETENTION_DAYS: RetentionDays = ("audit_log_retention_days", RetentionDays::new::<90>)
         .i18n("settings_item_audit_log_retention_days_label", "settings_item_audit_log_retention_days_desc")
         .in_category(CONFIG_CATEGORY_AUDIT)
         .described("Audit log retention in days; 0 keeps the records forever");

@@ -1,15 +1,20 @@
 //! Typed Settings for background work, archive processing and resource limits.
 
 use aster_forge_config::system::ConfigGroup;
+use aster_forge_tasks::{RetentionDays, UpkeepInterval};
 use aster_forge_utils::setting::{Bounded, NonNegative, Positive, Switch};
 
 use crate::config::definitions::{
     CONFIG_CATEGORY_FILE_PROCESSING_ARCHIVE_BUILD, CONFIG_CATEGORY_FILE_PROCESSING_ARCHIVE_EXTRACT,
     CONFIG_CATEGORY_FILE_PROCESSING_ARCHIVE_PREVIEW, CONFIG_CATEGORY_RUNTIME_BACKGROUND_TASK,
-    CONFIG_CATEGORY_RUNTIME_LIMITS, CONFIG_CATEGORY_RUNTIME_MAIL, CONFIG_CATEGORY_RUNTIME_MAINTENANCE,
-    CONFIG_CATEGORY_RUNTIME_SHARE_STREAM, CONFIG_CATEGORY_STORAGE, Product,
+    CONFIG_CATEGORY_RUNTIME_LIMITS, CONFIG_CATEGORY_RUNTIME_MAIL,
+    CONFIG_CATEGORY_RUNTIME_MAINTENANCE, CONFIG_CATEGORY_RUNTIME_SHARE_STREAM,
+    CONFIG_CATEGORY_STORAGE, Product,
 };
-use crate::config::settings::{AttemptsBounds, ClusterConcurrency, IdleDispatchInterval, ListLimitBounds, ShareStreamTtlBounds, TaskConcurrencyBounds};
+use crate::config::settings::{
+    AttemptsBounds, ClusterConcurrency, IdleDispatchInterval, ListLimitBounds,
+    ShareStreamTtlBounds, TaskConcurrencyBounds,
+};
 
 aster_forge_config::define_config_group! {
     /// The runtime settings of this domain.
@@ -18,6 +23,10 @@ aster_forge_config::define_config_group! {
         .i18n("settings_item_mail_outbox_dispatch_interval_secs_label", "settings_item_mail_outbox_dispatch_interval_secs_desc")
         .in_category(CONFIG_CATEGORY_RUNTIME_MAIL)
         .described("Seconds between mail outbox dispatch polls");
+    pub const MAIL_OUTBOX_RETENTION_DAYS: RetentionDays = ("mail_outbox_retention_days", RetentionDays::new::<30>)
+        .i18n("settings_item_mail_outbox_retention_days_label", "settings_item_mail_outbox_retention_days_desc")
+        .in_category(CONFIG_CATEGORY_RUNTIME_MAIL)
+        .described("Days a delivered, failed or superseded mail outbox row is kept; 0 keeps them forever; read by Forge's mail outbox upkeep on every run");
     pub const BACKGROUND_TASK_DISPATCH_INTERVAL_SECS: Bounded<IdleDispatchInterval> = ("background_task_dispatch_interval_secs", Bounded::new::<5>)
         .i18n("settings_item_background_task_dispatch_interval_secs_label", "settings_item_background_task_dispatch_interval_secs_desc")
         .in_category(CONFIG_CATEGORY_RUNTIME_BACKGROUND_TASK)
@@ -70,10 +79,10 @@ aster_forge_config::define_config_group! {
         .i18n("settings_item_share_stream_session_ttl_secs_label", "settings_item_share_stream_session_ttl_secs_desc")
         .in_category(CONFIG_CATEGORY_RUNTIME_SHARE_STREAM)
         .described("Lifetime in seconds for shared file stream sessions");
-    pub const MAINTENANCE_CLEANUP_INTERVAL_SECS: Bounded<Positive> = ("maintenance_cleanup_interval_secs", Bounded::new::<3600>)
+    pub const MAINTENANCE_CLEANUP_INTERVAL_SECS: UpkeepInterval = ("maintenance_cleanup_interval_secs", UpkeepInterval::secs::<3600>)
         .i18n("settings_item_maintenance_cleanup_interval_secs_label", "settings_item_maintenance_cleanup_interval_secs_desc")
         .in_category(CONFIG_CATEGORY_RUNTIME_MAINTENANCE)
-        .described("Seconds between periodic maintenance cleanup runs");
+        .described("Seconds between periodic maintenance cleanup runs, and the interval of every Forge domain's upkeep (60 seconds to one day)");
     pub const BLOB_RECONCILE_INTERVAL_SECS: Bounded<Positive> = ("blob_reconcile_interval_secs", Bounded::new::<21600>)
         .i18n("settings_item_blob_reconcile_interval_secs_label", "settings_item_blob_reconcile_interval_secs_desc")
         .in_category(CONFIG_CATEGORY_RUNTIME_MAINTENANCE)
@@ -106,6 +115,10 @@ aster_forge_config::define_config_group! {
         .i18n("settings_item_task_retention_hours_label", "settings_item_task_retention_hours_desc")
         .in_category(CONFIG_CATEGORY_RUNTIME_BACKGROUND_TASK)
         .described("Hours before temporary background task artifacts expire; task records remain as history");
+    pub const TASK_RETENTION_DAYS: RetentionDays = ("task_retention_days", RetentionDays::new::<1>)
+        .i18n("settings_item_task_retention_days_label", "settings_item_task_retention_days_desc")
+        .in_category(CONFIG_CATEGORY_RUNTIME_BACKGROUND_TASK)
+        .described("Days a finished background task is kept; 0 keeps them forever; read by Forge's task queue upkeep on every run");
     pub const DEFAULT_STORAGE_QUOTA: Bounded<NonNegative> = ("default_storage_quota", Bounded::new::<0>)
         .i18n("settings_item_default_storage_quota_label", "settings_item_default_storage_quota_desc")
         .in_category(CONFIG_CATEGORY_STORAGE)
@@ -209,39 +222,52 @@ aster_forge_config::define_config_group! {
 }
 
 pub const MAIL_OUTBOX_DISPATCH_INTERVAL_SECS_KEY: &str = MAIL_OUTBOX_DISPATCH_INTERVAL_SECS.key();
-pub const BACKGROUND_TASK_DISPATCH_INTERVAL_SECS_KEY: &str = BACKGROUND_TASK_DISPATCH_INTERVAL_SECS.key();
-pub const BACKGROUND_TASK_DISPATCH_IDLE_MAX_INTERVAL_SECS_KEY: &str = BACKGROUND_TASK_DISPATCH_IDLE_MAX_INTERVAL_SECS.key();
+pub const MAIL_OUTBOX_RETENTION_DAYS_KEY: &str = MAIL_OUTBOX_RETENTION_DAYS.key();
+pub const BACKGROUND_TASK_DISPATCH_INTERVAL_SECS_KEY: &str =
+    BACKGROUND_TASK_DISPATCH_INTERVAL_SECS.key();
+pub const BACKGROUND_TASK_DISPATCH_IDLE_MAX_INTERVAL_SECS_KEY: &str =
+    BACKGROUND_TASK_DISPATCH_IDLE_MAX_INTERVAL_SECS.key();
 pub const TASK_FALLBACK_CLUSTER_CONCURRENCY_KEY: &str = TASK_FALLBACK_CLUSTER_CONCURRENCY.key();
 pub const TASK_ARCHIVE_CLUSTER_CONCURRENCY_KEY: &str = TASK_ARCHIVE_CLUSTER_CONCURRENCY.key();
 pub const TASK_THUMBNAIL_CLUSTER_CONCURRENCY_KEY: &str = TASK_THUMBNAIL_CLUSTER_CONCURRENCY.key();
-pub const TASK_OFFLINE_DOWNLOAD_CLUSTER_CONCURRENCY_KEY: &str = TASK_OFFLINE_DOWNLOAD_CLUSTER_CONCURRENCY.key();
-pub const TASK_STORAGE_MIGRATION_CLUSTER_CONCURRENCY_KEY: &str = TASK_STORAGE_MIGRATION_CLUSTER_CONCURRENCY.key();
+pub const TASK_OFFLINE_DOWNLOAD_CLUSTER_CONCURRENCY_KEY: &str =
+    TASK_OFFLINE_DOWNLOAD_CLUSTER_CONCURRENCY.key();
+pub const TASK_STORAGE_MIGRATION_CLUSTER_CONCURRENCY_KEY: &str =
+    TASK_STORAGE_MIGRATION_CLUSTER_CONCURRENCY.key();
 pub const BACKGROUND_TASK_MAX_CONCURRENCY_KEY: &str = BACKGROUND_TASK_MAX_CONCURRENCY.key();
-pub const BACKGROUND_TASK_ARCHIVE_MAX_CONCURRENCY_KEY: &str = BACKGROUND_TASK_ARCHIVE_MAX_CONCURRENCY.key();
-pub const BACKGROUND_TASK_THUMBNAIL_MAX_CONCURRENCY_KEY: &str = BACKGROUND_TASK_THUMBNAIL_MAX_CONCURRENCY.key();
-pub const BACKGROUND_TASK_STORAGE_MIGRATION_MAX_CONCURRENCY_KEY: &str = BACKGROUND_TASK_STORAGE_MIGRATION_MAX_CONCURRENCY.key();
+pub const BACKGROUND_TASK_ARCHIVE_MAX_CONCURRENCY_KEY: &str =
+    BACKGROUND_TASK_ARCHIVE_MAX_CONCURRENCY.key();
+pub const BACKGROUND_TASK_THUMBNAIL_MAX_CONCURRENCY_KEY: &str =
+    BACKGROUND_TASK_THUMBNAIL_MAX_CONCURRENCY.key();
+pub const BACKGROUND_TASK_STORAGE_MIGRATION_MAX_CONCURRENCY_KEY: &str =
+    BACKGROUND_TASK_STORAGE_MIGRATION_MAX_CONCURRENCY.key();
 pub const BACKGROUND_TASK_MAX_ATTEMPTS_KEY: &str = BACKGROUND_TASK_MAX_ATTEMPTS.key();
 pub const SHARE_STREAM_SESSION_TTL_SECS_KEY: &str = SHARE_STREAM_SESSION_TTL_SECS.key();
 pub const MAINTENANCE_CLEANUP_INTERVAL_SECS_KEY: &str = MAINTENANCE_CLEANUP_INTERVAL_SECS.key();
 pub const BLOB_RECONCILE_INTERVAL_SECS_KEY: &str = BLOB_RECONCILE_INTERVAL_SECS.key();
-pub const REMOTE_NODE_HEALTH_TEST_INTERVAL_SECS_KEY: &str = REMOTE_NODE_HEALTH_TEST_INTERVAL_SECS.key();
+pub const REMOTE_NODE_HEALTH_TEST_INTERVAL_SECS_KEY: &str =
+    REMOTE_NODE_HEALTH_TEST_INTERVAL_SECS.key();
 pub const TEAM_MEMBER_LIST_MAX_LIMIT_KEY: &str = TEAM_MEMBER_LIST_MAX_LIMIT.key();
 pub const TASK_LIST_MAX_LIMIT_KEY: &str = TASK_LIST_MAX_LIMIT.key();
 pub const MAX_VERSIONS_PER_FILE_KEY: &str = MAX_VERSIONS_PER_FILE.key();
 pub const TRASH_RETENTION_DAYS_KEY: &str = TRASH_RETENTION_DAYS.key();
 pub const TEAM_ARCHIVE_RETENTION_DAYS_KEY: &str = TEAM_ARCHIVE_RETENTION_DAYS.key();
 pub const TASK_RETENTION_HOURS_KEY: &str = TASK_RETENTION_HOURS.key();
+pub const TASK_RETENTION_DAYS_KEY: &str = TASK_RETENTION_DAYS.key();
 pub const DEFAULT_STORAGE_QUOTA_KEY: &str = DEFAULT_STORAGE_QUOTA.key();
 pub const ARCHIVE_EXTRACT_MAX_SOURCE_BYTES_KEY: &str = ARCHIVE_EXTRACT_MAX_SOURCE_BYTES.key();
 pub const ARCHIVE_EXTRACT_MAX_STAGING_BYTES_KEY: &str = ARCHIVE_EXTRACT_MAX_STAGING_BYTES.key();
-pub const ARCHIVE_EXTRACT_MAX_UNCOMPRESSED_BYTES_KEY: &str = ARCHIVE_EXTRACT_MAX_UNCOMPRESSED_BYTES.key();
+pub const ARCHIVE_EXTRACT_MAX_UNCOMPRESSED_BYTES_KEY: &str =
+    ARCHIVE_EXTRACT_MAX_UNCOMPRESSED_BYTES.key();
 pub const ARCHIVE_EXTRACT_MAX_ENTRIES_KEY: &str = ARCHIVE_EXTRACT_MAX_ENTRIES.key();
 pub const ARCHIVE_EXTRACT_MAX_FILES_KEY: &str = ARCHIVE_EXTRACT_MAX_FILES.key();
 pub const ARCHIVE_EXTRACT_MAX_DIRECTORIES_KEY: &str = ARCHIVE_EXTRACT_MAX_DIRECTORIES.key();
 pub const ARCHIVE_EXTRACT_MAX_DEPTH_KEY: &str = ARCHIVE_EXTRACT_MAX_DEPTH.key();
 pub const ARCHIVE_EXTRACT_MAX_PATH_BYTES_KEY: &str = ARCHIVE_EXTRACT_MAX_PATH_BYTES.key();
-pub const ARCHIVE_EXTRACT_MAX_COMPRESSION_RATIO_KEY: &str = ARCHIVE_EXTRACT_MAX_COMPRESSION_RATIO.key();
-pub const ARCHIVE_EXTRACT_MAX_ENTRY_COMPRESSION_RATIO_KEY: &str = ARCHIVE_EXTRACT_MAX_ENTRY_COMPRESSION_RATIO.key();
+pub const ARCHIVE_EXTRACT_MAX_COMPRESSION_RATIO_KEY: &str =
+    ARCHIVE_EXTRACT_MAX_COMPRESSION_RATIO.key();
+pub const ARCHIVE_EXTRACT_MAX_ENTRY_COMPRESSION_RATIO_KEY: &str =
+    ARCHIVE_EXTRACT_MAX_ENTRY_COMPRESSION_RATIO.key();
 pub const ARCHIVE_EXTRACT_MAX_DURATION_SECS_KEY: &str = ARCHIVE_EXTRACT_MAX_DURATION_SECS.key();
 pub const ARCHIVE_PREVIEW_ENABLED_KEY: &str = ARCHIVE_PREVIEW_ENABLED.key();
 pub const ARCHIVE_PREVIEW_USER_ENABLED_KEY: &str = ARCHIVE_PREVIEW_USER_ENABLED.key();
@@ -254,5 +280,6 @@ pub const ARCHIVE_COMPRESS_ENABLED_KEY: &str = ARCHIVE_COMPRESS_ENABLED.key();
 pub const ARCHIVE_DOWNLOAD_USER_ENABLED_KEY: &str = ARCHIVE_DOWNLOAD_USER_ENABLED.key();
 pub const ARCHIVE_DOWNLOAD_SHARE_ENABLED_KEY: &str = ARCHIVE_DOWNLOAD_SHARE_ENABLED.key();
 pub const ARCHIVE_BUILD_MAX_ENTRIES_KEY: &str = ARCHIVE_BUILD_MAX_ENTRIES.key();
-pub const ARCHIVE_BUILD_MAX_TOTAL_SOURCE_BYTES_KEY: &str = ARCHIVE_BUILD_MAX_TOTAL_SOURCE_BYTES.key();
+pub const ARCHIVE_BUILD_MAX_TOTAL_SOURCE_BYTES_KEY: &str =
+    ARCHIVE_BUILD_MAX_TOTAL_SOURCE_BYTES.key();
 pub const ARCHIVE_BUILD_MAX_TEMP_BYTES_KEY: &str = ARCHIVE_BUILD_MAX_TEMP_BYTES.key();
