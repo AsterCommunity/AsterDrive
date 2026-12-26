@@ -16,7 +16,7 @@ use crate::services::user::{account, profile::AvatarAudience};
 
 /// Converts one Forge list page's entries into Drive's task entries, decoding
 /// each task's kind and joining its owner and creator summary.
-pub(super) async fn hydrate_page(
+pub(crate) async fn hydrate_page(
     state: &impl SharedRuntimeState,
     entries: Vec<ForgeTaskEntry>,
 ) -> Result<Vec<TaskEntry>> {

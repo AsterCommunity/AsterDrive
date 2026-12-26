@@ -30,7 +30,8 @@ const UPLOAD_CLEANUP: ScheduledTaskName = ScheduledTaskName::new("upload-cleanup
 const COMPLETED_UPLOAD_CLEANUP: ScheduledTaskName =
     ScheduledTaskName::new("completed-upload-cleanup");
 const BLOB_RECONCILE: ScheduledTaskName = ScheduledTaskName::new("blob-reconcile");
-const SYSTEM_HEALTH_CHECK: ScheduledTaskName = ScheduledTaskName::new("system-health-check");
+/// Scheduled name of the system health check; the admin overview reads its run status.
+pub const SYSTEM_HEALTH_CHECK: ScheduledTaskName = ScheduledTaskName::new("system-health-check");
 const TRASH_CLEANUP: ScheduledTaskName = ScheduledTaskName::new("trash-cleanup");
 const TEAM_ARCHIVE_CLEANUP: ScheduledTaskName = ScheduledTaskName::new("team-archive-cleanup");
 const LOCK_CLEANUP: ScheduledTaskName = ScheduledTaskName::new("lock-cleanup");

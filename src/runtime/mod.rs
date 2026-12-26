@@ -205,6 +205,9 @@ pub trait TaskRuntimeState: SharedRuntimeState {
     /// Forge's task queue over the product namespace.
     fn task_queue(&self) -> &aster_forge_tasks::TaskQueue;
 
+    /// Forge-owned scheduled task catalog store.
+    fn scheduled_task_store(&self) -> &aster_forge_tasks::ScheduledTaskDbStore;
+
     /// Wakeup signal that interrupts background task idle backoff.
     fn task_wakeup(&self) -> &aster_forge_tasks::TaskWakeup;
 }
@@ -448,6 +451,10 @@ impl RemoteProtocolRuntimeState for PrimaryAppState {
 impl TaskRuntimeState for PrimaryAppState {
     fn task_queue(&self) -> &aster_forge_tasks::TaskQueue {
         &self.task_queue
+    }
+
+    fn scheduled_task_store(&self) -> &aster_forge_tasks::ScheduledTaskDbStore {
+        &self.scheduled_task_store
     }
 
     fn task_wakeup(&self) -> &aster_forge_tasks::TaskWakeup {
