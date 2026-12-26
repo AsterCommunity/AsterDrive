@@ -17,6 +17,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- **WebDAV：修正 RFC 偏差、文件夹移动、原地重命名与无条件 PUT** — WebDAV 现在运行在 Forge 协议引擎上（LOCK/UNLOCK、PUT、MKCOL、配额判断与递归 COPY/MOVE/DELETE 由 Forge 执行，Drive 只实现存储端口）。超出配额返回 `507` 并带 `DAV:quota-not-exceeded`，其他存储上限是普通 `507`；对受保护属性的 PROPPATCH 返回 `403` 并带 `DAV:cannot-modify-protected-property`，同批其他属性返回 `424`；集合不再发送强 ETag（不再用秒级 `dir-` 标签）。COPY 到已有文件改为原地更新（RFC 3253 §1.7），不再删除再重建，保留文件 id 与版本历史。文件夹 MOVE 保留文件夹行，因此基于它的文件夹分享、上传会话和 WebDAV 账号 root 继续可用（#854）。只改变大小写或 Unicode 形式的 MOVE 为原地重命名（同 id，`Overwrite: F` 也接受），COPY/MOVE 到同一路径返回 `403` 且不删除源（#856）。锁拒绝在 `DAV:lock-token-submitted` 中给出真实锁根，COPY/MOVE 先做授权再评估前置条件（#853）。LOCK 刷新在事务内复查过期，过期锁返回 `412`（#950）。无条件 PUT 在最终事务内解析目标：上传期间被编辑、删除或新出现的文件按起始时刻处理，父目录消失则返回 `409`（#861）。
+
 - **REST API 拒绝 WebDAV 无法写成 XML 的属性名** — `PUT /api/v1/properties/{entity_type}/{entity_id}` 此前只校验 `namespace` 与 `name` 的长度，`my prop`、`1abc` 这类名字会让包含该文件或其父目录的 WebDAV `allprop`/`propname` PROPFIND 无法把属性名写成 XML 元素而失败。现在 API 用 `aster_forge_xml::is_valid_xml_local_name` 校验 `name`，用 `is_valid_xml_namespace_name` 校验非空 `namespace`，不合法时返回 `400` 且错误消息指出是哪个字段；空 `namespace` 仍允许。已按旧名存储的属性仍可通过 REST 列出和删除，PROPFIND 会跳过它们并记录警告。（#863）
 
 ## [v0.7.4] - 2026-12-22
