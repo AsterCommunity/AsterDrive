@@ -1352,10 +1352,7 @@ pub async fn configure_test_password_hash_runtime(
         )
         .unwrap(),
     );
-    runtime_config
-        .reload(state.system_config())
-        .await
-        .unwrap();
+    runtime_config.reload(state.system_config()).await.unwrap();
     state.runtime_config = runtime_config;
 }
 

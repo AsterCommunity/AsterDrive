@@ -64,7 +64,12 @@ impl MigrationTrait for Migration {
         rebuild_task_resource_publications(manager).await?;
         if has_legacy && manager.has_table(LEGACY_TABLE).await? {
             manager
-                .drop_table(Table::drop().table(Alias::new(LEGACY_TABLE)).if_exists().to_owned())
+                .drop_table(
+                    Table::drop()
+                        .table(Alias::new(LEGACY_TABLE))
+                        .if_exists()
+                        .to_owned(),
+                )
                 .await?;
         }
         Ok(())
@@ -72,8 +77,7 @@ impl MigrationTrait for Migration {
 
     async fn down(&self, _manager: &SchemaManager) -> Result<(), DbErr> {
         Err(DbErr::Migration(
-            "the Forge background task import is one-way; restore a pre-upgrade backup"
-                .to_owned(),
+            "the Forge background task import is one-way; restore a pre-upgrade backup".to_owned(),
         ))
     }
 }
@@ -98,8 +102,16 @@ async fn ensure_owners_table(manager: &SchemaManager<'_>) -> Result<(), DbErr> {
                         .big_integer()
                         .null(),
                 )
-                .col(ColumnDef::new(BackgroundTaskOwners::TeamId).big_integer().null())
-                .col(ColumnDef::new(BackgroundTaskOwners::ShareId).big_integer().null())
+                .col(
+                    ColumnDef::new(BackgroundTaskOwners::TeamId)
+                        .big_integer()
+                        .null(),
+                )
+                .col(
+                    ColumnDef::new(BackgroundTaskOwners::ShareId)
+                        .big_integer()
+                        .null(),
+                )
                 .foreign_key(
                     ForeignKey::create()
                         .name("fk_background_task_owners_task")
@@ -115,7 +127,10 @@ async fn ensure_owners_table(manager: &SchemaManager<'_>) -> Result<(), DbErr> {
 async fn copy_owners_from_legacy(manager: &SchemaManager<'_>) -> Result<(), DbErr> {
     let mut select = Query::select();
     select
-        .expr_as(Expr::col((Alias::new("b"), Alias::new("id"))), Alias::new("task_id"))
+        .expr_as(
+            Expr::col((Alias::new("b"), Alias::new("id"))),
+            Alias::new("task_id"),
+        )
         .expr_as(
             Expr::col((Alias::new("b"), Alias::new("creator_user_id"))),
             Alias::new("creator_user_id"),
@@ -139,18 +154,16 @@ async fn copy_owners_from_legacy(manager: &SchemaManager<'_>) -> Result<(), DbEr
                 )
                 .to_owned(),
         ))
-        .and_where(
-            Expr::not_exists(
-                Query::select()
-                    .expr(Expr::val(1))
-                    .from_as(Alias::new(OWNERS_TABLE), Alias::new("o"))
-                    .and_where(
-                        Expr::col((Alias::new("o"), Alias::new("task_id")))
-                            .equals((Alias::new("b"), Alias::new("id"))),
-                    )
-                    .to_owned(),
-            ),
-        );
+        .and_where(Expr::not_exists(
+            Query::select()
+                .expr(Expr::val(1))
+                .from_as(Alias::new(OWNERS_TABLE), Alias::new("o"))
+                .and_where(
+                    Expr::col((Alias::new("o"), Alias::new("task_id")))
+                        .equals((Alias::new("b"), Alias::new("id"))),
+                )
+                .to_owned(),
+        ));
     let mut insert = Query::insert();
     insert
         .into_table(Alias::new(OWNERS_TABLE))
@@ -199,30 +212,82 @@ async fn rebuild_storage_migration_checkpoints(manager: &SchemaManager<'_>) -> R
                         .not_null()
                         .primary_key(),
                 )
-                .col(ColumnDef::new(Alias::new("source_policy_id")).big_integer().not_null())
-                .col(ColumnDef::new(Alias::new("target_policy_id")).big_integer().not_null())
-                .col(ColumnDef::new(Alias::new("plan_hash")).string_len(64).not_null())
-                .col(ColumnDef::new(Alias::new("stage")).string_len(32).not_null())
+                .col(
+                    ColumnDef::new(Alias::new("source_policy_id"))
+                        .big_integer()
+                        .not_null(),
+                )
+                .col(
+                    ColumnDef::new(Alias::new("target_policy_id"))
+                        .big_integer()
+                        .not_null(),
+                )
+                .col(
+                    ColumnDef::new(Alias::new("plan_hash"))
+                        .string_len(64)
+                        .not_null(),
+                )
+                .col(
+                    ColumnDef::new(Alias::new("stage"))
+                        .string_len(32)
+                        .not_null(),
+                )
                 .col(
                     ColumnDef::new(Alias::new("last_processed_blob_id"))
                         .big_integer()
                         .not_null()
                         .default(0),
                 )
-                .col(ColumnDef::new(Alias::new("scanned_blobs")).big_integer().not_null().default(0))
-                .col(ColumnDef::new(Alias::new("migrated_blobs")).big_integer().not_null().default(0))
-                .col(ColumnDef::new(Alias::new("merged_blobs")).big_integer().not_null().default(0))
-                .col(ColumnDef::new(Alias::new("skipped_blobs")).big_integer().not_null().default(0))
-                .col(ColumnDef::new(Alias::new("failed_blobs")).big_integer().not_null().default(0))
-                .col(ColumnDef::new(Alias::new("migrated_bytes")).big_integer().not_null().default(0))
-                .col(ColumnDef::new(Alias::new("last_error")).text().null())
                 .col(
-                    aster_forge_db_migration::utc_date_time_column(manager, Alias::new("created_at"))
-                        .not_null(),
+                    ColumnDef::new(Alias::new("scanned_blobs"))
+                        .big_integer()
+                        .not_null()
+                        .default(0),
                 )
                 .col(
-                    aster_forge_db_migration::utc_date_time_column(manager, Alias::new("updated_at"))
-                        .not_null(),
+                    ColumnDef::new(Alias::new("migrated_blobs"))
+                        .big_integer()
+                        .not_null()
+                        .default(0),
+                )
+                .col(
+                    ColumnDef::new(Alias::new("merged_blobs"))
+                        .big_integer()
+                        .not_null()
+                        .default(0),
+                )
+                .col(
+                    ColumnDef::new(Alias::new("skipped_blobs"))
+                        .big_integer()
+                        .not_null()
+                        .default(0),
+                )
+                .col(
+                    ColumnDef::new(Alias::new("failed_blobs"))
+                        .big_integer()
+                        .not_null()
+                        .default(0),
+                )
+                .col(
+                    ColumnDef::new(Alias::new("migrated_bytes"))
+                        .big_integer()
+                        .not_null()
+                        .default(0),
+                )
+                .col(ColumnDef::new(Alias::new("last_error")).text().null())
+                .col(
+                    aster_forge_db_migration::utc_date_time_column(
+                        manager,
+                        Alias::new("created_at"),
+                    )
+                    .not_null(),
+                )
+                .col(
+                    aster_forge_db_migration::utc_date_time_column(
+                        manager,
+                        Alias::new("updated_at"),
+                    )
+                    .not_null(),
                 )
                 .col(
                     ColumnDef::new(Alias::new("renamed_opaque_blobs"))
@@ -233,10 +298,7 @@ async fn rebuild_storage_migration_checkpoints(manager: &SchemaManager<'_>) -> R
                 .foreign_key(
                     ForeignKey::create()
                         .name("fk_storage_migration_checkpoints_forge_task")
-                        .from(
-                            Alias::new(table),
-                            Alias::new("task_id"),
-                        )
+                        .from(Alias::new(table), Alias::new("task_id"))
                         .to(Alias::new(FORGE_TABLE), Alias::new("id"))
                         .on_delete(ForeignKeyAction::Cascade),
                 )
@@ -264,13 +326,21 @@ async fn rebuild_folder_tree_operation_members(manager: &SchemaManager<'_>) -> R
         |_manager, table| {
             Table::create()
                 .table(Alias::new(table))
-                .col(ColumnDef::new(Alias::new("task_id")).big_integer().not_null())
+                .col(
+                    ColumnDef::new(Alias::new("task_id"))
+                        .big_integer()
+                        .not_null(),
+                )
                 .col(
                     ColumnDef::new(Alias::new("resource_kind"))
                         .string_len(16)
                         .not_null(),
                 )
-                .col(ColumnDef::new(Alias::new("resource_id")).big_integer().not_null())
+                .col(
+                    ColumnDef::new(Alias::new("resource_id"))
+                        .big_integer()
+                        .not_null(),
+                )
                 .primary_key(
                     Index::create()
                         .col(Alias::new("task_id"))
@@ -280,10 +350,7 @@ async fn rebuild_folder_tree_operation_members(manager: &SchemaManager<'_>) -> R
                 .foreign_key(
                     ForeignKey::create()
                         .name("fk_folder_tree_operation_members_forge_task")
-                        .from(
-                            Alias::new(table),
-                            Alias::new("task_id"),
-                        )
+                        .from(Alias::new(table), Alias::new("task_id"))
                         .to(Alias::new(FORGE_TABLE), Alias::new("id"))
                         .on_delete(ForeignKeyAction::Cascade)
                         .on_update(ForeignKeyAction::Cascade),
@@ -305,9 +372,21 @@ async fn rebuild_task_resource_publications(manager: &SchemaManager<'_>) -> Resu
         |_manager, table| {
             Table::create()
                 .table(Alias::new(table))
-                .col(ColumnDef::new(Alias::new("task_id")).big_integer().not_null())
-                .col(ColumnDef::new(Alias::new("entry_key")).string_len(64).not_null())
-                .col(ColumnDef::new(Alias::new("resource_snapshot")).text().not_null())
+                .col(
+                    ColumnDef::new(Alias::new("task_id"))
+                        .big_integer()
+                        .not_null(),
+                )
+                .col(
+                    ColumnDef::new(Alias::new("entry_key"))
+                        .string_len(64)
+                        .not_null(),
+                )
+                .col(
+                    ColumnDef::new(Alias::new("resource_snapshot"))
+                        .text()
+                        .not_null(),
+                )
                 .primary_key(
                     Index::create()
                         .col(Alias::new("task_id"))
@@ -316,10 +395,7 @@ async fn rebuild_task_resource_publications(manager: &SchemaManager<'_>) -> Resu
                 .foreign_key(
                     ForeignKey::create()
                         .name("fk_task_resource_publications_forge_task")
-                        .from(
-                            Alias::new(table),
-                            Alias::new("task_id"),
-                        )
+                        .from(Alias::new(table), Alias::new("task_id"))
                         .to(Alias::new(FORGE_TABLE), Alias::new("id"))
                         .on_delete(ForeignKeyAction::Cascade),
                 )

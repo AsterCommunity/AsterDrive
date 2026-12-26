@@ -64,9 +64,7 @@ pub fn primary_http_component(
                     .basic_auth
                     .clone()
                     .unwrap_or_default(),
-                aster_forge_middleware::basic_auth::actix::BasicRealm::new(
-                    "AsterDrive metrics",
-                ),
+                aster_forge_middleware::basic_auth::actix::BasicRealm::new("AsterDrive metrics"),
             ),
         );
         #[cfg(feature = "metrics")]
@@ -137,7 +135,9 @@ pub fn primary_http_component(
 }
 
 /// Builds the primary process's rate-limit tiers once on its shared cache.
-pub(crate) async fn primary_rate_limits(state: &PrimaryAppState) -> crate::errors::Result<Arc<RateLimits>> {
+pub(crate) async fn primary_rate_limits(
+    state: &PrimaryAppState,
+) -> crate::errors::Result<Arc<RateLimits>> {
     use crate::api::middleware::rate_limit::{RateLimits, rate_limit_metrics, start_rate_limiter};
     let limiter = start_rate_limiter(
         state.cache.clone(),
@@ -182,9 +182,7 @@ pub fn follower_http_component(
                     .basic_auth
                     .clone()
                     .unwrap_or_default(),
-                aster_forge_middleware::basic_auth::actix::BasicRealm::new(
-                    "AsterDrive metrics",
-                ),
+                aster_forge_middleware::basic_auth::actix::BasicRealm::new("AsterDrive metrics"),
             ),
         );
         #[cfg(feature = "metrics")]
@@ -210,9 +208,7 @@ pub fn follower_http_component(
                 .wrap(aster_forge_middleware::request_id::actix::RequestIdMiddleware)
                 .wrap(aster_forge_middleware::security_headers::actix::default_headers())
                 .wrap(
-                    aster_forge_middleware::client_ip::actix::ClientAddressMiddleware::new(
-                        trusted,
-                    ),
+                    aster_forge_middleware::client_ip::actix::ClientAddressMiddleware::new(trusted),
                 )
                 .app_data(actix_web::web::PayloadConfig::new(
                     crate::api::extractors::DEFAULT_PAYLOAD_LIMIT,
@@ -301,7 +297,9 @@ mod tests {
 
     #[tokio::test]
     async fn audit_and_database_components_have_explicit_shutdown_order() {
-        let state = crate::runtime::test_support::primary_state().await.follower_view();
+        let state = crate::runtime::test_support::primary_state()
+            .await
+            .follower_view();
         let mut tasks = aster_forge_tasks::BackgroundTaskComponent::new(
             aster_forge_tasks::BACKGROUND_TASKS_COMPONENT,
         );
@@ -321,9 +319,7 @@ mod tests {
             &[aster_forge_audit::AUDIT_COMPONENT],
         );
         let mut registry = RuntimeComponentRegistry::new();
-        registry
-            .register_bundle(audit)
-            .register_bundle(database);
+        registry.register_bundle(audit).register_bundle(database);
         let _ = &mut tasks;
     }
 
@@ -338,7 +334,9 @@ mod tests {
         };
         assert!(!health.ready());
         assert!(!health.live());
-        health.scheduled.push(aster_forge_tasks::TaskRuntimeStatus::unstarted());
+        health
+            .scheduled
+            .push(aster_forge_tasks::TaskRuntimeStatus::unstarted());
         assert!(!health.ready(), "unstarted statuses stay not ready");
     }
 }

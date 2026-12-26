@@ -278,7 +278,9 @@ mod tests {
     use crate::config::RuntimeConfig;
     use crate::config::definitions::CONFIG_CATEGORY_SITE;
     use crate::config::site_url::PUBLIC_SITE_URL_KEY;
-    use aster_forge_config::system::{ConfigSource, ConfigValueType, ConfigVisibility, SystemConfigEntry};
+    use aster_forge_config::system::{
+        ConfigSource, ConfigValueType, ConfigVisibility, SystemConfigEntry,
+    };
     use chrono::Utc;
 
     fn config_model(key: &str, value: &str) -> SystemConfigEntry {

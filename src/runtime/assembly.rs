@@ -16,7 +16,7 @@ use aster_forge_runtime::{
 use aster_forge_tasks::{BackgroundTaskComponent, TaskRuntimeStatus};
 
 use super::components::{
-    MAIL_OUTBOX_AFTER, TASK_SCHEDULER_COMPONENT, TASK_CONSUMERS_COMPONENT, server_lifecycle_audit,
+    MAIL_OUTBOX_AFTER, TASK_CONSUMERS_COMPONENT, TASK_SCHEDULER_COMPONENT, server_lifecycle_audit,
 };
 use super::role::ServeRole;
 
@@ -58,8 +58,8 @@ pub async fn run_primary(
         .transpose()
         .map_err(to_io_error)?;
     let (scheduler_component, scheduler_status) = if role.consumes_tasks() {
-        let (component, status) = super::tasks::scheduled_tasks_component(state.clone())
-            .map_err(to_io_error)?;
+        let (component, status) =
+            super::tasks::scheduled_tasks_component(state.clone()).map_err(to_io_error)?;
         (Some(component), Some(status))
     } else {
         (None, None)
@@ -73,7 +73,11 @@ pub async fn run_primary(
         .as_ref()
         .map(BackgroundTaskComponent::consumer_statuses)
         .unwrap_or_default();
-    consumer_statuses.extend(mail_component.as_ref().map(aster_forge_mail::MailOutboxComponent::status));
+    consumer_statuses.extend(
+        mail_component
+            .as_ref()
+            .map(aster_forge_mail::MailOutboxComponent::status),
+    );
     let scheduled_statuses: Vec<TaskRuntimeStatus> = scheduler_status.into_iter().collect();
     let telemetry_provider = state.metrics.forge_recorder().provider();
     let metrics =
@@ -100,9 +104,7 @@ pub async fn run_primary(
         ))?
         .component(
             BackgroundTaskComponent::new(aster_forge_tasks::BACKGROUND_TASKS_COMPONENT).spawn(
-                move |stop| {
-                    super::tasks::spawn_primary_background_tasks(maintenance_state, stop)
-                },
+                move |stop| super::tasks::spawn_primary_background_tasks(maintenance_state, stop),
             ),
         );
     if let Some(consumers) = consumers {
@@ -133,10 +135,7 @@ pub async fn run_primary(
         DB_DEPS_API
     };
     let runtime = runtime
-        .component(DatabaseRuntimeComponent::new(
-            db_handles,
-            db_dependencies,
-        ))
+        .component(DatabaseRuntimeComponent::new(db_handles, db_dependencies))
         .component(RoleMarker { initialized });
 
     let result = runtime
@@ -190,10 +189,7 @@ pub async fn run_follower(
             audit_state.clone(),
             server_lifecycle_audit,
         ))
-        .component(DatabaseRuntimeComponent::new(
-            db_handles,
-            DB_DEPS_FOLLOWER,
-        ))
+        .component(DatabaseRuntimeComponent::new(db_handles, DB_DEPS_FOLLOWER))
         .component(RoleMarker {
             initialized: Arc::new(AtomicBool::new(false)),
         });

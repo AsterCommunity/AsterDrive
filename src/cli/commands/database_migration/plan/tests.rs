@@ -39,7 +39,10 @@ fn the_copy_starts_with_forge_tables_and_never_copies_retired_tables() {
         "scheduled_tasks",
         "audit_logs",
     ] {
-        assert!(!order.contains(&gone), "{gone} is imported and dropped, not copied");
+        assert!(
+            !order.contains(&gone),
+            "{gone} is imported and dropped, not copied"
+        );
     }
     let position = |table: &str| order.iter().position(|name| *name == table).unwrap();
     assert!(position("auth_session_extras") > position("account_profiles"));
@@ -54,10 +57,10 @@ fn the_product_table_plan_covers_the_entity_surface_exactly() {
         file_create_idempotency, file_revision, file_revision_history, file_revision_property,
         folder, folder_tree_operation_member, follower_enrollment_session, managed_follower,
         master_binding, mfa_attempt_budget, mfa_email_code, mfa_factor, mfa_login_flow,
-        mfa_recovery_code, mfa_totp_setup_flow, mfa_totp_used_step, passkey,
-        remote_storage_target, remote_storage_target_credential, remote_tunnel_owner,
-        resource_lock, resource_lock_namespace, share, storage_migration_checkpoint,
-        storage_policy, storage_policy_authorization_flow, storage_policy_connector_credential,
+        mfa_recovery_code, mfa_totp_setup_flow, mfa_totp_used_step, passkey, remote_storage_target,
+        remote_storage_target_credential, remote_tunnel_owner, resource_lock,
+        resource_lock_namespace, share, storage_migration_checkpoint, storage_policy,
+        storage_policy_authorization_flow, storage_policy_connector_credential,
         storage_policy_group, storage_policy_group_rule, storage_policy_group_rule_target, tag,
         task_resource_publication, team, team_member, upload_session, upload_session_part,
         user_email_claim, user_invitation, webdav_account, wopi_session, workspace_activity,

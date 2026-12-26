@@ -22,8 +22,7 @@ use sea_orm::DatabaseConnection;
 use std::sync::{Arc, Mutex};
 
 /// Process-owned audit writer health checkpoint, shared across diagnostics runs.
-pub type AuditHealthCheckpoint =
-    Arc<Mutex<aster_forge_audit::AuditWriterCheckpoint>>;
+pub type AuditHealthCheckpoint = Arc<Mutex<aster_forge_audit::AuditWriterCheckpoint>>;
 
 /// Shared application state for a primary node process; cheap to clone and
 /// shared by all HTTP workers and background services.
@@ -670,15 +669,12 @@ pub mod test_support {
                 ),
             )
             .expect("test system config store should connect");
-            let runtime_lease_store =
-                aster_forge_runtime::RuntimeLeaseDbStore::connect(&ready, ())
-                    .expect("test runtime lease store should connect");
-            let scheduled_task_store =
-                aster_forge_tasks::ScheduledTaskDbStore::connect(&ready, ())
-                    .expect("test scheduled task store should connect");
-            let mail_outbox_store =
-                MailOutboxStore::connect(&ready, RuntimeId::generate())
-                    .expect("test mail outbox store should connect");
+            let runtime_lease_store = aster_forge_runtime::RuntimeLeaseDbStore::connect(&ready, ())
+                .expect("test runtime lease store should connect");
+            let scheduled_task_store = aster_forge_tasks::ScheduledTaskDbStore::connect(&ready, ())
+                .expect("test scheduled task store should connect");
+            let mail_outbox_store = MailOutboxStore::connect(&ready, RuntimeId::generate())
+                .expect("test mail outbox store should connect");
             let task_queue = aster_forge_tasks::TaskQueue::new(
                 aster_forge_tasks::TaskStore::connect(&ready, RuntimeId::generate())
                     .expect("test task store should connect"),
@@ -698,9 +694,7 @@ pub mod test_support {
         }
     }
 
-    pub async fn audit_writer(
-        db: &DatabaseConnection,
-    ) -> Arc<aster_forge_audit::AuditWriter> {
+    pub async fn audit_writer(db: &DatabaseConnection) -> Arc<aster_forge_audit::AuditWriter> {
         TestForgeStores::connect(db).await.audit_writer
     }
 

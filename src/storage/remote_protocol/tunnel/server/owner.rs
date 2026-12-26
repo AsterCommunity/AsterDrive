@@ -223,8 +223,7 @@ impl RemoteTunnelOwnerDirectory {
     /// Whether `owner` was issued by this exact directory instance (matching
     /// runtime id and fencing token).
     pub fn is_local_owner(&self, owner: &RemoteTunnelOwnerLease) -> bool {
-        owner.runtime_id == self.runtime_id.as_str()
-            && owner.fencing_token == self.fencing_token()
+        owner.runtime_id == self.runtime_id.as_str() && owner.fencing_token == self.fencing_token()
     }
 
     /// Tries to acquire the tunnel owner lease for one follower in the shared
@@ -342,19 +341,12 @@ impl RemoteTunnelOwnerDirectory {
                     return Err(AsterError::from(error));
                 }
             }
-            remote_tunnel_owner_repo::delete_if_fencing_token(
-                txn,
-                remote_node_id,
-                &fencing_token,
-            )
-            .await?;
+            remote_tunnel_owner_repo::delete_if_fencing_token(txn, remote_node_id, &fencing_token)
+                .await?;
             Ok::<(), AsterError>(())
         })
         .await?;
-        lease_store
-            .release(&fence)
-            .await
-            .map_err(map_lease_error)?;
+        lease_store.release(&fence).await.map_err(map_lease_error)?;
         self.forget_fence(remote_node_id);
         Ok(())
     }

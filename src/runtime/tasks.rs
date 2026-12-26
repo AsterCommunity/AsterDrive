@@ -8,8 +8,7 @@ use std::time::Duration;
 use actix_web::web;
 use aster_forge_tasks::{
     BackgroundTaskComponent, BackgroundTasks, LeasedScheduledRuntimeConfig, ScheduledRunOutcome,
-    ScheduledRuntimeTaskGroup, ScheduledTask, ScheduledTaskName, TaskRuntimeStatus,
-    UpkeepSettings,
+    ScheduledRuntimeTaskGroup, ScheduledTask, ScheduledTaskName, TaskRuntimeStatus, UpkeepSettings,
 };
 use aster_forge_utils::reverse_dns::ReverseDns;
 use tokio_util::sync::CancellationToken;
@@ -56,8 +55,8 @@ pub fn spawn_primary_background_tasks(
     shutdown_token: CancellationToken,
 ) -> BackgroundTasks {
     let grace = shutdown_grace(state.get_ref());
-    let mut tasks = build_background_tasks_base(&state.metrics, shutdown_token)
-        .with_shutdown_grace(grace);
+    let mut tasks =
+        build_background_tasks_base(&state.metrics, shutdown_token).with_shutdown_grace(grace);
     let shutdown_token = tasks.shutdown_token();
     if state.metrics.enabled() {
         tasks.push(metrics_sampling_loop(
@@ -115,8 +114,7 @@ pub(crate) fn scheduled_tasks_component(
                 shutdown_grace_secs = shutdown_grace.as_secs(),
                 "starting leased scheduled runtime tasks"
             );
-            let mut tasks =
-                BackgroundTasks::with_shutdown_token_and_grace(stop, shutdown_grace);
+            let mut tasks = BackgroundTasks::with_shutdown_token_and_grace(stop, shutdown_grace);
             let shutdown_token = tasks.shutdown_token();
             tasks.push(async move {
                 scheduler
@@ -367,8 +365,7 @@ async fn run_blob_reconcile(state: web::Data<PrimaryAppState>) -> ScheduledRunOu
             ScheduledRunOutcome::Worked {
                 summary: format!(
                     "fixed {} ref counts, deleted {} orphan blobs",
-                    stats.ref_count_fixed,
-                    stats.orphan_blobs_deleted
+                    stats.ref_count_fixed, stats.orphan_blobs_deleted
                 ),
             }
         }
@@ -384,15 +381,14 @@ async fn run_blob_reconcile(state: web::Data<PrimaryAppState>) -> ScheduledRunOu
 }
 
 async fn run_system_health_check(state: web::Data<PrimaryAppState>) -> ScheduledRunOutcome {
-    let report = crate::services::ops::health::run_primary_system_health_checks(state.get_ref()).await;
+    let report =
+        crate::services::ops::health::run_primary_system_health_checks(state.get_ref()).await;
     system_health_outcome(&report)
 }
 
 /// The system health check's run: idle when healthy, degraded when degraded, failed when
 /// unhealthy; the text names each component that is not healthy.
-fn system_health_outcome(
-    report: &aster_forge_runtime::SystemHealthReport,
-) -> ScheduledRunOutcome {
+fn system_health_outcome(report: &aster_forge_runtime::SystemHealthReport) -> ScheduledRunOutcome {
     let text = report.issue_details();
     match report.status() {
         aster_forge_runtime::HealthStatus::Healthy => ScheduledRunOutcome::Idle,
@@ -515,8 +511,8 @@ pub fn spawn_follower_background_tasks(
             .saturating_add(budget.cancellation_timeout)
             .saturating_add(Duration::from_secs(5))
     };
-    let mut tasks = build_background_tasks_base(&state.metrics, shutdown_token)
-        .with_shutdown_grace(grace);
+    let mut tasks =
+        build_background_tasks_base(&state.metrics, shutdown_token).with_shutdown_grace(grace);
     let shutdown_token = tasks.shutdown_token();
     if state.metrics.enabled() {
         tasks.push(metrics_sampling_loop(
@@ -664,7 +660,11 @@ mod metrics_sampling_tests {
 
     #[tokio::test]
     async fn follower_background_tasks_stop_on_shutdown() {
-        let state = web::Data::new(crate::runtime::test_support::primary_state().await.follower_view());
+        let state = web::Data::new(
+            crate::runtime::test_support::primary_state()
+                .await
+                .follower_view(),
+        );
         let stop = CancellationToken::new();
         let tasks = spawn_follower_background_tasks(state, stop.clone());
         tokio::time::timeout(Duration::from_secs(5), tasks.shutdown())
@@ -698,14 +698,20 @@ mod metrics_sampling_tests {
         ]));
         assert!(matches!(
             degraded,
-            ScheduledRunOutcome::Degraded { code: "system_health", .. }
+            ScheduledRunOutcome::Degraded {
+                code: "system_health",
+                ..
+            }
         ));
         let unhealthy = system_health_outcome(&SystemHealthReport::new(vec![
             HealthComponentReport::unhealthy("cache", "cache unreachable"),
         ]));
         assert!(matches!(
             unhealthy,
-            ScheduledRunOutcome::Failed { code: "system_health", .. }
+            ScheduledRunOutcome::Failed {
+                code: "system_health",
+                ..
+            }
         ));
     }
 }

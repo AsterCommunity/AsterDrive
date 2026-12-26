@@ -252,10 +252,7 @@ async fn connect_doctor_database(
 /// The MySQL server checks Forge refuses a connection for at startup: minimum version,
 /// supported server, readable version and `binlog_format` under binary logging. Other
 /// backends have no server check.
-async fn doctor_database_server_check(
-    db: &DatabaseConnection,
-    backend: DbBackend,
-) -> DoctorCheck {
+async fn doctor_database_server_check(db: &DatabaseConnection, backend: DbBackend) -> DoctorCheck {
     if backend != DbBackend::MySql {
         return doctor_check(
             "database_server",
@@ -449,8 +446,7 @@ async fn load_runtime_config_checks(
                 "failed to connect the system_config store",
                 vec![error.to_string()],
                 Some(
-                    "Check whether the system_config tables are complete and readable."
-                        .to_string(),
+                    "Check whether the system_config tables are complete and readable.".to_string(),
                 ),
             ));
             return None;

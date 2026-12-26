@@ -31,7 +31,9 @@ mod tests {
     use aster_forge_audit::{AuditLogOrder, AuditLogQuery, AuditLogSortKey};
 
     async fn follower_state() -> crate::runtime::FollowerAppState {
-        crate::runtime::test_support::primary_state().await.follower_view()
+        crate::runtime::test_support::primary_state()
+            .await
+            .follower_view()
     }
 
     #[tokio::test]

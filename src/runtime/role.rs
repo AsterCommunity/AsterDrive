@@ -126,7 +126,9 @@ mod tests {
             initialized: std::sync::Arc::new(std::sync::atomic::AtomicBool::new(true)),
         };
         assert!(health.ready());
-        health.consumers.push(aster_forge_tasks::TaskRuntimeStatus::unstarted());
+        health
+            .consumers
+            .push(aster_forge_tasks::TaskRuntimeStatus::unstarted());
         assert!(!health.ready());
         health.consumers.clear();
         health.shutdown.cancel();

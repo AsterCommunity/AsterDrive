@@ -4,9 +4,7 @@ use std::sync::Arc;
 
 use crate::errors::{AsterError, Result};
 use aster_drive_metrics::SharedMetricsRecorder;
-use aster_forge_db::{
-    DatabaseConfig, DatabaseConfigInput, DbOpenError, DbOpenErrorKind, DbWriter,
-};
+use aster_forge_db::{DatabaseConfig, DatabaseConfigInput, DbOpenError, DbOpenErrorKind, DbWriter};
 use sea_orm::DatabaseConnection;
 
 /// Resolves the product's `[database]` section into the validated Forge configuration, with the

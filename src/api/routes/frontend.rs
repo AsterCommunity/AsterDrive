@@ -315,7 +315,10 @@ mod tests {
         );
         let forge_stores = crate::runtime::test_support::TestForgeStores::connect(&db).await;
 
-        let outbox_dispatcher = forge_stores.mail_outbox(runtime_config.clone(), aster_forge_mail::testing::MemoryMailSender::default().sender());
+        let outbox_dispatcher = forge_stores.mail_outbox(
+            runtime_config.clone(),
+            aster_forge_mail::testing::MemoryMailSender::default().sender(),
+        );
         PrimaryAppState {
             audit_writer: forge_stores.audit_writer.clone(),
             clock: forge_stores.clock.clone(),

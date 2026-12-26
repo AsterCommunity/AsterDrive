@@ -7,12 +7,10 @@ use crate::errors::{AsterError, Result};
 use crate::storage::DriverRegistry;
 use aster_drive_metrics::SharedMetricsRecorder;
 use aster_forge_audit::AuditLogStore;
-use aster_forge_config::system::{
-    ConfigSyncRuntime, SystemConfigStore, SystemConfigStoreConfig,
-};
+use aster_forge_config::system::{ConfigSyncRuntime, SystemConfigStore, SystemConfigStoreConfig};
+use aster_forge_db::DbHandles;
 use aster_forge_db::clock::Clock;
 use aster_forge_db::schema::{ForgeReady, ForgeStore as _};
-use aster_forge_db::DbHandles;
 use aster_forge_mail::MailOutboxStore;
 use aster_forge_runtime::RuntimeLeaseDbStore;
 use aster_forge_tasks::{ScheduledTaskDbStore, TaskQueue, TaskStore};
@@ -72,7 +70,8 @@ pub(super) async fn prepare_common(
     let database = db_handles.writer().clone();
     let stores = connect_forge_stores(&prepared.ready, &db_handles, &config_sync, clock)?;
     let connector_registry = Arc::new(
-        initialize_database_state_with(&database, &stores.system_config, cfg.as_ref(), mode).await?,
+        initialize_database_state_with(&database, &stores.system_config, cfg.as_ref(), mode)
+            .await?,
     );
     if matches!(mode, NodeRuntimeMode::Primary) {
         crate::services::ops::deployment::validate_primary_topology(
@@ -179,8 +178,7 @@ fn connect_forge_stores(
         SystemConfigStoreConfig::new(&CONFIG_REGISTRY, DEPRECATED_SYSTEM_CONFIG_KEYS),
     )
     .map_err(store_not_ready)?;
-    let audit_store =
-        AuditLogStore::connect(ready, handles.clone()).map_err(store_not_ready)?;
+    let audit_store = AuditLogStore::connect(ready, handles.clone()).map_err(store_not_ready)?;
     let runtime_id = config_sync.runtime_id().clone();
     let mail_outbox_store =
         MailOutboxStore::connect(ready, runtime_id.clone()).map_err(store_not_ready)?;
@@ -188,10 +186,8 @@ fn connect_forge_stores(
         TaskStore::connect(ready, runtime_id).map_err(store_not_ready)?,
         aster_drive_migration::PRODUCT_NAMESPACE,
     );
-    let runtime_lease_store =
-        RuntimeLeaseDbStore::connect(ready, ()).map_err(store_not_ready)?;
-    let scheduled_task_store =
-        ScheduledTaskDbStore::connect(ready, ()).map_err(store_not_ready)?;
+    let runtime_lease_store = RuntimeLeaseDbStore::connect(ready, ()).map_err(store_not_ready)?;
+    let scheduled_task_store = ScheduledTaskDbStore::connect(ready, ()).map_err(store_not_ready)?;
     let audit_writer = Arc::new(aster_forge_audit::AuditWriter::new(audit_store.clone()));
     Ok(ForgeStores {
         clock,
@@ -243,12 +239,10 @@ pub async fn initialize_database_state(
     cfg: &crate::config::Config,
     mode: NodeRuntimeMode,
 ) -> Result<crate::storage::connectors::StorageConnectorRegistry> {
-    let ready = aster_drive_migration::Migrator::run(
-        database,
-        aster_drive_migration::system_clock(),
-    )
-    .await
-    .map_err(|failed| migration_error(&failed))?;
+    let ready =
+        aster_drive_migration::Migrator::run(database, aster_drive_migration::system_clock())
+            .await
+            .map_err(|failed| migration_error(&failed))?;
     let system_config = SystemConfigStore::connect(
         &ready,
         SystemConfigStoreConfig::new(&CONFIG_REGISTRY, DEPRECATED_SYSTEM_CONFIG_KEYS),
@@ -288,9 +282,11 @@ async fn initialize_database_state_with(
         &bootstrap_cookie_secure,
     )
     .await?;
-    crate::db::repository::config_repo::ensure_defaults_with_env(system_config, database, &|name| {
-        std::env::var(name).ok()
-    })
+    crate::db::repository::config_repo::ensure_defaults_with_env(
+        system_config,
+        database,
+        &|name| std::env::var(name).ok(),
+    )
     .await?;
     if matches!(mode, NodeRuntimeMode::Follower) {
         handle_optional_follower_bootstrap(
@@ -371,14 +367,12 @@ mod tests {
     }
 
     async fn system_config_store(db: &sea_orm::DatabaseConnection) -> SystemConfigStore {
-        let ready = aster_forge_db::schema::SchemaPreflight::new(
-            db,
-            aster_drive_migration::system_clock(),
-        )
-        .require::<SystemConfigStore>()
-        .run()
-        .await
-        .expect("system config tables should be verified");
+        let ready =
+            aster_forge_db::schema::SchemaPreflight::new(db, aster_drive_migration::system_clock())
+                .require::<SystemConfigStore>()
+                .run()
+                .await
+                .expect("system config tables should be verified");
         SystemConfigStore::connect(
             &ready,
             SystemConfigStoreConfig::new(&CONFIG_REGISTRY, DEPRECATED_SYSTEM_CONFIG_KEYS),

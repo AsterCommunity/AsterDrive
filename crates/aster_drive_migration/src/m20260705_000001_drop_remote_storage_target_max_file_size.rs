@@ -4,7 +4,6 @@
     reason = "shipped migration: its DDL is released"
 )]
 
-
 use sea_orm_migration::prelude::*;
 
 #[derive(DeriveMigrationName)]

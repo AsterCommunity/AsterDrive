@@ -33,7 +33,6 @@
     reason = "shipped migration: its DDL is released"
 )]
 
-
 use aster_forge_auth::ACCOUNT_PROFILES_TABLE;
 use aster_forge_db::ExecuteSql as _;
 use aster_forge_db_migration::{SqliteFtsConfig, ddl};

@@ -30,10 +30,7 @@ pub async fn prepare_primary(role: crate::runtime::role::ServeRole) -> Result<Pr
     let remote_protocol = crate::runtime::PrimaryAppState::new_remote_protocol();
     remote_protocol.set_metrics(common.metrics.clone());
     remote_protocol.set_persistence_db(common.database.clone());
-    remote_protocol.set_audit_runtime(
-        runtime_config.clone(),
-        common.stores.audit_writer.clone(),
-    );
+    remote_protocol.set_audit_runtime(runtime_config.clone(), common.stores.audit_writer.clone());
     remote_protocol.configure_tunnel_owner_directory(
         common.database.clone(),
         &common.cfg.deployment,

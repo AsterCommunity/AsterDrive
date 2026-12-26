@@ -1,6 +1,5 @@
 //! Tests for the tunnel owner directory's lease acquisition, fencing and release.
 
-
 use super::*;
 use crate::config::{Config, DeploymentProfile};
 use aster_drive_model::entities::managed_follower;
@@ -14,9 +13,8 @@ fn runtime_id(tag: u32) -> RuntimeId {
 }
 
 fn manual_clock() -> (Clock, ManualClock) {
-    let manual = ManualClock::new(
-        DateTime::from_timestamp(1_800_000_000, 0).expect("valid test time"),
-    );
+    let manual =
+        ManualClock::new(DateTime::from_timestamp(1_800_000_000, 0).expect("valid test time"));
     (Clock::new(Arc::new(manual.clone())), manual)
 }
 
@@ -44,8 +42,8 @@ async fn setup() -> Fixture {
     let ready: ForgeReady = aster_drive_migration::Migrator::run(&db, clock.clone())
         .await
         .expect("owner directory migrations should run");
-    let lease_store = RuntimeLeaseDbStore::connect(&ready, ())
-        .expect("runtime lease store should connect");
+    let lease_store =
+        RuntimeLeaseDbStore::connect(&ready, ()).expect("runtime lease store should connect");
     managed_follower::ActiveModel {
         id: Set(7),
         name: Set("follower".to_string()),
@@ -61,8 +59,12 @@ async fn setup() -> Fixture {
         tunnel_last_handshake_at: Set(None),
         binding_revision: Set(1),
         binding_applied_revision: Set(0),
-        created_at: Set(clock.now_unlocked(aster_forge_db::clock::WaitBound::NoLock).unwrap()),
-        updated_at: Set(clock.now_unlocked(aster_forge_db::clock::WaitBound::NoLock).unwrap()),
+        created_at: Set(clock
+            .now_unlocked(aster_forge_db::clock::WaitBound::NoLock)
+            .unwrap()),
+        updated_at: Set(clock
+            .now_unlocked(aster_forge_db::clock::WaitBound::NoLock)
+            .unwrap()),
     }
     .insert(&db)
     .await
@@ -87,11 +89,7 @@ impl Fixture {
         self.directory_with_clock(tag, self.clock.clone())
     }
 
-    fn directory_with_clock(
-        &self,
-        tag: u32,
-        clock: Clock,
-    ) -> RemoteTunnelOwnerDirectory {
+    fn directory_with_clock(&self, tag: u32, clock: Clock) -> RemoteTunnelOwnerDirectory {
         RemoteTunnelOwnerDirectory::from_deployment(
             self.db.clone(),
             &self.config.deployment,
@@ -130,8 +128,7 @@ async fn second_runtime_observes_owner_without_overwriting_it() {
     let second = fixture.directory(2);
     first.try_claim(7).await.unwrap();
 
-    let RemoteTunnelOwnerClaim::Standby(Some(owner)) = second.try_claim(7).await.unwrap()
-    else {
+    let RemoteTunnelOwnerClaim::Standby(Some(owner)) = second.try_claim(7).await.unwrap() else {
         panic!("second runtime should observe the active owner");
     };
     assert_eq!(owner.runtime_id, runtime_id(1).as_str());
@@ -171,17 +168,19 @@ async fn takeover_after_expiry_replaces_owner_and_fences_the_old_owner_row_write
         .arm("remote_tunnel_owner.before_persist")
         .expect("pause point should arm");
     let first_for_task = first.clone();
-    let pending = scenario.spawn("first-claim", async move {
-        first_for_task.try_claim(7).await
-    });
-    let paused = paused_point.reached().await.expect("first claim should pause");
+    let pending = scenario.spawn(
+        "first-claim",
+        async move { first_for_task.try_claim(7).await },
+    );
+    let paused = paused_point
+        .reached()
+        .await
+        .expect("first claim should pause");
 
     // The lease expires while the first owner is paused; the second takes over and writes.
-    fixture
-        .manual
-        .advance(chrono::Duration::seconds(
-            REMOTE_TUNNEL_OWNER_LEASE_TTL.as_secs() as i64 + 1,
-        ));
+    fixture.manual.advance(chrono::Duration::seconds(
+        REMOTE_TUNNEL_OWNER_LEASE_TTL.as_secs() as i64 + 1,
+    ));
     let RemoteTunnelOwnerClaim::Owned(owner_b) = second.try_claim(7).await.unwrap() else {
         panic!("second runtime should take over the expired lease");
     };
@@ -211,11 +210,9 @@ async fn current_owner_is_none_at_the_exact_expiry_boundary() {
         RemoteTunnelOwnerClaim::Owned(_)
     ));
 
-    fixture
-        .manual
-        .advance(chrono::Duration::seconds(
-            REMOTE_TUNNEL_OWNER_LEASE_TTL.as_secs() as i64 - 1,
-        ));
+    fixture.manual.advance(chrono::Duration::seconds(
+        REMOTE_TUNNEL_OWNER_LEASE_TTL.as_secs() as i64 - 1,
+    ));
     assert!(
         owner.current_owner(7).await.unwrap().is_some(),
         "one second before expiry the owner is still current"
@@ -253,8 +250,7 @@ async fn release_guard_allows_immediate_takeover_after_operation_finishes() {
 async fn release_guard_preserves_operation_error_when_release_fails() {
     let fixture = setup().await;
     let directory = Arc::new(fixture.directory(1));
-    let RemoteTunnelStreamOwnerClaim::Owned(guard) =
-        directory.try_claim_stream(7).await.unwrap()
+    let RemoteTunnelStreamOwnerClaim::Owned(guard) = directory.try_claim_stream(7).await.unwrap()
     else {
         panic!("streaming claimant should own the tunnel");
     };
@@ -275,13 +271,11 @@ async fn release_guard_keeps_owner_until_last_stream_lane_finishes() {
     let fixture = setup().await;
     let first = Arc::new(fixture.directory(1));
     let second = fixture.directory(2);
-    let RemoteTunnelStreamOwnerClaim::Owned(first_lane) =
-        first.try_claim_stream(7).await.unwrap()
+    let RemoteTunnelStreamOwnerClaim::Owned(first_lane) = first.try_claim_stream(7).await.unwrap()
     else {
         panic!("first lane should own the tunnel");
     };
-    let RemoteTunnelStreamOwnerClaim::Owned(second_lane) =
-        first.try_claim_stream(7).await.unwrap()
+    let RemoteTunnelStreamOwnerClaim::Owned(second_lane) = first.try_claim_stream(7).await.unwrap()
     else {
         panic!("second lane on the same runtime should share ownership");
     };
