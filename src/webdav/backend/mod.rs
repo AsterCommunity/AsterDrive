@@ -1619,11 +1619,11 @@ pub(crate) fn map_product_mutation_error(
         AsterDavMutationError::Conflict
     } else {
         match error {
-            // The product layer refused a lock after Forge's own revalidation passed. Report
-            // the refusal under the mutation target, never under the mount root, and name the
-            // missing token so the 423 carries `DAV:lock-token-submitted` (RFC 4918 §11.3, §16).
+            // The product layer refused a lock after Forge's own revalidation passed. Without a
+            // known target path, answer a body-less 423 rather than naming the mount root as the
+            // locked resource; `map_product_mutation_error_at` names the real path where known.
             crate::errors::AsterError::ResourceLocked(_) => AsterDavMutationError::Locked(
-                DavLockRefusal::TokenNotSubmitted {
+                DavLockRefusal::NotUsable {
                     lock_root: DavPath::root(),
                     checked: DavPath::root(),
                 },
