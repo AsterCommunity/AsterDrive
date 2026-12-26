@@ -2065,14 +2065,13 @@ async fn production_sqlite_migrator_rolls_back_failed_parent_table_rebuild_and_r
     .await
     .expect("fixture should reserve the production index name");
 
-    let error = Migrator::up(&db, None)
+    let error = Migrator::run(&db, aster_drive_migration::system_clock())
         .await
         .expect_err("production migration coordinator should surface the rebuild failure");
+    let detail = error.operator_detail().to_string();
     assert!(
-        error
-            .to_string()
-            .contains("idx_storage_policies_remote_node_id"),
-        "failure should retain the conflicting index context: {error}"
+        detail.contains("idx_storage_policies_remote_node_id"),
+        "failure should retain the conflicting index context: {detail}"
     );
     assert!(
         !sqlite_table_exists(&db, "storage_policies__legacy_driver_default_rebuild").await,
@@ -2125,11 +2124,11 @@ async fn production_sqlite_migrator_rolls_back_when_foreign_key_check_finds_exis
         .await
         .expect("fixture should restore foreign-key enforcement before migration");
 
-    let error = Migrator::up(&db, None)
+    let error = Migrator::run(&db, aster_drive_migration::system_clock())
         .await
         .expect_err("foreign-key validation should reject the rebuilt schema");
     assert!(
-        error.to_string().contains("foreign key violation"),
+        error.to_string().contains("foreign-key check") && error.to_string().contains("violation"),
         "failure should identify the integrity check: {error}"
     );
     assert!(
@@ -2176,7 +2175,7 @@ async fn production_sqlite_migrator_rejects_multi_connection_writer_pool() {
         .await
         .expect_err("SQLite migration coordinator should require one physical connection");
     assert!(
-        error.to_string().contains("single-connection writer pool"),
+        error.to_string().contains("exactly one connection"),
         "configuration error should explain the invariant: {error}"
     );
     assert!(
@@ -3877,8 +3876,11 @@ async fn assert_expired_storage_compat_preflight(db: &DatabaseConnection) {
         ),
     ] {
         db.execute_unprepared(invalid_sql).await.unwrap();
-        let error = CurrentMigrator::up(db, None).await.unwrap_err().to_string();
-        assert!(error.contains(expected), "{error}");
+        let error = Migrator::run(db, aster_drive_migration::system_clock())
+            .await
+            .expect_err("the production migration entry must refuse the invalid rows");
+        let detail = error.operator_detail().to_string();
+        assert!(detail.contains(expected), "{detail}");
         assert!(
             manager
                 .has_table("storage_policy_group_items")
