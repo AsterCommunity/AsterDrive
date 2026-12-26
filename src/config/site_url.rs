@@ -91,7 +91,7 @@ impl PublicSiteUrls {
 impl FromStr for PublicSiteUrls {
     type Err = SettingValueError;
 
-    fn from_str(value: &str) -> Result<Self, Self::Err> {
+    fn from_str(value: &str) -> std::result::Result<Self, Self::Err> {
         parse_origins(value)
             .map(Self)
             .map_err(|problem| SettingValueError::new(PUBLIC_SITE_URL_KEY, problem))

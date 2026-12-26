@@ -86,7 +86,7 @@ impl RecordedAuditActions {
 impl FromStr for RecordedAuditActions {
     type Err = SettingValueError;
 
-    fn from_str(value: &str) -> Result<Self, Self::Err> {
+    fn from_str(value: &str) -> std::result::Result<Self, Self::Err> {
         let refuse = |problem| SettingValueError::new(AUDIT_LOG_RECORDED_ACTIONS_KEY, problem);
         let trimmed = value.trim();
         let values = serde_json::from_str::<Vec<String>>(trimmed)
@@ -180,7 +180,7 @@ impl AuditLogRuntimeSettings {
     ///
     /// # Errors
     /// Returns the read error of a stored boolean or action list that does not parse.
-    pub fn build(values: &SyncConfigSnapshot<Product>) -> Result<Self, ConfigReadError> {
+    pub fn build(values: &SyncConfigSnapshot<Product>) -> std::result::Result<Self, ConfigReadError> {
         let actions = AUDIT_LOG_RECORDED_ACTIONS.read(values)?;
         Ok(Self {
             enabled: AUDIT_LOG_ENABLED.read(values)?.get(),

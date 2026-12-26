@@ -84,7 +84,7 @@ impl Default for CorsOrigins {
 impl FromStr for CorsOrigins {
     type Err = SettingValueError;
 
-    fn from_str(value: &str) -> Result<Self, Self::Err> {
+    fn from_str(value: &str) -> std::result::Result<Self, Self::Err> {
         let refuse = |problem| SettingValueError::new(CORS_ALLOWED_ORIGINS_KEY, problem);
         let trimmed = value.trim();
         if trimmed.is_empty() {
@@ -148,7 +148,7 @@ impl SettingValue for CorsOrigins {
 /// Returns [`ConfigReadError`] when a stored value does not parse or the policy is refused.
 pub fn build_cors_policy(
     values: &SyncConfigSnapshot<Product>,
-) -> Result<RuntimeCorsPolicy, ConfigReadError> {
+) -> std::result::Result<RuntimeCorsPolicy, ConfigReadError> {
     let max_age_secs = CORS_MAX_AGE_SECS.read(values)?.get::<u64>();
     let public_origins = PUBLIC_SITE_URL
         .read(values)?
