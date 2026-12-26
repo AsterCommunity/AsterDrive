@@ -154,23 +154,23 @@ pub(super) fn claims_with_verified_local_email(
     flow: &external_auth_email_verification_flow::Model,
     email: &str,
 ) -> ExternalAuthUserClaims {
-    ExternalAuthUserClaims {
-        email: Some(email.to_string()),
-        email_verification: EmailVerification::Verified,
-        display_name: flow.display_name_snapshot.clone(),
-        preferred_username: flow.preferred_username_snapshot.clone(),
-        ..ExternalAuthUserClaims::new(flow.identity_namespace.clone(), flow.subject.clone())
-    }
+    let mut claims =
+        ExternalAuthUserClaims::new(flow.identity_namespace.clone(), flow.subject.clone());
+    claims.email = Some(email.to_string());
+    claims.email_verification = EmailVerification::Verified;
+    claims.display_name = flow.display_name_snapshot.clone();
+    claims.preferred_username = flow.preferred_username_snapshot.clone();
+    claims
 }
 
 pub(super) fn claims_without_provider_email(
     flow: &external_auth_email_verification_flow::Model,
 ) -> ExternalAuthUserClaims {
-    ExternalAuthUserClaims {
-        display_name: flow.display_name_snapshot.clone(),
-        preferred_username: flow.preferred_username_snapshot.clone(),
-        ..ExternalAuthUserClaims::new(flow.identity_namespace.clone(), flow.subject.clone())
-    }
+    let mut claims =
+        ExternalAuthUserClaims::new(flow.identity_namespace.clone(), flow.subject.clone());
+    claims.display_name = flow.display_name_snapshot.clone();
+    claims.preferred_username = flow.preferred_username_snapshot.clone();
+    claims
 }
 
 async fn create_identity_for_claims<C: sea_orm::ConnectionTrait>(
