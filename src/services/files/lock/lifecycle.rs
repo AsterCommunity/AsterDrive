@@ -1,4 +1,5 @@
 use aster_forge_db::transaction;
+use aster_forge_db::transaction::InTransaction;
 use chrono::{Duration, Utc};
 use sea_orm::{ActiveModelTrait, DatabaseConnection, IntoActiveModel, Set};
 
@@ -144,7 +145,7 @@ pub async fn acquire_on(
     }
 }
 
-pub(crate) async fn acquire_after_namespace_lock_on<C: sea_orm::ConnectionTrait>(
+pub(crate) async fn acquire_after_namespace_lock_on<C: InTransaction>(
     db: &C,
     namespace: resource_lock_namespace::Model,
     command: LockAcquireCommand,
@@ -350,11 +351,15 @@ pub(crate) enum AuthorizedLockMutation {
     Refresh {
         timeout_at: Option<chrono::DateTime<Utc>>,
     },
+    Replace {
+        owner_info: ResourceLockOwnerInfo,
+        timeout_at: Option<chrono::DateTime<Utc>>,
+    },
 }
 
 /// 本函数使用授权凭证绑定的 transaction；不另开事务，避免“先校验 scope，后按
 /// token 全局改锁”的 TOCTOU。WOPI/协议适配只负责产生目标范围，锁域拥有实际写入。
-pub(crate) async fn mutate_authorized_lock_on<C: sea_orm::ConnectionTrait>(
+pub(crate) async fn mutate_authorized_lock_on<C: InTransaction>(
     grant: crate::services::workspace::scope::AuthorizedResourceLock<'_, C>,
     mutation: AuthorizedLockMutation,
 ) -> Result<resource_lock::Model> {
@@ -383,6 +388,16 @@ pub(crate) async fn mutate_authorized_lock_on<C: sea_orm::ConnectionTrait>(
         }
         AuthorizedLockMutation::Refresh { timeout_at } => {
             let mut active = current.into_active_model();
+            active.timeout_at = Set(timeout_at);
+            active.update(db).await?
+        }
+        AuthorizedLockMutation::Replace {
+            owner_info,
+            timeout_at,
+        } => {
+            let serialized = serialize_resource_lock_owner_info(Some(&owner_info))?;
+            let mut active = current.into_active_model();
+            active.owner_info = Set(serialized);
             active.timeout_at = Set(timeout_at);
             active.update(db).await?
         }
@@ -522,7 +537,7 @@ async fn resolve_entity_target<C: sea_orm::ConnectionTrait>(
     })
 }
 
-async fn lock_target_namespace<C: sea_orm::ConnectionTrait>(
+async fn lock_target_namespace<C: InTransaction>(
     db: &C,
     workspace: LockWorkspace,
 ) -> Result<resource_lock_namespace::Model> {
@@ -538,10 +553,7 @@ async fn lock_target_namespace<C: sea_orm::ConnectionTrait>(
     lock_namespace_repo::ensure_and_lock(db, workspace_type, workspace_id).await
 }
 
-async fn lock_and_revalidate_target<C: sea_orm::ConnectionTrait>(
-    db: &C,
-    target: LockTarget,
-) -> Result<()> {
+async fn lock_and_revalidate_target<C: InTransaction>(db: &C, target: LockTarget) -> Result<()> {
     match target.root {
         LockRoot::WorkspaceRoot => match target.workspace {
             LockWorkspace::Personal { user_id } => {
@@ -571,7 +583,7 @@ async fn lock_and_revalidate_target<C: sea_orm::ConnectionTrait>(
     Ok(())
 }
 
-async fn lock_snapshot_target<C: sea_orm::ConnectionTrait>(
+async fn lock_snapshot_target<C: InTransaction>(
     db: &C,
     lock: &resource_lock::Model,
     namespace: &resource_lock_namespace::Model,

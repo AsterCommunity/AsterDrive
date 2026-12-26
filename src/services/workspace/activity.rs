@@ -627,7 +627,7 @@ pub(crate) enum ResourceSnapshot {
 }
 
 impl ResourceSnapshot {
-    pub(crate) async fn lock<C: ConnectionTrait>(
+    pub(crate) async fn lock<C: aster_forge_db::transaction::InTransaction>(
         db: &C,
         scope: super::scope::WorkspaceStorageScope,
         kind: aster_drive_model::types::EntityType,
@@ -658,7 +658,7 @@ impl ResourceSnapshot {
     }
 
     /// Protocol adapters already validate their submitted lock credentials.
-    pub(crate) async fn lock_authorized<C: ConnectionTrait>(
+    pub(crate) async fn lock_authorized<C: aster_forge_db::transaction::InTransaction>(
         db: &C,
         scope: super::scope::WorkspaceStorageScope,
         kind: aster_drive_model::types::EntityType,

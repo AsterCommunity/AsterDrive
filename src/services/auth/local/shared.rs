@@ -329,7 +329,10 @@ pub(super) async fn create_first_admin<
 }
 
 pub(super) async fn issue_contact_verification_token<
-    C: ConnectionTrait + TransactionTrait + transaction::BeginTransaction,
+    C: ConnectionTrait
+        + TransactionTrait
+        + transaction::BeginTransaction
+        + aster_forge_db::transaction::InTransaction,
 >(
     db: &C,
     user_id: i64,

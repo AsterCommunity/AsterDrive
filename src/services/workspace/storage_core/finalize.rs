@@ -1,3 +1,4 @@
+use aster_forge_db::transaction::InTransaction;
 use chrono::Utc;
 use sea_orm::{ConnectionTrait, DbBackend};
 use std::time::Instant;
@@ -15,10 +16,10 @@ use super::file_record::{CreateFileFromBlobParams, NewFileNameMode, create_file_
 use super::quota::update_storage_used;
 use crate::services::files::upload::upload_status_conflict;
 use crate::services::workspace::scope::{
-    WorkspaceAccessConstraints, WorkspaceOperation, authorize_workspace_on,
+    WorkspaceAccessConstraints, WorkspaceOperation, authorize_workspace_mutation_on,
 };
 
-pub(crate) async fn finalize_upload_session_blob_with_actor_username<C: ConnectionTrait>(
+pub(crate) async fn finalize_upload_session_blob_with_actor_username<C: InTransaction>(
     db: &C,
     session: &upload_session::Model,
     blob: &file_blob::Model,
@@ -32,7 +33,7 @@ pub(crate) async fn finalize_upload_session_blob_with_actor_username<C: Connecti
     let started_at = Instant::now();
     // Session 归属只定位上传意图，不是永久授权。成员离开团队后，旧 session
     // 不能继续发布；父集合锁也必须在最终写入事务中满足。
-    let access = authorize_workspace_on(
+    let access = authorize_workspace_mutation_on(
         db,
         scope,
         WorkspaceOperation::CreateFile,
@@ -140,7 +141,7 @@ async fn finalize_upload_session_file_impl(
                 let storage_path = storage_path.as_str();
                 let actor_username = actor_username.as_deref();
                 // Namespace/权限 guard 必须先于 quota/blob 行，所有发布入口顺序一致。
-                authorize_workspace_on(
+                authorize_workspace_mutation_on(
                     txn,
                     scope,
                     WorkspaceOperation::CreateFile,

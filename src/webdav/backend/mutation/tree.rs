@@ -91,7 +91,7 @@ impl AsterDavFs {
                 let mut lock_mutation = lock::WebDavLockMutation::begin(txn, self.scope)
                     .await
                     .map_err(super::super::map_ancestor_lock_error)?;
-                crate::services::workspace::scope::authorize_workspace_on(
+                crate::services::workspace::scope::authorize_workspace_mutation_on(
                     txn,
                     self.scope,
                     crate::services::workspace::scope::WorkspaceOperation::Move,
@@ -510,7 +510,7 @@ impl AsterDavFs {
     }
 }
 
-async fn file_ops_delete<C: ConnectionTrait>(
+async fn file_ops_delete<C: aster_forge_db::transaction::InTransaction>(
     txn: &C,
     scope: crate::services::workspace::storage::WorkspaceStorageScope,
     file_id: i64,

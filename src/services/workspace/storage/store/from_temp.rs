@@ -1,7 +1,5 @@
 use super::*;
 
-use sea_orm::ConnectionTrait;
-
 #[path = "contract.rs"]
 mod contract;
 #[path = "persist.rs"]
@@ -90,10 +88,12 @@ pub(crate) async fn store_from_temp_internal(
 
     if let Some(blob_id) = replaced_blob_id
         && let Ok(blob) = file_repo::find_blob_by_id(state.writer_db(), blob_id).await
-        && let Err(error) =
-            crate::services::media::processing::delete_thumbnail(state, &blob).await
+        && let Err(error) = crate::services::media::processing::delete_thumbnail(state, &blob).await
     {
-        tracing::warn!(blob_id, "failed to delete thumbnail for replaced blob: {error}");
+        tracing::warn!(
+            blob_id,
+            "failed to delete thumbnail for replaced blob: {error}"
+        );
     }
 
     if let Some(existing_id) = replaced_file_id.filter(|_| created) {
@@ -113,7 +113,7 @@ pub(crate) async fn store_from_temp_internal(
     Ok(result)
 }
 
-pub(super) async fn revalidate_overwrite_target<C: ConnectionTrait>(
+pub(super) async fn revalidate_overwrite_target<C: aster_forge_db::transaction::InTransaction>(
     txn: &C,
     scope: WorkspaceStorageScope,
     old_file: &file::Model,

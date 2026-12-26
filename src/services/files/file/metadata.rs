@@ -105,7 +105,7 @@ pub(crate) async fn update_in_scope(
         StorageCommitEffects::new(state),
         async |txn, effects| {
             let result: Result<(file::Model, Option<Option<i64>>)> = async {
-                let access = crate::services::workspace::scope::authorize_workspace_on(
+                let access = crate::services::workspace::scope::authorize_workspace_mutation_on(
                     txn,
                     scope,
                     crate::services::workspace::scope::WorkspaceOperation::Move,

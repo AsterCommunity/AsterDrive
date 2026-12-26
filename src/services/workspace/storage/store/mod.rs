@@ -62,7 +62,9 @@ impl FileWritePrecondition {
 ///
 /// The parent folder must still be live when the write commits too. Forge answers a PUT below a
 /// missing parent with 409, and the parent can disappear while the body streams.
-pub(super) async fn resolve_unconditional_write_target<C: sea_orm::ConnectionTrait>(
+pub(super) async fn resolve_unconditional_write_target<
+    C: aster_forge_db::transaction::InTransaction,
+>(
     txn: &C,
     scope: WorkspaceStorageScope,
     folder_id: Option<i64>,
@@ -331,7 +333,7 @@ async fn create_empty_transactional(
             Box::pin(async move {
             // 重放同样会返回当前文件元数据，必须先验证 actor 的当前资格。
             // 不能让 idempotency 命中绕过授权或在旧成员退出团队后继续泄露结果。
-            let access = crate::services::workspace::scope::authorize_workspace_on(
+            let access = crate::services::workspace::scope::authorize_workspace_mutation_on(
                 txn, scope, crate::services::workspace::scope::WorkspaceOperation::CreateFile,
                 &crate::services::workspace::scope::WorkspaceAccessConstraints::default(),
             ).await?;
@@ -642,7 +644,7 @@ pub(crate) async fn store_preuploaded_nondedup(
                 crate::services::files::lock::lock_workspace_for_mutation_on(txn, workspace)
                     .await?;
                 // 凭据和挂载限制跨越上传 body 后仍必须有效；不能只信任打开时的判断。
-                let access = crate::services::workspace::scope::authorize_workspace_on(
+                let access = crate::services::workspace::scope::authorize_workspace_mutation_on(
                     txn,
                     scope,
                     crate::services::workspace::scope::WorkspaceOperation::UpdateContent,
@@ -846,7 +848,8 @@ pub(crate) async fn store_preuploaded_nondedup(
     };
 
     if let Some(old_blob) = replaced_blob
-        && let Err(err) = crate::services::media::processing::delete_thumbnail(state, &old_blob).await
+        && let Err(err) =
+            crate::services::media::processing::delete_thumbnail(state, &old_blob).await
     {
         tracing::warn!("failed to delete thumbnail for blob {}: {err}", old_blob.id);
     }
@@ -868,7 +871,7 @@ pub(crate) async fn store_preuploaded_nondedup(
     Ok(result)
 }
 
-async fn revalidate_preuploaded_overwrite_target<C: sea_orm::ConnectionTrait>(
+async fn revalidate_preuploaded_overwrite_target<C: aster_forge_db::transaction::InTransaction>(
     txn: &C,
     scope: WorkspaceStorageScope,
     old_file: &file::Model,

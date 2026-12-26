@@ -97,7 +97,7 @@ async fn restore_version_inner(
         StorageCommitEffects::new(state),
         async |txn, effects| {
             let result: Result<(aster_drive_model::entities::file::Model, i64, bool)> = async {
-                let access = crate::services::workspace::scope::authorize_workspace_on(
+                let access = crate::services::workspace::scope::authorize_workspace_mutation_on(
                     txn,
                     scope,
                     crate::services::workspace::scope::WorkspaceOperation::Restore,
@@ -277,7 +277,7 @@ async fn restore_version_in_scope(
     version_id: i64,
 ) -> Result<aster_drive_model::entities::file::Model> {
     let file = storage::verify_file_access(state, scope, file_id).await?;
-    crate::services::workspace::scope::authorize_workspace_on(
+    crate::services::workspace::scope::authorize_workspace_mutation(
         state.writer_db(),
         scope,
         crate::services::workspace::scope::WorkspaceOperation::ManageWorkspace,
@@ -296,7 +296,7 @@ async fn delete_version_in_scope(
     version_id: i64,
 ) -> Result<()> {
     let file = storage::verify_file_access(state, scope, file_id).await?;
-    crate::services::workspace::scope::authorize_workspace_on(
+    crate::services::workspace::scope::authorize_workspace_mutation(
         state.writer_db(),
         scope,
         crate::services::workspace::scope::WorkspaceOperation::ManageWorkspace,

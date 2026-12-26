@@ -66,7 +66,9 @@ pub(crate) async fn parse_relative_upload_path(
     })
 }
 
-pub(crate) async fn ensure_upload_parent_path_with_created<C: sea_orm::ConnectionTrait>(
+pub(crate) async fn ensure_upload_parent_path_with_created<
+    C: aster_forge_db::transaction::InTransaction,
+>(
     state: &PrimaryAppState,
     db: &C,
     scope: WorkspaceStorageScope,
@@ -83,7 +85,7 @@ pub(crate) async fn ensure_upload_parent_path_with_created<C: sea_orm::Connectio
         ));
     }
     // 路径物化会写多个集合；先取得当前 actor 的 mutation grant，再逐段检查。
-    let access = crate::services::workspace::scope::authorize_workspace_on(
+    let access = crate::services::workspace::scope::authorize_workspace_mutation_on(
         db,
         scope,
         crate::services::workspace::scope::WorkspaceOperation::CreateFolder,
@@ -256,7 +258,7 @@ pub(crate) async fn resolve_existing_upload_parent(
     })
 }
 
-pub(crate) async fn ensure_upload_parent_path_on<C: sea_orm::ConnectionTrait>(
+pub(crate) async fn ensure_upload_parent_path_on<C: aster_forge_db::transaction::InTransaction>(
     state: &PrimaryAppState,
     db: &C,
     scope: WorkspaceStorageScope,

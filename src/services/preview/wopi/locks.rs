@@ -258,16 +258,13 @@ pub async fn unlock_file(
 
     match active_lock.payload {
         Some(payload) if payload.lock == lock_value => {
-            crate::services::workspace::scope::authorize_workspace_on(
-                state.writer_db(),
-                super::session::scope_from_payload(&resolved.payload),
-                crate::services::workspace::scope::WorkspaceOperation::ManageLock,
-                &resolved.access_constraints,
+            mutate_authorized_wopi_lock(
+                state,
+                &resolved,
+                active_lock.lock,
+                lock::AuthorizedLockMutation::Release,
             )
-            .await?
-            .for_resource_lock(active_lock.lock.clone())
             .await?;
-            lock::unlock_by_token_on(state.writer_db(), &active_lock.lock.token).await?;
             log_wopi_lock_action(
                 state,
                 request_info,
@@ -491,19 +488,13 @@ async fn refresh_lock_model(
     resolved: &super::session::ResolvedWopiAccess,
     lock: resource_lock::Model,
 ) -> Result<()> {
-    crate::services::workspace::scope::authorize_workspace_on(
-        state.writer_db(),
-        super::session::scope_from_payload(&resolved.payload),
-        crate::services::workspace::scope::WorkspaceOperation::ManageLock,
-        &resolved.access_constraints,
-    )
-    .await?
-    .for_resource_lock(lock.clone())
-    .await?;
-    lock::refresh_by_token_on(
-        state.writer_db(),
-        &lock.token,
-        Some(Utc::now() + Duration::seconds(wopi::lock_ttl_secs(state.runtime_config()))),
+    let timeout_at =
+        Some(Utc::now() + Duration::seconds(wopi::lock_ttl_secs(state.runtime_config())));
+    mutate_authorized_wopi_lock(
+        state,
+        resolved,
+        lock,
+        lock::AuthorizedLockMutation::Refresh { timeout_at },
     )
     .await?;
     Ok(())
@@ -520,23 +511,42 @@ async fn replace_wopi_lock_model(
         app_key: resolved.payload.app_key.clone(),
         lock: requested_lock.to_string(),
     });
-    crate::services::workspace::scope::authorize_workspace_on(
-        state.writer_db(),
-        super::session::scope_from_payload(&resolved.payload),
-        crate::services::workspace::scope::WorkspaceOperation::ManageLock,
-        &resolved.access_constraints,
-    )
-    .await?
-    .for_resource_lock(lock.clone())
-    .await?;
-    lock::replace_owner_info_and_timeout_by_token_on(
-        state.writer_db(),
-        &lock.token,
-        owner_info,
-        Some(Utc::now() + Duration::seconds(wopi::lock_ttl_secs(state.runtime_config()))),
+    let timeout_at =
+        Some(Utc::now() + Duration::seconds(wopi::lock_ttl_secs(state.runtime_config())));
+    mutate_authorized_wopi_lock(
+        state,
+        resolved,
+        lock,
+        lock::AuthorizedLockMutation::Replace {
+            owner_info,
+            timeout_at,
+        },
     )
     .await?;
     Ok(())
+}
+
+/// Authorizes the WOPI lock target and mutates the lock in one writer transaction, so the
+/// verified scope and the lock row are bound to the same transaction.
+async fn mutate_authorized_wopi_lock(
+    state: &impl SharedRuntimeState,
+    resolved: &super::session::ResolvedWopiAccess,
+    lock: resource_lock::Model,
+    mutation: lock::AuthorizedLockMutation,
+) -> Result<resource_lock::Model> {
+    let scope = super::session::scope_from_payload(&resolved.payload);
+    aster_forge_db::transaction::with_transaction(state.writer_db(), async |txn| {
+        let access = crate::services::workspace::scope::authorize_workspace_mutation_on(
+            txn,
+            scope,
+            crate::services::workspace::scope::WorkspaceOperation::ManageLock,
+            &resolved.access_constraints,
+        )
+        .await?;
+        let grant = access.for_resource_lock(lock).await?;
+        lock::mutate_authorized_lock_on(grant, mutation).await
+    })
+    .await
 }
 
 fn parse_wopi_lock_payload(lock: &resource_lock::Model) -> Result<Option<WopiLockPayload>> {

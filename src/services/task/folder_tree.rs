@@ -9,7 +9,7 @@ use aster_forge_tasks::{
     set_task_step_succeeded,
 };
 use chrono::Utc;
-use sea_orm::{ActiveModelTrait, ConnectionTrait, Set};
+use sea_orm::{ActiveModelTrait, Set};
 
 use crate::db::repository::{
     file_repo, folder_repo, folder_tree_operation_repo, lock_namespace_repo, lock_repo,
@@ -973,7 +973,7 @@ async fn cleanup_operation(state: &PrimaryAppState, task_id: i64, token: &str) {
     }
 }
 
-pub(super) async fn cleanup_terminal_operation_on<C: ConnectionTrait>(
+pub(super) async fn cleanup_terminal_operation_on<C: aster_forge_db::transaction::InTransaction>(
     db: &C,
     task: &TaskView,
 ) -> Result<()> {
@@ -1010,7 +1010,7 @@ pub(super) async fn cleanup_terminal_operation_on<C: ConnectionTrait>(
     Ok(())
 }
 
-async fn enforce_task_root_lock<C: ConnectionTrait>(
+async fn enforce_task_root_lock<C: aster_forge_db::transaction::InTransaction>(
     db: &C,
     root: &folder_entity::Model,
     tokens: &[String],

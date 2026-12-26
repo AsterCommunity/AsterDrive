@@ -39,7 +39,7 @@ impl AsterDavFs {
                 let mut lock_mutation = lock::WebDavLockMutation::begin(txn, self.scope)
                     .await
                     .map_err(map_ancestor_lock_error)?;
-                crate::services::workspace::scope::authorize_workspace_on(
+                crate::services::workspace::scope::authorize_workspace_mutation_on(
                     txn,
                     self.scope,
                     crate::services::workspace::scope::WorkspaceOperation::Delete,
@@ -117,7 +117,11 @@ impl AsterDavFs {
                         })?,
                     ),
                     (ResolvedNode::File(_), false) => None,
-                    _ => return Err(AsterDavMutationError::FileSystem(DavBackendError::new(DavBackendErrorKind::Forbidden))),
+                    _ => {
+                        return Err(AsterDavMutationError::FileSystem(DavBackendError::new(
+                            DavBackendErrorKind::Forbidden,
+                        )));
+                    }
                 };
 
                 let deleted = match (node, prepared_folder) {
@@ -145,7 +149,11 @@ impl AsterDavFs {
                         .await
                         .map_err(super::super::map_product_mutation_error)?,
                     ),
-                    _ => return Err(AsterDavMutationError::FileSystem(DavBackendError::new(DavBackendErrorKind::Forbidden))),
+                    _ => {
+                        return Err(AsterDavMutationError::FileSystem(DavBackendError::new(
+                            DavBackendErrorKind::Forbidden,
+                        )));
+                    }
                 };
                 lock_mutation
                     .delete_rooted_locks(path)

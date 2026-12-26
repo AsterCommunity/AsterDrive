@@ -18,7 +18,7 @@ use crate::services::{
     },
     workspace::scope::{
         WorkspaceAccessConstraints, WorkspaceOperation, WorkspaceResourceScope,
-        WorkspaceStorageScope, authorize_workspace_on,
+        WorkspaceStorageScope, authorize_workspace_mutation_on,
     },
 };
 use aster_drive_model::entities::webdav_account;
@@ -515,14 +515,14 @@ pub(crate) async fn update(
         CommitEffects::new(state),
         async |txn, effects| {
             // Match the workspace → actor → credential lock order used by WebDAV writes.
-            let access = authorize_workspace_on(
+            let access = authorize_workspace_mutation_on(
                 txn,
                 scope,
                 WorkspaceOperation::UpdateMetadata,
                 &WorkspaceAccessConstraints::default(),
             )
             .await?;
-            let account = webdav_account_repo::find_for_authorization(txn, id, true)
+            let account = webdav_account_repo::lock_for_authorization(txn, id)
                 .await?
                 .ok_or_else(|| AsterError::record_not_found(format!("webdav_account #{id}")))?;
             match scope {
@@ -544,11 +544,10 @@ pub(crate) async fn update(
                         )));
                     }
                     if account.user_id != actor_user_id
-                        && !team_member_repo::find_by_team_and_user_for_authorization(
+                        && !team_member_repo::lock_by_team_and_user(
                             txn,
                             team_id,
                             actor_user_id,
-                            true,
                         )
                         .await?
                         .is_some_and(|member| member.role.can_manage_team())

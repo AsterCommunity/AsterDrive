@@ -173,13 +173,12 @@ async fn authenticate_basic(
     {
         // 不接受缓存里的旧 user/team/root。密码轮换也改变 verifier，旧密码缓存
         // 即使在撤销后被并发请求重新填入，也无法通过当前数据库事实复核。
-        let account = webdav_account_repo::find_for_authorization(
-            state.writer_db(),
-            cached.account_id,
-            false,
-        )
-        .await?
-        .ok_or_else(|| AsterError::auth_invalid_credentials("invalid WebDAV credentials"))?;
+        let account =
+            webdav_account_repo::find_for_authorization(state.writer_db(), cached.account_id)
+                .await?
+                .ok_or_else(|| {
+                    AsterError::auth_invalid_credentials("invalid WebDAV credentials")
+                })?;
         match account.username == username
             && aster_forge_crypto::sha256_hex(account.password_hash.as_bytes())
                 == cached.verifier_fingerprint
@@ -1070,7 +1069,8 @@ mod tests {
     async fn read_only_account_authenticates_and_carries_mutation_ceiling() {
         use crate::api::api_error_code::ApiErrorCode;
         use crate::services::workspace::scope::{
-            WorkspaceOperation, WorkspaceStorageScope, authorize_workspace_on,
+            WorkspaceOperation, WorkspaceStorageScope, authorize_workspace_mutation,
+            authorize_workspace_on,
         };
         use aster_drive_model::types::WebdavAccessMode;
 
@@ -1098,7 +1098,7 @@ mod tests {
         )
         .await
         .expect("read-only accounts keep read access");
-        let error = authorize_workspace_on(
+        let error = authorize_workspace_mutation(
             state.writer_db(),
             scope,
             WorkspaceOperation::UpdateContent,
@@ -1115,7 +1115,7 @@ mod tests {
             .await
             .expect("second authentication exercises the auth cache");
         assert!(
-            authorize_workspace_on(
+            authorize_workspace_mutation(
                 state.writer_db(),
                 WorkspaceStorageScope::Personal {
                     user_id: cached.scope.actor_user_id(),
@@ -1137,7 +1137,7 @@ mod tests {
         let flipped = authenticate_webdav(&basic_request(&username, &password), &state)
             .await
             .expect("authentication after flipping back to read_write");
-        authorize_workspace_on(
+        authorize_workspace_mutation(
             state.writer_db(),
             WorkspaceStorageScope::Personal {
                 user_id: flipped.scope.actor_user_id(),

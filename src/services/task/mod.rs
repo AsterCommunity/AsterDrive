@@ -299,7 +299,7 @@ pub(crate) async fn retry_task_in_scope(
     .await?;
 
     let outcome = transaction::with_transaction(state.writer_db(), async |txn| {
-        crate::services::workspace::scope::authorize_workspace_on(
+        crate::services::workspace::scope::authorize_workspace_mutation_on(
             txn,
             scope,
             crate::services::workspace::scope::WorkspaceOperation::RetryTask,

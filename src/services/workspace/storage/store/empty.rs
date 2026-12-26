@@ -1,5 +1,5 @@
+use aster_forge_db::transaction::InTransaction;
 use chrono::Utc;
-use sea_orm::ConnectionTrait;
 
 use crate::db::repository::file_repo;
 use crate::errors::Result;
@@ -66,7 +66,7 @@ impl PreparedEmptyFile {
         })
     }
 
-    pub(crate) async fn resolve_policy_on<C: ConnectionTrait>(
+    pub(crate) async fn resolve_policy_on<C: InTransaction>(
         &self,
         state: &PrimaryAppState,
         txn: &C,
@@ -101,7 +101,7 @@ impl PreparedEmptyFile {
         self.folder_id
     }
 
-    pub(crate) async fn persist_blob_on<C: ConnectionTrait>(
+    pub(crate) async fn persist_blob_on<C: InTransaction>(
         &self,
         txn: &C,
     ) -> Result<file_blob::Model> {
@@ -119,13 +119,13 @@ impl PreparedEmptyFile {
         .model)
     }
 
-    pub(crate) async fn create_file_on<C: ConnectionTrait>(
+    pub(crate) async fn create_file_on<C: InTransaction>(
         &self,
         txn: &C,
         blob: &file_blob::Model,
         credentials: &crate::services::files::lock::SubmittedLockCredentials<'_>,
     ) -> Result<file::Model> {
-        let access = crate::services::workspace::scope::authorize_workspace_on(
+        let access = crate::services::workspace::scope::authorize_workspace_mutation_on(
             txn,
             self.scope,
             crate::services::workspace::scope::WorkspaceOperation::CreateFile,

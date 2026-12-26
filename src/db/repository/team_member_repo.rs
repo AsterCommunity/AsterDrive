@@ -214,26 +214,21 @@ pub async fn find_active_team_access<C: ConnectionTrait>(
         .map_err(AsterError::from)
 }
 
-/// Locking authorization reads see current membership under MySQL REPEATABLE READ.
+/// Locking authorization read sees current membership under MySQL REPEATABLE READ.
 /// The caller also serializes membership changes through the team's owner row.
-pub(crate) async fn find_by_team_and_user_for_authorization<C: InTransaction>(
+pub(crate) async fn lock_by_team_and_user<C: InTransaction>(
     db: &C,
     team_id: i64,
     user_id: i64,
-    for_update: bool,
 ) -> Result<Option<team_member::Model>> {
-    let query = TeamMember::find()
+    Ok(TeamMember::find()
         .filter(team_member::Column::TeamId.eq(team_id))
-        .filter(team_member::Column::UserId.eq(user_id));
-    if for_update {
-        return Ok(query
-            .one_for_update(db)
-            .await
-            .map_err(AsterError::from)?
-            .into_option()
-            .map(Locked::into_row));
-    }
-    query.one(db).await.map_err(AsterError::from)
+        .filter(team_member::Column::UserId.eq(user_id))
+        .one_for_update(db)
+        .await
+        .map_err(AsterError::from)?
+        .into_option()
+        .map(Locked::into_row))
 }
 
 /// Lists the user's memberships in non-archived teams together with the team rows.

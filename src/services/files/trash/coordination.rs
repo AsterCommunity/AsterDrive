@@ -21,7 +21,7 @@ use crate::{
 const ACTIVE_TRASH_PURGE_STATUSES: [&str; 4] = ["pending", "processing", "canceling", "retry"];
 
 /// Hold this lock until the enclosing product/admission transaction commits.
-pub(crate) async fn lock_scope_on<C: ConnectionTrait>(
+pub(crate) async fn lock_scope_on<C: InTransaction>(
     db: &C,
     scope: WorkspaceResourceScope,
 ) -> Result<()> {
@@ -68,7 +68,7 @@ async fn has_active_purge_in_scope<C: ConnectionTrait>(
 
 /// Admits an ordinary (non-task) mutation in `scope`: takes the workspace lock
 /// and refuses while an empty-trash task is active.
-pub(crate) async fn admit_mutation_on<C: ConnectionTrait>(
+pub(crate) async fn admit_mutation_on<C: InTransaction>(
     db: &C,
     scope: impl Into<WorkspaceResourceScope>,
 ) -> Result<()> {

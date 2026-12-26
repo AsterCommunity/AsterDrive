@@ -14,8 +14,8 @@ pub(crate) use resource_access::{
 
 pub(crate) use authorization::{
     AuthorizedFileCreation, AuthorizedResourceLock, AuthorizedWorkspaceAccess,
-    WorkspaceAccessConstraints, WorkspaceOperation, authorize_workspace_on,
-    require_task_control_on,
+    WorkspaceAccessConstraints, WorkspaceOperation, authorize_workspace_mutation,
+    authorize_workspace_mutation_on, authorize_workspace_on, require_task_control_on,
 };
 
 use crate::api::api_error_code::ApiErrorCode;
@@ -396,12 +396,12 @@ fn map_folder_lookup_error(folder_id: i64, error: AsterError) -> AsterError {
     }
 }
 
-pub(crate) async fn lock_folder_access_on<C: ConnectionTrait>(
+pub(crate) async fn lock_folder_access_on<C: aster_forge_db::transaction::InTransaction>(
     db: &C,
     scope: WorkspaceStorageScope,
     folder_id: i64,
 ) -> Result<folder::Model> {
-    let access = authorize_workspace_on(
+    let access = authorize_workspace_mutation_on(
         db,
         scope,
         WorkspaceOperation::UpdateMetadata,
@@ -965,7 +965,7 @@ mod tests {
             crate::services::workspace::scope::WorkspaceOperation::ManageWorkspace,
             crate::services::workspace::scope::WorkspaceOperation::CreateShare,
         ] {
-            let error = crate::services::workspace::scope::authorize_workspace_on(
+            let error = crate::services::workspace::scope::authorize_workspace_mutation(
                 state.writer_db(),
                 scope,
                 operation,
@@ -995,7 +995,7 @@ mod tests {
         let scope = WorkspaceStorageScope::Personal { user_id: owner.id };
         let stale_write_snapshot = webdav_constraints_for(&account, false);
 
-        let error = crate::services::workspace::scope::authorize_workspace_on(
+        let error = crate::services::workspace::scope::authorize_workspace_mutation(
             state.writer_db(),
             scope,
             crate::services::workspace::scope::WorkspaceOperation::UpdateMetadata,
@@ -1018,7 +1018,7 @@ mod tests {
             .expect("test webdav account access mode should update");
 
         let live_write_snapshot = webdav_constraints_for(&updated, false);
-        crate::services::workspace::scope::authorize_workspace_on(
+        crate::services::workspace::scope::authorize_workspace_mutation(
             state.writer_db(),
             scope,
             crate::services::workspace::scope::WorkspaceOperation::UpdateMetadata,

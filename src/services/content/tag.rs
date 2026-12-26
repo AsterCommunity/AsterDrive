@@ -232,14 +232,13 @@ async fn require_write_access(
     state: &impl SharedRuntimeState,
     scope: WorkspaceStorageScope,
 ) -> Result<()> {
-    crate::services::workspace::scope::authorize_workspace_on(
+    crate::services::workspace::scope::authorize_workspace_mutation(
         state.writer_db(),
         scope,
         crate::services::workspace::scope::WorkspaceOperation::ManageWorkspace,
         &crate::services::workspace::scope::WorkspaceAccessConstraints::default(),
     )
     .await
-    .map(|_| ())
 }
 
 async fn verify_entity_read(
@@ -507,7 +506,7 @@ enum TagMutation {
     Replace(Vec<i64>),
 }
 
-async fn mutate_tags_on<C: sea_orm::ConnectionTrait>(
+async fn mutate_tags_on<C: aster_forge_db::transaction::InTransaction>(
     db: &C,
     scope: WorkspaceStorageScope,
     ctx: &crate::services::workspace::activity::ActivityContext,
