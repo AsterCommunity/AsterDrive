@@ -9,6 +9,7 @@ mod accounts;
 mod client_e2e;
 mod deltav;
 mod file;
+mod folder_move;
 mod litmus_compliance;
 mod lock_system;
 mod path_resolver;

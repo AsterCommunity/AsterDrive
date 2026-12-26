@@ -16,8 +16,8 @@ use aster_drive::webdav::backend::file::AsterDavWriteHandle;
 use aster_forge_db::testing::interleave::Scenario;
 use aster_forge_webdav::path::DavPath;
 use aster_forge_webdav::ports::backend::{
-    DavBackendErrorKind, DavFileSystem, DavWriteError, DavWriteMode, DavWriteOptions,
-    DavWriteSystem,
+    DavBackendErrorKind, DavFileSystem, DavWriteError, DavWriteHandle, DavWriteMode,
+    DavWriteOptions, DavWriteSystem,
 };
 use aster_forge_webdav::ports::credential::{DavMutationCredentials, DavPrincipal, DavPrincipalId};
 use bytes::Bytes;
