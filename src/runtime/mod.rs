@@ -628,18 +628,28 @@ pub mod test_support {
     /// Forge stores connected from a verified ready proof over `db`; tests build the runtime
     /// state around real stores instead of doubles.
     pub struct TestForgeStores {
+        /// Forge's audit log store over the test database.
         pub audit_store: aster_forge_audit::AuditLogStore,
+        /// The audit writer the runtime state carries, started for the test.
         pub audit_writer: Arc<aster_forge_audit::AuditWriter>,
+        /// Health checkpoint of the test audit writer.
         pub audit_health_checkpoint: AuditHealthCheckpoint,
+        /// Forge's system configuration store over the product registry.
         pub system_config: aster_forge_config::system::SystemConfigStore,
+        /// Forge's runtime lease store.
         pub runtime_lease_store: aster_forge_runtime::RuntimeLeaseDbStore,
+        /// Forge's scheduled task catalog store.
         pub scheduled_task_store: aster_forge_tasks::ScheduledTaskDbStore,
+        /// Forge's mail outbox store.
         pub mail_outbox_store: MailOutboxStore,
+        /// The product task queue over the test task store.
         pub task_queue: aster_forge_tasks::TaskQueue,
+        /// The process clock the Forge stores read.
         pub clock: Clock,
     }
 
     impl TestForgeStores {
+        /// Connects every Forge store over `db`'s verified schema.
         pub async fn connect(db: &DatabaseConnection) -> Self {
             let clock = runtime_test_clock();
             let ready = SchemaPreflight::new(db, clock.clone())
@@ -694,6 +704,7 @@ pub mod test_support {
         }
     }
 
+    /// The test audit writer over `db`, started for the test.
     pub async fn audit_writer(db: &DatabaseConnection) -> Arc<aster_forge_audit::AuditWriter> {
         TestForgeStores::connect(db).await.audit_writer
     }
@@ -717,6 +728,7 @@ pub mod test_support {
         }
     }
 
+    /// The minimal runtime state for tests that only need the cache and config paths.
     pub struct CacheOnlyState {
         cache: Arc<dyn aster_forge_cache::CacheBackend>,
         config: Arc<Config>,
@@ -728,6 +740,7 @@ pub mod test_support {
     }
 
     impl CacheOnlyState {
+        /// Builds the state over a migrated in-memory SQLite database.
         pub async fn new() -> Self {
             let db = open_migrated_database().await;
             let forge = TestForgeStores::connect(&db).await;

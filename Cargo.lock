@@ -717,6 +717,7 @@ dependencies = [
  "actix-ws",
  "aes-gcm",
  "aster-fs",
+ "aster_drive",
  "aster_drive_metrics",
  "aster_drive_migration",
  "aster_drive_model",
