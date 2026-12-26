@@ -102,15 +102,26 @@ pub async fn webdav_handler(
     )
     .with_access_constraints(auth_result.access_constraints.clone());
 
+    // The WebDAV origin comes from the configured public site origin: the client-address
+    // middleware resolves the request origin from the connection and trusted proxies, and
+    // only configured origins are echoed. Without that middleware, fall back to the configured
+    // origin matching the connection's Host (never an untrusted forwarded header).
     let configured_origin = {
         let runtime = state.get_ref().runtime_config();
-        let connection = req.connection_info();
-        crate::config::site_url::public_site_url_for_request(
-            runtime,
-            connection.scheme(),
-            connection.host(),
-        )
-        .and_then(|origin| origin.parse::<DavRequestOrigin>().ok())
+        let configured = match crate::config::site_url::request_origin(&req) {
+            Ok(request_origin) => {
+                crate::config::site_url::public_origin_for_request(runtime, &request_origin)
+            }
+            Err(_) => {
+                let connection = req.connection_info();
+                crate::config::site_url::public_site_url_for_request(
+                    runtime,
+                    connection.scheme(),
+                    connection.host(),
+                )
+            }
+        };
+        configured.and_then(|origin| origin.parse::<DavRequestOrigin>().ok())
     };
     let request_target =
         match aster_forge_webdav::transport::actix::request_target(
