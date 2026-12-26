@@ -69,7 +69,7 @@ pub async fn add_admin_member(
     }
 
     let now = Utc::now();
-    let membership = transaction::with_effects(
+    let membership = transaction::with_transaction_effects(
         state.writer_db(),
         CommitEffects::new(state),
         async |txn, effects| {
@@ -110,7 +110,7 @@ pub async fn update_admin_member_role(
     member_user_id: i64,
     role: TeamMemberRole,
 ) -> Result<TeamMemberInfo> {
-    let (updated, target_user) = transaction::with_effects(
+    let (updated, target_user) = transaction::with_transaction_effects(
         state.writer_db(),
         CommitEffects::new(state),
         async |txn, effects| {
@@ -154,7 +154,7 @@ pub async fn remove_admin_member(
     team_id: i64,
     member_user_id: i64,
 ) -> Result<()> {
-    let target_membership = transaction::with_effects(
+    let target_membership = transaction::with_transaction_effects(
         state.writer_db(),
         CommitEffects::new(state),
         async |txn, effects| {
@@ -242,7 +242,7 @@ pub async fn add_member(
     }
 
     let now = Utc::now();
-    let membership = transaction::with_effects(
+    let membership = transaction::with_transaction_effects(
         state.writer_db(),
         CommitEffects::new(state),
         async |txn, effects| {
@@ -302,7 +302,7 @@ pub async fn update_member_role(
     member_user_id: i64,
     role: TeamMemberRole,
 ) -> Result<TeamMemberInfo> {
-    let (updated, target_user) = transaction::with_effects(
+    let (updated, target_user) = transaction::with_transaction_effects(
         state.writer_db(),
         CommitEffects::new(state),
         async |txn, effects| {
@@ -370,7 +370,7 @@ pub async fn remove_member(
     actor_user_id: i64,
     member_user_id: i64,
 ) -> Result<()> {
-    let target_membership = transaction::with_effects(
+    let target_membership = transaction::with_transaction_effects(
         state.writer_db(),
         CommitEffects::new(state),
         async |txn, effects| {

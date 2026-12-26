@@ -1,5 +1,5 @@
 use aster_drive_model::entities::file as file_entity;
-use aster_forge_webdav::DavPath;
+use aster_forge_webdav::path::DavPath;
 
 use crate::services::ops::audit;
 

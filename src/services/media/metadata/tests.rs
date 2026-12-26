@@ -700,10 +700,15 @@ async fn test_state_with_driver_and_options(
         .await
         .expect("policy snapshot should reload");
     let runtime_config = Arc::new(crate::config::RuntimeConfig::new());
-    let cache = aster_forge_cache::create_cache(&aster_forge_cache::CacheConfig {
-        ..Default::default()
-    })
-    .await;
+    let cache = aster_forge_cache::create_cache(
+            &aster_forge_cache::CacheConfig {
+                ..Default::default()
+            },
+            aster_forge_cache::CacheBackendFailurePolicy::FallbackToMemory,
+            aster_forge_cache::CacheMetrics::disabled(),
+        )
+        .await
+        .expect("test memory cache should build");
     let storage_change_bus = crate::services::events::storage_change::StorageChangeBus::new(
         crate::services::events::storage_change::STORAGE_CHANGE_CHANNEL_CAPACITY,
     );
@@ -728,9 +733,9 @@ async fn test_state_with_driver_and_options(
         policy_snapshot,
         config: Arc::new(crate::config::Config::default()),
         cache,
-        config_sync: aster_forge_config::ConfigSyncRuntime::disabled_for_test("aster_drive"),
+        config_sync: crate::test_support::disabled_config_sync(),
         metrics: aster_drive_metrics::NoopMetrics::arc(),
-        mail_sender: aster_forge_mail::memory_sender(),
+        mail_sender: aster_forge_mail::testing::MemoryMailSender::default().sender(),
         storage_change_bus,
         storage_event_streams: Default::default(),
         background_task_dispatch_wakeup: aster_forge_tasks::TaskWakeup::default(),

@@ -98,7 +98,7 @@ impl PurgeAllSummary {
 pub(crate) async fn purge_all_in_scope_silent(
     state: &PrimaryAppState,
     scope: WorkspaceStorageScope,
-    lease: Option<aster_forge_tasks::TaskLease>,
+    lease: Option<aster_forge_tasks::TaskContext>,
 ) -> Result<PurgeAllSummary> {
     tracing::debug!(scope = ?scope, "purging all trash contents");
     crate::services::workspace::scope::authorize_workspace_on(
@@ -135,7 +135,7 @@ pub(crate) async fn purge_all_in_scope_silent(
             .last()
             .and_then(|folder| folder.deleted_at.map(|deleted_at| (deleted_at, folder.id)));
         let folder_ids: Vec<i64> = top_folders.into_iter().map(|folder| folder.id).collect();
-        match purge_folder_forest_in_scope_silent(state, scope, &folder_ids, lease).await {
+        match purge_folder_forest_in_scope_silent(state, scope, &folder_ids, lease.clone()).await {
             Ok(folder_summary) => summary.add_folder_summary(folder_summary),
             Err(error) => {
                 if matches!(
@@ -150,8 +150,13 @@ pub(crate) async fn purge_all_in_scope_silent(
                     "batch purge top-level folders failed, falling back to per-folder purge: {error}"
                 );
                 for folder_id in folder_ids {
-                    match purge_folder_forest_in_scope_silent(state, scope, &[folder_id], lease)
-                        .await
+                    match purge_folder_forest_in_scope_silent(
+                        state,
+                        scope,
+                        &[folder_id],
+                        lease.clone(),
+                    )
+                    .await
                     {
                         Ok(folder_summary) => summary.add_folder_summary(folder_summary),
                         Err(error) => return Err(error),
@@ -187,7 +192,7 @@ pub(crate) async fn purge_all_in_scope_silent(
             state,
             scope.into(),
             top_files,
-            lease.map_or(
+            lease.clone().map_or(
                 super::coordination::PurgeGuard::Maintenance,
                 super::coordination::PurgeGuard::Task,
             ),

@@ -41,6 +41,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 - **Master key validation and purpose-bound sealing** — The MFA and storage-credential keys use Forge's `MasterKey` and `SecretSealer`: 32 to 1024 printable ASCII characters, no surrounding whitespace, at least 8 distinct characters, sealed under purpose-bound contexts. A non-compliant key refuses startup instead of being trimmed. Legacy MFA envelopes sealed with a padded or too-short key need migration with the old key or users re-enrol MFA; storage credentials sealed with a trimmed key stay readable after the whitespace is removed; missing keys are generated and written back to `config.toml` with `0600`. (#816)
 
+### Fixed
+
+- **REST API refuses property names WebDAV cannot write as XML** — `PUT /api/v1/properties/{entity_type}/{entity_id}` validated only the length of `namespace` and `name`, so names such as `my prop` or `1abc` made every WebDAV `allprop`/`propname` PROPFIND listing that file or its parent fail to write the name as an XML element. The API now validates `name` with `aster_forge_xml::is_valid_xml_local_name` and a non-empty `namespace` with `is_valid_xml_namespace_name`, answering `400` with a message that names the invalid field; an empty namespace stays allowed. Properties already stored under such a name still list and delete through REST, and PROPFIND leaves them out with a warning. (#863)
+
 ## [v0.7.4] - 2026-12-22
 
 ### Security

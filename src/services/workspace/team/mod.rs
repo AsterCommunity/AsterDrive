@@ -167,7 +167,7 @@ pub(crate) async fn list_team_audit_entries(
     actor_user_id: i64,
     mut filters: audit::AuditLogFilters,
     limit: aster_forge_api::PageLimit,
-    after: Option<(String, i64)>,
+    cursor: Option<(String, i64)>,
 ) -> Result<aster_forge_api::CursorPage<audit::TeamAuditEntryInfo, aster_forge_api::StringIdCursor>> {
     let team = get_team(state, team_id, actor_user_id).await?;
     if !team.my_role.can_manage_team() {
@@ -178,7 +178,7 @@ pub(crate) async fn list_team_audit_entries(
 
     filters.entity_type = Some(crate::services::ops::audit::AuditEntityType::Team);
     filters.entity_id = Some(team.id);
-    audit::query_team_entries(state, filters, limit, after).await
+    audit::query_team_entries(state, filters, limit, cursor).await
 }
 
 pub(crate) async fn export_team_audit_entries(
@@ -399,12 +399,12 @@ pub(crate) async fn list_admin_team_audit_entries(
     team_id: i64,
     mut filters: audit::AuditLogFilters,
     limit: aster_forge_api::PageLimit,
-    after: Option<(String, i64)>,
+    cursor: Option<(String, i64)>,
 ) -> Result<aster_forge_api::CursorPage<audit::TeamAuditEntryInfo, aster_forge_api::StringIdCursor>> {
     let team = get_admin_team(state, team_id).await?;
     filters.entity_type = Some(crate::services::ops::audit::AuditEntityType::Team);
     filters.entity_id = Some(team.id);
-    audit::query_team_entries(state, filters, limit, after).await
+    audit::query_team_entries(state, filters, limit, cursor).await
 }
 
 pub(crate) async fn export_admin_team_audit_entries(

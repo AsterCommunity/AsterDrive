@@ -28,9 +28,13 @@ use aster_drive_model::types::{
 };
 use aster_forge_cache as cache;
 use aster_forge_cache::{CacheBackend, CacheConfig, CacheExt, MemoryCache};
-use aster_forge_webdav::{
-    DavLockAcquireRequest, DavLockError, DavLockSystem, DavMutationCredentials, DavPath,
+use aster_forge_webdav::path::DavPath;
+use aster_forge_webdav::ports::backend::{
+    DavLockAcquireResult, DavLockError, DavLockScope, DavLockSystem, DavResolve,
 };
+use aster_forge_webdav::ports::credential::{DavMutationCredentials, DavPrincipal, DavPrincipalId};
+use aster_forge_webdav::testing::lock_acquire_request;
+use aster_forge_webdav::wire::headers::DavTreeDepth;
 use tokio::sync::Barrier;
 
 struct ProjectionCacheSpy {
@@ -43,7 +47,7 @@ struct ProjectionCacheSpy {
 impl ProjectionCacheSpy {
     fn new(fail_reads: bool) -> Self {
         Self {
-            inner: MemoryCache::new(300),
+            inner: MemoryCache::new(300, aster_forge_cache::CacheMetrics::disabled()),
             get_calls: AtomicUsize::new(0),
             set_calls: AtomicUsize::new(0),
             fail_reads,
@@ -55,6 +59,10 @@ impl ProjectionCacheSpy {
 impl CacheBackend for ProjectionCacheSpy {
     fn backend_name(&self) -> &'static str {
         "resource-lock-test"
+    }
+
+    fn scope(&self) -> aster_forge_cache::CacheScope {
+        self.inner.scope()
     }
 
     async fn health_check(&self) -> aster_forge_cache::Result<()> {
@@ -79,8 +87,37 @@ impl CacheBackend for ProjectionCacheSpy {
         self.inner.set_bytes(key, value, ttl_secs).await;
     }
 
-    async fn set_bytes_if_absent(&self, key: &str, value: Vec<u8>, ttl_secs: Option<u64>) -> bool {
+    async fn set_bytes_if_absent(
+        &self,
+        key: &str,
+        value: Vec<u8>,
+        ttl_secs: Option<u64>,
+    ) -> aster_forge_cache::SetIfAbsent {
         self.inner.set_bytes_if_absent(key, value, ttl_secs).await
+    }
+
+    async fn increment(&self, key: &str, delta: u64, ttl_secs: Option<u64>) -> Option<u64> {
+        self.inner.increment(key, delta, ttl_secs).await
+    }
+
+    async fn check_gcra_support(
+        &self,
+        eviction: aster_forge_cache::RedisEvictionPolicy,
+    ) -> std::result::Result<(), aster_forge_cache::GcraStartupError> {
+        self.inner.check_gcra_support(eviction).await
+    }
+
+    async fn gcra_acquire(
+        &self,
+        ready: &aster_forge_cache::GcraReady,
+        key: &str,
+        limit: aster_forge_cache::GcraLimit,
+        clock: &dyn aster_forge_utils::time::TimeSource,
+        fallback: aster_forge_cache::GcraFallback,
+    ) -> std::result::Result<aster_forge_cache::GcraOutcome, aster_forge_cache::GcraError> {
+        self.inner
+            .gcra_acquire(ready, key, limit, clock, fallback)
+            .await
     }
 
     async fn delete(&self, key: &str) {
@@ -91,9 +128,72 @@ impl CacheBackend for ProjectionCacheSpy {
         self.inner.delete_many(keys).await;
     }
 
-    async fn invalidate_prefix(&self, prefix: &str) {
-        self.inner.invalidate_prefix(prefix).await;
+    async fn lookup_in_group(
+        &self,
+        group: &aster_forge_cache::CacheGroup,
+        leaf: &str,
+    ) -> aster_forge_cache::GroupLookup {
+        self.inner.lookup_in_group(group, leaf).await
     }
+
+    async fn fill_in_group(
+        &self,
+        fill: aster_forge_cache::GroupFill,
+        value: Vec<u8>,
+        ttl_secs: Option<u64>,
+    ) -> aster_forge_cache::FillOutcome {
+        self.inner.fill_in_group(fill, value, ttl_secs).await
+    }
+
+    async fn delete_in_group(&self, group: &aster_forge_cache::CacheGroup, leaves: &[&str]) {
+        self.inner.delete_in_group(group, leaves).await;
+    }
+
+    async fn invalidate_group(&self, group: &aster_forge_cache::CacheGroup) {
+        self.inner.invalidate_group(group).await;
+    }
+}
+
+fn webdav_credentials(user_id: i64) -> DavMutationCredentials {
+    DavMutationCredentials::without_tokens(DavPrincipal::Authenticated(
+        DavPrincipalId::new(user_id.to_string()).expect("user id is a principal id"),
+    ))
+}
+
+async fn resolve_webdav_target(
+    state: &PrimaryAppState,
+    scope: crate::services::workspace::storage::WorkspaceStorageScope,
+    path: &DavPath,
+) -> crate::webdav::backend::DriveDavTarget {
+    crate::webdav::backend::AsterDavFs::new_with_audit(
+        state.clone(),
+        None,
+        scope,
+        None,
+        crate::services::ops::audit::AuditContext {
+            user_id: scope.actor_user_id(),
+            ip_address: None,
+            user_agent: None,
+        },
+        state.config.webdav.payload_limit,
+    )
+    .resolve(path)
+    .await
+    .expect("WebDAV lock target should resolve")
+}
+
+fn webdav_lock_request<'a>(
+    target: &'a crate::webdav::backend::DriveDavTarget,
+    credentials: &'a DavMutationCredentials,
+    timeout: std::time::Duration,
+    scope: DavLockScope,
+    depth: DavTreeDepth,
+) -> aster_forge_webdav::ports::backend::DavLockAcquireRequest<
+    'a,
+    crate::webdav::backend::DriveDavTarget,
+> {
+    lock_acquire_request(target, None, timeout, scope, depth, credentials)
+        .expect("authenticated credentials build a lock request")
 }
 
 struct LockTestFixture {
@@ -332,7 +432,13 @@ async fn build_lock_test_fixture_with_pool_size(pool_size: u32) -> LockTestFixtu
     .expect("lock test file should insert");
 
     let runtime_config = Arc::new(RuntimeConfig::new());
-    let cache = cache::create_cache(&CacheConfig::default()).await;
+    let cache = cache::create_cache(
+        &CacheConfig::default(),
+        aster_forge_cache::CacheBackendFailurePolicy::FallbackToMemory,
+        aster_forge_cache::CacheMetrics::disabled(),
+    )
+    .await
+    .expect("test memory cache should build");
     let mut config = Config::default();
     config.server.temp_dir = temp_root.join(".tmp").to_string_lossy().into_owned();
     config.server.upload_temp_dir = temp_root.join(".uploads").to_string_lossy().into_owned();
@@ -358,7 +464,7 @@ async fn build_lock_test_fixture_with_pool_size(pool_size: u32) -> LockTestFixtu
         policy_snapshot: Arc::new(PolicySnapshot::new()),
         config: Arc::new(config),
         cache,
-        config_sync: aster_forge_config::ConfigSyncRuntime::disabled_for_test("aster_drive"),
+        config_sync: crate::test_support::disabled_config_sync(),
         metrics: aster_drive_metrics::NoopMetrics::arc(),
         mail_sender: sender::runtime_sender(runtime_config),
         storage_change_bus,
@@ -409,15 +515,15 @@ fn apply_webdav_lock_limit(fixture: &LockTestFixture, value: &str) {
     fixture
         .state
         .runtime_config
-        .apply(aster_forge_db::system_config::Model {
+        .apply(aster_forge_config::system::SystemConfigEntry {
             id: 1,
             key: crate::config::definitions::WEBDAV_MAX_ACTIVE_LOCKS_PER_USER_KEY.to_string(),
             value: value.to_string(),
-            value_type: aster_forge_config::ConfigValueType::Number,
+            value_type: aster_forge_config::system::ConfigValueType::Number,
             requires_restart: false,
             is_sensitive: false,
-            source: aster_forge_config::ConfigSource::System,
-            visibility: aster_forge_config::ConfigVisibility::Private,
+            source: aster_forge_config::system::ConfigSource::System,
+            visibility: aster_forge_config::system::ConfigVisibility::Private,
             namespace: String::new(),
             category: crate::config::definitions::CONFIG_CATEGORY_WEBDAV.to_string(),
             description: "test".to_string(),
@@ -705,7 +811,7 @@ async fn holder_cleanup_advances_generation_for_surviving_namespace() {
     .await
     .unwrap();
 
-    let txn = aster_forge_db::transaction::begin(fixture.state.writer_db())
+    let txn = aster_forge_db::transaction::begin_write(fixture.state.writer_db())
         .await
         .unwrap();
     assert_eq!(
@@ -723,7 +829,7 @@ async fn holder_cleanup_advances_generation_for_surviving_namespace() {
         3
     );
 
-    let txn = aster_forge_db::transaction::begin(fixture.state.writer_db())
+    let txn = aster_forge_db::transaction::begin_write(fixture.state.writer_db())
         .await
         .unwrap();
     assert_eq!(
@@ -783,7 +889,7 @@ async fn deleting_team_workspace_namespace_removes_workspace_root_lock() {
     .await
     .unwrap();
 
-    let txn = aster_forge_db::transaction::begin(fixture.state.writer_db())
+    let txn = aster_forge_db::transaction::begin_write(fixture.state.writer_db())
         .await
         .unwrap();
     assert_eq!(
@@ -829,7 +935,7 @@ async fn deleting_team_workspace_namespace_removes_workspace_root_lock() {
         "the personal workspace lock must survive team namespace deletion"
     );
 
-    let txn = aster_forge_db::transaction::begin(fixture.state.writer_db())
+    let txn = aster_forge_db::transaction::begin_write(fixture.state.writer_db())
         .await
         .unwrap();
     assert_eq!(
@@ -912,12 +1018,13 @@ async fn team_root_lock_rolls_back_recreated_namespace_after_team_deletion() {
         .await
         .expect("team fixture should delete");
 
+    let team_scope = crate::services::workspace::storage::WorkspaceStorageScope::Team {
+        team_id: fixture.team.id,
+        actor_user_id: fixture.user.id,
+    };
     let team = crate::webdav::backend::lock::DbLockSystem::new_with_audit(
         fixture.state.clone(),
-        crate::services::workspace::storage::WorkspaceStorageScope::Team {
-            team_id: fixture.team.id,
-            actor_user_id: fixture.user.id,
-        },
+        team_scope,
         None,
         crate::services::ops::audit::AuditContext {
             user_id: fixture.user.id,
@@ -926,19 +1033,19 @@ async fn team_root_lock_rolls_back_recreated_namespace_after_team_deletion() {
         },
     );
     let path = DavPath::new("/").unwrap();
+    let target = resolve_webdav_target(&fixture.state, team_scope, &path).await;
+    let credentials = webdav_credentials(fixture.user.id);
     assert!(
         matches!(
-            team.lock(DavLockAcquireRequest {
-                path: &path,
-                principal: None,
-                owner: None,
-                timeout: Some(std::time::Duration::from_secs(60)),
-                shared: false,
-                deep: true,
-                credentials: DavMutationCredentials::default(),
-            })
+            team.lock(webdav_lock_request(
+                &target,
+                &credentials,
+                std::time::Duration::from_secs(60),
+                DavLockScope::Exclusive,
+                DavTreeDepth::Infinity,
+            ))
             .await,
-            Err(DavLockError::Backend)
+            Err(DavLockError::Backend(_))
         ),
         "a root LOCK that resumes after team deletion must fail"
     );
@@ -964,12 +1071,13 @@ async fn concurrent_webdav_locks_share_one_owner_quota_across_workspaces() {
         fixture.user.id,
         None,
     );
+    let team_scope = crate::services::workspace::storage::WorkspaceStorageScope::Team {
+        team_id: fixture.team.id,
+        actor_user_id: fixture.user.id,
+    };
     let mut team = crate::webdav::backend::lock::DbLockSystem::new_with_audit(
         fixture.state.clone(),
-        crate::services::workspace::storage::WorkspaceStorageScope::Team {
-            team_id: fixture.team.id,
-            actor_user_id: fixture.user.id,
-        },
+        team_scope,
         None,
         crate::services::ops::audit::AuditContext {
             user_id: fixture.user.id,
@@ -980,36 +1088,42 @@ async fn concurrent_webdav_locks_share_one_owner_quota_across_workspaces() {
     let transactions_started = Arc::new(Barrier::new(2));
     personal.set_lock_transaction_test_barrier(transactions_started.clone());
     team.set_lock_transaction_test_barrier(transactions_started);
+    let path = DavPath::new("/").unwrap();
+    let personal_target = resolve_webdav_target(
+        &fixture.state,
+        crate::services::workspace::storage::WorkspaceStorageScope::Personal {
+            user_id: fixture.user.id,
+        },
+        &path,
+    )
+    .await;
+    let team_target = resolve_webdav_target(&fixture.state, team_scope, &path).await;
+    let credentials = webdav_credentials(fixture.user.id);
     let start = Arc::new(Barrier::new(3));
     let personal_start = start.clone();
+    let personal_credentials = credentials.clone();
     let personal_task = tokio::spawn(async move {
-        let path = DavPath::new("/").unwrap();
         personal_start.wait().await;
         personal
-            .lock(DavLockAcquireRequest {
-                path: &path,
-                principal: None,
-                owner: None,
-                timeout: Some(std::time::Duration::from_secs(60)),
-                shared: false,
-                deep: true,
-                credentials: DavMutationCredentials::default(),
-            })
+            .lock(webdav_lock_request(
+                &personal_target,
+                &personal_credentials,
+                std::time::Duration::from_secs(60),
+                DavLockScope::Exclusive,
+                DavTreeDepth::Infinity,
+            ))
             .await
     });
     let team_start = start.clone();
     let team_task = tokio::spawn(async move {
-        let path = DavPath::new("/").unwrap();
         team_start.wait().await;
-        team.lock(DavLockAcquireRequest {
-            path: &path,
-            principal: None,
-            owner: None,
-            timeout: Some(std::time::Duration::from_secs(60)),
-            shared: false,
-            deep: true,
-            credentials: DavMutationCredentials::default(),
-        })
+        team.lock(webdav_lock_request(
+            &team_target,
+            &credentials,
+            std::time::Duration::from_secs(60),
+            DavLockScope::Exclusive,
+            DavTreeDepth::Infinity,
+        ))
         .await
     });
     start.wait().await;
@@ -1061,10 +1175,15 @@ async fn lock_null_quota_failure_cleans_staged_empty_file() {
         None,
     );
     let missing_path = DavPath::new("/quota-race.txt").unwrap();
-    lock_system
-        .prepare_lock(&missing_path)
-        .await
-        .expect("lock-null preflight should pass before another lock consumes the quota");
+    let missing_target = resolve_webdav_target(
+        &fixture.state,
+        crate::services::workspace::storage::WorkspaceStorageScope::Personal {
+            user_id: fixture.user.id,
+        },
+        &missing_path,
+    )
+    .await;
+    let credentials = webdav_credentials(fixture.user.id);
 
     acquire(
         &fixture.state,
@@ -1102,15 +1221,13 @@ async fn lock_null_quota_failure_cleans_staged_empty_file() {
     let before = snapshot_dir_tree(&storage_root).unwrap();
 
     let result = lock_system
-        .lock(DavLockAcquireRequest {
-            path: &missing_path,
-            principal: None,
-            owner: None,
-            timeout: Some(std::time::Duration::from_secs(60)),
-            shared: false,
-            deep: false,
-            credentials: DavMutationCredentials::default(),
-        })
+        .lock(webdav_lock_request(
+            &missing_target,
+            &credentials,
+            std::time::Duration::from_secs(60),
+            DavLockScope::Exclusive,
+            DavTreeDepth::Zero,
+        ))
         .await;
     assert!(
         matches!(result, Err(DavLockError::LimitExceeded)),
@@ -1177,12 +1294,13 @@ async fn expired_webdav_lock_does_not_consume_owner_quota() {
         "a lock expiring exactly at the quota cutoff must be treated as expired"
     );
 
+    let team_scope = crate::services::workspace::storage::WorkspaceStorageScope::Team {
+        team_id: fixture.team.id,
+        actor_user_id: fixture.user.id,
+    };
     let team = crate::webdav::backend::lock::DbLockSystem::new_with_audit(
         fixture.state.clone(),
-        crate::services::workspace::storage::WorkspaceStorageScope::Team {
-            team_id: fixture.team.id,
-            actor_user_id: fixture.user.id,
-        },
+        team_scope,
         None,
         crate::services::ops::audit::AuditContext {
             user_id: fixture.user.id,
@@ -1191,21 +1309,20 @@ async fn expired_webdav_lock_does_not_consume_owner_quota() {
         },
     );
     let path = DavPath::new("/").unwrap();
-    let active = team
-        .lock(DavLockAcquireRequest {
-            path: &path,
-            principal: None,
-            owner: None,
-            timeout: Some(std::time::Duration::from_secs(60)),
-            shared: false,
-            deep: true,
-            credentials: DavMutationCredentials::default(),
-        })
+    let target = resolve_webdav_target(&fixture.state, team_scope, &path).await;
+    let credentials = webdav_credentials(fixture.user.id);
+    let active: DavLockAcquireResult = team
+        .lock(webdav_lock_request(
+            &target,
+            &credentials,
+            std::time::Duration::from_secs(60),
+            DavLockScope::Exclusive,
+            DavTreeDepth::Infinity,
+        ))
         .await
-        .expect("expired locks must not consume the active-lock quota")
-        .lock;
+        .expect("expired locks must not consume the active-lock quota");
 
-    assert_ne!(active.token, expired.token);
+    assert_ne!(active.lock.token, expired.token);
     assert_eq!(
         lock_repo::count_active_by_owner(fixture.state.writer_db(), fixture.user.id, Utc::now())
             .await

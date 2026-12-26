@@ -21,6 +21,7 @@ use aster_drive_storage::connector_descriptor::{
 use aster_drive_storage::{ConnectorId, MultipartStorageDriver, StorageDriver, StorageErrorKind};
 
 use super::common;
+use crate::services::storage_policy::credential::OauthCredentialPersistence;
 use super::models::{
     ExecuteDraftStorageConnectorActionInput, ExecuteSavedStorageConnectorActionInput,
     LocalFilesystemPolicyProjection, RemotePolicyBindingProjection, StorageConnectorActionResult,
@@ -411,7 +412,7 @@ pub(crate) trait StorageConnector: Send + Sync {
 
     async fn load_runtime_credential(
         &self,
-        _db: &DatabaseConnection,
+        _persistence: &OauthCredentialPersistence,
         config: &Config,
         _policy: &storage_policy::Model,
         credential: &storage_policy_connector_credential::Model,
@@ -453,7 +454,7 @@ pub(crate) trait StorageConnector: Send + Sync {
 
     async fn validate_credential(
         &self,
-        _db: &DatabaseConnection,
+        _persistence: &OauthCredentialPersistence,
         _config: &Config,
         _policy: &storage_policy::Model,
         _credential: &storage_policy_connector_credential::Model,

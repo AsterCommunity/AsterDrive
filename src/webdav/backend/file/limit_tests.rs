@@ -319,7 +319,7 @@ async fn quota_changed_after_open_is_rechecked_at_finish() {
     active.update(state.writer_db()).await.unwrap();
     assert_eq!(
         handle.finish().await.unwrap_err().kind,
-        DavBackendErrorKind::InsufficientStorage
+        DavBackendErrorKind::QuotaExceeded
     );
     assert!(
         file_repo::find_by_name_in_folder(state.writer_db(), user.id, None, "race.txt")
@@ -383,7 +383,7 @@ async fn overwrite_retains_old_version_and_charges_full_new_version() {
             .await
             .unwrap_err()
             .kind,
-        DavBackendErrorKind::InsufficientStorage
+        DavBackendErrorKind::QuotaExceeded
     );
     handle.abort().await.unwrap();
     assert_eq!(
@@ -604,7 +604,7 @@ async fn team_upload_uses_team_quota_instead_of_actor_quota() {
             .await
             .unwrap_err()
             .kind,
-        DavBackendErrorKind::InsufficientStorage
+        DavBackendErrorKind::QuotaExceeded
     );
     handle.abort().await.unwrap();
 }

@@ -1,10 +1,7 @@
 //! 管理员 API 路由聚合入口。
 
 use crate::api::middleware::{admin::RequireAdmin, auth::JwtAuth, rate_limit};
-use crate::config::{NetworkTrustConfig, RateLimitConfig};
-use actix_web::middleware::Condition;
 use actix_web::web;
-use aster_forge_middleware::actix::rate_limit::RateLimit;
 
 // DTO re-exports from unified dto/ module
 pub use crate::api::dto::admin::{
@@ -95,13 +92,10 @@ pub use users::{
 /// Builds the `/api/v1/admin` route scope: public storage-authorization callback plus
 /// the JWT-authenticated admin-only endpoints with rate limiting applied.
 pub fn routes(
-    rl: &RateLimitConfig,
-    network_trust: &NetworkTrustConfig,
+    limits: &rate_limit::RateLimits,
 ) -> impl actix_web::dev::HttpServiceFactory + use<> {
-    let limiter = rate_limit::build_rate_limit(&rl.write, &network_trust.trusted_proxies);
-
     web::scope("/admin")
-        .wrap(Condition::new(rl.enabled, RateLimit::new(&limiter)))
+        .wrap(limits.write())
         .route(
             "/policies/storage-authorization/callback",
             web::get().to(finish_storage_authorization),

@@ -224,24 +224,29 @@ pub async fn build_folder_paths_cached(
     ids.dedup();
 
     let mut paths = HashMap::with_capacity(ids.len());
-    let mut cached_entries = HashMap::new();
+    let mut lookups = HashMap::with_capacity(ids.len());
+    let mut cached_ids = Vec::new();
     let mut misses = Vec::new();
 
     for &id in &ids {
-        if let Some(cached) = cache::load_folder_path_chain(state, id).await {
-            if cached.chain_ids.is_empty() {
-                misses.push(id);
-            } else {
-                cached_entries.insert(id, cached);
-            }
+        let lookup = cache::lookup_folder_path_chain(state, id).await;
+        let hit = lookup
+            .value
+            .as_ref()
+            .is_some_and(|cached| !cached.chain_ids.is_empty());
+        if hit {
+            cached_ids.push(id);
         } else {
             misses.push(id);
         }
+        lookups.insert(id, lookup);
     }
 
-    if !cached_entries.is_empty() {
-        let mut chain_ids: Vec<i64> = cached_entries
-            .values()
+    if !cached_ids.is_empty() {
+        let mut chain_ids: Vec<i64> = cached_ids
+            .iter()
+            .filter_map(|id| lookups.get(id))
+            .filter_map(|lookup| lookup.value.as_ref())
             .flat_map(|entry| entry.chain_ids.iter().copied())
             .collect();
         chain_ids.sort_unstable();
@@ -252,7 +257,13 @@ pub async fn build_folder_paths_cached(
             .map(|folder| (folder.id, folder))
             .collect::<HashMap<_, _>>();
 
-        for (&id, cached) in &cached_entries {
+        for id in cached_ids {
+            let Some(lookup) = lookups.remove(&id) else {
+                continue;
+            };
+            let Some(cached) = lookup.value else {
+                continue;
+            };
             match build_folder_path_entries_from_chain_map(&[id], &chain_map).and_then(
                 |mut rebuilt| {
                     rebuilt
@@ -262,12 +273,13 @@ pub async fn build_folder_paths_cached(
             ) {
                 Ok(entry) => {
                     if entry.chain_ids != cached.chain_ids {
-                        cache::store_folder_path_chain(state, id, entry.chain_ids).await;
+                        cache::fill_folder_path_chain(state, lookup.fill, &entry.chain_ids).await;
                     }
                     paths.insert(id, entry.path);
                 }
                 Err(_) => {
                     cache::invalidate_folder_path_chain(state, id).await;
+                    lookups.insert(id, cache::lookup_folder_path_chain(state, id).await);
                     misses.push(id);
                 }
             }
@@ -282,7 +294,9 @@ pub async fn build_folder_paths_cached(
     misses.dedup();
     let loaded = build_folder_path_entries(state.reader_db(), &misses).await?;
     for (&id, entry) in &loaded {
-        cache::store_folder_path_chain(state, id, entry.chain_ids.clone()).await;
+        if let Some(lookup) = lookups.remove(&id) {
+            cache::fill_folder_path_chain(state, lookup.fill, &entry.chain_ids).await;
+        }
     }
     paths.extend(
         loaded

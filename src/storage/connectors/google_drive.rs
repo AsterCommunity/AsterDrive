@@ -526,7 +526,7 @@ impl StorageConnector for GoogleDriveConnector {
 
     async fn load_runtime_credential(
         &self,
-        _db: &sea_orm::DatabaseConnection,
+        persistence: &crate::services::storage_policy::credential::OauthCredentialPersistence,
         config: &crate::config::Config,
         _policy: &storage_policy::Model,
         credential: &storage_policy_connector_credential::Model,
@@ -548,11 +548,8 @@ impl StorageConnector for GoogleDriveConnector {
             aster_drive_storage::ConnectorId::new(Self::ID),
             GoogleDriveRuntimeCredential {
                 token_provider: GoogleTokenProvider::new(
-                    Some(_db.clone()),
-                    config
-                        .auth
-                        .envelope_key(crate::config::MasterKeySetting::StorageCredential)
-                        .to_owned(),
+                    Some(persistence.clone()),
+                    config.auth.storage_credential_secret_key.clone(),
                     credential.policy_id,
                     payload,
                     CredentialUse::Runtime,
@@ -635,7 +632,7 @@ impl StorageConnector for GoogleDriveConnector {
 
     async fn validate_credential(
         &self,
-        _db: &sea_orm::DatabaseConnection,
+        persistence: &crate::services::storage_policy::credential::OauthCredentialPersistence,
         _config: &crate::config::Config,
         _policy: &storage_policy::Model,
         credential: &storage_policy_connector_credential::Model,
@@ -652,11 +649,8 @@ impl StorageConnector for GoogleDriveConnector {
             .as_ref()
             .and_then(|auth| auth.authorized_at);
         let token_provider = GoogleTokenProvider::new(
-            Some(_db.clone()),
-            _config
-                .auth
-                .envelope_key(crate::config::MasterKeySetting::StorageCredential)
-                .to_owned(),
+            Some(persistence.clone()),
+            _config.auth.storage_credential_secret_key.clone(),
             _policy.id,
             payload,
             CredentialUse::Validation,
@@ -672,7 +666,7 @@ impl StorageConnector for GoogleDriveConnector {
         )?;
         let (root_item_id, root_item_name) = driver.validate_root().await?;
         // Token resolution can refresh the encrypted row. Never write the old tokens back.
-        let current = repo::find_by_policy(_db, _policy.id)
+        let current = repo::find_by_policy(&persistence.db, _policy.id)
             .await?
             .ok_or_else(|| AsterError::record_not_found("Google Drive credential"))?;
         let mut payload = decode(

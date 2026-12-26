@@ -9,7 +9,6 @@ use crate::api::middleware::rate_limit;
 use crate::api::response::ApiResponse;
 use crate::api::routes::team_scope;
 use crate::config::operations;
-use crate::config::{NetworkTrustConfig, RateLimitConfig};
 use crate::errors::{Result, auth_forbidden_with_code};
 use crate::runtime::PrimaryAppState;
 use crate::services::{
@@ -20,21 +19,18 @@ use crate::services::{
     task,
     workspace::storage::WorkspaceStorageScope,
 };
-use actix_web::middleware::Condition;
 use actix_web::{HttpRequest, HttpResponse, web};
-use aster_forge_middleware::actix::rate_limit::RateLimit;
 
 /// Builds the personal `/api/v1/batch` route scope (delete, move, copy, archive)
 /// behind JWT auth and the write rate limiter.
 pub fn routes(
-    rl: &RateLimitConfig,
-    network_trust: &NetworkTrustConfig,
+    limits: &rate_limit::RateLimits,
 ) -> impl actix_web::dev::HttpServiceFactory + use<> {
-    let limiter = rate_limit::build_rate_limit(&rl.write, &network_trust.trusted_proxies);
+    let limiter = limits.write();
 
     web::scope("/batch")
         .wrap(JwtAuth)
-        .wrap(Condition::new(rl.enabled, RateLimit::new(&limiter)))
+        .wrap(limiter.clone())
         .route("/delete", web::post().to(batch_delete))
         .route("/move", web::post().to(batch_move))
         .route("/copy", web::post().to(batch_copy))

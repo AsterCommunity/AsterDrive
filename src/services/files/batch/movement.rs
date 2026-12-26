@@ -289,7 +289,7 @@ pub(crate) async fn batch_move_in_scope(
             .flat_map(|folder| [folder.parent_id, target_folder_id])
             .collect();
 
-        transaction::with_effects(
+        transaction::with_transaction_effects(
             state.writer_db(),
             StorageCommitEffects::new(state),
             async |txn, effects| {

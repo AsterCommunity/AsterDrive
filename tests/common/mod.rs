@@ -41,32 +41,33 @@ pub const TEST_FUTURE_SHARE_EXPIRY_RFC3339: &str = "2099-12-31T23:59:59Z";
 pub const DELTAV_VERSION_HREF_PREFIX: &str = "/webdav/.asterdrive-deltav/versions/";
 
 pub fn deltav_version_entries(xml: &str) -> Vec<(String, String)> {
-    use aster_forge_webdav::DavXmlElement as Element;
-
-    let multistatus = Element::parse_reader(std::io::Cursor::new(xml.as_bytes()))
+    let document = aster_forge_xml::BorrowedDocument::parse(xml.as_bytes())
         .expect("DeltaV Multi-Status XML should parse");
-    multistatus
+    document
+        .root()
         .child_elements()
-        .filter(|element| element.name == "response")
+        .filter(|element| element.name() == "response")
         .filter_map(|response| {
             let href = response
                 .child_elements()
-                .find(|element| element.name == "href")
-                .and_then(Element::text)?;
+                .find(|element| element.name() == "href")
+                .and_then(|element| element.text())
+                .map(|text| text.into_owned())?;
             if !href.starts_with(DELTAV_VERSION_HREF_PREFIX) {
                 return None;
             }
             let version_name = response
                 .child_elements()
-                .filter(|element| element.name == "propstat")
+                .filter(|element| element.name() == "propstat")
                 .filter_map(|propstat| {
                     propstat
                         .child_elements()
-                        .find(|element| element.name == "prop")
+                        .find(|element| element.name() == "prop")
                 })
-                .flat_map(Element::child_elements)
-                .filter(|property| property.name == "version-name")
-                .filter_map(Element::text)
+                .flat_map(|property| property.child_elements())
+                .filter(|property| property.name() == "version-name")
+                .filter_map(|property| property.text())
+                .map(|text| text.into_owned())
                 .find(|value| !value.is_empty())?;
             Some((href, version_name))
         })
@@ -1270,7 +1271,8 @@ pub async fn setup_with_memory_cache() -> PrimaryAppState {
         aster_forge_cache::CacheBackendFailurePolicy::ReturnError,
         aster_forge_cache::CacheMetrics::disabled(),
     )
-    .await;
+    .await
+    .expect("memory cache should build");
 
     PrimaryAppState {
         cache,
@@ -1880,7 +1882,8 @@ async fn setup_with_database_url_and_pool_size(
         aster_forge_cache::CacheBackendFailurePolicy::ReturnError,
         aster_forge_cache::CacheMetrics::disabled(),
     )
-    .await;
+    .await
+    .expect("memory cache should build");
 
     // 初始化全局 config（WebDAV file.rs 内部调 get_config() 需要）
     // OnceLock 只设置一次，后续调用忽略
@@ -2115,6 +2118,32 @@ pub fn system_config_model(
         updated_at: chrono::Utc::now(),
         updated_by: None,
     }
+}
+
+/// Builds Drive's shared rate-limit tiers on an in-memory limiter for tests.
+pub async fn test_rate_limits(
+    config: &aster_drive::config::RateLimitConfig,
+) -> aster_drive::api::middleware::rate_limit::RateLimits {
+    let cache = aster_forge_cache::create_cache(
+        &aster_forge_cache::CacheConfig::default(),
+        aster_forge_cache::CacheBackendFailurePolicy::ReturnError,
+        aster_forge_cache::CacheMetrics::disabled(),
+    )
+    .await
+    .expect("memory cache should build");
+    let limiter = aster_drive::api::middleware::rate_limit::start_rate_limiter(
+        cache,
+        aster_forge_cache::RedisEvictionPolicy::RequireNoEviction,
+        std::sync::Arc::new(aster_forge_utils::time::SystemClock),
+    )
+    .await
+    .expect("rate limiter should start");
+    aster_drive::api::middleware::rate_limit::RateLimits::new(
+        &limiter,
+        config,
+        &aster_forge_middleware::rate_limit::RateLimitMetrics::disabled(),
+    )
+    .expect("rate limits should build")
 }
 
 /// 创建标准测试 App

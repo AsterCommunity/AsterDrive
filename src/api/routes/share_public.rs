@@ -13,7 +13,6 @@ use crate::api::response::ApiResponse;
 use crate::api::routes::files;
 use crate::config::auth_runtime::RuntimeAuthPolicy;
 use crate::config::operations;
-use crate::config::{NetworkTrustConfig, RateLimitConfig};
 use crate::errors::{AsterError, Result, auth_forbidden_with_code};
 use crate::runtime::PrimaryAppState;
 use crate::services::ops::audit::AuditRequestInfo;
@@ -30,9 +29,7 @@ use crate::services::{
 use actix_web::FromRequest;
 use actix_web::dev::Payload;
 use actix_web::http::header;
-use actix_web::middleware::Condition;
 use actix_web::{HttpRequest, HttpResponse, web};
-use aster_forge_middleware::actix::rate_limit::RateLimit;
 use futures::future::LocalBoxFuture;
 
 const SHARE_COOKIE_PREFIX: &str = "aster_share_";
@@ -66,21 +63,21 @@ fn build_share_cookie(
     token: &str,
     value: String,
     secure: bool,
-) -> actix_web::cookie::Cookie<'static> {
-    actix_web::cookie::Cookie::build(share_cookie_name(token), value)
+) -> actix_web::cookie_0_18::Cookie<'static> {
+    actix_web::cookie_0_18::Cookie::build(share_cookie_name(token), value)
         .path(share_cookie_path(token))
         .http_only(true)
-        .same_site(actix_web::cookie::SameSite::Lax)
+        .same_site(actix_web::cookie_0_18::SameSite::Lax)
         .secure(secure)
         // 服务端 verify_share_cookie 按同一时长校验时效，两处必须一致
-        .max_age(actix_web::cookie::time::Duration::seconds(
+        .max_age(actix_web::cookie_0_18::time::Duration::seconds(
             share::SHARE_COOKIE_MAX_AGE_SECS,
         ))
         .finish()
 }
 
 fn share_cookie_value(req: &actix_web::HttpRequest, token: &str) -> Option<String> {
-    req.cookie(&share_cookie_name(token))
+    req.cookie_0_18(&share_cookie_name(token))
         .map(|cookie| cookie.value().to_string())
 }
 
@@ -180,18 +177,17 @@ impl DirectLinkQuery {
 /// Builds the unauthenticated public share scope `/api/v1/s/{token}/...` with
 /// public-tier rate limiting and a stricter limit on password verification.
 pub fn routes(
-    rl: &RateLimitConfig,
-    network_trust: &NetworkTrustConfig,
+    limits: &rate_limit::RateLimits,
 ) -> impl actix_web::dev::HttpServiceFactory + use<> {
-    let limiter = rate_limit::build_rate_limit(&rl.public, &network_trust.trusted_proxies);
-    let verify_limiter = rate_limit::build_rate_limit(&rl.auth, &network_trust.trusted_proxies);
+    let limiter = limits.public();
+    let verify_limiter = limits.auth();
 
     web::scope("/s")
-        .wrap(Condition::new(rl.enabled, RateLimit::new(&limiter)))
+        .wrap(limiter.clone())
         .route("/{token}", web::get().to(get_share_info))
         .service(
             web::resource("/{token}/verify")
-                .wrap(Condition::new(rl.enabled, RateLimit::new(&verify_limiter)))
+                .wrap(verify_limiter.clone())
                 .route(web::post().to(verify_password)),
         )
         .route("/{token}/preview-link", web::post().to(create_preview_link))
@@ -265,17 +261,16 @@ pub fn routes(
 /// Builds the short-link download routes `/d/{token}/{filename}` (direct link) and
 /// `/pv/{token}/{filename}` (preview link) with public-tier rate limiting.
 pub fn direct_routes(
-    rl: &RateLimitConfig,
-    network_trust: &NetworkTrustConfig,
+    limits: &rate_limit::RateLimits,
 ) -> impl actix_web::dev::HttpServiceFactory + use<> {
-    let limiter = rate_limit::build_rate_limit(&rl.public, &network_trust.trusted_proxies);
+    let limiter = limits.public();
 
     (
         web::resource("/d/{token}/{filename}")
-            .wrap(Condition::new(rl.enabled, RateLimit::new(&limiter)))
+            .wrap(limiter.clone())
             .route(web::get().to(download_direct)),
         web::resource("/pv/{token}/{filename}")
-            .wrap(Condition::new(rl.enabled, RateLimit::new(&limiter)))
+            .wrap(limiter.clone())
             .route(web::get().to(download_preview)),
     )
 }
@@ -333,7 +328,7 @@ pub async fn verify_password(
     );
 
     Ok(HttpResponse::Ok()
-        .cookie(cookie)
+        .cookie_0_18(cookie)
         .json(crate::api::response::empty_success()))
 }
 
@@ -1362,10 +1357,15 @@ mod tests {
             .expect("share image preview route policy snapshot should reload");
 
         let runtime_config = Arc::new(crate::config::RuntimeConfig::new());
-        let cache = cache::create_cache(&CacheConfig {
-            ..Default::default()
-        })
-        .await;
+        let cache = cache::create_cache(
+            &CacheConfig {
+                ..Default::default()
+            },
+            aster_forge_cache::CacheBackendFailurePolicy::FallbackToMemory,
+            aster_forge_cache::CacheMetrics::disabled(),
+        )
+        .await
+        .expect("test memory cache should build");
         let mut config = Config::default();
         config.server.temp_dir = temp_root.join(".tmp").to_string_lossy().into_owned();
         config.server.upload_temp_dir = temp_root.join(".uploads").to_string_lossy().into_owned();
@@ -1390,7 +1390,7 @@ mod tests {
             policy_snapshot,
             config: Arc::new(config),
             cache,
-            config_sync: aster_forge_config::ConfigSyncRuntime::disabled_for_test("aster_drive"),
+            config_sync: crate::test_support::disabled_config_sync(),
             metrics: aster_drive_metrics::NoopMetrics::arc(),
             mail_sender: sender::runtime_sender(runtime_config),
             storage_change_bus,

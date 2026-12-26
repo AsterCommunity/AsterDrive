@@ -4,7 +4,17 @@ use aster_forge_db::transaction;
 use std::collections::HashMap;
 use std::time::{Duration, SystemTime};
 
-use aster_forge_webdav::DavXmlElement;
+use aster_forge_utils::http_validators::Existence;
+use aster_forge_webdav::path::{DavPath, encode_href};
+use aster_forge_webdav::ports::backend::{
+    DavBackendError, DavBackendErrorKind, DavLock, DavLockAcquireRequest, DavLockAcquireResult,
+    DavLockError, DavLockRefusal, DavLockRemoval, DavLockRenewal, DavLockScope, DavLockSystem,
+};
+use aster_forge_webdav::ports::credential::{DavLockFacts, DavMutationCredentials, DavPrincipalId};
+use aster_forge_webdav::wire::headers::DavTreeDepth;
+use aster_forge_webdav::wire::xml::DavXmlFragment;
+
+use super::metadata;
 use chrono::Utc;
 use sea_orm::{ActiveModelTrait, ConnectionTrait, IntoActiveModel, Set};
 
@@ -25,11 +35,6 @@ use crate::webdav::backend::path_resolver::{self, ResolvedNode};
 use aster_drive_model::entities::{resource_lock, resource_lock_namespace};
 use aster_drive_model::types::{
     EntityType, LockDepth, LockMode, LockOrigin, ResourceLockTargetType,
-};
-use aster_forge_webdav::{
-    DavBackendError, DavBackendErrorKind, DavLock, DavLockAcquireRequest, DavLockAcquireResult,
-    DavLockError, DavLockPreflightError, DavLockSystem, DavPath, FsError, LsFuture, encode_href,
-    href_for_relative, submitted_lock_tokens,
 };
 
 mod canonical;
@@ -74,6 +79,7 @@ pub struct DbLockSystem {
     access_constraints: crate::services::workspace::scope::WorkspaceAccessConstraints,
     root_folder_id: Option<i64>,
     audit_ctx: AuditContext,
+    submitted_lock_tokens: Vec<String>,
     #[cfg(test)]
     lock_transaction_test_barrier:
         std::sync::Arc<std::sync::Mutex<Option<std::sync::Arc<tokio::sync::Barrier>>>>,
@@ -96,6 +102,7 @@ impl DbLockSystem {
                 ip_address: None,
                 user_agent: None,
             },
+            submitted_lock_tokens: Vec::new(),
             #[cfg(test)]
             lock_transaction_test_barrier: std::sync::Arc::new(std::sync::Mutex::new(None)),
         })
@@ -116,6 +123,7 @@ impl DbLockSystem {
                 ),
             root_folder_id,
             audit_ctx,
+            submitted_lock_tokens: Vec::new(),
             #[cfg(test)]
             lock_transaction_test_barrier: std::sync::Arc::new(std::sync::Mutex::new(None)),
         })
@@ -126,6 +134,11 @@ impl DbLockSystem {
         constraints: crate::services::workspace::scope::WorkspaceAccessConstraints,
     ) -> Box<Self> {
         self.access_constraints = constraints;
+        self
+    }
+
+    pub(crate) fn with_submitted_lock_tokens(mut self: Box<Self>, tokens: Vec<String>) -> Box<Self> {
+        self.submitted_lock_tokens = tokens;
         self
     }
 
@@ -221,9 +234,9 @@ impl DbLockSystem {
         token: &str,
         mutation: crate::services::files::lock::AuthorizedLockMutation,
     ) -> Result<resource_lock::Model, DavLockError> {
-        let txn = transaction::begin(self.state.writer_db())
+        let txn = transaction::begin_write(self.state.writer_db())
             .await
-            .map_err(|_| DavLockError::Backend)?;
+            .map_err(|_| DavLockError::Backend(DavBackendError::new(DavBackendErrorKind::Internal)))?;
         let access = crate::services::workspace::scope::authorize_workspace_on(
             &txn,
             self.scope,
@@ -231,19 +244,28 @@ impl DbLockSystem {
             &self.access_constraints,
         )
         .await
-        .map_err(|error| match error {
-            crate::errors::AsterError::AuthForbidden(_)
-            | crate::errors::AsterError::RecordNotFound(_)
-            | crate::errors::AsterError::FileNotFound(_)
-            | crate::errors::AsterError::FolderNotFound(_) => DavLockError::TokenMismatch,
-            error => {
-                tracing::warn!(error = %error, "lock authorization backend failed");
-                DavLockError::Backend
+        .map_err(|error| {
+            // The read-only ceiling refuses every lock mutation: 403, not the 412/409 a token
+            // mismatch carries (RFC 4918 §9.11.1).
+            if error.api_error_code()
+                == crate::api::api_error_code::ApiErrorCode::WebdavAccessReadOnly
+            {
+                return DavLockError::Forbidden;
+            }
+            match error {
+                crate::errors::AsterError::AuthForbidden(_)
+                | crate::errors::AsterError::RecordNotFound(_)
+                | crate::errors::AsterError::FileNotFound(_)
+                | crate::errors::AsterError::FolderNotFound(_) => DavLockError::TokenMismatch,
+                error => {
+                    tracing::warn!(error = %error, "lock authorization backend failed");
+                    DavLockError::Backend(DavBackendError::new(DavBackendErrorKind::Internal))
+                }
             }
         })?;
         let current = lock_repo::find_by_token(&txn, token)
             .await
-            .map_err(|_| DavLockError::Backend)?
+            .map_err(|_| DavLockError::Backend(DavBackendError::new(DavBackendErrorKind::Internal)))?
             .ok_or(DavLockError::TokenMismatch)?;
         let grant =
             access
@@ -256,12 +278,12 @@ impl DbLockSystem {
                     | crate::errors::AsterError::FolderNotFound(_) => DavLockError::TokenMismatch,
                     error => {
                         tracing::warn!(error = %error, "lock authorization backend failed");
-                        DavLockError::Backend
+                        DavLockError::Backend(DavBackendError::new(DavBackendErrorKind::Internal))
                     }
                 })?;
         let projected = canonical::project_lock_on(&txn, self.scope, self.root_folder_id, &current)
             .await
-            .map_err(|_| DavLockError::Backend)?
+            .map_err(|_| DavLockError::Backend(DavBackendError::new(DavBackendErrorKind::Internal)))?
             .ok_or(DavLockError::TokenMismatch)?;
         if !unlock_request_targets_lock_scope(
             projected.path(),
@@ -272,10 +294,10 @@ impl DbLockSystem {
         }
         let lock = crate::services::files::lock::mutate_authorized_lock_on(grant, mutation)
             .await
-            .map_err(|_| DavLockError::Backend)?;
+            .map_err(|_| DavLockError::Backend(DavBackendError::new(DavBackendErrorKind::Internal)))?;
         transaction::commit(txn)
             .await
-            .map_err(|_| DavLockError::Backend)?;
+            .map_err(|_| DavLockError::Backend(DavBackendError::new(DavBackendErrorKind::Internal)))?;
         Ok(lock)
     }
 
@@ -384,7 +406,7 @@ impl DbLockSystem {
         &self,
         db: &C,
         now: chrono::DateTime<Utc>,
-    ) -> Result<(), DavLockPreflightError> {
+    ) -> Result<(), LockAcquireTransactionError> {
         let owner_id = self.scope.actor_user_id();
         let max_active_locks = self.max_active_locks_per_owner();
         user_repo::lock_by_id(db, owner_id).await.map_err(|error| {
@@ -393,7 +415,9 @@ impl DbLockSystem {
                 error = %error,
                 "failed to lock WebDAV lock owner row"
             );
-            DavLockPreflightError::GeneralFailure
+            LockAcquireTransactionError::Product(crate::errors::AsterError::internal_error(
+                "failed to enforce WebDAV lock quota",
+            ))
         })?;
         let active_locks = lock_repo::count_active_by_owner(db, owner_id, now)
             .await
@@ -403,7 +427,9 @@ impl DbLockSystem {
                     error = %error,
                     "failed to count active WebDAV locks for owner"
                 );
-                DavLockPreflightError::GeneralFailure
+                LockAcquireTransactionError::Product(crate::errors::AsterError::internal_error(
+                    "failed to enforce WebDAV lock quota",
+                ))
             })?;
         if active_locks >= max_active_locks {
             tracing::warn!(
@@ -412,112 +438,95 @@ impl DbLockSystem {
                 max_active_locks,
                 "WebDAV active lock limit exceeded"
             );
-            return Err(DavLockPreflightError::LimitExceeded);
+            return Err(LockAcquireTransactionError::LimitExceeded);
         }
         Ok(())
     }
 }
 
 impl DavLockSystem for DbLockSystem {
-    fn prepare_lock(&self, _path: &DavPath) -> LsFuture<'_, Result<(), DavLockPreflightError>> {
-        Box::pin(async move {
-            self.ensure_lock_quota(self.state.writer_db(), Utc::now())
-                .await
-        })
+    type Target = super::DriveDavTarget;
+
+    fn now(&self) -> Result<SystemTime, DavBackendError> {
+        Ok(metadata::to_system_time(Utc::now()))
     }
 
-    fn lock(
+    async fn lock(
         &self,
-        request: DavLockAcquireRequest<'_>,
-    ) -> LsFuture<'_, Result<DavLockAcquireResult, DavLockError>> {
-        let DavLockAcquireRequest {
-            path,
-            principal,
-            owner,
-            timeout,
-            shared,
-            deep,
-            credentials,
-        } = request;
-        let path_str = normalize_path(path);
-        let path_owned = path.clone();
-        let principal_owned = principal.map(|s| s.to_string());
-        let owner_clone = owner.cloned();
-        let timeout_dur = timeout;
-
-        Box::pin(async move {
-            let owner_xml = owner_clone
-                .as_ref()
-                .map(serialize_element)
-                .transpose()
-                .map_err(|error| {
-                    tracing::warn!(error = %error, path = %path_str, "failed to serialize WebDAV lock owner XML");
-                    DavLockError::Backend
-                })?;
-            let owner_info = owner_xml.map(|xml| {
-                crate::services::files::lock::ResourceLockOwnerInfo::Webdav(
-                    crate::services::files::lock::WebdavLockOwnerInfo { xml },
-                )
-            });
-            let timeout = timeout_dur
-                .map(chrono::Duration::from_std)
-                .transpose()
-                .map_err(|error| {
-                    tracing::warn!(error = %error, path = %path_str, "invalid WebDAV lock timeout");
-                    DavLockError::Backend
-                })?;
-            let initially_resolved = resolve_path_to_entity(
+        request: DavLockAcquireRequest<'_, Self::Target>,
+    ) -> Result<DavLockAcquireResult, DavLockError> {
+        let backend = || DavLockError::Backend(DavBackendError::new(DavBackendErrorKind::Internal));
+        let path_owned = request.target().path().clone();
+        let path_str = normalize_path(&path_owned);
+        let owner_clone = request.owner().cloned();
+        let owner_xml = owner_clone.as_ref().map(|owner| owner.as_str().to_owned());
+        let owner_info = owner_xml.map(|xml| {
+            crate::services::files::lock::ResourceLockOwnerInfo::Webdav(
+                crate::services::files::lock::WebdavLockOwnerInfo { xml },
+            )
+        });
+        let timeout_dur = request.timeout();
+        let timeout = chrono::Duration::from_std(timeout_dur).map_err(|error| {
+            tracing::warn!(error = %error, path = %path_str, "invalid WebDAV lock timeout");
+            backend()
+        })?;
+        let shared = request.scope() == DavLockScope::Shared;
+        let deep = request.depth() == DavTreeDepth::Infinity;
+        let creator = request.creator().clone();
+        let initially_resolved = resolve_path_to_entity(
+            self.state.writer_db(),
+            self.scope,
+            self.root_folder_id,
+            &path_owned,
+        )
+        .await
+        .map_err(|error| {
+            tracing::warn!(error = ?error, path = %path_str, "failed to resolve WebDAV lock target");
+            backend()
+        })?;
+        let mut prepared_empty = if path_owned.is_collection() {
+            if initially_resolved == LockPathTarget::Missing {
+                return Err(backend());
+            }
+            None
+        } else if initially_resolved == LockPathTarget::Missing {
+            let (parent_id, filename) = path_resolver::resolve_parent_in_scope(
                 self.state.writer_db(),
                 self.scope,
-                self.root_folder_id,
                 &path_owned,
+                self.root_folder_id,
             )
             .await
             .map_err(|error| {
-                tracing::warn!(error = ?error, path = %path_str, "failed to resolve WebDAV lock target");
-                DavLockError::Backend
-            })?;
-            let mut prepared_empty = if path_owned.is_collection() {
-                if initially_resolved == LockPathTarget::Missing {
-                    return Err(DavLockError::NotFound);
+                if error.kind == DavBackendErrorKind::NotFound {
+                    DavLockError::ParentMissing
+                } else {
+                    tracing::warn!(error = ?error, path = %path_str, "failed to resolve WebDAV lock-null parent");
+                    backend()
                 }
-                None
-            } else if initially_resolved == LockPathTarget::Missing {
-                let (parent_id, filename) = path_resolver::resolve_parent_in_scope(
-                    self.state.writer_db(),
+            })?;
+            Some(
+                PreparedEmptyFile::prepare(
                     self.scope,
-                    &path_owned,
-                    self.root_folder_id,
+                    parent_id,
+                    &filename,
+                    EmptyFileNameMode::Exact,
+                    crate::services::workspace::activity::ActivitySource::Webdav,
                 )
-                .await
-                .map_err(|error| match error {
-                    FsError::NotFound => DavLockError::ParentMissing,
-                    error => {
-                        tracing::warn!(error = ?error, path = %path_str, "failed to resolve WebDAV lock-null parent");
-                        DavLockError::Backend
-                    }
-                })?;
-                Some(
-                    PreparedEmptyFile::prepare(
-                        self.scope,
-                        parent_id,
-                        &filename,
-                        EmptyFileNameMode::Exact,
-crate::services::workspace::activity::ActivitySource::Webdav,
-)
-                    .map_err(|error| {
-                        tracing::warn!(error = %error, path = %path_str, "failed to stage WebDAV lock-null resource");
-                        DavLockError::Backend
-                    })?,
-                )
-            } else {
-                None
-            };
+                .map_err(|error| {
+                    tracing::warn!(error = %error, path = %path_str, "failed to stage WebDAV lock-null resource");
+                    backend()
+                })?,
+            )
+        } else {
+            None
+        };
 
-            let workspace = lock_workspace(self.scope);
-            let (model, target, created) = loop {
-                let transaction_result =
-                    transaction::with_transaction(self.state.writer_db(), async |txn| {
+        let submitted_lock_tokens = self.submitted_lock_tokens.clone();
+        let workspace = lock_workspace(self.scope);
+        let (model, target, created) = loop {
+            let transaction_result =
+                transaction::with_transaction(self.state.writer_db(), async |txn| {
                     #[cfg(test)]
                     let lock_transaction_test_barrier = self
                         .lock_transaction_test_barrier
@@ -533,22 +542,13 @@ crate::services::workspace::activity::ActivitySource::Webdav,
                     )
                     .await?;
                     crate::services::workspace::scope::authorize_workspace_on(
-                        txn, self.scope, crate::services::workspace::scope::WorkspaceOperation::ManageLock, &self.access_constraints,
-                    ).await?;
-                    self.ensure_lock_quota(txn, Utc::now())
-                        .await
-                        .map_err(|error| match error {
-                            DavLockPreflightError::LimitExceeded => {
-                                LockAcquireTransactionError::LimitExceeded
-                            }
-                            DavLockPreflightError::GeneralFailure => {
-                                LockAcquireTransactionError::Product(
-                                    crate::errors::AsterError::internal_error(
-                                        "failed to enforce WebDAV lock quota",
-                                    ),
-                                )
-                            }
-                        })?;
+                        txn,
+                        self.scope,
+                        crate::services::workspace::scope::WorkspaceOperation::ManageLock,
+                        &self.access_constraints,
+                    )
+                    .await?;
+                    self.ensure_lock_quota(txn, Utc::now()).await?;
                     let resolved =
                         resolve_path_to_entity(txn, self.scope, self.root_folder_id, &path_owned)
                             .await
@@ -563,7 +563,7 @@ crate::services::workspace::activity::ActivitySource::Webdav,
                                 return Err(LockAcquireTransactionError::TargetBecameMissing);
                             };
                             let submitted = LockMutationCredentials::SubmittedTokens(
-                                credentials.submitted_lock_tokens.clone(),
+                                submitted_lock_tokens.clone(),
                             );
                             crate::services::workspace::storage::lock_storage_usage(
                                 txn, self.scope,
@@ -630,301 +630,335 @@ crate::services::workspace::activity::ActivitySource::Webdav,
                     .await
                     .map_err(LockAcquireTransactionError::from)?;
                     Ok::<_, LockAcquireTransactionError>((model, target, created))
-                    })
-                    .await;
-                match transaction_result {
-                    Ok(result) => break result,
-                    Err(LockAcquireTransactionError::TargetBecameMissing) => {
-                        if path_owned.is_collection() {
-                            return Err(DavLockError::NotFound);
+                })
+                .await;
+            match transaction_result {
+                Ok(result) => break result,
+                Err(LockAcquireTransactionError::TargetBecameMissing) => {
+                    if path_owned.is_collection() {
+                        return Err(backend());
+                    }
+                    let (parent_id, filename) = path_resolver::resolve_parent_in_scope(
+                        self.state.writer_db(),
+                        self.scope,
+                        &path_owned,
+                        self.root_folder_id,
+                    )
+                    .await
+                    .map_err(|error| {
+                        if error.kind == DavBackendErrorKind::NotFound {
+                            DavLockError::ParentMissing
+                        } else {
+                            tracing::warn!(error = ?error, path = %path_str, "failed to resolve raced WebDAV lock-null parent");
+                            backend()
                         }
-                        let (parent_id, filename) = path_resolver::resolve_parent_in_scope(
-                            self.state.writer_db(),
+                    })?;
+                    prepared_empty = Some(
+                        PreparedEmptyFile::prepare(
                             self.scope,
-                            &path_owned,
-                            self.root_folder_id,
+                            parent_id,
+                            &filename,
+                            EmptyFileNameMode::Exact,
+                            crate::services::workspace::activity::ActivitySource::Webdav,
                         )
-                        .await
-                        .map_err(|error| match error {
-                            FsError::NotFound => DavLockError::ParentMissing,
-                            error => {
-                                tracing::warn!(error = ?error, path = %path_str, "failed to resolve raced WebDAV lock-null parent");
-                                DavLockError::Backend
-                            }
-                        })?;
-                        prepared_empty = Some(
-                            PreparedEmptyFile::prepare(
-                                self.scope,
-                                parent_id,
-                                &filename,
-                                EmptyFileNameMode::Exact,
-crate::services::workspace::activity::ActivitySource::Webdav,
-)
-                            .map_err(|error| {
-                                tracing::warn!(error = %error, path = %path_str, "failed to stage raced WebDAV lock-null resource");
-                                DavLockError::Backend
-                            })?,
-                        );
-                    }
-                    Err(LockAcquireTransactionError::LimitExceeded) => {
-                        return Err(DavLockError::LimitExceeded);
-                    }
-                    Err(LockAcquireTransactionError::Product(error)) => {
-                        if matches!(error, crate::errors::AsterError::ResourceLocked(_)) {
-                            // 冲突响应也必须遵守 canonical namespace/root 可见性，
-                            // 不能在错误分支退回历史 path 查询而泄露另一个挂载的 token。
-                            let conflict =
-                                match self.matching_locks(&path_owned, deep, false).await {
-                                    Ok(locks) => locks.first().map(model_to_dav_lock),
-                                    Err(_) => None,
-                                }
-                                .unwrap_or_else(|| {
-                                    dav_lock_conflict_for_request(&path_owned, shared, deep)
-                                });
-                            return Err(DavLockError::Conflict(Box::new(conflict)));
-                        }
-                        // A read-only account ceiling is a policy decision, not a
-                        // backend failure: surface it as TokenMismatch so the LOCK
-                        // handler answers 403 instead of 500.
-                        if error.api_error_code()
-                            == crate::api::api_error_code::ApiErrorCode::WebdavAccessReadOnly
-                        {
-                            return Err(DavLockError::TokenMismatch);
-                        }
-                        tracing::warn!(error = %error, path = %path_str, "failed to acquire WebDAV lock");
-                        return Err(DavLockError::Backend);
-                    }
-                }
-            };
-            if let Some(created) = &created {
-                if let Some(prepared) = &prepared_empty {
-                    prepared.publish_created(&self.state, created);
-                } else {
-                    tracing::warn!(
-                        file_id = created.id,
-                        path = %path_str,
-                        "committed WebDAV lock-null resource has no prepared storage event context"
+                        .map_err(|error| {
+                            tracing::warn!(error = %error, path = %path_str, "failed to stage raced WebDAV lock-null resource");
+                            backend()
+                        })?,
                     );
                 }
-            }
-            if let Some((entity_type, entity_id)) = target.root.entity() {
-                self.log_lock_action(entity_type, entity_id, true).await;
-            }
-            Ok(DavLockAcquireResult {
-                lock: DavLock {
-                    token: model.token,
-                    path: Box::new(path_owned),
-                    principal: principal_owned,
-                    owner: owner_clone.map(Box::new),
-                    timeout_at: timeout_dur.map(|duration| SystemTime::now() + duration),
-                    timeout: timeout_dur,
-                    shared,
-                    deep,
-                },
-                resource_existed: created.is_none(),
-            })
-        })
-    }
-
-    fn unlock(&self, path: &DavPath, token: &str) -> LsFuture<'_, Result<(), DavLockError>> {
-        let path = path.clone();
-        let token = token.to_owned();
-        Box::pin(async move {
-            let lock = self
-                .mutate_token(
-                    &path,
-                    &token,
-                    crate::services::files::lock::AuthorizedLockMutation::Release,
-                )
-                .await?;
-            if let (Some(kind), Some(id)) = (lock.entity_type(), lock.entity_id()) {
-                self.log_lock_action(kind, id, false).await
-            }
-            Ok(())
-        })
-    }
-
-    fn refresh(
-        &self,
-        path: &DavPath,
-        token: &str,
-        timeout: Option<Duration>,
-    ) -> LsFuture<'_, Result<DavLock, DavLockError>> {
-        let path = path.clone();
-        let token = token.to_owned();
-        Box::pin(async move {
-            let timeout_at =
-                lock_timeout_at(Utc::now(), timeout).map_err(|_| DavLockError::Backend)?;
-            let lock = self
-                .mutate_token(
-                    &path,
-                    &token,
-                    crate::services::files::lock::AuthorizedLockMutation::Refresh { timeout_at },
-                )
-                .await?;
-            let mut result = model_to_dav_lock(&lock);
-            result.path = Box::new(path);
-            result.timeout = timeout;
-            Ok(result)
-        })
-    }
-
-    fn check(
-        &self,
-        path: &DavPath,
-        _principal: Option<&str>,
-        _ignore_principal: bool,
-        deep: bool,
-        submitted_tokens: &[String],
-    ) -> LsFuture<'_, Result<(), DavLockError>> {
-        let path = path.clone();
-        let tokens = submitted_tokens.to_vec();
-        Box::pin(async move {
-            let locks = self
-                .matching_locks(&path, deep, false)
-                .await
-                .map_err(|_| DavLockError::Backend)?;
-            for lock in &locks {
-                let satisfied = locks.iter().any(|candidate| {
-                    same_lock_root(lock, candidate)
-                        && !candidate.token.is_empty()
-                        && tokens.contains(&candidate.token)
-                });
-                match satisfied {
-                    true => {}
-                    false => return Err(DavLockError::Conflict(Box::new(model_to_dav_lock(lock)))),
+                Err(LockAcquireTransactionError::LimitExceeded) => {
+                    return Err(DavLockError::LimitExceeded);
+                }
+                Err(LockAcquireTransactionError::Product(error)) => {
+                    if matches!(error, crate::errors::AsterError::ResourceLocked(_)) {
+                        // 冲突响应也必须遵守 canonical namespace/root 可见性，
+                        // 不能在错误分支退回历史 path 查询而泄露另一个挂载的 token。
+                        let lock_root = match self.matching_locks(&path_owned, deep, false).await {
+                            Ok(locks) => locks
+                                .first()
+                                .map(|lock| {
+                                    DavPath::new(&encode_href(lock.path()))
+                                        .unwrap_or_else(|_| DavPath::root())
+                                })
+                                .unwrap_or_else(|| path_owned.clone()),
+                            Err(_) => path_owned.clone(),
+                        };
+                        return Err(DavLockError::Conflict { lock_root });
+                    }
+                    if error.api_error_code()
+                        == crate::api::api_error_code::ApiErrorCode::WebdavAccessReadOnly
+                    {
+                        return Err(DavLockError::Forbidden);
+                    }
+                    tracing::warn!(error = %error, path = %path_str, "failed to acquire WebDAV lock");
+                    return Err(backend());
                 }
             }
-            Ok(())
+        };
+        if let Some(created) = &created {
+            if let Some(prepared) = &prepared_empty {
+                prepared.publish_created(&self.state, created);
+            } else {
+                tracing::warn!(
+                    file_id = created.id,
+                    path = %path_str,
+                    "committed WebDAV lock-null resource has no prepared storage event context"
+                );
+            }
+        }
+        if let Some((entity_type, entity_id)) = target.root.entity() {
+            self.log_lock_action(entity_type, entity_id, true).await;
+        }
+        let timeout_at = model.timeout_at.map(metadata::to_system_time);
+        Ok(DavLockAcquireResult {
+            lock: DavLock {
+                token: model.token,
+                path: path_owned,
+                creator: Some(creator),
+                owner: owner_clone,
+                timeout_at,
+                scope: if shared {
+                    DavLockScope::Shared
+                } else {
+                    DavLockScope::Exclusive
+                },
+                depth: if deep {
+                    DavTreeDepth::Infinity
+                } else {
+                    DavTreeDepth::Zero
+                },
+            },
+            resource_before: if created.is_none() {
+                Existence::Exists
+            } else {
+                Existence::Missing
+            },
         })
     }
 
-    fn discover(&self, path: &DavPath) -> LsFuture<'_, Result<Vec<DavLock>, DavBackendError>> {
-        let path = path.clone();
-        Box::pin(async move {
-            Ok(self
-                .matching_locks(&path, false, true)
-                .await?
-                .iter()
-                .map(model_to_dav_lock)
-                .collect())
-        })
-    }
-
-    fn discover_many<'a>(
-        &'a self,
-        paths: &'a [DavPath],
-    ) -> LsFuture<'a, Result<HashMap<DavPath, Vec<DavLock>>, DavBackendError>> {
-        Box::pin(async move {
-            let db = self.state.writer_db();
-            crate::services::workspace::scope::authorize_workspace_on(
-                db,
-                self.scope,
-                crate::services::workspace::scope::WorkspaceOperation::ReadMetadata,
-                &self.access_constraints,
+    async fn unlock(
+        &self,
+        removal: DavLockRemoval<'_, Self::Target>,
+    ) -> Result<(), DavLockError> {
+        let path = removal.target().path().clone();
+        let token = removal.token().to_owned();
+        let lock = self
+            .mutate_token(
+                &path,
+                &token,
+                crate::services::files::lock::AuthorizedLockMutation::Release,
             )
+            .await?;
+        if let (Some(kind), Some(id)) = (lock.entity_type(), lock.entity_id()) {
+            self.log_lock_action(kind, id, false).await
+        }
+        Ok(())
+    }
+
+    async fn refresh(
+        &self,
+        renewal: DavLockRenewal<'_, Self::Target>,
+    ) -> Result<DavLock, DavLockError> {
+        let backend = || DavLockError::Backend(DavBackendError::new(DavBackendErrorKind::Internal));
+        let path = renewal.target().path().clone();
+        let token = renewal.token().to_owned();
+        let timeout = renewal.timeout();
+        let txn = transaction::begin_write(self.state.writer_db())
+            .await
+            .map_err(|error| {
+                tracing::warn!(error = %error, "failed to begin WebDAV lock refresh transaction");
+                backend()
+            })?;
+        let access = crate::services::workspace::scope::authorize_workspace_on(
+            &txn,
+            self.scope,
+            crate::services::workspace::scope::WorkspaceOperation::ManageLock,
+            &self.access_constraints,
+        )
+        .await
+        .map_err(|error| {
+            if error.api_error_code()
+                == crate::api::api_error_code::ApiErrorCode::WebdavAccessReadOnly
+            {
+                return DavLockError::Forbidden;
+            }
+            match error {
+                crate::errors::AsterError::AuthForbidden(_)
+                | crate::errors::AsterError::RecordNotFound(_)
+                | crate::errors::AsterError::FileNotFound(_)
+                | crate::errors::AsterError::FolderNotFound(_) => DavLockError::TokenMismatch,
+                error => {
+                    tracing::warn!(error = %error, "lock authorization backend failed");
+                    backend()
+                }
+            }
+        })?;
+        let current = lock_repo::find_by_token(&txn, &token)
+            .await
+            .map_err(|_| backend())?
+            .ok_or(DavLockError::TokenMismatch)?;
+        let _grant = access
+            .for_resource_lock(current.clone())
             .await
             .map_err(|error| match error {
-                crate::errors::AsterError::AuthForbidden(_) => {
-                    DavBackendError::new(DavBackendErrorKind::Forbidden)
+                crate::errors::AsterError::AuthForbidden(_)
+                | crate::errors::AsterError::RecordNotFound(_)
+                | crate::errors::AsterError::FileNotFound(_)
+                | crate::errors::AsterError::FolderNotFound(_) => DavLockError::TokenMismatch,
+                error => {
+                    tracing::warn!(error = %error, "lock authorization backend failed");
+                    backend()
                 }
-                _ => DavBackendError::new(DavBackendErrorKind::Internal),
             })?;
-            let locks = match find_lock_namespace(db, self.scope)
-                .await
-                .map_err(|_| DavBackendError::new(DavBackendErrorKind::Internal))?
-            {
-                Some(namespace) => {
-                    canonical::projected_locks_on(db, namespace.id, self.scope, self.root_folder_id)
-                        .await
-                        .map_err(|_| DavBackendError::new(DavBackendErrorKind::Internal))?
-                }
-                None => Vec::new(),
-            };
-            // Parse each owner once, then reserve the complete materialized projection
-            // before cloning. Source XML bytes underestimate a wide tree's heap cost.
-            let mut remaining_metadata = LOCK_DISCOVERY_METADATA_BUDGET;
-            let mut materialized = Vec::new();
-            for lock in &locks {
-                if !paths.iter().any(|path| {
-                    lock_paths_overlap(lock.path(), lock.deep(), &normalize_path(path), false)
-                }) {
-                    continue;
-                }
-                let projected = model_to_dav_lock(lock);
-                let cost = dav_lock_allocation_cost(&projected);
-                reserve_lock_metadata(&mut remaining_metadata, cost)?;
-                materialized.push((lock, projected, cost));
-            }
-            for path in paths {
-                reserve_lock_metadata(
-                    &mut remaining_metadata,
-                    path.as_bytes().len().saturating_add(128),
-                )?;
-                let normalized = normalize_path(path);
-                for (lock, _, cost) in &materialized {
-                    if lock_paths_overlap(lock.path(), lock.deep(), &normalized, false) {
-                        reserve_lock_metadata(&mut remaining_metadata, *cost)?;
-                    }
-                }
-            }
-            Ok(paths
-                .iter()
-                .map(|path| {
-                    let normalized = normalize_path(path);
-                    let visible = materialized
-                        .iter()
-                        .filter(|(lock, _, _)| {
-                            lock_paths_overlap(lock.path(), lock.deep(), &normalized, false)
-                        })
-                        .map(|(_, projected, _)| projected.clone())
-                        .collect();
-                    (path.clone(), visible)
-                })
-                .collect())
-        })
+        let _projected = canonical::project_lock_on(&txn, self.scope, self.root_folder_id, &current)
+            .await
+            .map_err(|_| backend())?
+            .ok_or(DavLockError::TokenMismatch)?;
+        if !unlock_request_targets_lock_scope(
+            _projected.path(),
+            _projected.deep(),
+            &normalize_path(&path),
+        ) {
+            return Err(DavLockError::TokenMismatch);
+        }
+        let namespace = lock_namespace_repo::lock_by_id(&txn, current.namespace_id)
+            .await
+            .map_err(|_| backend())?;
+        let locked = lock_repo::find_by_token_for_update(&txn, &token)
+            .await
+            .map_err(|_| backend())?
+            .ok_or(DavLockError::TokenMismatch)?;
+        if locked.namespace_id != current.namespace_id
+            || locked.root_kind != current.root_kind
+            || locked.root_folder_id != current.root_folder_id
+            || locked.root_file_id != current.root_file_id
+        {
+            return Err(DavLockError::TokenMismatch);
+        }
+        let now = Utc::now();
+        if locked.timeout_at.is_some_and(|expires| expires <= now) {
+            return Err(DavLockError::TokenMismatch);
+        }
+        let projected = canonical::project_lock_on(&txn, self.scope, self.root_folder_id, &locked)
+            .await
+            .map_err(|_| backend())?
+            .ok_or(DavLockError::TokenMismatch)?;
+        if !unlock_request_targets_lock_scope(
+            projected.path(),
+            projected.deep(),
+            &normalize_path(&path),
+        ) {
+            return Err(DavLockError::TokenMismatch);
+        }
+        let timeout_at = chrono::Duration::from_std(timeout)
+            .ok()
+            .map(|duration| now + duration);
+        let mut active = locked.into_active_model();
+        active.timeout_at = Set(timeout_at);
+        let updated = active.update(&txn).await.map_err(|_| backend())?;
+        lock_namespace_repo::increment_generation(&txn, namespace)
+            .await
+            .map_err(|_| backend())?;
+        transaction::commit(txn).await.map_err(|_| backend())?;
+        Ok(model_to_dav_lock(&updated))
     }
 
-    fn conflicting_locks(
+    async fn discover(
         &self,
-        path: &DavPath,
-        deep: bool,
-    ) -> LsFuture<'_, Result<Vec<DavLock>, DavBackendError>> {
-        let path = path.clone();
-        Box::pin(async move {
-            Ok(self
-                .matching_locks(&path, deep, false)
-                .await?
-                .iter()
-                .map(model_to_dav_lock)
-                .collect())
-        })
+        target: &Self::Target,
+    ) -> Result<Vec<DavLock>, DavBackendError> {
+        if matches!(target.state(), super::DriveDavTargetState::DeltavRevision(_)) {
+            return Ok(Vec::new());
+        }
+        Ok(self
+            .matching_locks(target.path(), false, true)
+            .await?
+            .iter()
+            .map(model_to_dav_lock)
+            .collect())
     }
 
-    fn delete(&self, path: &DavPath) -> LsFuture<'_, Result<(), DavLockError>> {
-        let path_str = normalize_path(path);
-        let path_owned = path.clone();
-        Box::pin(async move {
-            let txn = transaction::begin(self.state.writer_db()).await.map_err(|error| {
-                tracing::warn!(error = %error, path = %path_str, "failed to begin WebDAV lock deletion transaction");
-                DavLockError::Backend
-            })?;
-            let mut mutation = WebDavLockMutation::begin(&txn, self.scope)
-                .await
-                .map_err(|_| DavLockError::Backend)?;
-            mutation
-                .lock_ancestor_entities(self.scope, self.root_folder_id, &path_owned)
-                .await
-                .map_err(|_| DavLockError::Backend)?;
-            mutation.delete_rooted_locks(&path_owned).await?;
-            mutation.finish().await?;
+    async fn discover_members(
+        &self,
+        collection: &Self::Target,
+    ) -> Result<Vec<DavLock>, DavBackendError> {
+        if matches!(collection.state(), super::DriveDavTargetState::DeltavRevision(_)) {
+            return Ok(Vec::new());
+        }
+        let db = self.state.writer_db();
+        crate::services::workspace::scope::authorize_workspace_on(
+            db,
+            self.scope,
+            crate::services::workspace::scope::WorkspaceOperation::ReadMetadata,
+            &self.access_constraints,
+        )
+        .await
+        .map_err(|error| match error {
+            crate::errors::AsterError::AuthForbidden(_) => {
+                DavBackendError::new(DavBackendErrorKind::Forbidden)
+            }
+            _ => DavBackendError::new(DavBackendErrorKind::Internal),
+        })?;
+        let locks = match find_lock_namespace(db, self.scope)
+            .await
+            .map_err(|_| DavBackendError::new(DavBackendErrorKind::Internal))?
+        {
+            Some(namespace) => {
+                canonical::projected_locks_on(db, namespace.id, self.scope, self.root_folder_id)
+                    .await
+                    .map_err(|_| DavBackendError::new(DavBackendErrorKind::Internal))?
+            }
+            None => Vec::new(),
+        };
+        let mut remaining_metadata = LOCK_DISCOVERY_METADATA_BUDGET;
+        reserve_lock_metadata(
+            &mut remaining_metadata,
+            collection.path().as_bytes().len().saturating_add(128),
+        )?;
+        let mut selected = Vec::new();
+        for lock in locks {
+            let projected = model_to_dav_lock(&lock);
+            if !lock_matches_collection_or_member(collection.path(), &projected) {
+                continue;
+            }
+            let cost = dav_lock_allocation_cost(&projected);
+            reserve_lock_metadata(&mut remaining_metadata, cost)?;
+            selected.push(projected);
+        }
+        Ok(selected)
+    }
 
-            transaction::commit(txn).await.map_err(|error| {
-                tracing::warn!(error = %error, path = %path_str, "failed to commit WebDAV lock deletion transaction");
-                DavLockError::Backend
-            })?;
-            Ok(())
-        })
+    async fn conflicting_locks(
+        &self,
+        target: &Self::Target,
+        depth: DavTreeDepth,
+    ) -> Result<Vec<DavLock>, DavBackendError> {
+        if matches!(target.state(), super::DriveDavTargetState::DeltavRevision(_)) {
+            return Ok(Vec::new());
+        }
+        Ok(self
+            .matching_locks(
+                target.path(),
+                depth == DavTreeDepth::Infinity,
+                false,
+            )
+            .await?
+            .iter()
+            .map(model_to_dav_lock)
+            .collect())
+    }
+}
+
+fn lock_matches_collection_or_member(collection: &DavPath, lock: &DavLock) -> bool {
+    if lock.covers(collection) {
+        return true;
+    }
+    let collection = normalize_path(collection);
+    let collection = collection.trim_end_matches('/');
+    match lock.path.parent() {
+        Some(parent) => normalize_path(&parent).trim_end_matches('/') == collection,
+        None => false,
     }
 }
 
@@ -998,31 +1032,18 @@ fn webdav_lock_target(
     }
 }
 
-fn dav_lock_conflict_for_request(path: &DavPath, shared: bool, deep: bool) -> DavLock {
-    DavLock {
-        token: String::new(),
-        path: Box::new(path.clone()),
-        principal: None,
-        owner: None,
-        timeout_at: None,
-        timeout: None,
-        shared,
-        deep,
-    }
-}
-
 /// Resolve a WebDAV path without collapsing virtual roots and missing resources.
 async fn resolve_path_to_entity<C: ConnectionTrait>(
     db: &C,
     scope: WorkspaceStorageScope,
     root_folder_id: Option<i64>,
     path: &DavPath,
-) -> Result<LockPathTarget, FsError> {
+) -> Result<LockPathTarget, DavBackendError> {
     match path_resolver::resolve_path_in_scope(db, scope, path, root_folder_id).await {
         Ok(ResolvedNode::File(f)) => Ok(LockPathTarget::Entity(EntityType::File, f.id)),
         Ok(ResolvedNode::Folder(f)) => Ok(LockPathTarget::Entity(EntityType::Folder, f.id)),
         Ok(ResolvedNode::Root) => Ok(LockPathTarget::Root),
-        Err(FsError::NotFound) => Ok(LockPathTarget::Missing),
+        Err(error) if error.kind == DavBackendErrorKind::NotFound => Ok(LockPathTarget::Missing),
         Err(error) => Err(error),
     }
 }
@@ -1064,10 +1085,18 @@ async fn lock_target_entity<C: ConnectionTrait>(
     Ok(())
 }
 
-/// Revalidates all current locks that overlap one mutation target on the caller's transaction.
+/// Why a mutation's in-transaction lock recheck refused or failed.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) enum MutationLockFailure {
+    Locked(DavLockRefusal),
+    Backend,
+}
+
+/// Revalidates every lock that overlaps one mutation target on the caller's transaction.
 ///
-/// Lock roots sharing the same path are satisfied when any active shared-lock token for that root
-/// was submitted. Backend lookup errors remain typed and fail closed.
+/// Locks are held with `FOR UPDATE` under the workspace namespace lock and judged by Forge's
+/// [`DavMutationCredentials::blocking_lock`], so the creator principal and the submitted tokens
+/// follow the same rules as the protocol layer. Backend lookup errors fail closed.
 pub(crate) async fn revalidate_mutation_locks<C: ConnectionTrait>(
     db: &C,
     namespace_id: i64,
@@ -1075,60 +1104,82 @@ pub(crate) async fn revalidate_mutation_locks<C: ConnectionTrait>(
     root_folder_id: Option<i64>,
     path: &DavPath,
     deep: bool,
-    conditions: &super::DavMutationConditions<'_>,
-) -> Result<(), DavLockError> {
+    credentials: &DavMutationCredentials,
+) -> Result<(), MutationLockFailure> {
     let resolved = resolve_path_to_entity(db, scope, root_folder_id, path)
         .await
-        .map_err(|_| DavLockError::Backend)?;
+        .map_err(|_| MutationLockFailure::Backend)?;
     if resolved == LockPathTarget::Missing {
         return Ok(());
     }
     let target = webdav_lock_target(scope, root_folder_id, resolved, deep);
-    let mut conflicts = Vec::new();
-    for lock in lock_repo::find_all_by_namespace_for_update(db, namespace_id)
+    let now = Utc::now();
+    let now_system = metadata::to_system_time(now);
+    let rows = lock_repo::find_all_by_namespace_for_update(db, namespace_id)
         .await
-        .map_err(|_| DavLockError::Backend)?
-    {
-        if lock.timeout_at.is_some_and(|expires| expires <= Utc::now()) {
+        .map_err(|_| MutationLockFailure::Backend)?;
+    let mut locks = Vec::new();
+    for row in &rows {
+        if row.timeout_at.is_some_and(|expires| expires <= now) {
             continue;
         }
-        if !crate::services::files::lock::lock_overlaps_target_on(db, &lock, target)
+        if !crate::services::files::lock::lock_overlaps_target_on(db, row, target.clone())
             .await
-            .map_err(|_| DavLockError::Backend)?
+            .map_err(|_| MutationLockFailure::Backend)?
         {
             continue;
         }
-        match canonical::project_lock_on(db, scope, root_folder_id, &lock)
+        match canonical::project_lock_on(db, scope, root_folder_id, row)
             .await
-            .map_err(|_| DavLockError::Backend)?
+            .map_err(|_| MutationLockFailure::Backend)?
         {
-            Some(lock) => conflicts.push(lock),
+            Some(projected) => locks.push(model_to_dav_lock(&projected)),
             // 看不到祖先 token 不表示该锁不存在。仍拒绝修改，但不泄露挂载外信息。
-            None => {
-                return Err(DavLockError::Conflict(Box::new(
-                    dav_lock_conflict_for_request(path, lock.shared(), lock.deep()),
-                )));
-            }
+            None => locks.push(DavLock {
+                token: String::new(),
+                path: DavPath::root(),
+                creator: None,
+                owner: None,
+                timeout_at: row.timeout_at.map(metadata::to_system_time),
+                scope: if row.shared() {
+                    DavLockScope::Shared
+                } else {
+                    DavLockScope::Exclusive
+                },
+                depth: if row.deep() {
+                    DavTreeDepth::Infinity
+                } else {
+                    DavTreeDepth::Zero
+                },
+            }),
         }
     }
-    for lock in &conflicts {
-        let lock_href = href_for_relative(conditions.prefix, lock.path());
-        let submitted = conditions.if_header.map_or_else(Vec::new, |header| {
-            submitted_lock_tokens(
-                header,
-                &lock_href,
-                conditions.request_scheme,
-                conditions.request_host,
-            )
-        });
-        match conflicts.iter().any(|candidate| {
-            same_lock_root(candidate, lock) && submitted.contains(&candidate.token)
-        }) {
-            true => {}
-            false => return Err(DavLockError::Conflict(Box::new(model_to_dav_lock(lock)))),
+    let roots = locks
+        .iter()
+        .map(|lock| lock.path.segments().collect::<Vec<_>>())
+        .collect::<Vec<_>>();
+    let facts = locks
+        .iter()
+        .zip(&roots)
+        .map(|(lock, root)| DavLockFacts::new(lock, root))
+        .collect::<Vec<_>>();
+    let segments = path.segments().collect::<Vec<_>>();
+    let depth = if deep {
+        DavTreeDepth::Infinity
+    } else {
+        DavTreeDepth::Zero
+    };
+    match credentials.blocking_lock(&segments, depth, &facts, now_system) {
+        Some(blocking) => {
+            let lock_root = locks
+                .get(blocking.index())
+                .map_or_else(DavPath::root, |lock| lock.path.clone());
+            Err(MutationLockFailure::Locked(
+                blocking.refusal(&lock_root, path),
+            ))
         }
+        None => Ok(()),
     }
-    Ok(())
 }
 
 /// Serializes mutation preconditions with LOCK acquisition on the target and every materialized
@@ -1263,8 +1314,8 @@ impl<'a, C: ConnectionTrait> WebDavLockMutation<'a, C> {
             }
             let current = lock_repo::find_by_id_for_update(self.db, snapshot.id)
                 .await
-                .map_err(|_| DavLockError::Backend)?
-                .ok_or(DavLockError::Backend)?;
+                .map_err(|_| DavLockError::Backend(DavBackendError::new(DavBackendErrorKind::Internal)))?
+                .ok_or_else(|| DavLockError::Backend(DavBackendError::new(DavBackendErrorKind::Internal)))?;
             let mut active = current.into_active_model();
             let (kind, folder_id, file_id) = match entity_type {
                 EntityType::File => (
@@ -1285,10 +1336,21 @@ impl<'a, C: ConnectionTrait> WebDavLockMutation<'a, C> {
             active
                 .update(self.db)
                 .await
-                .map_err(|_| DavLockError::Backend)?;
+                .map_err(|_| DavLockError::Backend(DavBackendError::new(DavBackendErrorKind::Internal)))?;
             self.projection_changed = true;
         }
         Ok(())
+    }
+
+    pub(crate) async fn has_locks_rooted_below(
+        &self,
+        path: &DavPath,
+    ) -> Result<bool, DavLockError> {
+        let path_str = normalize_path(path);
+        Ok(self.projected_before.iter().any(|lock| {
+            lock.path().trim_end_matches('/') != path_str.trim_end_matches('/')
+                && lock_path_is_under(&path_str, lock.path())
+        }))
     }
 
     pub(crate) async fn finish(self) -> Result<(), DavLockError> {
@@ -1297,7 +1359,7 @@ impl<'a, C: ConnectionTrait> WebDavLockMutation<'a, C> {
                 .await
                 .map_err(|error| {
                     tracing::warn!(error = %error, "failed to advance WebDAV lock namespace generation");
-                    DavLockError::Backend
+                    DavLockError::Backend(DavBackendError::new(DavBackendErrorKind::Internal))
                 })?;
         }
         Ok(())
@@ -1312,7 +1374,7 @@ async fn delete_lock<C: ConnectionTrait>(
         .await
         .map_err(|error| {
             tracing::warn!(lock_id = lock.id, error = %error, "failed to delete WebDAV lock");
-            DavLockError::Backend
+            DavLockError::Backend(DavBackendError::new(DavBackendErrorKind::Internal))
         })?;
     Ok(())
 }
@@ -1383,7 +1445,7 @@ const LOCK_DISCOVERY_METADATA_BUDGET: usize = 16 * 1024 * 1024;
 fn reserve_lock_metadata(remaining: &mut usize, bytes: usize) -> Result<(), DavBackendError> {
     *remaining = remaining
         .checked_sub(bytes)
-        .ok_or_else(|| DavBackendError::new(DavBackendErrorKind::InsufficientStorage))?;
+        .ok_or_else(|| DavBackendError::new(DavBackendErrorKind::StorageLimit))?;
     Ok(())
 }
 
@@ -1391,72 +1453,45 @@ fn dav_lock_allocation_cost(lock: &DavLock) -> usize {
     std::mem::size_of::<DavLock>()
         .saturating_add(lock.token.capacity())
         .saturating_add(lock.path.as_bytes().len())
-        .saturating_add(lock.owner.as_deref().map_or(0, dav_xml_allocation_cost))
-}
-
-fn dav_xml_allocation_cost(element: &DavXmlElement) -> usize {
-    use aster_forge_webdav::DavXmlNode;
-    let mut cost = std::mem::size_of::<DavXmlElement>()
-        .saturating_add(element.name.capacity())
-        .saturating_add(element.prefix.as_ref().map_or(0, String::capacity))
-        .saturating_add(element.namespace.as_ref().map_or(0, String::capacity))
         .saturating_add(
-            element
-                .children
-                .capacity()
-                .saturating_mul(std::mem::size_of::<DavXmlNode>()),
-        );
-    // BTreeMap nodes carry pointers and unused entry slots in addition to their strings.
-    for (key, value) in element.namespaces.iter().chain(&element.attributes) {
-        cost = cost
-            .saturating_add(key.capacity())
-            .saturating_add(value.capacity())
-            .saturating_add(128);
-    }
-    for child in &element.children {
-        cost = cost.saturating_add(match child {
-            DavXmlNode::Element(child) => dav_xml_allocation_cost(child),
-            DavXmlNode::Text(text) | DavXmlNode::CData(text) | DavXmlNode::Comment(text) => {
-                text.capacity()
-            }
-            DavXmlNode::ProcessingInstruction(name, value) => name
-                .capacity()
-                .saturating_add(value.as_ref().map_or(0, String::capacity)),
-        });
-    }
-    cost
+            lock.owner
+                .as_ref()
+                .map_or(0, |owner| owner.as_str().len()),
+        )
+        .saturating_add(
+            lock.creator
+                .as_ref()
+                .map_or(0, |creator| creator.as_str().len()),
+        )
 }
 
 fn model_to_dav_lock(lock: &resource_lock::Model) -> DavLock {
     let dav_path = DavPath::new(&encode_href(lock.path())).unwrap_or_else(|_| DavPath::root());
-
+    let creator = match lock.origin {
+        LockOrigin::WebDav => lock
+            .holder_user_id
+            .and_then(|id| DavPrincipalId::new(id.to_string())),
+        _ => None,
+    };
+    let owner = lock_owner_xml(lock)
+        .and_then(|xml| DavXmlFragment::from_stored(xml.as_bytes()).ok());
     DavLock {
         token: lock.token.clone(),
-        path: Box::new(dav_path),
-        // owner_id 是 AsterDrive 内部 actor，不要作为 WebDAV principal 暴露。
-        principal: None,
-        owner: lock_owner_xml(lock)
-            .as_deref()
-            .and_then(deserialize_element)
-            .map(Box::new),
-        timeout_at: lock.timeout_at.map(|t| {
-            let dur = (t - Utc::now()).to_std().unwrap_or(Duration::ZERO);
-            SystemTime::now() + dur
-        }),
-        timeout: lock
-            .timeout_at
-            .map(|t| (t - Utc::now()).to_std().unwrap_or(Duration::ZERO)),
-        shared: lock.shared(),
-        deep: lock.deep(),
+        path: dav_path,
+        creator,
+        owner,
+        timeout_at: lock.timeout_at.map(metadata::to_system_time),
+        scope: if lock.shared() {
+            DavLockScope::Shared
+        } else {
+            DavLockScope::Exclusive
+        },
+        depth: if lock.deep() {
+            DavTreeDepth::Infinity
+        } else {
+            DavTreeDepth::Zero
+        },
     }
-}
-
-fn serialize_element(elem: &DavXmlElement) -> Result<String, aster_forge_webdav::DavXmlError> {
-    String::from_utf8(elem.to_bytes()?).map_err(|_| aster_forge_webdav::DavXmlError::Malformed)
-}
-
-fn deserialize_element(xml: &str) -> Option<DavXmlElement> {
-    DavXmlElement::parse(xml.as_bytes()).ok()
 }
 
 fn lock_owner_xml(lock: &resource_lock::Model) -> Option<String> {
@@ -1470,15 +1505,7 @@ fn lock_owner_xml(lock: &resource_lock::Model) -> Option<String> {
 
 #[cfg(test)]
 mod tests {
-    use super::{LockAcquireTransactionError, serialize_element};
-    use aster_forge_webdav::DavXmlElement;
-
-    #[test]
-    fn serialize_element_preserves_xml_writer_errors() {
-        let element = DavXmlElement::new("invalid element name");
-
-        assert!(serialize_element(&element).is_err());
-    }
+    use super::LockAcquireTransactionError;
 
     #[test]
     fn lock_acquire_transaction_errors_have_stable_diagnostics() {

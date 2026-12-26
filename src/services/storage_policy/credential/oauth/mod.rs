@@ -91,7 +91,7 @@ impl std::error::Error for StorageAuthorizationCallbackError {}
 /// flow for the policy, and persists the new flow so exactly one callback with
 /// the matching state can consume it. Audits a successful start.
 pub async fn start_authorization(
-    state: &(impl StorageConnectorRuntimeState + Sync),
+    state: &(impl SharedRuntimeState + Sync),
     req: &actix_web::HttpRequest,
     policy_id: i64,
     created_by_user_id: i64,
@@ -213,7 +213,7 @@ pub(crate) async fn finish_authorization_callback(
         )
     })?;
 
-    let txn = aster_forge_db::transaction::begin(state.writer_db())
+    let txn = aster_forge_db::transaction::begin_write(state.writer_db())
         .await
         .map_err(|error| storage_authorization_callback_server_error(error.into()))?;
     let now = Utc::now();
@@ -307,7 +307,7 @@ pub(crate) async fn finish_authorization_callback(
     }
 
     let descriptor = connector.descriptor();
-    let credential = aster_forge_db::transaction::with_effects(
+    let credential = aster_forge_db::transaction::with_transaction_effects(
         state.writer_db(),
         CommitEffects::new(state),
         async |txn, effects| {

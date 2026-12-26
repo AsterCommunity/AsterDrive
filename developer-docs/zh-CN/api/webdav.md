@@ -116,6 +116,8 @@ http://localhost:3000/webdav
 - `Destination` 必须留在当前 WebDAV server 和当前 WebDAV prefix 下。
 - `LOCK` 支持 exclusive 和 shared write lock；多个 shared lock 可以并存，exclusive lock 会阻止其他 shared / exclusive lock。
 - 对不存在的非目录路径创建 `LOCK` 会创建 0 字节文件并返回 `201 Created`。
+- 超出存储配额返回 `507 Insufficient Storage`，响应体带 RFC 4331 的 `DAV:quota-not-exceeded` 前置条件；服务端资源上限（遍历预算、锁元数据预算等）也是 `507`，但不带该前置条件。
+- 对受保护的 live property 或 `DAV:` 命名空间属性执行 `PROPPATCH` 时，整批原子失败：受保护项返回 `403` 并带 `DAV:cannot-modify-protected-property`，同批其他属性返回 `424 Failed Dependency`。
 
 ## 认证与运行时开关
 

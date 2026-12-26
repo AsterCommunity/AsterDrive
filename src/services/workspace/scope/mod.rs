@@ -143,7 +143,8 @@ async fn load_team_access<C: ConnectionTrait>(
         &WorkspaceAccessConstraints::default(),
     )
     .await?;
-    if let Some(cached) = cache::load_team_access(state, team_id, user_id).await {
+    let lookup = cache::lookup_team_access(state, team_id, user_id).await;
+    if let Some(cached) = lookup.value {
         let access = match load_team_access_from_database(db, team_id, user_id).await {
             Ok(access) => access,
             Err(error @ (AsterError::RecordNotFound(_) | AsterError::AuthForbidden(_))) => {
@@ -155,7 +156,7 @@ async fn load_team_access<C: ConnectionTrait>(
         if access == cached {
             tracing::debug!(team_id, user_id, "team access cache hit");
         } else {
-            cache::store_team_access(state, team_id, user_id, &access).await;
+            cache::fill_team_access(state, lookup.fill, &access).await;
             tracing::debug!(
                 team_id,
                 user_id,
@@ -166,7 +167,7 @@ async fn load_team_access<C: ConnectionTrait>(
     }
 
     let access = load_team_access_from_database(db, team_id, user_id).await?;
-    cache::store_team_access(state, team_id, user_id, &access).await;
+    cache::fill_team_access(state, lookup.fill, &access).await;
     tracing::debug!(team_id, user_id, "team access cache miss");
     Ok(access)
 }
@@ -499,11 +500,16 @@ mod tests {
         .expect("test database should connect");
         crate::storage::connectors::test_support::migrate_current_storage_test_schema(&db).await;
 
-        let cache = cache::create_cache(&CacheConfig {
-            backend: "memory".to_string(),
-            ..Default::default()
-        })
-        .await;
+        let cache = cache::create_cache(
+            &CacheConfig {
+                backend: "memory".to_string(),
+                ..Default::default()
+            },
+            aster_forge_cache::CacheBackendFailurePolicy::FallbackToMemory,
+            aster_forge_cache::CacheMetrics::disabled(),
+        )
+        .await
+        .expect("test memory cache should build");
         let runtime_config = Arc::new(RuntimeConfig::new());
         let storage_change_bus = crate::services::events::storage_change::StorageChangeBus::new(
             crate::services::events::storage_change::STORAGE_CHANGE_CHANNEL_CAPACITY,
@@ -531,7 +537,7 @@ mod tests {
             policy_snapshot: Arc::new(PolicySnapshot::new()),
             config: Arc::new(Config::default()),
             cache,
-            config_sync: aster_forge_config::ConfigSyncRuntime::disabled_for_test("aster_drive"),
+            config_sync: crate::test_support::disabled_config_sync(),
             metrics: aster_drive_metrics::NoopMetrics::arc(),
             mail_sender: sender::runtime_sender(runtime_config),
             storage_change_bus,
@@ -954,7 +960,10 @@ mod tests {
             crate::services::workspace::scope::WorkspaceOperation::Copy,
             crate::services::workspace::scope::WorkspaceOperation::Move,
             crate::services::workspace::scope::WorkspaceOperation::Delete,
+            crate::services::workspace::scope::WorkspaceOperation::Restore,
             crate::services::workspace::scope::WorkspaceOperation::ManageLock,
+            crate::services::workspace::scope::WorkspaceOperation::ManageWorkspace,
+            crate::services::workspace::scope::WorkspaceOperation::CreateShare,
         ] {
             let error = crate::services::workspace::scope::authorize_workspace_on(
                 state.writer_db(),

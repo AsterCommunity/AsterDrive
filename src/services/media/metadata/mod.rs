@@ -665,8 +665,5 @@ pub fn task_display_name(blob_id: i64, kind: MediaMetadataKind) -> String {
 
 /// Truncates an extraction error to the cacheable length so it fits the metadata record.
 pub fn cache_error_message(error: &AsterError) -> String {
-    aster_forge_validation::filename::truncate_utf8_to_max_bytes(
-        error.message(),
-        CACHE_ERROR_MAX_LEN,
-    )
+    aster_forge_utils::text::FreeText::bytes(error.message(), CACHE_ERROR_MAX_LEN).into_string()
 }

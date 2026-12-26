@@ -6,10 +6,10 @@ use crate::api::dto::{
 };
 use crate::api::middleware::auth::JwtAuth;
 use crate::api::middleware::rate_limit;
+use crate::api::pagination::SortOrderNameIdCursorQuery;
 #[cfg(all(debug_assertions, feature = "openapi"))]
 use crate::api::response::ApiResponse;
 use crate::api::routes::team_scope;
-use crate::config::{NetworkTrustConfig, RateLimitConfig};
 use crate::errors::Result;
 use crate::runtime::PrimaryAppState;
 #[cfg(all(debug_assertions, feature = "openapi"))]
@@ -20,26 +20,20 @@ use crate::services::{
     ops::audit,
     workspace::storage::WorkspaceStorageScope,
 };
-use actix_web::middleware::Condition;
 use actix_web::{HttpRequest, HttpResponse, web};
 use aster_drive_model::types::EntityType;
-#[cfg(all(debug_assertions, feature = "openapi"))]
-use aster_forge_api::{CursorPage, SortOrderNameIdCursor};
-use aster_forge_api::{LimitQuery, MAX_PAGE_SIZE};
-use crate::api::pagination::SortOrderNameIdCursorQuery;
-use aster_forge_middleware::actix::rate_limit::RateLimit;
+use aster_forge_api::{CursorPage, LimitQuery, MAX_PAGE_SIZE, SortOrderNameIdCursor};
 
 /// Builds the personal `/api/v1/tags` route scope behind JWT auth and the API rate
 /// limiter.
 pub fn routes(
-    rl: &RateLimitConfig,
-    network_trust: &NetworkTrustConfig,
+    limits: &rate_limit::RateLimits,
 ) -> impl actix_web::dev::HttpServiceFactory + use<> {
-    let limiter = rate_limit::build_rate_limit(&rl.api, &network_trust.trusted_proxies);
+    let limiter = limits.api();
 
     web::scope("/tags")
         .wrap(JwtAuth)
-        .wrap(Condition::new(rl.enabled, RateLimit::new(&limiter)))
+        .wrap(limiter.clone())
         .route("", web::get().to(list_tags))
         .route("", web::post().to(create_tag))
         .route("/{tag_id}", web::patch().to(patch_tag))
@@ -630,9 +624,21 @@ async fn list_tags_response(
     cursor: &SortOrderNameIdCursorQuery,
     query: &TagListQuery,
 ) -> Result<HttpResponse> {
-    let limit = page.limit_or(DEFAULT_TAG_LIMIT, MAX_PAGE_SIZE);
-    let after = cursor.cursor("tag")?;
-    let page = tag::list_page_in_scope(state, scope, limit, after, query.q.as_deref()).await?;
+    let cursor = cursor
+        .cursor("tag")?
+        .map(|(sort_order, name, id)| SortOrderNameIdCursor {
+            sort_order,
+            name,
+            id,
+        });
+    let page = tag::list_page_in_scope(
+        state,
+        scope,
+        page.limit_or(DEFAULT_TAG_LIMIT, MAX_PAGE_SIZE),
+        cursor,
+        query.q.as_deref(),
+    )
+    .await?;
     Ok(HttpResponse::Ok().json(crate::api::response::success(page)))
 }
 

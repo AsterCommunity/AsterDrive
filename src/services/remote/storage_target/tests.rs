@@ -38,7 +38,7 @@ struct TestFollowerState {
     policy_snapshot: Arc<crate::storage::PolicySnapshot>,
     config: Arc<crate::config::Config>,
     cache: Arc<dyn aster_forge_cache::CacheBackend>,
-    config_sync: aster_forge_config::ConfigSyncRuntime,
+    config_sync: aster_forge_config::system::ConfigSyncRuntime,
     metrics: SharedMetricsRecorder,
 }
 
@@ -77,7 +77,7 @@ impl SharedRuntimeState for TestFollowerState {
         &self.cache
     }
 
-    fn config_sync(&self) -> &aster_forge_config::ConfigSyncRuntime {
+    fn config_sync(&self) -> &aster_forge_config::system::ConfigSyncRuntime {
         &self.config_sync
     }
 
@@ -122,10 +122,15 @@ async fn setup_state() -> TestFollowerState {
         },
         ..Default::default()
     });
-    let cache = aster_forge_cache::create_cache(&aster_forge_cache::CacheConfig {
-        ..Default::default()
-    })
-    .await;
+    let cache = aster_forge_cache::create_cache(
+        &aster_forge_cache::CacheConfig {
+            ..Default::default()
+        },
+        aster_forge_cache::CacheBackendFailurePolicy::FallbackToMemory,
+        aster_forge_cache::CacheMetrics::disabled(),
+    )
+    .await
+    .expect("test memory cache should build");
 
     TestFollowerState {
         binding_health: Default::default(),
@@ -138,7 +143,7 @@ async fn setup_state() -> TestFollowerState {
         policy_snapshot: Arc::new(crate::storage::PolicySnapshot::new()),
         config,
         cache,
-        config_sync: aster_forge_config::ConfigSyncRuntime::disabled_for_test("aster_drive"),
+        config_sync: crate::test_support::disabled_config_sync(),
         metrics: aster_drive_metrics::NoopMetrics::arc(),
     }
 }

@@ -3,49 +3,64 @@
 use serde::{Deserialize, Serialize};
 
 use crate::runtime::SharedRuntimeState;
-use aster_forge_cache::CacheExt;
+use aster_forge_cache::{CacheExt, CacheGroup, GroupFill, GroupLookup};
 
 const FOLDER_PATH_CACHE_TTL: u64 = 300;
-pub(crate) const FOLDER_PATH_CACHE_PREFIX: &str = "folder_path:";
+/// Group of every cached folder ancestor chain; children are the folder ids, as leaves.
+pub(crate) const FOLDER_PATH_CACHE_GROUP: &str = "folder_path";
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub(super) struct CachedFolderPathChain {
     pub(super) chain_ids: Vec<i64>,
 }
 
-pub(crate) fn folder_path_cache_key(folder_id: i64) -> String {
-    format!("{FOLDER_PATH_CACHE_PREFIX}{folder_id}")
+/// The cache group holding every folder path chain.
+pub(crate) fn folder_path_cache_group() -> CacheGroup {
+    CacheGroup::new(FOLDER_PATH_CACHE_GROUP)
 }
 
-pub(super) async fn load_folder_path_chain(
+/// The leaf of one folder's cached path chain inside [`folder_path_cache_group`].
+pub(crate) fn folder_path_cache_leaf(folder_id: i64) -> String {
+    format!("{folder_id}")
+}
+
+/// Reads a folder's cached ancestor chain; the fill stores a freshly walked chain only
+/// while no path-chain invalidation happened since the lookup.
+pub(super) async fn lookup_folder_path_chain(
     state: &impl SharedRuntimeState,
     folder_id: i64,
-) -> Option<CachedFolderPathChain> {
+) -> GroupLookup<CachedFolderPathChain> {
     state
         .cache()
-        .get::<CachedFolderPathChain>(&folder_path_cache_key(folder_id))
+        .lookup::<CachedFolderPathChain>(
+            &folder_path_cache_group(),
+            &folder_path_cache_leaf(folder_id),
+        )
         .await
 }
 
-pub(super) async fn store_folder_path_chain(
+pub(super) async fn fill_folder_path_chain(
     state: &impl SharedRuntimeState,
-    folder_id: i64,
-    chain_ids: Vec<i64>,
+    fill: GroupFill,
+    chain_ids: &[i64],
 ) {
-    state
+    let _stored = state
         .cache()
-        .set(
-            &folder_path_cache_key(folder_id),
-            &CachedFolderPathChain { chain_ids },
+        .fill(
+            fill,
+            &CachedFolderPathChain {
+                chain_ids: chain_ids.to_vec(),
+            },
             Some(FOLDER_PATH_CACHE_TTL),
         )
         .await;
 }
 
 pub(super) async fn invalidate_folder_path_chain(state: &impl SharedRuntimeState, folder_id: i64) {
+    let leaf = folder_path_cache_leaf(folder_id);
     state
         .cache()
-        .delete(&folder_path_cache_key(folder_id))
+        .delete_in_group(&folder_path_cache_group(), &[&leaf])
         .await;
 }
 
@@ -53,18 +68,25 @@ pub(crate) async fn invalidate_folder_path_chains(
     state: &impl SharedRuntimeState,
     folder_ids: &[i64],
 ) {
-    let keys = folder_ids
+    if folder_ids.is_empty() {
+        return;
+    }
+    let leaves = folder_ids
         .iter()
         .copied()
-        .map(folder_path_cache_key)
+        .map(folder_path_cache_leaf)
         .collect::<Vec<_>>();
-    state.cache().delete_many(&keys).await;
+    let leaf_refs = leaves.iter().map(String::as_str).collect::<Vec<_>>();
+    state
+        .cache()
+        .delete_in_group(&folder_path_cache_group(), &leaf_refs)
+        .await;
 }
 
 pub(crate) async fn invalidate_all_folder_path_chains(state: &impl SharedRuntimeState) {
     state
         .cache()
-        .invalidate_prefix(FOLDER_PATH_CACHE_PREFIX)
+        .invalidate_group(&folder_path_cache_group())
         .await;
 }
 
@@ -72,6 +94,22 @@ pub(crate) async fn invalidate_all_folder_path_chains(state: &impl SharedRuntime
 mod tests {
     use super::*;
     use crate::runtime::test_support::CacheOnlyState;
+
+    async fn store_folder_path_chain(
+        state: &impl SharedRuntimeState,
+        folder_id: i64,
+        chain_ids: Vec<i64>,
+    ) {
+        let lookup = lookup_folder_path_chain(state, folder_id).await;
+        fill_folder_path_chain(state, lookup.fill, &chain_ids).await;
+    }
+
+    async fn load_folder_path_chain(
+        state: &impl SharedRuntimeState,
+        folder_id: i64,
+    ) -> Option<CachedFolderPathChain> {
+        lookup_folder_path_chain(state, folder_id).await.value
+    }
 
     #[tokio::test]
     async fn folder_path_chain_roundtrips_and_is_scoped_by_folder_id() {

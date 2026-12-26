@@ -4,12 +4,42 @@ use crate::common;
 
 use std::time::Duration;
 
-use aster_forge_webdav::{
+use aster_forge_webdav::methods::mutation::{DavMutationOperation, DavMutationTargetRole};
+use aster_forge_webdav::path::DavPath;
+use aster_forge_webdav::ports::backend::{
     DavBackendErrorKind, DavDirectoryEntry, DavDirectoryEnumerator, DavDirectoryPageRequest,
-    DavFileSystem, DavPath, DavWriteHandle, DavWriteOptions, DavWriteSystem, FsError,
+    DavFileSystem, DavResolve, DavWriteError, DavWriteHandle, DavWriteMode, DavWriteOptions,
+    DavWriteSystem,
 };
+use aster_forge_webdav::ports::credential::{DavMutationCredentials, DavPrincipal, DavPrincipalId};
 use bytes::Bytes;
 use sea_orm::{ActiveModelTrait, Set};
+
+fn test_credentials(user_id: i64) -> DavMutationCredentials {
+    DavMutationCredentials::without_tokens(DavPrincipal::Authenticated(
+        DavPrincipalId::new(user_id.to_string()).expect("user id is a principal id"),
+    ))
+}
+
+fn mutation_conditions<'a>(
+    submitted_tokens: &'a [String],
+    credentials: &'a DavMutationCredentials,
+) -> aster_drive::webdav::backend::DavMutationConditions<'a> {
+    aster_drive::webdav::backend::DavMutationConditions {
+        submitted_tokens,
+        credentials,
+    }
+}
+
+async fn resolve_target(
+    dav_fs: &aster_drive::webdav::backend::AsterDavFs,
+    path: &DavPath,
+) -> aster_drive::webdav::backend::DriveDavTarget {
+    dav_fs
+        .resolve(path)
+        .await
+        .expect("test target should resolve")
+}
 
 fn write_temp_fixture(name: &str, contents: &str) -> String {
     let dir = format!("/tmp/asterdrive-webdav-path-test-{}", uuid::Uuid::new_v4());
@@ -19,16 +49,21 @@ fn write_temp_fixture(name: &str, contents: &str) -> String {
     path
 }
 
-fn write_open_options(create_new: bool) -> DavWriteOptions {
-    DavWriteOptions {
-        truncate: true,
-        create: false,
-        create_new,
-        expected_length: None,
-        checksum: None,
-        credentials: Default::default(),
+fn write_mode(create_new: bool) -> DavWriteMode<'static, aster_drive::webdav::backend::AsterDavMeta> {
+    if create_new {
+        DavWriteMode::CreateOnly
+    } else {
+        DavWriteMode::CreateOrReplace
     }
 }
+
+fn write_open_options(user_id: i64) -> DavWriteOptions {
+    DavWriteOptions {
+        expected_length: None,
+        credentials: test_credentials(user_id),
+    }
+}
+
 
 async fn recv_storage_event(
     rx: &mut tokio::sync::broadcast::Receiver<
@@ -120,7 +155,7 @@ async fn test_path_resolver_resolves_deep_folder_file_and_parent_paths() {
     let missing_intermediate = DavPath::new("/projects/docs/q1.txt/final.txt").unwrap();
     assert!(matches!(
         resolve_path(state.writer_db(), user.id, &missing_intermediate, None).await,
-        Err(FsError::NotFound)
+        Err(error) if error.kind == DavBackendErrorKind::NotFound
     ));
 
     let (parent_id, leaf_name) = resolve_parent(state.writer_db(), user.id, &file_path, None)
@@ -215,7 +250,7 @@ async fn test_path_resolver_honors_scoped_root_semantics() {
             Some(scoped_root.id)
         )
         .await,
-        Err(FsError::NotFound)
+        Err(error) if error.kind == DavBackendErrorKind::NotFound
     ));
 
     let (parent_id, leaf_name) = resolve_parent(
@@ -274,7 +309,7 @@ async fn test_path_resolver_handles_root_level_and_missing_path_boundaries() {
             None
         )
         .await,
-        Err(FsError::Forbidden)
+        Err(error) if error.kind == DavBackendErrorKind::Forbidden
     ));
 
     match resolve_path(
@@ -298,7 +333,7 @@ async fn test_path_resolver_handles_root_level_and_missing_path_boundaries() {
             None
         )
         .await,
-        Err(FsError::NotFound)
+        Err(error) if error.kind == DavBackendErrorKind::NotFound
     ));
     assert!(matches!(
         resolve_path(
@@ -308,7 +343,7 @@ async fn test_path_resolver_handles_root_level_and_missing_path_boundaries() {
             None,
         )
         .await,
-        Err(FsError::NotFound)
+        Err(error) if error.kind == DavBackendErrorKind::NotFound
     ));
     assert!(matches!(
         resolve_parent(
@@ -318,7 +353,7 @@ async fn test_path_resolver_handles_root_level_and_missing_path_boundaries() {
             None,
         )
         .await,
-        Err(FsError::NotFound)
+        Err(error) if error.kind == DavBackendErrorKind::NotFound
     ));
 }
 
@@ -409,11 +444,11 @@ async fn test_path_resolver_hides_deleted_intermediate_folders() {
     let file_path = DavPath::new("/projects/docs/reports/q1.txt").unwrap();
     assert!(matches!(
         resolve_path(state.writer_db(), user.id, &file_path, None).await,
-        Err(FsError::NotFound)
+        Err(error) if error.kind == DavBackendErrorKind::NotFound
     ));
     assert!(matches!(
         resolve_parent(state.writer_db(), user.id, &file_path, None).await,
-        Err(FsError::NotFound)
+        Err(error) if error.kind == DavBackendErrorKind::NotFound
     ));
 }
 
@@ -467,11 +502,11 @@ async fn test_cached_path_resolver_rejects_stale_paths_after_ancestor_rename() {
 
     assert!(matches!(
         resolve_path_cached(&state, user.id, &file_path, None).await,
-        Err(FsError::NotFound)
+        Err(error) if error.kind == DavBackendErrorKind::NotFound
     ));
     assert!(matches!(
         resolve_parent_cached(&state, user.id, &pending_create_path, None).await,
-        Err(FsError::NotFound)
+        Err(error) if error.kind == DavBackendErrorKind::NotFound
     ));
 
     match resolve_path_cached(&state, user.id, &new_file_path, None)
@@ -503,9 +538,10 @@ async fn test_aster_dav_fs_handles_deep_paths_inside_scoped_root() {
     let dav_fs = AsterDavFs::new(state.clone(), user.id, Some(scoped_root.id));
 
     let root_path = DavPath::new("/").unwrap();
+    let root_target = resolve_target(&dav_fs, &root_path).await;
     let root_entries = dav_fs
         .read_directory_page(DavDirectoryPageRequest {
-            path: &root_path,
+            collection: &root_target,
             cursor: None,
             maximum_entries: 256,
         })
@@ -520,14 +556,16 @@ async fn test_aster_dav_fs_handles_deep_paths_inside_scoped_root() {
     assert_eq!(root_names, vec!["projects"]);
 
     let file_path = DavPath::new("/projects/docs/reports/q1.txt").unwrap();
-    let metadata = dav_fs.metadata(&file_path).await.unwrap();
-    assert_eq!(metadata.len(), contents.len() as u64);
+    let file_target = resolve_target(&dav_fs, &file_path).await;
+    let metadata = dav_fs.metadata(&file_target).await.unwrap();
+    assert_eq!(metadata.content_length(), contents.len() as u64);
     assert!(!metadata.is_dir());
 
     let dir_path = DavPath::new("/projects/docs/reports").unwrap();
+    let dir_target = resolve_target(&dav_fs, &dir_path).await;
     let dir_entries = dav_fs
         .read_directory_page(DavDirectoryPageRequest {
-            path: &dir_path,
+            collection: &dir_target,
             cursor: None,
             maximum_entries: 256,
         })
@@ -613,9 +651,10 @@ async fn test_aster_dav_fs_directory_keyset_paging_boundaries() {
 
     let dav_fs = AsterDavFs::new(state.clone(), user.id, None);
     let root = DavPath::new("/").unwrap();
+    let root_target = resolve_target(&dav_fs, &root).await;
     let first = dav_fs
         .read_directory_page(DavDirectoryPageRequest {
-            path: &root,
+            collection: &root_target,
             cursor: None,
             maximum_entries: 2,
         })
@@ -653,7 +692,7 @@ async fn test_aster_dav_fs_directory_keyset_paging_boundaries() {
 
     let second = dav_fs
         .read_directory_page(DavDirectoryPageRequest {
-            path: &root,
+            collection: &root_target,
             cursor: Some(&cursor),
             maximum_entries: 2,
         })
@@ -677,7 +716,7 @@ async fn test_aster_dav_fs_directory_keyset_paging_boundaries() {
 
     let third = dav_fs
         .read_directory_page(DavDirectoryPageRequest {
-            path: &root,
+            collection: &root_target,
             cursor: Some(&cursor),
             maximum_entries: 2,
         })
@@ -741,8 +780,13 @@ async fn test_aster_dav_fs_deep_write_create_new_and_overwrite_boundaries() {
     let dav_fs = AsterDavFs::new(state.clone(), user.id, Some(scoped_root.id));
 
     let new_file_path = DavPath::new("/projects/docs/reports/new.txt").unwrap();
+    let target = resolve_target(&dav_fs, &new_file_path).await;
     let mut new_file = dav_fs
-        .open_write(&new_file_path, write_open_options(true))
+        .open_write(
+            &target,
+            write_mode(true),
+            write_open_options(user.id),
+        )
         .await
         .unwrap();
     new_file
@@ -759,12 +803,14 @@ async fn test_aster_dav_fs_deep_write_create_new_and_overwrite_boundaries() {
     assert_eq!(stored.size, "first version".len() as i64);
 
     assert!(matches!(
-        dav_fs.open_write(&new_file_path, write_open_options(true)).await,
-        Err(error) if error.kind == DavBackendErrorKind::AlreadyExists
+        dav_fs
+            .open_write(&target, write_mode(true), write_open_options(user.id))
+            .await,
+        Err(DavWriteError::PreconditionFailed)
     ));
 
     let mut overwrite = dav_fs
-        .open_write(&new_file_path, write_open_options(false))
+        .open_write(&target, write_mode(false), write_open_options(user.id))
         .await
         .unwrap();
     overwrite
@@ -780,14 +826,17 @@ async fn test_aster_dav_fs_deep_write_create_new_and_overwrite_boundaries() {
             .expect("overwritten file should still exist");
     assert_eq!(overwritten.size, "updated".len() as i64);
 
+    let missing_target =
+        resolve_target(&dav_fs, &DavPath::new("/projects/missing/new.txt").unwrap()).await;
     assert!(matches!(
         dav_fs
             .open_write(
-                &DavPath::new("/projects/missing/new.txt").unwrap(),
-                write_open_options(false),
+                &missing_target,
+                write_mode(false),
+                write_open_options(user.id),
             )
             .await,
-        Err(error) if error.kind == DavBackendErrorKind::Conflict
+        Err(DavWriteError::Backend(error)) if error.kind == DavBackendErrorKind::Conflict
     ));
 
     let parent_names = [projects.name, docs.name, reports.name];
@@ -819,7 +868,15 @@ async fn test_aster_dav_fs_copy_file_publishes_storage_event() {
 
     let source = DavPath::new("/projects/docs/reports/q1.txt").unwrap();
     let destination = DavPath::new("/projects/docs/reports/q1-copy.txt").unwrap();
-    dav_fs.copy(&source, &destination).await.unwrap();
+    let credentials = test_credentials(user.id);
+    dav_fs
+        .copy_file_with_locks(
+            &source,
+            &destination,
+            mutation_conditions(&[], &credentials),
+        )
+        .await
+        .unwrap();
 
     let event = recv_storage_event(&mut rx).await;
     assert_eq!(event.kind, StorageChangeKind::FileCreated);
@@ -865,7 +922,17 @@ async fn test_aster_dav_fs_remove_dir_publishes_storage_event() {
     let dav_fs = AsterDavFs::new(state.clone(), user.id, None);
 
     let target = DavPath::new("/projects/docs/").unwrap();
-    dav_fs.remove_dir(&target).await.unwrap();
+    let credentials = test_credentials(user.id);
+    dav_fs
+        .delete_with_locks(
+            &target,
+            true,
+            DavMutationOperation::Delete,
+            DavMutationTargetRole::Source,
+            mutation_conditions(&[], &credentials),
+        )
+        .await
+        .unwrap();
 
     let event = recv_storage_event(&mut rx).await;
     assert_eq!(event.kind, StorageChangeKind::FolderTrashed);
@@ -879,7 +946,7 @@ async fn test_aster_dav_fs_remove_dir_publishes_storage_event() {
     assert!(!event.root_affected);
     assert!(matches!(
         resolve_path(state.writer_db(), user.id, &target, None).await,
-        Err(FsError::NotFound)
+        Err(error) if error.kind == DavBackendErrorKind::NotFound
     ));
 }
 
@@ -908,7 +975,33 @@ async fn test_aster_dav_fs_copy_folder_publishes_storage_event() {
 
     let source = DavPath::new("/projects/docs/").unwrap();
     let destination = DavPath::new("/projects/docs-copy/").unwrap();
-    dav_fs.copy(&source, &destination).await.unwrap();
+    let credentials = test_credentials(user.id);
+    dav_fs
+        .prepare_collection_with_locks(
+            &source,
+            &destination,
+            DavMutationOperation::Copy,
+            mutation_conditions(&[], &credentials),
+        )
+        .await
+        .unwrap();
+    dav_fs
+        .prepare_collection_with_locks(
+            &DavPath::new("/projects/docs/reports/").unwrap(),
+            &DavPath::new("/projects/docs-copy/reports/").unwrap(),
+            DavMutationOperation::Copy,
+            mutation_conditions(&[], &credentials),
+        )
+        .await
+        .unwrap();
+    dav_fs
+        .copy_file_with_locks(
+            &DavPath::new("/projects/docs/reports/q1.txt").unwrap(),
+            &DavPath::new("/projects/docs-copy/reports/q1.txt").unwrap(),
+            mutation_conditions(&[], &credentials),
+        )
+        .await
+        .unwrap();
 
     let event = recv_storage_event(&mut rx).await;
     assert_eq!(event.kind, StorageChangeKind::FolderCreated);

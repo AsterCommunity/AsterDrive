@@ -219,7 +219,7 @@ pub(crate) async fn create_in_scope(
     }
 
     let now = Utc::now();
-    let created = transaction::with_effects(
+    let created = transaction::with_transaction_effects(
         state.writer_db(),
         StorageCommitEffects::new(state),
         async |txn, effects| {
@@ -336,7 +336,7 @@ pub(crate) async fn delete_in_scope(
         folder,
         file_count,
         folder_count,
-    } = transaction::with_effects(
+    } = transaction::with_transaction_effects(
         state.writer_db(),
         StorageCommitEffects::new(state),
         async |txn, effects| {
@@ -609,7 +609,7 @@ pub(crate) async fn update_in_scope(
         None => None,
     };
 
-    let updated = transaction::with_effects(
+    let updated = transaction::with_transaction_effects(
         db,
         StorageCommitEffects::new(state),
         async |txn, effects| {
@@ -694,6 +694,7 @@ async fn update_folder_row_on<C: ConnectionTrait>(
     // 固定按 id 顺序加锁，降低多个移动操作互相等待时形成死锁的概率。
     let mut lock_ids = vec![id];
     lock_ids.extend(initial_target_chain.iter().map(|folder| folder.id));
+    aster_forge_db::pause_point!("folder.move.before_resource_lock");
     lock_folder_ids_in_order(txn, &lock_ids).await?;
 
     let current = crate::services::files::lock::enforce_folder_mutation_on(
@@ -800,7 +801,7 @@ pub(crate) async fn set_icon_in_scope(
     audit_context: Option<&crate::services::ops::audit::AuditContext>,
 ) -> Result<(folder::Model, folder::Model)> {
     let (icon_kind, icon_value) = icon.normalize()?;
-    let (previous, updated) = transaction::with_effects(
+    let (previous, updated) = transaction::with_transaction_effects(
         state.writer_db(),
         StorageCommitEffects::new(state),
         async |txn, effects| {
@@ -882,7 +883,7 @@ pub(crate) async fn admin_set_policy(
         "admin updating folder storage policy binding"
     );
 
-    let (updated, previous_policy_id) = transaction::with_effects(
+    let (updated, previous_policy_id) = transaction::with_transaction_effects(
         db,
         StorageCommitEffects::new(state),
         async |txn, effects| {
