@@ -2102,6 +2102,7 @@ async fn preuploaded_quota_failure_cleans_local_blob() {
             mime_type: None,
             size: payload.len() as i64,
             existing_file_id: None,
+            replace_existing_by_name: false,
             lock_credentials: crate::services::files::lock::LockMutationCredentials::None,
             policy: &policy,
             preuploaded_blob: prepared,

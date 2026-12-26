@@ -35,6 +35,8 @@ fn context(user_id: i64, name: &str) -> DavWriteOpenContext {
         payload_limit: Config::default().webdav.payload_limit,
         submitted_lock_tokens: vec![],
         file_precondition: None,
+        create: true,
+        create_new: false,
         audit_ctx: crate::services::ops::audit::AuditContext {
             user_id,
             ip_address: None,

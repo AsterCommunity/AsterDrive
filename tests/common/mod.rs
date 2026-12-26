@@ -2679,3 +2679,42 @@ pub async fn drop_failing_trigger(db: &sea_orm::DatabaseConnection, name: &str, 
             .expect("failure trigger should drop");
     }
 }
+
+/// WebDAV test basic-auth header for one account's credentials.
+pub fn webdav_basic_auth_header(username: &str, password: &str) -> String {
+    format!(
+        "Basic {}",
+        base64::engine::general_purpose::STANDARD.encode(format!("{username}:{password}"))
+    )
+}
+
+/// A unique username for a WebDAV test account.
+pub fn webdav_test_username(label: &str) -> String {
+    format!("webdav-{label}-{}", uuid::Uuid::new_v4().simple())
+}
+
+/// A unique password for a WebDAV test account.
+pub fn webdav_test_password(label: &str) -> String {
+    format!("TEST_PASSWORD_{label}_{}", uuid::Uuid::new_v4().simple())
+}
+
+/// Creates a WebDAV account on the signed-in app state and returns its basic-auth header.
+#[macro_export]
+macro_rules! create_webdav_basic_auth {
+    ($app:expr, $token:expr) => {{
+        let username = common::webdav_test_username("basic");
+        let password = common::webdav_test_password("BASIC");
+        let req = actix_web::test::TestRequest::post()
+            .uri("/api/v1/webdav-accounts")
+            .insert_header(("Cookie", common::access_cookie_header(&$token)))
+            .insert_header(common::csrf_header_for(&$token))
+            .set_json(serde_json::json!({
+                "username": &username,
+                "password": &password
+            }))
+            .to_request();
+        let resp = actix_web::test::call_service(&$app, req).await;
+        assert_eq!(resp.status(), 201, "create WebDAV account should return 201");
+        common::webdav_basic_auth_header(&username, &password)
+    }};
+}

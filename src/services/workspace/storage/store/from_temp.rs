@@ -59,12 +59,15 @@ pub(crate) async fn store_from_temp_internal(
     }
     let prepared = prepare::prepare_store_from_temp(state, params, hints).await?;
     let scope = prepared.scope;
-    let existing_file_id = prepared.existing_file_id;
     let storage_delta = prepared.storage_delta;
     let operation_context = prepared.operation_context.clone();
-    let overwritten = existing_file_id.is_some();
     operation_context.checkpoint()?;
-    let (result, created) = persist::persist_temp_store(state, prepared, new_file_mode).await?;
+    let published = persist::persist_temp_store(state, prepared, new_file_mode).await?;
+    let result = published.file;
+    let created = published.committed;
+    let replaced_file_id = published.replaced_file_id;
+    let replaced_blob_id = published.replaced_blob_id;
+    let overwritten = replaced_file_id.is_some();
 
     if emit_storage_event && created {
         let event_kind = if overwritten {
@@ -85,7 +88,15 @@ pub(crate) async fn store_from_temp_internal(
         );
     }
 
-    if let Some(existing_id) = existing_file_id.filter(|_| created) {
+    if let Some(blob_id) = replaced_blob_id
+        && let Ok(blob) = file_repo::find_blob_by_id(state.writer_db(), blob_id).await
+        && let Err(error) =
+            crate::services::media::processing::delete_thumbnail(state, &blob).await
+    {
+        tracing::warn!(blob_id, "failed to delete thumbnail for replaced blob: {error}");
+    }
+
+    if let Some(existing_id) = replaced_file_id.filter(|_| created) {
         crate::services::content::version::cleanup_excess(state, existing_id).await?;
     }
 
@@ -122,7 +133,9 @@ pub(super) async fn revalidate_overwrite_target<C: ConnectionTrait>(
                 || current_file.updated_at != expected.updated_at
         }
         Some(super::FileWritePrecondition::Missing) => true,
-        None => false,
+        // Unconditional: the old file was already resolved inside this transaction from the
+        // current name, so there is no earlier snapshot to compare against.
+        Some(super::FileWritePrecondition::ReplaceOrCreate) | None => false,
     };
     if expected_changed
         || current_file.blob_id != old_file.blob_id

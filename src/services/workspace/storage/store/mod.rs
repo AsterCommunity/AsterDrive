@@ -13,7 +13,7 @@ use crate::errors::{AsterError, Result, precondition_failed_with_code};
 use crate::runtime::PrimaryAppState;
 use crate::services::commit_effects::StorageCommitEffects;
 use crate::services::events::storage_change;
-use aster_drive_model::entities::file;
+use aster_drive_model::entities::{file, file_blob};
 
 use super::{
     BlobPolicyRequest, CreateFileFromBlobParams, NewFileMode, NewFileNameMode, ParsedUploadPath,
@@ -27,6 +27,11 @@ use super::{
 pub(crate) enum FileWritePrecondition {
     Missing,
     Existing(FileWriteSnapshot),
+    /// No condition: replace the file currently at `(folder_id, filename)` if one exists,
+    /// otherwise create it. The target is resolved by name inside the committing transaction,
+    /// so a write that started while the file was absent still replaces a file that appeared
+    /// meanwhile, and one that started on an existing file recreates it after a delete.
+    ReplaceOrCreate,
 }
 
 #[derive(Clone, Copy)]
@@ -46,6 +51,43 @@ impl FileWritePrecondition {
             updated_at: file.updated_at,
         })
     }
+}
+
+/// Resolves the live file an unconditional write replaces, inside its committing transaction.
+///
+/// The write has no precondition, so it targets whatever file holds `(folder_id, filename)` when
+/// the transaction commits: one that appeared while the body streamed is replaced, one that was
+/// deleted is created again. The row is read with a row lock so the overwrite sees a stable
+/// version.
+///
+/// The parent folder must still be live when the write commits too. Forge answers a PUT below a
+/// missing parent with 409, and the parent can disappear while the body streams.
+pub(super) async fn resolve_unconditional_write_target<C: sea_orm::ConnectionTrait>(
+    txn: &C,
+    scope: WorkspaceStorageScope,
+    folder_id: Option<i64>,
+    filename: &str,
+) -> Result<Option<file::Model>> {
+    if let Some(folder_id) = folder_id {
+        let folder = crate::db::repository::folder_repo::find_by_id(txn, folder_id)
+            .await
+            .map_err(|_| AsterError::conflict("target parent folder no longer exists"))?;
+        crate::services::workspace::scope::ensure_active_folder_scope(&folder, scope)
+            .map_err(|_| AsterError::conflict("target parent folder no longer exists"))?;
+    }
+    let found = match scope {
+        WorkspaceStorageScope::Personal { user_id } => {
+            file_repo::find_by_name_in_folder(txn, user_id, folder_id, filename).await?
+        }
+        WorkspaceStorageScope::Team { team_id, .. } => {
+            file_repo::find_by_name_in_team_folder(txn, team_id, folder_id, filename).await?
+        }
+    };
+    let Some(file) = found else {
+        return Ok(None);
+    };
+    let locked = file_repo::lock_by_id(txn, file.id).await?;
+    Ok((locked.deleted_at.is_none()).then_some(locked))
 }
 
 pub(crate) use empty::{EmptyFileNameMode, PreparedEmptyFile, publish_empty_file_created};
@@ -148,6 +190,9 @@ pub(crate) struct StorePreuploadedNondedupParams<'a> {
     pub mime_type: Option<&'a str>,
     pub size: i64,
     pub existing_file_id: Option<i64>,
+    /// Replace the file currently at `(folder_id, filename)` if one exists when the transaction
+    /// commits; requires `existing_file_id` to be `None`.
+    pub replace_existing_by_name: bool,
     pub lock_credentials: crate::services::files::lock::LockMutationCredentials,
     pub policy: &'a aster_drive_model::entities::storage_policy::Model,
     pub preuploaded_blob: PreparedNonDedupBlobUpload,
@@ -468,6 +513,7 @@ pub(crate) async fn store_preuploaded_nondedup(
         mime_type,
         size,
         existing_file_id,
+        replace_existing_by_name,
         lock_credentials,
         policy,
         preuploaded_blob,
@@ -523,6 +569,8 @@ pub(crate) async fn store_preuploaded_nondedup(
 
     let now = Utc::now();
 
+    // With `replace_existing_by_name` the old file is resolved from the current name inside
+    // the committing transaction, so there is no pre-transaction target to load here.
     let overwrite_ctx = if let Some(existing_id) = existing_file_id {
         let old_file = verify_file_access(state, scope, existing_id).await?;
         let submitted = lock_credentials.submitted();
@@ -538,11 +586,6 @@ pub(crate) async fn store_preuploaded_nondedup(
             return Err(error);
         }
         let old_blob = file_repo::find_blob_by_id(db, old_file.blob_id).await?;
-        if let Err(err) =
-            crate::services::media::processing::delete_thumbnail(state, &old_blob).await
-        {
-            tracing::warn!("failed to delete thumbnail for blob {}: {err}", old_blob.id);
-        }
         Some((old_file, old_blob))
     } else {
         None
@@ -567,11 +610,6 @@ pub(crate) async fn store_preuploaded_nondedup(
     let transaction_lock_credentials = lock_credentials.clone();
     let transaction_complete_upload_id = complete_upload_id.map(str::to_owned);
     let transaction_now = now;
-    let event_kind = if existing_file_id.is_some() {
-        storage_change::StorageChangeKind::FileUpdated
-    } else {
-        storage_change::StorageChangeKind::FileCreated
-    };
     let fresh_effects = StorageCommitEffects::new(state);
     let create_result = aster_forge_db::transaction::with_transaction_effects_retrying(
         state.writer_db(),
@@ -592,7 +630,7 @@ pub(crate) async fn store_preuploaded_nondedup(
             Box::pin(async move {
             // Boxed: the publication body is a large future, and inlining it into
             // every caller's future overflows test-thread stacks in debug builds.
-            let published: Result<file::Model> = Box::pin(async move {
+            let published: Result<(file::Model, Option<i64>, Option<file_blob::Model>)> = Box::pin(async move {
                 let workspace = match scope {
                     WorkspaceStorageScope::Personal { user_id } => {
                         crate::services::files::lock::LockWorkspace::Personal { user_id }
@@ -615,6 +653,29 @@ pub(crate) async fn store_preuploaded_nondedup(
                 if storage_delta > 0 {
                     check_quota(txn, scope, storage_delta).await?;
                 }
+
+                // An unconditional write targets whatever file holds the name when the
+                // transaction commits: resolve it here, not from the request start.
+                let overwrite_ctx = match overwrite_ctx {
+                    Some(ctx) => Some(ctx),
+                    None if replace_existing_by_name => {
+                        match resolve_unconditional_write_target(
+                            txn, scope, folder_id, &filename,
+                        )
+                        .await?
+                        {
+                            Some(old_file) => {
+                                let old_blob = file_repo::find_blob_by_id(txn, old_file.blob_id)
+                                    .await?;
+                                Some((old_file, old_blob))
+                            }
+                            None => None,
+                        }
+                    }
+                    None => None,
+                };
+                let replaced_file_id = overwrite_ctx.as_ref().map(|(old_file, _)| old_file.id);
+                let replaced_blob = overwrite_ctx.as_ref().map(|(_, old_blob)| old_blob.clone());
 
                 let blob = persist_preuploaded_blob(txn, verified_blob.prepared()).await?;
                 debug_assert_eq!(blob.size, verified_blob.size());
@@ -736,10 +797,19 @@ pub(crate) async fn store_preuploaded_nondedup(
                     .with_api_error_code(ApiErrorCode::UploadStatusConflict));
                 }
 
-                Ok::<file::Model, AsterError>(result)
+                Ok::<(file::Model, Option<i64>, Option<file_blob::Model>), AsterError>((
+                    result,
+                    replaced_file_id,
+                    replaced_blob,
+                ))
             })
             .await;
-            let result = published?;
+            let (result, replaced_file_id, replaced_blob) = published?;
+            let event_kind = if replaced_file_id.is_some() {
+                storage_change::StorageChangeKind::FileUpdated
+            } else {
+                storage_change::StorageChangeKind::FileCreated
+            };
             effects.publish_storage_change(
                 storage_change::StorageChangeEvent::new(
                     event_kind,
@@ -750,7 +820,7 @@ pub(crate) async fn store_preuploaded_nondedup(
                 )
                 .with_storage_delta(storage_delta),
             );
-            Ok(result)
+            Ok((result, replaced_file_id, replaced_blob))
             })
         },
         move |error: &AsterError| {
@@ -760,7 +830,7 @@ pub(crate) async fn store_preuploaded_nondedup(
     )
     .await;
 
-    let result = match create_result {
+    let (result, replaced_file_id, replaced_blob) = match create_result {
         Ok(result) => result,
         Err(error) => {
             if !error.database_commit_outcome_uncertain() {
@@ -775,7 +845,13 @@ pub(crate) async fn store_preuploaded_nondedup(
         }
     };
 
-    if let Some(existing_id) = existing_file_id {
+    if let Some(old_blob) = replaced_blob
+        && let Err(err) = crate::services::media::processing::delete_thumbnail(state, &old_blob).await
+    {
+        tracing::warn!("failed to delete thumbnail for blob {}: {err}", old_blob.id);
+    }
+
+    if let Some(existing_id) = replaced_file_id {
         crate::services::content::version::cleanup_excess(state, existing_id).await?;
     }
 
@@ -784,7 +860,7 @@ pub(crate) async fn store_preuploaded_nondedup(
         file_id = result.id,
         blob_id = result.blob_id,
         folder_id = result.folder_id,
-        overwritten = existing_file_id.is_some(),
+        overwritten = replaced_file_id.is_some(),
         size = result.size,
         "stored file from preuploaded blob"
     );

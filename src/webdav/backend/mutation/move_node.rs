@@ -125,24 +125,8 @@ impl AsterDavFs {
                 };
 
                 let source_is_collection = matches!(source_node, ResolvedNode::Folder(_));
-                let _source_tree_lock = match &source_node {
-                    ResolvedNode::Folder(folder) => Some(
-                        folder::lock_tree_for_deletion_on(
-                            txn,
-                            self.scope,
-                            folder.id,
-                            Some(MUTATION_FOLDER_TREE_LIMITS),
-                            &lock_credentials.submitted(),
-                            &self.access_constraints,
-                        )
-                        .await
-                        .map_err(super::super::map_product_mutation_error)?,
-                    ),
-                    ResolvedNode::File(_) => None,
-                    ResolvedNode::Root => {
-                        return Err(AsterDavMutationError::FileSystem(DavBackendError::new(DavBackendErrorKind::Forbidden)));
-                    }
-                };
+                // Forge's lock revalidation runs before the product lock check so a refusal
+                // carries the lock root in `DAV:lock-token-submitted` (RFC 4918 §16).
                 revalidate_atomic_target(
                     txn,
                     lock_mutation.namespace_id(),
@@ -171,22 +155,6 @@ impl AsterDavFs {
                     )
                     .await?;
                 }
-
-                let prepared_destination_folder = match &destination_node {
-                    Some(ResolvedNode::Folder(folder)) => Some(
-                        folder::lock_tree_for_deletion_on(
-                            txn,
-                            self.scope,
-                            folder.id,
-                            Some(MUTATION_FOLDER_TREE_LIMITS),
-                            &lock_credentials.submitted(),
-                            &self.access_constraints,
-                        )
-                        .await
-                        .map_err(super::super::map_product_mutation_error)?,
-                    ),
-                    _ => None,
-                };
                 if let Some(node) = &destination_node {
                     revalidate_atomic_target(
                         txn,
@@ -217,6 +185,39 @@ impl AsterDavFs {
                     )
                     .await?;
                 }
+                let _source_tree_lock = match &source_node {
+                    ResolvedNode::Folder(folder) => Some(
+                        folder::lock_tree_for_deletion_on(
+                            txn,
+                            self.scope,
+                            folder.id,
+                            Some(MUTATION_FOLDER_TREE_LIMITS),
+                            &lock_credentials.submitted(),
+                            &self.access_constraints,
+                        )
+                        .await
+                        .map_err(|error| super::super::map_product_mutation_error_at(error, source))?,
+                    ),
+                    ResolvedNode::File(_) => None,
+                    ResolvedNode::Root => {
+                        return Err(AsterDavMutationError::FileSystem(DavBackendError::new(DavBackendErrorKind::Forbidden)));
+                    }
+                };
+                let prepared_destination_folder = match &destination_node {
+                    Some(ResolvedNode::Folder(folder)) => Some(
+                        folder::lock_tree_for_deletion_on(
+                            txn,
+                            self.scope,
+                            folder.id,
+                            Some(MUTATION_FOLDER_TREE_LIMITS),
+                            &lock_credentials.submitted(),
+                            &self.access_constraints,
+                        )
+                        .await
+                        .map_err(|error| super::super::map_product_mutation_error_at(error, destination))?,
+                    ),
+                    _ => None,
+                };
 
                 if !in_place_rename && let Some(node) = destination_node {
                     match (node, prepared_destination_folder) {
@@ -229,7 +230,9 @@ impl AsterDavFs {
                                 crate::services::workspace::activity::ActivitySource::Webdav,
                             )
                             .await
-                            .map_err(super::super::map_product_mutation_error)?;
+                            .map_err(|error| {
+                                super::super::map_product_mutation_error_at(error, destination)
+                            })?;
                         }
                         (ResolvedNode::Folder(_), Some(locked)) => {
                             folder::apply_locked_tree_deletion_on(
@@ -239,7 +242,9 @@ impl AsterDavFs {
                                 crate::services::workspace::activity::ActivitySource::Webdav,
                             )
                             .await
-                            .map_err(super::super::map_product_mutation_error)?;
+                            .map_err(|error| {
+                                super::super::map_product_mutation_error_at(error, destination)
+                            })?;
                         }
                         _ => return Err(AsterDavMutationError::FileSystem(DavBackendError::new(DavBackendErrorKind::Forbidden))),
                     }
