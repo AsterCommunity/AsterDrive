@@ -18,14 +18,10 @@ use actix_web::{HttpResponse, web};
 
 /// Builds the personal `/api/v1/search` route scope behind JWT auth and the API
 /// rate limiter.
-pub fn routes(
-    limits: &rate_limit::RateLimits,
-) -> impl actix_web::dev::HttpServiceFactory + use<> {
-    let limiter = limits.api();
-
+pub fn routes(limits: &rate_limit::RateLimits) -> impl actix_web::dev::HttpServiceFactory + use<> {
     web::scope("/search")
         .wrap(JwtAuth)
-        .wrap(limiter.clone())
+        .wrap(limits.api())
         .route("", web::get().to(search))
 }
 

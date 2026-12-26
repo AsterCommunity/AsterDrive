@@ -247,7 +247,7 @@ pub(crate) async fn authorize_admin_actor(
     operation: AdminContentOperation,
 ) -> Result<()> {
     let enabled = config_repo::find_by_key(
-        state.writer_db(),
+        state.system_config(),
         crate::config::definitions::ADMIN_WORKSPACE_CONTENT_ACCESS_ENABLED_KEY,
     )
     .await?

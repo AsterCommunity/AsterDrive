@@ -1413,16 +1413,14 @@ mod tests {
     async fn resolve_resource_handle_route_defaults_representation_to_auto() {
         let (state, user, file) = build_image_preview_route_state().await;
         let token = access_token_for(&state, &user).await;
-        let app = test::init_service(App::new().app_data(web::Data::new(state.clone())).service(
-            web::scope("/api/v1").service(crate::api::routes::files::routes(
-                &RateLimitConfig {
-                    enabled: false,
-                    ..Default::default()
-                },
-                &crate::config::NetworkTrustConfig::default(),
-            )),
-        ))
-        .await;
+        let limits =
+            crate::api::middleware::rate_limit::test_support::limits(&RateLimitConfig::default())
+                .await;
+        let app =
+            test::init_service(App::new().app_data(web::Data::new(state.clone())).service(
+                web::scope("/api/v1").service(crate::api::routes::files::routes(&limits)),
+            ))
+            .await;
 
         let response = test::call_service(
             &app,
@@ -1478,16 +1476,14 @@ mod tests {
         let (state, user, source_file) = build_image_preview_route_state().await;
         let (team, team_file) = create_team_scoped_file(&state, &user, &source_file).await;
         let token = access_token_for(&state, &user).await;
-        let app = test::init_service(App::new().app_data(web::Data::new(state.clone())).service(
-            web::scope("/api/v1").service(crate::api::routes::teams::routes(
-                &RateLimitConfig {
-                    enabled: false,
-                    ..Default::default()
-                },
-                &crate::config::NetworkTrustConfig::default(),
-            )),
-        ))
-        .await;
+        let limits =
+            crate::api::middleware::rate_limit::test_support::limits(&RateLimitConfig::default())
+                .await;
+        let app =
+            test::init_service(App::new().app_data(web::Data::new(state.clone())).service(
+                web::scope("/api/v1").service(crate::api::routes::teams::routes(&limits)),
+            ))
+            .await;
 
         let response = test::call_service(
             &app,
@@ -1619,16 +1615,14 @@ mod tests {
     async fn get_image_preview_route_enqueues_background_task_on_cache_miss() {
         let (state, user, file) = build_image_preview_route_state().await;
         let token = access_token_for(&state, &user).await;
-        let app = test::init_service(App::new().app_data(web::Data::new(state.clone())).service(
-            web::scope("/api/v1").service(crate::api::routes::files::routes(
-                &RateLimitConfig {
-                    enabled: false,
-                    ..Default::default()
-                },
-                &crate::config::NetworkTrustConfig::default(),
-            )),
-        ))
-        .await;
+        let limits =
+            crate::api::middleware::rate_limit::test_support::limits(&RateLimitConfig::default())
+                .await;
+        let app =
+            test::init_service(App::new().app_data(web::Data::new(state.clone())).service(
+                web::scope("/api/v1").service(crate::api::routes::files::routes(&limits)),
+            ))
+            .await;
 
         let response = test::call_service(
             &app,
@@ -1681,16 +1675,14 @@ mod tests {
             .await
             .expect("image preview route cache should pre-generate");
 
-        let app = test::init_service(App::new().app_data(web::Data::new(state.clone())).service(
-            web::scope("/api/v1").service(crate::api::routes::files::routes(
-                &RateLimitConfig {
-                    enabled: false,
-                    ..Default::default()
-                },
-                &crate::config::NetworkTrustConfig::default(),
-            )),
-        ))
-        .await;
+        let limits =
+            crate::api::middleware::rate_limit::test_support::limits(&RateLimitConfig::default())
+                .await;
+        let app =
+            test::init_service(App::new().app_data(web::Data::new(state.clone())).service(
+                web::scope("/api/v1").service(crate::api::routes::files::routes(&limits)),
+            ))
+            .await;
 
         let response = test::call_service(
             &app,

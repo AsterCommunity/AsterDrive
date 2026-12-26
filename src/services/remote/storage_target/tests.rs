@@ -32,6 +32,10 @@ use std::sync::Arc;
 struct TestFollowerState {
     binding_health: crate::runtime::follower_health::FollowerBindingHealth,
     audit_writer: Arc<aster_forge_audit::AuditWriter>,
+    audit_store: aster_forge_audit::AuditLogStore,
+    audit_health_checkpoint: crate::runtime::AuditHealthCheckpoint,
+    clock: aster_forge_db::clock::Clock,
+    system_config: aster_forge_config::system::SystemConfigStore,
     db: DatabaseConnection,
     driver_registry: Arc<crate::storage::DriverRegistry>,
     runtime_config: Arc<crate::config::RuntimeConfig>,
@@ -63,6 +67,22 @@ impl StorageConnectorRuntimeState for TestFollowerState {
 impl SharedRuntimeState for TestFollowerState {
     fn audit_writer(&self) -> &Arc<aster_forge_audit::AuditWriter> {
         &self.audit_writer
+    }
+
+    fn audit_store(&self) -> &aster_forge_audit::AuditLogStore {
+        &self.audit_store
+    }
+
+    fn audit_health_checkpoint(&self) -> &crate::runtime::AuditHealthCheckpoint {
+        &self.audit_health_checkpoint
+    }
+
+    fn clock(&self) -> &aster_forge_db::clock::Clock {
+        &self.clock
+    }
+
+    fn system_config(&self) -> &aster_forge_config::system::SystemConfigStore {
+        &self.system_config
     }
 
     fn reader_db(&self) -> &DatabaseConnection {
@@ -132,9 +152,14 @@ async fn setup_state() -> TestFollowerState {
     .await
     .expect("test memory cache should build");
 
+    let forge = crate::runtime::test_support::TestForgeStores::connect(&db).await;
     TestFollowerState {
         binding_health: Default::default(),
-        audit_writer: crate::runtime::test_support::audit_writer(&db).await,
+        audit_writer: forge.audit_writer.clone(),
+        audit_store: forge.audit_store.clone(),
+        audit_health_checkpoint: forge.audit_health_checkpoint.clone(),
+        clock: forge.clock.clone(),
+        system_config: forge.system_config.clone(),
         db,
         driver_registry: Arc::new(
             crate::storage::DriverRegistry::noop().expect("built-in storage connector registry"),

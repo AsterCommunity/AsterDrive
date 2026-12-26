@@ -76,6 +76,10 @@ struct EffectHandles<B = ()> {
     runtime_config: Arc<RuntimeConfig>,
     config: Arc<Config>,
     audit_writer: Arc<aster_forge_audit::AuditWriter>,
+    audit_store: aster_forge_audit::AuditLogStore,
+    audit_health_checkpoint: crate::runtime::AuditHealthCheckpoint,
+    clock: aster_forge_db::clock::Clock,
+    system_config: aster_forge_config::system::SystemConfigStore,
     policy_snapshot: Arc<PolicySnapshot>,
     cache: Arc<dyn aster_forge_cache::CacheBackend>,
     config_sync: aster_forge_config::system::ConfigSyncRuntime,
@@ -91,6 +95,10 @@ impl EffectHandles {
             runtime_config: Arc::clone(state.runtime_config()),
             config: Arc::clone(state.config()),
             audit_writer: Arc::clone(state.audit_writer()),
+            audit_store: state.audit_store().clone(),
+            audit_health_checkpoint: state.audit_health_checkpoint().clone(),
+            clock: state.clock().clone(),
+            system_config: state.system_config().clone(),
             policy_snapshot: Arc::clone(state.policy_snapshot()),
             cache: Arc::clone(state.cache()),
             config_sync: state.config_sync().clone(),
@@ -109,6 +117,10 @@ impl EffectHandles {
             runtime_config: self.runtime_config,
             config: self.config,
             audit_writer: self.audit_writer,
+            audit_store: self.audit_store,
+            audit_health_checkpoint: self.audit_health_checkpoint,
+            clock: self.clock,
+            system_config: self.system_config,
             policy_snapshot: self.policy_snapshot,
             cache: self.cache,
             config_sync: self.config_sync,
@@ -139,6 +151,22 @@ impl<B> StorageConnectorRuntimeState for EffectHandles<B> {
 impl<B> SharedRuntimeState for EffectHandles<B> {
     fn audit_writer(&self) -> &Arc<aster_forge_audit::AuditWriter> {
         &self.audit_writer
+    }
+
+    fn audit_store(&self) -> &aster_forge_audit::AuditLogStore {
+        &self.audit_store
+    }
+
+    fn audit_health_checkpoint(&self) -> &crate::runtime::AuditHealthCheckpoint {
+        &self.audit_health_checkpoint
+    }
+
+    fn clock(&self) -> &aster_forge_db::clock::Clock {
+        &self.clock
+    }
+
+    fn system_config(&self) -> &aster_forge_config::system::SystemConfigStore {
+        &self.system_config
     }
 
     fn reader_db(&self) -> &DatabaseConnection {

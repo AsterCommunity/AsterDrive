@@ -279,7 +279,8 @@ async fn create_in_scope(
         .runtime_config()
         .password_hash_runtime()
         .hash_password(&plain_password)
-        .await?;
+        .await?
+        .into_string();
     let now = Utc::now();
 
     // 如果指定了 root_folder_id，验证文件夹属于账号所在工作空间。
@@ -331,9 +332,12 @@ pub async fn list_paginated(
 ) -> Result<CursorPage<WebdavAccountInfo, IdCursor>> {
     let page =
         webdav_account_repo::find_by_user_cursor(state.writer_db(), user_id, limit, after).await?;
-    let items =
-        build_account_infos(state, WorkspaceResourceScope::Personal { user_id }, page.items)
-            .await?;
+    let items = build_account_infos(
+        state,
+        WorkspaceResourceScope::Personal { user_id },
+        page.items,
+    )
+    .await?;
     Ok(CursorPage::new(
         items,
         page.total,
@@ -641,7 +645,7 @@ pub async fn test_credentials(
         .password_hash_runtime()
         .verify_password(password, &account.password_hash)
         .await?;
-    if !verification.is_valid {
+    if !verification.is_valid() {
         return Err(invalid_credentials());
     }
 
@@ -667,7 +671,7 @@ pub async fn test_credentials(
         return Err(invalid_credentials());
     }
 
-    if verification.needs_rehash {
+    if verification.needs_rehash() {
         upgrade_password_hash_if_needed(state, &account, password).await;
     }
 
@@ -685,7 +689,7 @@ pub(crate) async fn upgrade_password_hash_if_needed(
         .hash_password(password)
         .await
     {
-        Ok(hash) => hash,
+        Ok(hash) => hash.into_string(),
         Err(error) => {
             tracing::warn!(
                 webdav_account_id = account.id,

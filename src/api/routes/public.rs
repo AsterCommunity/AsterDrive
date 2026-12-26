@@ -38,8 +38,6 @@ pub fn routes(limits: &rate_limit::RateLimits) -> impl actix_web::dev::HttpServi
     // Enrollment exchange returns long-lived node credentials, so unlike the
     // read-only config endpoints it shares the public rate-limit tier even
     // though the enrollment token itself is single-use and high-entropy.
-    let enrollment_limiter = limits.public();
-
     web::scope("/public")
         .route("/frontend-config", web::get().to(get_frontend_config))
         .route("/preview-apps", web::get().to(get_preview_apps))
@@ -48,7 +46,7 @@ pub fn routes(limits: &rate_limit::RateLimits) -> impl actix_web::dev::HttpServi
         .route("/media-data-support", web::get().to(get_media_data_support))
         .service(
             web::scope("")
-                .wrap(enrollment_limiter)
+                .wrap(limits.public())
                 .route(
                     "/remote-enrollment/redeem",
                     web::post().to(redeem_remote_enrollment),

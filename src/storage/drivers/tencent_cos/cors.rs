@@ -7,7 +7,8 @@ use std::sync::Arc;
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use aster_forge_xml::{
-    ElementRef, NodeRef, OwnedDocument, ParseOptions, XmlStreamWriter, XmlWriteOptions,
+    DocumentDeclaration, ElementRef, NodeRef, OwnedDocument, ParseOptions, XmlStreamWriter,
+    XmlWriteOptions,
 };
 use base64::{Engine as _, engine::general_purpose::STANDARD as BASE64_STANDARD};
 use md5::{Digest as Md5Digest, Md5};
@@ -326,7 +327,7 @@ pub(crate) fn build_cors_configuration_xml(config: &CosCorsConfiguration) -> Res
     let mut bytes = Vec::new();
     let mut writer = XmlStreamWriter::with_options(
         &mut bytes,
-        XmlWriteOptions::new().write_document_declaration(true),
+        XmlWriteOptions::new().document_declaration(DocumentDeclaration::Written),
     )
     .map_aster_err_ctx(
         "create COS CORS XML writer",

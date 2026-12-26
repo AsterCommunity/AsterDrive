@@ -21,14 +21,10 @@ use aster_forge_api::{CursorPage, DateTimeIdCursor};
 
 /// Builds the personal `/api/v1/shares` route scope behind JWT auth and the API
 /// rate limiter.
-pub fn routes(
-    limits: &rate_limit::RateLimits,
-) -> impl actix_web::dev::HttpServiceFactory + use<> {
-    let limiter = limits.api();
-
+pub fn routes(limits: &rate_limit::RateLimits) -> impl actix_web::dev::HttpServiceFactory + use<> {
     web::scope("/shares")
         .wrap(JwtAuth)
-        .wrap(limiter.clone())
+        .wrap(limits.api())
         .route("", web::post().to(create_share))
         .route("", web::get().to(list_shares))
         .route("/batch-delete", web::post().to(batch_delete_shares))
@@ -419,13 +415,8 @@ pub(crate) async fn list_shares_response(
     cursor: &CreatedAtCursorQuery,
 ) -> Result<HttpResponse> {
     let after = parse_datetime_id_cursor(cursor.after_created_at, cursor.after_id, "share")?;
-    let shares = share::list_shares_paginated_in_scope(
-        state,
-        scope,
-        query.limit_or(50, 100),
-        after,
-    )
-    .await?;
+    let shares =
+        share::list_shares_paginated_in_scope(state, scope, query.limit_or(50, 100), after).await?;
     Ok(HttpResponse::Ok().json(crate::api::response::success(shares)))
 }
 

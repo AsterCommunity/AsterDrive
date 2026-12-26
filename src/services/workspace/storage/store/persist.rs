@@ -12,8 +12,8 @@ use super::TempBlobPlan;
 use super::contract::{
     TempStoreBlobCleanupPlan, VerifiedTempStoreBlob, VerifiedTempStoreBlobSource,
 };
-use super::prepare::PreparedStoreFromTemp;
 use super::prepare::OverwriteContext;
+use super::prepare::PreparedStoreFromTemp;
 use super::write_record::WriteFileRecordFromTempParams;
 
 #[derive(Clone)]
@@ -219,7 +219,7 @@ async fn publish_temp_store(
                     publication.lock_owner_in(txn).await?;
                     if let Some(file) = publication.find_file(txn).await? {
                         access.file(&file).await?;
-                        return Ok(Some((file, false, false, None)));
+                        return Ok(Some((file, false, false, None, None)));
                     }
                 }
                 let workspace = match scope {
@@ -268,10 +268,7 @@ async fn publish_temp_store(
                 let overwrite_ctx = match file_precondition {
                     Some(super::FileWritePrecondition::ReplaceOrCreate) => {
                         super::super::resolve_unconditional_write_target(
-                            txn,
-                            scope,
-                            folder_id,
-                            &filename,
+                            txn, scope, folder_id, &filename,
                         )
                         .await?
                         .map(|old_file| OverwriteContext { old_file })
@@ -332,15 +329,15 @@ async fn publish_temp_store(
                     }
                     TempBlobPublication::ExistingDedup { .. } => false,
                 };
-                Ok::<Option<(file::Model, bool, bool, Option<i64>, Option<i64>)>, AsterError>(
-                    Some((
+                Ok::<Option<(file::Model, bool, bool, Option<i64>, Option<i64>)>, AsterError>(Some(
+                    (
                         result,
                         true,
                         retained_candidate,
                         replaced_file_id,
                         replaced_blob_id,
-                    )),
-                )
+                    ),
+                ))
             })
         },
         move |error: &AsterError| {

@@ -447,7 +447,7 @@ pub async fn delete(state: &(impl TaskRuntimeState + Sync), id: i64, force: bool
             cleaned = cleanup.cleaned,
             deferred_temp_keys = cleanup.deferred_temp_keys.len(),
             deferred_multipart_uploads = cleanup.deferred_multipart_uploads.len(),
-            cleanup_task_id = cleanup_task.as_ref().map(|task| task.id),
+            cleanup_task_id = cleanup_task.as_ref().map(|task| task.id()),
             "force-cleaned upload sessions before deleting policy"
         );
     }
