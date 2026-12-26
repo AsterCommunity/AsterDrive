@@ -10,7 +10,7 @@ use aster_drive::db::repository::{file_repo, folder_repo};
 use aster_drive::services::files::upload;
 use aster_drive::services::share::{self as share_service, ShareTarget};
 use aster_drive_model::entities::{share as share_entity, upload_session};
-use sea_orm::{ColumnTrait, EntityTrait, QueryFilter};
+use sea_orm::EntityTrait;
 
 async fn move_folder_via_webdav(
     app: &impl actix_web::dev::Service<

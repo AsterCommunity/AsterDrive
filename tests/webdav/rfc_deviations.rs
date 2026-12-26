@@ -8,7 +8,6 @@
 use crate::common;
 use actix_web::test;
 use aster_drive::db::repository::revision_repo;
-use sea_orm::ActiveModelTrait;
 
 /// COPY onto an existing file keeps the file's id and history: the copy becomes its next
 /// revision (RFC 3253 §1.7: "an existing resource of the same type MUST NOT be deleted, but
@@ -93,7 +92,7 @@ async fn test_webdav_copy_onto_existing_file_updates_it_in_place() {
 /// of the source).
 #[actix_web::test]
 async fn test_webdav_copy_onto_existing_file_replaces_dead_properties() {
-    let (app, state) = setup_with_webdav!(with_state);
+    let (app, _state) = setup_with_webdav!(with_state);
     let (token, _) = register_and_login!(app);
     let auth = create_webdav_basic_auth!(app, token);
 
@@ -348,8 +347,9 @@ async fn test_webdav_copy_move_authorize_before_preconditions() {
         ));
     }
 
-    // Make the WebDAV account read-only: every mutating COPY/MOVE is refused with 403 for the
-    // account-level ceiling, even when the request also has a failing precondition (`If-Match`).
+    // Make the WebDAV account read-only through the product edit route: every mutating COPY/MOVE
+    // is refused with 403 for the account-level ceiling, even when the request also has a failing
+    // precondition (`If-Match`).
     let account = aster_drive::db::repository::webdav_account_repo::find_all_by_user(
         state.writer_db(),
         user.id,
@@ -359,15 +359,18 @@ async fn test_webdav_copy_move_authorize_before_preconditions() {
     .into_iter()
     .next()
     .expect("webdav account exists");
-    let mut active: aster_drive_model::entities::webdav_account::ActiveModel = account.into();
-    active.access_mode = sea_orm::Set(aster_drive_model::types::WebdavAccessMode::ReadOnly);
-    active
-        .update(state.writer_db())
-        .await
-        .expect("account update");
-    aster_drive::webdav::auth::invalidate_webdav_auth_for_user(&state, user.id)
-        .await
-        .expect("auth invalidation");
+    let req = test::TestRequest::patch()
+        .uri(&format!("/api/v1/webdav-accounts/{}", account.id))
+        .insert_header(("Cookie", common::access_cookie_header(&token)))
+        .insert_header(common::csrf_header_for(&token))
+        .set_json(serde_json::json!({ "access_mode": "read_only" }))
+        .to_request();
+    let resp = test::call_service(&app, req).await;
+    assert_eq!(
+        resp.status(),
+        200,
+        "the WebDAV account should become read-only"
+    );
 
     for method in ["COPY", "MOVE"] {
         let req = test::TestRequest::with_uri("/webdav/auth-before-source.txt")

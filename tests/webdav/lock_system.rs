@@ -4,7 +4,7 @@ use crate::common;
 use aster_forge_utils::http_validators::Existence;
 use aster_forge_webdav::path::DavPath;
 use aster_forge_webdav::ports::backend::{
-    DavLockAcquireResult, DavLockError, DavLockScope, DavLockSystem,
+    DavLockAcquireResult, DavLockError, DavLockScope, DavLockSystem, DavResolve, DavTarget,
 };
 use aster_forge_webdav::ports::credential::{
     DavLockFacts, DavMutationCredentials, DavPrincipal, DavPrincipalId,
@@ -814,7 +814,7 @@ async fn test_db_lock_system_refresh_refuses_expired_lock() {
         .expect("the expiring lock should still exist");
 
     aster_forge_webdav::testing::assert_refresh_refuses_expired_lock(
-        &lock_system,
+        &*lock_system,
         &target,
         &lock.token,
         Duration::from_secs(300),
@@ -1159,7 +1159,7 @@ async fn test_db_lock_system_scopes_same_path_to_workspace_namespace() {
     let path = DavPath::new("/same-path.txt").unwrap();
     let first_system = DbLockSystem::new(state.clone(), first_user.id, None);
     let second_system = DbLockSystem::new(state.clone(), second_user.id, None);
-    let first_target = resolve_target(&state, first_user.id, &path).await;
+    let _first_target = resolve_target(&state, first_user.id, &path).await;
     let second_target = resolve_target(&state, second_user.id, &path).await;
     let first_credentials = credentials_for(first_user.id);
     let second_credentials = credentials_for(second_user.id);

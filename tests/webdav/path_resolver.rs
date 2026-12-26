@@ -25,10 +25,7 @@ fn mutation_conditions<'a>(
     submitted_tokens: &'a [String],
     credentials: &'a DavMutationCredentials,
 ) -> aster_drive::webdav::backend::DavMutationConditions<'a> {
-    aster_drive::webdav::backend::DavMutationConditions {
-        submitted_tokens,
-        credentials,
-    }
+    aster_drive::webdav::backend::DavMutationConditions::new(submitted_tokens, credentials)
 }
 
 async fn resolve_target(
