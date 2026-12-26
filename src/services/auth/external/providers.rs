@@ -1,7 +1,6 @@
 use chrono::Utc;
 use sea_orm::{ActiveValue::Set, ConnectionTrait, IntoActiveModel};
 
-use crate::api::pagination::load_offset_page;
 use crate::db::repository::{auth_policy_repo, external_auth_provider_repo};
 use crate::errors::{AsterError, Result};
 use crate::runtime::SharedRuntimeState;
@@ -10,7 +9,7 @@ use aster_drive_model::types::external_auth_provider::{
     ExternalAuthCallbackMode, StoredExternalAuthProviderOptions,
 };
 use aster_forge_api::NullablePatch;
-use aster_forge_api::OffsetPage;
+use aster_forge_api::{CursorPage, PageLimit, StringIdCursor};
 use aster_forge_db::transaction;
 use aster_forge_external_auth::provider::microsoft::{
     normalize_microsoft_tenant_input, normalize_microsoft_tenant_or_issuer_url,
@@ -480,25 +479,27 @@ pub async fn list_public_providers_by_kind(
 pub async fn list_admin_providers(
     state: &impl SharedRuntimeState,
     origin: ExternalAuthRequestOrigin,
-    limit: u64,
-    offset: u64,
-) -> Result<OffsetPage<AdminExternalAuthProviderInfo>> {
-    let page = load_offset_page(limit, offset, 100, |limit, offset| async move {
-        external_auth_provider_repo::find_paginated(
-            state.writer_db(),
-            limit,
-            offset,
-            default_registry().supported_kinds(),
-        )
-        .await
-    })
+    limit: PageLimit,
+    after: Option<(String, i64)>,
+) -> Result<CursorPage<AdminExternalAuthProviderInfo, StringIdCursor>> {
+    let page = external_auth_provider_repo::find_cursor(
+        state.writer_db(),
+        limit,
+        after,
+        default_registry().supported_kinds(),
+    )
     .await?;
     let items = page
         .items
         .into_iter()
         .map(|provider| provider_to_admin(state, origin.clone(), provider))
         .collect::<Result<Vec<_>>>()?;
-    Ok(OffsetPage::new(items, page.total, page.limit, page.offset))
+    Ok(CursorPage::new(
+        items,
+        page.total,
+        page.limit,
+        page.next_cursor,
+    ))
 }
 
 /// Describes every supported provider kind with its capability flags and create defaults.

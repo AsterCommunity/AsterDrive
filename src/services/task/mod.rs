@@ -70,7 +70,7 @@ use aster_drive_model::entities::background_task;
 use aster_drive_model::types::{
     BackgroundTaskKind, BackgroundTaskStatus, StoredTaskResult, StoredTaskSteps,
 };
-use aster_forge_api::{OffsetPage, SortOrder};
+use aster_forge_api::{CursorPage, DateTimeIdCursor, PageLimit, SortOrder, StringIdCursor};
 use aster_forge_tasks::{TaskLeaseGuard, TaskStepInfo};
 use aster_forge_utils::numbers::i64_to_i32;
 
@@ -115,9 +115,9 @@ impl storage::StorageCancellationCheck for aster_forge_tasks::TaskExecutionConte
 pub(crate) async fn list_tasks_paginated_in_scope(
     state: &impl SharedRuntimeState,
     scope: WorkspaceStorageScope,
-    limit: u64,
-    offset: u64,
-) -> Result<OffsetPage<TaskInfo>> {
+    limit: PageLimit,
+    after: Option<(chrono::DateTime<chrono::Utc>, i64)>,
+) -> Result<CursorPage<TaskInfo, DateTimeIdCursor>> {
     crate::services::workspace::scope::authorize_workspace_on(
         state.writer_db(),
         scope,
@@ -126,36 +126,40 @@ pub(crate) async fn list_tasks_paginated_in_scope(
     )
     .await?;
 
-    let limit = limit.clamp(1, operations::task_list_max_limit(state.runtime_config()));
-    let (tasks, total) = match scope {
+    let limit = limit.at_most(operations::task_list_max_limit(state.runtime_config()));
+    let page = match scope {
         WorkspaceStorageScope::Personal { user_id } => {
-            background_task_repo::find_paginated_personal(state.writer_db(), user_id, limit, offset)
+            background_task_repo::find_paginated_personal(state.writer_db(), user_id, limit, after)
                 .await?
         }
         WorkspaceStorageScope::Team { team_id, .. } => {
-            background_task_repo::find_paginated_team(state.writer_db(), team_id, limit, offset)
+            background_task_repo::find_paginated_team(state.writer_db(), team_id, limit, after)
                 .await?
         }
     };
 
-    let items = build_task_infos(state, tasks).await?;
-
-    Ok(OffsetPage::new(items, total, limit, offset))
+    let items = build_task_infos(state, page.items).await?;
+    Ok(CursorPage::new(
+        items,
+        page.total,
+        page.limit,
+        page.next_cursor,
+    ))
 }
 
 pub(crate) async fn list_tasks_paginated_for_admin(
     state: &impl SharedRuntimeState,
-    limit: u64,
-    offset: u64,
+    limit: PageLimit,
+    after: Option<(String, i64)>,
     filters: AdminTaskListFilters,
     sort_by: AdminTaskSortBy,
     sort_order: SortOrder,
-) -> Result<OffsetPage<TaskInfo>> {
-    let limit = limit.clamp(1, operations::task_list_max_limit(state.runtime_config()));
-    let (tasks, total) = background_task_repo::find_paginated_all_filtered(
+) -> Result<CursorPage<TaskInfo, StringIdCursor>> {
+    let limit = limit.at_most(operations::task_list_max_limit(state.runtime_config()));
+    let page = background_task_repo::find_paginated_all_filtered(
         state.writer_db(),
         limit,
-        offset,
+        after,
         &background_task_repo::AdminTaskFilters {
             kind: filters.kind,
             status: filters.status,
@@ -165,9 +169,13 @@ pub(crate) async fn list_tasks_paginated_for_admin(
     )
     .await?;
 
-    let items = build_task_infos(state, tasks).await?;
-
-    Ok(OffsetPage::new(items, total, limit, offset))
+    let items = build_task_infos(state, page.items).await?;
+    Ok(CursorPage::new(
+        items,
+        page.total,
+        page.limit,
+        page.next_cursor,
+    ))
 }
 
 pub(crate) async fn cleanup_tasks_for_admin(

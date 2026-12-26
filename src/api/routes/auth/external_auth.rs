@@ -77,14 +77,8 @@ pub async fn start_login(
         &site_url::public_site_urls(state.get_ref().runtime_config()),
         RequestSourceMode::Required,
     )?;
-    let (scheme, host) = {
-        let connection = req.connection_info();
-        (
-            connection.scheme().to_string(),
-            connection.host().to_string(),
-        )
-    };
-    let origin = ExternalAuthRequestOrigin { scheme, host };
+    let origin =
+        ExternalAuthRequestOrigin::from_request(state.get_ref().runtime_config(), &req)?;
     let (kind, provider) = path.into_inner();
     let provider_kind = parse_provider_kind(&kind)?;
     let registry = req

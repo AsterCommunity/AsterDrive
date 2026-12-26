@@ -3,6 +3,7 @@
 use actix_web::http::header::HeaderValue;
 use base64::Engine;
 use chrono::{DateTime, Duration, Utc};
+use aster_forge_utils::url::RequestOrigin;
 use serde::{Deserialize, Serialize};
 #[cfg(all(debug_assertions, feature = "openapi"))]
 use utoipa::ToSchema;
@@ -58,16 +59,6 @@ struct PreviewTokenPayload {
     nonce: Option<String>,
 }
 
-/// Request scheme and host used to pick a matching public site URL when
-/// minting absolute preview links.
-#[derive(Debug, Clone, Copy)]
-pub struct RequestOrigin<'a> {
-    /// Request scheme, e.g. `https`.
-    pub scheme: &'a str,
-    /// Request host without port, e.g. `panel.example.com`.
-    pub host: &'a str,
-}
-
 enum ResolvedPreviewTarget {
     File { file: file::Model },
     Shared { file: file::Model },
@@ -77,7 +68,7 @@ pub(crate) async fn create_token_for_file_in_scope_for_origin(
     state: &impl SharedRuntimeState,
     scope: WorkspaceStorageScope,
     file_id: i64,
-    request_origin: RequestOrigin<'_>,
+    request_origin: &RequestOrigin,
 ) -> Result<PreviewLinkInfo> {
     let file = storage::verify_file_access(state, scope, file_id).await?;
     let payload = build_payload(PreviewSubject::File { file_id: file.id });
@@ -102,7 +93,7 @@ pub async fn create_token_for_shared_file(
 pub async fn create_token_for_shared_file_for_origin(
     state: &impl SharedRuntimeState,
     share_token: &str,
-    request_origin: RequestOrigin<'_>,
+    request_origin: &RequestOrigin,
 ) -> Result<PreviewLinkInfo> {
     let (share, file) = load_shared_file_ignoring_download_limit(state, share_token).await?;
     let payload = build_payload(PreviewSubject::SharedFile {
@@ -135,7 +126,7 @@ pub async fn create_token_for_shared_folder_file_for_origin(
     state: &impl SharedRuntimeState,
     share_token: &str,
     file_id: i64,
-    request_origin: RequestOrigin<'_>,
+    request_origin: &RequestOrigin,
 ) -> Result<PreviewLinkInfo> {
     let (share, file) =
         load_shared_folder_file_ignoring_download_limit(state, share_token, file_id).await?;
@@ -195,7 +186,7 @@ async fn build_link_for_file(
     state: &impl SharedRuntimeState,
     file: &file::Model,
     payload: &PreviewTokenPayload,
-    request_origin: Option<RequestOrigin<'_>>,
+    request_origin: Option<&RequestOrigin>,
 ) -> Result<PreviewLinkInfo> {
     let token = encode_file_token(file, payload, &state.config().auth.direct_link_secret)?;
     let etag = canonical_file_etag(state, file).await?;
@@ -211,7 +202,7 @@ async fn build_link_for_shared_file(
     share: &share::Model,
     file: &file::Model,
     payload: &PreviewTokenPayload,
-    request_origin: Option<RequestOrigin<'_>>,
+    request_origin: Option<&RequestOrigin>,
 ) -> Result<PreviewLinkInfo> {
     let token = encode_shared_token(
         share,
@@ -240,13 +231,11 @@ fn preview_path(
     runtime_config: &crate::config::RuntimeConfig,
     token: &str,
     file_name: &str,
-    request_origin: Option<RequestOrigin<'_>>,
+    request_origin: Option<&RequestOrigin>,
 ) -> String {
     let path = format!("/pv/{token}/{}", urlencoding::encode(file_name));
     request_origin
-        .and_then(|origin| {
-            site_url::public_app_url_for_request(runtime_config, &path, origin.scheme, origin.host)
-        })
+        .and_then(|origin| site_url::public_app_url_for_origin(runtime_config, &path, origin))
         .unwrap_or_else(|| site_url::public_app_url_or_path(runtime_config, &path))
 }
 
@@ -548,6 +537,18 @@ mod tests {
     }
 
     #[test]
+    fn req_origin(host: &str) -> aster_forge_utils::url::RequestOrigin {
+        aster_forge_utils::net::TrustedProxies::default().request_origin(
+            "192.0.2.10".parse().unwrap(),
+            aster_forge_utils::net::OriginFields {
+                scheme: aster_forge_utils::net::Scheme::Https,
+                host: Some(host),
+                forwarded_proto: None,
+                forwarded_host: None,
+            },
+        )
+    }
+
     fn preview_path_encodes_file_name() {
         let runtime_config = RuntimeConfig::new();
         assert_eq!(
@@ -583,10 +584,7 @@ mod tests {
                 &runtime_config,
                 "abc",
                 "deck final.pptx",
-                Some(RequestOrigin {
-                    scheme: "https",
-                    host: "panel.example.com",
-                }),
+                Some(&req_origin("panel.example.com")),
             ),
             "https://panel.example.com/pv/abc/deck%20final.pptx"
         );
@@ -595,10 +593,7 @@ mod tests {
                 &runtime_config,
                 "abc",
                 "deck final.pptx",
-                Some(RequestOrigin {
-                    scheme: "https",
-                    host: "evil.example.com",
-                }),
+                Some(&req_origin("evil.example.com")),
             ),
             "https://drive.example.com/pv/abc/deck%20final.pptx"
         );

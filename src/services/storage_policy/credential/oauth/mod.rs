@@ -393,12 +393,11 @@ fn callback_redirect_uri(
     state: &impl StorageConnectorRuntimeState,
     req: &actix_web::HttpRequest,
 ) -> Result<String> {
-    let connection = req.connection_info();
-    let uri = crate::config::site_url::public_app_url_for_request(
+    let request_origin = crate::config::site_url::request_origin(req)?;
+    let uri = crate::config::site_url::public_app_url_for_origin(
         state.runtime_config(),
         "/api/v1/admin/policies/storage-authorization/callback",
-        connection.scheme(),
-        connection.host(),
+        &request_origin,
     )
     .ok_or_else(|| {
         AsterError::validation_error(

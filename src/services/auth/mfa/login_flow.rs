@@ -503,7 +503,8 @@ async fn validate_email_code_send<C: ConnectionTrait>(
             let remaining = (allowed_at - now).num_seconds().max(1);
             return Err(AsterError::rate_limited(format!(
                 "please wait {remaining} seconds before requesting another email code",
-            )));
+            ))
+            .with_retry_after(u64::try_from(remaining).unwrap_or(1).max(1)));
         }
     }
 

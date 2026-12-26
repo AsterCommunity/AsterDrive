@@ -4,15 +4,16 @@ use crate::api::dto::admin::{
     AdminFileBlobListQuery, AdminFileListQuery, CreateBlobMaintenanceTaskReq,
 };
 use crate::api::dto::validate_request;
+use crate::api::pagination::StringIdCursorQuery;
 #[cfg(all(debug_assertions, feature = "openapi"))]
 use crate::api::response::ApiResponse;
 use crate::errors::Result;
 use crate::runtime::PrimaryAppState;
 use crate::services::{auth::local::Claims, files::admin, ops::audit, task};
 use actix_web::{HttpRequest, HttpResponse, web};
-use aster_forge_api::LimitOffsetQuery;
+use aster_forge_api::LimitQuery;
 #[cfg(all(debug_assertions, feature = "openapi"))]
-use aster_forge_api::OffsetPage;
+use aster_forge_api::{CursorPage, StringIdCursor};
 
 /// Lists all files across workspaces with pagination, filtering, and a blob summary.
 #[aster_forge_api_docs_macros::path(
@@ -20,9 +21,9 @@ use aster_forge_api::OffsetPage;
     path = "/api/v1/admin/files",
     tag = "admin",
     operation_id = "admin_list_files",
-    params(LimitOffsetQuery, AdminFileListQuery),
+    params(LimitQuery, StringIdCursorQuery, AdminFileListQuery),
     responses(
-        (status = 200, description = "List files with current blob summary", body = inline(ApiResponse<OffsetPage<crate::api::dto::admin::AdminFileInfo>>)),
+        (status = 200, description = "List files with current blob summary", body = inline(ApiResponse<CursorPage<crate::api::dto::admin::AdminFileInfo, StringIdCursor>>)),
         (status = 401, description = crate::api::constants::OPENAPI_UNAUTHORIZED),
         (status = 403, description = "Forbidden"),
     ),
@@ -30,13 +31,14 @@ use aster_forge_api::OffsetPage;
 )]
 pub async fn list_files(
     state: web::Data<PrimaryAppState>,
-    page: web::Query<LimitOffsetQuery>,
+    page: web::Query<LimitQuery>,
+    cursor: web::Query<StringIdCursorQuery>,
     query: web::Query<AdminFileListQuery>,
 ) -> Result<HttpResponse> {
     let page = admin::list_files(
         state.get_ref(),
         page.limit_or(50, 100),
-        page.offset(),
+        cursor.cursor("file")?,
         &query,
     )
     .await?;
@@ -72,9 +74,9 @@ pub async fn get_file(
     path = "/api/v1/admin/file-blobs",
     tag = "admin",
     operation_id = "admin_list_file_blobs",
-    params(LimitOffsetQuery, AdminFileBlobListQuery),
+    params(LimitQuery, StringIdCursorQuery, AdminFileBlobListQuery),
     responses(
-        (status = 200, description = "List file blobs", body = inline(ApiResponse<OffsetPage<crate::api::dto::admin::AdminFileBlobInfo>>)),
+        (status = 200, description = "List file blobs", body = inline(ApiResponse<CursorPage<crate::api::dto::admin::AdminFileBlobInfo, StringIdCursor>>)),
         (status = 401, description = crate::api::constants::OPENAPI_UNAUTHORIZED),
         (status = 403, description = "Forbidden"),
     ),
@@ -82,13 +84,14 @@ pub async fn get_file(
 )]
 pub async fn list_file_blobs(
     state: web::Data<PrimaryAppState>,
-    page: web::Query<LimitOffsetQuery>,
+    page: web::Query<LimitQuery>,
+    cursor: web::Query<StringIdCursorQuery>,
     query: web::Query<AdminFileBlobListQuery>,
 ) -> Result<HttpResponse> {
     let page = admin::list_blobs(
         state.get_ref(),
         page.limit_or(50, 100),
-        page.offset(),
+        cursor.cursor("file blob")?,
         &query,
     )
     .await?;

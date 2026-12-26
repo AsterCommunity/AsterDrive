@@ -274,9 +274,11 @@ mod tests {
 
     use super::{
         PUBLIC_SITE_URL, PUBLIC_SITE_URL_KEY, normalize_public_site_url_config_value,
-        parse_public_site_url_value, public_app_url, public_app_url_for_request, public_site_url,
-        public_site_url_for_request, public_site_urls,
+        parse_public_site_url_value, public_app_url, public_app_url_for_origin,
+        public_app_url_for_request, public_site_url, public_site_url_for_request,
+        public_site_urls,
     };
+    use aster_forge_utils::net::{OriginFields, Scheme, TrustedProxies};
     use crate::config::RuntimeConfig;
     use aster_forge_config::system::{ConfigSource, ConfigValueType, ConfigVisibility, SystemConfigEntry};
 
@@ -411,6 +413,56 @@ mod tests {
             public_app_url_for_request(&runtime_config, "pv/token", "https", "panel.example.com")
                 .as_deref(),
             Some("https://panel.example.com/pv/token")
+        );
+    }
+
+    #[test]
+    fn public_urls_come_from_configuration_not_request_host_or_forwarded_headers() {
+        let runtime_config = RuntimeConfig::new();
+        runtime_config.apply(config_model(
+            PUBLIC_SITE_URL_KEY,
+            r#"["https://drive.example.com","https://panel.example.com"]"#,
+        ));
+        let trusted = TrustedProxies::default();
+        let peer = "192.0.2.10".parse().unwrap();
+        let origin = |host: &str, forwarded_host: Option<&str>| {
+            trusted.request_origin(
+                peer,
+                OriginFields {
+                    scheme: Scheme::Http,
+                    host: Some(host),
+                    forwarded_proto: None,
+                    forwarded_host,
+                },
+            )
+        };
+        assert_eq!(
+            public_app_url_for_origin(
+                &runtime_config,
+                "/pv/token",
+                &origin("panel.example.com", None)
+            )
+            .as_deref(),
+            Some("https://panel.example.com/pv/token")
+        );
+        // An untrusted Host or Forwarded value selects no origin and never appears in a URL.
+        assert_eq!(
+            public_app_url_for_origin(
+                &runtime_config,
+                "/pv/token",
+                &origin("evil.example.com", Some("evil.example.com"))
+            )
+            .as_deref(),
+            Some("https://drive.example.com/pv/token")
+        );
+        assert_eq!(
+            public_app_url_for_origin(
+                &runtime_config,
+                "/pv/token",
+                &origin("drive.example.com", None)
+            )
+            .as_deref(),
+            Some("https://drive.example.com/pv/token")
         );
     }
 

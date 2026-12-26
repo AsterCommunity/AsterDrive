@@ -1,10 +1,9 @@
-use crate::api::pagination::load_offset_page;
 use crate::db::repository::user_repo;
 use crate::errors::Result;
 use crate::runtime::SharedRuntimeState;
 use crate::services::{auth::local, user::profile};
 use aster_drive_model::entities::user;
-use aster_forge_api::OffsetPage;
+use aster_forge_api::{CursorPage, PageLimit, StringIdCursor};
 use std::collections::{HashMap, HashSet};
 
 use super::models::{
@@ -219,31 +218,29 @@ pub async fn get_self_info(state: &impl SharedRuntimeState, user_id: i64) -> Res
     to_user_info(state, &user, profile::AvatarAudience::SelfUser).await
 }
 
-/// Lists users for the admin console with offset pagination and the given
-/// filters, mapped to [`UserInfo`] with admin-audience profiles.
+/// Lists users for the admin console with keyset cursor pagination and the
+/// given filters, mapped to [`UserInfo`] with admin-audience profiles.
 pub async fn list_paginated(
     state: &impl SharedRuntimeState,
-    limit: u64,
-    offset: u64,
+    limit: PageLimit,
+    after: Option<(String, i64)>,
     filters: UserListFilters,
-) -> Result<OffsetPage<UserInfo>> {
-    let page = load_offset_page(limit, offset, 100, |limit, offset| async move {
-        let repo_filters = user_repo::AdminUserListFilters {
-            keyword: filters.keyword.as_deref(),
-            role: filters.role,
-            status: filters.status,
-            sort_by: filters.sort_by,
-            sort_order: filters.sort_order,
-        };
-        user_repo::find_paginated(state.reader_db(), limit, offset, &repo_filters).await
-    })
-    .await?;
+) -> Result<CursorPage<UserInfo, StringIdCursor>> {
+    let repo_filters = user_repo::AdminUserListFilters {
+        keyword: filters.keyword.as_deref(),
+        role: filters.role,
+        status: filters.status,
+        sort_by: filters.sort_by,
+        sort_order: filters.sort_order,
+    };
+    let page =
+        user_repo::find_paginated_cursor(state.reader_db(), limit, after, &repo_filters).await?;
 
-    Ok(OffsetPage::new(
+    Ok(CursorPage::new(
         to_user_infos(state, page.items, profile::AvatarAudience::AdminUser).await?,
         page.total,
         page.limit,
-        page.offset,
+        page.next_cursor,
     ))
 }
 

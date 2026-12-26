@@ -113,6 +113,15 @@ impl AsterErrorPayload {
     fn database_commit_outcome_uncertain(&self) -> bool {
         self.database_commit_outcome_uncertain
     }
+
+    fn with_retry_after(mut self, seconds: u64) -> Self {
+        self.retry_after_seconds = Some(seconds.max(1));
+        self
+    }
+
+    fn retry_after_seconds(&self) -> Option<u64> {
+        self.retry_after_seconds
+    }
 }
 
 impl PartialEq<&str> for AsterErrorPayload {
