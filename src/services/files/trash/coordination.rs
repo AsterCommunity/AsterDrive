@@ -1,19 +1,26 @@
 //! Database authority shared by trash admission and fenced purge mutations.
 
-use crate::db::repository::background_task_repo;
 use aster_drive_model::types::BackgroundTaskKind;
 use aster_forge_db::transaction::InTransaction;
 use aster_forge_tasks::TaskContext;
-use sea_orm::ConnectionTrait;
+use sea_orm::QueryTrait as _;
+use sea_orm::sea_query::Query;
+use sea_orm::sea_query::{Alias, Expr};
+use sea_orm::{ConnectionTrait, QuerySelect};
 
 use crate::{
     api::api_error_code::ApiErrorCode,
     errors::{AsterError, Result},
+    runtime::TaskRuntimeState,
     services::{
         files::lock::{self, LockWorkspace},
+        task::{NAMESPACE, owner},
         workspace::storage::WorkspaceResourceScope,
     },
 };
+
+/// The statuses under which a trash purge task still owns its workspace.
+const ACTIVE_TRASH_PURGE_STATUSES: [&str; 4] = ["pending", "processing", "canceling", "retry"];
 
 /// Hold this lock until the enclosing product/admission transaction commits.
 pub(crate) async fn lock_scope_on<C: ConnectionTrait>(
@@ -28,26 +35,48 @@ pub(crate) async fn lock_scope_on<C: ConnectionTrait>(
     Ok(())
 }
 
+/// The queue subject of `scope`: `user:<id>` for a personal workspace and
+/// `team:<id>` for a team workspace.
+pub(crate) fn queue_subject(scope: WorkspaceResourceScope) -> String {
+    match scope {
+        WorkspaceResourceScope::Personal { user_id } => format!("user:{user_id}"),
+        WorkspaceResourceScope::Team { team_id } => format!("team:{team_id}"),
+    }
+}
+
+/// Reports whether `scope` has an active trash-purge task.
+///
+/// Runs on the caller's connection inside the transaction that holds the
+/// workspace lock. Forge's queue read APIs use their own pool and have no
+/// in-transaction form: on `SQLite` (single writer connection) reading through
+/// `TaskQueue` while this transaction holds the connection would wait for it.
+async fn has_active_purge_in_scope<C: ConnectionTrait>(
+    db: &C,
+    scope: WorkspaceResourceScope,
+) -> Result<bool> {
+    let subject = queue_subject(scope);
+    let query = Query::select()
+        .column(Alias::new("id"))
+        .from(Alias::new("aster_forge_tasks"))
+        .and_where(Expr::col(Alias::new("namespace")).eq(NAMESPACE.as_str()))
+        .and_where(Expr::col(Alias::new("kind")).eq(BackgroundTaskKind::TrashPurgeAll.as_str()))
+        .and_where(Expr::col(Alias::new("status")).is_in(ACTIVE_TRASH_PURGE_STATUSES))
+        .and_where(Expr::col(Alias::new("subject")).eq(subject))
+        .limit(1)
+        .lock_shared()
+        .to_owned();
+    Ok(db.query_one(&query).await?.is_some())
+}
+
+/// Admits an ordinary (non-task) mutation in `scope`: takes the workspace lock
+/// and refuses while an empty-trash task is active.
 pub(crate) async fn admit_mutation_on<C: ConnectionTrait>(
     db: &C,
     scope: impl Into<WorkspaceResourceScope>,
 ) -> Result<()> {
     let scope = scope.into();
     lock_scope_on(db, scope).await?;
-    let (workspace_type, workspace_id) = match scope {
-        WorkspaceResourceScope::Personal { user_id } => LockWorkspace::Personal { user_id },
-        WorkspaceResourceScope::Team { team_id } => LockWorkspace::Team { team_id },
-    }
-    .persistence_key();
-    if background_task_repo::find_active_by_kind_in_workspace(
-        db,
-        BackgroundTaskKind::TrashPurgeAll,
-        workspace_type,
-        workspace_id,
-    )
-    .await?
-    .is_some()
-    {
+    if has_active_purge_in_scope(db, scope).await? {
         return Err(AsterError::conflict(
             "Trash is being emptied; wait until the task finishes before restoring or deleting items",
         )
@@ -58,9 +87,11 @@ pub(crate) async fn admit_mutation_on<C: ConnectionTrait>(
 
 /// Fence every destructive transaction, including an old worker after lease takeover.
 ///
-/// The task row is fenced before the workspace namespace, matching Forge's task-fence order
-/// (`TaskContext::fence_in` takes the task row first) and the lock order documented next to
-/// [`crate::services::workspace::scope::authorize_workspace_on`].
+/// Forge's `TaskContext::fence_in` locks the task row first; the workspace
+/// namespace follows, then the task row is read on the same connection to
+/// confirm its kind and owning workspace. That order matches the lock order in
+/// [`crate::services::workspace::scope::authorize_workspace_on`], where the task
+/// fence is documented before the namespace.
 pub(crate) async fn fence_purge_on(
     txn: &impl InTransaction,
     scope: WorkspaceResourceScope,
@@ -68,19 +99,28 @@ pub(crate) async fn fence_purge_on(
 ) -> Result<()> {
     context.fence_in(txn).await?;
     lock_scope_on(txn, scope).await?;
-    let task = background_task_repo::find_by_id_for_update(txn, context.task_id()).await?;
-    let Some(task) = task else {
+    let query = Query::select()
+        .column(Alias::new("kind"))
+        .from(Alias::new("aster_forge_tasks"))
+        .and_where(Expr::col(Alias::new("namespace")).eq(NAMESPACE.as_str()))
+        .and_where(Expr::col(Alias::new("id")).eq(context.task_id()))
+        .limit(1)
+        .to_owned();
+    let Some(row) = txn.query_one(&query).await? else {
         return Err(AsterError::internal_error(
             "Trash purge task disappeared while fenced",
         ));
     };
-    let matches_scope = match scope {
-        WorkspaceResourceScope::Personal { user_id } => {
-            task.team_id.is_none() && task.creator_user_id == Some(user_id)
+    let kind: String = row.try_get("", "kind")?;
+    let owner = owner::find(txn, context.task_id()).await?;
+    let matches_scope = match (scope, owner) {
+        (WorkspaceResourceScope::Personal { user_id }, Some(owner)) => {
+            owner.team_id.is_none() && owner.creator_user_id == Some(user_id)
         }
-        WorkspaceResourceScope::Team { team_id } => task.team_id == Some(team_id),
+        (WorkspaceResourceScope::Team { team_id }, Some(owner)) => owner.team_id == Some(team_id),
+        (_, None) => false,
     };
-    if task.kind != BackgroundTaskKind::TrashPurgeAll || !matches_scope {
+    if kind != BackgroundTaskKind::TrashPurgeAll.as_str() || !matches_scope {
         return Err(AsterError::internal_error(
             "Trash purge fence belongs to another scope or task kind",
         ));
@@ -109,4 +149,13 @@ impl PurgeGuard {
             Self::Maintenance => lock_scope_on(db, scope).await,
         }
     }
+}
+
+/// The active-purging check for callers holding the runtime state rather than
+/// an open connection.
+pub(crate) async fn active_purge_in_scope(
+    state: &impl TaskRuntimeState,
+    scope: WorkspaceResourceScope,
+) -> Result<bool> {
+    has_active_purge_in_scope(state.writer_db(), scope).await
 }

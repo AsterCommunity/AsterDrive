@@ -222,32 +222,58 @@ pub async fn has_active_conflict<C: ConnectionTrait>(
     source_policy_id: i64,
     target_policy_id: i64,
 ) -> Result<bool> {
-    use aster_drive_model::entities::background_task;
-    use aster_drive_model::types::BackgroundTaskStatus;
-    use sea_orm::QuerySelect;
-
-    let existing = StorageMigrationCheckpoint::find()
-        .join(
-            sea_orm::JoinType::InnerJoin,
-            storage_migration_checkpoint::Relation::BackgroundTask.def(),
-        )
+    let candidate_ids = StorageMigrationCheckpoint::find()
         .filter(
             Condition::any()
                 .add(storage_migration_checkpoint::Column::SourcePolicyId.eq(source_policy_id))
                 .add(storage_migration_checkpoint::Column::TargetPolicyId.eq(source_policy_id))
                 .add(storage_migration_checkpoint::Column::SourcePolicyId.eq(target_policy_id)),
         )
-        .filter(background_task::Column::Status.is_in([
-            BackgroundTaskStatus::Pending,
-            BackgroundTaskStatus::Processing,
-            BackgroundTaskStatus::Retry,
-        ]))
         .select_only()
         .column(storage_migration_checkpoint::Column::TaskId)
         .into_tuple::<i64>()
-        .one(db)
+        .all(db)
         .await
         .map_err(AsterError::from)?;
+    active_migration_task_exists(db, &candidate_ids).await
+}
 
-    Ok(existing.is_some())
+/// Whether any of `task_ids` is an active storage-policy migration task.
+///
+/// Forge's queue read APIs use the store's own pool and have no in-transaction
+/// form; querying the Forge table on `db` keeps the check inside the caller's
+/// transaction (and on the single SQLite writer connection).
+async fn active_migration_task_exists<C: ConnectionTrait>(
+    db: &C,
+    task_ids: &[i64],
+) -> Result<bool> {
+    const ACTIVE_STATUSES: [&str; 3] = ["pending", "processing", "retry"];
+    for chunk in task_ids.chunks(400) {
+        let query = sea_orm::sea_query::Query::select()
+            .column(sea_orm::sea_query::Alias::new("id"))
+            .from(sea_orm::sea_query::Alias::new("aster_forge_tasks"))
+            .and_where(
+                sea_orm::sea_query::Expr::col(sea_orm::sea_query::Alias::new("namespace"))
+                    .eq(aster_drive_migration::PRODUCT_NAMESPACE.as_str()),
+            )
+            .and_where(
+                sea_orm::sea_query::Expr::col(sea_orm::sea_query::Alias::new("kind")).eq(
+                    aster_drive_model::types::BackgroundTaskKind::StoragePolicyMigration.as_str(),
+                ),
+            )
+            .and_where(
+                sea_orm::sea_query::Expr::col(sea_orm::sea_query::Alias::new("status"))
+                    .is_in(ACTIVE_STATUSES),
+            )
+            .and_where(
+                sea_orm::sea_query::Expr::col(sea_orm::sea_query::Alias::new("id"))
+                    .is_in(chunk.iter().copied()),
+            )
+            .limit(1)
+            .to_owned();
+        if db.query_one(&query).await?.is_some() {
+            return Ok(true);
+        }
+    }
+    Ok(false)
 }
