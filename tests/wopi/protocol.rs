@@ -269,8 +269,11 @@ async fn insert_test_resource_lock(
     let file = file_repo::find_by_id(db, file_id)
         .await
         .expect("test lock file should query");
+    let txn = aster_forge_db::transaction::begin_write(db)
+        .await
+        .expect("test lock transaction should begin");
     let namespace = lock_namespace_repo::ensure_and_lock(
-        db,
+        &txn,
         if file.team_id.is_some() {
             LockWorkspaceType::Team
         } else {
@@ -282,8 +285,8 @@ async fn insert_test_resource_lock(
     )
     .await
     .expect("test lock namespace should exist");
-    lock_repo::create(
-        db,
+    let lock = lock_repo::create(
+        &txn,
         resource_lock::ActiveModel {
             token: Set(format!("urn:uuid:{token_label}-{}", uuid::Uuid::new_v4())),
             namespace_id: Set(namespace.id),
@@ -302,7 +305,11 @@ async fn insert_test_resource_lock(
         },
     )
     .await
-    .expect("test resource lock should insert")
+    .expect("test resource lock should insert");
+    aster_forge_db::transaction::commit(txn)
+        .await
+        .expect("test lock transaction should commit");
+    lock
 }
 
 async fn insert_active_wopi_locks(db: &DatabaseConnection, file_id: i64, lock_values: &[&str]) {

@@ -1524,13 +1524,15 @@ async fn test_policy_connector_promotion_ignores_expired_uploads_and_virtual_emp
         },
     )
     .await;
+    let blob_txn = aster_forge_db::transaction::begin_write(&db).await.unwrap();
     file_repo::find_or_create_virtual_empty_blob(
-        &db,
+        &blob_txn,
         aster_drive_model::entities::file_blob::Model::EMPTY_SHA256,
         policy_id,
     )
     .await
     .expect("virtual empty blob should be created");
+    aster_forge_db::transaction::commit(blob_txn).await.unwrap();
 
     let resp = promote_policy_to_tencent_cos(&app, &token, policy_id).await;
     assert_eq!(resp.status(), 200);

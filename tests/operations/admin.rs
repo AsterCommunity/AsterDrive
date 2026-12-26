@@ -2630,10 +2630,16 @@ async fn test_admin_locks_support_explicit_sorting() {
     let app = create_test_app!(state.clone());
     let (token, _) = register_and_login!(app);
     let now = Utc::now();
+    let namespace_txn = aster_forge_db::transaction::begin_write(state.writer_db())
+        .await
+        .expect("personal lock namespace transaction should begin");
     let namespace =
-        lock_namespace_repo::ensure_and_lock(state.writer_db(), LockWorkspaceType::Personal, 1)
+        lock_namespace_repo::ensure_and_lock(&namespace_txn, LockWorkspaceType::Personal, 1)
             .await
             .expect("personal lock namespace should exist");
+    aster_forge_db::transaction::commit(namespace_txn)
+        .await
+        .expect("personal lock namespace transaction should commit");
 
     for (path, mode, depth) in [
         ("/sort/zeta.txt", LockMode::Exclusive, LockDepth::Resource),
