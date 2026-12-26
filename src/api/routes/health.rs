@@ -175,9 +175,7 @@ async fn check_cache_ready<S: SharedRuntimeState>(state: &S) -> Result<(), Strin
         ));
     }
 
-    let report =
-        aster_forge_cache::check_cache_component(&state.config().cache, state.cache().as_ref())
-            .await;
+    let report = aster_forge_cache::check_cache_component(state.cache().as_ref()).await;
     match report.status {
         HealthStatus::Healthy => Ok(()),
         HealthStatus::Degraded if !state.config().deployment.requires_shared_runtime() => {
@@ -328,6 +326,14 @@ mod tests {
             self.backend_name
         }
 
+        fn scope(&self) -> cache::CacheScope {
+            if self.backend_name == "redis" {
+                cache::CacheScope::Shared
+            } else {
+                cache::CacheScope::Process
+            }
+        }
+
         async fn health_check(&self) -> cache::Result<()> {
             if self.healthy {
                 Ok(())
@@ -351,13 +357,54 @@ mod tests {
             _key: &str,
             _value: Vec<u8>,
             _ttl_secs: Option<u64>,
-        ) -> bool {
-            false
+        ) -> cache::SetIfAbsent {
+            cache::SetIfAbsent::NotClaimed
+        }
+
+        async fn increment(&self, _key: &str, _delta: u64, _ttl_secs: Option<u64>) -> Option<u64> {
+            None
+        }
+
+        async fn check_gcra_support(
+            &self,
+            _eviction: cache::RedisEvictionPolicy,
+        ) -> std::result::Result<(), cache::GcraStartupError> {
+            Err(cache::GcraStartupError::Unsupported)
+        }
+
+        async fn gcra_acquire(
+            &self,
+            _ready: &cache::GcraReady,
+            _key: &str,
+            _limit: cache::GcraLimit,
+            _clock: &dyn aster_forge_utils::time::TimeSource,
+            _fallback: cache::GcraFallback,
+        ) -> std::result::Result<cache::GcraOutcome, cache::GcraError> {
+            Err(cache::GcraError::Unsupported)
         }
 
         async fn delete(&self, _key: &str) {}
 
-        async fn invalidate_prefix(&self, _prefix: &str) {}
+        async fn lookup_in_group(
+            &self,
+            _group: &cache::CacheGroup,
+            _leaf: &str,
+        ) -> cache::GroupLookup {
+            cache::GroupLookup::uncached()
+        }
+
+        async fn fill_in_group(
+            &self,
+            _fill: cache::GroupFill,
+            _value: Vec<u8>,
+            _ttl_secs: Option<u64>,
+        ) -> cache::FillOutcome {
+            cache::FillOutcome::NotStored
+        }
+
+        async fn delete_in_group(&self, _group: &cache::CacheGroup, _leaves: &[&str]) {}
+
+        async fn invalidate_group(&self, _group: &cache::CacheGroup) {}
     }
 
     impl ProbeDriver {
@@ -525,10 +572,13 @@ mod tests {
             .expect("health test policy snapshot should reload");
 
         let runtime_config = Arc::new(RuntimeConfig::new());
-        let cache = cache::create_cache(&CacheConfig {
-            ..Default::default()
-        })
-        .await;
+        let cache = cache::create_cache(
+            &CacheConfig::default(),
+            cache::CacheBackendFailurePolicy::FallbackToMemory,
+            cache::CacheMetrics::disabled(),
+        )
+        .await
+        .expect("health test memory cache should build");
         let storage_change_bus = crate::services::events::storage_change::StorageChangeBus::new(
             crate::services::events::storage_change::STORAGE_CHANGE_CHANNEL_CAPACITY,
         );
@@ -541,7 +591,10 @@ mod tests {
             policy_snapshot,
             config: Arc::new(Config::default()),
             cache,
-            config_sync: aster_forge_config::ConfigSyncRuntime::disabled_for_test("aster_drive"),
+            config_sync: aster_forge_config::system::ConfigSyncRuntime::disabled(
+                aster_forge_utils::reverse_dns::ReverseDns::new("com.astercosm.drive"),
+                aster_forge_utils::id::RuntimeId::generate(),
+            ),
             metrics: aster_drive_metrics::NoopMetrics::arc(),
             mail_sender: sender::runtime_sender(runtime_config),
             storage_change_bus,
