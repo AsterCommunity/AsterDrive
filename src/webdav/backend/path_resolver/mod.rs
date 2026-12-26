@@ -11,7 +11,8 @@ use crate::runtime::SharedRuntimeState;
 use crate::services::workspace::storage::WorkspaceStorageScope;
 use aster_drive_model::entities::{file, folder};
 use aster_forge_crypto as hash;
-use aster_forge_webdav::{DavPath, FsError};
+use aster_forge_webdav::ports::backend::{DavBackendError, DavBackendErrorKind};
+use aster_forge_webdav::path::DavPath;
 
 pub(crate) use cache::{WEBDAV_PARENT_CACHE_PREFIX, WEBDAV_PATH_CACHE_PREFIX};
 
@@ -181,7 +182,7 @@ async fn validate_cached_folder_path(
     root_folder_id: Option<i64>,
     folder_id: i64,
     segments: &[String],
-) -> Result<bool, FsError> {
+) -> Result<bool, DavBackendError> {
     let chain = match scope {
         WorkspaceStorageScope::Personal { user_id } => {
             folder_repo::find_ancestor_models(db, user_id, folder_id).await
@@ -193,7 +194,7 @@ async fn validate_cached_folder_path(
     let chain = match chain {
         Ok(chain) => chain,
         Err(error) if is_missing_entity(&error) => return Ok(false),
-        Err(_) => return Err(FsError::GeneralFailure),
+        Err(_) => return Err(DavBackendError::new(DavBackendErrorKind::Internal)),
     };
     if chain.is_empty() || chain.iter().any(|folder| folder.deleted_at.is_some()) {
         return Ok(false);
@@ -219,7 +220,7 @@ async fn load_cached_resolved_node(
     root_folder_id: Option<i64>,
     cache_key: &str,
     cached: CachedResolvedNode,
-) -> Result<Option<ResolvedNode>, FsError> {
+) -> Result<Option<ResolvedNode>, DavBackendError> {
     let segments = path_segments(path);
     match cached {
         CachedResolvedNode::Root => {
@@ -241,7 +242,7 @@ async fn load_cached_resolved_node(
                     cache::delete_by_key(state, cache_key).await;
                     return Ok(None);
                 }
-                Err(_) => return Err(FsError::GeneralFailure),
+                Err(_) => return Err(DavBackendError::new(DavBackendErrorKind::Internal)),
             };
             if folder.deleted_at.is_some()
                 || crate::services::workspace::storage::ensure_folder_scope(&folder, scope).is_err()
@@ -273,7 +274,7 @@ async fn load_cached_resolved_node(
                     cache::delete_by_key(state, cache_key).await;
                     return Ok(None);
                 }
-                Err(_) => return Err(FsError::GeneralFailure),
+                Err(_) => return Err(DavBackendError::new(DavBackendErrorKind::Internal)),
             };
             if file.deleted_at.is_some()
                 || crate::services::workspace::storage::ensure_file_scope(&file, scope).is_err()
@@ -311,7 +312,7 @@ pub async fn resolve_path(
     user_id: i64,
     path: &DavPath,
     root_folder_id: Option<i64>,
-) -> Result<ResolvedNode, FsError> {
+) -> Result<ResolvedNode, DavBackendError> {
     resolve_path_in_scope(
         db,
         WorkspaceStorageScope::Personal { user_id },
@@ -326,7 +327,7 @@ pub(crate) async fn resolve_path_in_scope<C: ConnectionTrait>(
     scope: WorkspaceStorageScope,
     path: &DavPath,
     root_folder_id: Option<i64>,
-) -> Result<ResolvedNode, FsError> {
+) -> Result<ResolvedNode, DavBackendError> {
     let segments = path_segments(path);
 
     if segments.is_empty() {
@@ -337,19 +338,19 @@ pub(crate) async fn resolve_path_in_scope<C: ConnectionTrait>(
 
     if folders.len() == segments.len() {
         let Some(folder) = folders.last().cloned() else {
-            return Err(FsError::NotFound);
+            return Err(DavBackendError::new(DavBackendErrorKind::NotFound));
         };
         return Ok(ResolvedNode::Folder(folder));
     }
 
     // Only the last segment may be a file; anything earlier must have resolved as a folder chain.
     if folders.len() + 1 < segments.len() {
-        return Err(FsError::NotFound);
+        return Err(DavBackendError::new(DavBackendErrorKind::NotFound));
     }
 
     let current_parent = folders.last().map(|folder| folder.id).or(root_folder_id);
     let Some(last) = segments.last() else {
-        return Err(FsError::NotFound);
+        return Err(DavBackendError::new(DavBackendErrorKind::NotFound));
     };
 
     let file = match scope {
@@ -360,13 +361,13 @@ pub(crate) async fn resolve_path_in_scope<C: ConnectionTrait>(
             file_repo::find_by_name_in_team_folder(db, team_id, current_parent, last).await
         }
     }
-    .map_err(|_| FsError::GeneralFailure)?;
+    .map_err(|_| DavBackendError::new(DavBackendErrorKind::Internal))?;
 
     if let Some(file) = file {
         return Ok(ResolvedNode::File(file));
     }
 
-    Err(FsError::NotFound)
+    Err(DavBackendError::new(DavBackendErrorKind::NotFound))
 }
 
 async fn resolve_folder_chain<C: ConnectionTrait>(
@@ -374,12 +375,12 @@ async fn resolve_folder_chain<C: ConnectionTrait>(
     scope: WorkspaceStorageScope,
     root_parent_id: Option<i64>,
     segments: &[String],
-) -> Result<Vec<folder::Model>, FsError> {
+) -> Result<Vec<folder::Model>, DavBackendError> {
     match scope {
         WorkspaceStorageScope::Personal { user_id } => {
             folder_repo::resolve_path_chain(db, user_id, root_parent_id, segments)
                 .await
-                .map_err(|_| FsError::GeneralFailure)
+                .map_err(|_| DavBackendError::new(DavBackendErrorKind::Internal))
         }
         WorkspaceStorageScope::Team { team_id, .. } => {
             let mut resolved = Vec::with_capacity(segments.len());
@@ -388,7 +389,7 @@ async fn resolve_folder_chain<C: ConnectionTrait>(
                 let Some(folder) =
                     folder_repo::find_by_name_in_team_parent(db, team_id, current_parent, segment)
                         .await
-                        .map_err(|_| FsError::GeneralFailure)?
+                        .map_err(|_| DavBackendError::new(DavBackendErrorKind::Internal))?
                 else {
                     break;
                 };
@@ -408,7 +409,7 @@ pub async fn resolve_path_cached(
     user_id: i64,
     path: &DavPath,
     root_folder_id: Option<i64>,
-) -> Result<ResolvedNode, FsError> {
+) -> Result<ResolvedNode, DavBackendError> {
     resolve_path_cached_in_scope(
         state,
         WorkspaceStorageScope::Personal { user_id },
@@ -423,7 +424,7 @@ pub(crate) async fn resolve_path_cached_in_scope(
     scope: WorkspaceStorageScope,
     path: &DavPath,
     root_folder_id: Option<i64>,
-) -> Result<ResolvedNode, FsError> {
+) -> Result<ResolvedNode, DavBackendError> {
     // Authoritative path resolution for write-sensitive WebDAV operations.
     // PUT/MKCOL/COPY/MOVE/DELETE/LOCK preconditions must observe the writer DB
     // so a lagging reader cannot resurrect stale cache entries or miss a fresh
@@ -437,7 +438,7 @@ pub(crate) async fn resolve_path_cached_for_read_in_scope(
     scope: WorkspaceStorageScope,
     path: &DavPath,
     root_folder_id: Option<i64>,
-) -> Result<ResolvedNode, FsError> {
+) -> Result<ResolvedNode, DavBackendError> {
     // Metadata, listing, download, and property reads may tolerate normal
     // reader lag. Cached entries are still validated against the selected DB
     // handle before reuse.
@@ -451,7 +452,7 @@ async fn resolve_path_cached_in_scope_with_db<C: ConnectionTrait>(
     scope: WorkspaceStorageScope,
     path: &DavPath,
     root_folder_id: Option<i64>,
-) -> Result<ResolvedNode, FsError> {
+) -> Result<ResolvedNode, DavBackendError> {
     let cache_key = resolve_path_cache_key(scope, path, root_folder_id);
     if let Some(cached) = cache::load_resolved_node_by_key(state, &cache_key).await
         && let Some(node) =
@@ -477,7 +478,7 @@ pub async fn resolve_parent(
     user_id: i64,
     path: &DavPath,
     root_folder_id: Option<i64>,
-) -> Result<(Option<i64>, String), FsError> {
+) -> Result<(Option<i64>, String), DavBackendError> {
     resolve_parent_in_scope(
         db,
         WorkspaceStorageScope::Personal { user_id },
@@ -492,18 +493,18 @@ pub(crate) async fn resolve_parent_in_scope<C: ConnectionTrait>(
     scope: WorkspaceStorageScope,
     path: &DavPath,
     root_folder_id: Option<i64>,
-) -> Result<(Option<i64>, String), FsError> {
+) -> Result<(Option<i64>, String), DavBackendError> {
     let segments = path_segments(path);
 
     if segments.is_empty() {
-        return Err(FsError::Forbidden); // 不能操作根目录本身
+        return Err(DavBackendError::new(DavBackendErrorKind::Forbidden)); // 不能操作根目录本身
     }
 
     let parent_segments = &segments[..segments.len() - 1];
     let folders = resolve_folder_chain(db, scope, root_folder_id, parent_segments).await?;
 
     if folders.len() != parent_segments.len() {
-        return Err(FsError::NotFound);
+        return Err(DavBackendError::new(DavBackendErrorKind::NotFound));
     }
 
     let current_parent = folders.last().map(|folder| folder.id).or(root_folder_id);
@@ -517,7 +518,7 @@ async fn validate_cached_parent(
     root_folder_id: Option<i64>,
     parent_segments: &[String],
     parent_id: Option<i64>,
-) -> Result<bool, FsError> {
+) -> Result<bool, DavBackendError> {
     match parent_id {
         Some(parent_id) => {
             validate_cached_folder_path(db, scope, root_folder_id, parent_id, parent_segments).await
@@ -533,7 +534,7 @@ pub async fn resolve_parent_cached(
     user_id: i64,
     path: &DavPath,
     root_folder_id: Option<i64>,
-) -> Result<(Option<i64>, String), FsError> {
+) -> Result<(Option<i64>, String), DavBackendError> {
     resolve_parent_cached_in_scope(
         state,
         WorkspaceStorageScope::Personal { user_id },
@@ -548,10 +549,10 @@ pub(crate) async fn resolve_parent_cached_in_scope(
     scope: WorkspaceStorageScope,
     path: &DavPath,
     root_folder_id: Option<i64>,
-) -> Result<(Option<i64>, String), FsError> {
+) -> Result<(Option<i64>, String), DavBackendError> {
     let segments = path_segments(path);
     if segments.is_empty() {
-        return Err(FsError::Forbidden);
+        return Err(DavBackendError::new(DavBackendErrorKind::Forbidden));
     }
 
     let parent_segments = &segments[..segments.len() - 1];

@@ -405,6 +405,8 @@ aes-gcm = { workspace = true }
 # `transaction::test_support::fail_commit` injects an unknown commit outcome.
 aster_forge_db = { workspace = true, features = ["test-support"] }
 aster_forge_test = { workspace = true, features = ["mysql", "postgres", "process", "redis", "smtp"] }
+# The WebDAV port tests build `DavLockAcquireRequest` through Forge's test-support constructors.
+aster_forge_webdav = { workspace = true, features = ["test-support"] }
 aws-smithy-http-client = { workspace = true, features = ["test-util"] }
 hkdf = { workspace = true }
 sea-orm = { workspace = true, features = ["mock"] }

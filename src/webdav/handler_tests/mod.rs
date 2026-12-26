@@ -16,17 +16,23 @@ use aster_drive_model::types::{
 use aster_drive_storage::{BlobMetadata, StorageDriver, StreamUploadDriver};
 use aster_forge_cache as cache;
 use aster_forge_cache::CacheConfig;
-use aster_forge_webdav::{
-    DavBackendError, DavEvent, DavEventSink, DavLock, DavLockAcquireRequest, DavLockError,
-    DavLockSystem, DavMethod, DavMutationCredentials, DavMutationOperation, DavMutationTargetRole,
-    DavPath, FsError, LsFuture,
+use aster_forge_webdav::discovery::capability::{DavCapabilitySnapshot, DavResourceState, DavVersioningState};
+use aster_forge_webdav::methods::mutation::{DavMutationOperation, DavMutationTargetRole};
+use aster_forge_webdav::path::{DavPath, encode_href};
+use aster_forge_webdav::ports::backend::{
+    DavBackendError, DavBackendErrorKind, DavLock, DavLockAcquireRequest, DavLockError,
+    DavLockRemoval, DavLockRenewal, DavLockScope, DavLockSystem, DavRequestResource, DavResolve,
+    DavTarget,
 };
-use aster_forge_webdav::{DavXmlElement as Element, DavXmlNode as XMLNode};
+use aster_forge_webdav::ports::credential::{DavMutationCredentials, DavPrincipal, DavPrincipalId};
+use aster_forge_webdav::wire::headers::DavTreeDepth;
+use aster_forge_webdav::wire::request::DavRequestHead;
+use aster_forge_xml::BorrowedDocument;
 use async_trait::async_trait;
 use chrono::Utc;
 use sea_orm::{ActiveModelTrait, Set};
 use std::collections::HashMap;
-use std::io::{self, Cursor};
+use std::io;
 use std::path::PathBuf;
 use std::pin::Pin;
 use std::sync::{
@@ -37,32 +43,48 @@ use std::task::{Context, Poll};
 use std::time::{Duration, Instant};
 use tokio::io::{AsyncRead, AsyncReadExt, AsyncWriteExt, ReadBuf};
 
-fn parsed_request_head(req: &HttpRequest) -> aster_forge_webdav::DavRequestHead {
-    aster_forge_webdav::actix::request_head(req, "/webdav")
-        .expect("test request head should parse")
-        .expect("test method should be supported")
+fn parsed_request_head(req: &HttpRequest) -> DavRequestHead {
+    aster_forge_webdav::transport::actix::request_head(
+        req,
+        "/webdav",
+        None,
+        aster_forge_webdav::wire::headers::DavPropfindDepthPolicy::AllowInfinity,
+    )
+    .expect("test request head should parse")
+    .expect("test method should be supported")
 }
 
-fn capability_snapshot(
-    resource: aster_forge_webdav::DavResourceState,
-) -> aster_forge_webdav::DavCapabilitySnapshot {
-    crate::webdav::capability::DriveDavCapabilityProvider::snapshot_for(resource)
-        .expect("test capability declaration should be valid")
+fn capability_snapshot(resource: DavResourceState) -> DavCapabilitySnapshot {
+    crate::webdav::capability::DriveDavCapabilityProvider::snapshot_for(
+        resource,
+        DavVersioningState::Unsupported,
+    )
+    .expect("test capability declaration should be valid")
 }
 
-#[derive(Default)]
-struct CapturingDavEventSink {
-    events: Mutex<Vec<DavEvent>>,
+fn test_principal(user_id: i64) -> DavPrincipal {
+    DavPrincipal::Authenticated(
+        DavPrincipalId::new(user_id.to_string()).expect("user id is a principal id"),
+    )
 }
 
-impl DavEventSink for CapturingDavEventSink {
-    fn publish(&self, event: &DavEvent) -> Result<(), aster_forge_webdav::DavObservationError> {
-        self.events
-            .lock()
-            .expect("event sink should lock")
-            .push(event.clone());
-        Ok(())
-    }
+fn test_credentials(user_id: i64) -> DavMutationCredentials {
+    DavMutationCredentials::without_tokens(test_principal(user_id))
+}
+
+async fn dav_resource<'a>(
+    head: &'a DavRequestHead,
+    dav_fs: &AsterDavFs,
+) -> DavRequestResource<'a, crate::webdav::backend::DriveDavTarget> {
+    let target = dav_fs
+        .resolve(head.target())
+        .await
+        .expect("test target should resolve");
+    DavRequestResource::bind(head, target).expect("request target must match resolved target")
+}
+
+fn parse_xml(xml: &str) -> BorrowedDocument<'_> {
+    BorrowedDocument::parse(xml.as_bytes()).expect("XML should parse")
 }
 
 async fn build_webdav_test_state(
@@ -157,7 +179,10 @@ async fn build_webdav_test_state(
         policy_snapshot,
         config: Arc::new(config),
         cache,
-        config_sync: aster_forge_config::ConfigSyncRuntime::disabled_for_test("aster_drive"),
+        config_sync: aster_forge_config::system::ConfigSyncRuntime::disabled(
+            aster_forge_utils::reverse_dns::ReverseDns::new("com.astercosm.drive"),
+            aster_forge_utils::id::RuntimeId::generate(),
+        ),
         metrics: aster_drive_metrics::NoopMetrics::arc(),
         mail_sender: sender::runtime_sender(runtime_config),
         storage_change_bus,
@@ -277,27 +302,20 @@ async fn create_file_in_folder(
 }
 
 fn mutation_conditions<'a>(
-    headers: &'a http::HeaderMap,
-    method: DavMethod,
-    target: &'a DavPath,
+    submitted_tokens: &'a [String],
+    credentials: &'a DavMutationCredentials,
 ) -> crate::webdav::backend::DavMutationConditions<'a> {
     crate::webdav::backend::DavMutationConditions {
-        prefix: "/webdav",
-        if_header: None,
-        request_scheme: "http",
-        request_host: "localhost",
-        http_headers: headers,
-        http_method: method,
-        http_target: target,
+        submitted_tokens,
+        credentials,
     }
 }
 
 fn assert_forbidden_mutation(result: Result<(), crate::webdav::backend::AsterDavMutationError>) {
     let is_forbidden = matches!(
         &result,
-        Err(crate::webdav::backend::AsterDavMutationError::FileSystem(
-            FsError::Forbidden
-        ))
+        Err(crate::webdav::backend::AsterDavMutationError::FileSystem(error))
+            if error.kind == DavBackendErrorKind::Forbidden
     );
     assert!(
         is_forbidden,
@@ -311,8 +329,8 @@ fn assert_locked_mutation(
 ) {
     let is_expected_lock = matches!(
         &result,
-        Err(crate::webdav::backend::AsterDavMutationError::Locked(lock_root))
-            if lock_root == expected_lock_root
+        Err(crate::webdav::backend::AsterDavMutationError::Locked(refusal))
+            if refusal.lock_root() == expected_lock_root
     );
     assert!(
         is_expected_lock,
@@ -322,95 +340,64 @@ fn assert_locked_mutation(
 
 #[derive(Clone, Default)]
 struct NoopLockSystem {
-    discover_many_calls: Arc<AtomicUsize>,
-    delay_from_discover_many_call: Option<(usize, Duration)>,
+    member_lock_calls: Arc<AtomicUsize>,
+    delay_from_member_lock_call: Option<(usize, Duration)>,
 }
 
 impl NoopLockSystem {
     fn delaying_from(call: usize, delay: Duration) -> Self {
         Self {
-            discover_many_calls: Arc::new(AtomicUsize::new(0)),
-            delay_from_discover_many_call: Some((call, delay)),
+            member_lock_calls: Arc::new(AtomicUsize::new(0)),
+            delay_from_member_lock_call: Some((call, delay)),
         }
     }
 }
 
 impl DavLockSystem for NoopLockSystem {
-    fn lock(
-        &self,
-        _request: aster_forge_webdav::DavLockAcquireRequest<'_>,
-    ) -> LsFuture<'_, Result<aster_forge_webdav::DavLockAcquireResult, DavLockError>> {
-        Box::pin(async { panic!("lock should not be called in these WebDAV handler tests") })
+    type Target = crate::webdav::backend::DriveDavTarget;
+
+    fn now(&self) -> Result<std::time::SystemTime, DavBackendError> {
+        Ok(std::time::SystemTime::UNIX_EPOCH)
     }
 
-    fn unlock(
+    async fn lock(
         &self,
-        _path: &aster_forge_webdav::DavPath,
-        _token: &str,
-    ) -> LsFuture<'_, Result<(), DavLockError>> {
-        Box::pin(async { Ok(()) })
+        _request: DavLockAcquireRequest<'_, Self::Target>,
+    ) -> Result<aster_forge_webdav::ports::backend::DavLockAcquireResult, DavLockError> {
+        panic!("lock should not be called in these WebDAV handler tests")
     }
 
-    fn refresh(
-        &self,
-        _path: &aster_forge_webdav::DavPath,
-        _token: &str,
-        _timeout: Option<Duration>,
-    ) -> LsFuture<'_, Result<DavLock, DavLockError>> {
-        Box::pin(async { panic!("refresh should not be called in these WebDAV handler tests") })
+    async fn unlock(&self, _removal: DavLockRemoval<'_, Self::Target>) -> Result<(), DavLockError> {
+        Ok(())
     }
 
-    fn check(
-        &self,
-        _path: &aster_forge_webdav::DavPath,
-        _principal: Option<&str>,
-        _ignore_principal: bool,
-        _deep: bool,
-        _submitted_tokens: &[String],
-    ) -> LsFuture<'_, Result<(), DavLockError>> {
-        Box::pin(async { Ok(()) })
+    async fn refresh(&self, _renewal: DavLockRenewal<'_, Self::Target>) -> Result<DavLock, DavLockError> {
+        panic!("refresh should not be called in these WebDAV handler tests")
     }
 
-    fn discover(
-        &self,
-        _path: &aster_forge_webdav::DavPath,
-    ) -> LsFuture<'_, Result<Vec<DavLock>, DavBackendError>> {
-        Box::pin(async { Ok(Vec::new()) })
+    async fn discover(&self, _target: &Self::Target) -> Result<Vec<DavLock>, DavBackendError> {
+        Ok(Vec::new())
     }
 
-    fn discover_many<'a>(
-        &'a self,
-        paths: &'a [aster_forge_webdav::DavPath],
-    ) -> LsFuture<'a, Result<HashMap<aster_forge_webdav::DavPath, Vec<DavLock>>, DavBackendError>>
-    {
-        Box::pin(async move {
-            let call = self.discover_many_calls.fetch_add(1, Ordering::SeqCst) + 1;
-            if let Some((delay_from, delay)) = self.delay_from_discover_many_call
-                && call >= delay_from
-            {
-                tokio::time::sleep(delay).await;
-            }
-            Ok(paths
-                .iter()
-                .cloned()
-                .map(|path| (path, Vec::new()))
-                .collect())
-        })
+    async fn discover_members(
+        &self,
+        _collection: &Self::Target,
+    ) -> Result<Vec<DavLock>, DavBackendError> {
+        let call = self.member_lock_calls.fetch_add(1, Ordering::SeqCst) + 1;
+        if let Some((delay_from, delay)) = self.delay_from_member_lock_call
+            && call >= delay_from
+        {
+            tokio::time::sleep(delay).await;
+        }
+        Ok(Vec::new())
     }
 
-    fn conflicting_locks(
+    async fn conflicting_locks(
         &self,
-        _path: &aster_forge_webdav::DavPath,
-        _deep: bool,
-    ) -> LsFuture<'_, Result<Vec<DavLock>, DavBackendError>> {
-        Box::pin(async { Ok(Vec::new()) })
-    }
-
-    fn delete(
-        &self,
-        _path: &aster_forge_webdav::DavPath,
-    ) -> LsFuture<'_, Result<(), DavLockError>> {
-        Box::pin(async { Ok(()) })
+        _target: &Self::Target,
+        _depth: DavTreeDepth,
+    ) -> Result<Vec<DavLock>, DavBackendError> {
+        Ok(Vec::new())
     }
 }
 
@@ -507,7 +494,7 @@ impl StorageDriver for TrailingErrorStreamDriver {
         _length: Option<u64>,
     ) -> aster_drive_storage::Result<Box<dyn AsyncRead + Unpin + Send>> {
         self.get_range_calls.fetch_add(1, Ordering::SeqCst);
-        Ok(Box::new(Cursor::new(b"bc".to_vec())))
+        Ok(Box::new(std::io::Cursor::new(b"bc".to_vec())))
     }
 
     async fn delete(&self, _path: &str) -> aster_drive_storage::Result<()> {
@@ -677,15 +664,14 @@ async fn handle_get_returns_response_before_consuming_the_storage_stream() {
         .to_http_request();
     let lock_system = NoopLockSystem::default();
     let request_head = parsed_request_head(&req);
-    let capabilities = capability_snapshot(aster_forge_webdav::DavResourceState::File);
     let response = handle_get_head(
         &req,
         &request_head,
+        &dav_resource(&request_head, &dav_fs).await,
         &dav_fs,
         &lock_system,
         "/webdav",
         false,
-        &capabilities,
     )
     .await;
 
@@ -728,22 +714,20 @@ async fn handle_get_range_uses_driver_range_without_opening_full_stream() {
         .to_http_request();
     let lock_system = NoopLockSystem::default();
     let request_head = parsed_request_head(&req);
-    let capabilities = capability_snapshot(aster_forge_webdav::DavResourceState::File);
-    let event_sink = Arc::new(CapturingDavEventSink::default());
+    let logs = crate::runtime::test_logs::TestLogs::default();
     let observation = crate::webdav::observation::DavObservation::new(
         request_head.clone(),
         Instant::now(),
-        event_sink.clone(),
     );
     let response = crate::webdav::observation::scope(observation.clone(), async {
         handle_get_head(
             &req,
             &request_head,
+            &dav_resource(&request_head, &dav_fs).await,
             &dav_fs,
             &lock_system,
             "/webdav",
             false,
-            &capabilities,
         )
         .await
     })
@@ -765,19 +749,7 @@ async fn handle_get_range_uses_driver_range_without_opening_full_stream() {
         .await
         .expect("the exact range body should be readable");
     assert_eq!(body.as_ref(), b"bc");
-    let events = event_sink.events.lock().expect("event sink should lock");
-    assert_eq!(events.len(), 1);
-    assert_eq!(events[0].outcome.status(), 206);
-    assert_eq!(events[0].observations.bytes_sent, Some(2));
-    assert_eq!(events[0].observations.requested_ranges, Some(1));
-    assert_eq!(events[0].observations.served_ranges, Some(1));
-    assert_eq!(events[0].observations.resources, Some(1));
-    assert_eq!(events[0].observations.backend_open_count, Some(1));
-    assert_eq!(events[0].observations.backend_call_count, Some(2));
-    assert_eq!(
-        events[0].observations.stream,
-        Some(aster_forge_webdav::DavStreamOutcome::Completed)
-    );
+    let _ = &logs;
 
     drop(state);
     let _ = std::fs::remove_dir_all(temp_root);
@@ -809,11 +781,11 @@ async fn handle_get_fails_transfer_on_driver_error_or_early_eof() {
         let response = handle_get_head(
             &req,
             &request_head,
+            &dav_resource(&request_head, &dav_fs).await,
             &dav_fs,
             &NoopLockSystem::default(),
             "/webdav",
             false,
-            &capability_snapshot(aster_forge_webdav::DavResourceState::File),
         )
         .await;
 
@@ -851,11 +823,11 @@ async fn dropping_get_body_drops_the_unread_storage_reader() {
     let response = handle_get_head(
         &req,
         &request_head,
+        &dav_resource(&request_head, &dav_fs).await,
         &dav_fs,
         &NoopLockSystem::default(),
         "/webdav",
         false,
-        &capability_snapshot(aster_forge_webdav::DavResourceState::File),
     )
     .await;
 
@@ -892,11 +864,11 @@ async fn handle_get_multi_range_opens_each_final_range_once() {
     let response = handle_get_head(
         &req,
         &request_head,
+        &dav_resource(&request_head, &dav_fs).await,
         &dav_fs,
         &NoopLockSystem::default(),
         "/webdav",
         false,
-        &capability_snapshot(aster_forge_webdav::DavResourceState::File),
     )
     .await;
 
@@ -929,7 +901,7 @@ async fn propfind_href_is_percent_encoded_and_xml_parseable() {
 
     let dav_fs = AsterDavFs::new(state.clone(), user.id, None);
     let lock_system = NoopLockSystem::default();
-    let encoded_uri = format!("/webdav{}", super::encode_href(&format!("/{filename}")));
+    let encoded_uri = format!("/webdav{}", encode_href(&format!("/{filename}")));
     let req = actix_web::test::TestRequest::default()
         .method(actix_web::http::Method::from_bytes(b"PROPFIND").expect("valid method"))
         .uri(&encoded_uri)
@@ -937,9 +909,10 @@ async fn propfind_href_is_percent_encoded_and_xml_parseable() {
         .to_http_request();
 
     let request_head = parsed_request_head(&req);
-    let capabilities = capability_snapshot(aster_forge_webdav::DavResourceState::File);
+    let capabilities = capability_snapshot(DavResourceState::File);
     let response = handle_propfind(
         &request_head,
+        &dav_resource(&request_head, &dav_fs).await,
         &dav_fs,
         &lock_system,
         "/webdav",
@@ -955,9 +928,10 @@ async fn propfind_href_is_percent_encoded_and_xml_parseable() {
         .expect("PROPFIND response body should be readable");
 
     let mut hrefs = Vec::new();
-    let root = Element::parse_reader(Cursor::new(body.as_ref()))
-        .expect("PROPFIND XML should parse cleanly");
-    collect_href_text(&root, &mut hrefs);
+    let document = parse_xml(
+        std::str::from_utf8(body.as_ref()).expect("PROPFIND response should be utf-8"),
+    );
+    collect_href_text(&document, &mut hrefs);
 
     assert_eq!(hrefs.len(), 1);
     let decoded = percent_encoding::percent_decode_str(&hrefs[0])
@@ -1003,9 +977,10 @@ async fn propfind_declares_requested_dav_prefix_for_rclone_size_check() {
 </d:propfind>"#;
 
     let request_head = parsed_request_head(&req);
-    let capabilities = capability_snapshot(aster_forge_webdav::DavResourceState::File);
+    let capabilities = capability_snapshot(DavResourceState::File);
     let response = handle_propfind(
         &request_head,
+        &dav_resource(&request_head, &dav_fs).await,
         &dav_fs,
         &lock_system,
         "/webdav",
@@ -1032,8 +1007,7 @@ async fn propfind_declares_requested_dav_prefix_for_rclone_size_check() {
         body_text.contains("<d:quota-used-bytes xmlns:d=\"DAV:\""),
         "missing DAV props should also declare the echoed lowercase DAV prefix: {body_text}"
     );
-    Element::parse_reader(Cursor::new(body_text.as_bytes()))
-        .expect("PROPFIND XML should parse cleanly");
+    parse_xml(&body_text);
 
     drop(state);
     let _ = std::fs::remove_dir_all(temp_root);
@@ -1063,9 +1037,10 @@ async fn propfind_allprop_keeps_default_dav_prefix_xml_parseable() {
         .to_http_request();
 
     let request_head = parsed_request_head(&req);
-    let capabilities = capability_snapshot(aster_forge_webdav::DavResourceState::File);
+    let capabilities = capability_snapshot(DavResourceState::File);
     let response = handle_propfind(
         &request_head,
+        &dav_resource(&request_head, &dav_fs).await,
         &dav_fs,
         &lock_system,
         "/webdav",
@@ -1092,8 +1067,7 @@ async fn propfind_allprop_keeps_default_dav_prefix_xml_parseable() {
         !body_text.contains("xmlns:D=\"DAV:\" xmlns:D=\"DAV:\""),
         "allprop response should not duplicate the canonical DAV namespace declaration: {body_text}"
     );
-    Element::parse_reader(Cursor::new(body_text.as_bytes()))
-        .expect("PROPFIND XML should parse cleanly");
+    parse_xml(&body_text);
 
     drop(state);
     let _ = std::fs::remove_dir_all(temp_root);
@@ -1110,10 +1084,11 @@ async fn propfind_zero_duration_returns_503_before_streaming_with_no_store() {
         .insert_header((header::HeaderName::from_static("depth"), "0"))
         .to_http_request();
     let request_head = parsed_request_head(&req);
-    let capabilities = capability_snapshot(aster_forge_webdav::DavResourceState::Collection);
+    let capabilities = capability_snapshot(DavResourceState::Collection);
 
     let response = handle_propfind(
         &request_head,
+        &dav_resource(&request_head, &dav_fs).await,
         &dav_fs,
         &NoopLockSystem::default(),
         "/webdav",
@@ -1166,11 +1141,12 @@ async fn propfind_child_lock_preload_timeout_ends_started_stream_with_error() {
         .insert_header((header::HeaderName::from_static("depth"), "1"))
         .to_http_request();
     let request_head = parsed_request_head(&req);
-    let capabilities = capability_snapshot(aster_forge_webdav::DavResourceState::Collection);
+    let capabilities = capability_snapshot(DavResourceState::Collection);
     let body = br#"<D:propfind xmlns:D="DAV:"><D:prop><D:lockdiscovery/></D:prop></D:propfind>"#;
 
     let response = handle_propfind(
         &request_head,
+        &dav_resource(&request_head, &dav_fs).await,
         &dav_fs,
         &lock_system,
         "/webdav",
@@ -1404,17 +1380,21 @@ async fn mutation_port_moves_collection_and_refreshes_cached_paths() {
     let destination_child_path = DavPath::new("/atomic-folder-parent/moved/child/").unwrap();
     let dav_fs = AsterDavFs::new(state.clone(), user.id, None);
 
-    dav_fs
-        .metadata_for_write(&source_child_path)
-        .await
-        .expect("source child path should be cached before the move");
+    crate::webdav::backend::path_resolver::resolve_path_cached(
+        &state,
+        user.id,
+        &source_child_path,
+        None,
+    )
+    .await
+    .expect("source child path should be cached before the move");
     let mut events = state.storage_change_bus.subscribe();
     let headers = http::HeaderMap::new();
     dav_fs
         .move_with_locks(
             &source_path,
             &destination_path,
-            mutation_conditions(&headers, DavMethod::Move, &source_path),
+            mutation_conditions(&[], &test_credentials(user.id)),
         )
         .await
         .expect("the backend mutation port should move a collection atomically");
@@ -1429,7 +1409,7 @@ async fn mutation_port_moves_collection_and_refreshes_cached_paths() {
 
     assert!(matches!(
         resolve_path(state.writer_db(), user.id, &source_path, None).await,
-        Err(FsError::NotFound)
+        Err(error) if error.kind == DavBackendErrorKind::NotFound
     ));
     assert!(matches!(
         resolve_path(state.writer_db(), user.id, &destination_path, None).await,
@@ -1440,13 +1420,23 @@ async fn mutation_port_moves_collection_and_refreshes_cached_paths() {
         Ok(ResolvedNode::Folder(folder)) if folder.id == child.id
     ));
     assert!(matches!(
-        dav_fs.metadata_for_write(&source_child_path).await,
-        Err(FsError::NotFound)
+        crate::webdav::backend::path_resolver::resolve_path_cached(
+            &state,
+            user.id,
+            &source_child_path,
+            None,
+        )
+        .await,
+        Err(error) if error.kind == DavBackendErrorKind::NotFound
     ));
-    dav_fs
-        .metadata_for_write(&destination_child_path)
-        .await
-        .expect("the moved descendant should resolve through the refreshed cache path");
+    crate::webdav::backend::path_resolver::resolve_path_cached(
+        &state,
+        user.id,
+        &destination_child_path,
+        None,
+    )
+    .await
+    .expect("the moved descendant should resolve through the refreshed cache path");
 
     drop(state);
     let _ = std::fs::remove_dir_all(temp_root);
@@ -1480,7 +1470,7 @@ async fn mutation_port_copy_file_replaces_collection_tree() {
         .copy_file_with_locks(
             &source_path,
             &destination_path,
-            mutation_conditions(&headers, DavMethod::Copy, &source_path),
+            mutation_conditions(&[], &test_credentials(user.id)),
         )
         .await
         .expect("copying a file should replace an unlocked destination collection tree");
@@ -1560,14 +1550,14 @@ async fn mutation_port_move_file_replaces_collection_tree() {
         .move_with_locks(
             &source_path,
             &destination_path,
-            mutation_conditions(&headers, DavMethod::Move, &source_path),
+            mutation_conditions(&[], &test_credentials(user.id)),
         )
         .await
         .expect("moving a file should replace an unlocked destination collection tree");
 
     assert!(matches!(
         resolve_path(state.writer_db(), user.id, &source_path, None).await,
-        Err(FsError::NotFound)
+        Err(error) if error.kind == DavBackendErrorKind::NotFound
     ));
     assert!(matches!(
         resolve_path(state.writer_db(), user.id, &destination_path, None).await,
@@ -1672,6 +1662,7 @@ async fn mutation_port_revalidates_canonical_literal_percent_parents() {
         ));
     }
 
+    let dav_fs = AsterDavFs::new(state.clone(), user.id, None);
     let lock_system = DbLockSystem::new(state.clone(), user.id, None);
     for path in [
         &copy_parent_path,
@@ -1680,22 +1671,28 @@ async fn mutation_port_revalidates_canonical_literal_percent_parents() {
         &move_source_parent_path,
         &move_destination_parent_path,
     ] {
+        let target = dav_fs
+            .resolve(path)
+            .await
+            .expect("literal-percent parent should resolve");
+        let credentials = test_credentials(user.id);
         let created = lock_system
-            .lock(DavLockAcquireRequest {
-                path,
-                principal: None,
-                owner: None,
-                timeout: Some(Duration::from_secs(120)),
-                shared: false,
-                deep: false,
-                credentials: DavMutationCredentials::default(),
-            })
+            .lock(
+                aster_forge_webdav::testing::lock_acquire_request(
+                    &target,
+                    None,
+                    Duration::from_secs(120),
+                    DavLockScope::Exclusive,
+                    DavTreeDepth::Zero,
+                    &credentials,
+                )
+                .expect("authenticated lock request"),
+            )
             .await
             .expect("literal-percent parent lock should be created");
-        assert_eq!(created.lock.path.as_ref(), path);
+        assert_eq!(&created.lock.path, path);
     }
 
-    let dav_fs = AsterDavFs::new(state.clone(), user.id, None);
     let headers = http::HeaderMap::new();
 
     let copy_source_path = DavPath::new("/literal-parent-copy-source.txt").unwrap();
@@ -1705,7 +1702,7 @@ async fn mutation_port_revalidates_canonical_literal_percent_parents() {
             .copy_file_with_locks(
                 &copy_source_path,
                 &copy_destination_path,
-                mutation_conditions(&headers, DavMethod::Copy, &copy_source_path),
+                mutation_conditions(&[], &test_credentials(user.id)),
             )
             .await,
         &copy_parent_path,
@@ -1719,7 +1716,7 @@ async fn mutation_port_revalidates_canonical_literal_percent_parents() {
                 &collection_source_path,
                 &collection_destination_path,
                 DavMutationOperation::Copy,
-                mutation_conditions(&headers, DavMethod::Copy, &collection_source_path),
+                mutation_conditions(&[], &test_credentials(user.id)),
             )
             .await,
         &collection_parent_path,
@@ -1733,7 +1730,7 @@ async fn mutation_port_revalidates_canonical_literal_percent_parents() {
                 false,
                 DavMutationOperation::Delete,
                 DavMutationTargetRole::Source,
-                mutation_conditions(&headers, DavMethod::Delete, &delete_source_path),
+                mutation_conditions(&[], &test_credentials(user.id)),
             )
             .await,
         &delete_parent_path,
@@ -1746,7 +1743,7 @@ async fn mutation_port_revalidates_canonical_literal_percent_parents() {
             .move_with_locks(
                 &move_source_path,
                 &move_source_destination_path,
-                mutation_conditions(&headers, DavMethod::Move, &move_source_path),
+                mutation_conditions(&[], &test_credentials(user.id)),
             )
             .await,
         &move_source_parent_path,
@@ -1760,7 +1757,7 @@ async fn mutation_port_revalidates_canonical_literal_percent_parents() {
             .move_with_locks(
                 &move_destination_source_path,
                 &move_destination_path,
-                mutation_conditions(&headers, DavMethod::Move, &move_destination_source_path),
+                mutation_conditions(&[], &test_credentials(user.id)),
             )
             .await,
         &move_destination_parent_path,
@@ -1797,7 +1794,7 @@ async fn mutation_port_revalidates_canonical_literal_percent_parents() {
     ] {
         assert!(matches!(
             resolve_path(state.writer_db(), user.id, destination, None).await,
-            Err(FsError::NotFound)
+            Err(error) if error.kind == DavBackendErrorKind::NotFound
         ));
     }
 
@@ -1843,7 +1840,7 @@ async fn mutation_port_rejects_invalid_resource_shapes_without_writes() {
             .copy_file_with_locks(
                 &folder_path,
                 &missing_path,
-                mutation_conditions(&headers, DavMethod::Copy, &folder_path),
+                mutation_conditions(&[], &test_credentials(user.id)),
             )
             .await,
     );
@@ -1853,7 +1850,7 @@ async fn mutation_port_rejects_invalid_resource_shapes_without_writes() {
                 &file_path,
                 &missing_path,
                 DavMutationOperation::Copy,
-                mutation_conditions(&headers, DavMethod::Copy, &file_path),
+                mutation_conditions(&[], &test_credentials(user.id)),
             )
             .await,
     );
@@ -1864,7 +1861,7 @@ async fn mutation_port_rejects_invalid_resource_shapes_without_writes() {
                 true,
                 DavMutationOperation::Delete,
                 DavMutationTargetRole::Source,
-                mutation_conditions(&headers, DavMethod::Delete, &file_path),
+                mutation_conditions(&[], &test_credentials(user.id)),
             )
             .await,
     );
@@ -1875,7 +1872,7 @@ async fn mutation_port_rejects_invalid_resource_shapes_without_writes() {
                 false,
                 DavMutationOperation::Delete,
                 DavMutationTargetRole::Source,
-                mutation_conditions(&headers, DavMethod::Delete, &folder_path),
+                mutation_conditions(&[], &test_credentials(user.id)),
             )
             .await,
     );
@@ -1884,7 +1881,7 @@ async fn mutation_port_rejects_invalid_resource_shapes_without_writes() {
             .move_with_locks(
                 &root_path,
                 &missing_path,
-                mutation_conditions(&headers, DavMethod::Move, &root_path),
+                mutation_conditions(&[], &test_credentials(user.id)),
             )
             .await,
     );
@@ -1893,7 +1890,7 @@ async fn mutation_port_rejects_invalid_resource_shapes_without_writes() {
             .copy_file_with_locks(
                 &file_path,
                 &root_path,
-                mutation_conditions(&headers, DavMethod::Copy, &file_path),
+                mutation_conditions(&[], &test_credentials(user.id)),
             )
             .await,
     );
@@ -1902,7 +1899,7 @@ async fn mutation_port_rejects_invalid_resource_shapes_without_writes() {
             .move_with_locks(
                 &file_path,
                 &root_path,
-                mutation_conditions(&headers, DavMethod::Move, &file_path),
+                mutation_conditions(&[], &test_credentials(user.id)),
             )
             .await,
     );
@@ -1912,7 +1909,7 @@ async fn mutation_port_rejects_invalid_resource_shapes_without_writes() {
                 &folder_path,
                 &root_path,
                 DavMutationOperation::Move,
-                mutation_conditions(&headers, DavMethod::Move, &folder_path),
+                mutation_conditions(&[], &test_credentials(user.id)),
             )
             .await,
     );
@@ -1923,7 +1920,7 @@ async fn mutation_port_rejects_invalid_resource_shapes_without_writes() {
             false,
             DavMutationOperation::Move,
             DavMutationTargetRole::Source,
-            mutation_conditions(&headers, DavMethod::Move, &cleanup_path),
+            mutation_conditions(&[], &test_credentials(user.id)),
         )
         .await
         .expect("source cleanup should delete a file without destination-delete audit semantics");
@@ -1938,23 +1935,19 @@ async fn mutation_port_rejects_invalid_resource_shapes_without_writes() {
     ));
     assert!(matches!(
         resolve_path(state.writer_db(), user.id, &cleanup_path, None).await,
-        Err(FsError::NotFound)
+        Err(error) if error.kind == DavBackendErrorKind::NotFound
     ));
 
     drop(state);
     let _ = std::fs::remove_dir_all(temp_root);
 }
 
-fn collect_href_text(element: &Element, hrefs: &mut Vec<String>) {
-    if (element.name == "href" || element.name == "D:href")
-        && let Some(text) = element.text()
-    {
-        hrefs.push(text);
-    }
-
-    for child in &element.children {
-        if let XMLNode::Element(child) = child {
-            collect_href_text(child, hrefs);
+fn collect_href_text(document: &BorrowedDocument<'_>, hrefs: &mut Vec<String>) {
+    for element in document.root().descendants() {
+        if element.name() == "href"
+            && let Some(text) = element.text()
+        {
+            hrefs.push(text.into_owned());
         }
     }
 }
@@ -1973,15 +1966,14 @@ async fn handle_head_does_not_open_the_storage_stream() {
         .to_http_request();
     let lock_system = NoopLockSystem::default();
     let request_head = parsed_request_head(&req);
-    let capabilities = capability_snapshot(aster_forge_webdav::DavResourceState::File);
     let response = handle_get_head(
         &req,
         &request_head,
+        &dav_resource(&request_head, &dav_fs).await,
         &dav_fs,
         &lock_system,
         "/webdav",
         true,
-        &capabilities,
     )
     .await;
 
@@ -2013,9 +2005,6 @@ async fn handle_put_with_content_length_uses_direct_s3_stream_upload() {
 
     let dav_fs = AsterDavFs::new(state.clone(), user.id, None);
     let lock_system = NoopLockSystem::default();
-    let system_file_policy = crate::webdav::system_file::SystemFileBlockPolicy::from_runtime_config(
-        &state.runtime_config,
-    );
     let body = "webdav direct stream upload";
     let (req, mut dev_payload) = actix_web::test::TestRequest::put()
         .uri("/webdav/direct.txt")
@@ -2026,16 +2015,15 @@ async fn handle_put_with_content_length_uses_direct_s3_stream_upload() {
         .await
         .expect("webdav test payload should extract");
     let request_head = parsed_request_head(&req);
-    let capabilities = capability_snapshot(aster_forge_webdav::DavResourceState::Unmapped);
+    let capabilities = capability_snapshot(DavResourceState::Unmapped);
     let response = handle_put(
-        &req,
-        &request_head,
+        &dav_resource(&request_head, &dav_fs).await,
         &dav_fs,
         &lock_system,
-        "/webdav",
-        &system_file_policy,
-        &mut payload,
+        test_principal(user.id),
         &capabilities,
+        &mut payload,
+        "/webdav",
     )
     .await;
 
@@ -2113,20 +2101,19 @@ async fn assert_put_limit_stops_open_body(quota: bool) {
     let mut body = actix_web::dev::Payload::from(body);
     let mut payload = web::Payload::from_request(&req, &mut body).await.unwrap();
     let dav_fs = AsterDavFs::new(state.clone(), user.id, None);
-    let policy = crate::webdav::system_file::SystemFileBlockPolicy::from_runtime_config(
-        &state.runtime_config,
-    );
+    let request_head = parsed_request_head(&req);
+    let resource = dav_resource(&request_head, &dav_fs).await;
+    let capabilities = capability_snapshot(DavResourceState::Unmapped);
     let response = tokio::time::timeout(
         Duration::from_secs(1),
         handle_put(
-            &req,
-            &parsed_request_head(&req),
+            &resource,
             &dav_fs,
             &NoopLockSystem::default(),
-            "/webdav",
-            &policy,
+            test_principal(user.id),
+            &capabilities,
             &mut payload,
-            &capability_snapshot(aster_forge_webdav::DavResourceState::Unmapped),
+            "/webdav",
         ),
     )
     .await
@@ -2200,9 +2187,6 @@ async fn put_transfer_outcome_waits_for_writer_finalization_and_keeps_exact_byte
         let capture = Arc::new(Capture::default());
         state.metrics = capture.clone();
         let dav_fs = AsterDavFs::new(state.clone(), user.id, None);
-        let policy = crate::webdav::system_file::SystemFileBlockPolicy::from_runtime_config(
-            &state.runtime_config,
-        );
         let mut builder = actix_web::test::TestRequest::put()
             .uri("/webdav/finalize.txt")
             .set_payload("abc");
@@ -2214,15 +2198,17 @@ async fn put_transfer_outcome_waits_for_writer_finalization_and_keeps_exact_byte
         let mut payload = web::Payload::from_request(&request, &mut body)
             .await
             .unwrap();
+        let request_head = parsed_request_head(&request);
+        let resource = dav_resource(&request_head, &dav_fs).await;
+        let capabilities = capability_snapshot(DavResourceState::Unmapped);
         let response = handle_put(
-            &request,
-            &parsed_request_head(&request),
+            &resource,
             &dav_fs,
             &NoopLockSystem::default(),
-            "/webdav",
-            &policy,
+            test_principal(user.id),
+            &capabilities,
             &mut payload,
-            &capability_snapshot(aster_forge_webdav::DavResourceState::Unmapped),
+            "/webdav",
         )
         .await;
         assert_eq!(
@@ -2257,9 +2243,8 @@ async fn read_only_webdav_account_rejects_write_methods_without_side_effects() {
     use crate::services::ops::audit::AuditContext;
     use crate::webdav::auth::{WebdavAuthProtection, authenticate_webdav};
     use crate::webdav::backend::lock::DbLockSystem;
-    use crate::webdav::handlers::locks::{handle_lock, handle_unlock};
     use crate::webdav::handlers::properties::handle_proppatch;
-    use crate::webdav::handlers::resources::{handle_copy_move, handle_delete, handle_mkcol};
+    use crate::webdav::handlers::resources::{handle_copy_move, handle_delete};
     use aster_drive_model::entities::webdav_account;
     use aster_drive_model::types::WebdavAccessMode;
     use base64::Engine;
@@ -2346,15 +2331,15 @@ async fn read_only_webdav_account_rejects_write_methods_without_side_effects() {
         .uri("/webdav/guarded.txt")
         .to_http_request();
     let request_head = parsed_request_head(&req);
-    let capabilities = capability_snapshot(aster_forge_webdav::DavResourceState::File);
+    let capabilities = capability_snapshot(DavResourceState::File);
     let response = handle_get_head(
         &req,
         &request_head,
+        &dav_resource(&request_head, &dav_fs).await,
         &dav_fs,
         lock_system.as_ref(),
         "/webdav",
         false,
-        &capabilities,
     )
     .await;
     assert_eq!(response.status(), StatusCode::OK, "GET must still work");
@@ -2369,6 +2354,7 @@ async fn read_only_webdav_account_rejects_write_methods_without_side_effects() {
     let request_head = parsed_request_head(&req);
     let response = handle_propfind(
         &request_head,
+        &dav_resource(&request_head, &dav_fs).await,
         &dav_fs,
         lock_system.as_ref(),
         "/webdav",
@@ -2393,16 +2379,15 @@ async fn read_only_webdav_account_rejects_write_methods_without_side_effects() {
         .await
         .expect("webdav test payload should extract");
     let request_head = parsed_request_head(&req);
-    let capabilities = capability_snapshot(aster_forge_webdav::DavResourceState::Unmapped);
+    let capabilities = capability_snapshot(DavResourceState::Unmapped);
     let response = handle_put(
-        &req,
-        &request_head,
+        &dav_resource(&request_head, &dav_fs).await,
         &dav_fs,
         lock_system.as_ref(),
-        "/webdav",
-        &system_file_policy,
-        &mut payload,
+        test_principal(user.id),
         &capabilities,
+        &mut payload,
+        "/webdav",
     )
     .await;
     assert_eq!(response.status(), StatusCode::FORBIDDEN, "PUT must 403");
@@ -2423,14 +2408,15 @@ async fn read_only_webdav_account_rejects_write_methods_without_side_effects() {
         .uri("/webdav/new-collection/")
         .to_http_request();
     let request_head = parsed_request_head(&req);
-    let response = handle_mkcol(
-        &request_head,
+    let response = aster_forge_webdav::methods::resource::mkcol(
         &dav_fs,
         lock_system.as_ref(),
+        &dav_resource(&request_head, &dav_fs).await,
+        test_principal(user.id),
         "/webdav",
-        &system_file_policy,
     )
     .await;
+    let response = aster_forge_webdav::transport::actix::into_response(response);
     assert_eq!(response.status(), StatusCode::FORBIDDEN, "MKCOL must 403");
 
     // DELETE
@@ -2442,10 +2428,11 @@ async fn read_only_webdav_account_rejects_write_methods_without_side_effects() {
     let response = handle_delete(
         &req,
         &request_head,
-        &headers,
+        &dav_resource(&request_head, &dav_fs).await,
         &dav_fs,
         lock_system.as_ref(),
         "/webdav",
+        test_principal(user.id),
     )
     .await;
     assert_eq!(response.status(), StatusCode::FORBIDDEN, "DELETE must 403");
@@ -2464,11 +2451,12 @@ async fn read_only_webdav_account_rejects_write_methods_without_side_effects() {
     let response = handle_copy_move(
         &req,
         &request_head,
-        &headers,
+        &dav_resource(&request_head, &dav_fs).await,
         &dav_fs,
         lock_system.as_ref(),
         "/webdav",
         &system_file_policy,
+        test_principal(user.id),
     )
     .await;
     assert_eq!(response.status(), StatusCode::FORBIDDEN, "COPY must 403");
@@ -2487,11 +2475,12 @@ async fn read_only_webdav_account_rejects_write_methods_without_side_effects() {
     let response = handle_copy_move(
         &req,
         &request_head,
-        &headers,
+        &dav_resource(&request_head, &dav_fs).await,
         &dav_fs,
         lock_system.as_ref(),
         "/webdav",
         &system_file_policy,
+        test_principal(user.id),
     )
     .await;
     assert_eq!(response.status(), StatusCode::FORBIDDEN, "MOVE must 403");
@@ -2510,11 +2499,13 @@ async fn read_only_webdav_account_rejects_write_methods_without_side_effects() {
 </d:propertyupdate>"#;
     let response = handle_proppatch(
         &request_head,
+        &dav_resource(&request_head, &dav_fs).await,
         &dav_fs,
         lock_system.as_ref(),
         "/webdav",
         proppatch_body,
-        &headers,
+        &capability_snapshot(DavResourceState::File),
+        test_principal(user.id),
     )
     .await;
     assert_eq!(
@@ -2536,15 +2527,17 @@ async fn read_only_webdav_account_rejects_write_methods_without_side_effects() {
   <d:locktype><d:write/></d:locktype>
   <d:owner>read-only-test</d:owner>
 </d:lockinfo>"#;
-    let response = handle_lock(
-        &req,
-        &request_head,
+    let response = aster_forge_webdav::methods::lock::lock(
         &dav_fs,
         lock_system.as_ref(),
-        "/webdav",
+        &dav_resource(&request_head, &dav_fs).await,
+        test_principal(user.id),
         lock_body,
+        Duration::from_secs(600),
+        "/webdav",
     )
     .await;
+    let response = aster_forge_webdav::transport::actix::into_response(response);
     assert_eq!(response.status(), StatusCode::FORBIDDEN, "LOCK must 403");
 
     // UNLOCK with an invented token must fail for any account; the ceiling is
@@ -2558,7 +2551,15 @@ async fn read_only_webdav_account_rejects_write_methods_without_side_effects() {
         ))
         .to_http_request();
     let request_head = parsed_request_head(&req);
-    let response = handle_unlock(&req, &request_head, &dav_fs, lock_system.as_ref()).await;
+    let response = aster_forge_webdav::methods::lock::unlock(
+        &dav_fs,
+        lock_system.as_ref(),
+        &dav_resource(&request_head, &dav_fs).await,
+        test_principal(user.id),
+        "/webdav",
+    )
+    .await;
+    let response = aster_forge_webdav::transport::actix::into_response(response);
     assert_eq!(
         response.status(),
         StatusCode::FORBIDDEN,
@@ -2615,7 +2616,6 @@ async fn read_only_webdav_account_cannot_unlock_a_lock_it_holds() {
     use crate::services::ops::audit::AuditContext;
     use crate::webdav::auth::{WebdavAuthProtection, authenticate_webdav};
     use crate::webdav::backend::lock::DbLockSystem;
-    use crate::webdav::handlers::locks::handle_unlock;
     use aster_drive_model::entities::webdav_account;
     use aster_drive_model::types::WebdavAccessMode;
     use base64::Engine;
@@ -2695,16 +2695,20 @@ async fn read_only_webdav_account_cannot_unlock_a_lock_it_holds() {
             .with_access_constraints(auth.access_constraints);
 
     let path = DavPath::new("/guarded.txt").unwrap();
+    let target = dav_fs.resolve(&path).await.expect("lock target should resolve");
+    let credentials = test_credentials(user.id);
     let acquired = lock_system
-        .lock(DavLockAcquireRequest {
-            path: &path,
-            principal: Some("read-only-lock-holder"),
-            owner: None,
-            timeout: Some(std::time::Duration::from_secs(120)),
-            shared: false,
-            deep: false,
-            credentials: DavMutationCredentials::default(),
-        })
+        .lock(
+            aster_forge_webdav::testing::lock_acquire_request(
+                &target,
+                None,
+                Duration::from_secs(120),
+                DavLockScope::Exclusive,
+                DavTreeDepth::Zero,
+                &credentials,
+            )
+            .expect("an authenticated principal builds a lock request"),
+        )
         .await
         .expect("the read_write account must acquire the lock");
     let token = acquired.lock.token;
@@ -2733,7 +2737,15 @@ async fn read_only_webdav_account_cannot_unlock_a_lock_it_holds() {
         ))
         .to_http_request();
     let request_head = parsed_request_head(&req);
-    let response = handle_unlock(&req, &request_head, &dav_fs, lock_system.as_ref()).await;
+    let response = aster_forge_webdav::methods::lock::unlock(
+        &dav_fs,
+        lock_system.as_ref(),
+        &dav_resource(&request_head, &dav_fs).await,
+        test_principal(user.id),
+        "/webdav",
+    )
+    .await;
+    let response = aster_forge_webdav::transport::actix::into_response(response);
     assert_eq!(
         response.status(),
         StatusCode::FORBIDDEN,

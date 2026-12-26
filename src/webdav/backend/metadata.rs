@@ -3,7 +3,7 @@
 use std::time::SystemTime;
 
 use aster_drive_model::entities::{file, file_revision, folder};
-use aster_forge_webdav::{DavMetaData, FsResult};
+use aster_forge_webdav::ports::backend::{DavEntityTag, DavMetaData};
 
 /// 将 chrono DateTimeUtc 转换为 SystemTime
 pub(crate) fn to_system_time(dt: chrono::DateTime<chrono::Utc>) -> SystemTime {
@@ -20,7 +20,7 @@ pub struct AsterDavMeta {
     len: u64,
     modified: SystemTime,
     created: SystemTime,
-    etag: Option<String>,
+    etag: Option<DavEntityTag>,
     content_type: Option<String>,
     file: Option<file::Model>,
 }
@@ -44,7 +44,10 @@ impl AsterDavMeta {
             len: 0,
             modified: to_system_time(folder.updated_at),
             created: to_system_time(folder.created_at),
-            etag: Some(format!("dir-{}", folder.updated_at.timestamp())),
+            // A collection's timestamp changes at second precision and cannot be a strong
+            // validator (RFC 9110 §8.8.3). Forge's DavEntityTag models strong tags only, so a
+            // collection advertises no ETag instead of a strong tag that may collide.
+            etag: None,
             content_type: None,
             file: None,
         }
@@ -56,7 +59,7 @@ impl AsterDavMeta {
             len: u64::try_from(file.size).unwrap_or_default(),
             modified: to_system_time(file.updated_at),
             created: to_system_time(file.created_at),
-            etag: Some(revision_etag),
+            etag: DavEntityTag::new(revision_etag).ok(),
             content_type: Some(file.mime_type.clone()),
             file: Some(file.clone()),
         }
@@ -68,7 +71,7 @@ impl AsterDavMeta {
             len: u64::try_from(revision.logical_size).unwrap_or_default(),
             modified: to_system_time(revision.created_at),
             created: to_system_time(revision.created_at),
-            etag: Some(revision.etag.clone()),
+            etag: DavEntityTag::new(revision.etag.clone()).ok(),
             content_type: revision
                 .mime_type
                 .clone()
@@ -83,19 +86,19 @@ impl AsterDavMeta {
 }
 
 impl DavMetaData for AsterDavMeta {
-    fn len(&self) -> u64 {
+    fn content_length(&self) -> u64 {
         self.len
     }
 
-    fn modified(&self) -> FsResult<SystemTime> {
-        Ok(self.modified)
+    fn modified(&self) -> Option<SystemTime> {
+        Some(self.modified)
     }
 
     fn is_dir(&self) -> bool {
         self.is_dir
     }
 
-    fn etag(&self) -> Option<String> {
+    fn etag(&self) -> Option<DavEntityTag> {
         self.etag.clone()
     }
 
@@ -103,7 +106,7 @@ impl DavMetaData for AsterDavMeta {
         self.content_type.as_deref()
     }
 
-    fn created(&self) -> FsResult<SystemTime> {
-        Ok(self.created)
+    fn created(&self) -> Option<SystemTime> {
+        Some(self.created)
     }
 }

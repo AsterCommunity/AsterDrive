@@ -506,7 +506,7 @@ pub(crate) async fn update(
             "at least one of root_folder_id, access_mode, is_active must be provided",
         ));
     }
-    transaction::with_effects(
+    transaction::with_transaction_effects(
         state.writer_db(),
         CommitEffects::new(state),
         async |txn, effects| {

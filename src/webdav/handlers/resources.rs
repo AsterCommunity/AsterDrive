@@ -1,22 +1,47 @@
-//! WebDAV resource mutation handlers: MKCOL, DELETE, COPY, MOVE.
+//! WebDAV resource mutation handlers: DELETE, COPY, MOVE.
 
 use actix_web::http::StatusCode;
 use actix_web::{HttpRequest, HttpResponse};
-use aster_forge_webdav::{
-    DavBackendError, DavBackendErrorKind, DavConditionalOutcome, DavConditionalResource,
-    DavCopyMoveMethod, DavDirectoryPageLimits, DavMetaData, DavMethod, DavMutationCommand,
-    DavMutationExecutorLimits, DavMutationOperation, DavMutationPlanError, DavMutationPort,
-    DavMutationRequest, DavMutationStepError, DavMutationStepKind, DavNeverCancelled,
-    DavRequestHead, DavResourceKind, DavResponse, DavTraversalLimits, collection_created_response,
-    execute_recursive_mutation, mutation_outcome_response, mutation_plan_error_response,
-    plan_copy_move_request, validate_collection_create_target, validate_delete_target,
+use aster_forge_webdav::methods::mutation::{
+    DavMutationCommand, DavMutationExecutorLimits, DavMutationOperation, DavMutationPort,
+    DavMutationRequest, DavMutationStepError, DavMutationStepKind, DavMutationTargetRole,
+    DavTreeTransfer, DavTreeTransferOutcome, execute_recursive_mutation,
+    mutation_outcome_response,
+};
+use aster_forge_webdav::methods::resource::{
+    DavCopyMoveMethod, DavMutationPlanError, enforce_parent_collection, mutation_plan_error_response,
+    parent_collection_error_response, plan_copy_move_request, resolve_parent, validate_delete_target,
+};
+use aster_forge_webdav::methods::traversal::{
+    DavDirectoryPageLimits, DavNeverCancelled, DavTraversalLimits,
 };
 
-use crate::services::files::folder::FolderTreeTraversalLimits;
-use crate::webdav::{
-    backend, ensure_system_file_name_allowed, fs_error_response, responses, system_file,
+use aster_forge_webdav::methods::conditional::{
+    DavConditionalOutcome, DavConditionalResource, plan_http_conditionals,
 };
-use aster_forge_webdav::{DavFileSystem, DavLockSystem, FsError};
+use aster_forge_webdav::ports::backend::{
+    DavBackendError, DavBackendErrorKind, DavLockSystem, DavMetaData, DavRequestResource,
+    DavResourceKind,
+};
+use aster_forge_webdav::ports::credential::{DavPrincipal, resolve_mutation_credentials};
+use aster_forge_webdav::wire::headers::{DavOverwrite, DavTreeDepth};
+use aster_forge_webdav::wire::request::{DavMethod, DavRequestHead};
+use aster_forge_webdav::wire::response::{
+    DavResponse, backend_error_response, conditional_plan_error_response,
+    if_evaluation_error_response,
+};
+use aster_forge_webdav::methods::lock::{
+    enforce_parent_unlocked, enforce_unlocked, write_error_response,
+};
+use aster_forge_webdav::wire::multistatus::DavMultiStatusLimits;
+use aster_forge_utils::http_validators::Existence;
+
+use crate::services::files::folder::FolderTreeTraversalLimits;
+use crate::webdav::backend::{
+    AsterDavFs, AsterDavMutationError, DavMutationConditions, DriveDavTarget, DriveDavTargetState,
+    to_backend_error,
+};
+use crate::webdav::{ensure_system_file_name_allowed, responses, system_file};
 
 const MUTATION_DIRECTORY_PAGE_ENTRIES: usize = 256;
 const MUTATION_DIRECTORY_MAXIMUM_PAGES: usize = 40;
@@ -36,51 +61,50 @@ pub(crate) const MUTATION_FOLDER_TREE_LIMITS: FolderTreeTraversalLimits =
     );
 
 struct AsterDavMutationPort<'a> {
-    dav_fs: &'a backend::AsterDavFs,
-    request_head: &'a DavRequestHead,
-    prefix: &'a str,
-    http_headers: &'a http::HeaderMap,
+    dav_fs: &'a AsterDavFs,
+    conditions: DavMutationConditions<'a>,
 }
 
 impl DavMutationPort for AsterDavMutationPort<'_> {
+    async fn transfer_tree(
+        &self,
+        transfer: DavTreeTransfer<'_>,
+    ) -> Result<DavTreeTransferOutcome, DavMutationStepError> {
+        self.dav_fs
+            .transfer_tree_with_locks(transfer, self.conditions)
+            .await
+            .map_err(|error| mutation_step_error(DavMutationTargetRole::Destination, error))
+    }
+
     async fn execute(&self, command: DavMutationCommand) -> Result<(), DavMutationStepError> {
-        let affected_path = command.affected_path().clone();
-        let conditions = backend::DavMutationConditions {
-            prefix: self.prefix,
-            if_header: self.request_head.if_header.as_ref(),
-            request_scheme: &self.request_head.origin.scheme,
-            request_host: &self.request_head.origin.host,
-            http_headers: self.http_headers,
-            http_method: self.request_head.method,
-            http_target: &self.request_head.target,
-        };
+        let role = command.role;
         let result = match command.step {
             DavMutationStepKind::CopyFile => {
                 let Some(destination) = command.destination.as_ref() else {
-                    return Err(DavMutationStepError::backend(affected_path));
+                    return Err(DavMutationStepError::backend(role));
                 };
                 self.dav_fs
-                    .copy_file_with_locks(&command.source, destination, conditions)
+                    .copy_file_with_locks(&command.source, destination, self.conditions)
                     .await
             }
             DavMutationStepKind::MoveFile => {
                 let Some(destination) = command.destination.as_ref() else {
-                    return Err(DavMutationStepError::backend(affected_path));
+                    return Err(DavMutationStepError::backend(role));
                 };
                 self.dav_fs
-                    .move_with_locks(&command.source, destination, conditions)
+                    .move_with_locks(&command.source, destination, self.conditions)
                     .await
             }
             DavMutationStepKind::PrepareCollection => {
                 let Some(destination) = command.destination.as_ref() else {
-                    return Err(DavMutationStepError::backend(affected_path));
+                    return Err(DavMutationStepError::backend(role));
                 };
                 self.dav_fs
                     .prepare_collection_with_locks(
                         &command.source,
                         destination,
                         command.operation,
-                        conditions,
+                        self.conditions,
                     )
                     .await
             }
@@ -90,8 +114,8 @@ impl DavMutationPort for AsterDavMutationPort<'_> {
                         &command.source,
                         false,
                         command.operation,
-                        command.role,
-                        conditions,
+                        role,
+                        self.conditions,
                     )
                     .await
             }
@@ -101,36 +125,32 @@ impl DavMutationPort for AsterDavMutationPort<'_> {
                         &command.source,
                         true,
                         command.operation,
-                        command.role,
-                        conditions,
+                        role,
+                        self.conditions,
                     )
                     .await
             }
         };
-        result.map_err(|error| mutation_step_error(affected_path, error))
+        result.map_err(|error| mutation_step_error(role, error))
     }
 }
 
 fn mutation_step_error(
-    affected_path: aster_forge_webdav::DavPath,
-    error: backend::AsterDavMutationError,
+    role: DavMutationTargetRole,
+    error: AsterDavMutationError,
 ) -> DavMutationStepError {
     match error {
-        backend::AsterDavMutationError::FileSystem(error) => {
-            let backend_error = error.into();
-            DavMutationStepError::from_backend(affected_path, &backend_error)
+        AsterDavMutationError::FileSystem(error) => {
+            DavMutationStepError::from_backend(role, &error)
         }
-        backend::AsterDavMutationError::Locked(lock_root) => {
-            DavMutationStepError::locked(affected_path, lock_root)
+        AsterDavMutationError::Locked(refusal) => DavMutationStepError::Locked(refusal),
+        AsterDavMutationError::Conflict => {
+            DavMutationStepError::status(role, StatusCode::CONFLICT.as_u16())
         }
-        backend::AsterDavMutationError::Conflict => DavMutationStepError::from_backend(
-            affected_path,
-            &DavBackendError::new(DavBackendErrorKind::Conflict),
-        ),
-        backend::AsterDavMutationError::PreconditionFailed => {
-            DavMutationStepError::status(affected_path, StatusCode::PRECONDITION_FAILED.as_u16())
+        AsterDavMutationError::PreconditionFailed => {
+            DavMutationStepError::status(role, StatusCode::PRECONDITION_FAILED.as_u16())
         }
-        backend::AsterDavMutationError::Backend => DavMutationStepError::backend(affected_path),
+        AsterDavMutationError::Backend => DavMutationStepError::backend(role),
     }
 }
 
@@ -148,27 +168,22 @@ const fn mutation_executor_limits() -> DavMutationExecutorLimits {
     )
 }
 
-fn enforce_http_conditionals(
-    headers: &actix_web::http::header::HeaderMap,
-    method: DavMethod,
-    metadata: &dyn DavMetaData,
-) -> Result<Option<DavResponse>, aster_forge_webdav::DavConditionalPlanError> {
-    let last_modified = metadata.modified().ok();
-    let etag = metadata.etag();
-    let headers = aster_forge_webdav::actix::convert_header_map(headers)?;
-    let plan = aster_forge_webdav::plan_http_conditionals(
-        method,
-        &headers,
-        DavConditionalResource {
-            exists: true,
-            etag: etag.as_deref(),
-            last_modified,
-        },
-    )?;
+fn forge_response(response: DavResponse) -> HttpResponse {
+    aster_forge_webdav::transport::actix::into_response(response)
+}
+
+fn conditional_response(
+    plan: &aster_forge_webdav::methods::conditional::DavConditionalPlan,
+    method: &DavMethod,
+) -> Option<HttpResponse> {
     let status = match plan.outcome {
-        DavConditionalOutcome::Proceed => return Ok(None),
-        DavConditionalOutcome::NotModified => http::StatusCode::NOT_MODIFIED,
-        DavConditionalOutcome::PreconditionFailed => http::StatusCode::PRECONDITION_FAILED,
+        DavConditionalOutcome::Proceed => return None,
+        DavConditionalOutcome::NotModified if matches!(method, DavMethod::Get | DavMethod::Head) => {
+            StatusCode::NOT_MODIFIED
+        }
+        DavConditionalOutcome::NotModified | DavConditionalOutcome::PreconditionFailed => {
+            StatusCode::PRECONDITION_FAILED
+        }
     };
     let mut response = DavResponse::empty(status);
     response.headers.insert(
@@ -176,318 +191,257 @@ fn enforce_http_conditionals(
         http::HeaderValue::from_static("no-store"),
     );
     plan.apply_response_headers(status, &mut response.headers);
-    Ok(Some(response))
+    Some(forge_response(response))
 }
 
-pub(crate) async fn handle_mkcol(
-    request_head: &DavRequestHead,
-    dav_fs: &backend::AsterDavFs,
-    lock_system: &dyn DavLockSystem,
-    prefix: &str,
-    system_file_policy: &system_file::SystemFileBlockPolicy,
-) -> HttpResponse {
-    let path = request_head.target.clone();
-    let relative = path.as_str().to_owned();
-    if let Err(error) = validate_collection_create_target(&relative) {
-        return aster_forge_webdav::actix::into_response(mutation_plan_error_response(error));
-    }
-    if let Err(error) = ensure_system_file_name_allowed(system_file_policy, &relative) {
-        return error.into_response();
-    }
+fn resolve_http_headers(req: &HttpRequest) -> Result<http::HeaderMap, HttpResponse> {
+    aster_forge_webdav::transport::actix::convert_header_map(req.headers()).map_err(|error| {
+        aster_forge_webdav::transport::actix::protocol_error_response(&error)
+    })
+}
 
-    if let Err(response) = aster_forge_webdav::enforce_parent_collection(dav_fs, &path).await {
-        return aster_forge_webdav::actix::parent_collection_error_response(response);
-    }
-    let request_scheme = request_head.origin.scheme.as_str();
-    let request_host = request_head.origin.host.as_str();
-    if let Err(resp) = aster_forge_webdav::actix::enforce_if_header_with_backends(
-        request_head.if_header.as_ref(),
-        dav_fs,
-        lock_system,
-        &path,
-        prefix,
-        request_scheme,
-        request_host,
-    )
-    .await
-    {
-        return crate::webdav::if_evaluation_error_response(resp);
-    }
-    let mut credentials = match aster_forge_webdav::actix::enforce_unlocked(
-        lock_system,
-        &path,
-        false,
-        prefix,
-        request_head.if_header.as_ref(),
-        request_scheme,
-        request_host,
-    )
-    .await
-    {
-        Ok(credentials) => credentials,
-        Err(error) => {
-            return crate::webdav::lock_enforcement_error_response(error, prefix);
-        }
-    };
-    let parent_credentials = match aster_forge_webdav::actix::enforce_parent_unlocked(
-        lock_system,
-        &path,
-        prefix,
-        request_head.if_header.as_ref(),
-        request_scheme,
-        request_host,
-    )
-    .await
-    {
-        Ok(credentials) => credentials,
-        Err(error) => {
-            return crate::webdav::lock_enforcement_error_response(error, prefix);
-        }
-    };
-    credentials.merge(parent_credentials);
-
-    match dav_fs.create_dir(&path, credentials).await {
-        Ok(()) => match collection_created_response(prefix, &path) {
-            Ok(response) => aster_forge_webdav::actix::into_response(response),
-            Err(_) => responses::empty(StatusCode::INTERNAL_SERVER_ERROR),
-        },
-        Err(FsError::Exists) => aster_forge_webdav::actix::into_response(
-            mutation_plan_error_response(DavMutationPlanError::MethodNotAllowed),
-        ),
-        Err(FsError::NotFound) => aster_forge_webdav::actix::into_response(
-            mutation_plan_error_response(DavMutationPlanError::Conflict),
-        ),
-        Err(err) => fs_error_response(err),
+fn resource_kind(meta: &impl DavMetaData) -> DavResourceKind {
+    if meta.is_dir() {
+        DavResourceKind::Collection
+    } else {
+        DavResourceKind::File
     }
 }
 
-pub(crate) async fn handle_delete(
+pub(crate) async fn handle_delete<L: DavLockSystem<Target = DriveDavTarget>>(
     req: &HttpRequest,
     request_head: &DavRequestHead,
-    http_headers: &http::HeaderMap,
-    dav_fs: &backend::AsterDavFs,
-    lock_system: &dyn DavLockSystem,
+    resource: &DavRequestResource<'_, DriveDavTarget>,
+    dav_fs: &AsterDavFs,
+    lock_system: &L,
     prefix: &str,
+    principal: DavPrincipal,
 ) -> HttpResponse {
     let Some(depth) = request_head.depth else {
         return responses::empty(StatusCode::INTERNAL_SERVER_ERROR);
     };
-    let path = request_head.target.clone();
-
-    let meta = match dav_fs.metadata_for_write(&path).await {
-        Ok(meta) => meta,
-        Err(err) => return fs_error_response(err),
+    let path = request_head.target().clone();
+    let headers = match resolve_http_headers(req) {
+        Ok(headers) => headers,
+        Err(response) => return response,
     };
-    let resource_kind = if meta.is_dir() {
-        DavResourceKind::Collection
-    } else {
-        DavResourceKind::File
-    };
-    if let Err(error) = validate_delete_target(resource_kind, depth) {
-        return aster_forge_webdav::actix::into_response(mutation_plan_error_response(error));
-    }
-    match enforce_http_conditionals(req.headers(), DavMethod::Delete, &meta) {
-        Ok(None) => {}
-        Ok(Some(response)) => return aster_forge_webdav::actix::into_response(response),
-        Err(error) => {
-            return aster_forge_webdav::actix::into_response(
-                aster_forge_webdav::conditional_plan_error_response(&error),
-            );
-        }
-    }
-    let request_scheme = request_head.origin.scheme.as_str();
-    let request_host = request_head.origin.host.as_str();
-    if let Err(resp) = aster_forge_webdav::actix::enforce_if_header_with_backends(
-        request_head.if_header.as_ref(),
-        dav_fs,
-        lock_system,
-        &path,
-        prefix,
-        request_scheme,
-        request_host,
-    )
-    .await
-    {
-        return crate::webdav::if_evaluation_error_response(resp);
-    }
-    if let Err(resp) = aster_forge_webdav::actix::enforce_unlocked(
-        lock_system,
-        &path,
-        false,
-        prefix,
-        request_head.if_header.as_ref(),
-        request_scheme,
-        request_host,
-    )
-    .await
-    {
-        return crate::webdav::lock_enforcement_error_response(resp, prefix);
-    }
-    if let Err(resp) = aster_forge_webdav::actix::enforce_parent_unlocked(
-        lock_system,
-        &path,
-        prefix,
-        request_head.if_header.as_ref(),
-        request_scheme,
-        request_host,
-    )
-    .await
-    {
-        return crate::webdav::lock_enforcement_error_response(resp, prefix);
-    }
-
-    let conditions = backend::DavMutationConditions {
-        prefix,
-        if_header: request_head.if_header.as_ref(),
-        request_scheme: &request_head.origin.scheme,
-        request_host: &request_head.origin.host,
-        http_headers,
-        http_method: request_head.method,
-        http_target: &request_head.target,
-    };
-    match dav_fs
-        .delete_with_locks(
-            &path,
-            meta.is_dir(),
-            DavMutationOperation::Delete,
-            aster_forge_webdav::DavMutationTargetRole::Source,
-            conditions,
+    if let Err(error) = dav_fs
+        .authorize_workspace_operation(
+            crate::services::workspace::scope::WorkspaceOperation::Delete,
         )
         .await
     {
-        Ok(()) => responses::empty(StatusCode::NO_CONTENT),
-        Err(error) => delete_mutation_error_response(error),
+        return forge_response(backend_error_response(&to_backend_error(error)));
     }
-}
-
-fn delete_mutation_error_response(error: backend::AsterDavMutationError) -> HttpResponse {
-    match error {
-        backend::AsterDavMutationError::FileSystem(error) => fs_error_response(error),
-        backend::AsterDavMutationError::Locked(_) => responses::empty(StatusCode::LOCKED),
-        backend::AsterDavMutationError::Conflict => responses::empty(StatusCode::CONFLICT),
-        backend::AsterDavMutationError::PreconditionFailed => responses::precondition_failed(),
-        backend::AsterDavMutationError::Backend => {
+    let meta = match dav_fs.metadata(resource.target()).await {
+        Ok(meta) => meta,
+        Err(error) => return forge_response(backend_error_response(&error)),
+    };
+    crate::webdav::observation::add_backend_call();
+    crate::webdav::observation::add_resource();
+    let kind = resource_kind(&meta);
+    if let Err(error) = validate_delete_target(kind, depth) {
+        return forge_response(mutation_plan_error_response(error));
+    }
+    let credentials = match resolve_mutation_credentials(
+        principal,
+        dav_fs,
+        lock_system,
+        resource,
+        prefix,
+    )
+    .await
+    {
+        Ok(credentials) => credentials,
+        Err(error) => return forge_response(if_evaluation_error_response(&error)),
+    };
+    let conditional = match plan_http_conditionals(
+        DavMethod::Delete,
+        &headers,
+        DavConditionalResource {
+            existence: Existence::Exists,
+            etag: meta.etag().as_ref(),
+            last_modified: meta.modified(),
+        },
+    ) {
+        Ok(plan) => plan,
+        Err(error) => return forge_response(conditional_plan_error_response(&error)),
+    };
+    if let Some(response) = conditional_response(&conditional, &DavMethod::Delete) {
+        return response;
+    }
+    let check_depth = if kind == DavResourceKind::Collection {
+        DavTreeDepth::Infinity
+    } else {
+        DavTreeDepth::Zero
+    };
+    if let Err(error) = enforce_unlocked(lock_system, resource.target(), check_depth, &credentials).await
+    {
+        return forge_response(write_error_response(prefix, &error));
+    }
+    let parent = match resolve_parent(dav_fs, resource.target()).await {
+        Ok(parent) => parent,
+        Err(error) => return forge_response(backend_error_response(&error.into())),
+    };
+    if let Err(error) = enforce_parent_unlocked(lock_system, &parent, &credentials).await {
+        return forge_response(write_error_response(prefix, &error));
+    }
+    let submitted_tokens = dav_fs.submitted_lock_tokens();
+    let port = AsterDavMutationPort {
+        dav_fs,
+        conditions: DavMutationConditions {
+            submitted_tokens,
+            credentials: &credentials,
+        },
+    };
+    let request = DavMutationRequest {
+        operation: DavMutationOperation::Delete,
+        source: path,
+        source_kind: kind,
+        destination: None,
+        destination_kind: None,
+        destination_before: Existence::Exists,
+        overwrite: DavOverwrite::Allowed,
+        depth: check_depth,
+    };
+    let outcome = execute_recursive_mutation(
+        request,
+        dav_fs,
+        &port,
+        &DavNeverCancelled,
+        mutation_executor_limits(),
+    )
+    .await;
+    record_mutation_observations(&outcome);
+    match mutation_outcome_response(prefix, &outcome, DavMultiStatusLimits::default()) {
+        Ok(response) => forge_response(response),
+        Err(error) => {
+            tracing::warn!(error = %error, "failed to compose WebDAV DELETE response");
             responses::empty(StatusCode::INTERNAL_SERVER_ERROR)
         }
     }
 }
 
-pub(crate) async fn handle_copy_move(
+pub(crate) async fn handle_copy_move<L: DavLockSystem<Target = DriveDavTarget>>(
     req: &HttpRequest,
     request_head: &DavRequestHead,
-    http_headers: &http::HeaderMap,
-    dav_fs: &backend::AsterDavFs,
-    lock_system: &dyn DavLockSystem,
+    resource: &DavRequestResource<'_, DriveDavTarget>,
+    dav_fs: &AsterDavFs,
+    lock_system: &L,
     prefix: &str,
     system_file_policy: &system_file::SystemFileBlockPolicy,
+    principal: DavPrincipal,
 ) -> HttpResponse {
     let is_move = request_head.method == DavMethod::Move;
     let Some(depth) = request_head.depth else {
         return responses::empty(StatusCode::INTERNAL_SERVER_ERROR);
     };
-    let source = request_head.target.clone();
+    let source = request_head.target().clone();
     let source_relative = source.as_str().to_owned();
-
-    let request_scheme = request_head.origin.scheme.as_str();
-    let request_host = request_head.origin.host.as_str();
-    let Some(destination) = request_head.destination.as_ref() else {
+    let Some(destination_header) = request_head.destination.as_ref() else {
         return responses::empty(StatusCode::INTERNAL_SERVER_ERROR);
     };
-    let destination_relative = destination.relative.clone();
-    let destination = destination.path.clone();
+    let destination_relative = destination_header.relative.clone();
+    let destination = destination_header.path.clone();
     if let Err(error) = ensure_system_file_name_allowed(system_file_policy, &destination_relative) {
         return error.into_response();
     }
-    if let Err(response) = aster_forge_webdav::enforce_parent_collection(dav_fs, &destination).await
+    let headers = match resolve_http_headers(req) {
+        Ok(headers) => headers,
+        Err(response) => return response,
+    };
+    if let Err(error) = dav_fs
+        .authorize_workspace_operation(if is_move {
+            crate::services::workspace::scope::WorkspaceOperation::Move
+        } else {
+            crate::services::workspace::scope::WorkspaceOperation::Copy
+        })
+        .await
     {
-        return aster_forge_webdav::actix::parent_collection_error_response(response);
+        return forge_response(backend_error_response(&to_backend_error(error)));
     }
-
-    let source_meta: Box<dyn DavMetaData> = if matches!(
+    let source_predicate = if matches!(
         crate::webdav::deltav::classify_reserved_path(&source),
         crate::webdav::deltav::ReservedDeltavPath::Version(_)
     ) {
-        match DavFileSystem::metadata(dav_fs, &source).await {
-            Ok(meta) => meta,
-            Err(err) => return fs_error_response(err),
-        }
+        dav_fs.metadata(resource.target()).await
     } else {
-        match dav_fs.metadata_for_write(&source).await {
-            Ok(meta) => Box::new(meta),
-            Err(err) => return fs_error_response(err),
-        }
+        dav_fs.metadata(resource.target()).await
     };
-    match enforce_http_conditionals(req.headers(), request_head.method, source_meta.as_ref()) {
-        Ok(None) => {}
-        Ok(Some(response)) => return aster_forge_webdav::actix::into_response(response),
-        Err(error) => {
-            return aster_forge_webdav::actix::into_response(
-                aster_forge_webdav::conditional_plan_error_response(&error),
-            );
-        }
-    }
-    if let Err(resp) = aster_forge_webdav::actix::enforce_if_header_with_backends(
-        request_head.if_header.as_ref(),
+    let source_meta = match source_predicate {
+        Ok(meta) => meta,
+        Err(error) => return forge_response(backend_error_response(&error)),
+    };
+    crate::webdav::observation::add_backend_call();
+    crate::webdav::observation::add_resource();
+    let credentials = match resolve_mutation_credentials(
+        principal,
         dav_fs,
         lock_system,
-        &source,
+        resource,
         prefix,
-        request_scheme,
-        request_host,
     )
     .await
     {
-        return crate::webdav::if_evaluation_error_response(resp);
-    }
-    if is_move
-        && let Err(resp) = aster_forge_webdav::actix::enforce_unlocked(
-            lock_system,
-            &source,
-            false,
-            prefix,
-            request_head.if_header.as_ref(),
-            request_scheme,
-            request_host,
-        )
-        .await
-    {
-        return crate::webdav::lock_enforcement_error_response(resp, prefix);
-    }
-    if is_move
-        && let Err(resp) = aster_forge_webdav::actix::enforce_parent_unlocked(
-            lock_system,
-            &source,
-            prefix,
-            request_head.if_header.as_ref(),
-            request_scheme,
-            request_host,
-        )
-        .await
-    {
-        return crate::webdav::lock_enforcement_error_response(resp, prefix);
-    }
-
-    let destination_meta = match dav_fs.metadata_for_write(&destination).await {
-        Ok(meta) => Some(meta),
-        Err(FsError::NotFound) => None,
-        Err(err) => return fs_error_response(err),
+        Ok(credentials) => credentials,
+        Err(error) => return forge_response(if_evaluation_error_response(&error)),
     };
-    let destination_exists = destination_meta.is_some();
-    let Some(overwrite) = request_head.overwrite else {
-        return responses::empty(StatusCode::INTERNAL_SERVER_ERROR);
+    let conditional = match plan_http_conditionals(
+        request_head.method,
+        &headers,
+        DavConditionalResource {
+            existence: Existence::Exists,
+            etag: source_meta.etag().as_ref(),
+            last_modified: source_meta.modified(),
+        },
+    ) {
+        Ok(plan) => plan,
+        Err(error) => return forge_response(conditional_plan_error_response(&error)),
     };
-    let source_kind = if source_meta.is_dir() {
-        DavResourceKind::Collection
-    } else {
-        DavResourceKind::File
-    };
-    let destination_kind = destination_meta.as_ref().map(|meta| {
-        if meta.is_dir() {
-            DavResourceKind::Collection
-        } else {
-            DavResourceKind::File
+    if let Some(response) = conditional_response(&conditional, &request_head.method) {
+        return response;
+    }
+    let destination_target = match dav_fs.resolve(&destination).await {
+        Ok(target) => target,
+        Err(error) => {
+            return forge_response(backend_error_response(&error.into()));
         }
-    });
+    };
+    let same_entity = match (resource.target().state(), destination_target.state()) {
+        (
+            DriveDavTargetState::File { file: source_file, .. },
+            DriveDavTargetState::File {
+                file: destination_file,
+                ..
+            },
+        ) => source_file.id == destination_file.id,
+        (DriveDavTargetState::Folder(source_folder), DriveDavTargetState::Folder(destination_folder)) => {
+            source_folder.id == destination_folder.id
+        }
+        _ => false,
+    };
+    let (destination_kind, destination_before) = match destination_target.state() {
+        DriveDavTargetState::Root => {
+            return forge_response(mutation_plan_error_response(
+                DavMutationPlanError::Forbidden,
+            ));
+        }
+        DriveDavTargetState::Folder(_) => (Some(DavResourceKind::Collection), Existence::Exists),
+        DriveDavTargetState::File { .. } => (Some(DavResourceKind::File), Existence::Exists),
+        DriveDavTargetState::DeltavRevision(_) => {
+            (Some(DavResourceKind::File), Existence::Exists)
+        }
+        DriveDavTargetState::Unmapped => (None, Existence::Missing),
+    };
+    // A MOVE whose destination resolves to the source itself under another spelling
+    // (case or Unicode form) is an in-place rename: the destination counts as unmapped, so
+    // `Overwrite: F` is accepted and the response is 201 (RFC 4918 §9.9.4, §10.6).
+    let (destination_kind, destination_before) = if is_move && same_entity {
+        (None, Existence::Missing)
+    } else {
+        (destination_kind, destination_before)
+    };
+    let source_kind = resource_kind(&source_meta);
     let method = if is_move {
         DavCopyMoveMethod::Move
     } else {
@@ -500,71 +454,88 @@ pub(crate) async fn handle_copy_move(
         destination_kind,
         &source_relative,
         &destination_relative,
-        overwrite,
+        request_head.overwrite,
     ) {
         Ok(plan) => plan,
-        Err(error) => {
-            return aster_forge_webdav::actix::into_response(mutation_plan_error_response(error));
-        }
+        Err(error) => return forge_response(mutation_plan_error_response(error)),
     };
-    if !plan.destination_deep
-        && let Err(resp) = aster_forge_webdav::actix::enforce_unlocked(
+    let source_parent = match resolve_parent(dav_fs, resource.target()).await {
+        Ok(parent) => parent,
+        Err(error) => return forge_response(backend_error_response(&error.into())),
+    };
+    let destination_parent = match resolve_parent(dav_fs, &destination_target).await {
+        Ok(parent) => parent,
+        Err(error) => return forge_response(backend_error_response(&error.into())),
+    };
+    if let Err(error) = enforce_parent_collection(dav_fs, &destination_parent).await {
+        return forge_response(parent_collection_error_response(&error));
+    }
+    if is_move
+        && let Err(error) = enforce_unlocked(
             lock_system,
-            &destination,
-            false,
-            prefix,
-            request_head.if_header.as_ref(),
-            request_scheme,
-            request_host,
+            resource.target(),
+            if source_kind == DavResourceKind::Collection {
+                DavTreeDepth::Infinity
+            } else {
+                DavTreeDepth::Zero
+            },
+            &credentials,
         )
         .await
     {
-        return crate::webdav::lock_enforcement_error_response(resp, prefix);
+        return forge_response(write_error_response(prefix, &error));
     }
-    if let Err(resp) = aster_forge_webdav::actix::enforce_parent_unlocked(
-        lock_system,
-        &destination,
-        prefix,
-        request_head.if_header.as_ref(),
-        request_scheme,
-        request_host,
-    )
-    .await
+    if is_move
+        && let Err(error) = enforce_parent_unlocked(lock_system, &source_parent, &credentials).await
     {
-        return crate::webdav::lock_enforcement_error_response(resp, prefix);
+        return forge_response(write_error_response(prefix, &error));
     }
-
+    if destination_before == Existence::Exists
+        && let Err(error) =
+            enforce_unlocked(lock_system, &destination_target, DavTreeDepth::Zero, &credentials)
+                .await
+    {
+        return forge_response(write_error_response(prefix, &error));
+    }
+    if let Err(error) =
+        enforce_parent_unlocked(lock_system, &destination_parent, &credentials).await
+    {
+        return forge_response(write_error_response(prefix, &error));
+    }
     let operation = if is_move {
         DavMutationOperation::Move
     } else {
         DavMutationOperation::Copy
     };
+    let submitted_tokens = dav_fs.submitted_lock_tokens();
     let port = AsterDavMutationPort {
         dav_fs,
-        request_head,
-        prefix,
-        http_headers,
-    };
-    let enumerator = dav_fs.write_directory_enumerator();
-    let outcome = execute_recursive_mutation(
-        DavMutationRequest {
-            operation,
-            source,
-            source_kind,
-            destination: Some(destination),
-            destination_kind,
-            destination_existed: destination_exists,
-            recurse_collections: plan.recursive_collection,
+        conditions: DavMutationConditions {
+            submitted_tokens,
+            credentials: &credentials,
         },
-        &enumerator,
+    };
+    let request = DavMutationRequest {
+        operation,
+        source,
+        source_kind,
+        destination: Some(destination),
+        destination_kind,
+        destination_before,
+        overwrite: request_head.overwrite,
+        depth: plan.depth,
+    };
+    let outcome = execute_recursive_mutation(
+        request,
+        dav_fs,
         &port,
         &DavNeverCancelled,
         mutation_executor_limits(),
     )
     .await;
     record_mutation_observations(&outcome);
-    match mutation_outcome_response(prefix, &outcome, Default::default()) {
-        Ok(response) => aster_forge_webdav::actix::into_response(response),
+    match mutation_outcome_response(prefix, &outcome, DavMultiStatusLimits::default()) {
+        Ok(response) => forge_response(response),
         Err(error) => {
             tracing::warn!(error = %error, "failed to compose WebDAV COPY/MOVE response");
             responses::empty(StatusCode::INTERNAL_SERVER_ERROR)
@@ -572,7 +543,7 @@ pub(crate) async fn handle_copy_move(
     }
 }
 
-fn record_mutation_observations(outcome: &aster_forge_webdav::DavMutationOutcome) {
+fn record_mutation_observations(outcome: &aster_forge_webdav::methods::mutation::DavMutationOutcome) {
     crate::webdav::observation::add_resources(outcome.progress.visited_resources);
     crate::webdav::observation::add_backend_calls(outcome.progress.completed_mutations);
 }
@@ -580,82 +551,39 @@ fn record_mutation_observations(outcome: &aster_forge_webdav::DavMutationOutcome
 #[cfg(test)]
 mod tests {
     use super::*;
-    use aster_forge_webdav::DavPath;
 
     #[test]
     fn recursive_mutation_errors_map_to_protocol_statuses() {
-        let affected_path = DavPath::new("/affected").unwrap();
-        let lock_root = DavPath::new("/locked").unwrap();
+        let role = DavMutationTargetRole::Destination;
         let cases = [
             (
-                backend::AsterDavMutationError::FileSystem(FsError::NotFound),
-                DavMutationStepError::status(affected_path.clone(), StatusCode::NOT_FOUND.as_u16()),
+                AsterDavMutationError::FileSystem(DavBackendError::new(
+                    DavBackendErrorKind::NotFound,
+                )),
+                DavMutationStepError::status(role, StatusCode::NOT_FOUND.as_u16()),
             ),
             (
-                backend::AsterDavMutationError::FileSystem(FsError::Forbidden),
-                DavMutationStepError::status(affected_path.clone(), StatusCode::FORBIDDEN.as_u16()),
+                AsterDavMutationError::FileSystem(DavBackendError::new(
+                    DavBackendErrorKind::Forbidden,
+                )),
+                DavMutationStepError::status(role, StatusCode::FORBIDDEN.as_u16()),
             ),
             (
-                backend::AsterDavMutationError::Locked(lock_root.clone()),
-                DavMutationStepError::locked(affected_path.clone(), lock_root),
+                AsterDavMutationError::Conflict,
+                DavMutationStepError::status(role, StatusCode::CONFLICT.as_u16()),
             ),
             (
-                backend::AsterDavMutationError::Conflict,
-                DavMutationStepError::status(affected_path.clone(), StatusCode::CONFLICT.as_u16()),
+                AsterDavMutationError::PreconditionFailed,
+                DavMutationStepError::status(role, StatusCode::PRECONDITION_FAILED.as_u16()),
             ),
             (
-                backend::AsterDavMutationError::PreconditionFailed,
-                DavMutationStepError::status(
-                    affected_path.clone(),
-                    StatusCode::PRECONDITION_FAILED.as_u16(),
-                ),
-            ),
-            (
-                backend::AsterDavMutationError::Backend,
-                DavMutationStepError::status(
-                    affected_path.clone(),
-                    StatusCode::INTERNAL_SERVER_ERROR.as_u16(),
-                ),
+                AsterDavMutationError::Backend,
+                DavMutationStepError::status(role, StatusCode::INTERNAL_SERVER_ERROR.as_u16()),
             ),
         ];
 
         for (error, expected) in cases {
-            assert_eq!(mutation_step_error(affected_path.clone(), error), expected);
-        }
-    }
-
-    #[test]
-    fn delete_mutation_errors_map_to_protocol_statuses() {
-        let lock_root = DavPath::new("/locked").unwrap();
-        let cases = [
-            (
-                backend::AsterDavMutationError::FileSystem(FsError::NotFound),
-                StatusCode::NOT_FOUND,
-            ),
-            (
-                backend::AsterDavMutationError::FileSystem(FsError::Forbidden),
-                StatusCode::FORBIDDEN,
-            ),
-            (
-                backend::AsterDavMutationError::Locked(lock_root),
-                StatusCode::LOCKED,
-            ),
-            (
-                backend::AsterDavMutationError::Conflict,
-                StatusCode::CONFLICT,
-            ),
-            (
-                backend::AsterDavMutationError::PreconditionFailed,
-                StatusCode::PRECONDITION_FAILED,
-            ),
-            (
-                backend::AsterDavMutationError::Backend,
-                StatusCode::INTERNAL_SERVER_ERROR,
-            ),
-        ];
-
-        for (error, expected) in cases {
-            assert_eq!(delete_mutation_error_response(error).status(), expected);
+            assert_eq!(mutation_step_error(role, error), expected);
         }
     }
 }

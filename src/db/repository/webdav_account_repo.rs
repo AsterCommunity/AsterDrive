@@ -9,7 +9,6 @@ use crate::db::repository::cursor;
 use crate::errors::{AsterError, Result};
 use aster_drive_model::entities::webdav_account::{self, Entity as WebdavAccount};
 use aster_forge_api::{CursorPage, IdCursor, PageLimit, SortOrder};
-use aster_forge_db::lock::LockingSelect;
 
 /// Loads a WebDAV account by id, returning `record_not_found` when absent.
 pub async fn find_by_id(db: &DatabaseConnection, id: i64) -> Result<webdav_account::Model> {

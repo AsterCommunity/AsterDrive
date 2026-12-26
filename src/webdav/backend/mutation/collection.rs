@@ -1,6 +1,8 @@
 use aster_drive_model::types::EntityType;
 use aster_forge_db::transaction;
-use aster_forge_webdav::{DavMutationOperation, DavPath, FsError};
+use aster_forge_webdav::methods::mutation::DavMutationOperation;
+use aster_forge_webdav::path::DavPath;
+use aster_forge_webdav::ports::backend::{DavBackendError, DavBackendErrorKind};
 use sea_orm::Set;
 
 use crate::db::repository::folder_repo;
@@ -18,14 +20,14 @@ use super::super::{
 impl AsterDavFs {
     /// Prepares one collection destination for recursive COPY/MOVE while preserving the existing
     /// destination lock scope in the same writer commit.
-    pub(crate) async fn prepare_collection_with_locks(
+    pub async fn prepare_collection_with_locks(
         &self,
         source: &DavPath,
         destination: &DavPath,
         operation: DavMutationOperation,
         conditions: DavMutationConditions<'_>,
     ) -> Result<(), AsterDavMutationError> {
-        let (_, destination_folder, overwritten, source_folder) = transaction::with_effects(
+        let (_, destination_folder, overwritten, source_folder) = transaction::with_transaction_effects(
             self.state.writer_db(),
             StorageCommitEffects::new(&self.state),
             async |txn, effects| {
@@ -66,7 +68,7 @@ impl AsterDavFs {
                         ResolvedNode::Folder(folder) => folder_repo::lock_by_id(txn, folder.id)
                             .await
                             .map_err(super::super::map_product_mutation_error)?,
-                        _ => return Err(AsterDavMutationError::FileSystem(FsError::Forbidden)),
+                        _ => return Err(AsterDavMutationError::FileSystem(DavBackendError::new(DavBackendErrorKind::Forbidden))),
                     };
                 revalidate_atomic_target(
                     txn,
@@ -90,7 +92,7 @@ impl AsterDavFs {
                 .await
                 {
                     Ok(node) => Some(node),
-                    Err(FsError::NotFound) => None,
+                    Err(error) if error.kind == DavBackendErrorKind::NotFound => None,
                     Err(error) => return Err(AsterDavMutationError::FileSystem(error)),
                 };
                 let overwritten = destination_node.as_ref().and_then(|node| match node {
@@ -152,7 +154,7 @@ impl AsterDavFs {
                     }
                     None => None,
                     Some(ResolvedNode::Root) => {
-                        return Err(AsterDavMutationError::FileSystem(FsError::Forbidden));
+                        return Err(AsterDavMutationError::FileSystem(DavBackendError::new(DavBackendErrorKind::Forbidden)));
                     }
                 };
                 let (destination_folder, created) = if let Some(folder) = destination_folder {

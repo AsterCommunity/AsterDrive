@@ -1,45 +1,12 @@
 use aster_drive_model::entities::{file, file_blob, file_revision, file_revision_history};
-use aster_forge_webdav::{
-    DavBackendError, DavBackendErrorKind, DavResourceState, DavVersioningState, FsError,
-};
+use aster_forge_webdav::ports::backend::{DavBackendError, DavBackendErrorKind};
 use sea_orm::ConnectionTrait;
 
 use crate::db::repository::{file_repo, revision_repo};
 
 use super::path_resolver::ResolvedNode;
 use super::{AsterDavFs, AsterDavMeta, path_resolver};
-use aster_forge_webdav::DavProp;
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) struct DeltavCapabilityTarget {
-    pub(crate) resource: DavResourceState,
-    pub(crate) versioning: DavVersioningState,
-    pub(crate) reserved_unmapped: bool,
-}
-
-impl DeltavCapabilityTarget {
-    const fn regular(resource: DavResourceState, versioning: DavVersioningState) -> Self {
-        Self {
-            resource,
-            versioning,
-            reserved_unmapped: false,
-        }
-    }
-
-    const fn reserved_unmapped() -> Self {
-        Self {
-            resource: DavResourceState::Unmapped,
-            versioning: DavVersioningState::Unsupported,
-            reserved_unmapped: true,
-        }
-    }
-}
-
-impl From<DavResourceState> for DeltavCapabilityTarget {
-    fn from(resource: DavResourceState) -> Self {
-        Self::regular(resource, DavVersioningState::Unsupported)
-    }
-}
+use aster_forge_webdav::ports::backend::DavProp;
 
 #[derive(Debug, Clone)]
 pub(crate) struct AuthorizedDeltavRevision {
@@ -94,62 +61,6 @@ impl AsterDavFs {
         })
     }
 
-    pub(crate) async fn deltav_capability_target(
-        &self,
-        path: &aster_forge_webdav::DavPath,
-    ) -> Result<DeltavCapabilityTarget, DavBackendError> {
-        match crate::webdav::deltav::classify_reserved_path(path) {
-            crate::webdav::deltav::ReservedDeltavPath::Version(public_id) => {
-                self.load_deltav_revision(&public_id).await?;
-                return Ok(DeltavCapabilityTarget::regular(
-                    DavResourceState::File,
-                    DavVersioningState::Version,
-                ));
-            }
-            crate::webdav::deltav::ReservedDeltavPath::Reserved => {
-                return Ok(DeltavCapabilityTarget::reserved_unmapped());
-            }
-            crate::webdav::deltav::ReservedDeltavPath::Ordinary => {}
-        }
-
-        match path_resolver::resolve_path_cached_in_scope(
-            &self.state,
-            self.scope,
-            path,
-            self.root_folder_id,
-        )
-        .await
-        {
-            Ok(ResolvedNode::Root) => Ok(DeltavCapabilityTarget::regular(
-                DavResourceState::MountRoot,
-                DavVersioningState::Unsupported,
-            )),
-            Ok(ResolvedNode::Folder(_)) => Ok(DeltavCapabilityTarget::regular(
-                DavResourceState::Collection,
-                DavVersioningState::Unsupported,
-            )),
-            Ok(ResolvedNode::File(file)) => {
-                let history =
-                    revision_repo::find_history_by_file_id(self.state.writer_db(), file.id)
-                        .await
-                        .map_err(backend_error)?;
-                Ok(DeltavCapabilityTarget::regular(
-                    DavResourceState::File,
-                    if history.deltav_controlled_at.is_some() {
-                        DavVersioningState::CheckedIn
-                    } else {
-                        DavVersioningState::Versionable
-                    },
-                ))
-            }
-            Err(FsError::NotFound) => Ok(DeltavCapabilityTarget::regular(
-                DavResourceState::Unmapped,
-                DavVersioningState::Unsupported,
-            )),
-            Err(error) => Err(error.into()),
-        }
-    }
-
     pub(crate) async fn load_deltav_revision(
         &self,
         public_id: &str,
@@ -191,7 +102,7 @@ impl AsterDavFs {
 
     pub(crate) async fn deltav_history_target(
         &self,
-        path: &aster_forge_webdav::DavPath,
+        path: &aster_forge_webdav::path::DavPath,
     ) -> Result<DeltavHistoryTarget, DavBackendError> {
         if let crate::webdav::deltav::ReservedDeltavPath::Version(public_id) =
             crate::webdav::deltav::classify_reserved_path(path)
@@ -263,7 +174,7 @@ impl AsterDavFs {
 
     pub(crate) async fn deltav_metadata(
         &self,
-        path: &aster_forge_webdav::DavPath,
+        path: &aster_forge_webdav::path::DavPath,
     ) -> Result<AsterDavMeta, DavBackendError> {
         let crate::webdav::deltav::ReservedDeltavPath::Version(public_id) =
             crate::webdav::deltav::classify_reserved_path(path)
@@ -276,7 +187,7 @@ impl AsterDavFs {
 
     pub(crate) async fn deltav_dead_properties(
         &self,
-        path: &aster_forge_webdav::DavPath,
+        path: &aster_forge_webdav::path::DavPath,
     ) -> Result<Vec<DavProp>, DavBackendError> {
         let crate::webdav::deltav::ReservedDeltavPath::Version(public_id) =
             crate::webdav::deltav::classify_reserved_path(path)
@@ -305,7 +216,7 @@ impl AsterDavFs {
 
     pub(crate) async fn activate_deltav(
         &self,
-        path: &aster_forge_webdav::DavPath,
+        path: &aster_forge_webdav::path::DavPath,
     ) -> Result<file_revision_history::Model, DavBackendError> {
         let node = path_resolver::resolve_path_in_scope(
             self.state.writer_db(),
@@ -321,10 +232,10 @@ impl AsterDavFs {
         let file_id = file.id;
         let scope = self.scope;
         let access_constraints = self.access_constraints.clone();
-        aster_forge_db::transaction::with_transaction_retry(
+        aster_forge_db::transaction::with_transaction_retrying(
             self.state.writer_db(),
             &aster_forge_db::retry::RetryConfig::deadlock(),
-            move |txn| {
+            move |aster_forge_db::transaction::Attempt { txn, .. }| {
                 let constraints = access_constraints.clone();
                 Box::pin(async move {
                     let access = crate::services::workspace::scope::authorize_workspace_on(

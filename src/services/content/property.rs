@@ -118,6 +118,19 @@ pub async fn set(
             "property name too long (max 256)",
         ));
     }
+    // WebDAV renders dead properties as XML elements; a namespace or local
+    // name XML cannot express would make every PROPFIND listing that element
+    // fail. An empty namespace stays allowed (properties without a namespace).
+    if !namespace.is_empty() && !aster_forge_xml::is_valid_xml_namespace_name(namespace) {
+        return Err(AsterError::validation_error(
+            "property namespace is not a valid XML namespace name",
+        ));
+    }
+    if !aster_forge_xml::is_valid_xml_local_name(name) {
+        return Err(AsterError::validation_error(
+            "property name is not a valid XML local name",
+        ));
+    }
     if let Some(v) = value
         && v.len() > 65536
     {
@@ -126,7 +139,7 @@ pub async fn set(
         ));
     }
 
-    let txn = aster_forge_db::transaction::begin(state.writer_db()).await?;
+    let txn = aster_forge_db::transaction::begin_write(state.writer_db()).await?;
     let scope = crate::services::workspace::storage::WorkspaceStorageScope::Personal { user_id };
     let before = crate::services::workspace::activity::ResourceSnapshot::lock(
         &txn,
@@ -175,7 +188,7 @@ pub async fn delete(
 
     ensure_user_namespace_mutable(namespace)?;
 
-    let txn = aster_forge_db::transaction::begin(state.writer_db()).await?;
+    let txn = aster_forge_db::transaction::begin_write(state.writer_db()).await?;
     let scope = crate::services::workspace::storage::WorkspaceStorageScope::Personal { user_id };
     let before = crate::services::workspace::activity::ResourceSnapshot::lock(
         &txn,
