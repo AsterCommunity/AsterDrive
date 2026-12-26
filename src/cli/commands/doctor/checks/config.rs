@@ -281,7 +281,6 @@ mod tests {
     use aster_forge_config::system::{
         ConfigSource, ConfigValueType, ConfigVisibility, SystemConfigEntry,
     };
-    use chrono::Utc;
 
     fn config_model(key: &str, value: &str) -> SystemConfigEntry {
         SystemConfigEntry {
@@ -296,7 +295,9 @@ mod tests {
             namespace: String::new(),
             category: CONFIG_CATEGORY_SITE.to_string(),
             description: "test".to_string(),
-            updated_at: Utc::now(),
+            updated_at: chrono::DateTime::parse_from_rfc3339("2026-01-01T00:00:00Z")
+                .expect("test timestamp should parse")
+                .with_timezone(&chrono::Utc),
             updated_by: None,
         }
     }
