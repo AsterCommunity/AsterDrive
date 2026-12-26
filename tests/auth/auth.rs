@@ -2540,7 +2540,7 @@ async fn test_admin_create_user_bypasses_local_email_policy() {
 
 #[actix_web::test]
 async fn test_register_requires_activation_until_confirmed() {
-    let state = common::setup().await;
+    let (state, mailbox) = common::setup_with_mailbox().await;
     let db = state.writer_db().clone();
     let mail_sender = state.mail_sender.clone();
     let runtime_config = state.runtime_config.clone();
@@ -2575,8 +2575,7 @@ async fn test_register_requires_activation_until_confirmed() {
     assert_eq!(body["code"], "auth.credentials_failed");
     assert_eq!(body["msg"], "Invalid Credentials");
 
-    let memory_sender = aster_forge_mail::memory_sender_ref(&mail_sender)
-        .expect("memory mail sender should be available in tests");
+    let memory_sender = &mailbox;
     let token = extract_verification_token(
         &memory_sender
             .last_message()
@@ -2604,7 +2603,7 @@ async fn test_register_requires_activation_until_confirmed() {
 
 #[actix_web::test]
 async fn test_register_skips_activation_when_register_activation_is_disabled() {
-    let state = common::setup().await;
+    let (state, mailbox) = common::setup_with_mailbox().await;
     let db = state.writer_db().clone();
     let mail_sender = state.mail_sender.clone();
     let runtime_config = state.runtime_config.clone();
@@ -2631,8 +2630,7 @@ async fn test_register_skips_activation_when_register_activation_is_disabled() {
     assert_eq!(body["data"]["email_verified"], true);
 
     common::flush_mail_outbox_with(&db, &runtime_config, &mail_sender).await;
-    let memory_sender = aster_forge_mail::memory_sender_ref(&mail_sender)
-        .expect("memory mail sender should be available in tests");
+    let memory_sender = &mailbox;
     assert!(memory_sender.messages().is_empty());
 
     let (_access, _refresh) = login_user!(app, "directuser", "password123");
@@ -2640,7 +2638,7 @@ async fn test_register_skips_activation_when_register_activation_is_disabled() {
 
 #[actix_web::test]
 async fn test_register_resend_is_generic_for_unknown_identifier_and_cooldown() {
-    let state = common::setup().await;
+    let (state, mailbox) = common::setup_with_mailbox().await;
     let db = state.writer_db().clone();
     let mail_sender = state.mail_sender.clone();
     let runtime_config = state.runtime_config.clone();
@@ -2715,14 +2713,13 @@ async fn test_register_resend_is_generic_for_unknown_identifier_and_cooldown() {
     assert_eq!(resp.status(), 200);
     common::flush_mail_outbox_with(&db, &runtime_config, &mail_sender).await;
 
-    let memory_sender = aster_forge_mail::memory_sender_ref(&mail_sender)
-        .expect("memory mail sender should be available in tests");
+    let memory_sender = &mailbox;
     assert_eq!(memory_sender.messages().len(), 1);
 }
 
 #[actix_web::test]
 async fn test_register_activation_resend_ignores_allowlist_and_hides_blocklist() {
-    let state = common::setup().await;
+    let (state, mailbox) = common::setup_with_mailbox().await;
     let db = state.writer_db().clone();
     let mail_sender = state.mail_sender.clone();
     let runtime_config = state.runtime_config.clone();
@@ -2776,14 +2773,13 @@ async fn test_register_activation_resend_ignores_allowlist_and_hides_blocklist()
     );
     common::flush_mail_outbox_with(&db, &runtime_config, &mail_sender).await;
 
-    let memory_sender = aster_forge_mail::memory_sender_ref(&mail_sender)
-        .expect("memory mail sender should be available in tests");
+    let memory_sender = &mailbox;
     assert_eq!(memory_sender.messages().len(), 2);
 }
 
 #[actix_web::test]
 async fn test_email_change_confirmation_redirects_and_notifies_previous_email() {
-    let state = common::setup().await;
+    let (state, mailbox) = common::setup_with_mailbox().await;
     let db = state.writer_db().clone();
     let mail_sender = state.mail_sender.clone();
     let runtime_config = state.runtime_config.clone();
@@ -2803,8 +2799,7 @@ async fn test_email_change_confirmation_redirects_and_notifies_previous_email() 
     assert_eq!(resp.status(), 200);
     common::flush_mail_outbox_with(&db, &runtime_config, &mail_sender).await;
 
-    let memory_sender = aster_forge_mail::memory_sender_ref(&mail_sender)
-        .expect("memory mail sender should be available in tests");
+    let memory_sender = &mailbox;
     let token = extract_verification_token(
         &memory_sender
             .last_message()
@@ -2896,7 +2891,7 @@ async fn test_local_email_policy_applies_to_email_change_request() {
 
 #[actix_web::test]
 async fn test_email_change_resend_ignores_allowlist_but_rejects_blocklist() {
-    let state = common::setup().await;
+    let (state, mailbox) = common::setup_with_mailbox().await;
     let db = state.writer_db().clone();
     let mail_sender = state.mail_sender.clone();
     let runtime_config = state.runtime_config.clone();
@@ -2947,7 +2942,7 @@ async fn test_email_change_resend_ignores_allowlist_but_rejects_blocklist() {
 
 #[actix_web::test]
 async fn test_email_change_resend_returns_generic_success_during_cooldown() {
-    let state = common::setup().await;
+    let (state, mailbox) = common::setup_with_mailbox().await;
     let db = state.writer_db().clone();
     let mail_sender = state.mail_sender.clone();
     let runtime_config = state.runtime_config.clone();
@@ -2981,15 +2976,13 @@ async fn test_email_change_resend_returns_generic_success_during_cooldown() {
     );
     common::flush_mail_outbox_with(&db, &runtime_config, &mail_sender).await;
 
-    let memory_sender = aster_forge_mail::memory_sender_ref(&mail_sender)
-        .expect("memory mail sender should be available in tests");
+    let memory_sender = &mailbox;
     assert_eq!(memory_sender.messages().len(), 1);
 }
 
 #[actix_web::test]
 async fn test_password_reset_request_is_generic_for_unknown_email() {
-    let state = common::setup().await;
-    let mail_sender = state.mail_sender.clone();
+    let (state, mailbox) = common::setup_with_mailbox().await;
     let app = create_test_app!(state);
 
     let req = test::TestRequest::post()
@@ -3004,8 +2997,7 @@ async fn test_password_reset_request_is_generic_for_unknown_email() {
     let body: Value = test::read_body_json(resp).await;
     assert_eq!(body["code"], "success");
 
-    let memory_sender = aster_forge_mail::memory_sender_ref(&mail_sender)
-        .expect("memory mail sender should be available in tests");
+    let memory_sender = &mailbox;
     assert!(memory_sender.messages().is_empty());
 }
 
@@ -3014,7 +3006,7 @@ async fn test_password_reset_rotates_session_and_sends_notice_and_records_audit_
     use aster_drive_model::entities::audit_log;
     use sea_orm::EntityTrait;
 
-    let state = common::setup().await;
+    let (state, mailbox) = common::setup_with_mailbox().await;
     let db = state.writer_db().clone();
     let mail_sender = state.mail_sender.clone();
     let runtime_config = state.runtime_config.clone();
@@ -3032,8 +3024,7 @@ async fn test_password_reset_rotates_session_and_sends_notice_and_records_audit_
     assert_eq!(resp.status(), 200);
     common::flush_mail_outbox_with(&db, &runtime_config, &mail_sender).await;
 
-    let memory_sender = aster_forge_mail::memory_sender_ref(&mail_sender)
-        .expect("memory mail sender should be available in tests");
+    let memory_sender = &mailbox;
     let token = extract_password_reset_token(
         &memory_sender
             .last_message()
@@ -3124,7 +3115,7 @@ async fn test_password_reset_rotates_session_and_sends_notice_and_records_audit_
 
 #[actix_web::test]
 async fn password_reset_token_cannot_be_confirmed_while_password_login_is_disabled() {
-    let state = common::setup().await;
+    let (state, mailbox) = common::setup_with_mailbox().await;
     let db = state.writer_db().clone();
     let mail_sender = state.mail_sender.clone();
     let runtime_config = state.runtime_config.clone();
@@ -3139,7 +3130,7 @@ async fn password_reset_token_cannot_be_confirmed_while_password_login_is_disabl
     let resp = test::call_service(&app, req).await;
     assert_eq!(resp.status(), 200);
     common::flush_mail_outbox_with(&db, &runtime_config, &mail_sender).await;
-    let memory_sender = aster_forge_mail::memory_sender_ref(&mail_sender).unwrap();
+    let memory_sender = &mailbox;
     let token = extract_password_reset_token(&memory_sender.last_message().unwrap());
 
     state.runtime_config.apply(common::system_config_model(
@@ -3175,7 +3166,7 @@ async fn password_reset_token_cannot_be_confirmed_while_password_login_is_disabl
 
 #[actix_web::test]
 async fn test_password_reset_confirm_rejects_reused_token() {
-    let state = common::setup().await;
+    let (state, mailbox) = common::setup_with_mailbox().await;
     let db = state.writer_db().clone();
     let mail_sender = state.mail_sender.clone();
     let runtime_config = state.runtime_config.clone();
@@ -3193,8 +3184,7 @@ async fn test_password_reset_confirm_rejects_reused_token() {
     assert_eq!(resp.status(), 200);
     common::flush_mail_outbox_with(&db, &runtime_config, &mail_sender).await;
 
-    let memory_sender = aster_forge_mail::memory_sender_ref(&mail_sender)
-        .expect("memory mail sender should be available in tests");
+    let memory_sender = &mailbox;
     let token = extract_password_reset_token(
         &memory_sender
             .last_message()
@@ -3231,7 +3221,7 @@ async fn test_password_reset_confirm_rejects_expired_token() {
     use aster_drive_model::entities::contact_verification_token;
     use sea_orm::{ActiveModelTrait, ColumnTrait, EntityTrait, IntoActiveModel, QueryFilter, Set};
 
-    let state = common::setup().await;
+    let (state, mailbox) = common::setup_with_mailbox().await;
     let db = state.writer_db().clone();
     let mail_sender = state.mail_sender.clone();
     let runtime_config = state.runtime_config.clone();
@@ -3249,8 +3239,7 @@ async fn test_password_reset_confirm_rejects_expired_token() {
     assert_eq!(resp.status(), 200);
     common::flush_mail_outbox_with(&db, &runtime_config, &mail_sender).await;
 
-    let memory_sender = aster_forge_mail::memory_sender_ref(&mail_sender)
-        .expect("memory mail sender should be available in tests");
+    let memory_sender = &mailbox;
     let token = extract_password_reset_token(
         &memory_sender
             .last_message()
@@ -3284,7 +3273,7 @@ async fn test_password_reset_confirm_rejects_expired_token() {
 
 #[actix_web::test]
 async fn test_contact_verification_confirm_rejects_password_reset_token() {
-    let state = common::setup().await;
+    let (state, mailbox) = common::setup_with_mailbox().await;
     let db = state.writer_db().clone();
     let mail_sender = state.mail_sender.clone();
     let runtime_config = state.runtime_config.clone();
@@ -3302,8 +3291,7 @@ async fn test_contact_verification_confirm_rejects_password_reset_token() {
     assert_eq!(resp.status(), 200);
     common::flush_mail_outbox_with(&db, &runtime_config, &mail_sender).await;
 
-    let memory_sender = aster_forge_mail::memory_sender_ref(&mail_sender)
-        .expect("memory mail sender should be available in tests");
+    let memory_sender = &mailbox;
     let token = extract_password_reset_token(
         &memory_sender
             .last_message()
@@ -3328,7 +3316,7 @@ async fn test_contact_verification_confirm_rejects_password_reset_token() {
 
 #[actix_web::test]
 async fn test_password_reset_request_cooldown_returns_generic_success() {
-    let state = common::setup().await;
+    let (state, mailbox) = common::setup_with_mailbox().await;
     let db = state.writer_db().clone();
     let mail_sender = state.mail_sender.clone();
     let runtime_config = state.runtime_config.clone();
@@ -3352,8 +3340,7 @@ async fn test_password_reset_request_cooldown_returns_generic_success() {
     assert_eq!(resp.status(), 200);
     common::flush_mail_outbox_with(&db, &runtime_config, &mail_sender).await;
 
-    let memory_sender = aster_forge_mail::memory_sender_ref(&mail_sender)
-        .expect("memory mail sender should be available in tests");
+    let memory_sender = &mailbox;
     assert_eq!(memory_sender.messages().len(), 1);
 }
 

@@ -2178,7 +2178,7 @@ async fn no_email_claim_can_register_after_local_email_verification() {
     mock_provider.set_subject("fallback-provision-subject");
     mock_provider.clear_email();
 
-    let state = common::setup().await;
+    let (state, mailbox) = common::setup_with_mailbox().await;
     configure_oidc_public_site_url(&state);
     let app = create_test_app!(state.clone());
     let (admin_token, _) = register_and_login!(app);
@@ -2196,7 +2196,7 @@ async fn no_email_claim_can_register_after_local_email_verification() {
 
     assert_start_oidc_email_verification_ok(&app, &flow_token, "fallback-provision@example.com")
         .await;
-    let token = latest_oidc_email_verification_token(&state).await;
+    let token = latest_oidc_email_verification_token(&state, &mailbox).await;
     let resp = confirm_oidc_email_verification(&app, &token).await;
     assert_eq!(resp.status(), 302);
     assert_eq!(
@@ -2289,7 +2289,7 @@ async fn no_email_claim_falls_back_to_local_email_verification_for_existing_user
     mock_provider.set_subject("fallback-link-subject");
     mock_provider.clear_email();
 
-    let state = common::setup().await;
+    let (state, mailbox) = common::setup_with_mailbox().await;
     configure_oidc_public_site_url(&state);
     let app = create_test_app!(state.clone());
     let (admin_token, _) = register_and_login!(app);
@@ -2315,7 +2315,7 @@ async fn no_email_claim_falls_back_to_local_email_verification_for_existing_user
     let flow_token = oidc_email_required_flow(&resp);
 
     assert_start_oidc_email_verification_ok(&app, &flow_token, "fallback-link@example.com").await;
-    let token = latest_oidc_email_verification_token(&state).await;
+    let token = latest_oidc_email_verification_token(&state, &mailbox).await;
     let resp = confirm_oidc_email_verification(&app, &token).await;
     assert_eq!(resp.status(), 302);
     assert_eq!(
@@ -2343,7 +2343,7 @@ async fn manual_email_verification_can_link_existing_user_without_auto_link_enab
     mock_provider.set_subject("manual-email-link-subject");
     mock_provider.clear_email();
 
-    let state = common::setup().await;
+    let (state, mailbox) = common::setup_with_mailbox().await;
     configure_oidc_public_site_url(&state);
     let app = create_test_app!(state.clone());
     let (admin_token, _) = register_and_login!(app);
@@ -2367,7 +2367,7 @@ async fn manual_email_verification_can_link_existing_user_without_auto_link_enab
 
     assert_start_oidc_email_verification_ok(&app, &flow_token, "manual-email-link@example.com")
         .await;
-    let token = latest_oidc_email_verification_token(&state).await;
+    let token = latest_oidc_email_verification_token(&state, &mailbox).await;
     let resp = confirm_oidc_email_verification(&app, &token).await;
     assert_eq!(resp.status(), 302);
     assert_eq!(
@@ -2637,7 +2637,7 @@ async fn oidc_email_verification_rejects_replay() {
     mock_provider.set_subject("fallback-replay-subject");
     mock_provider.clear_email();
 
-    let state = common::setup().await;
+    let (state, mailbox) = common::setup_with_mailbox().await;
     configure_oidc_public_site_url(&state);
     let app = create_test_app!(state.clone());
     let (admin_token, _) = register_and_login!(app);
@@ -2655,7 +2655,7 @@ async fn oidc_email_verification_rejects_replay() {
     let resp = finish_oidc_callback(&app, &provider_key, &state_value).await;
     let flow_token = oidc_email_required_flow(&resp);
     assert_start_oidc_email_verification_ok(&app, &flow_token, "fallback-replay@example.com").await;
-    let token = latest_oidc_email_verification_token(&state).await;
+    let token = latest_oidc_email_verification_token(&state, &mailbox).await;
 
     let resp = confirm_oidc_email_verification(&app, &token).await;
     assert_eq!(resp.status(), 302);

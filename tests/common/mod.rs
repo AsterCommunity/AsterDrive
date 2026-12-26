@@ -1208,7 +1208,16 @@ pub async fn mysql_empty_test_database_url() -> String {
 /// 默认使用内存 SQLite。若设置 `ASTER_TEST_DATABASE_BACKEND=postgres|mysql`，
 /// 会自动启动一个共享 testcontainers 容器，并为当前测试实例分配独立数据库。
 pub async fn setup() -> PrimaryAppState {
-    setup_with_pool_size(1).await
+    let (state, _mailbox) = setup_with_mailbox().await;
+    state
+}
+
+/// 构建一个干净的测试 PrimaryAppState，并返回内存邮箱句柄，供断言已发送邮件。
+pub async fn setup_with_mailbox() -> (PrimaryAppState, aster_forge_mail::testing::MemoryMailSender)
+{
+    init_test_process_state();
+    let database_url = resolve_test_database_url().await;
+    setup_with_database_url_and_pool_size(&database_url, 1).await
 }
 
 /// 构建一个干净的测试 PrimaryAppState，并为支持并发连接的数据库配置 writer pool。
@@ -1216,6 +1225,13 @@ pub async fn setup() -> PrimaryAppState {
 /// SQLite 的生产连接适配器会固定为单 writer connection；PostgreSQL/MySQL 使用调用方
 /// 指定的连接数，以便集成测试覆盖真实并发事务。
 pub async fn setup_with_pool_size(pool_size: u32) -> PrimaryAppState {
+    setup_with_pool_size_with_mailbox(pool_size).await.0
+}
+
+/// 构建一个干净的测试 PrimaryAppState（指定 writer pool 大小），并返回内存邮箱句柄。
+pub async fn setup_with_pool_size_with_mailbox(
+    pool_size: u32,
+) -> (PrimaryAppState, aster_forge_mail::testing::MemoryMailSender) {
     init_test_process_state();
     let database_url = resolve_test_database_url().await;
     setup_with_database_url_and_pool_size(&database_url, pool_size).await
@@ -1689,13 +1705,15 @@ async fn clone_mysql_schema_from_template(db: &sea_orm::DatabaseConnection) {
 
 /// 构建一个干净的测试 PrimaryAppState（指定数据库 URL）
 pub async fn setup_with_database_url(database_url: &str) -> PrimaryAppState {
-    setup_with_database_url_and_pool_size(database_url, 1).await
+    setup_with_database_url_and_pool_size(database_url, 1)
+        .await
+        .0
 }
 
 async fn setup_with_database_url_and_pool_size(
     database_url: &str,
     pool_size: u32,
-) -> PrimaryAppState {
+) -> (PrimaryAppState, aster_forge_mail::testing::MemoryMailSender) {
     init_test_process_state();
     let pool_size = if database_url.starts_with("sqlite:") {
         1
@@ -1870,7 +1888,8 @@ async fn setup_with_database_url_and_pool_size(
         .reload_policy_snapshot(&policy_snapshot, &db)
         .await
         .unwrap();
-    let mail_sender = aster_forge_mail::testing::MemoryMailSender::default().sender();
+    let mailbox = aster_forge_mail::testing::MemoryMailSender::default();
+    let mail_sender = mailbox.sender();
 
     let storage_change_bus = aster_drive::services::events::storage_change::StorageChangeBus::new(
         aster_drive::services::events::storage_change::STORAGE_CHANGE_CHANNEL_CAPACITY,
@@ -1881,7 +1900,7 @@ async fn setup_with_database_url_and_pool_size(
     driver_registry.set_remote_protocol(remote_protocol.clone());
 
     let mail_outbox = forge.mail_outbox(runtime_config.clone(), mail_sender.clone());
-    PrimaryAppState {
+    let state = PrimaryAppState {
         db_handles,
         clock: forge.clock.clone(),
         audit_writer: forge.audit_writer.clone(),
@@ -1907,7 +1926,8 @@ async fn setup_with_database_url_and_pool_size(
         storage_change_bus,
         storage_event_streams: Default::default(),
         remote_protocol,
-    }
+    };
+    (state, mailbox)
 }
 
 /// Drive the worker until one task reaches a terminal state, retaining all dispatch counters.

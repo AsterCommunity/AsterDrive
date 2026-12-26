@@ -4533,8 +4533,7 @@ async fn test_admin_smtp_credential_mismatch_disables_email_code_mfa() {
 
 #[actix_web::test]
 async fn test_admin_config_action_sends_test_email() {
-    let state = common::setup().await;
-    let mail_sender = state.mail_sender.clone();
+    let (state, mailbox) = common::setup_with_mailbox().await;
     let app = create_test_app!(state);
     let (token, _) = register_and_login!(app);
 
@@ -4555,8 +4554,7 @@ async fn test_admin_config_action_sends_test_email() {
         "Test email sent to deliver@example.com"
     );
 
-    let memory_sender = aster_forge_mail::memory_sender_ref(&mail_sender)
-        .expect("memory mail sender should be available in tests");
+    let memory_sender = &mailbox;
     let message = memory_sender
         .last_message()
         .expect("test email should be sent");
@@ -4567,8 +4565,7 @@ async fn test_admin_config_action_sends_test_email() {
 
 #[actix_web::test]
 async fn test_admin_config_action_defaults_to_admin_email() {
-    let state = common::setup().await;
-    let mail_sender = state.mail_sender.clone();
+    let (state, mailbox) = common::setup_with_mailbox().await;
     let app = create_test_app!(state);
     let (token, _) = register_and_login!(app);
 
@@ -4583,8 +4580,7 @@ async fn test_admin_config_action_defaults_to_admin_email() {
     let resp = test::call_service(&app, req).await;
     assert_eq!(resp.status(), 200);
 
-    let memory_sender = aster_forge_mail::memory_sender_ref(&mail_sender)
-        .expect("memory mail sender should be available in tests");
+    let memory_sender = &mailbox;
     let message = memory_sender
         .last_message()
         .expect("test email should be sent");

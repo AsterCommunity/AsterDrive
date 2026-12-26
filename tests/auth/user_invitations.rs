@@ -141,7 +141,7 @@ async fn expire_invitation(db: &sea_orm::DatabaseConnection, id: i64) {
 
 #[actix_web::test]
 async fn test_invitation_lifecycle_accepts_and_marks_user_email_verified() {
-    let state = common::setup().await;
+    let (state, mailbox) = common::setup_with_mailbox().await;
     let db = state.writer_db().clone();
     let runtime_config = state.runtime_config.clone();
     let mail_sender = state.mail_sender.clone();
@@ -180,8 +180,7 @@ async fn test_invitation_lifecycle_accepts_and_marks_user_email_verified() {
     assert_ne!(pending_row.token_hash, token);
 
     common::flush_mail_outbox_with(&db, &runtime_config, &mail_sender).await;
-    let memory_sender = aster_forge_mail::memory_sender_ref(&mail_sender)
-        .expect("memory mail sender should be available in tests");
+    let memory_sender = &mailbox;
     let message = memory_sender
         .last_message()
         .expect("invitation email should be sent");

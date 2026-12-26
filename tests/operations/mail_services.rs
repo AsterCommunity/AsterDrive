@@ -89,7 +89,7 @@ fn outbox_model(
 
 #[tokio::test]
 async fn test_historical_outbox_controls_are_escaped_by_pinned_forge_dispatcher() {
-    let state = common::setup().await;
+    let (state, mailbox) = common::setup_with_mailbox().await;
     apply_mail_config(&state);
     for attempt in [0, 5] {
         let payload =
@@ -163,9 +163,10 @@ async fn mail_audit_count(db: &sea_orm::DatabaseConnection, action: AuditAction)
 
 #[tokio::test]
 async fn test_memory_sender_records_messages_and_send_rendered_uses_runtime_from_fields() {
-    let state = common::setup().await;
+    let (state, mailbox) = common::setup_with_mailbox().await;
     apply_mail_config(&state);
-    let sender = aster_forge_mail::memory_sender();
+    let mailbox = aster_forge_mail::testing::MemoryMailSender::default();
+    let sender = mailbox.sender();
 
     sender::send_rendered_with(
         &state.runtime_config,
@@ -183,7 +184,7 @@ async fn test_memory_sender_records_messages_and_send_rendered_uses_runtime_from
     .await
     .unwrap();
 
-    let memory = aster_forge_mail::memory_sender_ref(&sender).unwrap();
+    let memory = &mailbox;
     let messages = memory.messages();
     assert_eq!(messages.len(), 1);
     assert_eq!(memory.last_message(), messages.last().cloned());
@@ -196,7 +197,7 @@ async fn test_memory_sender_records_messages_and_send_rendered_uses_runtime_from
 
 #[tokio::test]
 async fn test_send_rendered_state_wrapper_and_test_email_include_site_context() {
-    let state = common::setup().await;
+    let (state, mailbox) = common::setup_with_mailbox().await;
     apply_mail_config(&state);
 
     sender::send_rendered(
@@ -217,7 +218,7 @@ async fn test_send_rendered_state_wrapper_and_test_email_include_site_context() 
         .await
         .unwrap();
 
-    let memory = aster_forge_mail::memory_sender_ref(&state.mail_sender).unwrap();
+    let memory = &mailbox;
     let messages = memory.messages();
     assert_eq!(messages.len(), 2);
     assert_eq!(messages[0].subject, "Wrapped");
@@ -234,7 +235,7 @@ async fn test_send_rendered_state_wrapper_and_test_email_include_site_context() 
 
 #[tokio::test]
 async fn test_runtime_sender_rejects_missing_and_partial_smtp_configuration_before_network_io() {
-    let state = common::setup().await;
+    let (state, mailbox) = common::setup_with_mailbox().await;
     let sender = sender::runtime_sender(state.runtime_config.clone());
     let message = MailMessage {
         from: aster_forge_mail::MailRecipient {
@@ -279,7 +280,7 @@ async fn test_runtime_sender_rejects_missing_and_partial_smtp_configuration_befo
 
 #[tokio::test]
 async fn test_mail_outbox_dispatch_sends_due_message_and_clears_payload() {
-    let state = common::setup().await;
+    let (state, mailbox) = common::setup_with_mailbox().await;
     apply_mail_config(&state);
     let payload = aster_drive::services::mail::template::MailTemplatePayload::register_activation(
         "alice",
@@ -309,7 +310,7 @@ async fn test_mail_outbox_dispatch_sends_due_message_and_clears_payload() {
     );
     assert!(stored.sent_at.is_some());
 
-    let memory = aster_forge_mail::memory_sender_ref(&state.mail_sender).unwrap();
+    let memory = &mailbox;
     let message = memory.last_message().unwrap();
     assert_eq!(message.to.address, "user@example.com");
     assert_eq!(message.to.display_name.as_deref(), Some("User"));
@@ -332,7 +333,7 @@ async fn test_mail_outbox_dispatch_sends_due_message_and_clears_payload() {
 
 #[tokio::test]
 async fn test_mail_outbox_dispatch_skips_future_retry_rows() {
-    let state = common::setup().await;
+    let (state, mailbox) = common::setup_with_mailbox().await;
     apply_mail_config(&state);
     let payload = aster_drive::services::mail::template::MailTemplatePayload::register_activation(
         "alice",
@@ -357,17 +358,12 @@ async fn test_mail_outbox_dispatch_skips_future_retry_rows() {
 
     assert_eq!(stats.claimed, 0);
     assert_eq!(stats.sent, 0);
-    assert!(
-        aster_forge_mail::memory_sender_ref(&state.mail_sender)
-            .unwrap()
-            .messages()
-            .is_empty()
-    );
+    assert!(mailbox.messages().is_empty());
 }
 
 #[tokio::test]
 async fn test_mail_outbox_dispatch_retries_failed_delivery_with_truncated_error() {
-    let state = common::setup().await;
+    let (state, mailbox) = common::setup_with_mailbox().await;
     apply_mail_config(&state);
     let payload = aster_drive::services::mail::template::MailTemplatePayload::register_activation(
         "alice",
@@ -410,7 +406,7 @@ async fn test_mail_outbox_dispatch_retries_failed_delivery_with_truncated_error(
 
 #[tokio::test]
 async fn test_mail_outbox_dispatch_success_after_retries_records_current_attempt() {
-    let state = common::setup().await;
+    let (state, mailbox) = common::setup_with_mailbox().await;
     apply_mail_config(&state);
     let payload = aster_drive::services::mail::template::MailTemplatePayload::register_activation(
         "alice",
@@ -439,7 +435,7 @@ async fn test_mail_outbox_dispatch_success_after_retries_records_current_attempt
 
 #[tokio::test]
 async fn test_mail_outbox_dispatch_respects_mail_audit_action_scope() {
-    let state = common::setup().await;
+    let (state, mailbox) = common::setup_with_mailbox().await;
     apply_mail_config(&state);
     state.runtime_config.apply(common::system_config_model(
         audit::AUDIT_LOG_RECORDED_ACTIONS_KEY,
@@ -470,7 +466,7 @@ async fn test_mail_outbox_dispatch_respects_mail_audit_action_scope() {
 
 #[tokio::test]
 async fn test_mail_outbox_dispatch_marks_final_failure_and_clears_payload() {
-    let state = common::setup().await;
+    let (state, mailbox) = common::setup_with_mailbox().await;
     apply_mail_config(&state);
     let payload = aster_drive::services::mail::template::MailTemplatePayload::register_activation(
         "alice",
@@ -523,7 +519,7 @@ async fn test_mail_outbox_dispatch_marks_final_failure_and_clears_payload() {
 
 #[tokio::test]
 async fn test_mail_outbox_final_failure_audit_error_is_truncated() {
-    let state = common::setup().await;
+    let (state, mailbox) = common::setup_with_mailbox().await;
     apply_mail_config(&state);
     let payload = aster_drive::services::mail::template::MailTemplatePayload::register_activation(
         "alice",
@@ -558,7 +554,7 @@ async fn test_mail_outbox_final_failure_audit_error_is_truncated() {
 
 #[tokio::test]
 async fn test_mail_outbox_dispatch_reclaims_stale_processing_rows_and_drain_merges_stats() {
-    let state = common::setup().await;
+    let (state, mailbox) = common::setup_with_mailbox().await;
     apply_mail_config(&state);
     let payload = aster_drive::services::mail::template::MailTemplatePayload::register_activation(
         "alice",
@@ -598,7 +594,7 @@ async fn test_mail_outbox_dispatch_reclaims_stale_processing_rows_and_drain_merg
 
 #[tokio::test]
 async fn test_mail_outbox_dispatch_invalid_payload_schedules_retry_without_sending() {
-    let state = common::setup().await;
+    let (state, mailbox) = common::setup_with_mailbox().await;
     apply_mail_config(&state);
     let row = insert_outbox(
         state.writer_db(),
@@ -616,12 +612,7 @@ async fn test_mail_outbox_dispatch_invalid_payload_schedules_retry_without_sendi
 
     assert_eq!(stats.claimed, 1);
     assert_eq!(stats.retried, 1);
-    assert!(
-        aster_forge_mail::memory_sender_ref(&state.mail_sender)
-            .unwrap()
-            .messages()
-            .is_empty()
-    );
+    assert!(mailbox.messages().is_empty());
     let stored = find_outbox_row(state.writer_db(), row.id).await;
     assert_eq!(stored.status, MailOutboxStatus::Retry);
     assert!(stored.last_error.unwrap().contains("failed to decode"));
@@ -629,7 +620,7 @@ async fn test_mail_outbox_dispatch_invalid_payload_schedules_retry_without_sendi
 
 #[tokio::test]
 async fn test_mail_outbox_dispatch_does_not_reclaim_fresh_processing_rows() {
-    let state = common::setup().await;
+    let (state, mailbox) = common::setup_with_mailbox().await;
     apply_mail_config(&state);
     let payload = aster_drive::services::mail::template::MailTemplatePayload::register_activation(
         "alice",
@@ -645,12 +636,7 @@ async fn test_mail_outbox_dispatch_does_not_reclaim_fresh_processing_rows() {
     let stats = outbox::dispatch_due(&state).await.unwrap();
 
     assert_eq!(stats.claimed, 0);
-    assert!(
-        aster_forge_mail::memory_sender_ref(&state.mail_sender)
-            .unwrap()
-            .messages()
-            .is_empty()
-    );
+    assert!(mailbox.messages().is_empty());
 }
 
 #[tokio::test]
