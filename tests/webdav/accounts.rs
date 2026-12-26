@@ -85,8 +85,11 @@ pub(super) async fn seed_active_user_for_webdav_account_test(
     user::ActiveModel {
         username: Set(username.to_string()),
         email: Set(format!("{username}@example.com")),
-        password_hash: Set(aster_forge_crypto::hash_password("password123")
-            .expect("test user password should hash")),
+        password_hash: Set(aster_forge_crypto::hash_password(
+            "password123",
+            &common::test_password_hash_policy(8),
+        )
+        .expect("test user password should hash")),
         role: Set(UserRole::User),
         status: Set(UserStatus::Active),
         session_version: Set(0),
@@ -141,7 +144,7 @@ async fn test_legacy_webdav_password_rehashes_and_stale_cas_cannot_overwrite_it(
     )
     .await
     .unwrap();
-    let legacy_hash = aster_forge_crypto::hash_password_with_policy(
+    let legacy_hash = aster_forge_crypto::hash_password(
         "legacy-webdav-password",
         &common::test_password_hash_policy(8),
     )
@@ -568,8 +571,11 @@ async fn test_team_webdav_accounts_are_deleted_when_archived_team_is_purged() {
         user_id: Set(owner.id),
         team_id: Set(Some(team_id)),
         username: Set("team-cleanup-webdav".to_string()),
-        password_hash: Set(aster_forge_crypto::hash_password("team-cleanup-pass")
-            .expect("team cleanup WebDAV password should hash")),
+        password_hash: Set(aster_forge_crypto::hash_password(
+            "team-cleanup-pass",
+            &common::test_password_hash_policy(8),
+        )
+        .expect("team cleanup WebDAV password should hash")),
         root_folder_id: Set(None),
         is_active: Set(true),
         created_at: Set(now),
@@ -1077,8 +1083,11 @@ async fn test_webdav_account_test_connection_enforces_account_management_boundar
         user_id: Set(owner_id),
         team_id: Set(Some(team_id)),
         username: Set("team-boundary".to_string()),
-        password_hash: Set(aster_forge_crypto::hash_password(&team_password)
-            .expect("team boundary password should hash")),
+        password_hash: Set(aster_forge_crypto::hash_password(
+            &team_password,
+            &common::test_password_hash_policy(8),
+        )
+        .expect("team boundary password should hash")),
         root_folder_id: Set(None),
         is_active: Set(true),
         created_at: Set(Utc::now()),
@@ -1118,8 +1127,11 @@ async fn test_webdav_account_test_connection_enforces_account_management_boundar
         user_id: Set(foreign.id),
         team_id: Set(Some(team_id)),
         username: Set("team-member-owned".to_string()),
-        password_hash: Set(aster_forge_crypto::hash_password(&member_password)
-            .expect("member-owned team password should hash")),
+        password_hash: Set(aster_forge_crypto::hash_password(
+            &member_password,
+            &common::test_password_hash_policy(8),
+        )
+        .expect("member-owned team password should hash")),
         root_folder_id: Set(None),
         is_active: Set(true),
         created_at: Set(Utc::now()),
@@ -1488,8 +1500,11 @@ async fn test_webdav_account_access_mode_rejects_foreign_and_team_mismatches() {
         user_id: Set(owner_id),
         team_id: Set(Some(team_id)),
         username: Set("mode-team-account".to_string()),
-        password_hash: Set(aster_forge_crypto::hash_password(&team_password)
-            .expect("team mode password should hash")),
+        password_hash: Set(aster_forge_crypto::hash_password(
+            &team_password,
+            &common::test_password_hash_policy(8),
+        )
+        .expect("team mode password should hash")),
         root_folder_id: Set(None),
         access_mode: Set(aster_drive_model::types::WebdavAccessMode::ReadWrite),
         is_active: Set(true),

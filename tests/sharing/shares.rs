@@ -666,7 +666,7 @@ async fn test_legacy_share_password_rehashes_and_preserves_concurrent_updates() 
     let share_id = body["data"]["id"].as_i64().unwrap();
     let share_token = body["data"]["token"].as_str().unwrap().to_string();
 
-    let legacy_hash = aster_forge_crypto::hash_password_with_policy(
+    let legacy_hash = aster_forge_crypto::hash_password(
         "legacy-share-password",
         &common::test_password_hash_policy(8),
     )

@@ -399,8 +399,11 @@ async fn seed_real_webdav_account(state: &PrimaryAppState) -> (String, String) {
     webdav_account::ActiveModel {
         user_id: Set(user.id),
         username: Set(username.clone()),
-        password_hash: Set(aster_forge_crypto::hash_password(&password)
-            .expect("Litmus WebDAV password should hash")),
+        password_hash: Set(aster_forge_crypto::hash_password(
+            &password,
+            &common::test_password_hash_policy(8),
+        )
+        .expect("Litmus WebDAV password should hash")),
         root_folder_id: Set(None),
         is_active: Set(true),
         created_at: Set(now),

@@ -226,14 +226,14 @@ fn child<'a, S: AsRef<[u8]>>(
     element.child_elements().find(|child| child.name() == name)
 }
 
-fn child_text<S: AsRef<[u8]>>(element: ElementRef<'_, S>, name: &str) -> Option<String> {
+fn child_text<S: AsRef<[u8]>>(element: ElementRef<'_, S>, name: &'static str) -> Option<String> {
     child(element, name)
         .and_then(|child| child.text())
         .map(|text| text.into_owned())
 }
 
 fn proppatch_statuses_by_property(xml: &str) -> Vec<(String, String)> {
-    let document = parse_xml(xml);
+    let document = parse_xml(&xml);
     let mut statuses = Vec::new();
 
     for response in document
@@ -269,7 +269,7 @@ fn propfind_status_for_href_property(
     expected_href: &str,
     property_name: &str,
 ) -> Option<String> {
-    let document = parse_xml(xml);
+    let document = parse_xml(&xml);
     for response in document
         .root()
         .child_elements()
@@ -297,7 +297,7 @@ fn propfind_status_for_href_property(
 }
 
 fn propfind_dav_property_text(xml: &str, property_name: &str) -> Option<String> {
-    let document = parse_xml(xml);
+    let document = parse_xml(&xml);
     let root = document.root();
     root.child_elements()
         .filter(|element| element.name() == "response")
@@ -315,7 +315,7 @@ fn propfind_dav_property_text(xml: &str, property_name: &str) -> Option<String> 
 }
 
 fn multistatus_hrefs(xml: &str) -> Vec<String> {
-    let document = parse_xml(xml);
+    let document = parse_xml(&xml);
     document
         .root()
         .child_elements()
@@ -421,8 +421,11 @@ async fn seed_real_webdav_account(state: &PrimaryAppState) -> (String, String) {
     webdav_account::ActiveModel {
         user_id: Set(user.id),
         username: Set(username.clone()),
-        password_hash: Set(aster_forge_crypto::hash_password(&password)
-            .expect("real WebDAV test password should hash")),
+        password_hash: Set(aster_forge_crypto::hash_password(
+            &password,
+            &common::test_password_hash_policy(8),
+        )
+        .expect("real WebDAV test password should hash")),
         root_folder_id: Set(None),
         is_active: Set(true),
         created_at: Set(now),
@@ -490,8 +493,11 @@ async fn seed_real_team_webdav_accounts(
         user_id: Set(user.id),
         team_id: Set(None),
         username: Set(personal_username.clone()),
-        password_hash: Set(aster_forge_crypto::hash_password(&personal_password)
-            .expect("personal WebDAV password should hash")),
+        password_hash: Set(aster_forge_crypto::hash_password(
+            &personal_password,
+            &common::test_password_hash_policy(8),
+        )
+        .expect("personal WebDAV password should hash")),
         root_folder_id: Set(None),
         is_active: Set(true),
         created_at: Set(now),
@@ -508,8 +514,11 @@ async fn seed_real_team_webdav_accounts(
         user_id: Set(user.id),
         team_id: Set(Some(team.id)),
         username: Set(team_username.clone()),
-        password_hash: Set(aster_forge_crypto::hash_password(&team_password)
-            .expect("team WebDAV password should hash")),
+        password_hash: Set(aster_forge_crypto::hash_password(
+            &team_password,
+            &common::test_password_hash_policy(8),
+        )
+        .expect("team WebDAV password should hash")),
         root_folder_id: Set(None),
         is_active: Set(true),
         created_at: Set(now),
@@ -848,7 +857,7 @@ async fn test_webdav_propfind_root_custom_dead_property_is_missing() {
         xml.contains("color") && xml.contains("HTTP/1.1 404 Not Found"),
         "root custom dead properties should be reported missing, not persisted: {xml}"
     );
-    parse_xml(xml);
+    parse_xml(&xml);
 }
 
 #[actix_web::test]
@@ -874,7 +883,7 @@ async fn test_webdav_propfind_missing_depth_uses_infinity_semantics() {
         xml.contains("propfind-finite-depth"),
         "collection Depth: infinity rejection should include RFC 4918 propfind-finite-depth precondition: {xml}"
     );
-    parse_xml(xml);
+    parse_xml(&xml);
 }
 
 #[actix_web::test]
@@ -4208,7 +4217,7 @@ async fn test_webdav_custom_property_preserves_xml_subtree() {
             && xml.contains("beta"),
         "complex dead property XML subtree should roundtrip: {xml}"
     );
-    parse_xml(xml);
+    parse_xml(&xml);
 }
 
 #[actix_web::test]
@@ -4261,7 +4270,7 @@ async fn test_webdav_dead_property_preserves_xml_lang_on_property_name() {
     let xml = String::from_utf8_lossy(&body);
     assert!(xml.contains("xml:lang=\"zh-CN\""), "{xml}");
     assert!(xml.contains("标题"), "{xml}");
-    parse_xml(xml);
+    parse_xml(&xml);
 }
 
 #[actix_web::test]
@@ -4314,7 +4323,7 @@ async fn test_webdav_dead_property_inherits_xml_lang_from_prop_container() {
     let xml = String::from_utf8_lossy(&body);
     assert!(xml.contains("xml:lang=\"fr\""), "{xml}");
     assert!(xml.contains("Bonjour"), "{xml}");
-    parse_xml(xml);
+    parse_xml(&xml);
 }
 
 #[actix_web::test]
@@ -4803,7 +4812,7 @@ async fn test_webdav_propfind_allprop_honors_include() {
         2,
         "include should not duplicate properties already returned by allprop: {xml}"
     );
-    parse_xml(xml);
+    parse_xml(&xml);
 }
 
 #[actix_web::test]
@@ -5072,7 +5081,7 @@ async fn test_webdav_propfind_collection_does_not_report_getcontentlength() {
         xml.contains("getcontentlength") && xml.contains("HTTP/1.1 404 Not Found"),
         "named getcontentlength on a collection should be reported missing: {xml}"
     );
-    parse_xml(xml);
+    parse_xml(&xml);
 }
 
 #[actix_web::test]
@@ -5140,7 +5149,7 @@ async fn test_webdav_propfind_depth_one_large_directory_live_props() {
         xml.contains("getlastmodified") && xml.contains("getetag"),
         "live prop response should include requested live metadata: {xml}"
     );
-    parse_xml(xml);
+    parse_xml(&xml);
 }
 
 #[actix_web::test]
@@ -5235,7 +5244,7 @@ async fn test_webdav_propfind_ignores_unknown_xml_extensions() {
             xml.contains("<D:multistatus") && xml.contains("<D:displayname"),
             "recognized allprop selector should remain active for case {label}: {xml}"
         );
-        parse_xml(xml);
+        parse_xml(&xml);
     }
 }
 
@@ -5272,7 +5281,7 @@ async fn test_webdav_propfind_validates_unknown_subtrees_before_ignoring_them() 
         xml.contains("no-external-entities"),
         "external entity rejection should retain the DAV error condition: {xml}"
     );
-    parse_xml(xml);
+    parse_xml(&xml);
 }
 
 #[actix_web::test]
@@ -5861,7 +5870,7 @@ async fn test_webdav_lock_unlock() {
         xml.contains("lockroot") && xml.contains("/webdav/lockme.txt"),
         "LOCK response should include RFC 4918 lockroot for the locked resource: {xml}"
     );
-    parse_xml(xml);
+    parse_xml(&xml);
 
     // 删除应该失败（被锁了，没提交 token）
     let req = test::TestRequest::delete()
@@ -9595,7 +9604,7 @@ async fn test_webdav_locked_response_includes_lock_token_submitted_error() {
     let xml = String::from_utf8_lossy(&body);
     assert!(xml.contains("lock-token-submitted"), "{xml}");
     assert!(xml.contains("/webdav/locked-error-body.txt"), "{xml}");
-    parse_xml(xml);
+    parse_xml(&xml);
 }
 
 #[actix_web::test]
@@ -9643,7 +9652,7 @@ async fn test_webdav_unlock_wrong_uri_includes_lock_token_matches_request_uri_er
     let body = test::read_body(resp).await;
     let xml = String::from_utf8_lossy(&body);
     assert!(xml.contains("lock-token-matches-request-uri"), "{xml}");
-    parse_xml(xml);
+    parse_xml(&xml);
 }
 
 #[actix_web::test]

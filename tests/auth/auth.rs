@@ -674,11 +674,9 @@ async fn test_legacy_user_password_rehashes_once_without_overwriting_newer_hash(
     )
     .await
     .unwrap();
-    let legacy_hash = aster_forge_crypto::hash_password_with_policy(
-        "legacy-password",
-        &common::test_password_hash_policy(8),
-    )
-    .unwrap();
+    let legacy_hash =
+        aster_forge_crypto::hash_password("legacy-password", &common::test_password_hash_policy(8))
+            .unwrap();
     let mut active = user_repo::find_by_id(state.writer_db(), user.id)
         .await
         .unwrap()
@@ -7092,11 +7090,9 @@ async fn login_does_not_rehash_for_an_account_that_may_not_sign_in() {
 
     let mut state = login_rejection_fixture().await;
     common::configure_test_password_hash_policy(&mut state, 16).await;
-    let legacy_hash = aster_forge_crypto::hash_password_with_policy(
-        "password123",
-        &common::test_password_hash_policy(8),
-    )
-    .unwrap();
+    let legacy_hash =
+        aster_forge_crypto::hash_password("password123", &common::test_password_hash_policy(8))
+            .unwrap();
     for username in ["active", "disabled"] {
         let mut user = user_repo::find_by_username(state.writer_db(), username)
             .await
