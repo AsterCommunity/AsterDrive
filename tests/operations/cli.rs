@@ -45,7 +45,7 @@ const MIGRATION_TAG_NAME: &str = "Migrated Tag";
 const MIGRATION_TAG_NORMALIZED_NAME: &str = "migrated tag";
 const MIGRATION_TAG_COLOR: &str = "#2563eb";
 const MIGRATION_TAG_PROPERTY_NAMESPACE: &str = "system.tags";
-const MIGRATION_SCHEDULED_TASK_ID: &str = "aster_drive:migration_fixture";
+const MIGRATION_SCHEDULED_TASK_ID: &str = "com.astercosm.drive:migration_fixture";
 const MIGRATION_RUNTIME_LEASE_ID: &str = "aster_drive.migration_fixture";
 const MIGRATION_FILE_CREATE_KEY_HASH: &str =
     "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef";
@@ -62,14 +62,19 @@ async fn setup_database_url() -> String {
             pool_size: 1,
             retry_count: 0,
         },
-        aster_drive_metrics::NoopMetrics::arc(),
+        &aster_drive_metrics::NoopMetrics::arc(),
     )
     .await
     .unwrap();
     Migrator::up(&db, None).await.unwrap();
-    aster_drive::db::repository::config_repo::ensure_defaults_with_env(&db, &|_| None)
-        .await
-        .unwrap();
+    let forge = aster_drive::runtime::test_support::TestForgeStores::connect(&db).await;
+    aster_drive::db::repository::config_repo::ensure_defaults_with_env(
+        &forge.system_config,
+        &db,
+        &|_| None,
+    )
+    .await
+    .unwrap();
     db.close().await.unwrap();
     url
 }
@@ -83,7 +88,7 @@ async fn setup_empty_database_url(prefix: &str) -> String {
             pool_size: 1,
             retry_count: 0,
         },
-        aster_drive_metrics::NoopMetrics::arc(),
+        &aster_drive_metrics::NoopMetrics::arc(),
     )
     .await
     .unwrap();

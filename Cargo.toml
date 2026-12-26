@@ -418,6 +418,8 @@ aster_forge_tasks = { workspace = true, features = ["test-support"] }
 aster_forge_mail = { workspace = true, features = ["test-support"] }
 # `ManualClock` for the deterministic tunnel owner and clock tests.
 aster_forge_utils = { workspace = true, features = ["test-support"] }
+# `test_support::CapturedLogs` for the task diagnostic and mail outbox log assertions.
+aster_forge_logging = { workspace = true, features = ["test-support"] }
 aster_forge_test = { workspace = true, features = ["mysql", "postgres", "process", "redis", "smtp"] }
 # The WebDAV port tests build `DavLockAcquireRequest` through Forge's test-support constructors.
 aster_forge_webdav = { workspace = true, features = ["test-support"] }
