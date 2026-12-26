@@ -39,7 +39,7 @@ async fn move_interleaves_with(
         .await
         .expect("first reaches its pause");
 
-    let move_state = state.clone();
+    let move_state = aster_drive::runtime::PrimaryAppState::clone(state);
     let moving = scenario.spawn("move", async move {
         folder::move_folder(&move_state, found_folder, user_id, Some(move_target.id)).await
     });
