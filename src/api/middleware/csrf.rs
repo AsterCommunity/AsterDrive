@@ -8,9 +8,7 @@ use actix_web::http::header;
 use actix_web::{HttpRequest, dev::ServiceRequest};
 
 use crate::api::api_error_code::ApiErrorCode;
-use crate::errors::{
-    AsterError, Result, auth_forbidden_with_code, validation_error_with_code,
-};
+use crate::errors::{Result, auth_forbidden_with_code, validation_error_with_code};
 
 /// The double-submit CSRF cookie name.
 pub const CSRF_COOKIE: &str = "aster_csrf";

@@ -345,11 +345,11 @@ async fn verify_share_password_effective_hash(
         .password_hash_runtime()
         .verify_password(password, pw_hash)
         .await?;
-    if !verification.is_valid {
+    if !verification.is_valid() {
         return Err(AsterError::auth_invalid_credentials("wrong share password"));
     }
 
-    if verification.needs_rehash
+    if verification.needs_rehash()
         && let Some(new_hash) = upgrade_share_password_hash(state, share, pw_hash, password).await
     {
         return Ok(new_hash);
@@ -389,7 +389,7 @@ async fn upgrade_share_password_hash(
         .hash_password(password)
         .await
     {
-        Ok(hash) => hash,
+        Ok(hash) => hash.into_string(),
         Err(error) => {
             tracing::warn!(
                 share_id = share.id,

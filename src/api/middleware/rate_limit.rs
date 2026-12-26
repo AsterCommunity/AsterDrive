@@ -26,6 +26,9 @@ use crate::api::api_error_code::ApiErrorCode;
 use crate::errors::{AsterError, Result};
 
 /// Forwarded request limiter installed per worker app.
+///
+/// `Condition` is not `Clone`: ask a [`RateLimits`] accessor once per scope and install
+/// the returned value. Values built from the same tier share one quota state.
 pub type RateLimitMiddleware = Condition<RateLimit<ClientAddressKeyExtractor>>;
 
 // One reverse-DNS id per tier: a shared cache keys buckets by it, so two tiers with
@@ -35,10 +38,22 @@ const PUBLIC_TIER_ID: ReverseDns = ReverseDns::new("com.astercosm.drive.rate-lim
 const API_TIER_ID: ReverseDns = ReverseDns::new("com.astercosm.drive.rate-limit.api");
 const WRITE_TIER_ID: ReverseDns = ReverseDns::new("com.astercosm.drive.rate-limit.write");
 
+/// One tier's enabled switch and Forge limiter configuration.
+struct Tier {
+    enabled: bool,
+    config: RateLimiterConfig<ClientAddressKeyExtractor>,
+}
+
+impl Tier {
+    fn middleware(&self) -> RateLimitMiddleware {
+        Condition::new(self.enabled, RateLimit::new(&self.config))
+    }
+}
+
 /// The process's one GCRA limiter on its cache, past the startup checks.
 ///
-/// The checks run even while `rate_limit.enabled` is off, because the cache may be
-/// shared across instances.
+/// The checks run even while every tier's `enabled` switch is off, because the cache may
+/// be shared across instances.
 ///
 /// # Errors
 ///
@@ -90,11 +105,10 @@ pub fn rate_limit_metrics(
 /// guards credentials and refuses, while `public`, `api` and `write` keep serving on
 /// this instance's local buckets.
 pub struct RateLimits {
-    enabled: bool,
-    auth: RateLimiterConfig<ClientAddressKeyExtractor>,
-    public: RateLimiterConfig<ClientAddressKeyExtractor>,
-    api: RateLimiterConfig<ClientAddressKeyExtractor>,
-    write: RateLimiterConfig<ClientAddressKeyExtractor>,
+    auth: Tier,
+    public: Tier,
+    api: Tier,
+    write: Tier,
 }
 
 impl RateLimits {
@@ -112,7 +126,6 @@ impl RateLimits {
             build_tier(limiter, id, limit, fallback, metrics, rate_limit_response)
         };
         Ok(Self {
-            enabled: config.enabled,
             auth: site(AUTH_TIER_ID, &config.auth, GcraFallback::Refuse)?,
             public: site(PUBLIC_TIER_ID, &config.public, GcraFallback::Local)?,
             api: site(API_TIER_ID, &config.api, GcraFallback::Local)?,
@@ -122,29 +135,22 @@ impl RateLimits {
 
     /// Middleware for credential and auth-flow endpoints.
     pub fn auth(&self) -> RateLimitMiddleware {
-        self.middleware(&self.auth)
+        self.auth.middleware()
     }
 
     /// Middleware for anonymous public endpoints.
     pub fn public(&self) -> RateLimitMiddleware {
-        self.middleware(&self.public)
+        self.public.middleware()
     }
 
     /// Middleware for authenticated reads and writes.
     pub fn api(&self) -> RateLimitMiddleware {
-        self.middleware(&self.api)
+        self.api.middleware()
     }
 
     /// Middleware for expensive bulk and admin write operations.
     pub fn write(&self) -> RateLimitMiddleware {
-        self.middleware(&self.write)
-    }
-
-    fn middleware(
-        &self,
-        config: &RateLimiterConfig<ClientAddressKeyExtractor>,
-    ) -> RateLimitMiddleware {
-        Condition::new(self.enabled, RateLimit::new(config))
+        self.write.middleware()
     }
 }
 
@@ -155,14 +161,20 @@ fn build_tier(
     fallback: GcraFallback,
     metrics: &RateLimitMetrics,
     rejection_response: fn(RateLimitRejection, HttpResponseBuilder) -> actix_web::HttpResponse,
-) -> Result<RateLimiterConfig<ClientAddressKeyExtractor>> {
-    let limit = GcraLimitConfig::new(limit.seconds_per_request, limit.burst_size)
-        .map_err(|error| AsterError::config_error(format!("invalid rate limit tier {id}: {error}")))?;
-    Ok(build_ip_rate_limit_config_with_rejection_response(
-        limiter,
-        RateLimitTier::new(id, limit, fallback, metrics.clone()),
-        rejection_response,
-    ))
+) -> Result<Tier> {
+    let enabled = limit.enabled;
+    let limit =
+        GcraLimitConfig::new(limit.seconds_per_request, limit.burst_size).map_err(|error| {
+            AsterError::config_error(format!("invalid rate limit tier {id}: {error}"))
+        })?;
+    Ok(Tier {
+        enabled,
+        config: build_ip_rate_limit_config_with_rejection_response(
+            limiter,
+            RateLimitTier::new(id, limit, fallback, metrics.clone()),
+            rejection_response,
+        ),
+    })
 }
 
 fn rate_limit_response(
@@ -180,5 +192,7 @@ fn rate_limit_response(
         ))
 }
 
+#[cfg(test)]
+pub(crate) mod test_support;
 #[cfg(test)]
 mod tests;

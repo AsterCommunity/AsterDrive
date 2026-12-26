@@ -459,7 +459,7 @@ pub(crate) async fn force_delete_on<C>(
     target_user_id: i64,
 ) -> Result<ForceDeleteSummary>
 where
-    C: ConnectionTrait,
+    C: ConnectionTrait + aster_forge_db::transaction::InTransaction,
 {
     let scope = WorkspaceResourceScope::Personal {
         user_id: target_user_id,

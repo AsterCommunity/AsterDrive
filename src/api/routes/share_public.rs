@@ -64,7 +64,7 @@ fn build_share_cookie(
     value: String,
     secure: bool,
 ) -> actix_web::cookie_0_18::Cookie<'static> {
-    actix_web::cookie_0_18::Cookie::build(share_cookie_name(token), value)
+    actix_web::cookie_0_18::Cookie::build((share_cookie_name(token), value))
         .path(share_cookie_path(token))
         .http_only(true)
         .same_site(actix_web::cookie_0_18::SameSite::Lax)
@@ -73,7 +73,7 @@ fn build_share_cookie(
         .max_age(actix_web::cookie_0_18::time::Duration::seconds(
             share::SHARE_COOKIE_MAX_AGE_SECS,
         ))
-        .finish()
+        .build()
 }
 
 fn share_cookie_value(req: &actix_web::HttpRequest, token: &str) -> Option<String> {
@@ -177,15 +177,12 @@ impl DirectLinkQuery {
 /// Builds the unauthenticated public share scope `/api/v1/s/{token}/...` with
 /// public-tier rate limiting and a stricter limit on password verification.
 pub fn routes(limits: &rate_limit::RateLimits) -> impl actix_web::dev::HttpServiceFactory + use<> {
-    let limiter = limits.public();
-    let verify_limiter = limits.auth();
-
     web::scope("/s")
-        .wrap(limiter.clone())
+        .wrap(limits.public())
         .route("/{token}", web::get().to(get_share_info))
         .service(
             web::resource("/{token}/verify")
-                .wrap(verify_limiter.clone())
+                .wrap(limits.auth())
                 .route(web::post().to(verify_password)),
         )
         .route("/{token}/preview-link", web::post().to(create_preview_link))
@@ -261,14 +258,12 @@ pub fn routes(limits: &rate_limit::RateLimits) -> impl actix_web::dev::HttpServi
 pub fn direct_routes(
     limits: &rate_limit::RateLimits,
 ) -> impl actix_web::dev::HttpServiceFactory + use<> {
-    let limiter = limits.public();
-
     (
         web::resource("/d/{token}/{filename}")
-            .wrap(limiter.clone())
+            .wrap(limits.public())
             .route(web::get().to(download_direct)),
         web::resource("/pv/{token}/{filename}")
-            .wrap(limiter.clone())
+            .wrap(limits.public())
             .route(web::get().to(download_preview)),
     )
 }
@@ -1176,7 +1171,7 @@ pub async fn shared_folder_file_image_preview(
 #[cfg(test)]
 mod tests {
     use super::{direct_routes, routes};
-    use crate::config::{Config, DatabaseConfig, NetworkTrustConfig, RateLimitConfig};
+    use crate::config::{Config, DatabaseConfig, RateLimitConfig};
     use crate::db::repository::{file_repo, folder_repo};
     use crate::runtime::PrimaryAppState;
     use crate::services::{mail::sender, media::processing, share};
@@ -1441,26 +1436,25 @@ mod tests {
         Response = actix_web::dev::ServiceResponse,
         Error = actix_web::Error,
     > {
-        test::init_service(App::new().app_data(web::Data::new(state)).service(
-            web::scope("/api/v1").service(routes(
-                &RateLimitConfig {
-                    enabled: false,
-                    ..Default::default()
-                },
-                &NetworkTrustConfig::default(),
-            )),
-        ))
+        let limits =
+            crate::api::middleware::rate_limit::test_support::limits(&RateLimitConfig::default())
+                .await;
+        test::init_service(
+            App::new()
+                .app_data(web::Data::new(state))
+                .service(web::scope("/api/v1").service(routes(&limits))),
+        )
         .await
     }
 
     #[actix_web::test]
     async fn direct_routes_do_not_shadow_later_root_services() {
+        let limits =
+            crate::api::middleware::rate_limit::test_support::limits(&RateLimitConfig::default())
+                .await;
         let app = test::init_service(
             App::new()
-                .service(direct_routes(
-                    &RateLimitConfig::default(),
-                    &NetworkTrustConfig::default(),
-                ))
+                .service(direct_routes(&limits))
                 .route(
                     "/",
                     web::get().to(|| async { HttpResponse::Ok().body("root") }),

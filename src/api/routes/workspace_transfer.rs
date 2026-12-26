@@ -16,14 +16,10 @@ use actix_web::{HttpRequest, HttpResponse, web};
 
 /// Builds the `/api/v1/workspace-transfer` route scope (cross-workspace copy and
 /// move) behind JWT auth and the write rate limiter.
-pub fn routes(
-    limits: &rate_limit::RateLimits,
-) -> impl actix_web::dev::HttpServiceFactory + use<> {
-    let limiter = limits.write();
-
+pub fn routes(limits: &rate_limit::RateLimits) -> impl actix_web::dev::HttpServiceFactory + use<> {
     web::scope("/workspace-transfer")
         .wrap(JwtAuth)
-        .wrap(limiter.clone())
+        .wrap(limits.write())
         .route("/copy", web::post().to(copy_to_workspace))
         .route("/move", web::post().to(move_to_workspace))
 }
