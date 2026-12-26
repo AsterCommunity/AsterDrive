@@ -1,26 +1,124 @@
 //! 配置子模块：`auth_runtime`。
 
 use crate::config::RuntimeConfig;
-use crate::errors::{AsterError, Result};
-
-pub use crate::config::definitions::{
-    AUTH_ACCESS_TOKEN_TTL_SECS_KEY, AUTH_ALLOW_USER_REGISTRATION_KEY,
-    AUTH_CONTACT_CHANGE_TTL_SECS_KEY, AUTH_CONTACT_VERIFICATION_RESEND_COOLDOWN_SECS_KEY,
-    AUTH_COOKIE_SECURE_KEY, AUTH_EMAIL_CODE_LOGIN_ALLOW_TOTP_FALLBACK_KEY,
-    AUTH_EMAIL_CODE_LOGIN_ENABLED_KEY, AUTH_EMAIL_CODE_LOGIN_RESEND_COOLDOWN_SECS_KEY,
-    AUTH_EMAIL_CODE_LOGIN_TTL_SECS_KEY, AUTH_PASSKEY_LOGIN_ENABLED_KEY,
-    AUTH_PASSWORD_LOGIN_ENABLED_KEY, AUTH_PASSWORD_RESET_REQUEST_COOLDOWN_SECS_KEY,
-    AUTH_PASSWORD_RESET_TTL_SECS_KEY, AUTH_REFRESH_TOKEN_TTL_SECS_KEY,
-    AUTH_REGISTER_ACTIVATION_ENABLED_KEY, AUTH_REGISTER_ACTIVATION_TTL_SECS_KEY,
-    AUTH_USER_INVITATION_TTL_SECS_KEY,
+use crate::config::definitions::{
+    CONFIG_CATEGORY_AUTH, CONFIG_CATEGORY_USER_REGISTRATION, Product,
 };
+use crate::config::settings::read_or_default;
+use crate::errors::{AsterError, Result};
+use aster_forge_config::system::{ConfigValueLookup, SettingValue};
+use aster_forge_utils::setting::{Bounded, Positive, Switch};
+use aster_forge_validation::email::policy::EmailPolicyList;
+
+aster_forge_config::define_config_group! {
+    /// The runtime settings of this domain.
+    pub group Auth: ConfigGroup<Product>;
+    pub const ADMIN_WORKSPACE_CONTENT_ACCESS_ENABLED: Switch = ("admin_workspace_content_access_enabled", || Switch::from(false))
+        .i18n("settings_item_admin_workspace_content_access_enabled_label", "settings_item_admin_workspace_content_access_enabled_desc")
+        .in_category(CONFIG_CATEGORY_AUTH)
+        .described("Allow reason-bound, mandatory-audited administrator workspace inspection and download initialization");
+    pub const AUTH_COOKIE_SECURE: Switch = ("auth_cookie_secure", || Switch::from(false))
+        .i18n("settings_item_auth_cookie_secure_label", "settings_item_auth_cookie_secure_desc")
+        .in_category(CONFIG_CATEGORY_AUTH)
+        .described("Whether auth and share verification cookies require HTTPS");
+    pub const AUTH_ACCESS_TOKEN_TTL_SECS: Bounded<Positive> = ("auth_access_token_ttl_secs", Bounded::new::<900>)
+        .i18n("settings_item_auth_access_token_ttl_secs_label", "settings_item_auth_access_token_ttl_secs_desc")
+        .in_category(CONFIG_CATEGORY_AUTH)
+        .described("Access token lifetime in seconds");
+    pub const AUTH_REFRESH_TOKEN_TTL_SECS: Bounded<Positive> = ("auth_refresh_token_ttl_secs", Bounded::new::<604800>)
+        .i18n("settings_item_auth_refresh_token_ttl_secs_label", "settings_item_auth_refresh_token_ttl_secs_desc")
+        .in_category(CONFIG_CATEGORY_AUTH)
+        .described("Refresh token lifetime in seconds");
+    pub const AUTH_REGISTER_ACTIVATION_TTL_SECS: Bounded<Positive> = ("auth_register_activation_ttl_secs", Bounded::new::<86400>)
+        .i18n("settings_item_auth_register_activation_ttl_secs_label", "settings_item_auth_register_activation_ttl_secs_desc")
+        .in_category(CONFIG_CATEGORY_AUTH)
+        .described("Registration activation link lifetime in seconds");
+    pub const AUTH_CONTACT_CHANGE_TTL_SECS: Bounded<Positive> = ("auth_contact_change_ttl_secs", Bounded::new::<86400>)
+        .i18n("settings_item_auth_contact_change_ttl_secs_label", "settings_item_auth_contact_change_ttl_secs_desc")
+        .in_category(CONFIG_CATEGORY_AUTH)
+        .described("Contact change confirmation link lifetime in seconds");
+    pub const AUTH_PASSWORD_RESET_TTL_SECS: Bounded<Positive> = ("auth_password_reset_ttl_secs", Bounded::new::<3600>)
+        .i18n("settings_item_auth_password_reset_ttl_secs_label", "settings_item_auth_password_reset_ttl_secs_desc")
+        .in_category(CONFIG_CATEGORY_AUTH)
+        .described("Password reset link lifetime in seconds");
+    pub const AUTH_USER_INVITATION_TTL_SECS: Bounded<Positive> = ("auth_user_invitation_ttl_secs", Bounded::new::<259200>)
+        .i18n("settings_item_auth_user_invitation_ttl_secs_label", "settings_item_auth_user_invitation_ttl_secs_desc")
+        .in_category(CONFIG_CATEGORY_AUTH)
+        .described("Admin-created user invitation link lifetime in seconds");
+    pub const AUTH_CONTACT_VERIFICATION_RESEND_COOLDOWN_SECS: Bounded<Positive> = ("auth_contact_verification_resend_cooldown_secs", Bounded::new::<60>)
+        .i18n("settings_item_auth_contact_verification_resend_cooldown_secs_label", "settings_item_auth_contact_verification_resend_cooldown_secs_desc")
+        .in_category(CONFIG_CATEGORY_AUTH)
+        .described("Minimum cooldown between verification email resends in seconds");
+    pub const AUTH_EMAIL_CODE_LOGIN_ENABLED: Switch = ("auth_email_code_login_enabled", || Switch::from(false))
+        .i18n("settings_item_auth_email_code_login_enabled_label", "settings_item_auth_email_code_login_enabled_desc")
+        .in_category(CONFIG_CATEGORY_AUTH)
+        .described("Allow verified-email users to complete MFA with a one-time email code when mail is configured").validated_with(validate_email_code_mail_settings);
+    pub const AUTH_EMAIL_CODE_LOGIN_ALLOW_TOTP_FALLBACK: Switch = ("auth_email_code_login_allow_totp_fallback", || Switch::from(false))
+        .i18n("settings_item_auth_email_code_login_allow_totp_fallback_label", "settings_item_auth_email_code_login_allow_totp_fallback_desc")
+        .in_category(CONFIG_CATEGORY_AUTH)
+        .described("Allow users with TOTP MFA to use email code MFA as a fallback method");
+    pub const AUTH_EMAIL_CODE_LOGIN_TTL_SECS: Bounded<Positive> = ("auth_email_code_login_ttl_secs", Bounded::new::<600>)
+        .i18n("settings_item_auth_email_code_login_ttl_secs_label", "settings_item_auth_email_code_login_ttl_secs_desc")
+        .in_category(CONFIG_CATEGORY_AUTH)
+        .described("Maximum email MFA login code lifetime in seconds; actual lifetime is capped by the remaining MFA challenge time");
+    pub const AUTH_EMAIL_CODE_LOGIN_RESEND_COOLDOWN_SECS: Bounded<Positive> = ("auth_email_code_login_resend_cooldown_secs", Bounded::new::<60>)
+        .i18n("settings_item_auth_email_code_login_resend_cooldown_secs_label", "settings_item_auth_email_code_login_resend_cooldown_secs_desc")
+        .in_category(CONFIG_CATEGORY_AUTH)
+        .described("Minimum cooldown between email MFA login code sends in seconds");
+    pub const AUTH_PASSWORD_RESET_REQUEST_COOLDOWN_SECS: Bounded<Positive> = ("auth_password_reset_request_cooldown_secs", Bounded::new::<60>)
+        .i18n("settings_item_auth_password_reset_request_cooldown_secs_label", "settings_item_auth_password_reset_request_cooldown_secs_desc")
+        .in_category(CONFIG_CATEGORY_AUTH)
+        .described("Minimum cooldown between password reset email requests for the same user in seconds");
+    pub const AUTH_ALLOW_USER_REGISTRATION: Switch = ("auth_allow_user_registration", || Switch::from(true))
+        .i18n("settings_item_auth_allow_user_registration_label", "settings_item_auth_allow_user_registration_desc")
+        .in_category(CONFIG_CATEGORY_USER_REGISTRATION)
+        .described("Whether new users can self-register from the public auth flow");
+    pub const AUTH_REGISTER_ACTIVATION_ENABLED: Switch = ("auth_register_activation_enabled", || Switch::from(true))
+        .i18n("settings_item_auth_register_activation_enabled_label", "settings_item_auth_register_activation_enabled_desc")
+        .in_category(CONFIG_CATEGORY_USER_REGISTRATION)
+        .described("Whether newly registered users must activate their account by email before signing in");
+    pub const AUTH_LOCAL_EMAIL_ALLOWLIST: EmailPolicyList = ("auth_local_email_allowlist", EmailPolicyList::default)
+        .i18n("settings_item_auth_local_email_allowlist_label", "settings_item_auth_local_email_allowlist_desc")
+        .in_category(CONFIG_CATEGORY_USER_REGISTRATION)
+        .described("Allowed local-account email addresses and exact ASCII domains. Empty means no allowlist restriction. Applies to local registration and local email changes only. Internationalized domains must be entered in punycode form");
+    pub const AUTH_LOCAL_EMAIL_BLOCKLIST: EmailPolicyList = ("auth_local_email_blocklist", EmailPolicyList::default)
+        .i18n("settings_item_auth_local_email_blocklist_label", "settings_item_auth_local_email_blocklist_desc")
+        .in_category(CONFIG_CATEGORY_USER_REGISTRATION)
+        .described("Blocked local-account email addresses and exact ASCII domains. Blocklist wins over allowlist. Applies to local registration and local email changes only. Internationalized domains must be entered in punycode form");
+    pub const AUTH_PASSKEY_LOGIN_ENABLED: Switch = ("auth_passkey_login_enabled", || Switch::from(true))
+        .i18n("settings_item_auth_passkey_login_enabled_label", "settings_item_auth_passkey_login_enabled_desc")
+        .in_category(CONFIG_CATEGORY_USER_REGISTRATION)
+        .described("Allow users to sign in with already registered passkeys; disabling this keeps credentials but blocks passkey login");
+    pub const AUTH_PASSWORD_LOGIN_ENABLED: Switch = ("auth_password_login_enabled", || Switch::from(true))
+        .i18n("settings_item_auth_password_login_enabled_label", "settings_item_auth_password_login_enabled_desc")
+        .in_category(CONFIG_CATEGORY_USER_REGISTRATION)
+        .described("Allow users to sign in with a local password");
+}
+
+pub const ADMIN_WORKSPACE_CONTENT_ACCESS_ENABLED_KEY: &str = ADMIN_WORKSPACE_CONTENT_ACCESS_ENABLED.key();
+pub const AUTH_COOKIE_SECURE_KEY: &str = AUTH_COOKIE_SECURE.key();
+pub const AUTH_ACCESS_TOKEN_TTL_SECS_KEY: &str = AUTH_ACCESS_TOKEN_TTL_SECS.key();
+pub const AUTH_REFRESH_TOKEN_TTL_SECS_KEY: &str = AUTH_REFRESH_TOKEN_TTL_SECS.key();
+pub const AUTH_REGISTER_ACTIVATION_TTL_SECS_KEY: &str = AUTH_REGISTER_ACTIVATION_TTL_SECS.key();
+pub const AUTH_CONTACT_CHANGE_TTL_SECS_KEY: &str = AUTH_CONTACT_CHANGE_TTL_SECS.key();
+pub const AUTH_PASSWORD_RESET_TTL_SECS_KEY: &str = AUTH_PASSWORD_RESET_TTL_SECS.key();
+pub const AUTH_USER_INVITATION_TTL_SECS_KEY: &str = AUTH_USER_INVITATION_TTL_SECS.key();
+pub const AUTH_CONTACT_VERIFICATION_RESEND_COOLDOWN_SECS_KEY: &str = AUTH_CONTACT_VERIFICATION_RESEND_COOLDOWN_SECS.key();
+pub const AUTH_EMAIL_CODE_LOGIN_ENABLED_KEY: &str = AUTH_EMAIL_CODE_LOGIN_ENABLED.key();
+pub const AUTH_EMAIL_CODE_LOGIN_ALLOW_TOTP_FALLBACK_KEY: &str = AUTH_EMAIL_CODE_LOGIN_ALLOW_TOTP_FALLBACK.key();
+pub const AUTH_EMAIL_CODE_LOGIN_TTL_SECS_KEY: &str = AUTH_EMAIL_CODE_LOGIN_TTL_SECS.key();
+pub const AUTH_EMAIL_CODE_LOGIN_RESEND_COOLDOWN_SECS_KEY: &str = AUTH_EMAIL_CODE_LOGIN_RESEND_COOLDOWN_SECS.key();
+pub const AUTH_PASSWORD_RESET_REQUEST_COOLDOWN_SECS_KEY: &str = AUTH_PASSWORD_RESET_REQUEST_COOLDOWN_SECS.key();
+pub const AUTH_ALLOW_USER_REGISTRATION_KEY: &str = AUTH_ALLOW_USER_REGISTRATION.key();
+pub const AUTH_REGISTER_ACTIVATION_ENABLED_KEY: &str = AUTH_REGISTER_ACTIVATION_ENABLED.key();
+pub const AUTH_LOCAL_EMAIL_ALLOWLIST_KEY: &str = AUTH_LOCAL_EMAIL_ALLOWLIST.key();
+pub const AUTH_LOCAL_EMAIL_BLOCKLIST_KEY: &str = AUTH_LOCAL_EMAIL_BLOCKLIST.key();
+pub const AUTH_PASSKEY_LOGIN_ENABLED_KEY: &str = AUTH_PASSKEY_LOGIN_ENABLED.key();
+pub const AUTH_PASSWORD_LOGIN_ENABLED_KEY: &str = AUTH_PASSWORD_LOGIN_ENABLED.key();
 
 /// Default for `auth_cookie_secure` in the system_config registry: plain HTTP
 /// first boot is allowed.
 pub const DEFAULT_AUTH_COOKIE_SECURE: bool = false;
-/// Fail-safe read default when the `auth_cookie_secure` runtime value is
-/// missing or invalid: cookies stay `Secure`.
-const FAILSAFE_AUTH_COOKIE_SECURE: bool = true;
 /// Default for `auth_allow_user_registration`: public registration is open.
 pub const DEFAULT_AUTH_ALLOW_USER_REGISTRATION: bool = true;
 /// Default for `auth_register_activation_enabled`: email activation is required.
@@ -55,9 +153,6 @@ pub const DEFAULT_AUTH_EMAIL_CODE_LOGIN_TTL_SECS: u64 = 600;
 pub const DEFAULT_AUTH_EMAIL_CODE_LOGIN_RESEND_COOLDOWN_SECS: u64 = 60;
 
 /// Snapshot of the runtime auth policy read once per request scope.
-///
-/// Invalid or missing runtime values fall back to the safe defaults declared
-/// in this module.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct RuntimeAuthPolicy {
     /// Whether auth cookies are marked `Secure` (HTTPS-only).
@@ -77,9 +172,6 @@ pub struct RuntimeAuthPolicy {
 }
 
 /// TTLs and cooldowns for email verification flows, in seconds.
-///
-/// All values are strictly positive; invalid runtime values fall back to the
-/// defaults declared in this module.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct RuntimeContactVerificationPolicy {
     /// Validity window of register-activation links.
@@ -95,9 +187,6 @@ pub struct RuntimeContactVerificationPolicy {
 }
 
 /// Runtime policy for email-code login.
-///
-/// Invalid or missing runtime values fall back to the defaults declared in
-/// this module.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct RuntimeEmailCodeLoginPolicy {
     /// Whether email-code login is enabled at all.
@@ -111,73 +200,23 @@ pub struct RuntimeEmailCodeLoginPolicy {
 }
 
 impl RuntimeAuthPolicy {
-    /// Reads the auth policy from the runtime config, falling back to the
-    /// defaults declared in this module for missing or invalid values.
+    /// Reads the auth policy from the runtime config's typed cache.
     pub fn from_runtime_config(runtime_config: &RuntimeConfig) -> Self {
-        let cookie_secure = read_bool(
-            runtime_config,
-            AUTH_COOKIE_SECURE_KEY,
-            FAILSAFE_AUTH_COOKIE_SECURE,
-        );
-        let allow_user_registration = read_bool(
-            runtime_config,
-            AUTH_ALLOW_USER_REGISTRATION_KEY,
-            DEFAULT_AUTH_ALLOW_USER_REGISTRATION,
-        );
-        let register_activation_enabled = read_bool(
-            runtime_config,
-            AUTH_REGISTER_ACTIVATION_ENABLED_KEY,
-            DEFAULT_AUTH_REGISTER_ACTIVATION_ENABLED,
-        );
-        let passkey_login_enabled = read_bool(
-            runtime_config,
-            AUTH_PASSKEY_LOGIN_ENABLED_KEY,
-            DEFAULT_AUTH_PASSKEY_LOGIN_ENABLED,
-        );
-        let password_login_enabled = read_bool(
-            runtime_config,
-            AUTH_PASSWORD_LOGIN_ENABLED_KEY,
-            DEFAULT_AUTH_PASSWORD_LOGIN_ENABLED,
-        );
-
-        let access_token_ttl_secs = match runtime_config.get(AUTH_ACCESS_TOKEN_TTL_SECS_KEY) {
-            Some(raw) => match parse_positive_u64(&raw) {
-                Some(value) => value,
-                None => {
-                    tracing::warn!(
-                        key = AUTH_ACCESS_TOKEN_TTL_SECS_KEY,
-                        value = %raw,
-                        "invalid runtime auth access token ttl config; using default"
-                    );
-                    DEFAULT_AUTH_ACCESS_TOKEN_TTL_SECS
-                }
-            },
-            None => DEFAULT_AUTH_ACCESS_TOKEN_TTL_SECS,
-        };
-
-        let refresh_token_ttl_secs = match runtime_config.get(AUTH_REFRESH_TOKEN_TTL_SECS_KEY) {
-            Some(raw) => match parse_positive_u64(&raw) {
-                Some(value) => value,
-                None => {
-                    tracing::warn!(
-                        key = AUTH_REFRESH_TOKEN_TTL_SECS_KEY,
-                        value = %raw,
-                        "invalid runtime auth refresh token ttl config; using default"
-                    );
-                    DEFAULT_AUTH_REFRESH_TOKEN_TTL_SECS
-                }
-            },
-            None => DEFAULT_AUTH_REFRESH_TOKEN_TTL_SECS,
-        };
-
         Self {
-            cookie_secure,
-            allow_user_registration,
-            passkey_login_enabled,
-            password_login_enabled,
-            register_activation_enabled,
-            access_token_ttl_secs,
-            refresh_token_ttl_secs,
+            cookie_secure: read_or_default(runtime_config, &AUTH_COOKIE_SECURE).get(),
+            allow_user_registration: read_or_default(runtime_config, &AUTH_ALLOW_USER_REGISTRATION)
+                .get(),
+            register_activation_enabled: read_or_default(
+                runtime_config,
+                &AUTH_REGISTER_ACTIVATION_ENABLED,
+            )
+            .get(),
+            passkey_login_enabled: read_or_default(runtime_config, &AUTH_PASSKEY_LOGIN_ENABLED)
+                .get(),
+            password_login_enabled: read_or_default(runtime_config, &AUTH_PASSWORD_LOGIN_ENABLED)
+                .get(),
+            access_token_ttl_secs: read_or_default(runtime_config, &AUTH_ACCESS_TOKEN_TTL_SECS),
+            refresh_token_ttl_secs: read_or_default(runtime_config, &AUTH_REFRESH_TOKEN_TTL_SECS),
         }
     }
 
@@ -189,139 +228,90 @@ impl RuntimeAuthPolicy {
 }
 
 impl RuntimeContactVerificationPolicy {
-    /// Reads the verification TTLs from the runtime config, falling back to
-    /// the defaults declared in this module for missing or invalid values.
+    /// Reads the verification TTLs from the runtime config's typed cache.
     pub fn from_runtime_config(runtime_config: &RuntimeConfig) -> Self {
-        let register_activation_ttl_secs = read_positive_u64(
-            runtime_config,
-            AUTH_REGISTER_ACTIVATION_TTL_SECS_KEY,
-            DEFAULT_AUTH_REGISTER_ACTIVATION_TTL_SECS,
-        );
-        let contact_change_ttl_secs = read_positive_u64(
-            runtime_config,
-            AUTH_CONTACT_CHANGE_TTL_SECS_KEY,
-            DEFAULT_AUTH_CONTACT_CHANGE_TTL_SECS,
-        );
-        let password_reset_ttl_secs = read_positive_u64(
-            runtime_config,
-            AUTH_PASSWORD_RESET_TTL_SECS_KEY,
-            DEFAULT_AUTH_PASSWORD_RESET_TTL_SECS,
-        );
-        let resend_cooldown_secs = read_positive_u64(
-            runtime_config,
-            AUTH_CONTACT_VERIFICATION_RESEND_COOLDOWN_SECS_KEY,
-            DEFAULT_AUTH_CONTACT_VERIFICATION_RESEND_COOLDOWN_SECS,
-        );
-        let password_reset_request_cooldown_secs = read_positive_u64(
-            runtime_config,
-            AUTH_PASSWORD_RESET_REQUEST_COOLDOWN_SECS_KEY,
-            DEFAULT_AUTH_PASSWORD_RESET_REQUEST_COOLDOWN_SECS,
-        );
-
         Self {
-            register_activation_ttl_secs,
-            contact_change_ttl_secs,
-            resend_cooldown_secs,
-            password_reset_ttl_secs,
-            password_reset_request_cooldown_secs,
+            register_activation_ttl_secs: read_or_default(
+                runtime_config,
+                &AUTH_REGISTER_ACTIVATION_TTL_SECS,
+            ),
+            contact_change_ttl_secs: read_or_default(runtime_config, &AUTH_CONTACT_CHANGE_TTL_SECS),
+            resend_cooldown_secs: read_or_default(
+                runtime_config,
+                &AUTH_CONTACT_VERIFICATION_RESEND_COOLDOWN_SECS,
+            ),
+            password_reset_ttl_secs: read_or_default(
+                runtime_config,
+                &AUTH_PASSWORD_RESET_TTL_SECS,
+            ),
+            password_reset_request_cooldown_secs: read_or_default(
+                runtime_config,
+                &AUTH_PASSWORD_RESET_REQUEST_COOLDOWN_SECS,
+            ),
         }
     }
 }
 
 impl RuntimeEmailCodeLoginPolicy {
-    /// Reads the email-code login policy from the runtime config, falling back
-    /// to the defaults declared in this module for missing or invalid values.
+    /// Reads the email-code login policy from the runtime config's typed cache.
     pub fn from_runtime_config(runtime_config: &RuntimeConfig) -> Self {
-        let enabled = read_bool(
-            runtime_config,
-            AUTH_EMAIL_CODE_LOGIN_ENABLED_KEY,
-            DEFAULT_AUTH_EMAIL_CODE_LOGIN_ENABLED,
-        );
-        let allow_totp_fallback = read_bool(
-            runtime_config,
-            AUTH_EMAIL_CODE_LOGIN_ALLOW_TOTP_FALLBACK_KEY,
-            DEFAULT_AUTH_EMAIL_CODE_LOGIN_ALLOW_TOTP_FALLBACK,
-        );
-        let ttl_secs = read_positive_u64(
-            runtime_config,
-            AUTH_EMAIL_CODE_LOGIN_TTL_SECS_KEY,
-            DEFAULT_AUTH_EMAIL_CODE_LOGIN_TTL_SECS,
-        );
-        let resend_cooldown_secs = read_positive_u64(
-            runtime_config,
-            AUTH_EMAIL_CODE_LOGIN_RESEND_COOLDOWN_SECS_KEY,
-            DEFAULT_AUTH_EMAIL_CODE_LOGIN_RESEND_COOLDOWN_SECS,
-        );
-
         Self {
-            enabled,
-            allow_totp_fallback,
-            ttl_secs,
-            resend_cooldown_secs,
+            enabled: read_or_default(runtime_config, &AUTH_EMAIL_CODE_LOGIN_ENABLED).get(),
+            allow_totp_fallback: read_or_default(
+                runtime_config,
+                &AUTH_EMAIL_CODE_LOGIN_ALLOW_TOTP_FALLBACK,
+            )
+            .get(),
+            ttl_secs: read_or_default(runtime_config, &AUTH_EMAIL_CODE_LOGIN_TTL_SECS),
+            resend_cooldown_secs: read_or_default(
+                runtime_config,
+                &AUTH_EMAIL_CODE_LOGIN_RESEND_COOLDOWN_SECS,
+            ),
         }
     }
 }
 
 /// Normalizes the `auth_cookie_secure` value to a canonical `"true"`/`"false"`.
 pub fn normalize_cookie_secure_config_value(value: &str) -> Result<String> {
-    match parse_bool_str(value) {
-        Some(value) => Ok(if value { "true" } else { "false" }.to_string()),
-        None => Err(AsterError::validation_error(
-            "auth_cookie_secure must be 'true' or 'false'",
-        )),
-    }
+    normalize_switch_config_value(AUTH_COOKIE_SECURE_KEY, value)
 }
 
 /// Normalizes the `auth_allow_user_registration` value to `"true"`/`"false"`.
 pub fn normalize_allow_user_registration_config_value(value: &str) -> Result<String> {
-    match parse_bool_str(value) {
-        Some(value) => Ok(if value { "true" } else { "false" }.to_string()),
-        None => Err(AsterError::validation_error(
-            "auth_allow_user_registration must be 'true' or 'false'",
-        )),
-    }
+    normalize_switch_config_value(AUTH_ALLOW_USER_REGISTRATION_KEY, value)
 }
 
 /// Normalizes the `auth_register_activation_enabled` value to `"true"`/`"false"`.
 pub fn normalize_register_activation_enabled_config_value(value: &str) -> Result<String> {
-    match parse_bool_str(value) {
-        Some(value) => Ok(if value { "true" } else { "false" }.to_string()),
-        None => Err(AsterError::validation_error(
-            "auth_register_activation_enabled must be 'true' or 'false'",
-        )),
-    }
+    normalize_switch_config_value(AUTH_REGISTER_ACTIVATION_ENABLED_KEY, value)
 }
 
 /// Normalizes a boolean email-code login value (identified by `key`) to
 /// `"true"`/`"false"`.
 pub fn normalize_email_code_login_bool_config_value(key: &str, value: &str) -> Result<String> {
-    match parse_bool_str(value) {
-        Some(value) => Ok(if value { "true" } else { "false" }.to_string()),
-        None => Err(AsterError::validation_error(format!(
-            "{key} must be 'true' or 'false'",
-        ))),
-    }
+    normalize_switch_config_value(key, value)
+}
+
+fn normalize_switch_config_value(key: &str, value: &str) -> Result<String> {
+    value
+        .parse::<Switch>()
+        .map(|value| value.get().to_string())
+        .map_err(|error| AsterError::validation_error(format!("{key}: {error}")))
 }
 
 /// Validates a token/config TTL value for `key` as a strictly positive integer
 /// and returns its canonical decimal form.
 pub fn normalize_token_ttl_config_value(key: &str, value: &str) -> Result<String> {
-    let Some(ttl) = parse_positive_u64(value) else {
-        return Err(AsterError::validation_error(format!(
-            "{key} must be a positive integer",
-        )));
-    };
-    Ok(ttl.to_string())
+    value
+        .parse::<Bounded<Positive>>()
+        .map(|ttl| ttl.to_string())
+        .map_err(|error| AsterError::validation_error(format!("{key}: {error}")))
 }
 
 /// User invitation link TTL in seconds, read from the runtime config with the
 /// module default applied for missing or invalid values.
 pub fn user_invitation_ttl_secs(runtime_config: &RuntimeConfig) -> u64 {
-    read_positive_u64(
-        runtime_config,
-        AUTH_USER_INVITATION_TTL_SECS_KEY,
-        DEFAULT_AUTH_USER_INVITATION_TTL_SECS,
-    )
+    read_or_default(runtime_config, &AUTH_USER_INVITATION_TTL_SECS)
 }
 
 pub(crate) fn parse_bool_str(value: &str) -> Option<bool> {
@@ -332,35 +322,54 @@ pub(crate) fn parse_bool_str(value: &str) -> Option<bool> {
     }
 }
 
-fn parse_positive_u64(value: &str) -> Option<u64> {
-    let parsed = value.trim().parse::<u64>().ok()?;
-    (parsed > 0).then_some(parsed)
-}
+/// Cross-key write check of `auth_email_code_login_enabled`: turning it on needs complete SMTP
+/// mail delivery settings.
+pub fn validate_email_code_mail_settings(
+    lookup: &dyn ConfigValueLookup<Product>,
+    key: &str,
+    normalized_value: &str,
+) -> aster_forge_config::Result<()> {
+    let enabled = normalized_value
+        .parse::<Switch>()
+        .map_err(|error| aster_forge_config::ConfigCoreError::rejected_value(key, error))?
+        .get();
+    if !enabled {
+        return Ok(());
+    }
 
-fn read_bool(runtime_config: &RuntimeConfig, key: &str, default: bool) -> bool {
-    match runtime_config.get(key) {
-        Some(raw) => match parse_bool_str(&raw) {
-            Some(value) => value,
-            None => {
-                tracing::warn!(key, value = %raw, "invalid runtime auth bool config; using default");
-                default
-            }
-        },
-        None => default,
+    let settings = aster_forge_mail::MailRuntimeSettings {
+        smtp_host: read_sibling(lookup, &crate::config::mail::MAIL_SMTP_HOST)?.into_string(),
+        smtp_port: read_sibling(lookup, &crate::config::mail::MAIL_SMTP_PORT)?,
+        smtp_username: read_sibling(lookup, &crate::config::mail::MAIL_SMTP_USERNAME)?,
+        smtp_password: read_sibling(lookup, &crate::config::mail::MAIL_SMTP_PASSWORD)?,
+        from_address: read_sibling(lookup, &crate::config::mail::MAIL_FROM_ADDRESS)?.into_string(),
+        from_name: read_sibling(lookup, &crate::config::mail::MAIL_FROM_NAME)?.into_string(),
+        encryption_enabled: read_sibling(lookup, &crate::config::mail::MAIL_SECURITY)?.get(),
+    };
+    if settings.is_ready_for_delivery() {
+        Ok(())
+    } else {
+        Err(aster_forge_config::ConfigCoreError::rejected_value(
+            key,
+            MailSettingsIncomplete {
+                missing: "complete SMTP mail configuration",
+            },
+        ))
     }
 }
 
-fn read_positive_u64(runtime_config: &RuntimeConfig, key: &str, default: u64) -> u64 {
-    match runtime_config.get(key) {
-        Some(raw) => match parse_positive_u64(&raw) {
-            Some(value) => value,
-            None => {
-                tracing::warn!(key, value = %raw, "invalid runtime auth contact config; using default");
-                default
-            }
-        },
-        None => default,
-    }
+#[derive(Debug, thiserror::Error)]
+#[error("requires {missing}")]
+struct MailSettingsIncomplete {
+    missing: &'static str,
+}
+
+fn read_sibling<T: SettingValue>(
+    lookup: &dyn ConfigValueLookup<Product>,
+    key: &aster_forge_config::system::ConfigKey<T, Product>,
+) -> aster_forge_config::Result<T> {
+    key.read(lookup)
+        .map_err(|error| aster_forge_config::ConfigCoreError::rejected_value(key.key(), error))
 }
 
 #[cfg(test)]
@@ -372,30 +381,31 @@ mod tests {
         AUTH_PASSKEY_LOGIN_ENABLED_KEY, AUTH_PASSWORD_LOGIN_ENABLED_KEY,
         AUTH_REFRESH_TOKEN_TTL_SECS_KEY, AUTH_REGISTER_ACTIVATION_ENABLED_KEY,
         DEFAULT_AUTH_ACCESS_TOKEN_TTL_SECS, DEFAULT_AUTH_ALLOW_USER_REGISTRATION,
-        DEFAULT_AUTH_EMAIL_CODE_LOGIN_ALLOW_TOTP_FALLBACK, DEFAULT_AUTH_EMAIL_CODE_LOGIN_ENABLED,
-        DEFAULT_AUTH_EMAIL_CODE_LOGIN_RESEND_COOLDOWN_SECS, DEFAULT_AUTH_EMAIL_CODE_LOGIN_TTL_SECS,
-        DEFAULT_AUTH_PASSKEY_LOGIN_ENABLED, DEFAULT_AUTH_PASSWORD_LOGIN_ENABLED,
-        DEFAULT_AUTH_REFRESH_TOKEN_TTL_SECS, DEFAULT_AUTH_REGISTER_ACTIVATION_ENABLED,
-        DEFAULT_AUTH_USER_INVITATION_TTL_SECS, FAILSAFE_AUTH_COOKIE_SECURE, RuntimeAuthPolicy,
-        RuntimeEmailCodeLoginPolicy, normalize_email_code_login_bool_config_value,
-        normalize_token_ttl_config_value, user_invitation_ttl_secs,
+        DEFAULT_AUTH_COOKIE_SECURE, DEFAULT_AUTH_EMAIL_CODE_LOGIN_ALLOW_TOTP_FALLBACK,
+        DEFAULT_AUTH_EMAIL_CODE_LOGIN_ENABLED, DEFAULT_AUTH_EMAIL_CODE_LOGIN_RESEND_COOLDOWN_SECS,
+        DEFAULT_AUTH_EMAIL_CODE_LOGIN_TTL_SECS, DEFAULT_AUTH_PASSKEY_LOGIN_ENABLED,
+        DEFAULT_AUTH_PASSWORD_LOGIN_ENABLED, DEFAULT_AUTH_REFRESH_TOKEN_TTL_SECS,
+        DEFAULT_AUTH_REGISTER_ACTIVATION_ENABLED, DEFAULT_AUTH_USER_INVITATION_TTL_SECS,
+        RuntimeAuthPolicy, RuntimeEmailCodeLoginPolicy,
+        normalize_email_code_login_bool_config_value, normalize_token_ttl_config_value,
+        user_invitation_ttl_secs,
     };
     use crate::config::RuntimeConfig;
     use crate::config::definitions::AUTH_USER_INVITATION_TTL_SECS_KEY;
     use crate::config::definitions::CONFIG_CATEGORY_AUTH;
-    use aster_forge_db::system_config;
+    use aster_forge_config::system::{ConfigSource, ConfigValueType, ConfigVisibility, SystemConfigEntry};
     use chrono::Utc;
 
-    fn config_model(key: &str, value: &str) -> system_config::Model {
-        system_config::Model {
+    fn config_model(key: &str, value: &str) -> SystemConfigEntry {
+        SystemConfigEntry {
             id: 1,
             key: key.to_string(),
             value: value.to_string(),
-            value_type: aster_forge_config::ConfigValueType::String,
+            value_type: ConfigValueType::String,
             requires_restart: false,
             is_sensitive: false,
-            source: aster_forge_config::ConfigSource::System,
-            visibility: aster_forge_config::ConfigVisibility::Private,
+            source: ConfigSource::System,
+            visibility: ConfigVisibility::Private,
             namespace: String::new(),
             category: CONFIG_CATEGORY_AUTH.to_string(),
             description: "test".to_string(),
@@ -405,11 +415,11 @@ mod tests {
     }
 
     #[test]
-    fn runtime_auth_policy_fails_secure_when_cookie_config_is_missing() {
+    fn runtime_auth_policy_uses_defaults_when_cookie_config_is_missing() {
         let runtime_config = RuntimeConfig::new();
         let policy = RuntimeAuthPolicy::from_runtime_config(&runtime_config);
 
-        assert_eq!(policy.cookie_secure, FAILSAFE_AUTH_COOKIE_SECURE);
+        assert_eq!(policy.cookie_secure, DEFAULT_AUTH_COOKIE_SECURE);
         assert_eq!(
             policy.allow_user_registration,
             DEFAULT_AUTH_ALLOW_USER_REGISTRATION
@@ -439,7 +449,7 @@ mod tests {
     #[test]
     fn runtime_auth_policy_reads_runtime_values() {
         let runtime_config = RuntimeConfig::new();
-        runtime_config.apply(config_model(AUTH_COOKIE_SECURE_KEY, "false"));
+        runtime_config.apply(config_model(AUTH_COOKIE_SECURE_KEY, "true"));
         runtime_config.apply(config_model(AUTH_ALLOW_USER_REGISTRATION_KEY, "false"));
         runtime_config.apply(config_model(AUTH_REGISTER_ACTIVATION_ENABLED_KEY, "false"));
         runtime_config.apply(config_model(AUTH_PASSKEY_LOGIN_ENABLED_KEY, "false"));
@@ -449,7 +459,7 @@ mod tests {
 
         let policy = RuntimeAuthPolicy::from_runtime_config(&runtime_config);
 
-        assert!(!policy.cookie_secure);
+        assert!(policy.cookie_secure);
         assert!(!policy.allow_user_registration);
         assert!(!policy.register_activation_enabled);
         assert!(!policy.passkey_login_enabled);
@@ -472,7 +482,7 @@ mod tests {
 
         let policy = RuntimeAuthPolicy::from_runtime_config(&runtime_config);
 
-        assert_eq!(policy.cookie_secure, FAILSAFE_AUTH_COOKIE_SECURE);
+        assert_eq!(policy.cookie_secure, DEFAULT_AUTH_COOKIE_SECURE);
         assert_eq!(
             policy.allow_user_registration,
             DEFAULT_AUTH_ALLOW_USER_REGISTRATION

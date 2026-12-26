@@ -10,8 +10,7 @@ use crate::config::{definitions::CONFIG_REGISTRY, system_config as shared_system
 use crate::db::repository::config_repo;
 use crate::errors::{AsterError, Result};
 use crate::services::ops::config::SystemConfig;
-use aster_forge_config::{ConfigSource, ConfigValue, ConfigValueType};
-use aster_forge_db::system_config;
+use aster_forge_config::system::{ConfigSource, ConfigValue, ConfigValueType, SystemConfigEntry};
 use chrono::Utc;
 use secrecy::ExposeSecret;
 use std::{
@@ -23,7 +22,7 @@ use std::{
 pub(super) struct NormalizedImportItem {
     pub(super) key: String,
     pub(super) value: String,
-    pub(super) visibility: aster_forge_config::ConfigVisibility,
+    pub(super) visibility: aster_forge_config::system::ConfigVisibility,
     pub(super) is_sensitive: bool,
 }
 
@@ -40,21 +39,21 @@ impl NormalizedImportItem {
 }
 
 pub(super) async fn load_config_views(
-    db: &sea_orm::DatabaseConnection,
+    store: &aster_forge_config::system::SystemConfigStore,
 ) -> Result<Vec<SystemConfig>> {
-    Ok(config_repo::find_all(db)
+    Ok(config_repo::find_all(store)
         .await?
         .into_iter()
         .map(system_config_to_view)
         .collect())
 }
 
-pub(super) fn system_config_to_view(model: system_config::Model) -> SystemConfig {
+pub(super) fn system_config_to_view(model: SystemConfigEntry) -> SystemConfig {
     shared_system_config::apply_definition(model).into()
 }
 
 pub(super) fn normalize_entries(
-    current: &[system_config::Model],
+    current: &[SystemConfigEntry],
     entries: &[ImportItem],
 ) -> Result<Vec<NormalizedImportItem>> {
     let mut current_lookup: HashMap<String, String> = current
@@ -81,7 +80,7 @@ pub(super) fn normalize_entries(
         }
         let value_type = CONFIG_REGISTRY
             .get(&entry.key)
-            .map(|def| def.value_type)
+            .map(|def| def.value_type())
             .unwrap_or(ConfigValueType::String);
         let value = entry.value.to_storage_for_type(value_type).map_err(|_| {
             AsterError::validation_error(
@@ -101,8 +100,10 @@ pub(super) fn normalize_entries(
         .iter()
         .map(|entry| {
             let value = if CONFIG_REGISTRY.contains_key(&entry.key) {
+                let lookup = CONFIG_REGISTRY.lookup(current_lookup.clone());
                 CONFIG_REGISTRY
-                    .normalize_value(&current_lookup, &entry.key, &entry.value)
+                    .normalize_value(&lookup, &entry.key, &entry.value)
+                    .map(|value| value.as_str().to_string())
                     .map_err(|_| {
                         AsterError::validation_error(
                             "configuration validation failed (values redacted)",
@@ -125,11 +126,11 @@ pub(super) fn normalize_entries(
 pub(super) fn resolve_value_entry(
     key: &str,
     input: &ValueInput,
-    current: &[system_config::Model],
+    current: &[SystemConfigEntry],
 ) -> CliResult<Option<ImportItem>> {
     let definition = CONFIG_REGISTRY.get(key);
     let existing = current.iter().find(|model| model.key == key);
-    let sensitive = definition.is_some_and(|def| def.is_sensitive)
+    let sensitive = definition.is_some_and(|def| def.is_sensitive())
         || existing.is_some_and(|model| model.is_sensitive);
     if input.interactive() {
         return interaction::prompt_value(key, sensitive, current);
@@ -147,7 +148,7 @@ pub(super) fn value_entry(
     key: &str,
     value: &str,
     sensitive: bool,
-    current: &[system_config::Model],
+    current: &[SystemConfigEntry],
 ) -> Result<ImportItem> {
     let definition = CONFIG_REGISTRY.get(key);
     let existing = current.iter().find(|model| model.key == key);
@@ -160,7 +161,7 @@ pub(super) fn value_entry(
             ConfigSource::Custom
         },
         visibility: definition
-            .map(|def| def.visibility)
+            .map(|def| def.visibility())
             .or_else(|| existing.map(|model| model.visibility))
             .unwrap_or_default(),
         is_sensitive: sensitive,
@@ -169,7 +170,7 @@ pub(super) fn value_entry(
 
 pub(super) fn resolve_validate_entries(
     args: &ValidateArgs,
-    current: &[system_config::Model],
+    current: &[SystemConfigEntry],
 ) -> CliResult<Vec<ImportItem>> {
     let explicit_key = args.key.positional_key.is_some() || args.key.key.is_some();
     let explicit_value = args.input.explicitly_supplied();
@@ -201,7 +202,7 @@ pub(super) fn resolve_validate_entries(
                             AsterError::validation_error("no saved value to validate")
                         })?;
                     let sensitive = saved.is_sensitive
-                        || CONFIG_REGISTRY.get(key).is_some_and(|def| def.is_sensitive);
+                        || CONFIG_REGISTRY.get(key).is_some_and(|def| def.is_sensitive());
                     // Enter keeps the saved value, but validation must still check it.
                     value_entry(key, &saved.value, sensitive, current)?
                 }
@@ -218,7 +219,7 @@ pub(super) fn resolve_validate_entries(
 pub(super) fn parse_cli_config_value(key: &str, value: &str) -> Result<ConfigValue> {
     if !CONFIG_REGISTRY
         .get(key)
-        .map(|def| def.value_type.is_string_array())
+        .map(|def| def.value_type().is_string_array())
         .unwrap_or(false)
     {
         return Ok(ConfigValue::String(value.to_string()));
@@ -234,23 +235,23 @@ pub(super) fn parse_cli_config_value(key: &str, value: &str) -> Result<ConfigVal
 
 pub(super) fn preview_system_config(key: &str, value: &str) -> SystemConfig {
     let model = if let Some(def) = CONFIG_REGISTRY.get(key) {
-        system_config::Model {
+        SystemConfigEntry {
             id: 0,
             key: key.to_string(),
             value: value.to_string(),
-            value_type: def.value_type,
-            requires_restart: def.requires_restart,
-            is_sensitive: def.is_sensitive,
+            value_type: def.value_type(),
+            requires_restart: def.requires_restart(),
+            is_sensitive: def.is_sensitive(),
             source: ConfigSource::System,
-            visibility: aster_forge_config::ConfigVisibility::Private,
+            visibility: aster_forge_config::system::ConfigVisibility::Private,
             namespace: String::new(),
-            category: def.category.to_string(),
-            description: def.description.to_string(),
+            category: def.category().to_string(),
+            description: def.description().to_string(),
             updated_at: Utc::now(),
             updated_by: None,
         }
     } else {
-        system_config::Model {
+        SystemConfigEntry {
             id: 0,
             key: key.to_string(),
             value: value.to_string(),
@@ -258,7 +259,7 @@ pub(super) fn preview_system_config(key: &str, value: &str) -> SystemConfig {
             requires_restart: false,
             is_sensitive: false,
             source: ConfigSource::Custom,
-            visibility: aster_forge_config::ConfigVisibility::Private,
+            visibility: aster_forge_config::system::ConfigVisibility::Private,
             namespace: String::new(),
             category: String::new(),
             description: String::new(),

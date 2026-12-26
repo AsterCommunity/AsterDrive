@@ -8,7 +8,6 @@ pub const DEFAULT_CONFIG_PATH: &str = "data/config.toml";
 #[cfg(test)]
 pub const DEFAULT_SQLITE_DATABASE_PATH: &str = "data/asterdrive.db";
 pub const DEFAULT_CONFIG_SQLITE_DATABASE_URL: &str = "sqlite://asterdrive.db?mode=rwc";
-#[cfg(test)]
 pub const DEFAULT_SQLITE_DATABASE_URL: &str = "sqlite://data/asterdrive.db?mode=rwc";
 pub const DEFAULT_CONFIG_TEMP_DIR: &str = ".tmp";
 pub const DEFAULT_CONFIG_UPLOAD_TEMP_DIR: &str = ".uploads";
@@ -42,9 +41,9 @@ pub fn resolve_config_relative_sqlite_url(
 pub fn resolve_config_relative_database_url(
     base_dir: &Path,
     config_dir: &Path,
-    value: &mut aster_forge_db::DatabaseUrl,
+    value: &mut aster_forge_utils::url::CredentialedUrl,
 ) -> Result<()> {
-    if let aster_forge_db::DatabaseUrl::Url(url) = value {
+    if let aster_forge_utils::url::CredentialedUrl::Url(url) = value {
         *url = resolve_config_relative_sqlite_url(base_dir, config_dir, url)?;
     }
     Ok(())

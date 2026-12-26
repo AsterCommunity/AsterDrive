@@ -2,6 +2,7 @@
 
 mod budget;
 mod crypto;
+pub mod legacy;
 mod login_flow;
 mod management;
 mod recovery_codes;

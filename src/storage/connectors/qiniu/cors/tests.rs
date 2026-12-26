@@ -163,7 +163,10 @@ async fn edited_draft_credentials_keep_saved_secret_accept_rotation_and_reject_o
     let db = sea_orm::Database::connect("sqlite::memory:").await.unwrap();
     test_support::migrate_current_storage_test_schema(&db).await;
     let mut config = crate::config::Config::default();
-    config.auth.storage_credential_secret_key = "qiniu-cors-tests-encryption-master-key-32".into();
+    config.auth.set_envelope_key(
+        crate::config::MasterKeySetting::StorageCredential,
+        "qiniu-cors-tests-encryption-master-key-32".into(),
+    );
     let registry = crate::storage::DriverRegistry::noop().unwrap();
     let runtime = runtime(r#"["https://drive.test"]"#);
     let context = StorageConnectorContext::new(&db, &config, &runtime, &registry, None);
@@ -178,7 +181,9 @@ async fn edited_draft_credentials_keep_saved_secret_accept_rotation_and_reject_o
     .unwrap();
     crate::storage::connectors::persist_connector_credential_payload(
         &db,
-        &config.auth.storage_credential_secret_key,
+        config
+            .auth
+            .envelope_key(crate::config::MasterKeySetting::StorageCredential),
         policy.id,
         &aster_drive_storage::ConnectorId::declared(QiniuConnector::ID),
         1,

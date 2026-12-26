@@ -118,7 +118,10 @@ pub(super) async fn execute_connector_promotion(
                 let source_schema_version =
                     crate::storage::connectors::credential_schema_version(&source_descriptor)?;
                 let source_values = crate::storage::connectors::decode_connector_credential(
-                    &state.config().auth.storage_credential_secret_key,
+                    state
+                        .config()
+                        .auth
+                        .envelope_key(crate::config::MasterKeySetting::StorageCredential),
                     source_credential,
                     &source_connector_id,
                     source_schema_version,
@@ -224,7 +227,10 @@ async fn commit_connector_promotion(
         let plaintext = credential.target_payload.to_string();
         let ciphertext =
             crate::services::storage_policy::credential::crypto::encrypt_connector_credential(
-                &state.config().auth.storage_credential_secret_key,
+                state
+                    .config()
+                    .auth
+                    .envelope_key(crate::config::MasterKeySetting::StorageCredential),
                 policy_id,
                 commit.target_connector_id.as_str(),
                 target_schema_version,

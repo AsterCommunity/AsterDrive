@@ -156,8 +156,14 @@ pub async fn start_totp_setup(
     let secret_base32 = totp::encode_secret(&secret);
     let flow_token = format!("mfs_{}", aster_forge_utils::id::new_short_token());
     let aad = crypto::setup_flow_aad(user_id);
-    let encrypted =
-        crypto::encrypt_secret(&state.config().auth.mfa_secret_key, aad.as_bytes(), &secret)?;
+    let encrypted = crypto::encrypt_secret(
+        state
+            .config()
+            .auth
+            .envelope_key(crate::config::MasterKeySetting::Master),
+        aad.as_bytes(),
+        &secret,
+    )?;
     let now = now_utc();
     let ttl = u64_to_i64(MFA_SETUP_FLOW_TTL_SECS, "mfa setup flow ttl")?;
     mfa_totp_setup_flow_repo::create(
@@ -229,7 +235,10 @@ pub async fn verify_totp_setup(
 
         let factor_aad = crypto::factor_aad(user_id, MfaPersistentFactorMethod::Totp.as_str());
         let encrypted_secret = crypto::encrypt_secret(
-            &state.config().auth.mfa_secret_key,
+            state
+                .config()
+                .auth
+                .envelope_key(crate::config::MasterKeySetting::Master),
             factor_aad.as_bytes(),
             &prepared.secret,
         )?;
@@ -544,7 +553,10 @@ async fn validate_totp_setup<C: sea_orm::ConnectionTrait>(
     }
     let aad = crypto::setup_flow_aad(user_id);
     let secret = crypto::decrypt_secret(
-        &state.config().auth.mfa_secret_key,
+        state
+            .config()
+            .auth
+            .envelope_key(crate::config::MasterKeySetting::Master),
         aad.as_bytes(),
         &flow.secret_ciphertext,
     )?;
@@ -584,7 +596,10 @@ async fn prepare_sensitive_mfa_code<C: sea_orm::ConnectionTrait>(
     {
         let aad = crypto::factor_aad(user_id, persistent_factor_method_label(factor.method));
         let secret = crypto::decrypt_secret(
-            &state.config().auth.mfa_secret_key,
+            state
+                .config()
+                .auth
+                .envelope_key(crate::config::MasterKeySetting::Master),
             aad.as_bytes(),
             &factor.secret_ciphertext,
         )?;
@@ -617,7 +632,10 @@ async fn verify_prepared_sensitive_mfa_code<C: sea_orm::ConnectionTrait>(
                 let aad =
                     crypto::factor_aad(user_id, persistent_factor_method_label(factor.method));
                 let secret = crypto::decrypt_secret(
-                    &state.config().auth.mfa_secret_key,
+                    state
+                        .config()
+                        .auth
+                        .envelope_key(crate::config::MasterKeySetting::Master),
                     aad.as_bytes(),
                     &factor.secret_ciphertext,
                 )?;

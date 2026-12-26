@@ -744,6 +744,7 @@ dependencies = [
  "aster_forge_runtime",
  "aster_forge_tasks",
  "aster_forge_test",
+ "aster_forge_tls",
  "aster_forge_utils",
  "aster_forge_validation",
  "aster_forge_webdav",
@@ -770,7 +771,6 @@ dependencies = [
  "csv",
  "dashmap",
  "data-encoding",
- "dotenvy",
  "emojis",
  "encoding_rs",
  "futures",
@@ -810,6 +810,7 @@ dependencies = [
  "sha1 0.11.0",
  "sha2 0.11.3",
  "testcontainers",
+ "thiserror 2.0.21",
  "tiff",
  "tikv-jemallocator",
  "tokio",
@@ -1246,6 +1247,7 @@ version = "0.1.0-alpha.6"
 source = "git+https://github.com/AsterCommunity/AsterForge?rev=6d70c5879468f1264ead05f5c4d2f2a7538ad4f8#6d70c5879468f1264ead05f5c4d2f2a7538ad4f8"
 dependencies = [
  "actix-web",
+ "aster_forge_auth",
  "aster_forge_cache",
  "aster_forge_crypto",
  "aster_forge_logging",

@@ -93,8 +93,6 @@ static GLOBAL: aster_forge_alloc::TrackingAlloc = aster_forge_alloc::TrackingAll
 
 #[actix_web::main]
 async fn main() -> std::io::Result<()> {
-    dotenvy::dotenv().ok();
-    aster_forge_auth::initialize_jwt_crypto_provider().map_err(io_other)?;
     let (serve_role, config_location) = match aster_drive::cli::run(&panic::initialize).await? {
         aster_drive::cli::CommandOutcome::Serve { role, location } => (role, location),
         aster_drive::cli::CommandOutcome::Exit(0) => return Ok(()),
@@ -109,15 +107,7 @@ async fn main() -> std::io::Result<()> {
         .map_err(io_other)?;
 
     // 1. 加载配置（会自动创建 data/config.toml）
-    let config_load_report =
-        aster_drive::config::init_config_at(&config_location).map_err(io_other)?;
-    for message in config_load_report.messages() {
-        // aster-allow(message-classification): not an error: hides the informational config-loaded
-        // line before printing
-        if !message.starts_with("[INFO] Configuration loaded from:") {
-            eprintln!("{message}");
-        }
-    }
+    let loaded_config = aster_drive::config::init_config_at(&config_location).map_err(io_other)?;
     let cfg = aster_drive::config::get_config();
     aster_forge_config::ValidatableConfig::validate(cfg.as_ref()).map_err(io_other)?;
     let runtime_mode = aster_drive::config::node_mode::start_mode(cfg.as_ref());
@@ -132,12 +122,17 @@ async fn main() -> std::io::Result<()> {
     }
 
     // 2. 初始化日志（基于配置）
-    let log_result = aster_forge_logging::init_logging(&cfg.logging);
-    let _log_guard = log_result.guard;
-    if let Some(warning) = log_result.warning {
-        tracing::warn!("{}", warning);
-    }
-    tracing::info!(path = %config_load_report.config_path().display(), "configuration loaded");
+    let logging = std::sync::Arc::new(
+        aster_forge_logging::Logging::from_config(&cfg.logging)
+            .init(loaded_config.notes)
+            .map_err(io_other)?,
+    );
+    let logging_health: aster_drive::api::routes::health::LoggingHealth = {
+        let logging = std::sync::Arc::clone(&logging);
+        std::sync::Arc::new(move || logging.sink_health())
+    };
+    aster_drive::api::routes::health::install_process_logging_health(logging_health);
+    tracing::info!(path = %config_location.path().display(), "configuration loaded");
     tracing::info!(
         version = env!("CARGO_PKG_VERSION"),
         revision = env!("ASTER_BUILD_REVISION"),

@@ -313,7 +313,10 @@ pub(crate) async fn finish_authorization_callback(
         async |txn, effects| {
             let credential = crate::storage::connectors::persist_authorization_callback(
                 txn,
-                &state.config().auth.storage_credential_secret_key,
+                state
+                    .config()
+                    .auth
+                    .envelope_key(crate::config::MasterKeySetting::StorageCredential),
                 &policy,
                 &descriptor,
                 callback.credential_payload,

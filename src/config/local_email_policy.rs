@@ -1,13 +1,14 @@
 //! 本地账号邮箱 allowlist/blocklist 策略：注册、改绑等流程的邮箱准入判定。
 
+use aster_forge_validation::email::policy::{EmailPolicyList, normalized_email_and_domain};
+
 use crate::api::api_error_code::ApiErrorCode;
 use crate::config::RuntimeConfig;
+use crate::config::auth_runtime::{AUTH_LOCAL_EMAIL_ALLOWLIST, AUTH_LOCAL_EMAIL_BLOCKLIST};
+use crate::config::settings::read_or_default;
 use crate::errors::{AsterError, Result, validation_error_with_code};
-use aster_forge_validation::email_policy::{
-    EmailPolicyList, normalize_email_policy_items, normalized_email_and_domain,
-};
 
-pub use crate::config::definitions::{
+pub use crate::config::auth_runtime::{
     AUTH_LOCAL_EMAIL_ALLOWLIST_KEY, AUTH_LOCAL_EMAIL_BLOCKLIST_KEY,
 };
 
@@ -23,14 +24,12 @@ pub struct LocalEmailPolicy {
 }
 
 impl LocalEmailPolicy {
-    /// Builds the policy from the allowlist/blocklist runtime config values;
-    /// missing or invalid stored lists degrade to empty with a warning.
+    /// Builds the policy from the typed runtime config cache; a stored list that does not parse
+    /// falls back to an empty list with a warning (startup validation refuses it separately).
     pub fn from_runtime_config(runtime_config: &RuntimeConfig) -> Self {
-        let allowlist = read_policy_list(runtime_config, AUTH_LOCAL_EMAIL_ALLOWLIST_KEY);
-        let blocklist = read_policy_list(runtime_config, AUTH_LOCAL_EMAIL_BLOCKLIST_KEY);
         Self {
-            allowlist,
-            blocklist,
+            allowlist: read_or_default(runtime_config, &AUTH_LOCAL_EMAIL_ALLOWLIST),
+            blocklist: read_or_default(runtime_config, &AUTH_LOCAL_EMAIL_BLOCKLIST),
         }
     }
 
@@ -55,9 +54,6 @@ impl LocalEmailPolicy {
     }
 
     /// Checks that the address is not blocklisted, ignoring the allowlist.
-    ///
-    /// Used for flows that must not require allowlist membership, such as
-    /// verifying an already-registered contact address.
     pub fn check_not_blocked(&self, email: &str) -> Result<()> {
         let (normalized, domain) = normalized_email_and_domain(email)?;
 
@@ -76,54 +72,18 @@ fn email_blocked_error() -> AsterError {
     )
 }
 
-/// Normalizes a stored allowlist/blocklist value (identified by `key`): items
-/// are lowercased, deduplicated, and sorted; reject-listed or malformed
-/// entries fail validation.
-pub fn normalize_local_email_policy_config_value(key: &str, value: &str) -> Result<String> {
-    let raw_items = serde_json::from_str::<Vec<String>>(value).map_err(|error| {
-        AsterError::validation_error(format!("{key} must be a JSON array of strings: {error}"))
-    })?;
-    let normalized = normalize_email_policy_items(raw_items)?;
-    serde_json::to_string(&normalized).map_err(|error| {
-        AsterError::internal_error(format!("failed to serialize {key} config value: {error}"))
-    })
-}
-
-fn read_policy_list(runtime_config: &RuntimeConfig, key: &str) -> EmailPolicyList {
-    let Some(raw) = runtime_config.get(key) else {
-        return EmailPolicyList::default();
-    };
-    match serde_json::from_str::<Vec<String>>(&raw) {
-        Ok(items) => EmailPolicyList::from_items_lossy(items, |item, error| {
-            tracing::warn!(
-                key,
-                item,
-                error = %error,
-                "invalid local email policy item; ignoring"
-            );
-        }),
-        Err(error) => {
-            tracing::warn!(
-                key,
-                value = %raw,
-                error = %error,
-                "invalid local email policy config JSON; using an empty list"
-            );
-            EmailPolicyList::default()
-        }
-    }
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
     use crate::config::RuntimeConfig;
-    use aster_forge_config::{ConfigSource, ConfigValueType, ConfigVisibility};
-    use aster_forge_db::system_config;
+    use crate::config::definitions::CONFIG_REGISTRY;
+    use aster_forge_config::system::{
+        ConfigSource, ConfigValueType, ConfigVisibility, SystemConfigEntry,
+    };
     use chrono::Utc;
 
-    fn config_model(key: &str, value: &str) -> system_config::Model {
-        system_config::Model {
+    fn config_model(key: &str, value: &str) -> SystemConfigEntry {
+        SystemConfigEntry {
             id: 1,
             key: key.to_string(),
             value: value.to_string(),
@@ -140,9 +100,17 @@ mod tests {
         }
     }
 
+    fn normalize(key: &str, value: &str) -> Result<String> {
+        let lookup = CONFIG_REGISTRY.lookup(std::collections::BTreeMap::<String, String>::new());
+        CONFIG_REGISTRY
+            .normalize_value(&lookup, key, value)
+            .map(|checked| checked.as_str().to_owned())
+            .map_err(|error| AsterError::config_error(error.to_string()))
+    }
+
     #[test]
     fn normalizes_policy_items_with_trimming_lowercase_dedupe_and_sort() {
-        let normalized = normalize_local_email_policy_config_value(
+        let normalized = normalize(
             AUTH_LOCAL_EMAIL_ALLOWLIST_KEY,
             r#"[" Example.COM ","alice@Example.com","example.com"," ALICE@example.COM ","@Team.Example"]"#,
         )
@@ -156,33 +124,15 @@ mod tests {
 
     #[test]
     fn rejects_invalid_policy_items() {
-        assert!(
-            normalize_local_email_policy_config_value(
-                AUTH_LOCAL_EMAIL_ALLOWLIST_KEY,
-                r#"["localhost"]"#
-            )
-            .is_err()
-        );
-        assert!(
-            normalize_local_email_policy_config_value(
-                AUTH_LOCAL_EMAIL_ALLOWLIST_KEY,
-                r#"["alice@example"]"#
-            )
-            .is_err()
-        );
+        assert!(normalize(AUTH_LOCAL_EMAIL_ALLOWLIST_KEY, r#"["localhost"]"#).is_err());
+        assert!(normalize(AUTH_LOCAL_EMAIL_ALLOWLIST_KEY, r#"["alice@example"]"#).is_err());
     }
 
     #[test]
     fn rejects_unicode_domains_and_accepts_punycode_domains() {
-        assert!(
-            normalize_local_email_policy_config_value(
-                AUTH_LOCAL_EMAIL_ALLOWLIST_KEY,
-                r#"["用户.中国"]"#
-            )
-            .is_err()
-        );
+        assert!(normalize(AUTH_LOCAL_EMAIL_ALLOWLIST_KEY, r#"["用户.中国"]"#).is_err());
         assert_eq!(
-            normalize_local_email_policy_config_value(
+            normalize(
                 AUTH_LOCAL_EMAIL_ALLOWLIST_KEY,
                 r#"["xn--fiq228c.xn--fiqs8s"]"#,
             )
@@ -237,7 +187,7 @@ mod tests {
     }
 
     #[test]
-    fn runtime_policy_list_keeps_valid_items_when_one_item_is_invalid() {
+    fn stored_policy_list_with_an_invalid_item_is_refused() {
         let runtime_config = RuntimeConfig::new();
         runtime_config.apply(config_model(
             AUTH_LOCAL_EMAIL_BLOCKLIST_KEY,
@@ -245,8 +195,22 @@ mod tests {
         ));
         let policy = LocalEmailPolicy::from_runtime_config(&runtime_config);
 
-        assert!(policy.check("blocked@example.com").is_err());
-        assert!(policy.check("user@tempmail.test").is_err());
-        assert!(policy.check("user@example.com").is_ok());
+        // The whole list is refused (fail-hard), so it degrades to empty at runtime.
+        assert!(policy.check("blocked@example.com").is_ok());
+        assert!(policy.check("user@tempmail.test").is_ok());
+
+        // Startup validation refuses the list naming the key and never echoing the entry.
+        let error = RuntimeConfig::new()
+            .replace_entries(vec![config_model(
+                AUTH_LOCAL_EMAIL_BLOCKLIST_KEY,
+                r#"["blocked@example.com","not-a-domain!","tempmail.test"]"#,
+            )])
+            .expect_err("an invalid stored policy entry must refuse startup");
+        let message = error.to_string();
+        assert!(
+            message.contains(AUTH_LOCAL_EMAIL_BLOCKLIST_KEY),
+            "{message}"
+        );
+        assert!(!message.contains("not-a-domain!"), "{message}");
     }
 }

@@ -264,7 +264,10 @@ pub(in crate::services::remote::storage_target) async fn load_connection_from_ta
         }
         let plaintext =
             crate::services::storage_policy::credential::crypto::decrypt_connector_credential(
-                &state.config().auth.storage_credential_secret_key,
+                state
+                    .config()
+                    .auth
+                    .envelope_key(crate::config::MasterKeySetting::StorageCredential),
                 target.id,
                 &saved.connector_id,
                 saved_schema_version,

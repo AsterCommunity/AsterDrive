@@ -125,6 +125,20 @@ pub async fn initialize_database_state(
     Migrator::up(database, None)
         .await
         .map_aster_err(AsterError::database_operation)?;
+    let legacy_mfa_report = crate::services::auth::mfa::legacy::migrate_legacy_mfa_envelopes(
+        database,
+        cfg.auth
+            .envelope_key(crate::config::MasterKeySetting::Master),
+        cfg.auth.legacy_mfa_secret_key.as_deref(),
+    )
+    .await?;
+    if legacy_mfa_report.migrated > 0 {
+        tracing::info!(
+            migrated = legacy_mfa_report.migrated,
+            "{}",
+            legacy_mfa_report.summary()
+        );
+    }
     let connector_registry = crate::storage::connectors::builtin_storage_connector_registry()?;
 
     if let Some(sqlite_search) = db::sqlite_search::ensure_sqlite_search_ready(database).await? {

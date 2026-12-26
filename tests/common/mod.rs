@@ -1801,17 +1801,24 @@ async fn setup_with_database_url_and_pool_size(
             },
             ..Default::default()
         },
-        auth: aster_drive::config::AuthConfig {
-            jwt_secret: "test-secret-key-for-integration-tests".to_string(),
-            share_cookie_secret: "test-share-cookie-secret-for-integration-tests".to_string(),
-            direct_link_secret: "test-direct-link-secret-for-integration-tests".to_string(),
-            mfa_secret_key: "test-mfa-secret-key-for-integration-tests".to_string(),
-            storage_credential_secret_key:
-                "test-storage-credential-secret-key-for-integration-tests".to_string(),
-            webdav_auth_cache_secret: "test-webdav-auth-cache-secret-for-integration-tests"
-                .to_string(),
-            password_hash_max_concurrency: 1,
-            bootstrap_insecure_cookies: true,
+        auth: {
+            let mut auth = aster_drive::config::AuthConfig::default();
+            auth.jwt_secret = "test-secret-key-for-integration-tests".to_string();
+            auth.share_cookie_secret = "test-share-cookie-secret-for-integration-tests".to_string();
+            auth.direct_link_secret = "test-direct-link-secret-for-integration-tests".to_string();
+            auth.webdav_auth_cache_secret =
+                "test-webdav-auth-cache-secret-for-integration-tests".to_string();
+            auth.password_hash_max_concurrency = 1;
+            auth.bootstrap_insecure_cookies = true;
+            auth.set_envelope_key(
+                aster_drive::config::MasterKeySetting::Master,
+                "test-mfa-secret-key-for-integration-tests",
+            );
+            auth.set_envelope_key(
+                aster_drive::config::MasterKeySetting::StorageCredential,
+                "test-storage-credential-secret-key-for-integration-tests",
+            );
+            auth
         },
         ..Default::default()
     });

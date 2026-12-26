@@ -51,9 +51,8 @@ impl WorkerConfig {
 
 impl aster_forge_config::ValidatableConfig for WorkerConfig {
     fn validate(&self) -> aster_forge_config::Result<()> {
-        Self::validate(self).map_err(|error| {
-            aster_forge_config::ConfigCoreError::invalid_value(error.message().to_string())
-        })
+        Self::validate(self)
+            .map_err(|error| aster_forge_config::ConfigCoreError::invalid_section("worker", error))
     }
 }
 
@@ -88,7 +87,7 @@ mod tests {
         config.worker.cancellation_timeout_secs = 1;
 
         assert!(
-            aster_forge_config::ConfigSections::validate_sections(&config).is_err(),
+            aster_forge_config::ValidatableConfig::validate(&config).is_err(),
             "worker shutdown budget above 24h must fail root section validation"
         );
     }

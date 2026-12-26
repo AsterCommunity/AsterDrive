@@ -352,7 +352,10 @@ pub async fn create(
             crate::storage::connectors::persist_credential(
                 connectors,
                 txn,
-                &state.config().auth.storage_credential_secret_key,
+                state
+                    .config()
+                    .auth
+                    .envelope_key(crate::config::MasterKeySetting::StorageCredential),
                 result.id,
                 &connector_config,
                 credential,
@@ -674,7 +677,10 @@ pub async fn update(
                 {
                     let descriptor = candidate_connector.descriptor();
                     let saved = crate::storage::connectors::decode_connector_credential(
-                        &state.config().auth.storage_credential_secret_key,
+                        state
+                            .config()
+                            .auth
+                            .envelope_key(crate::config::MasterKeySetting::StorageCredential),
                         &saved,
                         &descriptor.connector_id,
                         descriptor.credential_schema_version.unwrap_or(1),
@@ -722,7 +728,10 @@ pub async fn update(
                     .require_policy(&result)?
                     .reconcile_saved_credential(
                         txn,
-                        &state.config().auth.storage_credential_secret_key,
+                        state
+                            .config()
+                            .auth
+                            .envelope_key(crate::config::MasterKeySetting::StorageCredential),
                         &result,
                     )
                     .await?;
@@ -731,7 +740,10 @@ pub async fn update(
                 crate::storage::connectors::persist_credential(
                     connectors,
                     txn,
-                    &state.config().auth.storage_credential_secret_key,
+                    state
+                        .config()
+                        .auth
+                        .envelope_key(crate::config::MasterKeySetting::StorageCredential),
                     result.id,
                     &connector_config,
                     credential,
@@ -874,8 +886,10 @@ mod tests {
         })
         .await;
         let mut config = Config::default();
-        config.auth.storage_credential_secret_key =
-            "storage-token-test-master-key-32bytes".to_string();
+        config.auth.set_envelope_key(
+            crate::config::MasterKeySetting::StorageCredential,
+            "storage-token-test-master-key-32bytes".to_string(),
+        );
         let storage_change_bus = crate::services::events::storage_change::StorageChangeBus::new(
             crate::services::events::storage_change::STORAGE_CHANGE_CHANNEL_CAPACITY,
         );
