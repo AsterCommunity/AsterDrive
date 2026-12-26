@@ -167,7 +167,7 @@ async fn admin_cannot_remove_last_external_provider_when_local_methods_are_disab
         auth_runtime::AUTH_PASSWORD_LOGIN_ENABLED_KEY,
         auth_runtime::AUTH_PASSKEY_LOGIN_ENABLED_KEY,
     ] {
-        config_repo::upsert(state.writer_db(), key, "false", 1)
+        config_repo::upsert(state.system_config(), key, "false", 1)
             .await
             .expect("login method config should update in the authoritative database");
     }

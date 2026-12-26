@@ -20,6 +20,7 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicUsize, Ordering};
 
 /// Rejects reads/deletes of the obsolete auth cache namespace; new authorization must not touch it.
+/// Every other backend operation forwards to the inner cache, so the decorator is transparent.
 struct UnavailableLegacyAuthCache {
     inner: Arc<dyn CacheBackend>,
     accesses: AtomicUsize,
@@ -29,6 +30,10 @@ struct UnavailableLegacyAuthCache {
 impl CacheBackend for UnavailableLegacyAuthCache {
     fn backend_name(&self) -> &'static str {
         self.inner.backend_name()
+    }
+
+    fn scope(&self) -> aster_forge_cache::CacheScope {
+        self.inner.scope()
     }
 
     async fn health_check(&self) -> aster_forge_cache::Result<()> {
@@ -52,8 +57,37 @@ impl CacheBackend for UnavailableLegacyAuthCache {
         self.inner.set_bytes(key, value, ttl_secs).await;
     }
 
-    async fn set_bytes_if_absent(&self, key: &str, value: Vec<u8>, ttl_secs: Option<u64>) -> bool {
+    async fn set_bytes_if_absent(
+        &self,
+        key: &str,
+        value: Vec<u8>,
+        ttl_secs: Option<u64>,
+    ) -> aster_forge_cache::SetIfAbsent {
         self.inner.set_bytes_if_absent(key, value, ttl_secs).await
+    }
+
+    async fn increment(&self, key: &str, delta: u64, ttl_secs: Option<u64>) -> Option<u64> {
+        self.inner.increment(key, delta, ttl_secs).await
+    }
+
+    async fn check_gcra_support(
+        &self,
+        eviction: aster_forge_cache::RedisEvictionPolicy,
+    ) -> std::result::Result<(), aster_forge_cache::GcraStartupError> {
+        self.inner.check_gcra_support(eviction).await
+    }
+
+    async fn gcra_acquire(
+        &self,
+        ready: &aster_forge_cache::GcraReady,
+        key: &str,
+        limit: aster_forge_cache::GcraLimit,
+        clock: &dyn aster_forge_utils::time::TimeSource,
+        fallback: aster_forge_cache::GcraFallback,
+    ) -> std::result::Result<aster_forge_cache::GcraOutcome, aster_forge_cache::GcraError> {
+        self.inner
+            .gcra_acquire(ready, key, limit, clock, fallback)
+            .await
     }
 
     async fn delete(&self, key: &str) {
@@ -64,8 +98,29 @@ impl CacheBackend for UnavailableLegacyAuthCache {
         }
     }
 
-    async fn invalidate_prefix(&self, prefix: &str) {
-        self.inner.invalidate_prefix(prefix).await;
+    async fn lookup_in_group(
+        &self,
+        group: &aster_forge_cache::CacheGroup,
+        leaf: &str,
+    ) -> aster_forge_cache::GroupLookup {
+        self.inner.lookup_in_group(group, leaf).await
+    }
+
+    async fn fill_in_group(
+        &self,
+        fill: aster_forge_cache::GroupFill,
+        value: Vec<u8>,
+        ttl_secs: Option<u64>,
+    ) -> aster_forge_cache::FillOutcome {
+        self.inner.fill_in_group(fill, value, ttl_secs).await
+    }
+
+    async fn delete_in_group(&self, group: &aster_forge_cache::CacheGroup, leaves: &[&str]) {
+        self.inner.delete_in_group(group, leaves).await;
+    }
+
+    async fn invalidate_group(&self, group: &aster_forge_cache::CacheGroup) {
+        self.inner.invalidate_group(group).await;
     }
 }
 
