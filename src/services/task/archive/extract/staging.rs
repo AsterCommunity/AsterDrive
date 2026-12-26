@@ -1,11 +1,13 @@
 //! 归档解包任务子模块：`staging`。
 
-use aster_forge_tasks::TaskExecutionContext;
 use std::io::Read;
 use std::path::Path;
 use std::time::Instant;
 
-use aster_forge_tasks::{TaskStepInfo, set_task_step_active, set_task_step_succeeded};
+use aster_forge_tasks::{
+    TaskContext, TaskProgress, TaskStepInfo, set_task_step_active, set_task_step_succeeded,
+};
+use chrono::Utc;
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 
 use crate::config::operations;
@@ -22,7 +24,7 @@ use crate::services::{
     },
     task::{
         archive::common::copy_reader_to_writer_with_execution_and_expected_size,
-        steps::TASK_STEP_EXTRACT_ARCHIVE, update_task_progress_db,
+        execution::TaskStopAware, steps::TASK_STEP_EXTRACT_ARCHIVE,
     },
     workspace::storage::{self, WorkspaceStorageScope},
 };
@@ -48,8 +50,7 @@ struct ArchiveStagingProgress {
 #[derive(Debug, Clone, Copy)]
 struct ArchiveStagingRuntime<'a> {
     handle: &'a tokio::runtime::Handle,
-    db: &'a sea_orm::DatabaseConnection,
-    context: &'a TaskExecutionContext,
+    context: &'a TaskContext,
 }
 
 struct ArchiveStagingProgressSink<'a, 'b> {
@@ -86,23 +87,28 @@ impl ArchiveStagingProgressSink<'_, '_> {
         }
 
         let status_text = format!("Extracting {}", relative_path.to_string_lossy());
+        let current = self.progress.processed_bytes;
+        let total = self.progress.total_progress;
         set_task_step_active(
             self.steps,
             TASK_STEP_EXTRACT_ARCHIVE,
             Some(&status_text),
-            Some((self.progress.processed_bytes, self.progress.total_bytes)),
+            Some((current, self.progress.total_bytes)),
+            Utc::now(),
         )?;
+        let steps: &[TaskStepInfo] = self.steps;
         self.runtime.handle.block_on(async {
-            update_task_progress_db(
-                self.runtime.db,
-                self.runtime.context.lease_guard(),
-                self.progress.processed_bytes,
-                self.progress.total_progress,
-                Some(&status_text),
-                self.steps,
-            )
-            .await
-        })
+            self.runtime
+                .context
+                .progress(TaskProgress {
+                    current,
+                    total,
+                    text: Some(&status_text),
+                    steps: Some(steps),
+                })
+                .await
+        })?;
+        Ok(())
     }
 }
 
@@ -173,7 +179,7 @@ impl ArchiveExtractLimits {
 pub(super) struct StageArchiveForExtractParams<'a> {
     pub(super) handle: &'a tokio::runtime::Handle,
     pub(super) db: &'a sea_orm::DatabaseConnection,
-    pub(super) context: &'a TaskExecutionContext,
+    pub(super) context: &'a TaskContext,
     pub(super) archive_path: &'a Path,
     pub(super) stage_root: &'a Path,
     pub(super) options: ArchiveExtractStageOptions,
@@ -181,7 +187,7 @@ pub(super) struct StageArchiveForExtractParams<'a> {
 
 pub(super) async fn download_file_to_temp(
     state: &PrimaryAppState,
-    context: &TaskExecutionContext,
+    context: &TaskContext,
     source_file: &file::Model,
     temp_path: &Path,
 ) -> Result<()> {
@@ -211,8 +217,8 @@ pub(super) async fn download_file_to_temp(
     Ok(())
 }
 
-async fn copy_async_reader_to_writer_with_execution_and_expected_size<R, W>(
-    context: &TaskExecutionContext,
+async fn copy_async_reader_to_writer_with_execution_and_expected_size<R, W, C>(
+    context: &C,
     reader: &mut R,
     writer: &mut W,
     expected_bytes: u64,
@@ -221,6 +227,7 @@ async fn copy_async_reader_to_writer_with_execution_and_expected_size<R, W>(
 where
     R: tokio::io::AsyncRead + Unpin + ?Sized,
     W: tokio::io::AsyncWrite + Unpin,
+    C: TaskStopAware + ?Sized,
 {
     let mut copied = 0_u64;
     let mut buffer = vec![0_u8; 64 * 1024].into_boxed_slice();
@@ -289,7 +296,7 @@ pub(super) fn stage_zip_archive_for_extract(
     let mut archive = open_zip_archive(file, deadline).map_aster_err_with(|| {
         AsterError::validation_error("invalid zip archive or metadata budget exceeded")
     })?;
-    set_archive_staging_reading_step(handle, db, context, steps, None, 0)?;
+    set_archive_staging_reading_step(handle, context, steps, None, 0)?;
     let preflight = scan_zip_archive(
         &mut archive,
         options.limits.scan_limits(),
@@ -326,11 +333,7 @@ pub(super) fn stage_zip_archive_for_extract(
     }
 
     {
-        let runtime = ArchiveStagingRuntime {
-            handle,
-            db,
-            context,
-        };
+        let runtime = ArchiveStagingRuntime { handle, context };
         let mut progress_sink = ArchiveStagingProgressSink {
             runtime,
             steps,
@@ -384,6 +387,7 @@ pub(super) fn stage_zip_archive_for_extract(
         TASK_STEP_EXTRACT_ARCHIVE,
         Some("Archive extracted to staging"),
         Some((progress.total_bytes, progress.total_bytes)),
+        Utc::now(),
     )?;
 
     Ok(StagedArchiveStats {
@@ -399,8 +403,7 @@ pub(super) fn stage_zip_archive_for_extract(
 
 fn set_archive_staging_reading_step(
     handle: &tokio::runtime::Handle,
-    db: &sea_orm::DatabaseConnection,
-    context: &TaskExecutionContext,
+    context: &TaskContext,
     steps: &mut [TaskStepInfo],
     step_progress: Option<(i64, i64)>,
     total_progress: i64,
@@ -410,24 +413,26 @@ fn set_archive_staging_reading_step(
         TASK_STEP_EXTRACT_ARCHIVE,
         Some("Reading archive"),
         step_progress,
+        Utc::now(),
     )?;
+    let snapshot: &[TaskStepInfo] = steps;
     handle.block_on(async {
-        update_task_progress_db(
-            db,
-            context.lease_guard(),
-            0,
-            total_progress,
-            Some("Reading archive"),
-            steps,
-        )
-        .await
-    })
+        context
+            .progress(TaskProgress {
+                current: 0,
+                total: total_progress,
+                text: Some("Reading archive"),
+                steps: Some(snapshot),
+            })
+            .await
+    })?;
+    Ok(())
 }
 
 fn prepare_archive_staging_after_preflight(
     handle: &tokio::runtime::Handle,
     db: &sea_orm::DatabaseConnection,
-    context: &TaskExecutionContext,
+    context: &TaskContext,
     steps: &mut [TaskStepInfo],
     options: ArchiveExtractStageOptions,
     total_bytes: i64,
@@ -455,7 +460,6 @@ fn prepare_archive_staging_after_preflight(
         .ok_or_else(|| AsterError::internal_error("archive extract progress overflow"))?;
     set_archive_staging_reading_step(
         handle,
-        db,
         context,
         steps,
         Some((0, total_bytes)),
@@ -472,15 +476,14 @@ fn prepare_archive_staging_after_preflight(
 
 fn unpublished_archive_bytes(
     db: &sea_orm::DatabaseConnection,
-    context: &TaskExecutionContext,
+    context: &TaskContext,
     handle: &tokio::runtime::Handle,
     entries: &[ArchiveScanEntry],
 ) -> Result<i64> {
-    let lease = context.lease_guard().lease();
     let published = handle.block_on(
         crate::db::repository::task_resource_publication_repo::TaskResourcePublication::published_file_keys(
             db,
-            lease.task_id,
+            context.task_id(),
         ),
     )?;
     entries.iter().try_fold(0_i64, |total, entry| {
@@ -489,7 +492,7 @@ fn unpublished_archive_bytes(
         }
         let publication =
             crate::db::repository::task_resource_publication_repo::TaskResourcePublication::new(
-                lease,
+                context,
                 &format!("file:{}", entry.relative_path.to_string_lossy()),
             );
         if published.contains(publication.entry_key()) {
@@ -553,9 +556,9 @@ fn ensure_archive_entry_matches_preflight<R: Read>(
 
 #[cfg(test)]
 mod tests {
-    use aster_forge_tasks::{TaskExecutionContext, TaskLease};
-    use tokio_util::sync::CancellationToken;
+    use aster_forge_tasks::TaskStop;
 
+    use crate::services::task::execution::TestTaskExecution;
     use crate::services::task::is_task_worker_shutdown_requested;
 
     use super::copy_async_reader_to_writer_with_execution_and_expected_size;
@@ -564,11 +567,7 @@ mod tests {
 
     #[tokio::test]
     async fn source_archive_copy_writes_bytes_when_declared_size_matches() {
-        let context = TaskExecutionContext::new(
-            TaskLease::new(42, 7),
-            std::time::Duration::from_secs(60),
-            CancellationToken::new(),
-        );
+        let context = TestTaskExecution::new(42);
         let mut reader = &b"archive bytes"[..];
         let mut writer = Vec::new();
 
@@ -588,11 +587,7 @@ mod tests {
 
     #[tokio::test]
     async fn source_archive_copy_rejects_stream_larger_than_declared_size() {
-        let context = TaskExecutionContext::new(
-            TaskLease::new(42, 7),
-            std::time::Duration::from_secs(60),
-            CancellationToken::new(),
-        );
+        let context = TestTaskExecution::new(42);
         let mut reader = &b"too large"[..];
         let mut writer = Vec::new();
 
@@ -615,11 +610,7 @@ mod tests {
 
     #[tokio::test]
     async fn source_archive_copy_rejects_stream_smaller_than_declared_size() {
-        let context = TaskExecutionContext::new(
-            TaskLease::new(42, 7),
-            std::time::Duration::from_secs(60),
-            CancellationToken::new(),
-        );
+        let context = TestTaskExecution::new(42);
         let mut reader = &b"short"[..];
         let mut writer = Vec::new();
 
@@ -638,16 +629,9 @@ mod tests {
 
     #[tokio::test]
     async fn source_archive_copy_stops_on_shutdown_before_reading() {
-        let shutdown_token = CancellationToken::new();
-        let context = TaskExecutionContext::new(
-            TaskLease::new(42, 7),
-            std::time::Duration::from_secs(60),
-            shutdown_token.clone(),
-        );
+        let context = TestTaskExecution::stopping(42, TaskStop::Shutdown);
         let mut reader = tokio::io::repeat(1);
         let mut writer = tokio::io::sink();
-
-        shutdown_token.cancel();
 
         let error = copy_async_reader_to_writer_with_execution_and_expected_size(
             &context,
@@ -664,11 +648,7 @@ mod tests {
 
     #[tokio::test]
     async fn source_archive_copy_propagates_write_failure() {
-        let context = TaskExecutionContext::new(
-            TaskLease::new(42, 7),
-            std::time::Duration::from_secs(60),
-            CancellationToken::new(),
-        );
+        let context = TestTaskExecution::new(42);
         let mut reader = &b"archive"[..];
         let mut writer = crate::test_support::FailingAsyncWriter;
 
@@ -691,11 +671,7 @@ mod tests {
 
     #[tokio::test]
     async fn source_archive_copy_future_size_and_allocations_are_bounded() {
-        let context = TaskExecutionContext::new(
-            TaskLease::new(42, 7),
-            std::time::Duration::from_secs(60),
-            CancellationToken::new(),
-        );
+        let context = TestTaskExecution::new(42);
         let mut reader = COPY_ALLOCATION_MEASUREMENT_INPUT.as_slice();
         let mut writer = tokio::io::sink();
         let future = copy_async_reader_to_writer_with_execution_and_expected_size(

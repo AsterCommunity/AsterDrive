@@ -8,10 +8,7 @@ use aster_forge_tasks::{TaskContext, TaskProgress, TaskStepInfo, set_task_step_a
 use crate::errors::{AsterError, MapAsterErr, Result};
 use crate::runtime::PrimaryAppState;
 use crate::services::{
-    task::{
-        archive::common::create_folder_exact_in_scope,
-        steps::TASK_STEP_IMPORT_RESULT,
-    },
+    task::{archive::common::create_folder_exact_in_scope, steps::TASK_STEP_IMPORT_RESULT},
     workspace::storage,
     workspace::storage::WorkspaceStorageScope,
 };
@@ -149,11 +146,9 @@ pub(super) async fn materialize_archive_extract_stage(
         )?;
         context
             .progress(TaskProgress {
-                current: extracted_bytes
-                    .checked_add(imported_bytes)
-                    .ok_or_else(|| {
-                        AsterError::internal_error("archive extract progress overflow")
-                    })?,
+                current: extracted_bytes.checked_add(imported_bytes).ok_or_else(|| {
+                    AsterError::internal_error("archive extract progress overflow")
+                })?,
                 total: total_progress,
                 text: Some(&status_text),
                 steps: Some(steps),

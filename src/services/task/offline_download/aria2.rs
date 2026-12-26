@@ -9,8 +9,8 @@ use crate::errors::{AsterError, MapAsterErr, Result, storage_driver_error_with_c
 use crate::runtime::PrimaryAppState;
 use aster_drive_storage::StorageErrorKind;
 use aster_forge_tasks::{TaskContext, TaskProgress, TaskStepInfo, set_task_step_active};
-use chrono::Utc;
 use aster_forge_utils::numbers::u64_to_i64;
+use chrono::Utc;
 
 use super::super::steps::TASK_STEP_DOWNLOAD_SOURCE;
 use super::runtime::{Aria2TaskRuntime, persist_offline_download_runtime_state};
@@ -231,7 +231,13 @@ impl Aria2OfflineDownloadEngine {
                     if last_progress.elapsed() >= ARIA2_STATUS_POLL_INTERVAL {
                         let progress_total = total.max(completed);
                         let status_text = format!("Downloaded {completed} bytes");
-                        set_task_step_active(steps, TASK_STEP_DOWNLOAD_SOURCE, Some(&status_text), Some((completed, progress_total)), Utc::now())?;
+                        set_task_step_active(
+                            steps,
+                            TASK_STEP_DOWNLOAD_SOURCE,
+                            Some(&status_text),
+                            Some((completed, progress_total)),
+                            Utc::now(),
+                        )?;
                         context
                             .progress(TaskProgress {
                                 current: completed,

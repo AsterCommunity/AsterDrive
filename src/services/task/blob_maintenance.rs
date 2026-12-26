@@ -6,7 +6,7 @@ use std::sync::Arc;
 
 use aster_forge_tasks::{
     TaskContext, TaskFailure, TaskHandler, TaskKind, TaskKindName, TaskLaneName, TaskProgress,
-    TaskRun, TaskStepSpec, TaskStepInfo, set_task_step_active, set_task_step_skipped,
+    TaskRun, TaskStepInfo, TaskStepSpec, set_task_step_active, set_task_step_skipped,
     set_task_step_succeeded,
 };
 use chrono::Utc;
@@ -31,6 +31,9 @@ use super::task_scope;
 use super::types::{
     BlobMaintenanceAction, BlobMaintenanceTaskPayload, BlobMaintenanceTaskResult, TaskInfo,
 };
+
+const BLOB_MAINTENANCE_BATCH_SIZE: u64 = 1_000;
+const BLOB_MAINTENANCE_PROGRESS_INTERVAL: i64 = 1_000;
 
 pub(crate) async fn create_blob_maintenance_task_for_admin(
     state: &PrimaryAppState,
@@ -158,83 +161,104 @@ impl TaskHandler for BlobMaintenanceHandler {
             Some((total, total)),
             Utc::now(),
         )?;
-    let mut result = BlobMaintenanceTaskResult {
-        action: payload.action,
-        scanned_blobs: total,
-        checked_objects: 0,
-        missing_objects: 0,
-        size_mismatches: 0,
-        ref_counts_fixed: 0,
-        orphan_blobs_deleted: 0,
-        skipped_blobs: 0,
-        failed_blobs: 0,
-    };
-    let mut driver_cache = MaintenanceDriverCache::default();
+        let mut result = BlobMaintenanceTaskResult {
+            action: payload.action,
+            scanned_blobs: total,
+            checked_objects: 0,
+            missing_objects: 0,
+            size_mismatches: 0,
+            ref_counts_fixed: 0,
+            orphan_blobs_deleted: 0,
+            skipped_blobs: 0,
+            failed_blobs: 0,
+        };
+        let mut driver_cache = MaintenanceDriverCache::default();
 
-    match payload.action {
-        BlobMaintenanceAction::IntegrityCheck => {
-            run_integrity_check(
-                state,
-                &context,
-                &mut steps,
-                &target_scope,
-                total,
-                &mut result,
-                &mut driver_cache,
-            )
-            .await?;
-            skip_reconcile_and_cleanup_steps(&mut steps)?;
+        match payload.action {
+            BlobMaintenanceAction::IntegrityCheck => {
+                run_integrity_check(
+                    state,
+                    &context,
+                    &mut steps,
+                    &target_scope,
+                    total,
+                    &mut result,
+                    &mut driver_cache,
+                )
+                .await?;
+                skip_reconcile_and_cleanup_steps(&mut steps)?;
+            }
+            BlobMaintenanceAction::RefCountReconcile => {
+                set_task_step_skipped(
+                    &mut steps,
+                    TASK_STEP_CHECK_BLOBS,
+                    Some("Storage object check not requested"),
+                    Utc::now(),
+                )?;
+                run_ref_count_reconcile(
+                    state,
+                    &context,
+                    &mut steps,
+                    &target_scope,
+                    total,
+                    &mut FailureTally::new(&mut result),
+                    &mut driver_cache,
+                )
+                .await?;
+                set_task_step_skipped(
+                    &mut steps,
+                    TASK_STEP_CLEANUP_OBJECTS,
+                    Some("Orphan cleanup not requested"),
+                    Utc::now(),
+                )?;
+            }
+            BlobMaintenanceAction::OrphanCleanup => {
+                set_task_step_skipped(
+                    &mut steps,
+                    TASK_STEP_CHECK_BLOBS,
+                    Some("Storage object check not requested"),
+                    Utc::now(),
+                )?;
+                let mut tally = FailureTally::new(&mut result);
+                run_ref_count_reconcile(
+                    state,
+                    &context,
+                    &mut steps,
+                    &target_scope,
+                    total,
+                    &mut tally,
+                    &mut driver_cache,
+                )
+                .await?;
+                run_orphan_cleanup(
+                    state,
+                    &context,
+                    &mut steps,
+                    &target_scope,
+                    total,
+                    &mut tally,
+                    &mut driver_cache,
+                )
+                .await?;
+            }
         }
-        BlobMaintenanceAction::RefCountReconcile => {
-            set_task_step_skipped(&mut steps, TASK_STEP_CHECK_BLOBS, Some("Storage object check not requested"), Utc::now())?;
-            run_ref_count_reconcile(
-                state,
-                &context,
-                &mut steps,
-                &target_scope,
-                total,
-                &mut FailureTally::new(&mut result),
-                &mut driver_cache,
-            )
-            .await?;
-            set_task_step_skipped(&mut steps, TASK_STEP_CLEANUP_OBJECTS, Some("Orphan cleanup not requested"), Utc::now())?;
-        }
-        BlobMaintenanceAction::OrphanCleanup => {
-            set_task_step_skipped(&mut steps, TASK_STEP_CHECK_BLOBS, Some("Storage object check not requested"), Utc::now())?;
-            let mut tally = FailureTally::new(&mut result);
-            run_ref_count_reconcile(
-                state,
-                &context,
-                &mut steps,
-                &target_scope,
-                total,
-                &mut tally,
-                &mut driver_cache,
-            )
-            .await?;
-            run_orphan_cleanup(
-                state,
-                &context,
-                &mut steps,
-                &target_scope,
-                total,
-                &mut tally,
-                &mut driver_cache,
-            )
-            .await?;
-        }
-    }
 
-    set_task_step_succeeded(&mut steps, TASK_STEP_FINISH, Some("Blob maintenance finished"), Some((total, total)), Utc::now())?;
-    context
-        .progress(TaskProgress {
-            current: total,
-            total: total,
-            text: Some("Blob maintenance finished"),
-            steps: Some(&steps[..]),
-        })
-        .await?;
-    Ok(result)
+        set_task_step_succeeded(
+            &mut steps,
+            TASK_STEP_FINISH,
+            Some("Blob maintenance finished"),
+            Some((total, total)),
+            Utc::now(),
+        )?;
+        context
+            .progress(TaskProgress {
+                current: total,
+                total: total,
+                text: Some("Blob maintenance finished"),
+                steps: Some(&steps[..]),
+            })
+            .await?;
+        Ok(result)
     }
 
     fn failure(&self, error: &AsterError) -> TaskFailure {
@@ -256,15 +280,21 @@ async fn run_integrity_check(
     driver_cache: &mut MaintenanceDriverCache,
 ) -> Result<()> {
     context.ensure_active()?;
-    set_task_step_active(steps, TASK_STEP_CHECK_BLOBS, Some("Checking storage objects"), Some((0, total)), Utc::now())?;
+    set_task_step_active(
+        steps,
+        TASK_STEP_CHECK_BLOBS,
+        Some("Checking storage objects"),
+        Some((0, total)),
+        Utc::now(),
+    )?;
     context
-            .progress(TaskProgress {
-                current: 0,
-                total: total,
-                text: Some("Checking blobs"),
-                steps: Some(&steps[..]),
-            })
-            .await?;
+        .progress(TaskProgress {
+            current: 0,
+            total: total,
+            text: Some("Checking blobs"),
+            steps: Some(&steps[..]),
+        })
+        .await?;
 
     let mut cursor = target_scope.cursor();
     let mut progress = 0;
@@ -302,18 +332,24 @@ async fn run_integrity_check(
             }
             if should_mark_blob_maintenance_progress(progress, total) {
                 context
-            .progress(TaskProgress {
-                current: progress,
-                total: total,
-                text: Some("Checking blobs"),
-                steps: Some(&steps[..]),
-            })
-            .await?;
+                    .progress(TaskProgress {
+                        current: progress,
+                        total: total,
+                        text: Some("Checking blobs"),
+                        steps: Some(&steps[..]),
+                    })
+                    .await?;
             }
         }
     }
 
-    set_task_step_succeeded(steps, TASK_STEP_CHECK_BLOBS, Some("Storage object check finished"), Some((total, total)), Utc::now())?;
+    set_task_step_succeeded(
+        steps,
+        TASK_STEP_CHECK_BLOBS,
+        Some("Storage object check finished"),
+        Some((total, total)),
+        Utc::now(),
+    )?;
     Ok(())
 }
 
@@ -327,15 +363,21 @@ async fn run_ref_count_reconcile(
     _driver_cache: &mut MaintenanceDriverCache,
 ) -> Result<()> {
     context.ensure_active()?;
-    set_task_step_active(steps, TASK_STEP_RECONCILE_REFS, Some("Reconciling reference counts"), Some((0, total)), Utc::now())?;
+    set_task_step_active(
+        steps,
+        TASK_STEP_RECONCILE_REFS,
+        Some("Reconciling reference counts"),
+        Some((0, total)),
+        Utc::now(),
+    )?;
     context
-            .progress(TaskProgress {
-                current: 0,
-                total: total,
-                text: Some("Reconciling references"),
-                steps: Some(&steps[..]),
-            })
-            .await?;
+        .progress(TaskProgress {
+            current: 0,
+            total: total,
+            text: Some("Reconciling references"),
+            steps: Some(&steps[..]),
+        })
+        .await?;
 
     let mut cursor = target_scope.cursor();
     let mut progress = 0;
@@ -365,13 +407,13 @@ async fn run_ref_count_reconcile(
                 context.ensure_active()?;
                 if should_mark_blob_maintenance_progress(progress, total) {
                     context
-            .progress(TaskProgress {
-                current: progress,
-                total: total,
-                text: Some("Reconciling references"),
-                steps: Some(&steps[..]),
-            })
-            .await?;
+                        .progress(TaskProgress {
+                            current: progress,
+                            total: total,
+                            text: Some("Reconciling references"),
+                            steps: Some(&steps[..]),
+                        })
+                        .await?;
                 }
                 continue;
             }
@@ -386,13 +428,13 @@ async fn run_ref_count_reconcile(
             {
                 if should_mark_blob_maintenance_progress(progress, total) {
                     context
-            .progress(TaskProgress {
-                current: progress,
-                total: total,
-                text: Some("Reconciling references"),
-                steps: Some(&steps[..]),
-            })
-            .await?;
+                        .progress(TaskProgress {
+                            current: progress,
+                            total: total,
+                            text: Some("Reconciling references"),
+                            steps: Some(&steps[..]),
+                        })
+                        .await?;
                 }
                 continue;
             }
@@ -417,13 +459,13 @@ async fn run_ref_count_reconcile(
                 }
                 if should_mark_blob_maintenance_progress(progress, total) {
                     context
-            .progress(TaskProgress {
-                current: progress,
-                total: total,
-                text: Some("Reconciling references"),
-                steps: Some(&steps[..]),
-            })
-            .await?;
+                        .progress(TaskProgress {
+                            current: progress,
+                            total: total,
+                            text: Some("Reconciling references"),
+                            steps: Some(&steps[..]),
+                        })
+                        .await?;
                 }
                 continue;
             };
@@ -432,18 +474,24 @@ async fn run_ref_count_reconcile(
             }
             if should_mark_blob_maintenance_progress(progress, total) {
                 context
-            .progress(TaskProgress {
-                current: progress,
-                total: total,
-                text: Some("Reconciling references"),
-                steps: Some(&steps[..]),
-            })
-            .await?;
+                    .progress(TaskProgress {
+                        current: progress,
+                        total: total,
+                        text: Some("Reconciling references"),
+                        steps: Some(&steps[..]),
+                    })
+                    .await?;
             }
         }
     }
 
-    set_task_step_succeeded(steps, TASK_STEP_RECONCILE_REFS, Some("Reference counts reconciled"), Some((total, total)), Utc::now())?;
+    set_task_step_succeeded(
+        steps,
+        TASK_STEP_RECONCILE_REFS,
+        Some("Reference counts reconciled"),
+        Some((total, total)),
+        Utc::now(),
+    )?;
     Ok(())
 }
 
@@ -457,15 +505,21 @@ async fn run_orphan_cleanup(
     driver_cache: &mut MaintenanceDriverCache,
 ) -> Result<()> {
     context.ensure_active()?;
-    set_task_step_active(steps, TASK_STEP_CLEANUP_OBJECTS, Some("Cleaning orphan blobs"), Some((0, total)), Utc::now())?;
+    set_task_step_active(
+        steps,
+        TASK_STEP_CLEANUP_OBJECTS,
+        Some("Cleaning orphan blobs"),
+        Some((0, total)),
+        Utc::now(),
+    )?;
     context
-            .progress(TaskProgress {
-                current: 0,
-                total: total,
-                text: Some("Cleaning orphans"),
-                steps: Some(&steps[..]),
-            })
-            .await?;
+        .progress(TaskProgress {
+            current: 0,
+            total: total,
+            text: Some("Cleaning orphans"),
+            steps: Some(&steps[..]),
+        })
+        .await?;
 
     let mut cursor = target_scope.cursor();
     let mut progress = 0;
@@ -495,13 +549,13 @@ async fn run_orphan_cleanup(
                 context.ensure_active()?;
                 if should_mark_blob_maintenance_progress(progress, total) {
                     context
-            .progress(TaskProgress {
-                current: progress,
-                total: total,
-                text: Some("Cleaning orphans"),
-                steps: Some(&steps[..]),
-            })
-            .await?;
+                        .progress(TaskProgress {
+                            current: progress,
+                            total: total,
+                            text: Some("Cleaning orphans"),
+                            steps: Some(&steps[..]),
+                        })
+                        .await?;
                 }
                 continue;
             }
@@ -515,13 +569,13 @@ async fn run_orphan_cleanup(
                 tally.result.skipped_blobs += 1;
                 if should_mark_blob_maintenance_progress(progress, total) {
                     context
-            .progress(TaskProgress {
-                current: progress,
-                total: total,
-                text: Some("Cleaning orphans"),
-                steps: Some(&steps[..]),
-            })
-            .await?;
+                        .progress(TaskProgress {
+                            current: progress,
+                            total: total,
+                            text: Some("Cleaning orphans"),
+                            steps: Some(&steps[..]),
+                        })
+                        .await?;
                 }
                 continue;
             }
@@ -571,18 +625,24 @@ async fn run_orphan_cleanup(
 
             if should_mark_blob_maintenance_progress(progress, total) {
                 context
-            .progress(TaskProgress {
-                current: progress,
-                total: total,
-                text: Some("Cleaning orphans"),
-                steps: Some(&steps[..]),
-            })
-            .await?;
+                    .progress(TaskProgress {
+                        current: progress,
+                        total: total,
+                        text: Some("Cleaning orphans"),
+                        steps: Some(&steps[..]),
+                    })
+                    .await?;
             }
         }
     }
 
-    set_task_step_succeeded(steps, TASK_STEP_CLEANUP_OBJECTS, Some("Orphan cleanup finished"), Some((total, total)), Utc::now())?;
+    set_task_step_succeeded(
+        steps,
+        TASK_STEP_CLEANUP_OBJECTS,
+        Some("Orphan cleanup finished"),
+        Some((total, total)),
+        Utc::now(),
+    )?;
     Ok(())
 }
 
@@ -842,8 +902,18 @@ fn normalize_blob_ids(blob_ids: Vec<i64>) -> Result<Vec<i64>> {
 }
 
 fn skip_reconcile_and_cleanup_steps(steps: &mut [TaskStepInfo]) -> Result<()> {
-    set_task_step_skipped(steps, TASK_STEP_RECONCILE_REFS, Some("Reference reconcile not requested"), Utc::now())?;
-    set_task_step_skipped(steps, TASK_STEP_CLEANUP_OBJECTS, Some("Orphan cleanup not requested"), Utc::now())?;
+    set_task_step_skipped(
+        steps,
+        TASK_STEP_RECONCILE_REFS,
+        Some("Reference reconcile not requested"),
+        Utc::now(),
+    )?;
+    set_task_step_skipped(
+        steps,
+        TASK_STEP_CLEANUP_OBJECTS,
+        Some("Orphan cleanup not requested"),
+        Utc::now(),
+    )?;
     Ok(())
 }
 

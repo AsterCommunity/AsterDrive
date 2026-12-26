@@ -226,16 +226,12 @@ impl TaskHandler for StoragePolicyForcedPurgeHandler {
             }
             for blob in blobs {
                 context.ensure_active()?;
-                let current_refs = file_repo::count_blob_refs_from_files_for_blob(
-                    state.writer_db(),
-                    blob.id,
-                )
-                .await?;
-                let historical_refs = revision_repo::count_non_current_blob_refs_for_blob(
-                    state.writer_db(),
-                    blob.id,
-                )
-                .await?;
+                let current_refs =
+                    file_repo::count_blob_refs_from_files_for_blob(state.writer_db(), blob.id)
+                        .await?;
+                let historical_refs =
+                    revision_repo::count_non_current_blob_refs_for_blob(state.writer_db(), blob.id)
+                        .await?;
                 if current_refs > 0 || historical_refs > 0 {
                     return Err(AsterError::internal_error(format!(
                         "forced purge blob #{} still has {current_refs} current and {historical_refs} historical reference(s)",
@@ -243,8 +239,7 @@ impl TaskHandler for StoragePolicyForcedPurgeHandler {
                     )));
                 }
                 if file_repo::delete_blob_by_id(state.writer_db(), blob.id).await? {
-                    runtime.deleted_blob_records =
-                        runtime.deleted_blob_records.saturating_add(1);
+                    runtime.deleted_blob_records = runtime.deleted_blob_records.saturating_add(1);
                 }
             }
             context.save_state(&runtime).await?;

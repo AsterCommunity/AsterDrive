@@ -45,9 +45,9 @@ pub(super) fn kind_name(kind: BackgroundTaskKind) -> Option<TaskKindName> {
 
 /// The Drive kind stored under the Forge wire name `wire`, when Drive runs it.
 pub(super) fn kind_from_wire(wire: &str) -> Option<BackgroundTaskKind> {
-    BackgroundTaskKind::ALL.into_iter().find(|kind| {
-        kind_name(*kind).is_some_and(|name| name.as_str() == wire)
-    })
+    BackgroundTaskKind::ALL
+        .into_iter()
+        .find(|kind| kind_name(*kind).is_some_and(|name| name.as_str() == wire))
 }
 
 /// A stored task decoded as its kind's typed payload and result.
@@ -122,33 +122,31 @@ pub(super) fn decode(view: &TaskView) -> Option<DecodedTask> {
             TaskResult::FolderTreeMutation,
             context,
         ),
-        BackgroundTaskKind::StoragePolicyTempCleanup => decode_kind::<
-            StoragePolicyTempCleanupHandler,
-        >(
-            view,
-            kind,
-            |payload| TaskPayload::StoragePolicyTempCleanup(payload.into()),
-            TaskResult::StoragePolicyTempCleanup,
-            context,
-        ),
-        BackgroundTaskKind::StoragePolicyMigration => decode_kind::<
-            StoragePolicyMigrationHandler,
-        >(
+        BackgroundTaskKind::StoragePolicyTempCleanup => {
+            decode_kind::<StoragePolicyTempCleanupHandler>(
+                view,
+                kind,
+                |payload| TaskPayload::StoragePolicyTempCleanup(payload.into()),
+                TaskResult::StoragePolicyTempCleanup,
+                context,
+            )
+        }
+        BackgroundTaskKind::StoragePolicyMigration => decode_kind::<StoragePolicyMigrationHandler>(
             view,
             kind,
             TaskPayload::StoragePolicyMigration,
             TaskResult::StoragePolicyMigration,
             context,
         ),
-        BackgroundTaskKind::StoragePolicyForcedPurge => decode_kind::<
-            StoragePolicyForcedPurgeHandler,
-        >(
-            view,
-            kind,
-            TaskPayload::StoragePolicyForcedPurge,
-            TaskResult::StoragePolicyForcedPurge,
-            context,
-        ),
+        BackgroundTaskKind::StoragePolicyForcedPurge => {
+            decode_kind::<StoragePolicyForcedPurgeHandler>(
+                view,
+                kind,
+                TaskPayload::StoragePolicyForcedPurge,
+                TaskResult::StoragePolicyForcedPurge,
+                context,
+            )
+        }
         BackgroundTaskKind::BlobMaintenance => decode_kind::<BlobMaintenanceHandler>(
             view,
             kind,
@@ -191,7 +189,9 @@ fn decode_kind<H: TaskHandler>(
     })
 }
 
-fn offline_download_engine(view: &TaskView) -> Option<crate::config::operations::OfflineDownloadEngine> {
+fn offline_download_engine(
+    view: &TaskView,
+) -> Option<crate::config::operations::OfflineDownloadEngine> {
     match view.saved_state::<OfflineDownloadRuntimeState>() {
         Ok(state) => state.and_then(|state| state.engine),
         Err(error) => {

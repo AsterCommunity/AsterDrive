@@ -11,7 +11,6 @@ use crate::services::user::account;
 use crate::storage::connectors::StoragePolicyCleanupDriverSnapshot;
 use aster_drive_model::types::{ArchiveFilenameEncoding, BackgroundTaskKind, BackgroundTaskStatus};
 
-
 /// Stable wire codes for background-task presentation metadata.
 ///
 /// Clients map each code to localized task titles and status texts; the

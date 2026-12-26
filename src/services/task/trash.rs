@@ -107,7 +107,11 @@ impl TaskHandler for TrashPurgeAllHandler {
             steps: Some(&steps),
         })
         .await?;
-        crate::services::files::trash::publish_purge_all_storage_change(state, scope, &purge_summary);
+        crate::services::files::trash::publish_purge_all_storage_change(
+            state,
+            scope,
+            &purge_summary,
+        );
         Ok(result)
     }
 

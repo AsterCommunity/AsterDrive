@@ -89,17 +89,16 @@ impl TaskHandler for StoragePolicyTempCleanupHandler {
         // The legacy queue let this task wait in `pending` until the presigned
         // URLs expired; Forge's queue has no delayed enqueue yet, so the worker
         // waits for the remaining grace while holding the lease.
-        let not_before = view.created_at() + Duration::seconds(u64_to_i64(
-            TEMP_CLEANUP_GRACE_SECS,
-            "storage policy temp cleanup grace",
-        )?);
+        let not_before = view.created_at()
+            + Duration::seconds(u64_to_i64(
+                TEMP_CLEANUP_GRACE_SECS,
+                "storage policy temp cleanup grace",
+            )?);
         let now = Utc::now();
         if not_before > now {
-            let wait = (not_before - now)
-                .to_std()
-                .map_err(|error| AsterError::internal_error(format!(
-                    "storage policy temp cleanup wait: {error}"
-                )))?;
+            let wait = (not_before - now).to_std().map_err(|error| {
+                AsterError::internal_error(format!("storage policy temp cleanup wait: {error}"))
+            })?;
             context.sleep_or_stop(wait).await?;
         }
 

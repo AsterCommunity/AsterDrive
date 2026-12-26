@@ -40,7 +40,8 @@ impl TaskOwner {
         if let Some(team_id) = self.team_id {
             return Some(format!("team:{team_id}"));
         }
-        self.creator_user_id.map(|user_id| format!("user:{user_id}"))
+        self.creator_user_id
+            .map(|user_id| format!("user:{user_id}"))
     }
 }
 
@@ -85,20 +86,15 @@ pub(crate) async fn ensure_on(
 }
 
 /// The owner row of `task_id`, when one exists.
-pub(crate) async fn find(
-    db: &impl ConnectionTrait,
-    task_id: i64,
-) -> Result<Option<TaskOwner>> {
-    Ok(
-        background_task_owner::Entity::find_by_id(task_id)
-            .one(db)
-            .await?
-            .map(|model| TaskOwner {
-                creator_user_id: model.creator_user_id,
-                team_id: model.team_id,
-                share_id: model.share_id,
-            }),
-    )
+pub(crate) async fn find(db: &impl ConnectionTrait, task_id: i64) -> Result<Option<TaskOwner>> {
+    Ok(background_task_owner::Entity::find_by_id(task_id)
+        .one(db)
+        .await?
+        .map(|model| TaskOwner {
+            creator_user_id: model.creator_user_id,
+            team_id: model.team_id,
+            share_id: model.share_id,
+        }))
 }
 
 /// The owner rows of `task_ids`, keyed by task id.

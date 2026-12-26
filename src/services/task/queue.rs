@@ -122,9 +122,9 @@ impl TaskLaneSettings for LaneSettings {
     fn poll(&self) -> PollIntervals {
         let runtime = &self.0;
         PollIntervals {
-            interval: Duration::from_secs(
-                operations::background_task_dispatch_interval_secs(runtime),
-            ),
+            interval: Duration::from_secs(operations::background_task_dispatch_interval_secs(
+                runtime,
+            )),
             idle_max: Duration::from_secs(
                 operations::background_task_dispatch_idle_max_interval_secs(runtime),
             ),

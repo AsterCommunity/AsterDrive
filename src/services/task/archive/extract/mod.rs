@@ -12,8 +12,8 @@ use aster_forge_tasks::{
 };
 use chrono::Utc;
 
-use super::common::{build_folder_display_path, create_unique_folder_in_scope};
 use super::ArchiveExtractRetryPolicy;
+use super::common::{build_folder_display_path, create_unique_folder_in_scope};
 use crate::config::operations;
 use crate::errors::{AsterError, MapAsterErr, Result};
 use crate::runtime::PrimaryAppState;
@@ -189,7 +189,8 @@ impl TaskHandler for ArchiveExtractHandler {
             payload.target_folder_id,
             &payload.output_folder_name,
             &crate::db::repository::task_resource_publication_repo::TaskResourcePublication::new(
-                ctx, "extract:root",
+                ctx,
+                "extract:root",
             ),
         )
         .await?;
@@ -306,13 +307,8 @@ pub(crate) async fn create_archive_extract_task_in_scope(
         filename_encoding: params.filename_encoding,
     };
     let display_name = format!("Extract {}", source_file.name);
-    let task = create_drive_task::<ArchiveExtractHandler>(
-        state,
-        scope,
-        &display_name,
-        payload,
-    )
-    .await?;
+    let task =
+        create_drive_task::<ArchiveExtractHandler>(state, scope, &display_name, payload).await?;
     get_task_in_scope(state, scope, task.id()).await
 }
 

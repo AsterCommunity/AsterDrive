@@ -147,16 +147,9 @@ impl TaskHandler for ArchivePreviewHandler {
                     "create archive preview task temp dir: {error}"
                 ))
             })?;
-            let source_archive_path =
-                task_temp_dir.join(archive_format.temp_file_name());
-            preview::download_blob_to_temp(
-                state,
-                ctx,
-                &source_file,
-                &blob,
-                &source_archive_path,
-            )
-            .await?;
+            let source_archive_path = task_temp_dir.join(archive_format.temp_file_name());
+            preview::download_blob_to_temp(state, ctx, &source_file, &blob, &source_archive_path)
+                .await?;
             set_task_step_succeeded(
                 &mut steps,
                 TASK_STEP_DOWNLOAD_SOURCE,

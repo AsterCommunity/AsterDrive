@@ -12,8 +12,8 @@ use aster_drive_model::types::MediaProcessorKind;
 use aster_drive_storage::StorageErrorKind;
 use aster_forge_tasks::{
     EnsuredTask, NewTask, TaskContext, TaskFailure, TaskHandler, TaskKind, TaskKindName,
-    TaskLaneName, TaskProgress, TaskRetryClass, TaskRun, TaskStepSpec,
-    set_task_step_active, set_task_step_succeeded,
+    TaskLaneName, TaskProgress, TaskRetryClass, TaskRun, TaskStepSpec, set_task_step_active,
+    set_task_step_succeeded,
 };
 use aster_forge_utils::numbers::usize_to_i64;
 
@@ -126,9 +126,11 @@ impl TaskHandler for ThumbnailGenerateHandler {
         })
         .await?;
 
-        let blob =
-            crate::db::repository::file_repo::find_blob_by_id(self.state.writer_db(), payload.blob_id)
-                .await?;
+        let blob = crate::db::repository::file_repo::find_blob_by_id(
+            self.state.writer_db(),
+            payload.blob_id,
+        )
+        .await?;
         ctx.ensure_active()?;
         let at = Utc::now();
         set_task_step_succeeded(
@@ -300,9 +302,11 @@ impl TaskHandler for ImagePreviewGenerateHandler {
         })
         .await?;
 
-        let blob =
-            crate::db::repository::file_repo::find_blob_by_id(self.state.writer_db(), payload.blob_id)
-                .await?;
+        let blob = crate::db::repository::file_repo::find_blob_by_id(
+            self.state.writer_db(),
+            payload.blob_id,
+        )
+        .await?;
         ctx.ensure_active()?;
         let at = Utc::now();
         set_task_step_succeeded(

@@ -533,7 +533,6 @@ mod tests {
     use std::thread;
     use std::time::Duration;
 
-
     use crate::services::task::{
         is_task_lease_renewal_timed_out, is_task_worker_shutdown_requested,
     };
@@ -596,9 +595,8 @@ mod tests {
             _progress: aster_forge_tasks::TaskProgress<'a>,
         ) -> std::pin::Pin<
             Box<
-                dyn std::future::Future<
-                        Output = Result<(), aster_forge_tasks::TaskStop>,
-                    > + Send
+                dyn std::future::Future<Output = Result<(), aster_forge_tasks::TaskStop>>
+                    + Send
                     + 'a,
             >,
         > {

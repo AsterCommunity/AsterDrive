@@ -3,9 +3,7 @@
 use std::collections::HashMap;
 
 use aster_drive_model::types::{BackgroundTaskKind, BackgroundTaskStatus};
-use aster_forge_tasks::{
-    TaskEntry as ForgeTaskEntry, TaskFailureRetry, TaskSetAside, TaskView,
-};
+use aster_forge_tasks::{TaskEntry as ForgeTaskEntry, TaskFailureRetry, TaskSetAside, TaskView};
 use aster_forge_utils::numbers::i64_to_i32;
 
 use super::kinds::{self, DecodedTask};
@@ -145,11 +143,7 @@ fn build_info(
     })
 }
 
-fn progress_percent(
-    status: BackgroundTaskStatus,
-    current: i64,
-    total: i64,
-) -> Result<i32> {
+fn progress_percent(status: BackgroundTaskStatus, current: i64, total: i64) -> Result<i32> {
     if total <= 0 {
         return Ok(if status == BackgroundTaskStatus::Succeeded {
             100
@@ -158,8 +152,5 @@ fn progress_percent(
         });
     }
     let percent = current.saturating_mul(100).checked_div(total).unwrap_or(0);
-    Ok(i64_to_i32(
-        percent.clamp(0, 100),
-        "task progress percent",
-    )?)
+    Ok(i64_to_i32(percent.clamp(0, 100), "task progress percent")?)
 }

@@ -11,13 +11,13 @@ use aster_forge_tasks::{
     set_task_step_succeeded,
 };
 
+use super::ArchiveCompressRetryPolicy;
 use super::common::{ArchiveSinkContext, build_file_display_path, write_archive_to_sink};
 use super::selection::{
     ArchiveBuildLimits, collect_archive_entries_from_selection_in_scope,
     ensure_archive_selection_active, resolve_archive_compress_target_folder_id,
     resolve_archive_download_in_scope,
 };
-use super::ArchiveCompressRetryPolicy;
 use crate::api::api_error_code::ApiErrorCode;
 use crate::config::operations;
 use crate::errors::{AsterError, MapAsterErr, Result, auth_forbidden_with_code};
@@ -116,14 +116,8 @@ impl TaskHandler for ArchiveCompressHandler {
             ] {
                 set_task_step_succeeded(&mut steps, step, Some("Archive is ready"), None, at)?;
             }
-            return finish_archive_result(
-                state,
-                ctx,
-                stored,
-                &mut steps,
-                view.progress().1.max(0),
-            )
-            .await;
+            return finish_archive_result(state, ctx, stored, &mut steps, view.progress().1.max(0))
+                .await;
         }
 
         let scope = task_scope(state, view).await?;
@@ -372,13 +366,8 @@ pub(crate) async fn create_archive_compress_task_in_scope(
         target_folder_id,
     };
     let display_name = format!("Compress {}", payload.archive_name);
-    let task = create_drive_task::<ArchiveCompressHandler>(
-        state,
-        scope,
-        &display_name,
-        payload,
-    )
-    .await?;
+    let task =
+        create_drive_task::<ArchiveCompressHandler>(state, scope, &display_name, payload).await?;
     get_task_in_scope(state, scope, task.id()).await
 }
 

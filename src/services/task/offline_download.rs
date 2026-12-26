@@ -6,7 +6,7 @@ use std::time::Duration as StdDuration;
 
 use aster_forge_tasks::{
     NewTask, TaskContext, TaskFailure, TaskHandler, TaskKind, TaskKindName, TaskLaneName,
-    TaskProgress, TaskRun, TaskRetryClass, TaskStepSpec, set_task_step_active,
+    TaskProgress, TaskRetryClass, TaskRun, TaskStepSpec, set_task_step_active,
     set_task_step_succeeded,
 };
 
@@ -45,11 +45,11 @@ mod staging;
 mod transfer;
 
 pub(crate) use aria2::{ProbeAria2RpcInput, probe_aria2_rpc};
-pub(in crate::services::task) use runtime::{Aria2TaskRuntime, OfflineDownloadRuntimeState};
 use engine::{
     OfflineDownloadEngineSelection, OfflineDownloadStartRequest, download_with_enabled_engines,
 };
 use naming::{offline_download_task_base_display_name, resolve_offline_download_filename};
+pub(in crate::services::task) use runtime::{Aria2TaskRuntime, OfflineDownloadRuntimeState};
 use source::{
     effective_offline_download_request_timeout, normalize_offline_download_request,
     parse_and_validate_source_url,
@@ -140,8 +140,7 @@ impl TaskHandler for OfflineDownloadHandler {
         context.ensure_active()?;
         let publication =
             crate::db::repository::task_resource_publication_repo::TaskResourcePublication::new(
-                context,
-                "download",
+                context, "download",
             );
         if let Some(stored) = publication.find_file(state.writer_db()).await? {
             let metadata: PublishedDownloadMetadata =

@@ -4,7 +4,7 @@ use std::num::NonZeroU32;
 
 use aster_forge_tasks::{
     NewTask, TaskContext, TaskFailure, TaskHandler, TaskKind, TaskKindName, TaskLaneName,
-    TaskProgress, TaskRun, TaskRetryClass, TaskStepSpec, set_task_step_active,
+    TaskProgress, TaskRetryClass, TaskRun, TaskStepSpec, set_task_step_active,
     set_task_step_succeeded,
 };
 use chrono::Utc;
@@ -239,8 +239,11 @@ pub(crate) async fn ensure_media_metadata_task(
         source_mime_type: source_file.mime_type.clone(),
         media_kind: kind,
     };
-    let task = NewTask::<MediaMetadataHandler>::new(display_name, payload)
-        .target(format!("media_metadata:{}:{}", blob.id, kind.as_str()));
+    let task = NewTask::<MediaMetadataHandler>::new(display_name, payload).target(format!(
+        "media_metadata:{}:{}",
+        blob.id,
+        kind.as_str()
+    ));
     let ensured = state.task_queue().ensure(task).await?;
     tracing::debug!(
         task_id = ensured.task().id(),

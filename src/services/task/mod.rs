@@ -43,11 +43,14 @@ use crate::api::api_error_code::ApiErrorCode;
 use crate::config::operations;
 use crate::errors::{AsterError, Result, validation_error_with_code};
 use crate::runtime::{PrimaryAppState, SharedRuntimeState, TaskRuntimeState};
-use crate::services::{ops::audit::{self, AuditContext}, workspace::storage::WorkspaceStorageScope};
+use crate::services::{
+    ops::audit::{self, AuditContext},
+    workspace::storage::WorkspaceStorageScope,
+};
 
 pub(crate) use enqueue::{create_drive_task, task_scope};
-pub(crate) use queue::{TASK_CONSUMERS_COMPONENT, task_consumers, task_consumers_component};
 use owner::TaskOwner;
+pub(crate) use queue::{TASK_CONSUMERS_COMPONENT, task_consumers, task_consumers_component};
 use types::{TaskEntry, TaskInfo};
 
 /// Drive's task namespace in Forge's queue (reverse-DNS product identifier).
@@ -130,11 +133,7 @@ pub(crate) async fn list_tasks_paginated_for_admin(
     let Some(kind) = filter_kind(filters.kind)? else {
         return Ok(CursorPage::new(Vec::new(), 0, limit.get(), None));
     };
-    let statuses: Vec<TaskStatus> = filters
-        .status
-        .into_iter()
-        .map(TaskStatus::from)
-        .collect();
+    let statuses: Vec<TaskStatus> = filters.status.into_iter().map(TaskStatus::from).collect();
     let filter = TaskFilter {
         kind,
         statuses: &statuses,
@@ -185,20 +184,14 @@ pub(crate) async fn cleanup_tasks_for_admin(
     let Some(kind) = filter_kind(filters.kind)? else {
         return Ok(0);
     };
-    let statuses: Vec<TaskStatus> = filters
-        .status
-        .into_iter()
-        .map(TaskStatus::from)
-        .collect();
+    let statuses: Vec<TaskStatus> = filters.status.into_iter().map(TaskStatus::from).collect();
     let filter = TaskFilter {
         kind,
         statuses: &statuses,
         subject: None,
     };
     let now = Utc::now();
-    let retention = (now - filters.finished_before)
-        .to_std()
-        .unwrap_or_default();
+    let retention = (now - filters.finished_before).to_std().unwrap_or_default();
     Ok(state
         .task_queue()
         .purge_finished(&filter, retention, u64::MAX)
@@ -247,12 +240,15 @@ pub(crate) async fn ensure_task_in_scope(
                     "task belongs to a team workspace",
                 ));
             }
-            let creator_user_id = owner.and_then(|owner| owner.creator_user_id).ok_or_else(|| {
-                AsterError::internal_error(format!(
-                    "task #{} is missing creator_user_id",
-                    view.id()
-                ))
-            })?;
+            let creator_user_id =
+                owner
+                    .and_then(|owner| owner.creator_user_id)
+                    .ok_or_else(|| {
+                        AsterError::internal_error(format!(
+                            "task #{} is missing creator_user_id",
+                            view.id()
+                        ))
+                    })?;
             crate::ownership::verify_owner(creator_user_id, user_id, "task")?;
         }
         WorkspaceStorageScope::Team { team_id, .. } => {
@@ -395,13 +391,10 @@ pub(crate) async fn cleanup_expired(state: &impl TaskRuntimeState) -> Result<u64
     Ok(cleaned)
 }
 
-async fn cleanup_expired_in_root(
-    state: &impl TaskRuntimeState,
-    temp_root: &str,
-) -> Result<u64> {
+async fn cleanup_expired_in_root(state: &impl TaskRuntimeState, temp_root: &str) -> Result<u64> {
     let now = Utc::now();
     let retention = chrono::Duration::hours(load_task_retention_hours(state));
-    let tasks_root = aster_forge_utils::paths::temp_file_path(temp_root, "tasks");
+    let tasks_root = aster_forge_utils::paths::join_path(temp_root, "tasks");
     let mut entries = match tokio::fs::read_dir(&tasks_root).await {
         Ok(entries) => entries,
         Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(0),
@@ -441,14 +434,16 @@ async fn cleanup_expired_in_root(
         // - 终态且过了产物保留期的任务：删 temp 目录，保留历史行；
         // - 数据库里已经没有任务行的孤儿目录：直接删，避免长期泄露磁盘。
         let should_cleanup = match state.task_queue().find(task_id).await {
-            Ok(Some(view)) => matches!(
-                view.lifecycle().phase.status(),
-                TaskStatus::Succeeded | TaskStatus::Failed | TaskStatus::Canceled
-            ) && view
-                .lifecycle()
-                .phase
-                .finished_at()
-                .is_some_and(|finished_at| finished_at + retention <= now),
+            Ok(Some(view)) => {
+                matches!(
+                    view.lifecycle().phase.status(),
+                    TaskStatus::Succeeded | TaskStatus::Failed | TaskStatus::Canceled
+                ) && view
+                    .lifecycle()
+                    .phase
+                    .finished_at()
+                    .is_some_and(|finished_at| finished_at + retention <= now)
+            }
             Ok(None) => {
                 tracing::warn!(
                     task_id,
@@ -514,4 +509,3 @@ pub(crate) fn is_task_worker_shutdown_requested(error: &AsterError) -> bool {
 pub(crate) fn is_task_cancellation_requested(error: &AsterError) -> bool {
     error.api_error_code_override() == Some(ApiErrorCode::TaskCancellationRequested)
 }
-
