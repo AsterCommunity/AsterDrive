@@ -1,6 +1,7 @@
 //! `folder_repo` 仓储子模块：`query`。
 
-use aster_forge_db::lock::LockingSelect;
+use aster_forge_db::lock::{Locked, LockingSelect};
+use aster_forge_db::transaction::InTransaction;
 use std::collections::HashSet;
 
 use sea_orm::{
@@ -19,11 +20,13 @@ use super::common::{FolderScope, active_scope_condition, apply_parent_condition,
 
 /// 以排他行锁按 id 读取文件夹：PostgreSQL/MySQL 走 `SELECT ... FOR UPDATE`；SQLite 无
 /// 行级锁，依赖单写连接的连接池配置，直接普通读。不存在时报 folder-not-found。
-pub async fn lock_by_id<C: ConnectionTrait>(db: &C, id: i64) -> Result<folder::Model> {
+pub async fn lock_by_id<C: InTransaction>(db: &C, id: i64) -> Result<folder::Model> {
     Folder::find_by_id(id)
         .one_for_update(db)
         .await
         .map_err(AsterError::from)?
+        .into_option()
+        .map(Locked::into_row)
         .ok_or_else(|| AsterError::folder_not_found(format!("folder #{id}")))
 }
 
@@ -463,13 +466,13 @@ async fn find_by_name_in_parent_in_scope<C: ConnectionTrait>(
         }))
 }
 
-async fn lock_by_name_in_parent_in_scope<C: ConnectionTrait>(
+async fn lock_by_name_in_parent_in_scope<C: InTransaction>(
     db: &C,
     scope: FolderScope,
     parent_id: Option<i64>,
     name: &str,
 ) -> Result<Option<folder::Model>> {
-    Folder::find()
+    Ok(Folder::find()
         .filter(apply_parent_condition(
             active_scope_condition(scope),
             parent_id,
@@ -477,7 +480,9 @@ async fn lock_by_name_in_parent_in_scope<C: ConnectionTrait>(
         .filter(folder::Column::Name.eq(name))
         .one_for_update(db)
         .await
-        .map_err(AsterError::from)
+        .map_err(AsterError::from)?
+        .into_option()
+        .map(Locked::into_row))
 }
 
 async fn find_by_names_in_parent_in_scope<C: ConnectionTrait>(
@@ -577,7 +582,7 @@ pub async fn find_by_name_in_parent<C: ConnectionTrait>(
 
 /// 个人空间：按名称加排他锁读取父文件夹下的未删除子文件夹，未命中返回 `None`；
 /// get-or-create 冲突恢复用它锁定唯一索引的胜者。
-pub async fn lock_by_name_in_parent<C: ConnectionTrait>(
+pub async fn lock_by_name_in_parent<C: InTransaction>(
     db: &C,
     user_id: i64,
     parent_id: Option<i64>,
@@ -608,7 +613,7 @@ pub async fn find_by_name_in_team_parent<C: ConnectionTrait>(
 }
 
 /// 团队空间版本的 [`lock_by_name_in_parent`]。
-pub async fn lock_by_name_in_team_parent<C: ConnectionTrait>(
+pub async fn lock_by_name_in_team_parent<C: InTransaction>(
     db: &C,
     team_id: i64,
     parent_id: Option<i64>,

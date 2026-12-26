@@ -1,9 +1,10 @@
 //! 仓储模块：`auth_session_repo`。
 
-use aster_forge_db::lock::LockingSelect;
+use aster_forge_db::lock::{Locked, touch_one_for_update};
+use aster_forge_db::transaction::InTransaction;
 use chrono::Utc;
 use sea_orm::{
-    ActiveModelTrait, ColumnTrait, ConnectionTrait, DatabaseConnection, DbBackend, EntityTrait,
+    ActiveModelTrait, ColumnTrait, Condition, ConnectionTrait, DatabaseConnection, EntityTrait,
     ExprTrait, QueryFilter, QueryOrder, sea_query::Expr,
 };
 
@@ -42,31 +43,21 @@ pub async fn find_by_id_for_user<C: ConnectionTrait>(
 }
 
 /// Lock the current session before a credential-changing transaction can use it.
-pub async fn lock_by_id_for_user<C: ConnectionTrait>(
+pub async fn lock_by_id_for_user<C: InTransaction>(
     db: &C,
     user_id: i64,
     id: &str,
 ) -> Result<Option<auth_session::Model>> {
-    if db.get_database_backend() == DbBackend::Sqlite {
-        // SQLite has no row locks: a no-op UPDATE takes the writer reservation before the
-        // read, so the transaction never upgrades a stale read snapshot to a write.
-        AuthSession::update_many()
-            .col_expr(
-                auth_session::Column::Id,
-                Expr::col(auth_session::Column::Id),
-            )
-            .filter(auth_session::Column::UserId.eq(user_id))
-            .filter(auth_session::Column::Id.eq(id))
-            .exec(db)
+    let filter = Condition::all()
+        .add(auth_session::Column::UserId.eq(user_id))
+        .add(auth_session::Column::Id.eq(id));
+    Ok(
+        touch_one_for_update::<AuthSession>(db, filter, auth_session::Column::Id)
             .await
-            .map_err(AsterError::from)?;
-    }
-    AuthSession::find()
-        .filter(auth_session::Column::UserId.eq(user_id))
-        .filter(auth_session::Column::Id.eq(id))
-        .one_for_update(db)
-        .await
-        .map_err(AsterError::from)
+            .map_err(AsterError::from)?
+            .into_option()
+            .map(Locked::into_row),
+    )
 }
 
 /// Finds the session whose current refresh JTI matches, regardless of

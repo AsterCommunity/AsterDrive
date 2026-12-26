@@ -8,8 +8,8 @@ use aster_forge_api::{CursorPage, PageLimit, SortOrder, StringIdCursor};
 use aster_forge_db::sort::{order_by_column, order_by_column_with_id};
 use sea_orm::sea_query::{Condition, Expr};
 use sea_orm::{
-    ActiveModelTrait, ColumnTrait, ConnectionTrait, DatabaseConnection, EntityTrait, QueryFilter,
-    QueryOrder, Select,
+    ActiveModelTrait, ColumnTrait, ConnectionTrait, DatabaseConnection, EntityTrait,
+    PaginatorTrait, QueryFilter, QueryOrder, QuerySelect, Select,
 };
 
 /// Loads a managed follower node by id, returning `record_not_found` when absent.
@@ -77,7 +77,10 @@ pub async fn find_paginated_cursor(
     }))
 }
 
-fn remote_node_cursor_value(node: &managed_follower::Model, sort_by: AdminRemoteNodeSortBy) -> String {
+fn remote_node_cursor_value(
+    node: &managed_follower::Model,
+    sort_by: AdminRemoteNodeSortBy,
+) -> String {
     match sort_by {
         AdminRemoteNodeSortBy::Id => cursor::encode_cursor_value(&node.id),
         AdminRemoteNodeSortBy::Name => cursor::encode_cursor_value(&node.name),
@@ -124,7 +127,10 @@ fn remote_node_cursor_condition(
         AdminRemoteNodeSortBy::LastProbeAt => cursor::after_optional_value(
             managed_follower::Column::LastProbeAt,
             managed_follower::Column::Id,
-            cursor::decode_cursor_value::<Option<chrono::DateTime<chrono::Utc>>>(value, "remote node")?,
+            cursor::decode_cursor_value::<Option<chrono::DateTime<chrono::Utc>>>(
+                value,
+                "remote node",
+            )?,
             id,
             sort_order,
         ),
@@ -151,7 +157,9 @@ fn apply_admin_remote_node_sort(
     sort_order: SortOrder,
 ) -> Select<ManagedFollower> {
     match sort_by {
-        AdminRemoteNodeSortBy::Id => order_by_column(query, managed_follower::Column::Id, sort_order),
+        AdminRemoteNodeSortBy::Id => {
+            order_by_column(query, managed_follower::Column::Id, sort_order)
+        }
         AdminRemoteNodeSortBy::Name => order_by_column_with_id(
             query,
             managed_follower::Column::Name,

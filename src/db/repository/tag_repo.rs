@@ -3,7 +3,7 @@
 use chrono::Utc;
 use sea_orm::{
     ActiveModelTrait, ColumnTrait, Condition, ConnectionTrait, DatabaseConnection, EntityTrait,
-    IntoActiveModel, PaginatorTrait, QueryFilter, QueryOrder, Set, sea_query::Expr,
+    IntoActiveModel, PaginatorTrait, QueryFilter, QueryOrder, QuerySelect, Set, sea_query::Expr,
 };
 
 use crate::errors::{AsterError, Result};
@@ -105,11 +105,7 @@ async fn tag_page(
     limit: PageLimit,
     after: Option<(i32, String, i64)>,
 ) -> Result<CursorPage<tag::Model, SortOrderNameIdCursor>> {
-    let total = query
-        .clone()
-        .count(db)
-        .await
-        .map_err(AsterError::from)?;
+    let total = query.clone().count(db).await.map_err(AsterError::from)?;
     if total == 0 {
         return Ok(CursorPage::new(Vec::new(), 0, limit.get(), None));
     }

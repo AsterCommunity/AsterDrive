@@ -5,11 +5,12 @@ use crate::db::repository::cursor;
 use crate::errors::{AsterError, Result};
 use aster_drive_model::entities::storage_policy::{self, Entity as StoragePolicy};
 use aster_forge_api::{CursorPage, PageLimit, SortOrder, StringIdCursor};
-use aster_forge_db::lock::LockingSelect;
+use aster_forge_db::lock::{Locked, LockingSelect};
 use aster_forge_db::sort::{order_by_column, order_by_column_with_id};
+use aster_forge_db::transaction::InTransaction;
 use sea_orm::{
     ActiveModelTrait, ColumnTrait, ConnectionTrait, DatabaseConnection, EntityTrait, ExprTrait,
-    QueryFilter, QueryOrder, Select, Set, sea_query::Expr,
+    PaginatorTrait, QueryFilter, QueryOrder, QuerySelect, Select, Set, sea_query::Expr,
 };
 
 /// Loads a storage policy by id, returning the product's policy-not-found error
@@ -25,11 +26,13 @@ pub async fn find_by_id<C: ConnectionTrait>(db: &C, id: i64) -> Result<storage_p
 /// Loads a policy under an exclusive row lock inside the caller's transaction
 /// (row locking only on PostgreSQL/MySQL; SQLite relies on its single-writer
 /// semantics). Returns the policy-not-found error when absent.
-pub async fn lock_by_id<C: ConnectionTrait>(db: &C, id: i64) -> Result<storage_policy::Model> {
+pub async fn lock_by_id<C: InTransaction>(db: &C, id: i64) -> Result<storage_policy::Model> {
     StoragePolicy::find_by_id(id)
         .one_for_update(db)
         .await
         .map_err(AsterError::from)?
+        .into_option()
+        .map(Locked::into_row)
         .ok_or_else(|| AsterError::storage_policy_not_found(format!("policy #{id}")))
 }
 

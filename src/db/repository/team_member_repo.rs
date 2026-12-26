@@ -1,6 +1,7 @@
 //! 仓储模块：`team_member_repo`。
 
-use aster_forge_db::lock::LockingSelect;
+use aster_forge_db::lock::{Locked, LockingSelect};
+use aster_forge_db::transaction::InTransaction;
 use std::collections::HashMap;
 
 use crate::api::pagination::AdminTeamMemberSortBy;
@@ -11,7 +12,7 @@ use aster_forge_db::search_query::{
     escape_like_query, lower_like_condition, mysql_boolean_mode_query, sqlite_fts_match_condition,
     sqlite_match_query,
 };
-use aster_forge_db::sort::order_by_column_with_id;
+use aster_forge_db::sort::{order_by_column, order_by_column_with_id};
 use sea_orm::{
     ActiveModelTrait, ColumnTrait, Condition, ConnectionTrait, DatabaseConnection, DbBackend,
     EntityTrait, ExprTrait, FromQueryResult, PaginatorTrait, QueryFilter, QueryOrder, QuerySelect,
@@ -55,8 +56,8 @@ pub struct TeamMemberPageFilters<'a> {
     pub sort_order: SortOrder,
 }
 
-/// Ordering override for user team membership listings; defaults to `UpdatedAt DESC` when unset.
-pub type UserTeamMembershipOrder = (team_member::Column, Order);
+/// Ordering override for user team memberships; defaults to `updated_at` descending when unset.
+pub type UserTeamMembershipOrder = (team_member::Column, SortOrder);
 
 fn team_member_keyword_like_condition(keyword: &str) -> Condition {
     let mut condition = Condition::any()
@@ -215,7 +216,7 @@ pub async fn find_active_team_access<C: ConnectionTrait>(
 
 /// Locking authorization reads see current membership under MySQL REPEATABLE READ.
 /// The caller also serializes membership changes through the team's owner row.
-pub(crate) async fn find_by_team_and_user_for_authorization<C: ConnectionTrait>(
+pub(crate) async fn find_by_team_and_user_for_authorization<C: InTransaction>(
     db: &C,
     team_id: i64,
     user_id: i64,
@@ -224,11 +225,14 @@ pub(crate) async fn find_by_team_and_user_for_authorization<C: ConnectionTrait>(
     let query = TeamMember::find()
         .filter(team_member::Column::TeamId.eq(team_id))
         .filter(team_member::Column::UserId.eq(user_id));
-    let query = if for_update {
-        query.for_update_on(db.get_database_backend())
-    } else {
-        query
-    };
+    if for_update {
+        return Ok(query
+            .one_for_update(db)
+            .await
+            .map_err(AsterError::from)?
+            .into_option()
+            .map(Locked::into_row));
+    }
     query.one(db).await.map_err(AsterError::from)
 }
 
@@ -305,7 +309,7 @@ async fn list_by_user_with_team_cursor_for_archived_state(
         query
     };
     let (order_column, order_direction) =
-        order.unwrap_or((team_member::Column::UpdatedAt, Order::Desc));
+        order.unwrap_or((team_member::Column::UpdatedAt, SortOrder::Desc));
     let total = base.clone().count(db).await.map_err(AsterError::from)?;
     if total == 0 {
         return Ok(CursorPage::new(Vec::new(), 0, limit.get(), None));
@@ -319,9 +323,7 @@ async fn list_by_user_with_team_cursor_for_archived_state(
             order_direction,
         )?);
     }
-    let rows = query
-        .order_by(order_column, order_direction)
-        .order_by(team::Column::Id, order_direction)
+    let rows = order_by_column_with_id(query, order_column, order_direction, team::Column::Id)
         .limit(limit.overfetch())
         .all(db)
         .await
@@ -330,12 +332,15 @@ async fn list_by_user_with_team_cursor_for_archived_state(
         .into_iter()
         .filter_map(|(membership, team)| team.map(|team| (membership, team)))
         .collect();
-    Ok(CursorPage::from_overfetch(items, total, limit, |(membership, team)| {
-        StringIdCursor {
+    Ok(CursorPage::from_overfetch(
+        items,
+        total,
+        limit,
+        |(membership, team)| StringIdCursor {
             value: team_membership_cursor_value(membership, order_column),
             id: team.id,
-        }
-    }))
+        },
+    ))
 }
 
 fn team_membership_cursor_value(
@@ -356,12 +361,8 @@ fn team_membership_cursor_condition(
     value: &str,
     id: i64,
     order_column: team_member::Column,
-    order_direction: Order,
+    sort_order: SortOrder,
 ) -> Result<Condition> {
-    let sort_order = match order_direction {
-        Order::Asc => SortOrder::Asc,
-        Order::Desc => SortOrder::Desc,
-    };
     Ok(match order_column {
         team_member::Column::Id => cursor::after_value(
             team_member::Column::Id,
@@ -422,10 +423,8 @@ async fn list_by_user_with_team_for_archived_state(
         .filter(team_member::Column::UserId.eq(user_id));
 
     let (order_column, order_direction) =
-        order.unwrap_or((team_member::Column::UpdatedAt, Order::Desc));
-    query = query
-        .order_by(order_column, order_direction)
-        .order_by(team::Column::Id, order_direction);
+        order.unwrap_or((team_member::Column::UpdatedAt, SortOrder::Desc));
+    query = order_by_column_with_id(query, order_column, order_direction, team::Column::Id);
 
     query = if archived {
         query.filter(team::Column::ArchivedAt.is_not_null())
@@ -537,12 +536,15 @@ pub async fn list_page_by_team_with_user(
         .into_iter()
         .filter_map(|(membership, user)| user.map(|user| (membership, user)))
         .collect();
-    Ok(CursorPage::from_overfetch(items, total, limit, |(membership, user)| {
-        StringIdCursor {
+    Ok(CursorPage::from_overfetch(
+        items,
+        total,
+        limit,
+        |(membership, user)| StringIdCursor {
             value: team_member_page_cursor_value(membership, user, filters.sort_by),
             id: user.id,
-        }
-    }))
+        },
+    ))
 }
 
 fn team_member_page_cursor_value(
@@ -677,7 +679,7 @@ fn apply_admin_team_member_sort(
                 SortOrder::Asc => query.order_by(team_member_role_rank_expr(), Order::Asc),
                 SortOrder::Desc => query.order_by(team_member_role_rank_expr(), Order::Desc),
             };
-            ordered.order_by(user::Column::Id, sort_order)
+            order_by_column(ordered, user::Column::Id, sort_order)
         }
     }
 }

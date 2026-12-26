@@ -2,25 +2,29 @@
 
 use crate::errors::{AsterError, Result};
 use aster_drive_model::entities::wopi_session::{self, Entity as WopiSession};
-use aster_forge_db::lock::LockingSelect;
+use aster_forge_db::lock::{Locked, LockingSelect};
+use aster_forge_db::transaction::InTransaction;
 use chrono::Utc;
-use sea_orm::{
-    ActiveModelTrait, ColumnTrait, ConnectionTrait, DatabaseConnection, EntityTrait, QueryFilter,
-};
+use sea_orm::{ActiveModelTrait, ColumnTrait, DatabaseConnection, EntityTrait, QueryFilter};
 
 /// Publication reads are current reads, synchronized with session deletion/expiry updates.
-pub(crate) async fn find_for_authorization<C: ConnectionTrait>(
+pub(crate) async fn find_for_authorization<C: InTransaction>(
     db: &C,
     id: i64,
     for_update: bool,
 ) -> Result<Option<wopi_session::Model>> {
-    let query = WopiSession::find_by_id(id);
-    let query = if for_update {
-        query.for_update_on(db.get_database_backend())
-    } else {
-        query
-    };
-    query.one(db).await.map_err(AsterError::from)
+    if for_update {
+        return Ok(WopiSession::find_by_id(id)
+            .one_for_update(db)
+            .await
+            .map_err(AsterError::from)?
+            .into_option()
+            .map(Locked::into_row));
+    }
+    WopiSession::find_by_id(id)
+        .one(db)
+        .await
+        .map_err(AsterError::from)
 }
 
 /// Inserts a new WOPI session from the given active model.

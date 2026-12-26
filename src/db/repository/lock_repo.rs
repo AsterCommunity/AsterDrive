@@ -1,10 +1,11 @@
 //! 仓储模块：`lock_repo`。
 
-use aster_forge_db::lock::LockingSelect;
+use aster_forge_db::lock::{Locked, LockingSelect};
+use aster_forge_db::transaction::InTransaction;
 use chrono::Utc;
 use sea_orm::{
     ActiveModelTrait, ColumnTrait, Condition, ConnectionTrait, DatabaseConnection, EntityTrait,
-    PaginatorTrait, QueryFilter, QueryOrder, Select, Set, sea_query::Expr,
+    PaginatorTrait, QueryFilter, QueryOrder, QuerySelect, Select, Set, sea_query::Expr,
 };
 
 use crate::api::pagination::AdminLockSortBy;
@@ -214,26 +215,30 @@ pub async fn find_by_token<C: ConnectionTrait>(
 }
 
 /// Finds a lock by token with an exclusive row lock for read-modify-write flows.
-pub async fn find_by_token_for_update<C: ConnectionTrait>(
+pub async fn find_by_token_for_update<C: InTransaction>(
     db: &C,
     token: &str,
 ) -> Result<Option<resource_lock::Model>> {
-    ResourceLock::find()
+    Ok(ResourceLock::find()
         .filter(resource_lock::Column::Token.eq(token))
         .one_for_update(db)
         .await
-        .map_err(AsterError::from)
+        .map_err(AsterError::from)?
+        .into_option()
+        .map(Locked::into_row))
 }
 
 /// Finds a lock by id with an exclusive row lock for read-modify-write flows.
-pub async fn find_by_id_for_update<C: ConnectionTrait>(
+pub async fn find_by_id_for_update<C: InTransaction>(
     db: &C,
     id: i64,
 ) -> Result<Option<resource_lock::Model>> {
-    ResourceLock::find_by_id(id)
+    Ok(ResourceLock::find_by_id(id)
         .one_for_update(db)
         .await
-        .map_err(AsterError::from)
+        .map_err(AsterError::from)?
+        .into_option()
+        .map(Locked::into_row))
 }
 
 /// 查询单个资源的第一把锁。
@@ -267,16 +272,19 @@ pub async fn find_all_by_entity<C: ConnectionTrait>(
 
 /// Lists every lock on a resource root with an exclusive row lock for consistent
 /// multi-lock updates.
-pub async fn find_all_by_entity_for_update<C: ConnectionTrait>(
+pub async fn find_all_by_entity_for_update<C: InTransaction>(
     db: &C,
     entity_type: EntityType,
     entity_id: i64,
 ) -> Result<Vec<resource_lock::Model>> {
-    entity_query(entity_type, entity_id)
+    Ok(entity_query(entity_type, entity_id)
         .order_by_asc(resource_lock::Column::Id)
         .all_for_update(db)
         .await
-        .map_err(AsterError::from)
+        .map_err(AsterError::from)?
+        .into_iter()
+        .map(Locked::into_row)
+        .collect())
 }
 
 /// Returns at most one active lock for a resource: the first non-expired row
@@ -555,16 +563,19 @@ pub async fn delete_expired_by_namespace_before<C: ConnectionTrait>(
 }
 
 /// Lists every lock in a namespace with an exclusive row lock, ordered by id ascending.
-pub async fn find_all_by_namespace_for_update<C: ConnectionTrait>(
+pub async fn find_all_by_namespace_for_update<C: InTransaction>(
     db: &C,
     namespace_id: i64,
 ) -> Result<Vec<resource_lock::Model>> {
-    ResourceLock::find()
+    Ok(ResourceLock::find()
         .filter(resource_lock::Column::NamespaceId.eq(namespace_id))
         .order_by_asc(resource_lock::Column::Id)
         .all_for_update(db)
         .await
-        .map_err(AsterError::from)
+        .map_err(AsterError::from)?
+        .into_iter()
+        .map(Locked::into_row)
+        .collect())
 }
 
 /// Lists every lock in a namespace, ordered by id ascending.
