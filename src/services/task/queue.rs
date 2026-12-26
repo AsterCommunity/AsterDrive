@@ -12,7 +12,7 @@ use aster_forge_tasks::{
 
 use crate::config::{RuntimeConfig, operations};
 use crate::errors::Result;
-use crate::runtime::PrimaryAppState;
+use crate::runtime::{PrimaryAppState, SharedRuntimeState, TaskRuntimeState};
 use crate::services::task::archive::{
     ArchiveCompressHandler, ArchiveExtractHandler, ArchivePreviewHandler,
 };
@@ -49,8 +49,7 @@ pub(crate) fn task_consumers(state: &PrimaryAppState) -> TaskConsumers {
         temp_root: state.config.server.temp_dir.clone().into(),
         shutdown: state.config.worker.consumer_config(),
     };
-    state
-        .task_queue()
+    TaskRuntimeState::task_queue(state)
         .consumers(run, LaneSettings(Arc::clone(&state.runtime_config)))
         .lane(LANE_ARCHIVE)
         .lane(LANE_THUMBNAIL)

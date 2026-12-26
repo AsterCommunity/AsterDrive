@@ -10,7 +10,7 @@ use aster_forge_tasks::{
 use chrono::Utc;
 
 use crate::errors::{AsterError, Result};
-use crate::runtime::PrimaryAppState;
+use crate::runtime::{PrimaryAppState, TaskRuntimeState};
 use crate::services::media::metadata;
 use aster_drive_model::entities::{file, file_blob};
 use aster_drive_model::types::{MediaMetadataKind, MediaMetadataStatus};
@@ -244,7 +244,7 @@ pub(crate) async fn ensure_media_metadata_task(
         blob.id,
         kind.as_str()
     ));
-    let ensured = state.task_queue().ensure(task).await?;
+    let ensured = TaskRuntimeState::task_queue(state).ensure(task).await?;
     tracing::debug!(
         task_id = ensured.task().id(),
         outcome = ensured.as_str(),

@@ -665,7 +665,7 @@ pub(crate) async fn create_storage_policy_migration_task(
         event = "enqueue_committed",
         "background task enqueue committed"
     );
-    state.task_queue().wake();
+    TaskRuntimeState::task_queue(state).wake();
     super::get_task_in_scope(
         state,
         crate::services::workspace::storage::WorkspaceStorageScope::Personal {
@@ -881,8 +881,7 @@ pub(crate) async fn resume_storage_policy_migration_for_admin(
     task_id: i64,
     audit_ctx: &crate::services::ops::audit::AuditContext,
 ) -> Result<TaskInfo> {
-    let task = state
-        .task_queue()
+    let task = TaskRuntimeState::task_queue(state)
         .find(task_id)
         .await?
         .ok_or_else(|| AsterError::record_not_found(format!("task #{task_id}")))?;

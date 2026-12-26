@@ -9,7 +9,7 @@ use aster_forge_tasks::{
 use chrono::Utc;
 
 use crate::errors::{AsterError, Result};
-use crate::runtime::PrimaryAppState;
+use crate::runtime::{PrimaryAppState, TaskRuntimeState};
 use crate::services::workspace::storage::WorkspaceStorageScope;
 
 use super::enqueue::create_drive_task;
@@ -147,7 +147,7 @@ pub(crate) async fn create_trash_purge_all_task_in_scope(
         .await
     })
     .await?;
-    state.task_queue().wake();
+    TaskRuntimeState::task_queue(state).wake();
     tracing::debug!(
         task_id = task.0.id(),
         kind = task.0.kind(),

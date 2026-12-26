@@ -5,7 +5,7 @@ use std::num::NonZeroU32;
 use chrono::Utc;
 
 use crate::errors::{AsterError, Result};
-use crate::runtime::PrimaryAppState;
+use crate::runtime::{PrimaryAppState, TaskRuntimeState};
 use crate::services::media::processing;
 use aster_drive_model::entities::file_blob;
 use aster_drive_model::types::MediaProcessorKind;
@@ -456,7 +456,7 @@ pub(crate) async fn ensure_thumbnail_task(
         payload,
     )
     .target(thumbnail_task_target(blob.id, processor));
-    let ensured = state.task_queue().ensure(task).await?;
+    let ensured = TaskRuntimeState::task_queue(state).ensure(task).await?;
     tracing::debug!(
         task_id = ensured.task().id(),
         outcome = ensured.as_str(),
@@ -497,7 +497,7 @@ pub(crate) async fn ensure_image_preview_task(
         payload,
     )
     .target(image_preview_task_target(blob.id, processor));
-    let ensured = state.task_queue().ensure(task).await?;
+    let ensured = TaskRuntimeState::task_queue(state).ensure(task).await?;
     tracing::debug!(
         task_id = ensured.task().id(),
         outcome = ensured.as_str(),
