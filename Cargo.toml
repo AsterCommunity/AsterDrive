@@ -101,7 +101,7 @@ uuid = "1"
 # entries with `workspace = true` cannot override it.
 actix-http = "3.23.3"
 actix-multipart = "0.8"
-actix-web = { version = "4.24.2", default-features = false, features = ["compress-brotli", "compress-gzip", "compress-zstd", "cookies-0_18", "macros", "unicode"] }
+actix-web = { version = "4.24.2", default-features = false, features = ["compress-brotli", "compress-gzip", "compress-zstd", "cookies", "cookies-0_18", "macros", "unicode"] }
 actix-ws = "0.5"
 aes-gcm = "0.11"
 async-stream = "0.3"
@@ -288,7 +288,7 @@ multi-primary-e2e = []
 aster_forge_auth = { workspace = true, features = ["password", "accounts", "mfa", "invitations", "external"] }
 actix-http = { workspace = true }
 actix-multipart = { workspace = true }
-actix-web = { workspace = true, features = ["compress-brotli", "compress-gzip", "cookies-0_18", "macros", "unicode"] }
+actix-web = { workspace = true, features = ["compress-brotli", "compress-gzip", "cookies", "cookies-0_18", "macros", "unicode"] }
 actix-ws = { workspace = true }
 aster_forge_api = { workspace = true }
 aster_forge_api_docs_macros = { workspace = true }

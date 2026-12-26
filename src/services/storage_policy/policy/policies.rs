@@ -331,11 +331,11 @@ pub async fn create(
             if let (Some(remote_binding), Some(remote_client)) =
                 (remote_binding.as_ref(), remote_client.as_ref())
             {
-                lock_default_group_assignment(txn).await?;
+                lock_default_group_assignment(state.system_config(), txn).await?;
                 validate_remote_policy_target(remote_client, remote_binding).await?;
             }
             if creates_initial_default_policy {
-                system_initialization_repo::acquire_setup_lock(txn).await?;
+                system_initialization_repo::acquire_setup_lock(state.system_config(), txn).await?;
                 crate::services::system_setup::require_needs_storage(txn).await?;
             }
             let now = Utc::now();
@@ -365,7 +365,7 @@ pub async fn create(
             )
             .await?;
             if is_default {
-                set_default_policy_and_group(txn, result.id).await?;
+                set_default_policy_and_group(state.system_config(), txn, result.id).await?;
             }
             effects.reload_storage_topology(
                 StorageTopologyReload::notify("create", "storage_policy", result.id)
@@ -456,7 +456,7 @@ pub async fn delete(state: &(impl TaskRuntimeState + Sync), id: i64, force: bool
         state.writer_db(),
         CommitEffects::new(state),
         async |txn, effects| {
-            lock_default_group_assignment(txn).await?;
+            lock_default_group_assignment(state.system_config(), txn).await?;
             let policy = policy_repo::find_by_id(txn, id).await?;
 
             let blob_count =
@@ -640,7 +640,7 @@ pub async fn update(
                 legacy_target_binding.as_ref(),
                 legacy_target_client.as_ref(),
             ) {
-                lock_default_group_assignment(txn).await?;
+                lock_default_group_assignment(state.system_config(), txn).await?;
                 validate_remote_policy_target(client, binding).await?;
             }
             if let Some(false) = is_default
@@ -755,7 +755,7 @@ pub async fn update(
             }
 
             if is_default == Some(true) {
-                set_default_policy_and_group(txn, result.id).await?;
+                set_default_policy_and_group(state.system_config(), txn, result.id).await?;
             }
             // The driver is invalidated before the snapshot reload: in the reverse order a
             // reader could pair the new policy model with the old cached driver and send

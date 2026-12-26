@@ -1156,7 +1156,7 @@ async fn concurrent_webdav_locks_share_one_owner_quota_across_workspaces() {
 #[tokio::test]
 async fn lock_null_quota_failure_cleans_staged_empty_file() {
     let fixture = build_lock_test_fixture().await;
-    crate::services::storage_policy::policy::ensure_policy_groups_seeded(fixture.state.writer_db())
+    crate::services::storage_policy::policy::ensure_policy_groups_seeded(fixture.state.system_config(), fixture.state.writer_db())
         .await
         .expect("policy groups should be seeded for lock-null storage");
     fixture

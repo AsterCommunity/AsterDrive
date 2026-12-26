@@ -221,7 +221,8 @@ async fn build_s3_direct_test_state() -> (
     .await
     .expect("test user should be inserted");
 
-    crate::services::storage_policy::policy::ensure_policy_groups_seeded(&db)
+    let forge_stores = crate::runtime::test_support::TestForgeStores::connect(&db).await;
+    crate::services::storage_policy::policy::ensure_policy_groups_seeded(&forge_stores.system_config, &db)
         .await
         .expect("policy groups should be seeded for direct S3 test");
 

@@ -288,7 +288,7 @@ async fn initialize_database_state_with(
     }
 
     if matches!(mode, NodeRuntimeMode::Primary) {
-        crate::services::storage_policy::policy::ensure_policy_groups_seeded(database).await?;
+        crate::services::storage_policy::policy::ensure_policy_groups_seeded(system_config, database).await?;
     }
 
     let bootstrap_cookie_secure = (!cfg.auth.bootstrap_insecure_cookies).to_string();

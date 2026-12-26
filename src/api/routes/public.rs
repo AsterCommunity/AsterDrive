@@ -5,13 +5,10 @@ use crate::api::middleware::rate_limit;
 use crate::api::request_auth::{access_cookie_token, bearer_token};
 #[cfg(all(debug_assertions, feature = "openapi"))]
 use crate::api::response::ApiResponse;
-use crate::config::{NetworkTrustConfig, RateLimitConfig};
 use crate::errors::Result;
 use crate::runtime::PrimaryAppState;
 use crate::services::{auth::local, ops::audit, ops::config, remote::enrollment};
-use actix_web::middleware::Condition;
 use actix_web::{HttpRequest, HttpResponse, http::header, web};
-use aster_forge_middleware::actix::rate_limit::RateLimit;
 use serde::Deserialize;
 #[cfg(all(debug_assertions, feature = "openapi"))]
 use utoipa::ToSchema;
@@ -37,15 +34,11 @@ pub struct AckRemoteEnrollmentReq {
 
 /// Builds the unauthenticated `/api/v1/public` route scope; the enrollment exchange
 /// routes get an extra public-tier rate limit.
-pub fn routes(
-    rl: &RateLimitConfig,
-    network_trust: &NetworkTrustConfig,
-) -> impl actix_web::dev::HttpServiceFactory + use<> {
+pub fn routes(limits: &rate_limit::RateLimits) -> impl actix_web::dev::HttpServiceFactory + use<> {
     // Enrollment exchange returns long-lived node credentials, so unlike the
     // read-only config endpoints it shares the public rate-limit tier even
     // though the enrollment token itself is single-use and high-entropy.
-    let enrollment_limiter =
-        rate_limit::build_rate_limit(&rl.public, &network_trust.trusted_proxies);
+    let enrollment_limiter = limits.public();
 
     web::scope("/public")
         .route("/frontend-config", web::get().to(get_frontend_config))
@@ -55,10 +48,7 @@ pub fn routes(
         .route("/media-data-support", web::get().to(get_media_data_support))
         .service(
             web::scope("")
-                .wrap(Condition::new(
-                    rl.enabled,
-                    RateLimit::new(&enrollment_limiter),
-                ))
+                .wrap(enrollment_limiter)
                 .route(
                     "/remote-enrollment/redeem",
                     web::post().to(redeem_remote_enrollment),
