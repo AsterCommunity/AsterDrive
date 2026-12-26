@@ -8,6 +8,7 @@
 use crate::common;
 use actix_web::test;
 use aster_drive::db::repository::revision_repo;
+use sea_orm::ActiveModelTrait;
 
 /// COPY onto an existing file keeps the file's id and history: the copy becomes its next
 /// revision (RFC 3253 §1.7: "an existing resource of the same type MUST NOT be deleted, but
@@ -255,4 +256,114 @@ async fn test_webdav_copy_onto_locked_existing_file_keeps_its_lock() {
         423,
         "the destination lock must survive the in-place COPY"
     );
+}
+
+/// A DELETE of a locked resource answers 423 with `DAV:lock-token-submitted` naming the lock
+/// root (RFC 4918 §11.3, §16), never `/`.
+#[actix_web::test]
+async fn test_webdav_delete_locked_resource_names_the_lock_root() {
+    let (app, _state) = setup_with_webdav!(with_state);
+    let (token, _) = register_and_login!(app);
+    let auth = create_webdav_basic_auth!(app, token);
+
+    let req = test::TestRequest::put()
+        .uri("/webdav/delete-locked-target.txt")
+        .insert_header(("Authorization", auth.clone()))
+        .set_payload("locked content")
+        .to_request();
+    let resp = test::call_service(&app, req).await;
+    assert!(resp.status() == 201 || resp.status() == 204);
+
+    let lock_body = r#"<?xml version="1.0" encoding="utf-8" ?>
+<D:lockinfo xmlns:D="DAV:">
+  <D:lockscope><D:exclusive/></D:lockscope>
+  <D:locktype><D:write/></D:locktype>
+</D:lockinfo>"#;
+    let req = test::TestRequest::with_uri("/webdav/delete-locked-target.txt")
+        .method(actix_web::http::Method::from_bytes(b"LOCK").unwrap())
+        .insert_header(("Authorization", auth.clone()))
+        .insert_header(("Content-Type", "application/xml"))
+        .insert_header(("Depth", "0"))
+        .set_payload(lock_body)
+        .to_request();
+    assert_eq!(test::call_service(&app, req).await.status(), 200);
+
+    let req = test::TestRequest::delete()
+        .uri("/webdav/delete-locked-target.txt")
+        .insert_header(("Authorization", auth))
+        .to_request();
+    let resp = test::call_service(&app, req).await;
+    assert_eq!(resp.status(), 423, "DELETE of a locked file must answer 423");
+    let xml = String::from_utf8_lossy(&test::read_body(resp).await).into_owned();
+    assert!(
+        xml.contains("lock-token-submitted"),
+        "the 423 must carry DAV:lock-token-submitted: {xml}"
+    );
+    assert!(
+        xml.contains("/webdav/delete-locked-target.txt"),
+        "the 423 must name the locked resource: {xml}"
+    );
+    assert!(
+        !xml.contains("<D:href>/</D:href>") && !xml.contains("href=\"/\""),
+        "the 423 must not name the mount root as the locked resource: {xml}"
+    );
+}
+
+/// COPY and MOVE authorize before evaluating `If` and `Overwrite`: an unauthenticated or
+/// unauthorized request is refused for authorization, not for a precondition
+/// (RFC 4918 §10.6).
+#[actix_web::test]
+async fn test_webdav_copy_move_authorize_before_preconditions() {
+    let (app, state) = setup_with_webdav!(with_state);
+    let (token, _) = register_and_login!(app);
+    let auth = create_webdav_basic_auth!(app, token);
+    let user = aster_drive::db::repository::user_repo::find_by_username(state.writer_db(), "testuser")
+        .await
+        .expect("user lookup")
+        .expect("test user exists");
+
+    for uri in ["/webdav/auth-before-source.txt", "/webdav/auth-before-target.txt"] {
+        let req = test::TestRequest::put()
+            .uri(uri)
+            .insert_header(("Authorization", auth.clone()))
+            .set_payload("content")
+            .to_request();
+        assert!(matches!(
+            test::call_service(&app, req).await.status().as_u16(),
+            201 | 204
+        ));
+    }
+
+    // Make the WebDAV account read-only: every mutating COPY/MOVE is refused with 403 for the
+    // account-level ceiling, even when the request also has a failing precondition (`If-Match`).
+    let account = aster_drive::db::repository::webdav_account_repo::find_all_by_user(state.writer_db(), user.id)
+        .await
+        .expect("account lookup")
+        .into_iter()
+        .next()
+        .expect("webdav account exists");
+    let mut active: aster_drive_model::entities::webdav_account::ActiveModel = account.into();
+    active.access_mode = sea_orm::Set(aster_drive_model::types::WebdavAccessMode::ReadOnly);
+    active.update(state.writer_db()).await.expect("account update");
+    aster_drive::webdav::auth::invalidate_webdav_auth_for_user(&state, user.id)
+        .await
+        .expect("auth invalidation");
+
+    for method in ["COPY", "MOVE"] {
+        let req = test::TestRequest::with_uri("/webdav/auth-before-source.txt")
+            .method(actix_web::http::Method::from_bytes(method.as_bytes()).unwrap())
+            .insert_header(("Authorization", auth.clone()))
+            .insert_header(("Destination", "/webdav/auth-before-target.txt"))
+            .insert_header(("If-Match", "\"definitely-wrong\""))
+            .insert_header(("Overwrite", "F"))
+            .to_request();
+        let resp = test::call_service(&app, req).await;
+        assert_eq!(
+            resp.status(),
+            403,
+            "{method} with a read-only account must be refused by authorization (403) before \
+             its preconditions (412), got {}",
+            resp.status()
+        );
+    }
 }

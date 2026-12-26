@@ -165,21 +165,8 @@ impl AsterDavFs {
                     Some(ResolvedNode::File(file)) => Some(file.clone()),
                     _ => None,
                 };
-                let prepared_destination_folder = match &destination_node {
-                    Some(ResolvedNode::Folder(folder)) => Some(
-                        folder::lock_tree_for_deletion_on(
-                            txn,
-                            self.scope,
-                            folder.id,
-                            Some(MUTATION_FOLDER_TREE_LIMITS),
-                            &lock_credentials.submitted(),
-                            &self.access_constraints,
-                        )
-                        .await
-                        .map_err(super::super::map_product_mutation_error)?,
-                    ),
-                    _ => None,
-                };
+                // Forge's lock revalidation runs before the product lock check so a refusal
+                // carries the lock root in `DAV:lock-token-submitted` (RFC 4918 §16).
                 if let Some(node) = &destination_node {
                     revalidate_atomic_target(
                         txn,
@@ -210,6 +197,23 @@ impl AsterDavFs {
                     )
                     .await?;
                 }
+                let prepared_destination_folder = match &destination_node {
+                    Some(ResolvedNode::Folder(folder)) => Some(
+                        folder::lock_tree_for_deletion_on(
+                            txn,
+                            self.scope,
+                            folder.id,
+                            Some(MUTATION_FOLDER_TREE_LIMITS),
+                            &lock_credentials.submitted(),
+                            &self.access_constraints,
+                        )
+                        .await
+                        .map_err(|error| {
+                            super::super::map_product_mutation_error_at(error, destination)
+                        })?,
+                    ),
+                    _ => None,
+                };
                 if let Some(node) = destination_node {
                     if let (ResolvedNode::Folder(_), Some(locked)) =
                         (&node, prepared_destination_folder)
@@ -221,7 +225,9 @@ impl AsterDavFs {
                             crate::services::workspace::activity::ActivitySource::Webdav,
                         )
                         .await
-                        .map_err(super::super::map_product_mutation_error)?;
+                        .map_err(|error| {
+                            super::super::map_product_mutation_error_at(error, destination)
+                        })?;
                     } else if !matches!(node, ResolvedNode::File(_)) {
                         return Err(AsterDavMutationError::FileSystem(DavBackendError::new(
                             DavBackendErrorKind::Forbidden,
@@ -260,6 +266,7 @@ impl AsterDavFs {
                         existing_file,
                         &source_file,
                         &destination_name,
+                        destination,
                         version_properties.as_deref(),
                         &lock_credentials.submitted(),
                     )
@@ -376,16 +383,17 @@ async fn copy_over_existing_file_on<C: sea_orm::ConnectionTrait>(
     existing: &aster_drive_model::entities::file::Model,
     source_file: &aster_drive_model::entities::file::Model,
     destination_name: &str,
+    destination_path: &DavPath,
     version_properties: Option<&[aster_drive_model::entities::file_revision_property::Model]>,
     credentials: &crate::services::files::lock::SubmittedLockCredentials<'_>,
 ) -> Result<aster_drive_model::entities::file::Model, AsterDavMutationError> {
     let current = crate::services::files::lock::enforce_file_mutation_on(txn, existing, credentials)
         .await
-        .map_err(super::super::map_product_mutation_error)?;
+        .map_err(|error| super::super::map_product_mutation_error_at(error, destination_path))?;
     access
         .file(&current)
         .await
-        .map_err(super::super::map_product_mutation_error)?;
+        .map_err(|error| super::super::map_product_mutation_error_at(error, destination_path))?;
     workspace_storage::lock_storage_usage(txn, scope)
         .await
         .map_err(super::super::map_product_mutation_error)?;

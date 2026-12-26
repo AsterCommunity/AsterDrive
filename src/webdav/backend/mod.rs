@@ -1116,21 +1116,23 @@ impl DavFileSystem for AsterDavFs {
         )
         .await
         .map(|_| ())
-        .map_err(map_create_dir_error)
+        .map_err(|error| map_create_dir_error(error, path))
     }
 }
 
-fn map_create_dir_error(error: crate::errors::AsterError) -> DavWriteError {
+fn map_create_dir_error(error: crate::errors::AsterError, path: &DavPath) -> DavWriteError {
     if file_repo::is_any_duplicate_name_error(&error)
         || folder_repo::is_any_duplicate_name_error(&error)
     {
         return DavWriteError::Backend(DavBackendError::new(DavBackendErrorKind::AlreadyExists));
     }
     match &error {
+        // The product's lock check refused after Forge's own revalidation passed; name the
+        // resource itself rather than the mount root (RFC 4918 §16).
         crate::errors::AsterError::ResourceLocked(_) => DavWriteError::Locked(
-            DavLockRefusal::NotUsable {
-                lock_root: DavPath::root(),
-                checked: DavPath::root(),
+            DavLockRefusal::TokenNotSubmitted {
+                lock_root: path.clone(),
+                checked: path.clone(),
             },
         ),
         _ => DavWriteError::Backend(to_backend_error(error)),
@@ -1617,8 +1619,11 @@ pub(crate) fn map_product_mutation_error(
         AsterDavMutationError::Conflict
     } else {
         match error {
+            // The product layer refused a lock after Forge's own revalidation passed. Report
+            // the refusal under the mutation target, never under the mount root, and name the
+            // missing token so the 423 carries `DAV:lock-token-submitted` (RFC 4918 §11.3, §16).
             crate::errors::AsterError::ResourceLocked(_) => AsterDavMutationError::Locked(
-                DavLockRefusal::NotUsable {
+                DavLockRefusal::TokenNotSubmitted {
                     lock_root: DavPath::root(),
                     checked: DavPath::root(),
                 },
@@ -1628,6 +1633,23 @@ pub(crate) fn map_product_mutation_error(
             }
             error => AsterDavMutationError::FileSystem(to_backend_error(error)),
         }
+    }
+}
+
+/// Maps a product-layer mutation error that was checked against `path`, so a lock refusal names
+/// that resource as the lock root instead of the mount root (RFC 4918 §16).
+pub(crate) fn map_product_mutation_error_at(
+    error: crate::errors::AsterError,
+    path: &DavPath,
+) -> AsterDavMutationError {
+    match error {
+        crate::errors::AsterError::ResourceLocked(_) => AsterDavMutationError::Locked(
+            DavLockRefusal::TokenNotSubmitted {
+                lock_root: path.clone(),
+                checked: path.clone(),
+            },
+        ),
+        error => map_product_mutation_error(error),
     }
 }
 

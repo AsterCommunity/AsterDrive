@@ -70,23 +70,8 @@ impl AsterDavFs {
                 .await
                 .map_err(AsterDavMutationError::FileSystem)?;
 
-                let prepared_folder = match (&node, is_collection) {
-                    (ResolvedNode::Folder(folder), true) => Some(
-                        folder::lock_tree_for_deletion_on(
-                            txn,
-                            self.scope,
-                            folder.id,
-                            Some(MUTATION_FOLDER_TREE_LIMITS),
-                            &lock_credentials.submitted(),
-                            &self.access_constraints,
-                        )
-                        .await
-                        .map_err(super::super::map_product_mutation_error)?,
-                    ),
-                    (ResolvedNode::File(_), false) => None,
-                    _ => return Err(AsterDavMutationError::FileSystem(DavBackendError::new(DavBackendErrorKind::Forbidden))),
-                };
-
+                // Forge's lock revalidation runs before the product lock check so a refusal
+                // carries the lock root in `DAV:lock-token-submitted` (RFC 4918 §16).
                 revalidate_atomic_target(
                     txn,
                     lock_mutation.namespace_id(),
@@ -116,6 +101,25 @@ impl AsterDavFs {
                     .await?;
                 }
 
+                let prepared_folder = match (&node, is_collection) {
+                    (ResolvedNode::Folder(folder), true) => Some(
+                        folder::lock_tree_for_deletion_on(
+                            txn,
+                            self.scope,
+                            folder.id,
+                            Some(MUTATION_FOLDER_TREE_LIMITS),
+                            &lock_credentials.submitted(),
+                            &self.access_constraints,
+                        )
+                        .await
+                        .map_err(|error| {
+                            super::super::map_product_mutation_error_at(error, path)
+                        })?,
+                    ),
+                    (ResolvedNode::File(_), false) => None,
+                    _ => return Err(AsterDavMutationError::FileSystem(DavBackendError::new(DavBackendErrorKind::Forbidden))),
+                };
+
                 let deleted = match (node, prepared_folder) {
                     (ResolvedNode::File(file), None) => {
                         file_ops::delete_in_scope_on(
@@ -126,7 +130,9 @@ impl AsterDavFs {
                             crate::services::workspace::activity::ActivitySource::Webdav,
                         )
                         .await
-                        .map_err(super::super::map_product_mutation_error)?;
+                        .map_err(|error| {
+                            super::super::map_product_mutation_error_at(error, path)
+                        })?;
                         Deleted::File(file)
                     }
                     (ResolvedNode::Folder(_), Some(locked)) => Deleted::Folder(

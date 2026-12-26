@@ -3,6 +3,7 @@ use aster_forge_db::transaction;
 use aster_forge_utils::http_validators::Existence;
 use aster_forge_webdav::methods::mutation::{DavTreeTransfer, DavTreeTransferOutcome};
 use aster_forge_webdav::methods::resource::DavCopyMoveMethod;
+use aster_forge_webdav::path::DavPath;
 use aster_forge_webdav::wire::headers::DavOverwrite;
 use sea_orm::{ActiveModelTrait, ConnectionTrait, Set};
 
@@ -354,7 +355,14 @@ impl AsterDavFs {
                 let overwritten = if destination_exists {
                     match destination_node.as_ref() {
                         Some(ResolvedNode::File(file)) => {
-                            file_ops_delete(txn, self.scope, file.id, &lock_credentials).await?;
+                            file_ops_delete(
+                                txn,
+                                self.scope,
+                                file.id,
+                                &destination,
+                                &lock_credentials,
+                            )
+                            .await?;
                             Some(DeletedResource::File(file.clone()))
                         }
                         Some(ResolvedNode::Folder(folder)) => {
@@ -367,7 +375,9 @@ impl AsterDavFs {
                                 &self.access_constraints,
                             )
                             .await
-                            .map_err(super::super::map_product_mutation_error)?;
+                            .map_err(|error| {
+                                super::super::map_product_mutation_error_at(error, &destination)
+                            })?;
                             folder::apply_locked_tree_deletion_on(
                                 txn,
                                 locked,
@@ -375,7 +385,9 @@ impl AsterDavFs {
                                 crate::services::workspace::activity::ActivitySource::Webdav,
                             )
                             .await
-                            .map_err(super::super::map_product_mutation_error)?;
+                            .map_err(|error| {
+                                super::super::map_product_mutation_error_at(error, &destination)
+                            })?;
                             Some(DeletedResource::Folder(folder.clone()))
                         }
                         _ => None,
@@ -503,6 +515,7 @@ async fn file_ops_delete<C: ConnectionTrait>(
     txn: &C,
     scope: crate::services::workspace::storage::WorkspaceStorageScope,
     file_id: i64,
+    path: &DavPath,
     lock_credentials: &crate::services::files::lock::LockMutationCredentials,
 ) -> Result<(), AsterDavMutationError> {
     crate::services::files::file::delete_in_scope_on(
@@ -513,5 +526,5 @@ async fn file_ops_delete<C: ConnectionTrait>(
         crate::services::workspace::activity::ActivitySource::Webdav,
     )
     .await
-    .map_err(super::super::map_product_mutation_error)
+    .map_err(|error| super::super::map_product_mutation_error_at(error, path))
 }

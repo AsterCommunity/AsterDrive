@@ -149,7 +149,9 @@ impl AsterDavFs {
                             crate::services::workspace::activity::ActivitySource::Webdav,
                         )
                         .await
-                        .map_err(super::super::map_product_mutation_error)?;
+                        .map_err(|error| {
+                            super::super::map_product_mutation_error_at(error, destination)
+                        })?;
                         None
                     }
                     None => None,
