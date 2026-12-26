@@ -354,6 +354,7 @@ httparse = { workspace = true }
 http-body.workspace = true
 image = { workspace = true, features = ["bmp", "dds", "exr", "ff", "gif", "hdr", "ico", "jpeg", "png", "pnm", "qoi", "tga", "tiff", "webp"] }
 governor = { workspace = true }
+jsonwebtoken = { workspace = true, features = ["aws_lc_rs"] }
 mime_guess = { workspace = true }
 mime = { workspace = true }
 moka = { workspace = true, features = ["future"] }
@@ -406,7 +407,6 @@ rustix = { workspace = true, features = ["fs", "process"] }
 # The integration tests' hooks (see `runtime::test_support`): the crate as tests see it enables
 # the `test-support` feature.
 aster_drive = { path = ".", features = ["test-support"] }
-jsonwebtoken = { workspace = true, features = ["aws_lc_rs"] }
 aes-gcm = { workspace = true }
 # `transaction::test_support::fail_commit` injects an unknown commit outcome.
 aster_forge_db = { workspace = true, features = ["test-support"] }
