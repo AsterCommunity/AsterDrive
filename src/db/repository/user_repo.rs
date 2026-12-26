@@ -8,12 +8,13 @@ use crate::errors::{AsterError, Result};
 use aster_drive_model::entities::user::{self, Entity as User};
 use aster_drive_model::types::{UserRole, UserStatus};
 use aster_forge_api::{CursorPage, PageLimit, SortOrder, StringIdCursor};
-use aster_forge_db::lock::LockingSelect;
+use aster_forge_db::lock::{Locked, LockingSelect};
 use aster_forge_db::search_query::{
     escape_like_query, lower_like_condition, mysql_boolean_mode_query, sqlite_fts_match_condition,
     sqlite_match_query,
 };
 use aster_forge_db::sort::{order_by_column, order_by_column_with_id};
+use aster_forge_db::transaction::InTransaction;
 use sea_orm::{
     ActiveModelTrait, ColumnTrait, Condition, ConnectionTrait, DatabaseConnection, DbBackend,
     EntityTrait, ExprTrait, PaginatorTrait, QueryFilter, QueryOrder, QuerySelect, Select,
@@ -119,11 +120,13 @@ pub(crate) async fn find_authorization_fields<C: ConnectionTrait>(
 ///
 /// Other backends fall back to an unlocked read. Errors with `RecordNotFound` when the
 /// account does not exist.
-pub async fn lock_by_id<C: ConnectionTrait>(db: &C, id: i64) -> Result<user::Model> {
+pub async fn lock_by_id<C: InTransaction>(db: &C, id: i64) -> Result<user::Model> {
     User::find_by_id(id)
         .one_for_update(db)
         .await
         .map_err(AsterError::from)?
+        .into_option()
+        .map(Locked::into_row)
         .ok_or_else(|| AsterError::record_not_found(format!("user #{id}")))
 }
 
@@ -377,7 +380,12 @@ pub async fn find_cursor(
     let total = base.clone().count(db).await.map_err(AsterError::from)?;
     let mut q = base;
     if let Some((value, id)) = cursor {
-        q = q.filter(admin_user_after(filters.sort_by, filters.sort_order, &value, id)?);
+        q = q.filter(admin_user_after(
+            filters.sort_by,
+            filters.sort_order,
+            &value,
+            id,
+        )?);
     }
     let items = apply_admin_user_sort(q, filters.sort_by, filters.sort_order)
         .limit(limit.overfetch())
@@ -385,15 +393,12 @@ pub async fn find_cursor(
         .await
         .map_err(AsterError::from)?;
     let sort_by = filters.sort_by;
-    Ok(CursorPage::from_overfetch(
-        items,
-        total,
-        limit,
-        |model| StringIdCursor {
+    Ok(CursorPage::from_overfetch(items, total, limit, |model| {
+        StringIdCursor {
             value: admin_user_cursor_value(model, sort_by),
             id: model.id,
-        },
-    ))
+        }
+    }))
 }
 
 fn admin_user_after(
@@ -425,7 +430,13 @@ fn admin_user_after(
         }
         AdminUserSortBy::StorageUsed => {
             let value = decode_cursor_value::<i64>(value, "admin user")?;
-            after_value(user::Column::StorageUsed, user::Column::Id, value, id, order)
+            after_value(
+                user::Column::StorageUsed,
+                user::Column::Id,
+                value,
+                id,
+                order,
+            )
         }
         AdminUserSortBy::StorageQuota => {
             let value = decode_cursor_value::<i64>(value, "admin user")?;
@@ -761,16 +772,36 @@ mod tests {
         );
     }
 
-    #[test]
-    fn postgres_owner_lock_query_uses_for_update() {
-        let sql = format!(
-            "{}",
-            User::find_by_id(42)
-                .for_update_on(DbBackend::Postgres)
-                .build(DbBackend::Postgres)
-        );
-
-        assert!(sql.as_str().contains("FOR UPDATE"), "{sql}");
+    /// `lock_by_id` takes the row lock through Forge's `LockingSelect` on PostgreSQL;
+    /// SQLite has no row locks.
+    #[tokio::test]
+    async fn lock_by_id_locks_on_postgres_only() {
+        for (backend, locks) in [(DbBackend::Postgres, true), (DbBackend::Sqlite, false)] {
+            let mut db =
+                sea_orm::MockDatabase::new(backend).append_query_results([vec![identity_row(42)]]);
+            if backend == DbBackend::Postgres {
+                // Forge's `commit` probes a PostgreSQL transaction before COMMIT.
+                db = db.append_exec_results([sea_orm::MockExecResult::default()]);
+            }
+            let db = db.into_connection();
+            let locked = aster_forge_db::transaction::with_transaction(&db, async |txn| {
+                lock_by_id(txn, 42).await
+            })
+            .await
+            .expect("mock lock should return the row");
+            assert_eq!(locked.id, 42);
+            let statements: Vec<String> = db
+                .into_transaction_log()
+                .iter()
+                .flat_map(|transaction| transaction.statements())
+                .map(|statement| statement.sql.clone())
+                .collect();
+            assert_eq!(
+                statements.iter().any(|sql| sql.contains("FOR UPDATE")),
+                locks,
+                "{backend:?}: {statements:?}"
+            );
+        }
     }
 
     #[test]

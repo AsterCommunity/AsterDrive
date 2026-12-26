@@ -3,7 +3,8 @@
 use crate::errors::{AsterError, Result};
 use aster_drive_model::entities::upload_session::{self, Entity as UploadSession};
 use aster_drive_model::types::{UploadSessionKind, UploadSessionStatus};
-use aster_forge_db::lock::LockingSelect;
+use aster_forge_db::lock::{Locked, LockingSelect};
+use aster_forge_db::transaction::{BeginTransaction, InTransaction};
 use sea_orm::{
     ActiveModelTrait, ColumnTrait, ConnectionTrait, EntityTrait, ExprTrait, PaginatorTrait,
     QueryFilter, QueryOrder, QuerySelect, TransactionTrait, sea_query::Expr,
@@ -23,11 +24,13 @@ pub async fn find_by_id<C: ConnectionTrait>(db: &C, id: &str) -> Result<upload_s
 /// Finds an upload session by id with an exclusive row lock on PostgreSQL and MySQL.
 ///
 /// Other backends fall back to an unlocked read.
-pub async fn lock_by_id<C: ConnectionTrait>(db: &C, id: &str) -> Result<upload_session::Model> {
+pub async fn lock_by_id<C: InTransaction>(db: &C, id: &str) -> Result<upload_session::Model> {
     UploadSession::find_by_id(id.to_string())
         .one_for_update(db)
         .await
         .map_err(AsterError::from)?
+        .into_option()
+        .map(Locked::into_row)
         .ok_or_else(|| AsterError::upload_session_not_found(format!("session {id}")))
 }
 
@@ -47,7 +50,7 @@ pub async fn create<C: ConnectionTrait>(
 /// The insert runs in its own savepoint when `db` is a transaction: a failed INSERT aborts a
 /// PostgreSQL transaction, so the id lookup that tells an id conflict from any other unique
 /// conflict could not run in the caller's transaction otherwise.
-pub async fn try_create<C: ConnectionTrait + TransactionTrait>(
+pub async fn try_create<C: ConnectionTrait + TransactionTrait + BeginTransaction>(
     db: &C,
     model: upload_session::ActiveModel,
 ) -> Result<bool> {
@@ -418,15 +421,18 @@ pub async fn find_active_staged<C: ConnectionTrait>(db: &C) -> Result<Vec<upload
 /// regardless of status or expiry; the same set [`delete_all_by_user`]
 /// removes. The row locks (PostgreSQL and MySQL) keep a listed session from
 /// completing or disappearing until the caller's transaction ends.
-pub async fn lock_all_by_user<C: ConnectionTrait>(
+pub async fn lock_all_by_user<C: InTransaction>(
     db: &C,
     user_id: i64,
 ) -> Result<Vec<upload_session::Model>> {
-    UploadSession::find()
+    Ok(UploadSession::find()
         .filter(upload_session::Column::UserId.eq(user_id))
         .all_for_update(db)
         .await
-        .map_err(AsterError::from)
+        .map_err(AsterError::from)?
+        .into_iter()
+        .map(Locked::into_row)
+        .collect())
 }
 
 /// Lists all sessions bound to a team, regardless of status or expiry.

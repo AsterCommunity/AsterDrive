@@ -1,9 +1,10 @@
 //! 仓储模块：`lock_namespace_repo`。
 
-use aster_forge_db::lock::LockingSelect;
+use aster_forge_db::lock::{Locked, LockingSelect, touch_one_for_update};
+use aster_forge_db::transaction::InTransaction;
 use chrono::Utc;
 use sea_orm::{
-    ActiveModelTrait, ColumnTrait, ConnectionTrait, DbBackend, EntityTrait, IntoActiveModel,
+    ActiveModelTrait, ColumnTrait, Condition, ConnectionTrait, EntityTrait, IntoActiveModel,
     QueryFilter, Set,
 };
 
@@ -14,7 +15,7 @@ use aster_drive_model::types::LockWorkspaceType;
 /// Creates the workspace's lock namespace row when missing (insert-on-conflict
 /// is a no-op), then loads it under an exclusive row lock for the caller's
 /// transaction. Errors if the row vanishes in between.
-pub async fn ensure_and_lock<C: ConnectionTrait>(
+pub async fn ensure_and_lock<C: InTransaction>(
     db: &C,
     workspace_type: LockWorkspaceType,
     workspace_id: i64,
@@ -42,6 +43,8 @@ pub async fn ensure_and_lock<C: ConnectionTrait>(
         .one_for_update(db)
         .await
         .map_err(AsterError::from)?
+        .into_option()
+        .map(Locked::into_row)
         .ok_or_else(|| AsterError::internal_error("resource lock namespace disappeared"))
 }
 
@@ -75,26 +78,21 @@ pub async fn find_by_workspace<C: ConnectionTrait>(
 /// transaction. On SQLite a no-op update first takes the writer reservation
 /// before the snapshot read, avoiding a deferred read-to-write upgrade race.
 /// Returns `record_not_found` when absent.
-pub async fn lock_by_id<C: ConnectionTrait>(
+pub async fn lock_by_id<C: InTransaction>(
     db: &C,
     namespace_id: i64,
 ) -> Result<resource_lock_namespace::Model> {
-    if db.get_database_backend() == DbBackend::Sqlite {
-        resource_lock_namespace::Entity::update_many()
-            .col_expr(
-                resource_lock_namespace::Column::Generation,
-                sea_orm::sea_query::Expr::col(resource_lock_namespace::Column::Generation),
-            )
-            .filter(resource_lock_namespace::Column::Id.eq(namespace_id))
-            .exec(db)
-            .await
-            .map_err(AsterError::from)?;
-    }
-    resource_lock_namespace::Entity::find_by_id(namespace_id)
-        .one_for_update(db)
-        .await
-        .map_err(AsterError::from)?
-        .ok_or_else(|| AsterError::record_not_found("resource lock namespace"))
+    let filter = Condition::all().add(resource_lock_namespace::Column::Id.eq(namespace_id));
+    touch_one_for_update::<resource_lock_namespace::Entity>(
+        db,
+        filter,
+        resource_lock_namespace::Column::Generation,
+    )
+    .await
+    .map_err(AsterError::from)?
+    .into_option()
+    .map(Locked::into_row)
+    .ok_or_else(|| AsterError::record_not_found("resource lock namespace"))
 }
 
 /// Bumps the namespace's generation counter (overflow is an internal error)

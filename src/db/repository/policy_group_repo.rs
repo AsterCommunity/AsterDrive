@@ -11,7 +11,7 @@ use aster_forge_api::{CursorPage, PageLimit, SortOrder, StringIdCursor};
 use aster_forge_db::sort::{order_by_column, order_by_column_with_id};
 use sea_orm::{
     ActiveModelTrait, ColumnTrait, ConnectionTrait, DatabaseConnection, EntityTrait, ExprTrait,
-    PaginatorTrait, QueryFilter, QueryOrder, Select, sea_query::Expr,
+    PaginatorTrait, QueryFilter, QueryOrder, QuerySelect, Select, sea_query::Expr,
 };
 
 /// Loads a storage policy group by id, returning `record_not_found` when absent.
@@ -66,7 +66,9 @@ pub async fn find_groups_paginated_cursor(
     }
     let mut query = base;
     if let Some((value, id)) = after {
-        query = query.filter(policy_group_cursor_condition(&value, id, sort_by, sort_order)?);
+        query = query.filter(policy_group_cursor_condition(
+            &value, id, sort_by, sort_order,
+        )?);
     }
     let items = apply_admin_policy_group_sort(query, sort_by, sort_order)
         .limit(limit.overfetch())

@@ -4,17 +4,21 @@ use crate::config::definitions::AUTH_ALLOW_USER_REGISTRATION_KEY;
 use crate::db::repository::config_repo;
 use crate::errors::{AsterError, Result};
 use aster_forge_config::system::SystemConfigStore;
-use sea_orm::ConnectionTrait;
+use aster_forge_db::transaction::InTransaction;
 
-async fn acquire_system_config_lock<C: ConnectionTrait>(
+async fn acquire_system_config_lock<C: InTransaction>(
     store: &SystemConfigStore,
     db: &C,
     purpose: &str,
     ensure_missing: bool,
 ) -> Result<()> {
     if ensure_missing {
-        config_repo::ensure_system_value_if_missing(store, AUTH_ALLOW_USER_REGISTRATION_KEY, "true")
-            .await?;
+        config_repo::ensure_system_value_if_missing(
+            store,
+            AUTH_ALLOW_USER_REGISTRATION_KEY,
+            "true",
+        )
+        .await?;
     }
     // The locking read takes a row lock on PostgreSQL/MySQL and a write lock on SQLite until the
     // surrounding transaction completes.
@@ -22,8 +26,9 @@ async fn acquire_system_config_lock<C: ConnectionTrait>(
 
     // Check after the write-locking statement. Reading first would create a SQLite read snapshot
     // that cannot always be upgraded after another connection commits, yielding SQLITE_BUSY.
-    let guard_exists =
-        config_repo::find_by_key(store, AUTH_ALLOW_USER_REGISTRATION_KEY).await?.is_some();
+    let guard_exists = config_repo::find_by_key(store, AUTH_ALLOW_USER_REGISTRATION_KEY)
+        .await?
+        .is_some();
     if !guard_exists {
         return Err(AsterError::internal_error(format!(
             "{purpose} lock config '{AUTH_ALLOW_USER_REGISTRATION_KEY}' is missing"
@@ -37,15 +42,12 @@ async fn acquire_system_config_lock<C: ConnectionTrait>(
 /// The no-op update acquires a row lock on PostgreSQL/MySQL and a write lock on SQLite until the
 /// surrounding transaction completes. After this returns, the caller can safely re-check the user
 /// table and create the initial administrator in the same transaction.
-pub async fn acquire_setup_lock<C: ConnectionTrait>(
-    store: &SystemConfigStore,
-    db: &C,
-) -> Result<()> {
+pub async fn acquire_setup_lock<C: InTransaction>(store: &SystemConfigStore, db: &C) -> Result<()> {
     acquire_system_config_lock(store, db, "setup", false).await
 }
 
 /// Serializes storage topology mutations using the same non-deletable system configuration row.
-pub async fn acquire_storage_topology_lock<C: ConnectionTrait>(
+pub async fn acquire_storage_topology_lock<C: InTransaction>(
     store: &SystemConfigStore,
     db: &C,
 ) -> Result<()> {

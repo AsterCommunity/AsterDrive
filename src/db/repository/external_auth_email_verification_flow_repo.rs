@@ -2,14 +2,16 @@
 
 use chrono::Utc;
 use sea_orm::{
-    ActiveModelTrait, ColumnTrait, ConnectionTrait, DatabaseConnection, EntityTrait, QueryFilter,
-    sea_query::Expr,
+    ActiveModelTrait, ColumnTrait, Condition, ConnectionTrait, DatabaseConnection, EntityTrait,
+    QueryFilter, sea_query::Expr,
 };
 
 use crate::errors::{AsterError, Result};
 use aster_drive_model::entities::external_auth_email_verification_flow::{
     self, Entity as ExternalAuthEmailVerificationFlow,
 };
+use aster_forge_db::lock::{Locked, touch_one_for_update};
+use aster_forge_db::transaction::InTransaction;
 
 /// Inserts a new email verification flow from the given active model.
 pub async fn create(
@@ -119,25 +121,18 @@ pub async fn cleanup_expired(db: &DatabaseConnection, now: chrono::DateTime<Utc>
 
 /// Called inside the authenticated completion transaction. SQL locks lifecycle state before
 /// deciding consumption; SQLite obtains writer admission before its first snapshot read.
-pub async fn lock_by_id<C: ConnectionTrait>(
+pub async fn lock_by_id<C: InTransaction>(
     db: &C,
     id: i64,
 ) -> Result<Option<external_auth_email_verification_flow::Model>> {
-    use aster_forge_db::lock::LockingSelect;
-    use sea_orm::DbBackend;
-    if db.get_database_backend() == DbBackend::Sqlite {
-        ExternalAuthEmailVerificationFlow::update_many()
-            .col_expr(
-                external_auth_email_verification_flow::Column::Id,
-                Expr::col(external_auth_email_verification_flow::Column::Id),
-            )
-            .filter(external_auth_email_verification_flow::Column::Id.eq(id))
-            .exec(db)
-            .await
-            .map_err(AsterError::from)?;
-    }
-    ExternalAuthEmailVerificationFlow::find_by_id(id)
-        .one_for_update(db)
-        .await
-        .map_err(AsterError::from)
+    let filter = Condition::all().add(external_auth_email_verification_flow::Column::Id.eq(id));
+    Ok(touch_one_for_update::<ExternalAuthEmailVerificationFlow>(
+        db,
+        filter,
+        external_auth_email_verification_flow::Column::Id,
+    )
+    .await
+    .map_err(AsterError::from)?
+    .into_option()
+    .map(Locked::into_row))
 }

@@ -2,7 +2,7 @@
 use crate::errors::{AsterError, Result};
 use aster_drive_model::entities::{file, folder, task_resource_publication};
 use aster_forge_tasks::TaskContext;
-use sea_orm::{ActiveModelTrait, ConnectionTrait, EntityTrait, Set};
+use sea_orm::{ActiveModelTrait, ColumnTrait, ConnectionTrait, EntityTrait, QueryFilter, Set};
 use serde::{Deserialize, Serialize};
 
 #[derive(Clone)]
@@ -72,10 +72,9 @@ impl TaskResourcePublication {
     }
 
     async fn load_snapshot<C: ConnectionTrait>(&self, db: &C) -> Result<Option<Snapshot>> {
-        let row =
-            task_resource_publication::Entity::find_by_id((self.task_id, self.key.clone()))
-                .one(db)
-                .await?;
+        let row = task_resource_publication::Entity::find_by_id((self.task_id, self.key.clone()))
+            .one(db)
+            .await?;
         row.map(|row| decode_snapshot(&row.resource_snapshot))
             .transpose()
     }
@@ -157,7 +156,6 @@ impl TaskResourcePublication {
             )),
         }
     }
-
 
     async fn insert<C: ConnectionTrait>(&self, db: &C, resource: Resource) -> Result<()> {
         let snapshot = serde_json::to_string(&Snapshot {

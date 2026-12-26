@@ -1,9 +1,10 @@
 //! 仓储模块：`mfa_login_flow_repo`。
 
-use aster_forge_db::lock::LockingSelect;
+use aster_forge_db::lock::{Locked, touch_one_for_update};
+use aster_forge_db::transaction::InTransaction;
 use chrono::Utc;
 use sea_orm::{
-    ActiveModelTrait, ColumnTrait, ConnectionTrait, DatabaseConnection, DbBackend, EntityTrait,
+    ActiveModelTrait, ColumnTrait, Condition, ConnectionTrait, DatabaseConnection, EntityTrait,
     ExprTrait, QueryFilter, sea_query::Expr,
 };
 
@@ -35,24 +36,18 @@ pub async fn find_by_flow_token_hash<C: ConnectionTrait>(
 /// a writer transaction and held through factor consumption, session insertion and commit.
 /// SQLite has no SELECT FOR UPDATE: an initial no-op UPDATE acquires its writer reservation
 /// before any transactional snapshot read, avoiding a deferred read-to-write upgrade race.
-pub async fn lock_for_verification<C: ConnectionTrait>(
+pub async fn lock_for_verification<C: InTransaction>(
     db: &C,
     flow_token_hash: &str,
 ) -> Result<Option<mfa_login_flow::Model>> {
-    let query =
-        MfaLoginFlow::find().filter(mfa_login_flow::Column::FlowTokenHash.eq(flow_token_hash));
-    if db.get_database_backend() == DbBackend::Sqlite {
-        MfaLoginFlow::update_many()
-            .col_expr(
-                mfa_login_flow::Column::AttemptCount,
-                Expr::col(mfa_login_flow::Column::AttemptCount),
-            )
-            .filter(mfa_login_flow::Column::FlowTokenHash.eq(flow_token_hash))
-            .exec(db)
+    let filter = Condition::all().add(mfa_login_flow::Column::FlowTokenHash.eq(flow_token_hash));
+    Ok(
+        touch_one_for_update::<MfaLoginFlow>(db, filter, mfa_login_flow::Column::AttemptCount)
             .await
-            .map_err(AsterError::from)?;
-    }
-    query.one_for_update(db).await.map_err(AsterError::from)
+            .map_err(AsterError::from)?
+            .into_option()
+            .map(Locked::into_row),
+    )
 }
 
 /// Increments a flow's attempt count only from the expected value, below the

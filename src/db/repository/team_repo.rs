@@ -4,12 +4,13 @@ use crate::api::pagination::AdminTeamSortBy;
 use crate::db::repository::cursor;
 use crate::errors::{AsterError, Result};
 use aster_forge_api::{CursorPage, PageLimit, SortOrder, StringIdCursor};
-use aster_forge_db::lock::LockingSelect;
+use aster_forge_db::lock::{Locked, LockingSelect};
 use aster_forge_db::search_query::{
     escape_like_query, lower_like_condition, mysql_boolean_mode_query, sqlite_fts_match_condition,
     sqlite_match_query,
 };
 use aster_forge_db::sort::{order_by_column, order_by_column_with_id};
+use aster_forge_db::transaction::InTransaction;
 use sea_orm::{
     ActiveModelTrait, ColumnTrait, Condition, ConnectionTrait, DatabaseConnection, DbBackend,
     EntityTrait, ExprTrait, PaginatorTrait, QueryFilter, QueryOrder, QuerySelect, Select,
@@ -87,11 +88,13 @@ pub async fn find_by_id<C: ConnectionTrait>(db: &C, id: i64) -> Result<team::Mod
 }
 
 /// Locks a team row for quota-authoritative transaction ordering.
-pub async fn lock_by_id<C: ConnectionTrait>(db: &C, id: i64) -> Result<team::Model> {
+pub async fn lock_by_id<C: InTransaction>(db: &C, id: i64) -> Result<team::Model> {
     Team::find_by_id(id)
         .one_for_update(db)
         .await
         .map_err(AsterError::from)?
+        .into_option()
+        .map(Locked::into_row)
         .ok_or_else(|| AsterError::record_not_found(format!("team #{id}")))
 }
 
@@ -125,13 +128,15 @@ pub async fn find_archived_by_id<C: ConnectionTrait>(db: &C, id: i64) -> Result<
 ///
 /// Other backends fall back to an unlocked read. Errors with `RecordNotFound` when the
 /// team does not exist or is archived.
-pub async fn lock_active_by_id<C: ConnectionTrait>(db: &C, id: i64) -> Result<team::Model> {
+pub async fn lock_active_by_id<C: InTransaction>(db: &C, id: i64) -> Result<team::Model> {
     Team::find()
         .filter(team::Column::Id.eq(id))
         .filter(team::Column::ArchivedAt.is_null())
         .one_for_update(db)
         .await
         .map_err(AsterError::from)?
+        .into_option()
+        .map(Locked::into_row)
         .ok_or_else(|| AsterError::record_not_found(format!("team #{id}")))
 }
 
@@ -139,13 +144,15 @@ pub async fn lock_active_by_id<C: ConnectionTrait>(db: &C, id: i64) -> Result<te
 ///
 /// Other backends fall back to an unlocked read. Errors with `RecordNotFound` when the
 /// team does not exist or is not archived.
-pub async fn lock_archived_by_id<C: ConnectionTrait>(db: &C, id: i64) -> Result<team::Model> {
+pub async fn lock_archived_by_id<C: InTransaction>(db: &C, id: i64) -> Result<team::Model> {
     Team::find()
         .filter(team::Column::Id.eq(id))
         .filter(team::Column::ArchivedAt.is_not_null())
         .one_for_update(db)
         .await
         .map_err(AsterError::from)?
+        .into_option()
+        .map(Locked::into_row)
         .ok_or_else(|| AsterError::record_not_found(format!("team #{id}")))
 }
 
@@ -574,15 +581,51 @@ mod tests {
         );
     }
 
-    #[test]
-    fn postgres_team_quota_lock_query_uses_for_update() {
-        let sql = format!(
-            "{}",
-            Team::find_by_id(42)
-                .for_update_on(DbBackend::Postgres)
-                .build(DbBackend::Postgres)
-        );
+    fn team_row(id: i64) -> team::Model {
+        let now = chrono::Utc::now();
+        team::Model {
+            id,
+            name: format!("team{id}"),
+            description: String::new(),
+            created_by: 1,
+            storage_used: 0,
+            storage_quota: 0,
+            policy_group_id: None,
+            created_at: now,
+            updated_at: now,
+            archived_at: None,
+        }
+    }
 
-        assert!(sql.as_str().contains("FOR UPDATE"), "{sql}");
+    /// `lock_active_by_id` takes the row lock through Forge's `LockingSelect` on PostgreSQL;
+    /// SQLite has no row locks.
+    #[tokio::test]
+    async fn lock_active_by_id_locks_on_postgres_only() {
+        for (backend, locks) in [(DbBackend::Postgres, true), (DbBackend::Sqlite, false)] {
+            let mut db =
+                sea_orm::MockDatabase::new(backend).append_query_results([vec![team_row(42)]]);
+            if backend == DbBackend::Postgres {
+                // Forge's `commit` probes a PostgreSQL transaction before COMMIT.
+                db = db.append_exec_results([sea_orm::MockExecResult::default()]);
+            }
+            let db = db.into_connection();
+            let locked = aster_forge_db::transaction::with_transaction(&db, async |txn| {
+                lock_active_by_id(txn, 42).await
+            })
+            .await
+            .expect("mock lock should return the row");
+            assert_eq!(locked.id, 42);
+            let statements: Vec<String> = db
+                .into_transaction_log()
+                .iter()
+                .flat_map(|transaction| transaction.statements())
+                .map(|statement| statement.sql.clone())
+                .collect();
+            assert_eq!(
+                statements.iter().any(|sql| sql.contains("FOR UPDATE")),
+                locks,
+                "{backend:?}: {statements:?}"
+            );
+        }
     }
 }

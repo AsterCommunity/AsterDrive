@@ -1,13 +1,13 @@
 //! 仓储模块：`user_profile_repo`。
 
-use aster_forge_db::lock::LockingSelect;
+use aster_forge_db::lock::{Locked, LockingSelect};
+use aster_forge_db::transaction::InTransaction;
 use std::collections::HashMap;
 
 use crate::errors::{AsterError, Result};
 use aster_drive_model::entities::user_profile::{self, Entity as UserProfile};
 use sea_orm::{
-    ActiveModelTrait, ColumnTrait, ConnectionTrait, DatabaseConnection, DbBackend, EntityTrait,
-    QueryFilter, Select,
+    ActiveModelTrait, ColumnTrait, ConnectionTrait, DatabaseConnection, EntityTrait, QueryFilter,
 };
 
 /// Loads a user profile by user id (the primary key). Returns `None` when the
@@ -22,21 +22,19 @@ pub async fn find_by_user_id<C: sea_orm::ConnectionTrait>(
         .map_err(AsterError::from)
 }
 
-fn find_by_id_for_update(backend: DbBackend, user_id: i64) -> Select<UserProfile> {
-    UserProfile::find_by_id(user_id).for_update_on(backend)
-}
-
 /// Loads a profile under an exclusive row lock inside the caller's transaction
 /// (row locking only on PostgreSQL/MySQL; SQLite relies on its single-writer
 /// semantics). Returns `None` when the user has no profile row.
-pub async fn lock_by_user_id<C: ConnectionTrait>(
+pub async fn lock_by_user_id<C: InTransaction>(
     db: &C,
     user_id: i64,
 ) -> Result<Option<user_profile::Model>> {
-    find_by_id_for_update(db.get_database_backend(), user_id)
-        .one(db)
+    Ok(UserProfile::find_by_id(user_id)
+        .one_for_update(db)
         .await
-        .map_err(AsterError::from)
+        .map_err(AsterError::from)?
+        .into_option()
+        .map(Locked::into_row))
 }
 
 /// Loads the profiles of several users keyed by user id. An empty id list
@@ -76,24 +74,56 @@ pub async fn update<C: ConnectionTrait>(
 
 #[cfg(test)]
 mod tests {
-    use sea_orm::QueryTrait;
-
     use super::*;
 
-    #[test]
-    fn profile_lock_query_uses_for_update_only_on_supported_backends() {
-        let sqlite = find_by_id_for_update(DbBackend::Sqlite, 42)
-            .build(DbBackend::Sqlite)
-            .to_string();
-        let postgres = find_by_id_for_update(DbBackend::Postgres, 42)
-            .build(DbBackend::Postgres)
-            .to_string();
-        let mysql = find_by_id_for_update(DbBackend::MySql, 42)
-            .build(DbBackend::MySql)
-            .to_string();
+    fn profile_row(user_id: i64) -> user_profile::Model {
+        let now = chrono::Utc::now();
+        user_profile::Model {
+            user_id,
+            display_name: None,
+            wopi_user_info: None,
+            avatar_source: aster_drive_model::types::AvatarSource::None,
+            avatar_key: None,
+            avatar_version: 1,
+            created_at: now,
+            updated_at: now,
+        }
+    }
 
-        assert!(!sqlite.contains("FOR UPDATE"), "{sqlite}");
-        assert!(postgres.contains("FOR UPDATE"), "{postgres}");
-        assert!(mysql.contains("FOR UPDATE"), "{mysql}");
+    /// `lock_by_user_id` takes the row lock through Forge's `LockingSelect` only on
+    /// PostgreSQL and MySQL; SQLite has no row locks.
+    #[tokio::test]
+    async fn profile_lock_query_uses_for_update_only_on_supported_backends() {
+        for (backend, locks) in [
+            (sea_orm::DbBackend::Sqlite, false),
+            (sea_orm::DbBackend::Postgres, true),
+            (sea_orm::DbBackend::MySql, true),
+        ] {
+            let mut db =
+                sea_orm::MockDatabase::new(backend).append_query_results([vec![profile_row(42)]]);
+            if backend == sea_orm::DbBackend::Postgres {
+                // Forge's `commit` probes a PostgreSQL transaction before COMMIT.
+                db = db.append_exec_results([sea_orm::MockExecResult::default()]);
+            }
+            let db = db.into_connection();
+            let locked = aster_forge_db::transaction::with_transaction(&db, async |txn| {
+                lock_by_user_id(txn, 42).await
+            })
+            .await
+            .expect("mock lock should return the row")
+            .expect("the profile row exists");
+            assert_eq!(locked.user_id, 42);
+            let statements: Vec<String> = db
+                .into_transaction_log()
+                .iter()
+                .flat_map(|transaction| transaction.statements())
+                .map(|statement| statement.sql.clone())
+                .collect();
+            assert_eq!(
+                statements.iter().any(|sql| sql.contains("FOR UPDATE")),
+                locks,
+                "{backend:?}: {statements:?}"
+            );
+        }
     }
 }
