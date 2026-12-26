@@ -1,31 +1,52 @@
 use crate::common;
 
-use std::any::Any;
 use std::sync::{Arc, Mutex};
 
 use aster_drive::config::{audit, mail, site_url};
-use aster_drive::services::{mail::outbox, mail::sender};
-use aster_drive_model::entities::audit_log;
+use aster_drive::runtime::PrimaryAppState;
+use aster_drive::services::mail::outbox;
+use aster_drive::services::mail::sender;
+use aster_drive::services::mail::template::{MailTemplate, MailTemplatePayload};
+use aster_drive::services::ops::audit as ops_audit;
 use aster_drive_model::types::AuditAction;
-use aster_forge_db::mail_outbox;
-use aster_forge_mail::{
-    MailMessage, MailOutboxStatus, MailSender, MailTemplateCode, RenderedMail, StoredMailPayload,
+use aster_forge_api::{PageLimit, SortOrder};
+use aster_forge_audit::{
+    AuditLogEntry, AuditLogFilter, AuditLogOrder, AuditLogQuery, AuditLogSortKey,
 };
+use aster_forge_db::transaction;
+use aster_forge_mail::{
+    DispatchStats, MailDeliveryError, MailMessage, MailOutboxCreate, MailOutboxStatus,
+    MailSendTimeout, MailSender, MailSupersede, RenderedMail, SmtpFailure, StoredMailPayload,
+};
+use aster_forge_utils::idempotency_key::IdempotencyKey;
 use async_trait::async_trait;
-use chrono::{Duration, Utc};
-use sea_orm::{ActiveModelTrait, EntityTrait, Set};
+use chrono::{DateTime, Duration, Utc};
+use sea_orm::ConnectionTrait;
+use sea_orm::sea_query::{Alias, Expr, ExprTrait as _, Query};
 
-#[derive(Default)]
+/// A sender that fails every delivery with one chosen typed failure.
 struct FailingMailSender {
     attempts: Mutex<usize>,
-    message: String,
+    failure: MailDeliveryError,
 }
 
 impl FailingMailSender {
-    fn new(message: impl Into<String>) -> Arc<Self> {
+    fn transient() -> Arc<Self> {
+        Self::failing(MailDeliveryError::Smtp(
+            SmtpFailure::refused(450).expect("a 4yz reply"),
+        ))
+    }
+
+    fn permanent() -> Arc<Self> {
+        Self::failing(MailDeliveryError::Smtp(
+            SmtpFailure::refused(550).expect("a 5yz reply"),
+        ))
+    }
+
+    fn failing(failure: MailDeliveryError) -> Arc<Self> {
         Arc::new(Self {
             attempts: Mutex::new(0),
-            message: message.into(),
+            failure,
         })
     }
 
@@ -38,17 +59,15 @@ impl FailingMailSender {
 impl MailSender for FailingMailSender {
     async fn send(&self, _message: MailMessage) -> aster_forge_mail::MailSendResult<()> {
         *self.attempts.lock().expect("attempt counter lock") += 1;
-        Err(aster_forge_mail::MailDeliveryError::Delivery(
-            self.message.clone(),
-        ))
+        Err(self.failure.clone())
     }
 
-    fn as_any(&self) -> &dyn Any {
-        self
+    fn send_timeout(&self) -> MailSendTimeout {
+        MailSendTimeout::DEFAULT
     }
 }
 
-fn apply_mail_config(state: &aster_drive::runtime::PrimaryAppState) {
+fn apply_mail_config(state: &PrimaryAppState) {
     state.runtime_config.apply(common::system_config_model(
         mail::MAIL_FROM_ADDRESS_KEY,
         "noreply@example.com",
@@ -63,107 +82,218 @@ fn apply_mail_config(state: &aster_drive::runtime::PrimaryAppState) {
     ));
 }
 
-fn outbox_model(
-    status: MailOutboxStatus,
-    attempt_count: i32,
-    next_attempt_at: chrono::DateTime<Utc>,
-    payload_json: StoredMailPayload,
-) -> mail_outbox::ActiveModel {
-    let now = Utc::now();
-    mail_outbox::ActiveModel {
-        template_code: Set(MailTemplateCode::RegisterActivation),
-        to_address: Set("user@example.com".to_string()),
-        to_name: Set(Some("User".to_string())),
-        payload_json: Set(payload_json),
-        status: Set(status),
-        attempt_count: Set(attempt_count),
-        next_attempt_at: Set(next_attempt_at),
-        processing_started_at: Set(None),
-        sent_at: Set(None),
-        last_error: Set(None),
-        created_at: Set(now),
-        updated_at: Set(now),
-        ..Default::default()
+fn activation_payload() -> StoredMailPayload {
+    MailTemplatePayload::register_activation("alice", "token-123", "AsterDrive")
+        .to_stored()
+        .expect("activation template payload should serialize")
+}
+
+fn mail_outbox_request(payload: StoredMailPayload) -> MailOutboxCreate {
+    MailOutboxCreate {
+        idempotency_key: IdempotencyKey::parse(&format!("mail-test-{}", uuid::Uuid::new_v4()))
+            .expect("test idempotency key should parse"),
+        template_code: MailTemplate::RegisterActivation.code(),
+        to_address: "user@example.com".to_string(),
+        to_name: Some("User".to_string()),
+        payload_json: payload,
+        supersede: MailSupersede::Never,
     }
 }
 
-#[tokio::test]
-async fn test_historical_outbox_controls_are_escaped_by_pinned_forge_dispatcher() {
-    let (state, mailbox) = common::setup_with_mailbox().await;
-    apply_mail_config(&state);
-    for attempt in [0, 5] {
-        let payload =
-            aster_drive::services::mail::template::MailTemplatePayload::register_activation(
-                "alice",
-                "token-123",
-                "AsterDrive",
-            )
-            .to_stored()
-            .unwrap();
-        let mut row = outbox_model(MailOutboxStatus::Pending, attempt, Utc::now(), payload);
-        row.to_address = Set("legacy\r\nforged@example.com".to_string());
-        insert_outbox(state.writer_db(), row).await.unwrap();
-        let sender: Arc<dyn MailSender> = FailingMailSender::new("smtp\nforged");
-        let logs = aster_forge_test::logs::CapturedLogs::default();
-        let stats = logs
-            .capture_future(outbox::dispatch_due_with(
-                state.writer_db(),
-                &state.runtime_config,
-                &sender,
-            ))
+/// Enqueues a row through the product's enqueue helper (address validation included).
+async fn enqueue_product_mail(state: &PrimaryAppState, payload: StoredMailPayload) -> i64 {
+    transaction::with_transaction(state.writer_db(), async |txn| {
+        outbox::enqueue(state, txn, mail_outbox_request(payload)).await
+    })
+    .await
+    .expect("product mail enqueue should commit")
+    .into_entry()
+    .id
+}
+
+/// Enqueues a row straight through the Forge store, bypassing product validation.
+async fn store_outbox_row(state: &PrimaryAppState, request: MailOutboxCreate) -> i64 {
+    transaction::with_transaction(state.writer_db(), async |txn| {
+        state
+            .mail_outbox_store()
+            .create_in(txn, request)
             .await
-            .unwrap();
-        assert_eq!(stats.retried + stats.failed, 1);
-        let text = logs.text();
-        assert!(text.contains("legacy\\r\\nforged@example.com"), "{text}");
-        assert!(!text.contains("legacy\r\nforged@example.com"), "{text}");
-        assert!(text.contains("smtp\\nforged"), "{text}");
-    }
+            .map_err(|error| aster_drive::errors::AsterError::database_operation(error.to_string()))
+            .map(|outcome| outcome.into_entry().id)
+    })
+    .await
+    .expect("outbox store create should commit")
 }
 
-async fn find_outbox_row(db: &sea_orm::DatabaseConnection, id: i64) -> mail_outbox::Model {
-    mail_outbox::Entity::find_by_id(id)
-        .one(db)
+/// The MailOutbox serialization of the runtime handler over an explicit sender:
+/// the product's runtime config, audit writer and outbox store, as startup builds them.
+fn mail_outbox_with(state: &PrimaryAppState, sender: Arc<dyn MailSender>) -> outbox::MailOutbox {
+    outbox::mail_outbox(
+        state.mail_outbox_store().clone(),
+        outbox::OutboxMailHandler::new(outbox::OutboxMailHandlerParts {
+            runtime_config: state.runtime_config.clone(),
+            mail_sender: sender,
+            audit_writer: state.audit_writer.clone(),
+        }),
+    )
+}
+
+async fn dispatch_outbox(state: &PrimaryAppState) -> DispatchStats {
+    state
+        .mail_outbox()
+        .dispatch_pass()
+        .await
+        .expect("mail outbox dispatch pass should succeed")
+}
+
+async fn outbox_row(state: &PrimaryAppState, id: i64) -> aster_forge_mail::MailOutboxEntry {
+    state
+        .mail_outbox_store()
+        .find(id)
         .await
         .expect("mail outbox lookup should succeed")
         .expect("mail outbox row should exist")
 }
 
-async fn insert_outbox(
-    db: &sea_orm::DatabaseConnection,
-    model: mail_outbox::ActiveModel,
-) -> std::result::Result<mail_outbox::Model, sea_orm::DbErr> {
-    model.insert(db).await
+/// Moves a row to Processing with an explicit claim window, as a dispatcher
+/// which never finished its pass leaves it.
+async fn mark_outbox_processing(
+    state: &PrimaryAppState,
+    row_id: i64,
+    started_at: DateTime<Utc>,
+    claim_stale_at: DateTime<Utc>,
+) {
+    let query = Query::update()
+        .table(Alias::new("aster_forge_mail_outbox"))
+        .value(Alias::new("status"), "processing")
+        .value(Alias::new("processing_started_at"), started_at)
+        .value(Alias::new("claim_stale_at"), claim_stale_at)
+        .and_where(Expr::col(Alias::new("id")).eq(row_id))
+        .to_owned();
+    state
+        .writer_db()
+        .execute(&query)
+        .await
+        .expect("outbox processing fixture update should succeed");
 }
 
-async fn latest_mail_audit_entry(
-    db: &sea_orm::DatabaseConnection,
-    action: AuditAction,
-) -> audit_log::Model {
-    use sea_orm::{ColumnTrait, QueryFilter, QueryOrder};
+async fn set_outbox_attempt_count(state: &PrimaryAppState, row_id: i64, attempt_count: i32) {
+    let query = Query::update()
+        .table(Alias::new("aster_forge_mail_outbox"))
+        .value(Alias::new("attempt_count"), attempt_count)
+        .and_where(Expr::col(Alias::new("id")).eq(row_id))
+        .to_owned();
+    state
+        .writer_db()
+        .execute(&query)
+        .await
+        .expect("outbox attempt count fixture update should succeed");
+}
 
-    audit_log::Entity::find()
-        .filter(audit_log::Column::Action.eq(action))
-        .order_by_desc(audit_log::Column::Id)
-        .one(db)
+async fn make_outbox_due(state: &PrimaryAppState, row_id: i64) {
+    let due = Utc::now() - Duration::seconds(1);
+    let query = Query::update()
+        .table(Alias::new("aster_forge_mail_outbox"))
+        .value(Alias::new("next_attempt_at"), due)
+        .and_where(Expr::col(Alias::new("id")).eq(row_id))
+        .to_owned();
+    state
+        .writer_db()
+        .execute(&query)
+        .await
+        .expect("outbox due fixture update should succeed");
+}
+
+async fn mail_audit_entries(state: &PrimaryAppState, action: AuditAction) -> Vec<AuditLogEntry> {
+    ops_audit::flush(state).await.unwrap();
+    let action_name = action.as_str();
+    state
+        .audit_store()
+        .find_with_filters_cursor(AuditLogQuery {
+            filter: AuditLogFilter {
+                action: Some(action_name),
+                ..Default::default()
+            },
+            order: AuditLogOrder {
+                key: AuditLogSortKey::Id,
+                direction: SortOrder::Desc,
+            },
+            limit: PageLimit::new(10, 200),
+            cursor: None,
+        })
         .await
         .expect("mail audit lookup should succeed")
+        .items
+}
+
+async fn latest_mail_audit_entry(state: &PrimaryAppState, action: AuditAction) -> AuditLogEntry {
+    mail_audit_entries(state, action)
+        .await
+        .into_iter()
+        .next()
         .expect("mail audit entry should exist")
 }
 
-async fn mail_audit_count(db: &sea_orm::DatabaseConnection, action: AuditAction) -> u64 {
-    use sea_orm::{ColumnTrait, PaginatorTrait, QueryFilter};
-
-    audit_log::Entity::find()
-        .filter(audit_log::Column::Action.eq(action))
-        .count(db)
+async fn mail_audit_count(state: &PrimaryAppState, action: AuditAction) -> u64 {
+    ops_audit::flush(state).await.unwrap();
+    let action_name = action.as_str();
+    state
+        .audit_store()
+        .find_with_filters_cursor(AuditLogQuery {
+            filter: AuditLogFilter {
+                action: Some(action_name),
+                ..Default::default()
+            },
+            order: AuditLogOrder {
+                key: AuditLogSortKey::Id,
+                direction: SortOrder::Desc,
+            },
+            limit: PageLimit::new(10, 200),
+            cursor: None,
+        })
         .await
         .expect("mail audit count should succeed")
+        .total
+}
+
+#[tokio::test]
+async fn test_outbox_rows_created_outside_the_product_validation_never_leak_addresses() {
+    let (state, _mailbox) = common::setup_with_mailbox().await;
+    apply_mail_config(&state);
+    for attempt in [0_i32, 5_i32] {
+        let mut request = mail_outbox_request(activation_payload());
+        request.to_address = "legacy\r\nforged@example.com".to_string();
+        let row_id = store_outbox_row(&state, request).await;
+        if attempt > 0 {
+            set_outbox_attempt_count(&state, row_id, attempt).await;
+        }
+        let sender: Arc<dyn MailSender> = FailingMailSender::permanent();
+        let logs = aster_forge_logging::test_support::CapturedLogs::new();
+        let stats = logs
+            .capture_future(mail_outbox_with(&state, sender).dispatch_pass())
+            .await
+            .expect("outbox dispatch pass should succeed");
+        assert_eq!(stats.failed, 1);
+        let text = logs.text();
+        assert!(!text.contains("forged@example.com"), "{text}");
+        assert!(!text.contains("legacy\r\nforged"), "{text}");
+        let stored = outbox_row(&state, row_id).await;
+        assert_eq!(stored.status, MailOutboxStatus::Failed);
+        let error = stored
+            .last_error
+            .as_deref()
+            .expect("failure should store error");
+        assert_eq!(
+            error,
+            "the SMTP server refused the mail permanently (reply 550)"
+        );
+        assert!(!error.contains("forged"));
+    }
 }
 
 #[tokio::test]
 async fn test_memory_sender_records_messages_and_send_rendered_uses_runtime_from_fields() {
-    let (state, mailbox) = common::setup_with_mailbox().await;
+    let (state, _mailbox) = common::setup_with_mailbox().await;
     apply_mail_config(&state);
     let mailbox = aster_forge_mail::testing::MemoryMailSender::default();
     let sender = mailbox.sender();
@@ -235,7 +365,7 @@ async fn test_send_rendered_state_wrapper_and_test_email_include_site_context() 
 
 #[tokio::test]
 async fn test_runtime_sender_rejects_missing_and_partial_smtp_configuration_before_network_io() {
-    let (state, mailbox) = common::setup_with_mailbox().await;
+    let (state, _mailbox) = common::setup_with_mailbox().await;
     let sender = sender::runtime_sender(state.runtime_config.clone());
     let message = MailMessage {
         from: aster_forge_mail::MailRecipient {
@@ -249,13 +379,15 @@ async fn test_runtime_sender_rejects_missing_and_partial_smtp_configuration_befo
         subject: "Subject".to_string(),
         text_body: "text".to_string(),
         html_body: "<p>text</p>".to_string(),
+        idempotency_key: None,
     };
 
     let error = sender.send(message.clone()).await.unwrap_err();
     assert!(matches!(
         error,
-        aster_forge_mail::MailDeliveryError::NotConfigured(ref message)
-            if message.contains("not configured")
+        aster_forge_mail::MailDeliveryError::NotConfigured(
+            aster_forge_mail::MailSettingsProblem::Missing
+        )
     ));
 
     state.runtime_config.apply(common::system_config_model(
@@ -273,8 +405,9 @@ async fn test_runtime_sender_rejects_missing_and_partial_smtp_configuration_befo
     let error = sender.send(message).await.unwrap_err();
     assert!(matches!(
         error,
-        aster_forge_mail::MailDeliveryError::NotConfigured(ref message)
-            if message.contains("username and password")
+        aster_forge_mail::MailDeliveryError::NotConfigured(
+            aster_forge_mail::MailSettingsProblem::PartialCredentials
+        )
     ));
 }
 
@@ -282,27 +415,15 @@ async fn test_runtime_sender_rejects_missing_and_partial_smtp_configuration_befo
 async fn test_mail_outbox_dispatch_sends_due_message_and_clears_payload() {
     let (state, mailbox) = common::setup_with_mailbox().await;
     apply_mail_config(&state);
-    let payload = aster_drive::services::mail::template::MailTemplatePayload::register_activation(
-        "alice",
-        "token-123",
-        "AsterDrive",
-    )
-    .to_stored()
-    .unwrap();
-    let row = insert_outbox(
-        state.writer_db(),
-        outbox_model(MailOutboxStatus::Pending, 0, Utc::now(), payload),
-    )
-    .await
-    .unwrap();
+    let row_id = enqueue_product_mail(&state, activation_payload()).await;
 
-    let stats = outbox::dispatch_due(&state).await.unwrap();
+    let stats = dispatch_outbox(&state).await;
 
     assert_eq!(stats.claimed, 1);
     assert_eq!(stats.sent, 1);
     assert_eq!(stats.retried, 0);
     assert_eq!(stats.failed, 0);
-    let stored = find_outbox_row(state.writer_db(), row.id).await;
+    let stored = outbox_row(&state, row_id).await;
     assert_eq!(stored.status, MailOutboxStatus::Sent);
     assert_eq!(
         stored.payload_json.as_ref(),
@@ -317,17 +438,17 @@ async fn test_mail_outbox_dispatch_sends_due_message_and_clears_payload() {
     assert!(message.text_body.contains("alice"));
     assert!(message.text_body.contains("https://drive.example.com"));
 
-    let audit_entry = latest_mail_audit_entry(state.writer_db(), AuditAction::MailSend).await;
+    let audit_entry = latest_mail_audit_entry(&state, AuditAction::MailSend).await;
     assert_eq!(audit_entry.user_id, 0);
     assert_eq!(audit_entry.entity_type, "mail");
-    assert_eq!(audit_entry.entity_id, Some(row.id));
+    assert_eq!(audit_entry.entity_id, Some(row_id));
     assert_eq!(audit_entry.entity_name.as_deref(), Some("mail"));
     let details: serde_json::Value =
         serde_json::from_str(audit_entry.details.as_deref().unwrap()).unwrap();
     assert_eq!(details["to_address"], "user@example.com");
     assert_eq!(details["template_code"], "register_activation");
     assert_eq!(details["to_name"], "User");
-    assert_eq!(details["outbox_id"], row.id);
+    assert_eq!(details["outbox_id"], row_id);
     assert_eq!(details["attempt_count"], 1);
 }
 
@@ -335,26 +456,18 @@ async fn test_mail_outbox_dispatch_sends_due_message_and_clears_payload() {
 async fn test_mail_outbox_dispatch_skips_future_retry_rows() {
     let (state, mailbox) = common::setup_with_mailbox().await;
     apply_mail_config(&state);
-    let payload = aster_drive::services::mail::template::MailTemplatePayload::register_activation(
-        "alice",
-        "token-123",
-        "AsterDrive",
-    )
-    .to_stored()
-    .unwrap();
-    insert_outbox(
-        state.writer_db(),
-        outbox_model(
-            MailOutboxStatus::Retry,
-            1,
-            Utc::now() + Duration::minutes(10),
-            payload,
-        ),
-    )
-    .await
-    .unwrap();
+    let row_id = enqueue_product_mail(&state, activation_payload()).await;
+    let failing: Arc<dyn MailSender> = FailingMailSender::transient();
+    let first = mail_outbox_with(&state, failing)
+        .dispatch_pass()
+        .await
+        .unwrap();
+    assert_eq!(first.retried, 1);
+    let stored = outbox_row(&state, row_id).await;
+    assert_eq!(stored.status, MailOutboxStatus::Retry);
+    assert!(stored.next_attempt_at > Utc::now());
 
-    let stats = outbox::dispatch_due(&state).await.unwrap();
+    let stats = dispatch_outbox(&state).await;
 
     assert_eq!(stats.claimed, 0);
     assert_eq!(stats.sent, 0);
@@ -362,26 +475,15 @@ async fn test_mail_outbox_dispatch_skips_future_retry_rows() {
 }
 
 #[tokio::test]
-async fn test_mail_outbox_dispatch_retries_failed_delivery_with_truncated_error() {
-    let (state, mailbox) = common::setup_with_mailbox().await;
+async fn test_mail_outbox_dispatch_retries_failed_delivery_with_safe_error_text() {
+    let (state, _mailbox) = common::setup_with_mailbox().await;
     apply_mail_config(&state);
-    let payload = aster_drive::services::mail::template::MailTemplatePayload::register_activation(
-        "alice",
-        "token-123",
-        "AsterDrive",
-    )
-    .to_stored()
-    .unwrap();
-    let row = insert_outbox(
-        state.writer_db(),
-        outbox_model(MailOutboxStatus::Pending, 0, Utc::now(), payload),
-    )
-    .await
-    .unwrap();
-    let failing = FailingMailSender::new("x".repeat(1_200));
+    let row_id = enqueue_product_mail(&state, activation_payload()).await;
+    let failing = FailingMailSender::transient();
     let sender: Arc<dyn MailSender> = failing.clone();
 
-    let stats = outbox::dispatch_due_with(state.writer_db(), &state.runtime_config, &sender)
+    let stats = mail_outbox_with(&state, sender)
+        .dispatch_pass()
         .await
         .unwrap();
 
@@ -389,45 +491,43 @@ async fn test_mail_outbox_dispatch_retries_failed_delivery_with_truncated_error(
     assert_eq!(stats.retried, 1);
     assert_eq!(stats.failed, 0);
     assert_eq!(failing.attempts(), 1);
-    let stored = find_outbox_row(state.writer_db(), row.id).await;
+    let stored = outbox_row(&state, row_id).await;
     assert_eq!(stored.status, MailOutboxStatus::Retry);
     assert_eq!(stored.attempt_count, 1);
     assert!(stored.next_attempt_at > Utc::now());
-    assert_eq!(stored.last_error.as_deref().unwrap().chars().count(), 1024);
     assert_eq!(
-        mail_audit_count(state.writer_db(), AuditAction::MailDeliveryFailed).await,
-        0
+        stored.last_error.as_deref(),
+        Some("the SMTP server refused the mail temporarily (reply 450)")
     );
     assert_eq!(
-        mail_audit_count(state.writer_db(), AuditAction::MailSend).await,
+        mail_audit_count(&state, AuditAction::MailDeliveryFailed).await,
         0
     );
+    assert_eq!(mail_audit_count(&state, AuditAction::MailSend).await, 0);
 }
 
 #[tokio::test]
 async fn test_mail_outbox_dispatch_success_after_retries_records_current_attempt() {
-    let (state, mailbox) = common::setup_with_mailbox().await;
+    let (state, _mailbox) = common::setup_with_mailbox().await;
     apply_mail_config(&state);
-    let payload = aster_drive::services::mail::template::MailTemplatePayload::register_activation(
-        "alice",
-        "token-123",
-        "AsterDrive",
-    )
-    .to_stored()
-    .unwrap();
-    let row = insert_outbox(
-        state.writer_db(),
-        outbox_model(MailOutboxStatus::Retry, 2, Utc::now(), payload),
-    )
-    .await
-    .unwrap();
+    let row_id = enqueue_product_mail(&state, activation_payload()).await;
+    for attempt in 1..=2 {
+        let failing: Arc<dyn MailSender> = FailingMailSender::transient();
+        let stats = mail_outbox_with(&state, failing)
+            .dispatch_pass()
+            .await
+            .unwrap();
+        assert_eq!(stats.retried, 1, "attempt {attempt}");
+        assert_eq!(outbox_row(&state, row_id).await.attempt_count, attempt);
+        make_outbox_due(&state, row_id).await;
+    }
 
-    let stats = outbox::dispatch_due(&state).await.unwrap();
+    let stats = dispatch_outbox(&state).await;
 
     assert_eq!(stats.claimed, 1);
     assert_eq!(stats.sent, 1);
-    let audit_entry = latest_mail_audit_entry(state.writer_db(), AuditAction::MailSend).await;
-    assert_eq!(audit_entry.entity_id, Some(row.id));
+    let audit_entry = latest_mail_audit_entry(&state, AuditAction::MailSend).await;
+    assert_eq!(audit_entry.entity_id, Some(row_id));
     let details: serde_json::Value =
         serde_json::from_str(audit_entry.details.as_deref().unwrap()).unwrap();
     assert_eq!(details["attempt_count"], 3);
@@ -435,56 +535,31 @@ async fn test_mail_outbox_dispatch_success_after_retries_records_current_attempt
 
 #[tokio::test]
 async fn test_mail_outbox_dispatch_respects_mail_audit_action_scope() {
-    let (state, mailbox) = common::setup_with_mailbox().await;
+    let (state, _mailbox) = common::setup_with_mailbox().await;
     apply_mail_config(&state);
     state.runtime_config.apply(common::system_config_model(
         audit::AUDIT_LOG_RECORDED_ACTIONS_KEY,
         r#"["mail_delivery_failed"]"#,
     ));
-    let payload = aster_drive::services::mail::template::MailTemplatePayload::register_activation(
-        "alice",
-        "token-123",
-        "AsterDrive",
-    )
-    .to_stored()
-    .unwrap();
-    insert_outbox(
-        state.writer_db(),
-        outbox_model(MailOutboxStatus::Pending, 0, Utc::now(), payload),
-    )
-    .await
-    .unwrap();
+    enqueue_product_mail(&state, activation_payload()).await;
 
-    let stats = outbox::dispatch_due(&state).await.unwrap();
+    let stats = dispatch_outbox(&state).await;
 
     assert_eq!(stats.sent, 1);
-    assert_eq!(
-        mail_audit_count(state.writer_db(), AuditAction::MailSend).await,
-        0
-    );
+    assert_eq!(mail_audit_count(&state, AuditAction::MailSend).await, 0);
 }
 
 #[tokio::test]
 async fn test_mail_outbox_dispatch_marks_final_failure_and_clears_payload() {
-    let (state, mailbox) = common::setup_with_mailbox().await;
+    let (state, _mailbox) = common::setup_with_mailbox().await;
     apply_mail_config(&state);
-    let payload = aster_drive::services::mail::template::MailTemplatePayload::register_activation(
-        "alice",
-        "token-123",
-        "AsterDrive",
-    )
-    .to_stored()
-    .unwrap();
-    let row = insert_outbox(
-        state.writer_db(),
-        outbox_model(MailOutboxStatus::Pending, 5, Utc::now(), payload),
-    )
-    .await
-    .unwrap();
-    let failing = FailingMailSender::new("smtp unavailable");
+    let row_id = enqueue_product_mail(&state, activation_payload()).await;
+    set_outbox_attempt_count(&state, row_id, 5).await;
+    let failing = FailingMailSender::transient();
     let sender: Arc<dyn MailSender> = failing.clone();
 
-    let stats = outbox::dispatch_due_with(state.writer_db(), &state.runtime_config, &sender)
+    let stats = mail_outbox_with(&state, sender)
+        .dispatch_pass()
         .await
         .unwrap();
 
@@ -492,102 +567,110 @@ async fn test_mail_outbox_dispatch_marks_final_failure_and_clears_payload() {
     assert_eq!(stats.retried, 0);
     assert_eq!(stats.failed, 1);
     assert_eq!(failing.attempts(), 1);
-    let stored = find_outbox_row(state.writer_db(), row.id).await;
+    let stored = outbox_row(&state, row_id).await;
     assert_eq!(stored.status, MailOutboxStatus::Failed);
     assert_eq!(stored.attempt_count, 6);
     assert_eq!(
         stored.payload_json.as_ref(),
         StoredMailPayload::CLEARED_JSON
     );
-    assert_eq!(
-        stored.last_error.as_deref(),
-        Some("Mail Delivery Failed: smtp unavailable")
-    );
+    let expected_error = "the SMTP server refused the mail temporarily (reply 450)";
+    assert_eq!(stored.last_error.as_deref(), Some(expected_error));
 
-    let audit_entry =
-        latest_mail_audit_entry(state.writer_db(), AuditAction::MailDeliveryFailed).await;
+    let audit_entry = latest_mail_audit_entry(&state, AuditAction::MailDeliveryFailed).await;
     assert_eq!(audit_entry.user_id, 0);
     assert_eq!(audit_entry.entity_type, "mail");
-    assert_eq!(audit_entry.entity_id, Some(row.id));
+    assert_eq!(audit_entry.entity_id, Some(row_id));
     let details: serde_json::Value =
         serde_json::from_str(audit_entry.details.as_deref().unwrap()).unwrap();
     assert_eq!(details["to_address"], "user@example.com");
     assert_eq!(details["template_code"], "register_activation");
     assert_eq!(details["attempt_count"], 6);
-    assert_eq!(details["error"], "Mail Delivery Failed: smtp unavailable");
+    assert_eq!(details["error"], expected_error);
 }
 
 #[tokio::test]
-async fn test_mail_outbox_final_failure_audit_error_is_truncated() {
-    let (state, mailbox) = common::setup_with_mailbox().await;
+async fn test_mail_outbox_final_failure_audit_error_matches_stored_safe_text() {
+    let (state, _mailbox) = common::setup_with_mailbox().await;
     apply_mail_config(&state);
-    let payload = aster_drive::services::mail::template::MailTemplatePayload::register_activation(
-        "alice",
-        "token-123",
-        "AsterDrive",
-    )
-    .to_stored()
-    .unwrap();
-    let row = insert_outbox(
-        state.writer_db(),
-        outbox_model(MailOutboxStatus::Pending, 5, Utc::now(), payload),
-    )
-    .await
-    .unwrap();
-    let failing = FailingMailSender::new("x".repeat(1_200));
+    let row_id = enqueue_product_mail(&state, activation_payload()).await;
+    set_outbox_attempt_count(&state, row_id, 5).await;
+    let failing = FailingMailSender::transient();
     let sender: Arc<dyn MailSender> = failing;
 
-    let stats = outbox::dispatch_due_with(state.writer_db(), &state.runtime_config, &sender)
+    let stats = mail_outbox_with(&state, sender)
+        .dispatch_pass()
         .await
         .unwrap();
 
     assert_eq!(stats.failed, 1);
-    let stored = find_outbox_row(state.writer_db(), row.id).await;
-    assert_eq!(stored.last_error.as_deref().unwrap().chars().count(), 1024);
-
-    let audit_entry =
-        latest_mail_audit_entry(state.writer_db(), AuditAction::MailDeliveryFailed).await;
+    let stored = outbox_row(&state, row_id).await;
+    let stored_error = stored
+        .last_error
+        .as_deref()
+        .expect("final failure should store its error");
+    assert_eq!(
+        stored_error,
+        "the SMTP server refused the mail temporarily (reply 450)"
+    );
+    let audit_entry = latest_mail_audit_entry(&state, AuditAction::MailDeliveryFailed).await;
     let details: serde_json::Value =
         serde_json::from_str(audit_entry.details.as_deref().unwrap()).unwrap();
-    assert_eq!(details["error"].as_str().unwrap().chars().count(), 1024);
+    assert_eq!(details["error"], stored_error);
+    assert!(
+        details["error"].as_str().unwrap().chars().count()
+            <= aster_forge_mail::DEFAULT_ERROR_MAX_LEN
+    );
 }
 
 #[tokio::test]
 async fn test_mail_outbox_dispatch_reclaims_stale_processing_rows_and_drain_merges_stats() {
     let (state, mailbox) = common::setup_with_mailbox().await;
     apply_mail_config(&state);
-    let payload = aster_drive::services::mail::template::MailTemplatePayload::register_activation(
-        "alice",
-        "token-123",
-        "AsterDrive",
+    let stale = enqueue_product_mail(&state, activation_payload()).await;
+    let pending = enqueue_product_mail(&state, activation_payload()).await;
+    let now = Utc::now();
+    mark_outbox_processing(
+        &state,
+        stale,
+        now - Duration::seconds(120),
+        now - Duration::seconds(1),
     )
-    .to_stored()
-    .unwrap();
-    let mut model = outbox_model(MailOutboxStatus::Processing, 0, Utc::now(), payload.clone());
-    model.processing_started_at = Set(Some(Utc::now() - Duration::seconds(120)));
-    let stale = insert_outbox(state.writer_db(), model).await.unwrap();
-    insert_outbox(
-        state.writer_db(),
-        outbox_model(MailOutboxStatus::Pending, 0, Utc::now(), payload),
-    )
-    .await
-    .unwrap();
+    .await;
 
-    let stats = outbox::drain(&state).await.unwrap();
+    let mut stats = DispatchStats::default();
+    for _ in 0..8 {
+        stats.merge(dispatch_outbox(&state).await);
+        if state
+            .mail_outbox_store()
+            .count_active()
+            .await
+            .expect("mail outbox active count should succeed")
+            == 0
+        {
+            break;
+        }
+    }
 
     assert_eq!(stats.claimed, 2);
     assert_eq!(stats.sent, 2);
     assert_eq!(stats.retried, 0);
     assert_eq!(stats.failed, 0);
     assert_eq!(
-        find_outbox_row(state.writer_db(), stale.id).await.status,
+        outbox_row(&state, stale).await.status,
         MailOutboxStatus::Sent
     );
     assert_eq!(
-        aster_forge_db::MailOutboxDbStore::new(state.writer_db().clone())
+        outbox_row(&state, pending).await.status,
+        MailOutboxStatus::Sent
+    );
+    assert_eq!(mailbox.messages().len(), 2);
+    assert_eq!(
+        state
+            .mail_outbox_store()
             .count_active()
             .await
-            .unwrap(),
+            .expect("mail outbox active count should succeed"),
         0
     );
 }
@@ -596,44 +679,31 @@ async fn test_mail_outbox_dispatch_reclaims_stale_processing_rows_and_drain_merg
 async fn test_mail_outbox_dispatch_invalid_payload_schedules_retry_without_sending() {
     let (state, mailbox) = common::setup_with_mailbox().await;
     apply_mail_config(&state);
-    let row = insert_outbox(
-        state.writer_db(),
-        outbox_model(
-            MailOutboxStatus::Pending,
-            0,
-            Utc::now(),
-            StoredMailPayload("{\"bad\":true}".to_string()),
-        ),
-    )
-    .await
-    .unwrap();
+    let row_id =
+        enqueue_product_mail(&state, StoredMailPayload("{\"bad\":true}".to_string())).await;
 
-    let stats = outbox::dispatch_due(&state).await.unwrap();
+    let stats = dispatch_outbox(&state).await;
 
     assert_eq!(stats.claimed, 1);
     assert_eq!(stats.retried, 1);
     assert!(mailbox.messages().is_empty());
-    let stored = find_outbox_row(state.writer_db(), row.id).await;
+    let stored = outbox_row(&state, row_id).await;
     assert_eq!(stored.status, MailOutboxStatus::Retry);
-    assert!(stored.last_error.unwrap().contains("failed to decode"));
+    assert_eq!(
+        stored.last_error.as_deref(),
+        Some("mail outbox delivery returned without sending the mail")
+    );
 }
 
 #[tokio::test]
 async fn test_mail_outbox_dispatch_does_not_reclaim_fresh_processing_rows() {
     let (state, mailbox) = common::setup_with_mailbox().await;
     apply_mail_config(&state);
-    let payload = aster_drive::services::mail::template::MailTemplatePayload::register_activation(
-        "alice",
-        "token-123",
-        "AsterDrive",
-    )
-    .to_stored()
-    .unwrap();
-    let mut model = outbox_model(MailOutboxStatus::Processing, 0, Utc::now(), payload);
-    model.processing_started_at = Set(Some(Utc::now()));
-    insert_outbox(state.writer_db(), model).await.unwrap();
+    let row_id = enqueue_product_mail(&state, activation_payload()).await;
+    let now = Utc::now();
+    mark_outbox_processing(&state, row_id, now, now + Duration::minutes(5)).await;
 
-    let stats = outbox::dispatch_due(&state).await.unwrap();
+    let stats = dispatch_outbox(&state).await;
 
     assert_eq!(stats.claimed, 0);
     assert!(mailbox.messages().is_empty());
