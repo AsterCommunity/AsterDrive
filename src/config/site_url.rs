@@ -167,7 +167,7 @@ pub fn parse_public_site_url_value(value: &str) -> Result<Vec<String>> {
 
 /// Raw stored `public_site_url` value, or `None` when missing, blank, or empty.
 pub fn public_site_url_config_value(runtime_config: &RuntimeConfig) -> Option<String> {
-    match PUBLIC_SITE_URL.read(runtime_config.values()) {
+    match PUBLIC_SITE_URL.read(runtime_config.values().as_ref()) {
         Ok(origins) if !origins.as_slice().is_empty() => Some(origins.to_string()),
         Ok(_) => None,
         Err(error) => {

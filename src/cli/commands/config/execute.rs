@@ -41,7 +41,7 @@ pub async fn execute_config_command(
 async fn execute_config_command_with_runtime(
     database: &crate::config::DatabaseConfig,
     command: &ConfigCommand,
-    config_sync: Option<&aster_forge_config::ConfigSyncRuntime>,
+    config_sync: Option<&aster_forge_config::system::ConfigSyncRuntime>,
 ) -> CliResult<ConfigCommandReport> {
     let access = if command.writes_state() {
         DatabaseAccess::ReadWrite
@@ -216,8 +216,8 @@ async fn execute_config_command_with_runtime(
 }
 
 fn required_cli_config_sync(
-    runtime: Option<&aster_forge_config::ConfigSyncRuntime>,
-) -> Result<&aster_forge_config::ConfigSyncRuntime> {
+    runtime: Option<&aster_forge_config::system::ConfigSyncRuntime>,
+) -> Result<&aster_forge_config::system::ConfigSyncRuntime> {
     runtime.ok_or_else(|| AsterError::internal_error("config sync runtime is missing"))
 }
 
@@ -277,7 +277,7 @@ async fn save_item(
 
 fn build_cli_config_sync_runtime(
     config: &crate::config::Config,
-) -> Result<aster_forge_config::ConfigSyncRuntime> {
+) -> Result<aster_forge_config::system::ConfigSyncRuntime> {
     aster_forge_config::system::build_config_sync_runtime(
         &config.config_sync,
         crate::services::ops::config::runtime::CONFIG_RELOAD_NAMESPACE,
@@ -293,14 +293,14 @@ fn build_cli_config_sync_runtime(
 /// publish result is handed back through `result` because the CLI reports a
 /// failed notification as an error after the configuration was saved.
 struct CliConfigReload<'a> {
-    config_sync: &'a aster_forge_config::ConfigSyncRuntime,
+    config_sync: &'a aster_forge_config::system::ConfigSyncRuntime,
     keys: Vec<String>,
     result: &'a mut Option<Result<()>>,
 }
 
 impl<'a> CliConfigReload<'a> {
     fn new(
-        config_sync: &'a aster_forge_config::ConfigSyncRuntime,
+        config_sync: &'a aster_forge_config::system::ConfigSyncRuntime,
         result: &'a mut Option<Result<()>>,
     ) -> Self {
         Self {
@@ -320,7 +320,7 @@ impl TransactionEffects for CliConfigReload<'_> {
 }
 
 async fn publish_cli_config_reload(
-    runtime: &aster_forge_config::ConfigSyncRuntime,
+    runtime: &aster_forge_config::system::ConfigSyncRuntime,
     keys: impl IntoIterator<Item = impl Into<String>>,
 ) -> Result<()> {
     let keys = keys.into_iter().map(Into::into).collect::<Vec<_>>();

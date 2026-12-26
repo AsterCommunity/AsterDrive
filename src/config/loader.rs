@@ -83,23 +83,6 @@ pub struct LoadedConfig {
     pub notes: StartupNotes,
 }
 
-/// Compatibility report emitted by the old loader; kept for callers that print its messages.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct ConfigLoadReport {
-    config_path: PathBuf,
-    notes: Vec<String>,
-}
-
-impl ConfigLoadReport {
-    pub fn config_path(&self) -> &Path {
-        &self.config_path
-    }
-
-    pub fn messages(&self) -> Vec<String> {
-        self.notes.clone()
-    }
-}
-
 // aster-allow(message-classification): config::ConfigError::Message carries the unknown field only
 // as text; tracked in https://github.com/AsterCommunity/AsterDrive/issues/801
 fn map_static_config_error(error: config::ConfigError) -> AsterError {
@@ -148,13 +131,10 @@ fn map_static_config_error(error: config::ConfigError) -> AsterError {
     }
 }
 
-fn map_forge_config_error(error: aster_forge_config::ConfigCoreError) -> AsterError {
-    if matches!(error, aster_forge_config::ConfigCoreError::Load(_)) {
-        // The operator detail may quote configuration text; write it to stderr only, never to
-        // a client response or the error message carrying it upward.
-        eprintln!("{}", error.operator_detail());
-    }
-    AsterError::config_error(error.to_string())
+/// The loader only runs at startup and in the CLI, so its refusal carries the operator detail
+/// (the section, key and cause) that `Display` hides. Never route this error to a client.
+pub(crate) fn map_forge_config_error(error: aster_forge_config::ConfigCoreError) -> AsterError {
+    AsterError::config_error(error.operator_detail().to_string())
 }
 
 fn environment_keys(include_env: bool) -> Option<EnvironmentKeys> {
@@ -555,6 +535,7 @@ impl ConfigLocation {
 mod tests {
     use super::{ConfigLocation, load_from};
     use crate::config::paths::DEFAULT_CONFIG_PATH;
+    use aster_forge_utils::net::TrustedProxies;
 
     fn make_temp_dir(test_name: &str) -> PathBuf {
         let dir = std::env::temp_dir().join(format!(
@@ -577,7 +558,7 @@ mod tests {
             cfg.database.url.as_ref().and_then(url_as_url),
             Some("sqlite://data/asterdrive.db?mode=rwc")
         );
-        assert!(cfg.network_trust.trusted_proxies.is_empty());
+        assert_eq!(cfg.network_trust.trusted_proxies, TrustedProxies::default());
         assert!(generated.contains("[server]"));
         assert!(generated.contains("jwt_secret"));
         assert!(generated.contains("mfa_secret_key"));

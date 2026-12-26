@@ -211,13 +211,14 @@ allow = [
 # but allow their own workspace crates without having to explicitly list them
 allow-workspace = false
 # List of crates to deny
-deny = [
-    #"ansi_term@0.11.0",
-    #{ crate = "ansi_term@0.11.0", reason = "you can specify a reason it is banned" },
-    # Wrapper crates can optionally be specified to allow the crate when it
-    # is a direct dependency of the otherwise banned crate
-    #{ crate = "ansi_term@0.11.0", wrappers = ["this-crate-directly-depends-on-ansi_term"] },
-]
+# `.env` loading is not a supported configuration channel (#934): configuration comes from
+# `config.toml` and `ASTER__*` environment overrides only, so no product code may depend on the
+# crate. It still arrives transitively through the SeaORM/sqlx toolchain, so the wrappers below
+# are the only allowed parents; any direct edge from product code fails the check
+# (aster-automation#53).
+[[bans.deny]]
+name = "dotenvy"
+wrappers = ["sea-orm-cli", "sea-orm-migration", "sqlx-macros-core", "sqlx-mysql", "sqlx-postgres"]
 
 # List of features to allow/deny
 # Each entry the name of a crate and a version range. If version is

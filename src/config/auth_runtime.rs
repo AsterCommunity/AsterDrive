@@ -351,13 +351,19 @@ pub fn validate_email_code_mail_settings(
     if settings.is_ready_for_delivery() {
         Ok(())
     } else {
-        Err(aster_forge_config::ConfigCoreError::invalid_value_of(
+        Err(aster_forge_config::ConfigCoreError::rejected_value(
             key,
-            aster_forge_config::ConfigValueProblem::NotAllowed {
-                allowed: "complete SMTP mail configuration",
+            MailSettingsIncomplete {
+                missing: "complete SMTP mail configuration",
             },
         ))
     }
+}
+
+#[derive(Debug, thiserror::Error)]
+#[error("requires {missing}")]
+struct MailSettingsIncomplete {
+    missing: &'static str,
 }
 
 fn read_sibling<T: SettingValue>(

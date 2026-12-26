@@ -291,7 +291,7 @@ actix-ws = { workspace = true }
 aster_forge_api = { workspace = true }
 aster_forge_api_docs_macros = { workspace = true }
 aster_forge_audit = { workspace = true, features = ["store"] }
-aster_forge_middleware = { workspace = true, features = ["metrics"] }
+aster_forge_middleware = { workspace = true, features = ["actix", "metrics", "metrics-auth"] }
 aster_forge_observability = { workspace = true, optional = true }
 aster_forge_alloc = { workspace = true }
 aster_forge_cache = { workspace = true, features = ["memory", "redis", "redis-rustls", "runtime-component"] }
@@ -303,7 +303,7 @@ aster_forge_events = { workspace = true, features = ["redis"] }
 aster_forge_file_classification = { workspace = true, features = ["sea-orm"] }
 aster_forge_logging = { workspace = true }
 aster_forge_mail = { workspace = true, features = ["runtime-component", "store"] }
-aster_forge_metrics = { workspace = true, features = ["cache", "db", "tasks"] }
+aster_forge_metrics = { workspace = true, features = ["cache", "db", "tasks", "basic-auth"] }
 aster_forge_tasks = { workspace = true, features = ["runtime-component", "store"] }
 aster_forge_panic = { workspace = true }
 aster_forge_runtime = { workspace = true, features = ["db", "store"] }

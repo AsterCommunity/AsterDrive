@@ -123,21 +123,21 @@ pub async fn primary_ready(
     role: Option<web::Data<crate::runtime::role::RoleHealth>>,
     logging: Option<web::Data<LoggingHealth>>,
 ) -> HttpResponse {
-    if let Err(error) = aster_forge_db::ping_database(state.get_ref().writer_db()).await {
-        state.metrics.forge_recorder().role_readiness(false);
+    if let Err(error) = state.get_ref().writer_db().ping().await.map_err(crate::errors::AsterError::from) {
+        state.metrics.forge_recorder().role_readiness(aster_forge_metrics::RoleReadiness::NotReady);
         return ready_database_error(error);
     }
     if let Err(error) = check_cache_ready(state.get_ref()).await {
-        state.metrics.forge_recorder().role_readiness(false);
+        state.metrics.forge_recorder().role_readiness(aster_forge_metrics::RoleReadiness::NotReady);
         return ready_cache_error(error);
     }
     if let Err(health) = check_logging_health(logging.as_deref().map(|data| data.as_ref())) {
-        state.metrics.forge_recorder().role_readiness(false);
+        state.metrics.forge_recorder().role_readiness(aster_forge_metrics::RoleReadiness::NotReady);
         return ready_logging_error(health);
     }
 
     if role.as_ref().is_some_and(|health| !health.ready()) {
-        state.metrics.forge_recorder().role_readiness(false);
+        state.metrics.forge_recorder().role_readiness(aster_forge_metrics::RoleReadiness::NotReady);
         return HttpResponse::ServiceUnavailable().json(crate::api::response::failure(
             ApiErrorCode::ConfigError,
             "Role is initializing, unavailable, or draining",
@@ -147,7 +147,11 @@ pub async fn primary_ready(
     state
         .metrics
         .forge_recorder()
-        .role_readiness(result.is_ok());
+        .role_readiness(if result.is_ok() {
+            aster_forge_metrics::RoleReadiness::Ready
+        } else {
+            aster_forge_metrics::RoleReadiness::NotReady
+        });
     match result {
         Ok(setup_state) => HttpResponse::Ok().json(crate::api::response::success(status_response(
             setup_state.as_str(),
@@ -162,16 +166,16 @@ pub async fn follower_ready(
     state: web::Data<FollowerAppState>,
     logging: Option<web::Data<LoggingHealth>>,
 ) -> HttpResponse {
-    if let Err(error) = aster_forge_db::ping_database(state.get_ref().writer_db()).await {
-        state.metrics.forge_recorder().role_readiness(false);
+    if let Err(error) = state.get_ref().writer_db().ping().await.map_err(crate::errors::AsterError::from) {
+        state.metrics.forge_recorder().role_readiness(aster_forge_metrics::RoleReadiness::NotReady);
         return ready_database_error(error);
     }
     if let Err(error) = check_cache_ready(state.get_ref()).await {
-        state.metrics.forge_recorder().role_readiness(false);
+        state.metrics.forge_recorder().role_readiness(aster_forge_metrics::RoleReadiness::NotReady);
         return ready_cache_error(error);
     }
     if let Err(health) = check_logging_health(logging.as_deref().map(|data| data.as_ref())) {
-        state.metrics.forge_recorder().role_readiness(false);
+        state.metrics.forge_recorder().role_readiness(aster_forge_metrics::RoleReadiness::NotReady);
         return ready_logging_error(health);
     }
 
@@ -179,7 +183,11 @@ pub async fn follower_ready(
     state
         .metrics
         .forge_recorder()
-        .role_readiness(result.is_ok());
+        .role_readiness(if result.is_ok() {
+            aster_forge_metrics::RoleReadiness::Ready
+        } else {
+            aster_forge_metrics::RoleReadiness::NotReady
+        });
     match result {
         Ok(status) => {
             HttpResponse::Ok().json(crate::api::response::success(status_response(status)))
@@ -199,8 +207,7 @@ async fn check_cache_ready<S: SharedRuntimeState>(state: &S) -> Result<(), Strin
     }
 
     let report =
-        aster_forge_cache::check_cache_component(&state.config().cache, state.cache().as_ref())
-            .await;
+        aster_forge_cache::check_cache_component(state.cache().as_ref()).await;
     match report.status {
         HealthStatus::Healthy => Ok(()),
         HealthStatus::Degraded if !state.config().deployment.requires_shared_runtime() => {
@@ -605,7 +612,10 @@ mod tests {
             policy_snapshot,
             config: Arc::new(Config::default()),
             cache,
-            config_sync: aster_forge_config::ConfigSyncRuntime::disabled_for_test("aster_drive"),
+            config_sync: aster_forge_config::system::ConfigSyncRuntime::disabled(
+                crate::services::ops::config::runtime::CONFIG_RELOAD_NAMESPACE,
+                aster_forge_utils::id::RuntimeId::generate(),
+            ),
             metrics: aster_drive_metrics::NoopMetrics::arc(),
             mail_sender: sender::runtime_sender(runtime_config),
             storage_change_bus,
@@ -700,9 +710,9 @@ mod tests {
                             follower_binding_id.expect("follower binding should exist"),
                         );
                     }
-                    follower_ready(web::Data::new(follower_state)).await
+                    follower_ready(web::Data::new(follower_state), None).await
                 } else {
-                    super::primary_ready(web::Data::new(state), None).await
+                    super::primary_ready(web::Data::new(state), None, None).await
                 };
                 let ready = failure == "none";
                 assert_eq!(
@@ -914,7 +924,7 @@ mod tests {
             healthy: true,
         });
 
-        let response = follower_ready(web::Data::new(state.follower_view())).await;
+        let response = follower_ready(web::Data::new(state.follower_view()), None).await;
 
         assert_eq!(response.status(), StatusCode::SERVICE_UNAVAILABLE);
         let body = body::to_bytes(response.into_body())

@@ -16,7 +16,7 @@ use aster_forge_config::system::{
     SystemConfigEntry, SystemConfigStore, SystemConfigStoreError, config_value_audit_string,
 };
 use aster_forge_db::transaction;
-use aster_forge_external_auth::default_registry;
+use aster_forge_external_auth::provider::default_registry;
 use serde::Serialize;
 #[cfg(all(debug_assertions, feature = "openapi"))]
 use utoipa::ToSchema;

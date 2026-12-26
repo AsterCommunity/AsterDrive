@@ -29,7 +29,8 @@ pub mod wopi;
 pub mod worker;
 
 pub use deployment::{DeploymentConfig, DeploymentProfile};
-pub use loader::{ConfigLoadReport, ConfigLocation, LoadedConfig};
+pub(crate) use loader::map_forge_config_error;
+pub use loader::{ConfigLocation, LoadedConfig};
 pub use runtime_config::RuntimeConfig;
 pub use aster_forge_db::DatabaseConfig;
 pub use schema::{
