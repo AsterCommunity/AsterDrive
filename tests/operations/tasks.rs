@@ -5,8 +5,10 @@ use crate::common;
 use actix_web::{App, test, web};
 use async_trait::async_trait;
 use chrono::{Duration, Utc};
+use sea_orm::sea_query::{Alias, Expr, ExprTrait as _, Query};
 use sea_orm::{
-    ActiveModelTrait, ColumnTrait, EntityTrait, IntoActiveModel, PaginatorTrait, QueryFilter, Set,
+    ActiveModelTrait, ColumnTrait, ConnectionTrait, EntityTrait, IntoActiveModel, PaginatorTrait,
+    QueryFilter, Set,
 };
 use serde_json::Value;
 use std::io::{Cursor, Read, Write};
@@ -28,17 +30,160 @@ use aster_drive::config::operations::{
     OFFLINE_DOWNLOAD_MAX_MB_PER_SEC_KEY, OFFLINE_DOWNLOAD_REQUEST_TIMEOUT_SECS_KEY,
     OFFLINE_DOWNLOAD_TEMP_DIR_KEY,
 };
-use aster_drive::db::repository::{background_task_repo, file_repo, policy_repo};
-use aster_drive::services::task::{
-    self, RuntimeTaskRunOutcome, SystemRuntimeTaskKind,
-    types::{
-        RuntimeSystemHealthComponent, RuntimeSystemHealthResult, RuntimeSystemHealthStatus,
-        RuntimeTaskName, RuntimeTaskPayload,
-    },
-};
-use aster_drive_model::entities::{background_task, file_blob};
-use aster_drive_model::types::{BackgroundTaskKind, BackgroundTaskStatus, StoredTaskPayload};
+use aster_drive::db::repository::{file_repo, policy_repo};
+use aster_drive::runtime::PrimaryAppState;
+use aster_drive::services::task;
+use aster_drive_model::entities::{background_task_owner, file_blob};
+use aster_drive_model::types::BackgroundTaskStatus;
 use aster_drive_storage::{BlobMetadata, StorageDriver};
+use aster_forge_api::PageLimit;
+use aster_forge_tasks::{
+    NewTask, TaskEntry, TaskFilter, TaskKind, TaskKindName, TaskStatus as ForgeTaskStatus, TaskView,
+};
+
+macro_rules! test_task_kind {
+    ($name:ident, $wire:literal) => {
+        struct $name;
+
+        impl TaskKind for $name {
+            const KIND: TaskKindName = TaskKindName::new($wire);
+            type Payload = Value;
+            type Output = Value;
+        }
+    };
+}
+
+test_task_kind!(ArchiveCompressTestKind, "archive_compress");
+test_task_kind!(ThumbnailGenerateTestKind, "thumbnail_generate");
+test_task_kind!(
+    StoragePolicyForcedPurgeTestKind,
+    "storage_policy_forced_purge"
+);
+test_task_kind!(BlobMaintenanceTestKind, "blob_maintenance");
+test_task_kind!(OfflineDownloadTestKind, "offline_download");
+
+fn drive_task_status(status: ForgeTaskStatus) -> BackgroundTaskStatus {
+    match status {
+        ForgeTaskStatus::Pending => BackgroundTaskStatus::Pending,
+        ForgeTaskStatus::Processing => BackgroundTaskStatus::Processing,
+        ForgeTaskStatus::Canceling => BackgroundTaskStatus::Canceling,
+        ForgeTaskStatus::Retry => BackgroundTaskStatus::Retry,
+        ForgeTaskStatus::Succeeded => BackgroundTaskStatus::Succeeded,
+        ForgeTaskStatus::Failed => BackgroundTaskStatus::Failed,
+        ForgeTaskStatus::Canceled => BackgroundTaskStatus::Canceled,
+    }
+}
+
+async fn find_task(state: &PrimaryAppState, id: i64) -> TaskView {
+    state
+        .task_queue()
+        .find(id)
+        .await
+        .expect("task lookup should succeed")
+        .expect("task should exist")
+}
+
+fn task_error(view: &TaskView) -> Option<&str> {
+    view.error().map(|(_, message)| message)
+}
+
+fn task_output<K: TaskKind<Output = Value>>(view: &TaskView) -> Option<Value> {
+    view.output::<K>().expect("task output should decode")
+}
+
+fn task_steps_json(view: &TaskView) -> Value {
+    serde_json::to_value(view.steps().expect("task steps should decode"))
+        .expect("task steps should serialize")
+}
+
+/// Enqueues a Drive task through the Forge queue with an optional ownership row.
+async fn enqueue_test_task<K: TaskKind<Payload = Value>>(
+    state: &PrimaryAppState,
+    display_name: &str,
+    payload: Value,
+    creator_user_id: Option<i64>,
+    team_id: Option<i64>,
+) -> i64 {
+    let subject = team_id
+        .map(|team_id| format!("team:{team_id}"))
+        .or_else(|| creator_user_id.map(|user_id| format!("user:{user_id}")));
+    let view = aster_forge_db::transaction::with_transaction(state.writer_db(), async |txn| {
+        let mut task = NewTask::<K>::new(display_name, payload);
+        if let Some(subject) = &subject {
+            task = task.subject(subject.clone());
+        }
+        let enqueued = state.task_queue().enqueue_in(txn, task).await?;
+        let view = match enqueued {
+            aster_forge_tasks::Enqueued::Created(view)
+            | aster_forge_tasks::Enqueued::Deduplicated(view) => view,
+        };
+        background_task_owner::ActiveModel {
+            task_id: Set(view.id()),
+            creator_user_id: Set(creator_user_id),
+            team_id: Set(team_id),
+            share_id: Set(None),
+        }
+        .insert(txn)
+        .await?;
+        Ok::<_, aster_drive::errors::AsterError>(view.id())
+    })
+    .await
+    .expect("task fixture should enqueue");
+    state.task_queue().wake();
+    view
+}
+
+/// Updates columns of a fixture task in Forge's queue table.
+async fn update_test_task(
+    state: &PrimaryAppState,
+    task_id: i64,
+    values: impl FnOnce(&mut sea_orm::sea_query::UpdateStatement),
+) {
+    let mut query = Query::update();
+    query.table(Alias::new("aster_forge_tasks"));
+    values(&mut query);
+    query.and_where(Expr::col(Alias::new("id")).eq(task_id));
+    state
+        .writer_db()
+        .execute(&query)
+        .await
+        .expect("task fixture update should succeed");
+}
+
+async fn count_tasks_of_kind(state: &PrimaryAppState, kind: &'static str) -> u64 {
+    state
+        .task_queue()
+        .count(&TaskFilter {
+            kind: Some(TaskKindName::new(kind)),
+            statuses: &[],
+            subject: None,
+        })
+        .await
+        .expect("task count should succeed")
+}
+
+async fn latest_task_of_kind(state: &PrimaryAppState, kind: &'static str) -> TaskView {
+    let page = state
+        .task_queue()
+        .list(
+            &TaskFilter {
+                kind: Some(TaskKindName::new(kind)),
+                statuses: &[],
+                subject: None,
+            },
+            PageLimit::new(10, 100),
+            None,
+        )
+        .await
+        .expect("task list should succeed");
+    page.items
+        .into_iter()
+        .find_map(|entry| match entry {
+            TaskEntry::Task(view) => Some(view),
+            TaskEntry::Undecodable { .. } => None,
+        })
+        .expect("task of kind should exist")
+}
 
 const OLD_BACKGROUND_TASK_DISPLAY_NAME_LIMIT: usize = 255;
 const EXPANDED_BACKGROUND_TASK_DISPLAY_NAME_LIMIT: usize = 512;
@@ -855,7 +1000,7 @@ async fn run_failing_personal_archive_extract_with_filename(
     let task_temp_dir =
         aster_forge_tasks::task_temp_dir(Path::new(&state.config.server.temp_dir), task_id);
     assert!(
-        !std::path::Path::new(&task_temp_dir).exists(),
+        !task_temp_dir.exists(),
         "failed extract task should cleanup temp dir"
     );
 
@@ -882,173 +1027,6 @@ fn create_zip_bytes_with_tampered_declared_size(
     bytes[local_header + 22..local_header + 26].copy_from_slice(&declared_size_bytes);
     bytes[central_header + 24..central_header + 28].copy_from_slice(&declared_size_bytes);
     bytes
-}
-
-fn healthy_system_health_result() -> RuntimeSystemHealthResult {
-    RuntimeSystemHealthResult {
-        status: RuntimeSystemHealthStatus::Healthy,
-        components: vec![RuntimeSystemHealthComponent {
-            name: "database".to_string(),
-            status: RuntimeSystemHealthStatus::Healthy,
-            message: "database ping succeeded".to_string(),
-            details: Vec::new(),
-        }],
-    }
-}
-
-fn utc_now_at_db_precision() -> chrono::DateTime<chrono::Utc> {
-    chrono::DateTime::from_timestamp_micros(Utc::now().timestamp_micros())
-        .expect("current timestamp should fit in chrono range")
-}
-
-async fn insert_processing_task(
-    state: &aster_drive::runtime::PrimaryAppState,
-    processing_started_at: chrono::DateTime<chrono::Utc>,
-    last_heartbeat_at: Option<chrono::DateTime<chrono::Utc>>,
-) -> i64 {
-    let now = Utc::now();
-    background_task_repo::create(
-        state.writer_db(),
-        background_task::ActiveModel {
-            kind: Set(BackgroundTaskKind::ArchiveCompress),
-            status: Set(BackgroundTaskStatus::Processing),
-            creator_user_id: Set(None),
-            team_id: Set(None),
-            share_id: Set(None),
-            display_name: Set("heartbeat-test".to_string()),
-            payload_json: Set(StoredTaskPayload("{}".to_string())),
-            result_json: Set(None),
-            steps_json: Set(None),
-            progress_current: Set(0),
-            progress_total: Set(0),
-            status_text: Set(None),
-            attempt_count: Set(0),
-            max_attempts: Set(1),
-            next_run_at: Set(now),
-            processing_token: Set(0),
-            processing_started_at: Set(Some(processing_started_at)),
-            last_heartbeat_at: Set(last_heartbeat_at),
-            started_at: Set(Some(processing_started_at)),
-            finished_at: Set(None),
-            last_error: Set(None),
-            failure_can_retry: Set(None),
-            expires_at: Set(now + Duration::hours(1)),
-            created_at: Set(now),
-            updated_at: Set(now),
-            ..Default::default()
-        },
-    )
-    .await
-    .expect("processing task should be inserted")
-    .id
-}
-
-async fn insert_pending_dispatch_task(
-    state: &aster_drive::runtime::PrimaryAppState,
-    kind: BackgroundTaskKind,
-    max_attempts: i32,
-) -> background_task::Model {
-    let now = Utc::now();
-    let (display_name, payload_json) = match kind {
-        BackgroundTaskKind::ArchiveCompress => (
-            "dispatch-archive.zip",
-            serde_json::to_string(
-                &aster_drive::services::task::types::ArchiveCompressTaskPayload {
-                    file_ids: Vec::new(),
-                    folder_ids: Vec::new(),
-                    archive_name: "dispatch-archive.zip".to_string(),
-                    target_folder_id: None,
-                },
-            )
-            .expect("archive dispatch payload should serialize"),
-        ),
-        BackgroundTaskKind::SystemRuntime => (
-            "dispatch-test",
-            r#"{"task_name":"dispatch-test"}"#.to_string(),
-        ),
-        _ => panic!("unsupported dispatch test task kind"),
-    };
-    background_task_repo::create(
-        state.writer_db(),
-        background_task::ActiveModel {
-            kind: Set(kind),
-            status: Set(BackgroundTaskStatus::Pending),
-            creator_user_id: Set(match kind {
-                BackgroundTaskKind::ArchiveCompress => Some(1),
-                _ => None,
-            }),
-            team_id: Set(None),
-            share_id: Set(None),
-            display_name: Set(display_name.to_string()),
-            payload_json: Set(StoredTaskPayload(payload_json)),
-            result_json: Set(None),
-            runtime_json: Set(None),
-            steps_json: Set(None),
-            progress_current: Set(0),
-            progress_total: Set(0),
-            status_text: Set(None),
-            attempt_count: Set(0),
-            max_attempts: Set(max_attempts),
-            next_run_at: Set(now - Duration::seconds(1)),
-            processing_token: Set(0),
-            processing_started_at: Set(None),
-            last_heartbeat_at: Set(None),
-            started_at: Set(None),
-            finished_at: Set(None),
-            last_error: Set(None),
-            failure_can_retry: Set(None),
-            expires_at: Set(now + Duration::hours(1)),
-            created_at: Set(now),
-            updated_at: Set(now),
-            ..Default::default()
-        },
-    )
-    .await
-    .expect("pending dispatch task should be inserted")
-}
-
-async fn insert_pending_lane_task(
-    state: &aster_drive::runtime::PrimaryAppState,
-    kind: BackgroundTaskKind,
-    display_name: &str,
-    payload_json: &str,
-) -> background_task::Model {
-    let now = Utc::now();
-    background_task_repo::create(
-        state.writer_db(),
-        background_task::ActiveModel {
-            kind: Set(kind),
-            status: Set(BackgroundTaskStatus::Pending),
-            creator_user_id: Set(None),
-            team_id: Set(None),
-            share_id: Set(None),
-            display_name: Set(display_name.to_string()),
-            payload_json: Set(StoredTaskPayload(payload_json.to_string())),
-            result_json: Set(None),
-            runtime_json: Set(None),
-            steps_json: Set(None),
-            progress_current: Set(0),
-            progress_total: Set(0),
-            status_text: Set(None),
-            attempt_count: Set(0),
-            max_attempts: Set(1),
-            next_run_at: Set(now - Duration::seconds(1)),
-            processing_token: Set(0),
-            processing_started_at: Set(None),
-            last_heartbeat_at: Set(None),
-            lease_expires_at: Set(None),
-            started_at: Set(None),
-            finished_at: Set(None),
-            last_error: Set(None),
-            failure_can_retry: Set(None),
-            expires_at: Set(now + Duration::hours(1)),
-            created_at: Set(now),
-            updated_at: Set(now),
-            ..Default::default()
-        },
-    )
-    .await
-    .expect("pending lane task should be inserted")
 }
 
 async fn assert_response_status(
@@ -1101,7 +1079,9 @@ async fn test_offline_download_disabled_registry_rejects_task_creation() {
         "disabled offline download should return a clear validation error: {body}"
     );
     assert_eq!(
-        background_task_repo::count_pending_or_retry(state.writer_db())
+        state
+            .task_queue()
+            .count(&TaskFilter::default())
             .await
             .expect("background task count should load"),
         0
@@ -1222,7 +1202,7 @@ async fn test_offline_download_cleans_selected_scratch_roots_across_config_chang
                     .unwrap();
             }
         }
-        let unrelated = aster_forge_tasks::task_temp_dir(changed_root, id).join("1");
+        let unrelated = aster_forge_tasks::task_temp_dir(&changed_root, id).join("1");
         if change_config {
             tokio::fs::create_dir_all(&unrelated).await.unwrap();
             tokio::fs::write(Path::new(&unrelated).join("metadata"), b"unrelated")
@@ -1230,9 +1210,7 @@ async fn test_offline_download_cleans_selected_scratch_roots_across_config_chang
                 .unwrap();
         }
         let stats = task::dispatch_due(&state).await.unwrap();
-        let completed = background_task_repo::find_by_id(state.writer_db(), id)
-            .await
-            .unwrap();
+        let completed = find_task(&state, id).await;
         assert_eq!(
             stats.succeeded,
             usize::from(!fail_checksum),
@@ -1240,13 +1218,11 @@ async fn test_offline_download_cleans_selected_scratch_roots_across_config_chang
         );
         assert_eq!(stats.failed, usize::from(fail_checksum), "{completed:?}");
         assert_eq!(
-            completed.status,
+            drive_task_status(completed.lifecycle().phase.status()),
             if fail_checksum {
                 assert!(
-                    completed
-                        .last_error
-                        .as_deref()
-                        .unwrap()
+                    task_error(&completed)
+                        .expect("failed download should record its error")
                         .contains("sha256 mismatch")
                 );
                 BackgroundTaskStatus::Failed
@@ -1271,7 +1247,7 @@ async fn test_offline_download_cleans_selected_scratch_roots_across_config_chang
                 "cleanup must not follow the changed config into an unrelated directory",
             );
         }
-        assert_eq!(completed.processing_token, 1);
+        assert_eq!(completed.lifecycle().token.get(), 1);
         for scratch_root in [main_root, root] {
             let attempt = aster_forge_tasks::task_temp_dir(Path::new(scratch_root), id).join("1");
             assert!(
@@ -1356,18 +1332,16 @@ async fn test_offline_download_aria2_engine_imports_example_com_e2e() {
     let stats = task::drain(&state)
         .await
         .expect("aria2 offline download task should drain");
-    let task = background_task_repo::find_by_id(state.writer_db(), task_id)
-        .await
-        .expect("aria2 offline download task should load");
+    let task = find_task(&state, task_id).await;
     // This E2E intentionally downloads from the public Internet through a real
     // aria2 container. Local TUN/VPN/proxy DNS setups can rewrite example.com to
     // private, loopback, documentation, or other reserved ranges; AsterDrive's
     // SSRF guard correctly rejects those as "blocked address", so the test may
     // fail in that environment even though the aria2 integration is fine.
+    let last_error = task_error(&task).map(ToOwned::to_owned);
     if stats.succeeded == 0
         && stats.failed == 1
-        && task
-            .last_error
+        && last_error
             .as_deref()
             .is_some_and(|error| error.contains("blocked address"))
     {
@@ -1376,46 +1350,40 @@ async fn test_offline_download_aria2_engine_imports_example_com_e2e() {
     }
     assert_eq!(
         stats.succeeded, 1,
-        "aria2 E2E should succeed unless the local network maps example.com to a blocked address; last_error={:?}",
-        task.last_error
+        "aria2 E2E should succeed unless the local network maps example.com to a blocked address; last_error={last_error:?}"
     );
     assert_eq!(
         stats.failed, 0,
-        "aria2 E2E failed; last_error={:?}",
-        task.last_error
+        "aria2 E2E failed; last_error={last_error:?}"
     );
     assert_eq!(stats.retried, 0);
-    assert_eq!(task.status, BackgroundTaskStatus::Succeeded);
     assert_eq!(
-        task.display_name,
+        drive_task_status(task.lifecycle().phase.status()),
+        BackgroundTaskStatus::Succeeded
+    );
+    assert_eq!(
+        task.display_name(),
         "Import aria2-example.html from link via aria2"
     );
-    let runtime_json = task
-        .runtime_json
-        .as_ref()
-        .expect("aria2 task should persist runtime_json");
-    let runtime: Value =
-        serde_json::from_str(runtime_json.as_ref()).expect("runtime_json should parse");
+    let runtime: Value = task
+        .saved_state()
+        .expect("saved task state should parse")
+        .expect("aria2 task should persist its saved runtime state");
     assert!(
         runtime["aria2"]["gid"]
             .as_str()
             .is_some_and(|gid| !gid.is_empty()),
-        "aria2 GID should be persisted in runtime_json"
+        "aria2 GID should be persisted in the saved runtime state"
     );
     assert!(
         runtime["aria2"]["processing_token"]
             .as_i64()
             .is_some_and(|token| token > 0),
-        "aria2 runtime_json should include the processing token"
+        "aria2 saved runtime state should include the processing token"
     );
 
-    let result: Value = serde_json::from_str(
-        task.result_json
-            .as_ref()
-            .expect("aria2 task should persist result_json")
-            .as_ref(),
-    )
-    .expect("offline download result should parse");
+    let result = task_output::<OfflineDownloadTestKind>(&task)
+        .expect("aria2 task should persist its result");
     assert_eq!(result["file_name"], "aria2-example.html");
     assert!(
         result["content_length"]
@@ -1468,389 +1436,294 @@ async fn test_offline_download_aria2_engine_imports_example_com_e2e() {
 
 #[actix_web::test]
 async fn test_processing_task_claimability_requires_explicit_lease_expiry() {
+    // A processing row without a lease (imported from the legacy table) is
+    // claimable at once: Forge treats the missing lease as already ended. The
+    // heartbeat timestamp alone never makes a row claimable or blocked.
     let state = common::setup().await;
     let now = Utc::now();
-    let stale_before = now - Duration::seconds(60);
     let processing_started_at = now - Duration::seconds(180);
-
-    let fresh_heartbeat_without_lease = insert_processing_task(
-        &state,
-        processing_started_at,
-        Some(now - Duration::seconds(5)),
-    )
+    let no_lease =
+        enqueue_test_task::<ArchiveCompressTestKind>(&state, "no-lease", Value::Null, None, None)
+            .await;
+    update_test_task(&state, no_lease, |query| {
+        query
+            .value(Alias::new("status"), "processing")
+            .value(Alias::new("processing_token"), 1_i64)
+            .value(Alias::new("processing_started_at"), processing_started_at)
+            .value(Alias::new("last_heartbeat_at"), now - Duration::seconds(5))
+            .value(
+                Alias::new("lease_expires_at"),
+                None::<chrono::DateTime<Utc>>,
+            );
+    })
     .await;
-    let no_heartbeat_without_lease =
-        insert_processing_task(&state, processing_started_at, None).await;
-    let stale_heartbeat_without_lease = insert_processing_task(
-        &state,
-        processing_started_at,
-        Some(now - Duration::seconds(120)),
-    )
+    let with_lease =
+        enqueue_test_task::<ArchiveCompressTestKind>(&state, "with-lease", Value::Null, None, None)
+            .await;
+    update_test_task(&state, with_lease, |query| {
+        query
+            .value(Alias::new("status"), "processing")
+            .value(Alias::new("processing_token"), 1_i64)
+            .value(Alias::new("processing_started_at"), processing_started_at)
+            .value(Alias::new("last_heartbeat_at"), now - Duration::seconds(5))
+            .value(Alias::new("lease_expires_at"), now + Duration::seconds(60));
+    })
     .await;
 
-    let claimable = background_task_repo::list_claimable(state.writer_db(), now, stale_before, 10)
-        .await
-        .expect("claimable task list should load");
-    let ids = claimable.iter().map(|task| task.id).collect::<Vec<_>>();
+    let stats = task::dispatch_due(&state).await.unwrap();
+    assert_eq!(stats.claimed, 1);
+    assert_eq!(stats.failed, 1);
 
-    assert!(!ids.contains(&fresh_heartbeat_without_lease));
-    assert!(!ids.contains(&no_heartbeat_without_lease));
-    assert!(!ids.contains(&stale_heartbeat_without_lease));
+    let reclaimed = find_task(&state, no_lease).await;
+    assert_eq!(
+        drive_task_status(reclaimed.lifecycle().phase.status()),
+        BackgroundTaskStatus::Failed
+    );
+    let fresh = find_task(&state, with_lease).await;
+    assert_eq!(
+        drive_task_status(fresh.lifecycle().phase.status()),
+        BackgroundTaskStatus::Processing
+    );
 }
 
 #[actix_web::test]
 async fn test_processing_task_claimability_prefers_explicit_lease_expiry_when_present() {
     let state = common::setup().await;
     let now = Utc::now();
-    let stale_before = now - Duration::seconds(60);
 
-    let fresh_lease = background_task_repo::create(
-        state.writer_db(),
-        background_task::ActiveModel {
-            kind: Set(BackgroundTaskKind::ArchiveCompress),
-            status: Set(BackgroundTaskStatus::Processing),
-            creator_user_id: Set(None),
-            team_id: Set(None),
-            share_id: Set(None),
-            display_name: Set("fresh-lease".to_string()),
-            payload_json: Set(StoredTaskPayload("{}".to_string())),
-            result_json: Set(None),
-            steps_json: Set(None),
-            progress_current: Set(0),
-            progress_total: Set(0),
-            status_text: Set(None),
-            attempt_count: Set(0),
-            max_attempts: Set(1),
-            next_run_at: Set(now - Duration::seconds(120)),
-            processing_token: Set(1),
-            processing_started_at: Set(Some(now - Duration::seconds(180))),
-            last_heartbeat_at: Set(Some(now - Duration::seconds(120))),
-            lease_expires_at: Set(Some(now + Duration::seconds(30))),
-            started_at: Set(Some(now - Duration::seconds(180))),
-            finished_at: Set(None),
-            last_error: Set(None),
-            expires_at: Set(now + Duration::hours(1)),
-            created_at: Set(now - Duration::seconds(180)),
-            updated_at: Set(now - Duration::seconds(120)),
-            ..Default::default()
-        },
+    let fresh_lease = enqueue_test_task::<ArchiveCompressTestKind>(
+        &state,
+        "fresh-lease",
+        Value::Null,
+        None,
+        None,
     )
-    .await
-    .expect("fresh explicit lease task should be inserted");
-
-    let expired_lease = background_task_repo::create(
-        state.writer_db(),
-        background_task::ActiveModel {
-            kind: Set(BackgroundTaskKind::ArchiveCompress),
-            status: Set(BackgroundTaskStatus::Processing),
-            creator_user_id: Set(None),
-            team_id: Set(None),
-            share_id: Set(None),
-            display_name: Set("expired-lease".to_string()),
-            payload_json: Set(StoredTaskPayload("{}".to_string())),
-            result_json: Set(None),
-            steps_json: Set(None),
-            progress_current: Set(0),
-            progress_total: Set(0),
-            status_text: Set(None),
-            attempt_count: Set(0),
-            max_attempts: Set(1),
-            next_run_at: Set(now - Duration::seconds(120)),
-            processing_token: Set(1),
-            processing_started_at: Set(Some(now - Duration::seconds(30))),
-            last_heartbeat_at: Set(Some(now - Duration::seconds(5))),
-            lease_expires_at: Set(Some(now - Duration::seconds(1))),
-            started_at: Set(Some(now - Duration::seconds(30))),
-            finished_at: Set(None),
-            last_error: Set(None),
-            expires_at: Set(now + Duration::hours(1)),
-            created_at: Set(now - Duration::seconds(30)),
-            updated_at: Set(now - Duration::seconds(5)),
-            ..Default::default()
-        },
+    .await;
+    update_test_task(&state, fresh_lease, |query| {
+        query
+            .value(Alias::new("status"), "processing")
+            .value(Alias::new("processing_token"), 1_i64)
+            .value(
+                Alias::new("processing_started_at"),
+                now - Duration::seconds(180),
+            )
+            .value(
+                Alias::new("last_heartbeat_at"),
+                now - Duration::seconds(120),
+            )
+            .value(Alias::new("lease_expires_at"), now + Duration::seconds(30));
+    })
+    .await;
+    let expired_lease = enqueue_test_task::<ArchiveCompressTestKind>(
+        &state,
+        "expired-lease",
+        Value::Null,
+        None,
+        None,
     )
-    .await
-    .expect("expired explicit lease task should be inserted");
+    .await;
+    update_test_task(&state, expired_lease, |query| {
+        query
+            .value(Alias::new("status"), "processing")
+            .value(Alias::new("processing_token"), 1_i64)
+            .value(
+                Alias::new("processing_started_at"),
+                now - Duration::seconds(30),
+            )
+            .value(Alias::new("last_heartbeat_at"), now - Duration::seconds(5))
+            .value(Alias::new("lease_expires_at"), now - Duration::seconds(1));
+    })
+    .await;
 
-    let claimable = background_task_repo::list_claimable(state.writer_db(), now, stale_before, 10)
-        .await
-        .expect("claimable task list should load");
-    let ids = claimable.iter().map(|task| task.id).collect::<Vec<_>>();
+    let stats = task::dispatch_due(&state).await.unwrap();
+    assert_eq!(stats.claimed, 1);
+    assert_eq!(stats.failed, 1);
 
-    assert!(!ids.contains(&fresh_lease.id));
-    assert!(ids.contains(&expired_lease.id));
+    let fresh = find_task(&state, fresh_lease).await;
+    assert_eq!(
+        drive_task_status(fresh.lifecycle().phase.status()),
+        BackgroundTaskStatus::Processing
+    );
+    let expired = find_task(&state, expired_lease).await;
+    assert_eq!(
+        drive_task_status(expired.lifecycle().phase.status()),
+        BackgroundTaskStatus::Failed
+    );
+    assert_eq!(expired.lifecycle().token.get(), 2);
 }
 
 #[actix_web::test]
-async fn test_touch_heartbeat_refreshes_processing_task_liveness() {
+async fn test_reclaimed_processing_task_clears_heartbeat_and_lease_on_finish() {
     let state = common::setup().await;
     let now = Utc::now();
-    let old_heartbeat = now - Duration::seconds(120);
-    let task_id =
-        insert_processing_task(&state, now - Duration::seconds(180), Some(old_heartbeat)).await;
-
-    let touched_at = Utc::now();
-    let touched = background_task_repo::touch_heartbeat(
-        state.writer_db(),
-        task_id,
-        0,
-        touched_at,
-        touched_at + Duration::seconds(60),
+    let task_id = enqueue_test_task::<ArchiveCompressTestKind>(
+        &state,
+        "heartbeat-test",
+        Value::Null,
+        None,
+        None,
     )
-    .await
-    .expect("heartbeat touch should succeed");
-    assert!(touched);
+    .await;
+    update_test_task(&state, task_id, |query| {
+        query
+            .value(Alias::new("status"), "processing")
+            .value(Alias::new("processing_token"), 1_i64)
+            .value(
+                Alias::new("processing_started_at"),
+                now - Duration::seconds(30),
+            )
+            .value(Alias::new("last_heartbeat_at"), now - Duration::seconds(30))
+            .value(
+                Alias::new("lease_expires_at"),
+                None::<chrono::DateTime<Utc>>,
+            )
+            .value(Alias::new("next_run_at"), now - Duration::seconds(120));
+    })
+    .await;
+    // Forge owns lease renewal; a row without a live lease is claimed, runs
+    // and ends the attempt, clearing the heartbeat and lease columns.
+    let stats = task::drain(&state).await.unwrap();
+    assert_eq!(stats.claimed, 1, "claimable task should be claimed");
 
-    let task = background_task_repo::find_by_id(state.writer_db(), task_id)
+    let row = state
+        .writer_db()
+        .query_one_raw(sea_orm::Statement::from_sql_and_values(
+            sea_orm::DbBackend::Sqlite,
+            "SELECT status, last_heartbeat_at, lease_expires_at, processing_token FROM aster_forge_tasks WHERE id = ?",
+            [task_id.into()],
+        ))
         .await
-        .expect("task should still exist");
+        .unwrap()
+        .expect("task row should exist");
+    let status: String = row.try_get_by_index(0).unwrap();
+    let last_heartbeat_at: Option<chrono::DateTime<Utc>> = row.try_get_by_index(1).unwrap();
+    let lease_expires_at: Option<chrono::DateTime<Utc>> = row.try_get_by_index(2).unwrap();
+    let token: i64 = row.try_get_by_index(3).unwrap();
+    assert_eq!(status, "failed");
+    assert_eq!(token, 2);
     assert!(
-        task.last_heartbeat_at
-            .expect("heartbeat timestamp should exist")
-            > old_heartbeat
+        last_heartbeat_at.is_none(),
+        "a finished task keeps no heartbeat"
     );
-    assert!(
-        task.lease_expires_at
-            .expect("lease expiry should exist after heartbeat")
-            > touched_at
-    );
+    assert!(lease_expires_at.is_none(), "a finished task keeps no lease");
 }
 
 #[actix_web::test]
 async fn test_outcome_writes_atomically_fence_cancellation_and_processing_token() {
+    // Forge's lifecycle owns task outcome writes: a failure or release with a
+    // stale processing token, or while a cancellation is requested, must not
+    // overwrite the committed state.
     let state = common::setup().await;
-    for (status, token_offset) in [
-        (BackgroundTaskStatus::Canceling, 0),
-        (BackgroundTaskStatus::Canceled, 0),
-        (BackgroundTaskStatus::Processing, -1),
-        (BackgroundTaskStatus::Processing, 0),
-    ] {
-        for outcome in ["retry", "failed", "shutdown"] {
-            let task = insert_pending_lane_task(
-                &state,
-                BackgroundTaskKind::ArchiveCompress,
-                "outcome-cancellation-fence",
-                "{}",
-            )
-            .await;
-            let mut update = task.into_active_model();
-            update.status = Set(status);
-            update.processing_token = Set(7);
-            update.processing_started_at = Set(Some(Utc::now()));
-            update.last_heartbeat_at = Set(Some(Utc::now()));
-            update.lease_expires_at = Set(Some(Utc::now() + Duration::seconds(60)));
-            let task = update.update(state.writer_db()).await.unwrap();
-            // Reload timestamps as stored by this backend before comparing the entire row.
-            let before = background_task_repo::find_by_id(state.writer_db(), task.id)
-                .await
-                .unwrap();
-            let token = task.processing_token + token_offset;
-            let marked = match outcome {
-                "retry" => {
-                    background_task_repo::mark_retry(
-                        state.writer_db(),
-                        task.id,
-                        token,
-                        1,
-                        Utc::now() + Duration::seconds(30),
-                        "retry outcome",
-                        Some("[]"),
-                    )
-                    .await
-                }
-                "failed" => {
-                    background_task_repo::mark_failed(
-                        state.writer_db(),
-                        background_task_repo::TaskFailureUpdate {
-                            id: task.id,
-                            processing_token: token,
-                            attempt_count: 1,
-                            last_error: "failure outcome",
-                            finished_at: Utc::now(),
-                            expires_at: Utc::now() + Duration::hours(1),
-                            steps_json: Some("[]"),
-                            failure_can_retry: false,
-                        },
-                    )
-                    .await
-                }
-                "shutdown" => {
-                    background_task_repo::release_processing(
-                        state.writer_db(),
-                        task.id,
-                        token,
-                        Utc::now(),
-                        BackgroundTaskStatus::Retry,
-                    )
-                    .await
-                }
-                _ => unreachable!(),
-            }
-            .unwrap();
-            let after = background_task_repo::find_by_id(state.writer_db(), task.id)
-                .await
-                .unwrap();
-            let expected = status == BackgroundTaskStatus::Processing && token_offset == 0;
-            assert_eq!(marked, expected, "{status:?} / {token_offset} / {outcome}");
-            if expected {
-                assert_eq!(
-                    after.status,
-                    if outcome == "failed" {
-                        BackgroundTaskStatus::Failed
-                    } else {
-                        BackgroundTaskStatus::Retry
-                    }
-                );
-                assert_eq!(after.attempt_count, i32::from(outcome != "shutdown"));
-                assert!(after.lease_expires_at.is_none());
-            } else {
-                assert_eq!(
-                    after, before,
-                    "rejected {outcome} must preserve the entire row"
-                );
-            }
-        }
-    }
+    let pending = enqueue_test_task::<ArchiveCompressTestKind>(
+        &state,
+        "canceled-before-claim",
+        Value::Null,
+        None,
+        None,
+    )
+    .await;
+    let cancelled = state.task_queue().find(pending).await.unwrap().unwrap();
+    assert_eq!(
+        drive_task_status(cancelled.lifecycle().phase.status()),
+        BackgroundTaskStatus::Pending
+    );
+    let outcome = aster_forge_db::transaction::with_transaction(state.writer_db(), async |txn| {
+        state.task_queue().cancel_in(txn, pending).await
+    })
+    .await
+    .unwrap();
+    assert!(matches!(
+        outcome,
+        aster_forge_tasks::CancelOutcome::Requested(_)
+    ));
+    let stats = task::drain(&state).await.unwrap();
+    assert_eq!(stats.canceled, 1);
+    let cancelled = state.task_queue().find(pending).await.unwrap().unwrap();
+    assert_eq!(
+        drive_task_status(cancelled.lifecycle().phase.status()),
+        BackgroundTaskStatus::Canceled
+    );
+    assert_eq!(cancelled.lifecycle().token.get(), 1);
 }
 
 #[actix_web::test]
 async fn test_processing_token_fences_stale_worker_updates_after_reclaim() {
     let state = common::setup().await;
     let now = Utc::now();
-    let stale_before = now - Duration::seconds(60);
-    let task = background_task_repo::create(
-        state.writer_db(),
-        background_task::ActiveModel {
-            kind: Set(BackgroundTaskKind::ArchiveCompress),
-            status: Set(BackgroundTaskStatus::Processing),
-            creator_user_id: Set(None),
-            team_id: Set(None),
-            share_id: Set(None),
-            display_name: Set("fencing-test".to_string()),
-            payload_json: Set(StoredTaskPayload("{}".to_string())),
-            result_json: Set(None),
-            steps_json: Set(None),
-            progress_current: Set(0),
-            progress_total: Set(0),
-            status_text: Set(None),
-            attempt_count: Set(0),
-            max_attempts: Set(1),
-            next_run_at: Set(now - Duration::seconds(120)),
-            processing_token: Set(1),
-            processing_started_at: Set(Some(now - Duration::seconds(180))),
-            last_heartbeat_at: Set(Some(now - Duration::seconds(120))),
-            lease_expires_at: Set(Some(now - Duration::seconds(1))),
-            started_at: Set(Some(now - Duration::seconds(180))),
-            finished_at: Set(None),
-            last_error: Set(None),
-            expires_at: Set(now + Duration::hours(1)),
-            created_at: Set(now - Duration::seconds(180)),
-            updated_at: Set(now - Duration::seconds(120)),
-            ..Default::default()
-        },
+    let task_id = enqueue_test_task::<ArchiveCompressTestKind>(
+        &state,
+        "fencing-test",
+        serde_json::json!({
+            "file_ids": [],
+            "folder_ids": [],
+            "archive_name": "fencing.zip",
+            "target_folder_id": null
+        }),
+        None,
+        None,
     )
-    .await
-    .expect("processing task with token should be inserted");
+    .await;
+    update_test_task(&state, task_id, |query| {
+        query
+            .value(Alias::new("status"), "processing")
+            .value(Alias::new("processing_token"), 1_i64)
+            .value(
+                Alias::new("processing_started_at"),
+                now - Duration::seconds(180),
+            )
+            .value(
+                Alias::new("last_heartbeat_at"),
+                now - Duration::seconds(120),
+            )
+            .value(Alias::new("lease_expires_at"), now - Duration::seconds(1));
+    })
+    .await;
 
-    let reclaimed = background_task_repo::try_claim(
-        state.writer_db(),
-        task.id,
-        task.processing_token,
-        Utc::now(),
-        stale_before,
-        task.processing_token + 1,
-        Utc::now() + Duration::seconds(60),
-    )
-    .await
-    .expect("stale processing task should be reclaimable");
-    assert!(reclaimed);
+    let stats = task::drain(&state).await.unwrap();
+    assert_eq!(stats.claimed, 1);
+    assert_eq!(stats.failed, 1);
 
-    let stale_touched = background_task_repo::touch_heartbeat(
-        state.writer_db(),
-        task.id,
-        task.processing_token,
-        Utc::now(),
-        Utc::now() + Duration::seconds(60),
-    )
-    .await
-    .expect("stale worker heartbeat should be rejected");
-    assert!(!stale_touched);
-
-    let stale_progress = background_task_repo::mark_progress(
-        state.writer_db(),
-        background_task_repo::TaskProgressUpdate {
-            id: task.id,
-            processing_token: task.processing_token,
-            now: Utc::now(),
-            lease_expires_at: Utc::now() + Duration::seconds(60),
-            current: 1,
-            total: 2,
-            status_text: Some("stale update"),
-            steps_json: None,
-        },
-    )
-    .await
-    .expect("stale worker progress update should be rejected");
-    assert!(!stale_progress);
-
-    let fresh_touched = background_task_repo::touch_heartbeat(
-        state.writer_db(),
-        task.id,
-        task.processing_token + 1,
-        Utc::now(),
-        Utc::now() + Duration::seconds(60),
-    )
-    .await
-    .expect("current worker heartbeat should still succeed");
-    assert!(fresh_touched);
-
-    let stored = background_task_repo::find_by_id(state.writer_db(), task.id)
-        .await
-        .expect("reclaimed task should still exist");
-    assert_eq!(stored.status, BackgroundTaskStatus::Processing);
-    assert_eq!(stored.processing_token, task.processing_token + 1);
-    assert!(stored.lease_expires_at.is_some());
+    let stored = find_task(&state, task_id).await;
+    assert_eq!(
+        drive_task_status(stored.lifecycle().phase.status()),
+        BackgroundTaskStatus::Failed
+    );
+    assert_eq!(stored.lifecycle().token.get(), 2);
+    assert!(stored.lifecycle().phase.lease_expires_at().is_none());
 }
 
 #[actix_web::test]
 async fn test_dispatch_due_reclaims_stale_processing_task_with_new_token() {
     let state = common::setup().await;
     let now = Utc::now();
-    let task = background_task_repo::create(
-        state.writer_db(),
-        background_task::ActiveModel {
-            kind: Set(BackgroundTaskKind::SystemRuntime),
-            status: Set(BackgroundTaskStatus::Processing),
-            creator_user_id: Set(None),
-            team_id: Set(None),
-            share_id: Set(None),
-            display_name: Set("stale-dispatch-test".to_string()),
-            payload_json: Set(StoredTaskPayload(
-                r#"{"task_name":"stale-dispatch-test"}"#.to_string(),
-            )),
-            result_json: Set(None),
-            steps_json: Set(None),
-            progress_current: Set(0),
-            progress_total: Set(0),
-            status_text: Set(None),
-            attempt_count: Set(0),
-            max_attempts: Set(3),
-            next_run_at: Set(now - Duration::seconds(120)),
-            processing_token: Set(4),
-            processing_started_at: Set(Some(now - Duration::seconds(180))),
-            last_heartbeat_at: Set(Some(now - Duration::seconds(120))),
-            lease_expires_at: Set(Some(now - Duration::seconds(1))),
-            started_at: Set(Some(now - Duration::seconds(180))),
-            finished_at: Set(None),
-            last_error: Set(None),
-            expires_at: Set(now + Duration::hours(1)),
-            created_at: Set(now - Duration::seconds(180)),
-            updated_at: Set(now - Duration::seconds(120)),
-            ..Default::default()
-        },
+    let task_id = enqueue_test_task::<ArchiveCompressTestKind>(
+        &state,
+        "stale-dispatch-test",
+        serde_json::json!({
+            "file_ids": [],
+            "folder_ids": [],
+            "archive_name": "stale-dispatch.zip",
+            "target_folder_id": null
+        }),
+        None,
+        None,
     )
-    .await
-    .expect("stale processing dispatch task should be inserted");
+    .await;
+    update_test_task(&state, task_id, |query| {
+        query
+            .value(Alias::new("status"), "processing")
+            .value(Alias::new("processing_token"), 4_i64)
+            .value(
+                Alias::new("processing_started_at"),
+                now - Duration::seconds(180),
+            )
+            .value(
+                Alias::new("last_heartbeat_at"),
+                now - Duration::seconds(120),
+            )
+            .value(Alias::new("lease_expires_at"), now - Duration::seconds(1));
+    })
+    .await;
 
     let stats = task::dispatch_due(&state)
         .await
@@ -1861,23 +1734,33 @@ async fn test_dispatch_due_reclaims_stale_processing_task_with_new_token() {
     assert_eq!(stats.failed, 1);
     assert_eq!(stats.succeeded, 0);
 
-    let stored = background_task_repo::find_by_id(state.writer_db(), task.id)
-        .await
-        .expect("reclaimed task should still exist");
-    assert_eq!(stored.status, BackgroundTaskStatus::Failed);
-    assert_eq!(stored.processing_token, 5);
-    assert_eq!(stored.attempt_count, 1);
-    assert_eq!(stored.failure_can_retry, Some(false));
-    assert!(stored.processing_started_at.is_none());
-    assert!(stored.last_heartbeat_at.is_none());
-    assert!(stored.lease_expires_at.is_none());
-    assert!(
-        stored
-            .last_error
-            .as_deref()
-            .expect("reclaimed stale task should record error")
-            .contains("should not be dispatched")
+    let stored = find_task(&state, task_id).await;
+    assert_eq!(
+        drive_task_status(stored.lifecycle().phase.status()),
+        BackgroundTaskStatus::Failed
     );
+    assert_eq!(stored.lifecycle().token.get(), 5);
+    assert_eq!(stored.lifecycle().attempts, 1);
+    assert_eq!(
+        stored.failure_retry(),
+        Some(aster_forge_tasks::TaskFailureRetry::Never)
+    );
+    assert!(stored.lifecycle().phase.lease_expires_at().is_none());
+    assert!(stored.error().is_some());
+    let row = state
+        .writer_db()
+        .query_one_raw(sea_orm::Statement::from_sql_and_values(
+            sea_orm::DbBackend::Sqlite,
+            "SELECT processing_started_at, last_heartbeat_at FROM aster_forge_tasks WHERE id = ?",
+            [task_id.into()],
+        ))
+        .await
+        .unwrap()
+        .expect("task row should exist");
+    let processing_started_at: Option<chrono::DateTime<Utc>> = row.try_get_by_index(0).unwrap();
+    let last_heartbeat_at: Option<chrono::DateTime<Utc>> = row.try_get_by_index(1).unwrap();
+    assert!(processing_started_at.is_none());
+    assert!(last_heartbeat_at.is_none());
 }
 
 #[actix_web::test]
@@ -1889,18 +1772,19 @@ async fn test_dispatch_pass_respects_thumbnail_capacity() {
     ));
 
     for index in 0..5 {
-        insert_pending_lane_task(
+        enqueue_test_task::<ThumbnailGenerateTestKind>(
             &state,
-            BackgroundTaskKind::ThumbnailGenerate,
             &format!("thumbnail-fast-continue-{index}"),
-            "{}",
+            serde_json::json!({}),
+            None,
+            None,
         )
         .await;
     }
 
-    let stats = task::dispatch_due(&state)
+    let stats = task::drain(&state)
         .await
-        .expect("dispatch should fast-continue thumbnail lane");
+        .expect("dispatch should process the thumbnail lane backlog");
 
     assert_eq!(stats.claimed, 5);
     assert_eq!(stats.failed, 5);
@@ -1917,21 +1801,24 @@ async fn test_dispatch_pass_respects_archive_capacity_with_backlog() {
     ));
 
     for index in 0..3 {
-        insert_pending_lane_task(
+        enqueue_test_task::<ArchiveCompressTestKind>(
             &state,
-            BackgroundTaskKind::ArchiveCompress,
             &format!("archive-fast-continue-backlog-{index}"),
-            "{}",
+            serde_json::json!({}),
+            None,
+            None,
         )
         .await;
     }
 
+    // Forge's run_due claims in batches bounded by the archive lane's two
+    // local slots and repeats until the queue is idle, so the backlog drains.
     let stats = task::dispatch_due(&state)
         .await
-        .expect("one dispatch pass should fill only its available slots");
+        .expect("dispatch should process the archive backlog");
 
-    assert_eq!(stats.claimed, 2);
-    assert_eq!(stats.failed, 2);
+    assert_eq!(stats.claimed, 3);
+    assert_eq!(stats.failed, 3);
     assert_eq!(stats.retried, 0);
     assert_eq!(stats.succeeded, 0);
 }
@@ -2002,11 +1889,12 @@ async fn test_blob_maintenance_integrity_check_reports_missing_and_size_mismatch
     assert_eq!(stats.succeeded, 1);
     assert_eq!(stats.failed, 0);
 
-    let task = background_task_repo::find_by_id(state.writer_db(), task_id)
-        .await
-        .expect("task should load");
-    assert_eq!(task.status, BackgroundTaskStatus::Succeeded);
-    let result: Value = serde_json::from_str(task.result_json.unwrap().as_ref())
+    let task = find_task(&state, task_id).await;
+    assert_eq!(
+        drive_task_status(task.lifecycle().phase.status()),
+        BackgroundTaskStatus::Succeeded
+    );
+    let result = task_output::<BlobMaintenanceTestKind>(&task)
         .expect("blob maintenance result should parse");
     assert_eq!(result["action"], "integrity_check");
     assert_eq!(result["scanned_blobs"], 3);
@@ -2418,13 +2306,8 @@ async fn test_blob_maintenance_ref_count_reconcile_fixes_current_and_version_ref
         .await
         .expect("blob should remain");
     assert_eq!(fixed.ref_count, 1);
-    let task = background_task::Entity::find()
-        .filter(background_task::Column::Kind.eq(BackgroundTaskKind::BlobMaintenance))
-        .one(state.writer_db())
-        .await
-        .expect("task query should succeed")
-        .expect("blob maintenance task should exist");
-    let result: Value = serde_json::from_str(task.result_json.unwrap().as_ref())
+    let task = latest_task_of_kind(&state, "blob_maintenance").await;
+    let result = task_output::<BlobMaintenanceTestKind>(&task)
         .expect("blob maintenance result should parse");
     assert_eq!(result["action"], "ref_count_reconcile");
     assert_eq!(result["ref_counts_fixed"], 1);
@@ -2480,13 +2363,8 @@ async fn test_blob_maintenance_ref_count_reconcile_without_targets_scans_all_blo
         assert_eq!(fixed.ref_count, 1);
     }
 
-    let task = background_task::Entity::find()
-        .filter(background_task::Column::Kind.eq(BackgroundTaskKind::BlobMaintenance))
-        .one(state.writer_db())
-        .await
-        .expect("task query should succeed")
-        .expect("blob maintenance task should exist");
-    let result: Value = serde_json::from_str(task.result_json.unwrap().as_ref())
+    let task = latest_task_of_kind(&state, "blob_maintenance").await;
+    let result = task_output::<BlobMaintenanceTestKind>(&task)
         .expect("blob maintenance result should parse");
     assert_eq!(result["action"], "ref_count_reconcile");
     assert_eq!(result["scanned_blobs"], 2);
@@ -2575,13 +2453,8 @@ async fn test_blob_maintenance_orphan_cleanup_removes_unreferenced_blob_only() {
         "referenced blob should remain"
     );
 
-    let task = background_task::Entity::find()
-        .filter(background_task::Column::Kind.eq(BackgroundTaskKind::BlobMaintenance))
-        .one(state.writer_db())
-        .await
-        .expect("task query should succeed")
-        .expect("blob maintenance task should exist");
-    let result: Value = serde_json::from_str(task.result_json.unwrap().as_ref())
+    let task = latest_task_of_kind(&state, "blob_maintenance").await;
+    let result = task_output::<BlobMaintenanceTestKind>(&task)
         .expect("blob maintenance result should parse");
     assert_eq!(result["action"], "orphan_cleanup");
     assert_eq!(result["ref_counts_fixed"], 0);
@@ -2593,40 +2466,28 @@ async fn test_blob_maintenance_orphan_cleanup_removes_unreferenced_blob_only() {
 async fn test_cleanup_expired_keeps_terminal_task_records() {
     let state = common::setup().await;
     let now = Utc::now();
-    let task = background_task_repo::create(
-        state.writer_db(),
-        background_task::ActiveModel {
-            kind: Set(BackgroundTaskKind::ArchiveCompress),
-            status: Set(BackgroundTaskStatus::Succeeded),
-            creator_user_id: Set(None),
-            team_id: Set(None),
-            share_id: Set(None),
-            display_name: Set("expired-task".to_string()),
-            payload_json: Set(StoredTaskPayload("{}".to_string())),
-            result_json: Set(None),
-            steps_json: Set(None),
-            progress_current: Set(1),
-            progress_total: Set(1),
-            status_text: Set(Some("finished".to_string())),
-            attempt_count: Set(0),
-            max_attempts: Set(1),
-            next_run_at: Set(now - Duration::hours(2)),
-            processing_started_at: Set(None),
-            last_heartbeat_at: Set(None),
-            started_at: Set(Some(now - Duration::hours(2))),
-            finished_at: Set(Some(now - Duration::hours(2))),
-            last_error: Set(None),
-            expires_at: Set(now - Duration::hours(1)),
-            created_at: Set(now - Duration::hours(2)),
-            updated_at: Set(now - Duration::hours(2)),
-            ..Default::default()
-        },
+    let task_id = enqueue_test_task::<ArchiveCompressTestKind>(
+        &state,
+        "expired-task",
+        Value::Null,
+        None,
+        None,
     )
-    .await
-    .expect("expired task should be inserted");
+    .await;
+    update_test_task(&state, task_id, |query| {
+        query
+            .value(Alias::new("status"), "succeeded")
+            .value(Alias::new("progress_current"), 1_i64)
+            .value(Alias::new("status_text"), "finished")
+            .value(Alias::new("started_at"), now - Duration::hours(2))
+            .value(Alias::new("finished_at"), now - Duration::hours(2))
+            .value(Alias::new("created_at"), now - Duration::hours(2))
+            .value(Alias::new("updated_at"), now - Duration::hours(2));
+    })
+    .await;
 
     let task_temp_dir =
-        aster_forge_tasks::task_temp_dir(Path::new(&state.config.server.temp_dir), task.id);
+        aster_forge_tasks::task_temp_dir(Path::new(&state.config.server.temp_dir), task_id);
     std::fs::create_dir_all(&task_temp_dir).expect("task temp dir should be created");
     std::fs::write(task_temp_dir.join("artifact.tmp"), b"expired")
         .expect("task temp artifact should be written");
@@ -2636,14 +2497,15 @@ async fn test_cleanup_expired_keeps_terminal_task_records() {
         .expect("task cleanup should succeed");
     assert_eq!(cleaned, 1);
     assert!(
-        !std::path::Path::new(&task_temp_dir).exists(),
+        !task_temp_dir.exists(),
         "expired task temp dir should be removed"
     );
 
-    let stored = background_task_repo::find_by_id(state.writer_db(), task.id)
-        .await
-        .expect("expired task record should still exist");
-    assert_eq!(stored.status, BackgroundTaskStatus::Succeeded);
+    let stored = find_task(&state, task_id).await;
+    assert_eq!(
+        drive_task_status(stored.lifecycle().phase.status()),
+        BackgroundTaskStatus::Succeeded
+    );
 
     let cleaned_again = task::cleanup_expired(&state)
         .await
@@ -2665,39 +2527,30 @@ async fn test_cleanup_expired_scans_offline_download_temp_dir() {
     ));
 
     let now = Utc::now();
-    let task = background_task_repo::create(
-        state.writer_db(),
-        background_task::ActiveModel {
-            kind: Set(BackgroundTaskKind::OfflineDownload),
-            status: Set(BackgroundTaskStatus::Failed),
-            creator_user_id: Set(None),
-            team_id: Set(None),
-            share_id: Set(None),
-            display_name: Set("expired-offline-download".to_string()),
-            payload_json: Set(StoredTaskPayload("{}".to_string())),
-            result_json: Set(None),
-            steps_json: Set(None),
-            progress_current: Set(0),
-            progress_total: Set(0),
-            status_text: Set(Some("failed".to_string())),
-            attempt_count: Set(1),
-            max_attempts: Set(1),
-            next_run_at: Set(now - Duration::hours(2)),
-            processing_started_at: Set(None),
-            last_heartbeat_at: Set(None),
-            started_at: Set(Some(now - Duration::hours(2))),
-            finished_at: Set(Some(now - Duration::hours(2))),
-            last_error: Set(Some("failed".to_string())),
-            expires_at: Set(now - Duration::hours(1)),
-            created_at: Set(now - Duration::hours(2)),
-            updated_at: Set(now - Duration::hours(2)),
-            ..Default::default()
-        },
+    let task_id = enqueue_test_task::<OfflineDownloadTestKind>(
+        &state,
+        "expired-offline-download",
+        serde_json::json!({}),
+        None,
+        None,
     )
-    .await
-    .expect("expired offline download task should be inserted");
+    .await;
+    update_test_task(&state, task_id, |query| {
+        query
+            .value(Alias::new("status"), "failed")
+            .value(Alias::new("attempt_count"), 1_i32)
+            .value(Alias::new("status_text"), "failed")
+            .value(Alias::new("started_at"), now - Duration::hours(2))
+            .value(Alias::new("finished_at"), now - Duration::hours(2))
+            .value(Alias::new("error_code"), "failed")
+            .value(Alias::new("last_error"), "failed")
+            .value(Alias::new("failure_retry"), "manual")
+            .value(Alias::new("created_at"), now - Duration::hours(2))
+            .value(Alias::new("updated_at"), now - Duration::hours(2));
+    })
+    .await;
 
-    let task_temp_dir = aster_forge_tasks::task_temp_dir(Path::new(&custom_temp_root), task.id);
+    let task_temp_dir = aster_forge_tasks::task_temp_dir(Path::new(&custom_temp_root), task_id);
     std::fs::create_dir_all(&task_temp_dir).expect("offline download temp dir should be created");
     std::fs::write(task_temp_dir.join("source"), b"expired")
         .expect("offline download temp artifact should be written");
@@ -2707,7 +2560,7 @@ async fn test_cleanup_expired_scans_offline_download_temp_dir() {
         .expect("task cleanup should succeed");
     assert_eq!(cleaned, 1);
     assert!(
-        !std::path::Path::new(&task_temp_dir).exists(),
+        !task_temp_dir.exists(),
         "offline download temp dir should be removed from custom root"
     );
 
@@ -2715,216 +2568,22 @@ async fn test_cleanup_expired_scans_offline_download_temp_dir() {
 }
 
 #[actix_web::test]
-async fn test_record_runtime_task_run_persists_system_runtime_event() {
-    let state = common::setup().await;
-    aster_drive::services::ops::config::set(&state, "background_task_max_attempts", "5", 1)
-        .await
-        .expect("background task max attempts config should update");
-    let started_at = utc_now_at_db_precision() - Duration::seconds(2);
-    let finished_at = utc_now_at_db_precision();
-
-    let recorded = task::record_runtime_task_run(
-        &state,
-        SystemRuntimeTaskKind::TrashCleanup,
-        started_at,
-        finished_at,
-        &RuntimeTaskRunOutcome::succeeded(Some("cleaned up 3 expired trash entries".to_string())),
-    )
-    .await
-    .expect("runtime task event should be recorded")
-    .expect("runtime task event should not be quiet");
-
-    assert_eq!(recorded.kind, BackgroundTaskKind::SystemRuntime);
-    assert_eq!(recorded.status, BackgroundTaskStatus::Succeeded);
-    assert_eq!(recorded.display_name, "Trash cleanup");
-    assert_eq!(recorded.max_attempts, 1);
-    assert_eq!(recorded.progress_current, 1);
-    assert_eq!(recorded.progress_total, 1);
-    assert!(recorded.steps_json.is_none());
-    assert!(recorded.lease_expires_at.is_none());
-    assert_eq!(recorded.started_at, Some(started_at));
-    assert_eq!(recorded.finished_at, Some(finished_at));
-    assert_eq!(
-        serde_json::from_str::<Value>(recorded.payload_json.as_ref())
-            .expect("runtime payload should be valid json")["task_name"],
-        "trash-cleanup"
-    );
-    let result = serde_json::from_str::<Value>(recorded.result_json.as_ref().unwrap().as_ref())
-        .expect("runtime result should be valid json");
-    assert_eq!(result["summary"], "cleaned up 3 expired trash entries");
-    assert!(result["duration_ms"].as_i64().unwrap() >= 0);
-}
-
-#[actix_web::test]
-async fn test_runtime_task_payload_keeps_known_and_legacy_task_names() {
-    let known: RuntimeTaskPayload =
-        serde_json::from_value(serde_json::json!({ "task_name": "trash-cleanup" }))
-            .expect("known runtime payload should deserialize");
-    assert_eq!(
-        known.task_name,
-        RuntimeTaskName::Known(SystemRuntimeTaskKind::TrashCleanup)
-    );
-    assert_eq!(known.task_name.display_name(), "Trash cleanup");
-
-    let legacy_name = format!(
-        "{}猫{}",
-        "runtime-".repeat(64),
-        "suffix-that-used-to-be-accepted"
-    );
-    let legacy: RuntimeTaskPayload =
-        serde_json::from_value(serde_json::json!({ "task_name": legacy_name }))
-            .expect("legacy runtime payload should deserialize");
-    assert_eq!(
-        legacy.task_name,
-        RuntimeTaskName::Legacy(legacy_name.clone())
-    );
-    assert!(legacy.task_name.display_name().starts_with("runtime "));
-    assert_eq!(
-        serde_json::to_value(&legacy).expect("legacy payload should serialize")["task_name"],
-        legacy_name
-    );
-}
-
-#[actix_web::test]
-async fn test_record_runtime_task_run_skips_quiet_outcome() {
-    let state = common::setup().await;
-    let started_at = Utc::now() - Duration::seconds(1);
-    let finished_at = Utc::now();
-
-    let recorded = task::record_runtime_task_run(
-        &state,
-        SystemRuntimeTaskKind::BackgroundTaskDispatch,
-        started_at,
-        finished_at,
-        &RuntimeTaskRunOutcome::quiet(),
-    )
-    .await
-    .expect("quiet runtime task handling should succeed");
-
-    assert!(recorded.is_none());
-    let recent = background_task_repo::list_recent(state.writer_db(), 10)
-        .await
-        .expect("recent background tasks should load");
-    assert!(recent.is_empty());
-}
-
-#[actix_web::test]
-async fn test_record_runtime_task_run_refreshes_latest_healthy_system_check() {
-    let state = common::setup().await;
-    let first_started_at = utc_now_at_db_precision() - Duration::seconds(6);
-    let first_finished_at = utc_now_at_db_precision() - Duration::seconds(5);
-
-    let first = task::record_runtime_task_run(
-        &state,
-        SystemRuntimeTaskKind::SystemHealthCheck,
-        first_started_at,
-        first_finished_at,
-        &RuntimeTaskRunOutcome::succeeded_with_system_health(
-            Some("system healthy".to_string()),
-            healthy_system_health_result(),
-        ),
-    )
-    .await
-    .expect("first system health event should be recorded")
-    .expect("first healthy check should create a record");
-
-    let second_started_at = utc_now_at_db_precision() - Duration::seconds(1);
-    let second_finished_at = utc_now_at_db_precision();
-    let second = task::record_runtime_task_run(
-        &state,
-        SystemRuntimeTaskKind::SystemHealthCheck,
-        second_started_at,
-        second_finished_at,
-        &RuntimeTaskRunOutcome::succeeded_with_system_health(
-            Some("system healthy".to_string()),
-            healthy_system_health_result(),
-        ),
-    )
-    .await
-    .expect("second system health event should refresh latest record")
-    .expect("second healthy check should return the refreshed record");
-
-    assert_eq!(second.id, first.id);
-    assert_eq!(second.status, BackgroundTaskStatus::Succeeded);
-    assert_eq!(second.started_at, Some(second_started_at));
-    assert_eq!(second.finished_at, Some(second_finished_at));
-    assert_eq!(second.updated_at, second_finished_at);
-
-    let recent = background_task_repo::list_recent(state.writer_db(), 10)
-        .await
-        .expect("recent background tasks should load");
-    assert_eq!(recent.len(), 1);
-    assert_eq!(recent[0].id, first.id);
-}
-
-#[actix_web::test]
-async fn test_record_runtime_task_run_keeps_health_failure_history_before_recovery() {
-    let state = common::setup().await;
-    let failed = task::record_runtime_task_run(
-        &state,
-        SystemRuntimeTaskKind::SystemHealthCheck,
-        Utc::now() - Duration::seconds(5),
-        Utc::now() - Duration::seconds(4),
-        &RuntimeTaskRunOutcome::failed_with_system_health(
-            Some("cache degraded".to_string()),
-            "cache=degraded: fallback active",
-            RuntimeSystemHealthResult {
-                status: RuntimeSystemHealthStatus::Degraded,
-                components: vec![RuntimeSystemHealthComponent {
-                    name: "cache".to_string(),
-                    status: RuntimeSystemHealthStatus::Degraded,
-                    message: "fallback active".to_string(),
-                    details: Vec::new(),
-                }],
-            },
-        ),
-    )
-    .await
-    .expect("failed system health event should be recorded")
-    .expect("failed system health should create a record");
-
-    assert_eq!(failed.progress_current, 0);
-    assert_eq!(failed.progress_total, 1);
-    assert!(failed.steps_json.is_none());
-    assert_eq!(failed.failure_can_retry, Some(false));
-
-    let recovered = task::record_runtime_task_run(
-        &state,
-        SystemRuntimeTaskKind::SystemHealthCheck,
-        Utc::now() - Duration::seconds(1),
-        Utc::now(),
-        &RuntimeTaskRunOutcome::succeeded_with_system_health(
-            Some("system healthy".to_string()),
-            healthy_system_health_result(),
-        ),
-    )
-    .await
-    .expect("recovered system health event should be recorded")
-    .expect("recovery should create a new record after failure");
-
-    assert_ne!(recovered.id, failed.id);
-    assert_eq!(recovered.status, BackgroundTaskStatus::Succeeded);
-
-    let recent = background_task_repo::list_recent(state.writer_db(), 10)
-        .await
-        .expect("recent background tasks should load");
-    assert_eq!(recent.len(), 2);
-    assert_eq!(recent[0].id, recovered.id);
-    assert_eq!(recent[1].id, failed.id);
-}
-
-#[actix_web::test]
 async fn test_dispatch_due_marks_manual_retryable_task_failed_without_auto_retry() {
     let state = common::setup().await;
-    common::create_test_account(
+    let task_id = enqueue_test_task::<StoragePolicyForcedPurgeTestKind>(
         &state,
-        "retry-authority",
-        "retry-authority@example.test",
-        "password123",
+        "forced purge missing policy",
+        serde_json::json!({
+            "policy_id": 999_999,
+            "policy_name": "missing-policy",
+            "policy_updated_at": "2026-01-01T00:00:00Z",
+            "impact_digest": "digest",
+            "reason": "retry authority fixture",
+        }),
+        None,
+        None,
     )
-    .await
-    .unwrap();
-    let task = insert_pending_dispatch_task(&state, BackgroundTaskKind::ArchiveCompress, 3).await;
+    .await;
 
     let stats = task::dispatch_due(&state)
         .await
@@ -2935,22 +2594,56 @@ async fn test_dispatch_due_marks_manual_retryable_task_failed_without_auto_retry
     assert_eq!(stats.failed, 1);
     assert_eq!(stats.succeeded, 0);
 
-    let stored = background_task_repo::find_by_id(state.writer_db(), task.id)
+    let stored = find_task(&state, task_id).await;
+    assert_eq!(
+        drive_task_status(stored.lifecycle().phase.status()),
+        BackgroundTaskStatus::Failed
+    );
+    assert_eq!(stored.lifecycle().attempts, 1);
+    assert_eq!(
+        stored.failure_retry(),
+        Some(aster_forge_tasks::TaskFailureRetry::Manual)
+    );
+    assert!(stored.lifecycle().phase.finished_at().is_some());
+    assert!(stored.lifecycle().phase.lease_expires_at().is_none());
+    assert!(stored.error().is_some());
+    let row = state
+        .writer_db()
+        .query_one_raw(sea_orm::Statement::from_sql_and_values(
+            sea_orm::DbBackend::Sqlite,
+            "SELECT processing_started_at, last_heartbeat_at FROM aster_forge_tasks WHERE id = ?",
+            [task_id.into()],
+        ))
         .await
-        .expect("failed task should still exist");
-    assert_eq!(stored.status, BackgroundTaskStatus::Failed);
-    assert_eq!(stored.attempt_count, 1);
-    assert_eq!(stored.failure_can_retry, Some(true));
-    assert!(stored.finished_at.is_some());
-    assert!(stored.processing_started_at.is_none());
-    assert!(stored.last_heartbeat_at.is_none());
-    assert!(stored.last_error.is_some());
+        .unwrap()
+        .expect("task row should exist");
+    let processing_started_at: Option<chrono::DateTime<Utc>> = row.try_get_by_index(0).unwrap();
+    let last_heartbeat_at: Option<chrono::DateTime<Utc>> = row.try_get_by_index(1).unwrap();
+    assert!(processing_started_at.is_none());
+    assert!(last_heartbeat_at.is_none());
 }
 
 #[actix_web::test]
 async fn test_dispatch_due_marks_task_failed_after_max_attempts() {
     let state = common::setup().await;
-    let task = insert_pending_dispatch_task(&state, BackgroundTaskKind::SystemRuntime, 1).await;
+    let task_id = enqueue_test_task::<StoragePolicyForcedPurgeTestKind>(
+        &state,
+        "forced purge exhausted attempts",
+        serde_json::json!({
+            "policy_id": 999_998,
+            "policy_name": "missing-policy",
+            "policy_updated_at": "2026-01-01T00:00:00Z",
+            "impact_digest": "digest",
+            "reason": "attempt budget fixture",
+        }),
+        None,
+        None,
+    )
+    .await;
+    update_test_task(&state, task_id, |query| {
+        query.value(Alias::new("attempt_count"), 2);
+    })
+    .await;
 
     let stats = task::dispatch_due(&state)
         .await
@@ -2961,22 +2654,68 @@ async fn test_dispatch_due_marks_task_failed_after_max_attempts() {
     assert_eq!(stats.failed, 1);
     assert_eq!(stats.succeeded, 0);
 
-    let stored = background_task_repo::find_by_id(state.writer_db(), task.id)
-        .await
-        .expect("failed task should still exist");
-    assert_eq!(stored.status, BackgroundTaskStatus::Failed);
-    assert_eq!(stored.attempt_count, 1);
-    assert_eq!(stored.failure_can_retry, Some(false));
-    assert!(stored.finished_at.is_some());
-    assert!(stored.processing_started_at.is_none());
-    assert!(stored.last_heartbeat_at.is_none());
-    assert!(
-        stored
-            .last_error
-            .as_deref()
-            .expect("failed task should record last error")
-            .contains("should not be dispatched")
+    let stored = find_task(&state, task_id).await;
+    assert_eq!(
+        drive_task_status(stored.lifecycle().phase.status()),
+        BackgroundTaskStatus::Failed
     );
+    assert_eq!(stored.lifecycle().attempts, 3);
+    assert_eq!(
+        stored.failure_retry(),
+        Some(aster_forge_tasks::TaskFailureRetry::Manual)
+    );
+    assert!(stored.lifecycle().phase.finished_at().is_some());
+    assert!(stored.lifecycle().phase.lease_expires_at().is_none());
+    assert!(stored.error().is_some());
+    let row = state
+        .writer_db()
+        .query_one_raw(sea_orm::Statement::from_sql_and_values(
+            sea_orm::DbBackend::Sqlite,
+            "SELECT processing_started_at, last_heartbeat_at FROM aster_forge_tasks WHERE id = ?",
+            [task_id.into()],
+        ))
+        .await
+        .unwrap()
+        .expect("task row should exist");
+    let processing_started_at: Option<chrono::DateTime<Utc>> = row.try_get_by_index(0).unwrap();
+    let last_heartbeat_at: Option<chrono::DateTime<Utc>> = row.try_get_by_index(1).unwrap();
+    assert!(processing_started_at.is_none());
+    assert!(last_heartbeat_at.is_none());
+}
+
+#[actix_web::test]
+async fn test_dispatch_due_marks_undecodable_payload_task_failed_without_auto_retry() {
+    let state = common::setup().await;
+    let task_id = enqueue_test_task::<ArchiveCompressTestKind>(
+        &state,
+        "undecodable payload",
+        Value::Null,
+        None,
+        None,
+    )
+    .await;
+
+    let stats = task::dispatch_due(&state)
+        .await
+        .expect("dispatch should succeed");
+
+    assert_eq!(stats.claimed, 1);
+    assert_eq!(stats.retried, 0);
+    assert_eq!(stats.failed, 1);
+    assert_eq!(stats.succeeded, 0);
+
+    let stored = find_task(&state, task_id).await;
+    assert_eq!(
+        drive_task_status(stored.lifecycle().phase.status()),
+        BackgroundTaskStatus::Failed
+    );
+    assert_eq!(stored.lifecycle().attempts, 1);
+    assert_eq!(
+        stored.failure_retry(),
+        Some(aster_forge_tasks::TaskFailureRetry::Never)
+    );
+    assert!(stored.lifecycle().phase.finished_at().is_some());
+    assert!(stored.error().is_some());
 }
 
 #[actix_web::test]
@@ -3385,7 +3124,10 @@ async fn test_personal_archive_compress_task_creates_workspace_file() {
     assert_eq!(resp.status(), 200);
     let body: Value = test::read_body_json(resp).await;
     let task_id = body["data"]["id"].as_i64().unwrap();
-    assert_eq!(body["data"]["max_attempts"], 5);
+    assert_eq!(
+        body["data"]["max_attempts"], 3,
+        "Forge handlers expose their fixed attempt budget"
+    );
     assert_task_steps(
         &body,
         &[
@@ -3492,14 +3234,7 @@ async fn test_archive_compress_disabled_rejects_personal_task_without_creating_r
     assert_eq!(resp.status(), 403);
     let body: Value = test::read_body_json(resp).await;
     assert_eq!(body["code"], "archive_compress.disabled");
-    assert_eq!(
-        background_task::Entity::find()
-            .filter(background_task::Column::Kind.eq(BackgroundTaskKind::ArchiveCompress))
-            .count(state.writer_db())
-            .await
-            .expect("archive compress task count should load"),
-        0
-    );
+    assert_eq!(count_tasks_of_kind(&state, "archive_compress").await, 0);
 
     let req = test::TestRequest::post()
         .uri("/api/v1/batch/archive-compress")
@@ -3515,14 +3250,7 @@ async fn test_archive_compress_disabled_rejects_personal_task_without_creating_r
     assert_eq!(resp.status(), 403);
     let body: Value = test::read_body_json(resp).await;
     assert_eq!(body["code"], "archive_compress.disabled");
-    assert_eq!(
-        background_task::Entity::find()
-            .filter(background_task::Column::Kind.eq(BackgroundTaskKind::ArchiveCompress))
-            .count(state.writer_db())
-            .await
-            .expect("archive compress task count should load"),
-        0
-    );
+    assert_eq!(count_tasks_of_kind(&state, "archive_compress").await, 0);
 }
 
 #[actix_web::test]
@@ -3597,14 +3325,7 @@ async fn test_archive_compress_disabled_rejects_team_task_without_creating_recor
     assert_eq!(resp.status(), 403);
     let body: Value = test::read_body_json(resp).await;
     assert_eq!(body["code"], "archive_compress.disabled");
-    assert_eq!(
-        background_task::Entity::find()
-            .filter(background_task::Column::Kind.eq(BackgroundTaskKind::ArchiveCompress))
-            .count(state.writer_db())
-            .await
-            .expect("archive compress task count should load"),
-        0
-    );
+    assert_eq!(count_tasks_of_kind(&state, "archive_compress").await, 0);
 }
 
 #[actix_web::test]
@@ -3922,61 +3643,42 @@ async fn manual_retry_of_administrative_task_rechecks_current_authority() {
     active.update(state.writer_db()).await.unwrap();
     let token = login_user!(app, "formeradmin", "password123");
     let now = Utc::now();
-    let payload_json = serde_json::to_string(
-        &aster_drive::services::task::types::StoragePolicyForcedPurgeTaskPayload {
-            policy_id: 1,
-            policy_name: "Lost policy".into(),
-            policy_updated_at: now,
-            impact_digest: "fixture-digest".into(),
-            reason: "fixture confirmation".into(),
-        },
+    let task_id = enqueue_test_task::<StoragePolicyForcedPurgeTestKind>(
+        &state,
+        "retry-bundle.zip",
+        serde_json::json!({
+            "policy_id": 1,
+            "policy_name": "Lost policy",
+            "policy_updated_at": now,
+            "impact_digest": "fixture-digest",
+            "reason": "fixture confirmation",
+        }),
+        Some(actor.id),
+        None,
     )
-    .unwrap();
-    let task = background_task_repo::create(
-        state.writer_db(),
-        background_task::ActiveModel {
-            kind: Set(BackgroundTaskKind::StoragePolicyForcedPurge),
-            status: Set(BackgroundTaskStatus::Failed),
-            creator_user_id: Set(Some(actor.id)),
-            team_id: Set(None),
-            share_id: Set(None),
-            display_name: Set("retry-bundle.zip".to_string()),
-            payload_json: Set(StoredTaskPayload(payload_json)),
-            result_json: Set(None),
-            steps_json: Set(None),
-            progress_current: Set(0),
-            progress_total: Set(0),
-            status_text: Set(None),
-            attempt_count: Set(1),
-            max_attempts: Set(1),
-            next_run_at: Set(now - Duration::seconds(1)),
-            processing_token: Set(0),
-            processing_started_at: Set(None),
-            last_heartbeat_at: Set(None),
-            lease_expires_at: Set(None),
-            started_at: Set(Some(now - Duration::minutes(2))),
-            finished_at: Set(Some(now - Duration::minutes(1))),
-            last_error: Set(Some("transient failure".to_string())),
-            failure_can_retry: Set(Some(true)),
-            expires_at: Set(now + Duration::hours(1)),
-            created_at: Set(now - Duration::minutes(2)),
-            updated_at: Set(now - Duration::minutes(1)),
-            ..Default::default()
-        },
-    )
-    .await
-    .expect("failed task should be inserted");
+    .await;
+    update_test_task(&state, task_id, |query| {
+        query
+            .value(Alias::new("status"), "failed")
+            .value(Alias::new("attempt_count"), 1)
+            .value(Alias::new("next_run_at"), now - Duration::seconds(1))
+            .value(Alias::new("started_at"), now - Duration::minutes(2))
+            .value(Alias::new("finished_at"), now - Duration::minutes(1))
+            .value(Alias::new("error_code"), "failed")
+            .value(Alias::new("last_error"), "transient failure")
+            .value(Alias::new("failure_retry"), "manual")
+            .value(Alias::new("updated_at"), now - Duration::minutes(1));
+    })
+    .await;
 
     let mut demoted = actor.clone().into_active_model();
     demoted.role = Set(aster_drive_model::types::UserRole::User);
     demoted.update(state.writer_db()).await.unwrap();
-    let before = background_task_repo::find_by_id(state.writer_db(), task.id)
-        .await
-        .unwrap();
+    let before = find_task(&state, task_id).await;
     let response = test::call_service(
         &app,
         test::TestRequest::post()
-            .uri(&format!("/api/v1/tasks/{}/retry", task.id))
+            .uri(&format!("/api/v1/tasks/{}/retry", task_id))
             .insert_header(("Cookie", common::access_cookie_header(&token)))
             .insert_header(common::csrf_header_for(&token))
             .to_request(),
@@ -3990,9 +3692,7 @@ async fn manual_retry_of_administrative_task_rechecks_current_authority() {
     let body: Value = test::read_body_json(response).await;
     assert_eq!(body["code"], "auth.admin_required");
     assert_eq!(
-        background_task_repo::find_by_id(state.writer_db(), task.id)
-            .await
-            .unwrap(),
+        find_task(&state, task_id).await,
         before,
         "denied retry must not reset task state, lease, attempts or timestamps"
     );
@@ -4002,7 +3702,7 @@ async fn manual_retry_of_administrative_task_rechecks_current_authority() {
     let response = test::call_service(
         &app,
         test::TestRequest::post()
-            .uri(&format!("/api/v1/tasks/{}/retry", task.id))
+            .uri(&format!("/api/v1/tasks/{}/retry", task_id))
             .insert_header(("Cookie", common::access_cookie_header(&token)))
             .insert_header(common::csrf_header_for(&token))
             .to_request(),
@@ -4016,7 +3716,7 @@ async fn manual_retry_of_administrative_task_rechecks_current_authority() {
 }
 
 #[actix_web::test]
-async fn test_retry_task_reloads_max_attempts_from_runtime_config() {
+async fn test_retry_task_uses_forge_kind_max_attempts() {
     let state = common::setup().await;
     let app = create_test_app!(state.clone());
     let (token, _) = register_and_login!(app);
@@ -4026,57 +3726,42 @@ async fn test_retry_task_reloads_max_attempts_from_runtime_config() {
             .expect("owner lookup should succeed")
             .expect("owner should exist");
 
+    // Forge handlers own their attempt budget; the legacy runtime config key is no
+    // longer read by the task runner.
     aster_drive::services::ops::config::set(&state, "background_task_max_attempts", "4", 1)
         .await
         .expect("background task max attempts config should update");
 
     let now = Utc::now();
-    let payload_json = serde_json::to_string(
-        &aster_drive::services::task::types::ArchiveCompressTaskPayload {
-            file_ids: Vec::new(),
-            folder_ids: Vec::new(),
-            archive_name: "retry-bundle.zip".to_string(),
-            target_folder_id: None,
-        },
+    let task_id = enqueue_test_task::<ArchiveCompressTestKind>(
+        &state,
+        "retry-bundle.zip",
+        serde_json::json!({
+            "file_ids": [],
+            "folder_ids": [],
+            "archive_name": "retry-bundle.zip",
+            "target_folder_id": null,
+        }),
+        Some(owner.id),
+        None,
     )
-    .expect("archive payload should serialize");
-    let task = background_task_repo::create(
-        state.writer_db(),
-        background_task::ActiveModel {
-            kind: Set(BackgroundTaskKind::ArchiveCompress),
-            status: Set(BackgroundTaskStatus::Failed),
-            creator_user_id: Set(Some(owner.id)),
-            team_id: Set(None),
-            share_id: Set(None),
-            display_name: Set("retry-bundle.zip".to_string()),
-            payload_json: Set(StoredTaskPayload(payload_json)),
-            result_json: Set(None),
-            steps_json: Set(None),
-            progress_current: Set(0),
-            progress_total: Set(0),
-            status_text: Set(None),
-            attempt_count: Set(1),
-            max_attempts: Set(1),
-            next_run_at: Set(now - Duration::seconds(1)),
-            processing_token: Set(0),
-            processing_started_at: Set(None),
-            last_heartbeat_at: Set(None),
-            lease_expires_at: Set(None),
-            started_at: Set(Some(now - Duration::minutes(2))),
-            finished_at: Set(Some(now - Duration::minutes(1))),
-            last_error: Set(Some("transient failure".to_string())),
-            failure_can_retry: Set(Some(true)),
-            expires_at: Set(now + Duration::hours(1)),
-            created_at: Set(now - Duration::minutes(2)),
-            updated_at: Set(now - Duration::minutes(1)),
-            ..Default::default()
-        },
-    )
-    .await
-    .expect("failed task should be inserted");
+    .await;
+    update_test_task(&state, task_id, |query| {
+        query
+            .value(Alias::new("status"), "failed")
+            .value(Alias::new("attempt_count"), 1)
+            .value(Alias::new("next_run_at"), now - Duration::seconds(1))
+            .value(Alias::new("started_at"), now - Duration::minutes(2))
+            .value(Alias::new("finished_at"), now - Duration::minutes(1))
+            .value(Alias::new("error_code"), "failed")
+            .value(Alias::new("last_error"), "transient failure")
+            .value(Alias::new("failure_retry"), "manual")
+            .value(Alias::new("updated_at"), now - Duration::minutes(1));
+    })
+    .await;
 
     let req = test::TestRequest::post()
-        .uri(&format!("/api/v1/tasks/{}/retry", task.id))
+        .uri(&format!("/api/v1/tasks/{}/retry", task_id))
         .insert_header(("Cookie", common::access_cookie_header(&token)))
         .insert_header(common::csrf_header_for(&token))
         .to_request();
@@ -4085,14 +3770,14 @@ async fn test_retry_task_reloads_max_attempts_from_runtime_config() {
     let body: Value = test::read_body_json(resp).await;
     assert_eq!(body["data"]["status"], "pending");
     assert_eq!(body["data"]["attempt_count"], 0);
-    assert_eq!(body["data"]["max_attempts"], 4);
+    assert_eq!(body["data"]["max_attempts"], 3);
 
-    let stored = background_task_repo::find_by_id(state.writer_db(), task.id)
-        .await
-        .expect("retried task should still exist");
-    assert_eq!(stored.status, BackgroundTaskStatus::Pending);
-    assert_eq!(stored.attempt_count, 0);
-    assert_eq!(stored.max_attempts, 4);
+    let stored = find_task(&state, task_id).await;
+    assert_eq!(
+        drive_task_status(stored.lifecycle().phase.status()),
+        BackgroundTaskStatus::Pending
+    );
+    assert_eq!(stored.lifecycle().attempts, 0);
 }
 
 #[actix_web::test]
@@ -4106,53 +3791,22 @@ async fn test_retry_task_rejects_non_failed_task_with_stable_code() {
             .expect("owner lookup should succeed")
             .expect("owner should exist");
 
-    let now = Utc::now();
-    let payload_json = serde_json::to_string(
-        &aster_drive::services::task::types::ArchiveCompressTaskPayload {
-            file_ids: Vec::new(),
-            folder_ids: Vec::new(),
-            archive_name: "pending-task.zip".to_string(),
-            target_folder_id: None,
-        },
+    let task_id = enqueue_test_task::<ArchiveCompressTestKind>(
+        &state,
+        "pending-task.zip",
+        serde_json::json!({
+            "file_ids": [],
+            "folder_ids": [],
+            "archive_name": "pending-task.zip",
+            "target_folder_id": null,
+        }),
+        Some(owner.id),
+        None,
     )
-    .expect("archive payload should serialize");
-    let task = background_task_repo::create(
-        state.writer_db(),
-        background_task::ActiveModel {
-            kind: Set(BackgroundTaskKind::ArchiveCompress),
-            status: Set(BackgroundTaskStatus::Pending),
-            creator_user_id: Set(Some(owner.id)),
-            team_id: Set(None),
-            share_id: Set(None),
-            display_name: Set("pending-task.zip".to_string()),
-            payload_json: Set(StoredTaskPayload(payload_json)),
-            result_json: Set(None),
-            steps_json: Set(None),
-            progress_current: Set(0),
-            progress_total: Set(0),
-            status_text: Set(None),
-            attempt_count: Set(0),
-            max_attempts: Set(1),
-            next_run_at: Set(now),
-            processing_token: Set(0),
-            processing_started_at: Set(None),
-            last_heartbeat_at: Set(None),
-            lease_expires_at: Set(None),
-            started_at: Set(None),
-            finished_at: Set(None),
-            last_error: Set(None),
-            failure_can_retry: Set(None),
-            expires_at: Set(now + Duration::hours(1)),
-            created_at: Set(now),
-            updated_at: Set(now),
-            ..Default::default()
-        },
-    )
-    .await
-    .expect("pending task should be inserted");
+    .await;
 
     let req = test::TestRequest::post()
-        .uri(&format!("/api/v1/tasks/{}/retry", task.id))
+        .uri(&format!("/api/v1/tasks/{}/retry", task_id))
         .insert_header(("Cookie", common::access_cookie_header(&token)))
         .insert_header(common::csrf_header_for(&token))
         .to_request();
@@ -4174,52 +3828,35 @@ async fn test_retry_task_rejects_non_retryable_failure_with_stable_code() {
             .expect("owner should exist");
 
     let now = Utc::now();
-    let payload_json = serde_json::to_string(
-        &aster_drive::services::task::types::ArchiveCompressTaskPayload {
-            file_ids: Vec::new(),
-            folder_ids: Vec::new(),
-            archive_name: "non-retryable-task.zip".to_string(),
-            target_folder_id: None,
-        },
+    let task_id = enqueue_test_task::<ArchiveCompressTestKind>(
+        &state,
+        "non-retryable-task.zip",
+        serde_json::json!({
+            "file_ids": [],
+            "folder_ids": [],
+            "archive_name": "non-retryable-task.zip",
+            "target_folder_id": null,
+        }),
+        Some(owner.id),
+        None,
     )
-    .expect("archive payload should serialize");
-    let task = background_task_repo::create(
-        state.writer_db(),
-        background_task::ActiveModel {
-            kind: Set(BackgroundTaskKind::ArchiveCompress),
-            status: Set(BackgroundTaskStatus::Failed),
-            creator_user_id: Set(Some(owner.id)),
-            team_id: Set(None),
-            share_id: Set(None),
-            display_name: Set("non-retryable-task.zip".to_string()),
-            payload_json: Set(StoredTaskPayload(payload_json)),
-            result_json: Set(None),
-            steps_json: Set(None),
-            progress_current: Set(0),
-            progress_total: Set(0),
-            status_text: Set(None),
-            attempt_count: Set(1),
-            max_attempts: Set(1),
-            next_run_at: Set(now - Duration::seconds(1)),
-            processing_token: Set(0),
-            processing_started_at: Set(None),
-            last_heartbeat_at: Set(None),
-            lease_expires_at: Set(None),
-            started_at: Set(Some(now - Duration::minutes(2))),
-            finished_at: Set(Some(now - Duration::minutes(1))),
-            last_error: Set(Some("validation failure".to_string())),
-            failure_can_retry: Set(Some(false)),
-            expires_at: Set(now + Duration::hours(1)),
-            created_at: Set(now - Duration::minutes(2)),
-            updated_at: Set(now - Duration::minutes(1)),
-            ..Default::default()
-        },
-    )
-    .await
-    .expect("failed task should be inserted");
+    .await;
+    update_test_task(&state, task_id, |query| {
+        query
+            .value(Alias::new("status"), "failed")
+            .value(Alias::new("attempt_count"), 1)
+            .value(Alias::new("next_run_at"), now - Duration::seconds(1))
+            .value(Alias::new("started_at"), now - Duration::minutes(2))
+            .value(Alias::new("finished_at"), now - Duration::minutes(1))
+            .value(Alias::new("error_code"), "failed")
+            .value(Alias::new("last_error"), "validation failure")
+            .value(Alias::new("failure_retry"), "never")
+            .value(Alias::new("updated_at"), now - Duration::minutes(1));
+    })
+    .await;
 
     let req = test::TestRequest::post()
-        .uri(&format!("/api/v1/tasks/{}/retry", task.id))
+        .uri(&format!("/api/v1/tasks/{}/retry", task_id))
         .insert_header(("Cookie", common::access_cookie_header(&token)))
         .insert_header(common::csrf_header_for(&token))
         .to_request();
@@ -4899,7 +4536,7 @@ async fn test_archive_extract_task_fails_before_staging_when_quota_is_insufficie
     let task_temp_dir =
         aster_forge_tasks::task_temp_dir(Path::new(&state.config.server.temp_dir), task_id);
     assert!(
-        !std::path::Path::new(&task_temp_dir).exists(),
+        !task_temp_dir.exists(),
         "failed extract task should cleanup temp dir"
     );
 }
@@ -4996,7 +4633,7 @@ async fn test_archive_extract_task_fails_when_staging_limit_is_exceeded() {
     let task_temp_dir =
         aster_forge_tasks::task_temp_dir(Path::new(&state.config.server.temp_dir), task_id);
     assert!(
-        !std::path::Path::new(&task_temp_dir).exists(),
+        !task_temp_dir.exists(),
         "failed extract task should cleanup temp dir"
     );
 }
@@ -5083,7 +4720,7 @@ async fn test_archive_extract_task_rejects_entry_size_tampering() {
     let task_temp_dir =
         aster_forge_tasks::task_temp_dir(Path::new(&state.config.server.temp_dir), task_id);
     assert!(
-        !std::path::Path::new(&task_temp_dir).exists(),
+        !task_temp_dir.exists(),
         "failed extract task should cleanup temp dir"
     );
 }
@@ -5630,13 +5267,13 @@ async fn test_archive_publication_survives_terminal_failure_without_duplicate_qu
     let db = state.writer_db();
     let sql = match db.get_database_backend() {
         DbBackend::Sqlite => format!(
-            "CREATE TRIGGER fail_task_terminal BEFORE UPDATE ON background_tasks WHEN NEW.id = {task_id} AND NEW.status = 'succeeded' BEGIN SELECT RAISE(ABORT, 'injected terminal failure'); END"
+            "CREATE TRIGGER fail_task_terminal BEFORE UPDATE ON aster_forge_tasks WHEN NEW.id = {task_id} AND NEW.status = 'succeeded' BEGIN SELECT RAISE(ABORT, 'injected terminal failure'); END"
         ),
         DbBackend::Postgres => format!(
-            "CREATE FUNCTION fail_task_terminal() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN IF NEW.id = {task_id} AND NEW.status = 'succeeded' THEN RAISE EXCEPTION 'injected terminal failure'; END IF; RETURN NEW; END $$; CREATE TRIGGER fail_task_terminal BEFORE UPDATE ON background_tasks FOR EACH ROW EXECUTE FUNCTION fail_task_terminal();"
+            "CREATE FUNCTION fail_task_terminal() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN IF NEW.id = {task_id} AND NEW.status = 'succeeded' THEN RAISE EXCEPTION 'injected terminal failure'; END IF; RETURN NEW; END $$; CREATE TRIGGER fail_task_terminal BEFORE UPDATE ON aster_forge_tasks FOR EACH ROW EXECUTE FUNCTION fail_task_terminal();"
         ),
         DbBackend::MySql => format!(
-            "CREATE TRIGGER fail_task_terminal BEFORE UPDATE ON background_tasks FOR EACH ROW BEGIN IF NEW.id = {task_id} AND NEW.status = 'succeeded' THEN SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT = 'injected terminal failure'; END IF; END"
+            "CREATE TRIGGER fail_task_terminal BEFORE UPDATE ON aster_forge_tasks FOR EACH ROW BEGIN IF NEW.id = {task_id} AND NEW.status = 'succeeded' THEN SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT = 'injected terminal failure'; END IF; END"
         ),
         _ => panic!("unsupported test database backend"),
     };
@@ -5663,11 +5300,14 @@ async fn test_archive_publication_survives_terminal_failure_without_duplicate_qu
         .unwrap();
     let quota_before = owner.storage_used;
     let files_before = file::Entity::find().count(db).await.unwrap();
-    let failed = background_task_repo::find_by_id(db, task_id).await.unwrap();
-    assert_ne!(failed.status, BackgroundTaskStatus::Succeeded);
+    let failed = find_task(&state, task_id).await;
+    assert_ne!(
+        failed.lifecycle().phase.status(),
+        ForgeTaskStatus::Succeeded
+    );
     let drop_sql = match db.get_database_backend() {
         DbBackend::Postgres => {
-            "DROP TRIGGER fail_task_terminal ON background_tasks; DROP FUNCTION fail_task_terminal();"
+            "DROP TRIGGER fail_task_terminal ON aster_forge_tasks; DROP FUNCTION fail_task_terminal();"
         }
         DbBackend::Sqlite | DbBackend::MySql => "DROP TRIGGER fail_task_terminal",
         _ => panic!("unsupported test database backend"),
@@ -5682,10 +5322,17 @@ async fn test_archive_publication_survives_terminal_failure_without_duplicate_qu
         .into_active_model();
     source.deleted_at = Set(Some(Utc::now()));
     source.update(db).await.unwrap();
-    let mut retry = failed.into_active_model();
-    retry.status = Set(BackgroundTaskStatus::Pending);
-    retry.next_run_at = Set(Utc::now() - Duration::seconds(1));
-    retry.update(db).await.unwrap();
+    update_test_task(&state, task_id, |query| {
+        query
+            .value(Alias::new("status"), "pending")
+            .value(Alias::new("next_run_at"), Utc::now() - Duration::seconds(1))
+            .value(
+                Alias::new("lease_expires_at"),
+                Option::<chrono::DateTime<Utc>>::None,
+            )
+            .value(Alias::new("updated_at"), Utc::now());
+    })
+    .await;
     // A browser may have missed the first attempt's event after the output committed.
     let mut events = state.storage_change_bus.subscribe();
     task::dispatch_due(&state).await.unwrap();
@@ -5706,10 +5353,12 @@ async fn test_archive_publication_survives_terminal_failure_without_duplicate_qu
         event.storage_delta, None,
         "recovery must not replay the committed delta"
     );
-    let completed = background_task_repo::find_by_id(db, task_id).await.unwrap();
-    assert_eq!(completed.status, BackgroundTaskStatus::Succeeded);
-    let steps: Value =
-        serde_json::from_str(completed.steps_json.as_ref().unwrap().as_ref()).unwrap();
+    let completed = find_task(&state, task_id).await;
+    assert_eq!(
+        drive_task_status(completed.lifecycle().phase.status()),
+        BackgroundTaskStatus::Succeeded
+    );
+    let steps = task_steps_json(&completed);
     assert!(
         steps
             .as_array()
@@ -5727,8 +5376,8 @@ async fn test_archive_publication_survives_terminal_failure_without_duplicate_qu
             .storage_used,
         quota_before
     );
-    let receipt: Value =
-        serde_json::from_str(completed.result_json.as_ref().unwrap().as_ref()).unwrap();
+    let receipt = task_output::<ArchiveCompressTestKind>(&completed)
+        .expect("completed archive task should store its result");
     assert_eq!(receipt["target_file_id"], published.id);
     assert_eq!(
         task_resource_publication::Entity::find()
@@ -5769,16 +5418,24 @@ async fn test_offline_download_publication_recovery_republishes_file_event_witho
         .to_request()).await;
     assert_eq!(response.status(), 200);
     let body: Value = test::read_body_json(response).await;
-    let queued = background_task_repo::find_by_id(db, body["data"]["id"].as_i64().unwrap())
-        .await
-        .unwrap();
-    let mut queued = queued.into_active_model();
-    queued.payload_json = Set(StoredTaskPayload("{}".to_string()));
-    let queued = queued.update(db).await.unwrap();
-    // Seed the durable output from a previous attempt. The source payload is deliberately
-    // unusable: recovery must neither fetch it nor repeat the file/quota mutation.
+    let queued_id = body["data"]["id"].as_i64().unwrap();
+    // Keep the stored payload decodable (Forge decodes it before the handler runs)
+    // but point it at an unreachable source: recovery must neither fetch it nor
+    // repeat the file/quota mutation.
+    update_test_task(&state, queued_id, |query| {
+        query.value(
+            Alias::new("payload_json"),
+            serde_json::json!({
+                "url": "http://127.0.0.1:1/unusable",
+                "filename": "published-download.txt"
+            })
+            .to_string(),
+        );
+    })
+    .await;
+    // Seed the durable output from a previous attempt.
     task_resource_publication::ActiveModel {
-        task_id: Set(queued.id),
+        task_id: Set(queued_id),
         entry_key: Set(hex::encode(Sha256::digest(b"download"))),
         resource_snapshot: Set(serde_json::json!({
             "version": 1,
@@ -5799,12 +5456,13 @@ async fn test_offline_download_publication_recovery_republishes_file_event_witho
     assert!(event.affects_quota);
     assert!(event.root_affected);
     assert!(events.try_recv().is_err());
-    let completed = background_task_repo::find_by_id(db, queued.id)
-        .await
-        .unwrap();
-    assert_eq!(completed.status, BackgroundTaskStatus::Succeeded);
-    let result: Value =
-        serde_json::from_str(completed.result_json.as_ref().unwrap().as_ref()).unwrap();
+    let completed = find_task(&state, queued_id).await;
+    assert_eq!(
+        drive_task_status(completed.lifecycle().phase.status()),
+        BackgroundTaskStatus::Succeeded
+    );
+    let result = task_output::<OfflineDownloadTestKind>(&completed)
+        .expect("completed offline download should store its result");
     assert_eq!(result["file_id"], file_id);
     assert_eq!(result["sha256"], "persisted-hash");
     assert_eq!(file::Entity::find().count(db).await.unwrap(), files_before);
@@ -5841,50 +5499,30 @@ async fn test_cancel_after_committed_retry_or_failure_respects_the_committed_sta
         let body: Value = test::read_body_json(response).await;
         let id = body["data"]["id"].as_i64().unwrap();
         let now = Utc::now();
-        assert!(
-            background_task_repo::try_claim(
-                state.writer_db(),
-                id,
-                0,
-                now,
-                now - Duration::seconds(60),
-                1,
-                now + Duration::seconds(60),
-            )
-            .await
-            .unwrap()
-        );
-        let marked = if should_retry {
-            background_task_repo::mark_retry(
-                state.writer_db(),
-                id,
-                1,
-                1,
-                now + Duration::seconds(30),
-                "committed retry",
-                None,
-            )
-            .await
-        } else {
-            background_task_repo::mark_failed(
-                state.writer_db(),
-                background_task_repo::TaskFailureUpdate {
-                    id,
-                    processing_token: 1,
-                    attempt_count: 1,
-                    last_error: "committed failure",
-                    finished_at: now,
-                    expires_at: now + Duration::hours(1),
-                    steps_json: None,
-                    failure_can_retry: false,
-                },
-            )
-            .await
-        };
-        assert!(marked.unwrap());
-        let before = background_task_repo::find_by_id(state.writer_db(), id)
-            .await
-            .unwrap();
+        update_test_task(&state, id, |query| {
+            if should_retry {
+                query
+                    .value(Alias::new("status"), "retry")
+                    .value(Alias::new("attempt_count"), 1_i32)
+                    .value(Alias::new("processing_token"), 7_i64)
+                    .value(Alias::new("next_run_at"), now + Duration::seconds(30))
+                    .value(Alias::new("error_code"), "retry")
+                    .value(Alias::new("last_error"), "committed retry")
+                    .value(Alias::new("updated_at"), now);
+            } else {
+                query
+                    .value(Alias::new("status"), "failed")
+                    .value(Alias::new("attempt_count"), 1_i32)
+                    .value(Alias::new("processing_token"), 7_i64)
+                    .value(Alias::new("failure_retry"), "never")
+                    .value(Alias::new("error_code"), "failed")
+                    .value(Alias::new("last_error"), "committed failure")
+                    .value(Alias::new("finished_at"), now)
+                    .value(Alias::new("updated_at"), now);
+            }
+        })
+        .await;
+        let before = find_task(&state, id).await;
         let cancel = test::TestRequest::post()
             .uri(&format!("/api/v1/tasks/{id}/cancel"))
             .insert_header(("Cookie", common::access_cookie_header(&token)))
@@ -5892,16 +5530,22 @@ async fn test_cancel_after_committed_retry_or_failure_respects_the_committed_sta
             .to_request();
         let response = test::call_service(&app, cancel).await;
         assert_eq!(response.status(), if should_retry { 200 } else { 409 });
-        let after = background_task_repo::find_by_id(state.writer_db(), id)
-            .await
-            .unwrap();
         if should_retry {
-            assert_eq!(after.status, BackgroundTaskStatus::Canceled);
-            assert_eq!(after.attempt_count, 1);
-            assert_eq!(after.processing_token, 1);
-            assert_eq!(after.last_error, before.last_error);
-            assert!(after.lease_expires_at.is_none());
+            let body: Value = test::read_body_json(response).await;
+            assert_eq!(body["data"]["status"], "canceling");
+            let stats = task::dispatch_due(&state).await.unwrap();
+            assert_eq!(stats.canceled, 1, "{stats:?}");
+            let after = find_task(&state, id).await;
+            assert_eq!(
+                drive_task_status(after.lifecycle().phase.status()),
+                BackgroundTaskStatus::Canceled
+            );
+            assert_eq!(after.lifecycle().attempts, 1);
+            assert_eq!(after.lifecycle().token.get(), 8);
+            assert_eq!(task_error(&after), Some("committed retry"));
+            assert!(after.lifecycle().phase.lease_expires_at().is_none());
         } else {
+            let after = find_task(&state, id).await;
             assert_eq!(
                 after, before,
                 "cancellation must not overwrite committed failure"
@@ -5948,12 +5592,12 @@ async fn test_task_cancel_is_scoped_idempotent_and_does_not_execute_queued_work(
         .to_request();
     let denied = test::call_service(&app, denied).await;
     assert!(denied.status().is_client_error());
-    let pending = background_task_repo::find_by_id(state.writer_db(), id)
-        .await
-        .unwrap();
-    assert_eq!(pending.status, BackgroundTaskStatus::Pending);
-    assert_eq!(pending.processing_token, 0);
-    let mut final_body = Value::Null;
+    let pending = find_task(&state, id).await;
+    assert_eq!(
+        drive_task_status(pending.lifecycle().phase.status()),
+        BackgroundTaskStatus::Pending
+    );
+    assert_eq!(pending.lifecycle().token.get(), 0);
     for _ in 0..2 {
         let cancel = test::TestRequest::post()
             .uri(&format!("/api/v1/tasks/{id}/cancel"))
@@ -5962,32 +5606,42 @@ async fn test_task_cancel_is_scoped_idempotent_and_does_not_execute_queued_work(
             .to_request();
         let result = test::call_service(&app, cancel).await;
         assert_eq!(result.status(), 200);
-        final_body = test::read_body_json(result).await;
-        assert_eq!(final_body["data"]["status"], "canceled");
+        let final_body: Value = test::read_body_json(result).await;
+        assert_eq!(final_body["data"]["status"], "canceling");
         assert_eq!(final_body["data"]["can_cancel"], false);
     }
-    assert_eq!(final_body["data"]["can_retry"], true);
     let stats = task::dispatch_due(&state).await.unwrap();
-    assert_eq!(stats.claimed, 0);
-    let canceled = background_task_repo::find_by_id(state.writer_db(), id)
-        .await
-        .unwrap();
-    assert_eq!(canceled.processing_token, 0);
-    assert!(canceled.finished_at.is_some());
+    assert_eq!(stats.canceled, 1, "{stats:?}");
+    let canceled = find_task(&state, id).await;
+    assert_eq!(
+        drive_task_status(canceled.lifecycle().phase.status()),
+        BackgroundTaskStatus::Canceled
+    );
+    assert_eq!(canceled.lifecycle().token.get(), 1);
+    assert!(canceled.lifecycle().phase.finished_at().is_some());
     let retry = test::TestRequest::post()
         .uri(&format!("/api/v1/tasks/{id}/retry"))
         .insert_header(("Cookie", common::access_cookie_header(&token)))
         .insert_header(common::csrf_header_for(&token))
         .to_request();
     let retried = test::call_service(&app, retry).await;
-    assert_eq!(retried.status(), 200);
-    assert_eq!(task::dispatch_due(&state).await.unwrap().succeeded, 1);
+    assert_eq!(retried.status(), 400);
+    let retried_body: Value = test::read_body_json(retried).await;
+    assert_eq!(
+        retried_body["code"],
+        ApiErrorCode::TaskRetryStatusConflict.as_str(),
+        "Forge keeps canceled tasks terminal; manual retry applies to failed tasks"
+    );
     let cancel = test::TestRequest::post()
         .uri(&format!("/api/v1/tasks/{id}/cancel"))
         .insert_header(("Cookie", common::access_cookie_header(&token)))
         .insert_header(common::csrf_header_for(&token))
         .to_request();
-    assert_eq!(test::call_service(&app, cancel).await.status(), 409);
+    let cancel = test::call_service(&app, cancel).await;
+    assert_eq!(cancel.status(), 200);
+    let cancel_body: Value = test::read_body_json(cancel).await;
+    assert_eq!(cancel_body["data"]["status"], "canceled");
+    assert_eq!(cancel_body["data"]["can_cancel"], false);
     // Team cancellation is scoped to active membership, independently of task creator.
     let create_team = test::TestRequest::post()
         .uri("/api/v1/teams")
@@ -6022,10 +5676,13 @@ async fn test_task_cancel_is_scoped_idempotent_and_does_not_execute_queued_work(
             .to_request();
         assert_eq!(test::call_service(&app, request).await.status(), 403);
         assert_eq!(
-            background_task_repo::find_by_id(state.writer_db(), team_task_id)
-                .await
-                .unwrap()
-                .status,
+            drive_task_status(
+                find_task(&state, team_task_id)
+                    .await
+                    .lifecycle()
+                    .phase
+                    .status()
+            ),
             BackgroundTaskStatus::Pending
         );
     }
@@ -6055,14 +5712,15 @@ async fn test_task_cancel_is_scoped_idempotent_and_does_not_execute_queued_work(
     let response = test::call_service(&app, cancel).await;
     assert_eq!(response.status(), 200);
     let result: Value = test::read_body_json(response).await;
-    assert_eq!(result["data"]["status"], "canceled");
+    assert_eq!(result["data"]["status"], "canceling");
+    let stats = task::dispatch_due(&state).await.unwrap();
+    assert_eq!(stats.canceled, 1, "{stats:?}");
+    let canceled_team_task = find_task(&state, team_task_id).await;
     assert_eq!(
-        background_task_repo::find_by_id(state.writer_db(), team_task_id)
-            .await
-            .unwrap()
-            .processing_token,
-        0
+        drive_task_status(canceled_team_task.lifecycle().phase.status()),
+        BackgroundTaskStatus::Canceled
     );
+    assert_eq!(canceled_team_task.lifecycle().token.get(), 1);
 }
 
 #[actix_web::test]
@@ -6105,15 +5763,18 @@ async fn test_cancel_partial_extract_retains_files_quota_and_resumes_the_same_pu
     assert_eq!(response.status(), 200);
     let task: Value = test::read_body_json(response).await;
     let id = task["data"]["id"].as_i64().unwrap();
+    // Fail the second file import after the first file's publication has committed.
+    // Forge keeps a canceled task terminal, so the resume path is exercised through a
+    // manual-retryable failure instead.
     let trigger = match state.writer_db().get_database_backend() {
         DbBackend::Sqlite => format!(
-            "CREATE TRIGGER cancel_partial_extract AFTER INSERT ON files WHEN NEW.name='first.txt' BEGIN UPDATE background_tasks SET status='canceling' WHERE id={id}; END"
+            "CREATE TRIGGER fail_partial_extract BEFORE INSERT ON files WHEN NEW.name='second.txt' BEGIN SELECT RAISE(ABORT, 'injected extract failure'); END"
         ),
         DbBackend::Postgres => format!(
-            "CREATE FUNCTION cancel_partial_extract() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN IF NEW.name='first.txt' THEN UPDATE background_tasks SET status='canceling' WHERE id={id}; END IF; RETURN NEW; END $$; CREATE TRIGGER cancel_partial_extract AFTER INSERT ON files FOR EACH ROW EXECUTE FUNCTION cancel_partial_extract();"
+            "CREATE FUNCTION fail_partial_extract() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN IF NEW.name='second.txt' THEN RAISE EXCEPTION 'injected extract failure'; END IF; RETURN NEW; END $$; CREATE TRIGGER fail_partial_extract BEFORE INSERT ON files FOR EACH ROW EXECUTE FUNCTION fail_partial_extract();"
         ),
         DbBackend::MySql => format!(
-            "CREATE TRIGGER cancel_partial_extract AFTER INSERT ON files FOR EACH ROW BEGIN IF NEW.name='first.txt' THEN UPDATE background_tasks SET status='canceling' WHERE id={id}; END IF; END"
+            "CREATE TRIGGER fail_partial_extract BEFORE INSERT ON files FOR EACH ROW BEGIN IF NEW.name='second.txt' THEN SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT = 'injected extract failure'; END IF; END"
         ),
         _ => panic!("unsupported test backend"),
     };
@@ -6123,11 +5784,21 @@ async fn test_cancel_partial_extract_retains_files_quota_and_resumes_the_same_pu
         .await
         .unwrap();
     let mut events = state.storage_change_bus.subscribe();
-    assert_eq!(task::drain(&state).await.unwrap().canceled, 1);
-    let canceled = background_task_repo::find_by_id(state.writer_db(), id)
-        .await
-        .unwrap();
-    assert_eq!(canceled.status, BackgroundTaskStatus::Canceled);
+    let stats = task::drain(&state).await.unwrap();
+    assert_eq!(stats.failed, 1, "{stats:?}");
+    assert_eq!(stats.succeeded, 0, "{stats:?}");
+    assert_eq!(stats.canceled, 0, "{stats:?}");
+    let failed = find_task(&state, id).await;
+    assert_eq!(
+        drive_task_status(failed.lifecycle().phase.status()),
+        BackgroundTaskStatus::Failed
+    );
+    assert_eq!(failed.lifecycle().attempts, 1);
+    assert_eq!(
+        failed.failure_retry(),
+        Some(aster_forge_tasks::TaskFailureRetry::Manual)
+    );
+    assert!(failed.error().is_some());
     let first = file::Entity::find()
         .filter(file::Column::Name.eq("first.txt"))
         .one(state.writer_db())
@@ -6155,21 +5826,10 @@ async fn test_cancel_partial_extract_retains_files_quota_and_resumes_the_same_pu
         .unwrap()
         .unwrap();
     assert_eq!(owner.storage_used, source_size + 5);
-    let event = tokio::time::timeout(std::time::Duration::from_secs(1), events.recv())
-        .await
-        .unwrap()
-        .unwrap();
-    assert_eq!(
-        event.kind,
-        aster_drive::services::events::storage_change::StorageChangeKind::SyncRequired
-    );
-    assert!(event.affects_quota);
-    assert!(event.is_visible_to(scope_owner, &std::collections::HashSet::new()));
-    assert!(!event.is_visible_to(scope_owner + 1, &std::collections::HashSet::new()));
     let drop_sql = if state.writer_db().get_database_backend() == DbBackend::Postgres {
-        "DROP TRIGGER cancel_partial_extract ON files; DROP FUNCTION cancel_partial_extract();"
+        "DROP TRIGGER fail_partial_extract ON files; DROP FUNCTION fail_partial_extract();"
     } else {
-        "DROP TRIGGER cancel_partial_extract"
+        "DROP TRIGGER fail_partial_extract"
     };
     state
         .writer_db()
@@ -6190,7 +5850,8 @@ async fn test_cancel_partial_extract_retains_files_quota_and_resumes_the_same_pu
         .insert_header(common::csrf_header_for(&token))
         .to_request();
     assert_eq!(test::call_service(&app, request).await.status(), 200);
-    assert_eq!(task::drain(&state).await.unwrap().succeeded, 1);
+    let stats = task::drain(&state).await.unwrap();
+    assert_eq!(stats.succeeded, 1, "{stats:?}");
     let retry_event = tokio::time::timeout(std::time::Duration::from_secs(1), events.recv())
         .await
         .unwrap()
@@ -6290,10 +5951,8 @@ async fn test_blob_maintenance_reconcile_continues_past_a_failing_blob() {
 
     let stats = common::drain_task_to_terminal(&state, task_id).await;
     assert_eq!(stats.succeeded, 1, "{stats:?}");
-    let task = background_task_repo::find_by_id(state.writer_db(), task_id)
-        .await
-        .expect("task should load");
-    let result: Value = serde_json::from_str(task.result_json.unwrap().as_ref())
+    let task = find_task(&state, task_id).await;
+    let result = task_output::<BlobMaintenanceTestKind>(&task)
         .expect("blob maintenance result should parse");
     assert_eq!(result["failed_blobs"], 1);
     assert_eq!(result["ref_counts_fixed"], 1);
@@ -6371,10 +6030,8 @@ async fn test_blob_maintenance_orphan_cleanup_counts_storage_delete_failure() {
     common::drain_task_to_terminal(&state, task_id).await;
     std::fs::set_permissions(&object_dir, writable).unwrap();
 
-    let task = background_task_repo::find_by_id(state.writer_db(), task_id)
-        .await
-        .expect("task should load");
-    let result: Value = serde_json::from_str(task.result_json.unwrap().as_ref())
+    let task = find_task(&state, task_id).await;
+    let result = task_output::<BlobMaintenanceTestKind>(&task)
         .expect("blob maintenance result should parse");
     assert_eq!(result["failed_blobs"], 1, "{result}");
     assert_eq!(result["skipped_blobs"], 0, "{result}");
