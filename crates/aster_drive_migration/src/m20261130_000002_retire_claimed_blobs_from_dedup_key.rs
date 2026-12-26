@@ -8,6 +8,11 @@
 //! `(hash, policy_id, backing, adoptable)`; NULLs are distinct on SQLite,
 //! PostgreSQL and MySQL, so any number of claimed generations can coexist with
 //! the one live generation that owns the deduplication key.
+#![expect(
+    clippy::disallowed_methods,
+    reason = "shipped migration: its DDL is released"
+)]
+
 use aster_forge_db::ExecuteSql;
 use sea_orm_migration::prelude::*;
 use sea_orm_migration::sea_orm::Statement;

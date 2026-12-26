@@ -2,6 +2,11 @@
 //!
 //! Upgrade all writers together. Pre-placement sessions must be drained on the
 //! previous release, and remote targets must already have encrypted connector state.
+#![expect(
+    clippy::disallowed_methods,
+    reason = "shipped migration: its DDL is released"
+)]
+
 use aster_forge_db::ExecuteSql;
 use sea_orm_migration::prelude::*;
 use sea_orm_migration::sea_orm::{ConnectionTrait, DatabaseExecutor, DbBackend, Statement};

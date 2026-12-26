@@ -149,8 +149,16 @@ async fn build_webdav_test_state(
         crate::services::events::storage_change::STORAGE_CHANGE_CHANNEL_CAPACITY,
     );
 
+    let forge_stores = crate::runtime::test_support::TestForgeStores::connect(&db).await;
     let state = PrimaryAppState {
-        audit_writer: crate::runtime::test_support::audit_writer(&db).await,
+        audit_writer: forge_stores.audit_writer.clone(),
+        clock: forge_stores.clock.clone(),
+        audit_store: forge_stores.audit_store.clone(),
+        audit_health_checkpoint: forge_stores.audit_health_checkpoint.clone(),
+        system_config: forge_stores.system_config.clone(),
+        runtime_lease_store: forge_stores.runtime_lease_store.clone(),
+        scheduled_task_store: forge_stores.scheduled_task_store.clone(),
+        mail_outbox_store: forge_stores.mail_outbox_store.clone(),
         db_handles: aster_forge_db::DbHandles::single(db.clone()),
         driver_registry,
         runtime_config: runtime_config.clone(),
@@ -164,6 +172,8 @@ async fn build_webdav_test_state(
         storage_event_streams: Default::default(),
         background_task_dispatch_wakeup: aster_forge_tasks::TaskWakeup::default(),
         remote_protocol: crate::runtime::PrimaryAppState::new_remote_protocol(),
+        mail_outbox: outbox_dispatcher,
+        task_queue: forge_stores.task_queue.clone(),
     };
 
     (state, user, policy, temp_root)

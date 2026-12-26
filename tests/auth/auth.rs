@@ -4606,25 +4606,18 @@ async fn test_disable_user_rejects_old_tokens_with_memory_cache() {
         default_ttl: 60,
         ..Default::default()
     };
-    let cache = aster_forge_cache::create_cache(&cache_config).await;
+    let cache = aster_forge_cache::create_cache(
+        &cache_config,
+        aster_forge_cache::CacheBackendFailurePolicy::ReturnError,
+        aster_forge_cache::CacheMetrics::disabled(),
+    )
+    .await;
 
     let base = common::setup().await;
     let state = aster_drive::runtime::PrimaryAppState {
-        audit_writer: base.audit_writer,
-        db_handles: base.db_handles,
-        driver_registry: base.driver_registry,
-        runtime_config: base.runtime_config,
-        policy_snapshot: base.policy_snapshot,
-        config: base.config,
         cache,
-        config_sync: base.config_sync,
         metrics: aster_drive_metrics::NoopMetrics::arc(),
-        mail_sender: base.mail_sender,
-        storage_change_bus: base.storage_change_bus,
-        storage_event_streams: base.storage_event_streams,
-
-        background_task_dispatch_wakeup: base.background_task_dispatch_wakeup,
-        remote_protocol: base.remote_protocol,
+        ..base
     };
     let app = create_test_app!(state);
     let (admin_token, _) = register_and_login!(app);

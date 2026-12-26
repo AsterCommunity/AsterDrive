@@ -27,9 +27,8 @@ pub async fn record_server_start<S: SharedRuntimeState>(state: &S) {
 #[cfg(test)]
 mod tests {
     use super::record_server_start;
-    use aster_forge_audit::{AuditLogQuery, AuditLogSortKey, AuditLogStore, AuditLogOrder};
     use aster_forge_api::{PageLimit, SortOrder};
-    use std::sync::Arc;
+    use aster_forge_audit::{AuditLogOrder, AuditLogQuery, AuditLogSortKey};
 
     async fn follower_state() -> crate::runtime::FollowerAppState {
         crate::runtime::test_support::primary_state().await.follower_view()
@@ -38,11 +37,6 @@ mod tests {
     #[tokio::test]
     async fn follower_startup_audit_records_server_start() {
         let state = follower_state().await;
-        state
-            .audit_writer
-            .start()
-            .await
-            .expect("test audit writer should start");
 
         record_server_start(&state).await;
         crate::services::ops::audit::flush(&state).await.unwrap();

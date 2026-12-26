@@ -1,4 +1,9 @@
 //! 数据库迁移：记录存储迁移中因 opaque key 冲突而重命名的 blob 数量。
+#![expect(
+    clippy::disallowed_methods,
+    reason = "shipped migration: its DDL is released"
+)]
+
 
 use sea_orm_migration::prelude::*;
 use sea_orm_migration::sea_orm::ConnectionTrait;

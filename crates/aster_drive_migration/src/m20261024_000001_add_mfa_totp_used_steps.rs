@@ -1,5 +1,10 @@
 //! Add `mfa_totp_used_steps` so a TOTP code can be consumed once per time step
 //! across login challenges and sensitive-action confirmations.
+#![expect(
+    clippy::disallowed_methods,
+    reason = "shipped migration: its DDL is released"
+)]
+
 use sea_orm_migration::prelude::*;
 
 #[derive(DeriveMigrationName)]

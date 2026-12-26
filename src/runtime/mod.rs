@@ -253,6 +253,26 @@ impl PrimaryAppState {
         &self.task_queue
     }
 
+    /// Forge-owned audit log store.
+    pub fn audit_store(&self) -> &aster_forge_audit::AuditLogStore {
+        &self.audit_store
+    }
+
+    /// Forge-owned system configuration store.
+    pub fn system_config(&self) -> &aster_forge_config::system::SystemConfigStore {
+        &self.system_config
+    }
+
+    /// Forge-owned mail outbox store.
+    pub fn mail_outbox_store(&self) -> &aster_forge_mail::MailOutboxStore {
+        &self.mail_outbox_store
+    }
+
+    /// Process clock shared with the Forge stores.
+    pub fn clock(&self) -> &Clock {
+        &self.clock
+    }
+
     /// Wakeup signal of the background task dispatch loop.
     pub fn task_wakeup(&self) -> &aster_forge_tasks::TaskWakeup {
         &self.background_task_dispatch_wakeup
@@ -502,13 +522,14 @@ impl FollowerRuntimeState for FollowerAppState {
     }
 }
 
-#[cfg(test)]
+#[cfg(any(test, feature = "test-support"))]
 fn runtime_test_clock() -> aster_forge_db::clock::Clock {
     aster_drive_migration::system_clock()
 }
 
-#[cfg(test)]
-pub(crate) mod test_support {
+/// Forge stores and runtime state fixtures for unit and integration tests.
+#[cfg(any(test, feature = "test-support"))]
+pub mod test_support {
     use super::{AuditHealthCheckpoint, SharedRuntimeState, StorageConnectorRuntimeState};
     use crate::config::{Config, RuntimeConfig};
     use crate::services::mail::outbox::{OutboxMailHandler, OutboxMailHandlerParts, mail_outbox};
@@ -528,7 +549,7 @@ pub(crate) mod test_support {
 
     /// Opens one migrated SQLite in-memory database through the same writer path production
     /// uses, for tests that need a state with real Forge stores.
-    pub(crate) async fn open_migrated_database() -> DatabaseConnection {
+    pub async fn open_migrated_database() -> DatabaseConnection {
         let writer = crate::db::connection::open(
             &DatabaseConfig {
                 url: "sqlite::memory:".into(),
@@ -546,7 +567,7 @@ pub(crate) mod test_support {
     }
 
     /// A complete primary state over a migrated in-memory SQLite database, for runtime tests.
-    pub(crate) async fn primary_state() -> super::PrimaryAppState {
+    pub async fn primary_state() -> super::PrimaryAppState {
         let db = open_migrated_database().await;
         let forge = TestForgeStores::connect(&db).await;
         let cache = aster_forge_cache::create_cache(
@@ -607,7 +628,7 @@ pub(crate) mod test_support {
 
     /// Forge stores connected from a verified ready proof over `db`; tests build the runtime
     /// state around real stores instead of doubles.
-    pub(crate) struct TestForgeStores {
+    pub struct TestForgeStores {
         pub audit_store: aster_forge_audit::AuditLogStore,
         pub audit_writer: Arc<aster_forge_audit::AuditWriter>,
         pub audit_health_checkpoint: AuditHealthCheckpoint,
@@ -620,7 +641,7 @@ pub(crate) mod test_support {
     }
 
     impl TestForgeStores {
-        pub(crate) async fn connect(db: &DatabaseConnection) -> Self {
+        pub async fn connect(db: &DatabaseConnection) -> Self {
             let clock = runtime_test_clock();
             let ready = SchemaPreflight::new(db, clock.clone())
                 .require::<aster_forge_audit::AuditLogStore>()
@@ -677,13 +698,32 @@ pub(crate) mod test_support {
         }
     }
 
-    pub(crate) async fn audit_writer(
+    pub async fn audit_writer(
         db: &DatabaseConnection,
     ) -> Arc<aster_forge_audit::AuditWriter> {
         TestForgeStores::connect(db).await.audit_writer
     }
 
-    pub(crate) struct CacheOnlyState {
+    impl TestForgeStores {
+        /// The process mail dispatcher over this state's outbox store and audit writer, as
+        /// startup builds it.
+        pub fn mail_outbox(
+            &self,
+            runtime_config: Arc<RuntimeConfig>,
+            mail_sender: Arc<dyn aster_forge_mail::MailSender>,
+        ) -> crate::services::mail::outbox::MailOutbox {
+            mail_outbox(
+                self.mail_outbox_store.clone(),
+                OutboxMailHandler::new(OutboxMailHandlerParts {
+                    runtime_config,
+                    mail_sender,
+                    audit_writer: self.audit_writer.clone(),
+                }),
+            )
+        }
+    }
+
+    pub struct CacheOnlyState {
         cache: Arc<dyn aster_forge_cache::CacheBackend>,
         config: Arc<Config>,
         config_sync: aster_forge_config::system::ConfigSyncRuntime,
@@ -694,7 +734,7 @@ pub(crate) mod test_support {
     }
 
     impl CacheOnlyState {
-        pub(crate) async fn new() -> Self {
+        pub async fn new() -> Self {
             let db = open_migrated_database().await;
             let forge = TestForgeStores::connect(&db).await;
             Self {

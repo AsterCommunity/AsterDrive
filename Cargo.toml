@@ -248,6 +248,8 @@ strip = true
 
 [features]
 default = ["server", "operations-cli"]
+# Test-only hooks for integration tests (see `runtime::test_support`).
+test-support = []
 server = []
 operations-cli = ["server", "dep:inquire"]
 metrics = [

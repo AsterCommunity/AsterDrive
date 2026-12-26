@@ -1265,24 +1265,17 @@ pub async fn setup_with_memory_cache() -> PrimaryAppState {
         default_ttl: 60,
         ..Default::default()
     };
-    let cache = aster_forge_cache::create_cache(&cache_config).await;
+    let cache = aster_forge_cache::create_cache(
+        &cache_config,
+        aster_forge_cache::CacheBackendFailurePolicy::ReturnError,
+        aster_forge_cache::CacheMetrics::disabled(),
+    )
+    .await;
 
     PrimaryAppState {
-        audit_writer: base.audit_writer,
-        db_handles: base.db_handles,
-        driver_registry: base.driver_registry,
-        runtime_config: base.runtime_config,
-        policy_snapshot: base.policy_snapshot,
-        config: base.config,
         cache,
-        config_sync: base.config_sync,
         metrics: aster_drive_metrics::NoopMetrics::arc(),
-        mail_sender: base.mail_sender,
-        storage_change_bus: base.storage_change_bus,
-        storage_event_streams: base.storage_event_streams,
-
-        background_task_dispatch_wakeup: base.background_task_dispatch_wakeup,
-        remote_protocol: base.remote_protocol,
+        ..base
     }
 }
 
@@ -1359,7 +1352,10 @@ pub async fn configure_test_password_hash_runtime(
         )
         .unwrap(),
     );
-    runtime_config.reload(state.writer_db()).await.unwrap();
+    runtime_config
+        .reload(state.system_config())
+        .await
+        .unwrap();
     state.runtime_config = runtime_config;
 }
 
@@ -1749,38 +1745,28 @@ async fn setup_with_database_url_and_pool_size(
         pool_size,
         retry_count: 0,
     };
-    let schema_db_cfg = aster_drive::config::DatabaseConfig {
-        url: database_url.into(),
-        pool_size: 1,
-        retry_count: 0,
-    };
-    let schema_db = aster_drive::db::connect_with_metrics(
-        &schema_db_cfg,
-        aster_drive_metrics::NoopMetrics::arc(),
-    )
-    .await
-    .unwrap();
+    let writer = aster_drive::db::open(&db_cfg, aster_drive_metrics::NoopMetrics::arc())
+        .await
+        .expect("test writer should open");
 
     // 跑迁移
     let used_mysql_schema_template = should_use_mysql_schema_template(database_url);
     if used_mysql_schema_template {
-        clone_mysql_schema_from_template(&schema_db).await;
+        clone_mysql_schema_from_template(writer.writer()).await;
     } else {
-        aster_drive_migration::Migrator::up(&schema_db, None)
-            .await
-            .unwrap();
+        aster_drive_migration::Migrator::run(
+            writer.writer(),
+            aster_drive_migration::system_clock(),
+        )
+        .await
+        .unwrap();
     }
-    let db = if pool_size == 1 {
-        schema_db
-    } else {
-        schema_db
-            .close()
-            .await
-            .expect("schema setup connection should close before opening concurrent writer pool");
-        aster_drive::db::connect_with_metrics(&db_cfg, aster_drive_metrics::NoopMetrics::arc())
-            .await
-            .expect("concurrent test writer pool should connect")
-    };
+    let db_handles = writer
+        .attach_reader()
+        .await
+        .expect("test reader handle should attach");
+    let db = db_handles.writer().clone();
+    let forge = aster_drive::runtime::test_support::TestForgeStores::connect(&db).await;
     // 每个测试用独立临时目录避免并行竞争
     let test_dir = format!("/tmp/asterdrive-test-{}", uuid::Uuid::new_v4());
     let temp_dir = format!("{test_dir}/temp");
@@ -1860,18 +1846,22 @@ async fn setup_with_database_url_and_pool_size(
         .unwrap();
 
     aster_drive::db::repository::config_repo::ensure_system_value_if_missing(
-        &db,
+        &forge.system_config,
         aster_drive::config::auth_runtime::AUTH_COOKIE_SECURE_KEY,
         "false",
     )
     .await
     .unwrap();
 
-    aster_drive::db::repository::config_repo::ensure_defaults_with_env(&db, &|_| None)
-        .await
-        .unwrap();
-    aster_drive::db::repository::config_repo::upsert(
+    aster_drive::db::repository::config_repo::ensure_defaults_with_env(
+        &forge.system_config,
         &db,
+        &|_| None,
+    )
+    .await
+    .unwrap();
+    aster_drive::db::repository::config_repo::upsert(
+        &forge.system_config,
         aster_drive::config::avatar::AVATAR_DIR_KEY,
         &avatar_dir,
         0,
@@ -1881,7 +1871,12 @@ async fn setup_with_database_url_and_pool_size(
 
     // 测试用内存缓存。
     let cache_config = aster_forge_cache::CacheConfig::default();
-    let cache = aster_forge_cache::create_cache(&cache_config).await;
+    let cache = aster_forge_cache::create_cache(
+        &cache_config,
+        aster_forge_cache::CacheBackendFailurePolicy::ReturnError,
+        aster_forge_cache::CacheMetrics::disabled(),
+    )
+    .await;
 
     // 初始化全局 config（WebDAV file.rs 内部调 get_config() 需要）
     // OnceLock 只设置一次，后续调用忽略
@@ -1892,7 +1887,7 @@ async fn setup_with_database_url_and_pool_size(
         aster_drive::config::RuntimeConfig::with_password_hash_policy(1, password_hash_policy)
             .unwrap(),
     );
-    runtime_config.reload(&db).await.unwrap();
+    runtime_config.reload(&forge.system_config).await.unwrap();
 
     let driver_registry = std::sync::Arc::new(
         aster_drive::storage::DriverRegistry::noop().expect("built-in storage connector registry"),
@@ -1902,7 +1897,7 @@ async fn setup_with_database_url_and_pool_size(
         .reload_policy_snapshot(&policy_snapshot, &db)
         .await
         .unwrap();
-    let mail_sender = aster_forge_mail::memory_sender();
+    let mail_sender = aster_forge_mail::testing::MemoryMailSender::default().sender();
 
     let storage_change_bus = aster_drive::services::events::storage_change::StorageChangeBus::new(
         aster_drive::services::events::storage_change::STORAGE_CHANGE_CHANNEL_CAPACITY,
@@ -1912,21 +1907,28 @@ async fn setup_with_database_url_and_pool_size(
     remote_protocol.set_persistence_db(db.clone());
     driver_registry.set_remote_protocol(remote_protocol.clone());
 
+    let mail_outbox = forge.mail_outbox(runtime_config.clone(), mail_sender.clone());
     PrimaryAppState {
-        audit_writer: audit_writer(&db).await,
-        db_handles: aster_drive::db::connect_reader_for_writer_with_metrics(
-            &db_cfg,
-            db.clone(),
-            aster_drive_metrics::NoopMetrics::arc(),
-        )
-        .await
-        .unwrap(),
+        db_handles,
+        clock: forge.clock.clone(),
+        audit_writer: forge.audit_writer.clone(),
+        audit_store: forge.audit_store.clone(),
+        audit_health_checkpoint: forge.audit_health_checkpoint.clone(),
+        system_config: forge.system_config.clone(),
+        runtime_lease_store: forge.runtime_lease_store.clone(),
+        scheduled_task_store: forge.scheduled_task_store.clone(),
+        mail_outbox_store: forge.mail_outbox_store.clone(),
+        mail_outbox,
+        task_queue: forge.task_queue.clone(),
         driver_registry,
         runtime_config,
         policy_snapshot,
         config,
         cache,
-        config_sync: aster_forge_config::ConfigSyncRuntime::disabled_for_test("aster_drive"),
+        config_sync: aster_forge_config::system::ConfigSyncRuntime::disabled(
+            aster_drive_migration::PRODUCT_NAMESPACE,
+            aster_forge_utils::id::RuntimeId::generate(),
+        ),
         metrics: aster_drive_metrics::NoopMetrics::arc(),
         mail_sender,
         storage_change_bus,
@@ -2045,52 +2047,64 @@ pub fn extract_token_from_mail_message(
         .or_else(|| extract_token_from_content(&message.html_body, marker))
 }
 
-pub fn extract_verification_token_from_mail_sender(
-    sender: &Arc<dyn aster_forge_mail::MailSender>,
-) -> Option<String> {
-    let memory_sender = aster_forge_mail::memory_sender_ref(sender)
-        .expect("memory mail sender should be available in tests");
-    let message = memory_sender.last_message()?;
-    extract_token_from_mail_message(&message, "/api/v1/auth/contact-verification/confirm?token=")
-}
-
-pub async fn extract_verification_token_from_mail_sender_or_outbox(
+/// The verification token the activation mail for `templates` carries, read from the most
+/// recently queued outbox row through the Forge store (Forge HEAD no longer exposes `as_any`
+/// on its test sender, so tests read the durable outbox instead).
+pub async fn extract_verification_token_from_outbox(
     db: &sea_orm::DatabaseConnection,
-    sender: &Arc<dyn aster_forge_mail::MailSender>,
+    templates: &[aster_forge_mail::MailTemplateCode],
 ) -> Option<String> {
-    if let Some(token) = extract_verification_token_from_mail_sender(sender) {
-        return Some(token);
-    }
-
-    use sea_orm::{ColumnTrait, EntityTrait, QueryFilter, QueryOrder};
-
-    let row = aster_forge_db::mail_outbox::Entity::find()
-        .filter(aster_forge_db::mail_outbox::Column::TemplateCode.is_in([
-            aster_forge_mail::MailTemplateCode::RegisterActivation,
-            aster_forge_mail::MailTemplateCode::ContactChangeConfirmation,
-        ]))
-        .order_by_desc(aster_forge_db::mail_outbox::Column::Id)
-        .one(db)
+    let store = aster_drive::runtime::test_support::TestForgeStores::connect(db)
+        .await
+        .mail_outbox_store;
+    let row = store
+        .find_latest(templates)
         .await
         .expect("mail outbox lookup should succeed")?;
-
-    serde_json::from_str::<serde_json::Value>(row.payload_json.as_ref())
-        .expect("mail outbox payload should be valid json")
+    let payload: serde_json::Value = serde_json::from_str(row.payload_json.as_ref())
+        .expect("mail outbox payload should be valid json");
+    payload
         .get("token")
         .and_then(|value| value.as_str())
         .map(str::to_string)
 }
 
-pub fn system_config_model(key: &str, value: &str) -> aster_forge_db::system_config::Model {
-    aster_forge_db::system_config::Model {
+pub async fn extract_verification_token_from_mail_sender_or_outbox(
+    db: &sea_orm::DatabaseConnection,
+    _sender: &Arc<dyn aster_forge_mail::MailSender>,
+) -> Option<String> {
+    extract_verification_token_from_outbox(
+        db,
+        &[
+            aster_forge_mail::MailTemplateCode::RegisterActivation,
+            aster_forge_mail::MailTemplateCode::ContactChangeConfirmation,
+        ],
+    )
+    .await
+}
+
+/// The most recent activation or email-change mail token queued in the outbox, when the test
+/// has no mailbox handle; used by routes whose flows queue mail in the outbox.
+pub async fn latest_mail_token(
+    db: &sea_orm::DatabaseConnection,
+    templates: &[aster_forge_mail::MailTemplateCode],
+) -> Option<String> {
+    extract_verification_token_from_outbox(db, templates).await
+}
+
+pub fn system_config_model(
+    key: &str,
+    value: &str,
+) -> aster_forge_config::system::SystemConfigEntry {
+    aster_forge_config::system::SystemConfigEntry {
         id: 0,
         key: key.to_string(),
         value: value.to_string(),
-        value_type: aster_forge_config::ConfigValueType::String,
+        value_type: aster_forge_config::system::ConfigValueType::String,
         requires_restart: false,
         is_sensitive: false,
-        source: aster_forge_config::ConfigSource::System,
-        visibility: aster_forge_config::ConfigVisibility::Private,
+        source: aster_forge_config::system::ConfigSource::System,
+        visibility: aster_forge_config::system::ConfigVisibility::Private,
         namespace: String::new(),
         category: aster_drive::config::definitions::CONFIG_CATEGORY_SITE.to_string(),
         description: "test".to_string(),
@@ -2500,12 +2514,9 @@ macro_rules! setup_with_webdav_and_mail {
 
 /// Each integration fixture owns and explicitly starts its audit worker.
 pub async fn audit_writer(db: &sea_orm::DatabaseConnection) -> Arc<aster_forge_audit::AuditWriter> {
-    let writer = Arc::new(aster_forge_audit::AuditWriter::new(db.clone()));
-    writer
-        .start()
+    aster_drive::runtime::test_support::TestForgeStores::connect(db)
         .await
-        .expect("test audit writer should start");
-    writer
+        .audit_writer
 }
 
 /// Initialize governed administrator content access through the production service contract.
@@ -2519,7 +2530,7 @@ pub async fn admin_download_init(
 ) -> aster_drive::services::ops::content_access::AdminDownloadInfo {
     use aster_drive::services::ops::{audit::AuditContext, content_access::*};
     aster_drive::db::repository::config_repo::upsert(
-        state.writer_db(),
+        state.system_config(),
         "admin_workspace_content_access_enabled",
         "true",
         0,

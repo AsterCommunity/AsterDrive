@@ -2,8 +2,6 @@
 //!
 //! 这里集中放置时间戳、布尔值和数据库迁移子模块间复用的小工具。
 
-use std::time::{SystemTime, UNIX_EPOCH};
-
 use sea_orm::{ConnectionTrait, DbBackend};
 
 use crate::cli::common::database::{quote_ident, scalar_i64};
@@ -22,10 +20,10 @@ where
 }
 
 pub(super) fn now_ms() -> i64 {
-    let millis = SystemTime::now()
-        .duration_since(UNIX_EPOCH)
-        .map_or(0, |duration| duration.as_millis());
-    i64::try_from(millis).unwrap_or(i64::MAX)
+    // No lock: the time leaves the database.
+    aster_drive_migration::system_clock()
+        .now_unlocked(aster_forge_db::clock::WaitBound::NoLock)
+        .map_or(0, |now| now.timestamp_millis())
 }
 
 pub(super) fn parse_bool(value: &str) -> Option<bool> {

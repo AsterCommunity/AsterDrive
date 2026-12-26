@@ -62,11 +62,6 @@ mod tests {
     #[tokio::test]
     async fn follower_shutdown_audit_records_server_shutdown() {
         let state = follower_state().await;
-        state
-            .audit_writer
-            .start()
-            .await
-            .expect("test audit writer should start");
 
         record_server_shutdown(&state).await;
         crate::services::ops::audit::flush(&state).await.unwrap();

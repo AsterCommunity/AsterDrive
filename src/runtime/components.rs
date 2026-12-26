@@ -297,7 +297,7 @@ fn to_io_error(error: impl std::fmt::Display) -> io::Error {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use aster_forge_runtime::{RuntimeComponentBundle as _, RuntimeComponentRegistry};
+    use aster_forge_runtime::RuntimeComponentRegistry;
 
     #[tokio::test]
     async fn audit_and_database_components_have_explicit_shutdown_order() {
