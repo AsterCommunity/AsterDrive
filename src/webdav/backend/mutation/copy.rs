@@ -374,7 +374,7 @@ impl AsterDavFs {
 /// properties become the source's, and a `Copy` revision is appended.
 #[expect(
     clippy::too_many_arguments,
-    reason = "the in-place copy takes the transaction, scope, source file, destination name and property snapshot"
+    reason = "the in-place copy takes the transaction, access, destination path and name, source file and property snapshot"
 )]
 async fn copy_over_existing_file_on<C: sea_orm::ConnectionTrait>(
     txn: &C,
