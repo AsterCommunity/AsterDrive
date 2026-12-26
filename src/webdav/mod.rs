@@ -123,17 +123,16 @@ pub async fn webdav_handler(
         };
         configured.and_then(|origin| origin.parse::<DavRequestOrigin>().ok())
     };
-    let request_target =
-        match aster_forge_webdav::transport::actix::request_target(
-            &req,
-            &webdav.prefix,
-            configured_origin.as_ref(),
-        ) {
-            Ok(target) => target,
-            Err(error) => {
-                return aster_forge_webdav::transport::actix::protocol_error_response(&error);
-            }
-        };
+    let request_target = match aster_forge_webdav::transport::actix::request_target(
+        &req,
+        &webdav.prefix,
+        configured_origin.as_ref(),
+    ) {
+        Ok(target) => target,
+        Err(error) => {
+            return aster_forge_webdav::transport::actix::protocol_error_response(&error);
+        }
+    };
     let target = match dav_fs.resolve(request_target.target()).await {
         Ok(target) => target,
         Err(error) => {
@@ -141,47 +140,47 @@ pub async fn webdav_handler(
         }
     };
     let declaration = capability::DriveDavCapabilityProvider::declaration_for(&target);
-    let capability_snapshot = match plan_capabilities::<capability::DriveDavCapabilityProvider>(
-        declaration,
-    ) {
-        Ok(snapshot) => snapshot,
-        Err(error) => {
-            return aster_forge_webdav::transport::actix::into_response(
-                capability_plan_error_response(&error),
-            );
-        }
-    };
-    let method = match aster_forge_webdav::wire::response::gate_method(
-        raw_method,
-        &capability_snapshot,
-    ) {
-        Ok(method) => method,
-        Err(_) => {
-            return aster_forge_webdav::transport::actix::into_response(
-                method_not_allowed_response(&capability_snapshot),
-            );
-        }
-    };
-    let request_headers = match aster_forge_webdav::transport::actix::convert_header_map(req.headers())
-    {
-        Ok(headers) => headers,
-        Err(error) => {
-            return aster_forge_webdav::transport::actix::protocol_error_response(&error);
-        }
-    };
+    let capability_snapshot =
+        match plan_capabilities::<capability::DriveDavCapabilityProvider>(declaration) {
+            Ok(snapshot) => snapshot,
+            Err(error) => {
+                return aster_forge_webdav::transport::actix::into_response(
+                    capability_plan_error_response(&error),
+                );
+            }
+        };
+    let method =
+        match aster_forge_webdav::wire::response::gate_method(raw_method, &capability_snapshot) {
+            Ok(method) => method,
+            Err(_) => {
+                return aster_forge_webdav::transport::actix::into_response(
+                    method_not_allowed_response(&capability_snapshot),
+                );
+            }
+        };
+    let request_headers =
+        match aster_forge_webdav::transport::actix::convert_header_map(req.headers()) {
+            Ok(headers) => headers,
+            Err(error) => {
+                return aster_forge_webdav::transport::actix::protocol_error_response(&error);
+            }
+        };
     let propfind_depth = if target.is_collection() {
         DavPropfindDepthPolicy::FiniteOnly
     } else {
         DavPropfindDepthPolicy::AllowInfinity
     };
-    let request_head =
-        match DavRequestHead::parse_known_method(method, &request_target, &request_headers, propfind_depth)
-        {
-            Ok(head) => head,
-            Err(error) => {
-                return aster_forge_webdav::transport::actix::protocol_error_response(&error);
-            }
-        };
+    let request_head = match DavRequestHead::parse_known_method(
+        method,
+        &request_target,
+        &request_headers,
+        propfind_depth,
+    ) {
+        Ok(head) => head,
+        Err(error) => {
+            return aster_forge_webdav::transport::actix::protocol_error_response(&error);
+        }
+    };
     let submitted_tokens = backend::submitted_lock_tokens(request_head.if_header.as_ref());
     let dav_fs = dav_fs.with_submitted_lock_tokens(submitted_tokens.clone());
     let lock_system = lock_system.with_submitted_lock_tokens(submitted_tokens);
@@ -195,24 +194,21 @@ pub async fn webdav_handler(
     };
 
     let operation_started_at = Instant::now();
-    let request_body = match aster_forge_webdav::transport::actix::prepare_request_body(
-        body_policy,
-        &mut payload,
-    )
-    .await
-    {
-        Ok(body) => body,
-        Err(error) => {
-            let response = aster_forge_webdav::transport::actix::into_response(
-                aster_forge_webdav::wire::response::body_error_response(error),
-            );
-            let observation =
-                observation::DavObservation::new(request_head, operation_started_at);
-            return observation::observe_response(response, observation);
-        }
-    };
-    let observation =
-        observation::DavObservation::new(request_head.clone(), operation_started_at);
+    let request_body =
+        match aster_forge_webdav::transport::actix::prepare_request_body(body_policy, &mut payload)
+            .await
+        {
+            Ok(body) => body,
+            Err(error) => {
+                let response = aster_forge_webdav::transport::actix::into_response(
+                    aster_forge_webdav::wire::response::body_error_response(error),
+                );
+                let observation =
+                    observation::DavObservation::new(request_head, operation_started_at);
+                return observation::observe_response(response, observation);
+            }
+        };
+    let observation = observation::DavObservation::new(request_head.clone(), operation_started_at);
     observation.add_bytes_received(
         u64::try_from(
             request_body
@@ -226,7 +222,10 @@ pub async fn webdav_handler(
         Ok(resource) => resource,
         Err(error) => {
             tracing::warn!(error = %error, "WebDAV request target mismatch");
-            return observation::observe_response(responses::empty(actix_web::http::StatusCode::INTERNAL_SERVER_ERROR), observation);
+            return observation::observe_response(
+                responses::empty(actix_web::http::StatusCode::INTERNAL_SERVER_ERROR),
+                observation,
+            );
         }
     };
     let principal = backend::dav_principal(auth_result.scope);
@@ -270,7 +269,6 @@ pub async fn webdav_handler(
                 {
                     deltav::handle_version_get_head(
                         &req,
-                        &request_head,
                         &resource,
                         &dav_fs,
                         lock_system.as_ref(),
@@ -293,9 +291,7 @@ pub async fn webdav_handler(
             }
             DavMethod::Put => {
                 let relative = request_head.target().as_str();
-                if let Err(error) =
-                    ensure_system_file_name_allowed(&system_file_policy, relative)
-                {
+                if let Err(error) = ensure_system_file_name_allowed(&system_file_policy, relative) {
                     return error.into_response();
                 }
                 handlers::transfer::handle_put(
@@ -311,9 +307,7 @@ pub async fn webdav_handler(
             }
             DavMethod::Mkcol => {
                 let relative = request_head.target().as_str();
-                if let Err(error) =
-                    ensure_system_file_name_allowed(&system_file_policy, relative)
-                {
+                if let Err(error) = ensure_system_file_name_allowed(&system_file_policy, relative) {
                     return error.into_response();
                 }
                 let response = aster_forge_webdav::methods::resource::mkcol(
@@ -503,9 +497,8 @@ pub fn configure_with_rate_limit(
     });
 
     let auth_protection = web::Data::new(auth::WebdavAuthProtection::new(
-        rate_limit.enabled,
         &rate_limit.auth,
-        &network_trust.trusted_proxies,
+        network_trust.trusted_proxies.clone(),
     ));
 
     cfg.app_data(webdav_state)

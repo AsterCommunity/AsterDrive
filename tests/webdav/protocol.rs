@@ -219,12 +219,17 @@ fn parse_xml(xml: &str) -> BorrowedDocument<'_> {
     BorrowedDocument::parse(xml.as_bytes()).expect("WebDAV XML should parse")
 }
 
-fn child<'a, S: AsRef<[u8]>>(element: ElementRef<'a, S>, name: &'static str) -> Option<ElementRef<'a, S>> {
+fn child<'a, S: AsRef<[u8]>>(
+    element: ElementRef<'a, S>,
+    name: &'static str,
+) -> Option<ElementRef<'a, S>> {
     element.child_elements().find(|child| child.name() == name)
 }
 
 fn child_text<S: AsRef<[u8]>>(element: ElementRef<'_, S>, name: &str) -> Option<String> {
-    child(element, name).and_then(|child| child.text()).map(|text| text.into_owned())
+    child(element, name)
+        .and_then(|child| child.text())
+        .map(|text| text.into_owned())
 }
 
 fn proppatch_statuses_by_property(xml: &str) -> Vec<(String, String)> {
@@ -242,8 +247,8 @@ fn proppatch_statuses_by_property(xml: &str) -> Vec<(String, String)> {
         {
             let status = child_text(propstat, "status")
                 .expect("every PROPPATCH propstat should contain a status");
-            let properties =
-                child(propstat, "prop").expect("every PROPPATCH propstat should contain properties");
+            let properties = child(propstat, "prop")
+                .expect("every PROPPATCH propstat should contain properties");
             statuses.extend(
                 properties
                     .child_elements()
@@ -301,14 +306,10 @@ fn propfind_dav_property_text(xml: &str, property_name: &str) -> Option<String> 
                 .child_elements()
                 .filter(|element| element.name() == "propstat")
         })
-        .filter(|propstat| {
-            child_text(*propstat, "status").as_deref() == Some("HTTP/1.1 200 OK")
-        })
+        .filter(|propstat| child_text(*propstat, "status").as_deref() == Some("HTTP/1.1 200 OK"))
         .filter_map(|propstat| child(propstat, "prop"))
         .flat_map(|properties| properties.child_elements())
-        .find(|property| {
-            property.name() == property_name && property.namespace() == Some("DAV:")
-        })
+        .find(|property| property.name() == property_name && property.namespace() == Some("DAV:"))
         .and_then(|property| property.text())
         .map(|text| text.into_owned())
 }
@@ -628,8 +629,8 @@ async fn setup_with_webdav_rate_limit(
 
 fn strict_webdav_auth_rate_limit(burst_size: u32) -> RateLimitConfig {
     RateLimitConfig {
-        enabled: true,
         auth: RateLimitTier {
+            enabled: true,
             seconds_per_request: NonZeroU64::new(60).unwrap(),
             burst_size: NonZeroU32::new(burst_size).unwrap(),
         },
@@ -4782,11 +4783,10 @@ async fn test_webdav_copy_folder_batches_initial_revisions_and_property_snapshot
             assert_eq!(snapshot.len(), 1);
             assert_eq!(snapshot[0].namespace, "urn:aster:");
             assert_eq!(snapshot[0].name, "marker");
-            let property =
-                aster_forge_webdav::wire::xml::DavXmlFragment::from_stored(
-                    snapshot[0].xml_value.as_deref().unwrap().as_bytes(),
-                )
-                .unwrap();
+            let property = aster_forge_webdav::wire::xml::DavXmlFragment::from_stored(
+                snapshot[0].xml_value.as_deref().unwrap().as_bytes(),
+            )
+            .unwrap();
             assert_eq!(property.name(), "marker");
             assert_eq!(property.namespace(), Some("urn:aster:"));
             assert!(property.as_str().contains(&copied.name));

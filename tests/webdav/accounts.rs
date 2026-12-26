@@ -1190,12 +1190,13 @@ async fn test_webdav_account_test_connection_uses_auth_rate_limit_tier() {
     );
 
     let rate_limit = RateLimitConfig {
-        enabled: true,
         auth: RateLimitTier {
+            enabled: true,
             seconds_per_request: NonZeroU64::new(60).unwrap(),
             burst_size: NonZeroU32::new(1).unwrap(),
         },
         api: RateLimitTier {
+            enabled: true,
             seconds_per_request: NonZeroU64::new(1).unwrap(),
             burst_size: NonZeroU32::new(100).unwrap(),
         },
@@ -1203,9 +1204,7 @@ async fn test_webdav_account_test_connection_uses_auth_rate_limit_tier() {
     };
     let limits = common::test_rate_limits(&rate_limit).await;
     let app = test::init_service(App::new().app_data(web::Data::new(state)).service(
-        web::scope("/api/v1").service(aster_drive::api::routes::webdav_accounts::routes(
-            &limits,
-        )),
+        web::scope("/api/v1").service(aster_drive::api::routes::webdav_accounts::routes(&limits)),
     ))
     .await;
 

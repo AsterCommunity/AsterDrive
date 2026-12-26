@@ -9,8 +9,7 @@ use sea_orm::{ActiveModelTrait, ConnectionTrait, Set};
 
 use crate::db::repository::folder_repo;
 use crate::services::{
-    commit_effects::StorageCommitEffects, events::storage_change, files::folder,
-    ops::audit,
+    commit_effects::StorageCommitEffects, events::storage_change, files::folder, ops::audit,
 };
 use crate::webdav::handlers::resources::MUTATION_FOLDER_TREE_LIMITS;
 
@@ -174,7 +173,7 @@ impl AsterDavFs {
                         true,
                     )
                     .await
-                    .map_err(AsterDavMutationError::FileSystem)?
+                    .map_err(super::super::map_product_mutation_error)?
                 {
                     return Err(AsterDavMutationError::FileSystem(
                         aster_forge_webdav::ports::backend::DavBackendError::new(
@@ -214,7 +213,7 @@ impl AsterDavFs {
                             true,
                         )
                         .await
-                        .map_err(AsterDavMutationError::FileSystem)?
+                        .map_err(super::super::map_product_mutation_error)?
                     {
                         return Err(AsterDavMutationError::FileSystem(
                             aster_forge_webdav::ports::backend::DavBackendError::new(
@@ -526,5 +525,6 @@ async fn file_ops_delete<C: ConnectionTrait>(
         crate::services::workspace::activity::ActivitySource::Webdav,
     )
     .await
-    .map_err(|error| super::super::map_product_mutation_error_at(error, path))
+    .map_err(|error| super::super::map_product_mutation_error_at(error, path))?;
+    Ok(())
 }
