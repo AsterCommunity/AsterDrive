@@ -244,7 +244,7 @@ impl AsterDavWriteHandle {
                 }
                 let file = tokio::fs::File::create(&staging_path)
                     .await
-                    .map_err(|_| FsError::GeneralFailure)?;
+                    .map_err(|_| DavBackendError::new(DavBackendErrorKind::Internal))?;
                 let hasher = local
                     .content_dedup
                     .then(aster_forge_crypto::Sha256Hasher::new);
