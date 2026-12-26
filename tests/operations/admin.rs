@@ -5,21 +5,152 @@ use aster_drive::runtime::SharedRuntimeState;
 
 use actix_web::{App, HttpResponse, HttpServer, test, web};
 use chrono::{Duration, Utc};
-use sea_orm::{ActiveModelTrait, IntoActiveModel, Set};
+use sea_orm::sea_query::{Alias, Expr, ExprTrait as _, Query};
+use sea_orm::{ActiveModelTrait, ConnectionTrait, IntoActiveModel, Set};
 use serde_json::Value;
 use std::io::Cursor;
 #[cfg(unix)]
 use std::os::unix::fs::PermissionsExt;
 
 use aster_drive::db::repository::{
-    audit_log_repo, background_task_repo, lock_namespace_repo, lock_repo, policy_repo, team_repo,
-    user_repo,
+    lock_namespace_repo, lock_repo, policy_repo, team_repo, user_repo,
 };
-use aster_drive_model::entities::{background_task, file, file_blob, file_revision, resource_lock};
+use aster_drive_model::entities::{file, file_blob, file_revision, resource_lock};
 use aster_drive_model::types::{
     AuditAction, BackgroundTaskKind, BackgroundTaskStatus, LockDepth, LockMode, LockOrigin,
-    LockRootKind, LockWorkspaceType, StoredLockOwnerInfo, StoredTaskPayload, StoredTaskResult,
+    LockRootKind, LockWorkspaceType, StoredLockOwnerInfo,
 };
+use aster_forge_audit::{
+    AuditLogCreate, AuditLogFilter, AuditLogOrder, AuditLogQuery, AuditLogSortKey,
+};
+use aster_forge_utils::idempotency_key::IdempotencyKey;
+
+fn audit_create(
+    user_id: i64,
+    action: &str,
+    entity_type: &str,
+    entity_id: Option<i64>,
+    entity_name: Option<String>,
+    details: Option<String>,
+    ip_address: Option<String>,
+    user_agent: Option<String>,
+) -> AuditLogCreate {
+    AuditLogCreate {
+        idempotency_key: IdempotencyKey::parse(&format!(
+            "admin-audit-test-{}",
+            uuid::Uuid::new_v4()
+        ))
+        .expect("test audit idempotency key should parse"),
+        user_id,
+        action: action.to_string(),
+        entity_type: entity_type.to_string(),
+        entity_id,
+        entity_name,
+        details,
+        ip_address,
+        user_agent,
+    }
+}
+
+async fn insert_audit_row(state: &aster_drive::runtime::PrimaryAppState, request: AuditLogCreate) {
+    aster_forge_db::transaction::with_transaction(state.writer_db(), async |txn| {
+        state
+            .audit_store()
+            .create_in(txn, request)
+            .await
+            .map_err(|error| aster_drive::errors::AsterError::database_operation(error.to_string()))
+            .map(|_| ())
+    })
+    .await
+    .expect("audit fixture should insert");
+}
+
+macro_rules! admin_test_task_kind {
+    ($name:ident, $wire:literal) => {
+        struct $name;
+
+        impl aster_forge_tasks::TaskKind for $name {
+            const KIND: aster_forge_tasks::TaskKindName =
+                aster_forge_tasks::TaskKindName::new($wire);
+            type Payload = serde_json::Value;
+            type Output = serde_json::Value;
+        }
+    };
+}
+
+admin_test_task_kind!(AdminArchiveCompressKind, "archive_compress");
+admin_test_task_kind!(AdminArchiveExtractKind, "archive_extract");
+admin_test_task_kind!(AdminArchivePreviewKind, "archive_preview_generate");
+admin_test_task_kind!(AdminThumbnailGenerateKind, "thumbnail_generate");
+admin_test_task_kind!(AdminImagePreviewKind, "image_preview_generate");
+admin_test_task_kind!(AdminMediaMetadataKind, "media_metadata_extract");
+admin_test_task_kind!(AdminTrashPurgeAllKind, "trash_purge_all");
+admin_test_task_kind!(AdminFolderTreeMutationKind, "folder_tree_mutation");
+admin_test_task_kind!(
+    AdminStoragePolicyTempCleanupKind,
+    "storage_policy_temp_cleanup"
+);
+admin_test_task_kind!(AdminStoragePolicyMigrationKind, "storage_policy_migration");
+admin_test_task_kind!(
+    AdminStoragePolicyForcedPurgeKind,
+    "storage_policy_forced_purge"
+);
+admin_test_task_kind!(AdminBlobMaintenanceKind, "blob_maintenance");
+admin_test_task_kind!(AdminOfflineDownloadKind, "offline_download");
+
+/// Enqueues a Drive task through the Forge queue with its ownership row.
+async fn enqueue_admin_test_task<K: aster_forge_tasks::TaskKind<Payload = serde_json::Value>>(
+    state: &aster_drive::runtime::PrimaryAppState,
+    display_name: &str,
+    payload: serde_json::Value,
+    creator_user_id: Option<i64>,
+    team_id: Option<i64>,
+) -> i64 {
+    let subject = team_id
+        .map(|team_id| format!("team:{team_id}"))
+        .or_else(|| creator_user_id.map(|user_id| format!("user:{user_id}")));
+    let task_id = aster_forge_db::transaction::with_transaction(state.writer_db(), async |txn| {
+        let mut task = aster_forge_tasks::NewTask::<K>::new(display_name, payload);
+        if let Some(subject) = &subject {
+            task = task.subject(subject.clone());
+        }
+        let enqueued = state.task_queue().enqueue_in(txn, task).await?;
+        let view = match enqueued {
+            aster_forge_tasks::Enqueued::Created(view)
+            | aster_forge_tasks::Enqueued::Deduplicated(view) => view,
+        };
+        aster_drive_model::entities::background_task_owner::ActiveModel {
+            task_id: Set(view.id()),
+            creator_user_id: Set(creator_user_id),
+            team_id: Set(team_id),
+            share_id: Set(None),
+        }
+        .insert(txn)
+        .await?;
+        Ok::<_, aster_drive::errors::AsterError>(view.id())
+    })
+    .await
+    .expect("admin task fixture should enqueue");
+    state.task_queue().wake();
+    task_id
+}
+
+async fn update_admin_test_task(
+    state: &aster_drive::runtime::PrimaryAppState,
+    task_id: i64,
+    values: impl FnOnce(&mut sea_orm::sea_query::UpdateStatement),
+) {
+    use sea_orm::sea_query::{Alias, Expr, ExprTrait as _, Query};
+    let mut query = Query::update();
+    query.table(Alias::new("aster_forge_tasks"));
+    values(&mut query);
+    query.and_where(Expr::col(Alias::new("id")).eq(task_id));
+    state
+        .writer_db()
+        .execute(&query)
+        .await
+        .expect("admin task fixture update should succeed");
+}
 
 fn admin_get_request(token: &str, uri: &str) -> actix_web::test::TestRequest {
     let mut req = test::TestRequest::get().uri(uri);
@@ -1121,24 +1252,25 @@ async fn test_admin_create_blob_maintenance_task_audits_and_deduplicates_targets
     aster_drive::services::ops::audit::flush(&state)
         .await
         .unwrap();
-    let audit_entries = audit_log_repo::find_with_filters(
-        state.reader_db(),
-        audit_log_repo::AuditLogQuery {
-            user_id: None,
-            action: Some(AuditAction::AdminCreateBlobMaintenanceTask.as_str()),
-            entity_type: Some(aster_drive_model::types::AuditEntityType::Task.as_str()),
-            entity_id: body["data"]["id"].as_i64(),
-            after: None,
-            before: None,
-            limit: 10,
-            offset: 0,
-            sort_by: aster_drive::api::pagination::AdminAuditLogSortBy::CreatedAt,
-            sort_order: aster_forge_api::SortOrder::Desc,
-        },
-    )
-    .await
-    .expect("audit query should succeed")
-    .0;
+    let audit_entries = state
+        .audit_store()
+        .find_with_filters_cursor(AuditLogQuery {
+            filter: AuditLogFilter {
+                action: Some(AuditAction::AdminCreateBlobMaintenanceTask.as_str()),
+                entity_type: Some(aster_drive_model::types::AuditEntityType::Task.as_str()),
+                entity_id: body["data"]["id"].as_i64(),
+                ..Default::default()
+            },
+            order: AuditLogOrder {
+                key: AuditLogSortKey::CreatedAt,
+                direction: aster_forge_api::SortOrder::Desc,
+            },
+            limit: aster_forge_api::PageLimit::new(10, 200),
+            cursor: None,
+        })
+        .await
+        .expect("audit query should succeed")
+        .items;
     assert_eq!(audit_entries.len(), 1);
     assert!(
         audit_entries[0]
@@ -1170,7 +1302,7 @@ async fn test_admin_create_blob_maintenance_task_without_targets_scans_all_blobs
     assert_eq!(body["data"]["payload"]["action"], "ref_count_reconcile");
     assert!(
         body["data"]["payload"].get("blob_ids").is_none()
-            || body["data"]["payload"]["blob_ids"].is_null(),
+            || Value::is_null(&body["data"]["payload"]["blob_ids"]),
         "omitted blob_ids should represent full blob maintenance scope"
     );
     assert_eq!(
@@ -2020,7 +2152,7 @@ async fn test_admin_team_quota_uses_default_when_omitted_and_allows_zero() {
         .expect("default policy group should exist")
         .id;
     let mut default_quota = aster_drive::db::repository::config_repo::find_by_key(
-        state.writer_db(),
+        state.system_config(),
         "default_storage_quota",
     )
     .await
@@ -2354,7 +2486,7 @@ async fn test_admin_policy_group_simulation_returns_rejection_diagnostics() {
     assert_eq!(body["data"]["classification"]["extension"], "exe");
     assert_eq!(body["data"]["admitted"], false);
     assert_eq!(body["data"]["rejection_code"], "placement_extension_denied");
-    assert!(body["data"]["decision"].is_null());
+    assert!(Value::is_null(&body["data"]["decision"]));
     assert_eq!(body["data"]["evaluated_rules"], serde_json::json!([]));
 }
 
@@ -2693,73 +2825,76 @@ async fn test_admin_locks_support_explicit_sorting() {
 }
 
 #[actix_web::test]
-async fn test_admin_tasks_support_explicit_sorting_and_id_tiebreaker() {
+async fn test_admin_tasks_list_newest_first_with_status_and_kind_filters() {
     let state = common::setup().await;
     let app = create_test_app!(state.clone());
     let (token, _) = register_and_login!(app);
-    let now = Utc::now();
     let mut inserted_ids = Vec::new();
 
     for display_name in ["Task Sort Zeta", "Task Sort Alpha", "Task Sort Beta"] {
-        let task = background_task_repo::create(
-            state.writer_db(),
-            background_task::ActiveModel {
-                kind: Set(BackgroundTaskKind::SystemRuntime),
-                status: Set(BackgroundTaskStatus::Pending),
-                creator_user_id: Set(Some(1)),
-                team_id: Set(None),
-                share_id: Set(None),
-                display_name: Set(display_name.to_string()),
-                payload_json: Set(StoredTaskPayload(
-                    r#"{"task_name":"background-task-dispatch"}"#.to_string(),
-                )),
-                result_json: Set(None),
-                runtime_json: Set(None),
-                steps_json: Set(None),
-                progress_current: Set(5),
-                progress_total: Set(10),
-                status_text: Set(Some("sort regression".to_string())),
-                attempt_count: Set(0),
-                max_attempts: Set(3),
-                next_run_at: Set(now),
-                processing_started_at: Set(None),
-                last_heartbeat_at: Set(None),
-                lease_expires_at: Set(None),
-                started_at: Set(None),
-                finished_at: Set(None),
-                last_error: Set(None),
-                failure_can_retry: Set(None),
-                expires_at: Set(now + Duration::hours(24)),
-                created_at: Set(now),
-                updated_at: Set(now),
-                ..Default::default()
-            },
+        let task_id = enqueue_admin_test_task::<AdminArchiveCompressKind>(
+            &state,
+            display_name,
+            serde_json::json!({}),
+            Some(1),
+            None,
         )
-        .await
-        .expect("task should be inserted");
-        inserted_ids.push(task.id);
+        .await;
+        inserted_ids.push(task_id);
     }
+    let declared = serde_json::json!({
+        "file_ids": [],
+        "folder_ids": [],
+        "archive_name": "listed.zip",
+        "target_folder_id": null
+    });
+    let listed_id = enqueue_admin_test_task::<AdminArchiveCompressKind>(
+        &state,
+        "Task Listed",
+        declared,
+        Some(1),
+        None,
+    )
+    .await;
+
+    let body: Value = admin_get_json!(app, token, "/api/v1/admin/tasks?limit=10");
+    let tasks = body["data"]["items"].as_array().unwrap();
+    let listed_names: Vec<i64> = tasks
+        .iter()
+        .filter_map(|item| item["id"].as_i64())
+        .collect();
+    let mut expected = inserted_ids.clone();
+    expected.push(listed_id);
+    expected.reverse();
+    assert_eq!(listed_names, expected, "the queue lists newest first");
+    let listed = tasks
+        .iter()
+        .find(|item| item["id"] == inserted_ids[1])
+        .expect("the second sorted task should be listed");
+    assert_eq!(listed["display_name"], "Task Sort Alpha");
+    assert_eq!(listed["kind"], "archive_compress");
+    assert_eq!(listed["status"], "pending");
 
     let body: Value = admin_get_json!(
         app,
         token,
-        "/api/v1/admin/tasks?sort_by=display_name&sort_order=asc&limit=10"
+        "/api/v1/admin/tasks?kind=folder_tree_mutation&limit=10"
     );
-    let tasks = body["data"]["items"].as_array().unwrap();
-    assert_eq!(
-        json_string_values(tasks, "display_name"),
-        vec!["Task Sort Alpha", "Task Sort Beta", "Task Sort Zeta"]
-    );
+    assert_eq!(body["data"]["total"], 0);
+    let filtered: Vec<i64> = body["data"]["items"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter_map(|item| item["id"].as_i64())
+        .collect();
+    assert!(filtered.is_empty(), "kind filter must narrow the queue");
 
-    inserted_ids.sort();
-    inserted_ids.reverse();
-    let body: Value = admin_get_json!(
+    let page: Value = admin_get_json!(
         app,
         token,
-        "/api/v1/admin/tasks?sort_by=progress&sort_order=desc&limit=3"
+        "/api/v1/admin/tasks?kind=archive_compress&limit=10"
     );
-    let tasks = body["data"]["items"].as_array().unwrap();
-    assert_eq!(json_i64_values(tasks, "id"), inserted_ids);
+    assert_eq!(page["data"]["total"], 4);
 }
 
 #[actix_web::test]
@@ -2767,7 +2902,6 @@ async fn test_admin_audit_logs_support_explicit_sorting() {
     let state = common::setup().await;
     let app = create_test_app!(state.clone());
     let (token, _) = register_and_login!(app);
-    let now = Utc::now();
     let marker = uuid::Uuid::new_v4();
 
     for (entity_name, ip_address) in [
@@ -2775,22 +2909,20 @@ async fn test_admin_audit_logs_support_explicit_sorting() {
         (format!("Audit Sort {marker} Alpha"), "10.0.0.1"),
         (format!("Audit Sort {marker} Beta"), "10.0.0.2"),
     ] {
-        aster_forge_db::create_audit_log_row(
-            state.writer_db(),
-            aster_forge_db::AuditLogCreate {
-                user_id: 1,
-                action: AuditAction::AdminUpdateUser.as_str().to_string(),
-                entity_type: "user".to_string(),
-                entity_id: Some(entity_name.len() as i64),
-                entity_name: Some(entity_name),
-                details: None,
-                ip_address: Some(ip_address.to_string()),
-                user_agent: None,
-                created_at: now,
-            },
+        insert_audit_row(
+            &state,
+            audit_create(
+                1,
+                AuditAction::AdminUpdateUser.as_str(),
+                "user",
+                Some(entity_name.len() as i64),
+                Some(entity_name),
+                None,
+                Some(ip_address.to_string()),
+                None,
+            ),
         )
-        .await
-        .expect("audit log should be inserted");
+        .await;
     }
 
     let body: Value = admin_get_json!(
@@ -2843,29 +2975,26 @@ async fn test_admin_audit_logs_skip_invalid_entity_type_rows() {
     let state = common::setup().await;
     let app = create_test_app!(state.clone());
     let (token, _) = register_and_login!(app);
-    let now = Utc::now();
     let marker = uuid::Uuid::new_v4();
 
     for (entity_type, entity_name) in [
         ("not_a_real_entity", format!("Audit Invalid {marker}")),
         ("file", format!("Audit Valid {marker}")),
     ] {
-        aster_forge_db::create_audit_log_row(
-            state.writer_db(),
-            aster_forge_db::AuditLogCreate {
-                user_id: 1,
-                action: AuditAction::FileUpload.as_str().to_string(),
-                entity_type: entity_type.to_string(),
-                entity_id: Some(1),
-                entity_name: Some(entity_name),
-                details: None,
-                ip_address: None,
-                user_agent: None,
-                created_at: now,
-            },
+        insert_audit_row(
+            &state,
+            audit_create(
+                1,
+                AuditAction::FileUpload.as_str(),
+                entity_type,
+                Some(1),
+                Some(entity_name),
+                None,
+                None,
+                None,
+            ),
         )
-        .await
-        .expect("audit log should be inserted");
+        .await;
     }
 
     let body: Value = admin_get_json!(
@@ -3004,8 +3133,8 @@ async fn test_admin_overview() {
             .unwrap()
             .is_empty()
     );
-    assert!(data["system_health"]["task_id"].is_null());
-    assert!(!data["system_health"]["checked_at"].is_null());
+    assert!(Value::is_null(&data["system_health"]["task_id"]));
+    assert!(!Value::is_null(&data["system_health"]["checked_at"]));
 
     let reports = data["daily_reports"].as_array().unwrap();
     assert_eq!(reports.len(), 3);
@@ -3069,31 +3198,71 @@ async fn test_admin_overview_batches_large_audit_daily_reports() {
     let app = create_test_app!(state.clone());
     let (token, _) = register_and_login!(app);
     let target_day = Utc::now().date_naive() - Duration::days(1);
-    let target_at = target_day
-        .and_hms_opt(12, 0, 0)
-        .expect("midday should be valid")
-        .and_utc();
     let marker = uuid::Uuid::new_v4();
     let inserted_events = 1_005_u64;
     let mut models = Vec::new();
     for index in 0..inserted_events {
-        models.push(aster_forge_db::AuditLogCreate {
-            user_id: 1,
-            action: AuditAction::FileUpload.as_str().to_string(),
-            entity_type: "file".to_string(),
-            entity_id: Some(i64::try_from(index).expect("test index should fit i64")),
-            entity_name: Some(format!("Overview batch {marker} #{index}")),
-            details: None,
-            ip_address: None,
-            user_agent: None,
-            created_at: target_at,
-        });
+        models.push(audit_create(
+            1,
+            AuditAction::FileUpload.as_str(),
+            "file",
+            Some(i64::try_from(index).expect("test index should fit i64")),
+            Some(format!("Overview batch {marker} #{index}")),
+            None,
+            None,
+            None,
+        ));
     }
     for chunk in models.chunks(100) {
-        aster_forge_db::create_audit_log_requests(state.writer_db(), chunk.to_vec())
+        let outcome =
+            aster_forge_db::transaction::with_transaction(state.writer_db(), async |txn| {
+                state
+                    .audit_store()
+                    .create_many_in(txn, chunk.to_vec())
+                    .await
+                    .map_err(|error| {
+                        aster_drive::errors::AsterError::database_operation(error.to_string())
+                    })
+            })
             .await
             .expect("audit log batch should be inserted");
+        assert_eq!(
+            outcome.entries,
+            u64::try_from(chunk.len()).expect("chunk length should fit u64")
+        );
     }
+    let target_at = target_day
+        .and_hms_opt(12, 0, 0)
+        .expect("target day should accept noon")
+        .and_utc();
+    let mut update = Query::update();
+    update
+        .table(Alias::new("aster_forge_audit_logs"))
+        .value(Alias::new("created_at"), target_at)
+        .and_where(Expr::col(Alias::new("action")).eq(AuditAction::FileUpload.as_str()));
+    state
+        .writer_db()
+        .execute(&update)
+        .await
+        .expect("audit row timestamps should be moved to the target day");
+    let first_id = state
+        .audit_store()
+        .find_with_filters_cursor(AuditLogQuery {
+            filter: AuditLogFilter {
+                action: Some(AuditAction::FileUpload.as_str()),
+                ..Default::default()
+            },
+            order: AuditLogOrder {
+                key: AuditLogSortKey::CreatedAt,
+                direction: aster_forge_api::SortOrder::Asc,
+            },
+            limit: aster_forge_api::PageLimit::new(1_005, aster_forge_audit::PAGE_LIMIT_MAX),
+            cursor: None,
+        })
+        .await
+        .expect("audit rows should be listed")
+        .items;
+    assert_eq!(first_id.len(), 1_005);
 
     let body: Value = admin_get_json!(
         app,
@@ -3129,139 +3298,102 @@ async fn test_admin_tasks_lists_all_recorded_tasks() {
     let team_body: Value = test::read_body_json(resp).await;
     let team_id = team_body["data"]["id"].as_i64().unwrap();
 
-    let system_task = background_task_repo::create(
-        state.writer_db(),
-        background_task::ActiveModel {
-            kind: Set(BackgroundTaskKind::SystemRuntime),
-            status: Set(BackgroundTaskStatus::Succeeded),
-            creator_user_id: Set(None),
-            team_id: Set(None),
-            share_id: Set(None),
-            display_name: Set("Blob reconcile".to_string()),
-            payload_json: Set(StoredTaskPayload(
-                r#"{"task_name":"blob-reconcile"}"#.to_string(),
-            )),
-            result_json: Set(None),
-            runtime_json: Set(None),
-            steps_json: Set(None),
-            progress_current: Set(1),
-            progress_total: Set(1),
-            status_text: Set(Some("reconciled 12 blobs".to_string())),
-            attempt_count: Set(0),
-            max_attempts: Set(1),
-            next_run_at: Set(now),
-            processing_started_at: Set(None),
-            last_heartbeat_at: Set(None),
-            started_at: Set(Some(now - Duration::minutes(4))),
-            finished_at: Set(Some(now - Duration::minutes(3))),
-            last_error: Set(None),
-            expires_at: Set(now + Duration::hours(24)),
-            created_at: Set(now - Duration::minutes(4)),
-            updated_at: Set(now - Duration::minutes(3)),
-            ..Default::default()
-        },
+    let system_task_id = enqueue_admin_test_task::<AdminTrashPurgeAllKind>(
+        &state,
+        "Blob reconcile",
+        serde_json::json!({}),
+        None,
+        None,
     )
-    .await
-    .expect("system task should be inserted");
+    .await;
+    update_admin_test_task(&state, system_task_id, |query| {
+        query
+            .value(Alias::new("status"), "succeeded")
+            .value(Alias::new("progress_current"), 1_i64)
+            .value(Alias::new("progress_total"), 1_i64)
+            .value(Alias::new("status_text"), "reconciled 12 blobs")
+            .value(Alias::new("started_at"), now - Duration::minutes(4))
+            .value(Alias::new("finished_at"), now - Duration::minutes(3))
+            .value(Alias::new("updated_at"), now - Duration::minutes(3));
+    })
+    .await;
 
-    let team_task = background_task_repo::create(
-        state.writer_db(),
-        background_task::ActiveModel {
-            kind: Set(BackgroundTaskKind::ArchiveCompress),
-            status: Set(BackgroundTaskStatus::Failed),
-            creator_user_id: Set(Some(1)),
-            team_id: Set(Some(team_id)),
-            share_id: Set(None),
-            display_name: Set("Compress team archive".to_string()),
-            payload_json: Set(StoredTaskPayload(
-                r#"{"file_ids":[],"folder_ids":[1],"archive_name":"team.zip","target_folder_id":null}"#
-                    .to_string(),
-            )),
-            result_json: Set(None),
-            runtime_json: Set(None),
-            steps_json: Set(None),
-            progress_current: Set(2),
-            progress_total: Set(4),
-            status_text: Set(Some("compressing".to_string())),
-            attempt_count: Set(1),
-            max_attempts: Set(3),
-            next_run_at: Set(now),
-            processing_started_at: Set(None),
-            last_heartbeat_at: Set(None),
-            started_at: Set(Some(now - Duration::minutes(2))),
-            finished_at: Set(Some(now - Duration::minutes(1))),
-            last_error: Set(Some("zip writer failed".to_string())),
-            expires_at: Set(now + Duration::hours(24)),
-            created_at: Set(now - Duration::minutes(2)),
-            updated_at: Set(now - Duration::minutes(1)),
-            ..Default::default()
-        },
+    let team_task_id = enqueue_admin_test_task::<AdminArchiveCompressKind>(
+        &state,
+        "Compress team archive",
+        serde_json::json!({
+            "file_ids": [],
+            "folder_ids": [1],
+            "archive_name": "team.zip",
+            "target_folder_id": null
+        }),
+        Some(1),
+        Some(team_id),
     )
-    .await
-    .expect("team task should be inserted");
+    .await;
+    update_admin_test_task(&state, team_task_id, |query| {
+        query
+            .value(Alias::new("status"), "failed")
+            .value(Alias::new("attempt_count"), 1_i32)
+            .value(Alias::new("progress_current"), 2_i64)
+            .value(Alias::new("progress_total"), 4_i64)
+            .value(Alias::new("status_text"), "compressing")
+            .value(Alias::new("started_at"), now - Duration::minutes(2))
+            .value(Alias::new("finished_at"), now - Duration::minutes(1))
+            .value(Alias::new("error_code"), "failed")
+            .value(Alias::new("last_error"), "zip writer failed")
+            .value(Alias::new("failure_retry"), "manual")
+            .value(Alias::new("updated_at"), now - Duration::minutes(1));
+    })
+    .await;
 
-    let personal_task = background_task_repo::create(
-        state.writer_db(),
-        background_task::ActiveModel {
-            kind: Set(BackgroundTaskKind::ArchiveExtract),
-            status: Set(BackgroundTaskStatus::Processing),
-            creator_user_id: Set(Some(1)),
-            team_id: Set(None),
-            share_id: Set(None),
-            display_name: Set("Extract upload".to_string()),
-            payload_json: Set(StoredTaskPayload(
-                r##"{"file_id":1,"source_file_name":"upload.zip","target_folder_id":2,"output_folder_name":"upload"}"##
-                    .to_string(),
-            )),
-            result_json: Set(None),
-            runtime_json: Set(None),
-            steps_json: Set(None),
-            progress_current: Set(3),
-            progress_total: Set(5),
-            status_text: Set(Some("extracting files".to_string())),
-            attempt_count: Set(0),
-            max_attempts: Set(1),
-            next_run_at: Set(now),
-            processing_started_at: Set(Some(now - Duration::seconds(40))),
-            last_heartbeat_at: Set(Some(now - Duration::seconds(5))),
-            lease_expires_at: Set(Some(now + Duration::seconds(55))),
-            started_at: Set(Some(now - Duration::seconds(40))),
-            finished_at: Set(None),
-            last_error: Set(None),
-            expires_at: Set(now + Duration::hours(24)),
-            created_at: Set(now - Duration::seconds(40)),
-            updated_at: Set(now - Duration::seconds(5)),
-            ..Default::default()
-        },
+    let personal_task_id = enqueue_admin_test_task::<AdminArchiveExtractKind>(
+        &state,
+        "Extract upload",
+        serde_json::json!({
+            "file_id": 1,
+            "source_file_name": "upload.zip",
+            "target_folder_id": 2,
+            "output_folder_name": "upload"
+        }),
+        Some(1),
+        None,
     )
-    .await
-    .expect("personal task should be inserted");
+    .await;
+    update_admin_test_task(&state, personal_task_id, |query| {
+        query
+            .value(Alias::new("status"), "processing")
+            .value(Alias::new("processing_token"), 1_i64)
+            .value(Alias::new("progress_current"), 3_i64)
+            .value(Alias::new("progress_total"), 5_i64)
+            .value(Alias::new("status_text"), "extracting files")
+            .value(
+                Alias::new("processing_started_at"),
+                now - Duration::seconds(40),
+            )
+            .value(Alias::new("last_heartbeat_at"), now - Duration::seconds(5))
+            .value(Alias::new("lease_expires_at"), now + Duration::seconds(55))
+            .value(Alias::new("started_at"), now - Duration::seconds(40))
+            .value(Alias::new("updated_at"), now - Duration::seconds(5));
+    })
+    .await;
 
-    let req = test::TestRequest::get()
-        .uri("/api/v1/admin/tasks?limit=2")
-        .insert_header(("Cookie", common::access_cookie_header(&token)))
-        .insert_header(common::csrf_header_for(&token))
-        .to_request();
-    let resp = test::call_service(&app, req).await;
-    assert_eq!(resp.status(), 200);
-    let body: Value = test::read_body_json(resp).await;
-
+    let body: Value = admin_get_json!(app, token, "/api/v1/admin/tasks?limit=2");
     assert_eq!(body["data"]["limit"], 2);
-    assert_eq!(body["data"]["offset"], 0);
     assert_eq!(body["data"]["total"], 3);
 
     let items = body["data"]["items"].as_array().unwrap();
     assert_eq!(items.len(), 2);
-    assert_eq!(items[0]["id"], personal_task.id);
+    assert_eq!(items[0]["id"], personal_task_id);
     assert_eq!(items[0]["kind"], "archive_extract");
     assert_eq!(items[0]["status"], "processing");
     assert_eq!(items[0]["creator"]["id"], 1);
     assert_eq!(items[0]["creator"]["username"], "testuser");
-    assert!(items[0]["team_id"].is_null());
+    assert!(Value::is_null(&items[0]["team_id"]));
     assert_eq!(items[0]["progress_percent"], 60);
     assert!(items[0]["lease_expires_at"].is_string());
 
-    assert_eq!(items[1]["id"], team_task.id);
+    assert_eq!(items[1]["id"], team_task_id);
     assert_eq!(items[1]["kind"], "archive_compress");
     assert_eq!(items[1]["status"], "failed");
     assert_eq!(items[1]["creator"]["id"], 1);
@@ -3269,20 +3401,17 @@ async fn test_admin_tasks_lists_all_recorded_tasks() {
     assert_eq!(items[1]["team_id"], team_id);
     assert_eq!(items[1]["last_error"], "zip writer failed");
 
-    let req = test::TestRequest::get()
-        .uri("/api/v1/admin/tasks?limit=2&offset=2")
-        .insert_header(("Cookie", common::access_cookie_header(&token)))
-        .insert_header(common::csrf_header_for(&token))
-        .to_request();
-    let resp = test::call_service(&app, req).await;
-    assert_eq!(resp.status(), 200);
-    let body: Value = test::read_body_json(resp).await;
+    let body: Value = admin_get_json!(
+        app,
+        token,
+        &format!("/api/v1/admin/tasks?limit=2&after_id={team_task_id}")
+    );
     let items = body["data"]["items"].as_array().unwrap();
     assert_eq!(items.len(), 1);
-    assert_eq!(items[0]["id"], system_task.id);
-    assert_eq!(items[0]["kind"], "system_runtime");
-    assert!(items[0]["creator"].is_null());
-    assert!(items[0]["team_id"].is_null());
+    assert_eq!(items[0]["id"], system_task_id);
+    assert_eq!(items[0]["kind"], "trash_purge_all");
+    assert!(Value::is_null(&items[0]["creator"]));
+    assert!(Value::is_null(&items[0]["team_id"]));
 }
 
 #[actix_web::test]
@@ -3292,39 +3421,106 @@ async fn test_admin_tasks_cleanup_uses_explicit_finished_before() {
     let (token, _) = register_and_login!(app);
     let now = Utc::now();
 
-    let insert_task = |kind: BackgroundTaskKind,
-                       status: BackgroundTaskStatus,
-                       finished_at: Option<chrono::DateTime<Utc>>,
-                       updated_at: chrono::DateTime<Utc>,
-                       display_name: &str| {
-        let payload_json = match kind {
-            BackgroundTaskKind::SystemRuntime => {
-                StoredTaskPayload(r#"{"task_name":"background-task-dispatch"}"#.to_string())
+    let insert_task = async |kind: BackgroundTaskKind,
+                             status: BackgroundTaskStatus,
+                             finished_at: Option<chrono::DateTime<Utc>>,
+                             display_name: &str|
+           -> i64 {
+        let task_id = match kind {
+            BackgroundTaskKind::ArchiveExtract => {
+                enqueue_admin_test_task::<AdminArchiveExtractKind>(
+                    &state,
+                    display_name,
+                    serde_json::json!({
+                        "file_id": 1,
+                        "source_file_name": "upload.zip",
+                        "target_folder_id": null,
+                        "output_folder_name": "upload"
+                    }),
+                    Some(1),
+                    None,
+                )
+                .await
             }
-            BackgroundTaskKind::ArchiveExtract => StoredTaskPayload(
-                r##"{"file_id":1,"source_file_name":"upload.zip","target_folder_id":null,"output_folder_name":"upload"}"##
-                    .to_string(),
-            ),
-            BackgroundTaskKind::ArchiveCompress => StoredTaskPayload(
-                r#"{"file_ids":[],"folder_ids":[1],"archive_name":"archive.zip","target_folder_id":null}"#
-                    .to_string(),
-            ),
-            BackgroundTaskKind::ArchivePreviewGenerate => StoredTaskPayload(
-                r#"{"file_id":1,"source_file_name":"archive.zip","source_blob_id":1,"source_hash":"hash","limit_signature":"source=1"}"#
-                    .to_string(),
-            ),
-            BackgroundTaskKind::ThumbnailGenerate => StoredTaskPayload(
-                r#"{"blob_id":1,"blob_hash":"hash","source_file_name":"image.png","source_mime_type":"image/png","processor":"images"}"#
-                    .to_string(),
-            ),
-            BackgroundTaskKind::ImagePreviewGenerate => StoredTaskPayload(
-                r#"{"blob_id":1,"blob_hash":"hash","source_file_name":"image.png","source_mime_type":"image/png","processor":"images"}"#
-                    .to_string(),
-            ),
-            BackgroundTaskKind::MediaMetadataExtract => StoredTaskPayload(
-                r#"{"blob_id":1,"blob_hash":"hash","source_file_name":"image.png","source_mime_type":"image/png","media_kind":"image"}"#
-                    .to_string(),
-            ),
+            BackgroundTaskKind::ArchiveCompress => {
+                enqueue_admin_test_task::<AdminArchiveCompressKind>(
+                    &state,
+                    display_name,
+                    serde_json::json!({
+                        "file_ids": [],
+                        "folder_ids": [1],
+                        "archive_name": "archive.zip",
+                        "target_folder_id": null
+                    }),
+                    Some(1),
+                    None,
+                )
+                .await
+            }
+            BackgroundTaskKind::ArchivePreviewGenerate => {
+                enqueue_admin_test_task::<AdminArchivePreviewKind>(
+                    &state,
+                    display_name,
+                    serde_json::json!({
+                        "file_id": 1,
+                        "source_file_name": "archive.zip",
+                        "source_blob_id": 1,
+                        "source_hash": "hash",
+                        "limit_signature": "source=1"
+                    }),
+                    Some(1),
+                    None,
+                )
+                .await
+            }
+            BackgroundTaskKind::ThumbnailGenerate => {
+                enqueue_admin_test_task::<AdminThumbnailGenerateKind>(
+                    &state,
+                    display_name,
+                    serde_json::json!({
+                        "blob_id": 1,
+                        "blob_hash": "hash",
+                        "source_file_name": "image.png",
+                        "source_mime_type": "image/png",
+                        "processor": "images"
+                    }),
+                    Some(1),
+                    None,
+                )
+                .await
+            }
+            BackgroundTaskKind::ImagePreviewGenerate => {
+                enqueue_admin_test_task::<AdminImagePreviewKind>(
+                    &state,
+                    display_name,
+                    serde_json::json!({
+                        "blob_id": 1,
+                        "blob_hash": "hash",
+                        "source_file_name": "image.png",
+                        "source_mime_type": "image/png",
+                        "processor": "images"
+                    }),
+                    Some(1),
+                    None,
+                )
+                .await
+            }
+            BackgroundTaskKind::MediaMetadataExtract => {
+                enqueue_admin_test_task::<AdminMediaMetadataKind>(
+                    &state,
+                    display_name,
+                    serde_json::json!({
+                        "blob_id": 1,
+                        "blob_hash": "hash",
+                        "source_file_name": "image.png",
+                        "source_mime_type": "image/png",
+                        "media_kind": "image"
+                    }),
+                    Some(1),
+                    None,
+                )
+                .await
+            }
             BackgroundTaskKind::StoragePolicyTempCleanup => {
                 let storage_config = common::encoded_policy_config(
                     "asterdrive.storage.local",
@@ -3334,7 +3530,9 @@ async fn test_admin_tasks_cleanup_uses_explicit_finished_before() {
                     },
                     aster_drive_storage::StoragePolicyBehaviorConfig::default(),
                 );
-                StoredTaskPayload(
+                enqueue_admin_test_task::<AdminStoragePolicyTempCleanupKind>(
+                    &state,
+                    display_name,
                     serde_json::json!({
                         "policy": {
                             "id": 1,
@@ -3349,111 +3547,150 @@ async fn test_admin_tasks_cleanup_uses_explicit_finished_before() {
                         "driver_snapshot": null,
                         "temp_keys": ["files/temp-object"],
                         "multipart_uploads": []
-                    })
-                    .to_string(),
+                    }),
+                    Some(1),
+                    None,
                 )
+                .await
             }
-            BackgroundTaskKind::StoragePolicyMigration => StoredTaskPayload(
-                r#"{"source_policy_id":1,"target_policy_id":2,"plan_hash":"hash","source_policy_updated_at":"2026-01-01T00:00:00Z","target_policy_updated_at":"2026-01-01T00:00:00Z"}"#
-                    .to_string(),
-            ),
-            BackgroundTaskKind::StoragePolicyForcedPurge => StoredTaskPayload(
-                r#"{"policy_id":1,"policy_name":"Lost policy","policy_updated_at":"2026-01-01T00:00:00Z","impact_digest":"hash","reason":"storage loss"}"#
-                    .to_string(),
-            ),
-            BackgroundTaskKind::BlobMaintenance => StoredTaskPayload(
-                r#"{"action":"integrity_check","blob_ids":[1]}"#.to_string(),
-            ),
-            BackgroundTaskKind::OfflineDownload => StoredTaskPayload(
-                r#"{"url":"https://example.com/archive.zip","filename":"archive.zip","target_folder_id":null,"expected_sha256":null,"source_display_url":"https://example.com/archive.zip"}"#
-                    .to_string(),
-            ),
+            BackgroundTaskKind::StoragePolicyMigration => {
+                enqueue_admin_test_task::<AdminStoragePolicyMigrationKind>(
+                    &state,
+                    display_name,
+                    serde_json::json!({
+                        "source_policy_id": 1,
+                        "target_policy_id": 2,
+                        "plan_hash": "hash",
+                        "source_policy_updated_at": "2026-01-01T00:00:00Z",
+                        "target_policy_updated_at": "2026-01-01T00:00:00Z"
+                    }),
+                    Some(1),
+                    None,
+                )
+                .await
+            }
+            BackgroundTaskKind::StoragePolicyForcedPurge => {
+                enqueue_admin_test_task::<AdminStoragePolicyForcedPurgeKind>(
+                    &state,
+                    display_name,
+                    serde_json::json!({
+                        "policy_id": 1,
+                        "policy_name": "Lost policy",
+                        "policy_updated_at": "2026-01-01T00:00:00Z",
+                        "impact_digest": "hash",
+                        "reason": "storage loss"
+                    }),
+                    Some(1),
+                    None,
+                )
+                .await
+            }
+            BackgroundTaskKind::BlobMaintenance => {
+                enqueue_admin_test_task::<AdminBlobMaintenanceKind>(
+                    &state,
+                    display_name,
+                    serde_json::json!({"action": "integrity_check", "blob_ids": [1]}),
+                    Some(1),
+                    None,
+                )
+                .await
+            }
+            BackgroundTaskKind::OfflineDownload => {
+                enqueue_admin_test_task::<AdminOfflineDownloadKind>(
+                    &state,
+                    display_name,
+                    serde_json::json!({
+                        "url": "https://example.com/archive.zip",
+                        "filename": "archive.zip",
+                        "target_folder_id": null,
+                        "expected_sha256": null,
+                        "source_display_url": "https://example.com/archive.zip"
+                    }),
+                    Some(1),
+                    None,
+                )
+                .await
+            }
             BackgroundTaskKind::TrashPurgeAll => {
-                StoredTaskPayload(r#"{}"#.to_string())
+                enqueue_admin_test_task::<AdminTrashPurgeAllKind>(
+                    &state,
+                    display_name,
+                    serde_json::json!({}),
+                    Some(1),
+                    None,
+                )
+                .await
             }
-            BackgroundTaskKind::FolderTreeMutation => StoredTaskPayload(
-                r#"{"folder_id":1,"operation":"delete"}"#.to_string(),
-            ),
+            BackgroundTaskKind::FolderTreeMutation => {
+                enqueue_admin_test_task::<AdminFolderTreeMutationKind>(
+                    &state,
+                    display_name,
+                    serde_json::json!({"folder_id": 1, "operation": "delete"}),
+                    Some(1),
+                    None,
+                )
+                .await
+            }
+            other => panic!("unsupported cleanup fixture kind: {other:?}"),
         };
-
-        background_task_repo::create(
-            state.writer_db(),
-            background_task::ActiveModel {
-                kind: Set(kind),
-                status: Set(status),
-                creator_user_id: Set(Some(1)),
-                team_id: Set(None),
-                share_id: Set(None),
-                display_name: Set(display_name.to_string()),
-                payload_json: Set(payload_json),
-                result_json: Set(None),
-                runtime_json: Set(None),
-                steps_json: Set(None),
-                progress_current: Set(1),
-                progress_total: Set(1),
-                status_text: Set(Some("done".to_string())),
-                attempt_count: Set(0),
-                max_attempts: Set(1),
-                next_run_at: Set(updated_at),
-                processing_started_at: Set(None),
-                last_heartbeat_at: Set(None),
-                lease_expires_at: Set(None),
-                started_at: Set(finished_at),
-                finished_at: Set(finished_at),
-                last_error: Set(None),
-                expires_at: Set(now + Duration::hours(24)),
-                created_at: Set(updated_at),
-                updated_at: Set(updated_at),
-                ..Default::default()
-            },
-        )
+        let status_wire = match status {
+            BackgroundTaskStatus::Pending => "pending",
+            BackgroundTaskStatus::Processing => "processing",
+            BackgroundTaskStatus::Canceling => "canceling",
+            BackgroundTaskStatus::Retry => "retry",
+            BackgroundTaskStatus::Succeeded => "succeeded",
+            BackgroundTaskStatus::Failed => "failed",
+            BackgroundTaskStatus::Canceled => "canceled",
+        };
+        update_admin_test_task(&state, task_id, |query| {
+            query
+                .value(Alias::new("status"), status_wire)
+                .value(Alias::new("progress_current"), 1_i64)
+                .value(Alias::new("progress_total"), 1_i64)
+                .value(Alias::new("status_text"), "done")
+                .value(Alias::new("started_at"), finished_at)
+                .value(Alias::new("finished_at"), finished_at)
+                .value(Alias::new("updated_at"), finished_at.unwrap_or(now));
+        })
+        .await;
+        task_id
     };
 
     let old_failed = insert_task(
-        BackgroundTaskKind::SystemRuntime,
+        BackgroundTaskKind::TrashPurgeAll,
         BackgroundTaskStatus::Failed,
         Some(now - Duration::hours(72)),
-        now - Duration::hours(72),
         "Old failed runtime task",
     )
-    .await
-    .expect("old failed task should be inserted");
+    .await;
     let recent_failed = insert_task(
-        BackgroundTaskKind::SystemRuntime,
+        BackgroundTaskKind::TrashPurgeAll,
         BackgroundTaskStatus::Failed,
         Some(now - Duration::hours(2)),
-        now - Duration::hours(2),
         "Recent failed runtime task",
     )
-    .await
-    .expect("recent failed task should be inserted");
+    .await;
     let old_succeeded = insert_task(
-        BackgroundTaskKind::SystemRuntime,
+        BackgroundTaskKind::TrashPurgeAll,
         BackgroundTaskStatus::Succeeded,
         Some(now - Duration::hours(96)),
-        now - Duration::hours(96),
         "Old succeeded runtime task",
     )
-    .await
-    .expect("old succeeded task should be inserted");
+    .await;
     let other_kind = insert_task(
         BackgroundTaskKind::ArchiveExtract,
         BackgroundTaskStatus::Failed,
         Some(now - Duration::hours(96)),
-        now - Duration::hours(96),
         "Old failed extract task",
     )
-    .await
-    .expect("other kind task should be inserted");
+    .await;
     let active_task = insert_task(
-        BackgroundTaskKind::SystemRuntime,
+        BackgroundTaskKind::TrashPurgeAll,
         BackgroundTaskStatus::Processing,
         None,
-        now - Duration::hours(96),
         "Active runtime task",
     )
-    .await
-    .expect("active task should be inserted");
+    .await;
 
     let req = test::TestRequest::post()
         .uri("/api/v1/admin/tasks/cleanup")
@@ -3461,7 +3698,7 @@ async fn test_admin_tasks_cleanup_uses_explicit_finished_before() {
         .insert_header(common::csrf_header_for(&token))
         .set_json(serde_json::json!({
             "finished_before": (now - Duration::hours(24)).to_rfc3339(),
-            "kind": "system_runtime",
+            "kind": "trash_purge_all",
             "status": "failed"
         }))
         .to_request();
@@ -3478,14 +3715,7 @@ async fn test_admin_tasks_cleanup_uses_explicit_finished_before() {
         serde_json::from_slice(&body_bytes).expect("cleanup response should be valid json");
     assert_eq!(body["data"]["removed"], 1);
 
-    let req = test::TestRequest::get()
-        .uri("/api/v1/admin/tasks?limit=10")
-        .insert_header(("Cookie", common::access_cookie_header(&token)))
-        .insert_header(common::csrf_header_for(&token))
-        .to_request();
-    let resp = test::call_service(&app, req).await;
-    assert_eq!(resp.status(), 200);
-    let body: Value = test::read_body_json(resp).await;
+    let body: Value = admin_get_json!(app, token, "/api/v1/admin/tasks?limit=10");
     let ids = body["data"]["items"]
         .as_array()
         .unwrap()
@@ -3493,11 +3723,11 @@ async fn test_admin_tasks_cleanup_uses_explicit_finished_before() {
         .filter_map(|item| item["id"].as_i64())
         .collect::<Vec<_>>();
 
-    assert!(!ids.contains(&old_failed.id));
-    assert!(ids.contains(&recent_failed.id));
-    assert!(ids.contains(&old_succeeded.id));
-    assert!(ids.contains(&other_kind.id));
-    assert!(ids.contains(&active_task.id));
+    assert!(!ids.contains(&old_failed));
+    assert!(ids.contains(&recent_failed));
+    assert!(ids.contains(&old_succeeded));
+    assert!(ids.contains(&other_kind));
+    assert!(ids.contains(&active_task));
 }
 
 #[actix_web::test]
@@ -3710,7 +3940,7 @@ async fn test_admin_create_user_rejects_short_explicit_password_without_generati
     let resp = test::call_service(&app, req).await;
     assert_eq!(resp.status(), 400);
     let body: Value = test::read_body_json(resp).await;
-    assert!(body["data"].is_null());
+    assert!(Value::is_null(&body["data"]));
     assert!(body.get("generated_password").is_none());
 
     let user = user_repo::find_by_username(state.writer_db(), "shortpassuser")
@@ -3874,7 +4104,7 @@ async fn test_admin_create_user_rejects_overlong_generated_password_request_fiel
     let resp = test::call_service(&app, req).await;
     assert_eq!(resp.status(), 400);
     let body: Value = test::read_body_json(resp).await;
-    assert!(body["data"].is_null());
+    assert!(Value::is_null(&body["data"]));
     assert!(body.get("generated_password").is_none());
 }
 
@@ -5665,7 +5895,7 @@ async fn test_admin_share_filters_and_batch_target_names() {
         token,
         &format!("/api/v1/admin/shares?target_type=file&user_id={admin_id}")
     );
-    assert!(deleted["data"]["items"][0]["target_name"].is_null());
+    assert!(Value::is_null(&deleted["data"]["items"][0]["target_name"]));
     let invalid = test::call_service(
         &app,
         admin_get_request(&token, "/api/v1/admin/shares?target_type=invalid").to_request(),
