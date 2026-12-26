@@ -9,16 +9,17 @@ use std::collections::HashMap;
 #[cfg(all(debug_assertions, feature = "openapi"))]
 use utoipa::{IntoParams, ToSchema};
 
-use crate::db::repository::{background_task_repo, file_repo, share_repo, user_repo};
+use crate::db::repository::{file_repo, share_repo, user_repo};
 use crate::errors::{AsterError, MapAsterErr, Result};
-use crate::runtime::SharedRuntimeState;
+use crate::runtime::tasks::SYSTEM_HEALTH_CHECK;
+use crate::runtime::{SharedRuntimeState, TaskRuntimeState};
 use crate::services::{
     ops::audit,
-    task::{SystemRuntimeTaskKind, types::RuntimeSystemHealthStatus},
+    task::types::{TaskEntry, TaskInfo},
     user::account,
-    user::profile,
 };
 use aster_drive_model::types::{BackgroundTaskKind, BackgroundTaskStatus, UserStatus};
+use aster_forge_tasks::{ScheduledHealth, ScheduledSeverity, ScheduledTaskStatus, TaskFilter};
 use aster_forge_utils::numbers::u32_to_usize;
 
 type DateTimeUtc = DateTime<Utc>;
@@ -188,22 +189,22 @@ pub struct AdminSystemHealthComponent {
     pub details: Vec<aster_forge_runtime::HealthComponentDetail>,
 }
 
-/// Latest system health result derived from the most recent health-check task.
+/// Latest system health result derived from the scheduled health-check task's run status.
 #[derive(Clone, Debug, Serialize, Deserialize)]
 #[cfg_attr(all(debug_assertions, feature = "openapi"), derive(ToSchema))]
 pub struct AdminSystemHealthSummary {
     /// Overall status; [`AdminSystemHealthStatus::Unknown`] before any check ran.
     pub status: AdminSystemHealthStatus,
-    /// Status text written by the latest health-check task.
+    /// Summary reported by the latest scheduled run that did work.
     pub summary: Option<String>,
-    /// Issue details written by the latest health-check task.
+    /// Operator text of the latest failed health-check run, if it is failing.
     pub details: Option<String>,
-    /// Per-component reports of the latest check.
+    /// Per-component reports of the latest check; the scheduled catalog status holds none.
     pub components: Vec<AdminSystemHealthComponent>,
-    /// When the latest check finished, falling back to its last update time.
+    /// When the latest check finished; `None` before its first run.
     #[cfg_attr(all(debug_assertions, feature = "openapi"), schema(value_type = Option<String>))]
     pub checked_at: Option<DateTimeUtc>,
-    /// Background task the summary was derived from.
+    /// Background task the summary was derived from; the scheduled catalog keeps no task row.
     pub task_id: Option<i64>,
 }
 
@@ -263,7 +264,7 @@ impl AdminOverviewCore {
 /// time zone and event limit, serving the recent-event slice and the cached
 /// counter core independently.
 pub async fn get_overview(
-    state: &impl SharedRuntimeState,
+    state: &impl TaskRuntimeState,
     days: u32,
     timezone_name: &str,
     event_limit: u64,
@@ -294,7 +295,7 @@ pub async fn get_overview(
         total_blob_bytes,
         total_shares,
         daily_reports,
-        latest_health_task,
+        latest_health_status,
     ) = tokio::try_join!(
         user_repo::count_all(state.reader_db()),
         user_repo::count_by_status(state.reader_db(), UserStatus::Active),
@@ -305,10 +306,7 @@ pub async fn get_overview(
         file_repo::sum_blob_bytes(state.reader_db()),
         share_repo::count_all(state.reader_db()),
         build_daily_reports(state, today, days, timezone),
-        crate::services::task::runtime::find_latest_system_runtime_by_task_name(
-            state,
-            SystemRuntimeTaskKind::SystemHealthCheck,
-        ),
+        load_system_health_status(state),
     )?;
     let today_report = daily_reports
         .first()
@@ -322,7 +320,7 @@ pub async fn get_overview(
             deletions: 0,
             total_events: 0,
         });
-    let system_health = build_system_health_summary(latest_health_task);
+    let system_health = build_system_health_summary(latest_health_status.as_ref());
 
     let core = AdminOverviewCore {
         generated_at,
@@ -356,10 +354,10 @@ pub async fn get_overview(
 }
 
 async fn load_recent_overview_events(
-    state: &impl SharedRuntimeState,
+    state: &impl TaskRuntimeState,
     event_limit: u64,
 ) -> Result<(Vec<audit::AuditLogEntry>, Vec<AdminBackgroundTaskEvent>)> {
-    let (recent_events, recent_background_tasks) = tokio::try_join!(
+    let (recent_events, recent_page) = tokio::try_join!(
         audit::query(
             state,
             audit::AuditLogFilters {
@@ -375,36 +373,39 @@ async fn load_recent_overview_events(
             crate::api::pagination::AdminAuditLogSortBy::CreatedAt,
             aster_forge_api::SortOrder::Desc,
         ),
-        background_task_repo::list_recent(state.reader_db(), event_limit),
+        state.task_queue().list(
+            &TaskFilter::default(),
+            aster_forge_api::PageLimit::new(event_limit, aster_forge_api::MAX_PAGE_SIZE),
+            None,
+        ),
     )?;
     Ok((
         recent_events.items,
-        build_background_task_events(state, recent_background_tasks).await?,
+        build_background_task_events(state, recent_page.items).await?,
     ))
 }
 
 async fn build_background_task_events(
     state: &impl SharedRuntimeState,
-    tasks: Vec<aster_drive_model::entities::background_task::Model>,
+    entries: Vec<aster_forge_tasks::TaskEntry>,
 ) -> Result<Vec<AdminBackgroundTaskEvent>> {
-    let creator_ids: Vec<i64> = tasks
-        .iter()
-        .filter_map(|task| task.creator_user_id)
-        .collect();
-    let creators =
-        account::user_summaries_by_ids(state, &creator_ids, profile::AvatarAudience::AdminUser)
-            .await?;
-
-    tasks
+    let entries = crate::services::task::info::hydrate_page(state, entries).await?;
+    Ok(entries
         .into_iter()
-        .map(|task| build_background_task_event(task, &creators))
-        .collect()
+        .filter_map(|entry| match entry {
+            TaskEntry::Task(task) => Some(build_background_task_event(task)),
+            TaskEntry::Undecodable { id } => {
+                tracing::warn!(
+                    task_id = id,
+                    "skipping undecodable background task in admin overview"
+                );
+                None
+            }
+        })
+        .collect())
 }
 
-fn build_background_task_event(
-    task: aster_drive_model::entities::background_task::Model,
-    creators: &HashMap<i64, account::UserSummary>,
-) -> Result<AdminBackgroundTaskEvent> {
+fn build_background_task_event(task: TaskInfo) -> AdminBackgroundTaskEvent {
     let duration_ms = match (task.started_at, task.finished_at) {
         (Some(started_at), Some(finished_at)) => Some(std::cmp::max(
             (finished_at - started_at).num_milliseconds(),
@@ -412,42 +413,51 @@ fn build_background_task_event(
         )),
         _ => None,
     };
-    let presentation = match crate::services::task::build_task_presentation_for_model(&task) {
-        Ok(presentation) => presentation,
-        Err(error) => {
-            tracing::warn!(
-                task_id = task.id,
-                error = %error,
-                "failed to build background task presentation for admin overview"
-            );
-            None
-        }
-    };
 
-    Ok(AdminBackgroundTaskEvent {
+    AdminBackgroundTaskEvent {
         id: task.id,
         kind: task.kind,
         status: task.status,
         display_name: task.display_name,
-        creator: task
-            .creator_user_id
-            .and_then(|user_id| creators.get(&user_id).cloned()),
+        creator: task.creator,
         team_id: task.team_id,
         status_text: task.status_text,
-        presentation,
+        presentation: task.presentation,
         last_error: task.last_error,
         created_at: task.created_at,
         started_at: task.started_at,
         finished_at: task.finished_at,
         updated_at: task.updated_at,
         duration_ms,
-    })
+    }
 }
 
-fn build_system_health_summary(
-    task: Option<aster_drive_model::entities::background_task::Model>,
-) -> AdminSystemHealthSummary {
-    let Some(task) = task else {
+async fn load_system_health_status(
+    state: &impl TaskRuntimeState,
+) -> Result<Option<ScheduledTaskStatus>> {
+    let statuses = state
+        .scheduled_task_store()
+        .statuses(&aster_drive_migration::PRODUCT_NAMESPACE)
+        .await
+        .map_err(scheduled_task_store_error)?;
+    Ok(statuses
+        .into_iter()
+        .find(|status| status.name == SYSTEM_HEALTH_CHECK.as_str() && status.last_run_at.is_some()))
+}
+
+fn scheduled_task_store_error(error: aster_forge_tasks::ScheduledTaskStoreError) -> AsterError {
+    use aster_forge_tasks::ScheduledTaskStoreError as E;
+    let message = error.to_string();
+    match error {
+        E::Database(source) => AsterError::from(source),
+        E::InvalidEntry { .. } | E::ClaimExpiryOverflow | E::NextRunOverflow | E::Clock(_) => {
+            AsterError::internal_error(message)
+        }
+    }
+}
+
+fn build_system_health_summary(status: Option<&ScheduledTaskStatus>) -> AdminSystemHealthSummary {
+    let Some(status) = status else {
         return AdminSystemHealthSummary {
             status: AdminSystemHealthStatus::Unknown,
             summary: None,
@@ -458,66 +468,32 @@ fn build_system_health_summary(
         };
     };
 
-    let summary = task.status_text.clone();
-    let details = task.last_error.clone();
-    let parsed_result = parse_runtime_task_result(&task);
-    let (status, components) = parsed_result
-        .and_then(|result| result.system_health)
-        .map(|health| {
-            (
-                admin_health_status_from_runtime(health.status),
-                health
-                    .components
-                    .into_iter()
-                    .map(|component| AdminSystemHealthComponent {
-                        name: component.name,
-                        status: admin_health_status_from_runtime(component.status),
-                        message: component.message,
-                        details: component.details,
-                    })
-                    .collect(),
-            )
-        })
-        .unwrap_or_else(|| {
-            let status = match task.status {
-                BackgroundTaskStatus::Succeeded => AdminSystemHealthStatus::Healthy,
-                BackgroundTaskStatus::Failed => AdminSystemHealthStatus::Unhealthy,
-                _ => AdminSystemHealthStatus::Unknown,
-            };
-            (status, Vec::new())
-        });
-
     AdminSystemHealthSummary {
-        status,
-        summary,
-        details,
-        components,
-        checked_at: Some(task.finished_at.unwrap_or(task.updated_at)),
-        task_id: Some(task.id),
+        status: admin_health_status_from_scheduled(status.state.health),
+        // While failing, the last failure's operator text is the report; otherwise the last
+        // summary of a run that did work stays as the description.
+        summary: status
+            .last_error
+            .clone()
+            .or_else(|| status.last_summary.clone()),
+        details: status.last_error.clone(),
+        components: Vec::new(),
+        checked_at: status.last_run_at,
+        task_id: None,
     }
 }
 
-fn parse_runtime_task_result(
-    task: &aster_drive_model::entities::background_task::Model,
-) -> Option<crate::services::task::types::RuntimeTaskResult> {
-    let raw = task.result_json.as_ref()?;
-    match serde_json::from_str(raw.as_ref()) {
-        Ok(result) => Some(result),
-        Err(error) => {
-            tracing::warn!(
-                task_id = task.id,
-                "failed to parse system health runtime result: {error}"
-            );
-            None
-        }
-    }
-}
-
-fn admin_health_status_from_runtime(status: RuntimeSystemHealthStatus) -> AdminSystemHealthStatus {
-    match status {
-        RuntimeSystemHealthStatus::Healthy => AdminSystemHealthStatus::Healthy,
-        RuntimeSystemHealthStatus::Degraded => AdminSystemHealthStatus::Degraded,
-        RuntimeSystemHealthStatus::Unhealthy => AdminSystemHealthStatus::Unhealthy,
+fn admin_health_status_from_scheduled(health: ScheduledHealth) -> AdminSystemHealthStatus {
+    match health {
+        ScheduledHealth::Healthy => AdminSystemHealthStatus::Healthy,
+        ScheduledHealth::Failing {
+            severity: ScheduledSeverity::Degraded,
+            ..
+        } => AdminSystemHealthStatus::Degraded,
+        ScheduledHealth::Failing {
+            severity: ScheduledSeverity::Failed,
+            ..
+        } => AdminSystemHealthStatus::Unhealthy,
     }
 }
 
@@ -560,7 +536,12 @@ async fn build_daily_reports(
     let mut after = None;
     loop {
         let events = audit_store
-            .find_created_between(start, end, after.as_ref(), ADMIN_OVERVIEW_AUDIT_ACTION_BATCH_SIZE)
+            .find_created_between(
+                start,
+                end,
+                after.as_ref(),
+                ADMIN_OVERVIEW_AUDIT_ACTION_BATCH_SIZE,
+            )
             .await
             .map_err(|error| {
                 AsterError::database_operation(format!("audit overview scan failed: {error}"))
@@ -669,8 +650,34 @@ fn start_of_local_day(date: NaiveDate, timezone: Tz) -> Result<DateTimeUtc> {
 
 #[cfg(test)]
 mod tests {
-    use super::{AdminOverviewDailyReport, record_audit_actions};
+    use super::{
+        AdminOverviewDailyReport, AdminSystemHealthStatus, admin_health_status_from_scheduled,
+        record_audit_actions,
+    };
     use crate::services::ops::audit;
+    use aster_forge_tasks::{ScheduledHealth, ScheduledSeverity};
+    use std::num::NonZeroU32;
+
+    #[test]
+    fn scheduled_health_maps_to_admin_status() {
+        assert_eq!(
+            admin_health_status_from_scheduled(ScheduledHealth::Healthy),
+            AdminSystemHealthStatus::Healthy
+        );
+        let failing = |severity| ScheduledHealth::Failing {
+            since: chrono::Utc::now(),
+            consecutive: NonZeroU32::MIN,
+            severity,
+        };
+        assert_eq!(
+            admin_health_status_from_scheduled(failing(ScheduledSeverity::Degraded)),
+            AdminSystemHealthStatus::Degraded
+        );
+        assert_eq!(
+            admin_health_status_from_scheduled(failing(ScheduledSeverity::Failed)),
+            AdminSystemHealthStatus::Unhealthy
+        );
+    }
 
     fn empty_report() -> AdminOverviewDailyReport {
         AdminOverviewDailyReport {

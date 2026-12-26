@@ -2881,10 +2881,13 @@ async fn test_admin_audit_logs_skip_invalid_entity_type_rows() {
 
 #[actix_web::test]
 async fn test_admin_overview() {
+    use aster_drive::runtime::tasks::SYSTEM_HEALTH_CHECK;
+    use aster_forge_runtime::FencedWrite;
+    use aster_forge_tasks::{ScheduledRunOutcome, ScheduledTaskCatalogEntry, ScheduledTaskKey};
+
     let state = common::setup().await;
     let app = create_test_app!(state.clone());
     let (token, _) = register_and_login!(app);
-    let now = Utc::now();
 
     let req = test::TestRequest::post()
         .uri("/api/v1/auth/register")
@@ -2898,104 +2901,27 @@ async fn test_admin_overview() {
     let resp = test::call_service(&app, req).await;
     assert_eq!(resp.status(), 201);
 
-    background_task_repo::create(
-        state.writer_db(),
-        background_task::ActiveModel {
-            kind: Set(BackgroundTaskKind::SystemRuntime),
-            status: Set(BackgroundTaskStatus::Succeeded),
-            creator_user_id: Set(None),
-            team_id: Set(None),
-            share_id: Set(None),
-            display_name: Set("Trash cleanup".to_string()),
-            payload_json: Set(StoredTaskPayload(
-                r#"{"task_name":"trash-cleanup"}"#.to_string(),
-            )),
-            result_json: Set(None),
-            runtime_json: Set(None),
-            steps_json: Set(None),
-            progress_current: Set(1),
-            progress_total: Set(1),
-            status_text: Set(Some("cleaned up 2 expired trash entries".to_string())),
-            attempt_count: Set(0),
-            max_attempts: Set(1),
-            next_run_at: Set(now),
-            processing_started_at: Set(None),
-            last_heartbeat_at: Set(None),
-            started_at: Set(Some(now - Duration::seconds(5))),
-            finished_at: Set(Some(now - Duration::seconds(1))),
-            last_error: Set(None),
-            expires_at: Set(now + Duration::hours(24)),
-            created_at: Set(now - Duration::seconds(5)),
-            updated_at: Set(now - Duration::seconds(1)),
-            ..Default::default()
-        },
-    )
-    .await
-    .expect("background task event should be inserted");
-
-    background_task_repo::create(
-        state.writer_db(),
-        background_task::ActiveModel {
-            kind: Set(BackgroundTaskKind::SystemRuntime),
-            status: Set(BackgroundTaskStatus::Failed),
-            creator_user_id: Set(None),
-            team_id: Set(None),
-            share_id: Set(None),
-            display_name: Set("System health check".to_string()),
-            payload_json: Set(StoredTaskPayload(
-                r#"{"task_name":"system-health-check"}"#.to_string(),
-            )),
-            result_json: Set(Some(StoredTaskResult(
-                serde_json::json!({
-                    "duration_ms": 1_000,
-                    "summary": "cache degraded",
-                    "system_health": {
-                        "status": "degraded",
-                        "components": [
-                            {
-                                "name": "database",
-                                "status": "healthy",
-                                "message": "database ping succeeded",
-                            },
-                            {
-                                "name": "cache",
-                                "status": "degraded",
-                                "message": "configured cache backend 'redis' is using active backend 'memory'",
-                            },
-                            {
-                                "name": "remote_nodes",
-                                "status": "healthy",
-                                "message": "checked 1 remote node: 1 healthy, 0 failed, 0 skipped",
-                            },
-                        ],
-                    },
-                })
-                .to_string(),
-            ))),
-            runtime_json: Set(None),
-            steps_json: Set(None),
-            progress_current: Set(0),
-            progress_total: Set(1),
-            status_text: Set(Some("cache degraded".to_string())),
-            attempt_count: Set(0),
-            max_attempts: Set(1),
-            next_run_at: Set(now - Duration::seconds(10)),
-            processing_started_at: Set(None),
-            last_heartbeat_at: Set(None),
-            started_at: Set(Some(now - Duration::seconds(11))),
-            finished_at: Set(Some(now - Duration::seconds(10))),
-            last_error: Set(Some(
-                "cache=degraded: configured cache backend 'redis' is using active backend 'memory'"
-                    .to_string(),
-            )),
-            expires_at: Set(now + Duration::hours(24)),
-            created_at: Set(now - Duration::seconds(11)),
-            updated_at: Set(now - Duration::seconds(10)),
-            ..Default::default()
-        },
-    )
-    .await
-    .expect("system health event should be inserted");
+    let health_text =
+        "cache=degraded: configured cache backend 'redis' is using active backend 'memory'";
+    let key = ScheduledTaskKey::new(
+        aster_drive_migration::PRODUCT_NAMESPACE,
+        SYSTEM_HEALTH_CHECK,
+    );
+    let written = state
+        .scheduled_task_store()
+        .record_run(
+            ScheduledTaskCatalogEntry {
+                key: &key,
+                display_name: "System health check",
+            },
+            ScheduledRunOutcome::Degraded {
+                code: "system_health",
+                text: health_text.to_string(),
+            },
+        )
+        .await
+        .expect("system health scheduled run should record");
+    assert!(matches!(written, FencedWrite::Applied));
 
     let file_id = upload_test_file!(app, token);
 
@@ -3009,6 +2935,31 @@ async fn test_admin_overview() {
         .to_request();
     let resp = test::call_service(&app, req).await;
     assert_eq!(resp.status(), 201);
+
+    // The overview's recent background task slice reads Forge's task queue; queue one
+    // pending empty-trash task directly so the audit feed stays untouched by its request.
+    struct TrashPurgeAllTestKind;
+    impl aster_forge_tasks::TaskKind for TrashPurgeAllTestKind {
+        const KIND: aster_forge_tasks::TaskKindName =
+            aster_forge_tasks::TaskKindName::new("trash_purge_all");
+        type Payload = serde_json::Value;
+        type Output = serde_json::Value;
+    }
+    let queued = state
+        .task_queue()
+        .ensure(
+            aster_forge_tasks::NewTask::<TrashPurgeAllTestKind>::new(
+                "Empty trash",
+                serde_json::json!({}),
+            )
+            .target("admin-overview-test"),
+        )
+        .await
+        .expect("pending background task should queue");
+    assert!(matches!(
+        queued,
+        aster_forge_tasks::EnsuredTask::Enqueued(_)
+    ));
 
     let req = test::TestRequest::get()
         .uri("/api/v1/admin/overview?days=3&timezone=Asia/Shanghai&event_limit=1")
@@ -3039,22 +2990,15 @@ async fn test_admin_overview() {
     assert_eq!(data["stats"]["uploads_today"], 1);
     assert_eq!(data["stats"]["shares_today"], 1);
     assert_eq!(data["system_health"]["status"], "degraded");
-    assert_eq!(data["system_health"]["summary"], "cache degraded");
-    assert_eq!(
-        data["system_health"]["details"],
-        "cache=degraded: configured cache backend 'redis' is using active backend 'memory'"
+    assert_eq!(data["system_health"]["summary"], health_text);
+    assert_eq!(data["system_health"]["details"], health_text);
+    assert!(
+        data["system_health"]["components"]
+            .as_array()
+            .unwrap()
+            .is_empty()
     );
-    let health_components = data["system_health"]["components"].as_array().unwrap();
-    assert_eq!(health_components.len(), 3);
-    assert_eq!(health_components[0]["name"], "database");
-    assert_eq!(health_components[0]["status"], "healthy");
-    assert_eq!(health_components[1]["name"], "cache");
-    assert_eq!(health_components[1]["status"], "degraded");
-    assert_eq!(
-        health_components[1]["message"],
-        "configured cache backend 'redis' is using active backend 'memory'"
-    );
-    assert!(!data["system_health"]["task_id"].is_null());
+    assert!(data["system_health"]["task_id"].is_null());
     assert!(!data["system_health"]["checked_at"].is_null());
 
     let reports = data["daily_reports"].as_array().unwrap();
@@ -3089,12 +3033,12 @@ async fn test_admin_overview() {
 
     let background_tasks = data["recent_background_tasks"].as_array().unwrap();
     assert_eq!(background_tasks.len(), 1);
-    assert_eq!(background_tasks[0]["kind"], "system_runtime");
-    assert_eq!(background_tasks[0]["display_name"], "Trash cleanup");
-    assert_eq!(background_tasks[0]["status"], "succeeded");
+    assert_eq!(background_tasks[0]["kind"], "trash_purge_all");
+    assert_eq!(background_tasks[0]["display_name"], "Empty trash");
+    assert_eq!(background_tasks[0]["status"], "pending");
     assert_eq!(
-        background_tasks[0]["status_text"],
-        "cleaned up 2 expired trash entries"
+        background_tasks[0]["presentation"]["title"]["code"],
+        "task_name_trash_purge_all"
     );
 }
 
