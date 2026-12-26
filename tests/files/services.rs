@@ -560,7 +560,7 @@ async fn test_list_trash_keeps_original_paths_for_files_and_folders() {
     file::delete(&state, file_id, user.id).await.unwrap();
     folder::delete(&state, archive.id, user.id).await.unwrap();
 
-    let trash = trash::list_trash(&state, user.id, 10, 0, 10, None)
+    let trash = trash::list_trash(&state, user.id, 10, None, 10, None)
         .await
         .unwrap();
 
@@ -613,7 +613,7 @@ async fn test_list_trash_handles_root_and_shared_parent_paths() {
         folder::delete(&state, folder_id, user.id).await.unwrap();
     }
 
-    let trash = trash::list_trash(&state, user.id, 10, 0, 10, None)
+    let trash = trash::list_trash(&state, user.id, 10, None, 10, None)
         .await
         .unwrap();
 
@@ -671,7 +671,7 @@ async fn test_list_trash_zero_limits_keep_totals_and_empty_items() {
         .unwrap();
     file::delete(&state, root_file, user.id).await.unwrap();
 
-    let trash = trash::list_trash(&state, user.id, 0, 0, 0, None)
+    let trash = trash::list_trash(&state, user.id, 0, None, 0, None)
         .await
         .unwrap();
 
@@ -1203,7 +1203,7 @@ async fn test_version_cleanup_excess_reclaims_storage_used() {
     .unwrap();
 
     let mut max_versions = aster_drive::db::repository::config_repo::find_by_key(
-        state.writer_db(),
+        state.system_config(),
         "max_versions_per_file",
     )
     .await
@@ -1321,7 +1321,7 @@ async fn test_version_restore_honors_zero_history_limit() {
     .unwrap();
 
     let mut max_versions = aster_drive::db::repository::config_repo::find_by_key(
-        state.writer_db(),
+        state.system_config(),
         "max_versions_per_file",
     )
     .await
@@ -3341,7 +3341,7 @@ async fn test_team_service_clamps_negative_default_storage_quota() {
             .unwrap();
 
     let mut updated = aster_drive::db::repository::config_repo::find_by_key(
-        state.writer_db(),
+        state.system_config(),
         "default_storage_quota",
     )
     .await
@@ -3669,19 +3669,22 @@ async fn test_folder_repo_top_level_deleted_pagination_is_stable_for_equal_times
     .unwrap();
 
     let (page_one, total) =
-        aster_drive::db::repository::folder_repo::find_top_level_deleted_paginated(
+        aster_drive::db::repository::folder_repo::find_top_level_deleted_cursor(
             state.writer_db(),
             user.id,
             1,
-            0,
+            None,
         )
         .await
         .unwrap();
-    let (page_two, _) = aster_drive::db::repository::folder_repo::find_top_level_deleted_paginated(
+    let cursor = page_one
+        .last()
+        .map(|folder| (folder.deleted_at.unwrap(), folder.id));
+    let (page_two, _) = aster_drive::db::repository::folder_repo::find_top_level_deleted_cursor(
         state.writer_db(),
         user.id,
         1,
-        1,
+        cursor,
     )
     .await
     .unwrap();
@@ -4456,7 +4459,7 @@ async fn test_team_archive_cleanup_respects_configured_retention() {
     .unwrap();
 
     let mut config = aster_drive::db::repository::config_repo::find_by_key(
-        state.writer_db(),
+        state.system_config(),
         "team_archive_retention_days",
     )
     .await

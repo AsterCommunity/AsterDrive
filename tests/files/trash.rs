@@ -1007,7 +1007,7 @@ async fn test_cleanup_expired_falls_back_to_default_retention_for_invalid_config
     folder::delete(&state, folder.id, user.id).await.unwrap();
 
     config_repo::upsert(
-        state.writer_db(),
+        state.system_config(),
         "trash_retention_days",
         "not-a-number",
         user.id,
@@ -1178,7 +1178,7 @@ async fn test_purge_all_processes_multiple_file_batches() {
     let purged = trash::purge_all(&state, user.id).await.unwrap();
     assert_eq!(purged, 120);
 
-    let trash = trash::list_trash(&state, user.id, 50, 0, 50, None)
+    let trash = trash::list_trash(&state, user.id, 50, None, 50, None)
         .await
         .unwrap();
     assert_eq!(trash.files_total, 0);
@@ -1209,7 +1209,7 @@ async fn test_purge_all_processes_multiple_folder_batches() {
     let purged = trash::purge_all(&state, user.id).await.unwrap();
     assert_eq!(purged, 120);
 
-    let trash = trash::list_trash(&state, user.id, 50, 0, 50, None)
+    let trash = trash::list_trash(&state, user.id, 50, None, 50, None)
         .await
         .unwrap();
     assert_eq!(trash.files_total, 0);

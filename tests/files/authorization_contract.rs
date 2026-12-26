@@ -21,7 +21,7 @@ async fn personal_root_listing_rechecks_actor_lifecycle_without_http_middleware(
     .await
     .unwrap();
     let query = serde_json::from_value(serde_json::json!({})).unwrap();
-    let params = folder::FolderListParams::from(&query);
+    let params = folder::FolderListParams::from_query(&query).unwrap();
     folder::list(&state, user.id, None, &params).await.unwrap();
 
     let user_id = user.id;
