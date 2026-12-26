@@ -9,11 +9,9 @@ use aster_drive_model::types::{
     BackgroundTaskStatus, MediaMetadataKind, MediaMetadataStatus, MediaProcessorKind,
 };
 
-use super::runtime::SystemRuntimeTaskKind;
 use super::types::{
-    BlobMaintenanceAction, FolderTreeMutationOperation, RuntimeSystemHealthComponent,
-    RuntimeSystemHealthResult, RuntimeSystemHealthStatus, RuntimeTaskResult, TaskPayload,
-    TaskPresentation, TaskPresentationCode, TaskPresentationMessage, TaskResult,
+    BlobMaintenanceAction, FolderTreeMutationOperation, TaskPayload, TaskPresentation,
+    TaskPresentationCode, TaskPresentationMessage, TaskResult,
 };
 
 use TaskPresentationCode as Code;
@@ -169,10 +167,6 @@ fn title_message(
                 })
             }
         }
-        TaskPayload::SystemRuntime(payload) => payload
-            .task_name
-            .known()
-            .map(|kind| PresentationMessage::RuntimeTaskTitle { kind }),
     }
     .map(Into::into)
 }
@@ -182,12 +176,9 @@ fn status_message(
     result: Option<&TaskResult>,
     status: BackgroundTaskStatus,
 ) -> Option<TaskPresentationMessage> {
-    match (payload, result) {
-        (TaskPayload::SystemRuntime(_), Some(TaskResult::SystemRuntime(result))) => {
-            system_runtime_status_message(result)
-        }
-        (_, Some(result)) => status_message_from_result(payload, result),
-        _ => status_message_without_result(payload, status),
+    match result {
+        Some(result) => status_message_from_result(payload, result),
+        None => status_message_without_result(payload, status),
     }
 }
 
@@ -282,7 +273,6 @@ fn status_message_from_result(
                 content_length: result.content_length,
             })
         }
-        TaskResult::SystemRuntime(_) => None,
     }
     .map(Into::into)
 }
@@ -310,36 +300,6 @@ fn status_message_without_result(
         }
         _ => None,
     }
-}
-
-fn runtime_system_health_status_message(
-    health: &RuntimeSystemHealthResult,
-) -> Option<TaskPresentationMessage> {
-    if health.status == RuntimeSystemHealthStatus::Healthy {
-        return Some(PresentationMessage::SystemHealthyStatus.into());
-    }
-
-    let components = health
-        .components
-        .iter()
-        .filter(|component| component.status != RuntimeSystemHealthStatus::Healthy)
-        .cloned()
-        .collect::<Vec<_>>();
-
-    Some(
-        PresentationMessage::RuntimeSystemHealthIssueStatus {
-            status: health.status,
-            components,
-        }
-        .into(),
-    )
-}
-
-fn system_runtime_status_message(result: &RuntimeTaskResult) -> Option<TaskPresentationMessage> {
-    result
-        .system_health
-        .as_ref()
-        .and_then(runtime_system_health_status_message)
 }
 
 fn media_metadata_status_code(status: MediaMetadataStatus) -> Code {
@@ -445,9 +405,6 @@ enum PresentationMessage {
         source: String,
         engine: Option<operations::OfflineDownloadEngine>,
     },
-    RuntimeTaskTitle {
-        kind: SystemRuntimeTaskKind,
-    },
     ArchiveReadyStatus {
         name: String,
         target_file_id: i64,
@@ -509,11 +466,6 @@ enum PresentationMessage {
         content_length: i64,
     },
     WaitingPresignedUrlExpiryStatus,
-    SystemHealthyStatus,
-    RuntimeSystemHealthIssueStatus {
-        status: RuntimeSystemHealthStatus,
-        components: Vec<RuntimeSystemHealthComponent>,
-    },
 }
 
 impl From<PresentationMessage> for TaskPresentationMessage {
@@ -650,9 +602,6 @@ impl From<PresentationMessage> for TaskPresentationMessage {
                     None => BTreeMap::new(),
                 },
             ),
-            PresentationMessage::RuntimeTaskTitle { kind } => {
-                (kind.presentation_code(), BTreeMap::new())
-            }
             PresentationMessage::OfflineDownloadSourceTitle {
                 filename,
                 source,
@@ -850,16 +799,6 @@ impl From<PresentationMessage> for TaskPresentationMessage {
             PresentationMessage::WaitingPresignedUrlExpiryStatus => {
                 (Code::StatusTextWaitingPresignedUrlExpiry, BTreeMap::new())
             }
-            PresentationMessage::SystemHealthyStatus => {
-                (Code::StatusTextSystemHealthy, BTreeMap::new())
-            }
-            PresentationMessage::RuntimeSystemHealthIssueStatus { status, components } => (
-                Code::RuntimeSystemHealthIssueDetail,
-                Params::new()
-                    .with("status", json!(status))
-                    .with("components", json!(components))
-                    .finish(),
-            ),
         };
         TaskPresentationMessage { code, params }
     }

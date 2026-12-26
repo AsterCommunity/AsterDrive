@@ -2,7 +2,7 @@
 
 use crate::api::dto::admin::{AdminTaskCleanupReq, AdminTaskListQuery};
 use crate::api::dto::validate_request;
-use crate::api::pagination::StringIdCursorQuery;
+use crate::api::pagination::IdCursorQuery;
 #[cfg(all(debug_assertions, feature = "openapi"))]
 use crate::api::response::ApiResponse;
 use crate::api::response::RemovedCountResponse;
@@ -10,9 +10,9 @@ use crate::errors::Result;
 use crate::runtime::PrimaryAppState;
 use crate::services::{auth::local::Claims, ops::audit, task};
 use actix_web::{HttpRequest, HttpResponse, web};
-use aster_forge_api::LimitQuery;
+use aster_forge_api::{IdCursor, LimitQuery};
 #[cfg(all(debug_assertions, feature = "openapi"))]
-use aster_forge_api::{CursorPage, StringIdCursor};
+use aster_forge_api::CursorPage;
 
 /// Lists all background tasks with pagination, filtering, and sorting.
 #[aster_forge_api_docs_macros::path(
@@ -20,9 +20,9 @@ use aster_forge_api::{CursorPage, StringIdCursor};
     path = "/api/v1/admin/tasks",
     tag = "admin",
     operation_id = "admin_list_tasks",
-    params(LimitQuery, StringIdCursorQuery, AdminTaskListQuery),
+    params(LimitQuery, IdCursorQuery, AdminTaskListQuery),
     responses(
-        (status = 200, description = "All background tasks", body = inline(ApiResponse<CursorPage<task::types::TaskInfo, StringIdCursor>>)),
+        (status = 200, description = "All background tasks", body = inline(ApiResponse<CursorPage<task::types::TaskEntry, IdCursor>>)),
         (status = 401, description = crate::api::constants::OPENAPI_UNAUTHORIZED),
         (status = 403, description = "Forbidden"),
     ),
@@ -31,19 +31,18 @@ use aster_forge_api::{CursorPage, StringIdCursor};
 pub async fn list_tasks(
     state: web::Data<PrimaryAppState>,
     page: web::Query<LimitQuery>,
-    cursor: web::Query<StringIdCursorQuery>,
+    cursor: web::Query<IdCursorQuery>,
     query: web::Query<AdminTaskListQuery>,
 ) -> Result<HttpResponse> {
+    let after = cursor.cursor("task")?.map(|id| IdCursor { id });
     let page = task::list_tasks_paginated_for_admin(
         state.get_ref(),
         page.limit_or(20, 100),
-        cursor.cursor("task")?,
         task::AdminTaskListFilters {
             kind: query.kind,
             status: query.status,
         },
-        query.sort_by(),
-        query.sort_order(),
+        after,
     )
     .await?;
     Ok(HttpResponse::Ok().json(crate::api::response::success(page)))

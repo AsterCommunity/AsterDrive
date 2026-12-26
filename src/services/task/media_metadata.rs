@@ -1,26 +1,46 @@
 //! 后台任务服务子模块：`media_metadata`。
 
-use aster_forge_tasks::TaskExecutionContext;
-use aster_forge_tasks::{TaskRetryClass, set_task_step_active, set_task_step_succeeded};
+use std::num::NonZeroU32;
 
-use crate::db::repository::background_task_repo;
+use aster_forge_tasks::{
+    NewTask, TaskContext, TaskFailure, TaskHandler, TaskKind, TaskKindName, TaskLaneName,
+    TaskProgress, TaskRetryClass, TaskRun, TaskStepSpec, set_task_step_active,
+    set_task_step_succeeded,
+};
+use chrono::Utc;
+
 use crate::errors::{AsterError, Result};
 use crate::runtime::{PrimaryAppState, TaskRuntimeState};
 use crate::services::media::metadata;
-use aster_drive_model::entities::{background_task, file, file_blob};
-use aster_drive_model::types::{
-    BackgroundTaskKind, BackgroundTaskStatus, MediaMetadataKind, MediaMetadataStatus,
-};
+use aster_drive_model::entities::{file, file_blob};
+use aster_drive_model::types::{MediaMetadataKind, MediaMetadataStatus};
 use aster_drive_storage::StorageErrorKind;
 
 use super::retry::TaskRetryPolicy;
-use super::spec::{self, MediaMetadataExtractTask, decode_payload_as};
 use super::steps::{
     TASK_STEP_EXTRACT_METADATA, TASK_STEP_INSPECT_SOURCE, TASK_STEP_PERSIST_METADATA,
-    TASK_STEP_WAITING, parse_task_steps_json,
+    TASK_STEP_WAITING,
 };
 use super::types::{MediaMetadataExtractTaskPayload, MediaMetadataExtractTaskResult};
-use super::{TypedTaskCreate, insert_typed_task_record, mark_task_progress, mark_task_succeeded};
+
+pub(super) const MEDIA_METADATA_STEPS: &[TaskStepSpec] = &[
+    TaskStepSpec {
+        key: TASK_STEP_WAITING,
+        title: "Waiting",
+    },
+    TaskStepSpec {
+        key: TASK_STEP_INSPECT_SOURCE,
+        title: "Inspect source blob",
+    },
+    TaskStepSpec {
+        key: TASK_STEP_EXTRACT_METADATA,
+        title: "Extract metadata",
+    },
+    TaskStepSpec {
+        key: TASK_STEP_PERSIST_METADATA,
+        title: "Persist metadata",
+    },
+];
 
 pub(super) struct MediaMetadataRetryPolicy;
 
@@ -41,6 +61,170 @@ impl TaskRetryPolicy for MediaMetadataRetryPolicy {
     }
 }
 
+pub(crate) struct MediaMetadataHandler {
+    state: PrimaryAppState,
+}
+
+impl MediaMetadataHandler {
+    pub(in crate::services::task) fn new(state: PrimaryAppState) -> Self {
+        Self { state }
+    }
+}
+
+impl TaskKind for MediaMetadataHandler {
+    const KIND: TaskKindName = TaskKindName::new("media_metadata_extract");
+    const STEPS: &'static [TaskStepSpec] = MEDIA_METADATA_STEPS;
+    type Payload = MediaMetadataExtractTaskPayload;
+    type Output = MediaMetadataExtractTaskResult;
+}
+
+impl TaskHandler for MediaMetadataHandler {
+    const LANE: TaskLaneName = super::LANE_THUMBNAIL;
+    const MAX_ATTEMPTS: NonZeroU32 = super::THREE_ATTEMPTS;
+    type Error = AsterError;
+
+    async fn run(
+        &self,
+        task: TaskRun<'_, Self::Payload>,
+        ctx: &TaskContext,
+    ) -> Result<Self::Output> {
+        let state = &self.state;
+        let payload = task.payload();
+        let view = task.task();
+        let mut steps = view.steps()?;
+        let at = Utc::now();
+        set_task_step_succeeded(
+            &mut steps,
+            TASK_STEP_WAITING,
+            Some("Worker claimed task"),
+            Some((1, 4)),
+            at,
+        )?;
+        set_task_step_active(
+            &mut steps,
+            TASK_STEP_INSPECT_SOURCE,
+            Some("Loading source blob"),
+            Some((1, 4)),
+            at,
+        )?;
+        ctx.progress(TaskProgress {
+            current: 1,
+            total: 4,
+            text: Some("Loading source blob"),
+            steps: Some(&steps),
+        })
+        .await?;
+
+        let blob =
+            crate::db::repository::file_repo::find_blob_by_id(state.writer_db(), payload.blob_id)
+                .await?;
+        if blob.hash != payload.blob_hash {
+            return Err(AsterError::validation_error("source blob hash changed"));
+        }
+        ctx.ensure_active()?;
+
+        let at = Utc::now();
+        set_task_step_succeeded(
+            &mut steps,
+            TASK_STEP_INSPECT_SOURCE,
+            Some("Source blob is ready"),
+            Some((2, 4)),
+            at,
+        )?;
+        set_task_step_active(
+            &mut steps,
+            TASK_STEP_EXTRACT_METADATA,
+            Some("Extracting media metadata"),
+            Some((2, 4)),
+            at,
+        )?;
+        ctx.progress(TaskProgress {
+            current: 2,
+            total: 4,
+            text: Some("Extracting media metadata"),
+            steps: Some(&steps),
+        })
+        .await?;
+
+        let extracted = match metadata::extract_for_blob(
+            state,
+            &blob,
+            &payload.source_file_name,
+            &payload.source_mime_type,
+            payload.media_kind,
+        )
+        .await
+        {
+            Ok(extracted) => extracted,
+            Err(error) => metadata::ExtractedMediaMetadata {
+                kind: payload.media_kind,
+                status: MediaMetadataStatus::Failed,
+                metadata: None,
+                error_message: Some(metadata::cache_error_message(&error)),
+                parser: parser_name_for_kind(payload.media_kind).to_string(),
+                parser_version: "1".to_string(),
+            },
+        };
+        ctx.ensure_active()?;
+
+        let at = Utc::now();
+        set_task_step_succeeded(
+            &mut steps,
+            TASK_STEP_EXTRACT_METADATA,
+            Some(metadata::result_status_text(extracted.status)),
+            Some((3, 4)),
+            at,
+        )?;
+        set_task_step_active(
+            &mut steps,
+            TASK_STEP_PERSIST_METADATA,
+            Some("Persisting media metadata"),
+            Some((3, 4)),
+            at,
+        )?;
+        ctx.progress(TaskProgress {
+            current: 3,
+            total: 4,
+            text: Some("Persisting media metadata"),
+            steps: Some(&steps),
+        })
+        .await?;
+
+        let record = metadata::persist_extracted(state, &blob, extracted).await?;
+        ctx.ensure_active()?;
+        set_task_step_succeeded(
+            &mut steps,
+            TASK_STEP_PERSIST_METADATA,
+            Some("Media metadata cached"),
+            Some((4, 4)),
+            Utc::now(),
+        )?;
+
+        let result = MediaMetadataExtractTaskResult {
+            blob_id: blob.id,
+            media_kind: record.kind,
+            status: record.status,
+            parser: record.parser.clone(),
+        };
+        ctx.progress(TaskProgress {
+            current: 4,
+            total: 4,
+            text: Some(metadata::result_status_text(record.status)),
+            steps: Some(&steps),
+        })
+        .await?;
+        Ok(result)
+    }
+
+    fn failure(&self, error: &AsterError) -> TaskFailure {
+        TaskFailure::new(
+            MediaMetadataRetryPolicy::retry_class(error),
+            error.code(),
+            error,
+        )
+    }
+}
+
 pub(crate) async fn ensure_media_metadata_task(
     state: &PrimaryAppState,
     blob: &file_blob::Model,
@@ -48,28 +232,6 @@ pub(crate) async fn ensure_media_metadata_task(
     kind: MediaMetadataKind,
 ) -> Result<()> {
     let display_name = metadata::task_display_name(blob.id, kind);
-    if let Some(existing) = background_task_repo::find_latest_by_kind_and_display_name(
-        state.writer_db(),
-        BackgroundTaskKind::MediaMetadataExtract,
-        &display_name,
-    )
-    .await?
-    {
-        match existing.status {
-            BackgroundTaskStatus::Pending
-            | BackgroundTaskStatus::Processing
-            | BackgroundTaskStatus::Canceling
-            | BackgroundTaskStatus::Retry => {
-                state.task_wakeup().notify();
-                return Ok(());
-            }
-            BackgroundTaskStatus::Failed => {
-                return Ok(());
-            }
-            BackgroundTaskStatus::Succeeded | BackgroundTaskStatus::Canceled => {}
-        }
-    }
-
     let payload = MediaMetadataExtractTaskPayload {
         blob_id: blob.id,
         blob_hash: blob.hash.clone(),
@@ -77,152 +239,21 @@ pub(crate) async fn ensure_media_metadata_task(
         source_mime_type: source_file.mime_type.clone(),
         media_kind: kind,
     };
-    let task = insert_typed_task_record(
-        state,
-        state.writer_db(),
-        TypedTaskCreate::<MediaMetadataExtractTask>::new(display_name, payload).progress(0, 4),
-    )
-    .await?;
-
+    let task = NewTask::<MediaMetadataHandler>::new(display_name, payload).target(format!(
+        "media_metadata:{}:{}",
+        blob.id,
+        kind.as_str()
+    ));
+    let ensured = TaskRuntimeState::task_queue(state).ensure(task).await?;
     tracing::debug!(
-        task_id = task.id,
-        kind = task.kind.as_str(),
-        event = "enqueue_committed",
-        "background task enqueue committed"
+        task_id = ensured.task().id(),
+        outcome = ensured.as_str(),
+        "media metadata task ensured"
     );
-    state.task_wakeup().notify();
+    // A failed extraction is not re-created by request traffic: the endpoint keeps
+    // reporting pending until the cached metadata row is refreshed or an operator
+    // retries the task, matching the pre-Forge behavior.
     Ok(())
-}
-
-pub(super) async fn process_media_metadata_extract_task(
-    state: &PrimaryAppState,
-    task: &background_task::Model,
-    context: TaskExecutionContext,
-) -> Result<()> {
-    let lease_guard = context.lease_guard().clone();
-    let payload = decode_payload_as::<MediaMetadataExtractTask>(task)?;
-    let mut steps = parse_task_steps_json(task.steps_json.as_ref().map(|raw| raw.as_ref()))?;
-    set_task_step_succeeded(
-        &mut steps,
-        TASK_STEP_WAITING,
-        Some("Worker claimed task"),
-        Some((1, 4)),
-    )?;
-    set_task_step_active(
-        &mut steps,
-        TASK_STEP_INSPECT_SOURCE,
-        Some("Loading source blob"),
-        Some((1, 4)),
-    )?;
-    mark_task_progress(
-        state,
-        &lease_guard,
-        1,
-        4,
-        Some("Loading source blob"),
-        &steps,
-    )
-    .await?;
-
-    let blob =
-        crate::db::repository::file_repo::find_blob_by_id(state.writer_db(), payload.blob_id)
-            .await?;
-    if blob.hash != payload.blob_hash {
-        return Err(AsterError::validation_error("source blob hash changed"));
-    }
-    context.ensure_active()?;
-
-    set_task_step_succeeded(
-        &mut steps,
-        TASK_STEP_INSPECT_SOURCE,
-        Some("Source blob is ready"),
-        Some((2, 4)),
-    )?;
-    set_task_step_active(
-        &mut steps,
-        TASK_STEP_EXTRACT_METADATA,
-        Some("Extracting media metadata"),
-        Some((2, 4)),
-    )?;
-    mark_task_progress(
-        state,
-        &lease_guard,
-        2,
-        4,
-        Some("Extracting media metadata"),
-        &steps,
-    )
-    .await?;
-
-    let extracted = match metadata::extract_for_blob(
-        state,
-        &blob,
-        &payload.source_file_name,
-        &payload.source_mime_type,
-        payload.media_kind,
-    )
-    .await
-    {
-        Ok(extracted) => extracted,
-        Err(error) => metadata::ExtractedMediaMetadata {
-            kind: payload.media_kind,
-            status: MediaMetadataStatus::Failed,
-            metadata: None,
-            error_message: Some(metadata::cache_error_message(&error)),
-            parser: parser_name_for_kind(payload.media_kind).to_string(),
-            parser_version: "1".to_string(),
-        },
-    };
-    context.ensure_active()?;
-
-    set_task_step_succeeded(
-        &mut steps,
-        TASK_STEP_EXTRACT_METADATA,
-        Some(metadata::result_status_text(extracted.status)),
-        Some((3, 4)),
-    )?;
-    set_task_step_active(
-        &mut steps,
-        TASK_STEP_PERSIST_METADATA,
-        Some("Persisting media metadata"),
-        Some((3, 4)),
-    )?;
-    mark_task_progress(
-        state,
-        &lease_guard,
-        3,
-        4,
-        Some("Persisting media metadata"),
-        &steps,
-    )
-    .await?;
-
-    let record = metadata::persist_extracted(state, &blob, extracted).await?;
-    context.ensure_active()?;
-    set_task_step_succeeded(
-        &mut steps,
-        TASK_STEP_PERSIST_METADATA,
-        Some("Media metadata cached"),
-        Some((4, 4)),
-    )?;
-
-    let result_json =
-        spec::serialize_result::<MediaMetadataExtractTask>(&MediaMetadataExtractTaskResult {
-            blob_id: blob.id,
-            media_kind: record.kind,
-            status: record.status,
-            parser: record.parser.clone(),
-        })?;
-    mark_task_succeeded(
-        state,
-        &lease_guard,
-        Some(&result_json),
-        4,
-        4,
-        Some(metadata::result_status_text(record.status)),
-        &steps,
-    )
-    .await
 }
 
 fn parser_name_for_kind(kind: MediaMetadataKind) -> &'static str {

@@ -23,40 +23,10 @@ pub struct Model {
     pub resource_id: i64,
 }
 
-/// SeaORM relation definitions for this entity.
+/// SeaORM relation definitions for this entity: intentionally empty. The FK
+/// `task_id` points at Forge's crate-private task entity, so Drive has no
+/// relation entry to model.
 #[derive(Copy, Clone, Debug, EnumIter, DeriveRelation)]
-pub enum Relation {
-    /// The background task owning this staging batch (FK `task_id`, cascading).
-    #[sea_orm(
-        belongs_to = "super::background_task::Entity",
-        from = "Column::TaskId",
-        to = "super::background_task::Column::Id",
-        on_delete = "Cascade",
-        on_update = "Cascade"
-    )]
-    BackgroundTask,
-}
-
-impl Related<super::background_task::Entity> for Entity {
-    fn to() -> RelationDef {
-        Relation::BackgroundTask.def()
-    }
-}
+pub enum Relation {}
 
 impl ActiveModelBehavior for ActiveModel {}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-    use sea_orm::RelationType;
-
-    #[test]
-    fn background_task_relation_uses_task_id_and_cascades() {
-        let relation = <Entity as Related<super::super::background_task::Entity>>::to();
-
-        assert_eq!(relation.rel_type, RelationType::HasOne);
-        assert!(!relation.skip_fk);
-        assert_eq!(format!("{:?}", relation.on_delete), "Some(Cascade)");
-        assert_eq!(format!("{:?}", relation.on_update), "Some(Cascade)");
-    }
-}

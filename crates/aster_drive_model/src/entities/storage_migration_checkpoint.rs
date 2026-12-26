@@ -51,22 +51,10 @@ pub struct Model {
     pub updated_at: DateTimeUtc,
 }
 
-/// SeaORM relation definitions for this entity.
+/// SeaORM relation definitions for this entity: intentionally empty. The FK
+/// `task_id` points at Forge's crate-private task entity, so Drive has no
+/// relation entry to model.
 #[derive(Copy, Clone, Debug, EnumIter, DeriveRelation)]
-pub enum Relation {
-    /// Migration background task owning this checkpoint (FK `task_id`).
-    #[sea_orm(
-        belongs_to = "super::background_task::Entity",
-        from = "Column::TaskId",
-        to = "super::background_task::Column::Id"
-    )]
-    BackgroundTask,
-}
-
-impl Related<super::background_task::Entity> for Entity {
-    fn to() -> RelationDef {
-        Relation::BackgroundTask.def()
-    }
-}
+pub enum Relation {}
 
 impl ActiveModelBehavior for ActiveModel {}
