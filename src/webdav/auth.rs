@@ -322,7 +322,7 @@ mod tests {
                 pool_size: 1,
                 retry_count: 0,
             },
-            aster_drive_metrics::NoopMetrics::arc(),
+            &aster_drive_metrics::NoopMetrics::arc(),
         )
         .await
         .expect("webdav auth test database should connect");
@@ -334,7 +334,13 @@ mod tests {
             RuntimeConfig::with_password_hash_policy(1, password_hash_policy(16))
                 .expect("webdav auth test password hash policy should be valid"),
         );
-        let cache = cache::create_cache(&CacheConfig::default()).await;
+        let cache = cache::create_cache(
+            &CacheConfig::default(),
+            cache::CacheBackendFailurePolicy::ReturnError,
+            cache::CacheMetrics::disabled(),
+        )
+        .await
+        .expect("webdav auth test memory cache should build");
         let storage_change_bus = crate::services::events::storage_change::StorageChangeBus::new(
             crate::services::events::storage_change::STORAGE_CHANGE_CHANNEL_CAPACITY,
         );
@@ -412,7 +418,8 @@ mod tests {
                 .password_hash_runtime()
                 .hash_password(&password)
                 .await
-                .expect("webdav auth test password hash should work")),
+                .expect("webdav auth test password hash should work")
+                .into_string()),
             root_folder_id: Set(root_folder_id),
             is_active: Set(true),
             created_at: Set(now),
@@ -567,7 +574,8 @@ mod tests {
             .password_hash_runtime()
             .hash_password("new-webdav-password")
             .await
-            .unwrap());
+            .unwrap()
+            .into_string());
         active.update(state.writer_db()).await.unwrap();
         assert!(matches!(
             authenticate_webdav(&basic_request(&username, &password), &state).await,
@@ -705,7 +713,8 @@ mod tests {
             .password_hash_runtime()
             .hash_password("new-webdav-password")
             .await
-            .expect("webdav auth test password hash should work"));
+            .expect("webdav auth test password hash should work")
+            .into_string());
         active
             .update(state.writer_db())
             .await

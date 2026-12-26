@@ -168,7 +168,10 @@ async fn rejected_chunk_cleans_immediately_and_poisoned_handle_cannot_commit() {
         "rejection must clean even if caller retains the handle"
     );
     assert_eq!(handle.write_bytes(Bytes::new()).await.unwrap_err(), error);
-    assert_eq!(handle.finish().await.unwrap_err(), error);
+    assert_eq!(
+        handle.finish().await.unwrap_err(),
+        DavWriteError::Backend(error)
+    );
     assert!(
         file_repo::find_by_name_in_folder(state.writer_db(), user.id, None, "reject.txt")
             .await
@@ -266,8 +269,8 @@ async fn known_length_short_body_is_rejected_at_finish() {
         .await
         .unwrap();
     assert_eq!(
-        handle.finish().await.unwrap_err().kind,
-        DavBackendErrorKind::InvalidInput
+        handle.finish().await.unwrap_err(),
+        DavWriteError::Backend(DavBackendError::new(DavBackendErrorKind::InvalidInput))
     );
     assert!(driver.objects.lock().unwrap().is_empty());
 }
@@ -320,8 +323,8 @@ async fn quota_changed_after_open_is_rechecked_at_finish() {
     active.storage_quota = Set(10);
     active.update(state.writer_db()).await.unwrap();
     assert_eq!(
-        handle.finish().await.unwrap_err().kind,
-        DavBackendErrorKind::QuotaExceeded
+        handle.finish().await.unwrap_err(),
+        DavWriteError::Backend(DavBackendError::new(DavBackendErrorKind::QuotaExceeded))
     );
     assert!(
         file_repo::find_by_name_in_folder(state.writer_db(), user.id, None, "race.txt")
