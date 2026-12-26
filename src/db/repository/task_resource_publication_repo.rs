@@ -1,17 +1,14 @@
 //! Product output receipts. Receipt, file, blob reference, revision and quota commit together.
 use crate::errors::{AsterError, Result};
-use aster_drive_model::{
-    entities::{background_task, file, folder, task_resource_publication},
-    types::BackgroundTaskStatus,
-};
-use aster_forge_db::lock::LockingSelect;
-use aster_forge_tasks::TaskLease;
-use sea_orm::{ActiveModelTrait, ColumnTrait, ConnectionTrait, EntityTrait, QueryFilter, Set};
+use aster_drive_model::entities::{file, folder, task_resource_publication};
+use aster_forge_tasks::TaskContext;
+use sea_orm::{ActiveModelTrait, ConnectionTrait, EntityTrait, Set};
 use serde::{Deserialize, Serialize};
 
 #[derive(Clone)]
 pub(crate) struct TaskResourcePublication {
-    pub lease: TaskLease,
+    task_id: i64,
+    context: Option<TaskContext>,
     key: String,
     metadata: Option<serde_json::Value>,
 }
@@ -33,12 +30,40 @@ enum Resource {
 }
 
 impl TaskResourcePublication {
-    pub fn new(lease: TaskLease, entry: &str) -> Self {
+    pub fn new(context: &TaskContext, entry: &str) -> Self {
         Self {
-            lease,
+            task_id: context.task_id(),
+            context: Some(context.clone()),
             key: aster_forge_crypto::sha256_hex(entry.as_bytes()),
             metadata: None,
         }
+    }
+
+    /// A publication not bound to a running task context: a directory root one.
+    pub fn for_task(task_id: i64, entry: &str) -> Self {
+        Self {
+            task_id,
+            context: None,
+            key: aster_forge_crypto::sha256_hex(entry.as_bytes()),
+            metadata: None,
+        }
+    }
+
+    pub fn task_id(&self) -> i64 {
+        self.task_id
+    }
+
+    /// Locks the task's row with Forge's fence check. A stale producer must roll its product
+    /// transaction back.
+    pub async fn lock_owner_in(
+        &self,
+        txn: &impl aster_forge_db::transaction::InTransaction,
+    ) -> Result<()> {
+        let Some(context) = &self.context else {
+            return Ok(());
+        };
+        context.fence_in(txn).await?;
+        Ok(())
     }
 
     pub fn with_metadata(mut self, metadata: serde_json::Value) -> Self {
@@ -48,7 +73,7 @@ impl TaskResourcePublication {
 
     async fn load_snapshot<C: ConnectionTrait>(&self, db: &C) -> Result<Option<Snapshot>> {
         let row =
-            task_resource_publication::Entity::find_by_id((self.lease.task_id, self.key.clone()))
+            task_resource_publication::Entity::find_by_id((self.task_id, self.key.clone()))
                 .one(db)
                 .await?;
         row.map(|row| decode_snapshot(&row.resource_snapshot))
@@ -133,20 +158,6 @@ impl TaskResourcePublication {
         }
     }
 
-    /// Serializes publication with task takeover. A stale producer must roll its product transaction back.
-    pub async fn lock_owner<C: ConnectionTrait>(&self, db: &C) -> Result<()> {
-        let query = background_task::Entity::find_by_id(self.lease.task_id)
-            .filter(background_task::Column::ProcessingToken.eq(self.lease.processing_token))
-            .filter(background_task::Column::Status.eq(BackgroundTaskStatus::Processing));
-        if query.one_for_update(db).await?.is_none() {
-            return Err(aster_forge_tasks::TaskCoreError::LeaseLost {
-                task_id: self.lease.task_id,
-                processing_token: self.lease.processing_token,
-            }
-            .into());
-        }
-        Ok(())
-    }
 
     async fn insert<C: ConnectionTrait>(&self, db: &C, resource: Resource) -> Result<()> {
         let snapshot = serde_json::to_string(&Snapshot {
@@ -156,7 +167,7 @@ impl TaskResourcePublication {
         })
         .map_err(|_| AsterError::internal_error("serialize task file receipt"))?;
         task_resource_publication::ActiveModel {
-            task_id: Set(self.lease.task_id),
+            task_id: Set(self.task_id),
             entry_key: Set(self.key.clone()),
             resource_snapshot: Set(snapshot),
         }

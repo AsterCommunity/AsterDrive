@@ -203,7 +203,7 @@ async fn publish_temp_store(
                     )?;
                 }
                 if let Some(publication) = &publication {
-                    publication.lock_owner(txn).await?;
+                    publication.lock_owner_in(txn).await?;
                     if let Some(file) = publication.find_file(txn).await? {
                         access.file(&file).await?;
                         return Ok(Some((file, false, false)));

@@ -288,7 +288,7 @@ multi-primary-e2e = []
 aster_forge_auth = { workspace = true, features = ["password", "accounts", "mfa", "invitations", "external"] }
 actix-http = { workspace = true }
 actix-multipart = { workspace = true }
-actix-web = { workspace = true, features = ["compress-brotli", "compress-gzip"] }
+actix-web = { workspace = true, features = ["compress-brotli", "compress-gzip", "cookies-0_18", "macros", "unicode"] }
 actix-ws = { workspace = true }
 aster_forge_api = { workspace = true }
 aster_forge_api_docs_macros = { workspace = true }

@@ -157,7 +157,7 @@ pub(super) async fn create_folder_exact_in_scope(
     let now = Utc::now();
     let created_by_username = load_scope_actor_username(state.writer_db(), scope).await?;
     aster_forge_db::transaction::with_transaction(state.writer_db(), async |txn| {
-        publication.lock_owner(txn).await?;
+        publication.lock_owner_in(txn).await?;
         if let Some(folder) = publication.find_folder(txn).await? {
             return Ok(folder);
         }
