@@ -548,6 +548,12 @@ impl RateLimitConfig {
     }
 }
 
+impl From<RateLimitConfigInput> for RateLimitConfig {
+    fn from(input: RateLimitConfigInput) -> Self {
+        Self::from_input(input)
+    }
+}
+
 impl From<RateLimitConfig> for RateLimitConfigInput {
     fn from(config: RateLimitConfig) -> Self {
         let tier = |tier: RateLimitTier| {
