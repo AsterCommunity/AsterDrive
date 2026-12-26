@@ -66,7 +66,7 @@ async fn test_migrations_use_current_baseline_for_fresh_install() {
             pool_size: 1,
             retry_count: 0,
         },
-        aster_drive_metrics::NoopMetrics::arc(),
+        &aster_drive_metrics::NoopMetrics::arc(),
     )
     .await
     .unwrap();
@@ -112,7 +112,7 @@ async fn test_remote_node_telemetry_rename_preserves_values_on_sqlite_up_and_dow
             pool_size: 1,
             retry_count: 0,
         },
-        aster_drive_metrics::NoopMetrics::arc(),
+        &aster_drive_metrics::NoopMetrics::arc(),
     )
     .await
     .unwrap();
@@ -245,7 +245,7 @@ async fn test_migration_backfills_storage_migration_result_renamed_opaque_count(
             pool_size: 1,
             retry_count: 0,
         },
-        aster_drive_metrics::NoopMetrics::arc(),
+        &aster_drive_metrics::NoopMetrics::arc(),
     )
     .await
     .unwrap();
@@ -331,17 +331,14 @@ async fn test_migration_backfills_storage_migration_result_renamed_opaque_count(
 
     CurrentMigrator::up(&db, None).await.unwrap();
 
-    let task = aster_drive_model::entities::background_task::Entity::find()
-        .one(&db)
-        .await
-        .unwrap()
-        .expect("legacy task should remain");
-    let result = task
-        .result_json
-        .as_ref()
-        .expect("legacy task result should remain");
+    let result = scalar_string(
+        &db,
+        DbBackend::Sqlite,
+        "SELECT result_json FROM aster_forge_tasks WHERE kind = 'storage_policy_migration'",
+    )
+    .await;
     let parsed: aster_drive::services::task::types::StoragePolicyMigrationTaskResult =
-        serde_json::from_str(result.as_ref())
+        serde_json::from_str(&result)
             .expect("backfilled storage migration result should match current schema");
     assert_eq!(parsed.renamed_opaque_blobs, 0);
 }
@@ -355,7 +352,7 @@ async fn test_migrations_reject_unsupported_historical_migration_history() {
             pool_size: 1,
             retry_count: 0,
         },
-        aster_drive_metrics::NoopMetrics::arc(),
+        &aster_drive_metrics::NoopMetrics::arc(),
     )
     .await
     .unwrap();
@@ -375,7 +372,7 @@ async fn test_migrations_reject_unsupported_historical_migration_history() {
             pool_size: 1,
             retry_count: 0,
         },
-        aster_drive_metrics::NoopMetrics::arc(),
+        &aster_drive_metrics::NoopMetrics::arc(),
     )
     .await
     .unwrap();
@@ -402,7 +399,7 @@ async fn test_migrations_reject_non_prefix_current_migration_history() {
             pool_size: 1,
             retry_count: 0,
         },
-        aster_drive_metrics::NoopMetrics::arc(),
+        &aster_drive_metrics::NoopMetrics::arc(),
     )
     .await
     .unwrap();
@@ -443,7 +440,7 @@ async fn test_migrations_reject_existing_schema_with_empty_history() {
             pool_size: 1,
             retry_count: 0,
         },
-        aster_drive_metrics::NoopMetrics::arc(),
+        &aster_drive_metrics::NoopMetrics::arc(),
     )
     .await
     .unwrap();
@@ -483,14 +480,14 @@ async fn test_root_binary_database_migrate_rejects_current_history_with_missing_
             pool_size: 1,
             retry_count: 0,
         },
-        aster_drive_metrics::NoopMetrics::arc(),
+        &aster_drive_metrics::NoopMetrics::arc(),
     )
     .await
     .unwrap();
     target_db
         .execute_raw(Statement::from_string(
             DbBackend::Sqlite,
-            "DROP TABLE runtime_leases",
+            "DROP TABLE aster_forge_runtime_leases",
         ))
         .await
         .unwrap();
@@ -514,7 +511,7 @@ async fn test_root_binary_database_migrate_rejects_current_history_with_missing_
     assert!(
         error_json["error"]["message"]
             .as_str()
-            .is_some_and(|message| message.contains(aster_forge_db::RUNTIME_LEASES_TABLE)),
+            .is_some_and(|message| message.contains("aster_forge_runtime_leases")),
         "schema drift error should name the missing runtime lease table: {error_json}"
     );
 }
@@ -557,12 +554,12 @@ async fn test_root_binary_database_migrate_sqlite_to_postgres_happy_path() {
     assert!(
         migrated_tables
             .iter()
-            .any(|table| table["name"] == aster_forge_db::SCHEDULED_TASKS_TABLE)
+            .any(|table| table["name"] == "aster_forge_scheduled_tasks")
     );
     assert!(
         migrated_tables
             .iter()
-            .any(|table| table["name"] == aster_forge_db::RUNTIME_LEASES_TABLE)
+            .any(|table| table["name"] == "aster_forge_runtime_leases")
     );
     assert_eq!(
         output_json["data"]["source"]["database_url"],
@@ -585,7 +582,7 @@ async fn test_root_binary_database_migrate_sqlite_to_postgres_happy_path() {
             pool_size: 1,
             retry_count: 0,
         },
-        aster_drive_metrics::NoopMetrics::arc(),
+        &aster_drive_metrics::NoopMetrics::arc(),
     )
     .await
     .unwrap();
@@ -734,7 +731,7 @@ async fn test_root_binary_database_migrate_sqlite_resume_from_checkpoint() {
             pool_size: 1,
             retry_count: 0,
         },
-        aster_drive_metrics::NoopMetrics::arc(),
+        &aster_drive_metrics::NoopMetrics::arc(),
     )
     .await
     .unwrap();
@@ -892,7 +889,7 @@ async fn test_root_binary_database_migrate_allows_consumed_contact_verification_
             pool_size: 1,
             retry_count: 0,
         },
-        aster_drive_metrics::NoopMetrics::arc(),
+        &aster_drive_metrics::NoopMetrics::arc(),
     )
     .await
     .unwrap();
@@ -1014,7 +1011,7 @@ async fn migration_preflight_checks_legacy_data_before_accepting_only_empty_lega
             pool_size: 1,
             retry_count: 0,
         },
-        aster_drive_metrics::NoopMetrics::arc(),
+        &aster_drive_metrics::NoopMetrics::arc(),
     )
     .await
     .unwrap();
