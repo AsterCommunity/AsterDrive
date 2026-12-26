@@ -540,9 +540,10 @@ mod tests {
         .await
         .unwrap();
         let config = crate::config::Config {
-            auth: crate::config::AuthConfig {
-                bootstrap_insecure_cookies: false,
-                ..Default::default()
+            auth: {
+                let mut auth = crate::config::AuthConfig::default();
+                auth.bootstrap_insecure_cookies = false;
+                auth
             },
             ..Default::default()
         };
