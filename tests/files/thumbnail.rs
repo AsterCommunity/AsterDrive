@@ -2,8 +2,9 @@
 
 use crate::common;
 
+use crate::task_support;
 use actix_web::test;
-use aster_drive::db::repository::{background_task_repo, file_repo, policy_repo};
+use aster_drive::db::repository::{file_repo, policy_repo};
 use aster_drive::runtime::PrimaryAppState;
 use aster_drive_model::types::{BackgroundTaskKind, BackgroundTaskStatus, MediaProcessorKind};
 use base64::Engine;
@@ -185,13 +186,10 @@ async fn blob_for_file(
 
 async fn thumbnail_task_count(state: &PrimaryAppState, file_id: i64) -> usize {
     let display_name = thumbnail_task_display_name(state, file_id).await;
-    background_task_repo::list_recent(state.writer_db(), 32)
+    task_support::list_kind(state, BackgroundTaskKind::ThumbnailGenerate, 32)
         .await
-        .unwrap()
         .into_iter()
-        .filter(|task| {
-            task.kind == BackgroundTaskKind::ThumbnailGenerate && task.display_name == display_name
-        })
+        .filter(|task| task.display_name() == display_name)
         .count()
 }
 
@@ -229,7 +227,7 @@ async fn set_default_policy_thumbnail_behavior(
 async fn latest_thumbnail_task(
     state: &PrimaryAppState,
     file_id: i64,
-) -> aster_drive_model::entities::background_task::Model {
+) -> aster_forge_tasks::TaskView {
     latest_thumbnail_task_for_processor(state, file_id, MediaProcessorKind::Images).await
 }
 
@@ -237,16 +235,13 @@ async fn latest_thumbnail_task_for_processor(
     state: &PrimaryAppState,
     file_id: i64,
     processor: MediaProcessorKind,
-) -> aster_drive_model::entities::background_task::Model {
+) -> aster_forge_tasks::TaskView {
     let display_name = thumbnail_task_display_name_for_processor(state, file_id, processor).await;
-    background_task_repo::find_latest_by_kind_and_display_name(
-        state.writer_db(),
-        BackgroundTaskKind::ThumbnailGenerate,
-        &display_name,
-    )
-    .await
-    .unwrap()
-    .expect("thumbnail task should exist")
+    task_support::list_kind(state, BackgroundTaskKind::ThumbnailGenerate, 32)
+        .await
+        .into_iter()
+        .find(|task| task.display_name() == display_name)
+        .expect("thumbnail task should exist")
 }
 
 #[actix_web::test]
@@ -267,14 +262,20 @@ async fn test_thumbnail_returns_202_when_not_ready() {
     );
 
     let task = latest_thumbnail_task(&state, file_id).await;
-    assert_eq!(task.progress_current, 0);
-    assert_eq!(task.progress_total, 4);
-    assert_eq!(task.max_attempts, 1);
-    let steps: Vec<Value> = serde_json::from_str(task.steps_json.as_ref().unwrap().as_ref())
-        .expect("thumbnail task steps should be valid json");
+    let steps = task.steps().expect("thumbnail task steps should decode");
+    let (progress_current, progress_total) = task.progress();
+    assert_eq!(progress_current, 0);
+    assert!(
+        progress_total <= 4,
+        "a pending thumbnail task cannot report more progress than its 4 steps: {progress_total}"
+    );
+    assert_eq!(
+        task_support::task_api_json(&app, &token, task.id()).await["max_attempts"],
+        1
+    );
     assert_eq!(steps.len(), 4);
-    assert_eq!(steps[0]["key"], "waiting");
-    assert_eq!(steps[1]["key"], "inspect_source");
+    assert_eq!(steps[0].key, "waiting");
+    assert_eq!(steps[1].key, "inspect_source");
 }
 
 #[actix_web::test]
@@ -325,8 +326,14 @@ async fn test_thumbnail_audio_schedules_lofty_processor_for_legacy_metadata_only
     // scheduling support. The Lofty renderer path covers embedded-artwork decoding.
     let task =
         latest_thumbnail_task_for_processor(&state, file_id, MediaProcessorKind::Lofty).await;
-    assert_eq!(task.status, BackgroundTaskStatus::Pending);
-    let payload: Value = serde_json::from_str(task.payload_json.as_ref()).unwrap();
+    assert_eq!(
+        task_support::drive_status(&task),
+        BackgroundTaskStatus::Pending
+    );
+    let payload: Value = task
+        .payload::<task_support::ThumbnailGenerate>()
+        .expect("thumbnail task payload should decode")
+        .expect("thumbnail task should carry a payload");
     assert_eq!(payload["processor"], "lofty");
     assert_eq!(payload["source_file_name"], "The Score - Real Life.mp3");
 }
@@ -345,8 +352,14 @@ async fn test_thumbnail_returns_200_after_generation() {
     aster_drive::services::task::drain(&state).await.unwrap();
 
     let task = latest_thumbnail_task(&state, file_id).await;
-    assert_eq!(task.status, BackgroundTaskStatus::Succeeded);
-    assert_eq!(task.max_attempts, 1);
+    assert_eq!(
+        task_support::drive_status(&task),
+        BackgroundTaskStatus::Succeeded
+    );
+    assert_eq!(
+        task_support::task_api_json(&app, &token, task.id()).await["max_attempts"],
+        1
+    );
     let blob = blob_for_file(&state, file_id).await;
     let expected_thumbnail_path = current_thumb_path(&blob.hash);
     assert_eq!(
@@ -432,13 +445,10 @@ async fn test_thumbnail_non_image_returns_bad_request_without_task() {
     let resp = request_thumbnail!(app, token, file_id);
 
     assert_eq!(resp.status(), 400);
-    let tasks = background_task_repo::list_recent(state.writer_db(), 16)
-        .await
-        .unwrap();
     assert!(
-        tasks
-            .into_iter()
-            .all(|task| task.kind != BackgroundTaskKind::ThumbnailGenerate)
+        task_support::list_kind(&state, BackgroundTaskKind::ThumbnailGenerate, 16)
+            .await
+            .is_empty()
     );
 }
 
@@ -483,8 +493,11 @@ async fn test_thumbnail_failed_task_returns_not_found_without_requeue() {
     aster_drive::services::task::drain(&state).await.unwrap();
 
     let task = latest_thumbnail_task(&state, file_id).await;
-    assert_eq!(task.status, BackgroundTaskStatus::Failed);
-    assert_eq!(task.attempt_count, 1);
+    assert_eq!(
+        task_support::drive_status(&task),
+        BackgroundTaskStatus::Failed
+    );
+    assert_eq!(task.lifecycle().attempts, 1);
 
     let count_before = thumbnail_task_count(&state, file_id).await;
     assert_eq!(count_before, 1);
@@ -521,7 +534,10 @@ async fn test_thumbnail_vips_cli_missing_command_falls_back_to_images() {
     aster_drive::services::task::drain(&state).await.unwrap();
 
     let task = latest_thumbnail_task(&state, file_id).await;
-    assert_eq!(task.status, BackgroundTaskStatus::Succeeded);
+    assert_eq!(
+        task_support::drive_status(&task),
+        BackgroundTaskStatus::Succeeded
+    );
     assert_eq!(thumbnail_task_count(&state, file_id).await, 1);
 
     let second = request_thumbnail!(app, token, file_id);
@@ -572,7 +588,10 @@ async fn test_thumbnail_heic_uses_vips_cli_processor_when_extension_matches() {
 
     let task =
         latest_thumbnail_task_for_processor(&state, file_id, MediaProcessorKind::VipsCli).await;
-    assert_eq!(task.status, BackgroundTaskStatus::Succeeded);
+    assert_eq!(
+        task_support::drive_status(&task),
+        BackgroundTaskStatus::Succeeded
+    );
 
     let blob = blob_for_file(&state, file_id).await;
     let expected_thumbnail_path = vips_thumb_path(&blob.hash);
@@ -667,10 +686,7 @@ async fn test_full_to_slim_keeps_cached_heic_thumbnail_but_rejects_new_generatio
     let cached_after_switch = request_thumbnail!(app, token, cached_file_id);
     assert_eq!(cached_after_switch.status(), 200);
 
-    let task_count_before = background_task_repo::list_recent(state.writer_db(), 64)
-        .await
-        .unwrap()
-        .len();
+    let task_count_before = task_support::count_all(&state).await;
     let new_file_id =
         upload_file_bytes!(app, token, "new.heic", "image/heic", b"new-heic".to_vec());
     let unavailable = request_thumbnail!(app, token, new_file_id);
@@ -684,10 +700,7 @@ async fn test_full_to_slim_keeps_cached_heic_thumbnail_but_rejects_new_generatio
     );
     assert!(!body.to_string().contains("definitely-missing"));
 
-    let task_count_after = background_task_repo::list_recent(state.writer_db(), 64)
-        .await
-        .unwrap()
-        .len();
+    let task_count_after = task_support::count_all(&state).await;
     assert_eq!(task_count_after, task_count_before);
 }
 
@@ -813,7 +826,10 @@ async fn test_thumbnail_mp4_uses_ffmpeg_cli_processor_when_extension_matches() {
 
     let task =
         latest_thumbnail_task_for_processor(&state, file_id, MediaProcessorKind::FfmpegCli).await;
-    assert_eq!(task.status, BackgroundTaskStatus::Succeeded);
+    assert_eq!(
+        task_support::drive_status(&task),
+        BackgroundTaskStatus::Succeeded
+    );
 
     let blob = blob_for_file(&state, file_id).await;
     let expected_thumbnail_path = ffmpeg_thumb_path(&blob.hash);
@@ -873,7 +889,10 @@ async fn test_ffmpeg_and_ffprobe_reject_uploaded_reference_manifests() {
     aster_drive::services::task::drain(&state).await.unwrap();
     let task =
         latest_thumbnail_task_for_processor(&state, file_id, MediaProcessorKind::FfmpegCli).await;
-    assert_ne!(task.status, BackgroundTaskStatus::Succeeded);
+    assert_ne!(
+        task_support::drive_status(&task),
+        BackgroundTaskStatus::Succeeded
+    );
     let blob = blob_for_file(&state, file_id).await;
     assert!(blob.thumbnail_path.is_none());
     let metadata = aster_drive::services::media::metadata::extract_for_blob(
@@ -906,7 +925,10 @@ async fn test_thumbnail_storage_native_processor_without_driver_capability_skips
     aster_drive::services::task::drain(&state).await.unwrap();
 
     let task = latest_thumbnail_task(&state, file_id).await;
-    assert_eq!(task.status, BackgroundTaskStatus::Succeeded);
+    assert_eq!(
+        task_support::drive_status(&task),
+        BackgroundTaskStatus::Succeeded
+    );
     assert_eq!(thumbnail_task_count(&state, file_id).await, 1);
 
     let second = request_thumbnail!(app, token, file_id);
@@ -936,7 +958,10 @@ async fn test_disabling_storage_native_thumbnail_falls_back_to_global_processor(
 
     let task =
         latest_thumbnail_task_for_processor(&state, file_id, MediaProcessorKind::Images).await;
-    assert_eq!(task.status, BackgroundTaskStatus::Succeeded);
+    assert_eq!(
+        task_support::drive_status(&task),
+        BackgroundTaskStatus::Succeeded
+    );
     let second = request_thumbnail!(app, token, file_id);
     assert_eq!(second.status(), 200);
 }

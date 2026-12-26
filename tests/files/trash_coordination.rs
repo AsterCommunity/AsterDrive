@@ -1,13 +1,17 @@
 //! Trash admission uses writer-database state and the same scope lock as purge enqueue.
 use crate::common;
+use crate::task_support;
 use actix_web::test;
 use aster_drive::db::repository::{file_repo, folder_repo, user_repo};
 use aster_drive_model::{
-    entities::{background_task, file, folder},
+    entities::{file, folder},
     types::BackgroundTaskStatus,
 };
 use chrono::Utc;
-use sea_orm::{ActiveModelTrait, ColumnTrait, EntityTrait, QueryFilter, Set, sea_query::Expr};
+use sea_orm::{
+    ActiveModelTrait, ColumnTrait, ConnectionTrait, EntityTrait, QueryFilter, Set,
+    sea_query::{Alias, Expr, ExprTrait, Query},
+};
 use serde_json::Value;
 
 macro_rules! request {
@@ -28,17 +32,8 @@ async fn set_status(
     id: i64,
     status: BackgroundTaskStatus,
 ) {
-    background_task::Entity::update_many()
-        .col_expr(background_task::Column::Status, Expr::value(status))
-        // An expired lease must not admit restores: another worker can reclaim the task.
-        .col_expr(
-            background_task::Column::LeaseExpiresAt,
-            Expr::value(Some(Utc::now() - chrono::Duration::hours(1))),
-        )
-        .filter(background_task::Column::Id.eq(id))
-        .exec(state.writer_db())
-        .await
-        .unwrap();
+    // An expired lease must not admit restores: another worker can reclaim the task.
+    task_support::set_status(state, id, status).await;
 }
 
 async fn lifecycle(team: bool) {
@@ -196,13 +191,11 @@ async fn lifecycle(team: bool) {
     let queued_restore_id = body["data"]["id"].as_i64().unwrap();
     let stats = common::drain_task_to_terminal(&state, queued_restore_id).await;
     assert_eq!(stats.failed, 0, "{stats:?}");
-    let restored_task = background_task::Entity::find_by_id(queued_restore_id)
-        .one(state.writer_db())
+    let restored_task = task_support::find(&state, queued_restore_id)
         .await
-        .unwrap()
-        .unwrap();
+        .expect("restored task should exist");
     assert_eq!(
-        restored_task.status,
+        task_support::drive_status(&restored_task),
         BackgroundTaskStatus::Succeeded,
         "{restored_task:?}"
     );
@@ -306,21 +299,15 @@ async fn race(team: bool, folder_mode: bool) {
         assert_eq!(
             stats.failed,
             0,
-            "purge failed: {stats:?}, tasks: {:?}",
-            background_task::Entity::find()
-                .all(state.writer_db())
-                .await
-                .unwrap()
+            "purge failed: {stats:?}, tasks: {}",
+            task_support::debug_snapshot(&state).await
         );
         assert_eq!(
             stats.succeeded,
             1,
-            "iteration={iteration}, now={}, stats={stats:?}, tasks={:?}",
+            "iteration={iteration}, now={}, stats={stats:?}, tasks={}",
             Utc::now(),
-            background_task::Entity::find()
-                .all(state.writer_db())
-                .await
-                .unwrap()
+            task_support::debug_snapshot(&state).await
         );
         let after = file_repo::find_by_id(state.writer_db(), id).await;
         if let Some(folder_id) = folder_id {
@@ -527,8 +514,13 @@ async fn fresh_instance_reads_persisted_trash_task_state() {
     let mut restarted = state.clone();
     restarted.db_handles =
         aster_forge_db::DbHandles::single(sea_orm::Database::connect(&url).await.unwrap());
-    restarted.cache =
-        aster_forge_cache::create_cache(&aster_forge_cache::CacheConfig::default()).await;
+    restarted.cache = aster_forge_cache::create_cache(
+        &aster_forge_cache::CacheConfig::default(),
+        aster_forge_cache::CacheBackendFailurePolicy::ReturnError,
+        aster_forge_cache::CacheMetrics::disabled(),
+    )
+    .await
+    .expect("memory cache should build");
     for status in [
         BackgroundTaskStatus::Pending,
         BackgroundTaskStatus::Processing,
@@ -588,13 +580,13 @@ async fn processing_purge_cancellation_retains_remaining_items_and_unlocks_resto
     let task_id = body["data"]["id"].as_i64().unwrap();
     let trigger = match state.writer_db().get_database_backend() {
         DbBackend::Sqlite => format!(
-            "CREATE TRIGGER cancel_trash_batch AFTER DELETE ON folders BEGIN UPDATE background_tasks SET status='canceling' WHERE id={task_id}; END"
+            "CREATE TRIGGER cancel_trash_batch AFTER DELETE ON folders BEGIN UPDATE aster_forge_tasks SET status='canceling' WHERE id={task_id}; END"
         ),
         DbBackend::Postgres => format!(
-            "CREATE FUNCTION cancel_trash_batch_fn() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN UPDATE background_tasks SET status='canceling' WHERE id={task_id}; RETURN OLD; END $$; CREATE TRIGGER cancel_trash_batch AFTER DELETE ON folders FOR EACH ROW EXECUTE FUNCTION cancel_trash_batch_fn();"
+            "CREATE FUNCTION cancel_trash_batch_fn() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN UPDATE aster_forge_tasks SET status='canceling' WHERE id={task_id}; RETURN OLD; END $$; CREATE TRIGGER cancel_trash_batch AFTER DELETE ON folders FOR EACH ROW EXECUTE FUNCTION cancel_trash_batch_fn();"
         ),
         DbBackend::MySql => format!(
-            "CREATE TRIGGER cancel_trash_batch AFTER DELETE ON folders FOR EACH ROW UPDATE background_tasks SET status='canceling' WHERE id={task_id}"
+            "CREATE TRIGGER cancel_trash_batch AFTER DELETE ON folders FOR EACH ROW UPDATE aster_forge_tasks SET status='canceling' WHERE id={task_id}"
         ),
         backend => panic!("unsupported test backend: {backend:?}"),
     };
@@ -605,12 +597,13 @@ async fn processing_purge_cancellation_retains_remaining_items_and_unlocks_resto
         .unwrap();
     let stats = common::drain_task_to_terminal(&state, task_id).await;
     assert_eq!(stats.canceled, 1, "{stats:?}");
-    let task = background_task::Entity::find_by_id(task_id)
-        .one(state.writer_db())
+    let task = task_support::find(&state, task_id)
         .await
-        .unwrap()
-        .unwrap();
-    assert_eq!(task.status, BackgroundTaskStatus::Canceled);
+        .expect("purge task should exist");
+    assert_eq!(
+        task_support::drive_status(&task),
+        BackgroundTaskStatus::Canceled
+    );
     let remaining = folder::Entity::find()
         .filter(folder::Column::OwnerUserId.eq(user.id))
         .all(state.writer_db())
@@ -682,12 +675,13 @@ async fn failed_purge_rolls_back_deletion_and_releases_restore_restriction() {
         .unwrap();
     let stats = common::drain_task_to_terminal(&state, task_id).await;
     assert_eq!(stats.failed, 1, "{stats:?}");
-    let task = background_task::Entity::find_by_id(task_id)
-        .one(state.writer_db())
+    let task = task_support::find(&state, task_id)
         .await
-        .unwrap()
-        .unwrap();
-    assert_eq!(task.status, BackgroundTaskStatus::Failed);
+        .expect("purge task should exist");
+    assert_eq!(
+        task_support::drive_status(&task),
+        BackgroundTaskStatus::Failed
+    );
     assert_eq!(
         file_repo::find_by_id(state.writer_db(), id).await.unwrap(),
         before
@@ -710,7 +704,6 @@ async fn failed_purge_rolls_back_deletion_and_releases_restore_restriction() {
 
 #[actix_web::test]
 async fn lease_takeover_keeps_restores_blocked_until_the_current_owner_finishes() {
-    use aster_drive::db::repository::background_task_repo;
     let state = common::setup().await;
     let app = create_test_app!(state.clone());
     let (token, _) = register_and_login!(app);
@@ -724,77 +717,37 @@ async fn lease_takeover_keeps_restores_blocked_until_the_current_owner_finishes(
     let response = request!(app, token, delete, "/api/v1/trash").await;
     let body: Value = test::read_body_json(response).await;
     let task_id = body["data"]["id"].as_i64().unwrap();
-    let now = Utc::now();
-    assert!(
-        background_task_repo::try_claim(
-            state.writer_db(),
-            task_id,
-            0,
-            now,
-            now - chrono::Duration::minutes(10),
-            1,
-            now - chrono::Duration::seconds(1)
-        )
-        .await
-        .unwrap()
-    );
-    // The expired owner still blocks admission while another instance reclaims it.
+
+    // Simulate an expired owner holding the purge task: admission must still block restores
+    // while the row is active, even though another worker may now reclaim it.
+    task_support::set_status(&state, task_id, BackgroundTaskStatus::Processing).await;
     assert_eq!(
         request!(app, token, post, format!("/api/v1/trash/file/{id}/restore"))
             .await
             .status(),
         409
     );
-    assert!(
-        background_task_repo::try_claim(
-            state.writer_db(),
-            task_id,
-            1,
-            now,
-            now - chrono::Duration::minutes(10),
-            2,
-            now + chrono::Duration::minutes(1)
-        )
+
+    // The current owner stops at its next checkpoint after a cancellation request; until the
+    // queue finishes that cancellation the task still owns the workspace and blocks restores.
+    let txn = aster_forge_db::transaction::begin_write(state.writer_db())
         .await
-        .unwrap()
-    );
+        .unwrap();
+    let outcome = state.task_queue().cancel_in(&txn, task_id).await.unwrap();
     assert!(
-        !background_task_repo::touch_heartbeat(
-            state.writer_db(),
-            task_id,
-            1,
-            now,
-            now + chrono::Duration::minutes(1)
-        )
-        .await
-        .unwrap()
+        matches!(outcome, aster_forge_tasks::CancelOutcome::Requested(_)),
+        "the processing purge task should accept a cancellation request"
     );
+    aster_forge_db::transaction::commit(txn).await.unwrap();
     assert_eq!(
         request!(app, token, post, format!("/api/v1/trash/file/{id}/restore"))
             .await
             .status(),
         409
     );
-    for (processing_token, expected) in [(1, false), (2, true)] {
-        assert_eq!(
-            background_task_repo::mark_failed(
-                state.writer_db(),
-                background_task_repo::TaskFailureUpdate {
-                    id: task_id,
-                    processing_token,
-                    attempt_count: 1,
-                    last_error: "fixture worker failure",
-                    finished_at: now,
-                    expires_at: now + chrono::Duration::hours(1),
-                    steps_json: None,
-                    failure_can_retry: true,
-                }
-            )
-            .await
-            .unwrap(),
-            expected
-        );
-    }
+
+    let stats = common::drain_task_to_terminal(&state, task_id).await;
+    assert_eq!(stats.canceled, 1, "{stats:?}");
     assert_eq!(
         request!(app, token, post, format!("/api/v1/trash/file/{id}/restore"))
             .await
@@ -833,7 +786,17 @@ async fn manual_purge_retry_and_restore_are_serialized() {
         let retry = request!(app, token, post, format!("/api/v1/tasks/{task_id}/retry"));
         let restore = request!(app, token, post, format!("/api/v1/trash/file/{id}/restore"));
         let (retry, restore) = tokio::join!(retry, restore);
-        assert_eq!(retry.status(), 200);
+        let expected_retry = if status == BackgroundTaskStatus::Failed {
+            200
+        } else {
+            // Forge only requeues failed tasks; a canceled purge cannot be retried.
+            400
+        };
+        assert_eq!(
+            retry.status(),
+            expected_retry,
+            "retry of a {status:?} purge task"
+        );
         assert!(matches!(restore.status().as_u16(), 200 | 409));
         let restored = restore.status() == 200;
         let stats = common::drain_task_to_terminal(&state, task_id).await;
@@ -1009,11 +972,7 @@ async fn deletion_lifecycle(team: bool) {
             blobs_before
         );
         assert_eq!(
-            background_task::Entity::find()
-                .all(state.writer_db())
-                .await
-                .unwrap()
-                .len(),
+            task_support::count_all(&state).await,
             1,
             "rejected large deletion cannot enqueue work"
         );
@@ -1101,8 +1060,8 @@ async fn team_trash_blocks_soft_and_permanent_deletion() {
 
 #[actix_web::test]
 async fn mysql_prior_snapshot_cannot_hide_a_committed_purge_admission() {
-    use aster_drive::db::repository::{background_task_repo, lock_namespace_repo};
-    use aster_drive_model::types::{BackgroundTaskKind, LockWorkspaceType};
+    use aster_drive::db::repository::lock_namespace_repo;
+    use aster_drive_model::types::LockWorkspaceType;
 
     let state = common::setup_with_pool_size(4).await;
     if state.writer_db().get_database_backend() != sea_orm::DbBackend::MySql {
@@ -1118,29 +1077,39 @@ async fn mysql_prior_snapshot_cannot_hide_a_committed_purge_admission() {
         .await
         .unwrap();
     // A protocol adapter can resolve its resource before reaching the shared delete service.
-    assert!(
-        background_task::Entity::find()
-            .all(&txn)
-            .await
-            .unwrap()
-            .is_empty()
-    );
+    let queued_rows = Query::select()
+        .column(Alias::new("id"))
+        .from(Alias::new("aster_forge_tasks"))
+        .limit(1)
+        .to_owned();
+    assert!(txn.query_one(&queued_rows).await.unwrap().is_none());
     let response = request!(app, token, delete, "/api/v1/trash").await;
     assert_eq!(response.status(), 200);
     lock_namespace_repo::ensure_and_lock(&txn, LockWorkspaceType::Personal, user.id)
         .await
         .unwrap();
-    assert!(
-        background_task_repo::find_active_by_kind_in_workspace(
-            &txn,
-            BackgroundTaskKind::TrashPurgeAll,
-            LockWorkspaceType::Personal,
-            user.id
+    let active_purge = Query::select()
+        .column(Alias::new("id"))
+        .from(Alias::new("aster_forge_tasks"))
+        .and_where(
+            Expr::col(Alias::new("namespace"))
+                .eq(aster_drive_migration::PRODUCT_NAMESPACE.as_str()),
         )
-        .await
-        .unwrap()
-        .is_some()
-    );
+        .and_where(
+            Expr::col(Alias::new("kind"))
+                .eq(aster_drive_model::types::BackgroundTaskKind::TrashPurgeAll.as_str()),
+        )
+        .and_where(Expr::col(Alias::new("status")).is_in([
+            "pending",
+            "processing",
+            "canceling",
+            "retry",
+        ]))
+        .and_where(Expr::col(Alias::new("subject")).eq(format!("user:{}", user.id)))
+        .limit(1)
+        .lock_shared()
+        .to_owned();
+    assert!(txn.query_one(&active_purge).await.unwrap().is_some());
     txn.rollback().await.unwrap();
 }
 

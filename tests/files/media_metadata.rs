@@ -2,13 +2,11 @@
 
 use crate::common;
 
+use crate::task_support;
 use actix_web::test;
-use aster_drive::db::repository::{
-    background_task_repo, config_repo, file_repo, media_metadata_repo,
-};
+use aster_drive::db::repository::{config_repo, file_repo, media_metadata_repo};
 use aster_drive_model::entities::{file, file_blob};
 use aster_drive_model::types::{BackgroundTaskKind, BackgroundTaskStatus};
-use aster_forge_config::{ConfigSource, ConfigValueType};
 use aster_forge_file_classification::FileCategory;
 use base64::Engine;
 use sea_orm::{ActiveModelTrait, Set};
@@ -382,19 +380,9 @@ async fn duplicate_file_for_same_blob(
 }
 
 async fn set_system_config(state: &aster_drive::runtime::PrimaryAppState, key: &str, value: &str) {
-    config_repo::upsert(state.writer_db(), key, value, 1)
+    let model = config_repo::upsert(state.system_config(), key, value, 1)
         .await
         .unwrap();
-    let mut model = config_repo::find_by_key(state.writer_db(), key)
-        .await
-        .unwrap()
-        .unwrap();
-    model.source = ConfigSource::System;
-    model.value_type = if value == "true" || value == "false" {
-        ConfigValueType::Boolean
-    } else {
-        ConfigValueType::String
-    };
     state.runtime_config.apply(model);
 }
 
@@ -479,16 +467,24 @@ async fn file_media_metadata_extracts_image_and_reuses_blob_cache() {
         Some("2")
     );
 
-    let task = background_task_repo::list_recent(state.writer_db(), 16)
+    let task = task_support::list_kind(&state, BackgroundTaskKind::MediaMetadataExtract, 16)
         .await
-        .unwrap()
         .into_iter()
-        .find(|task| task.kind == BackgroundTaskKind::MediaMetadataExtract)
+        .next()
         .expect("media metadata task should be queued");
-    assert_eq!(task.status, BackgroundTaskStatus::Pending);
-    let payload: Value = serde_json::from_str(task.payload_json.as_ref()).unwrap();
+    assert_eq!(
+        task_support::drive_status(&task),
+        BackgroundTaskStatus::Pending
+    );
+    let payload: Value = task
+        .payload::<task_support::MediaMetadataExtract>()
+        .expect("media metadata task payload should decode")
+        .expect("media metadata task should carry a payload");
     assert_eq!(payload["media_kind"], "image");
-    assert_eq!(task.max_attempts, 3);
+    assert_eq!(
+        task_support::task_api_json(&app, &token, task.id()).await["max_attempts"],
+        3
+    );
 
     let stats = aster_drive::services::task::drain(&state)
         .await
@@ -505,12 +501,9 @@ async fn file_media_metadata_extracts_image_and_reuses_blob_cache() {
     assert_eq!(body["data"]["metadata"]["height"], 1);
 
     assert_eq!(
-        background_task_repo::list_recent(state.writer_db(), 16)
+        task_support::list_kind(&state, BackgroundTaskKind::MediaMetadataExtract, 16)
             .await
-            .unwrap()
-            .into_iter()
-            .filter(|task| task.kind == BackgroundTaskKind::MediaMetadataExtract)
-            .count(),
+            .len(),
         1
     );
 
@@ -522,25 +515,12 @@ async fn file_media_metadata_extracts_image_and_reuses_blob_cache() {
     assert_eq!(body["data"]["status"], "ready");
     assert_eq!(body["data"]["metadata"]["kind"], "image");
 
-    let tasks = background_task_repo::list_recent(state.writer_db(), 16)
-        .await
-        .unwrap();
-    assert_eq!(
-        tasks
-            .iter()
-            .filter(|task| task.kind == BackgroundTaskKind::MediaMetadataExtract)
-            .count(),
-        1
-    );
-    let payload: Value = serde_json::from_str(
-        tasks
-            .iter()
-            .find(|task| task.kind == BackgroundTaskKind::MediaMetadataExtract)
-            .expect("media metadata task should still exist")
-            .payload_json
-            .as_ref(),
-    )
-    .unwrap();
+    let tasks = task_support::list_kind(&state, BackgroundTaskKind::MediaMetadataExtract, 16).await;
+    assert_eq!(tasks.len(), 1);
+    let payload: Value = tasks[0]
+        .payload::<task_support::MediaMetadataExtract>()
+        .expect("media metadata task payload should decode")
+        .expect("media metadata task should carry a payload");
     assert_eq!(payload["media_kind"], "image");
     assert_eq!(stats.succeeded, 1);
 }
@@ -776,14 +756,10 @@ async fn file_media_metadata_returns_unsupported_for_video_when_ffprobe_processo
         .await
         .unwrap();
     assert!(record.is_none());
-    assert_eq!(
-        background_task_repo::list_recent(state.writer_db(), 16)
+    assert!(
+        task_support::list_kind(&state, BackgroundTaskKind::MediaMetadataExtract, 16)
             .await
-            .unwrap()
-            .into_iter()
-            .filter(|task| task.kind == BackgroundTaskKind::MediaMetadataExtract)
-            .count(),
-        0
+            .is_empty()
     );
 }
 
@@ -850,14 +826,10 @@ async fn media_metadata_disabled_returns_unsupported_without_task() {
     assert_eq!(body["data"]["status"], "unsupported");
     assert_eq!(body["data"]["parser"], "disabled");
 
-    assert_eq!(
-        background_task_repo::list_recent(state.writer_db(), 16)
+    assert!(
+        task_support::list_kind(&state, BackgroundTaskKind::MediaMetadataExtract, 16)
             .await
-            .unwrap()
-            .into_iter()
-            .filter(|task| task.kind == BackgroundTaskKind::MediaMetadataExtract)
-            .count(),
-        0
+            .is_empty()
     );
 }
 
@@ -900,14 +872,10 @@ async fn media_metadata_processor_disabled_returns_unsupported_without_task() {
     assert_eq!(body["data"]["status"], "unsupported");
     assert_eq!(body["data"]["parser"], "unsupported");
 
-    assert_eq!(
-        background_task_repo::list_recent(state.writer_db(), 16)
+    assert!(
+        task_support::list_kind(&state, BackgroundTaskKind::MediaMetadataExtract, 16)
             .await
-            .unwrap()
-            .into_iter()
-            .filter(|task| task.kind == BackgroundTaskKind::MediaMetadataExtract)
-            .count(),
-        0
+            .is_empty()
     );
 }
 
