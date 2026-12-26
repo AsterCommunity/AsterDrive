@@ -61,7 +61,6 @@ pub struct Config {
 }
 
 impl Config {
-<<<<<<< HEAD
     /// The database configuration to connect with: `[database]`, with the instance's default
     /// SQLite file when it names no URL, validated by Forge.
     ///
@@ -77,8 +76,6 @@ impl Config {
 }
 
 impl Config {
-=======
->>>>>>> origin/wip/forge-errors
     /// Cross-section rules only: the derived `ValidateConfig` runs every section's
     /// `ValidatableConfig` first.
     fn cross_section(&self) -> aster_forge_config::Result<()> {
@@ -88,18 +85,10 @@ impl Config {
         } else {
             Err(ConfigCoreError::invalid_section(
                 "deployment",
-<<<<<<< HEAD
                 crate::config::deployment::DeploymentIssues {
                     profile: self.deployment.profile.as_str(),
                     issues,
                 },
-=======
-                crate::errors::AsterError::config_error(format!(
-                    "invalid deployment profile '{}': {}",
-                    self.deployment.profile.as_str(),
-                    issues.join("; ")
-                )),
->>>>>>> origin/wip/forge-errors
             ))
         }
     }
@@ -398,16 +387,6 @@ impl ValidatableConfig for AuthConfig {
     }
 }
 
-<<<<<<< HEAD
-=======
-impl ValidatableConfig for AuthConfig {
-    fn validate(&self) -> aster_forge_config::Result<()> {
-        self.validate()
-            .map_err(|error| ConfigCoreError::invalid_section("auth", error))
-    }
-}
-
->>>>>>> origin/wip/forge-errors
 /// WebDAV 静态配置（config.toml）
 #[derive(Debug, Deserialize, Serialize, Clone)]
 pub struct WebDavConfig {
