@@ -1293,7 +1293,17 @@ impl AsterDavFs {
                 .await
                 .map_err(DavWriteError::Backend)?;
         let expected = match mode {
-            DavWriteMode::CreateOrReplace => (true, false, None, None),
+            // No precondition: the store resolves the live file under this name inside its
+            // committing transaction, so a file that appeared or vanished during the upload is
+            // replaced or created as if the PUT had started then.
+            DavWriteMode::CreateOrReplace => (
+                true,
+                false,
+                Some(
+                    crate::services::workspace::storage::FileWritePrecondition::ReplaceOrCreate,
+                ),
+                None,
+            ),
             DavWriteMode::CreateOnly => {
                 if existing_file.is_some() {
                     return Err(DavWriteError::PreconditionFailed);
@@ -1589,6 +1599,7 @@ pub(crate) fn to_backend_error(error: crate::errors::AsterError) -> DavBackendEr
         crate::errors::AsterError::ValidationError(_)
         | crate::errors::AsterError::InvalidInput(_) => DavBackendErrorKind::InvalidInput,
         crate::errors::AsterError::ResourceLocked(_) => DavBackendErrorKind::Forbidden,
+        crate::errors::AsterError::Conflict(_) => DavBackendErrorKind::Conflict,
         _ if file_repo::is_any_duplicate_name_error(&error)
             || folder_repo::is_any_duplicate_name_error(&error) =>
         {

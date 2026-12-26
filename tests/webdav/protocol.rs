@@ -27,18 +27,15 @@ use tokio::task::JoinHandle;
 mod upload_limits;
 
 fn basic_auth_header(username: &str, password: &str) -> String {
-    format!(
-        "Basic {}",
-        base64::engine::general_purpose::STANDARD.encode(format!("{username}:{password}"))
-    )
+    common::webdav_basic_auth_header(username, password)
 }
 
 fn webdav_test_username(label: &str) -> String {
-    format!("webdav-{label}-{}", uuid::Uuid::new_v4().simple())
+    common::webdav_test_username(label)
 }
 
 fn webdav_test_password(label: &str) -> String {
-    format!("TEST_PASSWORD_{label}_{}", uuid::Uuid::new_v4().simple())
+    common::webdav_test_password(label)
 }
 
 fn find_bytes(haystack: &[u8], needle: &[u8]) -> Option<usize> {
@@ -529,25 +526,6 @@ async fn seed_real_team_webdav_accounts(
         personal_password,
         team.id,
     )
-}
-
-macro_rules! create_webdav_basic_auth {
-    ($app:expr, $token:expr) => {{
-        let username = webdav_test_username("basic");
-        let password = webdav_test_password("BASIC");
-        let req = test::TestRequest::post()
-            .uri("/api/v1/webdav-accounts")
-            .insert_header(("Cookie", common::access_cookie_header(&$token)))
-            .insert_header(common::csrf_header_for(&$token))
-            .set_json(serde_json::json!({
-                "username": &username,
-                "password": &password
-            }))
-            .to_request();
-        let resp = test::call_service(&$app, req).await;
-        assert_eq!(resp.status(), 201, "create WebDAV account should return 201");
-        basic_auth_header(&username, &password)
-    }};
 }
 
 fn snapshot_dir_tree(

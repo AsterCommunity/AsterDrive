@@ -359,6 +359,8 @@ async fn known_size_s3_write_with_precondition_uses_transactional_temp_upload() 
             file_precondition: Some(
                 crate::services::workspace::storage::FileWritePrecondition::Missing,
             ),
+            create: true,
+            create_new: true,
         },
     )
     .await
@@ -525,6 +527,8 @@ async fn known_size_temp_write_rejects_declared_overflow_during_write() {
             file_precondition: Some(
                 crate::services::workspace::storage::FileWritePrecondition::Missing,
             ),
+            create: true,
+            create_new: true,
             audit_ctx: crate::services::ops::audit::AuditContext {
                 user_id: user.id,
                 ip_address: None,
