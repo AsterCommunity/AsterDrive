@@ -90,12 +90,12 @@ pub(crate) fn parent_cache_team_group(team_id: i64) -> CacheGroup {
 }
 
 /// Group covering every cached path resolution of every user and team.
-pub(crate) fn path_cache_all_group() -> CacheGroup {
+pub(crate) fn path_cache_root_group() -> CacheGroup {
     CacheGroup::new(WEBDAV_PATH_CACHE_ROOT)
 }
 
 /// Group covering every cached parent resolution of every user and team.
-pub(crate) fn parent_cache_all_group() -> CacheGroup {
+pub(crate) fn parent_cache_root_group() -> CacheGroup {
     CacheGroup::new(WEBDAV_PARENT_CACHE_ROOT)
 }
 
@@ -307,7 +307,7 @@ mod tests {
             fill_resolved_node(&state, lookup.fill, &CachedResolvedNode::Root).await;
         }
 
-        state.cache().invalidate_group(&path_cache_all_group()).await;
+        state.cache().invalidate_group(&path_cache_root_group()).await;
 
         assert!(lookup_resolved_node(&state, &personal, "x").await.value.is_none());
         assert!(lookup_resolved_node(&state, &team, "x").await.value.is_none());

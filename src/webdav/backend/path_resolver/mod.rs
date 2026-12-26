@@ -15,8 +15,8 @@ use aster_forge_webdav::ports::backend::{DavBackendError, DavBackendErrorKind};
 use aster_forge_webdav::path::DavPath;
 
 pub use cache::{
-    parent_cache_all_group, parent_cache_personal_group, parent_cache_team_group,
-    path_cache_all_group, path_cache_personal_group, path_cache_team_group,
+    parent_cache_root_group, parent_cache_personal_group, parent_cache_team_group,
+    path_cache_root_group, path_cache_personal_group, path_cache_team_group,
 };
 
 /// 路径解析结果
