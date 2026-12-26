@@ -374,11 +374,17 @@ async fn load_recent_overview_events(
             crate::api::pagination::AdminAuditLogSortBy::CreatedAt,
             aster_forge_api::SortOrder::Desc,
         ),
-        state.task_queue().list(
-            &TaskFilter::default(),
-            aster_forge_api::PageLimit::new(event_limit, aster_forge_api::MAX_PAGE_SIZE),
-            None,
-        ),
+        async {
+            state
+                .task_queue()
+                .list(
+                    &TaskFilter::default(),
+                    aster_forge_api::PageLimit::new(event_limit, aster_forge_api::MAX_PAGE_SIZE),
+                    None,
+                )
+                .await
+                .map_err(AsterError::from)
+        },
     )?;
     Ok((
         recent_events.items,

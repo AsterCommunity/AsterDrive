@@ -478,7 +478,6 @@ impl TrustedClientNetworks {
                     peer,
                     req.headers()
                         .get_all("x-forwarded-for")
-                        .iter()
                         .map(|value| value.to_str().ok()),
                 )
                 .ip(),

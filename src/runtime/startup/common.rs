@@ -94,8 +94,13 @@ pub(super) async fn prepare_common(
         .await?;
     match mode {
         NodeRuntimeMode::Primary => {
+            let persistence =
+                crate::services::storage_policy::credential::OauthCredentialPersistence {
+                    db: database.clone(),
+                    audit_writer: stores.audit_writer.clone(),
+                };
             driver_registry
-                .reload_primary_state(&database, cfg.as_ref())
+                .reload_primary_state(&persistence, cfg.as_ref())
                 .await?
         }
         NodeRuntimeMode::Follower => driver_registry.reload_follower_state(&database).await?,
@@ -288,7 +293,11 @@ async fn initialize_database_state_with(
     }
 
     if matches!(mode, NodeRuntimeMode::Primary) {
-        crate::services::storage_policy::policy::ensure_policy_groups_seeded(system_config, database).await?;
+        crate::services::storage_policy::policy::ensure_policy_groups_seeded(
+            system_config,
+            database,
+        )
+        .await?;
     }
 
     let bootstrap_cookie_secure = (!cfg.auth.bootstrap_insecure_cookies).to_string();

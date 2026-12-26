@@ -4,6 +4,7 @@
 //! 最终汇总成统一的 `DoctorReport`。
 
 use crate::cli::common::database::DatabaseAccess;
+use aster_forge_db::schema::ForgeStore as _;
 use sea_orm::{DatabaseConnection, DbBackend};
 
 use crate::cli::common::database::{backend_name, pending_migrations, redact_database_url};
@@ -100,6 +101,7 @@ pub async fn execute_doctor_command(
 
     push_deep_checks(
         &db,
+        &context.database,
         &effective_args,
         &scopes,
         effective_policy_id,
@@ -525,6 +527,7 @@ async fn resolve_policy_filter(
 )]
 async fn push_deep_checks(
     db: &DatabaseConnection,
+    database: &crate::config::DatabaseConfig,
     args: &DoctorArgs,
     scopes: &[DoctorDeepScope],
     effective_policy_id: Option<i64>,
@@ -578,7 +581,7 @@ async fn push_deep_checks(
     {
         // storage object 扫描会真实触达底层驱动，和前面的纯数据库检查分开汇总，
         // 这样运维侧能一眼区分“库里坏了”还是“对象存储不可达/有漂移”。
-        match doctor_storage_scan_checks(db, config, runtime_config, effective_policy_id).await {
+        match doctor_storage_scan_checks(db, database, config, runtime_config, effective_policy_id).await {
             Ok(storage_checks) => checks.extend(storage_checks),
             Err(err) => checks.extend([
                 doctor_check(

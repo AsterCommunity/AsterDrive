@@ -95,7 +95,8 @@ aster_forge_config::define_config_group! {
         .described("Allow users to sign in with a local password");
 }
 
-pub const ADMIN_WORKSPACE_CONTENT_ACCESS_ENABLED_KEY: &str = ADMIN_WORKSPACE_CONTENT_ACCESS_ENABLED.key();
+pub const ADMIN_WORKSPACE_CONTENT_ACCESS_ENABLED_KEY: &str =
+    ADMIN_WORKSPACE_CONTENT_ACCESS_ENABLED.key();
 pub const AUTH_COOKIE_SECURE_KEY: &str = AUTH_COOKIE_SECURE.key();
 pub const AUTH_ACCESS_TOKEN_TTL_SECS_KEY: &str = AUTH_ACCESS_TOKEN_TTL_SECS.key();
 pub const AUTH_REFRESH_TOKEN_TTL_SECS_KEY: &str = AUTH_REFRESH_TOKEN_TTL_SECS.key();
@@ -103,12 +104,16 @@ pub const AUTH_REGISTER_ACTIVATION_TTL_SECS_KEY: &str = AUTH_REGISTER_ACTIVATION
 pub const AUTH_CONTACT_CHANGE_TTL_SECS_KEY: &str = AUTH_CONTACT_CHANGE_TTL_SECS.key();
 pub const AUTH_PASSWORD_RESET_TTL_SECS_KEY: &str = AUTH_PASSWORD_RESET_TTL_SECS.key();
 pub const AUTH_USER_INVITATION_TTL_SECS_KEY: &str = AUTH_USER_INVITATION_TTL_SECS.key();
-pub const AUTH_CONTACT_VERIFICATION_RESEND_COOLDOWN_SECS_KEY: &str = AUTH_CONTACT_VERIFICATION_RESEND_COOLDOWN_SECS.key();
+pub const AUTH_CONTACT_VERIFICATION_RESEND_COOLDOWN_SECS_KEY: &str =
+    AUTH_CONTACT_VERIFICATION_RESEND_COOLDOWN_SECS.key();
 pub const AUTH_EMAIL_CODE_LOGIN_ENABLED_KEY: &str = AUTH_EMAIL_CODE_LOGIN_ENABLED.key();
-pub const AUTH_EMAIL_CODE_LOGIN_ALLOW_TOTP_FALLBACK_KEY: &str = AUTH_EMAIL_CODE_LOGIN_ALLOW_TOTP_FALLBACK.key();
+pub const AUTH_EMAIL_CODE_LOGIN_ALLOW_TOTP_FALLBACK_KEY: &str =
+    AUTH_EMAIL_CODE_LOGIN_ALLOW_TOTP_FALLBACK.key();
 pub const AUTH_EMAIL_CODE_LOGIN_TTL_SECS_KEY: &str = AUTH_EMAIL_CODE_LOGIN_TTL_SECS.key();
-pub const AUTH_EMAIL_CODE_LOGIN_RESEND_COOLDOWN_SECS_KEY: &str = AUTH_EMAIL_CODE_LOGIN_RESEND_COOLDOWN_SECS.key();
-pub const AUTH_PASSWORD_RESET_REQUEST_COOLDOWN_SECS_KEY: &str = AUTH_PASSWORD_RESET_REQUEST_COOLDOWN_SECS.key();
+pub const AUTH_EMAIL_CODE_LOGIN_RESEND_COOLDOWN_SECS_KEY: &str =
+    AUTH_EMAIL_CODE_LOGIN_RESEND_COOLDOWN_SECS.key();
+pub const AUTH_PASSWORD_RESET_REQUEST_COOLDOWN_SECS_KEY: &str =
+    AUTH_PASSWORD_RESET_REQUEST_COOLDOWN_SECS.key();
 pub const AUTH_ALLOW_USER_REGISTRATION_KEY: &str = AUTH_ALLOW_USER_REGISTRATION.key();
 pub const AUTH_REGISTER_ACTIVATION_ENABLED_KEY: &str = AUTH_REGISTER_ACTIVATION_ENABLED.key();
 pub const AUTH_LOCAL_EMAIL_ALLOWLIST_KEY: &str = AUTH_LOCAL_EMAIL_ALLOWLIST.key();
@@ -215,8 +220,10 @@ impl RuntimeAuthPolicy {
                 .get(),
             password_login_enabled: read_or_default(runtime_config, &AUTH_PASSWORD_LOGIN_ENABLED)
                 .get(),
-            access_token_ttl_secs: read_or_default(runtime_config, &AUTH_ACCESS_TOKEN_TTL_SECS),
-            refresh_token_ttl_secs: read_or_default(runtime_config, &AUTH_REFRESH_TOKEN_TTL_SECS),
+            access_token_ttl_secs: read_or_default(runtime_config, &AUTH_ACCESS_TOKEN_TTL_SECS)
+                .get::<u64>(),
+            refresh_token_ttl_secs: read_or_default(runtime_config, &AUTH_REFRESH_TOKEN_TTL_SECS)
+                .get::<u64>(),
         }
     }
 
@@ -234,20 +241,22 @@ impl RuntimeContactVerificationPolicy {
             register_activation_ttl_secs: read_or_default(
                 runtime_config,
                 &AUTH_REGISTER_ACTIVATION_TTL_SECS,
-            ),
-            contact_change_ttl_secs: read_or_default(runtime_config, &AUTH_CONTACT_CHANGE_TTL_SECS),
+            )
+            .get::<u64>(),
+            contact_change_ttl_secs: read_or_default(runtime_config, &AUTH_CONTACT_CHANGE_TTL_SECS)
+                .get::<u64>(),
             resend_cooldown_secs: read_or_default(
                 runtime_config,
                 &AUTH_CONTACT_VERIFICATION_RESEND_COOLDOWN_SECS,
-            ),
-            password_reset_ttl_secs: read_or_default(
-                runtime_config,
-                &AUTH_PASSWORD_RESET_TTL_SECS,
-            ),
+            )
+            .get::<u64>(),
+            password_reset_ttl_secs: read_or_default(runtime_config, &AUTH_PASSWORD_RESET_TTL_SECS)
+                .get::<u64>(),
             password_reset_request_cooldown_secs: read_or_default(
                 runtime_config,
                 &AUTH_PASSWORD_RESET_REQUEST_COOLDOWN_SECS,
-            ),
+            )
+            .get::<u64>(),
         }
     }
 }
@@ -262,11 +271,12 @@ impl RuntimeEmailCodeLoginPolicy {
                 &AUTH_EMAIL_CODE_LOGIN_ALLOW_TOTP_FALLBACK,
             )
             .get(),
-            ttl_secs: read_or_default(runtime_config, &AUTH_EMAIL_CODE_LOGIN_TTL_SECS),
+            ttl_secs: read_or_default(runtime_config, &AUTH_EMAIL_CODE_LOGIN_TTL_SECS).get::<u64>(),
             resend_cooldown_secs: read_or_default(
                 runtime_config,
                 &AUTH_EMAIL_CODE_LOGIN_RESEND_COOLDOWN_SECS,
-            ),
+            )
+            .get::<u64>(),
         }
     }
 }
@@ -311,7 +321,7 @@ pub fn normalize_token_ttl_config_value(key: &str, value: &str) -> Result<String
 /// User invitation link TTL in seconds, read from the runtime config with the
 /// module default applied for missing or invalid values.
 pub fn user_invitation_ttl_secs(runtime_config: &RuntimeConfig) -> u64 {
-    read_or_default(runtime_config, &AUTH_USER_INVITATION_TTL_SECS)
+    read_or_default(runtime_config, &AUTH_USER_INVITATION_TTL_SECS).get::<u64>()
 }
 
 pub(crate) fn parse_bool_str(value: &str) -> Option<bool> {
@@ -393,7 +403,9 @@ mod tests {
     use crate::config::RuntimeConfig;
     use crate::config::definitions::AUTH_USER_INVITATION_TTL_SECS_KEY;
     use crate::config::definitions::CONFIG_CATEGORY_AUTH;
-    use aster_forge_config::system::{ConfigSource, ConfigValueType, ConfigVisibility, SystemConfigEntry};
+    use aster_forge_config::system::{
+        ConfigSource, ConfigValueType, ConfigVisibility, SystemConfigEntry,
+    };
     use chrono::Utc;
 
     fn config_model(key: &str, value: &str) -> SystemConfigEntry {
