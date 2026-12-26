@@ -581,7 +581,8 @@ pub mod test_support {
             aster_forge_cache::CacheBackendFailurePolicy::ReturnError,
             aster_forge_cache::CacheMetrics::disabled(),
         )
-        .await;
+        .await
+        .expect("the test memory cache should build");
         let runtime_config = Arc::new(RuntimeConfig::new());
         let storage_change_bus = crate::services::events::storage_change::StorageChangeBus::new(
             crate::services::events::storage_change::STORAGE_CHANGE_CHANNEL_CAPACITY,
@@ -760,7 +761,8 @@ pub mod test_support {
                     aster_forge_cache::CacheBackendFailurePolicy::ReturnError,
                     aster_forge_cache::CacheMetrics::disabled(),
                 )
-                .await,
+                .await
+                .expect("the test memory cache should build"),
                 config: Arc::new(Config::default()),
                 config_sync: aster_forge_config::system::ConfigSyncRuntime::disabled(
                     aster_drive_migration::PRODUCT_NAMESPACE,

@@ -6,15 +6,18 @@ use std::fmt;
 use std::str::FromStr;
 
 use aster_forge_config::ConfigCoreError;
-use aster_forge_config::system::{ConfigKey, ConfigReadError, ConfigValueLookup, ConfigValueType, SettingValue, SyncConfigSnapshot};
+use aster_forge_config::system::{
+    ConfigKey, ConfigReadError, ConfigValueLookup, ConfigValueType, SettingValue,
+    SyncConfigSnapshot,
+};
 use aster_forge_middleware::cors::{CorsAllowedOrigins, RuntimeCorsPolicy};
 use aster_forge_utils::setting::{Bounded, NonNegative, Switch};
 use aster_forge_utils::url::{OriginWildcard, normalize_origin_with_additional_schemes};
 
 use crate::config::RuntimeConfig;
 use crate::config::definitions::{CONFIG_CATEGORY_NETWORK, Product};
-use crate::config::site_url::PUBLIC_SITE_URL;
 use crate::config::settings::{SettingValueError, SettingValueProblem};
+use crate::config::site_url::PUBLIC_SITE_URL;
 
 aster_forge_config::define_config_group! {
     /// The CORS settings.
@@ -247,9 +250,7 @@ pub fn normalize_max_age_config_value(value: &str) -> crate::errors::Result<Stri
 /// An empty array yields `None`, `["*"]` yields `Any`, otherwise entries are
 /// normalized into a sorted deduplicated list. Mixing `*` with explicit
 /// origins is rejected.
-pub fn parse_allowed_origins_value(
-    value: &str,
-) -> crate::errors::Result<CorsAllowedOrigins> {
+pub fn parse_allowed_origins_value(value: &str) -> crate::errors::Result<CorsAllowedOrigins> {
     value
         .parse::<CorsOrigins>()
         .map(|origins| origins.0)
@@ -296,7 +297,7 @@ pub fn check_origins_against_credentials(
     let origins = normalized_value
         .parse::<CorsOrigins>()
         .map_err(|error| ConfigCoreError::rejected_value(key, error))?;
-    let allow_credentials = read_sibling(lookup, &CORS_ALLOW_CREDENTIALS)?;
+    let allow_credentials = read_sibling(lookup, &CORS_ALLOW_CREDENTIALS)?.get();
     refuse_wildcard_with_credentials(key, &origins, allow_credentials)
 }
 
@@ -345,8 +346,8 @@ fn refuse_wildcard_with_credentials(
 #[cfg(test)]
 mod tests {
     use super::{
-        CORS_ALLOW_CREDENTIALS_KEY, CORS_ALLOWED_ORIGINS_KEY, CORS_MAX_AGE_SECS_KEY,
-        CorsOrigins, DEFAULT_CORS_ENABLED, DEFAULT_CORS_MAX_AGE_SECS, build_cors_policy,
+        CORS_ALLOW_CREDENTIALS_KEY, CORS_ALLOWED_ORIGINS_KEY, CORS_MAX_AGE_SECS_KEY, CorsOrigins,
+        DEFAULT_CORS_ENABLED, DEFAULT_CORS_MAX_AGE_SECS, build_cors_policy,
         normalize_allow_credentials_config_value, normalize_allowed_origins_config_value,
         normalize_cors_origin, normalize_enabled_config_value,
         normalize_existing_allowed_origins_config_value, normalize_max_age_config_value,
@@ -373,8 +374,7 @@ mod tests {
                     source: aster_forge_config::system::ConfigSource::System,
                     visibility: aster_forge_config::system::ConfigVisibility::Private,
                     namespace: String::new(),
-                    category: crate::config::definitions::CONFIG_CATEGORY_NETWORK
-                        .to_string(),
+                    category: crate::config::definitions::CONFIG_CATEGORY_NETWORK.to_string(),
                     description: "test".to_string(),
                     updated_at: Utc::now(),
                     updated_by: None,
@@ -436,23 +436,24 @@ mod tests {
 
     #[test]
     fn reject_wildcard_with_credentials_at_write_path() {
-        let lookup = aster_forge_config::system::SyncConfigSnapshot::<super::Product>::from_configs(
-            vec![SystemConfigEntry {
-                id: 1,
-                key: CORS_ALLOW_CREDENTIALS_KEY.to_string(),
-                value: "true".to_string(),
-                value_type: aster_forge_config::system::ConfigValueType::Boolean,
-                requires_restart: false,
-                is_sensitive: false,
-                source: aster_forge_config::system::ConfigSource::System,
-                visibility: aster_forge_config::system::ConfigVisibility::Private,
-                namespace: String::new(),
-                category: crate::config::definitions::CONFIG_CATEGORY_NETWORK.to_string(),
-                description: "test".to_string(),
-                updated_at: Utc::now(),
-                updated_by: None,
-            }],
-        );
+        let lookup =
+            aster_forge_config::system::SyncConfigSnapshot::<super::Product>::from_configs(vec![
+                SystemConfigEntry {
+                    id: 1,
+                    key: CORS_ALLOW_CREDENTIALS_KEY.to_string(),
+                    value: "true".to_string(),
+                    value_type: aster_forge_config::system::ConfigValueType::Boolean,
+                    requires_restart: false,
+                    is_sensitive: false,
+                    source: aster_forge_config::system::ConfigSource::System,
+                    visibility: aster_forge_config::system::ConfigVisibility::Private,
+                    namespace: String::new(),
+                    category: crate::config::definitions::CONFIG_CATEGORY_NETWORK.to_string(),
+                    description: "test".to_string(),
+                    updated_at: Utc::now(),
+                    updated_by: None,
+                },
+            ]);
         let registry = &crate::config::definitions::CONFIG_REGISTRY;
         let error = registry
             .normalize_value(&lookup, CORS_ALLOWED_ORIGINS_KEY, r#"["*"]"#)
@@ -549,7 +550,10 @@ mod tests {
         assert!(
             build_cors_policy(&snapshot(&[
                 ("cors_enabled", "true"),
-                (CORS_ALLOWED_ORIGINS_KEY, r#"["https://app.example.com/path"]"#),
+                (
+                    CORS_ALLOWED_ORIGINS_KEY,
+                    r#"["https://app.example.com/path"]"#
+                ),
             ]))
             .is_err()
         );

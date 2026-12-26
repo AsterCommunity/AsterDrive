@@ -31,7 +31,7 @@ fn denied(code: ApiErrorCode) -> crate::errors::AsterError {
 /// Read the authority, not a potentially stale per-instance configuration projection.
 pub async fn is_enabled(state: &impl SharedRuntimeState) -> Result<bool> {
     Ok(config_repo::find_by_key(
-        state.writer_db(),
+        state.system_config(),
         ADMIN_WORKSPACE_CONTENT_ACCESS_ENABLED_KEY,
     )
     .await?

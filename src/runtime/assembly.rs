@@ -98,7 +98,7 @@ pub async fn run_primary(
                 consumers: consumer_statuses,
                 scheduled: scheduled_statuses,
                 shutdown: Default::default(),
-                initialized,
+                initialized: Arc::clone(&initialized),
             },
             rate_limits,
         ))?

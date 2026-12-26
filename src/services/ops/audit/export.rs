@@ -8,7 +8,7 @@ use sea_orm::DatabaseConnection;
 use crate::api::pagination::AdminAuditLogSortBy;
 use crate::db::repository::user_repo;
 use crate::errors::{AsterError, Result};
-use crate::runtime::{PrimaryAppState, SharedRuntimeState};
+use crate::runtime::PrimaryAppState;
 use aster_drive_model::types::TeamMemberRole;
 use aster_forge_api::SortOrder;
 use aster_forge_audit::{
@@ -26,7 +26,6 @@ pub const AUDIT_CSV_EXPORT_MAX_ROWS: u64 = 100_000;
 /// Number of audit rows Forge fetches per streaming batch while a CSV export
 /// is being produced.
 pub const AUDIT_CSV_EXPORT_BATCH_SIZE: u64 = aster_forge_audit::AUDIT_CSV_BATCH_SIZE;
-
 
 pub type AuditCsvStream = Pin<Box<dyn Stream<Item = Result<Bytes>> + Send + 'static>>;
 
@@ -163,8 +162,7 @@ impl AuditCsvProductColumns for AuditCsvColumns {
                     ),
                     detail: details.as_ref().map(|value| value.to_string()),
                     member_user_id,
-                    member_username: member_user_id
-                        .and_then(|id| usernames.get(&id).cloned()),
+                    member_username: member_user_id.and_then(|id| usernames.get(&id).cloned()),
                     role: role_name(role),
                     previous_role: role_name(detail_role(details.as_ref(), "previous_role")),
                     next_role: role_name(detail_role(details.as_ref(), "next_role")),
@@ -189,9 +187,7 @@ impl AuditCsvProductColumns for AuditCsvColumns {
                 CsvCell::from(row.and_then(|row| row.entity_name.as_deref()))
             }
             AuditCsvColumn::Detail => CsvCell::from(row.and_then(|row| row.detail.as_deref())),
-            AuditCsvColumn::MemberUserId => {
-                CsvCell::from(row.and_then(|row| row.member_user_id))
-            }
+            AuditCsvColumn::MemberUserId => CsvCell::from(row.and_then(|row| row.member_user_id)),
             AuditCsvColumn::MemberUsername => {
                 CsvCell::from(row.and_then(|row| row.member_username.as_deref()))
             }
@@ -354,9 +350,9 @@ fn export_error(error: AuditCsvExportError<AsterError>) -> AsterError {
 
 fn store_error(error: AuditLogStoreError) -> AsterError {
     match error {
-        AuditLogStoreError::InvalidEntry { field, problem } => AsterError::internal_error(
-            format!("audit CSV export filter refused: {field} {problem}"),
-        ),
+        AuditLogStoreError::InvalidEntry { field, problem } => AsterError::internal_error(format!(
+            "audit CSV export filter refused: {field} {problem}"
+        )),
         AuditLogStoreError::IdempotencyConflict
         | AuditLogStoreError::Clock(_)
         | AuditLogStoreError::AfterInsert(_)

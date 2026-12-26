@@ -13,7 +13,7 @@ use aster_forge_tasks::{
 use aster_forge_utils::reverse_dns::ReverseDns;
 use tokio_util::sync::CancellationToken;
 
-use super::{PrimaryAppState, SharedRuntimeState as _};
+use super::PrimaryAppState;
 use crate::config::definitions::Product;
 
 const MAINTENANCE_CLEANUP_JITTER_CAP: Duration = Duration::from_secs(30);

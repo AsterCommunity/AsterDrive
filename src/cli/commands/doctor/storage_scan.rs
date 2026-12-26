@@ -3,16 +3,40 @@
 //! 这里负责把底层对象存储审计结果转换成 CLI 友好的检查项，
 //! 包括已追踪对象缺失、未追踪对象和孤儿缩略图三类问题。
 
+use std::sync::Arc;
+use std::time::Duration;
+
 use sea_orm::DatabaseConnection;
 
 use crate::config::{Config, RuntimeConfig, operations};
-use crate::errors::Result;
+use crate::errors::{AsterError, Result};
 use crate::services::ops::integrity::{self, StorageObjectAudit, StoragePolicyScanFailureKind};
+use crate::services::storage_policy::credential::OauthCredentialPersistence;
+use aster_forge_audit::{AuditLogStore, AuditWriter};
+use aster_forge_db::DbHandles;
+use aster_forge_db::schema::{ForgeStore as _, SchemaPreflight};
 
 use super::report::doctor_check;
 use super::report::{DoctorCheck, DoctorStatus};
 
 const DOCTOR_FINDING_SAMPLE_LIMIT: usize = 256;
+const DOCTOR_AUDIT_DRAIN_TIMEOUT: Duration = Duration::from_secs(5);
+
+/// The audit writer OAuth token refreshes during the scan record through, as the
+/// server does. `None` would drop those best-effort records.
+async fn doctor_audit_writer(handles: &DbHandles) -> Result<Arc<AuditWriter>> {
+    let ready = SchemaPreflight::new(handles.writer(), aster_drive_migration::system_clock())
+        .require::<AuditLogStore>()
+        .run()
+        .await
+        .map_err(|error| {
+            AsterError::database_operation(format!("audit log schema check failed: {error}"))
+        })?;
+    let store = AuditLogStore::connect(&ready, handles.clone()).map_err(|error| {
+        AsterError::database_operation(format!("audit log store is not ready: {error}"))
+    })?;
+    Ok(Arc::new(AuditWriter::new(store)))
+}
 
 /// Runs storage object auditing and maps the findings into doctor checks.
 ///
@@ -21,21 +45,55 @@ const DOCTOR_FINDING_SAMPLE_LIMIT: usize = 256;
 /// scanned with the same driver.
 pub(super) async fn doctor_storage_scan_checks(
     db: &DatabaseConnection,
+    database: &crate::config::DatabaseConfig,
     config: &Config,
     runtime_config: &RuntimeConfig,
     policy_id: Option<i64>,
 ) -> Result<Vec<DoctorCheck>> {
+    let writer = crate::db::open(database, &aster_drive_metrics::NoopMetrics::arc()).await?;
+    let handles = writer.attach_reader().await?;
+    let audit_writer = doctor_audit_writer(&handles).await?;
+    audit_writer.start().await.map_err(|state| {
+        AsterError::internal_error(format!("audit writer not startable: {state:?}"))
+    })?;
+    let persistence = OauthCredentialPersistence {
+        db: db.clone(),
+        audit_writer: Arc::clone(&audit_writer),
+    };
     let driver_registry = crate::storage::DriverRegistry::noop()?;
-    driver_registry.reload_primary_state(db, config).await?;
-    let report = integrity::audit_storage_objects_with_finding_limit(
-        db,
-        &driver_registry,
-        policy_id,
-        operations::thumbnail_max_dimension(runtime_config),
-        operations::image_preview_max_dimension(runtime_config),
-        Some(DOCTOR_FINDING_SAMPLE_LIMIT),
-    )
-    .await?;
+    let scan = async {
+        driver_registry
+            .reload_primary_state(&persistence, config)
+            .await?;
+        integrity::audit_storage_objects_with_finding_limit(
+            db,
+            &driver_registry,
+            policy_id,
+            operations::thumbnail_max_dimension(runtime_config),
+            operations::image_preview_max_dimension(runtime_config),
+            Some(DOCTOR_FINDING_SAMPLE_LIMIT),
+        )
+        .await
+    }
+    .await;
+    let report = scan;
+    let stop = audit_writer
+        .stop(tokio::time::Instant::now() + DOCTOR_AUDIT_DRAIN_TIMEOUT)
+        .await;
+    let remaining = stop
+        .snapshot
+        .queued
+        .saturating_add(stop.snapshot.direct_pending);
+    if remaining > 0 {
+        tracing::debug!(
+            remaining,
+            "doctor storage scan left audit records unconfirmed"
+        );
+    }
+    drop(audit_writer);
+    let closed = handles.close().await;
+    let report = report?;
+    closed?;
     let scan_meta = scan_meta_details(&report);
 
     Ok([
