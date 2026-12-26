@@ -857,7 +857,7 @@ mod tests {
     use aster_forge_cache::CacheConfig;
 
     async fn setup_state_with_config_sync(
-        config_sync: aster_forge_config::ConfigSyncRuntime,
+        config_sync: aster_forge_config::system::ConfigSyncRuntime,
     ) -> crate::runtime::PrimaryAppState {
         let db = db::connect_with_metrics(
             &DatabaseConfig {
