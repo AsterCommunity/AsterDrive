@@ -195,7 +195,8 @@ pub struct AdminSystemHealthComponent {
 pub struct AdminSystemHealthSummary {
     /// Overall status; [`AdminSystemHealthStatus::Unknown`] before any check ran.
     pub status: AdminSystemHealthStatus,
-    /// Summary reported by the latest scheduled run that did work.
+    /// Latest failed run's operator text while failing, otherwise the last summary of a
+    /// scheduled run that did work.
     pub summary: Option<String>,
     /// Operator text of the latest failed health-check run, if it is failing.
     pub details: Option<String>,
