@@ -1,12 +1,12 @@
 //! 系统配置的管理端读写入口：upsert/delete、注册表元数据投影、登录方式与邮件
 //! 依赖联动、公开缓存失效、reload 通知发布以及配置变更审计。
 
-use crate::config::definitions::{CONFIG_REGISTRY, Product};
+use crate::config::definitions::CONFIG_REGISTRY;
 use crate::config::media_processing::MEDIA_PROCESSING_REGISTRY_JSON_KEY;
 use crate::config::operations::{MEDIA_METADATA_ENABLED_KEY, MEDIA_METADATA_MAX_SOURCE_BYTES_KEY};
 use crate::config::system_config as shared_system_config;
 use crate::config::{auth_runtime, mail};
-use crate::db::repository::{auth_policy_repo, config_repo, external_auth_provider_repo};
+use crate::db::repository::{config_repo, external_auth_provider_repo};
 use crate::errors::{AsterError, Result};
 use crate::runtime::SharedRuntimeState;
 use crate::services::ops::audit::{self, AuditContext};
@@ -571,7 +571,6 @@ mod tests {
         SystemConfigStore, SystemConfigStoreConfig,
     };
     use aster_forge_db::schema::ForgeStore;
-    use aster_forge_db::transaction;
 
     async fn test_store() -> (sea_orm::DatabaseConnection, SystemConfigStore) {
         let db = sea_orm::Database::connect("sqlite::memory:")

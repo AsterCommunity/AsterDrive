@@ -1,6 +1,5 @@
 //! Typed Settings for background work, archive processing and resource limits.
 
-use aster_forge_config::system::ConfigGroup;
 use aster_forge_tasks::{RetentionDays, UpkeepInterval};
 use aster_forge_utils::setting::{Bounded, NonNegative, Positive, Switch};
 

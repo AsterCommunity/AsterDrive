@@ -1,6 +1,6 @@
 //! Mail runtime settings: the SMTP connection settings and the editable template overrides.
 
-use aster_forge_config::system::{ConfigGroup, ConfigKey};
+use aster_forge_config::system::{ConfigKey};
 use aster_forge_mail::{
     MailFromAddress, MailFromName, MailRuntimeSettings, MailTemplateBody, MailTemplateCode,
     MailTemplateSubject, SmtpHost, SmtpPort,

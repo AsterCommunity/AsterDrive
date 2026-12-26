@@ -4,9 +4,7 @@
 use std::fmt;
 use std::str::FromStr;
 
-use aster_forge_config::system::{
-    ConfigGroup, ConfigValueType, SettingValue, StringList,
-};
+use aster_forge_config::system::{ConfigValueType, SettingValue, StringList};
 use aster_forge_utils::setting::{Bounded, NonNegative, Positive, Switch};
 
 use crate::config::RuntimeConfig;

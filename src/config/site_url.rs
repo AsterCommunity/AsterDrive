@@ -3,7 +3,7 @@
 use std::fmt;
 use std::str::FromStr;
 
-use aster_forge_config::system::{ConfigGroup, ConfigValueType, SettingValue};
+use aster_forge_config::system::{ConfigValueType, SettingValue};
 use aster_forge_utils::url::{OriginWildcard, PublicSiteOrigins, RequestOrigin};
 
 use crate::config::RuntimeConfig;

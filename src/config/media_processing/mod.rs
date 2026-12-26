@@ -3,7 +3,7 @@
 use std::fmt;
 use std::str::FromStr;
 
-use aster_forge_config::system::{ConfigGroup, ConfigValueType, SettingValue};
+use aster_forge_config::system::{ConfigValueType, SettingValue};
 use aster_forge_utils::setting::{Bounded, Positive, Switch};
 
 use crate::config::definitions::{CONFIG_CATEGORY_FILE_PROCESSING_MEDIA, Product};

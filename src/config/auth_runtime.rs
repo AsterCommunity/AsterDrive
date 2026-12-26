@@ -6,9 +6,7 @@ use crate::config::definitions::{
 };
 use crate::config::settings::read_or_default;
 use crate::errors::{AsterError, Result};
-use aster_forge_config::system::{
-    ConfigGroup, ConfigValueLookup, SettingValue,
-};
+use aster_forge_config::system::{ConfigValueLookup, SettingValue};
 use aster_forge_utils::setting::{Bounded, Positive, Switch};
 use aster_forge_validation::email::policy::EmailPolicyList;
 

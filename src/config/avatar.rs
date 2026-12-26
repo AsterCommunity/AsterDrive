@@ -4,7 +4,7 @@ use std::fmt;
 use std::path::{Path, PathBuf};
 use std::str::FromStr;
 
-use aster_forge_config::system::{ConfigGroup, ConfigValueType, SettingValue};
+use aster_forge_config::system::{ConfigValueType, SettingValue};
 use aster_forge_utils::avatar::GravatarBaseUrl;
 use aster_forge_utils::setting::Bounded;
 

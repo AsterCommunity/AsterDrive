@@ -8,7 +8,7 @@
 use std::fmt;
 use std::str::FromStr;
 
-use aster_forge_config::system::{ConfigGroup, ConfigValueType, SettingValue};
+use aster_forge_config::system::{ConfigValueType, SettingValue};
 
 use crate::config::definitions::{CONFIG_CATEGORY_SITE_PREVIEW, Product};
 use crate::config::settings::{SettingValueError, SettingValueProblem};

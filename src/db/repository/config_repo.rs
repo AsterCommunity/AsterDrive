@@ -10,7 +10,7 @@ use aster_drive_model::types::MediaProcessorKind;
 use sea_orm::DatabaseConnection;
 
 use crate::config::definitions::{
-    CONFIG_REGISTRY, DEPRECATED_SYSTEM_CONFIG_KEYS, MEDIA_PROCESSING_REGISTRY_JSON_KEY,
+    CONFIG_REGISTRY, MEDIA_PROCESSING_REGISTRY_JSON_KEY,
 };
 use crate::config::media_processing;
 use crate::config::definitions::Product;

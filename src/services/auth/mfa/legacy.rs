@@ -162,9 +162,7 @@ mod tests {
     use aster_drive_model::types::{MfaPersistentFactorMethod, UserRole, UserStatus};
     use aster_forge_crypto::{SecretSealer, encrypt_secret};
     use chrono::Utc;
-    use sea_orm::{
-        ActiveModelTrait, DatabaseConnection, DatabaseTransaction, Set, TransactionTrait,
-    };
+    use sea_orm::{ActiveModelTrait, ConnectionTrait as _, DatabaseConnection, Set};
 
     const PADDED_LEGACY_KEY: &str = " padded-legacy-mfa-master-key-0123456789abcdef ";
     const CURRENT_KEY: &str = "current-mfa-master-key-0123456789abcdef012345";
