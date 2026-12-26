@@ -9,11 +9,12 @@ use crate::errors::{AsterError, Result};
 use crate::runtime::SharedRuntimeState;
 use crate::services::workspace::storage::{WorkspaceResourceScope, WorkspaceStorageScope};
 use aster_drive_model::entities::share;
-use aster_forge_cache::CacheExt;
-use aster_forge_crypto as hash;
+use aster_forge_cache::{CacheExt, CacheGroup};
 
 const ACTIVE_SHARE_TARGET_CACHE_TTL: u64 = 60;
 const SHARE_TOKEN_LOOKUP_CACHE_TTL: u64 = 60;
+const SHARE_TOKEN_LOOKUP_CACHE_GROUP: &str = "share_token_lookup";
+const ACTIVE_SHARE_TARGET_CACHE_GROUP: &str = "active_share_targets";
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 struct CachedShareTokenLookup {
@@ -52,64 +53,45 @@ fn ids_digest(ids: &[i64]) -> String {
     for id in ids {
         bytes.extend_from_slice(&id.to_be_bytes());
     }
-    hash::sha256_hex(&bytes)
+    aster_forge_crypto::sha256_hex(&bytes)
 }
 
-fn active_share_target_cache_prefix_for_scope(scope: WorkspaceResourceScope) -> String {
+fn share_token_lookup_group() -> CacheGroup {
+    CacheGroup::new(SHARE_TOKEN_LOOKUP_CACHE_GROUP)
+}
+
+fn share_token_lookup_leaf(token: &str) -> String {
+    aster_forge_crypto::sha256_hex(token.as_bytes())
+}
+
+fn active_share_target_group_for_scope(scope: WorkspaceResourceScope) -> CacheGroup {
+    let root = CacheGroup::new(ACTIVE_SHARE_TARGET_CACHE_GROUP);
     match scope {
-        WorkspaceResourceScope::Personal { user_id } => {
-            format!("active_share_targets:personal:{user_id}:")
-        }
-        WorkspaceResourceScope::Team { team_id } => {
-            format!("active_share_targets:team:{team_id}:")
-        }
+        WorkspaceResourceScope::Personal { user_id } => root.child(format!("personal:{user_id}")),
+        WorkspaceResourceScope::Team { team_id } => root.child(format!("team:{team_id}")),
     }
 }
 
-fn active_share_target_cache_key(
-    scope: WorkspaceResourceScope,
-    kind: ShareTargetKind,
-    ids: &[i64],
-) -> String {
-    format!(
-        "{}{}:{}",
-        active_share_target_cache_prefix_for_scope(scope),
-        kind.as_str(),
-        ids_digest(ids)
-    )
-}
-
-fn share_token_lookup_cache_key(token: &str) -> String {
-    format!("share_token_lookup:{}", hash::sha256_hex(token.as_bytes()))
-}
-
-async fn cache_share_token_lookup(
-    state: &impl SharedRuntimeState,
-    cache_key: &str,
-    share: &share::Model,
-) {
-    state
-        .cache()
-        .set(
-            cache_key,
-            &CachedShareTokenLookup { id: share.id },
-            Some(SHARE_TOKEN_LOOKUP_CACHE_TTL),
-        )
-        .await;
+fn active_share_target_leaf(kind: ShareTargetKind, ids: &[i64]) -> String {
+    format!("{}:{}", kind.as_str(), ids_digest(ids))
 }
 
 pub(crate) async fn invalidate_share_token_record_cache(
     state: &impl SharedRuntimeState,
     token: &str,
 ) {
+    let leaf = share_token_lookup_leaf(token);
     state
         .cache()
-        .delete(&share_token_lookup_cache_key(token))
+        .delete_in_group(&share_token_lookup_group(), &[&leaf])
         .await;
 }
 
 pub(crate) async fn invalidate_all_share_token_record_cache(state: &impl SharedRuntimeState) {
-    state.cache().invalidate_prefix("share_token_lookup:").await;
+    state
+        .cache()
+        .invalidate_group(&share_token_lookup_group())
+        .await;
 }
 
 pub(super) async fn invalidate_share_token_record_cache_for_share(
@@ -123,12 +105,11 @@ pub(super) async fn load_share_record_by_token(
     state: &impl SharedRuntimeState,
     token: &str,
 ) -> Result<share::Model> {
-    let cache_key = share_token_lookup_cache_key(token);
-    if let Some(cached) = state
+    let lookup = state
         .cache()
-        .get::<CachedShareTokenLookup>(&cache_key)
-        .await
-    {
+        .lookup::<CachedShareTokenLookup>(&share_token_lookup_group(), &share_token_lookup_leaf(token))
+        .await;
+    if let Some(cached) = lookup.value {
         match share_repo::find_by_id(state.writer_db(), cached.id).await {
             Ok(share) if share.token == token => {
                 tracing::debug!(share_id = share.id, "share token lookup cache hit");
@@ -140,14 +121,12 @@ pub(super) async fn load_share_record_by_token(
                     actual_token = %share.token,
                     "share token lookup cache pointed to a different token; refreshing"
                 );
-                state.cache().delete(&cache_key).await;
             }
             Err(AsterError::ShareNotFound(_)) => {
                 tracing::debug!(
                     cached_share_id = cached.id,
                     "share token lookup cache pointed to a missing share; refreshing"
                 );
-                state.cache().delete(&cache_key).await;
             }
             Err(error) => return Err(error),
         }
@@ -157,7 +136,14 @@ pub(super) async fn load_share_record_by_token(
         .await?
         .ok_or_else(|| AsterError::share_not_found(format!("token={token}")))?;
 
-    cache_share_token_lookup(state, &cache_key, &share).await;
+    let _stored = state
+        .cache()
+        .fill(
+            lookup.fill,
+            &CachedShareTokenLookup { id: share.id },
+            Some(SHARE_TOKEN_LOOKUP_CACHE_TTL),
+        )
+        .await;
     tracing::debug!(share_id = share.id, "share token lookup cache miss");
     Ok(share)
 }
@@ -175,7 +161,7 @@ pub(crate) async fn invalidate_active_share_target_cache_for_resource_scope(
 ) {
     state
         .cache()
-        .invalidate_prefix(&active_share_target_cache_prefix_for_scope(scope))
+        .invalidate_group(&active_share_target_group_for_scope(scope))
         .await;
 }
 
@@ -206,8 +192,12 @@ async fn load_active_ids(
         return Ok(HashSet::new());
     }
 
-    let cache_key = active_share_target_cache_key(scope, kind, &ids);
-    if let Some(cached) = state.cache().get::<CachedActiveShareIds>(&cache_key).await {
+    let group = active_share_target_group_for_scope(scope);
+    let lookup = state
+        .cache()
+        .lookup::<CachedActiveShareIds>(&group, &active_share_target_leaf(kind, &ids))
+        .await;
+    if let Some(cached) = lookup.value {
         let active_ids = load_active_ids_from_database(state, scope, kind, &ids).await?;
         if active_ids == cached.ids {
             tracing::debug!(scope = ?scope, target_kind = kind.as_str(), "active share target cache hit");
@@ -215,8 +205,8 @@ async fn load_active_ids(
         }
         state
             .cache()
-            .set(
-                &cache_key,
+            .fill(
+                lookup.fill,
                 &CachedActiveShareIds {
                     ids: active_ids.clone(),
                 },
@@ -229,10 +219,10 @@ async fn load_active_ids(
 
     let active_ids = load_active_ids_from_database(state, scope, kind, &ids).await?;
 
-    state
+    let _stored = state
         .cache()
-        .set(
-            &cache_key,
+        .fill(
+            lookup.fill,
             &CachedActiveShareIds {
                 ids: active_ids.clone(),
             },
@@ -284,15 +274,15 @@ pub(crate) async fn find_active_folder_ids_in_scope(
 pub(crate) async fn find_active_file_ids_in_resource_scope(
     state: &impl SharedRuntimeState,
     scope: WorkspaceResourceScope,
-    file_ids: &[i64],
+    ids: &[i64],
 ) -> Result<HashSet<i64>> {
-    load_active_ids(state, scope, ShareTargetKind::File, file_ids).await
+    load_active_ids(state, scope, ShareTargetKind::File, ids).await
 }
 
 pub(crate) async fn find_active_folder_ids_in_resource_scope(
     state: &impl SharedRuntimeState,
     scope: WorkspaceResourceScope,
-    folder_ids: &[i64],
+    ids: &[i64],
 ) -> Result<HashSet<i64>> {
-    load_active_ids(state, scope, ShareTargetKind::Folder, folder_ids).await
+    load_active_ids(state, scope, ShareTargetKind::Folder, ids).await
 }

@@ -50,7 +50,7 @@ pub(crate) use access::{
     ensure_folder_model_in_scope, ensure_personal_folder_scope, verify_folder_in_scope,
 };
 pub(crate) use cache::{
-    FOLDER_PATH_CACHE_PREFIX, folder_path_cache_key, invalidate_all_folder_path_chains,
+    folder_path_cache_group, folder_path_cache_leaf, invalidate_all_folder_path_chains,
     invalidate_folder_path_chains,
 };
 #[cfg(test)]

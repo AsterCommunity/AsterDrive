@@ -1,18 +1,19 @@
 //! Outcome handling of the commit effects at the flows #782 names: folder
 //! trash, folder rename/move and account force-deletion.
 //!
-//! Each test drives the flow's `*_on` form inside Forge's `with_effects` and
+//! Each test drives the flow's `*_on` form inside Forge's `with_transaction_effects` and
 //! ends the transaction three ways: a callback error (known rollback), an
 //! injected unknown commit outcome (`fail_commit`), and a confirmed commit.
-//! `fail_commit` is SQLite/PostgreSQL only; these lib tests use SQLite.
+//! `fail_commit` is PostgreSQL only at Forge HEAD; these lib tests use SQLite, so the
+//! unknown-outcome ending is exercised only when they run on PostgreSQL.
 
 use aster_drive_model::entities::{file, file_blob, folder as folder_entity, user};
 use aster_drive_model::types::{UserRole, UserStatus};
 use aster_forge_api::NullablePatch;
 use aster_forge_cache::CacheExt;
-use aster_forge_db::transaction::{test_support::fail_commit, with_effects};
+use aster_forge_db::transaction::{InTransaction, with_transaction_effects};
 use chrono::Utc;
-use sea_orm::{ActiveModelTrait, Set};
+use sea_orm::{ActiveModelTrait, ConnectionTrait, Set};
 use tokio::sync::broadcast::error::TryRecvError;
 
 use super::{CommitEffects, StorageCommitEffects};
@@ -34,12 +35,25 @@ enum Ending {
 }
 
 impl Ending {
-    async fn apply<C: sea_orm::ConnectionTrait>(self, txn: &C) -> Result<()> {
+    async fn apply(self, txn: &impl InTransaction) -> Result<()> {
         match self {
             Self::CallbackError => Err(AsterError::validation_error("abort the transaction")),
-            Self::UnknownCommitOutcome => Ok(fail_commit(txn).await?),
+            Self::UnknownCommitOutcome => Ok(aster_forge_db::testing::commit_failure::fail_commit(
+                txn,
+            )
+            .await?),
             Self::Commit => Ok(()),
         }
+    }
+
+    /// The endings this database backend can reproduce.
+    fn applicable(backend: sea_orm::DbBackend) -> Vec<Self> {
+        let mut endings = vec![Self::CallbackError];
+        if backend == sea_orm::DbBackend::Postgres {
+            endings.push(Self::UnknownCommitOutcome);
+        }
+        endings.push(Self::Commit);
+        endings
     }
 
     fn assert_result<T: std::fmt::Debug>(self, result: &Result<T>) {
@@ -89,10 +103,17 @@ async fn create_folder(state: &PrimaryAppState, user_id: i64, name: &str) -> fol
 }
 
 async fn cache_folder_path(state: &PrimaryAppState, folder_id: i64) {
-    state
+    let lookup = state
         .cache()
-        .set(
-            &folder::folder_path_cache_key(folder_id),
+        .lookup::<serde_json::Value>(
+            &folder::folder_path_cache_group(),
+            &folder::folder_path_cache_leaf(folder_id),
+        )
+        .await;
+    let _stored = state
+        .cache()
+        .fill(
+            lookup.fill,
             &serde_json::json!({ "chain_ids": [folder_id] }),
             Some(300),
         )
@@ -102,8 +123,12 @@ async fn cache_folder_path(state: &PrimaryAppState, folder_id: i64) {
 async fn folder_path_cached(state: &PrimaryAppState, folder_id: i64) -> bool {
     state
         .cache()
-        .get::<serde_json::Value>(&folder::folder_path_cache_key(folder_id))
+        .lookup::<serde_json::Value>(
+            &folder::folder_path_cache_group(),
+            &folder::folder_path_cache_leaf(folder_id),
+        )
         .await
+        .value
         .is_some()
 }
 
@@ -124,16 +149,12 @@ fn drain_events(
 async fn folder_trash_invalidates_unless_the_transaction_rolled_back() {
     let (state, _root, _policy, user) = build_test_state().await;
     let scope = WorkspaceStorageScope::Personal { user_id: user.id };
-    for ending in [
-        Ending::CallbackError,
-        Ending::UnknownCommitOutcome,
-        Ending::Commit,
-    ] {
+    for ending in Ending::applicable(state.writer_db().get_database_backend()) {
         let target = create_folder(&state, user.id, &format!("trash-{ending:?}")).await;
         cache_folder_path(&state, target.id).await;
         let mut events = state.storage_change_bus.subscribe();
 
-        let result = with_effects(
+        let result = with_transaction_effects(
             state.writer_db(),
             StorageCommitEffects::new(&*state),
             async |txn, effects| {
@@ -171,16 +192,12 @@ async fn folder_trash_invalidates_unless_the_transaction_rolled_back() {
 async fn folder_rename_invalidates_unless_the_transaction_rolled_back() {
     let (state, _root, _policy, user) = build_test_state().await;
     let scope = WorkspaceStorageScope::Personal { user_id: user.id };
-    for ending in [
-        Ending::CallbackError,
-        Ending::UnknownCommitOutcome,
-        Ending::Commit,
-    ] {
+    for ending in Ending::applicable(state.writer_db().get_database_backend()) {
         let target = create_folder(&state, user.id, &format!("rename-{ending:?}")).await;
         cache_folder_path(&state, target.id).await;
         let mut events = state.storage_change_bus.subscribe();
 
-        let result = with_effects(
+        let result = with_transaction_effects(
             state.writer_db(),
             StorageCommitEffects::new(&*state),
             async |txn, effects| {
@@ -295,11 +312,7 @@ async fn force_delete_reloads_on_unknown_outcome_and_cleans_blobs_only_after_com
         .reload_policy_snapshot(state.policy_snapshot(), state.writer_db())
         .await
         .expect("policy snapshot should load");
-    for ending in [
-        Ending::CallbackError,
-        Ending::UnknownCommitOutcome,
-        Ending::Commit,
-    ] {
+    for ending in Ending::applicable(state.writer_db().get_database_backend()) {
         let victim = create_user(&state, &format!("victim-{ending:?}")).await;
         let target = create_folder(&state, victim.id, "victim-folder").await;
         cache_folder_path(&state, target.id).await;
@@ -339,7 +352,7 @@ async fn force_delete_reloads_on_unknown_outcome_and_cleans_blobs_only_after_com
         let orphan = create_stored_blob(&state, &policy, 0).await;
 
         let (observed, notifier) = with_recording_notifier(&state);
-        let result = with_effects(
+        let result = with_transaction_effects(
             state.writer_db(),
             StorageCommitEffects::new(&observed),
             async |txn, effects| {
@@ -456,13 +469,9 @@ async fn policy_group_effects_publish_committed_values_and_re_read_unknown_outco
     let (state, _root, _policy, _user) = build_test_state().await;
     const WRITTEN_GROUP: i64 = 7;
     const STALE_GROUP: i64 = 3;
-    for (offset, ending) in [
-        Ending::CallbackError,
-        Ending::UnknownCommitOutcome,
-        Ending::Commit,
-    ]
-    .into_iter()
-    .enumerate()
+    for (offset, ending) in Ending::applicable(state.writer_db().get_database_backend())
+        .into_iter()
+        .enumerate()
     {
         let missing_id = 9_000_000 + i64::try_from(offset).expect("small offset");
         state
@@ -470,7 +479,7 @@ async fn policy_group_effects_publish_committed_values_and_re_read_unknown_outco
             .set_user_policy_group(missing_id, STALE_GROUP);
         let (observed, notifier) = with_recording_notifier(&state);
 
-        let result = with_effects(
+        let result = with_transaction_effects(
             state.writer_db(),
             CommitEffects::new(&observed),
             async |txn, effects| {
@@ -513,13 +522,9 @@ async fn policy_group_effects_publish_committed_values_and_re_read_unknown_outco
 async fn storage_delta_events_refresh_quota_on_unknown_outcome() {
     let (state, _root, _policy, user) = build_test_state().await;
     let scope = WorkspaceStorageScope::Personal { user_id: user.id };
-    for ending in [
-        Ending::CallbackError,
-        Ending::UnknownCommitOutcome,
-        Ending::Commit,
-    ] {
+    for ending in Ending::applicable(state.writer_db().get_database_backend()) {
         let mut events = state.storage_change_bus.subscribe();
-        let result = with_effects(
+        let result = with_transaction_effects(
             state.writer_db(),
             StorageCommitEffects::new(&*state),
             async |txn, effects| {

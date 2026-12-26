@@ -1,13 +1,9 @@
 //! 存储变更事件广播和缓存失效服务。
 
-use std::{
-    collections::{BTreeSet, HashSet},
-    sync::Arc,
-    time::Duration as StdDuration,
-};
+use std::{collections::{BTreeSet, HashSet}, sync::Arc};
 
+use aster_forge_cache::CacheGroup;
 use chrono::{DateTime, Utc};
-use futures::future::join_all;
 use serde::{Deserialize, Serialize};
 #[cfg(all(debug_assertions, feature = "openapi"))]
 use utoipa::ToSchema;
@@ -19,9 +15,6 @@ use crate::services::workspace::storage::{WorkspaceResourceScope, WorkspaceStora
 
 /// Capacity of the local storage-change broadcast channel, in events.
 pub const STORAGE_CHANGE_CHANNEL_CAPACITY: usize = 1024;
-const CACHE_INVALIDATION_COALESCE_DELAY: StdDuration = StdDuration::from_millis(25);
-const CACHE_INVALIDATION_RESERVATION_TTL_SECS: u64 = 1;
-const CACHE_INVALIDATION_RESERVATION_PREFIX: &str = "storage_change_cache_invalidation:";
 const AFFECTED_PARENT_LOOKUP_CHUNK_SIZE: usize = 500;
 
 mod transport;
@@ -33,8 +26,12 @@ pub type StorageChangeBus =
 
 #[derive(Debug, Default, PartialEq, Eq)]
 struct CacheInvalidationTargets {
-    prefixes: Vec<String>,
-    keys: Vec<String>,
+    /// Whole WebDAV path/parent cache groups to invalidate.
+    webdav_groups: Vec<CacheGroup>,
+    /// Invalidate every cached folder path chain.
+    all_folder_path_chains: bool,
+    /// Cached folder path chains of these folders to delete.
+    folder_ids: Vec<i64>,
 }
 
 /// Intended recipients of a storage-change event, derived from the originating storage scope.
@@ -384,7 +381,10 @@ fn invalidate_storage_change_caches(
     event: &StorageChangeEvent,
 ) {
     let targets = cache_invalidation_targets(event);
-    if targets.prefixes.is_empty() && targets.keys.is_empty() {
+    if targets.webdav_groups.is_empty()
+        && !targets.all_folder_path_chains
+        && targets.folder_ids.is_empty()
+    {
         return;
     }
 
@@ -393,13 +393,32 @@ fn invalidate_storage_change_caches(
         return;
     };
     drop(handle.spawn(async move {
-        let CacheInvalidationTargets { prefixes, keys } = targets;
-        let prefix_invalidations = prefixes
-            .into_iter()
-            .map(|prefix| schedule_cache_prefix_invalidation(cache.clone(), prefix));
-        join_all(prefix_invalidations).await;
-        if !keys.is_empty() {
-            cache.delete_many(&keys).await;
+        let CacheInvalidationTargets {
+            webdav_groups,
+            all_folder_path_chains,
+            folder_ids,
+        } = targets;
+        for group in &webdav_groups {
+            cache.invalidate_group(group).await;
+        }
+        if all_folder_path_chains {
+            cache
+                .invalidate_group(&crate::services::files::folder::folder_path_cache_group())
+                .await;
+        }
+        if !folder_ids.is_empty() {
+            let leaves = folder_ids
+                .iter()
+                .copied()
+                .map(crate::services::files::folder::folder_path_cache_leaf)
+                .collect::<Vec<_>>();
+            let leaf_refs = leaves.iter().map(String::as_str).collect::<Vec<_>>();
+            cache
+                .delete_in_group(
+                    &crate::services::files::folder::folder_path_cache_group(),
+                    &leaf_refs,
+                )
+                .await;
         }
     }));
 }
@@ -410,68 +429,34 @@ fn cache_invalidation_targets(event: &StorageChangeEvent) -> CacheInvalidationTa
     }
 
     let mut targets = CacheInvalidationTargets {
-        prefixes: webdav_path_cache_invalidation_prefixes(event.audience),
-        keys: Vec::new(),
+        webdav_groups: webdav_path_cache_invalidation_groups(event.audience),
+        ..CacheInvalidationTargets::default()
     };
     if event.kind.invalidates_folder_path_cache() {
         if event.kind == StorageChangeKind::SyncRequired {
-            targets
-                .prefixes
-                .push(crate::services::files::folder::FOLDER_PATH_CACHE_PREFIX.to_string());
+            targets.all_folder_path_chains = true;
         } else {
-            targets.keys.extend(
-                event
-                    .folder_ids
-                    .iter()
-                    .copied()
-                    .map(crate::services::files::folder::folder_path_cache_key),
-            );
+            targets.folder_ids = event.folder_ids.clone();
         }
     }
     targets
 }
 
-fn webdav_path_cache_invalidation_prefixes(audience: StorageChangeAudience) -> Vec<String> {
+fn webdav_path_cache_invalidation_groups(audience: StorageChangeAudience) -> Vec<CacheGroup> {
+    use crate::webdav::backend::path_resolver::{
+        parent_cache_personal_group, parent_cache_team_group, path_cache_personal_group,
+        path_cache_root_group, path_cache_team_group, parent_cache_root_group,
+    };
     match audience {
         StorageChangeAudience::User(user_id) => vec![
-            crate::webdav::backend::path_resolver::path_cache_personal_prefix(user_id),
-            crate::webdav::backend::path_resolver::parent_cache_personal_prefix(user_id),
+            path_cache_personal_group(user_id),
+            parent_cache_personal_group(user_id),
         ],
-        StorageChangeAudience::Team(team_id) => vec![
-            crate::webdav::backend::path_resolver::path_cache_team_prefix(team_id),
-            crate::webdav::backend::path_resolver::parent_cache_team_prefix(team_id),
-        ],
-        StorageChangeAudience::Any => vec![
-            crate::webdav::backend::path_resolver::WEBDAV_PATH_CACHE_PREFIX.to_string(),
-            crate::webdav::backend::path_resolver::WEBDAV_PARENT_CACHE_PREFIX.to_string(),
-        ],
+        StorageChangeAudience::Team(team_id) => {
+            vec![path_cache_team_group(team_id), parent_cache_team_group(team_id)]
+        }
+        StorageChangeAudience::Any => vec![path_cache_root_group(), parent_cache_root_group()],
     }
-}
-
-async fn schedule_cache_prefix_invalidation(
-    cache: Arc<dyn aster_forge_cache::CacheBackend>,
-    prefix: String,
-) {
-    let reservation_key = cache_invalidation_reservation_key(&prefix);
-    if cache
-        .set_bytes_if_absent(
-            &reservation_key,
-            Vec::new(),
-            Some(CACHE_INVALIDATION_RESERVATION_TTL_SECS),
-        )
-        .await
-        != aster_forge_cache::SetIfAbsent::Claimed
-    {
-        return;
-    }
-
-    tokio::time::sleep(CACHE_INVALIDATION_COALESCE_DELAY).await;
-    cache.invalidate_prefix(&prefix).await;
-    cache.delete(&reservation_key).await;
-}
-
-fn cache_invalidation_reservation_key(prefix: &str) -> String {
-    format!("{CACHE_INVALIDATION_RESERVATION_PREFIX}{prefix}")
 }
 
 fn normalize_ids(ids: impl Iterator<Item = i64>) -> Vec<i64> {
@@ -550,7 +535,7 @@ mod tests {
     }
 
     #[test]
-    fn personal_file_changes_only_invalidate_personal_webdav_path_prefixes() {
+    fn personal_file_changes_only_invalidate_personal_webdav_path_groups() {
         let event = StorageChangeEvent::new(
             StorageChangeKind::FileCreated,
             WorkspaceStorageScope::Personal { user_id: 11 },
@@ -561,17 +546,18 @@ mod tests {
         let targets = super::cache_invalidation_targets(&event);
 
         assert_eq!(
-            targets.prefixes,
+            targets.webdav_groups,
             vec![
-                crate::webdav::backend::path_resolver::path_cache_personal_prefix(11),
-                crate::webdav::backend::path_resolver::parent_cache_personal_prefix(11),
+                crate::webdav::backend::path_resolver::path_cache_personal_group(11),
+                crate::webdav::backend::path_resolver::parent_cache_personal_group(11),
             ]
         );
-        assert!(targets.keys.is_empty());
+        assert!(!targets.all_folder_path_chains);
+        assert!(targets.folder_ids.is_empty());
     }
 
     #[test]
-    fn team_file_changes_invalidate_team_webdav_path_prefixes() {
+    fn team_file_changes_invalidate_team_webdav_path_groups() {
         let event = StorageChangeEvent::new(
             StorageChangeKind::FileUpdated,
             WorkspaceStorageScope::Team {
@@ -585,17 +571,18 @@ mod tests {
         let targets = super::cache_invalidation_targets(&event);
 
         assert_eq!(
-            targets.prefixes,
+            targets.webdav_groups,
             vec![
-                crate::webdav::backend::path_resolver::path_cache_team_prefix(42),
-                crate::webdav::backend::path_resolver::parent_cache_team_prefix(42),
+                crate::webdav::backend::path_resolver::path_cache_team_group(42),
+                crate::webdav::backend::path_resolver::parent_cache_team_group(42),
             ]
         );
-        assert!(targets.keys.is_empty());
+        assert!(!targets.all_folder_path_chains);
+        assert!(targets.folder_ids.is_empty());
     }
 
     #[test]
-    fn folder_changes_invalidate_changed_folder_path_keys() {
+    fn folder_changes_invalidate_changed_folder_path_entries() {
         let event = StorageChangeEvent::new(
             StorageChangeKind::FolderUpdated,
             WorkspaceStorageScope::Personal { user_id: 11 },
@@ -606,35 +593,30 @@ mod tests {
         let targets = super::cache_invalidation_targets(&event);
 
         assert_eq!(
-            targets.prefixes,
+            targets.webdav_groups,
             vec![
-                crate::webdav::backend::path_resolver::path_cache_personal_prefix(11),
-                crate::webdav::backend::path_resolver::parent_cache_personal_prefix(11),
+                crate::webdav::backend::path_resolver::path_cache_personal_group(11),
+                crate::webdav::backend::path_resolver::parent_cache_personal_group(11),
             ]
         );
-        assert_eq!(
-            targets.keys,
-            vec![
-                crate::services::files::folder::folder_path_cache_key(7),
-                crate::services::files::folder::folder_path_cache_key(9),
-            ]
-        );
+        assert!(!targets.all_folder_path_chains);
+        assert_eq!(targets.folder_ids, vec![7, 9]);
     }
 
     #[test]
-    fn sync_required_includes_folder_path_prefix() {
+    fn sync_required_invalidates_every_folder_path_and_webdav_path_group() {
         let event = StorageChangeEvent::sync_required();
         let targets = super::cache_invalidation_targets(&event);
 
         assert_eq!(
-            targets.prefixes,
+            targets.webdav_groups,
             vec![
-                crate::webdav::backend::path_resolver::WEBDAV_PATH_CACHE_PREFIX.to_string(),
-                crate::webdav::backend::path_resolver::WEBDAV_PARENT_CACHE_PREFIX.to_string(),
-                crate::services::files::folder::FOLDER_PATH_CACHE_PREFIX.to_string(),
+                crate::webdav::backend::path_resolver::path_cache_root_group(),
+                crate::webdav::backend::path_resolver::parent_cache_root_group(),
             ]
         );
-        assert!(targets.keys.is_empty());
+        assert!(targets.all_folder_path_chains);
+        assert!(targets.folder_ids.is_empty());
     }
 
     #[test]
@@ -697,8 +679,9 @@ mod tests {
         assert!(!event.kind.invalidates_webdav_path_cache());
 
         let targets = super::cache_invalidation_targets(&event);
-        assert!(targets.prefixes.is_empty());
-        assert!(targets.keys.is_empty());
+        assert!(targets.webdav_groups.is_empty());
+        assert!(!targets.all_folder_path_chains);
+        assert!(targets.folder_ids.is_empty());
     }
 
     #[test]
@@ -712,8 +695,9 @@ mod tests {
         );
         let targets = super::cache_invalidation_targets(&event);
 
-        assert!(targets.prefixes.is_empty());
-        assert!(targets.keys.is_empty());
+        assert!(targets.webdav_groups.is_empty());
+        assert!(!targets.all_folder_path_chains);
+        assert!(targets.folder_ids.is_empty());
     }
 
     #[test]
@@ -734,8 +718,9 @@ mod tests {
             );
             let targets = super::cache_invalidation_targets(&event);
 
-            assert!(targets.prefixes.is_empty());
-            assert!(targets.keys.is_empty());
+            assert!(targets.webdav_groups.is_empty());
+            assert!(!targets.all_folder_path_chains);
+            assert!(targets.folder_ids.is_empty());
         }
     }
 }

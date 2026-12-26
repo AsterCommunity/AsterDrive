@@ -1,56 +1,54 @@
 //! 工作空间 scope 权限缓存。
 
 use crate::runtime::SharedRuntimeState;
-use aster_forge_cache::CacheExt;
+use aster_forge_cache::{CacheExt, CacheGroup, GroupFill, GroupLookup};
 
 use super::CachedTeamAccess;
 
 const TEAM_ACCESS_CACHE_TTL: u64 = 60;
 const ACTOR_USERNAME_CACHE_TTL: u64 = 60;
+const TEAM_ACCESS_CACHE_GROUP: &str = "team_access";
 
-fn team_access_cache_prefix(team_id: i64) -> String {
-    format!("team_access:{team_id}:")
+fn team_access_cache_group(team_id: i64) -> CacheGroup {
+    CacheGroup::new(TEAM_ACCESS_CACHE_GROUP).child(team_id)
 }
 
-fn team_access_cache_key(team_id: i64, user_id: i64) -> String {
-    format!("{}{}", team_access_cache_prefix(team_id), user_id)
+fn team_access_cache_leaf(user_id: i64) -> String {
+    format!("{user_id}")
 }
 
 fn actor_username_cache_key(user_id: i64) -> String {
     format!("actor_username:{user_id}")
 }
 
-pub(super) async fn load_team_access(
+/// Reads a member's cached team access; the returned fill stores a freshly loaded
+/// value only while the team's cache group was not invalidated since this lookup.
+pub(super) async fn lookup_team_access(
     state: &impl SharedRuntimeState,
     team_id: i64,
     user_id: i64,
-) -> Option<CachedTeamAccess> {
+) -> GroupLookup<CachedTeamAccess> {
     state
         .cache()
-        .get::<CachedTeamAccess>(&team_access_cache_key(team_id, user_id))
+        .lookup::<CachedTeamAccess>(&team_access_cache_group(team_id), &team_access_cache_leaf(user_id))
         .await
 }
 
-pub(super) async fn store_team_access(
+pub(super) async fn fill_team_access(
     state: &impl SharedRuntimeState,
-    team_id: i64,
-    user_id: i64,
+    fill: GroupFill,
     access: &CachedTeamAccess,
 ) {
-    state
+    let _stored = state
         .cache()
-        .set(
-            &team_access_cache_key(team_id, user_id),
-            access,
-            Some(TEAM_ACCESS_CACHE_TTL),
-        )
+        .fill(fill, access, Some(TEAM_ACCESS_CACHE_TTL))
         .await;
 }
 
 pub(super) async fn invalidate_team_access_for_team(state: &impl SharedRuntimeState, team_id: i64) {
     state
         .cache()
-        .invalidate_prefix(&team_access_cache_prefix(team_id))
+        .invalidate_group(&team_access_cache_group(team_id))
         .await;
 }
 
@@ -59,9 +57,10 @@ pub(super) async fn invalidate_team_access_for_member(
     team_id: i64,
     user_id: i64,
 ) {
+    let leaf = team_access_cache_leaf(user_id);
     state
         .cache()
-        .delete(&team_access_cache_key(team_id, user_id))
+        .delete_in_group(&team_access_cache_group(team_id), &[&leaf])
         .await;
 }
 
@@ -104,6 +103,24 @@ mod tests {
         }
     }
 
+    async fn store_team_access(
+        state: &impl SharedRuntimeState,
+        team_id: i64,
+        user_id: i64,
+        access: &CachedTeamAccess,
+    ) {
+        let lookup = lookup_team_access(state, team_id, user_id).await;
+        fill_team_access(state, lookup.fill, access).await;
+    }
+
+    async fn load_team_access(
+        state: &impl SharedRuntimeState,
+        team_id: i64,
+        user_id: i64,
+    ) -> Option<CachedTeamAccess> {
+        lookup_team_access(state, team_id, user_id).await.value
+    }
+
     #[tokio::test]
     async fn team_access_member_invalidation_does_not_drop_other_members() {
         let state = CacheOnlyState::new().await;
@@ -123,7 +140,7 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn team_access_team_invalidation_is_prefix_scoped() {
+    async fn team_access_team_invalidation_is_group_scoped() {
         let state = CacheOnlyState::new().await;
 
         store_team_access(&state, 7, 10, &access(7, TeamMemberRole::Member)).await;
