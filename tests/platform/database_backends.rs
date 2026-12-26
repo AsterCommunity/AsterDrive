@@ -10,15 +10,14 @@ use sea_orm::{
 use serde_json::Value;
 use tokio::time::{Duration, timeout};
 
-use aster_drive::db::repository::background_task_repo;
-use aster_drive_migration::{CurrentMigrator, Migrator, MigratorTrait};
+use aster_drive::runtime::PrimaryAppState;
+use aster_drive_migration::{CurrentMigrator, MigratorTrait};
 use aster_drive_model::entities::{
-    background_task, file_blob, file_create_idempotency, folder_tree_operation_member,
+    file_blob, file_create_idempotency, folder_tree_operation_member,
 };
+use aster_drive_model::types::EntityType;
 use aster_drive_model::types::file_blob::FileBlobBacking;
-use aster_drive_model::types::{
-    BackgroundTaskKind, BackgroundTaskStatus, EntityType, StoredTaskPayload, StoredTaskResult,
-};
+use aster_forge_tasks::{NewTask, TaskFilter, TaskKind, TaskKindName};
 
 const OLD_BACKGROUND_TASK_DISPLAY_NAME_LIMIT: usize = 255;
 const EXPANDED_BACKGROUND_TASK_DISPLAY_NAME_LIMIT: usize = 512;
@@ -136,7 +135,7 @@ async fn assert_revision_expected_head_serializes_concurrent_appends(
             pool_size: 1,
             retry_count: 0,
         };
-        aster_drive::db::connect_with_metrics(&config, aster_drive_metrics::NoopMetrics::arc())
+        aster_drive::db::connect_with_metrics(&config, &aster_drive_metrics::NoopMetrics::arc())
             .await
             .unwrap()
     };
@@ -242,7 +241,7 @@ async fn assert_revision_expected_etag_serializes_concurrent_appends(
             pool_size: 1,
             retry_count: 0,
         };
-        aster_drive::db::connect_with_metrics(&config, aster_drive_metrics::NoopMetrics::arc())
+        aster_drive::db::connect_with_metrics(&config, &aster_drive_metrics::NoopMetrics::arc())
             .await
             .unwrap()
     };
@@ -552,7 +551,7 @@ async fn wait_for_database(database_url: &str) {
             };
             match aster_drive::db::connect_with_metrics(
                 &cfg,
-                aster_drive_metrics::NoopMetrics::arc(),
+                &aster_drive_metrics::NoopMetrics::arc(),
             )
             .await
             {
@@ -731,6 +730,7 @@ async fn assert_upload_session_kind_column(db: &DatabaseConnection, backend: DbB
     assert_eq!(is_nullable, "NO");
 }
 
+/// The Forge task table the Drive task queue writes: the expanded display name lives there.
 async fn assert_background_task_display_name_column_len(
     db: &DatabaseConnection,
     backend: DbBackend,
@@ -740,14 +740,14 @@ async fn assert_background_task_display_name_column_len(
             "SELECT character_maximum_length::bigint \
              FROM information_schema.columns \
              WHERE table_schema = 'public' \
-               AND table_name = 'background_tasks' \
+               AND table_name = 'aster_forge_tasks' \
                AND column_name = 'display_name'"
         }
         DbBackend::MySql => {
             "SELECT CAST(CHARACTER_MAXIMUM_LENGTH AS SIGNED) \
              FROM INFORMATION_SCHEMA.COLUMNS \
              WHERE TABLE_SCHEMA = DATABASE() \
-               AND TABLE_NAME = 'background_tasks' \
+               AND TABLE_NAME = 'aster_forge_tasks' \
                AND COLUMN_NAME = 'display_name'"
         }
         backend => panic!("unsupported test database backend: {backend:?}"),
@@ -757,7 +757,7 @@ async fn assert_background_task_display_name_column_len(
         .query_one_raw(Statement::from_string(backend, sql))
         .await
         .unwrap()
-        .expect("background_tasks.display_name column should exist");
+        .expect("aster_forge_tasks.display_name column should exist");
     let max_len: i64 = row.try_get_by_index(0).unwrap();
     assert_eq!(
         max_len,
@@ -765,95 +765,88 @@ async fn assert_background_task_display_name_column_len(
     );
 }
 
-async fn assert_background_task_display_name_accepts_expanded_len(db: &DatabaseConnection) {
-    let now = chrono::Utc::now();
+async fn assert_background_task_display_name_accepts_expanded_len(
+    state: &PrimaryAppState,
+    backend: DbBackend,
+) {
     let display_name = "x".repeat(OLD_BACKGROUND_TASK_DISPLAY_NAME_LIMIT + 1);
     assert!(display_name.len() <= EXPANDED_BACKGROUND_TASK_DISPLAY_NAME_LIMIT);
 
-    let task = background_task_repo::create(
-        db,
-        background_task::ActiveModel {
-            kind: Set(BackgroundTaskKind::SystemRuntime),
-            status: Set(BackgroundTaskStatus::Succeeded),
-            creator_user_id: Set(None),
-            team_id: Set(None),
-            share_id: Set(None),
-            display_name: Set(display_name.clone()),
-            payload_json: Set(StoredTaskPayload(
-                r#"{"task_name":"expanded-display-name-smoke"}"#.to_string(),
-            )),
-            result_json: Set(Some(StoredTaskResult(
-                r#"{"duration_ms":0,"summary":"expanded display name accepted"}"#.to_string(),
-            ))),
-            runtime_json: Set(None),
-            steps_json: Set(None),
-            progress_current: Set(1),
-            progress_total: Set(1),
-            status_text: Set(Some("expanded display name accepted".to_string())),
-            attempt_count: Set(0),
-            max_attempts: Set(1),
-            next_run_at: Set(now),
-            processing_token: Set(0),
-            processing_started_at: Set(None),
-            last_heartbeat_at: Set(None),
-            lease_expires_at: Set(None),
-            started_at: Set(Some(now)),
-            finished_at: Set(Some(now)),
-            last_error: Set(None),
-            failure_can_retry: Set(None),
-            expires_at: Set(now + chrono::Duration::hours(1)),
-            created_at: Set(now),
-            updated_at: Set(now),
-            ..Default::default()
-        },
-    )
-    .await
-    .expect("expanded background task display_name should insert");
+    struct SystemRuntimeSmokeTask;
+    impl TaskKind for SystemRuntimeSmokeTask {
+        const KIND: TaskKindName = TaskKindName::new("expanded_display_name_smoke");
+        type Payload = serde_json::Value;
+        type Output = serde_json::Value;
+    }
+    let filter = TaskFilter {
+        kind: Some(<SystemRuntimeSmokeTask as TaskKind>::KIND),
+        statuses: &[],
+        subject: None,
+    };
+    let before = state
+        .task_queue()
+        .list(&filter, aster_forge_api::PageLimit::new(10, 10), None)
+        .await
+        .expect("task list lookup should succeed")
+        .total;
 
-    assert_eq!(task.display_name, display_name);
+    let ensured = state
+        .task_queue()
+        .ensure(
+            NewTask::<SystemRuntimeSmokeTask>::new(
+                display_name.clone(),
+                serde_json::json!({"task_name":"expanded-display-name-smoke"}),
+            )
+            .target(format!("expanded-display-name-smoke:{backend:?}")),
+        )
+        .await
+        .expect("expanded background task display_name should insert");
+    let task = ensured.task();
+    assert_eq!(task.display_name(), display_name);
+    assert_eq!(
+        state
+            .task_queue()
+            .list(&filter, aster_forge_api::PageLimit::new(10, 10), None,)
+            .await
+            .expect("task list lookup should succeed")
+            .total,
+        before + 1
+    );
 }
 
-async fn assert_folder_tree_staging_primary_key_and_task_cascade(db: &DatabaseConnection) {
-    let now = chrono::Utc::now();
-    let task = background_task_repo::create(
-        db,
-        background_task::ActiveModel {
-            kind: Set(BackgroundTaskKind::FolderTreeMutation),
-            status: Set(BackgroundTaskStatus::Pending),
-            creator_user_id: Set(None),
-            team_id: Set(None),
-            share_id: Set(None),
-            display_name: Set("folder-tree-migration-matrix".to_string()),
-            payload_json: Set(StoredTaskPayload(
-                r#"{"folder_id":1,"operation":"delete"}"#.to_string(),
+async fn assert_folder_tree_staging_primary_key_and_task_cascade(
+    state: &PrimaryAppState,
+    db: &DatabaseConnection,
+) {
+    struct FolderTreeSmokeTask;
+    impl TaskKind for FolderTreeSmokeTask {
+        const KIND: TaskKindName = TaskKindName::new("folder_tree_mutation");
+        type Payload = serde_json::Value;
+        type Output = serde_json::Value;
+    }
+    let ensured = state
+        .task_queue()
+        .ensure(
+            NewTask::<FolderTreeSmokeTask>::new(
+                "folder-tree-migration-matrix",
+                serde_json::json!({"folder_id":1,"operation":"delete"}),
+            )
+            .target(format!(
+                "folder-tree-migration-matrix:{:?}",
+                db.get_database_backend()
             )),
-            result_json: Set(None),
-            runtime_json: Set(None),
-            steps_json: Set(None),
-            progress_current: Set(0),
-            progress_total: Set(0),
-            status_text: Set(None),
-            attempt_count: Set(0),
-            max_attempts: Set(1),
-            next_run_at: Set(now),
-            processing_token: Set(0),
-            processing_started_at: Set(None),
-            last_heartbeat_at: Set(None),
-            lease_expires_at: Set(None),
-            started_at: Set(None),
-            finished_at: Set(None),
-            last_error: Set(None),
-            failure_can_retry: Set(None),
-            expires_at: Set(now + chrono::Duration::hours(1)),
-            created_at: Set(now),
-            updated_at: Set(now),
-            ..Default::default()
-        },
-    )
-    .await
-    .expect("folder-tree migration matrix task should insert");
+        )
+        .await
+        .expect("folder-tree migration matrix task should insert");
+    let task_id = ensured.task().id();
+    let before_members = folder_tree_operation_member::Entity::find()
+        .filter(folder_tree_operation_member::Column::TaskId.eq(task_id))
+        .count(db)
+        .await
+        .expect("folder-tree staging members should count");
+    assert_eq!(before_members, 0);
     let member = || folder_tree_operation_member::ActiveModel {
-        task_id: Set(task.id),
+        task_id: Set(task_id),
         resource_kind: Set(EntityType::Folder),
         resource_id: Set(7001),
     };
@@ -866,7 +859,7 @@ async fn assert_folder_tree_staging_primary_key_and_task_cascade(db: &DatabaseCo
         .await
         .expect_err("the composite staging primary key should reject an exact duplicate");
     folder_tree_operation_member::ActiveModel {
-        task_id: Set(task.id),
+        task_id: Set(task_id),
         resource_kind: Set(EntityType::File),
         resource_id: Set(7001),
     }
@@ -875,20 +868,32 @@ async fn assert_folder_tree_staging_primary_key_and_task_cascade(db: &DatabaseCo
     .expect("resource kind must participate in the composite primary key");
     assert_eq!(
         folder_tree_operation_member::Entity::find()
-            .filter(folder_tree_operation_member::Column::TaskId.eq(task.id))
+            .filter(folder_tree_operation_member::Column::TaskId.eq(task_id))
             .count(db)
             .await
             .expect("folder-tree staging members should count"),
         2
     );
 
-    background_task::Entity::delete_by_id(task.id)
-        .exec(db)
-        .await
-        .expect("folder-tree migration matrix task should delete");
+    // Deleting the Forge task must cascade into the staged members (the foreign key points at
+    // `aster_forge_tasks.id` after the background task import).
+    db.execute_unprepared(&format!(
+        "DELETE FROM aster_forge_tasks WHERE id = {task_id}"
+    ))
+    .await
+    .expect("folder-tree migration matrix task should delete");
+    assert!(
+        state
+            .task_queue()
+            .find(task_id)
+            .await
+            .expect("task lookup should succeed")
+            .is_none(),
+        "deleted task should be gone from the Forge queue"
+    );
     assert_eq!(
         folder_tree_operation_member::Entity::find()
-            .filter(folder_tree_operation_member::Column::TaskId.eq(task.id))
+            .filter(folder_tree_operation_member::Column::TaskId.eq(task_id))
             .count(db)
             .await
             .expect("cascaded folder-tree staging members should count"),
@@ -906,7 +911,7 @@ async fn test_sqlite_transactions_are_serialized_by_single_connection_pool() {
         pool_size: 8,
         retry_count: 0,
     };
-    let db = aster_drive::db::connect_with_metrics(&cfg, aster_drive_metrics::NoopMetrics::arc())
+    let db = aster_drive::db::connect_with_metrics(&cfg, &aster_drive_metrics::NoopMetrics::arc())
         .await
         .unwrap();
 
@@ -939,19 +944,9 @@ async fn test_sqlite_transactions_are_serialized_by_single_connection_pool() {
 
 #[actix_web::test]
 async fn test_sqlite_folder_tree_staging_primary_key_and_task_cascade() {
-    let cfg = aster_drive::config::DatabaseConfig {
-        url: "sqlite::memory:".into(),
-        pool_size: 1,
-        retry_count: 0,
-    };
-    let db = aster_drive::db::connect_with_metrics(&cfg, aster_drive_metrics::NoopMetrics::arc())
-        .await
-        .expect("SQLite folder-tree migration matrix database should connect");
-    Migrator::up(&db, None)
-        .await
-        .expect("SQLite folder-tree migration matrix should apply");
+    let state = aster_drive::runtime::test_support::primary_state().await;
 
-    assert_folder_tree_staging_primary_key_and_task_cascade(&db).await;
+    assert_folder_tree_staging_primary_key_and_task_cascade(&state, state.writer_db()).await;
 }
 
 async fn exercise_backend_smoke(database_url: &str, backend: DbBackend) {
@@ -986,9 +981,9 @@ async fn exercise_backend_smoke(database_url: &str, backend: DbBackend) {
         _ => unreachable!("only postgres/mysql smoke tests use this helper"),
     }
     assert_background_task_display_name_column_len(state.writer_db(), backend).await;
-    assert_background_task_display_name_accepts_expanded_len(state.writer_db()).await;
+    assert_background_task_display_name_accepts_expanded_len(&state, backend).await;
     assert_upload_session_kind_column(state.writer_db(), backend).await;
-    assert_folder_tree_staging_primary_key_and_task_cascade(state.writer_db()).await;
+    assert_folder_tree_staging_primary_key_and_task_cascade(&state, state.writer_db()).await;
 
     let app = create_test_app!(state.clone());
     let (token, _) = register_and_login!(app);
@@ -1378,7 +1373,7 @@ async fn test_postgres_migrations_keep_bounded_backfills_with_single_connection_
         retry_count: 0,
     };
     let database =
-        aster_drive::db::connect_with_metrics(&config, aster_drive_metrics::NoopMetrics::arc())
+        aster_drive::db::connect_with_metrics(&config, &aster_drive_metrics::NoopMetrics::arc())
             .await
             .expect("single-connection PostgreSQL migration pool should connect");
 
@@ -1408,7 +1403,7 @@ async fn assert_remote_node_telemetry_rename_round_trip(database_url: String, ba
         retry_count: 0,
     };
     let database =
-        aster_drive::db::connect_with_metrics(&config, aster_drive_metrics::NoopMetrics::arc())
+        aster_drive::db::connect_with_metrics(&config, &aster_drive_metrics::NoopMetrics::arc())
             .await
             .expect("database migration fixture should connect");
     let migrations = CurrentMigrator::migrations();
@@ -1525,7 +1520,7 @@ async fn test_mysql_smoke_search_and_admin_overview() {
         retry_count: 0,
     };
     let database =
-        aster_drive::db::connect_with_metrics(&config, aster_drive_metrics::NoopMetrics::arc())
+        aster_drive::db::connect_with_metrics(&config, &aster_drive_metrics::NoopMetrics::arc())
             .await
             .expect("MySQL cache configuration test connection should succeed");
     let row = database
@@ -1566,7 +1561,7 @@ async fn test_mysql_blob_publication_adopts_winner_after_snapshot_is_opened() {
         retry_count: 0,
     };
     let competitor =
-        aster_drive::db::connect_with_metrics(&config, aster_drive_metrics::NoopMetrics::arc())
+        aster_drive::db::connect_with_metrics(&config, &aster_drive_metrics::NoopMetrics::arc())
             .await
             .unwrap();
 
@@ -1592,16 +1587,28 @@ async fn test_mysql_blob_publication_adopts_winner_after_snapshot_is_opened() {
             0
         );
 
+        let competitor_txn = aster_forge_db::transaction::begin_write(&competitor)
+            .await
+            .unwrap();
         let winner = match backing {
             FileBlobBacking::Stored => {
-                file_repo::find_or_create_blob(&competitor, hash, 1, policy.id, "objects/winner")
-                    .await
+                file_repo::find_or_create_blob(
+                    &competitor_txn,
+                    hash,
+                    1,
+                    policy.id,
+                    "objects/winner",
+                )
+                .await
             }
             FileBlobBacking::VirtualEmpty => {
-                file_repo::find_or_create_virtual_empty_blob(&competitor, hash, policy.id).await
+                file_repo::find_or_create_virtual_empty_blob(&competitor_txn, hash, policy.id).await
             }
         }
         .unwrap();
+        aster_forge_db::transaction::commit(competitor_txn)
+            .await
+            .unwrap();
         assert!(winner.inserted);
 
         let adopted = match backing {
@@ -1650,7 +1657,7 @@ async fn test_mysql_blob_publication_returns_its_own_generation_after_a_claim() 
         retry_count: 0,
     };
     let competitor =
-        aster_drive::db::connect_with_metrics(&config, aster_drive_metrics::NoopMetrics::arc())
+        aster_drive::db::connect_with_metrics(&config, &aster_drive_metrics::NoopMetrics::arc())
             .await
             .unwrap();
 
@@ -1661,16 +1668,23 @@ async fn test_mysql_blob_publication_returns_its_own_generation_after_a_claim() 
             FileBlobBacking::VirtualEmpty,
         ),
     ] {
+        let competitor_txn = aster_forge_db::transaction::begin_write(&competitor)
+            .await
+            .unwrap();
         let old_generation = match backing {
             FileBlobBacking::Stored => {
-                file_repo::find_or_create_blob(&competitor, hash, 1, policy.id, "objects/old").await
+                file_repo::find_or_create_blob(&competitor_txn, hash, 1, policy.id, "objects/old")
+                    .await
             }
             FileBlobBacking::VirtualEmpty => {
-                file_repo::find_or_create_virtual_empty_blob(&competitor, hash, policy.id).await
+                file_repo::find_or_create_virtual_empty_blob(&competitor_txn, hash, policy.id).await
             }
         }
         .unwrap()
         .model;
+        aster_forge_db::transaction::commit(competitor_txn)
+            .await
+            .unwrap();
 
         #[expect(
             clippy::disallowed_methods,
@@ -1732,11 +1746,11 @@ async fn test_mysql_concurrent_fresh_database_migrations_are_serialized() {
         retry_count: 0,
     };
     let database_a =
-        aster_drive::db::connect_with_metrics(&config, aster_drive_metrics::NoopMetrics::arc())
+        aster_drive::db::connect_with_metrics(&config, &aster_drive_metrics::NoopMetrics::arc())
             .await
             .expect("first MySQL migration connection should succeed");
     let database_b =
-        aster_drive::db::connect_with_metrics(&config, aster_drive_metrics::NoopMetrics::arc())
+        aster_drive::db::connect_with_metrics(&config, &aster_drive_metrics::NoopMetrics::arc())
             .await
             .expect("second MySQL migration connection should succeed");
 

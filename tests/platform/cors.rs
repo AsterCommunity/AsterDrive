@@ -199,15 +199,11 @@ struct CorsMetricsProbe {
     statuses: std::sync::Mutex<Vec<u16>>,
 }
 
-impl aster_forge_metrics::DbMetricsRecorder for CorsMetricsProbe {
+impl aster_forge_metrics::MetricsRecorder for CorsMetricsProbe {
     fn enabled(&self) -> bool {
         true
     }
 
-    fn record_db_query(&self, _: &aster_forge_metrics::DbQueryMetric) {}
-}
-
-impl aster_forge_metrics::MetricsRecorder for CorsMetricsProbe {
     fn record_http_request(&self, _: &str, _: &str, _: &str, status: u16, _: f64) {
         self.statuses.lock().unwrap().push(status);
     }

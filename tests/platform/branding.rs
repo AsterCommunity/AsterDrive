@@ -159,12 +159,12 @@ async fn password_policy_closes_effective_public_registration() {
 #[actix_web::test]
 async fn test_admin_rejects_invalid_frontend_preview_preference() {
     let state = common::setup().await;
-    let db = state.writer_db().clone();
+    let config_store = state.system_config().clone();
     let app = create_test_app!(state);
     let (token, _) = register_and_login!(app);
 
     let key = "frontend_image_preview_preference";
-    let before = aster_drive::db::repository::config_repo::find_by_key(&db, key)
+    let before = aster_drive::db::repository::config_repo::find_by_key(&config_store, key)
         .await
         .expect("config lookup should succeed")
         .expect("frontend preview preference config should exist");
@@ -180,7 +180,7 @@ async fn test_admin_rejects_invalid_frontend_preview_preference() {
     let body: Value = test::read_body_json(resp).await;
     assert!(status.is_client_error(), "{body:#?}");
 
-    let after = aster_drive::db::repository::config_repo::find_by_key(&db, key)
+    let after = aster_drive::db::repository::config_repo::find_by_key(&config_store, key)
         .await
         .expect("config lookup should succeed")
         .expect("frontend preview preference config should exist");
@@ -190,23 +190,10 @@ async fn test_admin_rejects_invalid_frontend_preview_preference() {
 #[actix_web::test]
 async fn test_public_frontend_config_falls_back_for_invalid_preview_preference() {
     let state = common::setup().await;
-    state
-        .runtime_config
-        .apply(aster_forge_db::system_config::Model {
-            id: 9_999,
-            key: "frontend_image_preview_preference".to_string(),
-            value: "sideways".to_string(),
-            value_type: aster_forge_config::system::ConfigValueType::String,
-            requires_restart: false,
-            is_sensitive: false,
-            source: aster_forge_config::system::ConfigSource::System,
-            visibility: aster_forge_config::system::ConfigVisibility::Private,
-            namespace: String::new(),
-            category: String::new(),
-            description: String::new(),
-            updated_at: chrono::Utc::now(),
-            updated_by: None,
-        });
+    state.runtime_config.apply(common::system_config_model(
+        "frontend_image_preview_preference",
+        "sideways",
+    ));
     let app = create_test_app!(state);
 
     let req = test::TestRequest::get()

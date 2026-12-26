@@ -2,25 +2,27 @@
 //!
 //! The table set itself is compared in both directions: for every product entity the
 //! columns of the table the migrations create equal the columns the entity maps, and the
-//! set of tables the migrations create equals the known table surface — every entity plus
-//! the migration artifacts. A migration that drifted from its entity, an entity without
-//! its migration, and a migration table no entity maps fail here with both sides named,
-//! instead of at the first CLI database migration run or runtime query.
+//! set of tables the migrations create equals the known table surface — every mapped entity,
+//! the product tables that exist only in migrations, the Forge-owned tables whose schemas
+//! Forge's own tests cover, and the migration bookkeeping tables. A migration that drifted
+//! from its entity, an entity without its migration, and a migration table outside the known
+//! surface fail here with both sides named, instead of at the first CLI database migration
+//! run or runtime query.
 //!
-//! Scope: every entity listed here, including the Forge-owned ones
-//! (`aster_forge_db::*`), whose schema is covered by Forge's own tests. The companion
-//! unit test (`src/cli/commands/database_migration/plan/tests.rs`) pins `COPY_TABLE_ORDER`
-//! to this same entity surface, so a new entity added here but not to the plan — or the
-//! reverse — fails on its own assertion.
+//! Scope: every entity listed here. The product entity list mirrors the surface
+//! `src/cli/commands/database_migration/plan/tests.rs` pins to `PRODUCT_TABLE_ORDER`; the
+//! Forge tables come from `forge_migrations().tables()`, the same set that feeds the copy
+//! plan. Entities whose tables the Forge adoption migrations drop (`users`, `user_profiles`,
+//! `auth_sessions`, the legacy `external_auth_*` tables, `audit_logs`) are not part of the
+//! migrated schema: `aster_forge_db`'s entity modules were retired with their tables.
 
 use crate::common;
 
 use std::collections::BTreeSet;
 
 use aster_drive_model::entities::{
-    admin_content_access, audit_log, auth_once_state, auth_session, background_task,
-    blob_media_metadata, contact_verification_token, entity_property,
-    external_auth_email_verification_flow, external_auth_identity, external_auth_login_flow,
+    admin_content_access, auth_once_state, background_task_owner, blob_media_metadata,
+    contact_verification_token, entity_property, external_auth_email_verification_flow,
     external_auth_provider, file, file_blob, file_create_idempotency, file_revision,
     file_revision_history, file_revision_property, folder, folder_tree_operation_member,
     follower_enrollment_session, managed_follower, master_binding, mfa_attempt_budget,
@@ -30,8 +32,8 @@ use aster_drive_model::entities::{
     storage_migration_checkpoint, storage_policy, storage_policy_authorization_flow,
     storage_policy_connector_credential, storage_policy_group, storage_policy_group_rule,
     storage_policy_group_rule_target, tag, task_resource_publication, team, team_member,
-    upload_session, upload_session_part, user, user_email_claim, user_invitation, user_profile,
-    webdav_account, wopi_session, workspace_activity,
+    upload_session, upload_session_part, user_email_claim, user_invitation, webdav_account,
+    wopi_session, workspace_activity,
 };
 use sea_orm::{
     ConnectionTrait, DatabaseConnection, DbBackend, EntityName, EntityTrait, IdenStatic, Iterable,
@@ -56,25 +58,20 @@ macro_rules! entity_schema {
     }};
 }
 
-// FIXME: ⚠️ 添加新 entity 时必须同步更新此列表和 `COPY_TABLE_ORDER`
-// (`src/cli/commands/database_migration/plan.rs`,由 `plan/tests.rs` 断言)。
-// Keep every SeaORM Entity here via entity_schema!(module::Entity), such as
-// user::Entity, file::Entity, folder::Entity, and any newly added entity module,
-// so the schema drift test continues to cover the full migration/entity surface.
-/// Enumerate current entities so drift checks cover the complete migrated schema.
-fn all_entity_schemas() -> Vec<EntitySchema> {
+/// The SeaORM entities mapped onto the migrated schema.
+///
+/// FIXME: ⚠️ Adding an entity here also needs it in `PRODUCT_TABLE_ORDER`
+/// (`src/cli/commands/database_migration/plan.rs`, asserted by `plan/tests.rs`), so the copy
+/// plan and this drift check keep covering the same entity surface.
+fn mapped_entity_schemas() -> Vec<EntitySchema> {
     vec![
         entity_schema!(admin_content_access::Entity),
-        entity_schema!(audit_log::Entity),
         entity_schema!(auth_once_state::Entity),
-        entity_schema!(auth_session::Entity),
-        entity_schema!(background_task::Entity),
+        entity_schema!(background_task_owner::Entity),
         entity_schema!(blob_media_metadata::Entity),
         entity_schema!(contact_verification_token::Entity),
         entity_schema!(entity_property::Entity),
         entity_schema!(external_auth_email_verification_flow::Entity),
-        entity_schema!(external_auth_identity::Entity),
-        entity_schema!(external_auth_login_flow::Entity),
         entity_schema!(external_auth_provider::Entity),
         entity_schema!(file::Entity),
         entity_schema!(file_blob::Entity),
@@ -85,7 +82,6 @@ fn all_entity_schemas() -> Vec<EntitySchema> {
         entity_schema!(folder::Entity),
         entity_schema!(folder_tree_operation_member::Entity),
         entity_schema!(follower_enrollment_session::Entity),
-        entity_schema!(aster_forge_db::mail_outbox::Entity),
         entity_schema!(managed_follower::Entity),
         entity_schema!(remote_storage_target::Entity),
         entity_schema!(remote_storage_target_credential::Entity),
@@ -109,24 +105,25 @@ fn all_entity_schemas() -> Vec<EntitySchema> {
         entity_schema!(storage_policy_group::Entity),
         entity_schema!(storage_policy_group_rule::Entity),
         entity_schema!(storage_policy_group_rule_target::Entity),
-        entity_schema!(aster_forge_db::system_config::Entity),
-        entity_schema!(aster_forge_db::runtime_lease::Entity),
-        entity_schema!(aster_forge_db::scheduled_task::Entity),
         entity_schema!(tag::Entity),
         entity_schema!(task_resource_publication::Entity),
         entity_schema!(team::Entity),
         entity_schema!(team_member::Entity),
         entity_schema!(upload_session::Entity),
         entity_schema!(upload_session_part::Entity),
-        entity_schema!(user::Entity),
         entity_schema!(user_email_claim::Entity),
         entity_schema!(user_invitation::Entity),
-        entity_schema!(user_profile::Entity),
         entity_schema!(webdav_account::Entity),
         entity_schema!(wopi_session::Entity),
         entity_schema!(workspace_activity::Entity),
     ]
 }
+
+/// Product tables the migrations create without a SeaORM entity in the model crate: the
+/// reshaped account profile table (`m20261227_000001_import_accounts`) and the per-session
+/// extras beside Forge's session table (`m20261227_000004_session_extras`). The copy plan
+/// lists them as migration-only tables as well.
+const MIGRATION_ONLY_PRODUCT_TABLES: [&str; 2] = ["account_profiles", "auth_session_extras"];
 
 async fn database_columns(
     db: &DatabaseConnection,
@@ -239,7 +236,7 @@ async fn test_entity_columns_match_migrated_database_schema() {
     let db = state.writer_db();
     let mut mismatches = Vec::new();
 
-    for entity in all_entity_schemas() {
+    for entity in mapped_entity_schemas() {
         let actual = database_columns(db, entity.table_name)
             .await
             .unwrap_or_else(|err| panic!("failed to inspect table {}: {err}", entity.table_name));
@@ -273,12 +270,21 @@ async fn test_entity_columns_match_migrated_database_schema() {
     );
 
     // The table set itself is compared in both directions: a migration that creates a
-    // table no entity maps, or an entity whose table the migrations never create, fails
+    // table outside the known surface, or a known table the migrations never create, fails
     // here instead of at the first CLI database migration run.
-    let mut expected_tables: BTreeSet<String> = all_entity_schemas()
+    let mut expected_tables: BTreeSet<String> = mapped_entity_schemas()
         .into_iter()
         .map(|entity| entity.table_name.to_string())
         .collect();
+    expected_tables.extend(
+        MIGRATION_ONLY_PRODUCT_TABLES
+            .into_iter()
+            .map(str::to_string),
+    );
+    let forge_tables = aster_drive_migration::forge_migrations()
+        .tables()
+        .expect("Forge migration sets should assemble");
+    expected_tables.extend(forge_tables.into_iter().map(str::to_string));
     expected_tables.extend(known_migration_artifact_tables(db.get_database_backend()));
 
     let actual_tables = database_tables(db)
@@ -299,12 +305,17 @@ async fn test_entity_columns_match_migrated_database_schema() {
     );
 }
 
-/// Tables a released migration legitimately leaves behind: the SeaORM migrator history
-/// the run itself writes on every backend, and on SQLite the FTS5 virtual tables of the
+/// Tables a released migration legitimately leaves behind: the product and Forge migration
+/// history tables the runs write on every backend, and on SQLite the FTS5 virtual tables of the
 /// entity name search indexes plus their shadow tables (derived from the search table
 /// constants, never hardcoded). A genuinely orphaned table still fails the assertion.
 fn known_migration_artifact_tables(backend: DbBackend) -> BTreeSet<String> {
-    let mut known: BTreeSet<String> = ["seaql_migrations".to_owned()].into_iter().collect();
+    let mut known: BTreeSet<String> = [
+        "seaql_migrations".to_owned(),
+        aster_forge_db_migration::FORGE_MIGRATION_TABLE.to_owned(),
+    ]
+    .into_iter()
+    .collect();
 
     // FTS5 lists the virtual table itself plus one shadow table per suffix in
     // sqlite_master as type='table'; the objects exist on SQLite only.

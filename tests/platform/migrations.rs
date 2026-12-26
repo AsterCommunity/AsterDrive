@@ -48,6 +48,18 @@ const FOLDER_ICONS_MIGRATION: &str = "m20260917_000001_folder_icons";
 const RETIRE_CLAIMED_BLOBS_MIGRATION: &str = "m20261130_000002_retire_claimed_blobs_from_dedup_key";
 const RETIRE_CLAIMED_BLOBS_OLD_INDEX: &str = "idx_file_blobs_hash_policy_backing";
 const RETIRE_CLAIMED_BLOBS_NEW_INDEX: &str = "idx_file_blobs_hash_policy_backing_adoptable";
+/// Product migrations that move each legacy table onto its Forge-owned table and drop the legacy
+/// table. Their `down` refuses (they are one-way), so rollback tests stay below them.
+const IMPORT_SYSTEM_CONFIG_MIGRATION: &str = "m20261226_000001_import_system_config";
+const DISCARD_RUNTIME_LEASES_MIGRATION: &str = "m20261226_000002_discard_runtime_leases";
+const IMPORT_SCHEDULED_TASKS_MIGRATION: &str = "m20261226_000003_import_scheduled_tasks";
+const IMPORT_MAIL_OUTBOX_MIGRATION: &str = "m20261226_000004_import_mail_outbox";
+const IMPORT_AUDIT_LOGS_MIGRATION: &str = "m20261226_000005_import_audit_logs";
+const IMPORT_BACKGROUND_TASKS_MIGRATION: &str = "m20261226_000006_forge_background_tasks";
+const IMPORT_ACCOUNTS_MIGRATION: &str = "m20261227_000001_import_accounts";
+const DISCARD_LEGACY_AUTH_STATE_MIGRATION: &str = "m20261227_000002_discard_legacy_auth_state";
+const IMPORT_EXTERNAL_IDENTITIES_MIGRATION: &str = "m20261227_000003_import_external_identities";
+const SESSION_EXTRAS_MIGRATION: &str = "m20261227_000004_session_extras";
 
 async fn assert_folder_icon_upgrade_on_backend(db: &DatabaseConnection) {
     CurrentMigrator::up(db, Some(steps_before_migration(FOLDER_ICONS_MIGRATION)))
@@ -2710,6 +2722,20 @@ async fn sqlite_index_exists(db: &DatabaseConnection, index_name: &str) -> bool 
     sqlite_table_index_exists(db, "resource_locks", index_name).await
 }
 
+/// Whether an index of `index_name` exists on any SQLite table.
+async fn sqlite_index_exists_anywhere(db: &DatabaseConnection, index_name: &str) -> bool {
+    db.query_all_raw(Statement::from_sql_and_values(
+        DbBackend::Sqlite,
+        "SELECT name FROM sqlite_master WHERE type = 'index' AND name = ?",
+        [index_name.into()],
+    ))
+    .await
+    .expect("sqlite index lookup should load")
+    .into_iter()
+    .next()
+    .is_some()
+}
+
 async fn sqlite_table_index_exists(
     db: &DatabaseConnection,
     table_name: &str,
@@ -2868,13 +2894,99 @@ async fn sqlite_column_is_not_null(
     .unwrap_or(false)
 }
 
-/// Verify forge task runtime schema uses shared tables indexes and dedupe column.
+/// Verify the forged task runtime schema: once the one-way import has run, Forge's shared tables
+/// and indexes exist, the legacy tables are gone, and the task runtime tables carry the shared
+/// contract (dedupe key, namespace/name unique index, next-run index).
 #[tokio::test]
 async fn forge_task_runtime_schema_uses_shared_tables_indexes_and_dedupe_column() {
     let db = setup_historical_schema_before_compat_cleanup().await;
 
-    assert!(sqlite_table_exists(&db, aster_forge_db::RUNTIME_LEASES_TABLE).await);
-    assert!(sqlite_table_exists(&db, aster_forge_db::SCHEDULED_TASKS_TABLE).await);
+    assert!(sqlite_table_exists(&db, "runtime_leases").await);
+    assert!(sqlite_table_exists(&db, "scheduled_tasks").await);
+    assert!(
+        sqlite_table_columns(&db, "background_tasks")
+            .await
+            .iter()
+            .any(|column| column == "dedupe_key")
+    );
+
+    CurrentMigrator::up(&db, None)
+        .await
+        .expect("the Forge import migrations should apply");
+
+    for legacy in ["runtime_leases", "scheduled_tasks", "background_tasks"] {
+        assert!(
+            !sqlite_table_exists(&db, legacy).await,
+            "the import migration should drop legacy table {legacy}"
+        );
+    }
+    for table in [
+        "aster_forge_runtime_leases",
+        "aster_forge_scheduled_tasks",
+        "aster_forge_tasks",
+        "background_task_owners",
+    ] {
+        assert!(
+            sqlite_table_exists(&db, table).await,
+            "Forge migration set should create {table}"
+        );
+    }
+    assert!(
+        sqlite_table_columns(&db, "aster_forge_tasks")
+            .await
+            .iter()
+            .any(|column| column == "dedupe_key")
+    );
+    for (table, index) in [
+        ("aster_forge_tasks", "idx_aster_forge_tasks_dedupe"),
+        (
+            "aster_forge_scheduled_tasks",
+            "idx_aster_forge_scheduled_tasks_namespace_name",
+        ),
+        (
+            "aster_forge_scheduled_tasks",
+            "idx_aster_forge_scheduled_tasks_next_run",
+        ),
+    ] {
+        assert!(
+            sqlite_table_index_exists(&db, table, index).await,
+            "task runtime index {table}.{index} should exist"
+        );
+    }
+}
+
+/// Verify the pre-import task runtime migrations roll back and reapply as one contract.
+#[tokio::test]
+async fn forge_task_runtime_migrations_roll_back_and_reapply_as_one_contract() {
+    let db = setup_historical_schema_before_compat_cleanup().await;
+    let steps = steps_to_roll_back_migration(RUNTIME_LEASES_MIGRATION);
+
+    CurrentMigrator::down(&db, Some(steps))
+        .await
+        .expect("Forge task runtime migrations should roll back");
+    assert!(!sqlite_table_exists(&db, "runtime_leases").await);
+    assert!(!sqlite_table_exists(&db, "scheduled_tasks").await);
+    assert!(
+        !sqlite_table_columns(&db, "background_tasks")
+            .await
+            .iter()
+            .any(|column| column == "dedupe_key")
+    );
+    for index in [
+        "idx_scheduled_tasks_namespace_name_unique",
+        "idx_scheduled_tasks_next_run",
+    ] {
+        assert!(
+            !sqlite_index_exists_anywhere(&db, index).await,
+            "rolled back scheduled task index {index} should be gone"
+        );
+    }
+
+    CurrentMigrator::up(&db, Some(steps))
+        .await
+        .expect("Forge task runtime migrations should reapply");
+    assert!(sqlite_table_exists(&db, "runtime_leases").await);
+    assert!(sqlite_table_exists(&db, "scheduled_tasks").await);
     assert!(
         sqlite_table_columns(&db, "background_tasks")
             .await
@@ -2885,7 +2997,7 @@ async fn forge_task_runtime_schema_uses_shared_tables_indexes_and_dedupe_column(
         sqlite_table_index_exists(
             &db,
             "background_tasks",
-            "idx_background_tasks_dedupe_key_unique",
+            "idx_background_tasks_dedupe_key_unique"
         )
         .await
     );
@@ -2894,44 +3006,10 @@ async fn forge_task_runtime_schema_uses_shared_tables_indexes_and_dedupe_column(
         "idx_scheduled_tasks_next_run",
     ] {
         assert!(
-            sqlite_table_index_exists(&db, aster_forge_db::SCHEDULED_TASKS_TABLE, index).await,
-            "scheduled task index {index} should exist"
+            sqlite_table_index_exists(&db, "scheduled_tasks", index).await,
+            "reapplied scheduled task index {index} should exist"
         );
     }
-}
-
-/// Verify forge task runtime migrations roll back and reapply as one contract.
-#[tokio::test]
-async fn forge_task_runtime_migrations_roll_back_and_reapply_as_one_contract() {
-    let db = setup_historical_schema_before_compat_cleanup().await;
-    let steps = steps_to_roll_back_migration(RUNTIME_LEASES_MIGRATION);
-
-    CurrentMigrator::down(&db, Some(steps))
-        .await
-        .expect("Forge task runtime migrations should roll back");
-    assert!(!sqlite_table_exists(&db, aster_forge_db::RUNTIME_LEASES_TABLE).await);
-    assert!(!sqlite_table_exists(&db, aster_forge_db::SCHEDULED_TASKS_TABLE).await);
-    assert!(
-        !sqlite_table_columns(&db, "background_tasks")
-            .await
-            .iter()
-            .any(|column| column == "dedupe_key")
-    );
-
-    CurrentMigrator::up(
-        &db,
-        Some(steps_before_migration(EXPIRED_STORAGE_COMPAT_MIGRATION)),
-    )
-    .await
-    .expect("Forge task runtime migrations should reapply");
-    assert!(sqlite_table_exists(&db, aster_forge_db::RUNTIME_LEASES_TABLE).await);
-    assert!(sqlite_table_exists(&db, aster_forge_db::SCHEDULED_TASKS_TABLE).await);
-    assert!(
-        sqlite_table_columns(&db, "background_tasks")
-            .await
-            .iter()
-            .any(|column| column == "dedupe_key")
-    );
 }
 
 async fn sqlite_column_type_and_default(
@@ -2988,7 +3066,8 @@ async fn json_text_columns_are_not_null_in_current_schema() {
     }
 }
 
-/// Verify forge audit query indexes are present in current schema.
+/// Verify the Forge audit table carries every query index after the shared audit contract is in
+/// force, and that the one-way import moves legacy rows onto it under `legacy:<id>` keys.
 #[tokio::test]
 async fn forge_audit_query_indexes_are_present_in_current_schema() {
     assert!(
@@ -3000,17 +3079,79 @@ async fn forge_audit_query_indexes_are_present_in_current_schema() {
 
     let db = setup_historical_schema_before_compat_cleanup().await;
     for index in [
-        aster_forge_db::AUDIT_LOG_ACTION_CREATED_USER_INDEX,
-        aster_forge_db::AUDIT_LOG_CREATED_ID_INDEX,
-        aster_forge_db::AUDIT_LOG_USER_CREATED_ID_INDEX,
-        aster_forge_db::AUDIT_LOG_ACTION_CREATED_ID_INDEX,
-        aster_forge_db::AUDIT_LOG_ENTITY_TYPE_CREATED_ID_INDEX,
+        "idx_audit_logs_action_created_user",
+        "idx_audit_logs_created_id",
+        "idx_audit_logs_user_created_id",
+        "idx_audit_logs_action_created_id",
+        "idx_audit_logs_entity_type_created_id",
     ] {
         assert!(
-            sqlite_table_index_exists(&db, aster_forge_db::AUDIT_LOGS_TABLE, index).await,
+            sqlite_table_index_exists(&db, "audit_logs", index).await,
+            "pre-adoption audit table should include {index}"
+        );
+    }
+    db.execute_raw(Statement::from_sql_and_values(
+        DbBackend::Sqlite,
+        "INSERT INTO audit_logs (id, user_id, action, entity_type, ip_address, created_at) VALUES (?, ?, ?, ?, ?, ?)",
+        [
+            9_001_i64.into(),
+            7_i64.into(),
+            "file_upload".into(),
+            "file".into(),
+            "2001:db8::7".into(),
+            chrono::Utc::now().into(),
+        ],
+    ))
+    .await
+    .expect("legacy audit row should insert");
+
+    CurrentMigrator::up(&db, None)
+        .await
+        .expect("Forge migrations and the audit import should apply");
+    assert!(
+        !sqlite_table_exists(&db, "audit_logs").await,
+        "the audit import should drop the legacy audit_logs table"
+    );
+    for index in [
+        "idx_aster_forge_audit_logs_idempotency_key",
+        "idx_aster_forge_audit_logs_created_at",
+        "idx_aster_forge_audit_logs_action",
+        "idx_aster_forge_audit_logs_user_id",
+        "idx_aster_forge_audit_logs_action_created_user",
+        "idx_aster_forge_audit_logs_created_id",
+        "idx_aster_forge_audit_logs_user_created_id",
+        "idx_aster_forge_audit_logs_action_created_id",
+        "idx_aster_forge_audit_logs_entity_type_created_id",
+    ] {
+        assert!(
+            sqlite_table_index_exists(&db, "aster_forge_audit_logs", index).await,
             "current audit schema should include {index}"
         );
     }
+    let (ip_type, _) =
+        sqlite_column_type_and_default(&db, "aster_forge_audit_logs", "ip_address").await;
+    assert_eq!(ip_type.to_ascii_lowercase(), "varchar(128)");
+    let (_, user_id_default) =
+        sqlite_column_type_and_default(&db, "aster_forge_audit_logs", "user_id").await;
+    assert_eq!(user_id_default.as_deref(), Some("0"));
+    let preserved = db
+        .query_one_raw(Statement::from_string(
+            DbBackend::Sqlite,
+            "SELECT id, idempotency_key, user_id, ip_address FROM aster_forge_audit_logs WHERE action = 'file_upload'",
+        ))
+        .await
+        .expect("migrated audit row should load")
+        .expect("migrated audit row should remain");
+    assert_eq!(preserved.try_get_by_index::<i64>(0).unwrap(), 9_001);
+    assert_eq!(
+        preserved.try_get_by_index::<String>(1).unwrap(),
+        "legacy:9001"
+    );
+    assert_eq!(preserved.try_get_by_index::<i64>(2).unwrap(), 7);
+    assert_eq!(
+        preserved.try_get_by_index::<String>(3).unwrap(),
+        "2001:db8::7"
+    );
 }
 
 #[tokio::test]
@@ -3025,13 +3166,9 @@ async fn forge_audit_columns_match_shared_contract_and_preserve_rows() {
     let db = Database::connect("sqlite::memory:")
         .await
         .expect("sqlite memory database should connect");
-    let migration_position = CurrentMigrator::migrations()
-        .iter()
-        .position(|migration| migration.name() == ALIGN_FORGE_AUDIT_CONTRACT_MIGRATION)
-        .expect("Forge audit contract migration should exist");
     CurrentMigrator::up(
         &db,
-        Some(u32::try_from(migration_position).expect("migration count should fit u32")),
+        Some(steps_before_migration(ALIGN_FORGE_AUDIT_CONTRACT_MIGRATION)),
     )
     .await
     .expect("legacy Drive schema should apply");
@@ -3049,9 +3186,15 @@ async fn forge_audit_columns_match_shared_contract_and_preserve_rows() {
     .await
     .expect("legacy audit row should insert");
 
-    CurrentMigrator::up(&db, None)
-        .await
-        .expect("Forge audit contract migrations should apply");
+    CurrentMigrator::up(
+        &db,
+        Some(
+            steps_before_migration(IMPORT_SYSTEM_CONFIG_MIGRATION)
+                - steps_before_migration(ALIGN_FORGE_AUDIT_CONTRACT_MIGRATION),
+        ),
+    )
+    .await
+    .expect("Forge audit contract migrations should apply");
     let (ip_type, _) = sqlite_column_type_and_default(&db, "audit_logs", "ip_address").await;
     assert_eq!(ip_type.to_ascii_lowercase(), "varchar(128)");
     let (_, user_id_default) = sqlite_column_type_and_default(&db, "audit_logs", "user_id").await;
@@ -3076,13 +3219,11 @@ async fn forge_system_config_contract_preserves_rows_and_named_index() {
     let db = Database::connect("sqlite::memory:")
         .await
         .expect("sqlite memory database should connect");
-    let migration_position = CurrentMigrator::migrations()
-        .iter()
-        .position(|migration| migration.name() == ALIGN_FORGE_SYSTEM_CONFIG_CONTRACT_MIGRATION)
-        .expect("Forge system-config contract migration should exist");
     CurrentMigrator::up(
         &db,
-        Some(u32::try_from(migration_position).expect("migration count should fit u32")),
+        Some(steps_before_migration(
+            ALIGN_FORGE_SYSTEM_CONFIG_CONTRACT_MIGRATION,
+        )),
     )
     .await
     .expect("legacy Drive schema should apply");
@@ -3103,23 +3244,22 @@ async fn forge_system_config_contract_preserves_rows_and_named_index() {
     .await
     .expect("legacy system-config row should insert");
 
-    CurrentMigrator::up(&db, None)
-        .await
-        .expect("Forge system-config contract migration should apply");
+    CurrentMigrator::up(
+        &db,
+        Some(
+            steps_before_migration(IMPORT_SYSTEM_CONFIG_MIGRATION)
+                - steps_before_migration(ALIGN_FORGE_SYSTEM_CONFIG_CONTRACT_MIGRATION),
+        ),
+    )
+    .await
+    .expect("Forge system-config contract migration should apply");
     let (namespace_type, _) =
         sqlite_column_type_and_default(&db, "system_config", "namespace").await;
     assert_eq!(namespace_type.to_ascii_lowercase(), "varchar(64)");
     let (description_type, _) =
         sqlite_column_type_and_default(&db, "system_config", "description").await;
     assert_eq!(description_type.to_ascii_lowercase(), "varchar(512)");
-    assert!(
-        sqlite_table_index_exists(
-            &db,
-            aster_forge_db::SYSTEM_CONFIG_TABLE,
-            aster_forge_db::SYSTEM_CONFIG_KEY_UNIQUE_INDEX,
-        )
-        .await
-    );
+    assert!(sqlite_table_index_exists(&db, "system_config", "idx_system_config_key_unique").await);
     assert!(sqlite_table_index_exists(&db, "system_config", "idx_system_config_visibility").await);
     let preserved = db
         .query_one_raw(Statement::from_string(
@@ -3132,6 +3272,33 @@ async fn forge_system_config_contract_preserves_rows_and_named_index() {
     assert_eq!(preserved.try_get_by_index::<String>(0).unwrap(), "enabled");
     assert_eq!(preserved.try_get_by_index::<String>(1).unwrap(), "public");
     assert_eq!(preserved.try_get_by_index::<String>(2).unwrap(), "drive");
+
+    CurrentMigrator::up(&db, None)
+        .await
+        .expect("the system-config import should apply");
+    assert!(
+        !sqlite_table_exists(&db, "system_config").await,
+        "the import should drop the legacy system_config table"
+    );
+    assert!(
+        sqlite_table_index_exists(
+            &db,
+            "aster_forge_system_config",
+            "idx_aster_forge_system_config_key_unique",
+        )
+        .await
+    );
+    let imported = db
+        .query_one_raw(Statement::from_string(
+            DbBackend::Sqlite,
+            "SELECT value, visibility, namespace FROM aster_forge_system_config WHERE key = 'custom.viewer'",
+        ))
+        .await
+        .expect("imported system-config row should load")
+        .expect("imported system-config row should remain");
+    assert_eq!(imported.try_get_by_index::<String>(0).unwrap(), "enabled");
+    assert_eq!(imported.try_get_by_index::<String>(1).unwrap(), "public");
+    assert_eq!(imported.try_get_by_index::<String>(2).unwrap(), "drive");
 }
 
 #[tokio::test]
@@ -3139,13 +3306,11 @@ async fn forge_mail_outbox_contract_preserves_rows_and_named_indexes() {
     let db = Database::connect("sqlite::memory:")
         .await
         .expect("sqlite memory database should connect");
-    let migration_position = CurrentMigrator::migrations()
-        .iter()
-        .position(|migration| migration.name() == ALIGN_FORGE_MAIL_OUTBOX_CONTRACT_MIGRATION)
-        .expect("Forge mail-outbox contract migration should exist");
     CurrentMigrator::up(
         &db,
-        Some(u32::try_from(migration_position).expect("migration count should fit u32")),
+        Some(steps_before_migration(
+            ALIGN_FORGE_MAIL_OUTBOX_CONTRACT_MIGRATION,
+        )),
     )
     .await
     .expect("legacy Drive schema should apply");
@@ -3167,9 +3332,15 @@ async fn forge_mail_outbox_contract_preserves_rows_and_named_indexes() {
     .await
     .expect("legacy mail-outbox row should insert");
 
-    CurrentMigrator::up(&db, None)
-        .await
-        .expect("Forge mail-outbox contract migration should apply");
+    CurrentMigrator::up(
+        &db,
+        Some(
+            steps_before_migration(IMPORT_SYSTEM_CONFIG_MIGRATION)
+                - steps_before_migration(ALIGN_FORGE_MAIL_OUTBOX_CONTRACT_MIGRATION),
+        ),
+    )
+    .await
+    .expect("Forge mail-outbox contract migration should apply");
     let (template_code_type, _) =
         sqlite_column_type_and_default(&db, "mail_outbox", "template_code").await;
     assert_eq!(template_code_type.to_ascii_lowercase(), "varchar(64)");
@@ -3202,6 +3373,128 @@ async fn forge_mail_outbox_contract_preserves_rows_and_named_indexes() {
     );
     assert_eq!(preserved.try_get_by_index::<String>(3).unwrap(), "retry");
     assert_eq!(preserved.try_get_by_index::<i32>(4).unwrap(), 2);
+
+    CurrentMigrator::up(&db, None)
+        .await
+        .expect("the mail-outbox import should apply");
+    assert!(
+        !sqlite_table_exists(&db, "mail_outbox").await,
+        "the import should drop the legacy mail_outbox table"
+    );
+    for index in [
+        "idx_aster_forge_mail_outbox_idempotency_key",
+        "idx_aster_forge_mail_outbox_due",
+        "idx_aster_forge_mail_outbox_processing",
+        "idx_aster_forge_mail_outbox_sent_at",
+        "idx_aster_forge_mail_outbox_supersede",
+    ] {
+        assert!(
+            sqlite_table_index_exists(&db, "aster_forge_mail_outbox", index).await,
+            "current mail-outbox schema should include {index}"
+        );
+    }
+    let imported = db
+        .query_one_raw(Statement::from_string(
+            DbBackend::Sqlite,
+            "SELECT idempotency_key, template_code, to_address, payload_json, status, attempt_count FROM aster_forge_mail_outbox WHERE to_address = 'invitee@example.com'",
+        ))
+        .await
+        .expect("imported mail-outbox row should load")
+        .expect("imported mail-outbox row should remain");
+    assert_eq!(imported.try_get_by_index::<String>(0).unwrap(), "legacy:1");
+    assert_eq!(
+        imported.try_get_by_index::<String>(1).unwrap(),
+        "user_invitation"
+    );
+    assert_eq!(
+        imported.try_get_by_index::<String>(2).unwrap(),
+        "invitee@example.com"
+    );
+    assert_eq!(
+        imported.try_get_by_index::<String>(3).unwrap(),
+        r#"{"token":"preserved"}"#
+    );
+    assert_eq!(imported.try_get_by_index::<String>(4).unwrap(), "retry");
+    assert_eq!(imported.try_get_by_index::<i32>(5).unwrap(), 2);
+}
+
+/// The Forge import migrations are one-way: after a full run the legacy tables are dropped, the
+/// Forge-owned tables are in place, and rolling back into the import sequence is refused.
+#[tokio::test]
+async fn forge_import_migrations_are_one_way_and_drop_legacy_tables() {
+    let db = Database::connect("sqlite::memory:")
+        .await
+        .expect("sqlite memory database should connect");
+    CurrentMigrator::up(&db, None)
+        .await
+        .expect("fresh migrations should apply");
+
+    for legacy in [
+        "audit_logs",
+        "background_tasks",
+        "external_auth_identities",
+        "external_auth_login_flows",
+        "external_auth_email_verification_flows",
+        "mail_outbox",
+        "runtime_leases",
+        "scheduled_tasks",
+        "system_config",
+        "users",
+        "user_profiles",
+        "auth_sessions",
+    ] {
+        assert!(
+            !sqlite_table_exists(&db, legacy).await,
+            "the Forge import migrations should drop legacy table {legacy}"
+        );
+    }
+    for table in [
+        "aster_forge_audit_logs",
+        "aster_forge_mail_outbox",
+        "aster_forge_runtime_leases",
+        "aster_forge_scheduled_tasks",
+        "aster_forge_system_config",
+        "aster_forge_tasks",
+        "aster_forge_auth_accounts",
+        "aster_forge_external_auth_identities",
+        "account_profiles",
+        "auth_session_extras",
+        "background_task_owners",
+    ] {
+        assert!(
+            sqlite_table_exists(&db, table).await,
+            "current schema should include {table}"
+        );
+    }
+
+    let manager = aster_drive_migration::SchemaManager::new(&db);
+    for migration_name in [
+        IMPORT_SYSTEM_CONFIG_MIGRATION,
+        DISCARD_RUNTIME_LEASES_MIGRATION,
+        IMPORT_SCHEDULED_TASKS_MIGRATION,
+        IMPORT_MAIL_OUTBOX_MIGRATION,
+        IMPORT_AUDIT_LOGS_MIGRATION,
+        IMPORT_BACKGROUND_TASKS_MIGRATION,
+        IMPORT_ACCOUNTS_MIGRATION,
+        DISCARD_LEGACY_AUTH_STATE_MIGRATION,
+        IMPORT_EXTERNAL_IDENTITIES_MIGRATION,
+        SESSION_EXTRAS_MIGRATION,
+    ] {
+        let migration = CurrentMigrator::migrations()
+            .into_iter()
+            .find(|candidate| candidate.name() == migration_name)
+            .unwrap_or_else(|| panic!("{migration_name} should be registered"));
+        let error = migration
+            .down(&manager)
+            .await
+            .expect_err("Forge import migrations must refuse rollback");
+        assert!(
+            error.to_string().contains("restore a pre-upgrade backup")
+                || error.to_string().contains("irreversible")
+                || error.to_string().contains("one-way"),
+            "{migration_name}: unexpected refusal {error}"
+        );
+    }
 }
 
 /// Verify upload session object field migration renames legacy columns.
