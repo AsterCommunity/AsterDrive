@@ -127,10 +127,11 @@ async fn main() -> std::io::Result<()> {
             .init(loaded_config.notes)
             .map_err(io_other)?,
     );
-    let _logging_health: aster_drive::api::routes::health::LoggingHealth = {
+    let logging_health: aster_drive::api::routes::health::LoggingHealth = {
         let logging = std::sync::Arc::clone(&logging);
         std::sync::Arc::new(move || logging.sink_health())
     };
+    aster_drive::api::routes::health::install_process_logging_health(logging_health);
     tracing::info!(path = %config_location.path().display(), "configuration loaded");
     tracing::info!(
         version = env!("CARGO_PKG_VERSION"),

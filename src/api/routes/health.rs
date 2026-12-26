@@ -28,10 +28,20 @@ const READY_LOGGING_UNAVAILABLE_MESSAGE: &str = "Log output sink degraded";
 /// capture.
 pub type LoggingHealth = Arc<dyn Fn() -> SinkHealth + Send + Sync>;
 
+/// The process entrypoint's reader, for readiness probes that run outside the app-data
+/// registration (the runtime state carries no logging handle). Installing once is enough: the
+/// closure reads the guard's live counters on every call.
+static PROCESS_LOGGING_HEALTH: std::sync::OnceLock<LoggingHealth> = std::sync::OnceLock::new();
+
+/// Makes `health` the process-wide logging health reader for readiness probes.
+pub fn install_process_logging_health(health: LoggingHealth) {
+    let _ = PROCESS_LOGGING_HEALTH.set(health);
+}
+
 /// Checks the process log outputs' health: zero dropped lines and zero refused writes is
 /// healthy; any non-zero counter is degraded and readiness fails.
 fn check_logging_health(logging: Option<&LoggingHealth>) -> Result<(), SinkHealth> {
-    let Some(logging) = logging else {
+    let Some(logging) = logging.or_else(|| PROCESS_LOGGING_HEALTH.get()) else {
         return Ok(());
     };
     let health = logging();

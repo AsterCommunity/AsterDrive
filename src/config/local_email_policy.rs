@@ -1,6 +1,5 @@
 //! 本地账号邮箱 allowlist/blocklist 策略：注册、改绑等流程的邮箱准入判定。
 
-use aster_forge_config::system::ConfigValueType;
 use aster_forge_validation::email::policy::{EmailPolicyList, normalized_email_and_domain};
 
 use crate::api::api_error_code::ApiErrorCode;
