@@ -234,8 +234,10 @@ fn load_read_only_from_path(
     Ok(config)
 }
 
-fn map_forge_config_error(error: aster_forge_config::ConfigCoreError) -> AsterError {
-    AsterError::config_error(error.to_string())
+/// The loader only runs at startup and in the CLI, so its refusal carries the operator detail
+/// (the section, key and cause) that `Display` hides. Never route this error to a client.
+pub(crate) fn map_forge_config_error(error: aster_forge_config::ConfigCoreError) -> AsterError {
+    AsterError::config_error(error.operator_detail().to_string())
 }
 
 fn ensure_default_config_exists(config_path: &Path, default: &Config) -> Result<bool> {

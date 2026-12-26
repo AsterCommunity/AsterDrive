@@ -62,11 +62,14 @@ impl ValidatableConfig for Config {
         if issues.is_empty() {
             Ok(())
         } else {
-            Err(ConfigCoreError::invalid_value(format!(
-                "invalid deployment profile '{}': {}",
-                self.deployment.profile.as_str(),
-                issues.join("; ")
-            )))
+            Err(ConfigCoreError::invalid_section(
+                "deployment",
+                crate::errors::AsterError::config_error(format!(
+                    "invalid deployment profile '{}': {}",
+                    self.deployment.profile.as_str(),
+                    issues.join("; ")
+                )),
+            ))
         }
     }
 }
@@ -351,7 +354,7 @@ impl ValidatableConfig for DatabaseConfig {
 impl ValidatableConfig for AuthConfig {
     fn validate(&self) -> aster_forge_config::Result<()> {
         self.validate()
-            .map_err(|error| ConfigCoreError::invalid_value(error.message().to_string()))
+            .map_err(|error| ConfigCoreError::invalid_section("auth", error))
     }
 }
 

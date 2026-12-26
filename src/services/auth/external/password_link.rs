@@ -7,7 +7,7 @@ use crate::errors::{AsterError, Result};
 use crate::runtime::SharedRuntimeState;
 use crate::services::auth::flow::{AuthFlowState, external_recovery_snapshot};
 use crate::services::auth::local;
-use aster_forge_external_auth::normalize as external_auth_normalize;
+use aster_forge_external_auth::provider::normalize as external_auth_normalize;
 
 use super::{
     ExternalAuthPasswordLinkRequest, ExternalAuthPasswordLinkResult, ExternalAuthPrimaryLogin,

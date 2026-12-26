@@ -99,7 +99,13 @@ pub async fn primary_ready(
     state: web::Data<PrimaryAppState>,
     role: Option<web::Data<crate::runtime::role::RoleHealth>>,
 ) -> HttpResponse {
-    if let Err(error) = aster_forge_db::ping_database(state.get_ref().writer_db()).await {
+    if let Err(error) = state
+        .get_ref()
+        .writer_db()
+        .ping()
+        .await
+        .map_err(crate::errors::AsterError::from)
+    {
         state.metrics.forge_recorder().role_readiness(false);
         return ready_database_error(error);
     }
@@ -131,7 +137,13 @@ pub async fn primary_ready(
 /// Follower readiness probe: checks database, cache, and the follower storage
 /// binding before reporting ready.
 pub async fn follower_ready(state: web::Data<FollowerAppState>) -> HttpResponse {
-    if let Err(error) = aster_forge_db::ping_database(state.get_ref().writer_db()).await {
+    if let Err(error) = state
+        .get_ref()
+        .writer_db()
+        .ping()
+        .await
+        .map_err(crate::errors::AsterError::from)
+    {
         state.metrics.forge_recorder().role_readiness(false);
         return ready_database_error(error);
     }
@@ -320,7 +332,7 @@ mod tests {
             if self.healthy {
                 Ok(())
             } else {
-                Err(CacheError::RedisHealthCheck("probe failed".to_string()))
+                Err(CacheError::RedisHealthCheckTimeout { timeout_ms: 50 })
             }
         }
 

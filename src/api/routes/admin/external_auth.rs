@@ -17,7 +17,7 @@ use aster_forge_api::LimitQuery;
 #[cfg(all(debug_assertions, feature = "openapi"))]
 use aster_forge_api::{CursorPage, StringIdCursor};
 #[cfg(feature = "openapi")]
-use aster_forge_external_auth::ExternalAuthProviderTestResult;
+use aster_forge_external_auth::provider::ExternalAuthProviderTestResult;
 use serde::Serialize;
 
 fn request_origin(
@@ -271,9 +271,9 @@ pub async fn test_external_auth_provider_params(
     let input = body.into_inner();
     let provider_kind = input.provider_kind.as_str();
     let registry = req
-        .app_data::<web::Data<aster_forge_external_auth::ExternalAuthProviderRegistry>>()
+        .app_data::<web::Data<aster_forge_external_auth::provider::ExternalAuthProviderRegistry>>()
         .map(|data| data.get_ref())
-        .unwrap_or_else(|| aster_forge_external_auth::default_registry());
+        .unwrap_or_else(|| aster_forge_external_auth::provider::default_registry());
     let result = external::test_provider_params(state.get_ref(), registry, input).await;
     let success = result.is_ok();
     let ctx = audit::AuditContext::from_request(&req, &claims);
@@ -323,9 +323,9 @@ pub async fn test_external_auth_provider(
     let provider =
         external::get_admin_provider(state.get_ref(), request_origin(state.get_ref(), &req)?, *path).await?;
     let registry = req
-        .app_data::<web::Data<aster_forge_external_auth::ExternalAuthProviderRegistry>>()
+        .app_data::<web::Data<aster_forge_external_auth::provider::ExternalAuthProviderRegistry>>()
         .map(|data| data.get_ref())
-        .unwrap_or_else(|| aster_forge_external_auth::default_registry());
+        .unwrap_or_else(|| aster_forge_external_auth::provider::default_registry());
     let result = external::test_provider(state.get_ref(), registry, *path).await?;
     let ctx = audit::AuditContext::from_request(&req, &claims);
     audit::log_with_details(

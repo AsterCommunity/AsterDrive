@@ -11,9 +11,9 @@ use crate::services::auth::flow::{
 };
 use aster_drive_model::entities::external_auth_login_flow;
 use aster_forge_crypto as hash;
-use aster_forge_external_auth::{
-    ExternalAuthCallback, ExternalAuthProviderKind, ExternalAuthProviderRegistry,
-    normalize as external_auth_normalize,
+use aster_forge_external_auth::flow::ExternalAuthCallback;
+use aster_forge_external_auth::provider::{
+    ExternalAuthProviderKind, ExternalAuthProviderRegistry, normalize as external_auth_normalize,
 };
 use aster_forge_utils::numbers::u64_to_i64;
 

@@ -12,9 +12,12 @@ pub(super) trait TaskRetryPolicy {
 
 pub(super) fn default_retry_class(error: &AsterError) -> TaskRetryClass {
     match error {
-        AsterError::DatabaseConnection(_) | AsterError::RateLimited(_) => TaskRetryClass::Auto,
+        AsterError::DatabaseConnection(_)
+        | AsterError::RateLimited(_)
+        | AsterError::ExternalAuthProviderUnavailable(_) => TaskRetryClass::Auto,
         AsterError::DatabaseOperation(_)
         | AsterError::ConfigError(_)
+        | AsterError::ExternalAuthProviderInvalid(_)
         | AsterError::InternalError(_) => TaskRetryClass::Manual,
         AsterError::StorageQuotaExceeded(_)
         | AsterError::ResourceLocked(_)
@@ -70,6 +73,7 @@ pub(super) fn default_retry_class(error: &AsterError) -> TaskRetryClass {
         | AsterError::UploadAssembling(_)
         | AsterError::UploadTargetCapacityInsufficient(_)
         | AsterError::UploadStagingCapacityInsufficient(_)
+        | AsterError::TaskInterrupted(_)
         | AsterError::OperationResourceLimitExceeded(_) => TaskRetryClass::Never,
     }
 }

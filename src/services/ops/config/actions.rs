@@ -291,8 +291,10 @@ async fn execute_mail_action(
         ConfigActionType::SendTestEmail => {
             let actor = user_repo::find_by_id(state.writer_db(), actor_user_id).await?;
             let requested_target = target_email.unwrap_or(&actor.email);
-            let normalized_target =
-                aster_forge_mail::normalize_mail_address_config_value(requested_target)?;
+            let normalized_target = requested_target
+                .parse::<aster_forge_mail::MailFromAddress>()
+                .map(|address| address.into_string())
+                .map_err(|error| AsterError::validation_error(error.to_string()))?;
             if normalized_target.is_empty() {
                 return Err(AsterError::validation_error("target_email is required"));
             }

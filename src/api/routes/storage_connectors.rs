@@ -38,7 +38,9 @@ pub(crate) async fn get_connector_icon(
     path: web::Path<String>,
     query: web::Query<IconQuery>,
 ) -> Result<HttpResponse> {
-    let connector_id = ConnectorId::declared(path.into_inner());
+    let Ok(connector_id) = ConnectorId::parse(&path.into_inner()) else {
+        return Ok(HttpResponse::NotFound().finish());
+    };
     let Some(icon) = state.driver_registry().connectors().icon(&connector_id) else {
         return Ok(HttpResponse::NotFound().finish());
     };

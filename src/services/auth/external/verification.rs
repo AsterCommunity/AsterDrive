@@ -16,7 +16,7 @@ use crate::services::auth::flow::{
 use crate::services::commit_effects::CommitEffects;
 use crate::services::{mail::outbox, mail::sender, mail::template::MailTemplatePayload};
 use aster_drive_model::entities::{external_auth_email_verification_flow, external_auth_provider};
-use aster_forge_external_auth::normalize as external_auth_normalize;
+use aster_forge_external_auth::provider::normalize as external_auth_normalize;
 use aster_forge_utils::numbers::u64_to_i64;
 
 use super::normalize::normalize_email_for_external_auth;

@@ -11,14 +11,16 @@ use aster_drive_model::types::external_auth_provider::{
 use aster_forge_api::NullablePatch;
 use aster_forge_api::{CursorPage, PageLimit, StringIdCursor};
 use aster_forge_db::transaction;
-use aster_forge_external_auth::providers::microsoft::{
+use aster_forge_external_auth::provider::microsoft::{
     normalize_microsoft_tenant_input, normalize_microsoft_tenant_or_issuer_url,
 };
-use aster_forge_external_auth::{
+use aster_forge_external_auth::provider::normalize::EndpointRequirement;
+use aster_forge_external_auth::provider::{
     ExternalAuthProviderConfig, ExternalAuthProviderDescriptor, ExternalAuthProviderKind,
     ExternalAuthProviderOptions, ExternalAuthProviderRegistry, ExternalAuthProviderTestResult,
-    MicrosoftExternalAuthProviderOptions, default_registry, normalize as external_auth_normalize,
-    parse_external_auth_provider_options, serialize_external_auth_provider_options,
+    MicrosoftExternalAuthProviderOptions, ProviderEndpoint, default_registry,
+    normalize as external_auth_normalize, parse_external_auth_provider_options,
+    serialize_external_auth_provider_options,
 };
 use aster_forge_utils::id;
 
@@ -188,7 +190,10 @@ fn admin_provider_options(
     raw_options: &str,
     legacy_issuer_url: Option<&str>,
 ) -> Result<ExternalAuthProviderOptions> {
-    let mut options = parse_external_auth_provider_options(raw_options);
+    // Admin input, not a stored row: a malformed document is the request's fault.
+    let mut options = parse_external_auth_provider_options(raw_options).map_err(|_| {
+        AsterError::validation_error("external auth provider options must be a JSON object")
+    })?;
     if provider_kind == ExternalAuthProviderKind::Microsoft && options.microsoft.is_none() {
         let Some(legacy_issuer_url) = legacy_issuer_url else {
             return normalize_provider_options(provider_kind, options);
@@ -242,7 +247,7 @@ pub(super) fn external_auth_provider_config(
         key: provider.key.clone(),
         provider_kind: provider.provider_kind,
         protocol: provider.protocol,
-        options: parse_external_auth_provider_options(provider.options.as_ref()),
+        options: parse_external_auth_provider_options(provider.options.as_ref())?,
         issuer_url: provider.issuer_url.clone(),
         authorization_url: provider.authorization_url.clone(),
         token_url: provider.token_url.clone(),
@@ -284,28 +289,25 @@ fn external_auth_provider_config_from_test_params(
         issuer_url: normalize_provider_issuer_url_input(
             input.provider_kind,
             input.issuer_url,
-            descriptor.issuer_url_required,
+            descriptor.requirement(ProviderEndpoint::Issuer),
             true,
         )?,
         authorization_url: external_auth_normalize::normalize_manual_endpoint_input(
             input.authorization_url,
             "authorization_url",
-            descriptor.authorization_url_required,
-            descriptor.manual_endpoint_configuration_supported,
+            descriptor.requirement(ProviderEndpoint::Authorization),
             super::EXTERNAL_AUTH_URL_MAX_LEN,
         )?,
         token_url: external_auth_normalize::normalize_manual_endpoint_input(
             input.token_url,
             "token_url",
-            descriptor.token_url_required,
-            descriptor.manual_endpoint_configuration_supported,
+            descriptor.requirement(ProviderEndpoint::Token),
             super::EXTERNAL_AUTH_URL_MAX_LEN,
         )?,
         userinfo_url: external_auth_normalize::normalize_manual_endpoint_input(
             input.userinfo_url,
             "userinfo_url",
-            descriptor.userinfo_url_required,
-            descriptor.manual_endpoint_configuration_supported,
+            descriptor.requirement(ProviderEndpoint::Userinfo),
             super::EXTERNAL_AUTH_URL_MAX_LEN,
         )?,
         client_id: external_auth_normalize::normalize_required_field(
@@ -338,14 +340,14 @@ fn external_auth_provider_config_from_test_params(
 fn normalize_provider_issuer_url_input(
     provider_kind: ExternalAuthProviderKind,
     value: Option<String>,
-    required: bool,
+    requirement: EndpointRequirement,
     allow_test_override: bool,
 ) -> Result<Option<String>> {
     match provider_kind {
         ExternalAuthProviderKind::Oidc | ExternalAuthProviderKind::GenericOAuth2 => {
             Ok(external_auth_normalize::normalize_issuer_url_input(
                 value,
-                required,
+                requirement,
                 super::EXTERNAL_AUTH_IDENTITY_NAMESPACE_MAX_LEN,
             )?)
         }
@@ -585,28 +587,25 @@ pub async fn create_provider(
     let issuer_url = normalize_provider_issuer_url_input(
         provider_kind,
         legacy_issuer_url,
-        descriptor.issuer_url_required,
+        descriptor.requirement(ProviderEndpoint::Issuer),
         false,
     )?;
     let authorization_url = external_auth_normalize::normalize_manual_endpoint_input(
         input.authorization_url,
         "authorization_url",
-        descriptor.authorization_url_required,
-        descriptor.manual_endpoint_configuration_supported,
+        descriptor.requirement(ProviderEndpoint::Authorization),
         super::EXTERNAL_AUTH_URL_MAX_LEN,
     )?;
     let token_url = external_auth_normalize::normalize_manual_endpoint_input(
         input.token_url,
         "token_url",
-        descriptor.token_url_required,
-        descriptor.manual_endpoint_configuration_supported,
+        descriptor.requirement(ProviderEndpoint::Token),
         super::EXTERNAL_AUTH_URL_MAX_LEN,
     )?;
     let userinfo_url = external_auth_normalize::normalize_manual_endpoint_input(
         input.userinfo_url,
         "userinfo_url",
-        descriptor.userinfo_url_required,
-        descriptor.manual_endpoint_configuration_supported,
+        descriptor.requirement(ProviderEndpoint::Userinfo),
         super::EXTERNAL_AUTH_URL_MAX_LEN,
     )?;
     let client_id =
@@ -723,7 +722,7 @@ pub async fn update_provider(
         active.issuer_url = Set(normalize_provider_issuer_url_input(
             existing.provider_kind,
             issuer_url,
-            descriptor.issuer_url_required,
+            descriptor.requirement(ProviderEndpoint::Issuer),
             false,
         )?);
     }
@@ -738,8 +737,7 @@ pub async fn update_provider(
         active.authorization_url = Set(external_auth_normalize::normalize_manual_endpoint_input(
             authorization_url,
             "authorization_url",
-            descriptor.authorization_url_required,
-            descriptor.manual_endpoint_configuration_supported,
+            descriptor.requirement(ProviderEndpoint::Authorization),
             super::EXTERNAL_AUTH_URL_MAX_LEN,
         )?);
     }
@@ -747,8 +745,7 @@ pub async fn update_provider(
         active.token_url = Set(external_auth_normalize::normalize_manual_endpoint_input(
             token_url,
             "token_url",
-            descriptor.token_url_required,
-            descriptor.manual_endpoint_configuration_supported,
+            descriptor.requirement(ProviderEndpoint::Token),
             super::EXTERNAL_AUTH_URL_MAX_LEN,
         )?);
     }
@@ -756,8 +753,7 @@ pub async fn update_provider(
         active.userinfo_url = Set(external_auth_normalize::normalize_manual_endpoint_input(
             userinfo_url,
             "userinfo_url",
-            descriptor.userinfo_url_required,
-            descriptor.manual_endpoint_configuration_supported,
+            descriptor.requirement(ProviderEndpoint::Userinfo),
             super::EXTERNAL_AUTH_URL_MAX_LEN,
         )?);
     }
@@ -942,9 +938,11 @@ pub async fn test_provider(
     let provider = external_auth_provider_repo::find_by_id(state.writer_db(), id).await?;
     let runtime_provider = external_auth_provider_config(&provider)?;
     let result = registry
-        .driver_for_provider(&runtime_provider)?
+        .driver_for_provider(&runtime_provider)
+        .map_err(map_provider_test_error)?
         .test_provider(&runtime_provider)
-        .await?;
+        .await
+        .map_err(map_provider_test_error)?;
     external_auth_provider_repo::touch_updated_at(state.writer_db(), id, Utc::now()).await?;
     Ok(result)
 }
@@ -958,9 +956,24 @@ pub async fn test_provider_params(
 ) -> Result<ExternalAuthProviderTestResult> {
     let provider = external_auth_provider_config_from_test_params(input)?;
     Ok(registry
-        .driver_for_provider(&provider)?
+        .driver_for_provider(&provider)
+        .map_err(map_provider_test_error)?
         .test_provider(&provider)
-        .await?)
+        .await
+        .map_err(map_provider_test_error)?)
+}
+
+/// Administrator provider tests report a wrong reply or configuration as a validation error:
+/// the administrator can fix the submitted settings, while a provider outage stays a service
+/// unavailable from [`From<ExternalAuthError>`].
+fn map_provider_test_error(error: aster_forge_external_auth::ExternalAuthError) -> AsterError {
+    use aster_forge_external_auth::ExternalAuthError as E;
+    if let E::Provider(failure) = &error
+        && failure.class() == aster_forge_external_auth::ProviderFailureClass::Invalid
+    {
+        return AsterError::validation_error(error.to_string());
+    }
+    AsterError::from(error)
 }
 
 #[cfg(test)]

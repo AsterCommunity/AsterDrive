@@ -192,8 +192,8 @@ fn oidc_external_auth_provider_model(
         key: Set(key.to_string()),
         display_name: Set(format!("{key} provider")),
         icon_url: Set(None),
-        provider_kind: Set(aster_forge_external_auth::ExternalAuthProviderKind::Oidc),
-        protocol: Set(aster_forge_external_auth::ExternalAuthProtocol::Oidc),
+        provider_kind: Set(aster_forge_external_auth::provider::ExternalAuthProviderKind::Oidc),
+        protocol: Set(aster_forge_external_auth::provider::ExternalAuthProtocol::Oidc),
         options: Set(
             aster_drive_model::types::external_auth_provider::StoredExternalAuthProviderOptions::empty(),
         ),
@@ -228,7 +228,7 @@ pub fn microsoft_external_auth_provider_model(
     enabled: bool,
 ) -> external_auth_provider::ActiveModel {
     external_auth_provider::ActiveModel {
-        provider_kind: Set(aster_forge_external_auth::ExternalAuthProviderKind::Microsoft),
+        provider_kind: Set(aster_forge_external_auth::provider::ExternalAuthProviderKind::Microsoft),
         options: Set(
             aster_drive_model::types::external_auth_provider::StoredExternalAuthProviderOptions::empty(),
         ),

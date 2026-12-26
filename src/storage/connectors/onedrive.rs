@@ -495,7 +495,7 @@ impl OneDriveConnector {
                 super::decode_typed_connector_credential::<OneDriveCredentialV1>(
                     encryption_key,
                     credential,
-                    &aster_drive_storage::ConnectorId::declared(Self::ID),
+                    &aster_drive_storage::ConnectorId::new(Self::ID),
                     1,
                 )
             })
@@ -552,7 +552,7 @@ impl OneDriveConnector {
             db,
             encryption_key,
             policy_id,
-            &aster_drive_storage::ConnectorId::declared(Self::ID),
+            &aster_drive_storage::ConnectorId::new(Self::ID),
             1,
             &payload,
         )
@@ -816,7 +816,7 @@ impl OneDriveConnector {
     fn descriptor_definition() -> StorageConnectorDescriptor {
         let upload_capabilities = microsoft_graph_upload_capabilities();
         StorageConnectorDescriptor {
-            connector_id: aster_drive_storage::ConnectorId::declared(Self::ID),
+            connector_id: aster_drive_storage::ConnectorId::new(Self::ID),
             label: "OneDrive / SharePoint".to_string(),
             description: "Microsoft Graph-backed OneDrive or SharePoint storage policy".to_string(),
             ui: storage_connector_ui_descriptor(StorageConnectorUiDescriptorInput {
@@ -1098,7 +1098,7 @@ impl StorageConnector for OneDriveConnector {
         let payload: OneDriveCredentialV1 = super::decode_typed_connector_credential(
             encryption_key,
             &saved,
-            &aster_drive_storage::ConnectorId::declared(Self::ID),
+            &aster_drive_storage::ConnectorId::new(Self::ID),
             1,
         )?;
         let config = Self::decode_config(policy)?;
@@ -1140,7 +1140,7 @@ impl StorageConnector for OneDriveConnector {
         let payload: OneDriveCredentialV1 = super::decode_typed_connector_credential(
             &context.config().auth.storage_credential_secret_key,
             &credential,
-            &aster_drive_storage::ConnectorId::declared(Self::ID),
+            &aster_drive_storage::ConnectorId::new(Self::ID),
             1,
         )?;
         let application = payload.application;
@@ -1464,7 +1464,7 @@ impl StorageConnector for OneDriveConnector {
         let payload: OneDriveCredentialV1 = super::decode_typed_connector_credential(
             &config.auth.storage_credential_secret_key,
             credential,
-            &aster_drive_storage::ConnectorId::declared(Self::ID),
+            &aster_drive_storage::ConnectorId::new(Self::ID),
             1,
         )?;
         let Some(authorization) = payload.authorization else {
@@ -1514,7 +1514,7 @@ impl StorageConnector for OneDriveConnector {
         let mut payload: OneDriveCredentialV1 = super::decode_typed_connector_credential(
             &config.auth.storage_credential_secret_key,
             credential,
-            &aster_drive_storage::ConnectorId::declared(Self::ID),
+            &aster_drive_storage::ConnectorId::new(Self::ID),
             1,
         )?;
         let Some(authorization) = payload.authorization.as_mut() else {
@@ -1539,7 +1539,7 @@ impl StorageConnector for OneDriveConnector {
         let payload: OneDriveCredentialV1 = super::decode_typed_connector_credential(
             &config.auth.storage_credential_secret_key,
             credential,
-            &aster_drive_storage::ConnectorId::declared(Self::ID),
+            &aster_drive_storage::ConnectorId::new(Self::ID),
             1,
         )?;
         let policy_config = Self::decode_config(policy)?;
@@ -1577,7 +1577,7 @@ impl StorageConnector for OneDriveConnector {
             }
         };
         Ok(Some(StorageConnectorRuntimeCredential::new(
-            aster_drive_storage::ConnectorId::declared(Self::ID),
+            aster_drive_storage::ConnectorId::new(Self::ID),
             OneDriveRuntimeCredential {
                 token_provider,
                 drive_id,
@@ -1657,7 +1657,7 @@ impl StorageConnector for OneDriveConnector {
         let mut payload: OneDriveCredentialV1 = super::decode_typed_connector_credential(
             &config.auth.storage_credential_secret_key,
             credential,
-            &aster_drive_storage::ConnectorId::declared(Self::ID),
+            &aster_drive_storage::ConnectorId::new(Self::ID),
             1,
         )?;
         let token_provider = provider::build_microsoft_graph_credential_token_provider(
@@ -1687,7 +1687,7 @@ impl StorageConnector for OneDriveConnector {
         payload = super::decode_typed_connector_credential(
             &config.auth.storage_credential_secret_key,
             &current_credential,
-            &aster_drive_storage::ConnectorId::declared(Self::ID),
+            &aster_drive_storage::ConnectorId::new(Self::ID),
             1,
         )?;
         let authorization = payload.authorization.as_mut().ok_or_else(|| {
@@ -1728,7 +1728,7 @@ impl StorageConnector for OneDriveConnector {
                 snapshot
                     .map(|snapshot| {
                         StoragePolicyCleanupDriverSnapshot::encode(
-                            aster_drive_storage::ConnectorId::declared(Self::ID),
+                            aster_drive_storage::ConnectorId::new(Self::ID),
                             CLEANUP_SNAPSHOT_SCHEMA_VERSION,
                             &snapshot,
                         )
@@ -1794,7 +1794,7 @@ async fn onedrive_credential_snapshot_for_policy(
     let payload: OneDriveCredentialV1 = super::decode_typed_connector_credential(
         &config.auth.storage_credential_secret_key,
         &credential,
-        &aster_drive_storage::ConnectorId::declared(OneDriveConnector::ID),
+        &aster_drive_storage::ConnectorId::new(OneDriveConnector::ID),
         1,
     )?;
     let Some(authorization) = payload.authorization else {
@@ -2340,7 +2340,7 @@ mod tests {
         assert!(missing.message().contains("missing credential snapshot"));
 
         let wrong_connector = StoragePolicyCleanupDriverSnapshot::encode(
-            aster_drive_storage::ConnectorId::declared("asterdrive.storage.s3"),
+            aster_drive_storage::ConnectorId::new("asterdrive.storage.s3"),
             CLEANUP_SNAPSHOT_SCHEMA_VERSION,
             &serde_json::json!({"drive_id":"drive"}),
         )
@@ -2525,7 +2525,7 @@ mod tests {
         let mut payload: OneDriveCredentialV1 = super::super::decode_typed_connector_credential(
             KEY,
             &first,
-            &aster_drive_storage::ConnectorId::declared(OneDriveConnector::ID),
+            &aster_drive_storage::ConnectorId::new(OneDriveConnector::ID),
             1,
         )
         .unwrap();
@@ -2554,7 +2554,7 @@ mod tests {
             &db,
             KEY,
             stored_policy.id,
-            &aster_drive_storage::ConnectorId::declared(OneDriveConnector::ID),
+            &aster_drive_storage::ConnectorId::new(OneDriveConnector::ID),
             1,
             &payload,
         )
@@ -2578,7 +2578,7 @@ mod tests {
         let payload: OneDriveCredentialV1 = super::super::decode_typed_connector_credential(
             KEY,
             &updated,
-            &aster_drive_storage::ConnectorId::declared(OneDriveConnector::ID),
+            &aster_drive_storage::ConnectorId::new(OneDriveConnector::ID),
             1,
         )
         .unwrap();
@@ -2662,7 +2662,7 @@ mod tests {
         let payload: OneDriveCredentialV1 = super::super::decode_typed_connector_credential(
             KEY,
             &changed,
-            &aster_drive_storage::ConnectorId::declared(OneDriveConnector::ID),
+            &aster_drive_storage::ConnectorId::new(OneDriveConnector::ID),
             1,
         )
         .unwrap();

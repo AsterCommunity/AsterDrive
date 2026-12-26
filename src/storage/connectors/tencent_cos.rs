@@ -326,7 +326,7 @@ impl TencentCosConnector {
     fn descriptor_definition() -> StorageConnectorDescriptor {
         let mut descriptor =
             object_storage_connector_descriptor(ObjectStorageConnectorDescriptorInput {
-                connector_id: aster_drive_storage::ConnectorId::declared(Self::ID),
+                connector_id: aster_drive_storage::ConnectorId::new(Self::ID),
                 label: "Tencent COS",
                 description: "Tencent Cloud COS object storage policy",
                 ui: StorageConnectorUiDescriptorInput {

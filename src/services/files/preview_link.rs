@@ -19,6 +19,7 @@ use crate::services::{
     workspace::storage::{self, WorkspaceStorageScope},
 };
 use aster_drive_model::entities::{file, share};
+use aster_forge_crypto::{HmacAlgorithm, hmac_sign, hmac_verify};
 
 const PREVIEW_LINK_TTL_SECS: i64 = 5 * 60;
 
@@ -357,12 +358,37 @@ fn file_scope_signature(file: &file::Model) -> Result<String> {
     }
 }
 
+fn file_payload_message(file: &file::Model, payload_segment: &str) -> Result<String> {
+    Ok(format!(
+        "preview_link:file:{}:{}:{payload_segment}",
+        file_scope_signature(file)?,
+        file.id
+    ))
+}
+
+fn shared_payload_message(
+    share: &share::Model,
+    file: &file::Model,
+    payload_segment: &str,
+) -> Result<String> {
+    // Password and resource-scope edits invalidate already delegated reads. Only their keyed
+    // digest is disclosed: the raw password hash and parent bearer never leave this function.
+    Ok(format!(
+        "preview_link:share:{}:password:{}:scope:{}:target:{}:root:{}:{}:{}:{payload_segment}",
+        share.token,
+        share.password.as_deref().unwrap_or_default(),
+        file_scope_signature(file)?,
+        share.file_id.unwrap_or_default(),
+        share.folder_id.unwrap_or_default(),
+        share.id,
+        file.id,
+    ))
+}
+
 fn sign_file_payload(file: &file::Model, payload_segment: &str, secret: &str) -> Result<String> {
-    use hmac::Mac;
-    let digest = file_payload_mac(file, payload_segment, secret)?
-        .finalize()
-        .into_bytes();
-    Ok(base64::engine::general_purpose::URL_SAFE_NO_PAD.encode(digest))
+    let message = file_payload_message(file, payload_segment)?;
+    let tag = hmac_sign(HmacAlgorithm::Sha256, secret.as_bytes(), message.as_bytes())?;
+    Ok(base64::engine::general_purpose::URL_SAFE_NO_PAD.encode(tag.as_bytes()))
 }
 
 fn sign_shared_payload(
@@ -371,62 +397,9 @@ fn sign_shared_payload(
     payload_segment: &str,
     secret: &str,
 ) -> Result<String> {
-    use hmac::Mac;
-    let digest = shared_payload_mac(share, file, payload_segment, secret)?
-        .finalize()
-        .into_bytes();
-    Ok(base64::engine::general_purpose::URL_SAFE_NO_PAD.encode(digest))
-}
-
-fn file_payload_mac(
-    file: &file::Model,
-    payload_segment: &str,
-    secret: &str,
-) -> Result<hmac::Hmac<sha2::Sha256>> {
-    use hmac::{Hmac, KeyInit, Mac};
-    let mut mac =
-        <Hmac<sha2::Sha256> as KeyInit>::new_from_slice(secret.as_bytes()).map_err(|error| {
-            AsterError::internal_error(format!("failed to initialize HMAC: {error}"))
-        })?;
-    mac.update(b"preview_link:file:");
-    mac.update(file_scope_signature(file)?.as_bytes());
-    mac.update(b":");
-    mac.update(file.id.to_string().as_bytes());
-    mac.update(b":");
-    mac.update(payload_segment.as_bytes());
-    Ok(mac)
-}
-
-fn shared_payload_mac(
-    share: &share::Model,
-    file: &file::Model,
-    payload_segment: &str,
-    secret: &str,
-) -> Result<hmac::Hmac<sha2::Sha256>> {
-    use hmac::{Hmac, KeyInit, Mac};
-    let mut mac =
-        <Hmac<sha2::Sha256> as KeyInit>::new_from_slice(secret.as_bytes()).map_err(|error| {
-            AsterError::internal_error(format!("failed to initialize HMAC: {error}"))
-        })?;
-    mac.update(b"preview_link:share:");
-    mac.update(share.token.as_bytes());
-    // Password and resource-scope edits invalidate already delegated reads. Only their keyed
-    // digest is disclosed: the raw password hash and parent bearer never leave this function.
-    mac.update(b":password:");
-    mac.update(share.password.as_deref().unwrap_or_default().as_bytes());
-    mac.update(b":scope:");
-    mac.update(file_scope_signature(file)?.as_bytes());
-    mac.update(b":target:");
-    mac.update(share.file_id.unwrap_or_default().to_string().as_bytes());
-    mac.update(b":root:");
-    mac.update(share.folder_id.unwrap_or_default().to_string().as_bytes());
-    mac.update(b":");
-    mac.update(share.id.to_string().as_bytes());
-    mac.update(b":");
-    mac.update(file.id.to_string().as_bytes());
-    mac.update(b":");
-    mac.update(payload_segment.as_bytes());
-    Ok(mac)
+    let message = shared_payload_message(share, file, payload_segment)?;
+    let tag = hmac_sign(HmacAlgorithm::Sha256, secret.as_bytes(), message.as_bytes())?;
+    Ok(base64::engine::general_purpose::URL_SAFE_NO_PAD.encode(tag.as_bytes()))
 }
 
 fn verify_file_payload(
@@ -435,13 +408,17 @@ fn verify_file_payload(
     signature: &str,
     secret: &str,
 ) -> Result<bool> {
-    use hmac::Mac;
     let decoded = base64::engine::general_purpose::URL_SAFE_NO_PAD
         .decode(signature)
         .map_aster_err_with(|| AsterError::share_not_found("invalid preview link token"))?;
-    Ok(file_payload_mac(file, payload_segment, secret)?
-        .verify_slice(&decoded)
-        .is_ok())
+    let message = file_payload_message(file, payload_segment)?;
+    Ok(hmac_verify(
+        HmacAlgorithm::Sha256,
+        secret.as_bytes(),
+        message.as_bytes(),
+        &decoded,
+    )
+    .is_ok())
 }
 
 fn verify_shared_payload(
@@ -451,23 +428,29 @@ fn verify_shared_payload(
     signature: &str,
     secret: &str,
 ) -> Result<bool> {
-    use hmac::Mac;
     let decoded = base64::engine::general_purpose::URL_SAFE_NO_PAD
         .decode(signature)
         .map_aster_err_with(|| AsterError::share_not_found("invalid preview link token"))?;
-    Ok(shared_payload_mac(share, file, payload_segment, secret)?
-        .verify_slice(&decoded)
-        .is_ok())
+    let message = shared_payload_message(share, file, payload_segment)?;
+    Ok(hmac_verify(
+        HmacAlgorithm::Sha256,
+        secret.as_bytes(),
+        message.as_bytes(),
+        &decoded,
+    )
+    .is_ok())
 }
 
 #[cfg(test)]
 mod tests {
     use super::{
         PreviewSubject, RequestOrigin, build_payload, decode_payload, encode_payload, preview_path,
-        split_token,
+        sign_file_payload, sign_shared_payload, split_token, verify_file_payload,
+        verify_shared_payload,
     };
     use crate::config::RuntimeConfig;
     use crate::config::definitions::CONFIG_CATEGORY_SITE;
+    use aster_drive_model::entities::{file, share};
     use aster_forge_config::system::{
         ConfigSource, ConfigValueType, ConfigVisibility, SystemConfigEntry,
     };
@@ -502,6 +485,69 @@ mod tests {
                 forwarded_host: None,
             },
         )
+    }
+
+    fn test_file() -> file::Model {
+        aster_drive_model::entities::file::Model {
+            id: 1,
+            name: "test.txt".to_string(),
+            folder_id: None,
+            team_id: None,
+            blob_id: 1,
+            size: 100,
+            owner_user_id: Some(1),
+            created_by_user_id: Some(1),
+            created_by_username: "tester".to_string(),
+            modified_by_user_id: None,
+            modified_by_username: None,
+            modified_at: None,
+            mime_type: "text/plain".to_string(),
+            extension: "txt".to_string(),
+            compound_extension: None,
+            file_category: aster_forge_file_classification::FileCategory::Document,
+            created_at: Utc::now(),
+            updated_at: Utc::now(),
+            deleted_at: None,
+        }
+    }
+
+    fn test_share() -> share::Model {
+        share::Model {
+            id: 3,
+            token: "tok".to_string(),
+            user_id: 1,
+            team_id: None,
+            file_id: Some(2),
+            folder_id: None,
+            password: None,
+            expires_at: None,
+            max_downloads: 0,
+            download_count: 0,
+            view_count: 0,
+            created_at: Utc::now(),
+            updated_at: Utc::now(),
+        }
+    }
+
+    /// The Forge HMAC helpers must produce the exact bytes the preview-link format always used.
+    #[test]
+    fn preview_link_signature_bytes_are_pinned() {
+        let file = test_file();
+        let share = test_share();
+        let file_signature = sign_file_payload(&file, "payload", "secret").unwrap();
+        assert_eq!(
+            file_signature,
+            "onKgWHjvkGRpKBnuR0Qh5XoMFJhW97dkpmWAD5YbgCI"
+        );
+        assert!(verify_file_payload(&file, "payload", &file_signature, "secret").unwrap());
+        let shared_signature = sign_shared_payload(&share, &file, "payload", "secret").unwrap();
+        assert_eq!(
+            shared_signature,
+            "FrSDNlGMS_IdGMdzq-xnOXeAQKARsrPVFqt6U2oS-6o"
+        );
+        assert!(
+            verify_shared_payload(&share, &file, "payload", &shared_signature, "secret").unwrap()
+        );
     }
 
     #[test]

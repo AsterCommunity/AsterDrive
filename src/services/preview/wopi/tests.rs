@@ -775,8 +775,7 @@ fn parse_discovery_xml_enforces_size_depth_element_and_declaration_boundaries() 
     ] {
         assert!(matches!(
             parse_discovery_document(&xml),
-            Err(XmlError::Safety(XmlSafetyError::Malformed))
-                | Err(XmlError::InvalidXml(_))
+            Err(XmlError::Safety(XmlSafetyError::Malformed)) | Err(XmlError::InvalidXml(_))
         ));
         let error = parse_discovery_xml(&xml).expect_err(name);
         assert!(
