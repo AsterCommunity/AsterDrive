@@ -62,40 +62,40 @@ pub(super) fn parent_cache_group(
 }
 
 /// Group covering every cached path resolution of one personal user.
-pub(crate) fn path_cache_personal_group(user_id: i64) -> CacheGroup {
+pub fn path_cache_personal_group(user_id: i64) -> CacheGroup {
     CacheGroup::new(WEBDAV_PATH_CACHE_ROOT)
         .child("personal")
         .child(user_id)
 }
 
 /// Group covering every cached parent resolution of one personal user.
-pub(crate) fn parent_cache_personal_group(user_id: i64) -> CacheGroup {
+pub fn parent_cache_personal_group(user_id: i64) -> CacheGroup {
     CacheGroup::new(WEBDAV_PARENT_CACHE_ROOT)
         .child("personal")
         .child(user_id)
 }
 
 /// Group covering every cached path resolution of one team, across actors and mount roots.
-pub(crate) fn path_cache_team_group(team_id: i64) -> CacheGroup {
+pub fn path_cache_team_group(team_id: i64) -> CacheGroup {
     CacheGroup::new(WEBDAV_PATH_CACHE_ROOT)
         .child("team")
         .child(team_id)
 }
 
 /// Group covering every cached parent resolution of one team, across actors and mount roots.
-pub(crate) fn parent_cache_team_group(team_id: i64) -> CacheGroup {
+pub fn parent_cache_team_group(team_id: i64) -> CacheGroup {
     CacheGroup::new(WEBDAV_PARENT_CACHE_ROOT)
         .child("team")
         .child(team_id)
 }
 
 /// Group covering every cached path resolution of every user and team.
-pub(crate) fn path_cache_root_group() -> CacheGroup {
+pub fn path_cache_root_group() -> CacheGroup {
     CacheGroup::new(WEBDAV_PATH_CACHE_ROOT)
 }
 
 /// Group covering every cached parent resolution of every user and team.
-pub(crate) fn parent_cache_root_group() -> CacheGroup {
+pub fn parent_cache_root_group() -> CacheGroup {
     CacheGroup::new(WEBDAV_PARENT_CACHE_ROOT)
 }
 
