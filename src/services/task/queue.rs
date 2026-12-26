@@ -45,7 +45,7 @@ pub(crate) const TASK_CONSUMERS_COMPONENT: &str = "task_consumers";
 pub(crate) fn task_consumers(state: &PrimaryAppState) -> TaskConsumers {
     task_consumers_with_metrics(
         state,
-        Arc::new(TaskQueueMetrics::new(state.metrics().clone())),
+        Arc::new(TaskQueueMetrics::new(state.metrics().forge_recorder())),
     )
 }
 

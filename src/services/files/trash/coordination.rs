@@ -3,10 +3,8 @@
 use aster_drive_model::types::BackgroundTaskKind;
 use aster_forge_db::transaction::InTransaction;
 use aster_forge_tasks::TaskContext;
-use sea_orm::QueryTrait as _;
-use sea_orm::sea_query::Query;
-use sea_orm::sea_query::{Alias, Expr};
-use sea_orm::{ConnectionTrait, QuerySelect};
+use sea_orm::ConnectionTrait;
+use sea_orm::sea_query::{Alias, Expr, ExprTrait, Query};
 
 use crate::{
     api::api_error_code::ApiErrorCode,

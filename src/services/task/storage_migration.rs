@@ -1837,7 +1837,7 @@ impl<C: TaskExecution> HashingReader<C> {
     }
 }
 
-impl HashingReader {
+impl<C> HashingReader<C> {
     fn wrap_inner(
         inner: Box<dyn AsyncRead + Unpin + Send>,
     ) -> Box<dyn AsyncRead + Unpin + Send + Sync> {
@@ -1845,13 +1845,14 @@ impl HashingReader {
     }
 }
 
-impl<C: TaskExecution> AsyncRead for HashingReader<C> {
+impl<C: TaskExecution + Unpin> AsyncRead for HashingReader<C> {
     fn poll_read(
-        mut self: Pin<&mut Self>,
+        self: Pin<&mut Self>,
         cx: &mut Context<'_>,
         buf: &mut ReadBuf<'_>,
     ) -> Poll<std::io::Result<()>> {
-        if let Err(error) = self.context.ensure_active() {
+        let this = self.get_mut();
+        if let Err(error) = this.context.ensure_active() {
             return Poll::Ready(Err(std::io::Error::new(
                 std::io::ErrorKind::Interrupted,
                 error.to_string(),
@@ -1859,12 +1860,12 @@ impl<C: TaskExecution> AsyncRead for HashingReader<C> {
         }
 
         let before = buf.filled().len();
-        let poll = Pin::new(&mut self.inner).poll_read(cx, buf);
+        let poll = Pin::new(&mut this.inner).poll_read(cx, buf);
         if let Poll::Ready(Ok(())) = &poll {
             let filled = buf.filled();
             let after = filled.len();
             if after > before
-                && let Ok(mut guard) = self.digest.0.lock()
+                && let Ok(mut guard) = this.digest.0.lock()
                 && let Some(hasher) = guard.as_mut()
             {
                 hasher.update(&filled[before..after]);

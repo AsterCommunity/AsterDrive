@@ -916,14 +916,9 @@ pub(crate) async fn open_wopi_response(
         crate::services::workspace::storage::verify_file_access_for_read(state, scope, file_id)
             .await?;
     let request_origin = crate::config::site_url::request_origin(req)?;
-    let session = wopi::create_launch_session_in_scope(
-        state,
-        scope,
-        file_id,
-        app_key,
-        Some(&request_origin),
-    )
-    .await?;
+    let session =
+        wopi::create_launch_session_in_scope(state, scope, file_id, app_key, Some(&request_origin))
+            .await?;
     let ctx = AuditContext::from_request(req, claims);
     audit::log_with_details(
         state,
@@ -1097,7 +1092,7 @@ mod tests {
         FileResourceRepresentation,
     };
     use crate::config::{Config, DatabaseConfig, RateLimitConfig, RuntimeConfig};
-    use crate::db::repository::{background_task_repo, file_repo};
+    use crate::db::repository::file_repo;
     use crate::runtime::PrimaryAppState;
     use crate::services::files::file::{ImagePreviewResult, ThumbnailResult};
     use crate::services::workspace::storage::WorkspaceStorageScope;
@@ -1108,9 +1103,7 @@ mod tests {
     use actix_web::http::{StatusCode, header};
     use actix_web::{App, test, web};
     use aster_drive_model::entities::{file, file_blob, team, team_member, user};
-    use aster_drive_model::types::{
-        BackgroundTaskKind, BackgroundTaskStatus, TeamMemberRole, UserRole, UserStatus,
-    };
+    use aster_drive_model::types::{BackgroundTaskStatus, TeamMemberRole, UserRole, UserStatus};
     use aster_drive_storage::StorageDriver;
     use aster_forge_cache as cache;
     use aster_forge_cache::CacheConfig;
@@ -1121,6 +1114,40 @@ mod tests {
     use serde_json::Value;
     use std::io::Cursor;
     use std::sync::Arc;
+
+    async fn latest_image_preview_task(
+        state: &PrimaryAppState,
+        display_name: &str,
+    ) -> aster_forge_tasks::TaskView {
+        let page = state
+            .task_queue()
+            .list(
+                &aster_forge_tasks::TaskFilter {
+                    kind: Some(aster_forge_tasks::TaskKindName::new(
+                        "image_preview_generate",
+                    )),
+                    statuses: &[],
+                    subject: None,
+                },
+                aster_forge_api::PageLimit::new(100, 100),
+                None,
+            )
+            .await
+            .expect("image preview task lookup should succeed");
+        page.items
+            .into_iter()
+            .find_map(|entry| match entry {
+                aster_forge_tasks::TaskEntry::Task(view) if view.display_name() == display_name => {
+                    Some(view)
+                }
+                _ => None,
+            })
+            .expect("image preview cache miss should enqueue a task")
+    }
+
+    fn task_status(view: &aster_forge_tasks::TaskView) -> BackgroundTaskStatus {
+        crate::services::task::types::status_from_forge(view.lifecycle().phase.status())
+    }
 
     fn tiny_png() -> Vec<u8> {
         let mut buf = Cursor::new(Vec::new());
@@ -1302,7 +1329,10 @@ mod tests {
             storage_event_streams: Default::default(),
             background_task_dispatch_wakeup: aster_forge_tasks::TaskWakeup::default(),
             remote_protocol: crate::runtime::PrimaryAppState::new_remote_protocol(),
-            mail_outbox: outbox_dispatcher,
+            mail_outbox: forge_stores.mail_outbox(
+                runtime_config.clone(),
+                aster_forge_mail::testing::MemoryMailSender::default().sender(),
+            ),
             task_queue: forge_stores.task_queue.clone(),
         };
 
@@ -1618,18 +1648,15 @@ mod tests {
         .expect("image preview route file info should load");
         assert_eq!(response.status(), StatusCode::ACCEPTED);
         assert_eq!(response.headers().get(header::RETRY_AFTER).unwrap(), "2");
-        let task = background_task_repo::find_latest_by_kind_and_display_name(
-            state.writer_db(),
-            BackgroundTaskKind::ImagePreviewGenerate,
+        let task = latest_image_preview_task(
+            &state,
             &format!(
                 "Generate image preview for blob #{} via AsterDrive built-in",
                 info.blob_id
             ),
         )
-        .await
-        .expect("image preview task lookup should succeed")
-        .expect("image preview cache miss should enqueue a task");
-        assert_eq!(task.status, BackgroundTaskStatus::Pending);
+        .await;
+        assert_eq!(task_status(&task), BackgroundTaskStatus::Pending);
         let body = body::to_bytes(response.into_body())
             .await
             .expect("image preview 202 response body should read");

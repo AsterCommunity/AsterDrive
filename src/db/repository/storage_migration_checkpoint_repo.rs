@@ -3,7 +3,7 @@
 use chrono::Utc;
 use sea_orm::{
     ActiveModelTrait, ColumnTrait, Condition, ConnectionTrait, DatabaseConnection, EntityTrait,
-    ExprTrait, QueryFilter, RelationTrait, Set, sea_query::Expr,
+    ExprTrait, QueryFilter, QuerySelect, Set, sea_query::Expr,
 };
 
 use crate::errors::{AsterError, Result};

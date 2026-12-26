@@ -444,7 +444,7 @@ pub async fn create_storage_policy_forced_purge_task(
         let (view, _) = enqueue_drive_task_in_txn(state, txn, owner, task).await?;
         crate::services::ops::audit::log_with_transaction(
             txn,
-            state.runtime_config(),
+            state,
             crate::services::ops::audit::AuditLogInput {
                 ctx: &audit_context,
                 action: crate::services::ops::audit::AuditAction::AdminCreateStoragePolicyForcedPurgeTask,

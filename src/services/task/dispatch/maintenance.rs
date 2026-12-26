@@ -4,7 +4,7 @@ use chrono::Utc;
 
 use crate::config::operations;
 use crate::errors::{AsterError, Result};
-use crate::runtime::{PrimaryAppState, SharedRuntimeState, TaskRuntimeState};
+use crate::runtime::{SharedRuntimeState, TaskRuntimeState};
 use aster_forge_tasks::TaskStatus;
 
 /// Removes expired background task artifact directories from every configured
@@ -133,9 +133,9 @@ struct DrainMetrics {
 
 #[cfg(any(test, feature = "test-support"))]
 impl DrainMetrics {
-    fn new(state: &PrimaryAppState) -> Self {
+    fn new(state: &crate::runtime::PrimaryAppState) -> Self {
         Self {
-            inner: aster_forge_metrics::TaskQueueMetrics::new(state.metrics().clone()),
+            inner: aster_forge_metrics::TaskQueueMetrics::new(state.metrics().forge_recorder()),
             stats: std::sync::Mutex::new(aster_forge_tasks::DispatchStats::default()),
         }
     }
@@ -175,7 +175,9 @@ impl aster_forge_tasks::TaskMetricsRecorder for DrainMetrics {
 /// Used by tests and shutdown paths that need all due work finished without
 /// waiting for the consumer pollers.
 #[cfg(any(test, feature = "test-support"))]
-pub async fn drain(state: &PrimaryAppState) -> Result<aster_forge_tasks::DispatchStats> {
+pub async fn drain(
+    state: &crate::runtime::PrimaryAppState,
+) -> Result<aster_forge_tasks::DispatchStats> {
     let metrics = std::sync::Arc::new(DrainMetrics::new(state));
     let recorder: std::sync::Arc<dyn aster_forge_tasks::TaskMetricsRecorder> = metrics.clone();
     super::super::queue::task_consumers_with_metrics(state, recorder)
@@ -189,6 +191,8 @@ pub async fn drain(state: &PrimaryAppState) -> Result<aster_forge_tasks::Dispatc
 /// execution did. Forge's `run_due` drains every due task in one call, so this
 /// is the queue-era replacement for the legacy per-lane dispatcher pass.
 #[cfg(any(test, feature = "test-support"))]
-pub async fn dispatch_due(state: &PrimaryAppState) -> Result<aster_forge_tasks::DispatchStats> {
+pub async fn dispatch_due(
+    state: &crate::runtime::PrimaryAppState,
+) -> Result<aster_forge_tasks::DispatchStats> {
     drain(state).await
 }
