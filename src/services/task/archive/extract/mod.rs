@@ -4,11 +4,10 @@ mod import;
 mod staging;
 
 use std::num::NonZeroU32;
-use std::path::Path;
 
 use aster_forge_tasks::{
     TaskContext, TaskFailure, TaskHandler, TaskKind, TaskKindName, TaskLaneName, TaskProgress,
-    TaskRetryClass, TaskRun, TaskStepSpec, set_task_step_active, set_task_step_succeeded,
+    TaskRun, TaskStepSpec, set_task_step_active, set_task_step_succeeded,
 };
 use chrono::Utc;
 

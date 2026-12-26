@@ -5,9 +5,8 @@ use std::path::Path;
 use std::time::Duration as StdDuration;
 
 use aster_forge_tasks::{
-    NewTask, TaskContext, TaskFailure, TaskHandler, TaskKind, TaskKindName, TaskLaneName,
-    TaskProgress, TaskRetryClass, TaskRun, TaskStepSpec, set_task_step_active,
-    set_task_step_succeeded,
+    TaskContext, TaskFailure, TaskHandler, TaskKind, TaskKindName, TaskLaneName, TaskProgress,
+    TaskRetryClass, TaskRun, TaskStepSpec, set_task_step_active, set_task_step_succeeded,
 };
 
 use crate::config::operations;

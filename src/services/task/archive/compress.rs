@@ -6,9 +6,8 @@ use std::path::Path;
 use chrono::Utc;
 
 use aster_forge_tasks::{
-    NewTask, TaskContext, TaskFailure, TaskHandler, TaskKind, TaskKindName, TaskLaneName,
-    TaskProgress, TaskRun, TaskStepInfo, TaskStepSpec, set_task_step_active,
-    set_task_step_succeeded,
+    TaskContext, TaskFailure, TaskHandler, TaskKind, TaskKindName, TaskLaneName, TaskProgress,
+    TaskRun, TaskStepInfo, TaskStepSpec, set_task_step_active, set_task_step_succeeded,
 };
 
 use super::ArchiveCompressRetryPolicy;
