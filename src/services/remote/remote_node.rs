@@ -962,7 +962,7 @@ mod tests {
                 pool_size: 1,
                 retry_count: 0,
             },
-            aster_drive_metrics::NoopMetrics::arc(),
+            &aster_drive_metrics::NoopMetrics::arc(),
         )
         .await
         .expect("remote node service test database should connect");

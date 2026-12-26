@@ -925,7 +925,7 @@ pub(crate) async fn build_test_state() -> (
             pool_size: 1,
             retry_count: 0,
         },
-        aster_drive_metrics::NoopMetrics::arc(),
+        &aster_drive_metrics::NoopMetrics::arc(),
     )
     .await
     .unwrap();
@@ -985,7 +985,7 @@ pub(crate) async fn build_test_state() -> (
     let forge_stores = crate::runtime::test_support::TestForgeStores::connect(&db).await;
     let outbox_dispatcher = forge_stores.mail_outbox(
         runtime_config.clone(),
-        sender::runtime_sender(runtime_config),
+        sender::runtime_sender(runtime_config.clone()),
     );
     let state = PrimaryAppState {
         audit_writer: forge_stores.audit_writer.clone(),
@@ -2179,7 +2179,12 @@ async fn slow_nondedup_preupload_does_not_block_task_listing() {
 
     let page = tokio::time::timeout(
         Duration::from_millis(250),
-        crate::services::task::list_tasks_paginated_in_scope(&*state, scope, 20, 0),
+        crate::services::task::list_tasks_paginated_in_scope(
+            &*state,
+            scope,
+            aster_forge_api::PageLimit::new(20, 100),
+            None,
+        ),
     )
     .await
     .expect("task listing should not wait for blocked blob upload")
@@ -2906,7 +2911,12 @@ async fn slow_dedup_blob_publish_does_not_block_task_listing() {
 
     let page = tokio::time::timeout(
         Duration::from_millis(250),
-        crate::services::task::list_tasks_paginated_in_scope(&*state, scope, 20, 0),
+        crate::services::task::list_tasks_paginated_in_scope(
+            &*state,
+            scope,
+            aster_forge_api::PageLimit::new(20, 100),
+            None,
+        ),
     )
     .await
     .expect("task listing should not wait for blocked dedup blob publish")

@@ -249,7 +249,7 @@ async fn build_lock_test_fixture_with_pool_size(pool_size: u32) -> LockTestFixtu
                 pool_size,
                 retry_count: 0,
             },
-            aster_drive_metrics::NoopMetrics::arc(),
+            &aster_drive_metrics::NoopMetrics::arc(),
         )
         .await
         .expect("lock service test DB should connect");
@@ -262,7 +262,7 @@ async fn build_lock_test_fixture_with_pool_size(pool_size: u32) -> LockTestFixtu
                 pool_size: 1,
                 retry_count: 0,
             },
-            aster_drive_metrics::NoopMetrics::arc(),
+            &aster_drive_metrics::NoopMetrics::arc(),
         )
         .await
         .expect("lock service migration DB should connect");
@@ -449,7 +449,7 @@ async fn build_lock_test_fixture_with_pool_size(pool_size: u32) -> LockTestFixtu
     let forge_stores = crate::runtime::test_support::TestForgeStores::connect(&db).await;
     let outbox_dispatcher = forge_stores.mail_outbox(
         runtime_config.clone(),
-        sender::runtime_sender(runtime_config),
+        sender::runtime_sender(runtime_config.clone()),
     );
     let state = PrimaryAppState {
         audit_writer: forge_stores.audit_writer.clone(),
