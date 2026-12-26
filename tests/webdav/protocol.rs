@@ -14,7 +14,6 @@ use aster_forge_config::system::{
 };
 use aster_forge_webdav::observe::DavEventOutcome;
 use aster_forge_xml::{BorrowedDocument, ElementRef};
-use base64::Engine;
 use chrono::Utc;
 use sea_orm::{
     ActiveModelTrait, ColumnTrait, ConnectionTrait, DatabaseConnection, DbBackend, EntityTrait,
@@ -1973,7 +1972,7 @@ async fn test_webdav_real_http_rclone_propfind_reports_uploaded_size_with_declar
         body.contains("<d:getcontentlength xmlns:d=\"DAV:\">129106</d:getcontentlength>"),
         "PROPFIND response should report uploaded size under the requested DAV prefix: {body}"
     );
-    parse_xml(body);
+    parse_xml(&body);
 
     server.stop().await;
 }
@@ -9853,8 +9852,54 @@ async fn test_webdav_activity_lock_null_creation_uses_webdav_source() {
 }
 
 async fn trash_purge_blocks_webdav_deletion(team_scope: bool) {
-    use aster_drive_model::{entities::background_task, types::BackgroundTaskStatus};
-    use sea_orm::sea_query::Expr;
+    use aster_drive_model::types::BackgroundTaskStatus;
+    use sea_orm::ConnectionTrait;
+    use sea_orm::sea_query::{Alias, Expr, ExprTrait, Query};
+
+    async fn set_purge_task_status(
+        state: &aster_drive::runtime::PrimaryAppState,
+        task_id: i64,
+        status: BackgroundTaskStatus,
+    ) {
+        let now = chrono::Utc::now();
+        let mut update = Query::update();
+        update
+            .table(Alias::new("aster_forge_tasks"))
+            .value(Alias::new("status"), status.as_str())
+            .value(Alias::new("updated_at"), now)
+            .value(
+                Alias::new("lease_expires_at"),
+                Option::<chrono::DateTime<chrono::Utc>>::None,
+            )
+            .value(
+                Alias::new("finished_at"),
+                Option::<chrono::DateTime<chrono::Utc>>::None,
+            );
+        match status {
+            BackgroundTaskStatus::Processing | BackgroundTaskStatus::Canceling => {
+                update.value(
+                    Alias::new("lease_expires_at"),
+                    Some(now - chrono::Duration::hours(1)),
+                );
+            }
+            BackgroundTaskStatus::Succeeded
+            | BackgroundTaskStatus::Failed
+            | BackgroundTaskStatus::Canceled => {
+                update.value(Alias::new("finished_at"), Some(now));
+                update.value(Alias::new("failure_retry"), Option::<&str>::None);
+            }
+            BackgroundTaskStatus::Pending | BackgroundTaskStatus::Retry => {
+                update.value(Alias::new("next_run_at"), now);
+            }
+        }
+        update.and_where(Expr::col(Alias::new("id")).eq(task_id));
+        state
+            .writer_db()
+            .execute(&update.to_owned())
+            .await
+            .expect("purge task status should update");
+    }
+
     let (app, state) = setup_with_webdav!(with_state);
     let (token, _) = register_and_login!(app);
     let base = if team_scope {
@@ -9921,12 +9966,7 @@ async fn trash_purge_blocks_webdav_deletion(team_scope: bool) {
         BackgroundTaskStatus::Retry,
         BackgroundTaskStatus::Canceling,
     ] {
-        background_task::Entity::update_many()
-            .col_expr(background_task::Column::Status, Expr::value(status))
-            .filter(background_task::Column::Id.eq(task_id))
-            .exec(state.writer_db())
-            .await
-            .unwrap();
+        set_purge_task_status(&state, task_id, status).await;
         for url in ["/webdav/kept.txt", "/webdav/kept-folder/"] {
             let response = test::call_service(
                 &app,
@@ -9955,15 +9995,7 @@ async fn trash_purge_blocks_webdav_deletion(team_scope: bool) {
             assert_eq!(response.status(), 200, "rejected DELETE must retain bytes");
         }
     }
-    background_task::Entity::update_many()
-        .col_expr(
-            background_task::Column::Status,
-            Expr::value(BackgroundTaskStatus::Canceled),
-        )
-        .filter(background_task::Column::Id.eq(task_id))
-        .exec(state.writer_db())
-        .await
-        .unwrap();
+    set_purge_task_status(&state, task_id, BackgroundTaskStatus::Canceled).await;
     for url in ["/webdav/kept.txt", "/webdav/kept-folder/"] {
         let response = test::call_service(
             &app,

@@ -1,6 +1,7 @@
 //! 上传集成测试（分片 + presigned）
 
 use crate::common;
+use crate::task_support;
 
 use actix_web::test;
 use aster_drive::api::api_error_code::ApiErrorCode;
@@ -1529,7 +1530,12 @@ async fn create_dead_remote_policy(
         .expect("driver registry should reload managed followers after creating dead remote node");
     state
         .driver_registry
-        .reload_storage_policy_credentials(state.writer_db(), state.config())
+        .reload_storage_policy_credentials(
+            &aster_drive::services::storage_policy::credential::OauthCredentialPersistence::of(
+                state,
+            ),
+            state.config(),
+        )
         .await
         .expect("driver registry should reload storage policy credentials after creating dead remote policy");
     state
@@ -7366,7 +7372,8 @@ async fn test_sqlite_reader_queries_stay_independent_but_auth_waits_for_writer_r
     // Projection 查询仍走 reader；service 自己还必须从 writer 验证当前产品资格。
     let query: aster_drive::api::pagination::FolderListQuery =
         serde_json::from_value(serde_json::json!({})).unwrap();
-    let params = aster_drive::services::files::folder::FolderListParams::from(&query);
+    let params =
+        aster_drive::services::files::folder::FolderListParams::from_query(&query).unwrap();
     timeout(
         Duration::from_secs(5),
         aster_drive::db::repository::folder_repo::find_children(state.reader_db(), user.id, None),
@@ -8239,11 +8246,9 @@ async fn test_presigned_upload_s3_e2e() {
 /// S3 presigned URL 在策略强删后仍可能晚到 PUT；延迟任务必须清掉该临时对象。
 #[tokio::test]
 async fn test_force_delete_policy_cleans_late_s3_presigned_put_e2e() {
-    use aster_drive::db::repository::{background_task_repo, policy_repo, upload_session_repo};
+    use aster_drive::db::repository::{policy_repo, upload_session_repo};
     use aster_drive::services::{files::folder, files::upload, storage_policy::policy, task};
-    use aster_drive_model::entities::background_task;
-    use aster_drive_model::types::{BackgroundTaskKind, BackgroundTaskStatus};
-    use sea_orm::{ActiveModelTrait, ColumnTrait, EntityTrait, QueryFilter, Set};
+    use aster_drive_model::types::BackgroundTaskStatus;
     use testcontainers::{GenericImage, ImageExt, runners::AsyncRunner};
 
     let container = GenericImage::new("rustfs/rustfs", RUSTFS_TEST_IMAGE_TAG)
@@ -8346,16 +8351,22 @@ async fn test_force_delete_policy_cleans_late_s3_presigned_put_e2e() {
         "late PUT should create an orphan temp object after policy deletion"
     );
 
-    let cleanup_task = background_task::Entity::find()
-        .filter(background_task::Column::Kind.eq(BackgroundTaskKind::StoragePolicyTempCleanup))
-        .one(state.writer_db())
-        .await
-        .unwrap()
-        .expect("force delete should schedule delayed cleanup");
-    assert_eq!(cleanup_task.status, BackgroundTaskStatus::Pending);
-    let mut due_task: background_task::ActiveModel = cleanup_task.clone().into();
-    due_task.next_run_at = Set(chrono::Utc::now() - chrono::Duration::seconds(1));
-    due_task.update(state.writer_db()).await.unwrap();
+    let cleanup_task = task_support::list_kind(
+        &state,
+        aster_drive_model::types::BackgroundTaskKind::StoragePolicyTempCleanup,
+        8,
+    )
+    .await
+    .into_iter()
+    .next()
+    .expect("force delete should schedule delayed cleanup");
+    assert_eq!(
+        task_support::drive_status(&cleanup_task),
+        BackgroundTaskStatus::Pending
+    );
+    // The cleanup handler waits its presigned-URL grace from `created_at`; backdate the row
+    // so the cleanup runs immediately in the dispatch below.
+    task_support::backdate_created_at(&state, cleanup_task.id(), chrono::Duration::hours(2)).await;
 
     let stats = task::dispatch_due(&state).await.unwrap();
     assert_eq!(stats.claimed, 1);
@@ -8364,10 +8375,13 @@ async fn test_force_delete_policy_cleans_late_s3_presigned_put_e2e() {
         !s3_object_exists(&s3_client, bucket, &object_key).await,
         "delayed cleanup should delete the late S3 temp object"
     );
-    let stored_task = background_task_repo::find_by_id(state.writer_db(), cleanup_task.id)
+    let stored_task = task_support::find(&state, cleanup_task.id())
         .await
-        .unwrap();
-    assert_eq!(stored_task.status, BackgroundTaskStatus::Succeeded);
+        .expect("cleanup task should remain queryable");
+    assert_eq!(
+        task_support::drive_status(&stored_task),
+        BackgroundTaskStatus::Succeeded
+    );
 }
 
 /// S3 presigned multipart 上传端到端测试：覆盖 presign_parts / progress / complete 排序分支
@@ -9439,7 +9453,7 @@ async fn test_admin_download_init_preserves_s3_presigned_current_and_historical_
     }
     // A direct URL already issued by init remains content access, even if the switch changes.
     aster_drive::db::repository::config_repo::upsert(
-        state.writer_db(),
+        state.system_config(),
         "admin_workspace_content_access_enabled",
         "false",
         user.id,
@@ -9461,24 +9475,30 @@ async fn test_admin_download_init_preserves_s3_presigned_current_and_historical_
             .as_ref(),
         b"old content"
     );
-    let audits = aster_drive::db::repository::audit_log_repo::find_with_filters(
-        state.writer_db(),
-        aster_drive::db::repository::audit_log_repo::AuditLogQuery {
-            user_id: Some(user.id),
-            action: Some("admin_file_download"),
-            entity_type: None,
-            entity_id: None,
-            after: None,
-            before: None,
-            limit: 20,
-            offset: 0,
-            sort_by: aster_drive::api::pagination::AdminAuditLogSortBy::CreatedAt,
-            sort_order: aster_forge_api::SortOrder::Desc,
-        },
-    )
-    .await
-    .unwrap()
-    .0;
+    aster_drive::services::ops::audit::flush(&state)
+        .await
+        .unwrap();
+    let audits = state
+        .audit_store()
+        .find_with_filters_cursor(aster_forge_audit::AuditLogQuery {
+            filter: aster_forge_audit::AuditLogFilter {
+                user_id: Some(user.id),
+                action: Some("admin_file_download"),
+                entity_type: None,
+                entity_id: None,
+                after: None,
+                before: None,
+            },
+            order: aster_forge_audit::AuditLogOrder {
+                key: aster_forge_audit::AuditLogSortKey::CreatedAt,
+                direction: aster_forge_api::SortOrder::Desc,
+            },
+            limit: aster_forge_api::PageLimit::new(20, 200),
+            cursor: None,
+        })
+        .await
+        .unwrap()
+        .items;
     assert!(!audits.is_empty());
     assert!(audits.iter().all(|audit| {
         !audit
