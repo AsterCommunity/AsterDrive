@@ -12,6 +12,7 @@ mod edit;
 mod files;
 mod folder_depth;
 mod folders;
+mod lock_order;
 mod media_metadata;
 mod pagination;
 mod properties;

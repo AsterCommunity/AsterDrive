@@ -627,6 +627,18 @@ pub(super) async fn try_persist_upload_session(
     params: UploadSessionRecordParams<'_>,
 ) -> Result<bool> {
     let txn = aster_forge_db::transaction::begin_write(db).await?;
+    // Authorize inside the writer transaction before locking the folder row: the mutating grant
+    // takes the workspace namespace and the user/team row first, in the same order as a folder
+    // move, so the insert's foreign-key check on the user/team row can never deadlock against a
+    // concurrent move holding the folder row (#862).
+    crate::services::workspace::scope::authorize_workspace_on(
+        &txn,
+        params.scope,
+        crate::services::workspace::scope::WorkspaceOperation::CreateFile,
+        &crate::services::workspace::scope::WorkspaceAccessConstraints::default(),
+    )
+    .await?;
+    aster_forge_db::pause_point!("upload_session.create.before_folder_lock");
     // Directory compensation acquires this same folder-row lock before checking for active
     // sessions and deleting an empty folder. Keeping the lock and session insert in one
     // transaction makes the race deterministic: either the session is visible to compensation,
@@ -634,6 +646,7 @@ pub(super) async fn try_persist_upload_session(
     if let Some(folder_id) = params.folder_id {
         let _ = crate::db::repository::folder_repo::lock_by_id(&txn, folder_id).await?;
     }
+    aster_forge_db::pause_point!("upload_session.create.after_folder_lock");
     let session = upload_session_active_model(params);
     let inserted = upload_session_repo::try_create(&txn, session).await?;
     aster_forge_db::transaction::commit(txn).await?;
@@ -751,6 +764,16 @@ pub(super) async fn reserve_provider_upload_session(
     params: UploadSessionRecordParams<'_>,
 ) -> Result<bool> {
     let txn = aster_forge_db::transaction::begin_write(db).await?;
+    // Same order as try_persist_upload_session (#862): authorize before the policy and folder
+    // rows, so the user/team row precedes every target row in the insert's foreign-key path.
+    crate::services::workspace::scope::authorize_workspace_on(
+        &txn,
+        params.scope,
+        crate::services::workspace::scope::WorkspaceOperation::CreateFile,
+        &crate::services::workspace::scope::WorkspaceAccessConstraints::default(),
+    )
+    .await?;
+    aster_forge_db::pause_point!("upload_session.create.before_folder_lock");
     let current = crate::db::repository::policy_repo::lock_by_id(&txn, expected_policy.id).await?;
     if current.storage_config != expected_policy.storage_config
         || current.connector_id != expected_policy.connector_id
@@ -762,6 +785,7 @@ pub(super) async fn reserve_provider_upload_session(
     if let Some(folder_id) = params.folder_id {
         crate::db::repository::folder_repo::lock_by_id(&txn, folder_id).await?;
     }
+    aster_forge_db::pause_point!("upload_session.create.after_folder_lock");
     let inserted =
         upload_session_repo::try_create(&txn, upload_session_active_model(params)).await?;
     aster_forge_db::transaction::commit(txn).await?;

@@ -873,7 +873,8 @@ mod tests {
         let runtime_config = Arc::new(RuntimeConfig::new());
         let cache = aster_forge_cache::create_cache(
             &CacheConfig {
-                backend: "memory".to_string(), ..Default::default()
+                backend: "memory".to_string(),
+                ..Default::default()
             },
             aster_forge_cache::CacheBackendFailurePolicy::FallbackToMemory,
             aster_forge_cache::CacheMetrics::disabled(),
@@ -1053,9 +1054,9 @@ mod tests {
         });
         let shared_notifier: aster_forge_config::system::SharedConfigChangeNotifier =
             notifier.clone();
-        let state = setup_state_with_config_sync(
-            crate::test_support::config_sync_with_notifier(shared_notifier),
-        )
+        let state = setup_state_with_config_sync(crate::test_support::config_sync_with_notifier(
+            shared_notifier,
+        ))
         .await;
 
         let policy = create(&state, local_policy_input("Committed"))

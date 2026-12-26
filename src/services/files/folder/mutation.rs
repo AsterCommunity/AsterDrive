@@ -694,7 +694,9 @@ async fn update_folder_row_on<C: ConnectionTrait>(
     // 固定按 id 顺序加锁，降低多个移动操作互相等待时形成死锁的概率。
     let mut lock_ids = vec![id];
     lock_ids.extend(initial_target_chain.iter().map(|folder| folder.id));
+    aster_forge_db::pause_point!("folder.move.before_resource_lock");
     lock_folder_ids_in_order(txn, &lock_ids).await?;
+    aster_forge_db::pause_point!("folder.move.after_resource_lock");
 
     let current = crate::services::files::lock::enforce_folder_mutation_on(
         txn,

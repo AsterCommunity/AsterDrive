@@ -30,7 +30,10 @@ pub(super) async fn lookup_team_access(
 ) -> GroupLookup<CachedTeamAccess> {
     state
         .cache()
-        .lookup::<CachedTeamAccess>(&team_access_cache_group(team_id), &team_access_cache_leaf(user_id))
+        .lookup::<CachedTeamAccess>(
+            &team_access_cache_group(team_id),
+            &team_access_cache_leaf(user_id),
+        )
         .await
 }
 

@@ -123,14 +123,14 @@ async fn setup_state() -> TestFollowerState {
         ..Default::default()
     });
     let cache = aster_forge_cache::create_cache(
-            &aster_forge_cache::CacheConfig {
-                ..Default::default()
-            },
-            aster_forge_cache::CacheBackendFailurePolicy::FallbackToMemory,
-            aster_forge_cache::CacheMetrics::disabled(),
-        )
-        .await
-        .expect("test memory cache should build");
+        &aster_forge_cache::CacheConfig {
+            ..Default::default()
+        },
+        aster_forge_cache::CacheBackendFailurePolicy::FallbackToMemory,
+        aster_forge_cache::CacheMetrics::disabled(),
+    )
+    .await
+    .expect("test memory cache should build");
 
     TestFollowerState {
         binding_health: Default::default(),

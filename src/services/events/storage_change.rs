@@ -1,6 +1,9 @@
 //! 存储变更事件广播和缓存失效服务。
 
-use std::{collections::{BTreeSet, HashSet}, sync::Arc};
+use std::{
+    collections::{BTreeSet, HashSet},
+    sync::Arc,
+};
 
 use aster_forge_cache::CacheGroup;
 use chrono::{DateTime, Utc};
@@ -453,7 +456,10 @@ fn webdav_path_cache_invalidation_groups(audience: StorageChangeAudience) -> Vec
             parent_cache_personal_group(user_id),
         ],
         StorageChangeAudience::Team(team_id) => {
-            vec![path_cache_team_group(team_id), parent_cache_team_group(team_id)]
+            vec![
+                path_cache_team_group(team_id),
+                parent_cache_team_group(team_id),
+            ]
         }
         StorageChangeAudience::Any => vec![path_cache_all_group(), parent_cache_all_group()],
     }

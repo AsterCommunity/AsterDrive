@@ -32,9 +32,7 @@ use aster_forge_webdav::path::DavPath;
 use aster_forge_webdav::ports::backend::{
     DavLockAcquireResult, DavLockError, DavLockScope, DavLockSystem, DavResolve,
 };
-use aster_forge_webdav::ports::credential::{
-    DavMutationCredentials, DavPrincipal, DavPrincipalId,
-};
+use aster_forge_webdav::ports::credential::{DavMutationCredentials, DavPrincipal, DavPrincipalId};
 use aster_forge_webdav::testing::lock_acquire_request;
 use aster_forge_webdav::wire::headers::DavTreeDepth;
 use tokio::sync::Barrier;
@@ -156,7 +154,6 @@ impl CacheBackend for ProjectionCacheSpy {
     }
 }
 
-
 fn webdav_credentials(user_id: i64) -> DavMutationCredentials {
     DavMutationCredentials::without_tokens(DavPrincipal::Authenticated(
         DavPrincipalId::new(user_id.to_string()).expect("user id is a principal id"),
@@ -191,7 +188,10 @@ fn webdav_lock_request<'a>(
     timeout: std::time::Duration,
     scope: DavLockScope,
     depth: DavTreeDepth,
-) -> aster_forge_webdav::ports::backend::DavLockAcquireRequest<'a, crate::webdav::backend::DriveDavTarget> {
+) -> aster_forge_webdav::ports::backend::DavLockAcquireRequest<
+    'a,
+    crate::webdav::backend::DriveDavTarget,
+> {
     lock_acquire_request(target, None, timeout, scope, depth, credentials)
         .expect("authenticated credentials build a lock request")
 }

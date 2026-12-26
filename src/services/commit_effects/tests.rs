@@ -38,10 +38,9 @@ impl Ending {
     async fn apply(self, txn: &impl InTransaction) -> Result<()> {
         match self {
             Self::CallbackError => Err(AsterError::validation_error("abort the transaction")),
-            Self::UnknownCommitOutcome => Ok(aster_forge_db::testing::commit_failure::fail_commit(
-                txn,
-            )
-            .await?),
+            Self::UnknownCommitOutcome => {
+                Ok(aster_forge_db::testing::commit_failure::fail_commit(txn).await?)
+            }
             Self::Commit => Ok(()),
         }
     }

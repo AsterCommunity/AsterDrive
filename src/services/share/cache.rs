@@ -107,7 +107,10 @@ pub(super) async fn load_share_record_by_token(
 ) -> Result<share::Model> {
     let lookup = state
         .cache()
-        .lookup::<CachedShareTokenLookup>(&share_token_lookup_group(), &share_token_lookup_leaf(token))
+        .lookup::<CachedShareTokenLookup>(
+            &share_token_lookup_group(),
+            &share_token_lookup_leaf(token),
+        )
         .await;
     if let Some(cached) = lookup.value {
         match share_repo::find_by_id(state.writer_db(), cached.id).await {

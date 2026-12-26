@@ -502,7 +502,8 @@ mod tests {
 
         let cache = cache::create_cache(
             &CacheConfig {
-                backend: "memory".to_string(), ..Default::default()
+                backend: "memory".to_string(),
+                ..Default::default()
             },
             aster_forge_cache::CacheBackendFailurePolicy::FallbackToMemory,
             aster_forge_cache::CacheMetrics::disabled(),
@@ -945,7 +946,10 @@ mod tests {
             crate::services::workspace::scope::WorkspaceOperation::Copy,
             crate::services::workspace::scope::WorkspaceOperation::Move,
             crate::services::workspace::scope::WorkspaceOperation::Delete,
+            crate::services::workspace::scope::WorkspaceOperation::Restore,
             crate::services::workspace::scope::WorkspaceOperation::ManageLock,
+            crate::services::workspace::scope::WorkspaceOperation::ManageWorkspace,
+            crate::services::workspace::scope::WorkspaceOperation::CreateShare,
         ] {
             let error = crate::services::workspace::scope::authorize_workspace_on(
                 state.writer_db(),
