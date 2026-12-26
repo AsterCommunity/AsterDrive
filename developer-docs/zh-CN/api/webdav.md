@@ -2,7 +2,7 @@
 
 WebDAV 相关内容可以分成三块：账号、挂载入口、协议能力。
 
-当前产品适配层位于 `src/webdav/**`：`mod.rs` 负责 Actix 挂载、运行时开关、审计上下文和方法分派；`auth.rs` 负责 WebDAV 专用 Basic Auth；`handlers/` 适配属性、传输、资源 mutation 和锁；`backend/` 实现路径解析、文件系统、下载/写入、目录分页和锁持久化。路径、header/body parsing、preconditions、能力声明、响应 grammar 和 backend ports 由 AsterForge 的 `aster_forge_webdav` 提供。
+当前产品适配层位于 `src/webdav/**`：`mod.rs` 负责 Actix 挂载、运行时开关、审计上下文和方法分派；`auth.rs` 负责 WebDAV 专用 Basic Auth；`handlers/` 适配属性、传输和资源 mutation；`backend/` 实现路径解析、文件系统、下载/写入、目录分页和锁持久化。路径、header/body parsing、preconditions、能力声明、响应 grammar 和 backend ports 由 AsterForge 的 `aster_forge_webdav` 提供；`LOCK`/`UNLOCK`、`PUT`、`MKCOL`、配额判断和递归 `COPY`/`MOVE`/`DELETE` 的执行由 Forge 的方法 runner 负责，Drive 只实现存储端口。
 
 ## 账号接口
 
