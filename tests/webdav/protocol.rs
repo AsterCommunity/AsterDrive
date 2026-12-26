@@ -628,8 +628,8 @@ async fn setup_with_webdav_rate_limit(
 
 fn strict_webdav_auth_rate_limit(burst_size: u32) -> RateLimitConfig {
     RateLimitConfig {
-        enabled: true,
         auth: RateLimitTier {
+            enabled: true,
             seconds_per_request: NonZeroU64::new(60).unwrap(),
             burst_size: NonZeroU32::new(burst_size).unwrap(),
         },
