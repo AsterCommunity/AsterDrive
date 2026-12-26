@@ -444,8 +444,8 @@ fn cache_invalidation_targets(event: &StorageChangeEvent) -> CacheInvalidationTa
 
 fn webdav_path_cache_invalidation_groups(audience: StorageChangeAudience) -> Vec<CacheGroup> {
     use crate::webdav::backend::path_resolver::{
-        parent_cache_personal_group, parent_cache_team_group, path_cache_personal_group,
-        path_cache_root_group, path_cache_team_group, parent_cache_root_group,
+        parent_cache_all_group, parent_cache_personal_group, parent_cache_team_group,
+        path_cache_all_group, path_cache_personal_group, path_cache_team_group,
     };
     match audience {
         StorageChangeAudience::User(user_id) => vec![
@@ -455,7 +455,7 @@ fn webdav_path_cache_invalidation_groups(audience: StorageChangeAudience) -> Vec
         StorageChangeAudience::Team(team_id) => {
             vec![path_cache_team_group(team_id), parent_cache_team_group(team_id)]
         }
-        StorageChangeAudience::Any => vec![path_cache_root_group(), parent_cache_root_group()],
+        StorageChangeAudience::Any => vec![path_cache_all_group(), parent_cache_all_group()],
     }
 }
 
@@ -611,8 +611,8 @@ mod tests {
         assert_eq!(
             targets.webdav_groups,
             vec![
-                crate::webdav::backend::path_resolver::path_cache_root_group(),
-                crate::webdav::backend::path_resolver::parent_cache_root_group(),
+                crate::webdav::backend::path_resolver::path_cache_all_group(),
+                crate::webdav::backend::path_resolver::parent_cache_all_group(),
             ]
         );
         assert!(targets.all_folder_path_chains);
