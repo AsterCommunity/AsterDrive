@@ -812,10 +812,7 @@ pub async fn update_provider(
             "email_claim",
         )?);
     }
-    if let Some(value) = input
-        .email_verified_claim
-        
-    {
+    if let Some(value) = nullable_patch_to_update(input.email_verified_claim) {
         active.email_verified_claim = Set(external_auth_normalize::normalize_optional_claim(
             value,
             "email_verified_claim",
@@ -843,7 +840,10 @@ pub async fn update_provider(
         let result = async {
             auth_policy_repo::acquire_login_method_lock(state.system_config(), &txn).await?;
             let current = external_auth_provider_repo::find_by_id(&txn, existing.id).await?;
-            if current.enabled && !auth_policy_repo::any_builtin_login_method_enabled(state.system_config(), &txn).await? {
+            if current.enabled
+                && !auth_policy_repo::any_builtin_login_method_enabled(state.system_config(), &txn)
+                    .await?
+            {
                 ensure_external_provider_remains_available(&txn, Some(existing.id)).await?;
             }
             external_auth_provider_repo::update(&txn, active).await
@@ -880,7 +880,10 @@ pub async fn delete_provider(state: &impl SharedRuntimeState, id: i64) -> Result
     let result = async {
         auth_policy_repo::acquire_login_method_lock(state.system_config(), &txn).await?;
         let current = external_auth_provider_repo::find_by_id(&txn, id).await?;
-        if current.enabled && !auth_policy_repo::any_builtin_login_method_enabled(state.system_config(), &txn).await? {
+        if current.enabled
+            && !auth_policy_repo::any_builtin_login_method_enabled(state.system_config(), &txn)
+                .await?
+        {
             ensure_external_provider_remains_available(&txn, Some(id)).await?;
         }
         external_auth_provider_repo::delete(&txn, id).await

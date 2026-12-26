@@ -1,5 +1,5 @@
-use aster_forge_db::transaction;
 use aster_forge_crypto as hash;
+use aster_forge_db::transaction;
 use chrono::{Duration, Utc};
 use sea_orm::ActiveValue::Set;
 
@@ -9,7 +9,7 @@ use crate::db::repository::{
     external_auth_email_verification_flow_repo, external_auth_provider_repo, user_repo,
 };
 use crate::errors::{AsterError, Result, auth_forbidden_with_code};
-use crate::runtime::SharedRuntimeState;
+use crate::runtime::{MailRuntimeState, SharedRuntimeState};
 use crate::services::auth::flow::{
     AuthFlowCommand, AuthFlowState, AuthFlowTransitionError, external_recovery_snapshot,
     plan_transition,
@@ -102,7 +102,7 @@ pub(super) async fn create_pending_email_verification_flow(
 /// allowlist and the local registration policy, then records the target email plus token
 /// hash and enqueues the mail inside one transaction.
 pub async fn start_email_verification(
-    state: &impl SharedRuntimeState,
+    state: &impl MailRuntimeState,
     input: ExternalAuthEmailVerificationStartRequest,
     browser_proof: Option<&str>,
 ) -> Result<ExternalAuthEmailVerificationStartResponse> {
@@ -371,9 +371,7 @@ pub(super) fn ensure_recovery_browser(
     proof: Option<&str>,
 ) -> Result<()> {
     match (flow.browser_binding_hash.as_deref(), proof) {
-        (Some(expected), Some(proof)) if expected == hash::sha256_hex(proof.as_bytes()) => {
-            Ok(())
-        }
+        (Some(expected), Some(proof)) if expected == hash::sha256_hex(proof.as_bytes()) => Ok(()),
         _ => Err(AsterError::contact_verification_invalid(
             "external recovery requires its initiating browser",
         )),

@@ -180,15 +180,18 @@ pub(crate) async fn hash_new_password(
     password: &str,
 ) -> Result<String> {
     validate_password(password)?;
-    state
+    Ok(state
         .runtime_config()
         .password_hash_runtime()
         .hash_password(password)
         .await
-        .map_err(AsterError::from)
+        .map_err(AsterError::from)?
+        .into_string())
 }
 
-pub(crate) async fn create_user_with_role<C: ConnectionTrait + TransactionTrait>(
+pub(crate) async fn create_user_with_role<
+    C: ConnectionTrait + TransactionTrait + transaction::BeginTransaction,
+>(
     db: &C,
     state: &impl SharedRuntimeState,
     input: CreateUserWithRoleInput<'_>,
@@ -204,7 +207,9 @@ pub(crate) async fn create_user_with_role<C: ConnectionTrait + TransactionTrait>
     create_user_with_policy_group(db, state, input, Some(policy_group_id)).await
 }
 
-async fn create_user_with_policy_group<C: ConnectionTrait + TransactionTrait>(
+async fn create_user_with_policy_group<
+    C: ConnectionTrait + TransactionTrait + transaction::BeginTransaction,
+>(
     db: &C,
     state: &impl SharedRuntimeState,
     input: CreateUserWithRoleInput<'_>,
@@ -294,7 +299,9 @@ async fn create_user_with_policy_group<C: ConnectionTrait + TransactionTrait>(
     Ok(user)
 }
 
-pub(super) async fn create_first_admin<C: ConnectionTrait + TransactionTrait>(
+pub(super) async fn create_first_admin<
+    C: ConnectionTrait + TransactionTrait + transaction::BeginTransaction,
+>(
     db: &C,
     state: &impl SharedRuntimeState,
     username: &str,
@@ -321,7 +328,9 @@ pub(super) async fn create_first_admin<C: ConnectionTrait + TransactionTrait>(
     .await
 }
 
-pub(super) async fn issue_contact_verification_token<C: ConnectionTrait + TransactionTrait>(
+pub(super) async fn issue_contact_verification_token<
+    C: ConnectionTrait + TransactionTrait + transaction::BeginTransaction,
+>(
     db: &C,
     user_id: i64,
     purpose: VerificationPurpose,
@@ -392,10 +401,10 @@ pub(super) async fn ensure_resend_allowed<C: ConnectionTrait>(
 
     let policy = RuntimeContactVerificationPolicy::from_runtime_config(state.runtime_config());
     let remaining = policy.resend_cooldown_secs.max(1);
-    Err(AsterError::rate_limited(format!(
-        "please wait {remaining} seconds before resending",
-    ))
-    .with_retry_after(u64::try_from(remaining).unwrap_or(1).max(1)))
+    Err(
+        AsterError::rate_limited(format!("please wait {remaining} seconds before resending",))
+            .with_retry_after(u64::try_from(remaining).unwrap_or(1).max(1)),
+    )
 }
 
 pub(super) async fn resend_allowed<C: ConnectionTrait>(

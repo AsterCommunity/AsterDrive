@@ -38,7 +38,8 @@ pub async fn generate_for_user(
             .runtime_config()
             .password_hash_runtime()
             .hash_password(&normalized)
-            .await?;
+            .await?
+            .into_string();
         plaintext.push(code);
         models.push(mfa_recovery_code::ActiveModel {
             user_id: Set(user_id),
@@ -75,7 +76,7 @@ pub async fn verify<C: sea_orm::ConnectionTrait>(
             .password_hash_runtime()
             .verify_password(&code, &item.code_hash)
             .await?
-            .is_valid
+            .is_valid()
         {
             return Ok(Some(VerifiedRecoveryCode {
                 id: item.id,

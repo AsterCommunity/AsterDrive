@@ -316,7 +316,8 @@ pub async fn send_email_code(
         .runtime_config()
         .password_hash_runtime()
         .hash_password(&code)
-        .await?;
+        .await?
+        .into_string();
 
     let txn = transaction::begin_write(state.writer_db()).await?;
     let result = async {
@@ -874,7 +875,7 @@ async fn prepare_email_code_verification<C: ConnectionTrait>(
         .password_hash_runtime()
         .verify_password(code, &record.code_hash)
         .await?
-        .is_valid;
+        .is_valid();
 
     Ok(PreparedEmailCodeVerification::Current {
         record_id: record.id,

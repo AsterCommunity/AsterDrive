@@ -11,12 +11,12 @@ use crate::config::{
 };
 use crate::db::repository::{system_initialization_repo, user_repo};
 use crate::errors::{AsterError, Result, auth_forbidden_with_code, validation_error_with_code};
-use crate::runtime::SharedRuntimeState;
+use crate::runtime::{MailRuntimeState, SharedRuntimeState};
 use crate::services::commit_effects::CommitEffects;
 use crate::services::{mail::outbox, mail::template::MailTemplatePayload};
+use aster_drive_model::types::{UserRole, UserStatus, VerificationPurpose};
 use aster_forge_crypto as hash;
 use aster_forge_mail::MailSupersede;
-use aster_drive_model::types::{UserRole, UserStatus, VerificationPurpose};
 
 use super::shared::{
     CreateUserWithRoleInput, create_first_admin, create_user_with_role, find_user_by_identifier,
@@ -125,7 +125,7 @@ pub async fn create_user_by_admin(
 /// # Errors
 /// Returns forbidden-when-disabled, email-policy, validation, or persistence errors.
 pub async fn register(
-    state: &impl SharedRuntimeState,
+    state: &impl MailRuntimeState,
     username: &str,
     email: &str,
     password: &str,
@@ -222,7 +222,7 @@ pub async fn register(
 /// # Errors
 /// Returns policy or persistence errors; state-based skips are reported as outcomes instead.
 pub async fn resend_register_activation(
-    state: &impl SharedRuntimeState,
+    state: &impl MailRuntimeState,
     identifier: &str,
 ) -> Result<RegisterActivationResendOutcome> {
     ensure_password_login_enabled(state)?;
@@ -291,7 +291,12 @@ pub async fn resend_register_activation(
     };
     let key = mail_idempotency_key("register-activation", &hash::sha256_hex(token.as_bytes()))?;
     let payload = MailTemplatePayload::register_activation(&user.username, &token, &site_name);
-    let request = payload.outbox_create(key, &user.email, Some(&user.username), MailSupersede::Unsent)?;
+    let request = payload.outbox_create(
+        key,
+        &user.email,
+        Some(&user.username),
+        MailSupersede::Unsent,
+    )?;
     outbox::enqueue(state, &txn, request).await?;
     transaction::commit(txn).await?;
     state.mail_outbox_wakeup().notify();

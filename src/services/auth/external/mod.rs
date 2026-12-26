@@ -120,15 +120,20 @@ impl ExternalAuthRequestOrigin {
         req: &actix_web::HttpRequest,
     ) -> Result<Self> {
         let request_origin = crate::config::site_url::request_origin(req)?;
-        let public = crate::config::site_url::public_origin_for_request(runtime_config, &request_origin)
-            .ok_or_else(|| {
-                validation_error_with_code(
-                    ApiErrorCode::ExternalAuthCallbackRedirectUriRequired,
-                    "cannot build external auth callback redirect URI; configure public_site_url",
-                )
-            })?;
+        let public = crate::config::site_url::public_origin_for_request(
+            runtime_config,
+            &request_origin,
+        )
+        .ok_or_else(|| {
+            validation_error_with_code(
+                ApiErrorCode::ExternalAuthCallbackRedirectUriRequired,
+                "cannot build external auth callback redirect URI; configure public_site_url",
+            )
+        })?;
         let Some((scheme, host)) = public.split_once("://") else {
-            return Err(AsterError::internal_error("configured public origin is malformed"));
+            return Err(AsterError::internal_error(
+                "configured public origin is malformed",
+            ));
         };
         Ok(Self {
             scheme: scheme.to_string(),
@@ -595,7 +600,7 @@ pub struct UpdateExternalAuthProviderInput {
         all(debug_assertions, feature = "openapi"),
         schema(value_type = Option<Vec<String>>)
     )]
-    pub allowed_domains: Option<NullablePatch<Vec<String>>>,
+    pub allowed_domains: NullablePatch<Vec<String>>,
 }
 
 /// Connection settings the admin UI can test before a provider row exists. The settings are

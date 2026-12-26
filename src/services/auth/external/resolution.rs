@@ -155,12 +155,11 @@ pub(super) fn claims_with_verified_local_email(
     email: &str,
 ) -> ExternalAuthUserClaims {
     ExternalAuthUserClaims {
-        identity_namespace: flow.identity_namespace.clone(),
-        subject: flow.subject.clone(),
         email: Some(email.to_string()),
         email_verification: EmailVerification::Verified,
         display_name: flow.display_name_snapshot.clone(),
         preferred_username: flow.preferred_username_snapshot.clone(),
+        ..ExternalAuthUserClaims::new(flow.identity_namespace.clone(), flow.subject.clone())
     }
 }
 
@@ -168,12 +167,9 @@ pub(super) fn claims_without_provider_email(
     flow: &external_auth_email_verification_flow::Model,
 ) -> ExternalAuthUserClaims {
     ExternalAuthUserClaims {
-        identity_namespace: flow.identity_namespace.clone(),
-        subject: flow.subject.clone(),
-        email: None,
-        email_verification: EmailVerification::Unverified,
         display_name: flow.display_name_snapshot.clone(),
         preferred_username: flow.preferred_username_snapshot.clone(),
+        ..ExternalAuthUserClaims::new(flow.identity_namespace.clone(), flow.subject.clone())
     }
 }
 
@@ -339,7 +335,9 @@ async fn create_external_auth_user_and_identity(
 }
 
 async fn create_external_auth_user_and_identity_in_connection<
-    C: sea_orm::ConnectionTrait + sea_orm::TransactionTrait,
+    C: sea_orm::ConnectionTrait
+        + sea_orm::TransactionTrait
+        + aster_forge_db::transaction::BeginTransaction,
 >(
     db: &C,
     state: &impl SharedRuntimeState,
@@ -409,7 +407,9 @@ async fn create_external_auth_user_and_identity_in_connection<
 }
 
 pub(super) async fn resolve_external_auth_user_with_verified_email<
-    C: sea_orm::ConnectionTrait + sea_orm::TransactionTrait,
+    C: sea_orm::ConnectionTrait
+        + sea_orm::TransactionTrait
+        + aster_forge_db::transaction::BeginTransaction,
 >(
     db: &C,
     state: &impl SharedRuntimeState,
