@@ -3,7 +3,6 @@
 use std::sync::Arc;
 
 use bytes::Bytes;
-use sha2::{Digest, Sha256};
 use tokio::io::AsyncWriteExt;
 
 use crate::errors::Result as AsterResult;
@@ -89,7 +88,7 @@ enum WriteMode {
         resolved_policy: Option<aster_drive_model::entities::storage_policy::Model>,
         file: Option<tokio::fs::File>,
         temp_path: String,
-        hasher: Option<Sha256>,
+        hasher: Option<aster_forge_crypto::Sha256Hasher>,
         written: u64,
     },
     WriteDirect {
@@ -245,8 +244,10 @@ impl AsterDavWriteHandle {
                 }
                 let file = tokio::fs::File::create(&staging_path)
                     .await
-                    .map_err(|_| DavBackendError::new(DavBackendErrorKind::Internal))?;
-                let hasher = local.content_dedup.then(Sha256::new);
+                    .map_err(|_| FsError::GeneralFailure)?;
+                let hasher = local
+                    .content_dedup
+                    .then(aster_forge_crypto::Sha256Hasher::new);
 
                 (
                     file,
@@ -594,7 +595,7 @@ impl DavWriteHandle for AsterDavWriteHandle {
                 }
                 let precomputed_hash = hasher
                     .take()
-                    .map(|hasher| aster_forge_crypto::bytes_to_hex(&hasher.finalize()));
+                    .map(aster_forge_crypto::Sha256Hasher::finalize_hex);
                 let resolved_policy_hint = resolved_policy
                     .clone()
                     .filter(|_| declared_size == &Some(written_size));

@@ -402,6 +402,19 @@ fn registry_exposes_each_builtin_connector_once_in_stable_order() {
 }
 
 #[test]
+fn every_builtin_connector_id_parses_and_plugin_ids_are_validated_at_the_boundary() {
+    for descriptor in registry().descriptors() {
+        let id = descriptor.connector_id.as_str();
+        assert_eq!(
+            ConnectorId::parse(id).expect("built-in connector id must parse"),
+            descriptor.connector_id
+        );
+    }
+    assert!(ConnectorId::parse("com.example.plugin-v2").is_ok());
+    assert!(ConnectorId::parse("malformed plugin id").is_err());
+}
+
+#[test]
 fn builtin_bundles_keep_connector_owned_management_messages() {
     let locale = aster_drive_model::types::LocaleTag::parse("en").expect("English locale");
     let onedrive = connector(OneDriveConnector::ID)

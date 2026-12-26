@@ -13,6 +13,7 @@ use aster_forge_metrics::ObservabilityConfig;
 /// Unknown fields are rejected so typos fail at startup instead of being
 /// silently ignored.
 #[derive(Debug, Deserialize, Serialize, Clone, Default, aster_forge_config::ValidateConfig)]
+#[validate_config(cross_section = Config::cross_section)]
 #[serde(deny_unknown_fields)]
 pub struct Config {
     /// Per-process task consumer shutdown budgets.
@@ -56,8 +57,10 @@ pub struct Config {
     pub rate_limit: RateLimitConfig,
 }
 
-impl ValidatableConfig for Config {
-    fn validate(&self) -> aster_forge_config::Result<()> {
+impl Config {
+    /// Cross-section rules only: the derived `ValidateConfig` runs every section's
+    /// `ValidatableConfig` first.
+    fn cross_section(&self) -> aster_forge_config::Result<()> {
         let issues = crate::config::deployment::static_issues(self, None);
         if issues.is_empty() {
             Ok(())
