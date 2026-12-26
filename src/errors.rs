@@ -762,39 +762,12 @@ impl From<aster_forge_config::ConfigCoreError> for AsterError {
             | E::Json(_) => Self::validation_error(message),
             E::InvalidSetting { .. } | E::Load(_) => Self::config_error(message),
             E::InvalidSection { source, .. } => Self::config_error(format!("{message}: {source}")),
-            E::Notification(notification) => map_config_notification_error(&notification),
             E::InvalidDefinition { .. }
             | E::Store(_)
+            | E::Notification(_)
             | E::ReloadMessageTooLarge { .. }
             | E::ReloadTopic(_) => Self::internal_error(message),
         }
-    }
-}
-
-/// A config reload notification failure is a Redis outage when the transport says so, and an
-/// internal wiring failure otherwise.
-fn map_config_notification_error(
-    error: &aster_forge_config::ConfigNotificationError,
-) -> AsterError {
-    use aster_forge_config::ConfigNotificationError as N;
-    let message = error.to_string();
-    match error {
-        N::ChannelLagged { .. } | N::ChannelClosed => AsterError::internal_error(message),
-        N::Redis(bus) => match bus {
-            aster_forge_events::RedisEventBusError::Publish(driver)
-            | aster_forge_events::RedisEventBusError::Subscribe(driver)
-                if driver.is_unavailable() =>
-            {
-                AsterError::database_connection(message)
-            }
-            aster_forge_events::RedisEventBusError::Open(_)
-            | aster_forge_events::RedisEventBusError::NegativeDatabase
-            | aster_forge_events::RedisEventBusError::StreamEnded
-            | aster_forge_events::RedisEventBusError::Publish(_)
-            | aster_forge_events::RedisEventBusError::Subscribe(_) => {
-                AsterError::internal_error(message)
-            }
-        },
     }
 }
 
