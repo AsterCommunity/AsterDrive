@@ -526,14 +526,6 @@ pub(crate) mod test_support {
 
     use super::runtime_test_clock;
 
-    pub(crate) fn initialize_jwt_crypto_provider() {
-        static INIT: std::sync::Once = std::sync::Once::new();
-        INIT.call_once(|| {
-            aster_forge_auth::initialize_jwt_crypto_provider()
-                .expect("test JWT crypto provider should initialize");
-        });
-    }
-
     /// Opens one migrated SQLite in-memory database through the same writer path production
     /// uses, for tests that need a state with real Forge stores.
     pub(crate) async fn open_migrated_database() -> DatabaseConnection {
