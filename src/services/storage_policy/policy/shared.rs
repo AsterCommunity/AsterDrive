@@ -291,7 +291,7 @@ pub(super) fn serialize_admission(admission: StorageAdmissionConstraints) -> Res
     Ok(payload)
 }
 
-pub(super) async fn lock_default_group_assignment<C: sea_orm::ConnectionTrait>(
+pub(super) async fn lock_default_group_assignment<C: aster_forge_db::transaction::InTransaction>(
     store: &aster_forge_config::system::SystemConfigStore,
     db: &C,
 ) -> Result<()> {
@@ -418,7 +418,7 @@ pub(super) async fn ensure_singleton_group_for_policy<C: sea_orm::ConnectionTrai
     Ok(group.id)
 }
 
-pub(super) async fn set_default_policy_and_group<C: sea_orm::ConnectionTrait>(
+pub(super) async fn set_default_policy_and_group<C: aster_forge_db::transaction::InTransaction>(
     store: &aster_forge_config::system::SystemConfigStore,
     db: &C,
     policy_id: i64,

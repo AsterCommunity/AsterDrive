@@ -6,7 +6,7 @@ use crate::services::workspace::storage::{
     persist_preuploaded_blob,
 };
 use aster_drive_model::entities::{file, file_blob};
-use sea_orm::{ConnectionTrait, DbBackend};
+use sea_orm::DbBackend;
 
 use super::TempBlobPlan;
 use super::contract::{
@@ -194,7 +194,7 @@ async fn publish_temp_store(
             let publication = task_publication.clone();
             Box::pin(async move {
                 // 每次重试重新授权，绝不把第一次事务的授权证明带进重试事务。
-                let access = crate::services::workspace::scope::authorize_workspace_on(
+                let access = crate::services::workspace::scope::authorize_workspace_mutation_on(
                     txn,
                     scope,
                     crate::services::workspace::scope::WorkspaceOperation::UpdateContent,
@@ -467,7 +467,7 @@ async fn delete_owned_dedup_candidate(
     }
 }
 
-async fn resolve_publication_blob<C: ConnectionTrait>(
+async fn resolve_publication_blob<C: aster_forge_db::transaction::InTransaction>(
     txn: &C,
     publication: &TempBlobPublication,
 ) -> Result<Option<file_blob::Model>> {

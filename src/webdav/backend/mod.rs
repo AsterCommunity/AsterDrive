@@ -327,14 +327,25 @@ impl AsterDavFs {
         &self,
         operation: crate::services::workspace::scope::WorkspaceOperation,
     ) -> Result<(), crate::errors::AsterError> {
-        crate::services::workspace::scope::authorize_workspace_on(
-            self.state.writer_db(),
-            self.scope,
-            operation,
-            &self.access_constraints,
-        )
-        .await
-        .map(|_| ())
+        match operation.mutates() {
+            true => {
+                crate::services::workspace::scope::authorize_workspace_mutation(
+                    self.state.writer_db(),
+                    self.scope,
+                    operation,
+                    &self.access_constraints,
+                )
+                .await
+            }
+            false => crate::services::workspace::scope::authorize_workspace_on(
+                self.state.writer_db(),
+                self.scope,
+                operation,
+                &self.access_constraints,
+            )
+            .await
+            .map(|_| ()),
+        }
     }
 
     pub(crate) fn scope(&self) -> WorkspaceStorageScope {
@@ -748,7 +759,7 @@ impl AsterDavFs {
             .await
             .map_err(|_| DavBackendError::new(DavBackendErrorKind::Internal))?;
 
-        let access = crate::services::workspace::scope::authorize_workspace_on(
+        let access = crate::services::workspace::scope::authorize_workspace_mutation_on(
             &txn,
             self.scope,
             crate::services::workspace::scope::WorkspaceOperation::UpdateMetadata,
@@ -1093,7 +1104,7 @@ impl DavFileSystem for AsterDavFs {
     ) -> Result<(), DavWriteError> {
         // MKCOL reaches the folder service directly; enforce the account-level
         // read-only ceiling with this filesystem's credential binding.
-        crate::services::workspace::scope::authorize_workspace_on(
+        crate::services::workspace::scope::authorize_workspace_mutation(
             self.state.writer_db(),
             self.scope,
             crate::services::workspace::scope::WorkspaceOperation::CreateFolder,
@@ -1281,7 +1292,7 @@ impl AsterDavFs {
         // request body is consumed. The authoritative recheck still runs
         // inside the store transaction at finish time; this precheck only
         // spares the client the upload.
-        crate::services::workspace::scope::authorize_workspace_on(
+        crate::services::workspace::scope::authorize_workspace_mutation(
             self.state.writer_db(),
             self.scope,
             crate::services::workspace::scope::WorkspaceOperation::UpdateContent,
@@ -1672,7 +1683,7 @@ struct AtomicTargetRevalidation<'a> {
     deep: bool,
 }
 
-async fn revalidate_atomic_target<C: ConnectionTrait>(
+async fn revalidate_atomic_target<C: aster_forge_db::transaction::InTransaction>(
     db: &C,
     namespace_id: i64,
     scope: WorkspaceStorageScope,
@@ -1794,8 +1805,11 @@ mod tests {
             submitted_tokens: &[],
             credentials: &DavMutationCredentials::without_tokens(DavPrincipal::Anonymous),
         };
-        revalidate_atomic_target(
-            &db,
+        let txn = aster_forge_db::transaction::begin_write(&db)
+            .await
+            .expect("test transaction should begin");
+        let result = revalidate_atomic_target(
+            &txn,
             0,
             WorkspaceStorageScope::Personal { user_id: 1 },
             None,
@@ -1806,7 +1820,11 @@ mod tests {
             },
             &conditions,
         )
-        .await
+        .await;
+        aster_forge_db::transaction::rollback(txn)
+            .await
+            .expect("test transaction should roll back");
+        result
     }
 
     #[tokio::test]

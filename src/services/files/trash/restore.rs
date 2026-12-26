@@ -38,7 +38,7 @@ async fn restore_file_in_scope(
         async |txn, effects| {
             let result: Result<Option<Option<i64>>> = async {
                 super::coordination::admit_mutation_on(txn, scope).await?;
-                let access = crate::services::workspace::scope::authorize_workspace_on(
+                let access = crate::services::workspace::scope::authorize_workspace_mutation_on(
                     txn,
                     scope,
                     crate::services::workspace::scope::WorkspaceOperation::Restore,
@@ -147,7 +147,7 @@ async fn restore_folder_in_scope(
         async |txn, effects| {
             let result: Result<Option<i64>> = async {
                 super::coordination::admit_mutation_on(txn, scope).await?;
-                let access = crate::services::workspace::scope::authorize_workspace_on(
+                let access = crate::services::workspace::scope::authorize_workspace_mutation_on(
                     txn,
                     scope,
                     crate::services::workspace::scope::WorkspaceOperation::Restore,

@@ -91,7 +91,7 @@ pub(crate) async fn purge_files_on<C>(
     files: Vec<file::Model>,
 ) -> Result<BatchPurgeSummary>
 where
-    C: sea_orm::ConnectionTrait,
+    C: aster_forge_db::transaction::InTransaction,
 {
     if files.is_empty() {
         return Ok(BatchPurgeSummary::default());

@@ -46,7 +46,7 @@ impl AsterDavFs {
                 let mut lock_mutation = lock::WebDavLockMutation::begin(txn, self.scope)
                     .await
                     .map_err(map_ancestor_lock_error)?;
-                crate::services::workspace::scope::authorize_workspace_on(
+                crate::services::workspace::scope::authorize_workspace_mutation_on(
                     txn,
                     self.scope,
                     crate::services::workspace::scope::WorkspaceOperation::Move,

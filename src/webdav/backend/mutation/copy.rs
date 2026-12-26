@@ -36,7 +36,7 @@ impl AsterDavFs {
                     let mut lock_mutation = lock::WebDavLockMutation::begin(txn, self.scope)
                         .await
                         .map_err(map_ancestor_lock_error)?;
-                    crate::services::workspace::scope::authorize_workspace_on(
+                    crate::services::workspace::scope::authorize_workspace_mutation_on(
                         txn,
                         self.scope,
                         crate::services::workspace::scope::WorkspaceOperation::Copy,
@@ -252,14 +252,15 @@ impl AsterDavFs {
                         )
                         .await
                         .map_err(AsterDavMutationError::FileSystem)?;
-                    let access = crate::services::workspace::scope::authorize_workspace_on(
-                        txn,
-                        self.scope,
-                        crate::services::workspace::scope::WorkspaceOperation::Copy,
-                        &self.access_constraints,
-                    )
-                    .await
-                    .map_err(super::super::map_product_mutation_error)?;
+                    let access =
+                        crate::services::workspace::scope::authorize_workspace_mutation_on(
+                            txn,
+                            self.scope,
+                            crate::services::workspace::scope::WorkspaceOperation::Copy,
+                            &self.access_constraints,
+                        )
+                        .await
+                        .map_err(super::super::map_product_mutation_error)?;
                     let copied = if let Some(existing_file) = in_place_destination_file.as_ref() {
                         // RFC 3253 §1.7: an existing destination of the same type is updated, not
                         // deleted. The file keeps its id, shares and version history, and the copied
@@ -381,7 +382,7 @@ impl AsterDavFs {
     clippy::too_many_arguments,
     reason = "the in-place copy takes the transaction, access, destination path and name, source file and property snapshot"
 )]
-async fn copy_over_existing_file_on<C: sea_orm::ConnectionTrait>(
+async fn copy_over_existing_file_on<C: aster_forge_db::transaction::InTransaction>(
     txn: &C,
     scope: crate::services::workspace::storage::WorkspaceStorageScope,
     access: &crate::services::workspace::scope::AuthorizedWorkspaceAccess<'_, C>,

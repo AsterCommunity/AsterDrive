@@ -39,6 +39,7 @@ pub async fn ensure_policy_groups_seeded<C>(
 ) -> Result<()>
 where
     C: sea_orm::ConnectionTrait + transaction::BeginTransaction,
+    C::Transaction: aster_forge_db::transaction::InTransaction,
 {
     if policy_repo::find_default(db).await?.is_none() {
         return Ok(());

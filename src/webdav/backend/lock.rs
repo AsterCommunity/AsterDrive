@@ -243,7 +243,7 @@ impl DbLockSystem {
             .map_err(|_| {
                 DavLockError::Backend(DavBackendError::new(DavBackendErrorKind::Internal))
             })?;
-        let access = crate::services::workspace::scope::authorize_workspace_on(
+        let access = crate::services::workspace::scope::authorize_workspace_mutation_on(
             &txn,
             self.scope,
             crate::services::workspace::scope::WorkspaceOperation::ManageLock,
@@ -414,7 +414,7 @@ impl DbLockSystem {
         webdav::max_active_locks_per_user(self.state.runtime_config())
     }
 
-    async fn ensure_lock_quota<C: ConnectionTrait>(
+    async fn ensure_lock_quota<C: aster_forge_db::transaction::InTransaction>(
         &self,
         db: &C,
         now: chrono::DateTime<Utc>,
@@ -553,7 +553,7 @@ impl DavLockSystem for DbLockSystem {
                         txn, workspace,
                     )
                     .await?;
-                    crate::services::workspace::scope::authorize_workspace_on(
+                    crate::services::workspace::scope::authorize_workspace_mutation_on(
                         txn,
                         self.scope,
                         crate::services::workspace::scope::WorkspaceOperation::ManageLock,
@@ -779,7 +779,7 @@ impl DavLockSystem for DbLockSystem {
                 tracing::warn!(error = %error, "failed to begin WebDAV lock refresh transaction");
                 backend()
             })?;
-        let access = crate::services::workspace::scope::authorize_workspace_on(
+        let access = crate::services::workspace::scope::authorize_workspace_mutation_on(
             &txn,
             self.scope,
             crate::services::workspace::scope::WorkspaceOperation::ManageLock,
@@ -1076,7 +1076,7 @@ fn root_lock_target(
     }
 }
 
-async fn lock_target_entity<C: ConnectionTrait>(
+async fn lock_target_entity<C: aster_forge_db::transaction::InTransaction>(
     db: &C,
     entity_type: ResourceLockTargetType,
     entity_id: i64,
@@ -1110,7 +1110,7 @@ pub(crate) enum MutationLockFailure {
 /// Locks are held with `FOR UPDATE` under the workspace namespace lock and judged by Forge's
 /// [`DavMutationCredentials::blocking_lock`], so the creator principal and the submitted tokens
 /// follow the same rules as the protocol layer. Backend lookup errors fail closed.
-pub(crate) async fn revalidate_mutation_locks<C: ConnectionTrait>(
+pub(crate) async fn revalidate_mutation_locks<C: aster_forge_db::transaction::InTransaction>(
     db: &C,
     namespace_id: i64,
     scope: WorkspaceStorageScope,
@@ -1203,7 +1203,7 @@ pub(crate) enum LockMutationAncestorError {
     Backend,
 }
 
-pub(crate) struct WebDavLockMutation<'a, C: ConnectionTrait> {
+pub(crate) struct WebDavLockMutation<'a, C: aster_forge_db::transaction::InTransaction> {
     db: &'a C,
     namespace: resource_lock_namespace::Model,
     projection_changed: bool,
@@ -1212,7 +1212,7 @@ pub(crate) struct WebDavLockMutation<'a, C: ConnectionTrait> {
     projected_before: Vec<resource_lock::Model>,
 }
 
-impl<'a, C: ConnectionTrait> WebDavLockMutation<'a, C> {
+impl<'a, C: aster_forge_db::transaction::InTransaction> WebDavLockMutation<'a, C> {
     pub(crate) async fn begin(
         db: &'a C,
         scope: WorkspaceStorageScope,

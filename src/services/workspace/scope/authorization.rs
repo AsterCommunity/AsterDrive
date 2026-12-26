@@ -3,6 +3,7 @@
 //! Operation grants borrow the actual database connection used by the operation. They are never
 //! serialized into tasks or cached as authority; a delayed publication obtains a fresh grant.
 
+use aster_forge_db::transaction::InTransaction;
 use sea_orm::ConnectionTrait;
 
 use super::{WorkspaceStorageScope, ensure_active_file_scope, ensure_active_folder_scope};
@@ -11,7 +12,7 @@ use crate::db::repository::{
     folder_repo, team_member_repo, team_repo, user_repo, webdav_account_repo,
 };
 use crate::errors::{AsterError, Result, auth_forbidden_with_code};
-use aster_drive_model::entities::{file, folder};
+use aster_drive_model::entities::{file, folder, team_member, user, webdav_account, wopi_session};
 
 /// Stable product actions. The RBAC permission catalog can map these actions without teaching
 /// protocol adapters how roles or workspace membership are represented.
@@ -35,7 +36,7 @@ pub(crate) enum WorkspaceOperation {
 }
 
 impl WorkspaceOperation {
-    fn mutates(self) -> bool {
+    pub(crate) fn mutates(self) -> bool {
         !matches!(self, Self::ReadMetadata | Self::ReadContent)
     }
 }
@@ -194,7 +195,9 @@ impl<'db, C: ConnectionTrait> AuthorizedWorkspaceAccess<'db, C> {
     pub(crate) fn into_resource_read(self) -> super::AuthorizedResourceRead {
         super::AuthorizedResourceRead::user(self.scope, self.constraints)
     }
+}
 
+impl<'db, C: InTransaction> AuthorizedWorkspaceAccess<'db, C> {
     pub(crate) async fn for_resource_lock(
         self,
         lock: aster_drive_model::entities::resource_lock::Model,
@@ -282,7 +285,9 @@ impl<'db, C: ConnectionTrait> AuthorizedWorkspaceAccess<'db, C> {
         .await?;
         Ok(())
     }
+}
 
+impl<'db, C: ConnectionTrait> AuthorizedWorkspaceAccess<'db, C> {
     pub(crate) async fn folder(&self, folder: &folder::Model) -> Result<()> {
         ensure_active_folder_scope(folder, self.scope)?;
         self.parent(Some(folder.id)).await
@@ -400,7 +405,9 @@ pub(crate) async fn require_task_control_on<C: ConnectionTrait>(
     }
 }
 
-/// Check current product authority. Mutation callers use their writer transaction.
+/// Reads current product authority for a non-mutating workspace operation. Takes no row locks,
+/// so a pool or a transaction both qualify; mutations authorize through
+/// [`authorize_workspace_mutation_on`] inside their write transaction.
 ///
 /// # Lock order
 ///
@@ -431,15 +438,83 @@ pub(crate) async fn authorize_workspace_on<'db, C: ConnectionTrait>(
     operation: WorkspaceOperation,
     constraints: &WorkspaceAccessConstraints,
 ) -> Result<AuthorizedWorkspaceAccess<'db, C>> {
-    let mutates = operation.mutates();
+    debug_assert!(
+        !operation.mutates(),
+        "mutating workspace operations authorize through authorize_workspace_mutation_on"
+    );
+    match scope {
+        WorkspaceStorageScope::Personal { .. } => {}
+        WorkspaceStorageScope::Team {
+            team_id,
+            actor_user_id,
+        } => {
+            team_repo::find_active_by_id(db, team_id).await?;
+            let membership =
+                team_member_repo::find_by_team_and_user(db, team_id, actor_user_id).await?;
+            ensure_team_member(membership)?;
+        }
+    }
+    let actor = user_repo::find_by_id(db, scope.actor_user_id()).await?;
+    ensure_actor_active(&actor)?;
+    if let Some(binding) = constraints.webdav_credential.as_ref() {
+        let account = webdav_account_repo::find_for_authorization(db, binding.account_id).await?;
+        ensure_webdav_account(account, scope, constraints, binding, false)?;
+    }
+    if let Some(binding) = constraints.wopi_session.as_ref() {
+        let session = crate::db::repository::wopi_session_repo::find_for_authorization(
+            db,
+            binding.session_id,
+        )
+        .await?;
+        ensure_wopi_session(session, &actor, scope, binding)?;
+        ensure_wopi_relative_origin_on(db, scope, binding).await?;
+    }
+    Ok(AuthorizedWorkspaceAccess {
+        db,
+        scope,
+        operation,
+        root_folder_id: constraints.root_folder_id,
+        wopi_session: constraints.wopi_session.clone(),
+        constraints: constraints.clone(),
+    })
+}
+
+/// Authorizes a mutating operation in its own write transaction. Use it for admission checks
+/// that run before a later write transaction or on a pool; mutation paths that already hold a
+/// transaction call [`authorize_workspace_mutation_on`] instead.
+pub(crate) async fn authorize_workspace_mutation(
+    db: &sea_orm::DatabaseConnection,
+    scope: WorkspaceStorageScope,
+    operation: WorkspaceOperation,
+    constraints: &WorkspaceAccessConstraints,
+) -> Result<()> {
+    aster_forge_db::transaction::with_transaction(db, async |txn| {
+        authorize_workspace_mutation_on(txn, scope, operation, constraints)
+            .await
+            .map(|_| ())
+    })
+    .await
+}
+
+/// Authorizes a mutating workspace operation inside the caller's write transaction, taking the
+/// authority rows in the lock order documented on [`authorize_workspace_on`].
+pub(crate) async fn authorize_workspace_mutation_on<'db, C: InTransaction>(
+    db: &'db C,
+    scope: WorkspaceStorageScope,
+    operation: WorkspaceOperation,
+    constraints: &WorkspaceAccessConstraints,
+) -> Result<AuthorizedWorkspaceAccess<'db, C>> {
+    debug_assert!(
+        operation.mutates(),
+        "read workspace operations authorize through authorize_workspace_on"
+    );
     // The WebDAV account access mode is an account-level ceiling: a read-only
-    // credential fails closed on every mutating operation, before any
+    // account fails closed on every mutating operation, before any
     // workspace write lock, membership recheck, or side effect is taken.
-    if mutates
-        && constraints
-            .webdav_credential
-            .as_ref()
-            .is_some_and(|credential| credential.read_only)
+    if constraints
+        .webdav_credential
+        .as_ref()
+        .is_some_and(|credential| credential.read_only)
     {
         return Err(auth_forbidden_with_code(
             ApiErrorCode::WebdavAccessReadOnly,
@@ -449,15 +524,8 @@ pub(crate) async fn authorize_workspace_on<'db, C: ConnectionTrait>(
     // Cancellation records task intent while a worker may hold the namespace.
     // Keep current actor/member locking; queued folder cleanup locks its namespace
     // in the cancellation service before acquiring these authority rows.
-    if mutates && operation != WorkspaceOperation::CancelTask {
-        let workspace = match scope {
-            WorkspaceStorageScope::Personal { user_id } => {
-                crate::services::files::lock::LockWorkspace::Personal { user_id }
-            }
-            WorkspaceStorageScope::Team { team_id, .. } => {
-                crate::services::files::lock::LockWorkspace::Team { team_id }
-            }
-        };
+    if operation != WorkspaceOperation::CancelTask {
+        let workspace = lock_workspace(scope);
         crate::services::files::lock::lock_workspace_for_mutation_on(db, workspace).await?;
     }
     match scope {
@@ -466,32 +534,12 @@ pub(crate) async fn authorize_workspace_on<'db, C: ConnectionTrait>(
             team_id,
             actor_user_id,
         } => {
-            match mutates {
-                true => {
-                    team_repo::lock_active_by_id(db, team_id).await?;
-                }
-                false => {
-                    team_repo::find_active_by_id(db, team_id).await?;
-                }
-            }
+            team_repo::lock_active_by_id(db, team_id).await?;
             // 持有 team guard 后再作 current/locking read，避免 MySQL RR 的旧快照。
             // 成员移除/归档持同一行锁，因此撤权与发布有确定的数据库先后顺序。
-            match team_member_repo::find_by_team_and_user_for_authorization(
-                db,
-                team_id,
-                actor_user_id,
-                mutates,
-            )
-            .await?
-            {
-                Some(_) => {}
-                None => {
-                    return Err(auth_forbidden_with_code(
-                        ApiErrorCode::TeamNotMember,
-                        "not a member of this team",
-                    ));
-                }
-            }
+            let membership =
+                team_member_repo::lock_by_team_and_user(db, team_id, actor_user_id).await?;
+            ensure_team_member(membership)?;
         }
     }
     // 保留操作/作用域的显式模式分支，后续 RBAC 权限矩阵在同一位置扩展。
@@ -528,83 +576,20 @@ pub(crate) async fn authorize_workspace_on<'db, C: ConnectionTrait>(
         }
         _ => {}
     }
-    let actor = match mutates {
-        true => user_repo::lock_by_id(db, scope.actor_user_id()).await?,
-        false => user_repo::find_by_id(db, scope.actor_user_id()).await?,
-    };
-    match actor.status.is_active() {
-        true => {}
-        false => {
-            return Err(auth_forbidden_with_code(
-                ApiErrorCode::AuthAccountDisabled,
-                "account is disabled",
-            ));
-        }
+    let actor = user_repo::lock_by_id(db, scope.actor_user_id()).await?;
+    ensure_actor_active(&actor)?;
+    if let Some(binding) = constraints.webdav_credential.as_ref() {
+        let account = webdav_account_repo::lock_for_authorization(db, binding.account_id).await?;
+        ensure_webdav_account(account, scope, constraints, binding, true)?;
     }
-    match &constraints.webdav_credential {
-        None => {}
-        Some(binding) => {
-            let account =
-                webdav_account_repo::find_for_authorization(db, binding.account_id, mutates)
-                    .await?
-                    .ok_or_else(|| scope_denied("WebDAV credential revoked"))?;
-            // 比较 verifier 指纹而非持有密码。改密/停用/改归属/改挂载范围后，旧请求
-            // 不能在发布时默默换用新凭据的权限；缓存回填也不能恢复已撤销的资格。
-            match account.is_active
-                && account.user_id == scope.actor_user_id()
-                && account.team_id == scope.team_id()
-                && account.root_folder_id == constraints.root_folder_id
-                && aster_forge_crypto::sha256_hex(account.password_hash.as_bytes())
-                    == binding.verifier_fingerprint
-            {
-                true => {}
-                false => return Err(scope_denied("WebDAV credential changed or revoked")),
-            }
-            // The account row is the live authority for the access-mode
-            // ceiling: even if a stale constraint snapshot claimed read_write,
-            // a concurrent flip to read_only must reject new mutations here.
-            if mutates && !account.access_mode.allows_mutation() {
-                return Err(auth_forbidden_with_code(
-                    ApiErrorCode::WebdavAccessReadOnly,
-                    "WebDAV account is restricted to read-only access",
-                ));
-            }
-        }
-    }
-    match &constraints.wopi_session {
-        None => {}
-        Some(binding) => {
-            let session = crate::db::repository::wopi_session_repo::find_for_authorization(
-                db,
-                binding.session_id,
-                mutates,
-            )
-            .await?
-            .ok_or_else(|| scope_denied("WOPI session revoked"))?;
-            match session.actor_user_id == actor.id
-                && session.team_id == scope.team_id()
-                && session.file_id == binding.file_id
-                && session.session_version == actor.session_version
-                && session.session_version == binding.session_version
-                && session.expires_at > chrono::Utc::now()
-            {
-                true => {}
-                false => return Err(scope_denied("WOPI session changed or expired")),
-            }
-            if let Some(parent) = binding.relative_parent {
-                let origin =
-                    crate::db::repository::file_repo::find_by_id(db, binding.file_id).await?;
-                ensure_active_file_scope(&origin, scope)?;
-                match origin.folder_id == parent {
-                    true => {}
-                    false => {
-                        return Err(scope_denied(
-                            "WOPI source moved while receiving relative content",
-                        ));
-                    }
-                }
-            }
-        }
+    if let Some(binding) = constraints.wopi_session.as_ref() {
+        let session = crate::db::repository::wopi_session_repo::lock_for_authorization(
+            db,
+            binding.session_id,
+        )
+        .await?;
+        ensure_wopi_session(session, &actor, scope, binding)?;
+        ensure_wopi_relative_origin_on(db, scope, binding).await?;
     }
     Ok(AuthorizedWorkspaceAccess {
         db,
@@ -614,4 +599,104 @@ pub(crate) async fn authorize_workspace_on<'db, C: ConnectionTrait>(
         wopi_session: constraints.wopi_session.clone(),
         constraints: constraints.clone(),
     })
+}
+
+fn lock_workspace(scope: WorkspaceStorageScope) -> crate::services::files::lock::LockWorkspace {
+    match scope {
+        WorkspaceStorageScope::Personal { user_id } => {
+            crate::services::files::lock::LockWorkspace::Personal { user_id }
+        }
+        WorkspaceStorageScope::Team { team_id, .. } => {
+            crate::services::files::lock::LockWorkspace::Team { team_id }
+        }
+    }
+}
+
+fn ensure_team_member(membership: Option<team_member::Model>) -> Result<()> {
+    match membership {
+        Some(_) => Ok(()),
+        None => Err(auth_forbidden_with_code(
+            ApiErrorCode::TeamNotMember,
+            "not a member of this team",
+        )),
+    }
+}
+
+fn ensure_actor_active(actor: &user::Model) -> Result<()> {
+    match actor.status.is_active() {
+        true => Ok(()),
+        false => Err(auth_forbidden_with_code(
+            ApiErrorCode::AuthAccountDisabled,
+            "account is disabled",
+        )),
+    }
+}
+
+fn ensure_webdav_account(
+    account: Option<webdav_account::Model>,
+    scope: WorkspaceStorageScope,
+    constraints: &WorkspaceAccessConstraints,
+    binding: &WebdavCredentialBinding,
+    mutates: bool,
+) -> Result<()> {
+    let account = account.ok_or_else(|| scope_denied("WebDAV credential revoked"))?;
+    // 比较 verifier 指纹而非持有密码。改密/停用/改归属/改挂载范围后，旧请求
+    // 不能在发布时默默换用新凭据的权限；缓存回填也不能恢复已撤销的资格。
+    match account.is_active
+        && account.user_id == scope.actor_user_id()
+        && account.team_id == scope.team_id()
+        && account.root_folder_id == constraints.root_folder_id
+        && aster_forge_crypto::sha256_hex(account.password_hash.as_bytes())
+            == binding.verifier_fingerprint
+    {
+        true => {}
+        false => return Err(scope_denied("WebDAV credential changed or revoked")),
+    }
+    // The account row is the live authority for the access-mode
+    // ceiling: even if a stale constraint snapshot claimed read_write,
+    // a concurrent flip to read_only must reject new mutations here.
+    if mutates && !account.access_mode.allows_mutation() {
+        return Err(auth_forbidden_with_code(
+            ApiErrorCode::WebdavAccessReadOnly,
+            "WebDAV account is restricted to read-only access",
+        ));
+    }
+    Ok(())
+}
+
+fn ensure_wopi_session(
+    session: Option<wopi_session::Model>,
+    actor: &user::Model,
+    scope: WorkspaceStorageScope,
+    binding: &WopiSessionBinding,
+) -> Result<()> {
+    let session = session.ok_or_else(|| scope_denied("WOPI session revoked"))?;
+    match session.actor_user_id == actor.id
+        && session.team_id == scope.team_id()
+        && session.file_id == binding.file_id
+        && session.session_version == actor.session_version
+        && session.session_version == binding.session_version
+        && session.expires_at > chrono::Utc::now()
+    {
+        true => Ok(()),
+        false => Err(scope_denied("WOPI session changed or expired")),
+    }
+}
+
+async fn ensure_wopi_relative_origin_on<C: ConnectionTrait>(
+    db: &C,
+    scope: WorkspaceStorageScope,
+    binding: &WopiSessionBinding,
+) -> Result<()> {
+    let Some(parent) = binding.relative_parent else {
+        return Ok(());
+    };
+    let origin = crate::db::repository::file_repo::find_by_id(db, binding.file_id).await?;
+    ensure_active_file_scope(&origin, scope)?;
+    match origin.folder_id == parent {
+        true => Ok(()),
+        false => Err(scope_denied(
+            "WOPI source moved while receiving relative content",
+        )),
+    }
 }

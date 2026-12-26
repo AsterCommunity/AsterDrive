@@ -182,7 +182,7 @@ pub(crate) async fn batch_delete_in_scope(
                     before_folders.push(current);
                 }
 
-                let access = crate::services::workspace::scope::authorize_workspace_on(
+                let access = crate::services::workspace::scope::authorize_workspace_mutation_on(
                     txn,
                     scope,
                     crate::services::workspace::scope::WorkspaceOperation::Delete,

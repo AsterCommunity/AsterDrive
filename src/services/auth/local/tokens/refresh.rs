@@ -146,7 +146,7 @@ enum AccountState {
 }
 
 /// Rechecks writer-side account state under the account row lock before touching session state.
-async fn check_account<C: ConnectionTrait>(
+async fn check_account<C: InTransaction>(
     db: &C,
     state: &impl SharedRuntimeState,
     claims: &Claims,
