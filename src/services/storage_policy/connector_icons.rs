@@ -69,7 +69,7 @@ mod tests {
             "asterdrive.storage.google_drive",
             "asterdrive.storage.qiniu",
         ] {
-            let connector_id = ConnectorId::declared(id);
+            let connector_id = ConnectorId::new(id);
             assert!(icon_url(&connector_id, "1").contains("/api/v1/storage/connectors/"));
         }
     }

@@ -287,39 +287,30 @@ fn ensure_payload_share_token(
     Ok(())
 }
 
+fn shared_payload_message(
+    share: &share::Model,
+    file: &file::Model,
+    payload_segment: &str,
+) -> String {
+    format!(
+        "share_stream_session:v2:{}:{}:{}:{payload_segment}",
+        share.token, share.id, file.id
+    )
+}
+
 fn sign_shared_payload(
     share: &share::Model,
     file: &file::Model,
     payload_segment: &str,
     secret: &str,
 ) -> Result<String> {
-    use hmac::Mac;
-    let digest = shared_payload_mac(share, file, payload_segment, secret)?
-        .finalize()
-        .into_bytes();
-    Ok(base64::engine::general_purpose::URL_SAFE_NO_PAD.encode(digest))
-}
-
-fn shared_payload_mac(
-    share: &share::Model,
-    file: &file::Model,
-    payload_segment: &str,
-    secret: &str,
-) -> Result<hmac::Hmac<sha2::Sha256>> {
-    use hmac::{Hmac, KeyInit, Mac};
-    let mut mac =
-        <Hmac<sha2::Sha256> as KeyInit>::new_from_slice(secret.as_bytes()).map_err(|error| {
-            AsterError::internal_error(format!("failed to initialize HMAC: {error}"))
-        })?;
-    mac.update(b"share_stream_session:v2:");
-    mac.update(share.token.as_bytes());
-    mac.update(b":");
-    mac.update(share.id.to_string().as_bytes());
-    mac.update(b":");
-    mac.update(file.id.to_string().as_bytes());
-    mac.update(b":");
-    mac.update(payload_segment.as_bytes());
-    Ok(mac)
+    let message = shared_payload_message(share, file, payload_segment);
+    let tag = aster_forge_crypto::hmac_sign(
+        aster_forge_crypto::HmacAlgorithm::Sha256,
+        secret.as_bytes(),
+        message.as_bytes(),
+    )?;
+    Ok(base64::engine::general_purpose::URL_SAFE_NO_PAD.encode(tag.as_bytes()))
 }
 
 fn verify_shared_payload(
@@ -329,18 +320,27 @@ fn verify_shared_payload(
     signature: &str,
     secret: &str,
 ) -> bool {
-    use hmac::Mac;
     let Ok(decoded) = base64::engine::general_purpose::URL_SAFE_NO_PAD.decode(signature) else {
         return false;
     };
-    shared_payload_mac(share, file, payload_segment, secret)
-        .is_ok_and(|mac| mac.verify_slice(&decoded).is_ok())
+    let message = shared_payload_message(share, file, payload_segment);
+    aster_forge_crypto::hmac_verify(
+        aster_forge_crypto::HmacAlgorithm::Sha256,
+        secret.as_bytes(),
+        message.as_bytes(),
+        &decoded,
+    )
+    .is_ok()
 }
 
 #[cfg(test)]
 mod tests {
-    use super::{ShareStreamSubject, build_payload, decode_payload, encode_payload, stream_path};
+    use super::{
+        ShareStreamSubject, build_payload, decode_payload, encode_payload, sign_shared_payload,
+        stream_path, verify_shared_payload,
+    };
     use crate::config::RuntimeConfig;
+    use aster_drive_model::entities::{file, share};
     use chrono::Utc;
 
     #[test]
@@ -400,6 +400,52 @@ mod tests {
 
         assert!(payload.exp >= before + 7200);
         assert!(payload.exp <= after + 7200);
+    }
+
+    /// The Forge HMAC helpers must produce the exact bytes the stream-session format always used.
+    #[test]
+    fn stream_session_signature_bytes_are_pinned() {
+        let file = aster_drive_model::entities::file::Model {
+            id: 1,
+            name: "test.txt".to_string(),
+            folder_id: None,
+            team_id: None,
+            blob_id: 1,
+            size: 100,
+            owner_user_id: Some(1),
+            created_by_user_id: Some(1),
+            created_by_username: "tester".to_string(),
+            modified_by_user_id: None,
+            modified_by_username: None,
+            modified_at: None,
+            mime_type: "text/plain".to_string(),
+            extension: "txt".to_string(),
+            compound_extension: None,
+            file_category: aster_forge_file_classification::FileCategory::Document,
+            created_at: Utc::now(),
+            updated_at: Utc::now(),
+            deleted_at: None,
+        };
+        let share = share::Model {
+            id: 3,
+            token: "tok".to_string(),
+            user_id: 1,
+            team_id: None,
+            file_id: Some(1),
+            folder_id: None,
+            password: None,
+            expires_at: None,
+            max_downloads: 0,
+            download_count: 0,
+            view_count: 0,
+            created_at: Utc::now(),
+            updated_at: Utc::now(),
+        };
+        let signature = sign_shared_payload(&share, &file, "payload", "secret").unwrap();
+        assert_eq!(signature, "RXJgu2nl1XTCk7YrjNWIIpCXjJyyrdDgyr7O1Nlt6Hw");
+        assert!(verify_shared_payload(
+            &share, &file, "payload", &signature, "secret"
+        ));
     }
 
     #[test]

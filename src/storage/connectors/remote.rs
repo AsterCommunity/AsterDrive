@@ -165,7 +165,7 @@ impl RemoteConnector {
 impl RemoteConnector {
     fn descriptor_definition() -> StorageConnectorDescriptor {
         StorageConnectorDescriptor {
-            connector_id: aster_drive_storage::ConnectorId::declared(Self::ID),
+            connector_id: aster_drive_storage::ConnectorId::new(Self::ID),
             label: "Remote node".to_string(),
             description: "Remote follower node storage policy".to_string(),
             ui: storage_connector_ui_descriptor(StorageConnectorUiDescriptorInput {
@@ -405,7 +405,7 @@ impl StorageConnector for RemoteConnector {
             .auth
             .envelope_key(crate::config::MasterKeySetting::StorageCredential);
         StoragePolicyCleanupDriverSnapshot::encode(
-            aster_drive_storage::ConnectorId::declared(Self::ID),
+            aster_drive_storage::ConnectorId::new(Self::ID),
             CLEANUP_SNAPSHOT_SCHEMA_VERSION,
             &RemoteCleanupSnapshotV1 {
                 id: remote.id,

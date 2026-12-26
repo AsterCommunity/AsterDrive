@@ -369,8 +369,13 @@ pub(super) async fn static_credential_cleanup_snapshot(
             policy.id
         )));
     }
+    let connector_id = ConnectorId::parse(connector_id).map_err(|error| {
+        AsterError::internal_error(format!(
+            "invalid connector id for cleanup snapshot: {error}"
+        ))
+    })?;
     super::StoragePolicyCleanupDriverSnapshot::encode(
-        ConnectorId::declared(connector_id),
+        connector_id,
         STATIC_CREDENTIAL_CLEANUP_SNAPSHOT_SCHEMA_VERSION,
         &StaticCredentialCleanupSnapshotV1 {
             ciphertext: credential.ciphertext,
@@ -447,7 +452,7 @@ pub(super) fn decode_typed_policy_config<T: DeserializeOwned>(
     connector_id: &'static str,
     schema_version: u32,
 ) -> Result<(T, StoragePolicyBehaviorConfig)> {
-    decode_typed_policy_config_for_id(policy, &ConnectorId::declared(connector_id), schema_version)
+    decode_typed_policy_config_for_id(policy, &ConnectorId::new(connector_id), schema_version)
 }
 
 pub(super) fn decode_typed_policy_config_for_id<T: DeserializeOwned>(

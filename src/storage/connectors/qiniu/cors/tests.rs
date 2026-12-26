@@ -185,7 +185,7 @@ async fn edited_draft_credentials_keep_saved_secret_accept_rotation_and_reject_o
             .auth
             .envelope_key(crate::config::MasterKeySetting::StorageCredential),
         policy.id,
-        &aster_drive_storage::ConnectorId::declared(QiniuConnector::ID),
+        &aster_drive_storage::ConnectorId::new(QiniuConnector::ID),
         1,
         &json!({"qiniu_access_key":"SAVED_AK","qiniu_secret_key":"SAVED_SK"}),
     )

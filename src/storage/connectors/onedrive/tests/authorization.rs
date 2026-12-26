@@ -116,7 +116,7 @@ async fn config_only_tenant_change_rebinds_saved_application_and_revokes_authori
     let old: OneDriveCredentialV1 = crate::storage::connectors::decode_typed_connector_credential(
         KEY,
         &saved,
-        &aster_drive_storage::ConnectorId::declared(OneDriveConnector::ID),
+        &aster_drive_storage::ConnectorId::new(OneDriveConnector::ID),
         1,
     )
     .unwrap();
@@ -143,7 +143,7 @@ async fn config_only_tenant_change_rebinds_saved_application_and_revokes_authori
         crate::storage::connectors::decode_typed_connector_credential(
             KEY,
             &saved,
-            &aster_drive_storage::ConnectorId::declared(OneDriveConnector::ID),
+            &aster_drive_storage::ConnectorId::new(OneDriveConnector::ID),
             1,
         )
         .unwrap();
@@ -287,7 +287,7 @@ async fn final_one_drive_callback_cannot_overwrite_a_newer_application_or_revive
             crate::storage::connectors::decode_typed_connector_credential(
                 KEY,
                 &old,
-                &aster_drive_storage::ConnectorId::declared(OneDriveConnector::ID),
+                &aster_drive_storage::ConnectorId::new(OneDriveConnector::ID),
                 1,
             )
             .unwrap();
@@ -332,7 +332,7 @@ async fn final_one_drive_callback_cannot_overwrite_a_newer_application_or_revive
                 crate::storage::connectors::decode_typed_connector_credential(
                     KEY,
                     &row,
-                    &aster_drive_storage::ConnectorId::declared(OneDriveConnector::ID),
+                    &aster_drive_storage::ConnectorId::new(OneDriveConnector::ID),
                     1,
                 )
                 .unwrap();
@@ -355,7 +355,7 @@ async fn current_revision_callback_participates_in_the_callers_transaction() {
         crate::storage::connectors::decode_typed_connector_credential(
             KEY,
             &old,
-            &aster_drive_storage::ConnectorId::declared(OneDriveConnector::ID),
+            &aster_drive_storage::ConnectorId::new(OneDriveConnector::ID),
             1,
         )
         .unwrap();

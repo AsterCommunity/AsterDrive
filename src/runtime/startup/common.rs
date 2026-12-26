@@ -28,8 +28,8 @@ pub(super) async fn prepare_common(
     // Configs built in memory bypass the loader pipeline, so the runtime entry
     // re-runs the loader's exact sequence: section validation, then the root
     // cross-section pass.
-    aster_forge_config::ConfigSections::validate_sections(cfg.as_ref())?;
-    aster_forge_config::ValidatableConfig::validate(cfg.as_ref())?;
+    aster_forge_config::ValidatableConfig::validate(cfg.as_ref())
+        .map_err(config::map_forge_config_error)?;
     crate::services::mail::template::validate_template_registry()?;
     let config_sync = aster_forge_config::build_config_sync_runtime(
         &cfg.config_sync,

@@ -18,7 +18,7 @@ pub(super) fn builtin_connector_localization(
     // may need messages for credential state or other connector-owned views
     // that are not themselves descriptor fields.
     StorageConnectorLocalization::from_messages(
-        ConnectorId::declared(connector_id),
+        ConnectorId::new(connector_id),
         "en",
         super::common::LOCALIZATION_MESSAGES
             .iter()

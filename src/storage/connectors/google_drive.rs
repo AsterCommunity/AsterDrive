@@ -212,7 +212,7 @@ fn decode(
     super::decode_typed_connector_credential(
         key,
         row,
-        &aster_drive_storage::ConnectorId::declared(GoogleDriveConnector::ID),
+        &aster_drive_storage::ConnectorId::new(GoogleDriveConnector::ID),
         1,
     )
 }
@@ -392,7 +392,7 @@ impl StorageConnector for GoogleDriveConnector {
             db,
             key,
             policy_id,
-            &aster_drive_storage::ConnectorId::declared(Self::ID),
+            &aster_drive_storage::ConnectorId::new(Self::ID),
             1,
             &payload,
         )
@@ -545,7 +545,7 @@ impl StorageConnector for GoogleDriveConnector {
             return Ok(None);
         }
         Ok(Some(StorageConnectorRuntimeCredential::new(
-            aster_drive_storage::ConnectorId::declared(Self::ID),
+            aster_drive_storage::ConnectorId::new(Self::ID),
             GoogleDriveRuntimeCredential {
                 token_provider: GoogleTokenProvider::new(
                     Some(_db.clone()),
@@ -757,7 +757,7 @@ impl StorageConnector for GoogleDriveConnector {
             return Ok(None);
         }
         super::StoragePolicyCleanupDriverSnapshot::encode(
-            aster_drive_storage::ConnectorId::declared(Self::ID),
+            aster_drive_storage::ConnectorId::new(Self::ID),
             1,
             &GoogleDriveCleanupSnapshot {
                 credential_ciphertext: row.ciphertext,

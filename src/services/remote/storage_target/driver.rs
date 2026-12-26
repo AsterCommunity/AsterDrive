@@ -181,7 +181,14 @@ pub(in crate::services::remote::storage_target) async fn load_connection_from_ta
     let connector_id = target
         .connector_id
         .as_deref()
-        .map(ConnectorId::declared)
+        .map(ConnectorId::parse)
+        .transpose()
+        .map_err(|error| {
+            AsterError::database_operation(format!(
+                "remote storage target #{} has an invalid connector id: {error}",
+                target.id
+            ))
+        })?
         .ok_or_else(|| {
             AsterError::database_operation(format!(
                 "remote storage target #{} has no connector id",
@@ -235,17 +242,14 @@ pub(in crate::services::remote::storage_target) async fn load_connection_from_ta
                 target.id, saved.connector_id, connector_id
             )));
         }
-        let saved_schema_version = aster_forge_utils::numbers::i32_to_usize(
-            saved.schema_version,
+        let saved_schema_version = aster_forge_utils::numbers::usize_to_u32(
+            aster_forge_utils::numbers::i32_to_usize(
+                saved.schema_version,
+                "remote storage target credential schema version",
+            )
+            .map_err(|error| AsterError::database_operation(error.to_string()))?,
             "remote storage target credential schema version",
         )
-        .and_then(|value| {
-            u32::try_from(value).map_err(|_| {
-                aster_forge_utils::UtilsError::numeric_conversion(format!(
-                    "remote storage target credential schema version exceeds u32 range: {value}"
-                ))
-            })
-        })
         .map_err(|error| AsterError::database_operation(error.to_string()))?;
         let expected_schema_version = connector
             .descriptor()

@@ -275,6 +275,7 @@ fn load_read_only_from_path(
         Ok::<_, AsterError>(cfg)
     })
     .map_err(map_forge_config_error)?;
+    aster_forge_config::ValidatableConfig::validate(&cfg).map_err(map_forge_config_error)?;
     Ok(cfg)
 }
 
@@ -299,7 +300,7 @@ fn default_config_template() -> Result<String> {
             };
             table = inner;
         }
-        table.remove(secret.key);
+        table.remove(secret.key)
     }
     Ok(format!(
         "# AsterDrive configuration file\n\

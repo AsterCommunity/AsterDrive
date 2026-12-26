@@ -3,7 +3,6 @@
 use actix_web::http::header::HeaderValue;
 use base64::Engine;
 use serde::Serialize;
-use sha2::{Digest, Sha256};
 #[cfg(all(debug_assertions, feature = "openapi"))]
 use utoipa::ToSchema;
 
@@ -184,26 +183,24 @@ fn file_scope_signature(file: &file::Model) -> Result<String> {
     }
 }
 
-fn direct_link_mac(file: &file::Model, secret: &str) -> Result<hmac::Hmac<sha2::Sha256>> {
-    use hmac::{Hmac, KeyInit, Mac};
-    let mut mac =
-        <Hmac<sha2::Sha256> as KeyInit>::new_from_slice(secret.as_bytes()).map_err(|error| {
-            AsterError::internal_error(format!("failed to initialize HMAC: {error}"))
-        })?;
-    // v2 direct links use HMAC-SHA256 instead of the old truncated SHA256
-    // construction. The message includes a purpose string, scope, and file id
-    // so the same JWT secret cannot accidentally sign another token family.
-    mac.update(b"direct_link:v2:");
-    mac.update(file_scope_signature(file)?.as_bytes());
-    mac.update(b":");
-    mac.update(file.id.to_string().as_bytes());
-    Ok(mac)
+/// The HMAC-SHA256 message of a v2 direct link: a purpose string, scope and file id, so the
+/// same secret cannot accidentally sign another token family.
+fn direct_link_message(file: &file::Model) -> Result<String> {
+    Ok(format!(
+        "direct_link:v2:{}:{}",
+        file_scope_signature(file)?,
+        file.id
+    ))
 }
 
 fn sign_v2_file(file: &file::Model, secret: &str) -> Result<String> {
-    use hmac::Mac;
-    let digest = direct_link_mac(file, secret)?.finalize().into_bytes();
-    Ok(base64::engine::general_purpose::URL_SAFE_NO_PAD.encode(digest))
+    let message = direct_link_message(file)?;
+    let tag = aster_forge_crypto::hmac_sign(
+        aster_forge_crypto::HmacAlgorithm::Sha256,
+        secret.as_bytes(),
+        message.as_bytes(),
+    )?;
+    Ok(base64::engine::general_purpose::URL_SAFE_NO_PAD.encode(tag.as_bytes()))
 }
 
 fn verify_token_signature(
@@ -211,15 +208,19 @@ fn verify_token_signature(
     parsed: &ParsedDirectLinkToken<'_>,
     secret: &str,
 ) -> Result<bool> {
-    use hmac::Mac;
     match parsed {
         ParsedDirectLinkToken::V2 { signature, .. } => {
             let decoded = base64::engine::general_purpose::URL_SAFE_NO_PAD
                 .decode(signature)
                 .map_aster_err_with(|| AsterError::share_not_found("invalid direct link token"))?;
-            Ok(direct_link_mac(file, secret)?
-                .verify_slice(&decoded)
-                .is_ok())
+            let message = direct_link_message(file)?;
+            Ok(aster_forge_crypto::hmac_verify(
+                aster_forge_crypto::HmacAlgorithm::Sha256,
+                secret.as_bytes(),
+                message.as_bytes(),
+                &decoded,
+            )
+            .is_ok())
         }
         ParsedDirectLinkToken::Legacy { signature, .. } => {
             // TODO(1.0.0): remove verification of the truncated 32-bit legacy
@@ -249,7 +250,7 @@ fn legacy_signature_for_file(file: &file::Model, secret: &str) -> Result<String>
         )
     };
 
-    let mut hasher = Sha256::new();
+    let mut hasher = aster_forge_crypto::Sha256Hasher::new();
     hasher.update(format!("direct_link:{secret}:{scope_part}:{}", file.id).as_bytes());
     let digest = hasher.finalize();
     let signature_value = u64::from(u32::from_be_bytes([
@@ -428,6 +429,20 @@ mod tests {
         assert!(token.starts_with("v2.b."));
         assert_eq!(parsed.file_id(), file.id);
         assert!(verify_token_signature(&file, &parsed, "secret").unwrap());
+    }
+
+    /// The Forge hashing helpers must produce the exact bytes the direct-link format always used.
+    #[test]
+    fn direct_link_token_bytes_are_pinned() {
+        let file = test_file();
+        assert_eq!(
+            build_token(&file, "secret").unwrap(),
+            "v2.b.aD2liUwdVCZQA24DOUdgiLhBqFVKLgGVDOLltYcnk_g"
+        );
+        assert_eq!(
+            legacy_signature_for_file(&file, "secret").unwrap(),
+            "dhVtom"
+        );
     }
 
     #[test]

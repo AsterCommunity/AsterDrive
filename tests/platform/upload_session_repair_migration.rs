@@ -77,7 +77,7 @@ async fn upload_session_repair_restores_only_failed_sessions_with_a_file() {
         .await
         .unwrap()
         .expect("default policy should exist");
-    let temp_path = aster_forge_utils::paths::temp_file_path(
+    let temp_path = aster_forge_utils::paths::join_path(
         &state.config.server.temp_dir,
         &uuid::Uuid::new_v4().to_string(),
     );

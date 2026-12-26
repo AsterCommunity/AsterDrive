@@ -6,8 +6,9 @@ use crate::config::{RuntimeConfig, branding, mail, site_url};
 use crate::errors::{AsterError, MapAsterErr, Result};
 use aster_forge_mail::{
     MailTemplateCode, MailTemplateDefinition, MailTemplateRegistry, RenderedMail,
-    StoredMailPayload, TemplatePlaceholderSet, TemplateVariableSpec, escape_html, render_template,
+    StoredMailPayload, TemplatePlaceholderSet, TemplateVariableSpec, render_template,
 };
+use aster_forge_utils::html::escape_html;
 
 /// Template variables for the register activation mail.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]

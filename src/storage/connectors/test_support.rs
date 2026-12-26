@@ -32,7 +32,7 @@ pub(crate) fn persisted_connector_config<T: Serialize>(
     values: T,
 ) -> ConnectorConfigEnvelope<serde_json::Value> {
     ConnectorConfigEnvelope::new(
-        ConnectorId::declared(connector_id),
+        ConnectorId::new(connector_id),
         schema_version,
         serde_json::to_value(values).expect("serialize typed test connector config"),
     )
@@ -46,7 +46,7 @@ pub(crate) fn connection_config<T: Serialize>(
     let values = serde_json::to_value(values)
         .and_then(serde_json::from_value)
         .expect("serialize typed test connector connection config");
-    ConnectorConfigEnvelope::new(ConnectorId::declared(connector_id), schema_version, values)
+    ConnectorConfigEnvelope::new(ConnectorId::new(connector_id), schema_version, values)
 }
 
 pub(crate) fn policy_config<T: Serialize>(
@@ -124,7 +124,7 @@ pub(crate) fn with_local_content_dedup(
     let (_, behavior) =
         aster_drive_storage::decode_storage_policy_config::<LocalConnectorConfigV1>(
             policy.storage_config.as_ref(),
-            &ConnectorId::declared(LocalConnector::ID),
+            &ConnectorId::new(LocalConnector::ID),
             1,
         )
         .expect("decode typed test local policy");
