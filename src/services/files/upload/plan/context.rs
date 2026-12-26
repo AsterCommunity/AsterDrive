@@ -638,7 +638,6 @@ pub(super) async fn try_persist_upload_session(
         &crate::services::workspace::scope::WorkspaceAccessConstraints::default(),
     )
     .await?;
-    aster_forge_db::pause_point!("upload_session.create.before_folder_lock");
     // Directory compensation acquires this same folder-row lock before checking for active
     // sessions and deleting an empty folder. Keeping the lock and session insert in one
     // transaction makes the race deterministic: either the session is visible to compensation,
@@ -773,7 +772,6 @@ pub(super) async fn reserve_provider_upload_session(
         &crate::services::workspace::scope::WorkspaceAccessConstraints::default(),
     )
     .await?;
-    aster_forge_db::pause_point!("upload_session.create.before_folder_lock");
     let current = crate::db::repository::policy_repo::lock_by_id(&txn, expected_policy.id).await?;
     if current.storage_config != expected_policy.storage_config
         || current.connector_id != expected_policy.connector_id

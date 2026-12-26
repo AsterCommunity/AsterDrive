@@ -89,7 +89,6 @@ pub(crate) async fn create_share_in_scope(
                     &crate::services::workspace::scope::WorkspaceAccessConstraints::default(),
                 )
                 .await?;
-                aster_forge_db::pause_point!("share.create.before_resource_lock");
                 lock_share_resource_in_scope(txn, scope, file_id, folder_id).await?;
                 aster_forge_db::pause_point!("share.create.after_resource_lock");
 

@@ -696,7 +696,6 @@ async fn update_folder_row_on<C: ConnectionTrait>(
     lock_ids.extend(initial_target_chain.iter().map(|folder| folder.id));
     aster_forge_db::pause_point!("folder.move.before_resource_lock");
     lock_folder_ids_in_order(txn, &lock_ids).await?;
-    aster_forge_db::pause_point!("folder.move.after_resource_lock");
 
     let current = crate::services::files::lock::enforce_folder_mutation_on(
         txn,
