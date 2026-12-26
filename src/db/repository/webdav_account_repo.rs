@@ -21,24 +21,28 @@ pub async fn find_by_id(db: &DatabaseConnection, id: i64) -> Result<webdav_accou
         .ok_or_else(|| AsterError::record_not_found(format!("webdav_account #{id}")))
 }
 
-/// Current credential facts for request admission and transactional publication.
-pub(crate) async fn find_for_authorization<C: InTransaction>(
+/// Current credential facts for request admission reads.
+pub(crate) async fn find_for_authorization<C: ConnectionTrait>(
     db: &C,
     id: i64,
-    for_update: bool,
 ) -> Result<Option<webdav_account::Model>> {
-    if for_update {
-        return Ok(WebdavAccount::find_by_id(id)
-            .one_for_update(db)
-            .await
-            .map_err(AsterError::from)?
-            .into_option()
-            .map(Locked::into_row));
-    }
     WebdavAccount::find_by_id(id)
         .one(db)
         .await
         .map_err(AsterError::from)
+}
+
+/// Current credential facts for transactional publication; locks the account row.
+pub(crate) async fn lock_for_authorization<C: InTransaction>(
+    db: &C,
+    id: i64,
+) -> Result<Option<webdav_account::Model>> {
+    Ok(WebdavAccount::find_by_id(id)
+        .one_for_update(db)
+        .await
+        .map_err(AsterError::from)?
+        .into_option()
+        .map(Locked::into_row))
 }
 
 /// Finds a WebDAV account by its login username. Returns `None` when no
