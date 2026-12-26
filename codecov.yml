@@ -1,0 +1,38 @@
+# AsterCommunity shared Codecov configuration (aster-automation#57).
+#
+# This file is the organization's Codecov contract; every repository that
+# reports to Codecov carries it as `codecov.yml` unchanged
+# (`validate-repository` with `codecovContract` fails on any difference).
+# Change thresholds here, never in one repository. Codecov reads the YAML on
+# the branch being tested, so a pull request's copy is its own gate; the
+# contract check holds that copy to this file.
+
+codecov:
+  # Report statuses only once CI has finished (the platform default).
+  require_ci_to_pass: true
+
+coverage:
+  status:
+    patch:
+      default:
+        # The patch must not fall below the project's existing coverage.
+        target: auto
+    project:
+      default:
+        # The project status keeps the current baseline, not a fixed %.
+        target: auto
+
+# Per-flag policy: a flag not uploaded by this run (its workflow is
+# path-filtered) keeps its coverage from the previous commit instead of
+# dropping out of the report.
+flags:
+  rust:
+    carryforward: true
+  frontend:
+    carryforward: true
+
+# Generated code and test fixtures are not coverage targets.
+ignore:
+  - "**/*.generated.ts"
+  - "**/generated/**"
+  - "**/fixtures/**"
