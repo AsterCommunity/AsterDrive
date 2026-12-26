@@ -597,11 +597,15 @@ mod tests {
         }
     }
 
-    /// `lock_active_by_id` takes the row lock through Forge's `LockingSelect` on PostgreSQL;
-    /// SQLite has no row locks.
+    /// `lock_active_by_id` takes the row lock through Forge's `LockingSelect` on PostgreSQL
+    /// and MySQL; SQLite has no row locks.
     #[tokio::test]
-    async fn lock_active_by_id_locks_on_postgres_only() {
-        for (backend, locks) in [(DbBackend::Postgres, true), (DbBackend::Sqlite, false)] {
+    async fn lock_active_by_id_locks_on_server_backends() {
+        for (backend, locks) in [
+            (DbBackend::Postgres, true),
+            (DbBackend::MySql, true),
+            (DbBackend::Sqlite, false),
+        ] {
             let mut db =
                 sea_orm::MockDatabase::new(backend).append_query_results([vec![team_row(42)]]);
             if backend == DbBackend::Postgres {
