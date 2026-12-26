@@ -367,3 +367,247 @@ async fn test_webdav_copy_move_authorize_before_preconditions() {
         );
     }
 }
+
+/// A MOVE that only changes the case or Unicode form of a name is an in-place rename: the
+/// file keeps its id (RFC 4918 §9.9.4; AsterCommunity/AsterDrive#856).
+#[actix_web::test]
+async fn test_webdav_move_case_only_renames_file_in_place() {
+    let (app, state) = setup_with_webdav!(with_state);
+    let (token, _) = register_and_login!(app);
+    let auth = create_webdav_basic_auth!(app, token);
+    let user = aster_drive::db::repository::user_repo::find_by_username(state.writer_db(), "testuser")
+        .await
+        .expect("user lookup")
+        .expect("test user exists");
+
+    let req = test::TestRequest::put()
+        .uri("/webdav/case-rename.txt")
+        .insert_header(("Authorization", auth.clone()))
+        .set_payload("case content")
+        .to_request();
+    let resp = test::call_service(&app, req).await;
+    assert!(resp.status() == 201 || resp.status() == 204);
+    let original = aster_drive::db::repository::file_repo::find_by_name_in_folder(
+        state.writer_db(),
+        user.id,
+        None,
+        "case-rename.txt",
+    )
+    .await
+    .expect("lookup")
+    .expect("file exists");
+
+    for (overwrite, expected_status) in [
+        (Some("T"), 201_u16),
+        (Some("F"), 201_u16),
+        (None, 201_u16),
+    ] {
+        // Recreate the lowercase file for each row.
+        let req = test::TestRequest::put()
+            .uri("/webdav/case-rename.txt")
+            .insert_header(("Authorization", auth.clone()))
+            .set_payload("case content")
+            .to_request();
+        assert!(matches!(
+            test::call_service(&app, req).await.status().as_u16(),
+            201 | 204
+        ));
+        let source_id = aster_drive::db::repository::file_repo::find_by_name_in_folder(
+            state.writer_db(),
+            user.id,
+            None,
+            "case-rename.txt",
+        )
+        .await
+        .expect("lookup")
+        .expect("file exists")
+        .id;
+
+        let mut request = test::TestRequest::with_uri("/webdav/case-rename.txt")
+            .method(actix_web::http::Method::from_bytes(b"MOVE").unwrap())
+            .insert_header(("Authorization", auth.clone()))
+            .insert_header(("Destination", "/webdav/CASE-RENAME.txt"));
+        if let Some(overwrite) = overwrite {
+            request = request.insert_header(("Overwrite", overwrite));
+        }
+        let resp = test::call_service(&app, request.to_request()).await;
+        assert_eq!(
+            resp.status().as_u16(),
+            expected_status,
+            "case-only MOVE with Overwrite={overwrite:?} should answer {expected_status}"
+        );
+
+        let renamed = aster_drive::db::repository::file_repo::find_by_name_in_folder(
+            state.writer_db(),
+            user.id,
+            None,
+            "CASE-RENAME.txt",
+        )
+        .await
+        .expect("lookup")
+        .expect("renamed file exists");
+        assert_eq!(
+            renamed.id, source_id,
+            "a case-only rename must keep the file id (Overwrite={overwrite:?})"
+        );
+        let old = aster_drive::db::repository::file_repo::find_by_name_in_folder(
+            state.writer_db(),
+            user.id,
+            None,
+            "case-rename.txt",
+        )
+        .await
+        .expect("lookup");
+        assert!(
+            old.is_none() || old.as_ref().map(|f| f.id) == Some(source_id),
+            "the old spelling must not remain as a second file (Overwrite={overwrite:?})"
+        );
+
+        // Reset the name to the lowercase spelling for the next row.
+        let resp = test::call_service(
+            &app,
+            test::TestRequest::with_uri("/webdav/CASE-RENAME.txt")
+                .method(actix_web::http::Method::from_bytes(b"MOVE").unwrap())
+                .insert_header(("Authorization", auth.clone()))
+                .insert_header(("Destination", "/webdav/case-rename.txt"))
+                .to_request(),
+        )
+        .await;
+        assert!(
+            resp.status() == 201 || resp.status() == 204,
+            "reset rename should succeed, got {}",
+            resp.status()
+        );
+        let _ = original.id;
+    }
+}
+
+/// A MOVE that only changes the Unicode form of a name (NFC to NFD) is an in-place rename: the
+/// file keeps its id (#856). The lookup falls back to an NFC comparison, so the destination
+/// resolves to the source entity.
+#[actix_web::test]
+async fn test_webdav_move_unicode_form_only_renames_file_in_place() {
+    let (app, state) = setup_with_webdav!(with_state);
+    let (token, _) = register_and_login!(app);
+    let auth = create_webdav_basic_auth!(app, token);
+    let user = aster_drive::db::repository::user_repo::find_by_username(state.writer_db(), "testuser")
+        .await
+        .expect("user lookup")
+        .expect("test user exists");
+
+    // "café" as NFC (U+00E9) and as NFD (e + U+0301).
+    let nfc = "/webdav/caf\u{00e9}-form.txt";
+    let nfd = "/webdav/cafe\u{0301}-form.txt";
+
+    let req = test::TestRequest::put()
+        .uri(nfc)
+        .insert_header(("Authorization", auth.clone()))
+        .set_payload("unicode content")
+        .to_request();
+    let resp = test::call_service(&app, req).await;
+    assert!(resp.status() == 201 || resp.status() == 204);
+    let source = aster_drive::db::repository::file_repo::find_by_name_in_folder(
+        state.writer_db(),
+        user.id,
+        None,
+        "caf\u{00e9}-form.txt",
+    )
+    .await
+    .expect("lookup")
+    .expect("file exists");
+
+    for overwrite in ["T", "F"] {
+        let request = test::TestRequest::with_uri(nfc)
+            .method(actix_web::http::Method::from_bytes(b"MOVE").unwrap())
+            .insert_header(("Authorization", auth.clone()))
+            .insert_header(("Destination", nfd))
+            .insert_header(("Overwrite", overwrite));
+        let resp = test::call_service(&app, request.to_request()).await;
+        assert_eq!(
+            resp.status().as_u16(),
+            201,
+            "unicode-form-only MOVE with Overwrite={overwrite} should answer 201, got {}",
+            resp.status()
+        );
+        let renamed = aster_drive::db::repository::file_repo::find_by_name_in_folder(
+            state.writer_db(),
+            user.id,
+            None,
+            "cafe\u{0301}-form.txt",
+        )
+        .await
+        .expect("lookup")
+        .expect("renamed file exists");
+        assert_eq!(
+            renamed.id, source.id,
+            "a unicode-form-only rename must keep the file id"
+        );
+
+        // Move back to NFC for the next row.
+        let back = test::TestRequest::with_uri(nfd)
+            .method(actix_web::http::Method::from_bytes(b"MOVE").unwrap())
+            .insert_header(("Authorization", auth.clone()))
+            .insert_header(("Destination", nfc));
+        assert!(matches!(
+            test::call_service(&app, back.to_request()).await.status().as_u16(),
+            201 | 204
+        ));
+    }
+}
+
+/// A MOVE or COPY to the exact same path is forbidden (RFC 4918 §9.9.4); a COPY onto itself
+/// must not delete the source (#856).
+#[actix_web::test]
+async fn test_webdav_same_path_copy_move_is_forbidden() {
+    let (app, state) = setup_with_webdav!(with_state);
+    let (token, _) = register_and_login!(app);
+    let auth = create_webdav_basic_auth!(app, token);
+    let user = aster_drive::db::repository::user_repo::find_by_username(state.writer_db(), "testuser")
+        .await
+        .expect("user lookup")
+        .expect("test user exists");
+
+    let req = test::TestRequest::put()
+        .uri("/webdav/same-path.txt")
+        .insert_header(("Authorization", auth.clone()))
+        .set_payload("same path content")
+        .to_request();
+    assert!(matches!(
+        test::call_service(&app, req).await.status().as_u16(),
+        201 | 204
+    ));
+    let original = aster_drive::db::repository::file_repo::find_by_name_in_folder(
+        state.writer_db(),
+        user.id,
+        None,
+        "same-path.txt",
+    )
+    .await
+    .expect("lookup")
+    .expect("file exists");
+
+    for method in ["COPY", "MOVE"] {
+        let req = test::TestRequest::with_uri("/webdav/same-path.txt")
+            .method(actix_web::http::Method::from_bytes(method.as_bytes()).unwrap())
+            .insert_header(("Authorization", auth.clone()))
+            .insert_header(("Destination", "/webdav/same-path.txt"))
+            .to_request();
+        assert_eq!(
+            test::call_service(&app, req).await.status(),
+            403,
+            "{method} to the same path must be 403"
+        );
+    }
+
+    // The COPY onto itself left the source intact (not deleted).
+    let still = aster_drive::db::repository::file_repo::find_by_name_in_folder(
+        state.writer_db(),
+        user.id,
+        None,
+        "same-path.txt",
+    )
+    .await
+    .expect("lookup")
+    .expect("file still exists");
+    assert_eq!(still.id, original.id);
+}
