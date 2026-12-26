@@ -247,6 +247,8 @@ strip = true
 
 [features]
 default = ["server", "operations-cli"]
+# Test-only hooks for integration tests (see `runtime::test_support`).
+test-support = []
 server = []
 operations-cli = ["server", "dep:inquire"]
 metrics = [
@@ -283,21 +285,22 @@ jemalloc-profiling = ["jemalloc-stats", "tikv-jemallocator/profiling"]
 multi-primary-e2e = []
 
 [dependencies]
-aster_forge_auth = { workspace = true, features = ["password"] }
+aster_forge_auth = { workspace = true, features = ["password", "accounts", "mfa", "invitations", "external"] }
 actix-http = { workspace = true }
 actix-multipart = { workspace = true }
 actix-web = { workspace = true, features = ["compress-brotli", "compress-gzip"] }
 actix-ws = { workspace = true }
 aster_forge_api = { workspace = true }
 aster_forge_api_docs_macros = { workspace = true }
-aster_forge_audit = { workspace = true, features = ["store"] }
-aster_forge_middleware = { workspace = true, features = ["actix", "metrics", "metrics-auth"] }
+aster_forge_audit = { workspace = true, features = ["store", "tasks"] }
+aster_forge_middleware = { workspace = true, features = ["actix", "metrics", "metrics-auth", "browser-session"] }
 aster_forge_observability = { workspace = true, optional = true }
 aster_forge_alloc = { workspace = true }
 aster_forge_cache = { workspace = true, features = ["memory", "redis", "redis-rustls", "runtime-component"] }
 aster_forge_config = { workspace = true, features = ["config-migrations", "db", "generated-secrets", "redis-pubsub", "store"] }
 aster_forge_crypto = { workspace = true, features = ["secret-envelope", "hmac", "password"] }
 aster_forge_db = { workspace = true, features = ["rustls-aws-lc-rs"] }
+aster_forge_db_migration = { workspace = true }
 aster_forge_external_auth = { workspace = true, features = ["github", "google", "microsoft", "qq", "sea-orm"] }
 aster_forge_events = { workspace = true, features = ["redis"] }
 aster_forge_file_classification = { workspace = true, features = ["sea-orm"] }
@@ -400,12 +403,21 @@ clap_complete = { workspace = true }
 rustix = { workspace = true, features = ["fs", "process"] }
 
 [dev-dependencies]
+# The integration tests' hooks (see `runtime::test_support`): the crate as tests see it enables
+# the `test-support` feature.
+aster_drive = { path = ".", features = ["test-support"] }
 jsonwebtoken = { workspace = true, features = ["aws_lc_rs"] }
 aes-gcm = { workspace = true }
 # `transaction::test_support::fail_commit` injects an unknown commit outcome.
 aster_forge_db = { workspace = true, features = ["test-support"] }
 # `InMemoryConfigNotifier::published` and `PublishedReloads` for reload tests.
 aster_forge_config = { workspace = true, features = ["test-support"] }
+# `TaskRuntimeStatus::unstarted` and the wake observers in runtime and integration tests.
+aster_forge_tasks = { workspace = true, features = ["test-support"] }
+# `testing::MemoryMailSender` in runtime and integration test state.
+aster_forge_mail = { workspace = true, features = ["test-support"] }
+# `ManualClock` for the deterministic tunnel owner and clock tests.
+aster_forge_utils = { workspace = true, features = ["test-support"] }
 aster_forge_test = { workspace = true, features = ["mysql", "postgres", "process", "redis", "smtp"] }
 aws-smithy-http-client = { workspace = true, features = ["test-util"] }
 hkdf = { workspace = true }

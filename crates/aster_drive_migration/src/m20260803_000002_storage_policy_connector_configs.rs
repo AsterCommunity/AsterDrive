@@ -4,6 +4,11 @@
 //! of calling runtime connector code. Historical migrations must keep producing
 //! the same bytes when connector defaults or schemas evolve later.
 
+#![expect(
+    clippy::disallowed_methods,
+    reason = "shipped migration: its DDL is released"
+)]
+
 use std::collections::HashSet;
 
 use sea_orm_migration::prelude::*;

@@ -27,68 +27,36 @@ pub async fn record_server_start<S: SharedRuntimeState>(state: &S) {
 #[cfg(test)]
 mod tests {
     use super::record_server_start;
-    use crate::runtime::FollowerAppState;
-    use aster_drive_migration::Migrator;
-    use sea_orm::{ColumnTrait, EntityTrait, PaginatorTrait, QueryFilter};
-    use std::sync::Arc;
+    use aster_forge_api::{PageLimit, SortOrder};
+    use aster_forge_audit::{AuditLogOrder, AuditLogQuery, AuditLogSortKey};
 
-    async fn follower_state() -> (FollowerAppState, sea_orm::DatabaseConnection) {
-        let db = crate::db::connect_with_metrics(
-            &crate::config::DatabaseConfig {
-                url: "sqlite::memory:".into(),
-                pool_size: 1,
-                retry_count: 0,
-            },
-            aster_drive_metrics::NoopMetrics::arc(),
-        )
-        .await
-        .unwrap();
-        Migrator::up(&db, None).await.unwrap();
-
-        let runtime_config = Arc::new(crate::config::RuntimeConfig::new());
-        runtime_config
-            .reload(&db)
+    async fn follower_state() -> crate::runtime::FollowerAppState {
+        crate::runtime::test_support::primary_state()
             .await
-            .expect("runtime config should load");
-        let cache = aster_forge_cache::create_cache(&aster_forge_cache::CacheConfig {
-            ..Default::default()
-        })
-        .await;
-
-        let state = FollowerAppState {
-            binding_health: Default::default(),
-            audit_writer: crate::runtime::test_support::audit_writer(&db).await,
-            db_handles: aster_forge_db::DbHandles::single(db.clone()),
-            driver_registry: Arc::new(
-                crate::storage::DriverRegistry::noop()
-                    .expect("built-in storage connector registry"),
-            ),
-            runtime_config,
-            policy_snapshot: Arc::new(crate::storage::PolicySnapshot::new()),
-            config: Arc::new(crate::config::Config::default()),
-            cache,
-            config_sync: aster_forge_config::ConfigSyncRuntime::disabled_for_test("aster_drive"),
-            metrics: aster_drive_metrics::NoopMetrics::arc(),
-        };
-
-        (state, db)
+            .follower_view()
     }
 
     #[tokio::test]
     async fn follower_startup_audit_records_server_start() {
-        let (state, db) = follower_state().await;
+        let state = follower_state().await;
 
         record_server_start(&state).await;
         crate::services::ops::audit::flush(&state).await.unwrap();
 
-        let count = aster_drive_model::entities::audit_log::Entity::find()
-            .filter(
-                aster_drive_model::entities::audit_log::Column::Action
-                    .eq(aster_drive_model::types::AuditAction::ServerStart),
-            )
-            .count(&db)
+        let page = state
+            .audit_store
+            .find_with_filters_cursor(AuditLogQuery {
+                filter: aster_forge_audit::AuditLogFilter::default(),
+                order: AuditLogOrder {
+                    key: AuditLogSortKey::CreatedAt,
+                    direction: SortOrder::Asc,
+                },
+                limit: PageLimit::new(10, 10),
+                cursor: None,
+            })
             .await
-            .expect("audit log query should succeed");
-        assert_eq!(count, 1);
+            .expect("audit query should succeed");
+        assert_eq!(page.items.len(), 1);
+        assert_eq!(page.items[0].action, "server_start");
     }
 }

@@ -1,5 +1,10 @@
 //! 数据库迁移：为后台任务增加执行期 runtime_json。
 
+#![expect(
+    clippy::disallowed_methods,
+    reason = "shipped migration: its DDL is released"
+)]
+
 use sea_orm_migration::prelude::*;
 
 #[derive(DeriveMigrationName)]

@@ -73,7 +73,7 @@ pub(super) async fn copy_tables_with_resume(
                 break;
             }
 
-            let txn = aster_forge_db::transaction::begin(target)
+            let txn = aster_forge_db::transaction::begin_write(target)
                 .await
                 .map_aster_err(AsterError::database_operation)?;
             insert_batch(&txn, plan, &rows).await.map_err(|error| {

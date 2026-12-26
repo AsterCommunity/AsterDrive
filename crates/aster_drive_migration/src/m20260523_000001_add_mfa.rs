@@ -1,5 +1,10 @@
 //! 数据库迁移：新增 MFA 因子、恢复码、登录 flow 与 TOTP setup flow。
 
+#![expect(
+    clippy::disallowed_methods,
+    reason = "shipped migration: its DDL is released"
+)]
+
 use sea_orm_migration::prelude::*;
 
 #[derive(DeriveMigrationName)]

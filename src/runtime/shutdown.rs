@@ -5,8 +5,6 @@ use crate::services::ops::audit;
 
 /// 记录服务器关闭事件。
 pub async fn record_server_shutdown<S: SharedRuntimeState>(state: &S) {
-    // Idempotent fallback for server termination paths that did not receive an OS signal.
-    state.runtime_config().refresh_coordinator().close();
     audit::log(
         state,
         &audit::AuditContext::system(),
@@ -22,74 +20,60 @@ pub async fn record_server_shutdown<S: SharedRuntimeState>(state: &S) {
 #[cfg(test)]
 mod tests {
     use super::record_server_shutdown;
-    use crate::runtime::FollowerAppState;
-    use aster_drive_migration::Migrator;
-    use sea_orm::{ColumnTrait, EntityTrait, PaginatorTrait, QueryFilter};
-    use std::sync::Arc;
+    use aster_forge_api::{PageLimit, SortOrder};
+    use aster_forge_audit::{AuditLogFilter, AuditLogOrder, AuditLogQuery, AuditLogSortKey};
 
-    async fn follower_state() -> (FollowerAppState, sea_orm::DatabaseConnection) {
-        let db = crate::db::connect_with_metrics(
-            &crate::config::DatabaseConfig {
-                url: "sqlite::memory:".into(),
-                pool_size: 1,
-                retry_count: 0,
-            },
-            aster_drive_metrics::NoopMetrics::arc(),
-        )
-        .await
-        .unwrap();
-        Migrator::up(&db, None).await.unwrap();
-
-        let runtime_config = Arc::new(crate::config::RuntimeConfig::new());
-        runtime_config
-            .reload(&db)
+    async fn follower_state() -> crate::runtime::FollowerAppState {
+        crate::runtime::test_support::primary_state()
             .await
-            .expect("runtime config should load");
-        let cache = aster_forge_cache::create_cache(&aster_forge_cache::CacheConfig {
-            ..Default::default()
-        })
-        .await;
-
-        let state = FollowerAppState {
-            binding_health: Default::default(),
-            audit_writer: crate::runtime::test_support::audit_writer(&db).await,
-            db_handles: aster_forge_db::DbHandles::single(db.clone()),
-            driver_registry: Arc::new(
-                crate::storage::DriverRegistry::noop()
-                    .expect("built-in storage connector registry"),
-            ),
-            runtime_config,
-            policy_snapshot: Arc::new(crate::storage::PolicySnapshot::new()),
-            config: Arc::new(crate::config::Config::default()),
-            cache,
-            config_sync: aster_forge_config::ConfigSyncRuntime::disabled_for_test("aster_drive"),
-            metrics: aster_drive_metrics::NoopMetrics::arc(),
-        };
-
-        (state, db)
+            .follower_view()
     }
 
     async fn audit_action_count(
-        db: &sea_orm::DatabaseConnection,
+        state: &crate::runtime::FollowerAppState,
         action: aster_drive_model::types::AuditAction,
-    ) -> u64 {
-        aster_drive_model::entities::audit_log::Entity::find()
-            .filter(aster_drive_model::entities::audit_log::Column::Action.eq(action))
-            .count(db)
-            .await
-            .expect("audit log query should succeed")
+    ) -> usize {
+        let mut cursor = None;
+        let mut count = 0;
+        loop {
+            let page = state
+                .audit_store
+                .find_with_filters_cursor(AuditLogQuery {
+                    filter: AuditLogFilter {
+                        action: Some(action.as_str()),
+                        ..AuditLogFilter::default()
+                    },
+                    order: AuditLogOrder {
+                        key: AuditLogSortKey::CreatedAt,
+                        direction: SortOrder::Asc,
+                    },
+                    limit: PageLimit::new(200, 200),
+                    cursor: cursor.as_ref(),
+                })
+                .await
+                .expect("audit log query should succeed");
+            count += page.items.len();
+            cursor = page.next_cursor;
+            if cursor.is_none() {
+                break;
+            }
+        }
+        count
     }
 
     #[tokio::test]
     async fn follower_shutdown_audit_records_server_shutdown() {
-        let (state, db) = follower_state().await;
+        let state = follower_state().await;
 
         record_server_shutdown(&state).await;
         crate::services::ops::audit::flush(&state).await.unwrap();
-        assert!(state.runtime_config.refresh_coordinator().is_closed());
 
         assert_eq!(
-            audit_action_count(&db, aster_drive_model::types::AuditAction::ServerShutdown).await,
+            audit_action_count(
+                &state,
+                aster_drive_model::types::AuditAction::ServerShutdown
+            )
+            .await,
             1
         );
     }

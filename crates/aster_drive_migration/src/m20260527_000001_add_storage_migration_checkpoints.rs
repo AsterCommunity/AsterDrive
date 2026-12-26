@@ -1,5 +1,10 @@
 //! 数据库迁移：新增存储策略 blob 迁移任务检查点表。
 
+#![expect(
+    clippy::disallowed_methods,
+    reason = "shipped migration: its DDL is released"
+)]
+
 use sea_orm_migration::prelude::*;
 
 #[derive(DeriveMigrationName)]

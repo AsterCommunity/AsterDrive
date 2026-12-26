@@ -1,11 +1,16 @@
 use std::collections::HashMap;
 use std::future::Future;
-use std::sync::Arc;
+use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
-use aster_forge_runtime::{RuntimeLeaseAcquire, RuntimeLeaseClaim, RuntimeLeaseStore};
+use aster_forge_db::clock::Clock;
+use aster_forge_runtime::{
+    FencedWrite, RuntimeLeaseAcquire, RuntimeLeaseClaim, RuntimeLeaseDbStore, RuntimeLeaseFence,
+    RuntimeLeaseFenceError, RuntimeLeaseStoreError,
+};
+use aster_forge_utils::id::RuntimeId;
+use aster_forge_utils::reverse_dns::ReverseDns;
 use chrono::{DateTime, Utc};
-use sea_orm::{EntityTrait, QueryFilter};
 
 use crate::config::DeploymentConfig;
 use crate::db::repository::remote_tunnel_owner_repo;
@@ -19,7 +24,9 @@ pub const REMOTE_TUNNEL_OWNER_LEASE_TTL: Duration = Duration::from_secs(45);
 /// Interval between owner lease renewals; renewals must run well inside
 /// `REMOTE_TUNNEL_OWNER_LEASE_TTL`.
 pub const REMOTE_TUNNEL_OWNER_RENEW_INTERVAL: Duration = Duration::from_secs(15);
-const REMOTE_TUNNEL_OWNER_LEASE_PREFIX: &str = "aster_drive.remote_tunnel";
+/// Reverse-DNS lease key prefix for one follower's reverse tunnel ownership.
+const REMOTE_TUNNEL_OWNER_LEASE_PREFIX: ReverseDns =
+    ReverseDns::new("com.astercosm.drive.remote-tunnel");
 type RemoteTunnelStreamClaimCounter = Arc<tokio::sync::Mutex<usize>>;
 
 /// Snapshot of the primary runtime currently owning one follower's reverse tunnel.
@@ -145,21 +152,27 @@ async fn release_stream_owner_with_warning(
 #[derive(Clone)]
 pub struct RemoteTunnelOwnerDirectory {
     db: sea_orm::DatabaseConnection,
-    runtime_id: String,
+    lease_store: RuntimeLeaseDbStore,
+    clock: Clock,
+    runtime_id: RuntimeId,
     internal_endpoint: String,
-    fencing_token: String,
     proxy_secret: String,
     stream_claims: Arc<tokio::sync::Mutex<HashMap<i64, RemoteTunnelStreamClaimCounter>>>,
+    /// Fences of the leases this process acquired, keyed by remote node. Each fence carries the
+    /// generation that guards directory writes against a stale owner.
+    fences: Arc<Mutex<HashMap<i64, RuntimeLeaseFence>>>,
 }
 
 impl RemoteTunnelOwnerDirectory {
     /// Builds the directory for this runtime; `None` when the internal proxy
     /// is disabled (single-node deployments run without lease management).
-    /// Errors on an unusable `internal_endpoint` or empty `runtime_id`.
+    /// Errors on an unusable `internal_endpoint`.
     pub fn from_deployment(
         db: sea_orm::DatabaseConnection,
         deployment: &DeploymentConfig,
-        runtime_id: impl Into<String>,
+        runtime_id: RuntimeId,
+        lease_store: RuntimeLeaseDbStore,
+        clock: Clock,
     ) -> Result<Option<Self>> {
         if !deployment.internal_proxy_enabled() {
             return Ok(None);
@@ -174,26 +187,22 @@ impl RemoteTunnelOwnerDirectory {
         endpoint.set_query(None);
         endpoint.set_fragment(None);
         let normalized_endpoint = endpoint.as_str().trim_end_matches('/').to_string();
-        let runtime_id = runtime_id.into();
-        if runtime_id.trim().is_empty() {
-            return Err(AsterError::config_error(
-                "reverse tunnel owner runtime_id must not be empty",
-            ));
-        }
 
         Ok(Some(Self {
             db,
+            lease_store,
+            clock,
             runtime_id,
             internal_endpoint: normalized_endpoint,
-            fencing_token: aster_forge_utils::id::new_uuid(),
             proxy_secret: deployment.internal_proxy_secret.clone(),
             stream_claims: Arc::new(tokio::sync::Mutex::new(HashMap::new())),
+            fences: Arc::new(Mutex::new(HashMap::new())),
         }))
     }
 
     /// Identifier of this runtime.
     pub fn runtime_id(&self) -> &str {
-        &self.runtime_id
+        self.runtime_id.as_str()
     }
 
     /// Internal endpoint other primaries proxy tunnel traffic through.
@@ -203,7 +212,7 @@ impl RemoteTunnelOwnerDirectory {
 
     /// Fencing token minted for this runtime instance.
     pub fn fencing_token(&self) -> &str {
-        &self.fencing_token
+        self.runtime_id.as_str()
     }
 
     /// Shared secret signing proxy requests between primaries.
@@ -214,28 +223,43 @@ impl RemoteTunnelOwnerDirectory {
     /// Whether `owner` was issued by this exact directory instance (matching
     /// runtime id and fencing token).
     pub fn is_local_owner(&self, owner: &RemoteTunnelOwnerLease) -> bool {
-        owner.runtime_id == self.runtime_id && owner.fencing_token == self.fencing_token
+        owner.runtime_id == self.runtime_id.as_str() && owner.fencing_token == self.fencing_token()
     }
 
     /// Tries to acquire the tunnel owner lease for one follower in the shared
     /// database, returning the standby view of the current owner when someone
     /// else holds it.
     pub async fn try_claim(&self, remote_node_id: i64) -> Result<RemoteTunnelOwnerClaim> {
-        let now = Utc::now();
-        let expires_at = lease_expires_at(now);
-        let lease_id = owner_lease_id(remote_node_id);
-        let store = aster_forge_db::RuntimeLeaseDbStore::new(self.db.clone());
+        let lease_id = owner_lease_id(remote_node_id)?;
         let claim = RuntimeLeaseClaim {
             lease_id: &lease_id,
-            owner_id: &self.fencing_token,
-            now,
-            expires_at,
+            owner_id: &self.runtime_id,
+            ttl: REMOTE_TUNNEL_OWNER_LEASE_TTL,
         };
 
-        match store.try_acquire(claim).await.map_err(AsterError::from)? {
-            RuntimeLeaseAcquire::Acquired => {
-                let owner = self.persist_owner(remote_node_id, expires_at).await?;
-                Ok(RemoteTunnelOwnerClaim::Owned(owner))
+        match self
+            .lease_store
+            .try_acquire(claim)
+            .await
+            .map_err(map_lease_error)?
+        {
+            RuntimeLeaseAcquire::Acquired { generation } => {
+                let fence = RuntimeLeaseFence {
+                    lease_id,
+                    owner_id: self.runtime_id.clone(),
+                    generation,
+                };
+                self.remember_fence(remote_node_id, fence.clone());
+                aster_forge_db::pause_point!("remote_tunnel_owner.before_persist");
+                match self.persist_owner(remote_node_id, &fence).await? {
+                    PersistOwner::Persisted(owner) => Ok(RemoteTunnelOwnerClaim::Owned(owner)),
+                    PersistOwner::Fenced => {
+                        self.forget_fence(remote_node_id);
+                        Ok(RemoteTunnelOwnerClaim::Standby(
+                            self.current_owner(remote_node_id).await?,
+                        ))
+                    }
+                }
             }
             RuntimeLeaseAcquire::Standby { .. } => Ok(RemoteTunnelOwnerClaim::Standby(
                 self.current_owner(remote_node_id).await?,
@@ -273,40 +297,57 @@ impl RemoteTunnelOwnerDirectory {
     /// Renews this runtime's owner lease for one follower. Returns `false`
     /// when the lease was lost or fenced by another runtime.
     pub async fn renew(&self, remote_node_id: i64) -> Result<bool> {
-        let now = Utc::now();
-        let expires_at = lease_expires_at(now);
-        let store = aster_forge_db::RuntimeLeaseDbStore::new(self.db.clone());
-        let renewed = store
-            .renew(
-                &owner_lease_id(remote_node_id),
-                &self.fencing_token,
-                now,
-                expires_at,
-            )
-            .await
-            .map_err(AsterError::from)?;
-        if !renewed {
+        let Some(fence) = self.remembered_fence(remote_node_id) else {
             return Ok(false);
+        };
+        match self
+            .lease_store
+            .renew(&fence, REMOTE_TUNNEL_OWNER_LEASE_TTL)
+            .await
+            .map_err(map_lease_error)?
+        {
+            FencedWrite::Applied => {}
+            FencedWrite::Fenced => {
+                self.forget_fence(remote_node_id);
+                return Ok(false);
+            }
         }
 
-        self.persist_owner(remote_node_id, expires_at).await?;
-        Ok(true)
+        aster_forge_db::pause_point!("remote_tunnel_owner.before_persist");
+        match self.persist_owner(remote_node_id, &fence).await? {
+            PersistOwner::Persisted(_) => Ok(true),
+            PersistOwner::Fenced => {
+                self.forget_fence(remote_node_id);
+                Ok(false)
+            }
+        }
     }
 
     /// Releases the owner lease for one follower, allowing immediate takeover
-    /// by another runtime. Fenced by the issuing fencing token.
+    /// by another runtime. Fenced by this runtime's acquisition generation.
     pub async fn release(&self, remote_node_id: i64) -> Result<()> {
-        let store = aster_forge_db::RuntimeLeaseDbStore::new(self.db.clone());
-        store
-            .release(&owner_lease_id(remote_node_id), &self.fencing_token)
-            .await
-            .map_err(AsterError::from)?;
-        remote_tunnel_owner_repo::delete_if_fencing_token(
-            &self.db,
-            remote_node_id,
-            &self.fencing_token,
-        )
+        let Some(fence) = self.local_fence(remote_node_id).await? else {
+            return Ok(());
+        };
+        let lease_store = self.lease_store.clone();
+        let fencing_token = self.fencing_token().to_owned();
+        aster_forge_db::transaction::with_transaction(&self.db, async |txn| {
+            match lease_store.check_fence_in(txn, &fence).await {
+                Ok(_locked) => {}
+                Err(RuntimeLeaseFenceError::Superseded { .. }) => {
+                    return Err(owner_fenced_error(remote_node_id));
+                }
+                Err(RuntimeLeaseFenceError::Database(error)) => {
+                    return Err(AsterError::from(error));
+                }
+            }
+            remote_tunnel_owner_repo::delete_if_fencing_token(txn, remote_node_id, &fencing_token)
+                .await?;
+            Ok::<(), AsterError>(())
+        })
         .await?;
+        lease_store.release(&fence).await.map_err(map_lease_error)?;
+        self.forget_fence(remote_node_id);
         Ok(())
     }
 
@@ -355,31 +396,38 @@ impl RemoteTunnelOwnerDirectory {
 
     /// Reads the currently observable owner lease for one follower; `None`
     /// when no valid, unexpired lease exists or the persisted directory row
-    /// does not match the lease fencing token.
+    /// does not match the lease holder.
     pub async fn current_owner(
         &self,
         remote_node_id: i64,
     ) -> Result<Option<RemoteTunnelOwnerLease>> {
-        use aster_forge_db::runtime_lease;
-        use sea_orm::ColumnTrait;
-
-        let now = Utc::now();
-        let lease = runtime_lease::Entity::find()
-            .filter(runtime_lease::Column::LeaseId.eq(owner_lease_id(remote_node_id)))
-            .one(&self.db)
+        let lease_id = owner_lease_id(remote_node_id)?;
+        let Some(holder) = self
+            .lease_store
+            .current_holder(&lease_id)
             .await
-            .map_err(AsterError::from)?;
-        let Some(lease) = lease.filter(|lease| lease.expires_at > now) else {
+            .map_err(map_lease_error)?
+        else {
             return Ok(None);
         };
-        let owner = remote_tunnel_owner_repo::find_by_remote_node_id(&self.db, remote_node_id)
-            .await?
-            .filter(|owner| {
-                owner.fencing_token == lease.owner_id
-                    && owner.lease_expires_at > now
-                    && !owner.internal_endpoint.trim().is_empty()
-            });
-        Ok(owner.map(RemoteTunnelOwnerLease::from))
+        let Some(owner) =
+            remote_tunnel_owner_repo::find_by_remote_node_id(&self.db, remote_node_id).await?
+        else {
+            return Ok(None);
+        };
+        if owner.runtime_id != holder.owner_id
+            || owner.fencing_token != holder.owner_id
+            || owner.internal_endpoint.trim().is_empty()
+        {
+            return Ok(None);
+        }
+        Ok(Some(RemoteTunnelOwnerLease {
+            remote_node_id: owner.remote_node_id,
+            runtime_id: owner.runtime_id,
+            internal_endpoint: owner.internal_endpoint,
+            fencing_token: owner.fencing_token,
+            lease_expires_at: holder.expires_at,
+        }))
     }
 
     /// Reports whether this runtime still holds the follower's tunnel lease
@@ -426,25 +474,104 @@ impl RemoteTunnelOwnerDirectory {
         }
     }
 
+    fn remember_fence(&self, remote_node_id: i64, fence: RuntimeLeaseFence) {
+        let mut fences = self
+            .fences
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        fences.insert(remote_node_id, fence);
+    }
+
+    fn remembered_fence(&self, remote_node_id: i64) -> Option<RuntimeLeaseFence> {
+        let fences = self
+            .fences
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        fences.get(&remote_node_id).cloned()
+    }
+
+    fn forget_fence(&self, remote_node_id: i64) {
+        let mut fences = self
+            .fences
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        fences.remove(&remote_node_id);
+    }
+
+    async fn local_fence(&self, remote_node_id: i64) -> Result<Option<RuntimeLeaseFence>> {
+        if let Some(fence) = self.remembered_fence(remote_node_id) {
+            return Ok(Some(fence));
+        }
+        let lease_id = owner_lease_id(remote_node_id)?;
+        let Some(holder) = self
+            .lease_store
+            .current_holder(&lease_id)
+            .await
+            .map_err(map_lease_error)?
+        else {
+            return Ok(None);
+        };
+        if holder.owner_id != self.runtime_id.as_str() {
+            return Ok(None);
+        }
+        Ok(Some(RuntimeLeaseFence {
+            lease_id,
+            owner_id: self.runtime_id.clone(),
+            generation: holder.generation,
+        }))
+    }
+
+    /// Writes the owner directory row in the same transaction as a lease fence check, reading the
+    /// clock after the lease row lock; returns [`PersistOwner::Fenced`] when the fence was
+    /// superseded and the row was not written.
     async fn persist_owner(
         &self,
         remote_node_id: i64,
-        expires_at: DateTime<Utc>,
-    ) -> Result<RemoteTunnelOwnerLease> {
-        let model = remote_tunnel_owner_repo::upsert(
-            &self.db,
-            remote_tunnel_owner::Model {
-                remote_node_id,
-                runtime_id: self.runtime_id.clone(),
-                internal_endpoint: self.internal_endpoint.clone(),
-                fencing_token: self.fencing_token.clone(),
-                lease_expires_at: expires_at,
-                updated_at: Utc::now(),
-            },
-        )
+        fence: &RuntimeLeaseFence,
+    ) -> Result<PersistOwner> {
+        let lease_store = self.lease_store.clone();
+        let clock = self.clock.clone();
+        let runtime_id = self.runtime_id.as_str().to_owned();
+        let internal_endpoint = self.internal_endpoint.clone();
+        let fencing_token = self.fencing_token().to_owned();
+        let outcome = aster_forge_db::transaction::with_transaction(&self.db, async |txn| {
+            let locked = match lease_store.check_fence_in(txn, fence).await {
+                Ok(locked) => locked,
+                Err(RuntimeLeaseFenceError::Superseded { .. }) => {
+                    return Ok(PersistOwner::Fenced);
+                }
+                Err(RuntimeLeaseFenceError::Database(error)) => {
+                    return Err(AsterError::from(error));
+                }
+            };
+            let now = clock
+                .now(&locked)
+                .map_err(|problem| AsterError::internal_error(problem.to_string()))?;
+            let model = remote_tunnel_owner_repo::upsert(
+                txn,
+                remote_tunnel_owner::Model {
+                    remote_node_id,
+                    runtime_id,
+                    internal_endpoint,
+                    fencing_token,
+                    lease_expires_at: aster_forge_runtime::runtime_lease_expires_at(
+                        now,
+                        REMOTE_TUNNEL_OWNER_LEASE_TTL,
+                    ),
+                    updated_at: now,
+                },
+            )
+            .await?;
+            Ok(PersistOwner::Persisted(model.into()))
+        })
         .await?;
-        Ok(model.into())
+        Ok(outcome)
     }
+}
+
+enum PersistOwner {
+    Persisted(RemoteTunnelOwnerLease),
+    Fenced,
 }
 
 fn owner_fenced_error(remote_node_id: i64) -> AsterError {
@@ -454,437 +581,23 @@ fn owner_fenced_error(remote_node_id: i64) -> AsterError {
     )
 }
 
-fn owner_lease_id(remote_node_id: i64) -> String {
-    format!("{REMOTE_TUNNEL_OWNER_LEASE_PREFIX}.{remote_node_id}")
+fn map_lease_error(error: RuntimeLeaseStoreError) -> AsterError {
+    match error {
+        RuntimeLeaseStoreError::GenerationExhausted => {
+            AsterError::internal_error("runtime lease generation is exhausted")
+        }
+        RuntimeLeaseStoreError::Clock(problem) => {
+            AsterError::internal_error(format!("runtime lease clock error: {problem}"))
+        }
+        RuntimeLeaseStoreError::Database(error) => AsterError::from(error),
+    }
 }
 
-fn lease_expires_at(now: DateTime<Utc>) -> DateTime<Utc> {
-    chrono::Duration::from_std(REMOTE_TUNNEL_OWNER_LEASE_TTL)
-        .ok()
-        .and_then(|ttl| now.checked_add_signed(ttl))
-        .unwrap_or(DateTime::<Utc>::MAX_UTC)
+fn owner_lease_id(remote_node_id: i64) -> Result<ReverseDns> {
+    REMOTE_TUNNEL_OWNER_LEASE_PREFIX
+        .join(&format!("node-{remote_node_id}"))
+        .map_err(|error| AsterError::internal_error(format!("invalid tunnel lease id: {error}")))
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-    use crate::config::{Config, DeploymentProfile};
-    use aster_drive_migration::Migrator;
-    use aster_drive_model::entities::managed_follower;
-    use sea_orm::{ActiveModelTrait, Set};
-
-    async fn setup() -> (sea_orm::DatabaseConnection, Config) {
-        let db = crate::db::connect_with_metrics(
-            &crate::config::DatabaseConfig {
-                url: "sqlite::memory:".into(),
-                pool_size: 1,
-                retry_count: 0,
-            },
-            aster_drive_metrics::NoopMetrics::arc(),
-        )
-        .await
-        .expect("owner directory database should connect");
-        Migrator::up(&db, None)
-            .await
-            .expect("owner directory migrations should run");
-        managed_follower::ActiveModel {
-            id: Set(7),
-            name: Set("follower".to_string()),
-            base_url: Set(String::new()),
-            access_key: Set("access".to_string()),
-            secret_key: Set("secret".to_string()),
-            is_enabled: Set(true),
-            transport_mode: Set(aster_drive_model::types::RemoteNodeTransportMode::ReverseTunnel),
-            last_capabilities: Set("{}".to_string()),
-            last_probe_error: Set(String::new()),
-            last_probe_at: Set(None),
-            tunnel_runtime_error: Set(String::new()),
-            tunnel_last_handshake_at: Set(None),
-            binding_revision: Set(1),
-            binding_applied_revision: Set(0),
-            created_at: Set(Utc::now()),
-            updated_at: Set(Utc::now()),
-        }
-        .insert(&db)
-        .await
-        .expect("managed follower should insert");
-
-        let mut config = Config::default();
-        config.deployment.profile = DeploymentProfile::Cluster;
-        config.deployment.internal_endpoint = "http://primary-a:3000/".to_string();
-        config.deployment.internal_proxy_secret =
-            "cluster-secret-for-tests-at-least-32-bytes".to_string();
-        (db, config)
-    }
-
-    #[tokio::test]
-    async fn owner_claim_persists_structured_directory_and_renews() {
-        let (db, config) = setup().await;
-        let directory =
-            RemoteTunnelOwnerDirectory::from_deployment(db, &config.deployment, "runtime-a")
-                .unwrap()
-                .unwrap();
-
-        let RemoteTunnelOwnerClaim::Owned(owner) = directory.try_claim(7).await.unwrap() else {
-            panic!("first claimant should own the tunnel");
-        };
-        assert_eq!(owner.runtime_id, "runtime-a");
-        assert_eq!(owner.internal_endpoint, "http://primary-a:3000");
-        assert!(
-            directory
-                .verify_local_fencing(7, &owner.fencing_token)
-                .await
-                .unwrap()
-        );
-        assert!(directory.renew(7).await.unwrap());
-    }
-
-    #[tokio::test]
-    async fn second_runtime_observes_owner_without_overwriting_it() {
-        let (db, config) = setup().await;
-        let first = RemoteTunnelOwnerDirectory::from_deployment(
-            db.clone(),
-            &config.deployment,
-            "runtime-a",
-        )
-        .unwrap()
-        .unwrap();
-        let second =
-            RemoteTunnelOwnerDirectory::from_deployment(db, &config.deployment, "runtime-b")
-                .unwrap()
-                .unwrap();
-        first.try_claim(7).await.unwrap();
-
-        let RemoteTunnelOwnerClaim::Standby(Some(owner)) = second.try_claim(7).await.unwrap()
-        else {
-            panic!("second runtime should observe the active owner");
-        };
-        assert_eq!(owner.runtime_id, "runtime-a");
-        assert!(
-            !second
-                .verify_local_fencing(7, &owner.fencing_token)
-                .await
-                .unwrap()
-        );
-        assert!(!second.renew(7).await.unwrap());
-    }
-
-    #[tokio::test]
-    async fn release_is_fenced_and_allows_immediate_takeover() {
-        let (db, config) = setup().await;
-        let first = RemoteTunnelOwnerDirectory::from_deployment(
-            db.clone(),
-            &config.deployment,
-            "runtime-a",
-        )
-        .unwrap()
-        .unwrap();
-        let second =
-            RemoteTunnelOwnerDirectory::from_deployment(db, &config.deployment, "runtime-b")
-                .unwrap()
-                .unwrap();
-        first.try_claim(7).await.unwrap();
-        first.release(7).await.unwrap();
-
-        assert!(matches!(
-            second.try_claim(7).await.unwrap(),
-            RemoteTunnelOwnerClaim::Owned(_)
-        ));
-        assert!(!first.renew(7).await.unwrap());
-    }
-
-    #[tokio::test]
-    async fn release_guard_allows_immediate_takeover_after_operation_finishes() {
-        let (db, config) = setup().await;
-        let first = Arc::new(
-            RemoteTunnelOwnerDirectory::from_deployment(
-                db.clone(),
-                &config.deployment,
-                "runtime-a",
-            )
-            .unwrap()
-            .unwrap(),
-        );
-        let second =
-            RemoteTunnelOwnerDirectory::from_deployment(db, &config.deployment, "runtime-b")
-                .unwrap()
-                .unwrap();
-        let RemoteTunnelStreamOwnerClaim::Owned(guard) = first.try_claim_stream(7).await.unwrap()
-        else {
-            panic!("first streaming claimant should own the tunnel");
-        };
-
-        let result = guard
-            .run_and_release(async { Ok::<_, AsterError>("connected") })
-            .await
-            .unwrap();
-
-        assert_eq!(result, "connected");
-        assert!(matches!(
-            second.try_claim(7).await.unwrap(),
-            RemoteTunnelOwnerClaim::Owned(_)
-        ));
-    }
-
-    #[tokio::test]
-    async fn release_guard_preserves_operation_error_when_release_fails() {
-        let (db, config) = setup().await;
-        let directory = Arc::new(
-            RemoteTunnelOwnerDirectory::from_deployment(
-                db.clone(),
-                &config.deployment,
-                "runtime-a",
-            )
-            .unwrap()
-            .unwrap(),
-        );
-        let RemoteTunnelStreamOwnerClaim::Owned(guard) =
-            directory.try_claim_stream(7).await.unwrap()
-        else {
-            panic!("streaming claimant should own the tunnel");
-        };
-        db.close().await.unwrap();
-
-        let error = guard
-            .run_and_release(async {
-                Err::<(), _>(AsterError::validation_error("original connection error"))
-            })
-            .await
-            .expect_err("operation error should be preserved");
-
-        assert_eq!(error.message(), "original connection error");
-    }
-
-    #[tokio::test]
-    async fn dropping_release_guard_schedules_owner_release() {
-        let (db, config) = setup().await;
-        let first = Arc::new(
-            RemoteTunnelOwnerDirectory::from_deployment(
-                db.clone(),
-                &config.deployment,
-                "runtime-a",
-            )
-            .unwrap()
-            .unwrap(),
-        );
-        let second =
-            RemoteTunnelOwnerDirectory::from_deployment(db, &config.deployment, "runtime-b")
-                .unwrap()
-                .unwrap();
-        let RemoteTunnelStreamOwnerClaim::Owned(guard) = first.try_claim_stream(7).await.unwrap()
-        else {
-            panic!("first streaming claimant should own the tunnel");
-        };
-
-        let entered = Arc::new(tokio::sync::Notify::new());
-        let blocker = Arc::new(tokio::sync::Notify::new());
-        let task = tokio::spawn({
-            let entered = entered.clone();
-            let blocker = blocker.clone();
-            async move {
-                guard
-                    .run_and_release(async move {
-                        entered.notify_one();
-                        blocker.notified().await;
-                        Ok::<_, AsterError>(())
-                    })
-                    .await
-            }
-        });
-        entered.notified().await;
-        task.abort();
-        assert!(task.await.unwrap_err().is_cancelled());
-
-        tokio::time::timeout(Duration::from_secs(2), async {
-            loop {
-                if matches!(
-                    second.try_claim(7).await.unwrap(),
-                    RemoteTunnelOwnerClaim::Owned(_)
-                ) {
-                    break;
-                }
-                tokio::task::yield_now().await;
-            }
-        })
-        .await
-        .expect("drop cleanup should release the owner without waiting for lease expiry");
-    }
-
-    #[tokio::test]
-    async fn cancellation_while_database_release_is_blocked_retries_from_drop() {
-        let (db, config) = setup().await;
-        let first = Arc::new(
-            RemoteTunnelOwnerDirectory::from_deployment(
-                db.clone(),
-                &config.deployment,
-                "runtime-a",
-            )
-            .unwrap()
-            .unwrap(),
-        );
-        let second = RemoteTunnelOwnerDirectory::from_deployment(
-            db.clone(),
-            &config.deployment,
-            "runtime-b",
-        )
-        .unwrap()
-        .unwrap();
-        let RemoteTunnelStreamOwnerClaim::Owned(guard) = first.try_claim_stream(7).await.unwrap()
-        else {
-            panic!("first streaming claimant should own the tunnel");
-        };
-
-        let blocking_transaction = aster_forge_db::transaction::begin(&db)
-            .await
-            .expect("blocking transaction should reserve the only database connection");
-        let operation_finished = Arc::new(tokio::sync::Notify::new());
-        let mut task = tokio::spawn({
-            let operation_finished = operation_finished.clone();
-            async move {
-                guard
-                    .run_and_release(async move {
-                        operation_finished.notify_one();
-                        Ok::<_, AsterError>(())
-                    })
-                    .await
-            }
-        });
-        operation_finished.notified().await;
-        assert!(
-            tokio::time::timeout(Duration::from_millis(50), &mut task)
-                .await
-                .is_err(),
-            "release should be waiting for the occupied database connection"
-        );
-        task.abort();
-        assert!(task.await.unwrap_err().is_cancelled());
-        aster_forge_db::transaction::rollback(blocking_transaction)
-            .await
-            .expect("blocking transaction should release the database connection");
-
-        tokio::time::timeout(Duration::from_secs(2), async {
-            loop {
-                if matches!(
-                    second.try_claim(7).await.unwrap(),
-                    RemoteTunnelOwnerClaim::Owned(_)
-                ) {
-                    break;
-                }
-                tokio::task::yield_now().await;
-            }
-        })
-        .await
-        .expect("drop retry should release the owner after cancellation during database I/O");
-    }
-
-    #[tokio::test]
-    async fn release_guard_keeps_owner_until_last_stream_lane_finishes() {
-        let (db, config) = setup().await;
-        let first = Arc::new(
-            RemoteTunnelOwnerDirectory::from_deployment(
-                db.clone(),
-                &config.deployment,
-                "runtime-a",
-            )
-            .unwrap()
-            .unwrap(),
-        );
-        let second =
-            RemoteTunnelOwnerDirectory::from_deployment(db, &config.deployment, "runtime-b")
-                .unwrap()
-                .unwrap();
-        let RemoteTunnelStreamOwnerClaim::Owned(first_lane) =
-            first.try_claim_stream(7).await.unwrap()
-        else {
-            panic!("first lane should own the tunnel");
-        };
-        let RemoteTunnelStreamOwnerClaim::Owned(second_lane) =
-            first.try_claim_stream(7).await.unwrap()
-        else {
-            panic!("second lane on the same runtime should share ownership");
-        };
-
-        first_lane
-            .run_and_release(async { Ok::<_, AsterError>(()) })
-            .await
-            .unwrap();
-        assert!(matches!(
-            second.try_claim(7).await.unwrap(),
-            RemoteTunnelOwnerClaim::Standby(_)
-        ));
-
-        second_lane
-            .run_and_release(async { Ok::<_, AsterError>(()) })
-            .await
-            .unwrap();
-        assert!(matches!(
-            second.try_claim(7).await.unwrap(),
-            RemoteTunnelOwnerClaim::Owned(_)
-        ));
-    }
-
-    #[tokio::test]
-    async fn owned_operation_completes_and_standby_is_fenced_before_running() {
-        let (db, config) = setup().await;
-        let owner = RemoteTunnelOwnerDirectory::from_deployment(
-            db.clone(),
-            &config.deployment,
-            "runtime-a",
-        )
-        .unwrap()
-        .unwrap();
-        let standby =
-            RemoteTunnelOwnerDirectory::from_deployment(db, &config.deployment, "runtime-b")
-                .unwrap()
-                .unwrap();
-        owner.try_claim(7).await.unwrap();
-
-        assert_eq!(
-            owner
-                .run_while_owned(7, async { Ok::<_, AsterError>("completed") })
-                .await
-                .unwrap(),
-            "completed"
-        );
-        let ran = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
-        let ran_in_operation = ran.clone();
-        let error = standby
-            .run_while_owned(7, async move {
-                ran_in_operation.store(true, std::sync::atomic::Ordering::SeqCst);
-                Ok(())
-            })
-            .await
-            .expect_err("standby must be fenced before its operation starts");
-        assert!(error.message().contains("owner lease was fenced"));
-        assert!(!ran.load(std::sync::atomic::Ordering::SeqCst));
-    }
-
-    #[tokio::test]
-    async fn current_owner_rejects_directory_and_lease_fencing_mismatch() {
-        let (db, config) = setup().await;
-        let directory = RemoteTunnelOwnerDirectory::from_deployment(
-            db.clone(),
-            &config.deployment,
-            "runtime-a",
-        )
-        .unwrap()
-        .unwrap();
-        directory.try_claim(7).await.unwrap();
-        let owner = remote_tunnel_owner::Entity::find_by_id(7)
-            .one(&db)
-            .await
-            .unwrap()
-            .unwrap();
-        let mut active: remote_tunnel_owner::ActiveModel = owner.into();
-        active.fencing_token = Set("mismatched-token".to_string());
-        active.update(&db).await.unwrap();
-
-        assert!(directory.current_owner(7).await.unwrap().is_none());
-        assert!(
-            !directory
-                .verify_local_fencing(7, directory.fencing_token())
-                .await
-                .unwrap()
-        );
-    }
-}
+mod tests;

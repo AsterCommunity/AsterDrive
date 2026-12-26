@@ -2,7 +2,8 @@ use super::common::prepare_common;
 use crate::config::node_mode::NodeRuntimeMode;
 use crate::errors::Result;
 use crate::runtime::PrimaryAppState;
-use std::sync::Arc;
+use crate::services::mail::outbox::{OutboxMailHandler, OutboxMailHandlerParts, mail_outbox};
+use std::sync::{Arc, Mutex};
 
 /// 准备主节点运行时（配置和日志应在此之前初始化）
 pub async fn prepare_primary(role: crate::runtime::role::ServeRole) -> Result<PrimaryAppState> {
@@ -13,24 +14,35 @@ pub async fn prepare_primary(role: crate::runtime::role::ServeRole) -> Result<Pr
             common.cfg.auth.password_hash_max_concurrency,
         )?,
     );
-    runtime_config.reload(&common.database).await?;
+    runtime_config.reload(&common.stores.system_config).await?;
     let mail_sender = crate::services::mail::sender::runtime_sender(runtime_config.clone());
+    let mail_outbox = mail_outbox(
+        common.stores.mail_outbox_store.clone(),
+        OutboxMailHandler::new(OutboxMailHandlerParts {
+            runtime_config: runtime_config.clone(),
+            mail_sender: mail_sender.clone(),
+            audit_writer: common.stores.audit_writer.clone(),
+        }),
+    );
     let storage_change_bus =
         crate::services::events::storage_change::build_storage_change_bus(&common.cfg.config_sync)?;
 
     let remote_protocol = crate::runtime::PrimaryAppState::new_remote_protocol();
     remote_protocol.set_metrics(common.metrics.clone());
     remote_protocol.set_persistence_db(common.database.clone());
-    remote_protocol.set_audit_runtime_config(runtime_config.clone());
+    remote_protocol.set_audit_runtime(runtime_config.clone(), common.stores.audit_writer.clone());
     remote_protocol.configure_tunnel_owner_directory(
         common.database.clone(),
         &common.cfg.deployment,
-        common.config_sync.runtime_id(),
+        common.config_sync.runtime_id().clone(),
+        common.stores.runtime_lease_store.clone(),
+        common.stores.clock.clone(),
     )?;
     common
         .driver_registry
         .set_remote_protocol(remote_protocol.clone());
 
+    let audit_health_checkpoint = Arc::new(Mutex::new(common.stores.audit_writer.checkpoint()));
     tracing::debug!(
         mode = NodeRuntimeMode::Primary.as_str(),
         "primary runtime state prepared"
@@ -38,7 +50,16 @@ pub async fn prepare_primary(role: crate::runtime::role::ServeRole) -> Result<Pr
 
     Ok(PrimaryAppState {
         db_handles: common.db_handles,
-        audit_writer: common.audit_writer,
+        clock: common.stores.clock,
+        audit_writer: common.stores.audit_writer,
+        audit_store: common.stores.audit_store,
+        audit_health_checkpoint,
+        system_config: common.stores.system_config,
+        runtime_lease_store: common.stores.runtime_lease_store,
+        scheduled_task_store: common.stores.scheduled_task_store,
+        mail_outbox_store: common.stores.mail_outbox_store,
+        mail_outbox,
+        task_queue: common.stores.task_queue,
         driver_registry: common.driver_registry,
         runtime_config,
         policy_snapshot: common.policy_snapshot,

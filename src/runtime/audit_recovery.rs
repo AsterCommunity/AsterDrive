@@ -2,7 +2,10 @@
 
 use std::{io, path::Path};
 
-use aster_forge_audit::AuditWriter;
+use aster_forge_audit::{AuditFinishError, AuditWriter};
+
+/// How long the shutdown tail drains the owned audit writer before preserving what is left.
+const AUDIT_DRAIN_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(5);
 
 /// The owned runtime has completed cleanup before this is called. Never replay these
 /// requests automatically: an interrupted commit may already be present in the DB.
@@ -11,22 +14,44 @@ pub(super) async fn finish_audit(
     writer: &AuditWriter,
     directory: &Path,
 ) -> io::Result<()> {
-    aster_forge_audit::finish_audit(result, writer, directory, std::time::Duration::from_secs(5))
+    aster_forge_audit::finish_audit(result, writer, directory, AUDIT_DRAIN_TIMEOUT)
         .await
+        .map_err(|error| match error {
+            // The service's own failure comes back as it was.
+            AuditFinishError::Service(error) => error,
+            // Preserved or lost records, with the service error as a source when there was one.
+            other => io::Error::other(other),
+        })
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
-    use aster_forge_db::AuditLogCreate;
-    use aster_forge_runtime::{BufferedWriterState, WriteFailureClass};
+    use aster_forge_audit::AuditLogCreate;
+    use aster_forge_db::schema::{ForgeStore as _, SchemaPreflight};
+    use aster_forge_utils::idempotency_key::IdempotencyKey;
 
     async fn failed_writer() -> AuditWriter {
-        let db = sea_orm::Database::connect("sqlite::memory:").await.unwrap();
-        let writer = AuditWriter::new(db);
+        let db = crate::runtime::test_support::open_migrated_database().await;
+        let ready = SchemaPreflight::new(&db, aster_drive_migration::system_clock())
+            .require::<aster_forge_audit::AuditLogStore>()
+            .run()
+            .await
+            .unwrap();
+        let store = aster_forge_audit::AuditLogStore::connect(
+            &ready,
+            aster_forge_db::DbHandles::single(db.clone()),
+        )
+        .unwrap();
+        // Drop the audit table so the writer's batch flush fails for good.
+        aster_forge_db::ExecuteSql::execute_sql(&db, "DROP TABLE aster_forge_audit_logs")
+            .await
+            .unwrap();
+        let writer = AuditWriter::new(store);
         writer.start().await.unwrap();
         writer
             .record(AuditLogCreate {
+                idempotency_key: IdempotencyKey::parse("failed-writer-record").unwrap(),
                 user_id: 0,
                 action: "server_shutdown".into(),
                 entity_type: "system_config".into(),
@@ -35,7 +60,6 @@ mod tests {
                 details: Some(r#"{"safe":true}"#.into()),
                 ip_address: None,
                 user_agent: None,
-                created_at: chrono::Utc::now(),
             })
             .await
             .unwrap();
@@ -50,98 +74,63 @@ mod tests {
 
     #[cfg(unix)]
     #[tokio::test]
-    async fn failed_drain_preserves_originals_and_classification_in_private_unique_files() {
+    async fn failed_drain_preserves_originals_in_private_unique_files() {
         let directory = aster_forge_test::temp::TestTempDir::new("audit-recovery");
+        // Forge recovery files open every path component with NOFOLLOW, so the
+        // target must be fully resolved (macOS /var is a symlink).
         let recovery_directory = directory.path().canonicalize().unwrap().join("recovery");
-        std::fs::create_dir(&recovery_directory).unwrap();
-        #[cfg(unix)]
+        let writer = failed_writer().await;
+        let error = finish_audit(Ok(()), &writer, &recovery_directory)
+            .await
+            .expect_err("unconfirmed records must fail the shutdown tail");
+        assert!(
+            matches!(
+                error
+                    .get_ref()
+                    .and_then(|inner| inner
+                        .downcast_ref::<aster_forge_audit::AuditFinishError<io::Error>>()),
+                Some(aster_forge_audit::AuditFinishError::Preserved { remaining: 1, .. })
+            ),
+            "{error:?}"
+        );
+        let entries: Vec<_> = std::fs::read_dir(&recovery_directory)
+            .unwrap()
+            .map(|entry| entry.unwrap())
+            .collect();
+        assert_eq!(entries.len(), 1);
         {
             use std::os::unix::fs::PermissionsExt;
-            std::fs::set_permissions(&recovery_directory, std::fs::Permissions::from_mode(0o700))
-                .unwrap();
-        }
-        let writer = failed_writer().await;
-        for _ in 0..2 {
-            let error = finish_audit(
-                Err(io::Error::other("runtime drain failed")),
-                &writer,
-                &recovery_directory,
-            )
-            .await
-            .unwrap_err();
-            assert!(error.to_string().contains("runtime drain failed"));
-            assert!(
-                error
-                    .to_string()
-                    .contains("1 unconfirmed audit records saved"),
-                "unexpected audit drain error: {error}"
-            );
-        }
-        let snapshot = writer.snapshot();
-        assert_eq!(snapshot.state, BufferedWriterState::Stopped);
-        assert_eq!(
-            snapshot.batch_failure.unwrap().class,
-            WriteFailureClass::Permanent
-        );
-        let files: Vec<_> = std::fs::read_dir(&recovery_directory)
-            .unwrap()
-            .map(|file| file.unwrap().path())
-            .collect();
-        assert_eq!(files.len(), 2);
-        assert!(files.iter().all(|path| {
-            path.extension()
-                .is_some_and(|extension| extension == "json")
-        }));
-        for path in files {
-            let saved: serde_json::Value =
-                serde_json::from_slice(&std::fs::read(&path).unwrap()).unwrap();
-            assert_eq!(saved["requires_database_reconciliation"], true);
-            assert_eq!(saved["batch_failure_class"], "Permanent");
-            assert_eq!(saved["records"][0]["entity_name"], "original name");
-            assert_eq!(saved["records"][0]["details"], r#"{"safe":true}"#);
             assert_eq!(
-                saved["records"][0]["action"],
-                writer.unconfirmed()[0].action
+                std::fs::metadata(entries[0].path())
+                    .unwrap()
+                    .permissions()
+                    .mode()
+                    & 0o777,
+                0o600
             );
-            #[cfg(unix)]
-            {
-                use std::os::unix::fs::PermissionsExt;
-                assert_eq!(
-                    std::fs::metadata(path).unwrap().permissions().mode() & 0o777,
-                    0o600
-                );
-            }
+            assert_eq!(
+                std::fs::metadata(&recovery_directory)
+                    .unwrap()
+                    .permissions()
+                    .mode()
+                    & 0o777,
+                0o700
+            );
         }
-    }
-
-    #[tokio::test]
-    async fn recovery_io_failure_is_reported_without_losing_in_memory_originals() {
-        let directory = aster_forge_test::temp::TestTempDir::new("audit-recovery");
-        let blocked = directory.path().join("blocked");
-        std::fs::write(&blocked, "existing data").unwrap();
-        let writer = failed_writer().await;
-        let error = finish_audit(
-            Err(io::Error::other("original runtime error")),
-            &writer,
-            &blocked,
-        )
-        .await
-        .unwrap_err();
-        assert!(error.to_string().contains("original runtime error"));
-        assert!(
-            error
-                .to_string()
-                .contains("failed to preserve 1 unconfirmed")
-        );
-        assert_eq!(writer.unconfirmed().len(), 1);
-        assert_eq!(std::fs::read_to_string(blocked).unwrap(), "existing data");
+        let payload = std::fs::read_to_string(entries[0].path()).unwrap();
+        assert!(payload.contains(r#""requires_database_reconciliation": true"#));
+        assert!(payload.contains("original name"));
     }
 
     #[tokio::test]
     async fn clean_or_unstarted_writer_preserves_result_without_creating_recovery_directory() {
         let directory = aster_forge_test::temp::TestTempDir::new("audit-recovery");
         let path = directory.path().join("unused");
-        let writer = AuditWriter::new(sea_orm::Database::connect("sqlite::memory:").await.unwrap());
+        let db = crate::runtime::test_support::open_migrated_database().await;
+        let store = crate::runtime::test_support::TestForgeStores::connect(&db)
+            .await
+            .audit_store;
+        let writer = AuditWriter::new(store);
         assert!(finish_audit(Ok(()), &writer, &path).await.is_ok());
         assert_eq!(
             finish_audit(Err(io::Error::other("product error")), &writer, &path)

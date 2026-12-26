@@ -16,9 +16,13 @@ use crate::services::events::storage_change::StorageChangeBus;
 use crate::storage::{DriverRegistry, PolicySnapshot, remote_protocol::RemoteProtocolRuntime};
 use aster_drive_metrics::SharedMetricsRecorder;
 use aster_forge_db::DbHandles;
+use aster_forge_db::clock::Clock;
 use aster_forge_mail::MailSender;
 use sea_orm::DatabaseConnection;
-use std::sync::Arc;
+use std::sync::{Arc, Mutex};
+
+/// Process-owned audit writer health checkpoint, shared across diagnostics runs.
+pub type AuditHealthCheckpoint = Arc<Mutex<aster_forge_audit::AuditWriterCheckpoint>>;
 
 /// Shared application state for a primary node process; cheap to clone and
 /// shared by all HTTP workers and background services.
@@ -26,8 +30,26 @@ use std::sync::Arc;
 pub struct PrimaryAppState {
     /// Writer/reader database handles; writes go through the writer handle.
     pub db_handles: DbHandles,
+    /// Process clock shared with every Forge store; reads time after the lock.
+    pub clock: Clock,
     /// Buffered audit writer that persists audit events outside request paths.
     pub audit_writer: Arc<aster_forge_audit::AuditWriter>,
+    /// Forge-owned audit log store; reads and atomic audit writes go through it.
+    pub audit_store: aster_forge_audit::AuditLogStore,
+    /// Health checkpoint advanced by each diagnostics audit-writer probe.
+    pub audit_health_checkpoint: AuditHealthCheckpoint,
+    /// Forge-owned system configuration store.
+    pub system_config: aster_forge_config::system::SystemConfigStore,
+    /// Forge-owned runtime lease store for singleton leaders.
+    pub runtime_lease_store: aster_forge_runtime::RuntimeLeaseDbStore,
+    /// Forge-owned scheduled task catalog store.
+    pub scheduled_task_store: aster_forge_tasks::ScheduledTaskDbStore,
+    /// Forge-owned mail outbox store.
+    pub mail_outbox_store: aster_forge_mail::MailOutboxStore,
+    /// Forge-owned mail outbox dispatcher.
+    pub mail_outbox: crate::services::mail::outbox::MailOutbox,
+    /// Forge's task queue over the product namespace: enqueues, finds, retries and cancels.
+    pub task_queue: aster_forge_tasks::TaskQueue,
     /// Registered storage connectors used to resolve and build storage drivers.
     pub driver_registry: Arc<DriverRegistry>,
     /// Hot-reloadable runtime configuration, distinct from the static file config.
@@ -39,7 +61,7 @@ pub struct PrimaryAppState {
     /// Rebuildable cache projection; never authoritative for permissions or quotas.
     pub cache: Arc<dyn aster_forge_cache::CacheBackend>,
     /// Cross-instance config synchronization runtime.
-    pub config_sync: aster_forge_config::ConfigSyncRuntime,
+    pub config_sync: aster_forge_config::system::ConfigSyncRuntime,
     /// Shared metrics recorder for request and service instrumentation.
     pub metrics: SharedMetricsRecorder,
     /// Outbound mail sender; implementations decide actual delivery transport.
@@ -49,7 +71,8 @@ pub struct PrimaryAppState {
     /// Admission registry enforcing per-account and per-instance limits for
     /// storage event streams.
     pub storage_event_streams: crate::services::events::storage_streams::StorageEventStreams,
-    /// 后台任务 dispatcher 唤醒信号。任务创建/重试后用它打断空闲退避 sleep。
+    /// Wakeup signal of the product's background task dispatch loop. Task creation and retry
+    /// notify it to interrupt idle backoff.
     pub background_task_dispatch_wakeup: aster_forge_tasks::TaskWakeup,
     /// Remote storage protocol runtime, including reverse tunnel state.
     pub remote_protocol: Arc<RemoteProtocolRuntime>,
@@ -63,8 +86,20 @@ pub struct FollowerAppState {
     pub binding_health: Arc<follower_health::FollowerBindingHealth>,
     /// Writer/reader database handles; writes go through the writer handle.
     pub db_handles: DbHandles,
+    /// Process clock shared with every Forge store; reads time after the lock.
+    pub clock: Clock,
     /// Buffered audit writer that persists audit events outside request paths.
     pub audit_writer: Arc<aster_forge_audit::AuditWriter>,
+    /// Forge-owned audit log store; reads and atomic audit writes go through it.
+    pub audit_store: aster_forge_audit::AuditLogStore,
+    /// Health checkpoint advanced by each diagnostics audit-writer probe.
+    pub audit_health_checkpoint: AuditHealthCheckpoint,
+    /// Forge-owned system configuration store.
+    pub system_config: aster_forge_config::system::SystemConfigStore,
+    /// Forge-owned runtime lease store for singleton leaders.
+    pub runtime_lease_store: aster_forge_runtime::RuntimeLeaseDbStore,
+    /// Forge-owned scheduled task catalog store.
+    pub scheduled_task_store: aster_forge_tasks::ScheduledTaskDbStore,
     /// Registered storage connectors used to resolve and build storage drivers.
     pub driver_registry: Arc<DriverRegistry>,
     /// Hot-reloadable runtime configuration, distinct from the static file config.
@@ -76,7 +111,7 @@ pub struct FollowerAppState {
     /// Rebuildable cache projection; never authoritative for permissions or quotas.
     pub cache: Arc<dyn aster_forge_cache::CacheBackend>,
     /// Cross-instance config synchronization runtime.
-    pub config_sync: aster_forge_config::ConfigSyncRuntime,
+    pub config_sync: aster_forge_config::system::ConfigSyncRuntime,
     /// Shared metrics recorder for request and service instrumentation.
     pub metrics: SharedMetricsRecorder,
 }
@@ -110,6 +145,18 @@ pub trait SharedRuntimeState: StorageConnectorRuntimeState {
     /// Buffered audit writer for emitting audit events.
     fn audit_writer(&self) -> &Arc<aster_forge_audit::AuditWriter>;
 
+    /// Forge-owned audit log store.
+    fn audit_store(&self) -> &aster_forge_audit::AuditLogStore;
+
+    /// Health checkpoint of the audit writer's diagnostics probe.
+    fn audit_health_checkpoint(&self) -> &AuditHealthCheckpoint;
+
+    /// Process clock shared by the Forge stores.
+    fn clock(&self) -> &Clock;
+
+    /// Forge-owned system configuration store.
+    fn system_config(&self) -> &aster_forge_config::system::SystemConfigStore;
+
     /// Database connection for reads that tolerate stale data. By contract it may observe a
     /// state older than the latest commit (AsterForge read/write handle contract), even though
     /// today it is the writer pool or a SQLite `query_only` pool. Reads that must see the latest
@@ -123,7 +170,7 @@ pub trait SharedRuntimeState: StorageConnectorRuntimeState {
     fn cache(&self) -> &Arc<dyn aster_forge_cache::CacheBackend>;
 
     /// Cross-instance config synchronization runtime.
-    fn config_sync(&self) -> &aster_forge_config::ConfigSyncRuntime;
+    fn config_sync(&self) -> &aster_forge_config::system::ConfigSyncRuntime;
 
     /// Shared metrics recorder.
     fn metrics(&self) -> &SharedMetricsRecorder;
@@ -133,6 +180,12 @@ pub trait SharedRuntimeState: StorageConnectorRuntimeState {
 pub trait MailRuntimeState: SharedRuntimeState {
     /// Outbound mail sender for product mail workflows.
     fn mail_sender(&self) -> &Arc<dyn MailSender>;
+
+    /// Forge-owned mail outbox store.
+    fn mail_outbox_store(&self) -> &aster_forge_mail::MailOutboxStore;
+
+    /// Wakeup signal for the mail outbox dispatcher.
+    fn mail_outbox_wakeup(&self) -> &aster_forge_tasks::TaskWakeup;
 }
 
 /// Runtime contract for workflows that publish storage change events.
@@ -149,6 +202,9 @@ pub trait RemoteProtocolRuntimeState: SharedRuntimeState {
 
 /// Runtime contract for background task execution workflows.
 pub trait TaskRuntimeState: SharedRuntimeState {
+    /// Forge's task queue over the product namespace.
+    fn task_queue(&self) -> &aster_forge_tasks::TaskQueue;
+
     /// Wakeup signal that interrupts background task idle backoff.
     fn task_wakeup(&self) -> &aster_forge_tasks::TaskWakeup;
 }
@@ -168,12 +224,57 @@ impl PrimaryAppState {
 
     /// Whether SQLite storage is configured with separate reader/writer handles.
     pub fn sqlite_read_write_split(&self) -> bool {
-        self.db_handles.sqlite_read_write_split()
+        self.db_handles.is_sqlite_read_write_split()
     }
 
     /// Database connection for transactional writes and read-after-write reads.
     pub fn writer_db(&self) -> &DatabaseConnection {
         self.db_handles.writer()
+    }
+
+    /// Forge-owned runtime lease store.
+    pub fn runtime_lease_store(&self) -> &aster_forge_runtime::RuntimeLeaseDbStore {
+        &self.runtime_lease_store
+    }
+
+    /// Forge-owned scheduled task catalog store.
+    pub fn scheduled_task_store(&self) -> &aster_forge_tasks::ScheduledTaskDbStore {
+        &self.scheduled_task_store
+    }
+
+    /// Forge-owned mail outbox dispatcher.
+    pub fn mail_outbox(&self) -> &crate::services::mail::outbox::MailOutbox {
+        &self.mail_outbox
+    }
+
+    /// Forge's task queue over the product namespace.
+    pub fn task_queue(&self) -> &aster_forge_tasks::TaskQueue {
+        &self.task_queue
+    }
+
+    /// Forge-owned audit log store.
+    pub fn audit_store(&self) -> &aster_forge_audit::AuditLogStore {
+        &self.audit_store
+    }
+
+    /// Forge-owned system configuration store.
+    pub fn system_config(&self) -> &aster_forge_config::system::SystemConfigStore {
+        &self.system_config
+    }
+
+    /// Forge-owned mail outbox store.
+    pub fn mail_outbox_store(&self) -> &aster_forge_mail::MailOutboxStore {
+        &self.mail_outbox_store
+    }
+
+    /// Process clock shared with the Forge stores.
+    pub fn clock(&self) -> &Clock {
+        &self.clock
+    }
+
+    /// Wakeup signal of the background task dispatch loop.
+    pub fn task_wakeup(&self) -> &aster_forge_tasks::TaskWakeup {
+        &self.background_task_dispatch_wakeup
     }
 
     /// Registry for looking up and building storage connectors.
@@ -192,7 +293,7 @@ impl PrimaryAppState {
     }
 
     /// Cross-instance config synchronization runtime.
-    pub fn config_sync(&self) -> &aster_forge_config::ConfigSyncRuntime {
+    pub fn config_sync(&self) -> &aster_forge_config::system::ConfigSyncRuntime {
         &self.config_sync
     }
 
@@ -208,7 +309,13 @@ impl From<&PrimaryAppState> for FollowerAppState {
         Self {
             binding_health: Arc::default(),
             db_handles: state.db_handles.clone(),
+            clock: state.clock.clone(),
             audit_writer: state.audit_writer.clone(),
+            audit_store: state.audit_store.clone(),
+            audit_health_checkpoint: state.audit_health_checkpoint.clone(),
+            system_config: state.system_config.clone(),
+            runtime_lease_store: state.runtime_lease_store.clone(),
+            scheduled_task_store: state.scheduled_task_store.clone(),
             driver_registry: state.driver_registry.clone(),
             runtime_config: state.runtime_config.clone(),
             policy_snapshot: state.policy_snapshot.clone(),
@@ -223,7 +330,7 @@ impl From<&PrimaryAppState> for FollowerAppState {
 impl FollowerAppState {
     /// Whether SQLite storage is configured with separate reader/writer handles.
     pub fn sqlite_read_write_split(&self) -> bool {
-        self.db_handles.sqlite_read_write_split()
+        self.db_handles.is_sqlite_read_write_split()
     }
 
     /// Database connection for transactional writes and read-after-write reads.
@@ -247,7 +354,7 @@ impl FollowerAppState {
     }
 
     /// Cross-instance config synchronization runtime.
-    pub fn config_sync(&self) -> &aster_forge_config::ConfigSyncRuntime {
+    pub fn config_sync(&self) -> &aster_forge_config::system::ConfigSyncRuntime {
         &self.config_sync
     }
 }
@@ -275,6 +382,22 @@ impl SharedRuntimeState for PrimaryAppState {
         &self.audit_writer
     }
 
+    fn audit_store(&self) -> &aster_forge_audit::AuditLogStore {
+        &self.audit_store
+    }
+
+    fn audit_health_checkpoint(&self) -> &AuditHealthCheckpoint {
+        &self.audit_health_checkpoint
+    }
+
+    fn clock(&self) -> &Clock {
+        &self.clock
+    }
+
+    fn system_config(&self) -> &aster_forge_config::system::SystemConfigStore {
+        &self.system_config
+    }
+
     fn reader_db(&self) -> &DatabaseConnection {
         self.db_handles.reader()
     }
@@ -287,7 +410,7 @@ impl SharedRuntimeState for PrimaryAppState {
         &self.cache
     }
 
-    fn config_sync(&self) -> &aster_forge_config::ConfigSyncRuntime {
+    fn config_sync(&self) -> &aster_forge_config::system::ConfigSyncRuntime {
         &self.config_sync
     }
 
@@ -299,6 +422,14 @@ impl SharedRuntimeState for PrimaryAppState {
 impl MailRuntimeState for PrimaryAppState {
     fn mail_sender(&self) -> &Arc<dyn MailSender> {
         &self.mail_sender
+    }
+
+    fn mail_outbox_store(&self) -> &aster_forge_mail::MailOutboxStore {
+        &self.mail_outbox_store
+    }
+
+    fn mail_outbox_wakeup(&self) -> &aster_forge_tasks::TaskWakeup {
+        self.mail_outbox.wakeup()
     }
 }
 
@@ -315,6 +446,10 @@ impl RemoteProtocolRuntimeState for PrimaryAppState {
 }
 
 impl TaskRuntimeState for PrimaryAppState {
+    fn task_queue(&self) -> &aster_forge_tasks::TaskQueue {
+        &self.task_queue
+    }
+
     fn task_wakeup(&self) -> &aster_forge_tasks::TaskWakeup {
         &self.background_task_dispatch_wakeup
     }
@@ -343,6 +478,22 @@ impl SharedRuntimeState for FollowerAppState {
         &self.audit_writer
     }
 
+    fn audit_store(&self) -> &aster_forge_audit::AuditLogStore {
+        &self.audit_store
+    }
+
+    fn audit_health_checkpoint(&self) -> &AuditHealthCheckpoint {
+        &self.audit_health_checkpoint
+    }
+
+    fn clock(&self) -> &Clock {
+        &self.clock
+    }
+
+    fn system_config(&self) -> &aster_forge_config::system::SystemConfigStore {
+        &self.system_config
+    }
+
     fn reader_db(&self) -> &DatabaseConnection {
         self.db_handles.reader()
     }
@@ -355,7 +506,7 @@ impl SharedRuntimeState for FollowerAppState {
         &self.cache
     }
 
-    fn config_sync(&self) -> &aster_forge_config::ConfigSyncRuntime {
+    fn config_sync(&self) -> &aster_forge_config::system::ConfigSyncRuntime {
         &self.config_sync
     }
 
@@ -370,53 +521,248 @@ impl FollowerRuntimeState for FollowerAppState {
     }
 }
 
-#[cfg(test)]
-pub(crate) mod test_support {
-    use super::{SharedRuntimeState, StorageConnectorRuntimeState};
+#[cfg(any(test, feature = "test-support"))]
+fn runtime_test_clock() -> aster_forge_db::clock::Clock {
+    aster_drive_migration::system_clock()
+}
+
+/// Forge stores and runtime state fixtures for unit and integration tests.
+#[cfg(any(test, feature = "test-support"))]
+pub mod test_support {
+    use super::{AuditHealthCheckpoint, SharedRuntimeState, StorageConnectorRuntimeState};
     use crate::config::{Config, RuntimeConfig};
+    use crate::services::mail::outbox::{OutboxMailHandler, OutboxMailHandlerParts, mail_outbox};
     use crate::storage::{DriverRegistry, PolicySnapshot};
     use aster_drive_metrics::SharedMetricsRecorder;
     use aster_forge_cache::CacheConfig;
+    use aster_forge_db::clock::Clock;
+    use aster_forge_db::schema::{ForgeStore as _, SchemaPreflight};
+    use aster_forge_db::{DatabaseConfig, DbHandles};
+    use aster_forge_mail::MailOutboxStore;
+    use aster_forge_mail::testing::MemoryMailSender;
+    use aster_forge_utils::id::RuntimeId;
     use sea_orm::DatabaseConnection;
-    use std::sync::Arc;
+    use std::sync::{Arc, Mutex};
 
-    pub(crate) fn initialize_jwt_crypto_provider() {
-        static INIT: std::sync::Once = std::sync::Once::new();
-        INIT.call_once(|| {
-            aster_forge_auth::initialize_jwt_crypto_provider()
-                .expect("test JWT crypto provider should initialize");
-        });
-    }
+    use super::runtime_test_clock;
 
-    pub(crate) async fn audit_writer(
-        db: &DatabaseConnection,
-    ) -> Arc<aster_forge_audit::AuditWriter> {
-        let writer = Arc::new(aster_forge_audit::AuditWriter::new(db.clone()));
-        writer
-            .start()
+    /// Opens one migrated SQLite in-memory database through the same writer path production
+    /// uses, for tests that need a state with real Forge stores.
+    pub async fn open_migrated_database() -> DatabaseConnection {
+        let writer = crate::db::connection::open(
+            &DatabaseConfig {
+                url: "sqlite::memory:".into(),
+                pool_size: 1,
+                retry_count: 0,
+            },
+            &aster_drive_metrics::NoopMetrics::arc(),
+        )
+        .await
+        .expect("test database should open");
+        aster_drive_migration::Migrator::run(writer.writer(), runtime_test_clock())
             .await
-            .expect("test audit writer should start");
-        writer
+            .expect("test database migrations should succeed");
+        writer.writer().clone()
     }
 
-    pub(crate) struct CacheOnlyState {
+    /// A complete primary state over a migrated in-memory SQLite database, for runtime tests.
+    pub async fn primary_state() -> super::PrimaryAppState {
+        let db = open_migrated_database().await;
+        let forge = TestForgeStores::connect(&db).await;
+        let cache = aster_forge_cache::create_cache(
+            &CacheConfig::default(),
+            aster_forge_cache::CacheBackendFailurePolicy::ReturnError,
+            aster_forge_cache::CacheMetrics::disabled(),
+        )
+        .await;
+        let runtime_config = Arc::new(RuntimeConfig::new());
+        let storage_change_bus = crate::services::events::storage_change::StorageChangeBus::new(
+            crate::services::events::storage_change::STORAGE_CHANGE_CHANNEL_CAPACITY,
+        );
+        let mail_sender = MemoryMailSender::default().sender();
+        let mail_outbox = mail_outbox(
+            forge.mail_outbox_store.clone(),
+            OutboxMailHandler::new(OutboxMailHandlerParts {
+                runtime_config: runtime_config.clone(),
+                mail_sender: mail_sender.clone(),
+                audit_writer: forge.audit_writer.clone(),
+            }),
+        );
+        let config_sync = aster_forge_config::system::ConfigSyncRuntime::disabled(
+            aster_drive_migration::PRODUCT_NAMESPACE,
+            RuntimeId::generate(),
+        );
+        let state = super::PrimaryAppState {
+            db_handles: DbHandles::single(db),
+            clock: forge.clock.clone(),
+            audit_writer: forge.audit_writer.clone(),
+            audit_store: forge.audit_store.clone(),
+            audit_health_checkpoint: forge.audit_health_checkpoint.clone(),
+            system_config: forge.system_config.clone(),
+            runtime_lease_store: forge.runtime_lease_store.clone(),
+            scheduled_task_store: forge.scheduled_task_store.clone(),
+            mail_outbox_store: forge.mail_outbox_store.clone(),
+            mail_outbox,
+            task_queue: forge.task_queue.clone(),
+            driver_registry: Arc::new(
+                DriverRegistry::noop().expect("built-in storage connector registry"),
+            ),
+            runtime_config,
+            policy_snapshot: Arc::new(PolicySnapshot::new()),
+            config: Arc::new(Config::default()),
+            cache,
+            config_sync,
+            metrics: aster_drive_metrics::NoopMetrics::arc(),
+            mail_sender,
+            storage_change_bus,
+            storage_event_streams: Default::default(),
+            background_task_dispatch_wakeup: aster_forge_tasks::TaskWakeup::default(),
+            remote_protocol: super::PrimaryAppState::new_remote_protocol(),
+        };
+        state
+            .driver_registry
+            .set_remote_protocol(state.remote_protocol.clone());
+        state
+    }
+
+    /// Forge stores connected from a verified ready proof over `db`; tests build the runtime
+    /// state around real stores instead of doubles.
+    pub struct TestForgeStores {
+        /// Forge's audit log store over the test database.
+        pub audit_store: aster_forge_audit::AuditLogStore,
+        /// The audit writer the runtime state carries, started for the test.
+        pub audit_writer: Arc<aster_forge_audit::AuditWriter>,
+        /// Health checkpoint of the test audit writer.
+        pub audit_health_checkpoint: AuditHealthCheckpoint,
+        /// Forge's system configuration store over the product registry.
+        pub system_config: aster_forge_config::system::SystemConfigStore,
+        /// Forge's runtime lease store.
+        pub runtime_lease_store: aster_forge_runtime::RuntimeLeaseDbStore,
+        /// Forge's scheduled task catalog store.
+        pub scheduled_task_store: aster_forge_tasks::ScheduledTaskDbStore,
+        /// Forge's mail outbox store.
+        pub mail_outbox_store: MailOutboxStore,
+        /// The product task queue over the test task store.
+        pub task_queue: aster_forge_tasks::TaskQueue,
+        /// The process clock the Forge stores read.
+        pub clock: Clock,
+    }
+
+    impl TestForgeStores {
+        /// Connects every Forge store over `db`'s verified schema.
+        pub async fn connect(db: &DatabaseConnection) -> Self {
+            let clock = runtime_test_clock();
+            let ready = SchemaPreflight::new(db, clock.clone())
+                .require::<aster_forge_audit::AuditLogStore>()
+                .require::<aster_forge_config::system::SystemConfigStore>()
+                .require::<aster_forge_runtime::RuntimeLeaseDbStore>()
+                .require::<aster_forge_tasks::ScheduledTaskDbStore>()
+                .require::<aster_forge_tasks::TaskStore>()
+                .require::<MailOutboxStore>()
+                .run()
+                .await
+                .expect("test Forge schema should verify");
+            let handles = DbHandles::single(db.clone());
+            let audit_store = aster_forge_audit::AuditLogStore::connect(&ready, handles)
+                .expect("test audit store should connect");
+            let audit_writer = Arc::new(aster_forge_audit::AuditWriter::new(audit_store.clone()));
+            audit_writer
+                .start()
+                .await
+                .expect("test audit writer should start");
+            let audit_health_checkpoint = Arc::new(Mutex::new(audit_writer.checkpoint()));
+            let system_config = aster_forge_config::system::SystemConfigStore::connect(
+                &ready,
+                aster_forge_config::system::SystemConfigStoreConfig::new(
+                    &crate::config::definitions::CONFIG_REGISTRY,
+                    crate::config::definitions::DEPRECATED_SYSTEM_CONFIG_KEYS,
+                ),
+            )
+            .expect("test system config store should connect");
+            let runtime_lease_store = aster_forge_runtime::RuntimeLeaseDbStore::connect(&ready, ())
+                .expect("test runtime lease store should connect");
+            let scheduled_task_store = aster_forge_tasks::ScheduledTaskDbStore::connect(&ready, ())
+                .expect("test scheduled task store should connect");
+            let mail_outbox_store = MailOutboxStore::connect(&ready, RuntimeId::generate())
+                .expect("test mail outbox store should connect");
+            let task_queue = aster_forge_tasks::TaskQueue::new(
+                aster_forge_tasks::TaskStore::connect(&ready, RuntimeId::generate())
+                    .expect("test task store should connect"),
+                aster_drive_migration::PRODUCT_NAMESPACE,
+            );
+            Self {
+                audit_store,
+                audit_writer,
+                audit_health_checkpoint,
+                system_config,
+                runtime_lease_store,
+                scheduled_task_store,
+                mail_outbox_store,
+                task_queue,
+                clock,
+            }
+        }
+    }
+
+    /// The test audit writer over `db`, started for the test.
+    pub async fn audit_writer(db: &DatabaseConnection) -> Arc<aster_forge_audit::AuditWriter> {
+        TestForgeStores::connect(db).await.audit_writer
+    }
+
+    impl TestForgeStores {
+        /// The process mail dispatcher over this state's outbox store and audit writer, as
+        /// startup builds it.
+        pub fn mail_outbox(
+            &self,
+            runtime_config: Arc<RuntimeConfig>,
+            mail_sender: Arc<dyn aster_forge_mail::MailSender>,
+        ) -> crate::services::mail::outbox::MailOutbox {
+            mail_outbox(
+                self.mail_outbox_store.clone(),
+                OutboxMailHandler::new(OutboxMailHandlerParts {
+                    runtime_config,
+                    mail_sender,
+                    audit_writer: self.audit_writer.clone(),
+                }),
+            )
+        }
+    }
+
+    /// The minimal runtime state for tests that only need the cache and config paths.
+    pub struct CacheOnlyState {
         cache: Arc<dyn aster_forge_cache::CacheBackend>,
         config: Arc<Config>,
-        config_sync: aster_forge_config::ConfigSyncRuntime,
+        config_sync: aster_forge_config::system::ConfigSyncRuntime,
+        audit_store: aster_forge_audit::AuditLogStore,
+        audit_health_checkpoint: AuditHealthCheckpoint,
+        system_config: aster_forge_config::system::SystemConfigStore,
+        clock: Clock,
     }
 
     impl CacheOnlyState {
-        pub(crate) async fn new() -> Self {
+        /// Builds the state over a migrated in-memory SQLite database.
+        pub async fn new() -> Self {
+            let db = open_migrated_database().await;
+            let forge = TestForgeStores::connect(&db).await;
             Self {
-                cache: aster_forge_cache::create_cache(&CacheConfig {
-                    backend: "memory".to_string(),
-                    ..Default::default()
-                })
+                cache: aster_forge_cache::create_cache(
+                    &CacheConfig {
+                        backend: "memory".to_string(),
+                        ..Default::default()
+                    },
+                    aster_forge_cache::CacheBackendFailurePolicy::ReturnError,
+                    aster_forge_cache::CacheMetrics::disabled(),
+                )
                 .await,
                 config: Arc::new(Config::default()),
-                config_sync: aster_forge_config::ConfigSyncRuntime::disabled_for_test(
-                    "aster_drive",
+                config_sync: aster_forge_config::system::ConfigSyncRuntime::disabled(
+                    aster_drive_migration::PRODUCT_NAMESPACE,
+                    RuntimeId::generate(),
                 ),
+                audit_store: forge.audit_store,
+                audit_health_checkpoint: forge.audit_health_checkpoint,
+                system_config: forge.system_config,
+                clock: forge.clock,
             }
         }
     }
@@ -444,6 +790,22 @@ pub(crate) mod test_support {
             panic!("cache-only test state must not access audit_writer")
         }
 
+        fn audit_store(&self) -> &aster_forge_audit::AuditLogStore {
+            &self.audit_store
+        }
+
+        fn audit_health_checkpoint(&self) -> &AuditHealthCheckpoint {
+            &self.audit_health_checkpoint
+        }
+
+        fn clock(&self) -> &Clock {
+            &self.clock
+        }
+
+        fn system_config(&self) -> &aster_forge_config::system::SystemConfigStore {
+            &self.system_config
+        }
+
         fn reader_db(&self) -> &DatabaseConnection {
             panic!("cache-only test state must not access reader_db")
         }
@@ -456,7 +818,7 @@ pub(crate) mod test_support {
             &self.cache
         }
 
-        fn config_sync(&self) -> &aster_forge_config::ConfigSyncRuntime {
+        fn config_sync(&self) -> &aster_forge_config::system::ConfigSyncRuntime {
             &self.config_sync
         }
 
@@ -469,56 +831,10 @@ pub(crate) mod test_support {
 #[cfg(test)]
 mod tests {
     use super::{PrimaryAppState, SharedRuntimeState, StorageConnectorRuntimeState};
-    use crate::config::{Config, RuntimeConfig};
-    use crate::storage::{DriverRegistry, PolicySnapshot};
-    use aster_drive_migration::Migrator;
-    use aster_forge_cache::CacheConfig;
     use std::sync::Arc;
 
     async fn setup_state() -> PrimaryAppState {
-        let db = crate::db::connect_with_metrics(
-            &crate::config::DatabaseConfig {
-                url: "sqlite::memory:".into(),
-                pool_size: 1,
-                retry_count: 0,
-            },
-            aster_drive_metrics::NoopMetrics::arc(),
-        )
-        .await
-        .unwrap();
-        Migrator::up(&db, None).await.unwrap();
-
-        let cache = aster_forge_cache::create_cache(&CacheConfig {
-            ..Default::default()
-        })
-        .await;
-        let runtime_config = Arc::new(RuntimeConfig::new());
-        let storage_change_bus = crate::services::events::storage_change::StorageChangeBus::new(
-            crate::services::events::storage_change::STORAGE_CHANGE_CHANNEL_CAPACITY,
-        );
-
-        let state = PrimaryAppState {
-            audit_writer: crate::runtime::test_support::audit_writer(&db).await,
-            db_handles: aster_forge_db::DbHandles::single(db),
-            driver_registry: Arc::new(
-                DriverRegistry::noop().expect("built-in storage connector registry"),
-            ),
-            runtime_config,
-            policy_snapshot: Arc::new(PolicySnapshot::new()),
-            config: Arc::new(Config::default()),
-            cache,
-            config_sync: aster_forge_config::ConfigSyncRuntime::disabled_for_test("aster_drive"),
-            metrics: aster_drive_metrics::NoopMetrics::arc(),
-            mail_sender: aster_forge_mail::memory_sender(),
-            storage_change_bus,
-            storage_event_streams: Default::default(),
-            background_task_dispatch_wakeup: aster_forge_tasks::TaskWakeup::default(),
-            remote_protocol: crate::runtime::PrimaryAppState::new_remote_protocol(),
-        };
-        state
-            .driver_registry
-            .set_remote_protocol(state.remote_protocol.clone());
-        state
+        crate::runtime::test_support::primary_state().await
     }
 
     #[tokio::test]
@@ -540,6 +856,10 @@ mod tests {
         ));
         assert!(Arc::ptr_eq(&state.config, follower.config()));
         assert!(Arc::ptr_eq(&state.cache, follower.cache()));
+        assert!(Arc::ptr_eq(
+            &state.audit_health_checkpoint,
+            SharedRuntimeState::audit_health_checkpoint(&follower)
+        ));
         assert_eq!(
             state.writer_db().get_database_backend(),
             follower.writer_db().get_database_backend()

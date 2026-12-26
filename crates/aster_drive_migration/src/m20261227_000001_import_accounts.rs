@@ -28,6 +28,10 @@
 //!
 //! TODO(1.0): part of the adoption of Forge's account table; remove when the history is squashed
 //! into a baseline that starts after the adoption (0.1.0).
+#![expect(
+    clippy::disallowed_methods,
+    reason = "shipped migration: its DDL is released"
+)]
 
 use aster_forge_auth::ACCOUNT_PROFILES_TABLE;
 use aster_forge_db::ExecuteSql as _;
