@@ -9,6 +9,7 @@
 pub(crate) mod archive;
 pub(crate) mod blob_maintenance;
 pub(crate) mod cancel;
+mod dispatch;
 mod enqueue;
 mod error;
 mod execution;
@@ -17,7 +18,7 @@ pub(crate) mod info;
 pub(crate) mod kinds;
 pub(crate) mod media_metadata;
 pub(crate) mod offline_download;
-mod owner;
+pub(crate) mod owner;
 pub(crate) mod presentation;
 mod queue;
 mod retry;
@@ -48,8 +49,11 @@ use crate::services::{
     workspace::storage::WorkspaceStorageScope,
 };
 
+pub use dispatch::cleanup_expired;
+#[cfg(any(test, feature = "test-support"))]
+pub use dispatch::{dispatch_due, drain};
 pub(crate) use enqueue::{create_drive_task, task_scope};
-pub(crate) use queue::{TASK_CONSUMERS_COMPONENT, task_consumers, task_consumers_component};
+pub(crate) use queue::task_consumers_component;
 use types::{TaskEntry, TaskInfo};
 
 /// Drive's task namespace in Forge's queue (reverse-DNS product identifier).
@@ -132,7 +136,11 @@ pub(crate) async fn list_tasks_paginated_for_admin(
     let Some(kind) = filter_kind(filters.kind)? else {
         return Ok(CursorPage::new(Vec::new(), 0, limit.get(), None));
     };
-    let statuses: Vec<TaskStatus> = filters.status.into_iter().map(TaskStatus::from).collect();
+    let statuses: Vec<TaskStatus> = filters
+        .status
+        .into_iter()
+        .map(types::status_to_forge)
+        .collect();
     let filter = TaskFilter {
         kind,
         statuses: &statuses,
@@ -183,7 +191,11 @@ pub(crate) async fn cleanup_tasks_for_admin(
     let Some(kind) = filter_kind(filters.kind)? else {
         return Ok(0);
     };
-    let statuses: Vec<TaskStatus> = filters.status.into_iter().map(TaskStatus::from).collect();
+    let statuses: Vec<TaskStatus> = filters
+        .status
+        .into_iter()
+        .map(types::status_to_forge)
+        .collect();
     let filter = TaskFilter {
         kind,
         statuses: &statuses,
@@ -375,122 +387,6 @@ fn task_kind(view: &TaskView) -> Result<BackgroundTaskKind> {
             view.kind()
         ))
     })
-}
-
-/// Removes expired background task artifact directories from every configured
-/// temp root and returns how many directories were cleaned. Task records stay
-/// in Forge's table until the queue's retention upkeep purges them.
-pub(crate) async fn cleanup_expired(state: &impl TaskRuntimeState) -> Result<u64> {
-    let mut cleaned = cleanup_expired_in_root(state, &state.config().server.temp_dir).await?;
-    if let Some(temp_root) = operations::offline_download_temp_dir(state.runtime_config())
-        && temp_root != state.config().server.temp_dir
-    {
-        cleaned += cleanup_expired_in_root(state, &temp_root).await?;
-    }
-    Ok(cleaned)
-}
-
-async fn cleanup_expired_in_root(state: &impl TaskRuntimeState, temp_root: &str) -> Result<u64> {
-    let now = Utc::now();
-    let retention = chrono::Duration::hours(load_task_retention_hours(state));
-    let tasks_root = aster_forge_utils::paths::join_path(temp_root, "tasks");
-    let mut entries = match tokio::fs::read_dir(&tasks_root).await {
-        Ok(entries) => entries,
-        Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(0),
-        Err(error) => {
-            return Err(AsterError::storage_driver_error(format!(
-                "read task temp root {tasks_root}: {error}"
-            )));
-        }
-    };
-    let mut cleaned = 0;
-
-    while let Some(entry) = entries.next_entry().await.map_err(|error| {
-        AsterError::storage_driver_error(format!("iterate task temp root {tasks_root}: {error}"))
-    })? {
-        let path = entry.path();
-        let path_display = path.to_string_lossy().to_string();
-        let file_type = entry.file_type().await.map_err(|error| {
-            AsterError::storage_driver_error(format!(
-                "read task temp entry type {path_display}: {error}"
-            ))
-        })?;
-        if !file_type.is_dir() {
-            continue;
-        }
-
-        let dir_name = entry.file_name();
-        let Some(dir_name) = dir_name.to_str() else {
-            tracing::warn!(path = %path_display, "skipping task temp dir with non-utf8 name");
-            continue;
-        };
-        let Ok(task_id) = dir_name.parse::<i64>() else {
-            tracing::warn!(path = %path_display, "skipping task temp dir with invalid task id");
-            continue;
-        };
-
-        // 这里只删“产物目录”，不删任务记录：
-        // - 终态且过了产物保留期的任务：删 temp 目录，保留历史行；
-        // - 数据库里已经没有任务行的孤儿目录：直接删，避免长期泄露磁盘。
-        let should_cleanup = match state.task_queue().find(task_id).await {
-            Ok(Some(view)) => {
-                matches!(
-                    view.lifecycle().phase.status(),
-                    TaskStatus::Succeeded | TaskStatus::Failed | TaskStatus::Canceled
-                ) && view
-                    .lifecycle()
-                    .phase
-                    .finished_at()
-                    .is_some_and(|finished_at| finished_at + retention <= now)
-            }
-            Ok(None) => {
-                tracing::warn!(
-                    task_id,
-                    path = %path_display,
-                    "cleaning orphaned task temp dir without task record"
-                );
-                true
-            }
-            Err(error) => return Err(error.into()),
-        };
-        if !should_cleanup {
-            continue;
-        }
-
-        aster_forge_utils::fs::cleanup_temp_dir(&path).await;
-        let still_exists = tokio::fs::try_exists(&path).await.map_err(|error| {
-            AsterError::storage_driver_error(format!(
-                "verify task temp dir cleanup {path_display}: {error}"
-            ))
-        })?;
-        if still_exists {
-            tracing::warn!(
-                task_id,
-                path = %path_display,
-                "task temp dir still exists after cleanup attempt"
-            );
-            continue;
-        }
-        cleaned += 1;
-    }
-
-    Ok(cleaned)
-}
-
-fn load_task_retention_hours(state: &impl SharedRuntimeState) -> i64 {
-    let Some(raw) = state.runtime_config().get("task_retention_hours") else {
-        return DEFAULT_TASK_RETENTION_HOURS;
-    };
-    match raw.parse::<i64>() {
-        Ok(hours) if hours > 0 => hours,
-        _ => {
-            tracing::warn!(
-                "invalid task_retention_hours value '{}', using default",
-                raw
-            );
-            DEFAULT_TASK_RETENTION_HOURS
-        }
-    }
 }
 
 pub(crate) fn is_task_lease_lost(error: &AsterError) -> bool {

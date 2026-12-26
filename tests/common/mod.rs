@@ -1962,13 +1962,18 @@ pub async fn drain_task_to_terminal(
                 .await
                 .expect("task dispatch should succeed"),
         );
-        let task = aster_drive::db::repository::background_task_repo::find_by_id(
-            state.writer_db(),
-            task_id,
-        )
-        .await
-        .expect("drained task should remain observable");
-        if task.status.is_terminal() {
+        let task = state
+            .task_queue()
+            .find(task_id)
+            .await
+            .expect("drained task should remain observable")
+            .expect("drained task row should exist");
+        if matches!(
+            task.lifecycle().phase.status(),
+            aster_forge_tasks::TaskStatus::Succeeded
+                | aster_forge_tasks::TaskStatus::Failed
+                | aster_forge_tasks::TaskStatus::Canceled
+        ) {
             return total;
         }
         assert!(
