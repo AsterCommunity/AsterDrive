@@ -533,7 +533,10 @@ mod tests {
         test_support::migrate_current_storage_test_schema(&db).await;
         let policy=test_support::insertable_policy(test_support::policy(QiniuConnector::ID,2,serde_json::json!({"bucket":"archive","base_path":"tenant","download_origin":"https://origin.example.test","download_delivery":"origin","provider_resumable_upload_strategy":"server_relay","object_storage_download_strategy":"presigned"}),Default::default())).insert(&db).await.unwrap();
         let mut config = crate::config::Config::default();
-        config.auth.storage_credential_secret_key = "native-qiniu-cleanup-test-master-key".into();
+        config.auth.set_envelope_key(
+            crate::config::MasterKeySetting::StorageCredential,
+            "native-qiniu-cleanup-test-master-key".into(),
+        );
         let registry = crate::storage::DriverRegistry::noop().unwrap();
         let runtime = crate::config::RuntimeConfig::new();
         assert!(
@@ -543,7 +546,9 @@ mod tests {
         );
         super::super::persist_connector_credential_payload(
             &db,
-            &config.auth.storage_credential_secret_key,
+            config
+                .auth
+                .envelope_key(crate::config::MasterKeySetting::StorageCredential),
             policy.id,
             &ConnectorId::declared(QiniuConnector::ID),
             1,

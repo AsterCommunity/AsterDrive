@@ -400,7 +400,10 @@ impl StorageConnector for RemoteConnector {
             AsterError::validation_error("remote storage policy requires remote_node_id")
         })?;
         let remote = managed_follower_repo::find_by_id(context.writer_db(), remote_node_id).await?;
-        let encryption_key = &context.config().auth.storage_credential_secret_key;
+        let encryption_key = context
+            .config()
+            .auth
+            .envelope_key(crate::config::MasterKeySetting::StorageCredential);
         StoragePolicyCleanupDriverSnapshot::encode(
             aster_drive_storage::ConnectorId::declared(Self::ID),
             CLEANUP_SNAPSHOT_SCHEMA_VERSION,
@@ -440,7 +443,10 @@ impl StorageConnector for RemoteConnector {
         snapshots: StoragePolicyCleanupSnapshots<'_>,
     ) -> Result<Arc<dyn StorageDriver>> {
         let remote = remote_snapshot_from_cleanup_input(snapshots)?;
-        let encryption_key = &context.config().auth.storage_credential_secret_key;
+        let encryption_key = context
+            .config()
+            .auth
+            .envelope_key(crate::config::MasterKeySetting::StorageCredential);
         let follower = managed_follower::Model {
             id: remote.id,
             name: remote.name.clone(),

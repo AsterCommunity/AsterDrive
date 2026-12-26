@@ -456,7 +456,13 @@ impl StorageConnector for GoogleDriveConnector {
                     "save Google OAuth application credentials before authorization",
                 )
             })?;
-        let payload = decode(&context.config().auth.storage_credential_secret_key, &row)?;
+        let payload = decode(
+            context
+                .config()
+                .auth
+                .envelope_key(crate::config::MasterKeySetting::StorageCredential),
+            &row,
+        )?;
         let config = Self::decode_config(policy)?;
         let state = format!(
             "storage_google_{}",
@@ -477,7 +483,10 @@ impl StorageConnector for GoogleDriveConnector {
         let state_hash = crypto::token_hash(&state);
         let flow = GoogleDriveFlowContext {
             application_ciphertext: crypto::encrypt_token(
-                &context.config().auth.storage_credential_secret_key,
+                context
+                    .config()
+                    .auth
+                    .envelope_key(crate::config::MasterKeySetting::StorageCredential),
                 flow_aad(policy.id, &state_hash).as_bytes(),
                 &serde_json::to_string(&payload.application).map_err(|_| {
                     AsterError::internal_error("serialize Google OAuth application")
@@ -522,7 +531,12 @@ impl StorageConnector for GoogleDriveConnector {
         _policy: &storage_policy::Model,
         credential: &storage_policy_connector_credential::Model,
     ) -> Result<Option<StorageConnectorRuntimeCredential>> {
-        let payload = decode(&config.auth.storage_credential_secret_key, credential)?;
+        let payload = decode(
+            config
+                .auth
+                .envelope_key(crate::config::MasterKeySetting::StorageCredential),
+            credential,
+        )?;
         if !payload
             .authorization
             .as_ref()
@@ -535,7 +549,10 @@ impl StorageConnector for GoogleDriveConnector {
             GoogleDriveRuntimeCredential {
                 token_provider: GoogleTokenProvider::new(
                     Some(_db.clone()),
-                    config.auth.storage_credential_secret_key.clone(),
+                    config
+                        .auth
+                        .envelope_key(crate::config::MasterKeySetting::StorageCredential)
+                        .to_owned(),
                     credential.policy_id,
                     payload,
                     CredentialUse::Runtime,
@@ -549,7 +566,12 @@ impl StorageConnector for GoogleDriveConnector {
         _config: &crate::config::Config,
         credential: &storage_policy_connector_credential::Model,
     ) -> Result<Option<super::StorageConnectorCredentialInfo>> {
-        let payload = decode(&_config.auth.storage_credential_secret_key, credential)?;
+        let payload = decode(
+            _config
+                .auth
+                .envelope_key(crate::config::MasterKeySetting::StorageCredential),
+            credential,
+        )?;
         let Some(auth) = payload.authorization else {
             return Ok(None);
         };
@@ -586,7 +608,12 @@ impl StorageConnector for GoogleDriveConnector {
             Some(StorageErrorKind::Misconfigured) => StorageCredentialStatus::Invalid,
             _ => return Ok(None),
         };
-        let mut payload = decode(&_config.auth.storage_credential_secret_key, _credential)?;
+        let mut payload = decode(
+            _config
+                .auth
+                .envelope_key(crate::config::MasterKeySetting::StorageCredential),
+            _credential,
+        )?;
         let Some(auth) = payload.authorization.as_mut() else {
             return Ok(None);
         };
@@ -613,7 +640,12 @@ impl StorageConnector for GoogleDriveConnector {
         _policy: &storage_policy::Model,
         credential: &storage_policy_connector_credential::Model,
     ) -> Result<StorageCredentialValidationOutcome> {
-        let payload = decode(&_config.auth.storage_credential_secret_key, credential)?;
+        let payload = decode(
+            _config
+                .auth
+                .envelope_key(crate::config::MasterKeySetting::StorageCredential),
+            credential,
+        )?;
         let application = payload.application.clone();
         let authorized_at = payload
             .authorization
@@ -621,7 +653,10 @@ impl StorageConnector for GoogleDriveConnector {
             .and_then(|auth| auth.authorized_at);
         let token_provider = GoogleTokenProvider::new(
             Some(_db.clone()),
-            _config.auth.storage_credential_secret_key.clone(),
+            _config
+                .auth
+                .envelope_key(crate::config::MasterKeySetting::StorageCredential)
+                .to_owned(),
             _policy.id,
             payload,
             CredentialUse::Validation,
@@ -640,7 +675,12 @@ impl StorageConnector for GoogleDriveConnector {
         let current = repo::find_by_policy(_db, _policy.id)
             .await?
             .ok_or_else(|| AsterError::record_not_found("Google Drive credential"))?;
-        let mut payload = decode(&_config.auth.storage_credential_secret_key, &current)?;
+        let mut payload = decode(
+            _config
+                .auth
+                .envelope_key(crate::config::MasterKeySetting::StorageCredential),
+            &current,
+        )?;
         if payload.application != application
             || payload
                 .authorization
@@ -698,7 +738,13 @@ impl StorageConnector for GoogleDriveConnector {
             );
             return Ok(None);
         };
-        let payload = decode(&context.config().auth.storage_credential_secret_key, &row)?;
+        let payload = decode(
+            context
+                .config()
+                .auth
+                .envelope_key(crate::config::MasterKeySetting::StorageCredential),
+            &row,
+        )?;
         if payload
             .authorization
             .as_ref()
@@ -736,7 +782,10 @@ impl StorageConnector for GoogleDriveConnector {
                 AsterError::validation_error("Google Drive cleanup credential snapshot is missing")
             })?
             .decode(Self::ID, 1)?;
-        let key = &context.config().auth.storage_credential_secret_key;
+        let key = context
+            .config()
+            .auth
+            .envelope_key(crate::config::MasterKeySetting::StorageCredential);
         let plaintext = crypto::decrypt_connector_credential(
             key,
             policy.id,

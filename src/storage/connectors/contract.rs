@@ -311,7 +311,10 @@ pub(crate) trait StorageConnector: Send + Sync {
             return Ok(input);
         };
         let saved = super::decode_connector_credential(
-            &context.config().auth.storage_credential_secret_key,
+            context
+                .config()
+                .auth
+                .envelope_key(crate::config::MasterKeySetting::StorageCredential),
             &saved,
             &descriptor.connector_id,
             super::credential_schema_version(&descriptor)?,
@@ -420,7 +423,9 @@ pub(crate) trait StorageConnector: Send + Sync {
         }
         let descriptor = self.descriptor();
         let values = super::decode_connector_credential(
-            &config.auth.storage_credential_secret_key,
+            config
+                .auth
+                .envelope_key(crate::config::MasterKeySetting::StorageCredential),
             credential,
             &descriptor.connector_id,
             super::credential_schema_version(&descriptor)?,

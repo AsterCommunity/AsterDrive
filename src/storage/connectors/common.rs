@@ -401,7 +401,10 @@ pub(super) fn static_credential_from_cleanup_snapshot<T: DeserializeOwned>(
     )?;
     let plaintext =
         crate::services::storage_policy::credential::crypto::decrypt_connector_credential(
-            &context.config().auth.storage_credential_secret_key,
+            context
+                .config()
+                .auth
+                .envelope_key(crate::config::MasterKeySetting::StorageCredential),
             policy.id,
             connector_id,
             credential_schema_version,

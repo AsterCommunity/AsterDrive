@@ -454,7 +454,10 @@ fn run_doctor_with_storage_key(
     run_aster_drive_with_env(
         args,
         &[
-            ("ASTER__AUTH__MFA_SECRET_KEY", &auth.mfa_secret_key),
+            (
+                "ASTER__AUTH__MFA_SECRET_KEY",
+                auth.envelope_key(aster_drive::config::MasterKeySetting::Master),
+            ),
             (
                 "ASTER__AUTH__WEBDAV_AUTH_CACHE_SECRET",
                 &auth.webdav_auth_cache_secret,
@@ -506,7 +509,10 @@ async fn test_root_binary_doctor_deep_scans_policy_with_stored_credentials() {
 
     let output = run_doctor_with_storage_key(
         &state,
-        &state.config().auth.storage_credential_secret_key,
+        state
+            .config()
+            .auth
+            .envelope_key(aster_drive::config::MasterKeySetting::StorageCredential),
         &[
             "doctor",
             "--database-url",

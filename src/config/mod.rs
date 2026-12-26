@@ -34,8 +34,8 @@ pub use loader::{ConfigLocation, LoadedConfig};
 pub use runtime_config::RuntimeConfig;
 pub use aster_forge_db::DatabaseConfig;
 pub use schema::{
-    AuthConfig, Config, NetworkTrustConfig, RateLimitConfig, RateLimitTier, ServerConfig,
-    ServerFollowerConfig, TrustedClientNetworks, WebDavConfig,
+    AuthConfig, Config, MasterKeySetting, NetworkTrustConfig, RateLimitConfig, RateLimitTier,
+    ServerConfig, ServerFollowerConfig, TrustedClientNetworks, WebDavConfig,
 };
 
 use std::sync::Arc;

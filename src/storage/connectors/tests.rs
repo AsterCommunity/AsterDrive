@@ -891,7 +891,10 @@ async fn static_credential_cleanup_snapshot_survives_policy_row_deletion_without
     .expect("persist encrypted cleanup credential");
 
     let mut config = crate::config::Config::default();
-    config.auth.storage_credential_secret_key = KEY.to_string();
+    config.auth.set_envelope_key(
+        crate::config::MasterKeySetting::StorageCredential,
+        KEY.to_string(),
+    );
     let runtime_config = crate::config::RuntimeConfig::default();
     let driver_registry =
         crate::storage::DriverRegistry::noop().expect("built-in storage connector registry");

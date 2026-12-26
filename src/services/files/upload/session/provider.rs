@@ -26,7 +26,10 @@ pub(crate) fn encrypt_provider_session(
         AsterError::internal_error(format!("serialize provider upload session: {error}"))
     })?;
     let ciphertext = crypto::encrypt_token(
-        &state.config().auth.storage_credential_secret_key,
+        state
+            .config()
+            .auth
+            .envelope_key(crate::config::MasterKeySetting::StorageCredential),
         provider_session_aad(upload_id).as_bytes(),
         &plaintext,
     )?;
@@ -50,7 +53,10 @@ pub(crate) fn decrypt_provider_session(
             AsterError::database_operation("provider upload session metadata is missing")
         })?;
     let plaintext = crypto::decrypt_token(
-        &state.config().auth.storage_credential_secret_key,
+        state
+            .config()
+            .auth
+            .envelope_key(crate::config::MasterKeySetting::StorageCredential),
         provider_session_aad(&session.id).as_bytes(),
         ciphertext,
     )?;

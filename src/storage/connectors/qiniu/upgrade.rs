@@ -42,7 +42,9 @@ struct Credentials {
 pub(crate) async fn convert(db: &DatabaseConnection, config: &Config) -> Result<()> {
     convert_with(
         db,
-        &config.auth.storage_credential_secret_key,
+        config
+            .auth
+            .envelope_key(crate::config::MasterKeySetting::StorageCredential),
         &OfficialResolver,
     )
     .await
