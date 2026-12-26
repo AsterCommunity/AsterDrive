@@ -247,8 +247,10 @@ async fn native_kodo_schema_only_upgrade_preserves_unverified_configuration() {
         .await
         .unwrap()
         .storage_config;
+    // Schema-only stepping re-runs the pending Kodo migration; it refuses the unverified V1
+    // configuration without changing the stored values.
     assert!(
-        aster_drive_migration::apply_database_migrations(db)
+        aster_drive_migration::Migrator::up(db, Some(1))
             .await
             .is_err()
     );

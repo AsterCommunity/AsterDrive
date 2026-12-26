@@ -121,8 +121,8 @@ async fn test_completed_remote_node_enrollment_rejects_new_token() {
     );
     let page = remote_node::list_paginated(
         &state,
-        10,
-        0,
+        aster_forge_api::PageLimit::new(10, 100),
+        None,
         aster_drive::api::pagination::AdminRemoteNodeSortBy::CreatedAt,
         aster_forge_api::SortOrder::Desc,
     )
@@ -276,7 +276,7 @@ async fn test_remote_enrollment_claim_rolls_back_when_bootstrap_assembly_fails()
 
     state
         .runtime_config()
-        .reload(state.writer_db())
+        .reload(state.system_config())
         .await
         .expect("public site URL runtime snapshot should reload");
     let bootstrap = enrollment::redeem_enrollment_token(&state, &command.token)
@@ -299,7 +299,7 @@ async fn assert_concurrent_remote_enrollment_single_winner(database_url: String)
             pool_size: 1,
             retry_count: 0,
         },
-        aster_drive_metrics::NoopMetrics::arc(),
+        &aster_drive_metrics::NoopMetrics::arc(),
     )
     .await
     .expect("second writer connection should open");

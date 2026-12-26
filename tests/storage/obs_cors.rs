@@ -3,28 +3,15 @@ use std::sync::{Arc, Mutex};
 use actix_web::{App, HttpRequest, HttpResponse, HttpServer, test, web};
 use aster_drive::config::site_url;
 use aster_drive::runtime::SharedRuntimeState;
-use aster_forge_db::system_config;
-use chrono::Utc;
 use serde_json::{Value, json};
 
 use crate::common;
 
 fn configure_origins(state: &impl SharedRuntimeState, value: &str) {
-    state.runtime_config().apply(system_config::Model {
-        id: 1,
-        key: site_url::PUBLIC_SITE_URL_KEY.into(),
-        value: value.into(),
-        value_type: aster_forge_config::system::ConfigValueType::String,
-        requires_restart: false,
-        is_sensitive: false,
-        source: aster_forge_config::system::ConfigSource::System,
-        visibility: aster_forge_config::system::ConfigVisibility::Private,
-        namespace: String::new(),
-        category: "site".into(),
-        description: "test".into(),
-        updated_at: Utc::now(),
-        updated_by: None,
-    });
+    state.runtime_config().apply(common::system_config_model(
+        site_url::PUBLIC_SITE_URL_KEY,
+        value,
+    ));
 }
 
 fn connection(endpoint: &str) -> Value {
@@ -337,21 +324,10 @@ async fn obs_cors_rejects_missing_and_invalid_origins_before_network() {
         Some(r#"["https://valid.example.test","invalid"]"#),
     ] {
         if let Some(value) = value {
-            runtime.apply(system_config::Model {
-                id: 1,
-                key: site_url::PUBLIC_SITE_URL_KEY.into(),
-                value: value.into(),
-                value_type: aster_forge_config::system::ConfigValueType::String,
-                requires_restart: false,
-                is_sensitive: false,
-                source: aster_forge_config::system::ConfigSource::System,
-                visibility: aster_forge_config::system::ConfigVisibility::Private,
-                namespace: String::new(),
-                category: "site".into(),
-                description: "test".into(),
-                updated_at: Utc::now(),
-                updated_by: None,
-            });
+            runtime.apply(common::system_config_model(
+                site_url::PUBLIC_SITE_URL_KEY,
+                value,
+            ));
         }
         let request = test::TestRequest::post().uri("/api/v1/admin/policies/action")
             .insert_header(("Cookie", common::access_cookie_header(&token))).insert_header(common::csrf_header_for(&token))
