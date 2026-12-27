@@ -6,7 +6,7 @@ use std::sync::{
 
 use async_trait::async_trait;
 use chrono::Utc;
-use sea_orm::{ActiveModelTrait, EntityTrait, Set};
+use sea_orm::{ActiveModelTrait, EntityTrait, IntoActiveModel, Set};
 use tokio::io::{AsyncRead, empty};
 
 use super::*;
@@ -18,7 +18,6 @@ use crate::services::mail::sender;
 use crate::services::workspace::storage::WorkspaceStorageScope;
 use crate::storage::{DriverRegistry, PolicySnapshot};
 use aster_drive_model::entities::{file, file_blob, storage_policy, user};
-use aster_drive_model::types::{UserRole, UserStatus};
 use aster_drive_storage::{BlobMetadata, StorageDriver};
 use aster_forge_cache as cache;
 use aster_forge_cache::CacheConfig;
@@ -285,10 +284,6 @@ impl StorageDriver for TrackingDeleteDriver {
     }
 }
 
-#[expect(
-    clippy::disallowed_methods,
-    reason = "legacy wall-clock read (`chrono::Utc::now`) predates the AsterForge Clock adoption; migrate in the owning flow"
-)]
 async fn build_deletion_test_state() -> (
     PrimaryAppState,
     user::Model,
@@ -313,7 +308,6 @@ async fn build_deletion_test_state() -> (
     .expect("deletion test DB should connect");
     crate::storage::connectors::test_support::migrate_current_storage_test_schema(&db).await;
 
-    let now = Utc::now();
     let mut policy = crate::storage::connectors::test_support::local_policy(
         temp_root.join("uploads").to_string_lossy().into_owned(),
     );
@@ -323,27 +317,6 @@ async fn build_deletion_test_state() -> (
         .insert(&db)
         .await
         .expect("deletion test policy should insert");
-
-    let user = user::ActiveModel {
-        username: Set(format!("deletion-user-{}", uuid::Uuid::new_v4())),
-        email: Set(format!("deletion-{}@example.com", uuid::Uuid::new_v4())),
-        password_hash: Set("not-used".to_string()),
-        role: Set(UserRole::User),
-        status: Set(UserStatus::Active),
-        session_version: Set(0),
-        email_verified_at: Set(Some(now)),
-        pending_email: Set(None),
-        storage_used: Set(0),
-        storage_quota: Set(0),
-        policy_group_id: Set(None),
-        created_at: Set(now),
-        updated_at: Set(now),
-        config: Set(None),
-        ..Default::default()
-    }
-    .insert(&db)
-    .await
-    .expect("deletion test user should insert");
 
     let runtime_config = Arc::new(RuntimeConfig::new());
     let cache = cache::create_cache(
@@ -412,6 +385,13 @@ async fn build_deletion_test_state() -> (
         mail_outbox: outbox_dispatcher,
         task_queue: forge_stores.task_queue.clone(),
     };
+    let user = crate::runtime::test_support::create_test_account(
+        &state,
+        "deletionuser",
+        "deletion-user@example.com",
+    )
+    .await
+    .expect("deletion test user should be created");
 
     (state, user, policy, driver)
 }
@@ -645,11 +625,14 @@ async fn set_user_storage_used(
     user_model: &user::Model,
     storage_used: i64,
 ) {
-    let mut active: user::ActiveModel = user_model.clone().into();
+    let mut active = crate::db::repository::account_profile_repo::find_by_id(db, user_model.id)
+        .await
+        .expect("test user profile should load")
+        .expect("test user profile should exist")
+        .into_active_model();
     active.storage_used = Set(storage_used);
     active.updated_at = Set(Utc::now());
-    active
-        .update(db)
+    crate::db::repository::account_profile_repo::update(db, active)
         .await
         .expect("test user storage should update");
 }
@@ -999,11 +982,11 @@ async fn batch_purge_in_scope_deletes_last_blob_reference() {
             .is_none(),
         "blob row should be deleted when the last reference is purged"
     );
-    let reloaded_user = user::Entity::find_by_id(user.id)
-        .one(state.writer_db())
-        .await
-        .expect("user lookup should succeed")
-        .expect("user should remain");
+    let reloaded_user =
+        crate::db::repository::account_profile_repo::find_by_id(state.writer_db(), user.id)
+            .await
+            .expect("user lookup should succeed")
+            .expect("user should remain");
     assert_eq!(
         reloaded_user.storage_used, 0,
         "purge should reclaim user storage"
@@ -1042,11 +1025,11 @@ async fn batch_purge_in_scope_keeps_blob_when_other_file_still_references_it() {
         reloaded_blob.ref_count, 1,
         "shared blob ref_count should decrement to 1"
     );
-    let reloaded_user = user::Entity::find_by_id(user.id)
-        .one(state.writer_db())
-        .await
-        .expect("user lookup should succeed")
-        .expect("user should remain");
+    let reloaded_user =
+        crate::db::repository::account_profile_repo::find_by_id(state.writer_db(), user.id)
+            .await
+            .expect("user lookup should succeed")
+            .expect("user should remain");
     assert_eq!(
         reloaded_user.storage_used, 13,
         "only one file's bytes should be reclaimed"
@@ -1109,11 +1092,10 @@ async fn batch_purge_aggregates_repeated_revision_blob_refs_and_logical_quota_on
     );
     assert_eq!(driver.delete_calls(), 16);
     assert_eq!(
-        user::Entity::find_by_id(user.id)
-            .one(db)
+        crate::db::repository::account_profile_repo::find_by_id(db, user.id)
             .await
             .unwrap()
-            .unwrap()
+            .expect("user should remain")
             .storage_used,
         0
     );

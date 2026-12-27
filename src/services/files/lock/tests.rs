@@ -24,7 +24,7 @@ use aster_drive_model::entities::{
 };
 use aster_drive_model::types::{
     EntityType, LockDepth, LockMode, LockOrigin, LockRootKind, LockWorkspaceType,
-    StoredLockOwnerInfo, UserRole, UserStatus,
+    StoredLockOwnerInfo,
 };
 use aster_forge_cache as cache;
 use aster_forge_cache::{CacheBackend, CacheConfig, CacheExt, MemoryCache, cache_backend_forward};
@@ -260,109 +260,6 @@ async fn build_lock_test_fixture_with_pool_size(pool_size: u32) -> LockTestFixtu
         .await
         .expect("lock test policy should insert");
 
-    let user = user::ActiveModel {
-        username: Set(format!("lock-user-{}", uuid::Uuid::new_v4())),
-        email: Set(format!("lock-{}@example.com", uuid::Uuid::new_v4())),
-        password_hash: Set("not-used".to_string()),
-        role: Set(UserRole::User),
-        status: Set(UserStatus::Active),
-        session_version: Set(0),
-        email_verified_at: Set(Some(now)),
-        pending_email: Set(None),
-        storage_used: Set(0),
-        storage_quota: Set(0),
-        policy_group_id: Set(None),
-        created_at: Set(now),
-        updated_at: Set(now),
-        config: Set(None),
-        ..Default::default()
-    }
-    .insert(&db)
-    .await
-    .expect("lock test user should insert");
-
-    let team = team::ActiveModel {
-        name: Set("Lock Test Team".to_string()),
-        description: Set(String::new()),
-        created_by: Set(user.id),
-        storage_used: Set(0),
-        storage_quota: Set(0),
-        policy_group_id: Set(None),
-        created_at: Set(now),
-        updated_at: Set(now),
-        archived_at: Set(None),
-        ..Default::default()
-    }
-    .insert(&db)
-    .await
-    .expect("lock test team should insert");
-
-    // 该 fixture 的 team workspace 代表真实已授权成员，不能再仅凭 created_by
-    // 伪造访问资格；测试要验证锁/配额行为，而非绕过产品授权入口。
-    aster_drive_model::entities::team_member::ActiveModel {
-        team_id: Set(team.id),
-        user_id: Set(user.id),
-        role: Set(aster_drive_model::types::TeamMemberRole::Owner),
-        created_at: Set(now),
-        updated_at: Set(now),
-        ..Default::default()
-    }
-    .insert(&db)
-    .await
-    .expect("lock fixture owner membership should insert");
-    let folder = folder::ActiveModel {
-        name: Set("docs".to_string()),
-        parent_id: Set(None),
-        team_id: Set(None),
-        owner_user_id: Set(Some(user.id)),
-        created_by_user_id: Set(Some(user.id)),
-        created_by_username: Set(user.username.clone()),
-        policy_id: Set(Some(policy.id)),
-        created_at: Set(now),
-        updated_at: Set(now),
-        deleted_at: Set(None),
-        ..Default::default()
-    }
-    .insert(&db)
-    .await
-    .expect("lock test folder should insert");
-
-    let blob = file_blob::ActiveModel {
-        hash: Set(format!("lock-blob-{}", uuid::Uuid::new_v4())),
-        size: Set(1),
-        policy_id: Set(policy.id),
-        storage_path: Set(Some(aster_drive_storage::object_path::new_blob_path())),
-        thumbnail_path: Set(None),
-        thumbnail_processor: Set(None),
-        thumbnail_version: Set(None),
-        ref_count: Set(1),
-        created_at: Set(now),
-        updated_at: Set(now),
-        ..Default::default()
-    }
-    .insert(&db)
-    .await
-    .expect("lock test blob should insert");
-
-    let file = file::ActiveModel {
-        name: Set("lock-target.txt".to_string()),
-        folder_id: Set(Some(folder.id)),
-        team_id: Set(None),
-        blob_id: Set(blob.id),
-        size: Set(1),
-        owner_user_id: Set(Some(user.id)),
-        created_by_user_id: Set(Some(user.id)),
-        created_by_username: Set(user.username.clone()),
-        mime_type: Set("text/plain".to_string()),
-        created_at: Set(now),
-        updated_at: Set(now),
-        deleted_at: Set(None),
-        ..Default::default()
-    }
-    .insert(&db)
-    .await
-    .expect("lock test file should insert");
-
     let runtime_config = Arc::new(RuntimeConfig::new());
     let cache = cache::create_cache(
         &CacheConfig::default(),
@@ -419,6 +316,95 @@ async fn build_lock_test_fixture_with_pool_size(pool_size: u32) -> LockTestFixtu
         mail_outbox: outbox_dispatcher,
         task_queue: forge_stores.task_queue.clone(),
     };
+    let user = crate::runtime::test_support::create_test_account(
+        &state,
+        "lockuser",
+        "lock-user@example.com",
+    )
+    .await
+    .expect("lock test user should be created");
+
+    let team = team::ActiveModel {
+        name: Set("Lock Test Team".to_string()),
+        description: Set(String::new()),
+        created_by: Set(user.id),
+        storage_used: Set(0),
+        storage_quota: Set(0),
+        policy_group_id: Set(None),
+        created_at: Set(now),
+        updated_at: Set(now),
+        archived_at: Set(None),
+        ..Default::default()
+    }
+    .insert(state.writer_db())
+    .await
+    .expect("lock test team should insert");
+
+    // 该 fixture 的 team workspace 代表真实已授权成员，不能再仅凭 created_by
+    // 伪造访问资格；测试要验证锁/配额行为，而非绕过产品授权入口。
+    aster_drive_model::entities::team_member::ActiveModel {
+        team_id: Set(team.id),
+        user_id: Set(user.id),
+        role: Set(aster_drive_model::types::TeamMemberRole::Owner),
+        created_at: Set(now),
+        updated_at: Set(now),
+        ..Default::default()
+    }
+    .insert(state.writer_db())
+    .await
+    .expect("lock fixture owner membership should insert");
+    let folder = folder::ActiveModel {
+        name: Set("docs".to_string()),
+        parent_id: Set(None),
+        team_id: Set(None),
+        owner_user_id: Set(Some(user.id)),
+        created_by_user_id: Set(Some(user.id)),
+        created_by_username: Set(user.username.clone()),
+        policy_id: Set(Some(policy.id)),
+        created_at: Set(now),
+        updated_at: Set(now),
+        deleted_at: Set(None),
+        ..Default::default()
+    }
+    .insert(state.writer_db())
+    .await
+    .expect("lock test folder should insert");
+
+    let blob = file_blob::ActiveModel {
+        hash: Set(format!("lock-blob-{}", uuid::Uuid::new_v4())),
+        size: Set(1),
+        policy_id: Set(policy.id),
+        storage_path: Set(Some(aster_drive_storage::object_path::new_blob_path())),
+        thumbnail_path: Set(None),
+        thumbnail_processor: Set(None),
+        thumbnail_version: Set(None),
+        ref_count: Set(1),
+        created_at: Set(now),
+        updated_at: Set(now),
+        ..Default::default()
+    }
+    .insert(state.writer_db())
+    .await
+    .expect("lock test blob should insert");
+
+    let file = file::ActiveModel {
+        name: Set("lock-target.txt".to_string()),
+        folder_id: Set(Some(folder.id)),
+        team_id: Set(None),
+        blob_id: Set(blob.id),
+        size: Set(1),
+        owner_user_id: Set(Some(user.id)),
+        created_by_user_id: Set(Some(user.id)),
+        created_by_username: Set(user.username.clone()),
+        mime_type: Set("text/plain".to_string()),
+        created_at: Set(now),
+        updated_at: Set(now),
+        deleted_at: Set(None),
+        ..Default::default()
+    }
+    .insert(state.writer_db())
+    .await
+    .expect("lock test file should insert");
 
     LockTestFixture {
         state,

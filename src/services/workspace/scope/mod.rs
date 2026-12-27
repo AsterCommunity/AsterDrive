@@ -207,7 +207,8 @@ pub(crate) async fn load_scope_actor_username_cached(
         return Ok(username);
     }
 
-    let username = load_scope_actor_username(state.reader_db(), state.account_store(), scope).await?;
+    let username =
+        load_scope_actor_username(state.reader_db(), state.account_store(), scope).await?;
     cache::store_actor_username(state, user_id, &username).await;
     tracing::debug!(user_id, "actor username cache miss");
     Ok(username)
@@ -480,7 +481,7 @@ mod tests {
         storage_policy_group, storage_policy_group_rule, storage_policy_group_rule_target, team,
         team_member, user, webdav_account,
     };
-    use aster_drive_model::types::{TeamMemberRole, UserRole, UserStatus, WebdavAccessMode};
+    use aster_drive_model::types::{TeamMemberRole, WebdavAccessMode};
     use aster_forge_cache as cache;
     use aster_forge_cache::CacheConfig;
     use chrono::Utc;
@@ -582,32 +583,14 @@ mod tests {
         assert_eq!(preserved.raw_message(), "database unavailable");
     }
 
-    #[expect(
-        clippy::disallowed_methods,
-        reason = "legacy wall-clock read (`chrono::Utc::now`) predates the AsterForge Clock adoption; migrate in the owning flow"
-    )]
     async fn create_user(state: &impl SharedRuntimeState, username: &str) -> user::Model {
-        let now = Utc::now();
-        user::ActiveModel {
-            username: Set(username.to_string()),
-            email: Set(format!("{username}@example.test")),
-            password_hash: Set("not-used".to_string()),
-            role: Set(UserRole::User),
-            status: Set(UserStatus::Active),
-            session_version: Set(0),
-            email_verified_at: Set(Some(now)),
-            pending_email: Set(None),
-            storage_used: Set(0),
-            storage_quota: Set(0),
-            policy_group_id: Set(None),
-            created_at: Set(now),
-            updated_at: Set(now),
-            config: Set(None),
-            ..Default::default()
-        }
-        .insert(state.writer_db())
+        crate::runtime::test_support::create_test_account(
+            state,
+            username,
+            &format!("{username}@example.test"),
+        )
         .await
-        .expect("test user should insert")
+        .expect("test user should be created")
     }
 
     #[expect(

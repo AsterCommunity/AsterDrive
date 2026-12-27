@@ -9,10 +9,10 @@ use sea_orm::{
 use serde_json::Value;
 
 use aster_drive_model::entities::{
-    file, file_blob, folder, task_resource_publication, team, team_member, user,
+    file, file_blob, folder, task_resource_publication, team, team_member,
 };
+use aster_drive_model::types::TeamMemberRole;
 use aster_drive_model::types::file_blob::FileBlobBacking;
-use aster_drive_model::types::{TeamMemberRole, UserRole, UserStatus};
 use aster_forge_db::transaction;
 
 use crate::services::workspace::storage::WorkspaceStorageScope;
@@ -62,29 +62,17 @@ async fn reused_temp_file_receipts_refresh_scoped_quota_without_replaying_storag
     // Recovery receipt 是幂等写入证据，不能替代当前 actor/workspace 资格。
     // 使用真实用户、团队和成员关系，让本测试继续只验证重放与 quota event 语义。
     let now = Utc::now();
-    user::ActiveModel {
-        id: Set(11),
-        username: Set("receipt-owner".into()),
-        email: Set("receipt-owner@example.test".into()),
-        password_hash: Set("not-used".into()),
-        role: Set(UserRole::User),
-        status: Set(UserStatus::Active),
-        session_version: Set(0),
-        email_verified_at: Set(Some(now)),
-        storage_used: Set(0),
-        storage_quota: Set(0),
-        created_at: Set(now),
-        updated_at: Set(now),
-        ..Default::default()
-    }
-    .insert(state.writer_db())
+    let user = crate::runtime::test_support::create_test_account(
+        &state,
+        "receiptuser",
+        "receipt-owner@example.test",
+    )
     .await
     .unwrap();
-    team::ActiveModel {
-        id: Set(42),
+    let team = team::ActiveModel {
         name: Set("receipt-team".into()),
         description: Set(String::new()),
-        created_by: Set(11),
+        created_by: Set(user.id),
         storage_used: Set(0),
         storage_quota: Set(0),
         created_at: Set(now),
@@ -95,8 +83,8 @@ async fn reused_temp_file_receipts_refresh_scoped_quota_without_replaying_storag
     .await
     .unwrap();
     team_member::ActiveModel {
-        team_id: Set(42),
-        user_id: Set(11),
+        team_id: Set(team.id),
+        user_id: Set(user.id),
         role: Set(TeamMemberRole::Owner),
         created_at: Set(now),
         updated_at: Set(now),
@@ -106,10 +94,10 @@ async fn reused_temp_file_receipts_refresh_scoped_quota_without_replaying_storag
     .await
     .unwrap();
     for scope in [
-        WorkspaceStorageScope::Personal { user_id: 11 },
+        WorkspaceStorageScope::Personal { user_id: user.id },
         WorkspaceStorageScope::Team {
-            team_id: 42,
-            actor_user_id: 11,
+            team_id: team.id,
+            actor_user_id: user.id,
         },
     ] {
         let task_id =
@@ -124,8 +112,8 @@ async fn reused_temp_file_receipts_refresh_scoped_quota_without_replaying_storag
             },
             blob_id: 1,
             size: 512,
-            owner_user_id: Some(11),
-            created_by_user_id: Some(11),
+            owner_user_id: Some(user.id),
+            created_by_user_id: Some(user.id),
             created_by_username: "fixture".into(),
             modified_by_user_id: None,
             modified_by_username: None,
