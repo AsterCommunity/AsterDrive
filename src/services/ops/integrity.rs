@@ -18,7 +18,6 @@ use crate::db::repository::{file_repo, revision_repo, team_repo};
 use crate::errors::{AsterError, MapAsterErr, Result};
 use crate::services::media::processing;
 use crate::storage::DriverRegistry;
-use aster_drive_model::entities::account_profile::{self, Entity as AccountProfile};
 use aster_drive_model::entities::{
     account_profile::{self, Entity as AccountProfile},
     file::{self, Entity as File},
