@@ -64,6 +64,7 @@ All paths below are relative to `/api/v1`.
   - `ready`: administrator setup and the default storage route are complete, so ordinary account-creation flows may continue
 - `POST /auth/setup` is the only endpoint that can create the first admin and is available only before any user exists
 - `POST /auth/register` requires `setup_state = "ready"` and never grants the admin role; it also requires `auth_allow_user_registration = true`, and the default quota comes from `default_storage_quota`
+- With activation on, `POST /auth/register` answers `201` with `{ "email_verified": false, "requires_activation": true }` whether the address is free or already belongs to another account: the free address receives the activation mail, the taken address's owner receives a taken-address notice instead, and no account is created for the taken address. With activation off, it returns the created user's profile and refuses a taken username or address with `auth.identifier_exists`.
 - `POST /auth/register/resend` resends activation mail for accounts that have not completed activation
 - mailed account links carry their one-time token in the URL fragment (`#token=...`); `POST /auth/register/activate` takes `{ "token": "...", "password": "..." }` and signs the activated account in
 

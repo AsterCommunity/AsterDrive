@@ -179,6 +179,7 @@ macro_rules! define_audit_action_list {
             TeamWebdavAccountAccessModeUpdate,
             WebdavAccountUpdate,
             TeamWebdavAccountUpdate,
+            UserAddressTakenNoticed,
         }
     };
 }
@@ -776,6 +777,9 @@ pub enum AuditAction {
     /// The registration confirmation email was resent.
     #[sea_orm(string_value = "user_resend_registration")]
     UserResendRegistration,
+    /// A taken-address notice was mailed to the owner of an address someone tried to register.
+    #[sea_orm(string_value = "user_address_taken_noticed")]
+    UserAddressTakenNoticed,
     /// Binding information was synced from the primary to a follower node.
     #[sea_orm(string_value = "follower_binding_sync")]
     FollowerBindingSync,
@@ -1055,6 +1059,7 @@ impl AuditAction {
             Self::TeamWebdavAccountAccessModeUpdate => 160,
             Self::WebdavAccountUpdate => 161,
             Self::TeamWebdavAccountUpdate => 162,
+            Self::UserAddressTakenNoticed => 163,
         }
     }
 
@@ -1175,6 +1180,7 @@ impl AuditAction {
             Self::TeamWebdavAccountAccessModeUpdate => "team_webdav_account_access_mode_update",
             Self::WebdavAccountUpdate => "webdav_account_update",
             Self::TeamWebdavAccountUpdate => "team_webdav_account_update",
+            Self::UserAddressTakenNoticed => "user_address_taken_noticed",
             Self::UserChangePassword => "user_change_password",
             Self::UserConfirmPasswordReset => "user_confirm_password_reset",
             Self::UserConfirmEmailChange => "user_confirm_email_change",
@@ -1350,6 +1356,7 @@ impl AuditAction {
             }
             "webdav_account_update" => Some(Self::WebdavAccountUpdate),
             "team_webdav_account_update" => Some(Self::TeamWebdavAccountUpdate),
+            "user_address_taken_noticed" => Some(Self::UserAddressTakenNoticed),
             "user_change_password" => Some(Self::UserChangePassword),
             "user_confirm_password_reset" => Some(Self::UserConfirmPasswordReset),
             "user_confirm_email_change" => Some(Self::UserConfirmEmailChange),
@@ -1544,7 +1551,8 @@ impl AuditAction {
             | Self::UserRequestPasswordReset
             | Self::UserRegister
             | Self::UserResendEmailChange
-            | Self::UserResendRegistration => "auth",
+            | Self::UserResendRegistration
+            | Self::UserAddressTakenNoticed => "auth",
             Self::FollowerBindingSync => "remote",
             Self::FollowerObjectRead
             | Self::FollowerObjectWrite

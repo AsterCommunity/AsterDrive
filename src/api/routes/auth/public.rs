@@ -4,10 +4,11 @@
 use super::LoginResponse;
 use super::{
     AcceptUserInvitationReq, ActionMessageResp, ActivateAccountReq, CheckResp,
-    PasswordResetConfirmReq, PasswordResetRequestReq, RegisterReq, ResendRegisterActivationReq,
-    SetupReq, apply_auth_mail_response_floor,
+    PasswordResetConfirmReq, PasswordResetRequestReq, RegisterReq, RegisterResp,
+    ResendRegisterActivationReq, SetupReq, apply_auth_mail_response_floor,
 };
 use crate::api::api_error_code::ApiErrorCode;
+use crate::api::dto::auth::PendingRegistrationResp;
 #[cfg(all(debug_assertions, feature = "openapi"))]
 use crate::api::response::ApiResponse;
 use crate::config::{auth_runtime::RuntimeAuthPolicy, cors, site_url};
@@ -157,7 +158,7 @@ pub async fn setup(
     operation_id = "register",
     request_body = RegisterReq,
     responses(
-        (status = 201, description = "Registration successful", body = inline(ApiResponse<crate::api::routes::auth::UserInfo>)),
+        (status = 201, description = "Registration successful", body = inline(ApiResponse<RegisterResp>)),
         (status = 400, description = "Validation error"),
     ),
 )]
@@ -170,7 +171,7 @@ pub async fn register(
     let response = async {
         let audit_info = AuditRequestInfo::from_request(&req);
         let origin = local::request_origin(&req)?;
-        let user = local::register_with_origin(
+        let outcome = local::register_with_origin(
             state.get_ref(),
             &body.username,
             &body.email,
@@ -179,19 +180,35 @@ pub async fn register(
             &audit_info,
         )
         .await?;
-        let audit_ctx = audit_info.to_context(user.id);
-        crate::services::ops::audit::log(
-            state.get_ref(),
-            &audit_ctx,
-            crate::services::ops::audit::AuditAction::UserRegister,
-            crate::services::ops::audit::AuditEntityType::User,
-            None,
-            Some(&user.username),
-            None,
-        )
-        .await;
-        let user_info = account::get_self_info(state.get_ref(), user.id).await?;
-        Ok(HttpResponse::Created().json(crate::api::response::success(user_info)))
+        let pending = || {
+            crate::api::response::success(RegisterResp::Pending(PendingRegistrationResp {
+                email_verified: false,
+                requires_activation: true,
+            }))
+        };
+        let body = match outcome {
+            local::RegisterOutcome::Created(user) => {
+                let audit_ctx = audit_info.to_context(user.id);
+                crate::services::ops::audit::log(
+                    state.get_ref(),
+                    &audit_ctx,
+                    crate::services::ops::audit::AuditAction::UserRegister,
+                    crate::services::ops::audit::AuditEntityType::User,
+                    None,
+                    Some(&user.username),
+                    None,
+                )
+                .await;
+                if user.email_verified_at.is_some() {
+                    let user_info = account::get_self_info(state.get_ref(), user.id).await?;
+                    crate::api::response::success(RegisterResp::Account(user_info))
+                } else {
+                    pending()
+                }
+            }
+            local::RegisterOutcome::AddressTaken => pending(),
+        };
+        Ok(HttpResponse::Created().json(body))
     }
     .await;
     apply_auth_mail_response_floor(started_at).await;

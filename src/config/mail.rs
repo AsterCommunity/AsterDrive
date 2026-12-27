@@ -102,6 +102,28 @@ aster_forge_config::define_config_group! {
         .i18n("settings_item_mail_template_second_factor_removed_html_label", "settings_item_mail_template_second_factor_removed_html_desc")
         .in_category(CONFIG_CATEGORY_MAIL_TEMPLATE)
         .described("HTML template for second-factor removal notices. Prefer a complete HTML document for best client compatibility");
+    /// Subject template for taken-address notices sent to the owner of an address someone tried
+    /// to register.
+    pub const MAIL_TEMPLATE_ADDRESS_TAKEN_SUBJECT: MailTemplateSubject = ("mail_template_address_taken_subject", default_template_subject_address_taken)
+        .i18n("settings_item_mail_template_address_taken_subject_label", "settings_item_mail_template_address_taken_subject_desc")
+        .in_category(CONFIG_CATEGORY_MAIL_TEMPLATE)
+        .described("Subject template for taken-address notices sent to the owner of an address someone tried to register");
+    /// HTML template for taken-address notices sent to the owner of an address someone tried to
+    /// register.
+    pub const MAIL_TEMPLATE_ADDRESS_TAKEN_HTML: MailTemplateBody = ("mail_template_address_taken_html", default_template_html_address_taken)
+        .i18n("settings_item_mail_template_address_taken_html_label", "settings_item_mail_template_address_taken_html_desc")
+        .in_category(CONFIG_CATEGORY_MAIL_TEMPLATE)
+        .described("HTML template for taken-address notices sent to the owner of an address someone tried to register. Prefer a complete HTML document for best client compatibility");
+    /// Subject template for notices that an address is already in use by another account.
+    pub const MAIL_TEMPLATE_EMAIL_ADDRESS_IN_USE_SUBJECT: MailTemplateSubject = ("mail_template_email_address_in_use_subject", default_template_subject_email_address_in_use)
+        .i18n("settings_item_mail_template_email_address_in_use_subject_label", "settings_item_mail_template_email_address_in_use_subject_desc")
+        .in_category(CONFIG_CATEGORY_MAIL_TEMPLATE)
+        .described("Subject template for notices that an email address is already in use by another account");
+    /// HTML template for notices that an address is already in use by another account.
+    pub const MAIL_TEMPLATE_EMAIL_ADDRESS_IN_USE_HTML: MailTemplateBody = ("mail_template_email_address_in_use_html", default_template_html_email_address_in_use)
+        .i18n("settings_item_mail_template_email_address_in_use_html_label", "settings_item_mail_template_email_address_in_use_html_desc")
+        .in_category(CONFIG_CATEGORY_MAIL_TEMPLATE)
+        .described("HTML template for notices that an email address is already in use by another account. Prefer a complete HTML document for best client compatibility");
     /// Subject template for previous-address email change notices.
     pub const MAIL_TEMPLATE_CONTACT_CHANGE_NOTICE_SUBJECT: MailTemplateSubject = ("mail_template_contact_change_notice_subject", default_template_subject_contact_change_notice)
         .i18n("settings_item_mail_template_contact_change_notice_subject_label", "settings_item_mail_template_contact_change_notice_subject_desc")
@@ -197,6 +219,16 @@ pub const MAIL_TEMPLATE_SECOND_FACTOR_REMOVED_SUBJECT_KEY: &str =
 /// Key of [`MAIL_TEMPLATE_SECOND_FACTOR_REMOVED_HTML`].
 pub const MAIL_TEMPLATE_SECOND_FACTOR_REMOVED_HTML_KEY: &str =
     MAIL_TEMPLATE_SECOND_FACTOR_REMOVED_HTML.key();
+/// Key of [`MAIL_TEMPLATE_ADDRESS_TAKEN_SUBJECT`].
+pub const MAIL_TEMPLATE_ADDRESS_TAKEN_SUBJECT_KEY: &str = MAIL_TEMPLATE_ADDRESS_TAKEN_SUBJECT.key();
+/// Key of [`MAIL_TEMPLATE_ADDRESS_TAKEN_HTML`].
+pub const MAIL_TEMPLATE_ADDRESS_TAKEN_HTML_KEY: &str = MAIL_TEMPLATE_ADDRESS_TAKEN_HTML.key();
+/// Key of [`MAIL_TEMPLATE_EMAIL_ADDRESS_IN_USE_SUBJECT`].
+pub const MAIL_TEMPLATE_EMAIL_ADDRESS_IN_USE_SUBJECT_KEY: &str =
+    MAIL_TEMPLATE_EMAIL_ADDRESS_IN_USE_SUBJECT.key();
+/// Key of [`MAIL_TEMPLATE_EMAIL_ADDRESS_IN_USE_HTML`].
+pub const MAIL_TEMPLATE_EMAIL_ADDRESS_IN_USE_HTML_KEY: &str =
+    MAIL_TEMPLATE_EMAIL_ADDRESS_IN_USE_HTML.key();
 /// Key of [`MAIL_TEMPLATE_CONTACT_CHANGE_NOTICE_SUBJECT`].
 pub const MAIL_TEMPLATE_CONTACT_CHANGE_NOTICE_SUBJECT_KEY: &str =
     MAIL_TEMPLATE_CONTACT_CHANGE_NOTICE_SUBJECT.key();
@@ -262,6 +294,8 @@ fn template_subject_setting(
         "password_reset" => &MAIL_TEMPLATE_PASSWORD_RESET_SUBJECT,
         "password_reset_notice" => &MAIL_TEMPLATE_PASSWORD_RESET_NOTICE_SUBJECT,
         "second_factor_removed" => &MAIL_TEMPLATE_SECOND_FACTOR_REMOVED_SUBJECT,
+        "address_taken" => &MAIL_TEMPLATE_ADDRESS_TAKEN_SUBJECT,
+        "email_address_in_use" => &MAIL_TEMPLATE_EMAIL_ADDRESS_IN_USE_SUBJECT,
         "contact_change_notice" => &MAIL_TEMPLATE_CONTACT_CHANGE_NOTICE_SUBJECT,
         "external_auth_email_verification" => {
             &MAIL_TEMPLATE_EXTERNAL_AUTH_EMAIL_VERIFICATION_SUBJECT
@@ -284,6 +318,8 @@ fn template_html_setting(
         "password_reset" => &MAIL_TEMPLATE_PASSWORD_RESET_HTML,
         "password_reset_notice" => &MAIL_TEMPLATE_PASSWORD_RESET_NOTICE_HTML,
         "second_factor_removed" => &MAIL_TEMPLATE_SECOND_FACTOR_REMOVED_HTML,
+        "address_taken" => &MAIL_TEMPLATE_ADDRESS_TAKEN_HTML,
+        "email_address_in_use" => &MAIL_TEMPLATE_EMAIL_ADDRESS_IN_USE_HTML,
         "contact_change_notice" => &MAIL_TEMPLATE_CONTACT_CHANGE_NOTICE_HTML,
         "external_auth_email_verification" => &MAIL_TEMPLATE_EXTERNAL_AUTH_EMAIL_VERIFICATION_HTML,
         "external_auth_sign_in_method_added" => {
@@ -315,6 +351,11 @@ fn default_subject(code: &str) -> &'static str {
         "password_reset_notice" => include_str!("mail_templates/password_reset_notice.subject.txt")
             .trim_end_matches(['\r', '\n']),
         "second_factor_removed" => include_str!("mail_templates/second_factor_removed.subject.txt")
+            .trim_end_matches(['\r', '\n']),
+        "address_taken" => {
+            include_str!("mail_templates/address_taken.subject.txt").trim_end_matches(['\r', '\n'])
+        }
+        "email_address_in_use" => include_str!("mail_templates/email_address_in_use.subject.txt")
             .trim_end_matches(['\r', '\n']),
         "contact_change_notice" => include_str!("mail_templates/contact_change_notice.subject.txt")
             .trim_end_matches(['\r', '\n']),
@@ -357,6 +398,12 @@ fn default_html(code: &str) -> &'static str {
         }
         "second_factor_removed" => {
             include_str!("mail_templates/second_factor_removed.html").trim_end_matches(['\r', '\n'])
+        }
+        "address_taken" => {
+            include_str!("mail_templates/address_taken.html").trim_end_matches(['\r', '\n'])
+        }
+        "email_address_in_use" => {
+            include_str!("mail_templates/email_address_in_use.html").trim_end_matches(['\r', '\n'])
         }
         "contact_change_notice" => {
             include_str!("mail_templates/contact_change_notice.html").trim_end_matches(['\r', '\n'])
@@ -402,6 +449,12 @@ fn default_template_subject_password_reset_notice() -> MailTemplateSubject {
 fn default_template_subject_second_factor_removed() -> MailTemplateSubject {
     subject_default("second_factor_removed")
 }
+fn default_template_subject_address_taken() -> MailTemplateSubject {
+    subject_default("address_taken")
+}
+fn default_template_subject_email_address_in_use() -> MailTemplateSubject {
+    subject_default("email_address_in_use")
+}
 fn default_template_subject_contact_change_notice() -> MailTemplateSubject {
     subject_default("contact_change_notice")
 }
@@ -431,6 +484,12 @@ fn default_template_html_password_reset_notice() -> MailTemplateBody {
 }
 fn default_template_html_second_factor_removed() -> MailTemplateBody {
     body_default("second_factor_removed")
+}
+fn default_template_html_address_taken() -> MailTemplateBody {
+    body_default("address_taken")
+}
+fn default_template_html_email_address_in_use() -> MailTemplateBody {
+    body_default("email_address_in_use")
 }
 fn default_template_html_contact_change_notice() -> MailTemplateBody {
     body_default("contact_change_notice")

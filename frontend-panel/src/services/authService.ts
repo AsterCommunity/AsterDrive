@@ -28,6 +28,7 @@ import type {
 	PasswordResetRequestRequest,
 	PatchPasskeyRequest,
 	PublicUserInvitationInfo,
+	RegisterResponse,
 	UpdatePreferencesRequest,
 	UpdateProfileRequest,
 	UserInfo,
@@ -417,7 +418,7 @@ export const authService = {
 
 	register: (username: string, email: string, password: string) => {
 		invalidateAuthIdentityCaches();
-		return api.post<UserInfo>("/auth/register", { username, email, password });
+		return api.post<RegisterResponse>("/auth/register", { username, email, password });
 	},
 
 	// The activation link carries its secret in the URL fragment; the page submits

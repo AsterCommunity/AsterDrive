@@ -7030,7 +7030,7 @@ export interface components {
          * @description 审计日志动作
          * @enum {string}
          */
-        AuditAction: "admin_create_user" | "admin_force_delete_user" | "admin_create_team" | "admin_create_policy_group" | "admin_archive_team" | "admin_restore_team" | "admin_revoke_user_sessions" | "admin_reset_user_password" | "admin_reset_user_mfa" | "admin_update_team" | "admin_update_user" | "admin_delete_policy_group" | "admin_migrate_policy_group_users" | "admin_update_policy_group" | "admin_create_policy" | "admin_update_policy" | "admin_delete_policy" | "admin_trigger_storage_action" | "admin_delete_config" | "admin_delete_share" | "admin_force_unlock" | "admin_cleanup_expired_locks" | "admin_cleanup_tasks" | "admin_create_blob_maintenance_task" | "admin_create_remote_node" | "admin_update_remote_node" | "admin_delete_remote_node" | "admin_test_remote_node" | "admin_create_remote_node_enrollment_token" | "admin_create_remote_storage_target" | "admin_update_remote_storage_target" | "admin_delete_remote_storage_target" | "admin_create_external_auth_provider" | "admin_update_external_auth_provider" | "admin_delete_external_auth_provider" | "admin_test_external_auth_provider" | "batch_copy" | "batch_delete" | "batch_move" | "config_action_execute" | "config_update" | "file_copy" | "file_create" | "file_delete" | "file_download" | "file_direct_link_create" | "file_edit" | "file_move" | "file_rename" | "file_upload" | "file_preview_link_create" | "file_wopi_open" | "file_upload_cancel" | "file_restore" | "file_purge" | "file_lock" | "file_unlock" | "file_version_restore" | "file_version_delete" | "folder_copy" | "folder_create" | "folder_delete" | "folder_move" | "folder_policy_change" | "folder_rename" | "folder_restore" | "folder_purge" | "folder_lock" | "folder_unlock" | "property_set" | "property_delete" | "share_batch_delete" | "share_create" | "share_delete" | "share_update" | "system_setup" | "server_start" | "server_shutdown" | "team_archive" | "team_cleanup_expired" | "team_create" | "team_member_add" | "team_member_remove" | "team_member_update" | "team_restore" | "team_update" | "task_retry" | "task_cancel_requested" | "archive_compress" | "archive_extract" | "archive_download" | "offline_download" | "trash_purge_all" | "remote_enrollment_redeem" | "remote_enrollment_ack" | "user_revoke_other_sessions" | "user_revoke_session" | "user_update_preferences" | "user_update_profile" | "user_upload_avatar" | "user_set_avatar_source" | "user_update_wopi_info" | "webdav_account_create" | "webdav_account_delete" | "webdav_account_toggle" | "webdav_account_access_mode_update" | "webdav_account_update" | "team_webdav_account_create" | "team_webdav_account_delete" | "team_webdav_account_toggle" | "team_webdav_account_access_mode_update" | "team_webdav_account_update" | "user_change_password" | "user_confirm_password_reset" | "user_confirm_email_change" | "user_confirm_registration" | "user_login" | "user_logout" | "user_mfa_enable" | "user_mfa_disable" | "user_mfa_recovery_codes_regenerate" | "user_mfa_email_code_send" | "user_mfa_challenge_success" | "user_mfa_challenge_failed" | "user_passkey_delete" | "user_passkey_login" | "user_passkey_register" | "user_passkey_rename" | "user_external_auth_login" | "user_external_auth_link" | "user_external_auth_unlink" | "user_refresh_token_reuse_detected" | "user_request_email_change" | "user_request_password_reset" | "user_register" | "user_resend_email_change" | "user_resend_registration" | "follower_binding_sync" | "follower_object_read" | "follower_object_write" | "follower_object_delete" | "follower_object_compose" | "follower_storage_target_create" | "follower_storage_target_update" | "follower_storage_target_delete" | "mail_send" | "mail_delivery_failed" | "admin_create_invitation" | "admin_revoke_invitation" | "tag_create" | "tag_update" | "tag_delete" | "tag_attach" | "tag_detach" | "remote_node_connected" | "remote_node_graceful_disconnect" | "remote_node_unexpected_disconnect" | "remote_node_heartbeat_timeout" | "admin_create_storage_policy_forced_purge_task" | "folder_icon_change" | "admin_workspace_inspect" | "admin_file_download" | "admin_revision_download";
+        AuditAction: "admin_create_user" | "admin_force_delete_user" | "admin_create_team" | "admin_create_policy_group" | "admin_archive_team" | "admin_restore_team" | "admin_revoke_user_sessions" | "admin_reset_user_password" | "admin_reset_user_mfa" | "admin_update_team" | "admin_update_user" | "admin_delete_policy_group" | "admin_migrate_policy_group_users" | "admin_update_policy_group" | "admin_create_policy" | "admin_update_policy" | "admin_delete_policy" | "admin_trigger_storage_action" | "admin_delete_config" | "admin_delete_share" | "admin_force_unlock" | "admin_cleanup_expired_locks" | "admin_cleanup_tasks" | "admin_create_blob_maintenance_task" | "admin_create_remote_node" | "admin_update_remote_node" | "admin_delete_remote_node" | "admin_test_remote_node" | "admin_create_remote_node_enrollment_token" | "admin_create_remote_storage_target" | "admin_update_remote_storage_target" | "admin_delete_remote_storage_target" | "admin_create_external_auth_provider" | "admin_update_external_auth_provider" | "admin_delete_external_auth_provider" | "admin_test_external_auth_provider" | "batch_copy" | "batch_delete" | "batch_move" | "config_action_execute" | "config_update" | "file_copy" | "file_create" | "file_delete" | "file_download" | "file_direct_link_create" | "file_edit" | "file_move" | "file_rename" | "file_upload" | "file_preview_link_create" | "file_wopi_open" | "file_upload_cancel" | "file_restore" | "file_purge" | "file_lock" | "file_unlock" | "file_version_restore" | "file_version_delete" | "folder_copy" | "folder_create" | "folder_delete" | "folder_move" | "folder_policy_change" | "folder_rename" | "folder_restore" | "folder_purge" | "folder_lock" | "folder_unlock" | "property_set" | "property_delete" | "share_batch_delete" | "share_create" | "share_delete" | "share_update" | "system_setup" | "server_start" | "server_shutdown" | "team_archive" | "team_cleanup_expired" | "team_create" | "team_member_add" | "team_member_remove" | "team_member_update" | "team_restore" | "team_update" | "task_retry" | "task_cancel_requested" | "archive_compress" | "archive_extract" | "archive_download" | "offline_download" | "trash_purge_all" | "remote_enrollment_redeem" | "remote_enrollment_ack" | "user_revoke_other_sessions" | "user_revoke_session" | "user_update_preferences" | "user_update_profile" | "user_upload_avatar" | "user_set_avatar_source" | "user_update_wopi_info" | "webdav_account_create" | "webdav_account_delete" | "webdav_account_toggle" | "webdav_account_access_mode_update" | "webdav_account_update" | "team_webdav_account_create" | "team_webdav_account_delete" | "team_webdav_account_toggle" | "team_webdav_account_access_mode_update" | "team_webdav_account_update" | "user_change_password" | "user_confirm_password_reset" | "user_confirm_email_change" | "user_confirm_registration" | "user_login" | "user_logout" | "user_mfa_enable" | "user_mfa_disable" | "user_mfa_recovery_codes_regenerate" | "user_mfa_email_code_send" | "user_mfa_challenge_success" | "user_mfa_challenge_failed" | "user_passkey_delete" | "user_passkey_login" | "user_passkey_register" | "user_passkey_rename" | "user_external_auth_login" | "user_external_auth_link" | "user_external_auth_unlink" | "user_refresh_token_reuse_detected" | "user_request_email_change" | "user_request_password_reset" | "user_register" | "user_resend_email_change" | "user_resend_registration" | "user_address_taken_noticed" | "follower_binding_sync" | "follower_object_read" | "follower_object_write" | "follower_object_delete" | "follower_object_compose" | "follower_storage_target_create" | "follower_storage_target_update" | "follower_storage_target_delete" | "mail_send" | "mail_delivery_failed" | "admin_create_invitation" | "admin_revoke_invitation" | "tag_create" | "tag_update" | "tag_delete" | "tag_attach" | "tag_detach" | "remote_node_connected" | "remote_node_graceful_disconnect" | "remote_node_unexpected_disconnect" | "remote_node_heartbeat_timeout" | "admin_create_storage_policy_forced_purge_task" | "folder_icon_change" | "admin_workspace_inspect" | "admin_file_download" | "admin_revision_download";
         /**
          * @description 审计日志实体类型
          * @enum {string}
@@ -11477,6 +11477,13 @@ export interface components {
              *     that folder within the same workspace.
              */
             root_folder_id?: number | null;
+        };
+        /** @description Registration response for an account awaiting activation. */
+        PendingRegistrationResp: {
+            /** @description Whether the current email address has been verified: always `false` here. */
+            email_verified: boolean;
+            /** @description Whether the account must activate through its emailed link before signing in. */
+            requires_activation: boolean;
         };
         /**
          * @description Rule-level file predicate deciding whether a rule applies to an upload.
@@ -25798,49 +25805,13 @@ export interface operations {
                 content: {
                     "application/json": {
                         code: components["schemas"]["ApiErrorCode"];
-                        /** @description 通用用户响应：核心字段 + profile */
-                        data?: {
-                            /** @description When the account was created (UTC). */
-                            created_at: string;
-                            /** @description Email address currently bound to the account. */
-                            email: string;
-                            /** @description Whether the current email address has been verified. */
-                            email_verified: boolean;
-                            /**
-                             * Format: int64
-                             * @description Database ID of the user.
-                             */
-                            id: number;
-                            /** @description Whether the user must change their password before continuing. */
-                            must_change_password: boolean;
-                            /** @description Email awaiting verification after a change request. */
-                            pending_email?: string | null;
-                            /**
-                             * Format: int64
-                             * @description Storage policy group assigned by an admin, if any.
-                             */
-                            policy_group_id?: number | null;
-                            /** @description Display name and avatar, resolved for the target audience. */
-                            profile: components["schemas"]["UserProfileInfo"];
-                            /** @description Account role controlling admin capabilities. */
-                            role: components["schemas"]["UserRole"];
-                            /** @description Account status controlling login and activity. */
-                            status: components["schemas"]["UserStatus"];
-                            /**
-                             * Format: int64
-                             * @description Maximum storage allowed for the account, in bytes.
-                             */
-                            storage_quota: number;
-                            /**
-                             * Format: int64
-                             * @description Bytes of storage currently consumed by the account.
-                             */
-                            storage_used: number;
-                            /** @description When the account row was last updated (UTC). */
-                            updated_at: string;
-                            /** @description Unique login name. */
-                            username: string;
-                        };
+                        /**
+                         * @description Response body of a successful registration.
+                         *
+                         *     With activation on, an address that already belongs to another account answers exactly
+                         *     like a free one awaiting activation: both return the pending shape with no account details.
+                         */
+                        data?: components["schemas"]["UserInfo"] | components["schemas"]["PendingRegistrationResp"];
                         error?: components["schemas"]["ApiErrorInfo_ApiErrorDiagnostic"];
                         msg: string;
                     };

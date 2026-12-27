@@ -12,11 +12,15 @@ async fn duplicate_username_and_email_conflicts_are_reported() {
         aster_drive::config::site_url::PUBLIC_SITE_URL_KEY,
         r#"["http://localhost"]"#,
     ));
+    state.runtime_config.apply(common::system_config_model(
+        aster_drive::config::auth_runtime::AUTH_REGISTER_ACTIVATION_ENABLED_KEY,
+        "false",
+    ));
     common::create_test_account(&state, "admin", "admin@example.com", "password123")
         .await
         .unwrap();
 
-    let username_err = aster_drive::services::auth::local::register(
+    let created = aster_drive::services::auth::local::register(
         &state,
         "alice",
         "alice@example.com",
@@ -24,7 +28,10 @@ async fn duplicate_username_and_email_conflicts_are_reported() {
     )
     .await
     .unwrap();
-    assert_eq!(username_err.username, "alice");
+    let aster_drive::services::auth::local::RegisterOutcome::Created(info) = created else {
+        panic!("activation is off, so the registration creates the account");
+    };
+    assert_eq!(info.username, "alice");
     let err = aster_drive::services::auth::local::register(
         &state,
         "alice",
@@ -43,7 +50,7 @@ async fn duplicate_username_and_email_conflicts_are_reported() {
     )
     .await
     .unwrap_err();
-    assert_eq!(err.api_error_code(), ApiErrorCode::AuthIdentifierExists);
+    assert_eq!(err.api_error_code(), ApiErrorCode::AuthEmailExists);
 }
 
 #[actix_web::test]
@@ -68,6 +75,7 @@ async fn registration_validation_rejects_short_and_symbol_usernames() {
 #[actix_web::test]
 async fn registration_response_hides_conflicting_email_via_api() {
     let state = common::setup().await;
+    common::configure_test_public_site_url(&state);
     common::create_test_account(&state, "admin", "admin@example.com", "password123")
         .await
         .unwrap();
@@ -85,13 +93,11 @@ async fn registration_response_hides_conflicting_email_via_api() {
         }))
         .to_request();
     let resp = test::call_service(&app, req).await;
-    let code = resp.status().as_u16();
+    assert_eq!(resp.status(), 201);
     let body: Value = test::read_body_json(resp).await;
-    assert!(
-        code == 201 || code == 400 || code == 409,
-        "unexpected registration status {code}: {body}"
-    );
-    if let Some(code) = body["code"].as_str() {
-        assert_ne!(code, "auth.email_exists");
-    }
+    assert_eq!(body["code"], "success");
+    assert_eq!(body["data"]["email_verified"], false);
+    assert_eq!(body["data"]["requires_activation"], true);
+    assert!(body["data"].get("id").is_none());
+    assert!(body["data"].get("email").is_none());
 }
