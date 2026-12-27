@@ -1,397 +1,533 @@
-//! 集成测试：`contact_verification_races`。
+//! Integration tests: races and cross-flow boundaries of the account flows on Forge's kernel.
 //!
-//! Contact verification issuance decides eligibility and the cooldown on the locked user row,
-//! and a token insert that still loses the single-active-token index reports the active
-//! request. Writes that land between a request's first read and its row lock are scheduled
-//! through the one-connection writer pool; row triggers land a token between the request's
-//! DELETE and INSERT.
+//! Forge owns the verification-token and allowance stores; these tests cover the product
+//! boundaries Drive keeps: request paths that mail links do no database work, mailed links are
+//! single-use, they are bound to the account and address they were issued for, and a changed or
+//! disabled account stops them.
+
+use std::time::Duration;
 
 use crate::common;
 
-use aster_drive::api::api_error_code::ApiErrorCode;
-use aster_drive::db::repository::user_repo;
-use aster_drive::runtime::PrimaryAppState;
+use actix_web::test;
+use aster_drive::runtime::{MailRuntimeState, PrimaryAppState};
 use aster_drive::services::auth::local;
-use aster_drive_model::entities::{contact_verification_token, user};
-use aster_drive_model::types::{UserStatus, VerificationChannel, VerificationPurpose};
-use sea_orm::{ActiveModelTrait, EntityTrait, IntoActiveModel, Set};
+use aster_drive::services::ops::audit::AuditRequestInfo;
+use aster_drive::services::user::account::{UpdateUserInput, update as update_user};
+use aster_drive_model::types::UserStatus;
+use aster_forge_auth::accounts::lifecycle::AdminChange;
+use aster_forge_auth::flows::AdminOutcome;
+use aster_forge_auth::sessions::{Actor, AdminLock, Recency};
+use aster_forge_auth::{AccountId, AuthConnection};
+use aster_forge_db::transaction::{begin_write, commit, with_transaction};
+use aster_forge_validation::email::NormalizedEmail;
+use serde_json::{Value, json};
 
-/// Admin plus `alice` and `bobby`, admin-created (verified, token-free) accounts.
-async fn fixture() -> PrimaryAppState {
-    let state = common::setup().await;
+async fn fixture() -> (PrimaryAppState, aster_forge_mail::testing::MemoryMailSender) {
+    let (state, mailbox) = common::setup_with_mailbox().await;
+    common::configure_test_public_site_url(&state);
     common::create_test_account(&state, "admin", "admin@example.com", "password123")
         .await
         .unwrap();
-    for (username, email) in [("alice", "alice@example.com"), ("bobby", "bob@example.com")] {
-        local::create_user_by_admin(&state, username, email, "password123", false)
-            .await
-            .unwrap();
-    }
-    state
-}
-
-async fn alice_address_owner(state: &PrimaryAppState) -> user::Model {
-    user_repo::find_by_email(state.writer_db(), state.account_store(), "alice@example.com")
-        .await
-        .unwrap()
-        .expect("fixture account should exist")
-}
-
-/// Gives `alice@example.com` to `bobby`. Had the interleaved write run before the request's
-/// first read, the request would act on `bobby`, so the tests also prove the ordering.
-async fn hand_alice_address_to_bobby(state: &PrimaryAppState) {
-    let mut bobby = user_repo::find_by_username(state.writer_db(), state.account_store(), "bobby")
-        .await
-        .unwrap()
-        .unwrap()
-        .into_active_model();
-    bobby.email = Set("alice@example.com".to_string());
-    bobby.update(state.writer_db()).await.unwrap();
-}
-
-/// Runs `write` right after `operation`'s first query on the one-connection writer pool
-/// (`common::setup` uses one connection on every backend). Both queue behind a held
-/// transaction and the fair pool serves waiters in order: `operation` reads, `write`
-/// commits, and only then does `operation` get the connection back to lock the row.
-async fn run_with_write_after_first_query<T>(
-    state: &PrimaryAppState,
-    operation: impl Future<Output = T>,
-    write: impl Future<Output = ()>,
-) -> T {
-    let blocker = aster_forge_db::transaction::begin_write(state.writer_db())
+    local::create_user_by_admin(&state, "alice", "alice@example.com", "password123", false)
         .await
         .unwrap();
-    let (result, (), ()) = tokio::join!(operation, write, async {
-        aster_forge_db::transaction::commit(blocker).await.unwrap();
-    });
-    result
+    (state, mailbox)
 }
 
-async fn update_alice(state: &PrimaryAppState, change: impl FnOnce(&mut user::ActiveModel)) {
-    let mut active = alice_address_owner(state).await.into_active_model();
-    change(&mut active);
-    active.update(state.writer_db()).await.unwrap();
+async fn alice_id(state: &PrimaryAppState) -> i64 {
+    aster_drive::db::repository::user_repo::find_by_username(
+        state.writer_db(),
+        state.account_store(),
+        "alice",
+    )
+    .await
+    .unwrap()
+    .expect("alice should exist")
+    .id
 }
 
-/// Seeds an unconsumed token whose deletion re-creates it under `raced-token-hash`, the way a
-/// concurrent request lands its token between this request's DELETE and INSERT.
-async fn seed_token_recreated_on_delete(
+async fn flush_flow_mail_until(
     state: &PrimaryAppState,
-    user_id: i64,
-    purpose: VerificationPurpose,
-    target: &str,
-    expires_at: chrono::DateTime<chrono::Utc>,
+    mailbox: &aster_forge_mail::testing::MemoryMailSender,
+    expected: usize,
 ) {
-    // Created long ago, so the cooldown pre-checks let the request through.
-    let created_at = chrono::Utc::now() - chrono::Duration::days(1);
-    contact_verification_token::ActiveModel {
-        user_id: Set(user_id),
-        channel: Set(VerificationChannel::Email),
-        purpose: Set(purpose),
-        target: Set(target.to_string()),
-        token_hash: Set("seed-token-hash".to_string()),
-        expires_at: Set(expires_at),
-        consumed_at: Set(None),
-        created_at: Set(created_at),
-        ..Default::default()
+    let db = state.writer_db().clone();
+    let runtime_config = state.runtime_config.clone();
+    let mail_sender = state.mail_sender.clone();
+    let deadline = tokio::time::Instant::now() + Duration::from_secs(5);
+    loop {
+        common::flush_mail_outbox_with(&db, &runtime_config, &mail_sender).await;
+        if mailbox.messages().len() >= expected {
+            return;
+        }
+        assert!(
+            tokio::time::Instant::now() < deadline,
+            "expected {expected} mailed messages, got {}",
+            mailbox.messages().len()
+        );
+        tokio::time::sleep(Duration::from_millis(10)).await;
     }
-    .insert(state.writer_db())
-    .await
-    .unwrap();
-    common::install_row_trigger(
-        state.writer_db(),
-        "recreate_contact_token",
-        "AFTER DELETE",
-        "contact_verification_tokens",
-        "OLD.token_hash = 'seed-token-hash'",
-        "INSERT INTO contact_verification_tokens \
-         (user_id, channel, purpose, target, token_hash, expires_at, consumed_at, created_at) \
-         VALUES (OLD.user_id, OLD.channel, OLD.purpose, OLD.target, 'raced-token-hash', \
-         OLD.expires_at, NULL, OLD.created_at)",
-    )
-    .await;
 }
 
-async fn token_hashes(state: &PrimaryAppState, user_id: i64) -> Vec<String> {
-    use sea_orm::{ColumnTrait, EntityTrait, QueryFilter, QueryOrder};
-
-    contact_verification_token::Entity::find()
-        .filter(contact_verification_token::Column::UserId.eq(user_id))
-        .order_by_asc(contact_verification_token::Column::Id)
-        .all(state.writer_db())
-        .await
-        .unwrap()
-        .into_iter()
-        .map(|token| token.token_hash)
-        .collect()
+fn token_from_message(message: &aster_forge_mail::MailMessage, marker: &str) -> String {
+    common::extract_token_from_mail_message(message, marker)
+        .unwrap_or_else(|| panic!("{marker} missing from mail body"))
 }
 
-/// Another request lands an active token between this request's DELETE and INSERT; the
-/// conflict is the cooldown outcome and the other request's token survives.
-#[actix_web::test]
-async fn password_reset_losing_the_active_token_reports_the_active_request() {
-    let state = fixture().await;
-    if !common::supports_same_table_triggers(state.writer_db()) {
-        return;
-    }
-    let alice = alice_address_owner(&state).await;
-    seed_token_recreated_on_delete(
-        &state,
-        alice.id,
-        VerificationPurpose::PasswordReset,
-        &alice.email,
-        chrono::Utc::now() + chrono::Duration::hours(1),
-    )
-    .await;
-
-    let result = local::request_password_reset(&state, "alice@example.com")
-        .await
-        .expect("a concurrent active request is the cooldown outcome");
-    assert_eq!(result.user.map(|user| user.id), Some(alice.id));
-    assert_eq!(token_hashes(&state, alice.id).await, ["seed-token-hash"]);
-}
-
-/// The conflicting token is not active (it already expired), so the unique violation is not
-/// the cooldown outcome and passes through as a database error.
-#[actix_web::test]
-async fn password_reset_unique_conflict_without_an_active_token_passes_through() {
-    let state = fixture().await;
-    if !common::supports_same_table_triggers(state.writer_db()) {
-        return;
-    }
-    let alice = alice_address_owner(&state).await;
-    seed_token_recreated_on_delete(
-        &state,
-        alice.id,
-        VerificationPurpose::PasswordReset,
-        &alice.email,
-        chrono::Utc::now() - chrono::Duration::minutes(1),
-    )
-    .await;
-
-    let error = local::request_password_reset(&state, "alice@example.com")
-        .await
-        .expect_err("an expired conflicting token is not an active request");
-    assert_eq!(
-        error.api_error_code(),
-        ApiErrorCode::DatabaseError,
-        "{error:?}"
-    );
-}
-
-#[actix_web::test]
-async fn password_reset_non_unique_token_failure_passes_through() {
-    let state = fixture().await;
-    common::install_row_trigger(
-        state.writer_db(),
-        "fail_token_insert",
-        "BEFORE INSERT",
-        "contact_verification_tokens",
-        "NEW.target = 'alice@example.com'",
-        common::injected_trigger_failure(state.writer_db()),
-    )
-    .await;
-
-    let error = local::request_password_reset(&state, "alice@example.com")
-        .await
-        .expect_err("the token insert failed");
-    assert_eq!(
-        error.api_error_code(),
-        ApiErrorCode::DatabaseError,
-        "{error:?}"
-    );
-}
-
-#[actix_web::test]
-async fn email_change_losing_the_active_token_reports_the_active_request() {
-    let state = fixture().await;
-    if !common::supports_same_table_triggers(state.writer_db()) {
-        return;
-    }
-    let alice = alice_address_owner(&state).await;
-    seed_token_recreated_on_delete(
-        &state,
-        alice.id,
-        VerificationPurpose::ContactChange,
-        "alice-next@example.com",
-        chrono::Utc::now() + chrono::Duration::hours(1),
-    )
-    .await;
-
-    // A fresh request surfaces the active request as a rate limit.
-    let error = local::request_email_change(&state, alice.id, "alice-next@example.com")
-        .await
-        .expect_err("a concurrent active request rejects the email change request");
-    assert_eq!(
-        error.api_error_code(),
-        ApiErrorCode::RateLimited,
-        "{error:?}"
-    );
-    assert_eq!(token_hashes(&state, alice.id).await, ["seed-token-hash"]);
-
-    // A resend skips silently instead.
-    let mut pending = alice.into_active_model();
-    pending.pending_email = Set(Some("alice-next@example.com".to_string()));
-    let alice = pending.update(state.writer_db()).await.unwrap();
-    assert_eq!(
-        local::resend_email_change(&state, alice.id).await.unwrap(),
-        None
-    );
-    assert_eq!(token_hashes(&state, alice.id).await, ["seed-token-hash"]);
-}
-
-#[actix_web::test]
-async fn register_activation_resend_losing_the_active_token_reports_cooldown() {
-    let state = fixture().await;
-    if !common::supports_same_table_triggers(state.writer_db()) {
-        return;
-    }
-    let alice = alice_address_owner(&state).await;
-    let mut pending: user::ActiveModel = alice.clone().into_active_model();
-    pending.email_verified_at = Set(None);
-    pending.update(state.writer_db()).await.unwrap();
-    seed_token_recreated_on_delete(
-        &state,
-        alice.id,
-        VerificationPurpose::RegisterActivation,
-        &alice.email,
-        chrono::Utc::now() + chrono::Duration::hours(1),
-    )
-    .await;
-
-    assert_eq!(
-        local::resend_register_activation(&state, "alice")
-            .await
-            .unwrap(),
-        local::RegisterActivationResendOutcome::Cooldown
-    );
-    assert_eq!(token_hashes(&state, alice.id).await, ["seed-token-hash"]);
-}
-
-/// The account's email changes between the lookup by address and the row lock: the reset is
-/// not issued for an address the account no longer owns.
-#[actix_web::test]
-async fn password_reset_skips_an_account_whose_email_changed_before_the_lock() {
-    let state = fixture().await;
-    let alice = alice_address_owner(&state).await;
-
-    let result = run_with_write_after_first_query(
-        &state,
-        local::request_password_reset(&state, "alice@example.com"),
-        async {
-            let mut active = alice.clone().into_active_model();
-            active.email = Set("alice-moved@example.com".to_string());
-            active.update(state.writer_db()).await.unwrap();
-            hand_alice_address_to_bobby(&state).await;
-        },
-    )
-    .await
-    .unwrap();
-
-    assert!(result.user.is_none());
-    assert!(token_hashes(&state, alice.id).await.is_empty());
-    let bobby = alice_address_owner(&state).await;
-    assert_eq!(bobby.username, "bobby");
-    assert!(token_hashes(&state, bobby.id).await.is_empty());
-}
-
-#[actix_web::test]
-async fn password_reset_skips_an_account_deleted_before_the_lock() {
-    let state = fixture().await;
-    let alice = alice_address_owner(&state).await;
-
-    let result = run_with_write_after_first_query(
-        &state,
-        local::request_password_reset(&state, "alice@example.com"),
-        async {
-            user::Entity::delete_by_id(alice.id)
-                .exec(state.writer_db())
+/// Moves an account's address through Forge's administration flow, as the admin surface does:
+/// the address becomes proven and any pending email change is dropped.
+async fn move_account_email(state: &PrimaryAppState, user_id: i64, email: &str) {
+    let email = NormalizedEmail::parse(email).expect("valid email");
+    let kernel = state.account_kernel();
+    let info = AuditRequestInfo {
+        ip_address: None,
+        user_agent: None,
+    };
+    with_transaction(
+        &AuthConnection::new(state.writer_db()),
+        async |auth| -> aster_drive::errors::Result<()> {
+            let AdminLock::Held(held) = kernel
+                .accounts()
+                .lock_for_admin(auth, &Actor::Offline, AccountId::new(user_id), Recency::Any)
                 .await
-                .unwrap();
-            hand_alice_address_to_bobby(&state).await;
+                .map_err(aster_drive::errors::AsterError::from)?
+            else {
+                return Err(aster_drive::errors::AsterError::record_not_found(format!(
+                    "user #{user_id}"
+                )));
+            };
+            let administered = kernel
+                .flows()
+                .administer_in(held, &[AdminChange::Email(&email)], &info)
+                .await
+                .map_err(aster_drive::services::auth::kernel::map_flow_error)?;
+            assert!(matches!(
+                administered.outcome(),
+                AdminOutcome::Done | AdminOutcome::NothingToDo
+            ));
+            Ok(())
         },
     )
     .await
     .unwrap();
+    state.mail_outbox_wakeup().notify();
+}
 
-    assert!(result.user.is_none());
+#[actix_web::test]
+async fn password_reset_request_path_does_no_database_work() {
+    let (state, mailbox) = fixture().await;
+    let app = create_test_app!(state.clone());
+
+    // The one writer connection is held: a request path that touches the database waits here.
+    let blocker = begin_write(state.writer_db()).await.unwrap();
+    let request = |email: &'static str| {
+        test::TestRequest::post()
+            .uri("/api/v1/auth/password/reset/request")
+            .peer_addr("127.0.0.1:12345".parse().unwrap())
+            .set_json(json!({ "email": email }))
+            .to_request()
+    };
+    let known = tokio::time::timeout(Duration::from_secs(2), test::call_service(&app, request("alice@example.com")))
+        .await
+        .expect("known-address reset request must not wait on the writer");
+    assert_eq!(known.status(), 200);
+    let known_body: Value = test::read_body_json(known).await;
+    let unknown = tokio::time::timeout(Duration::from_secs(2), test::call_service(&app, request("missing@example.com")))
+        .await
+        .expect("unknown-address reset request must not wait on the writer");
+    assert_eq!(unknown.status(), 200);
+    let unknown_body: Value = test::read_body_json(unknown).await;
+    assert_eq!(known_body, unknown_body);
+    assert!(mailbox.messages().is_empty(), "worker is still blocked on the writer");
+
+    commit(blocker).await.unwrap();
+    flush_flow_mail_until(&state, &mailbox, 1).await;
+    let messages = mailbox.messages();
+    assert_eq!(messages.len(), 1);
+    assert_eq!(messages[0].to.address, "alice@example.com");
     assert!(
-        token_hashes(&state, alice_address_owner(&state).await.id)
-            .await
-            .is_empty()
+        common::extract_token_from_mail_message(&messages[0], "/reset-password#token=")
+            .is_some(),
+        "the reset link carries its secret in the fragment"
     );
 }
 
-/// The pending email changes between the resend's first read and the row lock: the resend is
-/// a raced-away request, not a mail to the replaced address.
 #[actix_web::test]
-async fn email_change_resend_skips_a_pending_email_changed_before_the_lock() {
-    let state = fixture().await;
-    update_alice(&state, |active| {
-        active.pending_email = Set(Some("alice-next@example.com".to_string()));
-    })
+async fn password_reset_duplicate_requests_mail_once_within_cooldown() {
+    let (state, mailbox) = fixture().await;
+    let app = create_test_app!(state.clone());
+    let request = || {
+        test::TestRequest::post()
+            .uri("/api/v1/auth/password/reset/request")
+            .peer_addr("127.0.0.1:12345".parse().unwrap())
+            .set_json(json!({ "email": "alice@example.com" }))
+            .to_request()
+    };
+    for _ in 0..2 {
+        let resp = test::call_service(&app, request()).await;
+        assert_eq!(resp.status(), 200);
+    }
+    flush_flow_mail_until(&state, &mailbox, 1).await;
+    tokio::task::yield_now().await;
+    common::flush_mail_outbox_with(
+        state.writer_db(),
+        &state.runtime_config,
+        &state.mail_sender,
+    )
     .await;
-    let alice = alice_address_owner(&state).await;
+    assert_eq!(mailbox.messages().len(), 1);
+}
 
-    let result = run_with_write_after_first_query(
+#[actix_web::test]
+async fn concurrent_password_reset_confirms_keep_one_password() {
+    let (state, mailbox) = fixture().await;
+    let app = create_test_app!(state.clone());
+
+    let resp = test::call_service(
+        &app,
+        test::TestRequest::post()
+            .uri("/api/v1/auth/password/reset/request")
+            .peer_addr("127.0.0.1:12345".parse().unwrap())
+            .set_json(json!({ "email": "alice@example.com" }))
+            .to_request(),
+    )
+    .await;
+    assert_eq!(resp.status(), 200);
+    flush_flow_mail_until(&state, &mailbox, 1).await;
+    let token = token_from_message(
+        &mailbox.last_message().expect("reset mail"),
+        "/reset-password#token=",
+    );
+
+    let confirm = |password: &'static str, token: &str| {
+        test::TestRequest::post()
+            .uri("/api/v1/auth/password/reset/confirm")
+            .peer_addr("127.0.0.1:12345".parse().unwrap())
+            .set_json(json!({ "token": token, "new_password": password }))
+            .to_request()
+    };
+    let (first, second) = tokio::join!(
+        test::call_service(&app, confirm("first-new-password-123", &token)),
+        test::call_service(&app, confirm("second-new-password-123", &token)),
+    );
+    let first_ok = first.status().is_success();
+    let second_ok = second.status().is_success();
+    assert_ne!(first_ok, second_ok, "one confirmation must consume the link");
+    let loser = if first_ok { second } else { first };
+    assert_eq!(loser.status(), 400);
+    let loser_body: Value = test::read_body_json(loser).await;
+    assert_eq!(loser_body["code"], "auth.contact_verification_invalid");
+    let winner_password = if first_ok {
+        "first-new-password-123"
+    } else {
+        "second-new-password-123"
+    };
+    let loser_password = if first_ok {
+        "second-new-password-123"
+    } else {
+        "first-new-password-123"
+    };
+
+    // The review the reset opened refuses an ordinary sign-in; a correct new password answers
+    // that, the losing password is an ordinary 401.
+    let login = |password: &str| {
+        test::TestRequest::post()
+            .uri("/api/v1/auth/login")
+            .peer_addr("127.0.0.1:12345".parse().unwrap())
+            .set_json(json!({ "identifier": "alice", "password": password }))
+            .to_request()
+    };
+    let resp = test::call_service(&app, login(winner_password)).await;
+    assert_eq!(resp.status(), 403);
+    let body: Value = test::read_body_json(resp).await;
+    assert_eq!(body["code"], "auth.access_review_pending");
+    let resp = test::call_service(&app, login(loser_password)).await;
+    assert_eq!(resp.status(), 401);
+    let resp = test::call_service(&app, login("password123")).await;
+    assert_eq!(resp.status(), 401);
+}
+
+#[actix_web::test]
+async fn password_reset_link_is_invalid_after_the_account_email_moves() {
+    let (state, mailbox) = fixture().await;
+    let app = create_test_app!(state.clone());
+    let alice = alice_id(&state).await;
+
+    let resp = test::call_service(
+        &app,
+        test::TestRequest::post()
+            .uri("/api/v1/auth/password/reset/request")
+            .peer_addr("127.0.0.1:12345".parse().unwrap())
+            .set_json(json!({ "email": "alice@example.com" }))
+            .to_request(),
+    )
+    .await;
+    assert_eq!(resp.status(), 200);
+    flush_flow_mail_until(&state, &mailbox, 1).await;
+    let token = token_from_message(
+        &mailbox.last_message().expect("reset mail"),
+        "/reset-password#token=",
+    );
+
+    move_account_email(&state, alice, "alice-moved@example.com").await;
+    let resp = test::call_service(
+        &app,
+        test::TestRequest::post()
+            .uri("/api/v1/auth/password/reset/confirm")
+            .peer_addr("127.0.0.1:12345".parse().unwrap())
+            .set_json(json!({ "token": token, "new_password": "new-password-123" }))
+            .to_request(),
+    )
+    .await;
+    assert_eq!(resp.status(), 400);
+    let body: Value = test::read_body_json(resp).await;
+    assert_eq!(body["code"], "auth.contact_verification_invalid");
+
+    // The address the link was issued for is no longer the account's; the old password stays.
+    let resp = test::call_service(
+        &app,
+        test::TestRequest::post()
+            .uri("/api/v1/auth/login")
+            .peer_addr("127.0.0.1:12345".parse().unwrap())
+            .set_json(json!({ "identifier": "alice-moved@example.com", "password": "password123" }))
+            .to_request(),
+    )
+    .await;
+    assert_eq!(resp.status(), 200);
+    let resp = test::call_service(
+        &app,
+        test::TestRequest::post()
+            .uri("/api/v1/auth/login")
+            .peer_addr("127.0.0.1:12345".parse().unwrap())
+            .set_json(json!({ "identifier": "alice-moved@example.com", "password": "new-password-123" }))
+            .to_request(),
+    )
+    .await;
+    assert_eq!(resp.status(), 401);
+}
+
+#[actix_web::test]
+async fn password_reset_link_is_invalid_after_the_account_is_disabled() {
+    let (state, mailbox) = fixture().await;
+    let app = create_test_app!(state.clone());
+    let alice = alice_id(&state).await;
+
+    let resp = test::call_service(
+        &app,
+        test::TestRequest::post()
+            .uri("/api/v1/auth/password/reset/request")
+            .peer_addr("127.0.0.1:12345".parse().unwrap())
+            .set_json(json!({ "email": "alice@example.com" }))
+            .to_request(),
+    )
+    .await;
+    assert_eq!(resp.status(), 200);
+    flush_flow_mail_until(&state, &mailbox, 1).await;
+    let token = token_from_message(
+        &mailbox.last_message().expect("reset mail"),
+        "/reset-password#token=",
+    );
+
+    update_user(
         &state,
-        local::resend_email_change(&state, alice.id),
-        async {
-            let mut active = alice.clone().into_active_model();
-            active.pending_email = Set(Some("alice-other@example.com".to_string()));
-            active.update(state.writer_db()).await.unwrap();
+        UpdateUserInput {
+            id: alice,
+            email_verified: None,
+            role: None,
+            status: Some(UserStatus::Disabled),
+            must_change_password: None,
+            storage_quota: None,
+            policy_group_id: None,
         },
     )
     .await
     .unwrap();
-
-    assert_eq!(result, None);
-    assert!(token_hashes(&state, alice.id).await.is_empty());
+    let resp = test::call_service(
+        &app,
+        test::TestRequest::post()
+            .uri("/api/v1/auth/password/reset/confirm")
+            .peer_addr("127.0.0.1:12345".parse().unwrap())
+            .set_json(json!({ "token": token, "new_password": "new-password-123" }))
+            .to_request(),
+    )
+    .await;
+    assert_eq!(resp.status(), 400);
+    let body: Value = test::read_body_json(resp).await;
+    assert_eq!(body["code"], "auth.contact_verification_invalid");
 }
 
-/// The account is activated or disabled between the resend's first read and the row lock;
-/// the locked row decides the outcome.
 #[actix_web::test]
-async fn register_activation_resend_rechecks_the_account_on_the_locked_row() {
-    let state = fixture().await;
-    let cases = [
-        (
-            UserStatus::Active,
-            true,
-            local::RegisterActivationResendOutcome::AlreadyActive,
-        ),
-        (
-            UserStatus::Disabled,
-            false,
-            local::RegisterActivationResendOutcome::AccountDisabled,
-        ),
-    ];
+async fn email_change_link_is_invalid_after_the_account_email_moves() {
+    let (state, mailbox) = fixture().await;
+    let app = create_test_app!(state.clone());
+    let alice = alice_id(&state).await;
+    let (access, _refresh) = login_user!(app, "alice", "password123");
 
-    for (status, verified, expected) in cases {
-        update_alice(&state, |active| {
-            active.username = Set("alice".to_string());
-            active.status = Set(UserStatus::Active);
-            active.email_verified_at = Set(None);
-        })
-        .await;
-        let alice = alice_address_owner(&state).await;
+    let resp = test::call_service(
+        &app,
+        test::TestRequest::post()
+            .uri("/api/v1/auth/email/change")
+            .insert_header(("Cookie", common::access_cookie_header(&access)))
+            .insert_header(common::csrf_header_for(&access))
+            .set_json(json!({ "new_email": "alice-next@example.com" }))
+            .to_request(),
+    )
+    .await;
+    assert_eq!(resp.status(), 200);
+    flush_flow_mail_until(&state, &mailbox, 1).await;
+    let token = token_from_message(
+        &mailbox.last_message().expect("email change mail"),
+        "/login#token=",
+    );
 
-        let outcome = run_with_write_after_first_query(
-            &state,
-            local::resend_register_activation(&state, "alice"),
-            async {
-                let mut active = alice.clone().into_active_model();
-                active.status = Set(status);
-                active.email_verified_at = Set(verified.then(chrono::Utc::now));
-                // Looked up by this name first, the request would otherwise find no account.
-                active.username = Set("alicerenamed".to_string());
-                active.update(state.writer_db()).await.unwrap();
-            },
-        )
+    move_account_email(&state, alice, "alice-moved@example.com").await;
+    // The administrator's move sends its own notice to the former address; drain it first.
+    common::flush_mail_outbox_with(
+        state.writer_db(),
+        &state.runtime_config,
+        &state.mail_sender,
+    )
+    .await;
+    let messages_before_resend = mailbox.messages().len();
+    let (access, _refresh) = login_user!(app, "alice-moved@example.com", "password123");
+    let resp = test::call_service(
+        &app,
+        test::TestRequest::post()
+            .uri("/api/v1/auth/email/change/confirm")
+            .insert_header(("Cookie", common::access_cookie_header(&access)))
+            .insert_header(common::csrf_header_for(&access))
+            .set_json(json!({ "token": token }))
+            .to_request(),
+    )
+    .await;
+    assert_eq!(resp.status(), 400);
+    let body: Value = test::read_body_json(resp).await;
+    assert_eq!(body["code"], "auth.contact_verification_invalid");
+
+    // The moved address dropped the pending change; resending mails nothing again.
+    let resp = test::call_service(
+        &app,
+        test::TestRequest::post()
+            .uri("/api/v1/auth/email/change/resend")
+            .insert_header(("Cookie", common::access_cookie_header(&access)))
+            .insert_header(common::csrf_header_for(&access))
+            .to_request(),
+    )
+    .await;
+    assert_eq!(resp.status(), 200);
+    common::flush_mail_outbox_with(
+        state.writer_db(),
+        &state.runtime_config,
+        &state.mail_sender,
+    )
+    .await;
+    assert_eq!(mailbox.messages().len(), messages_before_resend);
+    let resp = test::call_service(
+        &app,
+        test::TestRequest::get()
+            .uri("/api/v1/auth/me")
+            .insert_header(("Cookie", common::access_cookie_header(&access)))
+            .to_request(),
+    )
+    .await;
+    let body: Value = test::read_body_json(resp).await;
+    assert_eq!(body["data"]["email"], "alice-moved@example.com");
+}
+
+#[actix_web::test]
+async fn email_change_confirmation_requires_the_same_account_session() {
+    let (state, mailbox) = fixture().await;
+    let app = create_test_app!(state.clone());
+    local::create_user_by_admin(&state, "bobby", "bobby@example.com", "password123", false)
         .await
         .unwrap();
+    let (alice_access, _) = login_user!(app, "alice", "password123");
+    let (bob_access, _) = login_user!(app, "bobby", "password123");
 
-        assert_eq!(outcome, expected);
-        assert!(token_hashes(&state, alice.id).await.is_empty());
-    }
+    let resp = test::call_service(
+        &app,
+        test::TestRequest::post()
+            .uri("/api/v1/auth/email/change")
+            .insert_header(("Cookie", common::access_cookie_header(&alice_access)))
+            .insert_header(common::csrf_header_for(&alice_access))
+            .set_json(json!({ "new_email": "alice-next@example.com" }))
+            .to_request(),
+    )
+    .await;
+    assert_eq!(resp.status(), 200);
+    flush_flow_mail_until(&state, &mailbox, 1).await;
+    let token = token_from_message(
+        &mailbox.last_message().expect("email change mail"),
+        "/login#token=",
+    );
+
+    let confirm = |access: &str| {
+        test::TestRequest::post()
+            .uri("/api/v1/auth/email/change/confirm")
+            .insert_header(("Cookie", common::access_cookie_header(access)))
+            .insert_header(common::csrf_header_for(access))
+            .set_json(json!({ "token": token }))
+            .to_request()
+    };
+    let resp = test::call_service(&app, confirm(&bob_access)).await;
+    assert_eq!(resp.status(), 400);
+    let body: Value = test::read_body_json(resp).await;
+    assert_eq!(body["code"], "auth.contact_verification_invalid");
+
+    let resp = test::call_service(&app, confirm(&alice_access)).await;
+    assert_eq!(resp.status(), 200);
+    let body: Value = test::read_body_json(resp).await;
+    assert_eq!(body["data"], "changed");
+}
+
+#[actix_web::test]
+async fn concurrent_activations_consume_the_link_once() {
+    let (state, mailbox) = fixture().await;
+    let app = create_test_app!(state.clone());
+
+    let resp = test::call_service(
+        &app,
+        test::TestRequest::post()
+            .uri("/api/v1/auth/register")
+            .peer_addr("127.0.0.1:12345".parse().unwrap())
+            .set_json(json!({
+                "username": "pendinguser",
+                "email": "pending@example.com",
+                "password": "password123"
+            }))
+            .to_request(),
+    )
+    .await;
+    assert_eq!(resp.status(), 201);
+    flush_flow_mail_until(&state, &mailbox, 1).await;
+    let token = token_from_message(
+        &mailbox.last_message().expect("activation mail"),
+        "/login#token=",
+    );
+
+    let activate = || {
+        test::TestRequest::post()
+            .uri("/api/v1/auth/register/activate")
+            .peer_addr("127.0.0.1:12345".parse().unwrap())
+            .set_json(json!({ "token": token, "password": "password123" }))
+            .to_request()
+    };
+    let (first, second) = tokio::join!(
+        test::call_service(&app, activate()),
+        test::call_service(&app, activate()),
+    );
+    let first_ok = first.status().is_success();
+    let second_ok = second.status().is_success();
+    assert_ne!(first_ok, second_ok, "one activation must consume the link");
+    let (winner, loser) = if first_ok {
+        (first, second)
+    } else {
+        (second, first)
+    };
+    assert_eq!(loser.status(), 400);
+    let loser_body: Value = test::read_body_json(loser).await;
+    assert_eq!(loser_body["code"], "auth.contact_verification_invalid");
+    let body: Value = test::read_body_json(winner).await;
+    assert_eq!(body["data"]["status"], "authenticated");
 }

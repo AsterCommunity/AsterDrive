@@ -854,7 +854,7 @@ async fn test_webdav_account_rejects_duplicate_username_and_foreign_root_folder(
     let resp = test::call_service(&app, req).await;
     assert_eq!(resp.status(), 201);
 
-    let _ = confirm_latest_contact_verification!(app, db, mail_sender);
+    let _ = confirm_latest_contact_verification!(app, db, mail_sender, "password123");
 
     let req = test::TestRequest::post()
         .uri("/api/v1/auth/login")

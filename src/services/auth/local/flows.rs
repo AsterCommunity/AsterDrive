@@ -498,11 +498,17 @@ pub async fn request_email_change_for_request<S: SharedRuntimeState>(
             "a restricted session cannot change the email address",
         )
     })?;
+    let normalized = NormalizedEmail::parse(new_email.trim())
+        .map_err(|error| AsterError::validation_error(error.to_string()))?;
+    crate::config::local_email_policy::LocalEmailPolicy::from_runtime_config(
+        state.runtime_config(),
+    )
+    .check(normalized.as_str())?;
     let origin = super::context::request_origin(req)?;
     state
         .account_kernel()
         .flows()
-        .request_email_change(&proof, new_email.trim(), &origin, context)
+        .request_email_change(&proof, normalized.as_str(), &origin, context)
         .await
         .map_err(map_flow_error)
 }

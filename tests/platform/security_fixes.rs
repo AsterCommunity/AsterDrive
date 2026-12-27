@@ -31,7 +31,7 @@ macro_rules! register_user2 {
         let resp: actix_web::dev::ServiceResponse = test::call_service(&$app, req).await;
         assert_eq!(resp.status(), 201);
 
-        let _ = confirm_latest_contact_verification!($app, $db, $mail_sender);
+        let _ = confirm_latest_contact_verification!($app, $db, $mail_sender, "password123");
 
         let req = test::TestRequest::post()
             .uri("/api/v1/auth/login")

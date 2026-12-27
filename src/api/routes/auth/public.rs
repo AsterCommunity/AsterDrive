@@ -1,10 +1,9 @@
 //! 认证 API 路由：`public`。
 
 use super::{
-    AcceptUserInvitationReq, ActionMessageResp, CheckResp, ContactVerificationConfirmQuery,
-    ContactVerificationRedirectStatus, PasswordResetConfirmReq, PasswordResetRequestReq,
-    RegisterReq, ResendRegisterActivationReq, SetupReq, apply_auth_mail_response_floor,
-    contact_verification_redirect_response, request_has_active_access_session,
+    AcceptUserInvitationReq, ActionMessageResp, ActivateAccountReq, CheckResp,
+    PasswordResetConfirmReq, PasswordResetRequestReq, RegisterReq, ResendRegisterActivationReq,
+    SetupReq, apply_auth_mail_response_floor,
 };
 #[cfg(all(debug_assertions, feature = "openapi"))]
 use crate::api::response::ApiResponse;
@@ -12,12 +11,21 @@ use crate::config::{
     auth_runtime::{self, RuntimeAuthPolicy},
     cors, site_url,
 };
-use crate::errors::{AsterError, Result};
+use crate::api::api_error_code::ApiErrorCode;
+use crate::errors::{AsterError, Result, auth_forbidden_with_code};
 use crate::runtime::PrimaryAppState;
+use crate::services::auth::local::{
+    self, ActivationFailure, RequestClient, SessionDelivery, check_source, wants_bearer_tokens,
+};
 use crate::services::ops::audit::AuditRequestInfo;
-use crate::services::{auth::local, ops::config, user::account, user::invitation};
+use crate::services::{ops::config, user::account, user::invitation};
 use actix_web::{HttpRequest, HttpResponse, http::header, web};
+use aster_forge_auth::browser::RequestSourceMode;
 use aster_forge_middleware::browser::BrowserHeaders;
+
+fn link_not_valid() -> AsterError {
+    AsterError::contact_verification_invalid("the link is not valid any more")
+}
 
 fn setup_request_public_origin(req: &HttpRequest) -> Option<String> {
     req.headers()
@@ -256,6 +264,71 @@ pub async fn resend_register_activation(
     )
 }
 
+/// Activates a self-registered account with its mailed link token and password, then signs it in.
+#[aster_forge_api_docs_macros::path(
+    post,
+    path = "/api/v1/auth/register/activate",
+    tag = "auth",
+    operation_id = "activate_account",
+    request_body = ActivateAccountReq,
+    responses(
+        (status = 200, description = "Account activated and session issued", body = inline(ApiResponse<crate::api::routes::auth::LoginResponse>)),
+        (status = 400, description = "The activation link is not valid any more"),
+        (status = 401, description = "Wrong password"),
+        (status = 403, description = "Password sign-in is disabled or the request source is untrusted"),
+        (status = 429, description = "Sign-in backoff or rate limit"),
+    ),
+)]
+pub async fn activate_account(
+    state: web::Data<PrimaryAppState>,
+    req: HttpRequest,
+    body: web::Json<ActivateAccountReq>,
+) -> Result<HttpResponse> {
+    let checked = check_source(
+        state.get_ref(),
+        &req,
+        RequestSourceMode::OptionalWhenPresent,
+    )?;
+    let delivery = if wants_bearer_tokens(&req) {
+        SessionDelivery::Bearer
+    } else {
+        SessionDelivery::Browser(checked)
+    };
+    let audit_info = AuditRequestInfo::from_request(&req);
+    let client = RequestClient::of(&req)?;
+    match local::confirm_activation_factor(
+        state.get_ref(),
+        &body.token,
+        &body.password,
+        &client,
+        &audit_info,
+    )
+    .await?
+    {
+        Ok(factor) => {
+            let outcome =
+                local::sign_in_factor_for_request(state.get_ref(), &req, &factor, delivery, &audit_info)
+                    .await?;
+            super::session::login_completion_response(state.get_ref(), &req, outcome)
+        }
+        Err(ActivationFailure::LinkNotValid) => Err(link_not_valid()),
+        Err(ActivationFailure::WrongPassword) => {
+            Err(AsterError::auth_invalid_credentials("Invalid Credentials"))
+        }
+        Err(ActivationFailure::Backoff(seconds)) => {
+            let seconds = seconds.max(1);
+            Err(
+                AsterError::rate_limited(format!("too many attempts; retry in {seconds} seconds"))
+                    .with_retry_after(seconds),
+            )
+        }
+        Err(ActivationFailure::SignInAnotherWay) => Err(auth_forbidden_with_code(
+            ApiErrorCode::AuthPasswordLoginDisabled,
+            "password login is disabled by administrator policy",
+        )),
+    }
+}
+
 /// Verifies an invitation token and returns its public info (email and target team)
 /// so the invitee can preview it before accepting.
 #[aster_forge_api_docs_macros::path(
@@ -314,85 +387,6 @@ pub async fn accept_user_invitation(
     .await;
     let user_info = account::get_self_info(state.get_ref(), user.id).await?;
     Ok(HttpResponse::Created().json(crate::api::response::success(user_info)))
-}
-
-/// Email link landing endpoint that consumes a contact (email) verification token
-/// and redirects the browser to the frontend with the verification status.
-#[aster_forge_api_docs_macros::path(
-    get,
-    path = "/api/v1/auth/contact-verification/confirm",
-    tag = "auth",
-    operation_id = "confirm_contact_verification",
-    params(ContactVerificationConfirmQuery),
-    responses(
-        (status = 302, description = "Verification consumed and browser redirected to the frontend"),
-    ),
-)]
-pub async fn confirm_contact_verification(
-    state: web::Data<PrimaryAppState>,
-    req: HttpRequest,
-    query: web::Query<ContactVerificationConfirmQuery>,
-) -> Result<HttpResponse> {
-    let has_active_session = request_has_active_access_session(state.get_ref(), &req).await;
-    let fallback_path = if has_active_session {
-        "/settings/security"
-    } else {
-        "/login"
-    };
-    let Some(token) = query
-        .token
-        .as_deref()
-        .map(str::trim)
-        .filter(|token| !token.is_empty())
-    else {
-        return Ok(contact_verification_redirect_response(
-            state.get_ref(),
-            fallback_path,
-            ContactVerificationRedirectStatus::Missing,
-            None,
-        ));
-    };
-
-    let audit_info = AuditRequestInfo::from_request(&req);
-    match local::confirm_email_change_for_request(state.get_ref(), &req, token, &audit_info).await {
-        Ok(aster_forge_auth::flows::EmailChangeConfirmation::Changed) => {
-            let path = if has_active_session {
-                "/settings/security"
-            } else {
-                "/login"
-            };
-            Ok(contact_verification_redirect_response(
-                state.get_ref(),
-                path,
-                ContactVerificationRedirectStatus::EmailChanged,
-                None,
-            ))
-        }
-        Ok(aster_forge_auth::flows::EmailChangeConfirmation::Proven) => {
-            Ok(contact_verification_redirect_response(
-                state.get_ref(),
-                fallback_path,
-                ContactVerificationRedirectStatus::EmailChanged,
-                None,
-            ))
-        }
-        Ok(aster_forge_auth::flows::EmailChangeConfirmation::ChooseAnother) => {
-            Ok(contact_verification_redirect_response(
-                state.get_ref(),
-                fallback_path,
-                ContactVerificationRedirectStatus::Invalid,
-                None,
-            ))
-        }
-        Ok(aster_forge_auth::flows::EmailChangeConfirmation::LinkNotValid)
-        | Ok(aster_forge_auth::flows::EmailChangeConfirmation::SignInAgain)
-        | Err(_) => Ok(contact_verification_redirect_response(
-            state.get_ref(),
-            fallback_path,
-            ContactVerificationRedirectStatus::Invalid,
-            None,
-        )),
-    }
 }
 
 /// Requests a password reset email. The response is intentionally uniform (with a
@@ -456,8 +450,18 @@ pub async fn confirm_password_reset(
     req: HttpRequest,
     body: web::Json<PasswordResetConfirmReq>,
 ) -> Result<HttpResponse> {
+    let checked = check_source(
+        state.get_ref(),
+        &req,
+        RequestSourceMode::OptionalWhenPresent,
+    )?;
+    let delivery = if wants_bearer_tokens(&req) {
+        SessionDelivery::Bearer
+    } else {
+        SessionDelivery::Browser(checked)
+    };
     let audit_info = AuditRequestInfo::from_request(&req);
-    match local::confirm_password_reset_factor(
+    let factor = match local::confirm_password_reset_factor(
         state.get_ref(),
         &body.token,
         &body.new_password,
@@ -465,17 +469,11 @@ pub async fn confirm_password_reset(
     )
     .await?
     {
-        Ok(_) => {}
-        Err(()) => {
-            return Err(AsterError::contact_verification_invalid(
-                "password reset link is invalid",
-            ));
-        }
-    }
-
-    Ok(
-        HttpResponse::Ok().json(crate::api::response::success(ActionMessageResp {
-            message: "Password reset successful".to_string(),
-        })),
-    )
+        Ok(factor) => factor,
+        Err(()) => return Err(link_not_valid()),
+    };
+    let outcome =
+        local::sign_in_factor_for_request(state.get_ref(), &req, &factor, delivery, &audit_info)
+            .await?;
+    super::session::login_completion_response(state.get_ref(), &req, outcome)
 }
