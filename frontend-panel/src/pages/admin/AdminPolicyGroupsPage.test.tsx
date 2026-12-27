@@ -888,7 +888,12 @@ describe("AdminPolicyGroupsPage", () => {
 		await waitFor(() => {
 			expect(
 				screen.getByRole("button", { name: "select-item:1" }),
-			).toBeInTheDocument();
+			).toBeEnabled();
+			expect(
+				screen.getByRole("button", {
+					name: /policy_group_migration_confirm/i,
+				}),
+			).toBeEnabled();
 		});
 
 		fireEvent.click(screen.getByRole("button", { name: "select-item:1" }));
